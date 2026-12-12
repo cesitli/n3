@@ -57,8 +57,12 @@ async def user_roles(conn: AsyncConnection, owner_id: UUID) -> list[dict]:
 
 
 async def model_safe_role_labels(conn: AsyncConnection, owner_id: UUID) -> list[str]:
-    """Modele verilebilecek rol adlari: hassas isaretli roller (or. siyasi gorev) GONDERILMEZ (8.2)."""
-    return [r["label"] for r in await user_roles(conn, owner_id) if not r["sensitive"]][:20]
+    """Modele verilebilecek rol adlari. Hassas roller (or. siyasi gorev) rizayla acilir; aktarim dayanagi
+    yoksa modele gonderilmez (8.2)."""
+    from app.llm.transfer import special_data_allowed
+
+    ok = special_data_allowed()
+    return [r["label"] for r in await user_roles(conn, owner_id) if ok or not r["sensitive"]][:20]
 
 
 async def resolve_role(conn: AsyncConnection, owner_id: UUID, label: str, *, personal_edge: UUID | None,

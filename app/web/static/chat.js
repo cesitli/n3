@@ -272,12 +272,15 @@
     return wrap;
   }
 
-  /* Hassas parça: kaydedilmedi, modele gitmedi. Açık rıza verilirse iş olarak kaydedilir (yine modele gitmez). */
+  /* Hassas parça: kaydedilmedi, modele gitmedi. Açık rıza verilirse iş olarak kaydedilir (Anayasa 8.2):
+     aktarım dayanağı varsa (p.ai) yapay zekâyla, yoksa yerel seçeneklerle ilerler. */
   function consentBox(p) {
     const box = el("div", { class: "consent" }, [
       el("b", { text: p.label }),
       el("span", { text: "“" + p.text + "”" }),
-      el("span", { class: "small", text: "Bu bilgi kaydedilmedi ve yapay zekâya gönderilmedi. Devam etmek için açık rızan gerekir; rıza verirsen bu iş yine yapay zekâya gitmeden, seçeneklerle ilerler." }),
+      el("span", { class: "small", text: p.ai
+        ? "Bu bilgi özel nitelikli olabilir; henüz kaydedilmedi. Açık rıza verirsen bu iş kaydedilir ve sana uygun seçenekleri hazırlamak için yapay zekâ ile işlenir. Yapay zekâ hizmeti yurt dışında olabilir; aktarım KVKK'ya uygun sözleşmeyle yapılır. Kimlik ve iletişim bilgin gönderilmez. İstediğin an işi kapatabilirsin."
+        : "Bu bilgi özel nitelikli olabilir; henüz kaydedilmedi. Açık rıza verirsen bu iş kaydedilir ve seçeneklerle (yapay zekâya gönderilmeden) ilerler. İstediğin an işi kapatabilirsin." }),
     ]);
     const acts = el("div", { class: "actions" });
     acts.append(

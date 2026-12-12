@@ -187,7 +187,8 @@ class ConsentIn(_In):
 
 @router.post("/v1/consents")
 async def consent(body: ConsentIn, me: Me) -> dict:
-    """Hassas parca icin acik riza: is olarak kaydedilir, dis modele hic gonderilmez."""
+    """Hassas parca icin acik riza (KVKK md.6): is olarak kaydedilir. Yapay zekaya yalniz aktarim
+    dayanagi varsa gider (Anayasa 8.2, N3_LLM_TRANSFER_BASIS); yoksa yerel kartlarla ilerler."""
     async with owner_tx(me.owner_id) as conn:
         return await consent_and_create(conn, me.owner_id, me.role_edge_id, category=body.category,
                                         role=body.role, text=body.text)

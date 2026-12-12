@@ -336,3 +336,19 @@ async def test_multi_intent_message(client):
     r = await cl.post(f"/v1/jobs/{iid}/next", json={})
     assert r.status_code == 200 and r.json()["card"], r.text
     assert (await cl.post(f"/v1/jobs/{iid}/next", json={})).status_code == 409
+
+
+async def test_single_sensitive_message_needs_consent(client):
+    """8.1/8.2 (v1.2): tek cumlelik hassas mesaj rizasiz kaydedilmez; rizayla is acilir ve ilerler."""
+    cl = await _guest(client)
+    r = await cl.post("/v1/chat", json={"message": "kızımın dişleri ağrıyor, iyi bir diş kliniği lazım"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["intent_id"] is None and body["multi"]["pending"][0]["category"] == "health"
+    p = body["multi"]["pending"][0]
+    r = await cl.post("/v1/consents", json={"category": "health", "role": p["role"], "text": p["text"],
+                                            "consent": True})
+    assert r.status_code == 200, r.text
+    iid = r.json()["intent_id"]
+    r = await cl.post(f"/v1/jobs/{iid}/next", json={})
+    assert r.status_code == 200 and r.json()["card"], r.text

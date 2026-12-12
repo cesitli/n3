@@ -20,13 +20,14 @@ from app.agent import prompts
 from app.agent.journeys import CHAT_ONLY, KINDS, journey_for
 from app.agent.local_cards import LOCAL_REPLY, local_draft
 from app.agent.roles import model_safe_role_labels, resolve_role
-from app.agent.split import is_multi, split_message
+from app.agent.split import is_multi, single_pending, split_message
 from app.cards import core_cards
 from app.cards.schema import CardEnvelope, ModelCardDraft, Provenance, _check_text
 from app.cards.validate import CardInvalid, build_envelope, fallback_draft, parse_model_draft
 from app.config import get_settings
 from app.llm.client import call_json, get_provider
 from app.llm.redact import has_sensitive, redact
+from app.llm.transfer import may_send
 from app.tools.registry import ToolContext, run_tool
 
 log = logging.getLogger("n3.agent")
@@ -38,6 +39,9 @@ nasilsin nasılsınız nasilsiniz kolay gelsin teşekkürler tesekkurler teşekk
 sagolun hocam abi abla kardeşim kardesim""".split())  # noqa: SIM905
 GREETING_REPLY = "Merhaba! Ne halletmemi istersin? Bir cümle yeter, gerisini ben yürütürüm."
 GREETING_SUGGESTIONS = ["Evimi boyatmak istiyorum", "Klimam soğutmuyor", "Arabamı satmak istiyorum"]
+SENSITIVE_NOTICE = ("Bu bilgi özel nitelikli olabilir; bu iş için rıza vermediğin için yapay zekâya gönderilmedi. "
+                    "Seçeneklerle devam edebilirsin.")
+CONSENT_REPLY = "Bu konu özel nitelikli bilgi içeriyor. Onayın olmadan kaydetmedim; aşağıdan karar verebilirsin."
 DUPLICATE_REPLY = "Bu iş zaten açık, kaldığımız yerden devam ediyoruz."
 
 
@@ -150,8 +154,8 @@ def _model_context(intent: dict | None, first: str, new_msg: str | None, *, duze
     answers = []
     for a in c.get("answers", []):
         v = a["value"]
-        if a.get("free_text"):  # serbest metin: maskele, ozel nitelikliyse modele gonderme (Anayasa 8.2)
-            v = "[gizli]" if has_sensitive(v) else redact(v)
+        if a.get("free_text"):  # serbest metin: maskele; ozel nitelikliyse riza + dayanak yoksa gonderme (8.2)
+            v = redact(v) if (c.get("sensitive_flag") and may_send(c)) or not has_sensitive(v) else "[gizli]"
         answers.append({"id": a["id"], "soru": a["label"], "cevap": v})
     return {
         "ilk_cumle": first,
@@ -186,7 +190,7 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
         c["facts"] = {**c.get("facts", {}), **turn.out.facts}
 
     rounds = int(c.get("round", 0))
-    if turn is not None and rounds == 0 and not c.get("sensitive_flag"):
+    if turn is not None and rounds == 0 and may_send(c):
         m = {k: getattr(turn.out, k) for k in ("object", "action", "need") if getattr(turn.out, k)}
         if m:
             c["matrix"] = {**c.get("matrix", {}), **m}
@@ -215,7 +219,7 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
             prov = Provenance(source="model", model=get_provider().name, prompt_version=prompts.CONVERSE_VERSION)
         else:
             if c.get("sensitive_flag") and rounds == 0:
-                # Riza verilmis hassas is: konu yerelde taninir, model kullanilmaz (Anayasa 8.2)
+                # Riza verilmis hassas is, aktarim dayanagi yok: konu yerelde taninir (Anayasa 8.2)
                 draft, prov = local_draft(c.get("first_message") or goal), Provenance(source="core")
                 reply = reply or LOCAL_REPLY
             else:
@@ -270,25 +274,21 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
                     intent_id: UUID | None = None) -> ChatResult:
     s = get_settings()
     text = redact(message.strip())[:1000]
-    # Ozel nitelikli veri dis modele gitmez (Anayasa 8.2)
-    sensitive = has_sensitive(text) and get_provider().tier >= 3
-    notice = ("Mesajınızda özel nitelikli bilgi olabilir; bu yüzden yapay zekâya gönderilmedi. "
-              "Lütfen seçeneklerle devam edin.") if sensitive else None
+    # Ozel nitelikli veri: rizasiz kaydedilmez; modele yalniz riza + aktarim dayanagiyla gider (Anayasa 8.2)
+    sensitive = has_sensitive(text)
 
     # Suren bir talebe ek bilgi mi? (kullanici kart yerine yazmayi secti)
     intent = await _open_intent(conn, intent_id) if intent_id else None
     if intent is not None:
         await _log_message(conn, owner_id, intent["id"], text)
         c = intent["constraints"] or {}
-        if sensitive:  # modele gonderilmez; suren kart yerinde kalir
-            return ChatResult(intent_id=intent["id"], card=None, notice=notice)
-        else:
-            ctx = _model_context(intent, c.get("first_message", ""), text)
-            turn = await _converse(conn, owner_id, intent["id"], ctx, need_card=not c.get("answers"))
+        if not may_send(c) or (sensitive and not c.get("sensitive_flag") and get_provider().tier >= 3):
+            # riza/aktarim dayanagi yok: yazilan bilgi modele gitmez, suren kart yerinde kalir (8.2)
+            return ChatResult(intent_id=intent["id"], card=None, notice=SENSITIVE_NOTICE)
+        ctx = _model_context(intent, c.get("first_message", ""), text)
+        turn = await _converse(conn, owner_id, intent["id"], ctx, need_card=not c.get("answers"))
         if turn is None or turn.out.kind not in CHAT_ONLY:
-            r = await advance(conn, owner_id, role_edge_id, intent, turn)
-            r.notice = notice
-            return r
+            return await advance(conn, owner_id, role_edge_id, intent, turn)
         # konu disi sohbet: suren kart yerinde kalir
         return ChatResult(intent_id=intent["id"], card=None, reply=turn.out.reply,
                           suggestions=turn.out.suggestions)
@@ -302,6 +302,10 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
         if out["pending"]:
             reply += " Bazı konular hassas bilgi içeriyor; onları onayın olmadan kaydetmedim."
         return ChatResult(intent_id=None, card=None, reply=reply, multi=out)
+
+    if sensitive:
+        # Tek cumlelik hassas mesaj: once acik riza (KVKK md.6); kaydedilmez, modele gitmez.
+        return ChatResult(intent_id=None, card=None, reply=CONSENT_REPLY, multi=single_pending(text))
 
     if is_greeting(text):
         await _log_message(conn, owner_id, None, text)
@@ -320,11 +324,9 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
         await _log_message(conn, owner_id, dup["id"], text)
         return ChatResult(intent_id=dup["id"], card=None, reply=DUPLICATE_REPLY)
 
-    turn = None
-    if not sensitive:
-        mctx = _model_context(None, text, None)
-        mctx["roller"] = await model_safe_role_labels(conn, owner_id)
-        turn = await _converse(conn, owner_id, None, mctx, need_card=True)
+    mctx = _model_context(None, text, None)
+    mctx["roller"] = await model_safe_role_labels(conn, owner_id)
+    turn = await _converse(conn, owner_id, None, mctx, need_card=True)
 
     if turn is not None and turn.out.kind in CHAT_ONLY:
         # Selamlasma/sohbet: talep kaydi acilmaz, yalniz yanit verilir.
@@ -337,14 +339,12 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
         """INSERT INTO core.intents (owner_id, role_edge_id, kind, state, phase, goal_summary, constraints, ttl_expires_at)
            VALUES (%s,%s,%s,'active','collect',%s,%s,%s) RETURNING *""",
         (owner_id, role_edge_id, kind, goal[:2000],
-         Jsonb({"facts": {}, "sensitive_flag": sensitive, "first_message": text, "answers": [], "round": 0}),
+         Jsonb({"facts": {}, "sensitive_flag": False, "first_message": text, "answers": [], "round": 0}),
          datetime.now(timezone.utc) + timedelta(days=s.intent_ttl_days)),
     )
     intent = await cur.fetchone()
     await _log_message(conn, owner_id, intent["id"], text)
-    r = await advance(conn, owner_id, role_edge_id, intent, turn)
-    r.notice = notice
-    return r
+    return await advance(conn, owner_id, role_edge_id, intent, turn)
 
 
 async def next_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None, intent: dict, *,
@@ -353,7 +353,7 @@ async def next_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
     c = intent["constraints"] or {}
     turn = None
     if int(c.get("round", 0)) < MAX_ROUNDS or duzelt:
-        if not c.get("sensitive_flag") or get_provider().tier < 3:
+        if may_send(c):
             ctx = _model_context(intent, c.get("first_message", ""), None, duzelt=duzelt)
             turn = await _converse(conn, owner_id, intent["id"], ctx, need_card=duzelt)
             if turn is not None and duzelt:

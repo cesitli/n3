@@ -30,6 +30,7 @@ from app.agent.roles import (
 from app.config import get_settings
 from app.llm.client import BudgetExceeded, call_json
 from app.llm.redact import has_sensitive, redact
+from app.llm.transfer import special_data_allowed, transfer_basis
 
 SPLIT_VERSION = "split/v1"
 MIN_SEGMENTS = 3
@@ -192,7 +193,8 @@ async def _classify(conn: AsyncConnection, owner_id: UUID, segs: list[tuple[int,
 
 
 async def create_intent(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID, *, kind: str, title: str,
-                        text: str, when: str | None, sensitive: bool, matrix: dict | None = None) -> UUID:
+                        text: str, when: str | None, sensitive: bool, matrix: dict | None = None,
+                        consent_model: bool = False) -> UUID:
     s = get_settings()
     _, prio = when_of(when or "")
     cur = await conn.execute(
@@ -200,7 +202,7 @@ async def create_intent(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUI
            VALUES (%s,%s,%s,'active','collect',%s,%s,%s) RETURNING id""",
         (owner_id, role_edge_id, kind, title[:2000],
          Jsonb({"facts": {}, "sensitive_flag": sensitive, "first_message": title[:200], "source_text": text[:1000],
-                "answers": [], "round": 0, "when": when, "priority": prio,
+                "answers": [], "round": 0, "when": when, "priority": prio, "consent_model": consent_model,
                 "matrix": {k: v for k, v in (matrix or {}).items() if v}}),
          datetime.now(timezone.utc) + timedelta(days=s.intent_ttl_days)),
     )
@@ -208,6 +210,28 @@ async def create_intent(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUI
 
 
 _PENDING_LABELS = {"health": "Sağlık bilgisi", "council": "Siyasi görev bilgisi", "association": "Dernek bilgisi"}
+
+
+def _pending(seg: str, cat: str) -> dict:
+    """Riza bekleyen parca. `ai`: riza verilirse yapay zeka ile mi ilerler (8.2: aktarim dayanagi var mi)."""
+    return {"category": cat, "text": seg[:280], "role": rule_role(seg, cat), "label": _PENDING_LABELS[cat],
+            "ai": special_data_allowed()}
+
+
+def _pending_role(p: dict, roles_out: dict) -> None:
+    key = slugify(p["role"])
+    p["role_key"] = key
+    if key not in roles_out:
+        roles_out[key] = {"key": key, "label": p["role"],
+                          "status": "needs_consent" if p["category"] != "health" else "proposed"}
+
+
+def single_pending(text: str) -> dict:
+    """Tek cumlelik hassas mesaj: kaydetmeden once riza istenir (coklu mesajla ayni kart)."""
+    p = _pending(text, sensitive_category(text) or "health")
+    roles_out: dict[str, dict] = {}
+    _pending_role(p, roles_out)
+    return {"items": [], "roles": list(roles_out.values()), "pending": [p]}
 
 
 async def split_message(conn: AsyncConnection, owner_id: UUID, personal_edge: UUID | None, text: str) -> dict:
@@ -224,8 +248,7 @@ async def split_message(conn: AsyncConnection, owner_id: UUID, personal_edge: UU
             cat = ctx[si]  # "meclis uyesi olarak belgeleri incelemem, yol etudunu almam" -> ikisi de meclis
         if cat:
             # Kaydedilmez, modele gitmez: yalniz kullaniciya geri doner (kendi metni)
-            pending.append({"category": cat, "text": seg[:280], "role": rule_role(seg, cat),
-                            "label": _PENDING_LABELS[cat]})
+            pending.append(_pending(seg, cat))
         else:
             plain.append((i, seg))
 
@@ -244,11 +267,7 @@ async def split_message(conn: AsyncConnection, owner_id: UUID, personal_edge: UU
                         **{k: v for k, v in matrix.items() if v}})
 
     for p in pending:
-        key = slugify(p["role"])
-        p["role_key"] = key
-        if key not in roles_out:
-            roles_out[key] = {"key": key, "label": p["role"],
-                              "status": "needs_consent" if p["category"] != "health" else "proposed"}
+        _pending_role(p, roles_out)
 
     await conn.execute(
         """INSERT INTO core.events (owner_id, actor_kind, channel, direction, kind, payload)
@@ -260,8 +279,8 @@ async def split_message(conn: AsyncConnection, owner_id: UUID, personal_edge: UU
 
 async def consent_and_create(conn: AsyncConnection, owner_id: UUID, personal_edge: UUID | None, *,
                              category: str, role: str, text: str) -> dict:
-    """Acik riza ile hassas parcayi is olarak kaydeder. Bu is dis modele hic gitmez (sensitive_flag).
-    Siyasi gorev / dernek rolu hassas isaretlenir; adi modele hic verilmez."""
+    """Acik riza ile hassas parcayi is olarak kaydeder (KVKK md.6). Riza yapay zeka ile islemeyi de kapsar;
+    model yurt disindaysa ayrica aktarim dayanagi gerekir (8.2). Dayanak yoksa is yerel kartlarla ilerler."""
     if category not in _PENDING_LABELS:
         raise ValueError("geçersiz rıza isteği")
     r = await resolve_role(conn, owner_id, role, personal_edge=personal_edge,
@@ -271,11 +290,13 @@ async def consent_and_create(conn: AsyncConnection, owner_id: UUID, personal_edg
                            (r["edge_id"], owner_id))
     clean = redact(text.strip())[:280]
     w, _ = when_of(clean)
+    ai = special_data_allowed()
     iid = await create_intent(conn, owner_id, r["edge_id"], kind="get_service", title=clean[:60], text=clean,
-                              when=w, sensitive=True)
+                              when=w, sensitive=True, consent_model=ai)
     await conn.execute(
         """INSERT INTO core.events (owner_id, intent_id, actor_kind, channel, direction, kind, payload)
            VALUES (%s,%s,'user','app','inbound','consent_given',%s)""",
-        (owner_id, iid, Jsonb({"category": category, "purpose": "talep işleme", "external_model": False})),
+        (owner_id, iid, Jsonb({"category": category, "purpose": "talep işleme", "model": ai,
+                                   "transfer_basis": transfer_basis()})),
     )
-    return {"intent_id": str(iid), "title": clean[:60], "role": r["key"]}
+    return {"intent_id": str(iid), "title": clean[:60], "role": r["key"], "ai": ai}
