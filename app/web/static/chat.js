@@ -129,14 +129,16 @@
         el("span", { class: "tag" + (p.verified ? " shared" : ""), text: p.level })]),
       section("Rollerim", [
         ...(p.roles || []).map((r) => el("div", { class: "role" }, [
-          el("span", { class: "chip" + (r.active ? " on" : ""), text: r.label + (r.active ? " · etkin" : "") }),
+          el("span", { class: "rhead" }, [
+            el("span", { class: "chip" + (r.active ? " on" : ""), text: r.label + (r.active ? " · etkin" : r.proposed ? " · öneri" : "") }),
+            r.proposed ? roleButtons(r.key, () => loadPanel()) : null]),
           (r.actions || []).length
             ? el("ul", { class: "acts" }, r.actions.map((a) => el("li", {}, [
                 el("span", { text: a.label }),
                 el("span", { class: "muted small", text: `${a.count} iş` + (a.open ? ` · ${a.open} açık` : "") })])))
             : el("p", { class: "muted small", text: "Bu rolde henüz bir işin yok." }),
         ])),
-        el("p", { class: "muted small", text: "Her rolün bilgisi ayrı tutulur; biri ötekine sen izin vermeden geçmez. İşletme rolü yakında." }),
+        el("p", { class: "muted small", text: "Her rolün bilgisi ayrı tutulur; biri ötekine sen izin vermeden geçmez." }),
       ]),
       section("İşlerim", [
         el("div", { class: "counts four" }, [
@@ -164,6 +166,10 @@
     current = null;
     show("home");
     paintStarters();
+    await openHomeLists();
+  }
+
+  async function openHomeLists() {
     try {
       const r = await api("GET", "/v1/jobs");
       const jobs = (r && r.jobs) || [];
@@ -183,6 +189,8 @@
 
   function jobRow(j) {
     return el("a", { class: "jobrow", href: "#is-" + j.intent_id }, [
+      el("span", { class: "meta" }, [el("span", { class: "tag", text: j.role || "Kişisel" }),
+        j.when ? el("span", { class: "tag when", text: j.when }) : null]),
       el("span", { class: "t", text: j.title }),
       el("span", { class: "s" + (j.quotes ? " hot" : ""), text: j.status }),
       bar(j.progress),
@@ -204,6 +212,13 @@
         location.hash = "is-" + r.intent_id; // route → openJob
         return;
       }
+      if (r.multi) {
+        box.replaceChildren(say(text, "me"));
+        if (r.reply) box.append(say(r.reply));
+        box.append(multiView(r.multi));
+        openHomeLists();
+        return;
+      }
       // Selamlaşma / sohbet: talep açılmaz, yalnız yanıt
       box.replaceChildren(say(text, "me"));
       if (r.notice) box.append(say(r.notice));
@@ -217,6 +232,70 @@
     } finally {
       $("ask-go").disabled = false;
     }
+  }
+
+  /* ---------- Tek mesajda çok iş ---------- */
+  function roleButtons(key, onDone) {
+    const box = el("span", { class: "rbtns" });
+    const go = (accept) => async () => {
+      for (const b of box.querySelectorAll("button")) b.disabled = true;
+      try {
+        await api("POST", "/v1/roles/" + encodeURIComponent(key), { accept });
+        box.replaceChildren(el("span", { class: "tag " + (accept ? "shared" : ""), text: accept ? "rol eklendi" : "kaldırıldı" }));
+        onDone && onDone(accept);
+        openHomeLists();
+      } catch (e) { for (const b of box.querySelectorAll("button")) b.disabled = false; }
+    };
+    box.append(el("button", { type: "button", class: "chip", text: "Bu rol benim", onclick: go(true) }),
+      el("button", { type: "button", class: "chip esc", text: "Değil", onclick: go(false) }));
+    return box;
+  }
+
+  function multiView(m) {
+    const wrap = el("div", { class: "multi" });
+    const soon = (m.items || []).filter((i) => i.when);
+    if (soon.length) wrap.append(el("div", { class: "card soon" }, [el("b", { text: "Önce bunlar" }),
+      el("span", { text: soon.slice(0, 4).map((i) => `${i.title} (${i.when})`).join(" · ") })]));
+    for (const role of m.roles || []) {
+      const items = (m.items || []).filter((i) => i.role === role.key);
+      const pend = (m.pending || []).filter((p) => p.role === role.key);
+      const head = el("div", { class: "rhead" }, [el("h3", { text: role.label })]);
+      const card = el("div", { class: "card group" }, [head]);
+      if (role.status === "proposed") head.append(roleButtons(role.key, (ok) => { if (!ok) card.classList.add("done"); }));
+      for (const it of items) card.append(el("a", { class: "plink", href: "#is-" + it.intent_id }, [
+        el("span", { text: it.title }), it.when ? el("span", { class: "muted small", text: it.when }) : null]));
+      for (const p of pend) card.append(consentBox(p));
+      wrap.append(card);
+    }
+    const loose = (m.pending || []).filter((p) => !(m.roles || []).some((r) => r.key === p.role));
+    if (loose.length) wrap.append(el("div", { class: "card group" }, loose.map(consentBox)));
+    return wrap;
+  }
+
+  /* Hassas parça: kaydedilmedi, modele gitmedi. Açık rıza verilirse iş olarak kaydedilir (yine modele gitmez). */
+  function consentBox(p) {
+    const box = el("div", { class: "consent" }, [
+      el("b", { text: p.label }),
+      el("span", { text: "“" + p.text + "”" }),
+      el("span", { class: "small", text: "Bu bilgi kaydedilmedi ve yapay zekâya gönderilmedi. Devam etmek için açık rızan gerekir; rıza verirsen bu iş yine yapay zekâya gitmeden, seçeneklerle ilerler." }),
+    ]);
+    const acts = el("div", { class: "actions" });
+    acts.append(
+      el("button", { type: "button", class: "btn", text: "Açık rıza ver", onclick: async () => {
+        for (const b of acts.querySelectorAll("button")) b.disabled = true;
+        try {
+          const r = await api("POST", "/v1/consents", { category: p.category, role: p.role, text: p.text, consent: true });
+          box.replaceChildren(el("a", { class: "plink", href: "#is-" + r.intent_id }, [el("span", { text: r.title }),
+            el("span", { class: "muted small", text: "rızayla kaydedildi" })]));
+          openHomeLists();
+        } catch (e) { for (const b of acts.querySelectorAll("button")) b.disabled = false; box.append(say(e.message, "err")); }
+      } }),
+      el("button", { type: "button", class: "btn", text: "Şimdilik geç", onclick: () => {
+        box.replaceChildren(el("span", { class: "muted small", text: "Geçildi. Bu bilgi saklanmadı." }));
+      } }),
+    );
+    box.append(acts);
+    return box;
   }
 
   /* ---------- İş ekranı ---------- */
@@ -254,6 +333,15 @@
     if (turn && turn.notice) now.append(say(turn.notice));
     if (turn && turn.reply) now.append(say(turn.reply));
     const card = (turn && turn.card) || d.card;
+    if (!card && d.phase === "collect" && !(turn && turn.reply)) {
+      // Çok işli mesajdan doğan iş: ilk soruyu şimdi hazırla
+      now.append(working("İlk soruyu hazırlıyorum…"));
+      try {
+        const r = await api("POST", "/v1/jobs/" + encodeURIComponent(id) + "/next", {});
+        if (id === current) return refresh(r);
+      } catch (e) { now.replaceChildren(say(e.message, "err")); }
+      return;
+    }
     if (card) {
       now.append(render(card, { onAction }));
     } else if (d.phase === "awaiting_quotes") {

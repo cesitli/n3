@@ -295,3 +295,42 @@ async def test_model_failure_falls_back_visibly(client, caplog):
     text = caplog.text
     assert "HTTP 401" in text and "yedek" in text
     llm.set_provider(None)
+
+
+async def test_multi_intent_message(client):
+    from tests.test_split import SCENARIO
+    cl = await _guest(client)
+    r = await cl.post("/v1/chat", json={"message": SCENARIO})
+    assert r.status_code == 200, r.text
+    m = r.json()["multi"]
+    assert r.json()["intent_id"] is None and len(m["items"]) >= 5
+    cats = {p["category"] for p in m["pending"]}
+    assert {"health", "council", "association"} <= cats
+    roles = {x["key"]: x["status"] for x in m["roles"]}
+    assert roles.get("personal") == "active" and roles.get("business") == "proposed"
+    assert roles.get("council") == "needs_consent"
+    # hassas metin kaydedilmedi
+    with psycopg.connect(ADMIN) as c:
+        dump = c.execute("SELECT coalesce(string_agg(payload::text, ' '), '') FROM core.events "
+                         "WHERE created_at > now() - interval '1 minute'").fetchone()[0]
+        assert "dişleri" not in dump and "meclis" not in dump
+        idump = c.execute("SELECT coalesce(string_agg(constraints::text, ' '), '') FROM core.intents "
+                          "WHERE created_at > now() - interval '1 minute'").fetchone()[0]
+        assert "dişleri" not in idump
+
+    # isletme rolunu kabul et; meclis icin riza ver
+    assert (await cl.post("/v1/roles/business", json={"accept": True})).status_code == 200
+    r = await cl.post("/v1/consents", json={"category": "council", "role": "council", "consent": True,
+                                            "text": "meclis üyesi olarak bazı belgeleri incelemem"})
+    assert r.status_code == 200, r.text
+    me = (await cl.get("/v1/me")).json()
+    keys = {x["key"]: x["proposed"] for x in me["roles"]}
+    assert keys.get("business") is False and keys.get("council") is False
+
+    # coklu mesajdan dogan is: ilk soru karti istege bagli uretilir
+    iid = m["items"][0]["intent_id"]
+    d = (await cl.get(f"/v1/jobs/{iid}")).json()
+    assert d["card"] is None and d["phase"] == "collect"
+    r = await cl.post(f"/v1/jobs/{iid}/next", json={})
+    assert r.status_code == 200 and r.json()["card"], r.text
+    assert (await cl.post(f"/v1/jobs/{iid}/next", json={})).status_code == 409

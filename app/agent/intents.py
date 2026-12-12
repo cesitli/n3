@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from app.agent import prompts
 from app.agent.journeys import CHAT_ONLY, KINDS, journey_for
+from app.agent.split import is_multi, split_message
 from app.cards import core_cards
 from app.cards.schema import CardEnvelope, ModelCardDraft, Provenance, _check_text
 from app.cards.validate import CardInvalid, build_envelope, fallback_draft, parse_model_draft
@@ -92,6 +93,7 @@ class ChatResult:
     reply: str | None = None
     notice: str | None = None
     suggestions: list[str] = field(default_factory=list)
+    multi: dict | None = None  # tek mesajda birden cok is (split.py)
 
 
 # ---------------------------------------------------------------------------
@@ -260,6 +262,16 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
         # konu disi sohbet: suren kart yerinde kalir
         return ChatResult(intent_id=intent["id"], card=None, reply=turn.out.reply,
                           suggestions=turn.out.suggestions)
+
+    if is_multi(text):
+        # Cok isli mesaj: once yerelde bolunur, hassas parcalar modele gitmez ve kaydedilmez (split.py).
+        # Tam metin bu yuzden chat_message olarak da kaydedilmez.
+        out = await split_message(conn, owner_id, role_edge_id, text)
+        n = len(out["items"])
+        reply = (f"{n} iş çıkardım ve rollerine ayırdım." if n else "Mesajını parçalara ayırdım.")
+        if out["pending"]:
+            reply += " Bazı konular hassas bilgi içeriyor; onları onayın olmadan kaydetmedim."
+        return ChatResult(intent_id=None, card=None, reply=reply, multi=out)
 
     if is_greeting(text):
         await _log_message(conn, owner_id, None, text)
