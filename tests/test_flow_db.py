@@ -300,6 +300,8 @@ async def test_model_failure_falls_back_visibly(client, caplog):
 async def test_multi_intent_message(client):
     from tests.test_split import SCENARIO
     cl = await _guest(client)
+    with psycopg.connect(ADMIN) as c:
+        t0 = c.execute("SELECT clock_timestamp()").fetchone()[0]
     r = await cl.post("/v1/chat", json={"message": SCENARIO})
     assert r.status_code == 200, r.text
     m = r.json()["multi"]
@@ -314,10 +316,10 @@ async def test_multi_intent_message(client):
     # hassas metin kaydedilmedi
     with psycopg.connect(ADMIN) as c:
         dump = c.execute("SELECT coalesce(string_agg(payload::text, ' '), '') FROM core.events "
-                         "WHERE created_at > now() - interval '1 minute'").fetchone()[0]
+                         "WHERE created_at > %s", (t0,)).fetchone()[0]
         assert "dişleri" not in dump and "meclis" not in dump
         idump = c.execute("SELECT coalesce(string_agg(constraints::text, ' '), '') FROM core.intents "
-                          "WHERE created_at > now() - interval '1 minute'").fetchone()[0]
+                          "WHERE created_at > %s", (t0,)).fetchone()[0]
         assert "dişleri" not in idump
 
     # isletme rolunu kabul et; meclis icin riza ver
