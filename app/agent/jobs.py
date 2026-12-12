@@ -6,7 +6,6 @@ model plan kurmaz, adimi tamamlandi saymaz (Anayasa 1.1). Bu modul yalniz okur (
 from __future__ import annotations
 
 import re
-
 from uuid import UUID
 
 from psycopg import AsyncConnection
