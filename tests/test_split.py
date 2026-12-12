@@ -1,0 +1,43 @@
+"""Tek mesajda cok is: yerel bolme ve hassas parca ayiklama (veritabani gerekmez)."""
+from app.agent.split import _parts, is_multi, sensitive_category
+
+SCENARIO = (
+    "hafta sonu eşimle birlikte vakit geçirmek istiyorum, ancak kızımın dişleri ile ilgili çözmem gereken bir "
+    "durum var, ayrıca personel eksiğimiz var işe alım yapmalıyım, kargo ve teslimatta çözüm arayışlarımız da var, "
+    "bunların yanında bu akşam iş yemeği, yarın akşam arkadaşlarla takılacağız, oğluma bir telefon alacağım, "
+    "ayrıca arabamı satıp yeni bir araba almak istiyorum.\n\n"
+    "ayrıca belediyede meclis üyesi olarak bazı belgeleri incelemem, yapılacak yol için etüd çalışmalarını almam "
+    "gerekecek, atlamadan belirteyim yönetiminde bulunduğum dernek için yardım organizasyonunu planlamam da gerekecek."
+)
+
+
+def test_scenario_is_split():
+    parts = [p for p, _ in _parts(SCENARIO)]
+    assert is_multi(SCENARIO) and len(parts) >= 10
+    assert any("telefon" in p for p in parts) and any("iş yemeği" in p for p in parts)
+
+
+def test_single_request_is_not_multi():
+    assert not is_multi("Evimi boyatmak istiyorum, Kadıköy, 3 oda bir salon")
+    assert not is_multi("Arabamı satmak istiyorum")
+
+
+def test_sensitive_categories_without_false_positives():
+    assert sensitive_category("kızımın dişleri ile ilgili bir durum") == "health"
+    assert sensitive_category("meclis üyesi olarak belgeleri incelemem") == "council"
+    assert sensitive_category("dernek için yardım organizasyonu") == "association"
+    # 'ılac' / 'ilaç' karışmaz; sıradan işler hassas sayılmaz
+    for t in ["yarın akşam arkadaşlarla takılacağız", "yapılacak yol için etüd", "oğluma bir telefon alacağım",
+              "personel eksiğimiz var"]:
+        assert sensitive_category(t) is None, t
+
+
+def test_local_cards_for_sensitive_topics():
+    from app.agent.local_cards import local_draft
+    d = local_draft("kızımın dişleri ile ilgili bir durum var")
+    assert d.title.startswith("Diş kliniği")
+    labels = [o.label for c in d.components if c.id == "need" for o in c.options]
+    assert "Tel (ortodonti)" in labels
+    assert local_draft("meclis üyesi olarak belgeleri incelemem").title == "Bu iş için birkaç soru"
+    assert local_draft("dernek için yardım organizasyonu").title.startswith("Organizasyon")
+    assert local_draft("başım ağrıyor").title.startswith("Doğru yere")

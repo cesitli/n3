@@ -1,4 +1,4 @@
-# N3 Sistem Anayasası (Taslak v1)
+# N3 Sistem Anayasası (Taslak v1.1)
 
 Bu belge sistemin değişmez kurallarını tanımlar. Şema, kod ve prompt'lar bu belgeye uymak zorundadır. Çelişki olursa belge kazanır. Değişiklik yalnızca yazılı gerekçe ve sürüm artırımı ile yapılır.
 
@@ -123,6 +123,8 @@ Kapsam: sağlayıcı profilleri, doğrulanmış yorum ve puan, engelleme, şikay
 8. **Etkileşim verisi hafıza değildir.** Beğeni, görüntüleme gibi davranış sinyalleri hafızaya otomatik yazılmaz; rol izolasyonu burada da geçerlidir.
 9. **Gruplarda izin açıktır.** Bir grup veya ortak niyette hangi üyenin neyi gördüğü ve yapabildiği (görüntüle, öner, onayla) kayıtlı izinle belirlenir; üye ayrılınca erişimi kesilir.
 10. Şemada yeni tablo açılmaz: içerik `nodes`, ilişki ve izin `edges`, moderasyon kararı ve şikayet `events`, bildirim `jobs`+`events` üzerinden yürür.
+11. **Rızayla görünürlük (v1.1).** Kullanıcı bir talebini veya ilanını rol bazında, açık ve kayıtlı onayla ilgili kullanıcılara görünür yapabilir. Onaydan önce neyin, kime ve ne süreyle görüneceği gösterilir. Görünen kayıtta kimlik ve iletişim bilgisi olmaz, yalnız "paylaşılır" işaretli alanlar olur. İletişim karşılıklı onayla kurulur. Onay her an geri alınabilir. Özel nitelikli veri ve çocuklara ait veri hiçbir koşulda görünür yapılamaz. Sıralama ücretli öne çıkarmadan bağımsızdır (17.4). Bu madde 13 kapsam dışı listesindeki herkese açık akışı açmaz; görünürlük yalnız eşleşme içindir.
+12. **Tek mesajda çok iş (v1.1).** Birden çok iş içeren mesaj önce kuralla (model olmadan) parçalanır. Özel nitelikli olabilecek parçalar (sağlık, siyasi görev, dernek) dış modele gönderilmez ve açık rıza alınmadan kaydedilmez; rıza verilirse de dış modele gitmeden ilerler (8.2). Yeni roller `proposed` olarak önerilir, kullanıcı onaylamadan etkinleşmez (6.1); her iş kendi rolüne bağlanır (2.3).
 
 ## 14. Dış veri, sağlayıcı iletişimi ve magic link
 

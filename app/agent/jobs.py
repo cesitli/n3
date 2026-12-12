@@ -22,6 +22,13 @@ _COUNTS = """
     WHERE e.owner_id = i.owner_id AND e.intent_id = i.id AND e.kind = 'quote_submitted') AS quotes
 """
 
+_ROLE = """
+  (SELECT r.name FROM core.edges e JOIN core.nodes r ON r.id = e.target_id
+    WHERE e.id = i.role_edge_id AND e.owner_id = i.owner_id) AS role_name
+"""
+ROLE_LABELS = {"personal": "Kişisel", "business": "İşletme", "council": "Meclis üyeliği",
+               "association": "Dernek yönetimi"}
+
 # Asama -> kullaniciya gorunen durum cumlesi (vekilin agzindan)
 _STATUS = {
     "collect": "Birkaç bilgi eksik, seninle tamamlıyorum.",
@@ -127,15 +134,16 @@ def _summary_row(r: dict) -> dict:
     steps = plan_steps(r["phase"], links, quotes, journey_for(route).key)
     return {"intent_id": str(r["id"]), "title": job_title(cons, r["goal_summary"]), "phase": r["phase"],
             "status": status_line(r["phase"], links, quotes), "progress": _progress(steps),
-            "links": links, "quotes": quotes, "updated_at": r["updated_at"].isoformat()}
+            "links": links, "quotes": quotes, "updated_at": r["updated_at"].isoformat(),
+            "role": ROLE_LABELS.get(r.get("role_name") or "personal", "Kişisel"), "when": cons.get("when")}
 
 
 async def list_jobs(conn: AsyncConnection, owner_id: UUID, limit: int = 10) -> list[dict]:
     cur = await conn.execute(
-        f"""SELECT i.id, i.kind, i.phase, i.goal_summary, i.constraints, i.updated_at, {_COUNTS}
+        f"""SELECT i.id, i.kind, i.phase, i.goal_summary, i.constraints, i.updated_at, {_ROLE}, {_COUNTS}
               FROM core.intents i
              WHERE i.owner_id = %s AND i.state <> ALL(%s) AND i.ttl_expires_at > now()
-             ORDER BY i.updated_at DESC
+             ORDER BY coalesce((i.constraints ->> 'priority')::int, 9), i.updated_at DESC
              LIMIT %s""",
         (owner_id, list(CLOSED), limit),
     )
@@ -144,7 +152,7 @@ async def list_jobs(conn: AsyncConnection, owner_id: UUID, limit: int = 10) -> l
 
 async def job_detail(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict:
     cur = await conn.execute(
-        f"""SELECT i.id, i.kind, i.phase, i.state, i.goal_summary, i.constraints, i.updated_at, {_COUNTS}
+        f"""SELECT i.id, i.kind, i.phase, i.state, i.goal_summary, i.constraints, i.updated_at, {_ROLE}, {_COUNTS}
               FROM core.intents i
              WHERE i.id = %s AND i.owner_id = %s""",
         (intent_id, owner_id),

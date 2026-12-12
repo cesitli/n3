@@ -10,9 +10,10 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app import ratelimit
 from app.agent.flow import FlowError, answer_card, pick_providers, quotes_card
-from app.agent.intents import chat_turn
+from app.agent.intents import chat_turn, next_turn
 from app.agent.jobs import close_job, job_detail, list_jobs
 from app.agent.panel import forget, panel
+from app.agent.split import ROLES, consent_and_create, set_role
 from app.cards.schema import CardAnswer, CardEnvelope
 from app.cards.validate import AnswerInvalid, validate_answers
 from app.config import get_settings
@@ -86,7 +87,7 @@ async def chat(body: ChatIn, me: Me) -> dict:
     except BudgetExceeded as e:
         raise HTTPException(429, str(e)) from e
     return {"intent_id": str(r.intent_id) if r.intent_id else None, "card": _card(r.card),
-            "reply": r.reply, "suggestions": r.suggestions, "notice": r.notice}
+            "reply": r.reply, "suggestions": r.suggestions, "notice": r.notice, "multi": r.multi}
 
 
 @router.post("/v1/cards/answer")
@@ -153,6 +154,58 @@ async def job_close(intent_id: UUID, me: Me) -> dict:
             await close_job(conn, me.owner_id, intent_id)
     except FlowError as e:
         raise _flow_error(e) from e
+    return {"ok": True}
+
+
+@router.post("/v1/jobs/{intent_id}/next")
+async def job_next(intent_id: UUID, me: Me) -> dict:
+    """Henuz karti olmayan is (coklu mesajdan dogan) icin ilk soru kartini uretir."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            cur = await conn.execute(
+                "SELECT * FROM core.intents WHERE id = %s AND owner_id = %s FOR UPDATE", (intent_id, me.owner_id))
+            intent = await cur.fetchone()
+            if not intent or intent["phase"] != "collect" or intent["state"] != "active":
+                raise FlowError("bu iş için yeni soru yok", 409)
+            if (intent["constraints"] or {}).get("current_card_id"):
+                raise FlowError("bu işin bekleyen bir sorusu var", 409)
+            r = await next_turn(conn, me.owner_id, intent["role_edge_id"], intent)
+    except FlowError as e:
+        raise _flow_error(e) from e
+    except BudgetExceeded as e:
+        raise HTTPException(429, str(e)) from e
+    return {"card": _card(r.card), "reply": r.reply}
+
+
+class ConsentIn(_In):
+    category: Literal["health", "council", "association"]
+    role: Literal[tuple(ROLES)]  # type: ignore[valid-type]
+    text: str = Field(min_length=1, max_length=280)
+    consent: Literal[True]  # acik riza (Anayasa 8.1, 15.2)
+
+
+@router.post("/v1/consents")
+async def consent(body: ConsentIn, me: Me) -> dict:
+    """Hassas parca icin acik riza: is olarak kaydedilir, dis modele hic gonderilmez."""
+    async with owner_tx(me.owner_id) as conn:
+        return await consent_and_create(conn, me.owner_id, me.role_edge_id, category=body.category,
+                                        role=body.role, text=body.text)
+
+
+class RoleIn(_In):
+    accept: bool
+
+
+@router.post("/v1/roles/{key}")
+async def role_decide(key: str, body: RoleIn, me: Me) -> dict:
+    """Rol onerisi: 'Bu rol benim' (accept) veya 'Degil' (ret: o roldeki acik isler kapanir)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            await set_role(conn, me.owner_id, key, body.accept)
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from e
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
     return {"ok": True}
 
 
