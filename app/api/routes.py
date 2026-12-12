@@ -18,6 +18,7 @@ from app.db.pool import anon_tx, owner_tx
 from app.identity import Principal, resolve, start_guest
 from app.llm.client import BudgetExceeded
 from app.tools.dilim1 import Contact
+from app.web import NO_STORE_PAGE, page, wants_html
 
 router = APIRouter()
 NO_STORE = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex"}
@@ -130,8 +131,11 @@ async def _peek(token: str) -> CardEnvelope:
 
 
 @router.get("/q/{token}")
-async def link_view(token: str, request: Request, response: Response) -> dict:
-    """Goruntuleme token'i TUKETMEZ (onizleme botlari linki harcayamaz)."""
+async def link_view(token: str, request: Request, response: Response):
+    """Goruntuleme token'i TUKETMEZ (onizleme botlari linki harcayamaz).
+    Tarayicidan acilirsa esnaf sayfasi doner; sayfa ayni adresten JSON'u ceker."""
+    if wants_html(request.headers.get("accept")):
+        return page("esnaf.html", NO_STORE_PAGE)
     ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
     card = await _peek(token)
     response.headers.update(NO_STORE)

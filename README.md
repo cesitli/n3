@@ -22,6 +22,7 @@ Durum: şema PG18.7 + pgvector üzerinde 8/8 duman testi geçti. Dilim 1 API isk
 | `app/tools` | Araç kaydı. Her aracın seviyesi (L0-L3) kodda sabit; L2+ telefon doğrulaması, L3 açık onay ister. Her çağrı `events`'e iz bırakır. |
 | `app/agent` | Akış: mesaj → niyet → kart → onay → rehberden esnaf → magic link + wa.me → teklif → karşılaştırma. |
 | `app/api` | HTTP uçları. |
+| `app/web` | Basit sohbet sayfası (`/`) ve esnafın teklif sayfası (`/q/{token}` tarayıcıda). Düz HTML/CSS/JS, derleme adımı yok. |
 
 ## Uçlar (Dilim 1)
 
@@ -31,7 +32,8 @@ Durum: şema PG18.7 + pgvector üzerinde 8/8 duman testi geçti. Dilim 1 API isk
 | `POST /v1/chat` | `{"message": "..."}` → niyet + ilk kart |
 | `POST /v1/cards/answer` | Kart cevabı → sonraki kart (onay, sonra kişi seçimi) |
 | `POST /v1/intents/{id}/providers` | Rehberden seçilen kişiler → her biri için `wa.me` bağlantısı (göndermeyi kullanıcı yapar) |
-| `GET /q/{token}` | Esnafın teklif kartı (token'ı tüketmez) |
+| `GET /` | Sohbet sayfası (mobil uyumlu) |
+| `GET /q/{token}` | Esnafın teklif kartı (token'ı tüketmez). Tarayıcıdan açılınca sayfa, aksi halde JSON döner. |
 | `POST /q/{token}` | Esnafın teklifi (tek kullanımlık, "doğrulanmamış" etiketli) |
 | `GET /v1/intents/{id}/quotes` | Karşılaştırma kartı |
 
@@ -77,5 +79,6 @@ Not: uçtan uca test `postgres` kullanıcısıyla bağlanır; bu yüzden komutu 
 - Tek soru turu var; Sözleşmeler'deki 4 tura kadar çok turlu akış ve reçeteler sonra.
 - `place_lookup`, `create_hold`, `confirm_booking`, `publish_listing`, `charge_credit` (defter Dilim 2) yok.
 - Hız sınırı süreç içi (tek işçi için). Çok işçide paylaşımlı sınırlayıcı gerekir.
-- Esnaf sayfası şimdilik JSON döner; arayüz (HTML/mobil) ayrı iş.
+- Sohbet sayfasında fotoğraf yükleme yok (yükleme ucu yok); konum şimdilik il listesi.
+- Karşılaştırma kartında teklif seçme ("Seç") henüz akışa bağlı değil; teklifler yalnız gösterilir.
 - `price_signal` şimdilik her zaman "yeterli veri yok" der (Anayasa 17).
