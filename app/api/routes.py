@@ -12,6 +12,7 @@ from app import ratelimit
 from app.agent.flow import FlowError, answer_card, pick_providers, quotes_card
 from app.agent.intents import chat_turn
 from app.agent.jobs import close_job, job_detail, list_jobs
+from app.agent.panel import forget, panel
 from app.cards.schema import CardAnswer, CardEnvelope
 from app.cards.validate import AnswerInvalid, validate_answers
 from app.config import get_settings
@@ -150,6 +151,25 @@ async def job_close(intent_id: UUID, me: Me) -> dict:
     try:
         async with owner_tx(me.owner_id) as conn:
             await close_job(conn, me.owner_id, intent_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+    return {"ok": True}
+
+
+# --- Panel (kullanicinin kendi verisi) -----------------------------------------
+@router.get("/v1/me")
+async def me_panel(me: Me) -> dict:
+    """Kullanici paneli: seviye, roller, is sayilari, hatirlananlar, bugunku model kullanimi (L0)."""
+    async with owner_tx(me.owner_id) as conn:
+        return await panel(conn, me.owner_id, me.role_edge_id, me.verified)
+
+
+@router.delete("/v1/me/memories/{memory_id}")
+async def me_forget(memory_id: UUID, me: Me) -> dict:
+    """Kullanici istedigi hafizayi siler (Anayasa 6.5, 8.4)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            await forget(conn, me.owner_id, memory_id)
     except FlowError as e:
         raise _flow_error(e) from e
     return {"ok": True}

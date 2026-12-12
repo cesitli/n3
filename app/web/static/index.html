@@ -10,7 +10,10 @@
 <body>
 <header class="top">
   <a class="brand" href="#">Çeşitli İlanlar</a>
-  <button type="button" id="to-home" class="link-btn" hidden>İşlerim</button>
+  <span class="top-r">
+    <button type="button" id="to-home" class="link-btn" hidden>İşlerim</button>
+    <button type="button" id="to-panel" class="link-btn" hidden>Panelim</button>
+  </span>
 </header>
 
 <section id="notice" class="notice" hidden>
@@ -22,6 +25,7 @@
   <button type="button" id="notice-go" class="btn primary" disabled>Başla</button>
 </section>
 
+<div class="layout">
 <main id="home" class="view" hidden>
   <h1 class="hero">Ne halletmemi istersin?</h1>
   <p class="lead">Bir cümle yeter. Gerisini ben yürütürüm, yalnız onay gereken yerde sana sorarım.</p>
@@ -49,6 +53,9 @@
     <button type="submit" class="btn primary">Ekle</button>
   </form>
 </main>
+
+<aside id="panel" class="panel" hidden aria-label="Panelim"></aside>
+</div>
 
 <script src="/static/cards.js"></script>
 <script src="/static/chat.js"></script>
