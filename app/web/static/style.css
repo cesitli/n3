@@ -61,6 +61,7 @@ body {
 .step.s-now { color: var(--ink); font-weight: 600; }
 .step.s-now .dot { border-color: var(--brand); animation: pulse 1.6s ease-in-out infinite; }
 @keyframes pulse { 50% { box-shadow: 0 0 0 5px rgba(18, 64, 224, .18); } }
+.link-btn.close { align-self: flex-start; font-size: 14px; text-decoration: underline; }
 .muted { color: var(--muted); margin: 0; font-size: 15px; }
 .now { display: flex; flex-direction: column; gap: 12px; }
 .add { position: sticky; bottom: 0; display: flex; gap: 8px; padding: 8px 0 calc(8px + env(safe-area-inset-bottom)); background: var(--bg); }

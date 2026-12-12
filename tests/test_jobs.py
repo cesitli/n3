@@ -33,3 +33,19 @@ def test_known_answers_then_model_facts_as_proposals():
     assert [x["label"] for x in k] == ["Oda sayısı", "semt"]  # bos cevap, tekrar ve bool atlanir
     assert k[0]["shared"] is True and k[0]["source"] == "answer"
     assert k[1]["shared"] is False and k[1]["source"] == "understood"  # modelin anladigi karsi tarafa gitmez
+
+
+def test_title_is_users_own_sentence():
+    from app.agent.jobs import job_title
+    assert job_title({"first_message": "arabamı satmak istiyorum"}, "Kullanıcı arabasını satmak istiyor") == "Arabamı satmak istiyorum"
+    assert job_title({"first_message": "ikinci el buzdolabı"}, "x") == "İkinci el buzdolabı"
+    assert job_title({}, "Ev boyası") == "Ev boyası"
+    assert len(job_title({"first_message": "kelime " * 30}, "")) <= 60
+
+
+def test_greeting_prefilter():
+    from app.agent.intents import is_greeting
+    for t in ["merhaba", "Selam!", "MERHABA", "iyi günler hocam", "selamün aleyküm", "Günaydın, nasılsın?"]:
+        assert is_greeting(t), t
+    for t in ["merhaba, musluğum damlatıyor", "selam araba satmak istiyorum", "boya", ""]:
+        assert not is_greeting(t), t

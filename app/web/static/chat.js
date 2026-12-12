@@ -228,7 +228,25 @@
         : el("p", { class: "muted", text: "Söylediklerin burada birikecek." }),
       el("h2", { class: "plan-h", text: "Planım" }),
       el("ol", { class: "plan" }, steps),
+      closeButton(d.intent_id),
     );
+  }
+
+  /* İki adımlı kapatma: ilk dokunuş sorar, ikincisi kapatır. */
+  function closeButton(id) {
+    let armed = false;
+    const b = el("button", { type: "button", class: "link-btn close", text: "Bu işi kapat", onclick: async () => {
+      if (!armed) { armed = true; b.textContent = "Emin misin? Kapatmak için tekrar dokun"; return; }
+      b.disabled = true;
+      try {
+        await api("POST", `/v1/jobs/${encodeURIComponent(id)}/close`, {});
+        location.hash = "";
+      } catch (e) {
+        b.disabled = false;
+        $("now").prepend(say(e.message, "err"));
+      }
+    } });
+    return b;
   }
 
   function trackPanel(d) {

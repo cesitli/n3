@@ -32,8 +32,9 @@ class Settings(BaseSettings):
     deepseek_price_in_per_m: float = 0.0
     deepseek_price_out_per_m: float = 0.0
 
-    # Butce (Anayasa 9, 15.1): misafir icin gunluk model cagrisi siniri
-    guest_daily_llm_calls: int = 30
+    # Butce (Anayasa 9, 15.1): kullanici basina son 24 saatteki model cagrisi siniri.
+    # Bir sohbet turu 1 cagri (gecersiz cikti olursa 2). Deneme yaparken .env'de artirin.
+    guest_daily_llm_calls: int = 60
 
     # Hiz siniri (surec ici; cok surecli kurulumda paylasimli sinirlayici gerekir)
     rate_guest_per_min: int = 5

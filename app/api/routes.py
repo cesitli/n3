@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app import ratelimit
 from app.agent.flow import FlowError, answer_card, pick_providers, quotes_card
 from app.agent.intents import chat_turn
-from app.agent.jobs import job_detail, list_jobs
+from app.agent.jobs import close_job, job_detail, list_jobs
 from app.cards.schema import CardAnswer, CardEnvelope
 from app.cards.validate import AnswerInvalid, validate_answers
 from app.config import get_settings
@@ -142,6 +142,17 @@ async def job(intent_id: UUID, me: Me) -> dict:
             return await job_detail(conn, me.owner_id, intent_id)
     except FlowError as e:
         raise _flow_error(e) from e
+
+
+@router.post("/v1/jobs/{intent_id}/close")
+async def job_close(intent_id: UUID, me: Me) -> dict:
+    """Isi kapatir; acik teklif baglantilari gecersiz olur. Kayitlar silinmez."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            await close_job(conn, me.owner_id, intent_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+    return {"ok": True}
 
 
 # --- Magic link (saglayici yuzu) ---------------------------------------------

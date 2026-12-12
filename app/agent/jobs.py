@@ -86,12 +86,46 @@ def _known(constraints: dict) -> list[dict]:
     return out
 
 
+def job_title(constraints: dict, goal_summary: str) -> str:
+    """Kullaniciya gorunen baslik: kullanicinin kendi cumlesi (maskelenmis), modelin ic ozeti degil."""
+    t = " ".join(str(constraints.get("first_message") or goal_summary or "").split())
+    if len(t) > 60:
+        t = t[:59].rsplit(" ", 1)[0] + "…"
+    if not t:
+        return "İsimsiz iş"
+    first = "İ" if t[0] == "i" else ("I" if t[0] == "ı" else t[0].upper())
+    return first + t[1:]
+
+
+async def close_job(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> None:
+    """Isi kapatir (kullanici eylemi, geri alinamaz ama veri silinmez). Acik baglantilar iptal edilir."""
+    cur = await conn.execute(
+        """UPDATE core.intents SET state = 'cancelled'
+            WHERE id = %s AND owner_id = %s AND state NOT IN ('closed','failed','expired','cancelled')
+           RETURNING id""",
+        (intent_id, owner_id),
+    )
+    if not await cur.fetchone():
+        raise FlowError("iş bulunamadı", 404)
+    await conn.execute(
+        """UPDATE core.auth_tokens SET revoked_at = now()
+            WHERE owner_id = %s AND intent_id = %s AND token_type = 'magic_link'
+              AND used_at IS NULL AND revoked_at IS NULL""",
+        (owner_id, intent_id),
+    )
+    await conn.execute(
+        """INSERT INTO core.events (owner_id, intent_id, actor_kind, channel, direction, kind, payload)
+           VALUES (%s,%s,'user','app','inbound','intent_cancelled','{}'::jsonb)""",
+        (owner_id, intent_id),
+    )
+
+
 def _summary_row(r: dict) -> dict:
     cons = r["constraints"] or {}
     route = cons.get("route") or r["kind"]
     links, quotes = int(r["links"]), int(r["quotes"])
     steps = plan_steps(r["phase"], links, quotes, journey_for(route).key)
-    return {"intent_id": str(r["id"]), "title": r["goal_summary"][:200], "phase": r["phase"],
+    return {"intent_id": str(r["id"]), "title": job_title(cons, r["goal_summary"]), "phase": r["phase"],
             "status": status_line(r["phase"], links, quotes), "progress": _progress(steps),
             "links": links, "quotes": quotes, "updated_at": r["updated_at"].isoformat()}
 
