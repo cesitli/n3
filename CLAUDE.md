@@ -15,10 +15,11 @@ Temel ilkeler
 Teknik
 - Python, FastAPI, psycopg 3 (async), Pydantic. PostgreSQL 18+ (19 olabilir), pgvector, pg_trgm.
 - LLM tek soyutlama katmanından; ilk sağlayıcı DeepSeek; her çağrı llm_calls'a yazılır.
-- Şema: db/migrations/001_core.sql. Test: db/tests/002_smoke_test.sql (PG16'da yedek uuidv7 ve vektörsüz kopyayla 8/8 geçti; PG18+/pgvector ile henüz denenmedi).
+- Şema: db/migrations/001_core.sql. Test: db/tests/002_smoke_test.sql (PG18.7 + pgvector üzerinde 8/8 geçti).
+- API testleri: `pytest tests` (uçtan uca test için N3_TEST_ADMIN_URL gerekir, bkz. README).
 
 Sıradaki iş (Dilim 1)
 misafir oturumu → sohbet mesajı → niyet çıkarımı → dinamik kart → rehberden esnaf seç → magic link → teklif → karşılaştırma kartı.
-Önerilen yapı: app/db, app/cards, app/llm, app/tools, app/agent.
+İskelet: app/db, app/cards, app/llm, app/tools, app/agent, app/api (ilk PR). Eksikler README "Bilinçli eksikler" bölümünde.
 
 Bekleyen: Anayasa §17 sonundaki üç açık madde §12'ye taşınacak.

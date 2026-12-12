@@ -1,0 +1,48 @@
+"""Uygulama ayarlari (ortam degiskenleri, N3_ onekiyle)."""
+from functools import lru_cache
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="N3_", env_file=".env", extra="ignore")
+
+    database_url: str = "postgresql://n3_api@127.0.0.1:5436/n3_dev"
+    db_pool_min: int = 1
+    db_pool_max: int = 10
+
+    hmac_key: str = Field(default="", description="Telefon HMAC anahtari")
+    public_base_url: str = "http://127.0.0.1:8000"
+    cookie_secure: bool = True
+    session_cookie: str = "n3_oturum"
+
+    # Kimlik / sureler (Anayasa 15.1, 14.3)
+    guest_ttl_days: int = 30
+    intent_ttl_days: int = 14
+    magic_link_ttl_hours: int = 72
+    card_ttl_hours: int = 24
+
+    # LLM (Anayasa 16.7: saglayici degisimi yapilandirmadir)
+    llm_provider: str = "fake"  # fake | deepseek
+    llm_timeout_s: float = 30.0
+    deepseek_api_key: str = ""
+    deepseek_base_url: str = "https://api.deepseek.com"
+    deepseek_model: str = "deepseek-chat"
+    deepseek_price_in_per_m: float = 0.0
+    deepseek_price_out_per_m: float = 0.0
+
+    # Butce (Anayasa 9, 15.1): misafir icin gunluk model cagrisi siniri
+    guest_daily_llm_calls: int = 30
+
+    # Hiz siniri (surec ici; cok surecli kurulumda paylasimli sinirlayici gerekir)
+    rate_guest_per_min: int = 5
+    rate_link_per_min: int = 20
+    rate_chat_per_min: int = 20
+
+    dev_allow_unverified_l2: bool = False
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

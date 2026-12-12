@@ -1,15 +1,81 @@
 # N3 (cesitliilanlar.com)
 
-Sohbet-öncelikli, dinamik, LLM destekli platform. Başlangıç: PostgreSQL 18 + pgvector.
+Sohbet-öncelikli, dinamik, LLM destekli platform. PostgreSQL 18 + pgvector, Python + FastAPI.
 
-- docs/N3-Anayasa-v1.md      : ilkeler, güvenlik, para, KVKK
-- docs/N3-Sozlesmeler-v1.md  : kart (UI) sözleşmesi, araç kayıt defteri
-- db/migrations/001_core.sql : çekirdek şema (süper kullanıcıyla çalıştırın)
-- db/tests/002_smoke_test.sql: duman testi (ROLLBACK, veri bırakmaz)
+- `docs/N3-Anayasa-v1.md`      : ilkeler, güvenlik, para, KVKK
+- `docs/N3-Sozlesmeler-v1.md`  : kart (UI) sözleşmesi, araç kayıt defteri
+- `db/migrations/001_core.sql` : çekirdek şema (süper kullanıcıyla çalıştırın)
+- `db/tests/002_smoke_test.sql`: duman testi (ROLLBACK, veri bırakmaz)
+- `db/roles/create_api_login.sql`: uygulamanın bağlanacağı `n3_api` giriş rolü
+- `app/` : Dilim 1 API iskeleti (aşağıda)
+- `tests/`: birim ve uçtan uca testler
 
-Çalıştırma:
-    createdb n3_v2
-    psql -d n3_v2 -f db/migrations/001_core.sql
-    psql -d n3_v2 -f db/tests/002_smoke_test.sql
+Durum: şema PG18.7 + pgvector üzerinde 8/8 duman testi geçti. Dilim 1 API iskeleti 21 testle doğrulandı.
 
-Durum: şema PG16'da yedek uuidv7 ve vektörsüz kopyayla test edildi (8/8 geçti); PG18+pgvector ile henüz denenmedi.
+## Kod yapısı
+
+| Klasör | Ne yapar |
+|---|---|
+| `app/db` | Bağlantı havuzu. Her istek kendi işleminde `set_config('app.owner_id', ..., true)` yapar (RLS, PgBouncer uyumlu). |
+| `app/cards` | CardEnvelope + 15 bileşen şeması, doğrulama, yedek kart, cevap doğrulama, çekirdek kartları (onay, kişi seçimi, esnaf kartı, karşılaştırma). |
+| `app/llm` | Tek LLM katmanı. `fake` (internetsiz, kural tabanlı) ve `deepseek`. Her çağrı `llm_calls`'a yazılır; iletişim bilgisi maskelenir; özel nitelikli veri dış modele gitmez. |
+| `app/tools` | Araç kaydı. Her aracın seviyesi (L0-L3) kodda sabit; L2+ telefon doğrulaması, L3 açık onay ister. Her çağrı `events`'e iz bırakır. |
+| `app/agent` | Akış: mesaj → niyet → kart → onay → rehberden esnaf → magic link + wa.me → teklif → karşılaştırma. |
+| `app/api` | HTTP uçları. |
+
+## Uçlar (Dilim 1)
+
+| Uç | Açıklama |
+|---|---|
+| `POST /v1/session/guest` | Misafir oturumu. Gövde: `{"privacy_notice_ack": true, "notice_version": "v1"}`. httpOnly çerez döner. |
+| `POST /v1/chat` | `{"message": "..."}` → niyet + ilk kart |
+| `POST /v1/cards/answer` | Kart cevabı → sonraki kart (onay, sonra kişi seçimi) |
+| `POST /v1/intents/{id}/providers` | Rehberden seçilen kişiler → her biri için `wa.me` bağlantısı (göndermeyi kullanıcı yapar) |
+| `GET /q/{token}` | Esnafın teklif kartı (token'ı tüketmez) |
+| `POST /q/{token}` | Esnafın teklifi (tek kullanımlık, "doğrulanmamış" etiketli) |
+| `GET /v1/intents/{id}/quotes` | Karşılaştırma kartı |
+
+## Sunucuda çalıştırma
+
+```bash
+# 1) Kodu al
+cd /home/cesitliilanlar.com
+git clone https://github.com/cesitli/n3.git   # ilk kez; sonra: cd n3 && git pull
+cd n3
+
+# 2) Uygulama rolü (bir kez). Şifreyi kendiniz seçin.
+sudo -u postgres psql -p 5436 -d n3_dev -v api_password='GUCLU_SIFRE' -f db/roles/create_api_login.sql
+
+# 3) Python ortamı
+python3 -m venv .venv
+. .venv/bin/activate
+pip install -e '.[dev]'
+
+# 4) Ayarlar
+cp .env.example .env
+nano .env     # N3_DATABASE_URL içindeki şifre, N3_HMAC_KEY vb.
+
+# 5) Çalıştır (yalnızca yerelden erişilir)
+uvicorn app.main:app --host 127.0.0.1 --port 8000
+# Deneme: curl http://127.0.0.1:8000/health
+```
+
+## Testler
+
+```bash
+pytest tests/test_cards.py tests/test_redact.py        # veritabanı gerekmez
+# Uçtan uca (ayrı bir test veritabanı önerilir):
+sudo -u postgres createdb -p 5436 n3_test
+sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/001_core.sql
+N3_TEST_ADMIN_URL='postgresql://postgres@/n3_test?host=/var/run/postgresql&port=5436' pytest tests
+```
+Not: uçtan uca test `postgres` kullanıcısıyla bağlanır; bu yüzden komutu `sudo -u postgres` ile ya da `postgres` rolüne şifre vererek çalıştırın.
+
+## Bilinçli eksikler (sonraki adımlar)
+
+- Telefon doğrulaması (SMS OTP) yok. Bu yüzden L2 araçları (magic link üretme) canlıda kapalıdır; geliştirmede `N3_DEV_ALLOW_UNVERIFIED_L2=true` ile açılır.
+- Tek soru turu var; Sözleşmeler'deki 4 tura kadar çok turlu akış ve reçeteler sonra.
+- `place_lookup`, `create_hold`, `confirm_booking`, `publish_listing`, `charge_credit` (defter Dilim 2) yok.
+- Hız sınırı süreç içi (tek işçi için). Çok işçide paylaşımlı sınırlayıcı gerekir.
+- Esnaf sayfası şimdilik JSON döner; arayüz (HTML/mobil) ayrı iş.
+- `price_signal` şimdilik her zaman "yeterli veri yok" der (Anayasa 17).
