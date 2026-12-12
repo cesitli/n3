@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from app.agent import prompts
 from app.agent.journeys import CHAT_ONLY, KINDS, journey_for
+from app.agent.local_cards import LOCAL_REPLY, local_draft
 from app.agent.split import is_multi, split_message
 from app.cards import core_cards
 from app.cards.schema import CardEnvelope, ModelCardDraft, Provenance, _check_text
@@ -189,7 +190,12 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
             draft = turn.draft
             prov = Provenance(source="model", model=get_provider().name, prompt_version=prompts.CONVERSE_VERSION)
         else:
-            draft, prov = fallback_draft(), Provenance(source="fallback")
+            if c.get("sensitive_flag") and rounds == 0:
+                # Riza verilmis hassas is: konu yerelde taninir, model kullanilmaz (Anayasa 8.2)
+                draft, prov = local_draft(c.get("first_message") or goal), Provenance(source="core")
+                reply = reply or LOCAL_REPLY
+            else:
+                draft, prov = fallback_draft(), Provenance(source="fallback")
             reply = reply or FALLBACK_REPLY
             log.warning("yedek kart gosterildi (niyet=%s)", intent_id)
         card = build_envelope(draft, intent_id=intent_id, audience="requester", role_scope="personal",

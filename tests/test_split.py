@@ -30,3 +30,14 @@ def test_sensitive_categories_without_false_positives():
     for t in ["yarın akşam arkadaşlarla takılacağız", "yapılacak yol için etüd", "oğluma bir telefon alacağım",
               "personel eksiğimiz var"]:
         assert sensitive_category(t) is None, t
+
+
+def test_local_cards_for_sensitive_topics():
+    from app.agent.local_cards import local_draft
+    d = local_draft("kızımın dişleri ile ilgili bir durum var")
+    assert d.title.startswith("Diş kliniği")
+    labels = [o.label for c in d.components if c.id == "need" for o in c.options]
+    assert "Tel (ortodonti)" in labels
+    assert local_draft("meclis üyesi olarak belgeleri incelemem").title == "Bu iş için birkaç soru"
+    assert local_draft("dernek için yardım organizasyonu").title.startswith("Organizasyon")
+    assert local_draft("başım ağrıyor").title.startswith("Doğru yere")
