@@ -86,12 +86,12 @@ def contact_pick_card(intent_id: UUID, role_scope: str, ttl: timedelta,
     return _env(
         intent_id, "requester", role_scope, ttl,
         title=j.pick_title,
-        subtitle="Rehberinizden tek tek seçin. Rehberiniz toplu okunmaz.",
+        subtitle="İstersen tanıdıklarına da sorabilirsin: rehberinden tek tek seç. Rehberin toplu okunmaz.",
         components=[
-            {"type": "contact_pick", "id": "contacts", "label": "Kişi seçin", "required": True,
+            {"type": "contact_pick", "id": "contacts", "label": "Rehberden kişi (isteğe bağlı)", "required": False,
              "max_contacts": 5, "purpose": j.pick_purpose},
         ],
-        actions=[{"id": "submit", "kind": "submit", "label": "Bağlantıları hazırla"}],
+        actions=[{"id": "submit", "kind": "submit", "label": "Seçtiklerime bağlantı hazırla"}],
     )
 
 

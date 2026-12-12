@@ -332,7 +332,7 @@
             else if (primary && p.c.required) return fail(`"${p.c.label}" için bir seçim yapın (ya da Bilmiyorum / Geç).`);
           }
           if (contacts !== null && primary) {
-            if (!contacts.length) return fail("En az bir kişi seçin.");
+            if (!contacts.length) return fail("Rehberden kimseyi eklemedin. İstersen platformdaki önerileri kullan ya da talebini görünür yap.");
             if (contacts.some((x) => !x.name || !x.phone)) return fail("Her kişi için ad ve telefon gerekli.");
           }
           busy = true;

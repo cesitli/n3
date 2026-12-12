@@ -147,6 +147,10 @@
         ...(p.recent || []).map((r) => el("a", { class: "plink", href: "#is-" + r.intent_id }, [
           el("span", { text: r.title }), el("span", { class: "muted small", text: r.status })])),
       ]),
+      ...((p.interests || []).length ? [section("Kayıtlarına ilgi", p.interests.map((x) => el("a", {
+        class: "plink", href: x.intent_id ? "#is-" + x.intent_id : "#panelim" }, [
+        el("span", { text: x.listing_title || "Görünür kaydın" }),
+        el("span", { class: "muted small", text: x.note ? "“" + x.note + "”" : "Biri ilgilendi" })])))] : []),
       section("Hatırladıklarım", mem.length ? [el("ul", { class: "mems" }, mem)]
         : [el("p", { class: "muted small", text: "Henüz bir şey hatırlamıyorum. Hatırladığım her şey burada görünür; istediğini silebilirsin." })]),
       section("Bugünkü kullanım", [
@@ -351,6 +355,124 @@
       now.append(trackPanel(d));
       startPoll(d);
     }
+    if (d.phase === "pick_providers" || d.phase === "awaiting_quotes") loadMatch(d);
+  }
+
+  /* ---------- Kimlere soralım: platform önerileri + rızayla görünürlük + gelen ilgiler ---------- */
+  async function loadMatch(d) {
+    const id = d.intent_id;
+    const slot = el("div", { class: "match" }, [working("Platformda uygun kişilere bakıyorum…")]);
+    // Önce platform, sonra rehber (rehber isteğe bağlı)
+    if (d.phase === "pick_providers") $("now").prepend(slot); else $("now").append(slot);
+    let m;
+    try { m = await api("GET", `/v1/jobs/${encodeURIComponent(id)}/match`); }
+    catch (e) { slot.replaceChildren(say(e.message, "err")); return; }
+    if (id !== current) return;
+    slot.replaceChildren(...[interestsBox(m.interests), suggestBox(m.suggestions, id), visibilityBox(m.visibility, d)].filter(Boolean));
+  }
+
+  function fieldList(fields) {
+    return (fields || []).length ? el("ul", { class: "flist" }, fields.map((f) => el("li", {}, [
+      el("span", { class: "k", text: f.label }), el("span", { text: f.value })]))) : null;
+  }
+
+  function interestsBox(list) {
+    if (!(list || []).length) return null;
+    return el("div", { class: "card group hot" }, [
+      el("h3", { text: list.length === 1 ? "Biri ilgilendi" : `${list.length} kişi ilgilendi` }),
+      ...list.map((x) => {
+        const wa = typeof x.phone === "string" && /^\+905\d{9}$/.test(x.phone) ? "https://wa.me/" + x.phone.slice(1) : null;
+        return el("div", { class: "sugg" }, [
+          x.from && x.from.title ? el("b", { text: x.from.title }) : el("b", { text: "Bir kullanıcı" }),
+          x.from && x.from.role_label ? el("span", { class: "muted small", text: x.from.role_label }) : null,
+          fieldList(x.from && x.from.fields),
+          x.note ? el("span", { text: "“" + x.note + "”" }) : null,
+          wa ? el("a", { class: "btn wa", href: wa, target: "_blank", rel: "noopener noreferrer", text: "WhatsApp'tan dön" }) : null,
+        ]);
+      }),
+      el("p", { class: "muted small", text: "Numarayı ilgilenen kişi kendisi bıraktı. Dönmek senin kararın." }),
+    ]);
+  }
+
+  function suggestBox(list, intentId) {
+    const head = el("h3", { text: "Platformda uygun kişiler" });
+    if (!(list || []).length) return el("div", { class: "card group" }, [head,
+      el("p", { class: "muted small", text: "Şu an bu konuda görünür bir kayıt yok. Talebini görünür yaparsan ilgilenenler sana ulaşır." })]);
+    return el("div", { class: "card group" }, [head, ...list.map((x) => {
+      const box = el("div", { class: "sugg" }, [
+        el("span", { class: "rhead" }, [el("b", { text: x.title }),
+          el("span", { class: "tag" + (x.match ? " shared" : ""), text: x.side === "supply" ? "Sunuyor" : "Arıyor" })]),
+        el("span", { class: "muted small", text: [x.role_label, x.age_days ? x.age_days + " gün önce" : "bugün"].filter(Boolean).join(" · ") }),
+        fieldList(x.fields),
+      ]);
+      if (x.interested) box.append(el("span", { class: "muted small", text: "İlgilendiğini bildirdin." }));
+      else box.append(el("button", { type: "button", class: "btn", text: "İlgileniyorum", onclick: (ev) => {
+        ev.target.remove(); box.append(interestForm(x, intentId, box));
+      } }));
+      return box;
+    })]);
+  }
+
+  function interestForm(x, intentId, box) {
+    const phone = el("input", { type: "tel", maxlength: 24, placeholder: "05xx xxx xx xx", "aria-label": "Telefonun", autocomplete: "tel" });
+    const note = el("input", { type: "text", maxlength: 280, placeholder: "Kısa not (isteğe bağlı)", "aria-label": "Not" });
+    const ok = el("input", { type: "checkbox" });
+    const go = el("button", { type: "button", class: "btn primary", text: "Bildir", onclick: async () => {
+      if (!ok.checked) return form.append(say("Numaranın paylaşılmasını onaylaman gerekiyor.", "err"));
+      go.disabled = true;
+      try {
+        const r = await api("POST", `/v1/listings/${encodeURIComponent(x.listing_id)}/interest`,
+          { phone: phone.value.trim(), note: note.value.trim(), intent_id: intentId, consent: true });
+        box.replaceChildren(el("b", { text: x.title }), el("span", { class: "muted small",
+          text: r.duplicate ? "Bunu daha önce bildirmiştin." : "Bildirdim. Kayıt sahibi isterse WhatsApp'tan sana döner." }));
+      } catch (e) { go.disabled = false; form.append(say(e.message, "err")); }
+    } });
+    const form = el("div", { class: "iform" }, [phone, note,
+      el("label", { class: "check small" }, [ok, document.createTextNode(" Numaram ve notum yalnız bu kaydın sahibine gösterilsin.")]),
+      go]);
+    return form;
+  }
+
+  function visibilityBox(v, d) {
+    const box = el("div", { class: "card group" }, [el("h3", { text: "Talebini görünür yap" })]);
+    if (v.blocked) { box.append(el("p", { class: "muted small", text: v.blocked })); return box; }
+    const pv = v.preview || {};
+    const shown = el("div", { class: "sugg preview" }, [
+      el("span", { class: "rhead" }, [el("b", { text: pv.title }),
+        el("span", { class: "tag", text: pv.side === "supply" ? "Sunuyor" : "Arıyor" })]),
+      el("span", { class: "muted small", text: pv.role_label }),
+      fieldList(pv.fields),
+    ]);
+    const post = async (body, btn) => {
+      btn.disabled = true;
+      try { await api("POST", `/v1/jobs/${encodeURIComponent(d.intent_id)}/visibility`, body); refresh(); }
+      catch (e) { btn.disabled = false; box.append(say(e.message, "err")); }
+    };
+    if (v.on) {
+      const until = v.until ? new Date(v.until).toLocaleDateString("tr-TR", { day: "numeric", month: "long" }) : "";
+      box.append(el("p", { class: "small", text: `Görünür${until ? " · " + until + " tarihine kadar" : ""}. İlgilenenler buraya düşer.` }), shown);
+      const off = el("button", { type: "button", class: "btn", text: "Görünürlüğü kapat", onclick: () => post({ on: false }, off) });
+      box.append(el("div", { class: "actions" }, [off]));
+      return box;
+    }
+    box.append(el("p", { class: "small", text: "Aynı konuyla ilgilenen kullanıcılar şunu görür:" }), shown);
+    if (v.terms_needed) {
+      const ok = el("input", { type: "checkbox" });
+      const go = el("button", { type: "button", class: "btn primary", text: "Görünür yap", onclick: () => {
+        if (!ok.checked) return box.append(say("Önce şartları onaylaman gerekiyor.", "err"));
+        post({ on: true, accept_terms: true }, go);
+      } });
+      box.append(
+        el("b", { class: "small", text: `“${v.role_label}” rolün için şartlar (bir kez onaylarsın)` }),
+        el("ul", { class: "terms small" }, (v.terms || []).map((t) => el("li", { text: t }))),
+        el("label", { class: "check small" }, [ok, document.createTextNode(" Şartları okudum, onaylıyorum.")]),
+        el("div", { class: "actions" }, [go]));
+    } else {
+      const go = el("button", { type: "button", class: "btn primary", text: "Görünür yap", onclick: () => post({ on: true }, go) });
+      box.append(el("p", { class: "muted small", text: `“${v.role_label}” rolün için şartları daha önce onayladın.` }),
+        el("div", { class: "actions" }, [go]));
+    }
+    return box;
   }
 
   function paintJobCard(d) {

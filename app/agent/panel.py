@@ -12,6 +12,7 @@ from psycopg import AsyncConnection
 
 from app.agent.flow import FlowError
 from app.agent.jobs import list_jobs
+from app.agent.match import received
 from app.agent.roles import user_roles
 from app.config import get_settings
 
@@ -110,6 +111,7 @@ async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
         "jobs": counts,
         "recent": [{"intent_id": j["intent_id"], "title": j["title"], "status": j["status"]} for j in jobs[:5]],
         "memories": memories,
+        "interests": await received(conn, owner_id, limit=10),  # kayitlarina gelen "ilgileniyorum"lar
         "usage": {"used": used, "limit": get_settings().guest_daily_llm_calls},
     }
 

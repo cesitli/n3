@@ -354,3 +354,83 @@ async def test_single_sensitive_message_needs_consent(client):
     iid = r.json()["intent_id"]
     r = await cl.post(f"/v1/jobs/{iid}/next", json={})
     assert r.status_code == 200 and r.json()["card"], r.text
+
+
+async def _to_pick(cl, message):
+    r = await cl.post("/v1/chat", json={"message": message})
+    b = r.json()
+    iid, card = b["intent_id"], b["card"]
+    r = await cl.post("/v1/cards/answer", json={"card_id": card["card_id"], "answers": {
+        "urgency": {"value": "this_week"}, "area": {"value": {"area_id": "Samsun", "radius": 25}}}})
+    conf = r.json()["card"]
+    r = await cl.post("/v1/cards/answer", json={"card_id": conf["card_id"], "action": "confirm",
+                                                 "answers": {"ok": {"value": True}}})
+    assert r.status_code == 200, r.text
+    return iid
+
+
+async def test_visibility_suggestions_and_interest(client):
+    """13.11: sartlar onaylaninca gorunur; baska kullanici onerilerde gorur, numarasini yalniz sahibine birakir."""
+    from app.main import app
+    seller = await _guest(client)
+    sid = await _to_pick(seller, "Arabamı satmak istiyorum")
+    m = (await seller.get(f"/v1/jobs/{sid}/match")).json()
+    v = m["visibility"]
+    assert not v["on"] and v["terms_needed"] and v["blocked"] is None and v["preview"]["side"] == "supply"
+    assert (await seller.post(f"/v1/jobs/{sid}/visibility", json={"on": True})).status_code == 412
+    r = await seller.post(f"/v1/jobs/{sid}/visibility", json={"on": True, "accept_terms": True})
+    assert r.status_code == 200 and r.json()["on"], r.text
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://test") as buyer:
+        await _guest(buyer)
+        bid = (await buyer.post("/v1/chat", json={"message": "araba almak istiyorum"})).json()["intent_id"]
+        m = (await buyer.get(f"/v1/jobs/{bid}/match")).json()
+        assert m["visibility"]["blocked"]  # ozet onaylanmadan gorunur yapilamaz
+        s = next(x for x in m["suggestions"] if x["title"] == "Arabamı satmak istiyorum")
+        assert s["side"] == "supply" and s["match"] and not s["interested"]
+        assert "owner" not in str(m) and "+90" not in str(m)
+        lid = s["listing_id"]
+        tid = (await buyer.post("/v1/chat", json={"message": "telefon almak istiyorum"})).json()["intent_id"]
+        other = (await buyer.get(f"/v1/jobs/{tid}/match")).json()["suggestions"]
+        assert all(x["listing_id"] != lid for x in other)  # alakasiz konu onerilmez
+        r = await buyer.post(f"/v1/listings/{lid}/interest", json={"phone": "0532 111 22 33", "note": "Nakit alırım",
+                                                                  "intent_id": bid, "consent": True})
+        assert r.status_code == 200 and r.json()["duplicate"] is False, r.text
+        r = await buyer.post(f"/v1/listings/{lid}/interest", json={"phone": "05321112233", "consent": True})
+        assert r.json()["duplicate"] is True
+        m = (await buyer.get(f"/v1/jobs/{bid}/match")).json()
+        assert next(x for x in m["suggestions"] if x["listing_id"] == lid)["interested"]
+
+        got = (await seller.get(f"/v1/jobs/{sid}/match")).json()["interests"]
+        assert got[0]["phone"] == "+905321112233" and got[0]["note"] == "Nakit alırım"
+        assert got[0]["from"]["title"] == "araba almak istiyorum"
+        assert (await seller.get("/v1/me")).json()["interests"][0]["listing_title"] == "Arabamı satmak istiyorum"
+        # kendi kaydina ilgi bildirilemez
+        assert (await seller.post(f"/v1/listings/{lid}/interest",
+                                  json={"phone": "05321112233", "consent": True})).status_code == 404
+
+        # kapatinca kaybolur
+        assert (await seller.post(f"/v1/jobs/{sid}/visibility", json={"on": False})).json() == {"on": False}
+        m = (await buyer.get(f"/v1/jobs/{bid}/match")).json()
+        assert all(x["listing_id"] != lid for x in m["suggestions"])
+        r = await buyer.post(f"/v1/listings/{lid}/interest", json={"phone": "05329998877", "consent": True})
+        assert r.status_code == 404
+
+    # sartlar rol icin bir kez: ikinci kez onaysiz acilir; is kapaninca gorunurluk kalkar
+    r = await seller.post(f"/v1/jobs/{sid}/visibility", json={"on": True})
+    assert r.status_code == 200, r.text
+    assert (await seller.post(f"/v1/jobs/{sid}/close", json={})).status_code == 200
+    with psycopg.connect(ADMIN) as c:
+        st = c.execute("SELECT status FROM core.nodes WHERE id = %s", (lid,)).fetchone()[0]
+    assert st == "archived"
+
+
+async def test_sensitive_job_cannot_be_visible(client):
+    cl = await _guest(client)
+    r = await cl.post("/v1/consents", json={"category": "health", "role": "Ebeveyn", "consent": True,
+                                            "text": "kızımın dişleri için klinik"})
+    iid = r.json()["intent_id"]
+    m = (await cl.get(f"/v1/jobs/{iid}/match")).json()
+    assert "özel nitelikli" in m["visibility"]["blocked"]
+    r = await cl.post(f"/v1/jobs/{iid}/visibility", json={"on": True, "accept_terms": True})
+    assert r.status_code == 409

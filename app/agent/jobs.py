@@ -53,7 +53,7 @@ def plan_steps(phase: str | None, links: int, quotes: int, route: str) -> list[d
         ("İsteğini anladım", True, False),
         ("Eksik bilgileri tamamlayalım", at > 0, at == 0),
         ("Özeti onayla", at > 1, at == 1),
-        (f"Rehberinden seçtiğin {who} teklif bağlantısı", links > 0, at == 2),
+        (f"Platformdaki veya rehberindeki {who} teklif iste", links > 0, at == 2),
         ("Gelen teklifleri karşılaştır", False, links > 0),
     ]
     out = [{"label": label, "status": "done" if done else ("now" if now else "next")}
@@ -126,6 +126,9 @@ async def close_job(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> N
               AND used_at IS NULL AND revoked_at IS NULL""",
         (owner_id, intent_id),
     )
+    from app.agent.match import archive_for_intent  # dongusel ice aktarmayi onler
+
+    await archive_for_intent(conn, owner_id, intent_id)  # gorunurluk de kalkar (13.11)
     await conn.execute(
         """INSERT INTO core.events (owner_id, intent_id, actor_kind, channel, direction, kind, payload)
            VALUES (%s,%s,'user','app','inbound','intent_cancelled','{}'::jsonb)""",
