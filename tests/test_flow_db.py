@@ -307,10 +307,10 @@ async def test_multi_intent_message(client):
     cats = {p["category"] for p in m["pending"]}
     assert {"health", "council", "association"} <= cats
     roles = {x["key"]: x["status"] for x in m["roles"]}
-    assert roles.get("personal") == "active" and roles.get("business") == "proposed"
-    assert roles.get("council") == "needs_consent"
-    assert roles.get("parent") == "proposed" and roles.get("spouse") == "proposed"
-    assert next(p for p in m["pending"] if p["category"] == "health")["role"] == "parent"
+    # fake saglayici split'e cevap vermez: kural yolu rol ADI onerir, roller dinamik dugumlerdir
+    assert roles.get("isletme") == "proposed" and roles.get("es") == "proposed"
+    assert roles.get("meclis_uyeligi") == "needs_consent"
+    assert next(p for p in m["pending"] if p["category"] == "health")["role"] == "Ebeveyn"
     # hassas metin kaydedilmedi
     with psycopg.connect(ADMIN) as c:
         dump = c.execute("SELECT coalesce(string_agg(payload::text, ' '), '') FROM core.events "
@@ -321,13 +321,13 @@ async def test_multi_intent_message(client):
         assert "dişleri" not in idump
 
     # isletme rolunu kabul et; meclis icin riza ver
-    assert (await cl.post("/v1/roles/business", json={"accept": True})).status_code == 200
-    r = await cl.post("/v1/consents", json={"category": "council", "role": "council", "consent": True,
+    assert (await cl.post("/v1/roles/isletme", json={"accept": True})).status_code == 200
+    r = await cl.post("/v1/consents", json={"category": "council", "role": "Meclis üyeliği", "consent": True,
                                             "text": "meclis üyesi olarak bazı belgeleri incelemem"})
     assert r.status_code == 200, r.text
     me = (await cl.get("/v1/me")).json()
     keys = {x["key"]: x["proposed"] for x in me["roles"]}
-    assert keys.get("business") is False and keys.get("council") is False
+    assert keys.get("isletme") is False and keys.get("meclis_uyeligi") is False
 
     # coklu mesajdan dogan is: ilk soru karti istege bagli uretilir
     iid = m["items"][0]["intent_id"]

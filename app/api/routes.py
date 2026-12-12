@@ -13,7 +13,8 @@ from app.agent.flow import FlowError, answer_card, pick_providers, quotes_card
 from app.agent.intents import chat_turn, next_turn
 from app.agent.jobs import close_job, job_detail, list_jobs
 from app.agent.panel import forget, panel
-from app.agent.split import ROLES, consent_and_create, set_role
+from app.agent.roles import set_role
+from app.agent.split import consent_and_create
 from app.cards.schema import CardAnswer, CardEnvelope
 from app.cards.validate import AnswerInvalid, validate_answers
 from app.config import get_settings
@@ -179,7 +180,7 @@ async def job_next(intent_id: UUID, me: Me) -> dict:
 
 class ConsentIn(_In):
     category: Literal["health", "council", "association"]
-    role: Literal[tuple(ROLES)]  # type: ignore[valid-type]
+    role: str = Field(min_length=1, max_length=40)  # onerilen rol adi (dinamik)
     text: str = Field(min_length=1, max_length=280)
     consent: Literal[True]  # acik riza (Anayasa 8.1, 15.2)
 

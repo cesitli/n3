@@ -258,7 +258,7 @@
       el("span", { text: soon.slice(0, 4).map((i) => `${i.title} (${i.when})`).join(" · ") })]));
     for (const role of m.roles || []) {
       const items = (m.items || []).filter((i) => i.role === role.key);
-      const pend = (m.pending || []).filter((p) => p.role === role.key);
+      const pend = (m.pending || []).filter((p) => p.role_key === role.key);
       const head = el("div", { class: "rhead" }, [el("h3", { text: role.label })]);
       const card = el("div", { class: "card group" }, [head]);
       if (role.status === "proposed") head.append(roleButtons(role.key, (ok) => { if (!ok) card.classList.add("done"); }));
@@ -267,7 +267,7 @@
       for (const p of pend) card.append(consentBox(p));
       wrap.append(card);
     }
-    const loose = (m.pending || []).filter((p) => !(m.roles || []).some((r) => r.key === p.role));
+    const loose = (m.pending || []).filter((p) => !(m.roles || []).some((r) => r.key === p.role_key));
     if (loose.length) wrap.append(el("div", { class: "card group" }, loose.map(consentBox)));
     return wrap;
   }

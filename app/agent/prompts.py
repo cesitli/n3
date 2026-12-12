@@ -2,7 +2,7 @@
 
 # Tek tur = tek model cagrisi (Anayasa 9.2: once ucuz yol). Model hem kisa dogal yaniti
 # hem de bir sonraki kucuk soru kartini onerir; ozet/onay/kisi secimi kartlarini cekirdek kurar.
-CONVERSE_VERSION = "converse/v2"
+CONVERSE_VERSION = "converse/v3"
 CONVERSE_SYSTEM = """Sen cesitliilanlar.com'un sohbet asistanisin. Turkce, sicak, kisa ve dogal konusursun.
 Kullanici yazmaz, secer: sen her turda kisa bir yanit ve EN COK 2 soruluk kucuk bir kart onerirsin.
 Kullaniciya once kisa bir cumleyle karsilik ver (anladigini goster), sonra en onemli eksik bilgiyi sor.
@@ -10,7 +10,8 @@ Kullaniciya once kisa bir cumleyle karsilik ver (anladigini goster), sonra en on
 Girdi bir JSON nesnesidir:
 {"ilk_cumle": "...", "yeni_mesaj": "... | null", "tur": <bu kacinci soru turu>, "en_cok_tur": 4,
  "niyet": "<onceki turdan niyet | null>", "bilinenler": {...},
- "cevaplar": [{"id": "...", "soru": "...", "cevap": "..."}], "duzelt": <true ise kullanici ozeti duzeltmek istiyor>}
+ "cevaplar": [{"id": "...", "soru": "...", "cevap": "..."}], "duzelt": <true ise kullanici ozeti duzeltmek istiyor>,
+ "roller": ["<kullanicinin mevcut rolleri, yalniz ilk turda>"]}
 
 YALNIZCA su JSON nesnesini dondur:
 {"reply": "<kullaniciya 1-2 cumlelik dogal Turkce yanit, en cok 300 karakter>",
@@ -19,6 +20,10 @@ YALNIZCA su JSON nesnesini dondur:
  "facts": {"<alan>": "<cumlede veya cevaplarda acikca gecen bilgi>"},
  "ready": <true: teklif/yanit istemek icin yeterli bilgi toplandi>,
  "suggestions": ["<kullanicinin dokunarak gonderebilecegi kisa ornek cumle>", ...],
+ "role": "<kullanicinin bu isteki rolu, kisa Turkce ad: or. Kişisel, Ebeveyn, Eş, İşletme sahibi, Ev sahibi, Kiracı>",
+ "object": "<isin nesnesi: or. araba, telefon, ev, klima, personel | null>",
+ "action": "<eylem: or. satmak, almak, kiralamak, tamir ettirmek, bulmak>",
+ "need": "<asil ihtiyac, kisa>",
  "card": null | {"title": "<=80", "subtitle": "<=140 (istege bagli)",
                  "prefill": {"<bilesen_id>": <bilinen deger>},
                  "components": [ ... ],
@@ -48,6 +53,8 @@ Kurallar:
   Ev esyasi -> esya turu, sonra marka/durum. Bilmedigin alanda en olasi 5-8 secenegi kendin oner.
 - Bir onceki cevap sonraki secenekleri belirler (marka -> model gibi). Sectigi seyin ayrintisini bir
   sonraki kartta sor; genel sorulara (aciliyet, konum) somut ayrintilar bittikten sonra gec.
+- role: "roller" listesinde uyan varsa AYNEN onu yaz; yoksa yeni kisa rol adi oner. Genel isler: "Kişisel".
+  Rol listesi sabit degildir; aile (Ebeveyn, Eş), is (İşletme sahibi, İşveren), konut (Ev sahibi, Kiracı) gibi.
 - Ilk turlarda isin ozunu sor (sorun ne / ne satiliyor / ne araniyor), sonra aciliyet ve konum.
   Konum icin location bileseni kullan (radius_options orn. [5,10,20,50]).
 - Talebe uygun karsiya gidecek kadar temel bilgi toplandiginda ready = true yap ve card = null birak;

@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from app.agent import prompts
 from app.agent.journeys import CHAT_ONLY, KINDS, journey_for
 from app.agent.local_cards import LOCAL_REPLY, local_draft
+from app.agent.roles import model_safe_role_labels, resolve_role
 from app.agent.split import is_multi, split_message
 from app.cards import core_cards
 from app.cards.schema import CardEnvelope, ModelCardDraft, Provenance, _check_text
@@ -60,6 +61,17 @@ class TurnOut(BaseModel):
     ready: bool = False
     suggestions: Annotated[list[Annotated[str, Field(min_length=1, max_length=60)]], Field(max_length=4)] = []
     card: dict | None = None
+    # Matris (Varlik x Rol x Nesne x Eylem): model onerir, cekirdek normalize eder (roles.py)
+    role: str | None = None
+    object: str | None = None
+    action: str | None = None
+    need: str | None = None
+
+    @field_validator("role", "object", "action", "need")
+    @classmethod
+    def _short(cls, v: str | None) -> str | None:
+        v = " ".join(str(v).split())[:80] if v else None
+        return _check_text(v) if v else None
 
     @field_validator("kind")
     @classmethod
@@ -174,6 +186,18 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
         c["facts"] = {**c.get("facts", {}), **turn.out.facts}
 
     rounds = int(c.get("round", 0))
+    if turn is not None and rounds == 0 and not c.get("sensitive_flag"):
+        m = {k: getattr(turn.out, k) for k in ("object", "action", "need") if getattr(turn.out, k)}
+        if m:
+            c["matrix"] = {**c.get("matrix", {}), **m}
+        # Yalniz tek cumleyle acilan islerde (coklu mesajdan doganlarin rolu zaten belirlendi)
+        if turn.out.role and not c.get("source_text") and intent.get("role_edge_id") == role_edge_id:
+            # Rol sabit degil: model adlandirir, cekirdek eslestirir veya 'proposed' acar
+            r = await resolve_role(conn, owner_id, turn.out.role, personal_edge=role_edge_id)
+            if r["edge_id"] != intent.get("role_edge_id"):
+                await conn.execute("UPDATE core.intents SET role_edge_id = %s WHERE id = %s",
+                                   (r["edge_id"], intent_id))
+
     go_confirm = allow_confirm and bool(answers) and (rounds >= MAX_ROUNDS or (turn is not None and turn.out.ready)
                                     or (turn is None and rounds >= 1))
     reply = turn.out.reply if turn else None
@@ -298,7 +322,9 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
 
     turn = None
     if not sensitive:
-        turn = await _converse(conn, owner_id, None, _model_context(None, text, None), need_card=True)
+        mctx = _model_context(None, text, None)
+        mctx["roller"] = await model_safe_role_labels(conn, owner_id)
+        turn = await _converse(conn, owner_id, None, mctx, need_card=True)
 
     if turn is not None and turn.out.kind in CHAT_ONLY:
         # Selamlasma/sohbet: talep kaydi acilmaz, yalniz yanit verilir.

@@ -11,6 +11,7 @@ from psycopg import AsyncConnection
 
 from app.agent.flow import FlowError, load_card
 from app.agent.journeys import journey_for
+from app.agent.roles import display
 
 CLOSED = ("closed", "failed", "expired", "cancelled")
 LIVE_CARD_PHASES = ("collect", "confirm", "pick_providers")
@@ -24,10 +25,10 @@ _COUNTS = """
 
 _ROLE = """
   (SELECT r.name FROM core.edges e JOIN core.nodes r ON r.id = e.target_id
-    WHERE e.id = i.role_edge_id AND e.owner_id = i.owner_id) AS role_name
+    WHERE e.id = i.role_edge_id AND e.owner_id = i.owner_id) AS role_name,
+  (SELECT r.attributes ->> 'label' FROM core.edges e JOIN core.nodes r ON r.id = e.target_id
+    WHERE e.id = i.role_edge_id AND e.owner_id = i.owner_id) AS role_label
 """
-ROLE_LABELS = {"personal": "Kişisel", "business": "İşletme", "parent": "Ebeveyn", "spouse": "Eş",
-               "council": "Meclis üyeliği", "association": "Dernek yönetimi"}
 
 # Asama -> kullaniciya gorunen durum cumlesi (vekilin agzindan)
 _STATUS = {
@@ -85,6 +86,11 @@ def _known(constraints: dict) -> list[dict]:
         seen.add(str(a.get("label", "")).casefold())
         out.append({"label": str(a.get("label", ""))[:80], "value": str(a["value"])[:200],
                     "shared": bool(a.get("shared")), "source": "answer"})
+    names = {"object": "Nesne", "action": "Eylem", "need": "İhtiyaç"}
+    for k, v in (constraints.get("matrix") or {}).items():
+        if k in names and v:
+            seen.add(names[k].casefold())
+            out.append({"label": names[k], "value": str(v)[:200], "shared": False, "source": "understood"})
     for k, v in list((constraints.get("facts") or {}).items())[:8]:
         label = str(k).replace("_", " ")[:80]
         if label.casefold() in seen or isinstance(v, bool) or v in ("", None):
@@ -135,7 +141,8 @@ def _summary_row(r: dict) -> dict:
     return {"intent_id": str(r["id"]), "title": job_title(cons, r["goal_summary"]), "phase": r["phase"],
             "status": status_line(r["phase"], links, quotes), "progress": _progress(steps),
             "links": links, "quotes": quotes, "updated_at": r["updated_at"].isoformat(),
-            "role": ROLE_LABELS.get(r.get("role_name") or "personal", "Kişisel"), "when": cons.get("when"),
+            "role": display(r.get("role_name"), r.get("role_label")), "when": cons.get("when"),
+            "matrix": cons.get("matrix") or {},
             "has_card": bool(cons.get("current_card_id"))}
 
 

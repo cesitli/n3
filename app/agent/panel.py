@@ -11,7 +11,8 @@ from uuid import UUID
 from psycopg import AsyncConnection
 
 from app.agent.flow import FlowError
-from app.agent.jobs import ROLE_LABELS, list_jobs
+from app.agent.jobs import list_jobs
+from app.agent.roles import user_roles
 from app.config import get_settings
 
 KIND_LABELS = {
@@ -32,15 +33,7 @@ MEMORY_LABELS = {
 
 
 async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None, verified: bool) -> dict:
-    cur = await conn.execute(
-        """SELECT e.id, e.status, r.name, r.attributes ->> 'label' AS label
-             FROM core.edges e JOIN core.nodes r ON r.id = e.target_id
-            WHERE e.owner_id = %s AND e.source_id = %s AND e.role = 'holds_role'
-              AND e.status IN ('active','proposed') AND r.kind = 'role'
-            ORDER BY e.created_at""",
-        (owner_id, owner_id),
-    )
-    role_rows = await cur.fetchall()
+    role_rows = await user_roles(conn, owner_id)  # dinamik roller (roles.py)
 
     # Her rolde yapilanlar: niyet turune gore toplam ve acik sayisi (rol izolasyonu: rol kenarina gore)
     cur = await conn.execute(
@@ -51,13 +44,12 @@ async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
             GROUP BY role_edge_id, kind ORDER BY n DESC""",
         (owner_id,),
     )
-    edge_role = {r["id"]: r["name"] for r in role_rows}
+    sensitive_edges = {r["edge_id"] for r in role_rows if r["sensitive"]}
     acts: dict = {}
     for a in await cur.fetchall():
-        rname = edge_role.get(a["role_edge_id"])
         label = (
             "Görev"
-            if rname in ("council", "association") and a["kind"] == "get_service"
+            if a["role_edge_id"] in sensitive_edges and a["kind"] == "get_service"
             else KIND_LABELS.get(a["kind"], "Diğer")
         )
         bucket = acts.setdefault(a["role_edge_id"], {})
@@ -67,11 +59,11 @@ async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
     roles = [
         {
             "name": r["name"],
-            "label": ROLE_LABELS.get(r["name"]) or (r["label"] or r["name"])[:40],
+            "label": r["label"],
             "key": r["name"],
             "proposed": r["status"] == "proposed",
-            "active": r["id"] == role_edge_id,
-            "actions": sorted(acts.get(r["id"], {}).values(), key=lambda x: -x["count"]),
+            "active": r["edge_id"] == role_edge_id,
+            "actions": sorted(acts.get(r["edge_id"], {}).values(), key=lambda x: -x["count"]),
         }
         for r in role_rows
     ]
