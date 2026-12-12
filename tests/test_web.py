@@ -39,3 +39,13 @@ def test_no_inline_script():
     for f in STATIC_DIR.glob("*.html"):
         s = f.read_text(encoding="utf-8")
         assert "<script>" not in s and "onclick=" not in s and "style=" not in s, f.name
+
+
+async def test_assets_are_versioned_and_revalidated(cl):
+    # Guncellemeden sonra tarayici eski JS'i kullanmasin (eski chat.js + yeni API = hata)
+    r = await cl.get("/")
+    import re
+    assert re.search(r'/static/chat\.js\?v=[0-9a-f]{10}"', r.text)
+    assert re.search(r'/static/style\.css\?v=[0-9a-f]{10}"', r.text)
+    r = await cl.get("/static/chat.js?v=abc")
+    assert r.status_code == 200 and r.headers["cache-control"] == "no-cache"

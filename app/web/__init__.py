@@ -5,10 +5,13 @@ kart icerigi her zaman metin olarak (textContent) basilir, HTML olarak degil (An
 """
 from __future__ import annotations
 
+import hashlib
+import re
+from functools import lru_cache
 from pathlib import Path
 
 from fastapi import APIRouter
-from fastapi.responses import FileResponse
+from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -24,12 +27,37 @@ PAGE_HEADERS = {
 }
 
 router = APIRouter()
-static = StaticFiles(directory=STATIC_DIR)
 
 
-def page(name: str, extra: dict | None = None) -> FileResponse:
-    return FileResponse(STATIC_DIR / name, media_type="text/html; charset=utf-8",
-                        headers={**PAGE_HEADERS, **(extra or {})})
+class _Static(StaticFiles):
+    """JS/CSS her acilista sunucuya sorulur (ETag ile ucuz); guncellemeden sonra eski dosya kalmaz."""
+
+    def file_response(self, *args, **kwargs):
+        r = super().file_response(*args, **kwargs)
+        r.headers["Cache-Control"] = "no-cache"
+        return r
+
+
+static = _Static(directory=STATIC_DIR)
+_ASSET = re.compile(r'(/static/([A-Za-z0-9_.-]+\.(?:js|css)))"')
+
+
+@lru_cache
+def _html(name: str) -> str:
+    """Sayfadaki /static/x.js baglantilarina icerik ozeti ekler (?v=...): yeni surumde tarayici
+    eski dosyayi onbellekten kullanamaz. Surec basina bir kez hesaplanir (yeniden baslatma yeterli)."""
+    html = (STATIC_DIR / name).read_text(encoding="utf-8")
+
+    def ver(m: re.Match) -> str:
+        f = STATIC_DIR / m.group(2)
+        v = hashlib.sha256(f.read_bytes()).hexdigest()[:10] if f.is_file() else "0"
+        return f'{m.group(1)}?v={v}"'
+
+    return _ASSET.sub(ver, html)
+
+
+def page(name: str, extra: dict | None = None) -> HTMLResponse:
+    return HTMLResponse(_html(name), headers={**PAGE_HEADERS, **(extra or {})})
 
 
 def wants_html(accept: str | None) -> bool:
@@ -39,7 +67,7 @@ def wants_html(accept: str | None) -> bool:
 
 
 @router.get("/", include_in_schema=False)
-async def index() -> FileResponse:
+async def index() -> HTMLResponse:
     return page("index.html")
 
 # Esnaf sayfasi: adreste token var; onbellege alinmaz, aranmaz, yonlendiren bilgisi gitmez.
