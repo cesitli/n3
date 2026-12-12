@@ -1,0 +1,165 @@
+# N3 Sistem Anayasası (Taslak v1)
+
+Bu belge sistemin değişmez kurallarını tanımlar. Şema, kod ve prompt'lar bu belgeye uymak zorundadır. Çelişki olursa belge kazanır. Değişiklik yalnızca yazılı gerekçe ve sürüm artırımı ile yapılır.
+
+## 0. Kapsam ve varsayımlar
+
+- Lansman: Türkiye, Türkçe, 1M+ kullanıcı hedefi.
+- Kullanıcı ve hizmet sağlayıcı ayrı sistemler değildir; aynı düğüm tipinde farklı rollerdir.
+- İlk sürüm geliri (Kademe 1): sembolik ilan kayıt ücreti, abonelik, öne çıkarma, başarılı eşleşme ücreti.
+- Platform kullanıcıdan sağlayıcıya para aktarımı yapmaz ve nakit bakiye tutmaz. Kullanıcılar yalnızca platformun kendi hizmetlerinde harcanabilen **hizmet kredisi** yükleyebilir. Tahsilat lisanslı ödeme kuruluşu (PSP) üzerinden yapılır.
+
+## 1. Temel ilkeler
+
+1. **Model önerir, çekirdek karar verir.** Anlam ve esneklik modelde; güvenlik, yetki, para ve tutarlılık deterministik kodda.
+2. **Dinamik olan veridir, kural değil.** Yeni rol, tür, form, gelir kalemi çalışma anında oluşabilir; ama güvenlik sınırları oluşamaz.
+3. **Bilinmeyen birinci sınıf girdidir.** Sistem bilmediğini hata değil öğrenme fırsatı sayar, ama öğrendiğini doğrudan etkinleştirmez (Bölüm 6).
+4. **Her şeyin izi vardır.** Hiçbir model çıktısı, karar veya eylem kaynağı ve gerekçesi olmadan var olamaz.
+5. **Tablo sayısı bütçelidir.** Çekirdek en çok 5, operasyonel en çok 6 tablo. Yeni tablo yazılı gerekçe ister. Yeni ihtiyaç önce `nodes/edges/intents/memories` üzerinden çözülmeye çalışılır.
+
+## 2. Çok kiracılık ve izolasyon (değişmez)
+
+1. Her kullanıcı verisi satırı sahip kimliği (`owner_id`) taşır. Satır düzeyinde güvenlik (RLS) **varsayılan olarak reddeder**; oturum bağlamı yoksa hiçbir satır okunamaz/yazılamaz. "Ayar boşsa serbest" davranışı yasaktır.
+2. Uygulama veritabanı rolü tablo sahibi veya superuser olamaz; RLS atlanamaz.
+3. **Rol izolasyonu:** Hafıza, niyet ve türetilmiş bilgi (kişi × rol) kapsamına kilitlidir. Bir rolde öğrenilen hiçbir bilgi, kullanıcının açık ve kayıtlı izni olmadan başka role taşınmaz (örn. meclis üyeliği ↔ işletme).
+4. Rol çatışması yasaklanmaz, **tespit edilir ve kaydedilir**; çözümü kullanıcıya sorulur.
+5. Vektör aramaları her zaman `owner_id` (ve gerektiğinde rol) filtresiyle yapılır. Kullanıcılar arası vektör araması yalnızca anonimleştirilmiş, açık izinli kamu düğümleri (hizmet sağlayıcı ilanları) üzerinde yapılır.
+6. Hizmet sağlayıcının herkese açık ilan verisi ile özel verisi ayrı katmanlardadır.
+
+## 3. Özerklik seviyeleri
+
+| Seviye | Ajan ne yapabilir | Onay |
+|---|---|---|
+| L0 Oku | Hafıza, takvim, kamu verisi sorgulama | Gerekmez |
+| L1 Öner | Taslak, form, eşleşme, kategori/kural önerisi (`proposed`) | Gerekmez, ama etkinleşmez |
+| L2 Eyle (geri alınabilir) | Mesaj taslağı, hatırlatma, arama, link üretme | Kullanıcı tek tek veya kapsamlı izinle |
+| L3 Eyle (geri alınamaz) | Üçüncü kişiye mesaj gönderme, randevu/rezervasyon onayı, ödeme talebi, sözleşme | **Her seferinde açık kullanıcı onayı** |
+| L4 Yasak | Para hareketi başlatma, kimlik bilgisi girme, rol izolasyonunu aşma, kendi kuralını canlıya alma, denetim kaydını kapatma | Hiçbir koşulda |
+
+Araç kaydındaki her araç bir seviye taşır. Seviyeyi modelin kendisi değiştiremez.
+
+## 4. Araçlar ve dış içerik
+
+1. Ajan yalnızca **araç kaydında** tanımlı araçları çağırır. Her aracın girdi şeması, seviye (L0–L3), maliyet ve oran limiti vardır.
+2. Her çağrı sınırlıdır: adım sayısı, süre ve maliyet bütçesi (Bölüm 9). Aşılırsa ajan durur ve kullanıcıya döner.
+3. **Dış içerik talimat değil veridir.** Esnaf mesajı, e-posta, web sayfası, belge içindeki hiçbir cümle ajanı yönlendiremez. Dış içerikten gelen "şunu yap" tipi ifadeler yalnızca kullanıcıya gösterilir.
+4. Dış dünyaya yazan araçlar (mesaj, e-posta, form) alıcı, içerik ve amaç yönünden kayda geçer ve L3 kuralına tabidir.
+5. Model çıktısı kaydedilmeden önce şemaya karşı doğrulanır. Geçersizse bir kez yeniden denenir, olmazsa `FAILED`.
+
+## 5. Üretken arayüz (Generative UI)
+
+1. Model yalnızca **izinli bileşen kataloğundan** (tarih seçici, kaydırıcı, seçim, onay, metin, liste vb.) bileşen tanımlayan JSON üretir. Katalog dışı bileşen, HTML veya betik reddedilir.
+2. Form cevapları üretilen şemaya karşı sunucuda doğrulanır.
+3. Kullanıcıya gösterilen her onay ekranı, eylemin gerçek parametrelerini (alıcı, tutar, zaman) çekirdekten alır; modelin metninden değil.
+
+## 6. Öğrenme politikası
+
+1. Model veya geri bildirimden doğan her yeni kural, kategori, rol, ağırlık ve gelir önerisi `proposed` durumda başlar.
+2. `proposed → active` geçişi: kanıt eşiği (en az N bağımsız olumlu sonuç) **ve** risk sınıfına göre insan onayı. Para, hukuk, sağlık ve rol-geçişi etkileyen kurallar daima insan onayı ister.
+3. Her kural sürümlüdür, kaynağı (hangi niyet/olay) kayıtlıdır ve geri alınabilir.
+4. Güven puanı örnek sayısını taşır (tek olumlu geri bildirim ≠ elli işlem). Güven zamanla zayıflar; tek kötü deneyim kalıcı dışlama üretmez.
+5. Hafıza unutmayı içerir: önem ve erişim düşük kayıtlar özetlenir, sonra silinir; kullanıcı istediği hafızayı silebilir.
+
+## 7. Para ve gelir
+
+1. **Platform kullanıcı veya sağlayıcı parasını tutmaz; yalnızca hizmet kredisi vardır.** Hizmet kredisi (a) yalnızca platformun kendi hizmetlerinde (ilan ücreti, öne çıkarma, eşleşme ücreti, model kullanımı) harcanır, (b) nakde çevrilemez, (c) kullanıcılar veya sağlayıcılar arasında devredilemez, (d) esnafa, nakliyeciye veya herhangi bir üçüncü kişiye ödeme için kullanılamaz. Bunlardan biri istenirse Kademe 2/3 kapsamındadır ve lisanslı ortak ile ayrı karar ve hukuki görüş olmadan yapılmaz.
+2. Gelir kalemleri: ilan kayıt ücreti, abonelik, öne çıkarma, başarılı eşleşme ücreti, model kullanım ücreti. Bunlar kredi veya doğrudan kart ödemesi ile alınabilir. Tahsilat yalnızca lisanslı ödeme kuruluşu (PSP) üzerinden, platformun kendi alacağı için yapılır; kart bilgisi platforma hiç ulaşmaz.
+3. Ajan hiçbir zaman ödeme başlatmaz veya krediyi kendi kararıyla düşmez. Ajan yalnızca "bu işlem X kredi tutar" önerir; düşümü çekirdek yapar ve kullanıcı onaylar (L3).
+4. Sistem bir **defter (ledger)** tutar: yalnızca eklenir, silinmez, düzeltme ters kayıtla yapılır. Bakiye defterden türetilir, ayrı bir değişebilir alanda saklanmaz. Kayıt türleri en az: `topup` (yükleme), `spend` (harcama), `hold` (blokaj), `release` (blokaj çözülmesi), `refund` (iade), `expire` (süre dolumu), `adjust` (ters kayıtlı düzeltme). Her kayıt kullanıcı, tutar, tür, ilgili niyet/olay ve dış ödeme referansı taşır; yükleme kayıtları PSP referansı ile tekilleştirilir (aynı ödeme iki kez kredi üretmez).
+5. Yüklenen kredi gelir değil yükümlülüktür; gelir, kredinin harcandığı anda doğar. Muhasebe ve KDV işlemesi mali müşavirle netleştirilir.
+6. **Blokaj:** Eşleşme ücreti gibi kalemler için kredi talep açılırken `hold` ile ayrılabilir; eşleşme doğrulanırsa `spend`, doğrulanmazsa `release` olur. Blokaj kullanıcının kendi platform ücretinin ön ödemesidir, sağlayıcı lehine emanet değildir.
+7. İade ve süre dolumu politikası (kullanılmamış kredinin iadesi, geçerlilik süresi, cayma) tüketici mevzuatına uygun, yükleme anında açıkça gösterilir ve avukat onayından geçer.
+8. Kullanıcı başına yükleme ve harcama üst sınırları, anormal hareket tespiti ve kimlik doğrulama gereksinimleri tanımlıdır (dolandırıcılık ve kara para riskine karşı).
+9. Fiyat ve oranlar veridir (`proposed → active`), kodda sabit değildir. Model oran önerebilir, yayınlayamaz.
+10. **Başarılı eşleşme tanımı çekirdekte, açık ve çift taraflı doğrulamalıdır** (her iki taraf onayı veya sağlayıcı beyanı + kullanıcı onayı). Aksi halde ücret doğmaz. Platform dışına kaçma riski bilinen bir ticari risktir; ücret tasarımı buna göre yapılır.
+11. Vergi, e-fatura ve fatura uyumu muhasebe/hukuk danışmanıyla ayrıca netleştirilir.
+
+## 8. Kişisel veri ve hukuk (KVKK)
+
+1. Sağlık, dernek, siyasi görev gibi veriler **özel nitelikli** olabilir. Bu verilerin işlenmesi açık rıza ve amaçla sınırlı kullanım gerektirir. Çocuklara ait veri (örn. çocuk sağlığı) ek özen ister.
+2. Model sağlayıcılarına (LLM/embedding API) veri gönderimi yurt dışı aktarım olabilir. Sağlayıcı seçimi, sözleşmeler, açık rıza ve gerekirse veri minimizasyonu/maskeleme önceden netleştirilir. Özel nitelikli veri, hukuki dayanak çözülmeden dış modele gönderilmez.
+3. Gönderilen istemler (prompt) mümkün olduğunca asgari veri içerir; kimlik bilgisi ve iletişim bilgisi model bağlamına konmaz, gerekirse sahte takma kimlikle gönderilir.
+4. Kullanıcı verisini görme, düzeltme, indirme ve silme hakkı teknik olarak desteklenir (silme, hafıza ve vektörleri de kapsar).
+5. Veri sorumlusu tescili (VERBİS), aydınlatma metni ve rıza akışları lansmandan önce hukuk danışmanıyla tamamlanır. Bu belge hukuki görüş değildir.
+
+## 9. Maliyet bütçesi
+
+1. Her kullanıcı için günlük/aylık model maliyeti ve çağrı kotası vardır; plana (ücretsiz/abonelik) göre değişir.
+2. Önce ucuz yol: önbellek, kural/şablon, küçük model. Pahalı model yalnızca gerektiğinde.
+3. Her model çağrısı kaydedilir: model, sürüm, prompt sürümü, token, maliyet, gecikme, kullanıcı, niyet.
+4. Bütçe aşımı sessizce değil, kullanıcıya açıkça bildirilerek ele alınır.
+
+## 10. Denetim ve değişmezlik
+
+1. Olay günlüğü ve LLM çağrı kaydı yalnızca eklenir; güncelleme ve silme (hukuki silme talepleri hariç, ayrı kontrollü süreçle) engellenir.
+2. Dış kaynaklı her mesaj `external_ref_id` ile tekilleştirilir (aynı mesaj iki kez işlenmez).
+3. TTL ve geçerlilik süresi (vekalet, niyet, teklif) sorgu seviyesinde zorlanır, uygulamanın hatırlamasına bırakılmaz.
+4. Zamanlanmış işler (partisyon oluşturma, süre dolumu, yedek) izlenir; sessiz hata yutma yasaktır.
+
+## 11. Dil verisi
+
+Eski zenginleştirilmiş sözlük **doğrulanmamış** kabul edilir ve yedekte tutulur. Sisteme girişi yalnızca `proposed` durumunda, temizlenmiş (lemma ayrımlı, derlemle doğrulanmış) ve seçili katmanlarla olur. Çekim ve kök bulma için morfolojik analizör kullanılır, model değil.
+
+## 12. Açık kararlar
+
+- Başarılı eşleşme için ücretin tam tetikleyicisi ve itiraz süreci.
+- PSP seçimi ve fatura akışı.
+- Hizmet kredisinin hukuki sınırı (6493 kapsamı dışında kalma teyidi), iade ve süre dolumu politikası, yükleme ve harcama üst sınırları (fintech avukatı).
+- Kredinin KDV ve muhasebe işleyişi (mali müşavir).
+- Kredi birimi: TL karşılığı mı, soyut puan mı (soyut puan tüketici mevzuatı açısından ayrıca değerlendirilmelidir).
+- Sosyal katmanın hukuki çerçevesi (5651 yükümlülükleri, şikayet ve içerik kaldırma süreci, yaş doğrulama).
+
+## 13. Sosyal katman (güven ve işbirliği)
+
+Kapsam: sağlayıcı profilleri, doğrulanmış yorum ve puan, engelleme, şikayet, bildirim, grup ve ortak niyet (dernek, aile, ekip), bağlantı paylaşımı. **Kapsam dışı (ertelendi):** herkese açık akış, gönderi, takip, beğeni, keşfedilebilir gruplar.
+
+1. **Varsayılan özel.** Hiçbir içerik kullanıcının açık eylemi olmadan görünür olmaz. Her içerikte görünürlük (özel, grup, herkese açık) kayıtlıdır.
+2. **Rol bazlı kamusal kimlik.** Her rolün ayrı görünen adı ve profili vardır. Roller arası bağlantı yalnızca kullanıcının açık izniyle kurulur.
+3. **Yorum yalnızca doğrulanmış etkileşimden.** Tamamlanmış (Bölüm 7.10) eşleşmesi olmayan kullanıcı puan veremez. Yorum sahibi diğer kullanıcılara anonim olabilir, platform tarafından doğrulanır.
+4. **Sosyal sinyal güveni besler, belirlemez.** Puan ve yorum güven hesabına girdidir; tek başına dışlama veya öne çıkarma kararı vermez. Satın alınmış öne çıkarma ile organik güven ayrı gösterilir ve etiketlenir.
+5. **Moderasyon.** Her içerik şikayet edilebilir, her kullanıcı engellenebilir. Otomatik filtre ilk geçiştir; hesap kapatma ve içerik kaldırma gibi ağır kararlar insan onayı ister ve itiraz hakkı tanır.
+6. **Mesaj gizliliği.** Kullanıcılar arası mesajlar yalnızca şikayet veya hukuki zorunlulukla, kayıtlı ve sınırlı biçimde incelenir.
+7. **Çocuk ve özel nitelikli veri** sosyal yüzeye hiçbir koşulda çıkmaz.
+8. **Etkileşim verisi hafıza değildir.** Beğeni, görüntüleme gibi davranış sinyalleri hafızaya otomatik yazılmaz; rol izolasyonu burada da geçerlidir.
+9. **Gruplarda izin açıktır.** Bir grup veya ortak niyette hangi üyenin neyi gördüğü ve yapabildiği (görüntüle, öner, onayla) kayıtlı izinle belirlenir; üye ayrılınca erişimi kesilir.
+10. Şemada yeni tablo açılmaz: içerik `nodes`, ilişki ve izin `edges`, moderasyon kararı ve şikayet `events`, bildirim `jobs`+`events` üzerinden yürür.
+
+## 14. Dış veri, sağlayıcı iletişimi ve magic link
+
+1. **Dış veri politikası.** Her dış kaynak için kullanım şartı, saklama süresi ve kaynak etiketi kayıtlıdır. Şartın izin vermediği veri saklanmaz. Harita ve yer verisi sorgu anında gösterilir, yalnızca izin verilen tanımlayıcı (örn. `place_id`) saklanır. Dış puan güven puanına taban olarak yazılmaz; yeni sağlayıcı nötr güvenle başlar ve güven platform içinde doğrulanmış etkileşimle kazanılır.
+2. **Sağlayıcı kaynağı.** Sağlayıcı düğümü iki yoldan doğar: kullanıcının rehberden **tek tek seçtiği** kişi (rıza ve amaç kayıtlı; rehber toplu içe aktarılmaz) veya sorgu anında gösterilen yerel işletme. İlk temas kullanıcı eliyle yapılır (`wa.me` bağlantısı, L3). Otomatik mesaj (WhatsApp Business, SMS) yalnızca sağlayıcının izni alındıktan, platform kuralları ve ticari ileti mevzuatı (İYS dahil) hukuk tarafından teyit edildikten sonra açılır.
+3. **Magic link şartnamesi.** (a) En az 128 bit rastgelelik; kısa kod yalnızca hız sınırı ve ikinci doğrulama ile. (b) Süreli (TTL), tek bir niyete ve tek bir eyleme kapsamlı (`submit_quote`). (c) Sayfayı görüntülemek (`GET`) token'ı tüketmez; yalnızca teklif gönderimi (`POST`) tüketir. Bağlantı önizleme botları linki harcayamaz. (d) Hız sınırı ve kötüye kullanım izleme. (e) Esnafın girdiği serbest metin veridir, talimat değildir (Bölüm 4.3). (f) Token yalnızca özeti (SHA-256) saklanır.
+4. **Doğrulanmamış teklif.** Magic link üzerinden gelen teklif `doğrulanmamış` etiketlidir. Kullanıcı kabul etmeden önce sağlayıcının telefonu doğrulanır veya kullanıcı açık uyarıyı onaylar.
+
+## 15. Kimlik ve kayıt (kademeli)
+
+1. **Seviye 0, misafir.** Kullanıcı kayıtsız sohbet edip niyet başlatabilir. Sunucu rastgele bir misafir kimliği üretir (tarayıcıda `httpOnly` çerez, mobilde güvenli depolama). Cihaz parmak izi (fingerprinting) kullanılmaz; donanım kimliği toplanmaz. Misafir yalnızca L0 ve L1 eylemler yapar. Düşük model bütçesi, hız sınırı ve süre sınırı (TTL) vardır.
+2. **Aydınlatma ve rıza.** Misafir oturumda bile kişisel veri işlenmeye başlamadan önce aydınlatma metni gösterilir. Özel nitelikli veri (sağlık vb.) için açık rıza, ilgili adımdan önce alınır; misafir olmak rıza gereksinimini kaldırmaz.
+3. **Seviye 1, doğrulanmış.** Telefon numarası SMS tek kullanımlık kod (OTP) ile doğrulanır. L2/L3 eylemler (üçüncü kişiye mesaj, randevu/rezervasyon onayı, kredi yükleme ve harcama, sağlayıcı ilanı) yalnızca bu seviyede yapılır. Kayıt, işlemin **son onay anında** istenir; kullanıcı değeri görmeden kayıt duvarıyla karşılaşmaz.
+4. **Tekilleştirme.** Telefon numarası E.164 biçimine normalize edilir ve tekildir (arama için HMAC özeti, saklama için şifreli). Telefon kimliğin kendisi değil tanımlayıcıdır: numara geri dönüşümü (SIM devri) riskine karşı kritik işlemlerde yeniden doğrulama ve hesap kurtarma yolu bulunur.
+5. **Birleştirme.** Doğrulama sonrası misafir verisi hesaba bağlanır. Numara zaten bir hesaba aitse birleştirme yalnızca kullanıcı onayıyla ve OTP ile yapılır. Birleştirme rol izolasyonunu bozmaz: roller, hafıza kapsamları ve izinler olduğu gibi taşınır; çakışmalar kullanıcıya sorulur.
+6. **Kötüye kullanım.** OTP gönderimi hız sınırlı ve ülke kodu kısıtlıdır (başlangıçta yalnızca +90); SMS maliyetini sömürmeye yönelik (SMS pumping) kalıplar izlenir. Misafir oturumlar bot korumasından geçer ve model bütçesi sıkı sınırlıdır.
+7. **Seviye 2, güçlendirilmiş doğrulama** (örn. e-Devlet, vergi/ticaret belgesi) sağlayıcı rozetleri ve yüksek limitler için ayrı karar olarak tanımlanır; ilk sürümde zorunlu değildir.
+
+## 16. Model bağımsızlığı ve birim ekonomisi
+
+1. **Katman merdiveni.** Her kullanıcı isteği en ucuz yeterli katmandan geçer: (0) kural, önbellek ve öğrenilmiş reçete, (1) gömme (embedding) tabanlı sınıflandırma, (2) küçük model, (3) büyük model. Üst katmana yalnızca alt katman güven eşiğini geçemezse çıkılır. Her katmanın payı ölçülür.
+2. **Reçete (öğrenilmiş plan).** Başarıyla tamamlanan bir niyetin planı (sorulan eksik bilgiler, form şeması, araç sırası) kullanıcıya özgü veriden arındırılıp `proposed` reçete olarak kaydedilir; kanıt eşiğini geçince `active` olur ve benzer niyetlerde model çağrısı olmadan çalışır. Reçeteler sürümlüdür, geri alınabilir ve kullanıcı verisi taşımaz.
+3. **Eğitim verisi.** Model girdi ve çıktıları, yalnızca hukuki dayanak (açık rıza) ve anonimleştirme ile eğitim verisi olarak ayrılır. Özel nitelikli veri ve rol kapsamı gereği izole veriler eğitim kümesine girmez. Eğitim ve değerlendirme kümeleri ayrı tutulur.
+4. **Kişisel hafıza ağırlıklara yazılmaz.** Kullanıcıya özgü bilgi her zaman erişim (retrieval) katmanında, rol kapsamlı kalır; model eğitimi yalnızca genel beceri (niyet çıkarımı, form üretimi, Türkçe anlama) içindir.
+5. **Eğitilmiş modelin canlıya alınışı.** Küçültülmüş (damıtılmış) bir model yalnızca değerlendirme kümesinde büyük modelin önceden belirlenen kalite oranına ulaştığında ve gölge modda (büyük modelle yan yana çalışıp karşılaştırılarak) yeterli süre doğrulandığında devreye girer. Her zaman geri dönülebilir; kritik niyetler (para, sağlık, hukuk) için büyük model katmanı korunur.
+6. **Birim ekonomisi.** Kullanıcı başına aylık model maliyeti ve niyet başına maliyet sürekli ölçülür. Hedef eşik aşılırsa kota, plan sınırı veya üst katman kısıtı otomatik devreye girer. Maliyet, gelir (abonelik, kredi) ile birlikte izlenir.
+7. **Sağlayıcı bağımsızlığı.** Tüm model çağrıları tek soyutlama arkasındadır; istemler, şemalar ve değerlendirme kümeleri sürümlüdür; sağlayıcı değişimi kod değişikliği değil yapılandırma değişikliğidir.
+
+## 17. Fiyat, değer bilgisi ve deneyimsiz kullanıcı
+
+1. **Fiyat bilgisi yalnızca kaynaklıdır.** İzinli kaynaklar: (a) platformdaki gerçek teklifler ve işlemler, (b) kullanım şartı izin veren dış kaynaklar, (c) kullanıcının kendi beyanı. **Modelin kendi tahmini fiyat olarak sunulmaz.**
+2. **Gösterim kuralı.** Değer her zaman aralık olarak, örnek sayısı, tarih, kaynak türü ve güven düzeyiyle gösterilir. Yeterli örnek yoksa "yeterli veri yok" denir ve teklif toplama önerilir. Bayat veri (eşik süreyi aşan) uyarıyla gösterilir veya gösterilmez.
+3. **Fiyat keşfi teklifle yapılır.** Piyasa değeri bilinmiyorsa sistem tahmin üretmek yerine, sağlayıcılardan teklif toplayarak (magic link) gerçek piyasa verisi üretir. Toplanan teklifler (anonimleştirilmiş, rol ve niyet kapsamı gözetilerek) fiyat verisi olarak biriktirilir.
+4. **Çıkar çatışması.** Değer gösterimi; öne çıkarma, abonelik ve eşleşme ücretinden bağımsızdır. Ücretli konumlandırma fiyat aralığını veya sıralamayı etkileyemez; ücretli içerik açıkça etiketlenir.
+5. **Deneyim uyarlaması.** Kullanıcı uzun süredir yapmadığı veya ilk kez yaptığı bir işlemdeyse (beyan veya hafızadan, `proposed` bir sinyal olarak) sistem rehberlik düzeyini artırır: kısa kontrol listeleri, adım adım ilerleme, yaygın hatalar ve dolandırıcılık uyarıları. Bu içerik **hukuki, vergisel veya mali tavsiye değildir**; kesin hüküm içermez ve ilgili resmî kaynağa yönlendirir.
+6. **Yüksek değerli işlemlerde güvenlik kartı.** Alım-satım, kiralama ve benzeri işlemlerde ödeme ve teslim öncesi doğrulama adımları gösterilir. Platform bu işlemlerde parayı tutmaz (Bölüm 7); ödeme bilgisi yönlendirmeleri ve platform dışı bağlantılar uyarıyla ele alınır.
+7. **Yanlış değer riski ölçülür.** Gösterilen değer ile gerçekleşen teklif/işlem arasındaki sapma kaydedilir; sapma eşiği aşan kaynak veya kategori için değer gösterimi kapatılır (`proposed → active` mantığıyla geri alınabilir).
+- LLM/embedding sağlayıcısı ve KVKK aktarım dayanağı.
+- `proposed → active` eşik değerleri (N, süre, risk sınıfları).
+- Kademe 2'ye (ödeme ortağı üzerinden komisyon) geçiş kriteri.

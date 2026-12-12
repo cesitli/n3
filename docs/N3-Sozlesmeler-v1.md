@@ -1,0 +1,181 @@
+# N3 Sözleşmeler (Taslak v1, Dilim 1)
+
+Bu belge Anayasa v1'e bağlıdır. Çelişkide Anayasa kazanır. Kapsam: kart şeması, bileşen kataloğu ve ilk dilimin araç kaydı.
+
+## 1. Tasarım ilkesi: seçim öncelikli, yazım istisna
+
+Kullanıcı "BMW'mi satmak istiyorum" gibi **tek cümle** söyler (yazarak veya sesle). Bundan sonrası dokunuşla ilerler. Klasik form yoktur.
+
+1. **Ön doldurma.** Kullanıcının cümlesinden ve hafızadan çıkarılan her bilgi karta hazır gelir; yalnızca eksik olan sorulur ("BMW" söylendiyse marka sorulmaz).
+2. **Dokunuşla cevap.** Her soru seçenek, aralık, kaydırıcı, takvim, harita veya fotoğraf bileşeni ile cevaplanır. Sayısal değerler (kilometre, fiyat, yıl) tam sayı yazdırmak yerine aralık/kaydırıcı ile alınır; kesin değer gerekirse sonraki adımda ve isteğe bağlı sorulur.
+3. **Yazım bütçesi.** Bir kartta en çok **1** serbest metin alanı olabilir ve her zaman isteğe bağlıdır. Bir niyet boyunca zorunlu serbest metin istenmez.
+4. **Kaçış seçenekleri.** Her seçim bileşeninde `Diğer`, `Bilmiyorum` ve `Geç` bulunur (bilinmeyen/atlanan cevaplar kabul edilir; sonraki adımda ya da sağlayıcı tarafında netleşir).
+5. **Küçük turlar.** Bir kartta en çok 5 soru, bir niyette en çok 4 tur. Daha fazlası gerekiyorsa model önceliklendirir, kalanını işlem sürerken sorar.
+6. **Her tur sonunda özet.** Son adım, toplanan bilgiyi gösteren `confirm` kartıdır; onay (L3) bu kartla verilir.
+7. **Aynı niyet, aynı kart.** Başarıyla tamamlanan kart yapısı reçete olur (Anayasa 16.2); benzer niyette tutarlı soru sırası korunur.
+
+## 2. Kart zarfı (CardEnvelope)
+
+Model yalnızca bu şemaya uyan JSON üretir. Çekirdek doğrular; geçersiz kart gösterilmez (bkz. Bölüm 5).
+
+```json
+{
+  "schema_version": "1",
+  "card_id": "uuid",
+  "intent_id": "uuid",
+  "audience": "requester | provider",
+  "role_scope": "string (kullanıcının etkin rolü)",
+  "title": "string (<= 80)",
+  "subtitle": "string (<= 140, opsiyonel)",
+  "prefill": { "<component_id>": "<değer>" },
+  "components": [ { "...": "Bölüm 3" } ],
+  "actions": [ { "id": "submit", "kind": "submit | back | skip | confirm", "label": "string (<= 30)" } ],
+  "expires_at": "ISO-8601",
+  "provenance": { "source": "model | recipe", "recipe_id": "uuid | null", "model": "string", "prompt_version": "string" }
+}
+```
+
+Kullanıcı cevabı:
+
+```json
+{
+  "card_id": "uuid",
+  "answers": { "<component_id>": { "value": "...", "state": "answered | other | unknown | skipped", "other_text": "string | null" } },
+  "action": "submit"
+}
+```
+
+Kural: `actions` yalnızca `kind` belirtir. Düğmenin hangi araca bağlandığını ve eylem seviyesini (L0-L4) çekirdek, niyetin durumundan türetir. Model bunu belirleyemez.
+
+## 3. Bileşen kataloğu (15)
+
+Ortak alanlar: `id` (kartta benzersiz), `type`, `label` (<= 80), `required` (bool), `help` (<= 140, opsiyonel).
+
+| Tip | Amaç | Özel alanlar | Cevap tipi |
+|---|---|---|---|
+| `single_select` | Tek seçim (çip) | `options[{id,label}]` (<= 8), `allow_other` | option id |
+| `multi_select` | Çoklu seçim | `options` (<= 10), `max_select` | option id listesi |
+| `range` | Aralık seçimi (kaydırıcı veya basamaklı aralıklar) | `min`, `max`, `step`, `unit`, `buckets` (opsiyonel) | `{from,to}` |
+| `number` | Kesin sayı (yalnızca gerekince) | `min`, `max`, `unit` | sayı |
+| `date` | Tek gün | `min`, `max` | tarih |
+| `date_range` | Gün aralığı | `min`, `max` | `{from,to}` |
+| `slot_picker` | Saat/zaman dilimi seçimi | `slots` (çekirdekten gelir), `multi` | slot id listesi |
+| `capacity_picker` | Kişi/adet kapasitesi (rezervasyon) | `min`, `max` | sayı |
+| `location` | Konum/semt (harita veya liste) | `radius_options` | `{area_id, radius}` |
+| `photo_upload` | Kamera veya galeri | `max_files` (<= 8), `hint` | dosya referansları |
+| `text` | Serbest metin (kartta en çok 1, opsiyonel) | `max_len` (<= 280) | metin |
+| `contact_pick` | Rehberden tek tek kişi seçimi | `max_contacts` (<= 5), `purpose` | kişi referansları |
+| `comparison` | Gelen teklifleri yan yana gösterme | `quotes` (çekirdekten), `highlight` | seçilen teklif id |
+| `confirm` | Son özet ve onay | `summary_fields` (çekirdekten), `consequence` | `confirmed: bool` |
+| `market_signal` | Değer/fiyat bilgisini gösterme (yalnızca gösterim) | `signal` (çekirdekten: aralık, örnek sayısı, tarih, kaynak türü, güven) | cevap almaz; "Teklif topla" eylemi sunabilir |
+
+Salt gösterim için `info` (kısa metin, düğmesiz) kullanılabilir; cevap almaz.
+
+Kural: Katalog dışı bileşen, HTML, betik, bağlantı veya görsel URL'si içeren kart reddedilir.
+
+## 4. İki yüzlü kart
+
+Her niyetin bir **talep eden** ve bir **sağlayıcı** yüzü olabilir.
+
+- `audience = requester`: kullanıcı kartı, bilgi toplar.
+- `audience = provider`: magic link ile açılan kısa kart, tek amaç teklif/müsaitlik toplamaktır (en çok 3 bileşen, en çok 30 saniye).
+- **Veri minimizasyonu:** Sağlayıcı kartına hangi alanın gideceğini model değil, niyet şemasındaki `share_fields` izin listesi belirler. Kullanıcının özel nitelikli bilgisi (örn. çocuğun sağlık bilgisi) sağlayıcıya, o iş için kesinlikle gerekmedikçe ve kullanıcı onaylamadıkça gitmez.
+- Sağlayıcı cevabı `doğrulanmamış` etiketiyle düşer (Anayasa 14.4).
+
+## 5. Doğrulama ve yedek
+
+1. Çekirdek zarfı şemaya karşı doğrular: sürüm, tip, uzunluk, benzersiz `id`, katalog içi tip, seçenek sayısı, serbest metin bütçesi, URL/HTML yasağı.
+2. Geçersizse **bir kez** model hata mesajıyla yeniden dener.
+3. Yine geçersizse sabit **yedek kart** gösterilir: tek `single_select` (niyet kategorisi) + isteğe bağlı bir `text`. Kullanıcı hiçbir zaman boş ekranla karşılaşmaz.
+4. Cevaplar sunucuda, gönderilen kartın şemasına göre yeniden doğrulanır (istemciye güvenilmez).
+5. Bir niyette tur sayısı ve model maliyeti Anayasa 9'daki bütçeyle sınırlıdır.
+
+## 6. Seçenekler nereden gelir
+
+Seçenekleri modelin hafızasından üretmek hatalı seçenek riski taşır (örn. var olmayan marka-model-yıl kombinasyonu).
+
+1. **Doğrulanabilir alanlar** (araç marka/model/kasa, telefon marka/model, şehir/semt) için seçenekler `reference_lookup` aracından gelir. Referans veri yoksa model **önerir**, `Diğer` her zaman bulunur ve kullanıcının seçimi ileride referans verisine `proposed` olarak eklenir (Anayasa 6).
+2. **Fiyat ve piyasa değeri** modelin tahmini olarak gösterilmez (Anayasa 17). Değer yalnızca `price_signal` aracından gelir ve `market_signal` bileşeniyle, aralık, örnek sayısı, tarih, kaynak türü ve güvenle gösterilir. Yeterli veri yoksa kart "yeterli veri yok" der ve **teklif toplamayı** önerir (fiyat keşfi gerçek tekliflerle yapılır). Kullanıcıya yalnızca kendi beklenti aralığı sorulur.
+2a. **Deneyimsiz kullanıcı.** Kullanıcı işlemi uzun süredir yapmadığını veya ilk kez yaptığını belirtirse (veya hafıza `proposed` sinyal verirse) kart akışına kısa `info` kontrol listeleri ve güvenlik uyarıları eklenir (Anayasa 17.5-17.6). Bu kartlar hukuki/vergisel kesin ifade içermez ve resmî kaynağa yönlendirir.
+3. Serbest metin yalnızca seçeneklerin ifade edemediği ayrıntı (örn. "hasar kaydı açıklaması") için ve isteğe bağlıdır.
+
+## 7. Örnek akış: "BMW'mi satmak istiyorum"
+
+Kullanıcı cümlesi: *"BMW'mi satmak istiyorum."* Model: niyet türü `sell_asset`, nesne `vehicle`, marka `BMW` (ön dolduruldu).
+
+**Tur 1, yöntem ve temel bilgi**
+
+```json
+{
+  "audience": "requester",
+  "title": "BMW'nizi nasıl satmak istersiniz?",
+  "prefill": { "brand": "BMW" },
+  "components": [
+    { "type": "single_select", "id": "route", "label": "Nasıl ilerleyelim?", "required": true,
+      "options": [
+        { "id": "quotes", "label": "Galerilerden hızlı teklif al" },
+        { "id": "listing", "label": "İlan yayınla" },
+        { "id": "price_first", "label": "Önce değerini öğrenmek istiyorum" } ] },
+    { "type": "single_select", "id": "model_series", "label": "Seri", "required": true, "allow_other": true,
+      "options": [ {"id":"1","label":"1 Serisi"}, {"id":"3","label":"3 Serisi"}, {"id":"5","label":"5 Serisi"}, {"id":"x","label":"X serisi"} ] },
+    { "type": "range", "id": "year", "label": "Model yılı", "min": 2000, "max": 2026, "step": 1, "unit": "yıl" },
+    { "type": "range", "id": "km", "label": "Kilometre", "min": 0, "max": 400000, "step": 10000, "unit": "km" }
+  ],
+  "actions": [ { "id": "next", "kind": "submit", "label": "Devam" } ]
+}
+```
+
+**Tur 2, durum ve beklenti** (çoğu seçim)
+
+- `single_select` yakıt (Benzin, Dizel, Hibrit, Elektrikli)
+- `single_select` vites (Manuel, Otomatik)
+- `single_select` hasar durumu (Hasarsız, Boya/değişen var, Ağır hasar kayıtlı, Bilmiyorum)
+- `single_select` aciliyet (Bu hafta, Bu ay, Acelem yok)
+- `range` beklenen fiyat (kaydırıcı, isteğe bağlı)
+
+**Tur 3, fotoğraf ve yer**
+
+- `photo_upload` (dış, iç, gösterge paneli; isteğe bağlı)
+- `location` (semt ve yarıçap)
+
+**Tur 4, özet ve onay**
+
+- `confirm`: "BMW 3 Serisi, 2018, ~100-150 bin km, dizel, otomatik, hasarsız. Samsun, galerilerden teklif. Teklif isteğini 5 galeriye iletelim mi?" Onaydan sonra kullanıcı `contact_pick` ile tanıdığı galericiyi seçer ve/veya sistem yerel galeri adaylarını (Places, yalnızca gösterim) önerir; teklif isteği bağlantısı kullanıcının `wa.me` düğmesiyle gönderilir (L3).
+
+Aynı yapı, farklı seçeneklerle "ilan yayınla" yolunda ilan taslağı üretir; yayın L3'tür.
+
+Toplam yazım: ilk cümle dışında **sıfır**.
+
+## 8. Araç kaydı (Dilim 1)
+
+Her araç: kimlik, eylem seviyesi (Anayasa 3), girdi şeması, çıktı, limit. Model yalnızca bu listedeki araçları çağırır.
+
+| Araç | Seviye | Girdi (özet) | Çıktı | Not |
+|---|---|---|---|---|
+| `memory_query` | L0 | rol kapsamı, sorgu | ilgili hafıza kayıtları | `owner_id` ve rol kilitli |
+| `reference_lookup` | L0 | alan (marka/model/kasa/şehir...), filtre | seçenek listesi + kaynak | doğrulanabilir seçenekler |
+| `place_lookup` | L0 | konum, kategori, yarıçap | işletme listesi (yalnızca gösterim) | yalnızca `place_id` saklanır |
+| `price_signal` | L0 | nesne tipi, öznitelikler, bölge | `{range, n, as_of, source_types, confidence}` veya `insufficient_data` | yalnızca platform teklifleri/işlemleri, izinli dış kaynak, kullanıcı beyanı; model tahmini yok |
+| `render_card` | L1 | CardEnvelope | doğrulanmış kart | Bölüm 5 doğrulaması |
+| `propose_memory` | L1 | rol, içerik, kaynak niyet | `proposed` hafıza kaydı | etkinleşmez |
+| `contact_pick` | L1 | amaç, azami kişi | kullanıcının seçtiği kişiler | rehber toplu okunmaz |
+| `create_quote_request` | L2 | niyet, `share_fields`, TTL | teklif isteği (gönderilmez) | niyete bağlı |
+| `generate_magic_link` | L2 | teklif isteği, kapsam, TTL | link (token özeti saklanır) | Anayasa 14.3 şartnamesi |
+| `build_wa_link` | L2 | alıcı, mesaj şablonu, link | `wa.me` bağlantısı | **gönderen kullanıcıdır (L3, kullanıcı eylemi)** |
+| `read_quotes` | L0 | niyet | gelen teklifler (`doğrulanmamış` etiketli) | serbest metin veridir |
+| `compare_quotes` | L1 | teklifler | `comparison` kartı verisi | puan/tavsiye üretmez, karşılaştırır |
+| `create_hold` | L2 | slot veya adet, TTL | kısa süreli tutma | çifte rezervasyonu çekirdek engeller |
+| `confirm_booking` | L3 | tutma, kullanıcı onayı | kesinleşmiş kayıt | OTP doğrulanmış kullanıcı |
+| `publish_listing` | L3 | ilan taslağı | yayınlanmış ilan | doğrulanmış kullanıcı, ücret kuralı |
+| `charge_credit` | L3 | kalem, tutar | `spend` defter kaydı | model önerir, çekirdek düşer |
+| `start_guest_session` | sistem | - | misafir kimliği | Anayasa 15.1 |
+| `verify_phone` | sistem | telefon, OTP | Seviye 1 kimlik | hız sınırlı, +90 |
+
+Ortak kurallar: her çağrı `llm_calls`/`events` kaydı bırakır; adım, süre ve maliyet bütçesi aşılırsa ajan durur ve kullanıcıya döner; dış içerikten gelen metin hiçbir aracın girdisini yönlendiremez.
+
+## 9. Açık kararlar
+
+- Araç ve telefon için referans veri kaynağı (açık veri, lisanslı katalog, kullanımla öğrenme).
+- `capacity_picker` ve `slot_picker` için sağlayıcı takvim kaynağı (Dilim 1'de sağlayıcı yanıtıyla, sonra takvim entegrasyonu).
+- Kart reçetesi eşiği (kaç başarılı tamamlamadan sonra reçete etkinleşir).
+- Ses girişinin kapsamı (yalnızca ilk cümle mi, kart cevapları da mı).
