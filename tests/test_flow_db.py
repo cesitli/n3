@@ -309,6 +309,8 @@ async def test_multi_intent_message(client):
     roles = {x["key"]: x["status"] for x in m["roles"]}
     assert roles.get("personal") == "active" and roles.get("business") == "proposed"
     assert roles.get("council") == "needs_consent"
+    assert roles.get("parent") == "proposed" and roles.get("spouse") == "proposed"
+    assert next(p for p in m["pending"] if p["category"] == "health")["role"] == "parent"
     # hassas metin kaydedilmedi
     with psycopg.connect(ADMIN) as c:
         dump = c.execute("SELECT coalesce(string_agg(payload::text, ' '), '') FROM core.events "

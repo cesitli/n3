@@ -26,8 +26,8 @@ _ROLE = """
   (SELECT r.name FROM core.edges e JOIN core.nodes r ON r.id = e.target_id
     WHERE e.id = i.role_edge_id AND e.owner_id = i.owner_id) AS role_name
 """
-ROLE_LABELS = {"personal": "Kişisel", "business": "İşletme", "council": "Meclis üyeliği",
-               "association": "Dernek yönetimi"}
+ROLE_LABELS = {"personal": "Kişisel", "business": "İşletme", "parent": "Ebeveyn", "spouse": "Eş",
+               "council": "Meclis üyeliği", "association": "Dernek yönetimi"}
 
 # Asama -> kullaniciya gorunen durum cumlesi (vekilin agzindan)
 _STATUS = {
@@ -135,7 +135,8 @@ def _summary_row(r: dict) -> dict:
     return {"intent_id": str(r["id"]), "title": job_title(cons, r["goal_summary"]), "phase": r["phase"],
             "status": status_line(r["phase"], links, quotes), "progress": _progress(steps),
             "links": links, "quotes": quotes, "updated_at": r["updated_at"].isoformat(),
-            "role": ROLE_LABELS.get(r.get("role_name") or "personal", "Kişisel"), "when": cons.get("when")}
+            "role": ROLE_LABELS.get(r.get("role_name") or "personal", "Kişisel"), "when": cons.get("when"),
+            "has_card": bool(cons.get("current_card_id"))}
 
 
 async def list_jobs(conn: AsyncConnection, owner_id: UUID, limit: int = 10) -> list[dict]:

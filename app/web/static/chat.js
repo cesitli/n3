@@ -142,7 +142,7 @@
       ]),
       section("İşlerim", [
         el("div", { class: "counts four" }, [
-          ["Açık iş", j.open], ["Seni bekleyen", j.need_you], ["Teklif bekleyen", j.waiting], ["Gelen teklif", j.quotes],
+          ["Seni bekleyen", j.need_you], ["Sırada", j.queued], ["Teklif bekleyen", j.waiting], ["Gelen teklif", j.quotes],
         ].map(([k, v]) => el("div", {}, [el("b", { text: String(v || 0) }), el("span", { text: k })]))),
         ...(p.recent || []).map((r) => el("a", { class: "plink", href: "#is-" + r.intent_id }, [
           el("span", { text: r.title }), el("span", { class: "muted small", text: r.status })])),

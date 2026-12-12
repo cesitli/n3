@@ -3,6 +3,7 @@
 Yalniz okur (L0); her sorgu owner_id ile ve RLS altinda calisir: kullanici yalniz kendi verisini gorur.
 Hafiza silme kullanicinin hakkidir (Anayasa 6.5, 8.4).
 """
+
 from __future__ import annotations
 
 from uuid import UUID
@@ -13,10 +14,21 @@ from app.agent.flow import FlowError
 from app.agent.jobs import ROLE_LABELS, list_jobs
 from app.config import get_settings
 
-KIND_LABELS = {"get_service": "Hizmet talebi", "sell_asset": "Satış", "create_listing": "İlan", "buy": "Alım",
-               "rent": "Kiralama", "booking": "Randevu"}
-MEMORY_LABELS = {"preference": "Tercih", "feedback": "Geri bildirim", "rule": "Kural", "fact": "Bilgi",
-                 "experience": "Deneyim"}
+KIND_LABELS = {
+    "get_service": "Hizmet talebi",
+    "sell_asset": "Satış",
+    "create_listing": "İlan",
+    "buy": "Alım",
+    "rent": "Kiralama",
+    "booking": "Randevu",
+}
+MEMORY_LABELS = {
+    "preference": "Tercih",
+    "feedback": "Geri bildirim",
+    "rule": "Kural",
+    "fact": "Bilgi",
+    "experience": "Deneyim",
+}
 
 
 async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None, verified: bool) -> dict:
@@ -39,18 +51,37 @@ async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
             GROUP BY role_edge_id, kind ORDER BY n DESC""",
         (owner_id,),
     )
+    edge_role = {r["id"]: r["name"] for r in role_rows}
     acts: dict = {}
     for a in await cur.fetchall():
-        acts.setdefault(a["role_edge_id"], []).append(
-            {"label": KIND_LABELS.get(a["kind"], "Diğer"), "count": int(a["n"]), "open": int(a["open"])})
-    roles = [{"name": r["name"], "label": ROLE_LABELS.get(r["name"]) or (r["label"] or r["name"])[:40],
-              "key": r["name"], "proposed": r["status"] == "proposed",
-              "active": r["id"] == role_edge_id, "actions": acts.get(r["id"], [])} for r in role_rows]
+        rname = edge_role.get(a["role_edge_id"])
+        label = (
+            "Görev"
+            if rname in ("council", "association") and a["kind"] == "get_service"
+            else KIND_LABELS.get(a["kind"], "Diğer")
+        )
+        bucket = acts.setdefault(a["role_edge_id"], {})
+        cur_ = bucket.setdefault(label, {"label": label, "count": 0, "open": 0})  # ayni etiket birlesir
+        cur_["count"] += int(a["n"])
+        cur_["open"] += int(a["open"])
+    roles = [
+        {
+            "name": r["name"],
+            "label": ROLE_LABELS.get(r["name"]) or (r["label"] or r["name"])[:40],
+            "key": r["name"],
+            "proposed": r["status"] == "proposed",
+            "active": r["id"] == role_edge_id,
+            "actions": sorted(acts.get(r["id"], {}).values(), key=lambda x: -x["count"]),
+        }
+        for r in role_rows
+    ]
 
     jobs = await list_jobs(conn, owner_id, limit=50)
     counts = {
         "open": len(jobs),
-        "need_you": sum(1 for j in jobs if j["phase"] in ("collect", "confirm", "pick_providers")),
+        # Seni bekleyen: cevaplanacak bir sorusu olan isler. Sirada: henuz baslanmamis (coklu mesajdan doganlar).
+        "need_you": sum(1 for j in jobs if j["phase"] in ("collect", "confirm", "pick_providers") and j["has_card"]),
+        "queued": sum(1 for j in jobs if j["phase"] == "collect" and not j["has_card"]),
         "waiting": sum(1 for j in jobs if j["phase"] == "awaiting_quotes" and not j["quotes"]),
         "quotes": sum(j["quotes"] for j in jobs),
     }
@@ -64,9 +95,15 @@ async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
                 ORDER BY importance DESC, created_at DESC LIMIT 20""",
             (owner_id, role_edge_id),
         )
-        memories = [{"id": str(m["id"]), "type": MEMORY_LABELS.get(m["memory_type"], m["memory_type"]),
-                     "proposed": m["status"] == "proposed", "content": m["content"][:300]}
-                    for m in await cur.fetchall()]
+        memories = [
+            {
+                "id": str(m["id"]),
+                "type": MEMORY_LABELS.get(m["memory_type"], m["memory_type"]),
+                "proposed": m["status"] == "proposed",
+                "content": m["content"][:300],
+            }
+            for m in await cur.fetchall()
+        ]
 
     cur = await conn.execute(
         "SELECT count(*) AS n FROM core.llm_calls WHERE owner_id = %s AND created_at > now() - interval '1 day'",
@@ -87,7 +124,8 @@ async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
 
 async def forget(conn: AsyncConnection, owner_id: UUID, memory_id: UUID) -> None:
     cur = await conn.execute(
-        "DELETE FROM core.memories WHERE id = %s AND owner_id = %s RETURNING id", (memory_id, owner_id))
+        "DELETE FROM core.memories WHERE id = %s AND owner_id = %s RETURNING id", (memory_id, owner_id)
+    )
     if not await cur.fetchone():
         raise FlowError("kayıt bulunamadı", 404)
     await conn.execute(

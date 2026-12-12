@@ -32,6 +32,8 @@ MAX_ITEMS = 20
 ROLES = {
     "personal": {"label": "Kişisel", "sensitive": False},
     "business": {"label": "İşletme", "sensitive": False},
+    "parent": {"label": "Ebeveyn", "sensitive": False},
+    "spouse": {"label": "Eş", "sensitive": False},
     "council": {"label": "Meclis üyeliği", "sensitive": True},
     "association": {"label": "Dernek yönetimi", "sensitive": True},
 }
@@ -54,6 +56,20 @@ _ASSOC = re.compile(r"\b(dernek|vakıf|vakif|sendika|cemaat)", re.IGNORECASE)
 _BUSINESS = re.compile(r"\b(personel|işe alım|ise alim|eleman|kargo|teslimat|tedarik|hammadde|üretim|uretim|"
                        r"pazarlama|reklam|müşteri|musteri|mutabakat|fatura|iş yemeği|is yemegi|şirket|sirket|"
                        r"tedarikçi|tedarikci|bayi|stok)", re.IGNORECASE)
+# Aile rolleri: cumledeki yakinlik ifadesi (kural; model yalniz kisisel/isletme ayirir)
+_PARENT = re.compile(r"\b(kız[ıi]m|kızım[ıi]n|kızıma|kızımı|oğlum|oğlumun|oğluma|oğlumu|çocu[ğg]um|çocuklar[ıi]m|"
+                     r"çocu[ğg]umun|çocuklar[ıi]m[ıi]n)", re.IGNORECASE)
+_SPOUSE = re.compile(r"\b(eşim|eşimle|eşime|eşimin|karım|karımla|kocam|kocamla|hanımım|hanımımla)", re.IGNORECASE)
+
+
+def family_role(seg: str) -> str | None:
+    if _PARENT.search(seg):
+        return "parent"
+    if _SPOUSE.search(seg):
+        return "spouse"
+    return None
+
+
 _WHEN = [("bu akşam", 1), ("bu aksam", 1), ("bugün", 1), ("bugun", 1), ("yarın", 2), ("yarin", 2),
          ("hafta sonu", 3), ("bu hafta", 3), ("gelecek hafta", 4), ("bu ay", 5)]
 _KIND = [(("sat",), "sell_asset"), (("kirala", "kira"), "rent"), (("randevu", "rezervasyon", "yemek", "takıl"), "booking"),
@@ -107,6 +123,15 @@ def _rule_item(i: int, seg: str) -> dict:
     w, _ = when_of(seg)
     return {"i": i, "kind": kind, "title": seg[:60], "role": "business" if _BUSINESS.search(seg) else "personal",
             "when": w}
+
+
+def _refine_role(item: dict, seg: str) -> dict:
+    """Kisisel islerde aile rolu (ebeveyn/es) kuralla belirlenir."""
+    if item["role"] == "personal":
+        fam = family_role(seg)
+        if fam:
+            item["role"] = fam
+    return item
 
 
 class _Item(BaseModel):
@@ -213,14 +238,14 @@ async def split_message(conn: AsyncConnection, owner_id: UUID, personal_edge: UU
         if cat:
             # Kaydedilmez, modele gitmez: yalniz kullaniciya geri doner (kendi metni)
             pending.append({"category": cat, "text": seg[:280],
-                            "role": cat if cat in ROLES else "personal",
+                            "role": cat if cat in ROLES else (family_role(seg) or "personal"),
                             "label": {"health": "Sağlık bilgisi", "council": "Siyasi görev bilgisi",
                                       "association": "Dernek bilgisi"}[cat]})
         else:
             plain.append((i, seg))
 
-    items = await _classify(conn, owner_id, plain)
     seg_text = dict(plain)
+    items = [_refine_role(it, seg_text.get(it["i"], "")) for it in await _classify(conn, owner_id, plain)]
     edges: dict[str, UUID] = {}
     roles_out: dict[str, dict] = {}
     created = []
@@ -241,7 +266,8 @@ async def split_message(conn: AsyncConnection, owner_id: UUID, personal_edge: UU
 
     for p in pending:
         if p["role"] in ROLES and p["role"] not in roles_out:
-            roles_out[p["role"]] = {"key": p["role"], "label": ROLES[p["role"]]["label"], "status": "needs_consent"}
+            roles_out[p["role"]] = {"key": p["role"], "label": ROLES[p["role"]]["label"],
+                                    "status": "needs_consent" if ROLES[p["role"]]["sensitive"] else "proposed"}
 
     await conn.execute(
         """INSERT INTO core.events (owner_id, actor_kind, channel, direction, kind, payload)

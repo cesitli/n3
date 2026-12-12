@@ -41,3 +41,13 @@ def test_local_cards_for_sensitive_topics():
     assert local_draft("meclis üyesi olarak belgeleri incelemem").title == "Bu iş için birkaç soru"
     assert local_draft("dernek için yardım organizasyonu").title.startswith("Organizasyon")
     assert local_draft("başım ağrıyor").title.startswith("Doğru yere")
+
+
+def test_family_roles():
+    from app.agent.split import _refine_role, family_role
+    assert family_role("oğluma bir telefon alacağım") == "parent"
+    assert family_role("kızımın dişleri") == "parent"
+    assert family_role("hafta sonu eşimle vakit geçirmek") == "spouse"
+    assert family_role("arabamı satmak istiyorum") is None
+    assert _refine_role({"role": "personal"}, "oğluma telefon")["role"] == "parent"
+    assert _refine_role({"role": "business"}, "oğlumun şirketi")["role"] == "business"  # isletme ezilmez
