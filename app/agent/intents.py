@@ -1,113 +1,288 @@
-"""Niyet cikarimi ve dinamik kart uretimi (dogrulama + bir yeniden deneme + yedek kart)."""
+"""Sohbet turu: kisa dogal yanit + kucuk soru karti (dogrulama + bir yeniden deneme + yedek kart).
+
+Her tur TEK model cagrisidir (Anayasa 9.2). Model niyet turunu, yaniti ve sonraki kucuk karti
+ONERIR; niyetin asamasi, tur siniri, ozet/onay ve kisi secimi cekirdekte kalir (Anayasa 1.1).
+"""
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+import logging
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from typing import Annotated
 from uuid import UUID
 
 from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from app.agent import prompts
-from app.cards.schema import CardEnvelope, Provenance
+from app.agent.journeys import CHAT_ONLY, KINDS, journey_for
+from app.cards import core_cards
+from app.cards.schema import CardEnvelope, ModelCardDraft, Provenance, _check_text
 from app.cards.validate import CardInvalid, build_envelope, fallback_draft, parse_model_draft
 from app.config import get_settings
 from app.llm.client import call_json, get_provider
 from app.llm.redact import has_sensitive, redact
 from app.tools.registry import ToolContext, run_tool
 
+log = logging.getLogger("n3.agent")
 
-class IntentParse(BaseModel):
+MAX_ROUNDS = 4  # Sozlesmeler 1.5: bir niyette en cok 4 tur
+FALLBACK_REPLY = "Tam anlayamadım, birkaç seçenekle ilerleyelim."
+DONE_REPLY = "Teşekkürler, gereken bilgileri topladık. Bir göz atın:"
+
+
+class TurnOut(BaseModel):
+    """Modelin bir sohbet turu icin onerisi."""
     model_config = ConfigDict(extra="ignore")
-    kind: str = Field(pattern=r"^[a-z][a-z0-9_]{1,39}$")
-    goal_summary: str = Field(min_length=1, max_length=2000)
+    reply: Annotated[str, Field(min_length=1, max_length=400)]
+    kind: str
+    goal_summary: Annotated[str, Field(max_length=2000)] = ""
     facts: dict[str, str | int | float | bool] = {}
+    ready: bool = False
+    suggestions: Annotated[list[Annotated[str, Field(min_length=1, max_length=60)]], Field(max_length=4)] = []
+    card: dict | None = None
+
+    @field_validator("kind")
+    @classmethod
+    def _kind(cls, v: str) -> str:
+        if v not in KINDS:
+            raise ValueError(f"kind su degerlerden biri olmali: {sorted(KINDS)}")
+        return v
+
+    @field_validator("reply")
+    @classmethod
+    def _reply(cls, v: str) -> str:
+        return _check_text(v)
+
+    @field_validator("suggestions")
+    @classmethod
+    def _sugg(cls, v: list[str]) -> list[str]:
+        for x in v:
+            _check_text(x)
+        return v
+
+
+@dataclass
+class Turn:
+    out: TurnOut
+    draft: ModelCardDraft | None
 
 
 @dataclass
 class ChatResult:
-    intent_id: UUID
-    card: CardEnvelope
+    intent_id: UUID | None
+    card: CardEnvelope | None
+    reply: str | None = None
     notice: str | None = None
+    suggestions: list[str] = field(default_factory=list)
 
 
-async def _parse_intent(conn: AsyncConnection, owner_id: UUID, text: str) -> IntentParse | None:
+# ---------------------------------------------------------------------------
+# Model cagrisi
+# ---------------------------------------------------------------------------
+async def _converse(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | None, ctx: dict, *,
+                    need_card: bool) -> Turn | None:
+    user = json.dumps(ctx, ensure_ascii=False)
+    err: str | None = None
     for attempt in range(2):  # Anayasa 4.5: bir kez yeniden dene
+        msg = user if attempt == 0 else f"{user}\n\nOnceki cikti gecersizdi, duzelt: {err}"
         data, err = await call_json(
-            conn, owner_id=owner_id, intent_id=None, purpose="intent_parse",
-            prompt_version=prompts.INTENT_PARSE_VERSION,
-            system=prompts.INTENT_PARSE_SYSTEM, user=text if attempt == 0 else f"{text}\n\n(Onceki cikti gecersizdi: {err})",
-        )
-        if data is not None:
-            try:
-                return IntentParse.model_validate(data)
-            except ValidationError as e:
-                err = str(e.errors()[:3])
-    return None
-
-
-async def _render_model_card(conn: AsyncConnection, owner_id: UUID, intent_id: UUID,
-                             parsed: IntentParse, text: str):
-    provider = get_provider()
-    ctx_user = json.dumps({"cumle": text, "niyet": parsed.kind, "bilinenler": parsed.facts}, ensure_ascii=False)
-    last_err = None
-    for attempt in range(2):
-        user = ctx_user if attempt == 0 else f"{ctx_user}\n\nOnceki kart gecersizdi, duzelt: {last_err}"
-        data, err = await call_json(
-            conn, owner_id=owner_id, intent_id=intent_id, purpose="render_card",
-            prompt_version=prompts.RENDER_CARD_VERSION, system=prompts.RENDER_CARD_SYSTEM, user=user,
+            conn, owner_id=owner_id, intent_id=intent_id, purpose="converse",
+            prompt_version=prompts.CONVERSE_VERSION, system=prompts.CONVERSE_SYSTEM, user=msg,
         )
         if data is None:
-            last_err = err
             continue
         try:
-            draft = parse_model_draft(data)
-            return draft, Provenance(source="model", model=provider.name, prompt_version=prompts.RENDER_CARD_VERSION)
-        except CardInvalid as e:
-            last_err = str(e)
+            out = TurnOut.model_validate(data)
+            draft = None
+            if out.kind not in CHAT_ONLY:
+                if out.card is not None and (not out.ready or need_card):
+                    draft = parse_model_draft(out.card)
+                    out.ready = out.ready and not need_card
+                elif not out.ready or need_card:
+                    raise CardInvalid("card zorunlu: en az bir soru sor (ready=false)")
+            return Turn(out=out, draft=draft)
+        except (ValidationError, CardInvalid) as e:
+            err = str(e)[:1000] if isinstance(e, CardInvalid) else str(e.errors()[:5])[:1000]
             await conn.execute(
                 """INSERT INTO core.events (owner_id, intent_id, actor_kind, channel, direction, kind, payload)
                    VALUES (%s,%s,'system','app','internal','card_invalid',%s)""",
-                (owner_id, intent_id, Jsonb({"error": last_err[:1000], "attempt": attempt})),
+                (owner_id, intent_id, Jsonb({"error": err, "attempt": attempt})),
             )
-    return fallback_draft(), Provenance(source="fallback")
+    log.warning("model turu kullanilamadi, yedek yola dusuldu (saglayici=%s): %s", get_provider().name, err)
+    return None
 
 
-async def start_intent(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None, message: str) -> ChatResult:
+def _model_context(intent: dict | None, first: str, new_msg: str | None, *, duzelt: bool = False) -> dict:
+    c = (intent or {}).get("constraints") or {}
+    answers = []
+    for a in c.get("answers", []):
+        v = a["value"]
+        if a.get("free_text"):  # serbest metin: maskele, ozel nitelikliyse modele gonderme (Anayasa 8.2)
+            v = "[gizli]" if has_sensitive(v) else redact(v)
+        answers.append({"id": a["id"], "soru": a["label"], "cevap": v})
+    return {
+        "ilk_cumle": first,
+        "yeni_mesaj": new_msg,
+        "tur": int(c.get("round", 0)) + 1,
+        "en_cok_tur": MAX_ROUNDS,
+        "niyet": (intent or {}).get("kind"),
+        "bilinenler": c.get("facts", {}),
+        "cevaplar": answers,
+        "duzelt": duzelt,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Ilerletme: modelin onerisine gore sonraki kart (cekirdek karar verir)
+# ---------------------------------------------------------------------------
+async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None, intent: dict,
+                  turn: Turn | None, *, allow_confirm: bool = True) -> ChatResult:
     s = get_settings()
-    text = redact(message.strip())[:1000]
-    notice = None
+    ttl = timedelta(hours=s.card_ttl_hours)
+    intent_id = intent["id"]
+    c = dict(intent["constraints"] or {})
+    answers = c.get("answers", [])
+    kind = intent["kind"]
+    goal = intent["goal_summary"]
 
-    # Ozel nitelikli veri dis modele gitmez (Anayasa 8.2)
-    sensitive = has_sensitive(text) and get_provider().tier >= 3
-    parsed = None if sensitive else await _parse_intent(conn, owner_id, text)
-    if sensitive:
-        notice = "Mesajınızda özel nitelikli bilgi olabilir; bu yüzden yapay zekâya gönderilmedi. Lütfen seçeneklerle devam edin."
+    if turn is not None:
+        if turn.out.kind not in ("unclear",) and turn.out.kind not in CHAT_ONLY:
+            kind = turn.out.kind
+        if turn.out.goal_summary.strip():
+            goal = turn.out.goal_summary.strip()[:2000]
+        c["facts"] = {**c.get("facts", {}), **turn.out.facts}
 
-    cur = await conn.execute(
-        """INSERT INTO core.intents (owner_id, role_edge_id, kind, state, phase, goal_summary, constraints, ttl_expires_at)
-           VALUES (%s,%s,%s,'active','collect',%s,%s,%s) RETURNING id""",
-        (owner_id, role_edge_id, parsed.kind if parsed else "unknown",
-         (parsed.goal_summary if parsed else "Belirsiz talep")[:2000],
-         Jsonb({"facts": parsed.facts if parsed else {}, "sensitive_flag": sensitive}),
-         datetime.now(timezone.utc) + timedelta(days=s.intent_ttl_days)),
+    rounds = int(c.get("round", 0))
+    go_confirm = allow_confirm and bool(answers) and (rounds >= MAX_ROUNDS or (turn is not None and turn.out.ready)
+                                    or (turn is None and rounds >= 1))
+    reply = turn.out.reply if turn else None
+
+    if go_confirm:
+        j = journey_for(kind)
+        c["route"] = j.key
+        card = core_cards.confirm_card(intent_id, "personal", _summary(answers), ttl, j)
+        phase, state = "confirm", "awaiting_user"
+        if turn is None or not turn.out.ready:
+            reply = DONE_REPLY
+    else:
+        if turn is not None and turn.draft is not None:
+            draft = turn.draft
+            prov = Provenance(source="model", model=get_provider().name, prompt_version=prompts.CONVERSE_VERSION)
+        else:
+            draft, prov = fallback_draft(), Provenance(source="fallback")
+            reply = reply or FALLBACK_REPLY
+            log.warning("yedek kart gosterildi (niyet=%s)", intent_id)
+        card = build_envelope(draft, intent_id=intent_id, audience="requester", role_scope="personal",
+                              provenance=prov, ttl=ttl)
+        c["round"] = rounds + 1
+        phase, state = "collect", "active"
+
+    c["current_card_id"] = str(card.card_id)
+    await conn.execute(
+        "UPDATE core.intents SET kind = %s, goal_summary = %s, phase = %s, state = %s, constraints = %s WHERE id = %s",
+        (kind, goal, phase, state, Jsonb(c), intent_id),
     )
-    intent_id = (await cur.fetchone())["id"]
+    if reply:
+        await conn.execute(
+            """INSERT INTO core.events (owner_id, intent_id, actor_kind, channel, direction, kind, payload)
+               VALUES (%s,%s,'agent','chat','outbound','chat_reply',%s)""",
+            (owner_id, intent_id, Jsonb({"text": reply})),
+        )
+    ctx = ToolContext(conn=conn, owner_id=owner_id, role_edge_id=role_edge_id, intent_id=intent_id, actor="agent")
+    await run_tool(ctx, "render_card", {"card": card})
+    return ChatResult(intent_id=intent_id, card=card, reply=reply)
+
+
+def _summary(answers: list[dict]) -> list[dict]:
+    return [{"id": a["id"], "label": a["label"], "value": a["value"], "shared": a["shared"]} for a in answers]
+
+
+# ---------------------------------------------------------------------------
+# Giris: sohbet mesaji
+# ---------------------------------------------------------------------------
+async def _open_intent(conn: AsyncConnection, intent_id: UUID) -> dict | None:
+    cur = await conn.execute("SELECT * FROM core.intents WHERE id = %s FOR UPDATE", (intent_id,))
+    row = await cur.fetchone()  # RLS: baskasinin niyeti gorunmez
+    if row and row["phase"] == "collect" and row["state"] == "active":
+        return row
+    return None
+
+
+async def _log_message(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | None, text: str) -> None:
     await conn.execute(
         """INSERT INTO core.events (owner_id, intent_id, actor_kind, channel, direction, kind, payload)
            VALUES (%s,%s,'user','chat','inbound','chat_message',%s)""",
         (owner_id, intent_id, Jsonb({"text": text})),  # maskelenmis metin saklanir
     )
 
-    if parsed is None:
-        draft, prov = fallback_draft(), Provenance(source="fallback")
-    else:
-        draft, prov = await _render_model_card(conn, owner_id, intent_id, parsed, text)
 
-    card = build_envelope(draft, intent_id=intent_id, audience="requester", role_scope="personal",
-                          provenance=prov, ttl=timedelta(hours=s.card_ttl_hours))
-    ctx = ToolContext(conn=conn, owner_id=owner_id, role_edge_id=role_edge_id, intent_id=intent_id, actor="agent")
-    await run_tool(ctx, "render_card", {"card": card})
-    return ChatResult(intent_id=intent_id, card=card, notice=notice)
+async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None, message: str,
+                    intent_id: UUID | None = None) -> ChatResult:
+    s = get_settings()
+    text = redact(message.strip())[:1000]
+    # Ozel nitelikli veri dis modele gitmez (Anayasa 8.2)
+    sensitive = has_sensitive(text) and get_provider().tier >= 3
+    notice = ("Mesajınızda özel nitelikli bilgi olabilir; bu yüzden yapay zekâya gönderilmedi. "
+              "Lütfen seçeneklerle devam edin.") if sensitive else None
+
+    # Suren bir talebe ek bilgi mi? (kullanici kart yerine yazmayi secti)
+    intent = await _open_intent(conn, intent_id) if intent_id else None
+    if intent is not None:
+        await _log_message(conn, owner_id, intent["id"], text)
+        c = intent["constraints"] or {}
+        if sensitive:  # modele gonderilmez; suren kart yerinde kalir
+            return ChatResult(intent_id=intent["id"], card=None, notice=notice)
+        else:
+            ctx = _model_context(intent, c.get("first_message", ""), text)
+            turn = await _converse(conn, owner_id, intent["id"], ctx, need_card=not c.get("answers"))
+        if turn is None or turn.out.kind not in CHAT_ONLY:
+            r = await advance(conn, owner_id, role_edge_id, intent, turn)
+            r.notice = notice
+            return r
+        # konu disi sohbet: suren kart yerinde kalir
+        return ChatResult(intent_id=intent["id"], card=None, reply=turn.out.reply,
+                          suggestions=turn.out.suggestions)
+
+    turn = None
+    if not sensitive:
+        turn = await _converse(conn, owner_id, None, _model_context(None, text, None), need_card=True)
+
+    if turn is not None and turn.out.kind in CHAT_ONLY:
+        # Selamlasma/sohbet: talep kaydi acilmaz, yalniz yanit verilir.
+        await _log_message(conn, owner_id, None, text)
+        return ChatResult(intent_id=None, card=None, reply=turn.out.reply, suggestions=turn.out.suggestions)
+
+    kind = turn.out.kind if turn and turn.out.kind != "unclear" else "unknown"
+    goal = (turn.out.goal_summary.strip() if turn else "") or text[:200] or "Belirsiz talep"
+    cur = await conn.execute(
+        """INSERT INTO core.intents (owner_id, role_edge_id, kind, state, phase, goal_summary, constraints, ttl_expires_at)
+           VALUES (%s,%s,%s,'active','collect',%s,%s,%s) RETURNING *""",
+        (owner_id, role_edge_id, kind, goal[:2000],
+         Jsonb({"facts": {}, "sensitive_flag": sensitive, "first_message": text, "answers": [], "round": 0}),
+         datetime.now(timezone.utc) + timedelta(days=s.intent_ttl_days)),
+    )
+    intent = await cur.fetchone()
+    await _log_message(conn, owner_id, intent["id"], text)
+    r = await advance(conn, owner_id, role_edge_id, intent, turn)
+    r.notice = notice
+    return r
+
+
+async def next_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None, intent: dict, *,
+                    duzelt: bool = False) -> ChatResult:
+    """Kart cevabindan sonra: model sonraki kucuk karti veya 'hazir' onerir."""
+    c = intent["constraints"] or {}
+    turn = None
+    if int(c.get("round", 0)) < MAX_ROUNDS or duzelt:
+        if not c.get("sensitive_flag") or get_provider().tier < 3:
+            ctx = _model_context(intent, c.get("first_message", ""), None, duzelt=duzelt)
+            turn = await _converse(conn, owner_id, intent["id"], ctx, need_card=duzelt)
+            if turn is not None and duzelt:
+                turn.out.ready = False
+    if duzelt and turn is None:
+        # model yoksa duzeltme: cevaplari sifirla, bastan (yedek kartla) sor
+        intent = {**intent, "constraints": {**c, "answers": [], "round": 0}}
+    return await advance(conn, owner_id, role_edge_id, intent, turn, allow_confirm=not duzelt)

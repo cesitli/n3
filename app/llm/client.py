@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import time
 from typing import Any
 from uuid import UUID
@@ -12,6 +13,7 @@ from app.config import get_settings
 from app.llm.base import LLMError, LLMProvider
 from app.llm.fake import FakeProvider
 
+log = logging.getLogger("n3.llm")
 _provider: LLMProvider | None = None
 
 
@@ -30,6 +32,11 @@ def get_provider() -> LLMProvider:
             _provider = FakeProvider()
         else:
             raise LLMError(f"bilinmeyen saglayici: {s.llm_provider}")
+        if _provider.tier == 0:
+            log.warning("LLM saglayicisi '%s': yapay zeka KAPALI, kural tabanli cevaplar uretilir "
+                        "(.env icinde N3_LLM_PROVIDER=deepseek ve N3_DEEPSEEK_API_KEY ayarlayin)", _provider.name)
+        else:
+            log.info("LLM saglayicisi: %s", _provider.name)
     return _provider
 
 
@@ -81,6 +88,9 @@ async def call_json(
     except LLMError as e:
         status, err = "error", str(e)
     latency = int((time.monotonic() - t0) * 1000)
+    if status != "ok":
+        log.warning("LLM cagrisi basarisiz: saglayici=%s amac=%s durum=%s hata=%s sure_ms=%s",
+                    p.name, purpose, status, err, latency)
     await conn.execute(
         """INSERT INTO core.llm_calls (owner_id, intent_id, purpose, tier, provider, model, prompt_version,
                                        input_tokens, output_tokens, cost_usd, latency_ms, status, error)

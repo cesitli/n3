@@ -148,7 +148,7 @@ async def test_full_dilim1_flow(client):
         assert "0532 111" not in dump and "[telefon]" in dump
         nodes = c.execute("SELECT attributes::text FROM core.nodes WHERE kind='provider_contact' AND name='Ahmet Usta'").fetchall()
         assert nodes and all("5324445566" not in n[0] for n in nodes)
-        n = c.execute("SELECT count(*) FROM core.llm_calls WHERE intent_id = %s OR (intent_id IS NULL AND purpose='intent_parse')",
+        n = c.execute("SELECT count(*) FROM core.llm_calls WHERE intent_id = %s OR (intent_id IS NULL AND purpose='converse')",
                       (intent_id,)).fetchone()[0]
         assert n >= 2
 
@@ -182,3 +182,80 @@ async def test_l2_requires_verified_phone(client, monkeypatch):
                       json={"contacts": [{"name": "Y", "phone": "05321112233"}]})
     assert r.status_code == 403
     assert "telefon doğrulaması" in r.json()["detail"]
+
+
+async def test_greeting_gets_reply_without_intent(client):
+    cl = await _guest(client)
+    r = await cl.post("/v1/chat", json={"message": "merhaba"})
+    assert r.status_code == 200, r.text
+    b = r.json()
+    assert b["intent_id"] is None and b["card"] is None
+    assert b["reply"] and b["suggestions"]
+
+
+async def test_conversation_turns(client):
+    cl = await _guest(client)
+    r = await cl.post("/v1/chat", json={"message": "Arabamı satmak istiyorum"})
+    b = r.json()
+    assert b["reply"] and b["card"]["provenance"]["source"] == "model"
+    intent_id, card1 = b["intent_id"], b["card"]
+
+    # kart yerine yazarak ek bilgi: ayni talep devam eder, yeni kart gelir, eski kart gecersizlesir
+    r = await cl.post("/v1/chat", json={"message": "2018 model dizel", "intent_id": intent_id})
+    assert r.status_code == 200, r.text
+    b = r.json()
+    assert b["intent_id"] == intent_id and b["card"]["card_id"] != card1["card_id"]
+    card2 = b["card"]
+    r = await cl.post("/v1/cards/answer", json={"card_id": card1["card_id"], "answers": {
+        "urgency": {"value": "today"}, "area": {"value": {"area_id": "Samsun", "radius": 10}}}})
+    assert r.status_code == 409
+
+    # cevap -> ozet; satis yolu cekirdekten gelen metinle
+    r = await cl.post("/v1/cards/answer", json={"card_id": card2["card_id"], "answers": {
+        "urgency": {"state": "unknown"}, "area": {"value": {"area_id": "Samsun", "radius": 10}}}})
+    assert r.status_code == 200, r.text
+    b = r.json()
+    ok = next(c for c in b["card"]["components"] if c["type"] == "confirm")
+    assert "alıcı" in ok["label"] and b["reply"]
+
+    # Duzelt -> yeniden soru karti (onay degil)
+    r = await cl.post("/v1/cards/answer", json={"card_id": b["card"]["card_id"], "action": "back", "answers": {}})
+    assert r.status_code == 200, r.text
+    again = r.json()["card"]
+    assert not any(c["type"] == "confirm" for c in again["components"])
+
+    # tekrar cevap -> ozet -> onay -> kisi secimi basligi satis yoluna gore
+    r = await cl.post("/v1/cards/answer", json={"card_id": again["card_id"], "answers": {
+        "urgency": {"value": "this_week"}, "area": {"value": {"area_id": "Samsun", "radius": 25}}}})
+    conf = r.json()["card"]
+    summary = next(c for c in conf["components"] if c["type"] == "confirm")["summary_fields"]
+    assert {f["id"]: f["value"] for f in summary}["urgency"] == "Bu hafta"
+    r = await cl.post("/v1/cards/answer", json={"card_id": conf["card_id"], "action": "confirm",
+                                                 "answers": {"ok": {"value": True}}})
+    assert r.status_code == 200, r.text
+    assert r.json()["card"]["title"] == "Kimlere soralım?"
+    r = await cl.post(f"/v1/intents/{intent_id}/providers",
+                      json={"contacts": [{"name": "Galeri", "phone": "05324445567"}]})
+    from urllib.parse import unquote
+    assert "satmak istediğim" in unquote(r.json()["links"][0]["wa_link"])
+
+
+async def test_model_failure_falls_back_visibly(client, caplog):
+    from app.llm import client as llm
+    from app.llm.base import LLMError
+
+    class Broken:
+        name, tier = "broken", 3
+
+        async def complete_json(self, system, user, *, purpose):
+            raise LLMError("broken: HTTP 401")
+
+    llm.set_provider(Broken())
+    cl = await _guest(client)
+    with caplog.at_level("WARNING", logger="n3"):
+        r = await cl.post("/v1/chat", json={"message": "arabamı satacağım"})
+    assert r.status_code == 200, r.text
+    assert r.json()["card"]["provenance"]["source"] == "fallback"
+    text = caplog.text
+    assert "HTTP 401" in text and "yedek" in text
+    llm.set_provider(None)

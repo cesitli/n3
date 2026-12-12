@@ -20,7 +20,7 @@ Durum: şema PG18.7 + pgvector üzerinde 8/8 duman testi geçti. Dilim 1 API isk
 | `app/cards` | CardEnvelope + 15 bileşen şeması, doğrulama, yedek kart, cevap doğrulama, çekirdek kartları (onay, kişi seçimi, esnaf kartı, karşılaştırma). |
 | `app/llm` | Tek LLM katmanı. `fake` (internetsiz, kural tabanlı) ve `deepseek`. Her çağrı `llm_calls`'a yazılır; iletişim bilgisi maskelenir; özel nitelikli veri dış modele gitmez. |
 | `app/tools` | Araç kaydı. Her aracın seviyesi (L0-L3) kodda sabit; L2+ telefon doğrulaması, L3 açık onay ister. Her çağrı `events`'e iz bırakır. |
-| `app/agent` | Akış: mesaj → niyet → kart → onay → rehberden esnaf → magic link + wa.me → teklif → karşılaştırma. |
+| `app/agent` | Sohbet: her turda model kısa bir yanıt ve 1-2 soruluk küçük kart önerir (en çok 4 tur), sonra çekirdek özet/onay → rehberden kişi seçimi → magic link + wa.me → teklif → karşılaştırma. Niyet türüne göre yol (`journeys.py`): hizmet, satış, alım, kiralama, randevu. Selamlaşmaya yalnız yanıt verilir, talep açılmaz. |
 | `app/api` | HTTP uçları. |
 | `app/web` | Basit sohbet sayfası (`/`) ve esnafın teklif sayfası (`/q/{token}` tarayıcıda). Düz HTML/CSS/JS, derleme adımı yok. |
 
@@ -29,8 +29,8 @@ Durum: şema PG18.7 + pgvector üzerinde 8/8 duman testi geçti. Dilim 1 API isk
 | Uç | Açıklama |
 |---|---|
 | `POST /v1/session/guest` | Misafir oturumu. Gövde: `{"privacy_notice_ack": true, "notice_version": "v1"}`. httpOnly çerez döner. |
-| `POST /v1/chat` | `{"message": "..."}` → niyet + ilk kart |
-| `POST /v1/cards/answer` | Kart cevabı → sonraki kart (onay, sonra kişi seçimi) |
+| `POST /v1/chat` | `{"message": "...", "intent_id": null}` → `{reply, card, suggestions, intent_id}`. Süren talebin `intent_id`'si verilirse mesaj o talebe ek bilgi olur. |
+| `POST /v1/cards/answer` | Kart cevabı → `{reply, card}`: sonraki soru, özet, sonra kişi seçimi |
 | `POST /v1/intents/{id}/providers` | Rehberden seçilen kişiler → her biri için `wa.me` bağlantısı (göndermeyi kullanıcı yapar) |
 | `GET /` | Sohbet sayfası (mobil uyumlu) |
 | `GET /q/{token}` | Esnafın teklif kartı (token'ı tüketmez). Tarayıcıdan açılınca sayfa, aksi halde JSON döner. |
@@ -59,8 +59,18 @@ nano .env     # N3_DATABASE_URL içindeki şifre, N3_HMAC_KEY vb.
 
 # 5) Çalıştır (yalnızca yerelden erişilir)
 uvicorn app.main:app --host 127.0.0.1 --port 8000
-# Deneme: curl http://127.0.0.1:8000/health
+# Deneme: curl http://127.0.0.1:8000/health   ->  {"ok":true,"llm":"deepseek"}
 ```
+
+### Yapay zekâ gerçekten çalışıyor mu?
+
+```bash
+python -m app.llm.check                      # DeepSeek'e küçük bir istek atar: TAMAM / HATA (örn. HTTP 401 = anahtar yanlış)
+journalctl -u n3 -n 100 | grep n3.           # "LLM cagrisi basarisiz" veya "yedek kart" uyarıları
+sudo -u postgres psql -p 5436 -d n3_dev -c "SELECT provider, status, count(*) FROM core.llm_calls
+  WHERE created_at > now() - interval '1 day' GROUP BY 1,2"
+```
+`N3_LLM_PROVIDER=fake` ise uygulama açılışta günlüğe "yapay zeka KAPALI" uyarısı yazar.
 
 ## Testler
 
@@ -76,7 +86,8 @@ Not: uçtan uca test `postgres` kullanıcısıyla bağlanır; bu yüzden komutu 
 ## Bilinçli eksikler (sonraki adımlar)
 
 - Telefon doğrulaması (SMS OTP) yok. Bu yüzden L2 araçları (magic link üretme) canlıda kapalıdır; geliştirmede `N3_DEV_ALLOW_UNVERIFIED_L2=true` ile açılır.
-- Tek soru turu var; Sözleşmeler'deki 4 tura kadar çok turlu akış ve reçeteler sonra.
+- Çok turlu sohbet var (en çok 4 tur); reçeteler (Anayasa 16.2) sonra.
+- İlan yayınlama (`publish_listing`) yok: "ilan vermek istiyorum" diyen kullanıcıya bu dürüstçe söylenir ve tanıdık alıcılardan teklif toplama sunulur.
 - `place_lookup`, `create_hold`, `confirm_booking`, `publish_listing`, `charge_credit` (defter Dilim 2) yok.
 - Hız sınırı süreç içi (tek işçi için). Çok işçide paylaşımlı sınırlayıcı gerekir.
 - Sohbet sayfasında fotoğraf yükleme yok (yükleme ucu yok); konum şimdilik il listesi.

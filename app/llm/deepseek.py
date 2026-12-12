@@ -35,6 +35,9 @@ class DeepSeekProvider:
             r.raise_for_status()
             data = r.json()
             text = data["choices"][0]["message"]["content"] or ""
+        except httpx.HTTPStatusError as e:
+            # Govde yazilmaz (anahtar/icerik sizmasin); durum kodu teshis icin yeterli (401: anahtar, 402: bakiye)
+            raise LLMError(f"deepseek: HTTP {e.response.status_code}") from e
         except (httpx.HTTPError, KeyError, IndexError, ValueError) as e:
             raise LLMError(f"deepseek: {type(e).__name__}") from e
         usage = data.get("usage") or {}

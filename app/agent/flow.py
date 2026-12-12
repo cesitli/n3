@@ -5,12 +5,15 @@ Niyet asamasi (intents.phase) cekirdekte yurur; model hangi aracin cagrilacagina
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
-from uuid import UUID, uuid4
+from dataclasses import dataclass
+from datetime import timedelta
+from uuid import UUID
 
 from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
+from app.agent.intents import next_turn
+from app.agent.journeys import journey_for
 from app.cards import core_cards
 from app.cards.schema import CardAnswer, CardEnvelope
 from app.cards.validate import AnswerInvalid, validate_answers
@@ -58,14 +61,24 @@ async def _already_answered(conn: AsyncConnection, owner_id: UUID, card_id: UUID
     return await cur.fetchone() is not None
 
 
+@dataclass
+class AnswerResult:
+    card: CardEnvelope
+    reply: str | None = None
+
+
 async def answer_card(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None,
-                      ans: CardAnswer) -> CardEnvelope:
+                      ans: CardAnswer) -> AnswerResult:
     s = get_settings()
     ttl = timedelta(hours=s.card_ttl_hours)
     card = await load_card(conn, owner_id, ans.card_id)
     intent = await load_intent(conn, card.intent_id)
     if await _already_answered(conn, owner_id, card.card_id):
         raise FlowError("bu kart zaten cevaplandı", 409)
+    constraints = dict(intent["constraints"] or {})
+    cur_id = constraints.get("current_card_id")
+    if cur_id and cur_id != str(card.card_id):
+        raise FlowError("Bu soru güncelliğini yitirdi; lütfen en son karttan devam edin.", 409)
     try:
         clean = validate_answers(card, ans)
     except AnswerInvalid as e:
@@ -80,42 +93,39 @@ async def answer_card(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID 
     )
 
     phase = intent["phase"]
-    constraints = dict(intent["constraints"] or {})
 
     if phase == "collect":
-        summary = []
+        # Cevaplar birikir; ayni id tekrar sorulduysa (Duzelt) son cevap gecerlidir.
+        merged = {a["id"]: a for a in constraints.get("answers", [])}
         for c in card.components:
             if c.id in clean:
-                summary.append({"id": c.id, "label": c.label,
-                                "value": core_cards.describe_answer(c, clean[c.id]),
-                                "shared": c.type not in NOT_SHARED and clean[c.id]["state"] == "answered"})
-        constraints["answers"] = summary
-        constraints["raw_answers"] = {k: v["value"] for k, v in clean.items() if v["state"] == "answered"}
-        constraints["collect_card_id"] = str(card.card_id)
-        await _set_phase(conn, card.intent_id, "confirm", constraints, state="awaiting_user")
-        nxt = core_cards.confirm_card(card.intent_id, card.role_scope, summary, ttl)
+                a = clean[c.id]
+                merged[c.id] = {
+                    "id": c.id, "label": c.label,
+                    "value": core_cards.describe_answer(c, a),
+                    "shared": c.type not in NOT_SHARED and a["state"] == "answered",
+                    "free_text": c.type == "text" or a["state"] == "other",
+                    "raw": a["value"],
+                }
+        constraints["answers"] = list(merged.values())
+        intent = {**intent, "constraints": constraints}
+        r = await next_turn(conn, owner_id, role_edge_id, intent)
+        return AnswerResult(card=r.card, reply=r.reply)
 
-    elif phase == "confirm":
+    if phase == "confirm":
         ok = ans.action == "confirm" and clean.get("ok", {}).get("value") is True
         if not ok:
-            # Duzelt: ayni soru kartini yeni kimlikle, onceki cevaplar on-dolu olarak ver
-            prev = await load_card(conn, owner_id, UUID(constraints["collect_card_id"]))
-            nxt = prev.model_copy(update={"card_id": uuid4(), "expires_at": datetime.now(timezone.utc) + ttl,
-                                       "prefill": _prefill_from(constraints)})
-            await _set_phase(conn, card.intent_id, "collect", constraints, state="active")
-        else:
-            await _set_phase(conn, card.intent_id, "pick_providers", constraints, state="awaiting_user")
-            nxt = core_cards.contact_pick_card(card.intent_id, card.role_scope, ttl)
-    else:
-        raise FlowError("bu aşamada kart cevabı beklenmiyor", 409)
+            # Duzelt: model onceki cevaplari on-dolu olarak tek kartta yeniden sorar (Sozlesmeler 1.1)
+            r = await next_turn(conn, owner_id, role_edge_id, intent, duzelt=True)
+            return AnswerResult(card=r.card, reply=r.reply or "Peki, neyi değiştirmek istersiniz?")
+        j = journey_for(constraints.get("route") or intent["kind"])
+        nxt = core_cards.contact_pick_card(card.intent_id, card.role_scope, ttl, j)
+        constraints["current_card_id"] = str(nxt.card_id)
+        await _set_phase(conn, card.intent_id, "pick_providers", constraints, state="awaiting_user")
+        await run_tool(ctx, "render_card", {"card": nxt})
+        return AnswerResult(card=nxt)
 
-    await run_tool(ctx, "render_card", {"card": nxt})
-    return nxt
-
-
-def _prefill_from(constraints: dict) -> dict:
-    # Duzelt'te onceki cevaplar on-dolu gelir (Sozlesmeler 1.1)
-    return dict(constraints.get("raw_answers") or {})
+    raise FlowError("bu aşamada kart cevabı beklenmiyor", 409)
 
 
 async def _set_phase(conn: AsyncConnection, intent_id: UUID, phase: str, constraints: dict, *, state: str) -> None:
@@ -135,18 +145,21 @@ async def pick_providers(conn: AsyncConnection, owner_id: UUID, role_edge_id: UU
 
     ctx = ToolContext(conn=conn, owner_id=owner_id, role_edge_id=role_edge_id, intent_id=intent_id,
                       verified=verified, actor="user")
-    answers = (intent["constraints"] or {}).get("answers", [])
+    cons = intent["constraints"] or {}
+    j = journey_for(cons.get("route") or intent["kind"])
+    answers = cons.get("answers", [])
     share = [{"label": a["label"][:80], "value": a["value"][:200]} for a in answers if a.get("shared")]
     shared_text = "; ".join(f"{f['label']}: {f['value']}" for f in share)[:280] or intent["goal_summary"][:280]
 
     try:
-        picked = await run_tool(ctx, "contact_pick", {"contacts": contacts, "purpose": "teklif_istegi"})
+        picked = await run_tool(ctx, "contact_pick", {"contacts": contacts, "purpose": j.pick_purpose})
         req_id = await run_tool(ctx, "create_quote_request", {"share_fields": share})
         out = []
         for p in picked:
             link = await run_tool(ctx, "generate_magic_link", {
-                "provider_node_id": p["node_id"], "quote_request_id": req_id, "shared_text": shared_text})
-            wa = await run_tool(ctx, "build_wa_link", {"phone_e164": p["phone_e164"], "name": p["name"], "link": link})
+                "provider_node_id": p["node_id"], "quote_request_id": req_id, "shared_text": shared_text, "route": j.key})
+            wa = await run_tool(ctx, "build_wa_link", {"phone_e164": p["phone_e164"], "name": p["name"], "link": link,
+                                                  "route": j.key})
             out.append({"provider_node_id": str(p["node_id"]), "name": p["name"], "wa_link": wa})
     except ToolDenied as e:
         raise FlowError(str(e), 403) from e

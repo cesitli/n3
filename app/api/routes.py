@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app import ratelimit
 from app.agent.flow import FlowError, answer_card, pick_providers, quotes_card
-from app.agent.intents import start_intent
+from app.agent.intents import chat_turn
 from app.cards.schema import CardAnswer, CardEnvelope
 from app.cards.validate import AnswerInvalid, validate_answers
 from app.config import get_settings
@@ -44,7 +44,8 @@ def _flow_error(e: FlowError) -> HTTPException:
 
 @router.get("/health")
 async def health() -> dict:
-    return {"ok": True}
+    # Hangi model saglayicisinin calistigi gorunsun ("fake" = yapay zeka kapali, kural tabanli)
+    return {"ok": True, "llm": get_settings().llm_provider}
 
 
 # --- Oturum -----------------------------------------------------------------
@@ -66,6 +67,12 @@ async def guest(body: GuestIn, request: Request, response: Response) -> dict:
 # --- Sohbet -> niyet -> kart --------------------------------------------------
 class ChatIn(_In):
     message: str = Field(min_length=1, max_length=1000)
+    # Suren bir talebe yazarak ek bilgi verilirse (kart yerine), o talebin kimligi
+    intent_id: UUID | None = None
+
+
+def _card(c) -> dict | None:
+    return c.model_dump(mode="json", by_alias=True) if c is not None else None
 
 
 @router.post("/v1/chat")
@@ -73,20 +80,23 @@ async def chat(body: ChatIn, me: Me) -> dict:
     ratelimit.check("chat", str(me.owner_id), get_settings().rate_chat_per_min)
     try:
         async with owner_tx(me.owner_id) as conn:
-            r = await start_intent(conn, me.owner_id, me.role_edge_id, body.message)
+            r = await chat_turn(conn, me.owner_id, me.role_edge_id, body.message, body.intent_id)
     except BudgetExceeded as e:
         raise HTTPException(429, str(e)) from e
-    return {"intent_id": str(r.intent_id), "card": r.card.model_dump(mode="json", by_alias=True), "notice": r.notice}
+    return {"intent_id": str(r.intent_id) if r.intent_id else None, "card": _card(r.card),
+            "reply": r.reply, "suggestions": r.suggestions, "notice": r.notice}
 
 
 @router.post("/v1/cards/answer")
 async def answer(body: CardAnswer, me: Me) -> dict:
     try:
         async with owner_tx(me.owner_id) as conn:
-            card = await answer_card(conn, me.owner_id, me.role_edge_id, body)
+            r = await answer_card(conn, me.owner_id, me.role_edge_id, body)
     except FlowError as e:
         raise _flow_error(e) from e
-    return {"card": card.model_dump(mode="json", by_alias=True)}
+    except BudgetExceeded as e:
+        raise HTTPException(429, str(e)) from e
+    return {"card": _card(r.card), "reply": r.reply}
 
 
 class ProvidersIn(_In):

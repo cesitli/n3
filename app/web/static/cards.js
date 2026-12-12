@@ -99,8 +99,10 @@
     },
 
     single_select(c, pre, ctx) {
-      const ch = chips(c.options, false, pre, null, () => esc && esc.clear());
-      const esc = ctx.escapes ? escapes(c, { other: c.allow_other !== false }, () => ch.clear()) : null;
+      // Kartta tek soru varsa seçime dokunmak cevabı hemen gönderir (sohbet gibi); ctx.pick render'da bağlanır.
+      const ch = chips(c.options, false, pre, null, () => { esc && esc.clear(); if (ch.get()) ctx.pick && ctx.pick(); });
+      const esc = ctx.escapes ? escapes(c, { other: c.allow_other !== false }, (st) => {
+        ch.clear(); if (st && st !== "other") ctx.pick && ctx.pick(); }) : null;
       return { nodes: [ch.node, ...(esc ? esc.nodes : [])],
         answer: () => esc?.answer() ?? (ch.get() ? { value: ch.get(), state: "answered" } : undefined) };
     },
@@ -138,8 +140,10 @@
       const b = el("input", { type: "range", min: c.min, max: c.max, step: c.step || 1, "aria-label": c.label + " en çok" });
       a.value = touched ? pre.from : c.min; b.value = touched ? pre.to : c.max;
       const out = el("span", { class: "value" });
+      const year = c.min >= 1900 && c.max <= 2100; // yıl ise binlik ayırıcı koyma (2.015 değil 2015)
+      const f = (v, u) => (year ? String(v) + (u ? " " + u : "") : fmt(v, u));
       const paint = () => {
-        out.textContent = touched ? `${fmt(Number(a.value))} - ${fmt(Number(b.value), c.unit)}` : "Kaydırarak seçin";
+        out.textContent = touched ? `${f(Number(a.value))} - ${f(Number(b.value), c.unit)}` : "Kaydırarak seçin";
       };
       const on = (which) => () => {
         touched = true; esc && esc.clear();
@@ -211,7 +215,7 @@
         sel.value = pre.area_id;
       }
       const esc = ctx.escapes ? escapes(c, { other: false }, () => { sel.value = ""; }) : null;
-      return { nodes: [sel, el("span", { class: "help", text: "Ne kadar uzaktan gelebilir?" }), ch.node, ...(esc ? esc.nodes : [])],
+      return { nodes: [sel, el("span", { class: "help", text: "Çevresinde ne kadar mesafe olsun?" }), ch.node, ...(esc ? esc.nodes : [])],
         answer: () => {
           const e = esc?.answer(); if (e) return e;
           if (!sel.value) return undefined;
@@ -237,7 +241,7 @@
       const list = el("ul", { class: "summary" }, (c.summary_fields || []).map((f) =>
         el("li", {}, [el("span", { class: "k", text: f.label }),
           el("span", { class: "v" }, [document.createTextNode(String(f.value ?? "-")),
-            f.shared ? el("span", { class: "tag shared", text: "esnafa gider" }) : el("span", { class: "tag", text: "paylaşılmaz" })])])));
+            f.shared ? el("span", { class: "tag shared", text: "paylaşılır" }) : el("span", { class: "tag", text: "paylaşılmaz" })])])));
       return { nodes: [list, el("p", { class: "consequence", text: c.consequence })],
         answer: (action) => (action.kind === "confirm" ? { value: true, state: "answered" } : undefined) };
     },
@@ -342,6 +346,11 @@
             for (const btn of actions.querySelectorAll("button")) btn.disabled = false;
           } finally { busy = false; }
         } }));
+    }
+    const asked = parts.filter((p) => p.answer || p.contacts);
+    const primaryBtn = [...actions.querySelectorAll("button")].find((b, i) => card.actions[i].kind === "submit");
+    if (asked.length === 1 && asked[0].c.type === "single_select" && primaryBtn) {
+      ctx.pick = () => setTimeout(() => primaryBtn.click(), 180);
     }
     function fail(msg) { errBox.textContent = msg; errBox.hidden = false; }
     root.addEventListener("submit", (e) => e.preventDefault());
