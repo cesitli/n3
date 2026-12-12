@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Çeşitli İlanlar</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="top">
+  <span class="brand">Çeşitli İlanlar</span>
+  <button type="button" id="new-chat" class="link-btn">Yeni sohbet</button>
+</header>
+
+<main id="log" class="log" aria-live="polite"></main>
+
+<section id="notice" class="notice" hidden>
+  <h2>Başlamadan önce</h2>
+  <p>Yazdıklarınız ve seçimleriniz, isteğinizi anlamak ve size uygun esnaftan teklif toplamak için işlenir.
+     Telefon numarası gibi iletişim bilgileri yapay zekâ modeline gönderilmez. Esnafa yalnızca sizin onayladığınız
+     bilgiler gider. Misafir oturumunuz 30 gün sonra kendiliğinden sona erer.</p>
+  <label class="check"><input type="checkbox" id="notice-ok"> Aydınlatma metnini okudum.</label>
+  <button type="button" id="notice-go" class="btn primary" disabled>Başla</button>
+</section>
+
+<footer id="composer" class="composer" hidden>
+  <div id="starters" class="chips starters"></div>
+  <form id="chat-form" class="chat-form">
+    <input id="chat-input" type="text" maxlength="1000" autocomplete="off"
+           placeholder="Ne lazım? Örn: Mutfak musluğum damlatıyor" aria-label="Mesajınız">
+    <button type="submit" class="btn primary" id="chat-send">Gönder</button>
+  </form>
+</footer>
+
+<script src="/static/cards.js"></script>
+<script src="/static/chat.js"></script>
+</body>
+</html>
