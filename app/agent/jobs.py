@@ -5,6 +5,8 @@ model plan kurmaz, adimi tamamlandi saymaz (Anayasa 1.1). Bu modul yalniz okur (
 """
 from __future__ import annotations
 
+import re
+
 from uuid import UUID
 
 from psycopg import AsyncConnection
@@ -76,26 +78,41 @@ def _progress(steps: list[dict]) -> int:
     return round(100 * done / len(steps))
 
 
+def _norm(v: object) -> str:
+    return " ".join(str(v).casefold().replace("ı", "i").split())
+
+
 def _known(constraints: dict) -> list[dict]:
-    """Is kartinda gorunen bilgiler: kullanicinin cevaplari (+ modelin cumleden anladiklari, oneri olarak)."""
+    """Is kartinda gorunen bilgiler: kullanicinin cevaplari (+ modelin cumleden anladiklari, oneri olarak).
+    Modelin anladigi bir bilgi cevaplarda ya da basliktaki cumlede zaten varsa tekrar gosterilmez."""
     out = []
-    seen = set()
+    said = [_norm(constraints.get("first_message") or "")]
     for a in constraints.get("answers", []) or []:
         if a.get("value") in (None, ""):
             continue
-        seen.add(str(a.get("label", "")).casefold())
+        said.append(_norm(a.get("label", "")) + " " + _norm(a["value"]))
         out.append({"label": str(a.get("label", ""))[:80], "value": str(a["value"])[:200],
                     "shared": bool(a.get("shared")), "source": "answer"})
+    blob = " | ".join(said)
+
+    def dup(v: object) -> bool:
+        n = _norm(v)
+        if not n:
+            return True
+        if n in blob or n[:5] in blob:  # "araba" ~ "arabami", "satmak" ~ "satmak istiyorum"
+            return True
+        digits = re.sub(r"\D", "", n)  # 220000 ~ "220000 km"
+        return bool(digits) and digits in re.sub(r"\D", " ", blob).split()
+
     names = {"object": "Nesne", "action": "Eylem", "need": "İhtiyaç"}
     for k, v in (constraints.get("matrix") or {}).items():
-        if k in names and v:
-            seen.add(names[k].casefold())
+        if k in names and v and not dup(v):
             out.append({"label": names[k], "value": str(v)[:200], "shared": False, "source": "understood"})
     for k, v in list((constraints.get("facts") or {}).items())[:8]:
-        label = str(k).replace("_", " ")[:80]
-        if label.casefold() in seen or isinstance(v, bool) or v in ("", None):
+        if isinstance(v, bool) or v in ("", None) or dup(v):
             continue
-        out.append({"label": label, "value": str(v)[:200], "shared": False, "source": "understood"})
+        out.append({"label": str(k).replace("_", " ").capitalize()[:80], "value": str(v)[:200],
+                    "shared": False, "source": "understood"})
     return out
 
 

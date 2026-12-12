@@ -30,9 +30,18 @@ def test_known_answers_then_model_facts_as_proposals():
                         {"id": "b", "label": "Not", "value": "", "shared": False}],
             "facts": {"oda_sayısı": "3", "semt": "Kadıköy", "acil": True}}
     k = _known(cons)
-    assert [x["label"] for x in k] == ["Oda sayısı", "semt"]  # bos cevap, tekrar ve bool atlanir
+    assert [x["label"] for x in k] == ["Oda sayısı", "Semt"]  # bos cevap, tekrar ve bool atlanir
     assert k[0]["shared"] is True and k[0]["source"] == "answer"
     assert k[1]["shared"] is False and k[1]["source"] == "understood"  # modelin anladigi karsi tarafa gitmez
+
+
+def test_known_hides_duplicates_of_answers_and_title():
+    cons = {"first_message": "Arabamı satmak",
+            "answers": [{"label": "Model yılı", "value": "2007 yıl", "shared": True},
+                        {"label": "Kilometre", "value": "220000 km", "shared": True}],
+            "matrix": {"object": "araba", "action": "satmak", "need": "alıcı bulmak"},
+            "facts": {"km": 220000, "yil": 2007, "renk": "beyaz"}}
+    assert [x["label"] for x in _known(cons)] == ["Model yılı", "Kilometre", "İhtiyaç", "Renk"]
 
 
 def test_title_is_users_own_sentence():

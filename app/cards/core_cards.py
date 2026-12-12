@@ -47,6 +47,8 @@ def describe_answer(component, ans: dict) -> str:
         return ", ".join(labels.get(x, x) for x in v)
     if t in ("range", "date_range"):
         unit = f" {component.unit}" if getattr(component, "unit", None) else ""
+        if v["from"] == v["to"]:  # "2007 - 2007 yil" yerine "2007 yil"
+            return f"{v['from']}{unit}"
         return f"{v['from']} - {v['to']}{unit}"
     if t == "number":
         return f"{v}{' ' + component.unit if component.unit else ''}"

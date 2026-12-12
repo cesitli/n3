@@ -51,7 +51,7 @@ JOURNEYS: dict[str, Journey] = {
     "sell_asset": _SELL,
     "create_listing": Journey(
         **{**_SELL.__dict__, "key": "create_listing",
-           "note": "İlan yayınlama çok yakında açılıyor. Şimdilik tanıdığınız alıcı veya galerilerden teklif toplayabilirsiniz."}),
+           "note": "Onaydan sonra ilanını platformda yayınlayabilir, istersen tanıdıklarına da gönderebilirsin."}),
     "buy": Journey(
         key="buy",
         confirm_label="Bu bilgilerle satıcılara soralım mı?",

@@ -397,7 +397,7 @@
   function suggestBox(list, intentId) {
     const head = el("h3", { text: "Platformda uygun kişiler" });
     if (!(list || []).length) return el("div", { class: "card group" }, [head,
-      el("p", { class: "muted small", text: "Şu an bu konuda görünür bir kayıt yok. Talebini görünür yaparsan ilgilenenler sana ulaşır." })]);
+      el("p", { class: "muted small", text: "Şu an bu konuda yayında bir kayıt yok. Yayınlarsan ilgilenenler sana ulaşır." })]);
     return el("div", { class: "card group" }, [head, ...list.map((x) => {
       const box = el("div", { class: "sugg" }, [
         el("span", { class: "rhead" }, [el("b", { text: x.title }),
@@ -434,7 +434,8 @@
   }
 
   function visibilityBox(v, d) {
-    const box = el("div", { class: "card group" }, [el("h3", { text: "Talebini görünür yap" })]);
+    const supply = (v.preview || {}).side === "supply";
+    const box = el("div", { class: "card group" }, [el("h3", { text: supply ? "İlan olarak yayınla" : "Talebini yayınla" })]);
     if (v.blocked) { box.append(el("p", { class: "muted small", text: v.blocked })); return box; }
     const pv = v.preview || {};
     const shown = el("div", { class: "sugg preview" }, [
@@ -450,15 +451,15 @@
     };
     if (v.on) {
       const until = v.until ? new Date(v.until).toLocaleDateString("tr-TR", { day: "numeric", month: "long" }) : "";
-      box.append(el("p", { class: "small", text: `Görünür${until ? " · " + until + " tarihine kadar" : ""}. İlgilenenler buraya düşer.` }), shown);
-      const off = el("button", { type: "button", class: "btn", text: "Görünürlüğü kapat", onclick: () => post({ on: false }, off) });
+      box.append(el("p", { class: "small", text: `Yayında${until ? " · " + until + " tarihine kadar" : ""}. İlgilenenler buraya düşer.` }), shown);
+      const off = el("button", { type: "button", class: "btn", text: "Yayından kaldır", onclick: () => post({ on: false }, off) });
       box.append(el("div", { class: "actions" }, [off]));
       return box;
     }
     box.append(el("p", { class: "small", text: "Aynı konuyla ilgilenen kullanıcılar şunu görür:" }), shown);
     if (v.terms_needed) {
       const ok = el("input", { type: "checkbox" });
-      const go = el("button", { type: "button", class: "btn primary", text: "Görünür yap", onclick: () => {
+      const go = el("button", { type: "button", class: "btn primary", text: "Yayınla", onclick: () => {
         if (!ok.checked) return box.append(say("Önce şartları onaylaman gerekiyor.", "err"));
         post({ on: true, accept_terms: true }, go);
       } });
@@ -468,7 +469,7 @@
         el("label", { class: "check small" }, [ok, document.createTextNode(" Şartları okudum, onaylıyorum.")]),
         el("div", { class: "actions" }, [go]));
     } else {
-      const go = el("button", { type: "button", class: "btn primary", text: "Görünür yap", onclick: () => post({ on: true }, go) });
+      const go = el("button", { type: "button", class: "btn primary", text: "Yayınla", onclick: () => post({ on: true }, go) });
       box.append(el("p", { class: "muted small", text: `“${v.role_label}” rolün için şartları daha önce onayladın.` }),
         el("div", { class: "actions" }, [go]));
     }
