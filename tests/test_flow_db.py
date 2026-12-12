@@ -154,6 +154,25 @@ async def test_full_dilim1_flow(client):
     assert any(k["source"] == "answer" and k["shared"] for k in d["known"])
     assert "0532" not in r.text
 
+    # 6b2) panel: yalniz kendi verisi
+    r = await cl.get("/v1/me")
+    assert r.status_code == 200, r.text
+    me = r.json()
+    assert me["level"] == "Misafir" and any(x["active"] for x in me["roles"])
+    assert me["jobs"]["open"] >= 1 and me["jobs"]["quotes"] >= 1 and me["usage"]["used"] >= 1
+    assert (await cl.delete("/v1/me/memories/00000000-0000-7000-8000-000000000000")).status_code == 404
+
+    # 6c) ayni istek yeni is acmaz; selamlasma is acmaz; is kapatilinca baglanti olur
+    r = await cl.post("/v1/chat", json={"message": "Kombim arızalı, usta lazım. Numaram 0532 111 22 33"})
+    assert r.json()["intent_id"] == intent_id
+    r = await cl.post("/v1/chat", json={"message": "Merhaba"})
+    assert r.json()["intent_id"] is None and r.json()["reply"]
+    r = await cl.post(f"/v1/jobs/{intent_id}/close", json={})
+    assert r.status_code == 200, r.text
+    assert (await cl.get(f"/v1/jobs/{intent_id}")).status_code == 404
+    assert all(j["intent_id"] != intent_id for j in (await cl.get("/v1/jobs")).json()["jobs"])
+    assert (await cl.post(f"/v1/jobs/{intent_id}/close", json={})).status_code == 404
+
     # 7) veritabani izleri: ham telefon saklanmadi, model cagrisi kaydedildi
     with psycopg.connect(ADMIN) as c:
         dump = c.execute("SELECT string_agg(payload::text, ' ') FROM core.events WHERE intent_id = %s",

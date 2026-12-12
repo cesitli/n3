@@ -28,6 +28,21 @@ from app.tools.registry import ToolContext, run_tool
 
 log = logging.getLogger("n3.agent")
 
+# Katman 0 (Anayasa 16.1): yalniz selamlasmadan olusan mesaj modele gitmez, talep acmaz.
+_GREET = set("""merhaba merhabalar meraba mrb mrhb selam selamlar slm sa as selamün selamun selamünaleyküm aleyküm aleykum
+aleykümselam günaydın gunaydin iyi günler gunler akşamlar aksamlar geceler hayırlı hayirli hey alo naber nbr nasılsın
+nasilsin nasılsınız nasilsiniz kolay gelsin teşekkürler tesekkurler teşekkür tesekkur ederim sağol sagol sağolun
+sagolun hocam abi abla kardeşim kardesim""".split())  # noqa: SIM905
+GREETING_REPLY = "Merhaba! Ne halletmemi istersin? Bir cümle yeter, gerisini ben yürütürüm."
+GREETING_SUGGESTIONS = ["Evimi boyatmak istiyorum", "Klimam soğutmuyor", "Arabamı satmak istiyorum"]
+DUPLICATE_REPLY = "Bu iş zaten açık, kaldığımız yerden devam ediyoruz."
+
+
+def is_greeting(text: str) -> bool:
+    t = text.replace("İ", "i").replace("I", "ı").lower()
+    words = "".join(ch if ch.isalnum() else " " for ch in t).split()
+    return 0 < len(words) <= 6 and all(w in _GREET for w in words)
+
 MAX_ROUNDS = 4  # Sozlesmeler 1.5: bir niyette en cok 4 tur
 FALLBACK_REPLY = "Tam anlayamadım, birkaç seçenekle ilerleyelim."
 DONE_REPLY = "Teşekkürler, gereken bilgileri topladık. Bir göz atın:"
@@ -245,6 +260,23 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
         # konu disi sohbet: suren kart yerinde kalir
         return ChatResult(intent_id=intent["id"], card=None, reply=turn.out.reply,
                           suggestions=turn.out.suggestions)
+
+    if is_greeting(text):
+        await _log_message(conn, owner_id, None, text)
+        return ChatResult(intent_id=None, card=None, reply=GREETING_REPLY, suggestions=GREETING_SUGGESTIONS)
+
+    # Ayni istek zaten aciksa yeni is acilmaz; kaldigi yerden devam edilir.
+    cur = await conn.execute(
+        """SELECT id FROM core.intents
+            WHERE owner_id = %s AND lower(constraints ->> 'first_message') = lower(%s)
+              AND state NOT IN ('closed','failed','expired','cancelled') AND ttl_expires_at > now()
+            ORDER BY updated_at DESC LIMIT 1""",
+        (owner_id, text),
+    )
+    dup = await cur.fetchone()
+    if dup:
+        await _log_message(conn, owner_id, dup["id"], text)
+        return ChatResult(intent_id=dup["id"], card=None, reply=DUPLICATE_REPLY)
 
     turn = None
     if not sensitive:

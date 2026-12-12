@@ -89,7 +89,10 @@
   function show(view) {
     $("home").hidden = view !== "home";
     $("job").hidden = view !== "job";
-    $("to-home").hidden = view !== "job";
+    document.body.classList.toggle("panel-only", view === "panel");
+    $("panel").hidden = false;
+    $("to-home").hidden = view === "home";
+    $("to-panel").hidden = view === "panel";
     if (view !== "job") stopPoll();
     window.scrollTo(0, 0);
   }
@@ -98,7 +101,51 @@
     if (read(KEY_NOTICE) !== NOTICE_VERSION) return showNotice();
     const m = /^#is-([0-9a-fA-F-]{36})$/.exec(location.hash);
     if (m) openJob(m[1]);
+    else if (location.hash === "#panelim") { show("panel"); loadPanel(); }
     else openHome();
+  }
+
+  /* ---------- Panelim: kullanıcının kendi verisi (yalnız kendisi görür) ---------- */
+  function section(title, kids) {
+    return el("section", { class: "psec" }, [el("h2", { text: title }), ...kids]);
+  }
+
+  async function loadPanel() {
+    let p;
+    try { p = await api("GET", "/v1/me"); } catch (_) { return; }
+    const j = p.jobs || {};
+    const used = Number(p.usage && p.usage.used) || 0, limit = Number(p.usage && p.usage.limit) || 1;
+    const mem = (p.memories || []).map((m) => el("li", { class: "mem" }, [
+      el("span", {}, [el("span", { class: "tag" + (m.proposed ? "" : " shared"), text: m.proposed ? m.type + " · öneri" : m.type }),
+        document.createTextNode(" " + m.content)]),
+      el("button", { type: "button", class: "chip esc", text: "Unut", onclick: async (ev) => {
+        ev.target.disabled = true;
+        try { await api("DELETE", "/v1/me/memories/" + encodeURIComponent(m.id)); loadPanel(); }
+        catch (e) { ev.target.disabled = false; }
+      } }),
+    ]));
+    $("panel").replaceChildren(
+      el("div", { class: "phead" }, [el("h1", { text: "Panelim" }),
+        el("span", { class: "tag" + (p.verified ? " shared" : ""), text: p.level })]),
+      section("Rollerim", [
+        el("div", { class: "chips" }, (p.roles || []).map((r) =>
+          el("span", { class: "chip" + (r.active ? " on" : ""), text: r.label + (r.active ? " · etkin" : "") }))),
+        el("p", { class: "muted small", text: "Her rolün bilgisi ayrı tutulur; biri ötekine sen izin vermeden geçmez. İşletme rolü yakında." }),
+      ]),
+      section("İşlerim", [
+        el("div", { class: "counts four" }, [
+          ["Açık iş", j.open], ["Seni bekleyen", j.need_you], ["Teklif bekleyen", j.waiting], ["Gelen teklif", j.quotes],
+        ].map(([k, v]) => el("div", {}, [el("b", { text: String(v || 0) }), el("span", { text: k })]))),
+        ...(p.recent || []).map((r) => el("a", { class: "plink", href: "#is-" + r.intent_id }, [
+          el("span", { text: r.title }), el("span", { class: "muted small", text: r.status })])),
+      ]),
+      section("Hatırladıklarım", mem.length ? [el("ul", { class: "mems" }, mem)]
+        : [el("p", { class: "muted small", text: "Henüz bir şey hatırlamıyorum. Hatırladığım her şey burada görünür; istediğini silebilirsin." })]),
+      section("Bugünkü kullanım", [
+        bar(Math.round(100 * used / limit)),
+        el("p", { class: "muted small", text: `Son 24 saatte ${used} / ${limit} yapay zekâ isteği.` }),
+      ]),
+    );
   }
 
   /* ---------- Ana ekran ---------- */
@@ -116,6 +163,7 @@
       const jobs = (r && r.jobs) || [];
       $("jobs-box").hidden = !jobs.length;
       $("jobs").replaceChildren(...jobs.map(jobRow));
+      loadPanel();
     } catch (_) {
       $("jobs-box").hidden = true;
     }
@@ -193,6 +241,7 @@
     }
     if (id !== current) return;
     paintJobCard(d);
+    loadPanel();
     $("add-form").hidden = d.phase !== "collect";
     const now = $("now");
     now.replaceChildren();
@@ -228,7 +277,25 @@
         : el("p", { class: "muted", text: "Söylediklerin burada birikecek." }),
       el("h2", { class: "plan-h", text: "Planım" }),
       el("ol", { class: "plan" }, steps),
+      closeButton(d.intent_id),
     );
+  }
+
+  /* İki adımlı kapatma: ilk dokunuş sorar, ikincisi kapatır. */
+  function closeButton(id) {
+    let armed = false;
+    const b = el("button", { type: "button", class: "link-btn close", text: "Bu işi kapat", onclick: async () => {
+      if (!armed) { armed = true; b.textContent = "Emin misin? Kapatmak için tekrar dokun"; return; }
+      b.disabled = true;
+      try {
+        await api("POST", `/v1/jobs/${encodeURIComponent(id)}/close`, {});
+        location.hash = "";
+      } catch (e) {
+        b.disabled = false;
+        $("now").prepend(say(e.message, "err"));
+      }
+    } });
+    return b;
   }
 
   function trackPanel(d) {
@@ -322,6 +389,7 @@
     $("notice").hidden = false;
     $("home").hidden = true;
     $("job").hidden = true;
+    $("panel").hidden = true;
   }
 
   $("notice-ok").addEventListener("change", (e) => { $("notice-go").disabled = !e.target.checked; });
@@ -343,6 +411,7 @@
   });
   $("add-form").addEventListener("submit", (e) => { e.preventDefault(); addInfo(); });
   $("to-home").addEventListener("click", () => { location.hash = ""; });
+  $("to-panel").addEventListener("click", () => { location.hash = "panelim"; });
   voice($("ask-mic"), $("ask-input"), ask);
   voice($("add-mic"), $("add-input"), addInfo);
   window.addEventListener("hashchange", route);
