@@ -17,6 +17,7 @@ from uuid import UUID
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.agent.journeys import JOURNEYS, journey_for
 from app.cards import core_cards
 from app.cards.schema import CardEnvelope
 from app.config import get_settings
@@ -260,6 +261,7 @@ class MagicLinkIn(_In):
     provider_node_id: UUID
     quote_request_id: UUID
     shared_text: Annotated[str, Field(max_length=280)]
+    route: Literal[tuple(JOURNEYS)] = "get_service"  # type: ignore[valid-type]
 
 
 @register("generate_magic_link", Level.L2, MagicLinkIn, "tek kullanimlik, sureli, niyete kapsamli baglanti")
@@ -267,7 +269,7 @@ async def generate_magic_link(ctx: ToolContext, a: MagicLinkIn) -> str:
     s = get_settings()
     ttl = timedelta(hours=s.magic_link_ttl_hours)
     token = secrets.token_urlsafe(32)  # 256 bit (Anayasa 14.3a: >= 128)
-    card = core_cards.provider_quote_card(ctx.intent_id, a.shared_text, ttl)
+    card = core_cards.provider_quote_card(ctx.intent_id, a.shared_text, ttl, journey_for(a.route))
     await ctx.conn.execute(
         """INSERT INTO core.auth_tokens (owner_id, intent_id, token_hash, token_type, scopes, meta, expires_at)
            VALUES (%s,%s,%s,'magic_link',ARRAY['submit_quote'],%s,%s)""",
@@ -284,10 +286,11 @@ class WaLinkIn(_In):
     phone_e164: str = Field(pattern=r"^\+905\d{9}$")
     name: Annotated[str, Field(max_length=80)]
     link: str
+    route: Literal[tuple(JOURNEYS)] = "get_service"  # type: ignore[valid-type]
 
 
 @register("build_wa_link", Level.L2, WaLinkIn, "wa.me baglantisi; gonderen kullanicinin kendisidir (L3 kullanici eylemi)")
 async def build_wa_link(ctx: ToolContext, a: WaLinkIn) -> str:
-    msg = (f"Merhaba {a.name}, cesitliilanlar.com üzerinden sizden bir iş için teklif almak istiyorum. "
+    msg = (f"Merhaba {a.name}, cesitliilanlar.com üzerinden {journey_for(a.route).wa_text}. "
            f"Teklifinizi buradan iletebilirsiniz: {a.link}")
     return f"https://wa.me/{a.phone_e164.lstrip('+')}?text={quote(msg)}"

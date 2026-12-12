@@ -88,3 +88,4 @@ input[type=range] { width: 100%; accent-color: var(--brand); }
 .starters { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
 .starters::-webkit-scrollbar { display: none; }
 .starters .chip { flex: 0 0 auto; white-space: nowrap; }
+.chips.inline { margin-top: -4px; }

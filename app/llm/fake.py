@@ -17,30 +17,47 @@ _RULES = [
 ]
 
 
+_GREET = ("merhaba", "selam", "günaydın", "iyi akşamlar", "teşekkür", "sağol", "sağ ol", "nasılsın")
+
+
+def _card() -> dict:
+    return {
+        "title": "Birkaç kısa soru",
+        "components": [
+            {"type": "single_select", "id": "urgency", "label": "Ne zaman lazım?", "required": True,
+             "options": [{"id": "today", "label": "Bugün"}, {"id": "this_week", "label": "Bu hafta"},
+                         {"id": "flexible", "label": "Acelem yok"}]},
+            {"type": "location", "id": "area", "label": "Nerede?", "required": True,
+             "radius_options": [5, 10, 25]},
+            {"type": "text", "id": "note", "label": "Eklemek istediğiniz", "required": False, "max_len": 280},
+        ],
+        "actions": [{"id": "next", "kind": "submit", "label": "Devam"}],
+    }
+
+
 class FakeProvider:
     name = "fake"
     tier = 0
 
     async def complete_json(self, system: str, user: str, *, purpose: str) -> LLMResult:
-        if purpose == "intent_parse":
-            low = user.lower()
-            kind = next((k for words, k in _RULES if any(w in low for w in words)), "get_service")
-            out = {"kind": kind, "goal_summary": user.strip()[:200] or "Yardım talebi", "facts": {}}
-        elif purpose == "render_card":
-            out = {
-                "title": "Birkaç kısa soru",
-                "components": [
-                    {"type": "single_select", "id": "urgency", "label": "Ne zaman lazım?", "required": True,
-                     "options": [{"id": "today", "label": "Bugün"}, {"id": "this_week", "label": "Bu hafta"},
-                                 {"id": "flexible", "label": "Acelem yok"}]},
-                    {"type": "location", "id": "area", "label": "Nerede?", "required": True,
-                     "radius_options": [5, 10, 25]},
-                    {"type": "range", "id": "budget", "label": "Bütçe beklentiniz (isteğe bağlı)",
-                     "min": 0, "max": 50000, "step": 500, "unit": "TL"},
-                    {"type": "text", "id": "note", "label": "Eklemek istediğiniz", "required": False, "max_len": 280},
-                ],
-                "actions": [{"id": "next", "kind": "submit", "label": "Devam"}],
-            }
+        if purpose == "converse":
+            try:
+                ctx = json.loads(user.split("\n\nOnceki", 1)[0])
+            except ValueError:
+                ctx = {"ilk_cumle": user}
+            text = (ctx.get("yeni_mesaj") or ctx.get("ilk_cumle") or "").strip()
+            low = text.lower()
+            if not ctx.get("niyet") and len(low) < 40 and any(g in low for g in _GREET):
+                out = {"reply": "Merhaba! Usta bulmak, bir şey satmak ya da almak için tek cümle yazmanız yeterli.",
+                       "kind": "smalltalk", "ready": False, "card": None,
+                       "suggestions": ["Klimam soğutmuyor", "Arabamı satmak istiyorum", "Ev taşıyacağım"]}
+            else:
+                kind = ctx.get("niyet") if ctx.get("niyet") not in (None, "unknown") else \
+                    next((k for words, k in _RULES if any(w in low for w in words)), "get_service")
+                done = bool(ctx.get("cevaplar")) and not ctx.get("duzelt")
+                out = {"reply": "Teşekkürler, özet hazır." if done else "Anladım. Birkaç kısa soru soralım.",
+                       "kind": kind, "goal_summary": (ctx.get("ilk_cumle") or text)[:200] or "Yardım talebi",
+                       "facts": {}, "ready": done, "card": None if done else _card()}
         else:
             out = {}
         return LLMResult(text=json.dumps(out, ensure_ascii=False), provider=self.name, model="rules-v0",

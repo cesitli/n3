@@ -6,6 +6,8 @@
   const KEY_NOTICE = "n3_notice", KEY_INTENT = "n3_last_intent";
   const $ = (id) => document.getElementById(id);
   const log = $("log");
+  // Soru aşamasındaki talep: kullanıcı kart yerine yazarsa mesaj bu talebe ek bilgi olarak gider.
+  let active = null; // { intentId, node }
 
   const STARTERS = ["Mutfak musluğum damlatıyor", "Evimi boyatmak istiyorum", "Klimam soğutmuyor", "Ev taşıyacağım"];
 
@@ -52,10 +54,39 @@
     return add(render(card, Object.assign({ onAction }, opts)));
   }
 
+  function retire(node) {
+    if (!node || node.classList.contains("done")) return;
+    node.classList.add("done");
+    for (const n of node.querySelectorAll("input,select,textarea,button")) n.disabled = true;
+  }
+
+  /* Sunucu yanıtı: önce asistanın kısa cevabı, sonra (varsa) kart ve öneriler. */
+  function showTurn(r) {
+    if (r.notice) bubble("sys", r.notice);
+    if (r.reply) bubble("sys", r.reply);
+    if (Array.isArray(r.suggestions) && r.suggestions.length) {
+      add(el("div", { class: "chips inline" }, r.suggestions.slice(0, 4).map((t) =>
+        el("button", { type: "button", class: "chip", text: t, onclick: () => send(t) }))));
+    }
+    if (!r.card) return;
+    if (active && active.node) retire(active.node);
+    const node = showCard(r.card);
+    const src = r.card.provenance && r.card.provenance.source;
+    active = (src === "model" || src === "fallback") ? { intentId: r.card.intent_id, node } : null;
+  }
+
   async function onAction(card, action, answers, contacts) {
     if (contacts) return pickProviders(card.intent_id, contacts);
-    const r = await api("POST", "/v1/cards/answer", { card_id: card.card_id, answers, action: action.kind });
-    showCard(r.card);
+    const wait = bubble("sys typing", "…");
+    try {
+      const r = await api("POST", "/v1/cards/answer", { card_id: card.card_id, answers, action: action.kind });
+      wait.remove();
+      if (active && active.intentId === card.intent_id) active.node = null; // bu kart zaten cevaplandı
+      showTurn(r);
+    } catch (e) {
+      wait.remove();
+      throw e;
+    }
   }
 
   async function pickProviders(intentId, contacts) {
@@ -95,14 +126,15 @@
     text = text.trim();
     if (!text) return;
     bubble("me", text);
-    const wait = bubble("sys typing", "Düşünüyorum…");
+    const wait = bubble("sys typing", "Yazıyor…");
     $("chat-send").disabled = true;
     try {
-      const r = await api("POST", "/v1/chat", { message: text });
+      const body = { message: text };
+      if (active && active.intentId) body.intent_id = active.intentId;
+      const r = await api("POST", "/v1/chat", body);
       wait.remove();
-      store(KEY_INTENT, r.intent_id);
-      if (r.notice) bubble("sys", r.notice);
-      showCard(r.card);
+      if (r.intent_id) store(KEY_INTENT, r.intent_id);
+      showTurn(r);
       paintStarters();
     } catch (e) {
       wait.remove();
@@ -121,7 +153,8 @@
 
   function welcome() {
     log.replaceChildren();
-    bubble("sys", "Merhaba! Ne lazım? Tek cümleyle yazın ya da aşağıdan seçin. Gerisini seçeneklerle birlikte ilerletiriz.");
+    active = null;
+    bubble("sys", "Merhaba! Size nasıl yardımcı olabilirim? Derdinizi tek cümleyle yazın; gerisini birkaç dokunuşla birlikte hallederiz.");
   }
 
   function showNotice() {

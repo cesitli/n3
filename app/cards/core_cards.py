@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID, uuid4
 
+from app.agent.journeys import Journey, journey_for
 from app.cards.schema import CardEnvelope, Provenance
 
 CORE = Provenance(source="core")
@@ -56,19 +57,22 @@ def describe_answer(component, ans: dict) -> str:
     return str(v)
 
 
-def confirm_card(intent_id: UUID, role_scope: str, summary: list[dict], ttl: timedelta) -> CardEnvelope:
-    """summary: [{"label":..., "value":..., "shared": bool}]"""
+def confirm_card(intent_id: UUID, role_scope: str, summary: list[dict], ttl: timedelta,
+                 journey: Journey | None = None) -> CardEnvelope:
+    """summary: [{"label":..., "value":..., "shared": bool}]. Metinler cekirdekten (Anayasa 5.3)."""
+    j = journey or journey_for(None)
+    comps: list[dict] = []
+    if j.note:
+        comps.append({"type": "info", "id": "note", "label": "Bilgi", "text": j.note})
+    comps.append({
+        "type": "confirm", "id": "ok", "label": j.confirm_label,
+        "required": True, "summary_fields": summary, "consequence": j.consequence,
+    })
     return _env(
         intent_id, "requester", role_scope, ttl,
         title="Özet: doğru mu?",
-        subtitle="Yalnızca 'esnafa gider' işaretli bilgiler teklif isteğinde paylaşılır.",
-        components=[
-            {
-                "type": "confirm", "id": "ok", "label": "Bu bilgilerle teklif isteyelim mi?",
-                "required": True, "summary_fields": summary,
-                "consequence": "Onaylarsanız rehberinizden seçeceğiniz kişilere gönderebileceğiniz teklif bağlantısı hazırlanır. Göndermeyi siz yaparsınız.",
-            }
-        ],
+        subtitle="Yalnızca 'paylaşılır' işaretli bilgiler karşı tarafa gider.",
+        components=comps,
         actions=[
             {"id": "confirm", "kind": "confirm", "label": "Onayla"},
             {"id": "back", "kind": "back", "label": "Düzelt"},
@@ -76,30 +80,34 @@ def confirm_card(intent_id: UUID, role_scope: str, summary: list[dict], ttl: tim
     )
 
 
-def contact_pick_card(intent_id: UUID, role_scope: str, ttl: timedelta) -> CardEnvelope:
+def contact_pick_card(intent_id: UUID, role_scope: str, ttl: timedelta,
+                      journey: Journey | None = None) -> CardEnvelope:
+    j = journey or journey_for(None)
     return _env(
         intent_id, "requester", role_scope, ttl,
-        title="Kimden teklif alalım?",
+        title=j.pick_title,
         subtitle="Rehberinizden tek tek seçin. Rehberiniz toplu okunmaz.",
         components=[
             {"type": "contact_pick", "id": "contacts", "label": "Kişi seçin", "required": True,
-             "max_contacts": 5, "purpose": "Teklif isteği göndermek"},
+             "max_contacts": 5, "purpose": j.pick_purpose},
         ],
         actions=[{"id": "submit", "kind": "submit", "label": "Bağlantıları hazırla"}],
     )
 
 
-def provider_quote_card(intent_id: UUID, shared_text: str, ttl: timedelta) -> CardEnvelope:
+def provider_quote_card(intent_id: UUID, shared_text: str, ttl: timedelta,
+                        journey: Journey | None = None) -> CardEnvelope:
     """Magic link ile acilan saglayici karti: en cok 3 bilesen (Sozlesmeler 4)."""
+    j = journey or journey_for(None)
     return _env(
         intent_id, "provider", "provider", ttl,
         title="Teklif isteği",
-        subtitle="Bir müşteri cesitliilanlar.com üzerinden sizden teklif istiyor.",
+        subtitle=j.provider_subtitle,
         components=[
             {"type": "info", "id": "job", "label": "İş", "text": shared_text[:280]},
-            {"type": "number", "id": "price", "label": "Teklifiniz", "required": True,
+            {"type": "number", "id": "price", "label": j.price_label, "required": True,
              "min": 0, "max": 100_000_000, "unit": "TL"},
-            {"type": "single_select", "id": "when", "label": "Ne zaman başlayabilirsiniz?",
+            {"type": "single_select", "id": "when", "label": j.when_label,
              "required": True, "allow_other": False,
              "options": [
                  {"id": "today", "label": "Bugün"},
