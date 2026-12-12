@@ -159,6 +159,8 @@ async def test_full_dilim1_flow(client):
     assert r.status_code == 200, r.text
     me = r.json()
     assert me["level"] == "Misafir" and any(x["active"] for x in me["roles"])
+    active = next(x for x in me["roles"] if x["active"])
+    assert sum(a["count"] for a in active["actions"]) >= 1
     assert me["jobs"]["open"] >= 1 and me["jobs"]["quotes"] >= 1 and me["usage"]["used"] >= 1
     assert (await cl.delete("/v1/me/memories/00000000-0000-7000-8000-000000000000")).status_code == 404
 

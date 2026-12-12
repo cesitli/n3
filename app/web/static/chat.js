@@ -128,8 +128,14 @@
       el("div", { class: "phead" }, [el("h1", { text: "Panelim" }),
         el("span", { class: "tag" + (p.verified ? " shared" : ""), text: p.level })]),
       section("Rollerim", [
-        el("div", { class: "chips" }, (p.roles || []).map((r) =>
-          el("span", { class: "chip" + (r.active ? " on" : ""), text: r.label + (r.active ? " · etkin" : "") }))),
+        ...(p.roles || []).map((r) => el("div", { class: "role" }, [
+          el("span", { class: "chip" + (r.active ? " on" : ""), text: r.label + (r.active ? " · etkin" : "") }),
+          (r.actions || []).length
+            ? el("ul", { class: "acts" }, r.actions.map((a) => el("li", {}, [
+                el("span", { text: a.label }),
+                el("span", { class: "muted small", text: `${a.count} iş` + (a.open ? ` · ${a.open} açık` : "") })])))
+            : el("p", { class: "muted small", text: "Bu rolde henüz bir işin yok." }),
+        ])),
         el("p", { class: "muted small", text: "Her rolün bilgisi ayrı tutulur; biri ötekine sen izin vermeden geçmez. İşletme rolü yakında." }),
       ]),
       section("İşlerim", [

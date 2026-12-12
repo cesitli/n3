@@ -28,6 +28,9 @@ body {
 .psec { display: flex; flex-direction: column; gap: 8px; }
 .psec h2 { margin: 0; font-size: 14px; color: var(--muted); font-weight: 600; }
 .small { font-size: 13px; }
+.role { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.acts { list-style: none; margin: 0; padding: 0; width: 100%; display: flex; flex-direction: column; gap: 4px; }
+.acts li { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; }
 .counts.four { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .counts.four b { font-size: 22px; }
 .plink { display: flex; flex-direction: column; color: inherit; text-decoration: none; padding: 8px 0; border-top: 1px solid var(--line); }

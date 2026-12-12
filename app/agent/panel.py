@@ -14,6 +14,8 @@ from app.agent.jobs import list_jobs
 from app.config import get_settings
 
 ROLE_LABELS = {"personal": "Kişisel"}
+KIND_LABELS = {"get_service": "Hizmet talebi", "sell_asset": "Satış", "create_listing": "İlan", "buy": "Alım",
+               "rent": "Kiralama", "booking": "Randevu"}
 MEMORY_LABELS = {"preference": "Tercih", "feedback": "Geri bildirim", "rule": "Kural", "fact": "Bilgi",
                  "experience": "Deneyim"}
 
@@ -27,8 +29,23 @@ async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
             ORDER BY e.created_at""",
         (owner_id, owner_id),
     )
+    role_rows = await cur.fetchall()
+
+    # Her rolde yapilanlar: niyet turune gore toplam ve acik sayisi (rol izolasyonu: rol kenarina gore)
+    cur = await conn.execute(
+        """SELECT role_edge_id, kind, count(*) AS n,
+                  count(*) FILTER (WHERE state NOT IN ('closed','failed','expired','cancelled')
+                                     AND ttl_expires_at > now()) AS open
+             FROM core.intents WHERE owner_id = %s
+            GROUP BY role_edge_id, kind ORDER BY n DESC""",
+        (owner_id,),
+    )
+    acts: dict = {}
+    for a in await cur.fetchall():
+        acts.setdefault(a["role_edge_id"], []).append(
+            {"label": KIND_LABELS.get(a["kind"], "Diğer"), "count": int(a["n"]), "open": int(a["open"])})
     roles = [{"name": r["name"], "label": ROLE_LABELS.get(r["name"]) or (r["label"] or r["name"])[:40],
-              "active": r["id"] == role_edge_id} for r in await cur.fetchall()]
+              "active": r["id"] == role_edge_id, "actions": acts.get(r["id"], [])} for r in role_rows]
 
     jobs = await list_jobs(conn, owner_id, limit=50)
     counts = {
