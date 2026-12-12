@@ -141,6 +141,19 @@ async def test_full_dilim1_flow(client):
     q = comp["quotes"][0]
     assert q["price"] == 1500 and q["provider"] == "Ahmet Usta" and q["verified"] is False
 
+    # 6b) vekil gorunumu: is listesi ve is karti (plan cekirdekten)
+    r = await cl.get("/v1/jobs")
+    assert r.status_code == 200, r.text
+    row = next(j for j in r.json()["jobs"] if j["intent_id"] == intent_id)
+    assert row["links"] == 1 and row["quotes"] == 1 and row["status"] == "1 teklif geldi."
+    r = await cl.get(f"/v1/jobs/{intent_id}")
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["phase"] == "awaiting_quotes" and d["card"] is None
+    assert [s["status"] for s in d["plan"]] == ["done", "done", "done", "done", "now"]
+    assert any(k["source"] == "answer" and k["shared"] for k in d["known"])
+    assert "0532" not in r.text
+
     # 7) veritabani izleri: ham telefon saklanmadi, model cagrisi kaydedildi
     with psycopg.connect(ADMIN) as c:
         dump = c.execute("SELECT string_agg(payload::text, ' ') FROM core.events WHERE intent_id = %s",
@@ -161,6 +174,8 @@ async def test_owner_isolation(client):
     async with httpx.AsyncClient(transport=client._transport, base_url="https://test") as b:
         await _guest(b)
         assert (await b.get(f"/v1/intents/{intent_id}/quotes")).status_code == 404
+        assert (await b.get(f"/v1/jobs/{intent_id}")).status_code == 404
+        assert all(j["intent_id"] != intent_id for j in (await b.get("/v1/jobs")).json()["jobs"])
         r = await b.post(f"/v1/intents/{intent_id}/providers",
                          json={"contacts": [{"name": "X", "phone": "05321112233"}]})
         assert r.status_code == 404

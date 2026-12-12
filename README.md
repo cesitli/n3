@@ -22,7 +22,7 @@ Durum: şema PG18.7 + pgvector üzerinde 8/8 duman testi geçti. Dilim 1 API isk
 | `app/tools` | Araç kaydı. Her aracın seviyesi (L0-L3) kodda sabit; L2+ telefon doğrulaması, L3 açık onay ister. Her çağrı `events`'e iz bırakır. |
 | `app/agent` | Sohbet: her turda model kısa bir yanıt ve 1-2 soruluk küçük kart önerir (en çok 4 tur), sonra çekirdek özet/onay → rehberden kişi seçimi → magic link + wa.me → teklif → karşılaştırma. Niyet türüne göre yol (`journeys.py`): hizmet, satış, alım, kiralama, randevu. Selamlaşmaya yalnız yanıt verilir, talep açılmaz. |
 | `app/api` | HTTP uçları. |
-| `app/web` | Basit sohbet sayfası (`/`) ve esnafın teklif sayfası (`/q/{token}` tarayıcıda). Düz HTML/CSS/JS, derleme adımı yok. |
+| `app/web` | Vekil arayüzü (`/`): "Ne halletmemi istersin?" → tek cümle (yazı veya ses) → iş kartı + plan + takip ve esnafın teklif sayfası (`/q/{token}` tarayıcıda). Düz HTML/CSS/JS, derleme adımı yok. |
 
 ## Uçlar (Dilim 1)
 
@@ -36,6 +36,8 @@ Durum: şema PG18.7 + pgvector üzerinde 8/8 duman testi geçti. Dilim 1 API isk
 | `GET /q/{token}` | Esnafın teklif kartı (token'ı tüketmez). Tarayıcıdan açılınca sayfa, aksi halde JSON döner. |
 | `POST /q/{token}` | Esnafın teklifi (tek kullanımlık, "doğrulanmamış" etiketli) |
 | `GET /v1/intents/{id}/quotes` | Karşılaştırma kartı |
+| `GET /v1/jobs` | Süren işler (vekil görünümü): başlık, durum cümlesi, ilerleme, bağlantı ve teklif sayıları |
+| `GET /v1/jobs/{id}` | İş kartı: bilinenler, çekirdeğin kurduğu plan adımları, bekleyen kart |
 
 ## Sunucuda çalıştırma
 
