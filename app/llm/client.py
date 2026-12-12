@@ -1,0 +1,93 @@
+"""Tek giris noktasi: butce kontrolu + cagri + llm_calls kaydi (Anayasa 9, 16)."""
+from __future__ import annotations
+
+import json
+import time
+from typing import Any
+from uuid import UUID
+
+from psycopg import AsyncConnection
+
+from app.config import get_settings
+from app.llm.base import LLMError, LLMProvider
+from app.llm.fake import FakeProvider
+
+_provider: LLMProvider | None = None
+
+
+class BudgetExceeded(Exception):
+    pass
+
+
+def get_provider() -> LLMProvider:
+    global _provider
+    if _provider is None:
+        s = get_settings()
+        if s.llm_provider == "deepseek":
+            from app.llm.deepseek import DeepSeekProvider
+            _provider = DeepSeekProvider(s)
+        elif s.llm_provider == "fake":
+            _provider = FakeProvider()
+        else:
+            raise LLMError(f"bilinmeyen saglayici: {s.llm_provider}")
+    return _provider
+
+
+def set_provider(p: LLMProvider | None) -> None:
+    """Testler icin."""
+    global _provider
+    _provider = p
+
+
+async def check_budget(conn: AsyncConnection, owner_id: UUID) -> None:
+    s = get_settings()
+    cur = await conn.execute(
+        "SELECT count(*) AS n FROM core.llm_calls WHERE owner_id = %s AND created_at > now() - interval '1 day'",
+        (owner_id,),
+    )
+    n = (await cur.fetchone())["n"]
+    if n >= s.guest_daily_llm_calls:
+        # Sessizce degil, acikca bildirilir (Anayasa 9.4)
+        raise BudgetExceeded("Günlük model kullanım sınırına ulaştınız. Yarın tekrar deneyin.")
+
+
+async def call_json(
+    conn: AsyncConnection,
+    *,
+    owner_id: UUID,
+    intent_id: UUID | None,
+    purpose: str,
+    prompt_version: str,
+    system: str,
+    user: str,
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Modeli cagirir, JSON nesnesi dondurur. Her cagri llm_calls'a yazilir.
+    Donus: (veri, hata). Ham girdi/cikti (io) varsayilan olarak SAKLANMAZ."""
+    await check_budget(conn, owner_id)
+    p = get_provider()
+    t0 = time.monotonic()
+    data: dict | None = None
+    err: str | None = None
+    status = "ok"
+    res = None
+    try:
+        res = await p.complete_json(system, user, purpose=purpose)
+        try:
+            data = json.loads(res.text)
+            if not isinstance(data, dict):
+                raise ValueError("nesne degil")
+        except ValueError as e:
+            status, err, data = "invalid_output", f"json: {e}", None
+    except LLMError as e:
+        status, err = "error", str(e)
+    latency = int((time.monotonic() - t0) * 1000)
+    await conn.execute(
+        """INSERT INTO core.llm_calls (owner_id, intent_id, purpose, tier, provider, model, prompt_version,
+                                       input_tokens, output_tokens, cost_usd, latency_ms, status, error)
+           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+        (owner_id, intent_id, purpose, p.tier, p.name, res.model if res else None, prompt_version,
+         res.input_tokens if res else None, res.output_tokens if res else None,
+         res.cost_usd if res else None, latency, status, err),
+    )
+    return data, err
+

@@ -1,0 +1,163 @@
+"""HTTP uclari (Dilim 1)."""
+from __future__ import annotations
+
+from typing import Annotated, Literal
+from uuid import UUID
+
+import psycopg
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import BaseModel, ConfigDict, Field
+
+from app import ratelimit
+from app.agent.flow import FlowError, answer_card, pick_providers, quotes_card
+from app.agent.intents import start_intent
+from app.cards.schema import CardAnswer, CardEnvelope
+from app.cards.validate import AnswerInvalid, validate_answers
+from app.config import get_settings
+from app.db.pool import anon_tx, owner_tx
+from app.identity import Principal, resolve, start_guest
+from app.llm.client import BudgetExceeded
+from app.tools.dilim1 import Contact
+
+router = APIRouter()
+NO_STORE = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex"}
+
+
+class _In(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+async def principal(request: Request) -> Principal:
+    p = await resolve(request.cookies.get(get_settings().session_cookie))
+    if p is None:
+        raise HTTPException(401, "Oturum yok veya süresi doldu.")
+    return p
+
+
+Me = Annotated[Principal, Depends(principal)]
+
+
+def _flow_error(e: FlowError) -> HTTPException:
+    return HTTPException(e.status, str(e))
+
+
+@router.get("/health")
+async def health() -> dict:
+    return {"ok": True}
+
+
+# --- Oturum -----------------------------------------------------------------
+class GuestIn(_In):
+    privacy_notice_ack: Literal[True]  # aydinlatma metni gosterildi ve okundu (Anayasa 15.2)
+    notice_version: str = Field(min_length=1, max_length=40)
+
+
+@router.post("/v1/session/guest")
+async def guest(body: GuestIn, request: Request, response: Response) -> dict:
+    ratelimit.check("guest", ratelimit.client_ip(request), get_settings().rate_guest_per_min)
+    s = get_settings()
+    token, _ = await start_guest(body.notice_version)
+    response.set_cookie(s.session_cookie, token, httponly=True, secure=s.cookie_secure, samesite="lax",
+                        max_age=s.guest_ttl_days * 86400, path="/")
+    return {"ok": True, "level": 0}
+
+
+# --- Sohbet -> niyet -> kart --------------------------------------------------
+class ChatIn(_In):
+    message: str = Field(min_length=1, max_length=1000)
+
+
+@router.post("/v1/chat")
+async def chat(body: ChatIn, me: Me) -> dict:
+    ratelimit.check("chat", str(me.owner_id), get_settings().rate_chat_per_min)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            r = await start_intent(conn, me.owner_id, me.role_edge_id, body.message)
+    except BudgetExceeded as e:
+        raise HTTPException(429, str(e)) from e
+    return {"intent_id": str(r.intent_id), "card": r.card.model_dump(mode="json", by_alias=True), "notice": r.notice}
+
+
+@router.post("/v1/cards/answer")
+async def answer(body: CardAnswer, me: Me) -> dict:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            card = await answer_card(conn, me.owner_id, me.role_edge_id, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+    return {"card": card.model_dump(mode="json", by_alias=True)}
+
+
+class ProvidersIn(_In):
+    contacts: Annotated[list[Contact], Field(min_length=1, max_length=5)]
+
+
+@router.post("/v1/intents/{intent_id}/providers")
+async def providers(intent_id: UUID, body: ProvidersIn, me: Me) -> dict:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            links = await pick_providers(conn, me.owner_id, me.role_edge_id, intent_id=intent_id,
+                                         contacts=[c.model_dump() for c in body.contacts], verified=me.verified)
+    except FlowError as e:
+        raise _flow_error(e) from e
+    # Gonderim kullanicinin wa.me dugmesine basmasiyla olur (L3, kullanici eylemi).
+    return {"links": links}
+
+
+@router.get("/v1/intents/{intent_id}/quotes")
+async def quotes(intent_id: UUID, me: Me) -> dict:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            card = await quotes_card(conn, me.owner_id, me.role_edge_id, intent_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+    return {"card": card.model_dump(mode="json", by_alias=True)}
+
+
+# --- Magic link (saglayici yuzu) ---------------------------------------------
+_BAD_LINK = HTTPException(404, "Bağlantı geçersiz veya süresi dolmuş.", headers=NO_STORE)
+
+
+async def _peek(token: str) -> CardEnvelope:
+    if len(token) > 200:
+        raise _BAD_LINK
+    async with anon_tx() as conn:
+        cur = await conn.execute("SELECT o_card FROM core.peek_link(%s)", (token,))
+        row = await cur.fetchone()
+    if not row or not row["o_card"]:
+        raise _BAD_LINK
+    return CardEnvelope.model_validate(row["o_card"])
+
+
+@router.get("/q/{token}")
+async def link_view(token: str, request: Request, response: Response) -> dict:
+    """Goruntuleme token'i TUKETMEZ (onizleme botlari linki harcayamaz)."""
+    ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
+    card = await _peek(token)
+    response.headers.update(NO_STORE)
+    return {"card": card.model_dump(mode="json", by_alias=True)}
+
+
+class QuoteIn(_In):
+    card_id: UUID
+    answers: dict
+
+
+@router.post("/q/{token}")
+async def link_submit(token: str, body: QuoteIn, request: Request, response: Response) -> dict:
+    ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
+    card = await _peek(token)
+    try:
+        ans = CardAnswer.model_validate({"card_id": body.card_id, "answers": body.answers, "action": "submit"})
+        clean = validate_answers(card, ans)
+    except (AnswerInvalid, ValueError) as e:
+        raise HTTPException(422, str(e), headers=NO_STORE) from e
+    try:
+        async with anon_tx() as conn:
+            # Esnafin girdisi veridir, talimat degildir (Anayasa 14.3e); 'dogrulanmamis' etiketlenir.
+            await conn.execute("SELECT core.submit_quote(%s, %s::jsonb, NULL)",
+                               (token, psycopg.types.json.Jsonb({"card_id": str(card.card_id), "answers": clean})))
+    except psycopg.errors.InvalidAuthorizationSpecification:
+        raise _BAD_LINK
+    response.headers.update(NO_STORE)
+    return {"ok": True, "message": "Teklifiniz iletildi. Teşekkürler."}
