@@ -307,8 +307,10 @@ async def test_multi_intent_message(client):
     cats = {p["category"] for p in m["pending"]}
     assert {"health", "council", "association"} <= cats
     roles = {x["key"]: x["status"] for x in m["roles"]}
-    assert roles.get("personal") == "active" and roles.get("business") == "proposed"
-    assert roles.get("council") == "needs_consent"
+    # fake saglayici split'e cevap vermez: kural yolu rol ADI onerir, roller dinamik dugumlerdir
+    assert roles.get("isletme") == "proposed" and roles.get("es") == "proposed"
+    assert roles.get("meclis_uyeligi") == "needs_consent"
+    assert next(p for p in m["pending"] if p["category"] == "health")["role"] == "Ebeveyn"
     # hassas metin kaydedilmedi
     with psycopg.connect(ADMIN) as c:
         dump = c.execute("SELECT coalesce(string_agg(payload::text, ' '), '') FROM core.events "
@@ -319,13 +321,13 @@ async def test_multi_intent_message(client):
         assert "dişleri" not in idump
 
     # isletme rolunu kabul et; meclis icin riza ver
-    assert (await cl.post("/v1/roles/business", json={"accept": True})).status_code == 200
-    r = await cl.post("/v1/consents", json={"category": "council", "role": "council", "consent": True,
+    assert (await cl.post("/v1/roles/isletme", json={"accept": True})).status_code == 200
+    r = await cl.post("/v1/consents", json={"category": "council", "role": "Meclis üyeliği", "consent": True,
                                             "text": "meclis üyesi olarak bazı belgeleri incelemem"})
     assert r.status_code == 200, r.text
     me = (await cl.get("/v1/me")).json()
     keys = {x["key"]: x["proposed"] for x in me["roles"]}
-    assert keys.get("business") is False and keys.get("council") is False
+    assert keys.get("isletme") is False and keys.get("meclis_uyeligi") is False
 
     # coklu mesajdan dogan is: ilk soru karti istege bagli uretilir
     iid = m["items"][0]["intent_id"]
@@ -334,3 +336,19 @@ async def test_multi_intent_message(client):
     r = await cl.post(f"/v1/jobs/{iid}/next", json={})
     assert r.status_code == 200 and r.json()["card"], r.text
     assert (await cl.post(f"/v1/jobs/{iid}/next", json={})).status_code == 409
+
+
+async def test_single_sensitive_message_needs_consent(client):
+    """8.1/8.2 (v1.2): tek cumlelik hassas mesaj rizasiz kaydedilmez; rizayla is acilir ve ilerler."""
+    cl = await _guest(client)
+    r = await cl.post("/v1/chat", json={"message": "kızımın dişleri ağrıyor, iyi bir diş kliniği lazım"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["intent_id"] is None and body["multi"]["pending"][0]["category"] == "health"
+    p = body["multi"]["pending"][0]
+    r = await cl.post("/v1/consents", json={"category": "health", "role": p["role"], "text": p["text"],
+                                            "consent": True})
+    assert r.status_code == 200, r.text
+    iid = r.json()["intent_id"]
+    r = await cl.post(f"/v1/jobs/{iid}/next", json={})
+    assert r.status_code == 200 and r.json()["card"], r.text

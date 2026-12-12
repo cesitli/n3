@@ -41,3 +41,24 @@ def test_local_cards_for_sensitive_topics():
     assert local_draft("meclis üyesi olarak belgeleri incelemem").title == "Bu iş için birkaç soru"
     assert local_draft("dernek için yardım organizasyonu").title.startswith("Organizasyon")
     assert local_draft("başım ağrıyor").title.startswith("Doğru yere")
+
+
+def test_rule_role_names_are_suggestions_not_a_list():
+    from app.agent.split import family_role, rule_role
+    assert family_role("oğluma bir telefon alacağım") == "Ebeveyn"
+    assert family_role("hafta sonu eşimle vakit geçirmek") == "Eş"
+    assert family_role("arabamı satmak istiyorum") is None
+    assert rule_role("personel eksiğimiz var") == "İşletme"
+    assert rule_role("belgeleri incelemem", "council") == "Meclis üyeliği"
+    assert rule_role("arabamı satmak") == "Kişisel"
+
+
+def test_slugify_dynamic_roles():
+    from app.agent.roles import display, slugify
+    assert slugify("Meclis üyeliği") == "meclis_uyeligi"
+    assert slugify("Ev sahibi") == "ev_sahibi"
+    assert slugify("Kişisel") == "personal"
+    assert slugify("İşletme sahibi") == "isletme_sahibi"
+    assert slugify("3D yazıcı ustası").startswith("r_3d")
+    assert slugify("") == "personal"
+    assert display("personal", "Kisisel") == "Kişisel" and display("ev_sahibi", "Ev sahibi") == "Ev sahibi"

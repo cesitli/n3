@@ -31,6 +31,9 @@ class Settings(BaseSettings):
     deepseek_model: str = "deepseek-chat"
     deepseek_price_in_per_m: float = 0.0
     deepseek_price_out_per_m: float = 0.0
+    # Ozel nitelikli veri icin yurt disi aktarim dayanagi (Anayasa 8.2, KVKK md.9):
+    # none | standard_contract | adequacy | domestic. Dayanak yoksa rizali hassas isler yerel kartla ilerler.
+    llm_transfer_basis: str = "none"
 
     # Butce (Anayasa 9, 15.1): kullanici basina son 24 saatteki model cagrisi siniri.
     # Bir sohbet turu 1 cagri (gecersiz cikti olursa 2). Deneme yaparken .env'de artirin.

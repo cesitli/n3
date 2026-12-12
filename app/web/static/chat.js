@@ -142,7 +142,7 @@
       ]),
       section("İşlerim", [
         el("div", { class: "counts four" }, [
-          ["Açık iş", j.open], ["Seni bekleyen", j.need_you], ["Teklif bekleyen", j.waiting], ["Gelen teklif", j.quotes],
+          ["Seni bekleyen", j.need_you], ["Sırada", j.queued], ["Teklif bekleyen", j.waiting], ["Gelen teklif", j.quotes],
         ].map(([k, v]) => el("div", {}, [el("b", { text: String(v || 0) }), el("span", { text: k })]))),
         ...(p.recent || []).map((r) => el("a", { class: "plink", href: "#is-" + r.intent_id }, [
           el("span", { text: r.title }), el("span", { class: "muted small", text: r.status })])),
@@ -258,7 +258,7 @@
       el("span", { text: soon.slice(0, 4).map((i) => `${i.title} (${i.when})`).join(" · ") })]));
     for (const role of m.roles || []) {
       const items = (m.items || []).filter((i) => i.role === role.key);
-      const pend = (m.pending || []).filter((p) => p.role === role.key);
+      const pend = (m.pending || []).filter((p) => p.role_key === role.key);
       const head = el("div", { class: "rhead" }, [el("h3", { text: role.label })]);
       const card = el("div", { class: "card group" }, [head]);
       if (role.status === "proposed") head.append(roleButtons(role.key, (ok) => { if (!ok) card.classList.add("done"); }));
@@ -267,17 +267,20 @@
       for (const p of pend) card.append(consentBox(p));
       wrap.append(card);
     }
-    const loose = (m.pending || []).filter((p) => !(m.roles || []).some((r) => r.key === p.role));
+    const loose = (m.pending || []).filter((p) => !(m.roles || []).some((r) => r.key === p.role_key));
     if (loose.length) wrap.append(el("div", { class: "card group" }, loose.map(consentBox)));
     return wrap;
   }
 
-  /* Hassas parça: kaydedilmedi, modele gitmedi. Açık rıza verilirse iş olarak kaydedilir (yine modele gitmez). */
+  /* Hassas parça: kaydedilmedi, modele gitmedi. Açık rıza verilirse iş olarak kaydedilir (Anayasa 8.2):
+     aktarım dayanağı varsa (p.ai) yapay zekâyla, yoksa yerel seçeneklerle ilerler. */
   function consentBox(p) {
     const box = el("div", { class: "consent" }, [
       el("b", { text: p.label }),
       el("span", { text: "“" + p.text + "”" }),
-      el("span", { class: "small", text: "Bu bilgi kaydedilmedi ve yapay zekâya gönderilmedi. Devam etmek için açık rızan gerekir; rıza verirsen bu iş yine yapay zekâya gitmeden, seçeneklerle ilerler." }),
+      el("span", { class: "small", text: p.ai
+        ? "Bu bilgi özel nitelikli olabilir; henüz kaydedilmedi. Açık rıza verirsen bu iş kaydedilir ve sana uygun seçenekleri hazırlamak için yapay zekâ ile işlenir. Yapay zekâ hizmeti yurt dışında olabilir; aktarım KVKK'ya uygun sözleşmeyle yapılır. Kimlik ve iletişim bilgin gönderilmez. İstediğin an işi kapatabilirsin."
+        : "Bu bilgi özel nitelikli olabilir; henüz kaydedilmedi. Açık rıza verirsen bu iş kaydedilir ve seçeneklerle (yapay zekâya gönderilmeden) ilerler. İstediğin an işi kapatabilirsin." }),
     ]);
     const acts = el("div", { class: "actions" });
     acts.append(

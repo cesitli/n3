@@ -18,7 +18,7 @@ Durum: şema PG18.7 + pgvector üzerinde 8/8 duman testi geçti. Dilim 1 API isk
 |---|---|
 | `app/db` | Bağlantı havuzu. Her istek kendi işleminde `set_config('app.owner_id', ..., true)` yapar (RLS, PgBouncer uyumlu). |
 | `app/cards` | CardEnvelope + 15 bileşen şeması, doğrulama, yedek kart, cevap doğrulama, çekirdek kartları (onay, kişi seçimi, esnaf kartı, karşılaştırma). |
-| `app/llm` | Tek LLM katmanı. `fake` (internetsiz, kural tabanlı) ve `deepseek`. Her çağrı `llm_calls`'a yazılır; iletişim bilgisi maskelenir; özel nitelikli veri dış modele gitmez. |
+| `app/llm` | Tek LLM katmanı. `fake` (internetsiz, kural tabanlı) ve `deepseek`. Her çağrı `llm_calls`'a yazılır; iletişim bilgisi maskelenir; özel nitelikli veri açık rıza olmadan kaydedilmez; rızalı veri modele yalnız `N3_LLM_TRANSFER_BASIS` aktarım dayanağı varsa gider (Anayasa 8.2). |
 | `app/tools` | Araç kaydı. Her aracın seviyesi (L0-L3) kodda sabit; L2+ telefon doğrulaması, L3 açık onay ister. Her çağrı `events`'e iz bırakır. |
 | `app/agent` | Sohbet: her turda model kısa bir yanıt ve 1-2 soruluk küçük kart önerir (en çok 4 tur), sonra çekirdek özet/onay → rehberden kişi seçimi → magic link + wa.me → teklif → karşılaştırma. Niyet türüne göre yol (`journeys.py`): hizmet, satış, alım, kiralama, randevu. Selamlaşmaya yalnız yanıt verilir, talep açılmaz. |
 | `app/api` | HTTP uçları. |

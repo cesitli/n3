@@ -1,4 +1,4 @@
-# N3 Sistem Anayasası (Taslak v1.1)
+# N3 Sistem Anayasası (Taslak v1.2)
 
 Bu belge sistemin değişmez kurallarını tanımlar. Şema, kod ve prompt'lar bu belgeye uymak zorundadır. Çelişki olursa belge kazanır. Değişiklik yalnızca yazılı gerekçe ve sürüm artırımı ile yapılır.
 
@@ -76,11 +76,13 @@ Araç kaydındaki her araç bir seviye taşır. Seviyeyi modelin kendisi değiş
 
 ## 8. Kişisel veri ve hukuk (KVKK)
 
-1. Sağlık, dernek, siyasi görev gibi veriler **özel nitelikli** olabilir. Bu verilerin işlenmesi açık rıza ve amaçla sınırlı kullanım gerektirir. Çocuklara ait veri (örn. çocuk sağlığı) ek özen ister.
-2. Model sağlayıcılarına (LLM/embedding API) veri gönderimi yurt dışı aktarım olabilir. Sağlayıcı seçimi, sözleşmeler, açık rıza ve gerekirse veri minimizasyonu/maskeleme önceden netleştirilir. Özel nitelikli veri, hukuki dayanak çözülmeden dış modele gönderilmez.
-3. Gönderilen istemler (prompt) mümkün olduğunca asgari veri içerir; kimlik bilgisi ve iletişim bilgisi model bağlamına konmaz, gerekirse sahte takma kimlikle gönderilir.
-4. Kullanıcı verisini görme, düzeltme, indirme ve silme hakkı teknik olarak desteklenir (silme, hafıza ve vektörleri de kapsar).
-5. Veri sorumlusu tescili (VERBİS), aydınlatma metni ve rıza akışları lansmandan önce hukuk danışmanıyla tamamlanır. Bu belge hukuki görüş değildir.
+İlke (v1.2): Kanunun izin verdiği her şey yapılabilir. Kısıt yalnız kanunun aradığı şarttır (aydınlatma, açık rıza, aktarım dayanağı, güvenlik, silme). Kendi koyduğumuz yasak yoktur; yasak yerine rıza ekranı vardır.
+
+1. **Özel nitelikli veri (KVKK md.6).** Sağlık, siyasi görev, dernek üyeliği gibi veriler; aydınlatma yapılıp o iş için **açık rıza** alındıktan sonra kaydedilir, işlenir ve kullanıcıya öneri (örn. diş kliniği, etüt firması) sunmak için kullanılır. Rıza iş bazında, ne için verildiği yazılı olarak `events` kaydına girer; kullanıcı işi her an kapatabilir. Rıza yoksa parça kaydedilmez. Çocuğa ait veri ebeveynin rızası ve ebeveyn rolü altında işlenir.
+2. **Yapay zekâ sağlayıcısına aktarım (KVKK md.9).** Rızalı özel nitelikli veri modele gönderilebilir. Sağlayıcı yurt dışındaysa ayrıca md.9 dayanağı gerekir: yeterlilik kararı, Kurul'a imzadan sonra 5 iş günü içinde bildirilen **standart sözleşme** veya modelin Türkiye'de barındırılması. Düzenli aktarımda açık rıza tek başına dayanak değildir (rıza yalnız arızi aktarım içindir). Dayanak yapılandırmada kayıtlıdır (`N3_LLM_TRANSFER_BASIS`); dayanak yoksa rızalı iş modele gitmeden yerel kartlarla ilerler, durmaz.
+3. **Asgari veri.** İstemlere kimlik ve iletişim bilgisi konmaz (telefon, e-posta, ad, adres maskelenir). İşi yürütmek için gereken içerik (ihtiyaç, konu, tercih) gönderilebilir.
+4. **Haklar.** Görme, düzeltme, indirme ve silme hakkı teknik olarak desteklenir (silme, hafıza ve vektörleri de kapsar).
+5. **Uyum.** VERBİS kaydı, aydınlatma metni, rıza metinleri ve sağlayıcı sözleşmeleri lansmandan önce KVKK avukatıyla tamamlanır. Bu belge hukuki görüş değildir.
 
 ## 9. Maliyet bütçesi
 
@@ -123,8 +125,8 @@ Kapsam: sağlayıcı profilleri, doğrulanmış yorum ve puan, engelleme, şikay
 8. **Etkileşim verisi hafıza değildir.** Beğeni, görüntüleme gibi davranış sinyalleri hafızaya otomatik yazılmaz; rol izolasyonu burada da geçerlidir.
 9. **Gruplarda izin açıktır.** Bir grup veya ortak niyette hangi üyenin neyi gördüğü ve yapabildiği (görüntüle, öner, onayla) kayıtlı izinle belirlenir; üye ayrılınca erişimi kesilir.
 10. Şemada yeni tablo açılmaz: içerik `nodes`, ilişki ve izin `edges`, moderasyon kararı ve şikayet `events`, bildirim `jobs`+`events` üzerinden yürür.
-11. **Rızayla görünürlük (v1.1).** Kullanıcı bir talebini veya ilanını rol bazında, açık ve kayıtlı onayla ilgili kullanıcılara görünür yapabilir. Onaydan önce neyin, kime ve ne süreyle görüneceği gösterilir. Görünen kayıtta kimlik ve iletişim bilgisi olmaz, yalnız "paylaşılır" işaretli alanlar olur. İletişim karşılıklı onayla kurulur. Onay her an geri alınabilir. Özel nitelikli veri ve çocuklara ait veri hiçbir koşulda görünür yapılamaz. Sıralama ücretli öne çıkarmadan bağımsızdır (17.4). Bu madde 13 kapsam dışı listesindeki herkese açık akışı açmaz; görünürlük yalnız eşleşme içindir.
-12. **Tek mesajda çok iş (v1.1).** Birden çok iş içeren mesaj önce kuralla (model olmadan) parçalanır. Özel nitelikli olabilecek parçalar (sağlık, siyasi görev, dernek) dış modele gönderilmez ve açık rıza alınmadan kaydedilmez; rıza verilirse de dış modele gitmeden ilerler (8.2). Yeni roller `proposed` olarak önerilir, kullanıcı onaylamadan etkinleşmez (6.1); her iş kendi rolüne bağlanır (2.3).
+11. **Rızayla görünürlük (v1.1).** Kullanıcı bir talebini veya ilanını rol bazında, açık ve kayıtlı onayla ilgili kullanıcılara görünür yapabilir. Onaydan önce neyin, kime ve ne süreyle görüneceği gösterilir. Görünen kayıtta kimlik ve iletişim bilgisi olmaz, yalnız "paylaşılır" işaretli alanlar olur. İletişim karşılıklı onayla kurulur. Onay her an geri alınabilir. Özel nitelikli veri yalnız o paylaşım için ayrıca alınan açık rızayla ve yalnız kullanıcının seçtiği alıcılara (örn. bir diş kliniği) görünür olur; çocuğa ait veri ebeveyn rızasıyla ve yalnız seçilen hizmet sağlayıcıya gider (v1.2). Herkese açık yüzeye çıkmaz (13.7). Sıralama ücretli öne çıkarmadan bağımsızdır (17.4). Bu madde 13 kapsam dışı listesindeki herkese açık akışı açmaz; görünürlük yalnız eşleşme içindir.
+12. **Tek mesajda çok iş (v1.1).** Birden çok iş içeren mesaj önce kuralla (model olmadan) parçalanır. Özel nitelikli olabilecek parçalar (sağlık, siyasi görev, dernek) açık rıza alınmadan kaydedilmez ve modele gönderilmez. Rıza verilirse iş kaydedilir ve öneri sunulur; modele gönderim 8.2'deki aktarım dayanağına bağlıdır (v1.2). Tek cümlelik hassas mesaj da aynı rıza kartıyla ilerler. Yeni roller `proposed` olarak önerilir, kullanıcı onaylamadan etkinleşmez (6.1); her iş kendi rolüne bağlanır (2.3).
 
 ## 14. Dış veri, sağlayıcı iletişimi ve magic link
 
