@@ -1,21 +1,22 @@
-/* N3 sohbet sayfası: misafir oturumu → mesaj → kart → onay → kişi seçimi → wa.me → teklifler. */
+/* N3 vekil arayüzü.
+ * Ana ekran: "Ne halletmemi istersin?" → tek cümle (yazı veya ses) → iş açılır.
+ * İş ekranı: yaşayan iş kartı (bilinenler + çekirdeğin kurduğu plan) ve "şimdi" alanı
+ * (bekleyen kart, bağlantılar veya teklifler). Kart içeriği her zaman metin olarak basılır. */
 (function () {
   "use strict";
   const { render, el } = window.N3Cards;
   const NOTICE_VERSION = "v1";
-  const KEY_NOTICE = "n3_notice", KEY_INTENT = "n3_last_intent";
+  const KEY_NOTICE = "n3_notice";
+  const POLL_MS = 45000;
   const $ = (id) => document.getElementById(id);
-  const log = $("log");
-  // Soru aşamasındaki talep: kullanıcı kart yerine yazarsa mesaj bu talebe ek bilgi olarak gider.
-  let active = null; // { intentId, node }
 
-  const STARTERS = ["Mutfak musluğum damlatıyor", "Evimi boyatmak istiyorum", "Klimam soğutmuyor", "Ev taşıyacağım"];
+  const STARTERS = ["Evimi boyatmak istiyorum", "Mutfak musluğum damlatıyor", "Klimam soğutmuyor", "Arabamı satmak istiyorum"];
+
+  let current = null; // açık işin kimliği
+  let poll = null;
 
   function store(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (_) {} }
   function read(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }
-
-  function add(node) { log.append(node); node.scrollIntoView({ behavior: "smooth", block: "start" }); return node; }
-  const bubble = (cls, text) => add(el("div", { class: "bubble " + cls, text }));
 
   function errorText(status, body) {
     if (body && typeof body.detail === "string") return body.detail;
@@ -45,46 +46,241 @@
     const data = await r.json().catch(() => null);
     if (!r.ok) {
       if (r.status === 401) showNotice();
-      throw new Error(errorText(r.status, data));
+      const e = new Error(errorText(r.status, data));
+      e.status = r.status;
+      throw e;
     }
     return data;
   }
 
-  function showCard(card, opts) {
-    return add(render(card, Object.assign({ onAction }, opts)));
+  const say = (text, cls) => el("div", { class: "bubble " + (cls || "sys"), text });
+  const working = (text) => el("div", { class: "bubble sys typing", text: text || "Üzerinde çalışıyorum…" });
+
+  /* ---------- Ses girişi (tarayıcı destekliyorsa) ---------- */
+  function voice(button, input, onDone) {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) return;
+    button.hidden = false;
+    let rec = null;
+    const label = button.textContent;
+    button.addEventListener("click", () => {
+      if (rec) { rec.stop(); return; }
+      rec = new SR();
+      rec.lang = "tr-TR";
+      rec.interimResults = true;
+      const before = input.value ? input.value.trim() + " " : "";
+      rec.onresult = (ev) => {
+        let t = "";
+        for (const r of ev.results) t += r[0].transcript;
+        input.value = (before + t).slice(0, 1000);
+      };
+      rec.onend = () => {
+        rec = null; button.textContent = label; button.classList.remove("on");
+        if (onDone && input.value.trim()) onDone();
+      };
+      rec.onerror = () => {};
+      button.textContent = "Dinliyorum… bitir";
+      button.classList.add("on");
+      try { rec.start(); } catch (_) { rec = null; button.textContent = label; button.classList.remove("on"); }
+    });
   }
 
-  function retire(node) {
-    if (!node || node.classList.contains("done")) return;
-    node.classList.add("done");
-    for (const n of node.querySelectorAll("input,select,textarea,button")) n.disabled = true;
+  /* ---------- Görünümler ---------- */
+  function show(view) {
+    $("home").hidden = view !== "home";
+    $("job").hidden = view !== "job";
+    $("to-home").hidden = view !== "job";
+    if (view !== "job") stopPoll();
+    window.scrollTo(0, 0);
   }
 
-  /* Sunucu yanıtı: önce asistanın kısa cevabı, sonra (varsa) kart ve öneriler. */
-  function showTurn(r) {
-    if (r.notice) bubble("sys", r.notice);
-    if (r.reply) bubble("sys", r.reply);
-    if (Array.isArray(r.suggestions) && r.suggestions.length) {
-      add(el("div", { class: "chips inline" }, r.suggestions.slice(0, 4).map((t) =>
-        el("button", { type: "button", class: "chip", text: t, onclick: () => send(t) }))));
+  function route() {
+    if (read(KEY_NOTICE) !== NOTICE_VERSION) return showNotice();
+    const m = /^#is-([0-9a-fA-F-]{36})$/.exec(location.hash);
+    if (m) openJob(m[1]);
+    else openHome();
+  }
+
+  /* ---------- Ana ekran ---------- */
+  function paintStarters() {
+    $("starters").replaceChildren(...STARTERS.map((s) =>
+      el("button", { type: "button", class: "chip", text: s, onclick: () => { $("ask-input").value = s; ask(); } })));
+  }
+
+  async function openHome() {
+    current = null;
+    show("home");
+    paintStarters();
+    try {
+      const r = await api("GET", "/v1/jobs");
+      const jobs = (r && r.jobs) || [];
+      $("jobs-box").hidden = !jobs.length;
+      $("jobs").replaceChildren(...jobs.map(jobRow));
+    } catch (_) {
+      $("jobs-box").hidden = true;
     }
-    if (!r.card) return;
-    if (active && active.node) retire(active.node);
-    const node = showCard(r.card);
-    const src = r.card.provenance && r.card.provenance.source;
-    active = (src === "model" || src === "fallback") ? { intentId: r.card.intent_id, node } : null;
   }
+
+  function bar(pct) {
+    const p = Math.max(0, Math.min(100, Number(pct) || 0));
+    return el("div", { class: "bar", role: "progressbar", "aria-valuenow": p, "aria-valuemin": 0, "aria-valuemax": 100 },
+      [el("span", { class: "fill w" + Math.round(p / 10) * 10 })]);
+  }
+
+  function jobRow(j) {
+    return el("a", { class: "jobrow", href: "#is-" + j.intent_id }, [
+      el("span", { class: "t", text: j.title }),
+      el("span", { class: "s" + (j.quotes ? " hot" : ""), text: j.status }),
+      bar(j.progress),
+    ]);
+  }
+
+  async function ask() {
+    const text = $("ask-input").value.trim();
+    if (!text) return;
+    const box = $("home-say");
+    box.replaceChildren(say(text, "me"), working("Anlamaya çalışıyorum…"));
+    $("ask-go").disabled = true;
+    try {
+      const r = await api("POST", "/v1/chat", { message: text });
+      $("ask-input").value = "";
+      if (r.intent_id) {
+        box.replaceChildren();
+        pending = r;
+        location.hash = "is-" + r.intent_id; // route → openJob
+        return;
+      }
+      // Selamlaşma / sohbet: talep açılmaz, yalnız yanıt
+      box.replaceChildren(say(text, "me"));
+      if (r.notice) box.append(say(r.notice));
+      if (r.reply) box.append(say(r.reply));
+      if (Array.isArray(r.suggestions) && r.suggestions.length) {
+        box.append(el("div", { class: "chips" }, r.suggestions.slice(0, 4).map((t) =>
+          el("button", { type: "button", class: "chip", text: t, onclick: () => { $("ask-input").value = t; ask(); } }))));
+      }
+    } catch (e) {
+      box.replaceChildren(say(e.message, "err"));
+    } finally {
+      $("ask-go").disabled = false;
+    }
+  }
+
+  /* ---------- İş ekranı ---------- */
+  let pending = null; // ana ekrandan gelen ilk tur (yanıt + kart)
+
+  async function openJob(id) {
+    show("job");
+    current = id;
+    const first = pending && pending.intent_id === id ? pending : null;
+    pending = null;
+    $("now").replaceChildren(working());
+    await refresh(first);
+  }
+
+  /* İş kartını sunucudan yeniden çizer; turn verilirse (yanıt + kart) onu gösterir, yoksa bekleyen kartı. */
+  async function refresh(turn) {
+    const id = current;
+    let d;
+    try {
+      d = await api("GET", "/v1/jobs/" + encodeURIComponent(id));
+    } catch (e) {
+      if (id !== current) return;
+      $("jobcard").replaceChildren();
+      $("now").replaceChildren(say(e.status === 404 ? "Bu iş bulunamadı veya kapanmış." : e.message, "err"),
+        el("a", { class: "btn", href: "#", text: "İşlerime dön" }));
+      $("add-form").hidden = true;
+      return;
+    }
+    if (id !== current) return;
+    paintJobCard(d);
+    $("add-form").hidden = d.phase !== "collect";
+    const now = $("now");
+    now.replaceChildren();
+    if (turn && turn.notice) now.append(say(turn.notice));
+    if (turn && turn.reply) now.append(say(turn.reply));
+    const card = (turn && turn.card) || d.card;
+    if (card) {
+      now.append(render(card, { onAction }));
+    } else if (d.phase === "awaiting_quotes") {
+      now.append(trackPanel(d));
+      startPoll(d);
+    }
+  }
+
+  function paintJobCard(d) {
+    const known = (d.known || []).map((k) => el("li", {}, [
+      el("span", { class: "k", text: k.label.charAt(0).toLocaleUpperCase("tr") + k.label.slice(1) }),
+      el("span", { class: "v" }, [document.createTextNode(k.value),
+        k.source === "understood" ? el("span", { class: "tag", text: "anladığım" })
+          : k.shared ? el("span", { class: "tag shared", text: "karşı tarafa gider" }) : null]),
+    ]));
+    const steps = (d.plan || []).map((s) => el("li", { class: "step s-" + s.status }, [
+      el("span", { class: "dot", "aria-hidden": "true", text: s.status === "done" ? "✓" : "" }),
+      el("span", { text: s.label }),
+    ]));
+    $("jobcard").replaceChildren(
+      el("div", { class: "jc-head" }, [
+        el("h1", { class: "jc-title", text: d.title }),
+        el("span", { class: "jc-status", text: d.status }),
+      ]),
+      bar(d.progress),
+      known.length ? el("ul", { class: "summary" }, known)
+        : el("p", { class: "muted", text: "Söylediklerin burada birikecek." }),
+      el("h2", { class: "plan-h", text: "Planım" }),
+      el("ol", { class: "plan" }, steps),
+    );
+  }
+
+  function trackPanel(d) {
+    const box = el("div", { class: "card" }, [
+      el("h3", { text: d.quotes ? "Teklifler geliyor" : "Gerisini ben takip ediyorum" }),
+      el("p", { class: "sub", text: "Sayfayı kapatabilirsin. Teklif geldikçe bu kart güncellenir." }),
+      el("div", { class: "counts" }, [
+        el("div", {}, [el("b", { text: String(d.links) }), el("span", { text: "bağlantı hazırlandı" })]),
+        el("div", {}, [el("b", { text: String(d.quotes) }), el("span", { text: "teklif geldi" })]),
+      ]),
+    ]);
+    const acts = el("div", { class: "actions" });
+    if (d.quotes) acts.append(el("button", { type: "button", class: "btn primary", text: "Teklifleri karşılaştır", onclick: () => showQuotes(d.intent_id) }));
+    else acts.append(el("button", { type: "button", class: "btn", text: "Şimdi kontrol et", onclick: () => refresh() }));
+    box.append(acts);
+    return box;
+  }
+
+  async function showQuotes(intentId) {
+    const now = $("now");
+    now.replaceChildren(working("Teklifler getiriliyor…"));
+    try {
+      const r = await api("GET", `/v1/intents/${encodeURIComponent(intentId)}/quotes`);
+      now.replaceChildren(render(r.card, { hideActions: true }),
+        el("div", { class: "actions" }, [el("button", { type: "button", class: "btn", text: "Yenile", onclick: () => showQuotes(intentId) })]));
+    } catch (e) {
+      now.replaceChildren(say(e.message, "err"));
+    }
+  }
+
+  function startPoll(d) {
+    stopPoll();
+    const seen = d.quotes;
+    poll = setInterval(async () => {
+      if (document.visibilityState !== "visible" || current !== d.intent_id) return;
+      try {
+        const n = await api("GET", "/v1/jobs/" + encodeURIComponent(d.intent_id));
+        if (n.quotes !== seen) refresh();
+      } catch (_) { /* sessizce tekrar dener */ }
+    }, POLL_MS);
+  }
+  function stopPoll() { if (poll) clearInterval(poll); poll = null; }
 
   async function onAction(card, action, answers, contacts) {
     if (contacts) return pickProviders(card.intent_id, contacts);
-    const wait = bubble("sys typing", "…");
+    const now = $("now");
+    now.append(working());
     try {
       const r = await api("POST", "/v1/cards/answer", { card_id: card.card_id, answers, action: action.kind });
-      wait.remove();
-      if (active && active.intentId === card.intent_id) active.node = null; // bu kart zaten cevaplandı
-      showTurn(r);
+      await refresh(r);
     } catch (e) {
-      wait.remove();
+      now.lastChild && now.lastChild.remove();
       throw e;
     }
   }
@@ -92,81 +288,40 @@
   async function pickProviders(intentId, contacts) {
     const r = await api("POST", `/v1/intents/${encodeURIComponent(intentId)}/providers`, { contacts });
     const items = (r.links || []).filter((l) => typeof l.wa_link === "string" && l.wa_link.startsWith("https://wa.me/"));
-    add(el("div", { class: "card" }, [
-      el("h3", { text: "Bağlantılar hazır" }),
-      el("p", { class: "sub", text: "Her kişi için WhatsApp düğmesine basın. Mesajı siz gönderirsiniz; biz kimseye otomatik mesaj atmayız." }),
+    await refresh();
+    $("now").prepend(el("div", { class: "card approve" }, [
+      el("h3", { text: "Tek bir onayın lazım" }),
+      el("p", { class: "sub", text: "Her kişi için düğmeye bas, mesajı WhatsApp'ta sen gönder. Ben kimseye kendiliğimden mesaj atmam." }),
       el("div", { class: "links" }, items.map((l) => el("a", {
         class: "btn wa", href: l.wa_link, target: "_blank", rel: "noopener noreferrer", text: `${l.name} · WhatsApp'ta gönder`,
       }))),
-      el("div", { class: "info" }, [el("b", { text: "Sonra" }),
-        el("span", { text: "Esnaf teklif verince burada görürsünüz. Ara ara \"Teklifleri gör\" düğmesine basın." })]),
-      el("div", { class: "actions" }, [quotesButton(intentId)]),
     ]));
   }
 
-  function quotesButton(intentId) {
-    return el("button", { type: "button", class: "btn primary", text: "Teklifleri gör", onclick: () => showQuotes(intentId) });
-  }
-
-  async function showQuotes(intentId) {
-    const wait = bubble("sys typing", "Teklifler getiriliyor…");
+  async function addInfo() {
+    const text = $("add-input").value.trim();
+    if (!text || !current) return;
+    $("add-input").value = "";
+    const now = $("now");
+    now.prepend(say(text, "me"), working());
     try {
-      const r = await api("GET", `/v1/intents/${encodeURIComponent(intentId)}/quotes`);
-      wait.remove();
-      const node = showCard(r.card, { hideActions: true });
-      node.append(el("div", { class: "actions" }, [el("button", {
-        type: "button", class: "btn", text: "Yenile", onclick: () => { node.remove(); showQuotes(intentId); } })]));
+      const r = await api("POST", "/v1/chat", { message: text, intent_id: current });
+      if (r.intent_id && r.intent_id !== current) { pending = r; location.hash = "is-" + r.intent_id; return; }
+      if (r.card) return refresh(r);
+      // Kart değişmedi (konu dışı söz): yanıtı göster, bekleyen kart yerinde kalır
+      await refresh();
+      if (r.notice) $("now").prepend(say(r.notice));
+      if (r.reply) $("now").prepend(say(r.reply));
     } catch (e) {
-      wait.remove();
-      bubble("err", e.message);
+      now.prepend(say(e.message, "err"));
     }
   }
 
-  async function send(text) {
-    text = text.trim();
-    if (!text) return;
-    bubble("me", text);
-    const wait = bubble("sys typing", "Yazıyor…");
-    $("chat-send").disabled = true;
-    try {
-      const body = { message: text };
-      if (active && active.intentId) body.intent_id = active.intentId;
-      const r = await api("POST", "/v1/chat", body);
-      wait.remove();
-      if (r.intent_id) store(KEY_INTENT, r.intent_id);
-      showTurn(r);
-      paintStarters();
-    } catch (e) {
-      wait.remove();
-      bubble("err", e.message);
-    } finally {
-      $("chat-send").disabled = false;
-    }
-  }
-
-  function paintStarters() {
-    const box = $("starters");
-    box.replaceChildren(...STARTERS.map((s) => el("button", { type: "button", class: "chip", text: s, onclick: () => send(s) })));
-    const last = read(KEY_INTENT);
-    if (last) box.append(el("button", { type: "button", class: "chip esc", text: "Son talebimin teklifleri", onclick: () => showQuotes(last) }));
-  }
-
-  function welcome() {
-    log.replaceChildren();
-    active = null;
-    bubble("sys", "Merhaba! Size nasıl yardımcı olabilirim? Derdinizi tek cümleyle yazın; gerisini birkaç dokunuşla birlikte hallederiz.");
-  }
-
+  /* ---------- Aydınlatma metni ---------- */
   function showNotice() {
     $("notice").hidden = false;
-    $("composer").hidden = true;
-  }
-
-  function ready() {
-    $("notice").hidden = true;
-    $("composer").hidden = false;
-    paintStarters();
-    $("chat-input").focus();
+    $("home").hidden = true;
+    $("job").hidden = true;
   }
 
   $("notice-ok").addEventListener("change", (e) => { $("notice-go").disabled = !e.target.checked; });
@@ -175,20 +330,22 @@
     try {
       await startGuest();
       store(KEY_NOTICE, NOTICE_VERSION);
-      ready();
+      $("notice").hidden = true;
+      route();
     } catch (e) {
-      bubble("err", e.message);
+      $("notice").append(say(e.message, "err"));
       $("notice-go").disabled = false;
     }
   });
-  $("chat-form").addEventListener("submit", (e) => {
-    e.preventDefault();
-    const v = $("chat-input").value;
-    $("chat-input").value = "";
-    send(v);
+  $("ask-form").addEventListener("submit", (e) => { e.preventDefault(); ask(); });
+  $("ask-input").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); ask(); }
   });
-  $("new-chat").addEventListener("click", welcome);
+  $("add-form").addEventListener("submit", (e) => { e.preventDefault(); addInfo(); });
+  $("to-home").addEventListener("click", () => { location.hash = ""; });
+  voice($("ask-mic"), $("ask-input"), ask);
+  voice($("add-mic"), $("add-input"), addInfo);
+  window.addEventListener("hashchange", route);
 
-  welcome();
-  if (read(KEY_NOTICE) === NOTICE_VERSION) ready(); else showNotice();
+  route();
 })();

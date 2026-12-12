@@ -9,29 +9,46 @@
 </head>
 <body>
 <header class="top">
-  <span class="brand">Çeşitli İlanlar</span>
-  <button type="button" id="new-chat" class="link-btn">Yeni sohbet</button>
+  <a class="brand" href="#">Çeşitli İlanlar</a>
+  <button type="button" id="to-home" class="link-btn" hidden>İşlerim</button>
 </header>
-
-<main id="log" class="log" aria-live="polite"></main>
 
 <section id="notice" class="notice" hidden>
   <h2>Başlamadan önce</h2>
-  <p>Yazdıklarınız ve seçimleriniz, isteğinizi anlamak ve size uygun esnaftan teklif toplamak için işlenir.
-     Telefon numarası gibi iletişim bilgileri yapay zekâ modeline gönderilmez. Esnafa yalnızca sizin onayladığınız
+  <p>Yazdıklarınız ve seçimleriniz, isteğinizi anlamak ve size uygun kişilerden teklif toplamak için işlenir.
+     Telefon numarası gibi iletişim bilgileri yapay zekâ modeline gönderilmez. Karşı tarafa yalnızca sizin onayladığınız
      bilgiler gider. Misafir oturumunuz 30 gün sonra kendiliğinden sona erer.</p>
   <label class="check"><input type="checkbox" id="notice-ok"> Aydınlatma metnini okudum.</label>
   <button type="button" id="notice-go" class="btn primary" disabled>Başla</button>
 </section>
 
-<footer id="composer" class="composer" hidden>
-  <div id="starters" class="chips starters"></div>
-  <form id="chat-form" class="chat-form">
-    <input id="chat-input" type="text" maxlength="1000" autocomplete="off"
-           placeholder="Yazın… Örn: Mutfak musluğum damlatıyor" aria-label="Mesajınız">
-    <button type="submit" class="btn primary" id="chat-send">Gönder</button>
+<main id="home" class="view" hidden>
+  <h1 class="hero">Ne halletmemi istersin?</h1>
+  <p class="lead">Bir cümle yeter. Gerisini ben yürütürüm, yalnız onay gereken yerde sana sorarım.</p>
+  <form id="ask-form" class="ask">
+    <textarea id="ask-input" maxlength="1000" rows="3" placeholder="Örn: Evimi boyatmak istiyorum, Kadıköy, 3 oda bir salon" aria-label="Ne halletmemi istersin?"></textarea>
+    <div class="ask-row">
+      <button type="button" id="ask-mic" class="btn mic" hidden>Sesle söyle</button>
+      <button type="submit" id="ask-go" class="btn primary go">Hallet</button>
+    </div>
   </form>
-</footer>
+  <div id="starters" class="chips starters"></div>
+  <div id="home-say" class="say" aria-live="polite"></div>
+  <section id="jobs-box" class="jobs" hidden>
+    <h2>Süren işlerin</h2>
+    <div id="jobs"></div>
+  </section>
+</main>
+
+<main id="job" class="view" hidden>
+  <section id="jobcard" class="jobcard" aria-live="polite"></section>
+  <section id="now" class="now" aria-live="polite"></section>
+  <form id="add-form" class="add" hidden>
+    <input id="add-input" type="text" maxlength="1000" autocomplete="off" placeholder="Bir şey ekle veya düzelt…" aria-label="Bir şey ekle veya düzelt">
+    <button type="button" id="add-mic" class="btn mic" hidden>Ses</button>
+    <button type="submit" class="btn primary">Ekle</button>
+  </form>
+</main>
 
 <script src="/static/cards.js"></script>
 <script src="/static/chat.js"></script>

@@ -1,0 +1,134 @@
+"""Isler (vekil gorunumu): kullanicinin talepleri, her birinin "is karti" ve plani.
+
+Plan adimlari ve durumlari cekirdekte, niyetin asamasindan (phase) ve kayitlardan TURETILIR;
+model plan kurmaz, adimi tamamlandi saymaz (Anayasa 1.1). Bu modul yalniz okur (L0).
+"""
+from __future__ import annotations
+
+from uuid import UUID
+
+from psycopg import AsyncConnection
+
+from app.agent.flow import FlowError, load_card
+from app.agent.journeys import journey_for
+
+CLOSED = ("closed", "failed", "expired", "cancelled")
+LIVE_CARD_PHASES = ("collect", "confirm", "pick_providers")
+
+_COUNTS = """
+  (SELECT count(*) FROM core.auth_tokens t
+    WHERE t.owner_id = i.owner_id AND t.intent_id = i.id AND t.token_type = 'magic_link') AS links,
+  (SELECT count(*) FROM core.events e
+    WHERE e.owner_id = i.owner_id AND e.intent_id = i.id AND e.kind = 'quote_submitted') AS quotes
+"""
+
+# Asama -> kullaniciya gorunen durum cumlesi (vekilin agzindan)
+_STATUS = {
+    "collect": "Birkaç bilgi eksik, seninle tamamlıyorum.",
+    "confirm": "Hazır. Özete bir bakıp onaylaman yeterli.",
+    "pick_providers": "Kimlere soracağımızı seçmen gerekiyor.",
+    "awaiting_quotes": "Bağlantılar hazır. Teklifleri bekliyorum.",
+}
+
+
+def _who(route: str) -> str:
+    return {"sell_asset": "alıcılardan", "create_listing": "alıcılardan", "buy": "satıcılardan",
+            "rent": "kişilerden", "booking": "işletmelerden"}.get(route, "ustalardan")
+
+
+def plan_steps(phase: str | None, links: int, quotes: int, route: str) -> list[dict]:
+    """Vekilin plani. status: done | now | next. Tamamen cekirdek kurali."""
+    who = _who(route)
+    order = ["collect", "confirm", "pick_providers", "awaiting_quotes"]
+    at = order.index(phase) if phase in order else 0
+    steps = [
+        ("İsteğini anladım", True, False),
+        ("Eksik bilgileri tamamlayalım", at > 0, at == 0),
+        ("Özeti onayla", at > 1, at == 1),
+        (f"Rehberinden seçtiğin {who} teklif bağlantısı", links > 0, at == 2),
+        ("Gelen teklifleri karşılaştır", False, links > 0),
+    ]
+    out = [{"label": label, "status": "done" if done else ("now" if now else "next")}
+           for label, done, now in steps]
+    if quotes:
+        out[-1]["label"] = f"{quotes} teklif geldi, karşılaştır"
+    return out
+
+
+def status_line(phase: str | None, links: int, quotes: int) -> str:
+    if quotes:
+        return f"{quotes} teklif geldi."
+    if phase == "awaiting_quotes" and links:
+        return f"{links} bağlantı hazırlandı. Teklifleri bekliyorum."
+    return _STATUS.get(phase or "", "Üzerinde çalışıyorum.")
+
+
+def _progress(steps: list[dict]) -> int:
+    done = sum(1 for s in steps if s["status"] == "done")
+    return round(100 * done / len(steps))
+
+
+def _known(constraints: dict) -> list[dict]:
+    """Is kartinda gorunen bilgiler: kullanicinin cevaplari (+ modelin cumleden anladiklari, oneri olarak)."""
+    out = []
+    seen = set()
+    for a in constraints.get("answers", []) or []:
+        if a.get("value") in (None, ""):
+            continue
+        seen.add(str(a.get("label", "")).casefold())
+        out.append({"label": str(a.get("label", ""))[:80], "value": str(a["value"])[:200],
+                    "shared": bool(a.get("shared")), "source": "answer"})
+    for k, v in list((constraints.get("facts") or {}).items())[:8]:
+        label = str(k).replace("_", " ")[:80]
+        if label.casefold() in seen or isinstance(v, bool) or v in ("", None):
+            continue
+        out.append({"label": label, "value": str(v)[:200], "shared": False, "source": "understood"})
+    return out
+
+
+def _summary_row(r: dict) -> dict:
+    cons = r["constraints"] or {}
+    route = cons.get("route") or r["kind"]
+    links, quotes = int(r["links"]), int(r["quotes"])
+    steps = plan_steps(r["phase"], links, quotes, journey_for(route).key)
+    return {"intent_id": str(r["id"]), "title": r["goal_summary"][:200], "phase": r["phase"],
+            "status": status_line(r["phase"], links, quotes), "progress": _progress(steps),
+            "links": links, "quotes": quotes, "updated_at": r["updated_at"].isoformat()}
+
+
+async def list_jobs(conn: AsyncConnection, owner_id: UUID, limit: int = 10) -> list[dict]:
+    cur = await conn.execute(
+        f"""SELECT i.id, i.kind, i.phase, i.goal_summary, i.constraints, i.updated_at, {_COUNTS}
+              FROM core.intents i
+             WHERE i.owner_id = %s AND i.state <> ALL(%s) AND i.ttl_expires_at > now()
+             ORDER BY i.updated_at DESC
+             LIMIT %s""",
+        (owner_id, list(CLOSED), limit),
+    )
+    return [_summary_row(r) for r in await cur.fetchall()]
+
+
+async def job_detail(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict:
+    cur = await conn.execute(
+        f"""SELECT i.id, i.kind, i.phase, i.state, i.goal_summary, i.constraints, i.updated_at, {_COUNTS}
+              FROM core.intents i
+             WHERE i.id = %s AND i.owner_id = %s""",
+        (intent_id, owner_id),
+    )
+    r = await cur.fetchone()  # RLS: baskasinin niyeti hic gorunmez
+    if not r or r["state"] in CLOSED:
+        raise FlowError("iş bulunamadı", 404)
+    cons = r["constraints"] or {}
+    route = journey_for(cons.get("route") or r["kind"]).key
+    links, quotes = int(r["links"]), int(r["quotes"])
+    steps = plan_steps(r["phase"], links, quotes, route)
+
+    card = None
+    cid = cons.get("current_card_id")
+    if r["phase"] in LIVE_CARD_PHASES and cid:
+        try:
+            card = (await load_card(conn, owner_id, UUID(cid))).model_dump(mode="json", by_alias=True)
+        except (FlowError, ValueError):
+            card = None
+
+    return {**_summary_row(r), "route": route, "known": _known(cons), "plan": steps, "card": card}

@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app import ratelimit
 from app.agent.flow import FlowError, answer_card, pick_providers, quotes_card
 from app.agent.intents import chat_turn
+from app.agent.jobs import job_detail, list_jobs
 from app.cards.schema import CardAnswer, CardEnvelope
 from app.cards.validate import AnswerInvalid, validate_answers
 from app.config import get_settings
@@ -123,6 +124,24 @@ async def quotes(intent_id: UUID, me: Me) -> dict:
     except FlowError as e:
         raise _flow_error(e) from e
     return {"card": card.model_dump(mode="json", by_alias=True)}
+
+
+# --- Isler (vekil gorunumu) ---------------------------------------------------
+@router.get("/v1/jobs")
+async def jobs(me: Me) -> dict:
+    """Kullanicinin suren isleri: baslik, durum cumlesi, ilerleme, baglanti ve teklif sayilari (L0)."""
+    async with owner_tx(me.owner_id) as conn:
+        return {"jobs": await list_jobs(conn, me.owner_id)}
+
+
+@router.get("/v1/jobs/{intent_id}")
+async def job(intent_id: UUID, me: Me) -> dict:
+    """Is karti: bilinenler, cekirdegin kurdugu plan adimlari ve (varsa) bekleyen kart."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await job_detail(conn, me.owner_id, intent_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
 
 
 # --- Magic link (saglayici yuzu) ---------------------------------------------
