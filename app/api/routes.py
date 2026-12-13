@@ -12,6 +12,7 @@ from app import ratelimit
 from app.agent.flow import FlowError, answer_card, pick_providers, quotes_card
 from app.agent.intents import chat_turn, next_turn
 from app.agent.jobs import close_job, job_detail, list_jobs
+from app.agent.match import express_interest, match_view, set_visibility
 from app.agent.panel import forget, panel
 from app.agent.roles import set_role
 from app.agent.split import consent_and_create
@@ -21,7 +22,7 @@ from app.config import get_settings
 from app.db.pool import anon_tx, owner_tx
 from app.identity import Principal, resolve, start_guest
 from app.llm.client import BudgetExceeded
-from app.tools.dilim1 import Contact
+from app.tools.dilim1 import Contact, normalize_tr_mobile
 from app.web import NO_STORE_PAGE, page, wants_html
 
 router = APIRouter()
@@ -143,6 +144,54 @@ async def job(intent_id: UUID, me: Me) -> dict:
     try:
         async with owner_tx(me.owner_id) as conn:
             return await job_detail(conn, me.owner_id, intent_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.get("/v1/jobs/{intent_id}/match")
+async def job_match(intent_id: UUID, me: Me) -> dict:
+    """Kimlere soralim: gorunurluk durumu (ne gorunecek, sartlar), platform onerileri, gelen ilgiler."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await match_view(conn, me.owner_id, intent_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+class VisibilityIn(_In):
+    on: bool
+    accept_terms: bool = False
+
+
+@router.post("/v1/jobs/{intent_id}/visibility")
+async def job_visibility(intent_id: UUID, body: VisibilityIn, me: Me) -> dict:
+    """Rizayla gorunurluk (Anayasa 13.11): sartlar rol basina bir kez onaylanir; her an kapatilir."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await set_visibility(conn, me.owner_id, intent_id, on=body.on, accept_terms=body.accept_terms)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+class InterestIn(_In):
+    phone: Annotated[str, Field(min_length=7, max_length=24)]
+    note: Annotated[str, Field(max_length=280)] = ""
+    intent_id: UUID | None = None
+    consent: Literal[True]
+
+
+@router.post("/v1/listings/{listing_id}/interest")
+async def interest(listing_id: UUID, body: InterestIn, me: Me) -> dict:
+    """Ilgileniyorum: kullanici kendi numarasini yalniz kayit sahibine birakir (karsilikli iletisim)."""
+    ratelimit.check("link", str(me.owner_id), get_settings().rate_link_per_min)
+    try:
+        phone = normalize_tr_mobile(body.phone)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await express_interest(conn, me.owner_id, listing_id, phone_e164=phone, note=body.note,
+                                          intent_id=body.intent_id)
     except FlowError as e:
         raise _flow_error(e) from e
 

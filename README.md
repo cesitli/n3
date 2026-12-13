@@ -81,6 +81,7 @@ pytest tests/test_cards.py tests/test_redact.py        # veritabanı gerekmez
 # Uçtan uca (ayrı bir test veritabanı önerilir):
 sudo -u postgres createdb -p 5436 n3_test
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/001_core.sql
+sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/002_listings.sql
 N3_TEST_ADMIN_URL='postgresql://postgres@/n3_test?host=/var/run/postgresql&port=5436' pytest tests
 ```
 Not: uçtan uca test `postgres` kullanıcısıyla bağlanır; bu yüzden komutu `sudo -u postgres` ile ya da `postgres` rolüne şifre vererek çalıştırın.
@@ -89,7 +90,7 @@ Not: uçtan uca test `postgres` kullanıcısıyla bağlanır; bu yüzden komutu 
 
 - Telefon doğrulaması (SMS OTP) yok. Bu yüzden L2 araçları (magic link üretme) canlıda kapalıdır; geliştirmede `N3_DEV_ALLOW_UNVERIFIED_L2=true` ile açılır.
 - Çok turlu sohbet var (en çok 4 tur); reçeteler (Anayasa 16.2) sonra.
-- İlan yayınlama (`publish_listing`) yok: "ilan vermek istiyorum" diyen kullanıcıya bu dürüstçe söylenir ve tanıdık alıcılardan teklif toplama sunulur.
+- Rızayla görünürlük var (Anayasa 13.11, `002_listings.sql`): onaylanmış bir iş, rol şartları bir kez onaylanınca aynı konudaki kullanıcılara önerilir; ilgilenen kendi numarasını yalnız kayıt sahibine bırakır. Konu eşleşmesi şimdilik pg_trgm ile (embedding sonra). Herkese açık ilan akışı yok.
 - `place_lookup`, `create_hold`, `confirm_booking`, `publish_listing`, `charge_credit` (defter Dilim 2) yok.
 - Hız sınırı süreç içi (tek işçi için). Çok işçide paylaşımlı sınırlayıcı gerekir.
 - Sohbet sayfasında fotoğraf yükleme yok (yükleme ucu yok); konum şimdilik il listesi.

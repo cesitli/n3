@@ -1,0 +1,294 @@
+"""Rizayla gorunurluk ve platform onerileri (Anayasa 13.11).
+
+- Kullanici bir isini, o rol icin sartlari bir kez onaylayarak, ilgili kullanicilara gorunur yapar.
+  Gorunen kayit: kullaniciya ait `listing` dugumu (visibility='public'); yalniz baslik, rol adi,
+  nesne/eylem/ihtiyac ve "karsi tarafa gider" isaretli cevaplar. Kimlik ve iletisim bilgisi yok.
+- Oneriler: diger kullanicilarin gorunur kayitlari; once karsi taraf (satana alici, arayana sunan).
+- Iletisim karsilikli onayla: ilgilenen kendi numarasini birakir, numara yalniz kayit sahibine gider
+  (core.express_interest). Kayit sahibi isterse WhatsApp'tan doner.
+- Ozel nitelikli is (sensitive_flag) gorunur yapilamaz (13.7); oneri almak serbesttir (sorgu iceride kalir).
+"""
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from uuid import UUID
+
+from psycopg import AsyncConnection, errors
+from psycopg.types.json import Jsonb
+
+from app.agent.flow import FlowError
+from app.agent.roles import display
+from app.llm.redact import redact
+
+TERMS_VERSION = "g1"
+VISIBLE_DAYS = 14
+MAX_FIELDS = 8
+OPEN_PHASES = ("pick_providers", "awaiting_quotes")
+_CLOSED = ("closed", "failed", "expired", "cancelled")
+
+TERMS = [
+    "Bu rolündeki işlerinden görünür yapmayı seçtiklerin, aynı konuyla ilgilenen platform kullanıcılarına gösterilir.",
+    ("Görünen: işin başlığı, rolünün adı ve “karşı tarafa gider” işaretli bilgiler. Adın, telefonun ve "
+     "diğer işlerin görünmez."),
+    f"Görünürlük en çok {VISIBLE_DAYS} gün sürer; istediğin an kapatırsın, iş kapanınca kendiliğinden kalkar.",
+    "İlgilenen kişi sana kendi numarasıyla not bırakır. Dönüp dönmemek senin kararın.",
+    "Sağlık, siyasi görev, dernek gibi özel nitelikli bilgiler ve çocuklara ait bilgiler görünür yapılmaz.",
+]
+
+# Konu anahtari: fiil ve dolgu sozcukleri atilir ("arabami satmak istiyorum" -> "arabami").
+_FILLER = set("""
+istiyorum istiyoruz istiyor isterim almak satmak kiralamak kiralama satin satis alim aliyorum satiyorum ariyorum
+ariyoruz arayan lazim gerek gerekiyor gerekli icin bir ve ile veya bu su o benim bana bize yaptirmak yapmak yaptirma
+etmek olarak acil yeni ikinci el alacagim satacagim kiralayacagim bulmak ihtiyacim ihtiyac var en cok iyi uygun
+fiyat fiyatli tane adet hemen bugun yarin hafta ay sonu olan olsun da de mi ki
+""".split())  # noqa: SIM905
+_TR = str.maketrans("çğıöşüâîûÇĞİÖŞÜ", "cgiosuaiuCGIOSU")
+
+
+def topic(text: str) -> str:
+    words = [w for w in "".join(ch if ch.isalnum() else " " for ch in (text or "").replace("İ", "i").replace("I", "ı").lower()).split()
+             if w.translate(_TR) not in _FILLER and len(w) > 1]
+    return " ".join(words)[:120]
+
+
+def _topic_of(r: dict) -> str:
+    m = (r["constraints"] or {}).get("matrix") or {}
+    return topic(m.get("object") or "") or topic(_title(r)) or _title(r)
+
+
+_SUPPLY_KINDS = {"sell_asset", "create_listing"}
+_SUPPLY_WORDS = ("sat", "kiraya ver", "kiralık", "sunuyor", "veriyor", "hizmet ver")
+
+
+def side_of(kind: str, action: str | None = None) -> str:
+    """Kayit arz mi talep mi: satan/sunan 'supply', arayan/alan 'demand'."""
+    a = (action or "").lower()
+    if kind in _SUPPLY_KINDS or any(w in a for w in _SUPPLY_WORDS):
+        return "supply"
+    return "demand"
+
+
+async def _intent(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict:
+    cur = await conn.execute(
+        """SELECT i.id, i.kind, i.phase, i.state, i.role_edge_id, i.constraints, i.goal_summary, i.ttl_expires_at,
+                  e.attributes AS role_attrs, r.attributes ->> 'label' AS role_label, r.name AS role_name,
+                  coalesce((r.attributes ->> 'sensitive')::boolean, false) AS role_sensitive
+             FROM core.intents i
+             LEFT JOIN core.edges e ON e.id = i.role_edge_id AND e.owner_id = i.owner_id
+             LEFT JOIN core.nodes r ON r.id = e.target_id
+            WHERE i.id = %s AND i.owner_id = %s""",
+        (intent_id, owner_id),
+    )
+    r = await cur.fetchone()
+    if not r or r["state"] in _CLOSED:
+        raise FlowError("iş bulunamadı", 404)
+    return r
+
+
+def _title(r: dict) -> str:
+    c = r["constraints"] or {}
+    return redact((c.get("first_message") or r["goal_summary"] or "").strip())[:120] or "Talep"
+
+
+def preview(r: dict) -> dict:
+    """Gorunur yapilirsa tam olarak ne gorunecek (onaydan once kullaniciya gosterilir)."""
+    c = r["constraints"] or {}
+    m = c.get("matrix") or {}
+    fields = [{"label": a["label"][:80], "value": redact(str(a["value"]))[:200]}
+              for a in c.get("answers", []) if a.get("shared")][:MAX_FIELDS]
+    return {
+        "title": _title(r),
+        "role_label": display(r["role_name"] or "personal", r["role_label"]),
+        "side": side_of(r["kind"], m.get("action")),
+        "kind": r["kind"],
+        "topic": _topic_of(r),
+        **{k: str(m[k])[:80] for k in ("object", "action", "need") if m.get(k)},
+        "fields": fields,
+    }
+
+
+def _blocked(r: dict) -> str | None:
+    c = r["constraints"] or {}
+    if c.get("sensitive_flag") or r["role_sensitive"]:
+        return "Bu iş özel nitelikli bilgi içerdiği için herkese görünür yapılamaz. Rehberinden seçtiğin kişilere sorabilirsin."
+    if r["phase"] not in OPEN_PHASES:
+        return "Önce özeti onayla; sonra görünür yapabilirsin."
+    return None
+
+
+async def _listing(conn: AsyncConnection, owner_id: UUID, r: dict) -> dict | None:
+    lid = (r["constraints"] or {}).get("listing_id")
+    if not lid:
+        return None
+    cur = await conn.execute(
+        """SELECT id, status, attributes ->> 'expires_at' AS expires_at FROM core.nodes
+            WHERE id = %s AND owner_id = %s AND kind = 'listing'""",
+        (lid, owner_id),
+    )
+    n = await cur.fetchone()
+    if not n or n["status"] != "active" or datetime.fromisoformat(n["expires_at"]) <= datetime.now(timezone.utc):
+        return None
+    return n
+
+
+async def set_visibility(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, *, on: bool,
+                         accept_terms: bool = False) -> dict:
+    r = await _intent(conn, owner_id, intent_id)
+    c = dict(r["constraints"] or {})
+    cur_listing = await _listing(conn, owner_id, r)
+
+    if not on:
+        if cur_listing:
+            await conn.execute("UPDATE core.nodes SET status = 'archived' WHERE id = %s AND owner_id = %s",
+                               (cur_listing["id"], owner_id))
+            await _event(conn, owner_id, intent_id, "visibility_off", {"listing_id": str(cur_listing["id"])})
+        return {"on": False}
+
+    why = _blocked(r)
+    if why:
+        raise FlowError(why, 409)
+    terms_ok = ((r["role_attrs"] or {}).get("visibility_terms") or {}).get("v") == TERMS_VERSION
+    if not terms_ok:
+        if not accept_terms:
+            raise FlowError("önce görünürlük şartlarını onayla", 412)
+        if r["role_edge_id"]:
+            stamp = {"visibility_terms": {"v": TERMS_VERSION, "at": datetime.now(timezone.utc).isoformat()}}
+            await conn.execute(
+                "UPDATE core.edges SET attributes = attributes || %s WHERE id = %s AND owner_id = %s",
+                (Jsonb(stamp), r["role_edge_id"], owner_id))
+        await _event(conn, owner_id, intent_id, "visibility_terms_accepted",
+                     {"version": TERMS_VERSION, "role": r["role_name"]})
+
+    pv = preview(r)
+    until = min(r["ttl_expires_at"], datetime.now(timezone.utc) + timedelta(days=VISIBLE_DAYS))
+    attrs = {**pv, "expires_at": until.isoformat(), "v": 1}
+    if cur_listing:
+        await conn.execute(
+            "UPDATE core.nodes SET name = %s, attributes = %s WHERE id = %s AND owner_id = %s",
+            (pv["title"], Jsonb(attrs), cur_listing["id"], owner_id))
+        lid = cur_listing["id"]
+    else:
+        cur = await conn.execute(
+            """INSERT INTO core.nodes (owner_id, kind, name, visibility, status, source, attributes)
+               VALUES (%s,'listing',%s,'public','active','user',%s) RETURNING id""",
+            (owner_id, pv["title"], Jsonb(attrs)))
+        lid = (await cur.fetchone())["id"]
+        c["listing_id"] = str(lid)
+        await conn.execute("UPDATE core.intents SET constraints = %s WHERE id = %s", (Jsonb(c), intent_id))
+    await _event(conn, owner_id, intent_id, "visibility_on", {"listing_id": str(lid), "until": until.isoformat(),
+                                                             "fields": [f["label"] for f in pv["fields"]]})
+    return {"on": True, "until": until.isoformat()}
+
+
+async def archive_for_intent(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> None:
+    """Is kapaninca gorunurluk de kalkar."""
+    await conn.execute(
+        """UPDATE core.nodes SET status = 'archived'
+            WHERE owner_id = %s AND kind = 'listing' AND status = 'active'
+              AND id::text = (SELECT constraints ->> 'listing_id' FROM core.intents WHERE id = %s AND owner_id = %s)""",
+        (owner_id, intent_id, owner_id))
+
+
+async def _event(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | None, kind: str, payload: dict) -> None:
+    await conn.execute(
+        """INSERT INTO core.events (owner_id, intent_id, actor_kind, channel, direction, kind, payload)
+           VALUES (%s,%s,'user','app','inbound',%s,%s)""",
+        (owner_id, intent_id, kind, Jsonb(payload)))
+
+
+async def suggestions(conn: AsyncConnection, owner_id: UUID, r: dict, limit: int = 6) -> list[dict]:
+    """Diger kullanicilarin gorunur kayitlari: konu benzerligi (pg_trgm) + once karsi taraf."""
+    c = r["constraints"] or {}
+    m = c.get("matrix") or {}
+    q = _topic_of(r)
+    mine = side_of(r["kind"], m.get("action"))
+    cur = await conn.execute(
+        """WITH cand AS (
+             SELECT n.id, n.name, n.attributes, n.created_at,
+                    greatest(extensions.word_similarity(%(q)s::text, coalesce(n.attributes ->> 'topic', n.name)),
+                             extensions.word_similarity(coalesce(n.attributes ->> 'topic', n.name), %(q)s::text))
+                      AS score
+               FROM core.nodes n
+              WHERE n.kind = 'listing' AND n.visibility = 'public' AND n.status = 'active'
+                AND n.owner_id <> %(me)s
+                AND (n.attributes ->> 'expires_at')::timestamptz > now())
+           SELECT * FROM cand WHERE score >= 0.5
+            ORDER BY (attributes ->> 'side' <> %(side)s) DESC, score DESC, created_at DESC
+            LIMIT %(lim)s""",
+        {"q": q, "me": owner_id, "side": mine, "lim": limit},
+    )
+    rows = await cur.fetchall()
+    cur = await conn.execute(
+        """SELECT payload ->> 'listing_id' AS lid FROM core.events
+            WHERE owner_id = %s AND kind = 'interest_sent'""", (owner_id,))
+    sent = {x["lid"] for x in await cur.fetchall()}
+    out = []
+    for x in rows:
+        a = x["attributes"] or {}
+        out.append({
+            "listing_id": str(x["id"]), "title": x["name"], "role_label": a.get("role_label"),
+            "side": a.get("side"), "match": a.get("side") != mine,
+            "fields": (a.get("fields") or [])[:MAX_FIELDS],
+            **{k: a[k] for k in ("object", "action", "need") if a.get(k)},
+            "age_days": max(0, (datetime.now(timezone.utc) - x["created_at"]).days),
+            "interested": str(x["id"]) in sent,
+        })
+    return out
+
+
+async def received(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | None = None, limit: int = 20) -> list[dict]:
+    """Kayitlarima gelen 'ilgileniyorum' bildirimleri (numara ilgilenenin kendi verdigi)."""
+    cur = await conn.execute(
+        """SELECT id, intent_id, payload, created_at FROM core.events
+            WHERE owner_id = %s AND kind = 'interest_received' AND (%s::uuid IS NULL OR intent_id = %s)
+            ORDER BY created_at DESC LIMIT %s""",
+        (owner_id, intent_id, intent_id, limit))
+    out = []
+    for e in await cur.fetchall():
+        p = e["payload"] or {}
+        out.append({"id": str(e["id"]), "intent_id": str(e["intent_id"]) if e["intent_id"] else None,
+                    "listing_title": p.get("listing_title"), "note": p.get("note") or "",
+                    "phone": p.get("phone"), "from": p.get("from") or {}, "at": e["created_at"].isoformat()})
+    return out
+
+
+async def match_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict:
+    r = await _intent(conn, owner_id, intent_id)
+    listing = await _listing(conn, owner_id, r)
+    terms_ok = ((r["role_attrs"] or {}).get("visibility_terms") or {}).get("v") == TERMS_VERSION
+    return {
+        "visibility": {
+            "on": listing is not None,
+            "until": listing["expires_at"] if listing else None,
+            "blocked": _blocked(r),
+            "terms_needed": not terms_ok,
+            "terms": TERMS,
+            "role_label": display(r["role_name"] or "personal", r["role_label"]),
+            "preview": preview(r),
+        },
+        "suggestions": await suggestions(conn, owner_id, r),
+        "interests": await received(conn, owner_id, intent_id),
+    }
+
+
+async def express_interest(conn: AsyncConnection, owner_id: UUID, listing_id: UUID, *, phone_e164: str,
+                           note: str, intent_id: UUID | None) -> dict:
+    """Ilgilenen kullanici: kendi numarasini ve kisa notunu kayit sahibine birakir."""
+    frm = {}
+    if intent_id:
+        r = await _intent(conn, owner_id, intent_id)
+        if not (r["constraints"] or {}).get("sensitive_flag"):
+            pv = preview(r)
+            frm = {"title": pv["title"], "role_label": pv["role_label"], "fields": pv["fields"][:4]}
+    payload = {"phone": phone_e164, "note": redact(note.strip())[:280], "from": frm}
+    try:
+        cur = await conn.execute("SELECT core.express_interest(%s, %s) AS id", (listing_id, Jsonb(payload)))
+    except (errors.NoDataFound, errors.RaiseException) as e:
+        raise FlowError("Bu kayıt artık görünür değil.", 404) from e
+    except errors.InvalidParameterValue as e:
+        raise FlowError("Numara veya not geçersiz.", 422) from e
+    eid = (await cur.fetchone())["id"]
+    if eid is None:
+        return {"ok": True, "duplicate": True}
+    await _event(conn, owner_id, intent_id, "interest_sent", {"listing_id": str(listing_id)})
+    return {"ok": True, "duplicate": False}

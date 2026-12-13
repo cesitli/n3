@@ -20,7 +20,7 @@ from app.agent import prompts
 from app.agent.journeys import CHAT_ONLY, KINDS, journey_for
 from app.agent.local_cards import LOCAL_REPLY, local_draft
 from app.agent.roles import model_safe_role_labels, resolve_role
-from app.agent.split import is_multi, single_pending, split_message
+from app.agent.split import is_multi, sensitive_category, single_pending, split_message
 from app.cards import core_cards
 from app.cards.schema import CardEnvelope, ModelCardDraft, Provenance, _check_text
 from app.cards.validate import CardInvalid, build_envelope, fallback_draft, parse_model_draft
@@ -275,7 +275,7 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
     s = get_settings()
     text = redact(message.strip())[:1000]
     # Ozel nitelikli veri: rizasiz kaydedilmez; modele yalniz riza + aktarim dayanagiyla gider (Anayasa 8.2)
-    sensitive = has_sensitive(text)
+    sensitive = sensitive_category(text) is not None  # saglik, siyasi gorev, dernek
 
     # Suren bir talebe ek bilgi mi? (kullanici kart yerine yazmayi secti)
     intent = await _open_intent(conn, intent_id) if intent_id else None

@@ -12,6 +12,7 @@ from psycopg import AsyncConnection
 
 from app.agent.flow import FlowError
 from app.agent.jobs import list_jobs
+from app.agent.match import received
 from app.agent.roles import user_roles
 from app.config import get_settings
 
@@ -37,21 +38,25 @@ async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
 
     # Her rolde yapilanlar: niyet turune gore toplam ve acik sayisi (rol izolasyonu: rol kenarina gore)
     cur = await conn.execute(
-        """SELECT role_edge_id, kind, count(*) AS n,
+        """SELECT role_edge_id, kind, nullif(trim(constraints -> 'matrix' ->> 'action'), '') AS action, count(*) AS n,
                   count(*) FILTER (WHERE state NOT IN ('closed','failed','expired','cancelled')
                                      AND ttl_expires_at > now()) AS open
              FROM core.intents WHERE owner_id = %s
-            GROUP BY role_edge_id, kind ORDER BY n DESC""",
+            GROUP BY 1, 2, 3 ORDER BY n DESC""",
         (owner_id,),
     )
     sensitive_edges = {r["edge_id"] for r in role_rows if r["sensitive"]}
     acts: dict = {}
     for a in await cur.fetchall():
-        label = (
-            "Görev"
-            if a["role_edge_id"] in sensitive_edges and a["kind"] == "get_service"
-            else KIND_LABELS.get(a["kind"], "Diğer")
-        )
+        # Rol altindaki islem adi dinamik: modelin cumleden anladigi eylem ("Satmak", "İncelemek");
+        # yoksa niyet turu. Hassas rolde tur adi yerine "Görev".
+        if a["action"]:
+            act = a["action"][:30]
+            label = ("İ" if act[0] == "i" else act[0].upper()) + act[1:]
+        elif a["role_edge_id"] in sensitive_edges:
+            label = "Görev"
+        else:
+            label = KIND_LABELS.get(a["kind"], "Genel")
         bucket = acts.setdefault(a["role_edge_id"], {})
         cur_ = bucket.setdefault(label, {"label": label, "count": 0, "open": 0})  # ayni etiket birlesir
         cur_["count"] += int(a["n"])
@@ -110,6 +115,7 @@ async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
         "jobs": counts,
         "recent": [{"intent_id": j["intent_id"], "title": j["title"], "status": j["status"]} for j in jobs[:5]],
         "memories": memories,
+        "interests": await received(conn, owner_id, limit=10),  # kayitlarina gelen "ilgileniyorum"lar
         "usage": {"used": used, "limit": get_settings().guest_daily_llm_calls},
     }
 

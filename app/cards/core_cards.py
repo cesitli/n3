@@ -47,6 +47,8 @@ def describe_answer(component, ans: dict) -> str:
         return ", ".join(labels.get(x, x) for x in v)
     if t in ("range", "date_range"):
         unit = f" {component.unit}" if getattr(component, "unit", None) else ""
+        if v["from"] == v["to"]:  # "2007 - 2007 yil" yerine "2007 yil"
+            return f"{v['from']}{unit}"
         return f"{v['from']} - {v['to']}{unit}"
     if t == "number":
         return f"{v}{' ' + component.unit if component.unit else ''}"
@@ -86,12 +88,12 @@ def contact_pick_card(intent_id: UUID, role_scope: str, ttl: timedelta,
     return _env(
         intent_id, "requester", role_scope, ttl,
         title=j.pick_title,
-        subtitle="Rehberinizden tek tek seçin. Rehberiniz toplu okunmaz.",
+        subtitle="İstersen tanıdıklarına da sorabilirsin: rehberinden tek tek seç. Rehberin toplu okunmaz.",
         components=[
-            {"type": "contact_pick", "id": "contacts", "label": "Kişi seçin", "required": True,
+            {"type": "contact_pick", "id": "contacts", "label": "Rehberden kişi (isteğe bağlı)", "required": False,
              "max_contacts": 5, "purpose": j.pick_purpose},
         ],
-        actions=[{"id": "submit", "kind": "submit", "label": "Bağlantıları hazırla"}],
+        actions=[{"id": "submit", "kind": "submit", "label": "Seçtiklerime bağlantı hazırla"}],
     )
 
 

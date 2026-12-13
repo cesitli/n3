@@ -181,3 +181,14 @@ input[type=range] { width: 100%; accent-color: var(--brand); }
 .check { display: flex; gap: 8px; align-items: center; }
 
 @media (prefers-reduced-motion: reduce) { .step.s-now .dot { animation: none; } .bar .fill { transition: none; } }
+
+/* Kimlere soralım: platform önerileri ve görünürlük */
+.match { display: flex; flex-direction: column; gap: 10px; }
+.sugg { display: flex; flex-direction: column; gap: 4px; padding: 10px 0; border-top: 1px solid var(--line); }
+.sugg:first-of-type { border-top: 0; }
+.sugg.preview { background: var(--bg, #f6f7f9); border-radius: 12px; padding: 10px 12px; border: 0; }
+.flist { list-style: none; margin: 2px 0; padding: 0; display: flex; flex-direction: column; gap: 2px; font-size: 14px; }
+.flist .k { color: var(--muted); margin-right: 6px; }
+.terms { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; color: var(--muted); }
+.iform { display: flex; flex-direction: column; gap: 8px; }
+.card.group.hot { border-color: var(--ok); }
