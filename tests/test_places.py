@@ -7,7 +7,7 @@ import pytest
 from app.places import etl
 from app.places.search import _score, resolve_place
 from app.places.tr import il_from, phone_e164, tr_title
-from app.places.trades import BY_KEY, trade_for
+from app.places.trades import by_key, trade_for
 
 AREAS = [
     {"city": "Samsun", "district": "Terme", "n": 200}, {"city": "Samsun", "district": "İlkadım", "n": 1300},
@@ -59,7 +59,7 @@ def test_tr_helpers():
 
 
 def test_score_filters_unrelated_and_auto_paint():
-    boya = BY_KEY["boya"]
+    boya = by_key("boya")
     row = {"cats": ["painting"], "name": "İkizler Boyacılık", "mobile": True, "phone": "+905", "conf": 0.5}
     assert _score(row, boya) > 4
     assert _score({**row, "name": "Öncel Oto Kaporta Boya", "cats": ["automotive_repair"]}, boya) is None

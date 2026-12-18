@@ -28,7 +28,7 @@ import time
 import uuid
 
 from app.places.tr import IL_BY_FOLD, fold, il_from, is_mobile, phone_e164, tr_title
-from app.places.trades import ALL_CATEGORIES
+from app.places.trades import all_categories
 
 BUCKET = "overturemaps-us-west-2"
 REGION = "us-west-2"
@@ -60,7 +60,7 @@ def transform(r: dict, *, release: str, run: str, min_conf: float, stats: collec
     """Overture satiri -> CSV satiri (ya da None: atlandi; sebebi stats'a yazilir)."""
     tax = r.get("taxonomy") or {}
     cats = [c for c in [tax.get("primary"), *(tax.get("alternates") or [])] if c]
-    if not cats or not (set(cats) & ALL_CATEGORIES):
+    if not cats or not (set(cats) & all_categories()):
         stats["kategori_disi"] += 1
         return None
     addrs = r.get("addresses") or []
@@ -182,7 +182,7 @@ def _batches(args, release: str):
     bx, by = pc.field("bbox", "xmin"), pc.field("bbox", "ymin")
     flt = (bx >= x0) & (bx <= x1) & (by >= y0) & (by <= y1)
     cols = [c for c in COLUMNS if c in d.schema.names]
-    cats = pa.array(sorted(ALL_CATEGORIES))
+    cats = pa.array(sorted(all_categories()))
     # Az bellek: dosyalar sirayla okunur; kategori disi satirlar Python'a hic gelmez.
     for b in d.to_batches(filter=flt, columns=cols, batch_size=20_000, batch_readahead=1, fragment_readahead=1):
         tax = b.column("taxonomy")
@@ -198,7 +198,18 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--release", help="Overture surumu (varsayilan: en yenisi, orn. 2026-12-16.0)")
     ap.add_argument("--input", help="S3 yerine yerel parquet dosyasi/klasoru (deneme icin)")
     ap.add_argument("--min-confidence", type=float, default=0.2)
+    ap.add_argument("--seed-catalog", action="store_true",
+                    help="is turlerini veritabani yerine tohum dosyasindan al (db/seed/catalog.json)")
     args = ap.parse_args(argv)
+
+    if not args.seed_catalog:  # onaylanan yeni is turlerinin kategorileri de aktarilsin
+        from app.catalog import refresh_sync
+        from app.config import get_settings
+        try:
+            src = refresh_sync(get_settings().database_url).source
+        except Exception as e:  # noqa: BLE001  ayar yoksa tohumla devam
+            src = f"seed ({e.__class__.__name__})"
+        print(f"Katalog: {src}, {len(all_categories())} kategori", file=sys.stderr)
 
     cities = None
     if args.il:

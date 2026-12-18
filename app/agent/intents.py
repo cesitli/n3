@@ -30,10 +30,12 @@ from app.cards.validate import (
     fallback_draft,
     parse_model_draft,
 )
+from app.catalog import SERVICE_ROUTES, propose
 from app.config import get_settings
 from app.llm.client import call_json, get_provider
 from app.llm.redact import has_sensitive, redact
 from app.llm.transfer import may_send
+from app.places.trades import trade_for
 from app.tools.registry import ToolContext, run_tool
 
 log = logging.getLogger("n3.agent")
@@ -183,8 +185,8 @@ def _model_context(intent: dict | None, first: str, new_msg: str | None, *, duze
 
 def place_from_text(text: str, remembered: list[str]) -> dict | None:
     """Randevu sayfasi formunun on-dolgusu: cumlede gecen il/ilce, yoksa onayli hafizadaki konum."""
-    from app.places.search import resolve_place
     from app.places import areas as tr_areas
+    from app.places.search import resolve_place
 
     known = [{"city": c, "district": d, "n": 1} for c in tr_areas.cities() for d in tr_areas.districts(c)]
     p = resolve_place(text, known) if known else None
@@ -212,6 +214,20 @@ def needs_place(kind: str, answers: list[dict]) -> bool:
 # ---------------------------------------------------------------------------
 # Ilerletme: modelin onerisine gore sonraki kart (cekirdek karar verir)
 # ---------------------------------------------------------------------------
+async def _propose_trade(conn: AsyncConnection, intent_id: UUID, kind: str, c: dict, goal: str) -> None:
+    """Hizmet isinde katalogdaki hicbir is turu tutmadiysa modelin adlandirdigi nesne yeni is turu
+    ONERISI olarak kaydedilir (gizli, 'proposed'). Onaylanana kadar hicbir akista kullanilmaz."""
+    m = c.get("matrix") or {}
+    label = m.get("object")
+    if kind not in SERVICE_ROUTES or c.get("sensitive_flag") or not label:
+        return
+    text = " ".join(str(x) for x in (c.get("first_message"), goal, label, m.get("need")) if x)
+    if trade_for(text, kind):
+        return
+    await propose(conn, "trade", label, f"intent:{intent_id}",
+                  {k: redact(str(m[k]))[:80] for k in ("object", "action", "need") if m.get(k)} | {"route": kind})
+
+
 async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None, intent: dict,
                   turn: Turn | None, *, allow_confirm: bool = True) -> ChatResult:
     s = get_settings()
@@ -234,6 +250,7 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
         m = {k: getattr(turn.out, k) for k in ("object", "action", "need") if getattr(turn.out, k)}
         if m:
             c["matrix"] = {**c.get("matrix", {}), **m}
+            await _propose_trade(conn, intent_id, kind, c, goal)
         # Yalniz tek cumleyle acilan islerde (coklu mesajdan doganlarin rolu zaten belirlendi)
         if turn.out.role and not c.get("source_text") and intent.get("role_edge_id") == role_edge_id:
             # Rol sabit degil: model adlandirir, cekirdek eslestirir veya 'proposed' acar
@@ -377,7 +394,9 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
         await _log_message(conn, owner_id, None, text)
         return ChatResult(intent_id=None, card=None, reply=GREETING_REPLY, suggestions=GREETING_SUGGESTIONS)
 
-    from app.agent import booking  # dongusel ice aktarmayi onler (booking -> flow -> intents)
+    from app.agent import (
+        booking,  # dongusel ice aktarmayi onler (booking -> flow -> intents)
+    )
 
     offer = booking.is_offer_booking(text)
     # Ayni istek zaten aciksa yeni is acilmaz; kaldigi yerden devam edilir. "Randevu verecegim" ise yalniz
