@@ -73,6 +73,24 @@ Salt gösterim için `info` (kısa metin, düğmesiz) kullanılabilir; cevap alm
 
 Kural: Katalog dışı bileşen, HTML, betik, bağlantı veya görsel URL'si içeren kart reddedilir.
 
+## 3b. Ekran zarfı (ScreenEnvelope) ve blok kataloğu
+
+Soru kartı dışındaki ekranları da sunucu kurar, tarayıcı yalnız çizer (`app/screens`). Bir ekran, izinli blok kataloğundan blokların sıralı listesidir:
+
+```json
+{ "schema_version": "1", "screen": "listing.business", "place": "page | chat | panel | jobcard",
+  "head":   [ { "type": "header", "id": "head", "text": "Selin Kuaför", "subtitle": "Kuaför · İlkadım" } ],
+  "blocks": [ { "type": "booking", "id": "booking", "title": "Randevu al", "emphasis": "primary", "data": { } } ] }
+```
+
+Blok tipleri: `header`, `rating`, `text`, `facts`, `offerings`, `notice`, `links`, `action`, `booking`, `rental`, `order`, `message`, `reviews`. Ortak alanlar: `id`, `title`, `emphasis` (primary | normal | quiet).
+
+Kurallar:
+1. Katalog dışı tip, fazla alan veya site dışı bağlantı içeren blok ekrana girmez (yalnız o blok düşer).
+2. Hangi bloğun görüneceğine ve sırasına ekranı kuran katman (`compose.py`) karar verir: olmayan bölüm görünmez, sahibinin yetenek sırası korunur, ilk yapılabilecek öne çıkar, mesaj sona yakın gelir. İleride model yalnız bu listeden sıra/vurgu önerebilir.
+3. Yetenekler modüldür (`modules.py`): yeni bir yetenek kendi bloklarını üretir; tarayıcıya yeni blok tipi gerekmedikçe kod eklenmez.
+4. Blok verisi yalnız herkese açık alanları taşır (kimlik ve iletişim yok).
+
 ## 4. İki yüzlü kart
 
 Her niyetin bir **talep eden** ve bir **sağlayıcı** yüzü olabilir.

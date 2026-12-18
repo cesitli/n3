@@ -316,6 +316,10 @@ async def public_listing(conn: AsyncConnection, listing_id: UUID, viewer: UUID |
             (viewer, str(n["id"])))
         r = await cur.fetchone()
         out["own_intent_id"] = str(r["id"]) if r else None
+    from app.screens.compose import listing_screen
+
+    # Sayfayi sunucu kurar (bloklar + sira); tarayici yalniz cizer.
+    out["screen"] = listing_screen(out, own=out["own_intent_id"] is not None)
     return out
 
 

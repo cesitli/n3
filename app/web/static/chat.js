@@ -529,64 +529,57 @@
     if (id !== current) return true;
     if (x.own_intent_id) { history.replaceState(null, "", "/is/" + x.own_intent_id); route(); return true; }
     $("add-form").hidden = true;
-    const until = x.until ? new Date(x.until).toLocaleDateString("tr-TR", { day: "numeric", month: "long" }) : "";
-    $("jobcard").replaceChildren(
-      el("div", { class: "jc-head" }, [
-        el("h1", { class: "jc-title", text: x.title }),
-        el("span", { class: "jc-status", text: (x.side === "supply" ? "İlan" : "Talep") + (until ? ` · ${until} tarihine kadar yayında` : "") }),
-      ]),
-      el("span", { class: "muted small", text: [x.role_label, x.age_days ? x.age_days + " gün önce" : "bugün"].filter(Boolean).join(" · ") }),
-      fieldList(x.fields) || el("p", { class: "muted", text: "Ayrıntı paylaşılmamış." }),
-    );
-    const biz = x.business || (x.booking ? { offerings: x.booking.services, capabilities: ["booking"], days_text: x.booking.days_text,
-      open: x.booking.open, close: x.booking.close, break: x.booking.break, type_label: x.booking.type_label, place: x.booking.place } : null);
-    if (biz) {
-      const p = biz.place || {};
-      const caps = biz.capabilities || [];
-      $("jobcard").replaceChildren(...[
-        el("div", { class: "jc-head" }, [el("h1", { class: "jc-title", text: x.title }),
-          el("span", { class: "jc-status", text: [biz.type_label, [p.district, p.neighborhood].filter(Boolean).join(" / ") || p.city].filter(Boolean).join(" · ") })]),
-        x.reviews && x.reviews.count ? el("p", { class: "small stars-t", text: `★ ${String(x.reviews.avg).replace(".", ",")} · ${x.reviews.count} doğrulanmış yorum` }) : null,
-        biz.intro ? el("p", { text: biz.intro }) : null,
-        offeringList(biz.offerings),
-        el("ul", { class: "summary" }, [
-          biz.days_text ? el("li", {}, [el("span", { class: "k", text: "Çalışma günleri" }), el("span", { class: "v", text: biz.days_text })]) : null,
-          biz.open ? el("li", {}, [el("span", { class: "k", text: "Saatler" }), el("span", { class: "v", text: `${biz.open} - ${biz.close}` + (biz.break ? ` (ara ${biz.break.from}-${biz.break.to})` : "") })]) : null,
-          p.city ? el("li", {}, [el("span", { class: "k", text: "Konum" }), el("span", { class: "v", text: [p.city, p.district, p.neighborhood].filter(Boolean).join(" / ") })]) : null,
-        ]),
-        el("p", { class: "muted small", text: "Fiyatları sayfanın sahibi kendisi yazdı. İstekleri o yanıtlar." }),
-      ].filter(Boolean));   // null düğüm "null" yazısı olur
-      const talep = new URLSearchParams(location.search).get("talep");
-      const tid = /^[0-9a-fA-F-]{36}$/.test(talep || "") ? talep : null;
-      const parts = [];
-      if (x.booking && caps.includes("booking")) parts.push(bookingCustomer(x, tid));
-      if (x.order && caps.includes("order")) parts.push(orderCustomer(x, tid));
-      if (x.rental && caps.includes("rental")) parts.push(rentalCustomer(x, tid));
-      if (caps.includes("quote") && !x.own_intent_id) {
-        const q = el("div", { class: "card group" }, [el("h3", { text: "Mesaj bırak ya da teklif iste" }),
-          el("p", { class: "muted small", text: "Ne istediğini kısaca yaz, numaranı yalnız bu sayfanın sahibine bırak. Sahibi sana döner." })]);
-        const open = el("button", { type: "button", class: "btn" + (parts.length ? "" : " primary"), text: "Mesaj bırak", onclick: () => {
-          open.remove(); q.append(interestForm(x, tid, q));
-        } });
-        q.append(open);
-        parts.push(q);
-      }
-      const rvb = reviewsBox(x.reviews);
-      if (rvb) parts.push(rvb);
-      if ((biz.listings || []).length) parts.push(el("div", { class: "card group" }, [el("h3", { text: "İlanları" }),
-        ...biz.listings.map((l) => el("a", { class: "plink", href: "/is/" + l.listing_id }, [el("span", { text: l.title }),
-          el("span", { class: "muted small", text: l.side === "supply" ? "Sunuyor" : "Arıyor" })]))]));
-      $("now").replaceChildren(...parts, el("a", { class: "btn", href: "/", text: "Ben de bir şey halletmek istiyorum" }));
-      return true;
-    }
-    const box = el("div", { class: "card group" }, [el("h3", { text: "İlgileniyor musun?" }),
-      el("p", { class: "muted small", text: "Numaranı ve kısa notunu yalnız kayıt sahibine bırakırsın. Sahibi isterse WhatsApp'tan sana döner." })]);
-    const go = el("button", { type: "button", class: "btn primary", text: "İlgileniyorum", onclick: () => {
-      go.remove(); box.append(interestForm(x, null, box));
-    } });
-    box.append(go);
-    $("now").replaceChildren(box, el("a", { class: "btn", href: "/", text: "Ben de bir şey halletmek istiyorum" }));
+    // Sayfayı sunucu kurar (hangi bloklar, hangi sırayla); burada yalnız çizilir.
+    const talep = new URLSearchParams(location.search).get("talep");
+    const ctx = { x, tid: /^[0-9a-fA-F-]{36}$/.test(talep || "") ? talep : null };
+    const scr = x.screen || { head: [], blocks: [] };
+    $("jobcard").replaceChildren(...renderBlocks(scr.head, ctx));
+    $("now").replaceChildren(...renderBlocks(scr.blocks, ctx));
     return true;
+  }
+
+  /* ---------- Blok çizici: ekran zarfındaki blokları katalogdaki çizicilerle gösterir ----------
+   * Katalog dışı blok çizilmez. Yeni bir modül yeni blok tipi getirmedikçe buraya kod eklenmez. */
+  const BLOCKS = {
+    header: (b) => el("div", {}, [
+      el("div", { class: "jc-head" }, [el("h1", { class: "jc-title", text: b.text }),
+        b.subtitle ? el("span", { class: "jc-status", text: b.subtitle }) : null].filter(Boolean)),
+      b.meta ? el("span", { class: "muted small", text: b.meta }) : null].filter(Boolean)),
+    rating: (b) => el("p", { class: "small stars-t", text: `★ ${String(b.avg).replace(".", ",")} · ${b.count} doğrulanmış yorum` }),
+    text: (b) => el("p", { text: b.text }),
+    offerings: (b) => offeringList(b.items),
+    facts: (b) => el("ul", { class: "summary" }, b.rows.map((r) => el("li", {}, [el("span", { class: "k", text: r.k }), el("span", { class: "v", text: r.v })]))),
+    notice: (b) => el("p", { class: b.emphasis === "quiet" ? "muted small" : "small", text: b.text }),
+    links: (b) => el("div", { class: "card group" }, [b.title ? el("h3", { text: b.title }) : null,
+      ...b.items.map((l) => el("a", { class: "plink", href: l.href }, [el("span", { text: l.label }), l.sub ? el("span", { class: "muted small", text: l.sub }) : null].filter(Boolean)))].filter(Boolean)),
+    action: (b) => el("a", { class: "btn" + (b.emphasis === "primary" ? " primary" : ""), href: b.href, text: b.label }),
+    booking: (b, c) => titled(bookingCustomer({ ...c.x, booking: b.data }, c.tid), b.title),
+    rental: (b, c) => titled(rentalCustomer({ ...c.x, rental: b.data }, c.tid), b.title),
+    order: (b, c) => titled(orderCustomer({ ...c.x, order: b.data }, c.tid), b.title),
+    message: (b, c) => {
+      const q = el("div", { class: "card group" }, [el("h3", { text: b.title || "Mesaj bırak" }),
+        b.help ? el("p", { class: "muted small", text: b.help }) : null].filter(Boolean));
+      const open = el("button", { type: "button", class: "btn" + (b.emphasis === "primary" ? " primary" : ""), text: b.button || "Mesaj bırak", onclick: () => {
+        open.remove(); q.append(interestForm(c.x, c.tid, q));
+      } });
+      q.append(open);
+      return q;
+    },
+    reviews: (b) => reviewsBox(b.data),
+  };
+  function titled(node, title) {
+    const h = title && node.querySelector("h3");
+    if (h) h.textContent = title;
+    return node;
+  }
+  function renderBlocks(list, ctx) {
+    const out = [];
+    for (const b of list || []) {
+      const f = BLOCKS[b.type];
+      if (!f) { console.warn("bilinmeyen blok", b.type); continue; }
+      try { const n = f(b, ctx); if (n) out.push(n); } catch (e) { console.warn("blok çizilemedi", b.type, e); }
+    }
+    return out;
   }
 
   /* ---------- Kimlere soralım: platform önerileri + rızayla görünürlük + gelen ilgiler ---------- */
