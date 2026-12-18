@@ -98,3 +98,17 @@ def test_business_page_offerings_variants_and_capabilities():
                                                 "close": "18:00"}}
     assert public_business(old)["capabilities"] == ["booking"]                 # eski sayfa
     assert public_business({"kind": "listing_x"}) is None
+
+
+def test_role_page_intro_and_ref():
+    from app.agent.booking import public_business, role_ref
+
+    s = Setup.model_validate({**BASE, "intro": "  Mahallenin   sorunlarını dinliyorum ", "capabilities": ["quote"],
+                              "services": [{"name": "Altyapı"}, {"name": "Ulaşım"}]})
+    assert s.intro == "Mahallenin sorunlarını dinliyorum" and s.config()["intro"] == s.intro
+    with pytest.raises(ValidationError):
+        Setup.model_validate({**BASE, "intro": "Ara: 0532 111 22 33"})
+    assert role_ref("e1") == role_ref("e1") != role_ref("e2") and len(role_ref("e1")) == 16 and role_ref(None) is None
+    b = public_business({"kind": "offer_booking", "intro": "Merhaba", "role_label": "Meclis üyesi", "capabilities": ["quote"],
+                         "offerings": s.offerings(), "hours": {"days": [2, 4], "open": "10:00", "close": "12:00"}})
+    assert b["intro"] == "Merhaba" and b["days_text"] == "Sal, Per"

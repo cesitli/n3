@@ -49,6 +49,14 @@ async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
         cur_ = bucket.setdefault(label, {"label": label, "count": 0, "open": 0})  # ayni etiket birlesir
         cur_["count"] += int(a["n"])
         cur_["open"] += int(a["open"])
+    # Her rolun sayfasi ("Sayfam"): varsa acik sayfa isi ve yayinda olup olmadigi
+    cur = await conn.execute(
+        """SELECT DISTINCT ON (role_edge_id) role_edge_id, id, phase FROM core.intents
+            WHERE owner_id = %s AND kind = 'offer_booking' AND role_edge_id IS NOT NULL
+              AND state NOT IN ('closed','failed','expired','cancelled') AND ttl_expires_at > now()
+            ORDER BY role_edge_id, (phase = 'booking_live') DESC, updated_at DESC""", (owner_id,))
+    pages = {x["role_edge_id"]: {"intent_id": str(x["id"]), "live": x["phase"] == "booking_live"}
+             for x in await cur.fetchall()}
     roles = [
         {
             "name": r["name"],
@@ -57,6 +65,8 @@ async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
             "proposed": r["status"] == "proposed",
             "active": r["edge_id"] == role_edge_id,
             "actions": sorted(acts.get(r["edge_id"], {}).values(), key=lambda x: -x["count"]),
+            "page": pages.get(r["edge_id"]),
+            "link_only": bool(r["sensitive"]),
         }
         for r in role_rows
     ]
