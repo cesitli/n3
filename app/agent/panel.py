@@ -111,7 +111,7 @@ async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
     work = {**await _bookings(conn, owner_id), **await _orders(conn, owner_id)}
     await _reviewable(conn, owner_id, work)
 
-    return {
+    out = {
         "level": "Doğrulanmış" if verified else "Misafir",
         "verified": verified,
         "roles": roles,
@@ -127,6 +127,13 @@ async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
         **work,
         "usage": {"used": used, "limit": get_settings().guest_daily_llm_calls},
     }
+    # Paneli ve ana ekran onerilerini sunucu kurar (yalniz icerigi olan bolumler, role gore sira)
+    from app.assistant.actions import owner_pages
+    from app.screens.compose import panel_screen, starters
+
+    out["screen"] = panel_screen(out)
+    out["starters"] = starters({c for pg in await owner_pages(conn, owner_id) for c in pg.caps})
+    return out
 
 
 async def _reviewable(conn: AsyncConnection, owner_id: UUID, work: dict) -> None:

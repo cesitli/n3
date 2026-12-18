@@ -10,6 +10,7 @@
   const POLL_MS = 45000;
   const $ = (id) => document.getElementById(id);
 
+  const BLOCKS_EXTRA = {};   // panel blokları (aşağıda doldurulur)
   const STARTERS = ["Evimi boyatmak istiyorum", "Mutfak musluğum damlatıyor", "Klimam soğutmuyor", "Arabamı satmak istiyorum"];
 
   let current = null; // açık işin kimliği
@@ -136,18 +137,28 @@
     return el("section", { class: "psec" }, [el("h2", { text: title }), ...kids]);
   }
 
+  // Paneli sunucu kurar (yalnız içeriği olan bölümler, seni bekleyenler üstte, role göre sıra); burada çizilir.
   async function loadPanel() {
     let p;
     try { p = await api("GET", "/v1/me"); } catch (_) { return; }
-    const j = p.jobs || {};
-    const used = Number(p.usage && p.usage.used) || 0, limit = Number(p.usage && p.usage.limit) || 1;
+    if (Array.isArray(p.starters) && p.starters.length) paintStarters(p.starters);
+    const scr = p.screen || { blocks: [] };
+    const head = (scr.blocks || []).find((b) => b.type === "header");
+    $("panel").replaceChildren(
+      el("div", { class: "phead" }, [el("h1", { text: head ? head.text : "Panelim" }),
+        el("span", { class: "tag" + (p.verified ? " shared" : ""), text: (head && head.subtitle) || p.level })]),
+      ...renderBlocks((scr.blocks || []).filter((b) => b.type !== "header"), { x: {}, tid: null }));
+  }
+
+  // Panel blokları (verisi sunucudan, çizimi burada)
+  function memoryList(list) {
     const memCall = (method, m, body) => async (ev) => {
       ev.target.disabled = true;
       try { await api(method, "/v1/me/memories/" + encodeURIComponent(m.id), body); loadPanel(); }
       catch (e) { ev.target.disabled = false; }
     };
     // Öneri: aynı bilgiyi birkaç işte verdin. Onaylarsan sonraki işlerde tekrar sorulmaz.
-    const mem = (p.memories || []).map((m) => el("li", { class: "mem" }, [
+    const mem = (list || []).map((m) => el("li", { class: "mem" }, [
       el("span", {}, [el("span", { class: "tag" + (m.proposed ? "" : " shared"), text: m.proposed ? m.type + " · öneri" : m.type }),
         document.createTextNode(" " + m.content)]),
       m.proposed
@@ -156,47 +167,48 @@
             el("button", { type: "button", class: "chip esc", text: "Hayır", onclick: memCall("POST", m, { accept: false }) })])
         : el("button", { type: "button", class: "chip esc", text: "Unut", onclick: memCall("DELETE", m) }),
     ]));
-    $("panel").replaceChildren(
-      el("div", { class: "phead" }, [el("h1", { text: "Panelim" }),
-        el("span", { class: "tag" + (p.verified ? " shared" : ""), text: p.level })]),
-      section("Rollerim", [
-        ...(p.roles || []).map((r) => el("div", { class: "role" }, [
-          el("span", { class: "rhead" }, [
-            el("span", { class: "chip" + (r.active ? " on" : ""), text: r.label + (r.active ? " · etkin" : r.proposed ? " · öneri" : "") }),
-            r.proposed ? roleButtons(r.key, () => loadPanel()) : rolePageButton(r)]),
-          (r.actions || []).length
-            ? el("ul", { class: "acts" }, r.actions.map((a) => el("li", {}, [
-                el("span", { text: a.label }),
-                el("span", { class: "muted small", text: `${a.count} iş` + (a.open ? ` · ${a.open} açık` : "") })])))
-            : el("p", { class: "muted small", text: "Bu rolde henüz bir işin yok." }),
-        ])),
-        el("p", { class: "muted small", text: "Her rolün bilgisi ayrı tutulur; biri ötekine sen izin vermeden geçmez." }),
-      ]),
-      ...(p.guest_save ? [guestSave(p.guest_save, j)] : []),
-      section("İşlerim", [
+    return mem.length ? [el("ul", { class: "mems" }, mem),
+      el("p", { class: "muted small", text: "Onayladıklarını sonraki işlerinde tekrar sormam. İstediğini silebilirsin." })]
+      : [el("p", { class: "muted small", text: "Henüz bir şey hatırlamıyorum. Aynı bilgiyi (ör. ilçen, evinin tipi) birkaç işte verirsen hatırlamayı önereceğim; yalnız sen onaylarsan hatırlarım." })];
+  }
+  Object.assign(BLOCKS_EXTRA, {
+    alert: (b) => el("div", { class: "card group" + (b.emphasis === "primary" ? " hot" : "") }, [
+      el("span", { class: "small", text: b.text }),
+      b.ask ? el("button", { type: "button", class: "btn" + (b.emphasis === "primary" ? " primary" : ""), text: b.label || "Göster", onclick: () => {
+        go("/"); $("ask-input").value = b.ask; ask(); } })
+        : b.href ? el("a", { class: "btn", href: b.href, text: b.label || "Aç" }) : null].filter(Boolean)),
+    roles: (b) => section(b.title || "Rollerim", [
+      ...b.data.map((r) => el("div", { class: "role" }, [
+        el("span", { class: "rhead" }, [
+          el("span", { class: "chip" + (r.active ? " on" : ""), text: r.label + (r.active ? " · etkin" : r.proposed ? " · öneri" : "") }),
+          r.proposed ? roleButtons(r.key, () => loadPanel()) : rolePageButton(r)]),
+        (r.actions || []).length
+          ? el("ul", { class: "acts" }, r.actions.map((a) => el("li", {}, [
+              el("span", { text: a.label }),
+              el("span", { class: "muted small", text: `${a.count} iş` + (a.open ? ` · ${a.open} açık` : "") })])))
+          : el("p", { class: "muted small", text: "Bu rolde henüz bir işin yok." }),
+      ])),
+      el("p", { class: "muted small", text: "Her rolün bilgisi ayrı tutulur; biri ötekine sen izin vermeden geçmez." })]),
+    guest_save: (b) => guestSave(b.data, b.data.jobs || {}),
+    jobs_summary: (b) => {
+      const j = b.data.counts || {};
+      return section(b.title || "İşlerim", [
         el("div", { class: "counts four" }, [
           ["Seni bekleyen", j.need_you], ["Sırada", j.queued], ["Teklif bekleyen", j.waiting], ["Gelen teklif", j.quotes],
         ].map(([k, v]) => el("div", {}, [el("b", { text: String(v || 0) }), el("span", { text: k })]))),
-        ...(p.recent || []).map((r) => el("a", { class: "plink", href: "/is/" + r.intent_id }, [
+        ...(b.data.recent || []).map((r) => el("a", { class: "plink", href: "/is/" + r.intent_id }, [
           el("span", { text: r.title }), el("span", { class: "muted small", text: r.status })])),
-        j.archived ? archiveBox(j.archived) : null,
-      ]),
-      ...[myBookings(p.bookings), myOrders(p.orders)].filter(Boolean),
-      ...(p.order_requests ? [el("p", { class: "small" }, [el("b", { text: `${p.order_requests} sipariş isteği onayını bekliyor.` })])] : []),
-      ...(p.booking_requests ? [el("p", { class: "small" }, [el("b", { text: `${p.booking_requests} randevu isteği onayını bekliyor.` })])] : []),
-      ...((p.interests || []).length ? [section("Kayıtlarına ilgi", p.interests.map((x) => el("a", {
-        class: "plink", href: x.intent_id ? "/is/" + x.intent_id : "/panelim" }, [
-        el("span", { text: x.listing_title || "Görünür kaydın" }),
-        el("span", { class: "muted small", text: x.note ? "“" + x.note + "”" : "Biri ilgilendi" })])))] : []),
-      section("Hatırladıklarım", mem.length ? [el("ul", { class: "mems" }, mem),
-        el("p", { class: "muted small", text: "Onayladıklarını sonraki işlerinde tekrar sormam. İstediğini silebilirsin." })]
-        : [el("p", { class: "muted small", text: "Henüz bir şey hatırlamıyorum. Aynı bilgiyi (ör. ilçen, evinin tipi) birkaç işte verirsen hatırlamayı önereceğim; yalnız sen onaylarsan hatırlarım." })]),
-      section("Bugünkü kullanım", [
-        bar(Math.round(100 * used / limit)),
-        el("p", { class: "muted small", text: `Son 24 saatte ${used} / ${limit} yapay zekâ isteği.` }),
-      ]),
-    );
-  }
+        j.archived ? archiveBox(j.archived) : null].filter(Boolean));
+    },
+    my_bookings: (b) => myBookings(b.data),
+    my_orders: (b) => myOrders(b.data),
+    memories: (b) => section(b.title || "Hatırladıklarım", memoryList(b.data)),
+    usage: (b) => {
+      const used = Number(b.data.used) || 0, limit = Number(b.data.limit) || 1;
+      return section(b.title || "Bugünkü kullanım", [bar(Math.round(100 * used / limit)),
+        el("p", { class: "muted small", text: `Son 24 saatte ${used} / ${limit} yapay zekâ isteği.` })]);
+    },
+  });
 
   /* Telefon doğrulaması (SMS kodu). Pencere açılır; doğrulanınca true, vazgeçilirse false döner.
    * Numara başka bir hesaba aitse o hesaba geçmek kullanıcıya sorulur (bu tarayıcıdaki misafir işleri taşınmaz). */
@@ -314,8 +326,8 @@
   }
 
   /* ---------- Ana ekran ---------- */
-  function paintStarters() {
-    $("starters").replaceChildren(...STARTERS.map((s) =>
+  function paintStarters(list) {
+    $("starters").replaceChildren(...(list || STARTERS).map((s) =>
       el("button", { type: "button", class: "chip", text: s, onclick: () => { $("ask-input").value = s; ask(); } })));
   }
 
@@ -604,7 +616,7 @@
   function renderBlocks(list, ctx) {
     const out = [];
     for (const b of list || []) {
-      const f = BLOCKS[b.type];
+      const f = BLOCKS[b.type] || BLOCKS_EXTRA[b.type];
       if (!f) { console.warn("bilinmeyen blok", b.type); continue; }
       try { const n = f(b, ctx); if (n) out.push(n); } catch (e) { console.warn("blok çizilemedi", b.type, e); }
     }

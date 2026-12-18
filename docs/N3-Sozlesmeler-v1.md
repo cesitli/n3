@@ -90,6 +90,8 @@ Kurallar:
 2. Hangi bloğun görüneceğine ve sırasına ekranı kuran katman (`compose.py`) karar verir: olmayan bölüm görünmez, sahibinin yetenek sırası korunur, ilk yapılabilecek öne çıkar, mesaj sona yakın gelir. İleride model yalnız bu listeden sıra/vurgu önerebilir.
 3. Yetenekler modüldür (`modules.py`): yeni bir yetenek kendi bloklarını üretir; tarayıcıya yeni blok tipi gerekmedikçe kod eklenmez.
 4. Blok verisi yalnız herkese açık alanları taşır (kimlik ve iletişim yok).
+5. Panelim de bir ekrandır (`place: "panel"`, `GET /v1/me` → `screen`): seni bekleyenler (`alert`) en üstte, yalnız içeriği olan bölümler; etkin rol işletmeyse işletme bölümleri, değilse kendi işlerin önce. Ana ekrandaki dokunulacak cümleler (`starters`) açık modüllerin eylemlerinden gelir (`Act.say`).
+6. Panel blokları (`roles`, `jobs_summary`, `my_bookings`, `my_orders`, `memories`, `usage`, `guest_save`) yalnız sahibine döner; herkese açık sayfada kullanılmaz.
 
 ## 3c. Modül kaydı
 
