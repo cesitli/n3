@@ -268,3 +268,10 @@ input[type=range] { width: 100%; accent-color: var(--brand); }
 .svc-row > select[hidden] { display: none; }
 .summary.offerings li { flex-wrap: wrap; }
 .summary.offerings li > .muted { flex-basis: 100%; }
+/* Ekip ve kaynaklar (randevu sayfası kurulumu) */
+.team { display: flex; flex-direction: column; gap: 10px; }
+.team-row { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--brand);
+  border-radius: 12px; background: #f5f7ff; }
+.team-row > .row { display: flex; gap: 8px; align-items: center; }
+.team-row > .row input { flex: 1 1 auto; min-width: 0; }
+.team-row input, .team-row select { padding: 8px 10px; font-size: 15px; }

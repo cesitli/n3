@@ -26,6 +26,7 @@ class HoldIn(_In):
     starts_at: datetime
     contact: dict
     intent_id: UUID | None = None
+    resource: Annotated[str | None, Field(pattern=r"^[a-z0-9_]{1,40}$")] = None
 
 
 @register("create_hold", Level.L2, HoldIn, "randevu istegi: saati isletme cevaplayana kadar (en cok 24 saat) tutar")
@@ -34,8 +35,14 @@ async def create_hold(ctx: ToolContext, a: HoldIn) -> UUID:
 
     try:
         async with ctx.conn.transaction():
-            cur = await ctx.conn.execute("SELECT core.request_booking(%s, %s, %s, %s, %s) AS id",
-                                         (a.listing_id, Jsonb(a.services), a.starts_at, Jsonb(a.contact), a.intent_id))
+            if a.resource is None:   # 011 kurulmamis olsa da calisir
+                cur = await ctx.conn.execute("SELECT core.request_booking(%s, %s, %s, %s, %s) AS id",
+                                             (a.listing_id, Jsonb(a.services), a.starts_at, Jsonb(a.contact),
+                                              a.intent_id))
+            else:
+                cur = await ctx.conn.execute("SELECT core.request_booking(%s, %s, %s, %s, %s, %s) AS id",
+                                             (a.listing_id, Jsonb(a.services), a.starts_at, Jsonb(a.contact),
+                                              a.intent_id, a.resource))
             return (await cur.fetchone())["id"]
     except errors.Error as e:
         raise db_error(e) from e
