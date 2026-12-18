@@ -17,6 +17,7 @@ Sohbet-öncelikli, dinamik, LLM destekli platform. PostgreSQL 18 + pgvector, Pyt
 - `db/migrations/012_orders.sql`: stok ve sipariş isteği; onayda stoktan düşer, bekleyen istek 24 saat adet tutar.
 - `db/migrations/013_reviews.sql`: doğrulanmış yorumlar; yalnız tamamlanmış randevu/sipariş sonrası, iş başına bir kez.
 - `db/migrations/014_rentals.sql`: kiralama; gün aralıklı rezervasyon (karavan, gelinlik, bungalov...), adet kadar.
+- `db/migrations/015_items.sql`: ürün kaydı (sektörden bağımsız referans kalem; kimlik alanlarını tür söyler: barkod, marka+model...) ve satıcı teklifleri; `core.offer_compare` birim başına aralık, örnek sayısı ve tarihle karşılaştırır (§17.2). Test: `db/tests/015_items_test.sql`.
 - `db/migrations/007_phone_verify.sql`: telefon doğrulaması (SMS kodu) ile numarayı hesaba bağlama. 001'i ister.
 - `db/migrations/008_merge_guest.sql`: kayıtlı numarayla başka cihazdan girilince misafir işlerini hesaba taşıma. 007'yi ister.
 - `db/places/load_overture.sql`: `python -m app.places.etl` çıktısını yükler (güncelle / arşivle)
