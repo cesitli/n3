@@ -29,6 +29,7 @@ from psycopg import AsyncConnection, errors
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app import modules
 from app.agent.flow import FlowError
 from app.agent.orders import DELIVERY_LABELS
 from app.agent.roles import display, resolve_role
@@ -53,7 +54,7 @@ LIVE_DAYS = 90
 TERMS_VERSION = "b2"  # sartlar degisti: isletme sayfasi (randevu + teklif)
 # Fiyat birimi: hizmet ve urun icin ortak kume (sure "dk" randevuda ayrica tutulur)
 UNITS = ("dk", "saat", "gün", "adet", "kişi", "m²", "metre", "kg", "litre", "sefer", "paket", "seans", "ay")
-CAPABILITIES = ("booking", "quote", "order", "rental")   # rental: gun araligiyla kiralama (014)
+CAPABILITIES = modules.page_keys()   # sayfa yetenekleri modul kaydindan (app/modules/registry.py)
 DELIVERY = ("pickup", "delivery", "cargo")   # gelip alma, adrese teslim, kargo
 MAX_STOCK = 100_000
 MAX_RENT_UNITS = 50
@@ -299,7 +300,7 @@ class Setup(_M):
     intro: Annotated[str | None, Field(max_length=300)] = None   # kisa tanitim (sayfanin ustunde)
     services: Annotated[list[Service], Field(min_length=1, max_length=30)]
     # Sayfada acik yetenekler: randevu (saat secip istek), teklif (not + numara birakip teklif/bilgi istemek)
-    capabilities: Annotated[list[Literal[CAPABILITIES]], Field(min_length=1, max_length=4)] = ["booking"]  # type: ignore[valid-type]
+    capabilities: Annotated[list[Literal[CAPABILITIES]], Field(min_length=1, max_length=len(CAPABILITIES))] = ["booking"]  # type: ignore[valid-type]
     days: Annotated[list[int], Field(min_length=1, max_length=7)]
     open: Annotated[str, Field(pattern=_HHMM)]
     close: Annotated[str, Field(pattern=_HHMM)]
@@ -554,7 +555,7 @@ def page_profile(role: bool, role_label: str | None, bt: str | None) -> dict:
                 "name_hint": "Sayfanın adı (örn: Selin Kuaför, Usta Tesisat)",
                 "booking_label": "Randevu alınsın", "order_label": "Sipariş verilebilsin",
                 "rental_label": "Gün seçip kiralayabilsin",
-                "quote_label": "Mesaj / teklif isteği bıraksın",
+                "quote_label": "Mesaj / teklif isteği bıraksın", "modules": modules.form_options(role=False),
                 "offer_title": "Hizmetlerin ve ürünlerin",
                 "offer_help": "Sunduklarını işaretle; istersen fiyatını ve birimini yaz, seçenek ekle. Fiyatı yalnız sen belirlersin.",
                 "add_hint": "Listede yoksa hizmet ya da ürün yaz",
@@ -566,7 +567,7 @@ def page_profile(role: bool, role_label: str | None, bt: str | None) -> dict:
             "name_hint": f"Sayfanın adı (örn: Ayşe Yılmaz · {label})"[:80],
             "booking_label": "Görüşme randevusu isteyebilsin", "order_label": "Sipariş verilebilsin",
             "rental_label": "Gün seçip kiralayabilsin",
-            "quote_label": "Mesaj / istek bırakabilsin",
+            "quote_label": "Mesaj / istek bırakabilsin", "modules": modules.form_options(role=True),
             "offer_title": "Konuların",
             "offer_help": "Sana hangi konularda ulaşılsın? İşaretle ya da kendin ekle. Ücretli bir şey sunuyorsan fiyatını yalnız sen yazarsın.",
             "add_hint": "Listede yoksa konu yaz",

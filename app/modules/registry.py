@@ -1,0 +1,55 @@
+"""Kayitli moduller. Yeni bir modul buraya bir kayit olarak eklenir (bloklari, araclari, sozleri ile)."""
+from __future__ import annotations
+
+from app.modules import Module
+
+
+def _booking(x: dict) -> list[dict]:
+    b = x.get("booking")
+    return [{"type": "booking", "id": "booking", "title": "Randevu al", "data": b}] if b else []
+
+
+def _rental(x: dict) -> list[dict]:
+    r = x.get("rental")
+    return [{"type": "rental", "id": "rental", "title": "Kirala", "data": r}] if r else []
+
+
+def _order(x: dict) -> list[dict]:
+    o = x.get("order")
+    return [{"type": "order", "id": "order", "title": "Sipariş ver", "data": o}] if o else []
+
+
+def _quote(x: dict) -> list[dict]:
+    return [{"type": "message", "id": "message", "title": "Mesaj bırak ya da teklif iste",
+             "help": "Ne istediğini kısaca yaz, numaranı yalnız bu sayfanın sahibine bırak. Sahibi sana döner."}]
+
+
+MODULES = (
+    Module(key="booking", label="Randevu", kind="page", order=10,
+           summary="saat secip randevu: kuafor, klinik, ders, servis",
+           form_label="Randevu alınsın", role_form_label="Görüşme randevusu isteyebilsin",
+           examples=("salonum icin randevu verecegim", "hastalarim online randevu alsin"),
+           tools=("create_hold", "confirm_booking", "decline_booking", "cancel_booking"),
+           migrations=("005_bookings.sql", "011_booking_resources.sql"), public=_booking),
+    Module(key="order", label="Sipariş", kind="page", order=20,
+           summary="adetle siparis: urun, yemek, el yapimi, toptan",
+           form_label="Sipariş verilebilsin", role_form_label="Sipariş verilebilsin",
+           examples=("pasta siparisi aliyorum", "evde bal uretiyorum, satmak istiyorum"),
+           tools=("create_order", "accept_order", "decline_order", "fulfill_order", "cancel_order"),
+           migrations=("012_orders.sql",), public=_order),
+    Module(key="rental", label="Kiralama", kind="page", order=30,
+           summary="gun secip kiralama: karavan, tekne, gelinlik, bungalov, ekipman",
+           form_label="Gün seçip kiralayabilsin", role_form_label="Gün seçip kiralayabilsin",
+           examples=("karavanimi kiraya veriyorum", "gelinlik kiraliyorum"),
+           tools=("create_rental",), migrations=("014_rentals.sql",), public=_rental),
+    Module(key="quote", label="Mesaj / teklif", kind="page", order=90, last=True,
+           summary="mesaj ya da teklif istegi: usta, nakliye, organizasyon, danisman",
+           form_label="Mesaj / teklif isteği bıraksın", role_form_label="Mesaj / istek bırakabilsin",
+           examples=("boyaciyim, is ariyorum", "dugun fotografi cekiyorum"), public=_quote),
+    Module(key="reviews", label="Doğrulanmış yorumlar", kind="business", order=100,
+           summary="tamamlanan randevu ya da siparis sonrasi bir kez puan ve not; isletme bir kez yanitlar",
+           form_label="Yorumlar", role_form_label="Yorumlar", interactive=False,
+           tools=("leave_review", "reply_review"), migrations=("013_reviews.sql",)),
+)
+
+REGISTRY: dict[str, Module] = {m.key: m for m in MODULES}

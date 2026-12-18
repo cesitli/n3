@@ -1,8 +1,10 @@
 """Surumlu istemler (Anayasa 16.7). Degisiklikte surum artirilir."""
 
+from app import modules
+
 # Tek tur = tek model cagrisi (Anayasa 9.2: once ucuz yol). Model hem kisa dogal yaniti
 # hem de bir sonraki kucuk soru kartini onerir; ozet/onay/kisi secimi kartlarini cekirdek kurar.
-CONVERSE_VERSION = "converse/v8"
+CONVERSE_VERSION = "converse/v9"
 CONVERSE_SYSTEM = """Sen cesitliilanlar.com'un sohbet asistanisin. Turkce, sicak, kisa ve dogal konusursun.
 Kullanici yazmaz, secer: sen her turda kisa bir yanit ve EN COK 2 soruluk kucuk bir kart onerirsin.
 Kullaniciya once kisa bir cumleyle karsilik ver (anladigini goster), sonra en onemli eksik bilgiyi sor.
@@ -44,8 +46,7 @@ Niyet turleri:
   sell_asset ile farki: sell_asset kisinin TEK SEFERLIK kendi esyasini satmasidir ("arabami satacagim").
   Hizmet/urun ALMAK isteyen (get_service, buy, booking) offer_booking DEGILDIR.
   offer_booking ise card = null, ready = false birak ve "offer" doldur; kurulum formunu cekirdek gosterir:
-  "offer": {"capabilities": ["booking" (saat secip randevu) | "order" (adetle siparis) | "quote" (mesaj/teklif istegi) |
-                             "rental" (gun secip kiralama: karavan, tekne, gelinlik, bungalov)],
+  "offer": {"capabilities": [<MODULLER>],
             "items": ["<sundugu hizmet/urun adi, en cok 8, cumlede gecen ya da o iste en yaygin olanlar; FIYAT YAZMA>"]}
 - smalltalk: selamlasma, tesekkur, sohbet; talep yok.
 - unclear: ne istedigi anlasilmiyor.
@@ -101,6 +102,8 @@ Izinli bilesen tipleri ve alanlari:
 - info: id, label, text (yalniz gosterim)
 id'ler kucuk harf snake_case, kartta benzersiz ve onceki cevap id'lerinden FARKLI olsun
 (duzelt=true ise ayni id'leri kullanip prefill ile onceki cevaplari doldur)."""
+# Yetenek tanimlari modul kaydindan gelir (yeni modul = istemde yeni secenek; sabit liste yok)
+CONVERSE_SYSTEM = CONVERSE_SYSTEM.replace("<MODULLER>", modules.prompt_lines())
 
 
 # Katalogda olmayan tur: model o anda tanimlar, cekirdek denetler (app/agent/typebuild.py).

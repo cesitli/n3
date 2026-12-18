@@ -1161,8 +1161,8 @@
 
     // 2) Sayfada neler olsun: randevu ve/veya teklif isteği
     const UNITS = v.units || ["dk", "saat", "gün", "adet", "kişi", "m²", "kg", "sefer", "paket"];
-    const capChips = chips([{ id: "booking", label: P.booking_label }, { id: "order", label: P.order_label || "Sipariş verilebilsin" },
-      { id: "rental", label: P.rental_label || "Gün seçip kiralayabilsin" }, { id: "quote", label: P.quote_label }], true,
+    // Seçenekler sunucunun modül kaydından gelir (yeni modül = yeni seçenek; burada sabit liste yok)
+    const capChips = chips(P.modules || [{ id: "booking", label: P.booking_label }, { id: "quote", label: P.quote_label }], true,
       s.capabilities || ["booking"], null, () => paintCaps());
     const hasBooking = () => capChips.get().includes("booking");
     const hasOrder = () => capChips.get().includes("order");
