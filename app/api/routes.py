@@ -36,6 +36,7 @@ from app.places import areas as tr_areas
 from app.places.search import areas
 from app.tools.dilim1 import Contact, normalize_tr_mobile
 from app.tools.registry import PhoneRequired
+from app import workspace
 from app.version import RUNNING_COMMIT
 from app.web import NO_STORE_PAGE, page, wants_html
 
@@ -633,6 +634,88 @@ async def bookings_mine(me: Me) -> dict:
         return {"bookings": await booking.my_bookings(conn, me.owner_id),
                 "requests": await booking.business_bookings(conn, me.owner_id, None),
                 "orders": await orders.my_orders(conn, me.owner_id)}
+
+
+# --- Isletme alani: uyelik ve izinler (016) -----------------------------------
+@router.get("/v1/jobs/{intent_id}/team")
+async def team_view(intent_id: UUID, me: Me) -> dict:
+    """Sahip: sayfanin ekibi (uyeler, roller, izinler)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await workspace.team(conn, me.owner_id, intent_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/jobs/{intent_id}/team")
+async def team_invite(intent_id: UUID, body: workspace.MemberIn, me: Me) -> dict:
+    """Sahip: davet baglantisi uretir (tek kullanimlik, 7 gun). Baglantiyi sahip kendisi paylasir."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await workspace.invite(conn, me.owner_id, intent_id, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.patch("/v1/members/{member_id}")
+async def team_update(member_id: UUID, body: workspace.MemberIn, me: Me) -> dict:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await workspace.update(conn, me.owner_id, member_id, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.delete("/v1/members/{member_id}")
+async def team_revoke(member_id: UUID, me: Me) -> dict:
+    """Sahip cikarir ya da uye kendisi ayrilir."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await workspace.revoke(conn, me.owner_id, member_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+class JoinIn(_In):
+    token: Annotated[str, Field(min_length=20, max_length=64)]
+
+
+@router.post("/v1/invites/peek")
+async def invite_peek(body: JoinIn, me: Me) -> dict:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await workspace.peek(conn, body.token)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/invites/accept")
+async def invite_accept(body: JoinIn, me: Me) -> dict:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await workspace.accept(conn, me.owner_id, body.token, verified=me.verified)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.get("/v1/memberships/{member_id}")
+async def membership_view(member_id: UUID, me: Me) -> dict:
+    """Uye: calistigi isletmenin izinli bolumleri."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await workspace.member_view(conn, me.owner_id, member_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/memberships/{member_id}/bookings/{booking_id}/decide")
+async def membership_decide(member_id: UUID, booking_id: UUID, body: DecideIn, me: Me) -> dict:
+    """Uye (booking.write): randevuyu onayla ya da reddet. Kural sahibinkiyle ayni (core.decide_booking_as)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await workspace.member_decide(conn, me.owner_id, member_id, booking_id, accept=body.accept)
+    except FlowError as e:
+        raise _flow_error(e) from e
 
 
 # --- Dogrulanmis yorum (013) -------------------------------------------------

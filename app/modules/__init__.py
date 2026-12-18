@@ -51,6 +51,7 @@ class Module:
     aliases: tuple[str, ...] = field(default=())
     actions: tuple[Act, ...] = ()  # asistanin sohbetten cagirabildigi eylemler
     setup: tuple[str, ...] = ()    # kurulumda actigi adimlar (SETUP_STEPS anahtarlari)
+    perms: tuple[tuple[str, str], ...] = ()   # isletme uyelerine verilebilen izinler: (izin, kisa sozu)
     fits: tuple[str, ...] = ()     # oneri: tur adinda/kokunde ya da cumlede gecerse bu modul onerilir (katlanmis)
 
 
@@ -131,6 +132,15 @@ def actions_for(keys: set[str]) -> list[Act]:
             for a in m.actions:
                 out.setdefault(a.name, a)
     return list(out.values())
+
+
+def perms() -> list[dict]:
+    """Isletme uyelerine verilebilen izinler (modul sirasiyla, tekrarsiz): [{"id": "booking.read", "label": ...}]."""
+    out: dict[str, str] = {}
+    for m in sorted(REGISTRY.values(), key=lambda m: m.order):
+        for k, label in m.perms:
+            out.setdefault(k, label)
+    return [{"id": k, "label": v} for k, v in out.items()]
 
 
 def action(name: str) -> Act | None:

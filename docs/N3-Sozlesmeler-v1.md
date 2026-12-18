@@ -117,6 +117,16 @@ Bu kayıttan üretilir, başka yerde sabit liste tutulmaz: sayfa yetenekleri (`S
 3. Yeni sayfa adım adım ilerler; "İleri" yalnız o adımı denetler, "Yayınla" adımı seçimlerin özetini ve şartları gösterir. Yayındaki sayfada kullanıcı adım özetlerini görür ve yalnız değiştireceği adımı açar.
 4. Öneri: tür ve cümle için önerilen yetenekler (`suggested`; katalogdaki türün yetenekleri + modülün uyum kökleri `Module.fits`). Model çağrılmaz, yalnız öneridir; kullanıcı kartta seçer. Modelin sohbetten anladığı yetenekler (§3c) öneriden önce gelir.
 
+## 3f. İşletme alanı: üyelik ve izinler
+
+İşletme alanı, işletmenin yayındaki sayfasıdır. Sahip kişi davet eder; davet edilen kendi hesabıyla (doğrulanmış numara) katılır (`db/migrations/016_members.sql`, `app/workspace`).
+
+1. İzinler açık listedir ve modül kaydından gelir (`Module.perms`: `booking.read`, `booking.write`, `order.read` ...). Rol (yönetici, çalışan, muhasebeci) yalnız hazır izin setinin adıdır; karar izinle verilir. Yazma izni okumayı da getirir. Muhasebeci yalnız görür, erişimi süreli (30/90/365 gün).
+2. Davet tek kullanımlık bağlantıdır (`/davet/<token>`, 7 gün; ham token saklanmaz). Sahip bağlantıyı kendisi paylaşır; platform mesaj göndermez.
+3. Üye işletme verisini tablodan okuyamaz (RLS varsayılan-red); yalnız `core.member_*` fonksiyonlarıyla, izin ve süre içinde. Çalışan ekipteki bir kişiye (011 `resources.key`) bağlıysa yalnız onun randevularını görür ve yanıtlar.
+4. Randevu kararı tek kuraldır (`core.decide_booking_as`): sahip ve izinli üye aynı denetimden geçer; olay kaydında kararı veren kişi (`actor_node_id`) durur.
+5. Müşterinin bıraktığı ad ve numara yalnız yanıtlayabilen üyeye görünür. Model üye davet edemez, izin veremez, kimseyi çıkaramaz; asistan yalnız ekibi gösterir (`team.members`).
+
 ## 4. İki yüzlü kart
 
 Her niyetin bir **talep eden** ve bir **sağlayıcı** yüzü olabilir.

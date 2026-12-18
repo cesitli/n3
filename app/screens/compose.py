@@ -92,14 +92,17 @@ def panel_screen(p: dict) -> dict:
         if p.get("bookings") else [],
         "orders": [{"type": "my_orders", "id": "my_orders", "title": "Siparişlerim", "data": p["orders"]}]
         if p.get("orders") else [],
+        # calistigim isletmeler (uyelik): isletme rolu gibi ustte
+        "workspaces": [{"type": "workspaces", "id": "workspaces", "title": "Çalıştığın işletmeler", "data": p["workspaces"]}]
+        if p.get("workspaces") else [],
         "interests": [{"type": "links", "id": "interests", "title": "Kayıtlarına ilgi", "items": [
             {"href": "/is/" + x["intent_id"] if x.get("intent_id") else "/panelim",
              "label": (x.get("listing_title") or "Görünür kaydın")[:200],
              "sub": ("“" + x["note"] + "”")[:200] if x.get("note") else "Biri ilgilendi"} for x in p["interests"]]}]
         if p.get("interests") else [],
     }
-    order = ("roles", "jobs", "bookings", "orders", "interests") if business else \
-        ("jobs", "bookings", "orders", "roles", "interests")
+    order = ("roles", "workspaces", "jobs", "bookings", "orders", "interests") if business else \
+        ("workspaces", "jobs", "bookings", "orders", "roles", "interests")
     raw = [{"type": "header", "id": "head", "text": "Panelim", "subtitle": p.get("level")}, *alerts]
     if p.get("guest_save"):
         raw.append({"type": "guest_save", "id": "guest_save", "emphasis": "primary",
@@ -109,6 +112,7 @@ def panel_screen(p: dict) -> dict:
     raw.append({"type": "memories", "id": "memories", "title": "Hatırladıklarım", "data": p.get("memories") or []})
     raw.append({"type": "usage", "id": "usage", "title": "Bugünkü kullanım", "emphasis": "quiet",
                 "data": p.get("usage") or {}})
+    business = business or bool(p.get("workspaces"))
     return Screen(screen="panel.business" if business else "panel.personal", place="panel",
                   blocks=_valid(raw)).model_dump(exclude_none=True)
 

@@ -190,7 +190,23 @@ async def _unpublish(conn, owner_id, pages, args) -> str:
     return f"{p.name} yayından kaldırıldı. İstediğin an yeniden yayınlayabilirsin."
 
 
-READ = {"booking.requests": _booking_requests, "order.requests": _order_requests,
+async def _team_members(conn, owner_id, pages, args) -> Outcome:
+    from app.workspace import team
+
+    p = _page(pages)
+    t = await team(conn, owner_id, p.intent_id)
+    ms = t["members"]
+    if not t["published"]:
+        return Outcome(f"{p.name}: ekip için önce sayfanı yayınla.")
+    blocks = [{"type": "facts", "id": "team", "title": f"{p.name} · ekip", "rows": [
+        {"k": m["label"], "v": f"{m['role_label']} · {m['status_label']}" + (f" · {m['resource']}" if m.get("resource") else "")}
+        for m in ms[:20]]}] if ms else []
+    blocks.append({"type": "action", "id": "team_open", "label": "Ekibi yönet", "href": f"/is/{p.intent_id}?bolum=ekip"})
+    return Outcome(f"{p.name}: {len(ms)} üye." if ms else f"{p.name}: henüz ekip üyesi yok. Sayfandan davet edebilirsin.",
+                   blocks)
+
+
+READ = {"team.members": _team_members, "booking.requests": _booking_requests, "order.requests": _order_requests,
         "reviews.list": _reviews_list, "page.status": _page_status}
 WRITE = {"order.set_stock": (_check_set_stock, _set_stock), "page.unpublish": (_check_unpublish, _unpublish)}
 
