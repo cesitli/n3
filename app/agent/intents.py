@@ -53,8 +53,9 @@ SENSITIVE_NOTICE = ("Bu bilgi özel nitelikli olabilir; bu iş için rıza verme
                     "Seçeneklerle devam edebilirsin.")
 CONSENT_REPLY = "Bu konu özel nitelikli bilgi içeriyor. Onayın olmadan kaydetmedim; aşağıdan karar verebilirsin."
 DUPLICATE_REPLY = "Bu iş zaten açık, kaldığımız yerden devam ediyoruz."
-OFFER_BOOKING_REPLY = ("Anladım, müşterilerinin senden randevu alabileceği bir sayfa kuralım. Hizmetlerini, "
-                       "çalışma saatlerini ve konumunu seç; yayınlayınca bağlantıyı paylaşırsın, gelen randevuları sen onaylarsın.")
+OFFER_BOOKING_REPLY = ("Anladım, müşterilerinin sana ulaşabileceği bir işletme sayfası kuralım. Sunduklarını, "
+                       "çalışma saatlerini ve konumunu seç; randevu ve teklif isteğini açıp kapatabilirsin. "
+                       "Yayınlayınca bağlantıyı paylaşırsın, gelen istekleri sen yanıtlarsın.")
 
 
 def is_greeting(text: str) -> bool:

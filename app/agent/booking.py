@@ -1,15 +1,17 @@
-"""Isletme randevu sayfasi (arz tarafi) ve musterinin randevu istegi.
+"""Isletme sayfasi (arz tarafi): her sektor icin tek yapi; randevu ve teklif acilip kapanan yeteneklerdir.
 
-"Kuafor salonum icin randevu verecegim" bir TALEP degildir: kullanici isletme sahibidir ve
-musterilerinin randevu almasini ister. Bu yuzden boyle bir cumle rakip isletmelere teklif istegine
-donmez; cekirdek onu "Randevu sayfasi" isine cevirir (model onerse de, onermese de; Anayasa 1.1).
+"Kuafor salonum icin randevu verecegim" bir TALEP degildir: kullanici isletme sahibidir ve musterilerinin
+kendisine ulasmasini ister. Bu yuzden boyle bir cumle rakip isletmelere teklif istegine donmez; cekirdek onu
+"Isletme sayfasi" isine cevirir (model onerse de, onermese de; Anayasa 1.1). (Ic ad: offer_booking.)
 
 Akis:
-  1. Kurulum: isletme adi, hizmetler (coklu secim, her biri icin sure ve istege bagli fiyat), calisma
-     gunleri ve saatleri, ogle arasi, ayni anda kac musteri, kac gun ilerisine randevu, konum (il/ilce/mahalle).
+  1. Kurulum: isletme adi ve turu (katalogdan; yoksa model kurar), sunulanlar (hizmet ya da urun: birim,
+     istege bagli fiyat, secenekler / varyantlar, randevu icin sure), yetenekler, calisma gunleri ve saatleri,
+     konum (il/ilce/mahalle). Randevu aciksa: saat araligi, ayni anda kac musteri, kac gun ilerisi.
   2. Yayin: sahibi sartlari onaylayinca sayfa `listing` dugumu olarak yayinlanir (/is/<id>).
-  3. Musteri hizmet(ler)i ve uygun bir saati secer, adini ve numarasini birakir (create_hold, L2).
-  4. Isletme onaylar (confirm_booking, L3) veya reddeder. Otomatik onay yoktur.
+  3. Musteri: randevu aciksa hizmet(ler)i ve uygun saati secip istek birakir (create_hold, L2); teklif aciksa
+     numarasini ve kisa notunu birakir (core.express_interest).
+  4. Isletme onaylar (confirm_booking, L3) veya reddeder; teklif isteklerine kendisi doner. Otomatik onay yok.
 
 Saat, gun ve sure kurallari veritabaninda da (core.booking_slot_ok, core.request_booking) denetlenir;
 burasi yalniz gosterim icin ayni kurali uygular. Fiyat yalniz isletmenin kendi beyanidir (Anayasa: fiyat
@@ -46,13 +48,17 @@ TZ = timezone(timedelta(hours=3))  # Turkiye: yil boyu UTC+3 (veritabaninda 'Eur
 KIND = "offer_booking"
 PHASE_SETUP, PHASE_LIVE = "setup", "booking_live"
 LIVE_DAYS = 90
-TERMS_VERSION = "b1"
+TERMS_VERSION = "b2"  # sartlar degisti: isletme sayfasi (randevu + teklif)
+# Fiyat birimi: hizmet ve urun icin ortak kume (sure "dk" randevuda ayrica tutulur)
+UNITS = ("dk", "saat", "gün", "adet", "kişi", "m²", "metre", "kg", "litre", "sefer", "paket", "seans", "ay")
+CAPABILITIES = ("booking", "quote")
 TERMS = [
-    "Randevu sayfan platformda herkese açık olur; bağlantıyı istediğin yerde paylaşabilirsin.",
-    "Sayfada yalnız işletme adın, hizmetlerin (süre ve yazdığın fiyat), çalışma saatlerin ve il / ilçe / mahallen görünür. "
-    "Telefonun ve diğer işlerin görünmez.",
-    "Müşteri adını ve numarasını yalnız sana bırakır. Her randevuyu sen onaylarsın; otomatik onay yok.",
-    "Onaylanmayan istek en çok 24 saat o saati tutar, sonra boşa çıkar.",
+    "İşletme sayfan platformda herkese açık olur; bağlantıyı istediğin yerde paylaşabilirsin.",
+    "Sayfada yalnız işletme adın, sundukların (yazdığın fiyat ve birimle), çalışma saatlerin ve il / ilçe / mahallen "
+    "görünür. Telefonun ve diğer işlerin görünmez.",
+    "Müşteri adını ve numarasını yalnız sana bırakır. Randevu isteklerini ve teklif isteklerini sen yanıtlarsın; "
+    "otomatik onay yok.",
+    "Onaylanmayan randevu isteği en çok 24 saat o saati tutar, sonra boşa çıkar.",
     f"Sayfa {LIVE_DAYS} gün yayında kalır; istediğin an kapatırsın.",
 ]
 DAY_NAMES = ["Pzt", "Sal", "Çar", "Per", "Cum", "Cmt", "Paz"]
@@ -112,26 +118,78 @@ class _M(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
 
-class Service(_M):
-    name: Annotated[str, Field(min_length=2, max_length=40)]
-    minutes: int
+def _clean_name(v: str) -> str:
+    v = " ".join(v.split())
+    _check_text(v)
+    if redact(v) != v:
+        raise ValueError("adda iletişim bilgisi olamaz")
+    return v
+
+
+def _check_minutes(v: int | None) -> int | None:
+    if v is not None and v not in MINUTES:
+        raise ValueError(f"süre şunlardan biri olmalı: {MINUTES}")
+    return v
+
+
+class Variant(_M):
+    """Bir sunulanin secenegi: "Uzun saç", "M / Kırmızı", "4 kişilik". Kendi fiyati ve suresi olabilir."""
+    name: Annotated[str, Field(min_length=1, max_length=30)]
+    minutes: int | None = None
     price_try: Annotated[int | None, Field(ge=0, le=1_000_000)] = None
 
     @field_validator("name")
     @classmethod
     def _name(cls, v: str) -> str:
-        v = " ".join(v.split())
-        _check_text(v)
-        if redact(v) != v:
-            raise ValueError("hizmet adında iletişim bilgisi olamaz")
-        return v
+        return _clean_name(v)
 
     @field_validator("minutes")
     @classmethod
-    def _min(cls, v: int) -> int:
-        if v not in MINUTES:
-            raise ValueError(f"süre şunlardan biri olmalı: {MINUTES}")
-        return v
+    def _min(cls, v: int | None) -> int | None:
+        return _check_minutes(v)
+
+
+class Service(_M):
+    """Isletmenin sundugu bir hizmet ya da urun. Fiyat birimiyle tutulur (400 TL / adet, 150 TL / m²).
+    Suresi olan (dk) sunulanlar randevuyla alinabilir; fiyati yalniz isletme yazar."""
+    name: Annotated[str, Field(min_length=2, max_length=40)]
+    minutes: int | None = None
+    unit: Literal[UNITS] | None = None  # type: ignore[valid-type]
+    price_try: Annotated[int | None, Field(ge=0, le=1_000_000)] = None
+    variants: Annotated[list[Variant], Field(max_length=10)] = []
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, v: str) -> str:
+        return _clean_name(v)
+
+    @field_validator("minutes")
+    @classmethod
+    def _min(cls, v: int | None) -> int | None:
+        return _check_minutes(v)
+
+    @model_validator(mode="after")
+    def _variants(self):
+        names = [fold(x.name) for x in self.variants]
+        if len(set(names)) != len(names):
+            raise ValueError(f"{self.name}: aynı seçenek iki kez yazılmış")
+        return self
+
+    def bookable(self) -> list[dict]:
+        """Randevuyla alinabilen kalemler (secenekler ayri kalem: "Saç boyama · Uzun saç")."""
+        if not self.variants:
+            return [{"name": self.name, "minutes": self.minutes, **_price(self.price_try)}] if self.minutes else []
+        out = []
+        for v in self.variants:
+            m = v.minutes or self.minutes
+            if m:
+                out.append({"name": f"{self.name} · {v.name}", "minutes": m,
+                            **_price(v.price_try if v.price_try is not None else self.price_try)})
+        return out
+
+
+def _price(p: int | None) -> dict:
+    return {"price_try": p} if p is not None else {}
 
 
 class Break(_M):
@@ -149,7 +207,9 @@ class Place(_M):
 class Setup(_M):
     business_name: Annotated[str, Field(min_length=2, max_length=80)]
     business_type: str
-    services: Annotated[list[Service], Field(min_length=1, max_length=20)]
+    services: Annotated[list[Service], Field(min_length=1, max_length=30)]
+    # Sayfada acik yetenekler: randevu (saat secip istek), teklif (not + numara birakip teklif/bilgi istemek)
+    capabilities: Annotated[list[Literal[CAPABILITIES]], Field(min_length=1, max_length=4)] = ["booking"]  # type: ignore[valid-type]
     days: Annotated[list[int], Field(min_length=1, max_length=7)]
     open: Annotated[str, Field(pattern=_HHMM)]
     close: Annotated[str, Field(pattern=_HHMM)]
@@ -196,8 +256,13 @@ class Setup(_M):
         names = [fold(s.name) for s in self.services]
         if len(set(names)) != len(names):
             raise ValueError("aynı hizmet iki kez yazılmış")
-        if max(s.minutes for s in self.services) > c - o:
-            raise ValueError("bir hizmetin süresi çalışma saatlerinden uzun")
+        self.capabilities = list(dict.fromkeys(self.capabilities))
+        if "booking" in self.capabilities:
+            items = self.bookable()
+            if not items:
+                raise ValueError("randevu için en az bir hizmetin süresini seç")
+            if max(x["minutes"] for x in items) > c - o:
+                raise ValueError("bir hizmetin süresi çalışma saatlerinden uzun")
         city = self.place.city
         if city not in IL.values():
             raise ValueError("il bulunamadı")
@@ -213,10 +278,31 @@ class Setup(_M):
                 self.place.neighborhood = n
         return self
 
+    def bookable(self) -> list[dict]:
+        return [x for s in self.services for x in s.bookable()]
+
+    def offerings(self) -> list[dict]:
+        """Sayfada gorunen sunulanlar (ad, birim, fiyat, sure, secenekler)."""
+        out = []
+        for s in self.services:
+            d = s.model_dump(exclude_none=True)
+            if not d.get("variants"):
+                d.pop("variants", None)
+            else:
+                d["variants"] = [v.model_dump(exclude_none=True) for v in s.variants]
+            out.append(d)
+        return out
+
+    def booking_config(self) -> dict | None:
+        """Veritabaninin randevu denetimi (core.request_booking) icin: yalniz randevu aciksa."""
+        if "booking" not in self.capabilities:
+            return None
+        return {**self.config(), "services": self.bookable()}
+
     def config(self) -> dict:
-        """Sayfada (ve veritabani denetiminde) kullanilan bicim."""
+        """Kurulum formunun kaydi (formu yeniden doldurur)."""
         out = {
-            "business_type": self.business_type, "services": [s.model_dump(exclude_none=True) for s in self.services],
+            "business_type": self.business_type, "services": self.offerings(), "capabilities": self.capabilities,
             "days": self.days, "open": self.open, "close": self.close, "step": self.step,
             "capacity": self.capacity, "horizon_days": self.horizon_days, "min_notice": self.min_notice,
         }
@@ -240,7 +326,8 @@ def defaults(text: str, place: dict | None, bt: str | None = None) -> dict:
     svc = t.offerings if t else ()
     said = [(n, m) for n, m in svc if fold(n) in fold(text)]
     picked = [{"name": n, "minutes": m} for n, m in (said or svc)[:1]]
-    return {"business_name": "", "business_type": bt, "services": picked, "days": [1, 2, 3, 4, 5, 6],
+    return {"business_name": "", "business_type": bt, "services": picked, "capabilities": ["booking", "quote"],
+            "days": [1, 2, 3, 4, 5, 6],
             "open": "09:00", "close": "19:00", "break": None, "step": 30, "capacity": 1,
             "horizon_days": 14, "min_notice": 60,
             "place": {k: v for k, v in (place or {}).items() if k in ("city", "district", "neighborhood") and v}}
@@ -268,7 +355,7 @@ async def start(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
     cur = await conn.execute(
         """INSERT INTO core.intents (owner_id, role_edge_id, kind, state, phase, goal_summary, constraints, ttl_expires_at)
            VALUES (%s,%s,%s,'awaiting_user',%s,%s,%s,%s) RETURNING *""",
-        (owner_id, r["edge_id"], KIND, PHASE_SETUP, f"Randevu sayfası: {text[:180]}", Jsonb(cons),
+        (owner_id, r["edge_id"], KIND, PHASE_SETUP, f"İşletme sayfası: {text[:180]}", Jsonb(cons),
          datetime.now(timezone.utc) + timedelta(days=max(s.intent_ttl_days, LIVE_DAYS))),
     )
     row = await cur.fetchone()
@@ -348,9 +435,11 @@ def share_url(listing_id: UUID | str) -> str:
 
 
 async def owner_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict:
+    from app.agent.match import received
+
     r = await _intent(conn, owner_id, intent_id)
     if r["kind"] != KIND:
-        raise FlowError("bu iş bir randevu sayfası değil", 409)
+        raise FlowError("bu iş bir işletme sayfası değil", 409)
     c = r["constraints"] or {}
     live = await _live_listing(conn, owner_id, c)
     terms_ok = ((r["role_attrs"] or {}).get("booking_terms") or {}).get("v") == TERMS_VERSION
@@ -358,6 +447,7 @@ async def owner_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> 
         "setup": c.get("booking") or c.get("booking_draft") or defaults(c.get("first_message", ""), None),
         "saved": bool(c.get("booking")),
         "catalog": catalog((c.get("booking") or c.get("booking_draft") or {}).get("business_type")), "days": DAY_NAMES, "minutes": list(MINUTES),
+        "units": list(UNITS),
         "published": live is not None,
         "url": share_url(live["id"]) if live else None,
         "listing_id": str(live["id"]) if live else None,
@@ -366,6 +456,7 @@ async def owner_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> 
         "role_label": display(r["role_name"] or "personal", r["role_label"]),
         "requests": await business_bookings(conn, owner_id, UUID(str(live["id"])) if live else None)
         if live or c.get("listing_id") else [],
+        "inquiries": await received(conn, owner_id, intent_id) if c.get("listing_id") else [],
         "area_source": tr_areas.SOURCE if tr_areas.available() else None,
     }
 
@@ -374,9 +465,9 @@ async def save(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, setup: Se
                accept_terms: bool) -> dict:
     r = await _intent(conn, owner_id, intent_id)
     if r["kind"] != KIND:
-        raise FlowError("bu iş bir randevu sayfası değil", 409)
+        raise FlowError("bu iş bir işletme sayfası değil", 409)
     if r["role_sensitive"]:
-        raise FlowError("Bu rol özel nitelikli olduğu için randevu sayfası yayınlanamaz.", 409)
+        raise FlowError("Bu rol özel nitelikli olduğu için işletme sayfası yayınlanamaz.", 409)
     if setup.business_type != OTHER_TYPE and not await fetch_type(conn, setup.business_type):
         raise FlowError("işletme türü bulunamadı", 422)
     c = dict(r["constraints"] or {})
@@ -391,7 +482,7 @@ async def save(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, setup: Se
         terms_ok = ((r["role_attrs"] or {}).get("booking_terms") or {}).get("v") == TERMS_VERSION
         if not terms_ok:
             if not accept_terms:
-                raise FlowError("önce randevu sayfası şartlarını onayla", 412)
+                raise FlowError("önce işletme sayfası şartlarını onayla", 412)
             if r["role_edge_id"]:
                 stamp = {"booking_terms": {"v": TERMS_VERSION, "at": datetime.now(timezone.utc).isoformat()}}
                 await conn.execute("UPDATE core.edges SET attributes = attributes || %s WHERE id = %s AND owner_id = %s",
@@ -434,7 +525,7 @@ def _listing_attrs(setup: Setup, r: dict, live: dict | None) -> dict:
     where = " / ".join(x for x in (p.district, p.neighborhood) if x)
     hours = f"{setup.open}-{setup.close}" + (f" (ara {setup.break_.from_}-{setup.break_.to})" if setup.break_ else "")
     fields = [
-        {"label": "Hizmetler", "value": ", ".join(s.name for s in setup.services)[:200]},
+        {"label": "Sunduklarım", "value": ", ".join(s.name for s in setup.services)[:200]},
         {"label": "Çalışma günleri", "value": days_text(setup.days)},
         {"label": "Saatler", "value": hours},
         {"label": "Konum", "value": f"{p.city} / {where}" if where else p.city},
@@ -445,7 +536,11 @@ def _listing_attrs(setup: Setup, r: dict, live: dict | None) -> dict:
         "topic": " ".join([(t.label if t else "").lower(), *[s.name.lower() for s in setup.services]])[:120],
         "fields": fields, "expires_at": until, "v": 1, "trade": trade.key if trade else None, "type_label": t.label if t else OTHER_LABEL,
         "type": setup.business_type, "type_path": type_path(setup.business_type),
-        "place": p.model_dump(exclude_none=True), "booking": setup.config(),
+        "place": p.model_dump(exclude_none=True), "offerings": setup.offerings(),
+        "capabilities": setup.capabilities,
+        "hours": {"days": setup.days, "open": setup.open, "close": setup.close,
+                  **({"break": {"from": setup.break_.from_, "to": setup.break_.to}} if setup.break_ else {})},
+        **({"booking": b} if (b := setup.booking_config()) else {}),
     }
 
 
@@ -472,6 +567,24 @@ async def unpublish(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> d
 # ---------------------------------------------------------------------------
 # Musteri tarafi: musaitlik ve randevu istegi
 # ---------------------------------------------------------------------------
+def public_business(attrs: dict) -> dict | None:
+    """Isletme sayfasinin herkese acik yuzu: sunulanlar, yetenekler, saatler, konum."""
+    if attrs.get("kind") != KIND:
+        return None
+    h = attrs.get("hours") or attrs.get("booking") or {}
+    offers = attrs.get("offerings")
+    if offers is None:  # eski sayfa: yalniz randevu hizmetleri vardi
+        offers = [{k: s[k] for k in ("name", "minutes", "price_try") if k in s}
+                  for s in (attrs.get("booking") or {}).get("services", [])]
+    caps = attrs.get("capabilities") or (["booking"] if isinstance(attrs.get("booking"), dict) else [])
+    return {
+        "offerings": offers, "capabilities": [c for c in caps if c in CAPABILITIES],
+        "days_text": days_text(h.get("days") or [1]) if h.get("days") else None,
+        "open": h.get("open"), "close": h.get("close"), "break": h.get("break"),
+        "type_label": attrs.get("type_label"), "place": attrs.get("place"),
+    }
+
+
 def public_booking(attrs: dict) -> dict | None:
     b = attrs.get("booking")
     if not isinstance(b, dict):
@@ -655,7 +768,7 @@ async def my_bookings(conn: AsyncConnection, owner_id: UUID, limit: int = 20) ->
 
 
 async def pages_for_intent(conn: AsyncConnection, owner_id: UUID, r: dict, limit: int = 5) -> list[dict]:
-    """Musterinin isine uyan yayindaki randevu sayfalari: ayni is turu, once ayni ilce, sonra ayni il.
+    """Musterinin isine uyan yayindaki isletme sayfalari: ayni is turu, once ayni ilce, sonra ayni il.
     Kullanicinin kendi sayfasi da 'own' isaretiyle (en sonda) gelir."""
     from app.places.search import intent_type
 
@@ -670,7 +783,7 @@ async def pages_for_intent(conn: AsyncConnection, owner_id: UUID, r: dict, limit
     cur = await conn.execute(
         """SELECT id, name, attributes, city, district, owner_id = %(me)s AS own FROM core.nodes
             WHERE kind = 'listing' AND visibility = 'public' AND status = 'active'
-              AND jsonb_typeof(attributes -> 'booking') = 'object' AND (attributes ->> 'trade' = %(trade)s OR attributes -> 'type_path' ? %(trade)s)
+              AND attributes ->> 'kind' = 'offer_booking' AND (attributes ->> 'trade' = %(trade)s OR attributes -> 'type_path' ? %(trade)s)
               AND (attributes ->> 'expires_at')::timestamptz > now()
               AND (%(city)s::text IS NULL OR city = %(city)s)
             ORDER BY (owner_id = %(me)s), (district IS NOT DISTINCT FROM %(district)s) DESC, updated_at DESC
@@ -679,12 +792,12 @@ async def pages_for_intent(conn: AsyncConnection, owner_id: UUID, r: dict, limit
     out = []
     for n in await cur.fetchall():
         a = n["attributes"] or {}
-        b = public_booking(a) or {}
+        b = public_business(a) or {}
         p = a.get("place") or {}
         out.append({"listing_id": str(n["id"]), "name": n["name"], "type_label": a.get("type_label"),
                     "where": " / ".join(x for x in (p.get("district"), p.get("neighborhood")) if x) or n["city"],
-                    "services": b.get("services", [])[:8], "days_text": b.get("days_text"),
-                    "hours": f"{b.get('open')}-{b.get('close')}",
+                    "services": b.get("offerings", [])[:8], "capabilities": b.get("capabilities", []),
+                    "days_text": b.get("days_text"), "hours": f"{b.get('open')}-{b.get('close')}",
                     # Kendi sayfan da listede gorunur (nasil gorundugunu gor) ama kendine randevu alamazsin
                     "own": bool(n["own"])})
     return out

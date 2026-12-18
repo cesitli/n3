@@ -64,3 +64,37 @@ def test_areas_data():
     assert any(n["name"] == "Kale" for n in areas.neighborhoods("Samsun", "İlkadım"))
     assert areas.locate(41.2867, 36.33)["district"] == "İlkadım"
     assert areas.locate(48.1, 11.5) is None
+
+
+def test_business_page_offerings_variants_and_capabilities():
+    from app.agent.booking import public_business
+
+    s = Setup.model_validate({**BASE, "capabilities": ["booking", "quote"], "services": [
+        {"name": "Saç boyama", "minutes": 90, "price_try": 1500,
+         "variants": [{"name": "Kısa saç"}, {"name": "Uzun saç", "minutes": 150, "price_try": 2200}]},
+        {"name": "Saç bakım kremi", "unit": "adet", "price_try": 350}]})          # urun: suresiz, randevuya girmez
+    assert s.bookable() == [{"name": "Saç boyama · Kısa saç", "minutes": 90, "price_try": 1500},
+                            {"name": "Saç boyama · Uzun saç", "minutes": 150, "price_try": 2200}]
+    assert s.booking_config()["services"] == s.bookable()
+    assert s.config()["services"][1] == {"name": "Saç bakım kremi", "unit": "adet", "price_try": 350}
+
+    quote_only = Setup.model_validate({**BASE, "capabilities": ["quote"], "services": [
+        {"name": "Evden eve nakliye", "unit": "sefer", "price_try": 8000}, {"name": "Parça eşya", "unit": "adet"}]})
+    assert quote_only.booking_config() is None and quote_only.bookable() == []
+    with pytest.raises(ValidationError):   # randevu acik ama suresi olan hizmet yok
+        Setup.model_validate({**BASE, "capabilities": ["booking"], "services": [{"name": "Nakliye", "unit": "sefer"}]})
+    with pytest.raises(ValidationError):
+        Setup.model_validate({**BASE, "services": [{"name": "Boya", "minutes": 30,
+                                                    "variants": [{"name": "Uzun"}, {"name": "uzun"}]}]})
+    with pytest.raises(ValidationError):
+        Setup.model_validate({**BASE, "services": [{"name": "Boya", "minutes": 30, "unit": "ton"}]})
+
+    attrs = {"kind": "offer_booking", "offerings": quote_only.offerings(), "capabilities": ["quote"],
+             "hours": {"days": [1, 2, 3, 4, 5], "open": "09:00", "close": "18:00"}, "type_label": "Nakliyat"}
+    b = public_business(attrs)
+    assert b["capabilities"] == ["quote"] and b["offerings"][0]["unit"] == "sefer"
+    assert b["days_text"] == "Pazartesi - Cuma"
+    old = {"kind": "offer_booking", "booking": {"services": [{"name": "Fön", "minutes": 30}], "days": [1], "open": "09:00",
+                                                "close": "18:00"}}
+    assert public_business(old)["capabilities"] == ["booking"]                 # eski sayfa
+    assert public_business({"kind": "listing_x"}) is None

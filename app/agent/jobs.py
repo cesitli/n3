@@ -55,8 +55,8 @@ _STATUS = {
     "confirm": "Hazır. Özete bir bakıp onaylaman yeterli.",
     "pick_providers": "Kimlere soracağımızı seçmen gerekiyor.",
     "awaiting_quotes": "Bağlantılar hazır. Teklifleri bekliyorum.",
-    "setup": "Randevu sayfanı kurmamız gerekiyor.",
-    "booking_live": "Randevu sayfan yayında.",
+    "setup": "İşletme sayfanı kurmamız gerekiyor.",
+    "booking_live": "İşletme sayfan yayında.",
 }
 
 
@@ -66,13 +66,13 @@ def _who(route: str) -> str:
 
 
 def booking_plan(phase: str | None, pending: int) -> list[dict]:
-    """Isletmenin randevu sayfasi plani."""
+    """Isletme sayfasi plani."""
     live = phase == "booking_live"
     steps = [
-        ("İsteğini anladım: müşterilerine randevu vereceksin", True, False),
-        ("Randevu sayfanı kur: hizmetler, süreler, çalışma saatleri, konum", live, not live),
+        ("İsteğini anladım: müşterilerin sana ulaşabilsin", True, False),
+        ("İşletme sayfanı kur: sundukların, fiyatlar, çalışma saatleri, konum", live, not live),
         ("Yayınla ve bağlantını paylaş", live, False),
-        (f"{pending} randevu isteği onayını bekliyor" if pending else "Gelen randevuları onayla", False, live),
+        (f"{pending} randevu isteği onayını bekliyor" if pending else "Gelen istekleri yanıtla", False, live),
     ]
     return [{"label": label, "status": "done" if done else ("now" if now else "next")} for label, done, now in steps]
 

@@ -22,7 +22,7 @@ CHAT_ONLY = {"smalltalk"}
 OFFER_BOOKING = "offer_booking"
 KINDS = set(ROUTES) | CHAT_ONLY | {"unclear", OFFER_BOOKING}
 # Yolu olmayan isler icin sabit adlar; yollarin adlari katalogdadir (journey.label).
-_OTHER_LABELS = {OFFER_BOOKING: "Randevu sayfası", "unknown": "Genel"}
+_OTHER_LABELS = {OFFER_BOOKING: "İşletme sayfası", "unknown": "Genel"}
 # Yerinde yapilan isler: ozetten once il + ilce zorunlu
 LOCAL_KINDS = {"get_service", "booking"}
 
