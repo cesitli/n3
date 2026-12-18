@@ -108,6 +108,15 @@ Bu kayıttan üretilir, başka yerde sabit liste tutulmaz: sayfa yetenekleri (`S
 3. Yazma eylemleri çalışmaz: çekirdek argümanları denetler (kalem adı sayfanın listesinde mi, adet geçerli mi), planı saklar ve sohbete `plan` bloğu koyar. Plan yalnız kullanıcının "Onayla" dokunuşuyla, bir kez ve 2 saat içinde çalışır (`POST /v1/assistant/plans/{id}`); çalışırken durum yeniden denetlenir. Model izin veremez.
 4. Şartlar değişmişse asistan onları kullanıcı adına onaylayamaz; kullanıcı sayfasında onaylar.
 
+## 3e. Kurulum: kısa kart adımları ve modül önerisi
+
+İşletme ya da rol sayfasının kurulumu tek büyük form değildir; kısa kart adımlarıdır (`app/screens/setup.py`).
+
+1. Adımlar modül kaydından gelir: ortak adımlar (`page`, `caps`, `offer`, `place`, `publish`) her sayfada; modül adımı yalnız o yetenek açıkken (`Module.setup`: randevu → `hours`, `booking`, `team`; sipariş → `delivery`). Yeni bir modül kendi adımını kayıtta bildirir.
+2. `GET /v1/jobs/{id}/booking` her adımı başlığı (sayfa türünün diliyle), koşulu (`needs`), tek satır özeti ve tamam olup olmadığıyla verir (`steps`).
+3. Yeni sayfa adım adım ilerler; "İleri" yalnız o adımı denetler, "Yayınla" adımı seçimlerin özetini ve şartları gösterir. Yayındaki sayfada kullanıcı adım özetlerini görür ve yalnız değiştireceği adımı açar.
+4. Öneri: tür ve cümle için önerilen yetenekler (`suggested`; katalogdaki türün yetenekleri + modülün uyum kökleri `Module.fits`). Model çağrılmaz, yalnız öneridir; kullanıcı kartta seçer. Modelin sohbetten anladığı yetenekler (§3c) öneriden önce gelir.
+
 ## 4. İki yüzlü kart
 
 Her niyetin bir **talep eden** ve bir **sağlayıcı** yüzü olabilir.

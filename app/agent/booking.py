@@ -476,14 +476,28 @@ async def resolve_type(conn: AsyncConnection, owner_id: UUID, text: str, hint: s
     return bt
 
 
+def suggested_caps(bt: str | None, text: str = "") -> list[str]:
+    """Bu tur ve cumle icin onerilen sayfa yetenekleri (modul kaydindan; model cagrilmaz). Tur bilinmiyor ve
+    cumlede ipucu yoksa randevu + mesaj (eski varsayilan)."""
+    t = get_type(bt)
+    words = " ".join(filter(None, [fold(text), fold(t.label) if t else "", " ".join(t.business_words) if t else "",
+                                   (bt or "").replace("_", " ")]))
+    caps = modules.suggest(t.capabilities if t else frozenset(), words)
+    if caps == [k for k in caps if modules.get(k) and modules.get(k).last] and not t:
+        return ["booking", *caps]
+    return caps
+
+
 def defaults(text: str, place: dict | None, bt: str | None = None) -> dict:
-    """Bos form: isletme turu cumleden; cumlede gecen hizmet (yoksa turun ilk hizmeti) secili; Pzt-Cmt 09-19."""
+    """Bos form: isletme turu cumleden; cumlede gecen hizmet (yoksa turun ilk hizmeti) secili; Pzt-Cmt 09-19.
+    Acik yetenekler turun ve cumlenin onerisi (modul kaydi); kullanici kurulum kartinda degistirir."""
     bt = bt or guess_type(text)
     t = get_type(bt)
     svc = t.offerings if t else ()
     said = [(n, m) for n, m in svc if fold(n) in fold(text)]
+    caps = suggested_caps(bt, text)
     picked = [{"name": n, "minutes": m} for n, m in (said or svc)[:1]]
-    return {"business_name": "", "business_type": bt, "services": picked, "capabilities": ["booking", "quote"],
+    return {"business_name": "", "business_type": bt, "services": picked, "capabilities": caps,
             "days": [1, 2, 3, 4, 5, 6],
             "open": "09:00", "close": "19:00", "break": None, "step": 30, "capacity": 1,
             "horizon_days": 14, "min_notice": 60,
@@ -495,7 +509,8 @@ def catalog(current_type: str | None = None) -> list[dict]:
     ts = list(current_catalog().business)
     if (t := get_type(current_type)) and t not in ts:
         ts.insert(0, t)
-    return [{"key": t.key, "label": t.label, "services": [{"name": n, "minutes": m} for n, m in t.offerings]}
+    return [{"key": t.key, "label": t.label, "services": [{"name": n, "minutes": m} for n, m in t.offerings],
+             "suggested": suggested_caps(t.key)}
             for t in ts] + [{"key": OTHER_TYPE, "label": OTHER_LABEL, "services": []}]
 
 
@@ -542,7 +557,8 @@ def page_types(current_type: str | None, *, role: bool) -> list[dict]:
     if not t:
         return []
     kids = [x for x in current_catalog().types.values() if t.key in x.parents and x.offerings]
-    return [{"key": x.key, "label": x.label, "services": [{"name": n, "minutes": m} for n, m in x.offerings]}
+    return [{"key": x.key, "label": x.label, "services": [{"name": n, "minutes": m} for n, m in x.offerings],
+             "suggested": suggested_caps(x.key)}
             for x in [t, *kids]] + [{"key": OTHER_TYPE, "label": OTHER_LABEL, "services": []}]
 
 
@@ -754,12 +770,19 @@ async def owner_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> 
     bt = setup.get("business_type")
     from app.agent.orders import business_orders, overlay_stock
     from app.agent.reviews import for_business
+    from app.screens.setup import setup_steps
 
     setup = overlay_stock(setup, live["attributes"] if live else None)
+    profile = page_profile(is_role, role_label, bt)
+    t = get_type(bt)
     return {
         "setup": setup,
         "saved": bool(c.get("booking")),
-        "profile": page_profile(is_role, role_label, bt),
+        "profile": profile,
+        # kurulum kisa kart adimlari (modul kaydindan) ve bu tur icin onerilen yetenekler
+        "steps": setup_steps(setup, profile, type_label=t.label if t else None, delivery_labels=DELIVERY_LABELS,
+                             published=live is not None),
+        "suggested": suggested_caps(bt, "" if c.get("booking") else c.get("first_message", "")),
         "catalog": page_types(bt, role=is_role), "days": DAY_NAMES, "minutes": list(MINUTES),
         "units": list(UNITS),
         "published": live is not None,

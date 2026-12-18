@@ -50,6 +50,14 @@ class Module:
     order: int = 100               # varsayilan sira (formda ve sayfada)
     aliases: tuple[str, ...] = field(default=())
     actions: tuple[Act, ...] = ()  # asistanin sohbetten cagirabildigi eylemler
+    setup: tuple[str, ...] = ()    # kurulumda actigi adimlar (SETUP_STEPS anahtarlari)
+    fits: tuple[str, ...] = ()     # oneri: tur adinda/kokunde ya da cumlede gecerse bu modul onerilir (katlanmis)
+
+
+# Kurulum adimlari: ortak adimlar her sayfada; modul adimi yalniz o modul acikken (Module.setup).
+# Sira burada; basliklar sayfa turunun diliyle (booking.page_profile) doldurulur.
+SETUP_STEPS: tuple[str, ...] = ("page", "caps", "offer", "hours", "booking", "team", "delivery", "place", "publish")
+BASE_STEPS = frozenset({"page", "caps", "offer", "place", "publish"})
 
 
 from app.modules.registry import (
@@ -74,6 +82,36 @@ def form_options(*, role: bool) -> list[dict]:
     """Kurulum formunun "ne yapabilsin?" secenekleri (tarayici bu listeyi cizer)."""
     return [{"id": m.key, "label": m.role_form_label if role else m.form_label, **({"help": m.help} if m.help else {})}
             for m in page_modules()]
+
+
+def step_needs() -> dict[str, list[str]]:
+    """Her modul adimi hangi yeteneklerle acilir: {"hours": ["booking"], "delivery": ["order"]}."""
+    out: dict[str, list[str]] = {}
+    for m in page_modules():
+        for st in m.setup:
+            out.setdefault(st, []).append(m.key)
+    return out
+
+
+def setup_steps(caps: list[str] | None = None) -> list[str]:
+    """Bu yeteneklerle kurulumun adimlari (caps verilmezse hepsi, kosullariyla birlikte istemciye gider)."""
+    needs = step_needs()
+    on = set(caps or ())
+    return [s for s in SETUP_STEPS if s in BASE_STEPS or (caps is None and s in needs) or on & set(needs.get(s, ()))]
+
+
+def suggest(type_caps: frozenset[str] | set[str], words: str) -> list[str]:
+    """Bir isletme turu ve cumlesi icin onerilen sayfa yetenekleri. Kaynak: turun katalogdaki yetenekleri
+    (veri) ve modul kaydindaki uyum kokleri. Yalniz oneri: kullanici kartta degistirir; model cagrilmaz."""
+    keys = page_keys()
+    out = [k for k in keys if k in type_caps]
+    w = f" {words} "
+    for m in page_modules():
+        if m.key not in out and any(f" {f}" in w for f in m.fits):
+            out.append(m.key)
+    last = [m.key for m in page_modules() if m.last]
+    out = [k for k in keys if k in out and k not in last]
+    return out + last
 
 
 def prompt_lines() -> str:

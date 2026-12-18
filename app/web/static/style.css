@@ -296,3 +296,12 @@ input[type=range] { width: 100%; accent-color: var(--brand); }
 .star { font-size: 26px; line-height: 1; background: none; border: 0; color: #c9ced8; cursor: pointer; padding: 2px 4px; }
 .star.on { color: #f5a400; }
 .stars-t { color: #f5a400; letter-spacing: 1px; }
+/* Kurulum: kısa kart adımları */
+.bk-rail { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; scrollbar-width: thin; }
+.bk-rail .chip { white-space: nowrap; flex: none; }
+.bk-step .bk-sec { border-top: 0; padding-top: 0; }
+.bk-sums { display: grid; gap: 8px; }
+.bk-sum { padding: 10px 0; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.bk-sum .rhead { display: grid; gap: 2px; }
+.bk-review { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
+.sugg-caps { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
