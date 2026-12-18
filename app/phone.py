@@ -6,7 +6,8 @@ Akis:
   2. verify: en son kod, sureli ve en cok N deneme. Dogruysa core.link_phone numarayi hesaba baglar.
              Numara baska bir hesaba aitse hicbir sey degismez; kullaniciya o hesaba gecmek isteyip
              istemedigi sorulur (Anayasa 15.5: birlestirme yalniz onayla).
-  3. switch: kullanici onaylarsa o hesaba yeni oturum acilir. Bu tarayicidaki misafir isleri tasinmaz.
+  3. switch: kullanici onaylarsa o hesaba yeni oturum acilir. merge=True ise bu tarayicidaki misafir isleri
+             (talepler, gecmis, hafiza, teklif baglantilari, randevular) o hesaba tasinir (008_merge_guest.sql).
 """
 from __future__ import annotations
 
@@ -156,8 +157,8 @@ async def verify(owner_id: UUID, code: str) -> dict:
     return {"ok": True, "status": status}
 
 
-async def switch(owner_id: UUID, old_token: str | None) -> str:
-    """Numara baska hesaba aitse, kullanici onayiyla o hesaba yeni oturum. Yeni ham token'i dondurur."""
+async def switch(owner_id: UUID, old_token: str | None, merge: bool = True) -> tuple[str, dict | None]:
+    """Numara baska hesaba aitse, kullanici onayiyla o hesaba yeni oturum. (yeni ham token, tasima ozeti)."""
     s = get_settings()
     token = secrets.token_urlsafe(32)
     async with owner_tx(owner_id) as conn:
@@ -171,14 +172,14 @@ async def switch(owner_id: UUID, old_token: str | None) -> str:
         if row is None:
             raise PhoneError("Doğrulamanın süresi doldu. Yeniden kod iste.", 410)
         cur = await conn.execute(
-            "SELECT o_status FROM core.link_phone(%s, true, %s, %s)",
+            "SELECT o_status, o_merge FROM core.link_phone(%s, true, %s, %s, %s)",
             (bytes.fromhex(row["ph"]), hashlib.sha256(token.encode()).digest(),
-             timedelta(days=s.verified_session_days)))
-        st = (await cur.fetchone())["o_status"]
-        if st != "switched":
+             timedelta(days=s.verified_session_days), merge))
+        res = await cur.fetchone()
+        if res["o_status"] != "switched":
             raise PhoneError("Bu numara zaten bu hesapta.", 409)
         if old_token:  # bu tarayicinin misafir oturumu kapanir (veri silinmez)
             await conn.execute(
                 "UPDATE core.auth_tokens SET revoked_at = now() WHERE owner_id = %s AND token_type = 'session' AND token_hash = %s",
                 (owner_id, hashlib.sha256(old_token.encode()).digest()))
-    return token
+    return token, res["o_merge"]
