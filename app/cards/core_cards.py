@@ -13,6 +13,7 @@ from app.agent.journeys import Journey, journey_for
 from app.cards.schema import CardEnvelope, Provenance
 
 CORE = Provenance(source="core")
+LOCATION_ID = "konum"  # cekirdegin il/ilce sorusu (yerel hizmet)
 
 
 def _env(intent_id: UUID, audience: str, role_scope: str, ttl: timedelta, **body: Any) -> CardEnvelope:
@@ -53,7 +54,8 @@ def describe_answer(component, ans: dict) -> str:
     if t == "number":
         return f"{v}{' ' + component.unit if component.unit else ''}"
     if t == "location":
-        return f"{v['area_id']} ({v['radius']} km)"
+        place = f"{v['area_id']} / {v['district']}" if v.get("district") else v["area_id"]
+        return f"{place} ({v['radius']} km)"
     if t == "photo_upload":
         return f"{len(v)} fotoğraf"
     return str(v)
@@ -79,6 +81,20 @@ def confirm_card(intent_id: UUID, role_scope: str, summary: list[dict], ttl: tim
             {"id": "confirm", "kind": "confirm", "label": "Onayla"},
             {"id": "back", "kind": "back", "label": "Düzelt"},
         ],
+    )
+
+
+def location_card(intent_id: UUID, role_scope: str, ttl: timedelta, prefill: dict | None = None) -> CardEnvelope:
+    """Yerel hizmette ozetten once il + ilce (cekirdek karti): konum olmadan uygun usta bulunamaz,
+    baglantiyi acan usta da fiyat veremez."""
+    return _env(
+        intent_id, "requester", role_scope, ttl,
+        title="İş nerede?",
+        subtitle="İl ve ilçe yeter; açık adres sorulmaz.",
+        prefill={LOCATION_ID: prefill} if prefill else {},
+        components=[{"type": "location", "id": LOCATION_ID, "label": "İl ve ilçe", "required": True,
+                     "require_district": True, "radius_options": [5, 10, 20, 50]}],
+        actions=[{"id": "next", "kind": "submit", "label": "Devam"}],
     )
 
 

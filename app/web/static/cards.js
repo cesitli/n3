@@ -206,21 +206,29 @@
     },
 
     location(c, pre, ctx) {
-      const sel = el("select", { "aria-label": c.label, onchange: () => esc && esc.clear() },
+      const sel = el("select", { "aria-label": c.label + " (il)", onchange: () => esc && esc.clear() },
         [el("option", { value: "", text: "İl seçin" }), ...CITIES.map((x) => el("option", { value: x, text: x }))]);
+      // İlçe: yerel hizmette zorunlu (require_district); açık adres sorulmaz.
+      const dist = el("input", { type: "text", maxlength: 80, autocomplete: "address-level2",
+        placeholder: c.require_district ? "İlçe (zorunlu)" : "İlçe", "aria-label": c.label + " (ilçe)",
+        oninput: () => esc && esc.clear() });
       const radii = (c.radius_options || [5, 10, 25]).map((r) => ({ id: String(r), label: r + " km" }));
       const ch = chips(radii, false, pre && pre.radius != null ? String(pre.radius) : radii[1]?.id ?? radii[0].id, null);
       if (pre && pre.area_id) {
         if (!CITIES.includes(pre.area_id)) sel.append(el("option", { value: pre.area_id, text: pre.area_id }));
         sel.value = pre.area_id;
       }
-      const esc = ctx.escapes ? escapes(c, { other: false }, () => { sel.value = ""; }) : null;
-      return { nodes: [sel, el("span", { class: "help", text: "Çevresinde ne kadar mesafe olsun?" }), ch.node, ...(esc ? esc.nodes : [])],
+      if (pre && typeof pre.district === "string") dist.value = pre.district;
+      // İl/ilçe zorunluysa "Bilmiyorum / Geç" gösterilmez
+      const esc = ctx.escapes && !c.require_district ? escapes(c, { other: false }, () => { sel.value = ""; dist.value = ""; }) : null;
+      return { nodes: [sel, dist, el("span", { class: "help", text: "Çevresinde ne kadar mesafe olsun?" }), ch.node, ...(esc ? esc.nodes : [])],
         answer: () => {
           const e = esc?.answer(); if (e) return e;
-          if (!sel.value) return undefined;
+          if (!sel.value) return c.require_district ? { error: "İl seçin" } : undefined;
+          const d = dist.value.trim();
+          if (c.require_district && !d) return { error: "İlçe yazın" };
           if (!ch.get()) return { error: "Mesafe seçin" };
-          return { value: { area_id: sel.value, radius: Number(ch.get()) }, state: "answered" };
+          return { value: { area_id: sel.value, radius: Number(ch.get()), ...(d ? { district: d } : {}) }, state: "answered" };
         } };
     },
 

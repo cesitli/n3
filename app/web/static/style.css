@@ -95,6 +95,9 @@ body {
   display: inline-flex; align-items: center; justify-content: center; font-size: 13px; color: #fff; }
 .step.s-done { color: var(--ink); }
 .step.s-done .dot { background: var(--brand); border-color: var(--brand); }
+.step.s-done .dot::before { content: "✓"; }
+.sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0);
+  white-space: nowrap; border: 0; }
 .step.s-now { color: var(--ink); font-weight: 600; }
 .step.s-now .dot { border-color: var(--brand); animation: pulse 1.6s ease-in-out infinite; }
 @keyframes pulse { 50% { box-shadow: 0 0 0 5px rgba(18, 64, 224, .18); } }
@@ -120,6 +123,10 @@ body {
 /* Kartlar (cards.js) */
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 16px; display: flex; flex-direction: column; gap: 16px; }
 .card.done { opacity: .6; }
+.card.warn { border-color: #e8b04a; background: #fff8ea; }
+.archive { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.archive .link-btn { align-self: flex-start; font-size: 14px; text-decoration: underline; }
+.share a { word-break: break-all; }
 .card.done .actions { display: none; }
 .card h3 { margin: 0; font-size: 18px; }
 .card .sub { margin: -10px 0 0; color: var(--muted); font-size: 14px; }
