@@ -1,7 +1,7 @@
 """Kayitli moduller. Yeni bir modul buraya bir kayit olarak eklenir (bloklari, araclari, sozleri ile)."""
 from __future__ import annotations
 
-from app.modules import Act, Module
+from app.modules import Act, Face, Module
 
 
 def _booking(x: dict) -> list[dict]:
@@ -35,6 +35,10 @@ MODULES = (
            perms=(("booking.read", "Randevuları görür"), ("booking.write", "Randevuları onaylar / reddeder")),
            fits=("randevu", "seans", "kuafor", "berber", "klinik", "ders", "kurs", "masaj", "guzellik", "diyet", "psikolog",
                  "veteriner", "fotograf", "studyo", "halisaha", "spor"),
+           faces=(Face("booking.availability", "Müsaitlik", "secilen hizmet(ler) icin bos gunler ve saatler (ekipli sayfada kisi secilebilir)",
+                       example='{"services": ["Kesim"], "date": "2026-12-24", "resource": null}'),
+                  Face("booking.request", "Randevu isteği", "randevu istegi hazirlar; gondermek insanin dokunusuyla", kind="request",
+                       example='{"services": ["Kesim"], "date": "2026-12-24", "time": "10:00"}')),
            actions=(Act("booking.requests", "gelen ve yaklasan randevu/kiralama isteklerini gosterir (onayla/reddet)", say="Bekleyen randevularım"),)),
     Module(key="order", label="Sipariş", kind="page", order=20,
            summary="adetle siparis: urun, yemek, el yapimi, toptan",
@@ -45,6 +49,9 @@ MODULES = (
            perms=(("order.read", "Siparişleri görür"),),
            fits=("siparis", "satiyor", "satmak", "satis", "urun", "pasta", "firin", "kek", "kurabiye", "tatli", "yemek",
                  "bal", "recel", "tursu", "zeytin", "peynir", "magaza", "butik", "dukkan", "el yapimi", "orgu", "toptan"),
+           faces=(Face("order.availability", "Ürünler ve stok", "kalemler, isletmenin yazdigi fiyat ve su an alinabilecek adet; teslim sekilleri"),
+                  Face("order.request", "Sipariş isteği", "siparis istegi hazirlar; gondermek insanin dokunusuyla", kind="request",
+                       example='{"items": [{"name": "Bal · 1 kg", "qty": 2}], "delivery": "pickup"}')),
            actions=(Act("order.requests", "gelen siparis isteklerini gosterir (onayla/reddet/teslim edildi)", say="Siparişler geldi mi?"),
                     Act("order.set_stock", "bir kalemin stogunu yazilan adede ayarlar (bitti = 0)", write=True,
                         args=(("item", "sunulanlar listesindeki kalem adi, aynen"),
@@ -57,15 +64,21 @@ MODULES = (
            perms=(("booking.read", "Randevuları görür"), ("booking.write", "Randevuları onaylar / reddeder")),
            fits=("kirali", "kiraya", "kiralama", "karavan", "tekne", "gelinlik", "bungalov", "ekipman", "iskele",
                  "jenerator", "kamp", "abiye", "kostum"),
+           faces=(Face("rental.days", "Boş günler", "kiralik bir sey icin bos gunler", example='{"item": "Karavan"}'),
+                  Face("rental.request", "Kiralama isteği", "kiralama istegi hazirlar; gondermek insanin dokunusuyla", kind="request",
+                       example='{"item": "Karavan", "date_from": "2027-01-10", "date_to": "2027-01-12"}')),
            actions=(Act("booking.requests", "gelen ve yaklasan randevu/kiralama isteklerini gosterir (onayla/reddet)", say="Bekleyen randevularım"),)),
     Module(key="quote", label="Mesaj / teklif", kind="page", order=90, last=True,
            summary="mesaj ya da teklif istegi: usta, nakliye, organizasyon, danisman",
            form_label="Mesaj / teklif isteği bıraksın", role_form_label="Mesaj / istek bırakabilsin",
-           examples=("boyaciyim, is ariyorum", "dugun fotografi cekiyorum"), public=_quote),
+           examples=("boyaciyim, is ariyorum", "dugun fotografi cekiyorum"), public=_quote,
+           faces=(Face("quote.request", "Mesaj / teklif isteği", "isletmeye mesaj ya da teklif istegi; gondermek insanin dokunusuyla",
+                       kind="request"),)),
     Module(key="reviews", label="Doğrulanmış yorumlar", kind="business", order=100,
            summary="tamamlanan randevu ya da siparis sonrasi bir kez puan ve not; isletme bir kez yanitlar",
            form_label="Yorumlar", role_form_label="Yorumlar", interactive=False,
            tools=("leave_review", "reply_review"), migrations=("013_reviews.sql",),
+           faces=(Face("reviews.list", "Yorumlar", "dogrulanmis yorumlar: ortalama, sayi, son yorumlar (yazanin kimligi yok)"),),
            actions=(Act("reviews.list", "sayfaya gelen yorumlari gosterir (bir kez yanit)", say="Yorumlarıma bak"),)),
     Module(key="crm", label="Müşteri defteri", kind="business", order=7,
            summary="randevu, kiralama ve siparislerden kendiliginden olusan musteri defteri; not, etiket, takip",
@@ -106,6 +119,7 @@ MODULES = (
     Module(key="page", label="İşletme sayfası", kind="business", order=5,
            summary="isletme sayfasinin durumu, baglantisi; yayindan kaldirma",
            form_label="Sayfa", role_form_label="Sayfa", interactive=False,
+           faces=(Face("page.profile", "İşletme bilgisi", "ad, tur, konum (il/ilce), sunulanlar ve isletmenin yazdigi fiyatlar, calisma saatleri"),),
            actions=(Act("page.status", "sayfanin durumunu, baglantisini ve bekleyen isleri ozetler", say="Sayfam nasıl gidiyor?"),
                     Act("page.unpublish", "sayfayi yayindan kaldirir (sonra yeniden yayinlanabilir)", write=True))),
 )

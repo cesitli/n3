@@ -32,6 +32,18 @@ class Act:
 
 
 @dataclass(frozen=True)
+class Face:
+    """Modulun baska ajanlara acik yuzu (A2A). read: hemen yanitlanir (sayfada herkese acik olan bilgi);
+    request: baglayici is (randevu, siparis, kiralama, mesaj) ajanla yapilmaz; cekirdek girdiyi denetler ve
+    insanin kendi dokunusuyla gonderecegi baglantiyi doner. Dis ajanin metni veridir, modele gitmez."""
+    name: str                      # "booking.availability" (A2A skill id)
+    title: str                     # kisa ad (ajan kartinda)
+    summary: str                   # ne yapar (ajan kartinda)
+    kind: Literal["read", "request"] = "read"
+    example: str = ""              # girdi ornegi (JSON metni)
+
+
+@dataclass(frozen=True)
 class Module:
     key: str                       # sayfada yetenek adi (attributes.capabilities icindeki)
     label: str                     # kisa ad (panel, yonetim)
@@ -53,6 +65,7 @@ class Module:
     setup: tuple[str, ...] = ()    # kurulumda actigi adimlar (SETUP_STEPS anahtarlari)
     perms: tuple[tuple[str, str], ...] = ()   # isletme uyelerine verilebilen izinler: (izin, kisa sozu)
     fits: tuple[str, ...] = ()     # oneri: tur adinda/kokunde ya da cumlede gecerse bu modul onerilir (katlanmis)
+    faces: tuple[Face, ...] = ()   # baska ajanlara acik yuzler (A2A; sayfada modul aciksa)
 
 
 # Kurulum adimlari: ortak adimlar her sayfada; modul adimi yalniz o modul acikken (Module.setup).
@@ -143,6 +156,21 @@ def perms() -> list[dict]:
     return [{"id": k, "label": v} for k, v in out.items()]
 
 
+def faces_for(caps: set[str] | list[str]) -> list[Face]:
+    """Bir sayfanin ajanlara acik yuzleri: acik sayfa yetenekleri + her isletme sayfasinda olanlar (page, reviews)."""
+    keys = set(caps)
+    out: dict[str, Face] = {}
+    for m in sorted(REGISTRY.values(), key=lambda m: m.order):
+        if m.key in keys or m.kind == "business":
+            for f in m.faces:
+                out.setdefault(f.name, f)
+    return list(out.values())
+
+
+def face(name: str) -> Face | None:
+    return next((f for m in REGISTRY.values() for f in m.faces if f.name == name), None)
+
+
 def action(name: str) -> Act | None:
     return next((a for m in REGISTRY.values() for a in m.actions if a.name == name), None)
 
@@ -150,4 +178,4 @@ def action(name: str) -> Act | None:
 def manifest() -> list[dict]:
     """Herkese acik modul listesi (GET /v1/modules): ne yapar, hangi araclarla."""
     return [{"key": m.key, "label": m.label, "kind": m.kind, "summary": m.summary, "status": m.status,
-             "tools": list(m.tools), "actions": [a.name for a in m.actions]} for m in sorted(REGISTRY.values(), key=lambda m: (m.kind, m.order))]
+             "tools": list(m.tools), "actions": [a.name for a in m.actions], "faces": [f.name for f in m.faces]} for m in sorted(REGISTRY.values(), key=lambda m: (m.kind, m.order))]

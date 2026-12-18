@@ -165,6 +165,15 @@ Yönetici ayrı bir roldür; kullanıcı verisini varsayılan olarak görmez (`d
 5. Birim maliyet yalnız işletmenin yazdığıdır; model maliyet ya da fiyat tahmin etmez.
 6. Asistan: `stock.levels` (okuma), `stock.move` (yazma, onay kartıyla; kalem adı sayfada tek kaleme uymalı). `order.set_stock` sayıda sayım hareketi yazar.
 
+## 3k. Ajanlara açık yüz (A2A)
+
+1. Her modül başka ajanlara açtığı yüzleri kaydında bildirir (`Module.faces`; `app/modules`). Bir işletme sayfasının ajan kartı (`/a2a/is/<id>/.well-known/agent-card.json`, A2A protokol 0.3) sayfada açık modüllerin yüzlerinden üretilir; sabit liste yoktur. Platform kartı: `/.well-known/agent-card.json`.
+2. Yüz türleri: `read` (sayfada zaten herkese açık bilgi: işletme bilgisi, müsaitlik, ürünler ve stok, boş günler, yorumlar) hemen yanıtlanır; `request` (randevu, sipariş, kiralama, mesaj) bağlayıcı işi yapmaz: çekirdek girdiyi denetler (hizmet var mı, saat boş mu, adet yeter mi) ve insanın açıp kendisinin göndereceği sayfa bağlantısını döner (`needs_human`). Otomatik kabul yoktur.
+3. Uç: `POST /a2a/is/<id>`, JSON-RPC 2.0 `message/send`. Yalnız veri parçası işlenir (`{"kind": "data", "data": {"skill", "input"}}`); girdi sıkı şemayla doğrulanır, fazla alan reddedilir. Metin parçası işlenmez: dış ajanın metni modele gitmez, bu yolda model hiç çağrılmaz (dış içerik veridir).
+4. Boş olmayan saat/gün/adet hata değil sonuçtur (`unavailable`). Kimlik ve iletişim bilgisi hiçbir yüzde dönmez; fiyat yalnız işletmenin yazdığıdır.
+5. Yalnız bağlantıyla açılan (özel nitelikli rol) sayfaların kartı yoktur. Hız sınırı IP başına.
+6. Bağlantı açılınca sayfa sabit bir uyarı gösterir ("istek henüz gönderilmedi"); adresten gelen metin gösterilmez.
+
 ## 4. İki yüzlü kart
 
 Her niyetin bir **talep eden** ve bir **sağlayıcı** yüzü olabilir.

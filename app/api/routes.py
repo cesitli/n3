@@ -1,6 +1,7 @@
 """HTTP uclari (Dilim 1)."""
 from __future__ import annotations
 
+import json
 from datetime import date
 from typing import Annotated, Literal
 from uuid import UUID
@@ -9,7 +10,7 @@ import psycopg
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app import admin, crm, hrm, ratelimit, stock, workspace
+from app import a2a, admin, crm, hrm, ratelimit, stock, workspace
 from app import phone as otp
 from app.agent import booking, orders, reviews
 from app.agent.flow import FlowError, answer_card, pick_providers, quotes_card
@@ -857,6 +858,43 @@ async def supplier_archive(supplier_id: UUID, me: Me) -> dict:
             return await stock.archive_supplier(conn, me.owner_id, supplier_id)
     except FlowError as e:
         raise _flow_error(e) from e
+
+
+# --- Ajanlara acik yuz (A2A, plan adimi J) ------------------------------------
+A2A_MAX_BODY = 16_384
+
+
+@router.get("/.well-known/agent-card.json", include_in_schema=False)
+@router.get("/a2a")
+async def a2a_platform_card() -> dict:
+    """Platformun ajan karti: isletme sayfalarinin kartlarina nasil ulasilir."""
+    return a2a.platform_card()
+
+
+@router.get("/a2a/is/{listing_id}/.well-known/agent-card.json")
+async def a2a_card(listing_id: UUID, request: Request) -> dict:
+    """Isletme sayfasinin ajan karti (yetenekler sayfada acik modullerden). Oturum gerekmez."""
+    ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
+    try:
+        async with anon_tx() as conn:
+            return a2a.card(await a2a._listing(conn, listing_id))
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/a2a/is/{listing_id}")
+async def a2a_rpc(listing_id: UUID, request: Request) -> dict:
+    """JSON-RPC 2.0 message/send. Yalniz veri parcasi; baglayici is yapilmaz, insanin baglantisi doner."""
+    ratelimit.check("a2a", ratelimit.client_ip(request), get_settings().rate_link_per_min)
+    raw = await request.body()
+    if len(raw) > A2A_MAX_BODY:
+        return a2a._err(None, a2a.INVALID_REQUEST, "İstek çok büyük")
+    try:
+        body = json.loads(raw)
+    except ValueError:
+        return a2a._err(None, a2a.PARSE_ERROR, "JSON çözülemedi")
+    async with anon_tx() as conn:
+        return await a2a.handle(conn, listing_id, body)
 
 
 # --- Sikayet ve platform yonetimi (017) --------------------------------------
