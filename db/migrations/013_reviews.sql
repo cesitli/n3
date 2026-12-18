@@ -65,7 +65,7 @@ BEGIN
     SELECT owner_id, listing_id, ends_at INTO v_owner, v_listing, v_done FROM core.bookings
      WHERE id = p_id AND customer_id = v_me AND status = 'confirmed' AND ends_at < now();
   ELSIF p_source = 'order' THEN
-    SELECT owner_id, listing_id, decided_at INTO v_owner, v_listing, v_done FROM core.orders
+    SELECT owner_id, listing_id, decided_at INTO v_owner, v_listing, v_done FROM core.shop_orders
      WHERE id = p_id AND customer_id = v_me AND status = 'fulfilled';
   ELSE
     RAISE EXCEPTION 'gecersiz kaynak' USING ERRCODE = '22023';

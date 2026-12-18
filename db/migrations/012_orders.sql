@@ -8,6 +8,8 @@
 -- Bekleyen istek en çok 24 saat stok tutar (başkası o adedi alamaz). Ödeme ve adres taraflar arasında konuşulur;
 -- platform açık adres toplamaz, ödeme almaz.
 --
+-- Tablo adı core.shop_orders: core.orders 003'te anlaşma kaydıdır (alıcı-satıcı mutabakatı), bu değil.
+--
 -- Çalıştırma (005'ten sonra; tekrar çalıştırılabilir):
 --   sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/012_orders.sql
 -- =============================================================================
@@ -16,7 +18,7 @@ BEGIN;
 SET ROLE n3_admin;
 SET search_path = core, extensions, pg_catalog;
 
-CREATE TABLE IF NOT EXISTS core.orders (
+CREATE TABLE IF NOT EXISTS core.shop_orders (
   id                 uuid PRIMARY KEY DEFAULT uuidv7(),
   owner_id           uuid NOT NULL REFERENCES core.nodes(id) ON DELETE CASCADE,   -- işletme
   listing_id         uuid NOT NULL,
@@ -35,24 +37,24 @@ CREATE TABLE IF NOT EXISTS core.orders (
   CHECK (customer_id <> owner_id),
   FOREIGN KEY (listing_id, owner_id) REFERENCES core.nodes (id, owner_id) ON DELETE CASCADE
 );
-CREATE INDEX IF NOT EXISTS orders_listing_idx  ON core.orders (listing_id, status, hold_until);
-CREATE INDEX IF NOT EXISTS orders_owner_idx    ON core.orders (owner_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS orders_customer_idx ON core.orders (customer_id, created_at DESC);
-DROP TRIGGER IF EXISTS orders_touch ON core.orders;
-CREATE TRIGGER orders_touch BEFORE UPDATE ON core.orders FOR EACH ROW EXECUTE FUNCTION core.touch_updated_at();
+CREATE INDEX IF NOT EXISTS shop_orders_listing_idx  ON core.shop_orders (listing_id, status, hold_until);
+CREATE INDEX IF NOT EXISTS shop_orders_owner_idx    ON core.shop_orders (owner_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS shop_orders_customer_idx ON core.shop_orders (customer_id, created_at DESC);
+DROP TRIGGER IF EXISTS shop_orders_touch ON core.shop_orders;
+CREATE TRIGGER shop_orders_touch BEFORE UPDATE ON core.shop_orders FOR EACH ROW EXECUTE FUNCTION core.touch_updated_at();
 
-ALTER TABLE core.orders ENABLE ROW LEVEL SECURITY;
-ALTER TABLE core.orders FORCE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS orders_select ON core.orders;
-CREATE POLICY orders_select ON core.orders FOR SELECT TO n3_app, n3_worker
+ALTER TABLE core.shop_orders ENABLE ROW LEVEL SECURITY;
+ALTER TABLE core.shop_orders FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS shop_orders_select ON core.shop_orders;
+CREATE POLICY shop_orders_select ON core.shop_orders FOR SELECT TO n3_app, n3_worker
   USING (owner_id = (SELECT core.current_owner()) OR customer_id = (SELECT core.current_owner()));
-GRANT SELECT ON core.orders TO n3_app, n3_worker;
+GRANT SELECT ON core.shop_orders TO n3_app, n3_worker;
 
 -- Bekleyen (süresi dolmamış) isteklerin tuttuğu adet.
 CREATE OR REPLACE FUNCTION core.order_reserved(p_listing uuid, p_name text, p_except uuid DEFAULT NULL) RETURNS integer
 LANGUAGE sql STABLE AS $$
   SELECT coalesce(sum((i ->> 'qty')::int), 0)::int
-    FROM core.orders o, jsonb_array_elements(o.items) i
+    FROM core.shop_orders o, jsonb_array_elements(o.items) i
    WHERE o.listing_id = p_listing AND o.status = 'pending' AND o.hold_until > now()
      AND (p_except IS NULL OR o.id <> p_except) AND i ->> 'name' = p_name
 $$;
@@ -172,12 +174,12 @@ BEGIN
   END IF;
 
   -- Aynı kişi aynı sayfada en çok 2 bekleyen istek tutabilir (stok kapatma kötüye kullanımı)
-  IF (SELECT count(*) FROM core.orders o WHERE o.listing_id = l.id AND o.customer_id = v_me
+  IF (SELECT count(*) FROM core.shop_orders o WHERE o.listing_id = l.id AND o.customer_id = v_me
         AND o.status = 'pending' AND o.hold_until > now()) >= 2 THEN
     RAISE EXCEPTION 'bekleyen isteginiz var' USING ERRCODE = '54000';
   END IF;
 
-  INSERT INTO core.orders (owner_id, listing_id, customer_id, customer_intent_id, items, delivery, total_try,
+  INSERT INTO core.shop_orders (owner_id, listing_id, customer_id, customer_intent_id, items, delivery, total_try,
                            hold_until, contact)
   VALUES (l.owner_id, l.id, v_me, p_intent, v_items,
           jsonb_strip_nulls(jsonb_build_object('kind', p_delivery, 'fee_try', v_dlv -> 'fee_try')),
@@ -204,22 +206,22 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path = core, extensions, pg_catalog
 AS $$
 DECLARE
   v_me  uuid := core.current_owner();
-  o     core.orders%ROWTYPE;
+  o     core.shop_orders%ROWTYPE;
   v_new text := CASE WHEN p_accept THEN 'accepted' ELSE 'declined' END;
 BEGIN
-  SELECT * INTO o FROM core.orders WHERE id = p_order AND owner_id = v_me AND v_me IS NOT NULL;
+  SELECT * INTO o FROM core.shop_orders WHERE id = p_order AND owner_id = v_me AND v_me IS NOT NULL;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'siparis bulunamadi' USING ERRCODE = 'P0002';
   END IF;
   PERFORM 1 FROM core.nodes WHERE id = o.listing_id FOR UPDATE;
-  SELECT * INTO o FROM core.orders WHERE id = p_order FOR UPDATE;
+  SELECT * INTO o FROM core.shop_orders WHERE id = p_order FOR UPDATE;
   IF o.status <> 'pending' THEN
     RAISE EXCEPTION 'siparis bu durumda degistirilemez: %', o.status USING ERRCODE = '22023';
   END IF;
   IF p_accept THEN
     PERFORM core.order_stock_apply(o.listing_id, o.items, -1);
   END IF;
-  UPDATE core.orders SET status = v_new, decided_at = now() WHERE id = o.id;
+  UPDATE core.shop_orders SET status = v_new, decided_at = now() WHERE id = o.id;
   INSERT INTO core.events (owner_id, intent_id, actor_kind, actor_node_id, channel, direction, kind, payload)
   VALUES (o.customer_id,
           (SELECT id FROM core.intents WHERE id = o.customer_intent_id AND owner_id = o.customer_id),
@@ -236,22 +238,22 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path = core, extensions, pg_catalog
 AS $$
 DECLARE
   v_me    uuid := core.current_owner();
-  o       core.orders%ROWTYPE;
+  o       core.shop_orders%ROWTYPE;
   v_other uuid;
 BEGIN
-  SELECT * INTO o FROM core.orders WHERE id = p_order AND v_me IS NOT NULL AND v_me IN (owner_id, customer_id);
+  SELECT * INTO o FROM core.shop_orders WHERE id = p_order AND v_me IS NOT NULL AND v_me IN (owner_id, customer_id);
   IF NOT FOUND THEN
     RAISE EXCEPTION 'siparis bulunamadi' USING ERRCODE = 'P0002';
   END IF;
   PERFORM 1 FROM core.nodes WHERE id = o.listing_id FOR UPDATE;
-  SELECT * INTO o FROM core.orders WHERE id = p_order FOR UPDATE;
+  SELECT * INTO o FROM core.shop_orders WHERE id = p_order FOR UPDATE;
   IF o.status NOT IN ('pending', 'accepted') THEN
     RAISE EXCEPTION 'siparis iptal edilemez' USING ERRCODE = '22023';
   END IF;
   IF o.status = 'accepted' THEN
     PERFORM core.order_stock_apply(o.listing_id, o.items, 1);
   END IF;
-  UPDATE core.orders SET status = 'cancelled', decided_at = now() WHERE id = o.id;
+  UPDATE core.shop_orders SET status = 'cancelled', decided_at = now() WHERE id = o.id;
   v_other := CASE WHEN v_me = o.owner_id THEN o.customer_id ELSE o.owner_id END;
   INSERT INTO core.events (owner_id, actor_kind, actor_node_id, channel, direction, kind, payload)
   VALUES (v_other, 'user', v_me, 'platform', 'inbound', 'order_cancelled',
@@ -265,16 +267,16 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path = core, extensions, pg_catalog
 AS $$
 DECLARE
   v_me uuid := core.current_owner();
-  o    core.orders%ROWTYPE;
+  o    core.shop_orders%ROWTYPE;
 BEGIN
-  SELECT * INTO o FROM core.orders WHERE id = p_order AND owner_id = v_me AND v_me IS NOT NULL FOR UPDATE;
+  SELECT * INTO o FROM core.shop_orders WHERE id = p_order AND owner_id = v_me AND v_me IS NOT NULL FOR UPDATE;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'siparis bulunamadi' USING ERRCODE = 'P0002';
   END IF;
   IF o.status <> 'accepted' THEN
     RAISE EXCEPTION 'siparis bu durumda degistirilemez: %', o.status USING ERRCODE = '22023';
   END IF;
-  UPDATE core.orders SET status = 'fulfilled', decided_at = now() WHERE id = o.id;
+  UPDATE core.shop_orders SET status = 'fulfilled', decided_at = now() WHERE id = o.id;
   INSERT INTO core.events (owner_id, actor_kind, actor_node_id, channel, direction, kind, payload)
   VALUES (o.customer_id, 'user', v_me, 'platform', 'inbound', 'order_fulfilled', jsonb_build_object('order_id', o.id));
   RETURN 'fulfilled';

@@ -116,7 +116,7 @@ async def business_orders(conn: AsyncConnection, owner_id: UUID, listing_id: UUI
     try:
         async with conn.transaction():
             cur = await conn.execute(
-                """SELECT o.*, NULL AS business FROM core.orders o
+                """SELECT o.*, NULL AS business FROM core.shop_orders o
                     WHERE o.owner_id = %s AND (%s::uuid IS NULL OR o.listing_id = %s)
                       AND o.created_at > now() - interval '30 days'
                     ORDER BY (o.status = 'pending' AND o.hold_until > now()) DESC, (o.status = 'accepted') DESC,
@@ -132,7 +132,7 @@ async def my_orders(conn: AsyncConnection, owner_id: UUID, limit: int = 20) -> l
         async with conn.transaction():
             cur = await conn.execute(
                 """SELECT o.*, (SELECT n.name FROM core.nodes n WHERE n.id = o.listing_id) AS business
-                     FROM core.orders o
+                     FROM core.shop_orders o
                     WHERE o.customer_id = %s AND o.created_at > now() - interval '30 days'
                     ORDER BY o.created_at DESC LIMIT %s""", (owner_id, limit))
             return [_row(o, owner_id) for o in await cur.fetchall()]
