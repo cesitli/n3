@@ -28,7 +28,7 @@ async def _load_catalog() -> None:
     try:
         async with anon_tx() as conn:
             c = await catalog.refresh(conn)
-        _log.info("katalog: %s (%d is turu, %d isletme turu)", c.source, len(c.trades), len(c.types))
+        _log.info("katalog: %s (%d tür, %d işletme türü)", c.source, len(c.types), len(c.business))
     except Exception:  # noqa: BLE001  katalog okunamazsa son kopya (ya da tohum) ile devam
         _log.exception("katalog yuklenemedi")
 

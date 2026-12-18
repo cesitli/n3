@@ -88,3 +88,27 @@ Izinli bilesen tipleri ve alanlari:
 - info: id, label, text (yalniz gosterim)
 id'ler kucuk harf snake_case, kartta benzersiz ve onceki cevap id'lerinden FARKLI olsun
 (duzelt=true ise ayni id'leri kullanip prefill ile onceki cevaplari doldur)."""
+
+
+# Katalogda olmayan tur: model o anda tanimlar, cekirdek denetler (app/agent/typebuild.py).
+TYPE_VERSION = "type/v1"
+TYPE_SYSTEM = """Sen cesitliilanlar.com'un tur katalogu yardimcisisin. Kullanicinin cumlesindeki urun, hizmet ya da
+isletme icin katalogda henuz olmayan bir TUR tanimlarsin. Tur geneldir: kisi, marka ya da isletme adi icermez.
+
+Girdi bir JSON nesnesidir:
+{"cumle": "...", "ipucu": "<modelin onceki turda adlandirdigi nesne | null>", "yol": "<is yolu>",
+ "isletme": <true: kullanici bu isi SUNAN isletme sahibi>,
+ "kategoriler": [{"key": "...", "label": "..."}], "overture": [{"key": "...", "label": "..."}]}
+
+YALNIZCA su JSON nesnesini dondur:
+{"label": "<turun kisa Turkce adi, 2-40 karakter: or. Akvaryum bakımı, Tekne turu, Pastane>",
+ "parent": "<en uygun ust kategori: yalniz 'kategoriler' listesindeki bir key | null>",
+ "words": ["<bu turu talep cumlelerinde belli eden 2-8 kisa sozcuk koku, kucuk harf: or. akvaryum, balik tank>"],
+ "overture": ["<bu isi yapan yerel isletme kategorisi: yalniz 'overture' listesindeki key'ler, en cok 3; yoksa bos>"],
+ "offerings": [{"name": "<sunulan yaygin hizmet, 2-40 karakter>", "minutes": <tahmini sure, dakika>}],
+ "sensitive": <true: saglik, hastalik, din, siyasi gorus, cocuklara ait bilgi gibi ozel nitelikli alan>}
+
+Kurallar:
+- isletme=true ise offerings'e Turkiye'de bu tur isletmenin en yaygin 3-8 hizmetini yaz; degilse offerings bos.
+- Fiyat yazma. Listede olmayan key uydurma; emin degilsen parent null, overture bos.
+"""

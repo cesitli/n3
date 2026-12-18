@@ -28,9 +28,14 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from app.agent.flow import FlowError
 from app.agent.roles import display, resolve_role
+from app.agent.typebuild import build_type
+from app.agent.typebuild import use as use_type
 from app.cards.schema import _check_text
-from app.catalog import OTHER_TYPE, ServiceType, propose
+from app.catalog import KEY_RE, MINUTES, OTHER_TYPE, local_trade
 from app.catalog import current as current_catalog
+from app.catalog import fetch as fetch_type
+from app.catalog import get as get_type
+from app.catalog import path as type_path
 from app.config import get_settings
 from app.llm.redact import redact
 from app.places import areas as tr_areas
@@ -52,16 +57,12 @@ TERMS = [
 ]
 DAY_NAMES = ["Pzt", "Sal", "Çar", "Per", "Cum", "Cmt", "Paz"]
 DAY_LONG = ["Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi", "Pazar"]
-MINUTES = (10, 15, 20, 30, 40, 45, 60, 75, 90, 120, 150, 180, 240)
 
-# Isletme turu -> hazir hizmet listesi (ad, varsayilan sure dk) veritabanindadir (kind='service_type',
-# bkz. app/catalog.py). Kullanici secer, suresini degistirir, listede olmayani ekler. Saglik gibi ozel
-# nitelikli alanlar katalogda yer almaz (Anayasa 8.2). 'Diğer' secilip yayinlanan sayfalar yeni tur
-# ONERISI olarak kaydedilir; onaylanana kadar listede gorunmez.
-
-
-def types() -> dict[str, ServiceType]:
-    return current_catalog().types
+# Isletme turu ve hazir hizmet listesi katalogdadir (kind='type', capabilities: booking; bkz. app/catalog.py).
+# Kullanici secer, suresini degistirir, listede olmayani ekler. Cumleden tur cikmazsa model turu o anda kurar
+# (app/agent/typebuild.py) ve tur bu isletme icin hemen calisir. Saglik gibi ozel nitelikli alanlar tur
+# olarak acilmaz (Anayasa 8.2).
+OTHER_LABEL = "Diğer"
 
 
 # "randevu verecegim", "randevu vermek istiyorum", "musterilerime randevu", "salonum icin randevu sistemi"
@@ -83,11 +84,12 @@ def is_offer_booking(text: str) -> bool:
 
 
 def guess_type(text: str) -> str:
-    """Cumleden isletme turu: en uzun kok kazanir, esitlikte guess_rank ("berber salonu" -> berber)."""
+    """Cumleden isletme turu (katalogdan, model cagrilmaz): en uzun kok kazanir, esitlikte guess_rank
+    ("berber salonu" -> berber). Bulunamazsa 'diger'."""
     t = f" {fold(text)} "
     best, best_key = None, OTHER_TYPE
-    for st in types().values():
-        for stem in st.words:
+    for st in current_catalog().business:
+        for stem in st.business_words:
             if f" {stem}" in t:
                 score = (len(stem), -st.guess_rank)
                 if best is None or score > best:
@@ -171,8 +173,8 @@ class Setup(_M):
     @field_validator("business_type")
     @classmethod
     def _bt(cls, v: str) -> str:
-        if v not in types():
-            raise ValueError("işletme türü listede yok")
+        if v != OTHER_TYPE and not KEY_RE.match(v):
+            raise ValueError("işletme türü geçersiz")
         return v
 
     @field_validator("days")
@@ -223,22 +225,34 @@ class Setup(_M):
         return out
 
 
-def defaults(text: str, place: dict | None) -> dict:
-    """Bos form: isletme turu cumleden, hizmetler o turun en yaygin ilk ucu secili, Pzt-Cmt 09:00-19:00."""
+async def resolve_type(conn: AsyncConnection, owner_id: UUID, text: str) -> str:
+    """Isletme turu: once katalog (model cagrilmaz), uyan yoksa model turu o anda kurar."""
     bt = guess_type(text)
-    svc = types()[bt].services
-    picked = [{"name": n, "minutes": m} for n, m in svc[:1]]
-    if bt in ("kuafor", "berber") and re.search(r"sac kes", fold(text)):
-        picked = [{"name": "Saç kesimi", "minutes": 30}]
+    if bt == OTHER_TYPE and (t := await build_type(conn, owner_id, None, text, route=KIND, business=True)):
+        bt = t.key
+    return bt
+
+
+def defaults(text: str, place: dict | None, bt: str | None = None) -> dict:
+    """Bos form: isletme turu cumleden; cumlede gecen hizmet (yoksa turun ilk hizmeti) secili; Pzt-Cmt 09-19."""
+    bt = bt or guess_type(text)
+    t = get_type(bt)
+    svc = t.offerings if t else ()
+    said = [(n, m) for n, m in svc if fold(n) in fold(text)]
+    picked = [{"name": n, "minutes": m} for n, m in (said or svc)[:1]]
     return {"business_name": "", "business_type": bt, "services": picked, "days": [1, 2, 3, 4, 5, 6],
             "open": "09:00", "close": "19:00", "break": None, "step": 30, "capacity": 1,
             "horizon_days": 14, "min_notice": 60,
             "place": {k: v for k, v in (place or {}).items() if k in ("city", "district", "neighborhood") and v}}
 
 
-def catalog() -> list[dict]:
-    return [{"key": k, "label": v.label, "services": [{"name": n, "minutes": m} for n, m in v.services]}
-            for k, v in types().items()]
+def catalog(current_type: str | None = None) -> list[dict]:
+    """Formdaki isletme turleri: ortak liste + (listede yoksa) bu isletmenin turu + Diger."""
+    ts = list(current_catalog().business)
+    if (t := get_type(current_type)) and t not in ts:
+        ts.insert(0, t)
+    return [{"key": t.key, "label": t.label, "services": [{"name": n, "minutes": m} for n, m in t.offerings]}
+            for t in ts] + [{"key": OTHER_TYPE, "label": OTHER_LABEL, "services": []}]
 
 
 # ---------------------------------------------------------------------------
@@ -246,11 +260,11 @@ def catalog() -> list[dict]:
 # ---------------------------------------------------------------------------
 async def start(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None, text: str,
                 place: dict | None = None) -> dict:
-    """Randevu sayfasi isini acar (model cagrilmaz). Rol 'İşletme' olarak onerilir/eslesir."""
+    """Randevu sayfasi isini acar (tur katalogda yoksa tek model cagrisi). Rol 'İşletme' olarak onerilir/eslesir."""
     s = get_settings()
     r = await resolve_role(conn, owner_id, "İşletme", personal_edge=role_edge_id)
     cons = {"first_message": text, "route": KIND, "facts": {}, "answers": [], "round": 0, "sensitive_flag": False,
-            "booking_draft": defaults(text, place)}
+            "booking_draft": defaults(text, place, await resolve_type(conn, owner_id, text))}
     cur = await conn.execute(
         """INSERT INTO core.intents (owner_id, role_edge_id, kind, state, phase, goal_summary, constraints, ttl_expires_at)
            VALUES (%s,%s,%s,'awaiting_user',%s,%s,%s,%s) RETURNING *""",
@@ -270,7 +284,8 @@ async def convert(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> Non
         return
     c = dict(r["constraints"] or {})
     place = c.get("place") or _answer_place(c.get("answers", []))
-    c.update({"route": KIND, "booking_draft": defaults(c.get("first_message") or r["goal_summary"], place),
+    first = c.get("first_message") or r["goal_summary"]
+    c.update({"route": KIND, "booking_draft": defaults(first, place, await resolve_type(conn, owner_id, first)),
               "converted_from": r["kind"]})
     c.pop("current_card_id", None)
     from app.agent.match import archive_for_intent
@@ -342,7 +357,7 @@ async def owner_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> 
     return {
         "setup": c.get("booking") or c.get("booking_draft") or defaults(c.get("first_message", ""), None),
         "saved": bool(c.get("booking")),
-        "catalog": catalog(), "days": DAY_NAMES, "minutes": list(MINUTES),
+        "catalog": catalog((c.get("booking") or c.get("booking_draft") or {}).get("business_type")), "days": DAY_NAMES, "minutes": list(MINUTES),
         "published": live is not None,
         "url": share_url(live["id"]) if live else None,
         "listing_id": str(live["id"]) if live else None,
@@ -362,6 +377,8 @@ async def save(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, setup: Se
         raise FlowError("bu iş bir randevu sayfası değil", 409)
     if r["role_sensitive"]:
         raise FlowError("Bu rol özel nitelikli olduğu için randevu sayfası yayınlanamaz.", 409)
+    if setup.business_type != OTHER_TYPE and not await fetch_type(conn, setup.business_type):
+        raise FlowError("işletme türü bulunamadı", 422)
     c = dict(r["constraints"] or {})
     cfg = {**setup.config(), "business_name": setup.business_name, "place": setup.place.model_dump(exclude_none=True)}
     c["booking"] = cfg
@@ -399,11 +416,8 @@ async def save(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, setup: Se
         await _event(conn, owner_id, intent_id, "booking_page_published",
                      {"listing_id": str(lid), "services": len(setup.services)})
         out.update({"published": True, "url": share_url(lid), "listing_id": str(lid)})
-        if setup.business_type == OTHER_TYPE:
-            # Listede olmayan isletme turu: yeni tur ONERISI (gizli; yonetici onaylayana kadar listede yok)
-            await propose(conn, "service_type", setup.services[0].name, f"listing:{lid}", {
-                "text": redact(str(c.get("first_message") or ""))[:160],
-                "services": [{"name": s.name, "minutes": s.minutes} for s in setup.services]})
+        if setup.business_type != OTHER_TYPE:
+            await use_type(conn, setup.business_type)   # farkli isletmeler kullandikca ortak listeye gecer
     await conn.execute(
         "UPDATE core.intents SET constraints = %s, phase = %s, state = %s WHERE id = %s",
         (Jsonb(c), PHASE_LIVE if out["published"] else PHASE_SETUP,
@@ -412,7 +426,8 @@ async def save(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, setup: Se
 
 
 def _listing_attrs(setup: Setup, r: dict, live: dict | None) -> dict:
-    t = types().get(setup.business_type) or types()[OTHER_TYPE]
+    t = get_type(setup.business_type)
+    trade = local_trade(setup.business_type)
     until = ((live or {}).get("attributes") or {}).get("expires_at") or (
         datetime.now(timezone.utc) + timedelta(days=LIVE_DAYS)).isoformat()
     p = setup.place
@@ -427,8 +442,9 @@ def _listing_attrs(setup: Setup, r: dict, live: dict | None) -> dict:
     return {
         "title": setup.business_name, "side": "supply", "kind": KIND,
         "role_label": display(r["role_name"] or "personal", r["role_label"]),
-        "topic": " ".join([t.label.lower(), *[s.name.lower() for s in setup.services]])[:120],
-        "fields": fields, "expires_at": until, "v": 1, "trade": t.trade, "type_label": t.label,
+        "topic": " ".join([(t.label if t else "").lower(), *[s.name.lower() for s in setup.services]])[:120],
+        "fields": fields, "expires_at": until, "v": 1, "trade": trade.key if trade else None, "type_label": t.label if t else OTHER_LABEL,
+        "type": setup.business_type, "type_path": type_path(setup.business_type),
         "place": p.model_dump(exclude_none=True), "booking": setup.config(),
     }
 
@@ -641,13 +657,12 @@ async def my_bookings(conn: AsyncConnection, owner_id: UUID, limit: int = 20) ->
 async def pages_for_intent(conn: AsyncConnection, owner_id: UUID, r: dict, limit: int = 5) -> list[dict]:
     """Musterinin isine uyan yayindaki randevu sayfalari: ayni is turu, once ayni ilce, sonra ayni il.
     Kullanicinin kendi sayfasi da 'own' isaretiyle (en sonda) gelir."""
-    from app.places.search import intent_text
-    from app.places.trades import trade_for
+    from app.places.search import intent_type
 
     c = r.get("constraints") or {}
     if r.get("kind") == KIND or c.get("sensitive_flag"):
         return []
-    trade = trade_for(intent_text(r), c.get("route") or r.get("kind"))
+    trade = await intent_type(conn, r)
     if not trade:
         return []
     place = c.get("place") or _answer_place(c.get("answers", [])) or {}
@@ -655,7 +670,7 @@ async def pages_for_intent(conn: AsyncConnection, owner_id: UUID, r: dict, limit
     cur = await conn.execute(
         """SELECT id, name, attributes, city, district, owner_id = %(me)s AS own FROM core.nodes
             WHERE kind = 'listing' AND visibility = 'public' AND status = 'active'
-              AND jsonb_typeof(attributes -> 'booking') = 'object' AND attributes ->> 'trade' = %(trade)s
+              AND jsonb_typeof(attributes -> 'booking') = 'object' AND (attributes ->> 'trade' = %(trade)s OR attributes -> 'type_path' ? %(trade)s)
               AND (attributes ->> 'expires_at')::timestamptz > now()
               AND (%(city)s::text IS NULL OR city = %(city)s)
             ORDER BY (owner_id = %(me)s), (district IS NOT DISTINCT FROM %(district)s) DESC, updated_at DESC

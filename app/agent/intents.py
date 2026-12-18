@@ -22,6 +22,8 @@ from app.agent.local_cards import LOCAL_REPLY, local_draft
 from app.agent.memory import place_from, recall
 from app.agent.roles import model_safe_role_labels, resolve_role
 from app.agent.split import is_multi, sensitive_category, single_pending, split_message
+from app.agent.typebuild import build_type
+from app.agent.typebuild import use as use_type
 from app.cards import core_cards
 from app.cards.schema import CardEnvelope, ModelCardDraft, Provenance, _check_text
 from app.cards.validate import (
@@ -30,7 +32,7 @@ from app.cards.validate import (
     fallback_draft,
     parse_model_draft,
 )
-from app.catalog import SERVICE_ROUTES, propose
+from app.catalog import SERVICE_ROUTES
 from app.config import get_settings
 from app.llm.client import call_json, get_provider
 from app.llm.redact import has_sensitive, redact
@@ -214,18 +216,21 @@ def needs_place(kind: str, answers: list[dict]) -> bool:
 # ---------------------------------------------------------------------------
 # Ilerletme: modelin onerisine gore sonraki kart (cekirdek karar verir)
 # ---------------------------------------------------------------------------
-async def _propose_trade(conn: AsyncConnection, intent_id: UUID, kind: str, c: dict, goal: str) -> None:
-    """Hizmet isinde katalogdaki hicbir is turu tutmadiysa modelin adlandirdigi nesne yeni is turu
-    ONERISI olarak kaydedilir (gizli, 'proposed'). Onaylanana kadar hicbir akista kullanilmaz."""
+async def _ensure_type(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, kind: str, c: dict,
+                       goal: str) -> None:
+    """Isin turu (constraints.type). Katalogda uyan tur varsa o (model cagrilmaz); yoksa modelin adlandirdigi
+    nesneden tur o anda kurulur ve bu iste hemen kullanilir (yerel isletme, randevu sayfasi eslesmesi)."""
     m = c.get("matrix") or {}
-    label = m.get("object")
-    if kind not in SERVICE_ROUTES or c.get("sensitive_flag") or not label:
+    if kind not in SERVICE_ROUTES or c.get("sensitive_flag") or c.get("type"):
         return
-    text = " ".join(str(x) for x in (c.get("first_message"), goal, label, m.get("need")) if x)
-    if trade_for(text, kind):
-        return
-    await propose(conn, "trade", label, f"intent:{intent_id}",
-                  {k: redact(str(m[k]))[:80] for k in ("object", "action", "need") if m.get(k)} | {"route": kind})
+    text = " ".join(str(x) for x in (c.get("first_message"), goal, m.get("object"), m.get("need")) if x)
+    t = trade_for(text, kind)
+    if t:
+        await use_type(conn, t.key)
+    elif m.get("object"):
+        t = await build_type(conn, owner_id, intent_id, text, hint=str(m["object"]), route=kind)
+    if t:
+        c["type"] = t.key
 
 
 async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None, intent: dict,
@@ -250,7 +255,7 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
         m = {k: getattr(turn.out, k) for k in ("object", "action", "need") if getattr(turn.out, k)}
         if m:
             c["matrix"] = {**c.get("matrix", {}), **m}
-            await _propose_trade(conn, intent_id, kind, c, goal)
+            await _ensure_type(conn, owner_id, intent_id, kind, c, goal)
         # Yalniz tek cumleyle acilan islerde (coklu mesajdan doganlarin rolu zaten belirlendi)
         if turn.out.role and not c.get("source_text") and intent.get("role_edge_id") == role_edge_id:
             # Rol sabit degil: model adlandirir, cekirdek eslestirir veya 'proposed' acar

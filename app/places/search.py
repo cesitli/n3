@@ -12,6 +12,8 @@ from uuid import UUID
 from psycopg import AsyncConnection, errors
 
 from app.catalog import current as catalog
+from app.catalog import fetch as fetch_type
+from app.catalog import local_trade
 from app.places.tr import IL, IL_BY_FOLD, fold
 from app.places.trades import Trade, by_key, name_has, trade_for
 
@@ -157,7 +159,7 @@ def _item(r: dict, trade: Trade, asked: set[str]) -> dict:
     direct = bool(set(r["cats"] or []) & set(trade.cats))
     return {
         "node_id": str(r["id"]), "name": r["name"], "city": r["city"], "district": r["district"],
-        "label": trade.label if direct else catalog().cat_labels.get(r["category"], trade.label),
+        "label": trade.local_label if direct else catalog().cat_labels.get(r["category"], trade.local_label),
         "reach": "whatsapp" if r["mobile"] else "phone" if r["phone"] else None,
         "asked": str(r["id"]) in asked,
     }
@@ -188,18 +190,28 @@ async def asked_places(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -
     return {r["pid"] for r in await cur.fetchall()}
 
 
+async def intent_type(conn: AsyncConnection, r: dict) -> Trade | None:
+    """Isin turu: modelin kurdugu/secilen tur (constraints.type), eski isler icin constraints.trade,
+    yoksa talep metninden katalogdaki tur."""
+    c = r.get("constraints") or {}
+    for key in (c.get("type"), c.get("trade")):
+        if key and (t := by_key(key) or await fetch_type(conn, key)):
+            return t
+    return trade_for(intent_text(r), c.get("route") or r.get("kind"))
+
+
 async def local_for_intent(conn: AsyncConnection, owner_id: UUID, r: dict) -> dict | None:
     """'Platformda uygun kisiler' blogunun yerel isletme kismi. Is turu bulunamazsa None."""
     c = r.get("constraints") or {}
     if c.get("sensitive_flag"):
         return None
-    route = c.get("route") or r.get("kind")
-    trade = by_key(c.get("trade")) or trade_for(intent_text(r), route)
+    t = await intent_type(conn, r)
+    trade = local_trade(t.key) if t else None
     known = await areas(conn)
     if not trade or not known:
         return None
     place = c.get("place") or answered_place(c.get("answers", []), known) or resolve_place(intent_text(r), known)
-    base = {"trade": trade.label, "trade_key": trade.key, "source": ATTRIBUTION}
+    base = {"trade": trade.local_label, "trade_key": trade.key, "source": ATTRIBUTION}
     if not place:
         return {**base, "needs_place": True, "place": None, "items": []}
     asked = await asked_places(conn, owner_id, r["id"])

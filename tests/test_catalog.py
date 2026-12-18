@@ -1,12 +1,13 @@
-"""Platform katalogu: tohum dosyasi, veritabani satirlarindan kurma, oneriler (veritabani gerekmez)."""
+"""Tur katalogu: tohum, veritabani satirlarindan kurma, ust kategoriler, modelin kurdugu tur (veritabani gerekmez)."""
 import json
 
 import pytest
 
 from app import catalog
 from app.agent.booking import catalog as booking_catalog
-from app.agent.booking import guess_type
+from app.agent.booking import defaults, guess_type
 from app.agent.journeys import ROUTES, journey_for, kind_label
+from app.agent.typebuild import TypeOut, attrs_from
 from app.places.trades import by_key, trade_for
 
 
@@ -24,42 +25,75 @@ def _seed_rows():
 def test_seed_is_complete():
     c = catalog.load_seed()
     assert set(ROUTES) <= set(c.journeys)
-    assert catalog.OTHER_TYPE in c.types and list(c.types)[-1] == catalog.OTHER_TYPE
     assert "painting" in c.all_categories and c.cat_labels["plumbing"] == "tesisatçı"
-    assert all(t.trade is None or t.trade in c.by_key for t in c.types.values())
+    assert all(p in c.types for t in c.types.values() for p in t.parents)          # ust kategoriler var
+    assert [t.key for t in c.business][:2] == ["kuafor", "berber"]
+    assert all(t.offerings for t in c.business)
+
+
+def test_parents_and_local_trade():
+    assert catalog.path("berber") == ["berber", "kuafor", "kisisel_bakim"]
+    assert catalog.local_trade("berber").key == "kuafor"                # Overture kategorisi ustte
+    assert catalog.local_trade("kisisel_bakim") is None
+    assert by_key("kuafor").local_label == "kuaför / berber" and by_key("kuafor").label == "Kuaför"
 
 
 def test_db_catalog_adds_new_types_without_code():
     rows = _seed_rows()
-    rows["trade"].append(("akvaryum", {"label": "akvaryumcu", "words": ["akvaryum"], "cats": ["pet_store"]}))
-    rows["service_type"].insert(0, ("yoga", {"label": "Yoga stüdyosu", "trade": None, "words": ["yoga studyo"],
-                                             "services": [{"name": "Grup dersi", "minutes": 60}]}))
+    rows["type"].append(("akvaryum", {"label": "Akvaryum bakımı", "parents": ["evcil_hayvan"], "words": ["akvaryum"],
+                                      "overture": {"cats": ["pet_store"]}, "tier": "shared"}))
+    rows["type"].append(("yoga", {"label": "Yoga stüdyosu", "parents": ["spor_yasam"], "business_words": ["yoga", "yoga studyo"],
+                                  "offerings": [{"name": "Grup dersi", "minutes": 60}], "capabilities": ["booking"],
+                                  "business_order": -1, "tier": "shared"}))
     catalog.set_current(catalog.build(rows, "db"))
     assert trade_for("Akvaryumum için bakım lazım", "get_service").key == "akvaryum"
     assert guess_type("Yoga stüdyom için randevu vereceğim") == "yoga"
     keys = [t["key"] for t in booking_catalog()]
     assert keys[0] == "yoga" and keys[-1] == "diger"
+    assert defaults("Yoga dersleri için randevu", None, "yoga")["services"] == [{"name": "Grup dersi", "minutes": 60}]
+
+
+def test_emerging_type_is_usable_for_its_owner():
+    t = catalog.remember(catalog.make_type("tekne_turu", {"label": "Tekne turu", "parents": ["etkinlik"],
+                                                           "offerings": [{"name": "Gün batımı turu", "minutes": 120}],
+                                                           "capabilities": ["booking"], "tier": "emerging"}))
+    assert catalog.get("tekne_turu") is t
+    assert "tekne_turu" not in [x.key for x in catalog.current().business]   # ortak listede degil
+    assert booking_catalog("tekne_turu")[0]["key"] == "tekne_turu"  # ama kendi formunda var
 
 
 def test_bad_rows_are_skipped_and_journeys_fall_back():
     rows = _seed_rows()
-    rows["trade"].append(("bozuk", {"label": "bozuk"}))          # words/cats yok
+    rows["type"].append(("Bozuk Anahtar", {"label": "bozuk"}))
+    rows["type"].append(("bos", {}))
     rows["journey"] = [("rent", {"label": "Kiralama"})]          # eksik metin
-    rows["service_type"] = [r for r in rows["service_type"] if r[0] != "diger"]
     catalog.set_current(catalog.build(rows, "db", fallback=catalog.load_seed()))
-    assert by_key("bozuk") is None
+    assert by_key("bos") is None
     assert journey_for("rent").confirm_label.startswith("Bu bilgilerle kiralama")
-    assert "diger" in catalog.current().types
     assert kind_label("sell_asset") == "Satış" and kind_label("offer_booking") == "Randevu sayfası"
     assert kind_label("yok") == "Genel"
 
 
-def test_journey_text_comes_from_catalog():
-    rows = _seed_rows()
-    rows["journey"] = [(k, {**a, "wa_text": "deneme metni"} if k == "buy" else a) for k, a in rows["journey"]]
-    catalog.set_current(catalog.build(rows, "db"))
-    assert journey_for("buy").wa_text == "deneme metni"
-    assert journey_for(None).key == "get_service"
+def test_guess_type_and_defaults():
+    assert guess_type("Berber salonum için randevu") == "berber"
+    assert guess_type("Kuaför salonum") == "kuafor"
+    assert guess_type("Pastanem için sipariş") == "diger"
+    assert defaults("saç kesimi için randevu vereceğim", None)["services"] == [{"name": "Saç kesimi", "minutes": 30}]
+
+
+def test_model_type_is_checked_by_core():
+    out = TypeOut.model_validate({
+        "label": "Akvaryum bakımı", "parent": "evcil_hayvan", "words": ["akvaryum", "balık tankı"],
+        "overture": ["pet_groomer", "uydurma_kategori"], "offerings": [{"name": "Cam temizliği", "minutes": 50}]})
+    a = attrs_from(out, hint="akvaryum", business=True)
+    assert a["parents"] == ["evcil_hayvan"]
+    assert a["overture"] == {"cats": ["pet_groomer"]}                  # olmayan kategori atildi
+    assert a["offerings"] == [{"name": "Cam temizliği", "minutes": 45}]  # sure listedeki degere yuvarlandi
+    assert "akvaryum bakimi" in a["words"] and a["capabilities"] == ["booking"]
+    out2 = TypeOut.model_validate({"label": "Tekne", "parent": "uydurma", "offerings": [{"name": "Tur", "minutes": 60}]})
+    a2 = attrs_from(out2, hint=None, business=False)
+    assert "parents" not in a2 and "offerings" not in a2
+    assert attrs_from(TypeOut.model_validate({"label": "Diyaliz", "sensitive": True}), hint=None, business=False) is None
 
 
 @pytest.mark.parametrize(("text", "key"), [
