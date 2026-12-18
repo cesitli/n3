@@ -169,6 +169,11 @@ Her araç: kimlik, eylem seviyesi (Anayasa 3), girdi şeması, çıktı, limit. 
 | `confirm_booking` | L3 | tutma, kullanıcı onayı | kesinleşmiş kayıt | OTP doğrulanmış kullanıcı |
 | `decline_booking` | L1 | tutma | işletmenin reddi; saat boşa çıkar | yalnız sayfa sahibi |
 | `cancel_booking` | L1 | randevu | gelecekteki randevunun iptali | iki taraf da; karşı tarafa olay düşer |
+| `create_order` | L2 | sayfa, kalem + adet, teslim şekli, iletişim | sipariş isteği; adet en çok 24 saat tutulur | stok ve fiyatı çekirdek sayfanın listesinden denetler; ödeme/adres platform dışı |
+| `accept_order` | L3 | sipariş isteği | onaylı sipariş; adet stoktan düşer | yalnız sayfa sahibi, açık onay |
+| `decline_order` | L1 | sipariş isteği | ret; adet boşa çıkar | yalnız sayfa sahibi |
+| `fulfill_order` | L1 | onaylı sipariş | teslim edildi | yalnız sayfa sahibi |
+| `cancel_order` | L1 | sipariş | iptal; onaylıysa adet stoğa döner | iki taraf da; karşı tarafa olay düşer |
 | `publish_listing` | L3 | ilan taslağı | yayınlanmış ilan | doğrulanmış kullanıcı, ücret kuralı |
 | `charge_credit` | L3 | kalem, tutar | `spend` defter kaydı | model önerir, çekirdek düşer |
 | `start_guest_session` | sistem | - | misafir kimliği | Anayasa 15.1 |

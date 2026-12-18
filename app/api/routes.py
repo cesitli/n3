@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app import ratelimit
-from app.agent import booking
+from app.agent import booking, orders
 from app.agent.flow import FlowError, answer_card, pick_providers, quotes_card
 from app.agent.intents import chat_turn, renew_card
 from app.agent.jobs import close_job, job_detail, list_jobs, restore_job
@@ -574,7 +574,55 @@ async def booking_cancel(booking_id: UUID, me: Me) -> dict:
 async def bookings_mine(me: Me) -> dict:
     async with owner_tx(me.owner_id) as conn:
         return {"bookings": await booking.my_bookings(conn, me.owner_id),
-                "requests": await booking.business_bookings(conn, me.owner_id, None)}
+                "requests": await booking.business_bookings(conn, me.owner_id, None),
+                "orders": await orders.my_orders(conn, me.owner_id)}
+
+
+# --- Siparis istegi (012) ----------------------------------------------------
+class OrderItemBody(_In):
+    name: Annotated[str, Field(min_length=1, max_length=80)]
+    qty: Annotated[int, Field(ge=1, le=999)]
+
+
+class OrderBody(_In):
+    items: Annotated[list[OrderItemBody], Field(min_length=1, max_length=20)]
+    delivery: Literal["pickup", "delivery", "cargo"]
+    name: Annotated[str, Field(min_length=2, max_length=60)]
+    phone: Annotated[str, Field(min_length=7, max_length=24)]
+    note: Annotated[str, Field(max_length=280)] = ""
+    intent_id: UUID | None = None
+    consent: Literal[True]
+
+
+@router.post("/v1/listings/{listing_id}/order")
+async def order_request(listing_id: UUID, body: OrderBody, me: Me) -> dict:
+    """Siparis istegi: ad ve numara yalniz isletmeye gider; isletme onaylayana kadar adet tutulur."""
+    ratelimit.check("link", str(me.owner_id), get_settings().rate_link_per_min)
+    try:
+        phone = normalize_tr_mobile(body.phone)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await orders.request(conn, me.owner_id, verified=me.verified, listing_id=listing_id,
+                                        items=[i.model_dump() for i in body.items], delivery=body.delivery,
+                                        name=body.name, phone_e164=phone, note=body.note, intent_id=body.intent_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+class OrderActIn(_In):
+    action: Literal["accept", "decline", "fulfill", "cancel"]
+
+
+@router.post("/v1/orders/{order_id}")
+async def order_act(order_id: UUID, body: OrderActIn, me: Me) -> dict:
+    """Isletme: onayla (L3) / reddet / teslim edildi; iki taraf: iptal."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await orders.act(conn, me.owner_id, order_id, body.action, verified=me.verified)
+    except FlowError as e:
+        raise _flow_error(e) from e
 
 
 # --- Yayindaki kayit: herkese acik yuz (/is/<id>) ------------------------------
