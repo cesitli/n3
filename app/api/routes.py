@@ -712,6 +712,14 @@ async def _listing(listing_id: UUID, viewer: Principal | None) -> dict | None:
         return await public_listing(conn, listing_id)
 
 
+@router.get("/v1/modules")
+async def modules_list() -> dict:
+    """Kayitli moduller: ne yapar, kimin icin, hangi araclarla (oturum gerekmez; veri icermez)."""
+    from app import modules
+
+    return {"modules": modules.manifest()}
+
+
 @router.get("/v1/listings/{listing_id}")
 async def listing_public(listing_id: UUID, request: Request) -> dict:
     """Yayindaki kayit (oturum gerekmez). Kimlik/iletisim yok; yalniz sahibinin onayladigi alanlar."""

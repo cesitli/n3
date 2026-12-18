@@ -91,6 +91,12 @@ Kurallar:
 3. Yetenekler modüldür (`modules.py`): yeni bir yetenek kendi bloklarını üretir; tarayıcıya yeni blok tipi gerekmedikçe kod eklenmez.
 4. Blok verisi yalnız herkese açık alanları taşır (kimlik ve iletişim yok).
 
+## 3c. Modül kaydı
+
+Her iş alanı tek bir kayıtla tanımlanır (`app/modules/registry.py`): anahtar, ad, tür (`page` sayfa yeteneği · `business` işletme aracı · `personal` · `admin`), tek satır tanım, formdaki seçeneğin sözleri (işletme ve rol sayfası için ayrı), asistana örnek cümleler, sahibi olduğu araçlar (§8), gerektirdiği migration'lar ve sayfada ürettiği bloklar (§3b).
+
+Bu kayıttan üretilir, başka yerde sabit liste tutulmaz: sayfa yetenekleri (`Setup.capabilities`), kurulum formundaki "ne yapabilsin?" seçenekleri, model istemindeki yetenek tanımları ve modelin önerisinin süzgeci, kayıt sayfasındaki bloklar. `GET /v1/modules` kayıtlı modülleri (veri içermeden) listeler. Bir modülün bildirdiği her araç kayıtlı olmalıdır (test denetler).
+
 ## 4. İki yüzlü kart
 
 Her niyetin bir **talep eden** ve bir **sağlayıcı** yüzü olabilir.

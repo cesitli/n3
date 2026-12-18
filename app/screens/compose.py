@@ -12,12 +12,11 @@ import logging
 
 from pydantic import TypeAdapter, ValidationError
 
-from app.screens import modules
+from app import modules
 from app.screens.blocks import Block, Screen
 
 log = logging.getLogger(__name__)
 _BLOCK = TypeAdapter(Block)
-_LAST = ("quote",)   # mesaj her zaman sona yakin
 
 
 def _valid(raw: list[dict]) -> list:
@@ -69,12 +68,12 @@ def _business(x: dict, biz: dict, own: bool) -> Screen:
         {"type": "notice", "id": "price_note", "emphasis": "quiet",
          "text": "Fiyatları sayfanın sahibi kendisi yazdı. İstekleri o yanıtlar."},
     ]
-    caps = [c for c in biz.get("capabilities", []) if modules.get(c)]
-    caps = [c for c in caps if c not in _LAST] + [c for c in caps if c in _LAST]
+    mods = [m for c in biz.get("capabilities", []) if (m := modules.get(c)) and m.public]
+    mods = [m for m in mods if not m.last] + [m for m in mods if m.last]   # mesaj her zaman sona yakin
     acts: list[dict] = []
     if not own:
-        for c in caps:
-            acts += modules.get(c).public(x)
+        for m in mods:
+            acts += m.public(x)
         for b in acts:   # ilk yapilabilecek one cikar; mesaj tek basinaysa o
             b["emphasis"] = "primary"
             break

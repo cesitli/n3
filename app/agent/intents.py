@@ -17,6 +17,7 @@ from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
+from app import modules
 from app.agent import options, prompts
 from app.agent.journeys import CHAT_ONLY, KINDS, LOCAL_KINDS, OFFER_BOOKING, journey_for
 from app.agent.local_cards import LOCAL_REPLY, local_draft
@@ -79,7 +80,7 @@ class OfferOut(BaseModel):
     @field_validator("capabilities")
     @classmethod
     def _caps(cls, v: list[str]) -> list[str]:
-        return [c for c in dict.fromkeys(v) if c in ("booking", "order", "quote", "rental")]
+        return [c for c in dict.fromkeys(v) if c in modules.page_keys()]
 
     @field_validator("items")
     @classmethod

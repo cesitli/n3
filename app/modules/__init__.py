@@ -1,0 +1,79 @@
+"""Moduller: her is alani tek bir kayitla tanimlanir (bkz. N3 dinamik arayuz ve modul plani).
+
+Bir modul sunlari bildirir: adi ve kisa tanimi, kimin icin oldugu (sayfa yetenegi, isletme araci, kisisel,
+yonetim), formdaki secenegin sozleri, asistana tanitim (hangi cumlelerde devreye girer), sahibi oldugu araclar
+ve herkese acik sayfada urettigi bloklar. Yetenek listesi, kurulum formundaki secenekler, model istemindeki
+yetenek tanimlari ve sayfa bloklari bu kayittan uretilir; yeni bir modul eklemek icin baska yere sabit
+liste yazilmaz.
+
+Modul kodu ekran katmanina bagli degildir: bloklar duz sozluk olarak uretilir, ekran katmani dogrular.
+"""
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Literal
+
+# listing: match.public_listing ciktisi -> blok sozlukleri (app/screens/blocks.py semasinda)
+PublicBlocks = Callable[[dict], list[dict]]
+Kind = Literal["page", "business", "personal", "admin"]
+Status = Literal["stable", "beta"]
+
+
+@dataclass(frozen=True)
+class Module:
+    key: str                       # sayfada yetenek adi (attributes.capabilities icindeki)
+    label: str                     # kisa ad (panel, yonetim)
+    kind: Kind                     # page: isletme/rol sayfasinin yetenegi
+    summary: str                   # tek satir tanim (asistan ve yonetim icin)
+    form_label: str                # kurulum formundaki secenek ("Randevu alınsın")
+    role_form_label: str           # rol sayfasinda ("Görüşme randevusu isteyebilsin")
+    help: str = ""                 # formda secenegin altindaki kisa aciklama
+    examples: tuple[str, ...] = ()  # asistana: bu modulu isteyen isletme cumleleri
+    tools: tuple[str, ...] = ()    # sahibi oldugu araclar (Sozlesmeler 8)
+    migrations: tuple[str, ...] = ()
+    public: PublicBlocks | None = None   # kayit sayfasinda urettigi bloklar
+    interactive: bool = True       # musteriye bir sey yaptiran blok mu
+    last: bool = False             # sayfada yapilabileceklerin sonunda dursun (mesaj)
+    status: Status = "stable"
+    order: int = 100               # varsayilan sira (formda ve sayfada)
+    aliases: tuple[str, ...] = field(default=())
+
+
+from app.modules.registry import (
+    REGISTRY,
+)
+
+
+def get(key: str | None) -> Module | None:
+    return REGISTRY.get(key or "")
+
+
+def page_modules() -> list[Module]:
+    """Isletme/rol sayfasinda acilabilen yetenekler (formdaki secenekler), siralariyla."""
+    return sorted((m for m in REGISTRY.values() if m.kind == "page"), key=lambda m: m.order)
+
+
+def page_keys() -> tuple[str, ...]:
+    return tuple(m.key for m in page_modules())
+
+
+def form_options(*, role: bool) -> list[dict]:
+    """Kurulum formunun "ne yapabilsin?" secenekleri (tarayici bu listeyi cizer)."""
+    return [{"id": m.key, "label": m.role_form_label if role else m.form_label, **({"help": m.help} if m.help else {})}
+            for m in page_modules()]
+
+
+def prompt_lines() -> str:
+    """Model istemindeki yetenek tanimlari: "key" (tanim; ornek cumleler)."""
+    out = []
+    for m in page_modules():
+        ex = "; ".join(f'"{e}"' for e in m.examples[:2])
+        out.append(f'"{m.key}" ({m.summary}' + (f"; or. {ex}" if ex else "") + ")")
+    return " | ".join(out)
+
+
+def manifest() -> list[dict]:
+    """Herkese acik modul listesi (GET /v1/modules): ne yapar, hangi araclarla."""
+    return [{"key": m.key, "label": m.label, "kind": m.kind, "summary": m.summary, "status": m.status,
+             "tools": list(m.tools)} for m in sorted(REGISTRY.values(), key=lambda m: (m.kind, m.order))]
