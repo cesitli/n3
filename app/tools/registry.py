@@ -33,6 +33,10 @@ class ToolDenied(Exception):
     pass
 
 
+class PhoneRequired(ToolDenied):
+    """L2+ adim, telefonu dogrulanmamis kullanici. Arayuz bunu gorunce dogrulama penceresini acar."""
+
+
 @dataclass
 class ToolContext:
     conn: AsyncConnection
@@ -93,7 +97,7 @@ async def run_tool(ctx: ToolContext, name: str, args: dict | BaseModel) -> Any:
         raise ToolDenied("adim butcesi asildi")
 
     if tool.level >= Level.L2 and not ctx.verified and not get_settings().dev_allow_unverified_l2:
-        raise ToolDenied("Bu adım için telefon doğrulaması gerekiyor.")
+        raise PhoneRequired("Bu adım için telefon doğrulaması gerekiyor.")
     if tool.level >= Level.L3 and not ctx.user_confirmed:
         raise ToolDenied("Bu eylem açık onayınız olmadan yapılamaz.")
 

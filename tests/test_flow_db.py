@@ -218,6 +218,7 @@ async def test_l2_requires_verified_phone(client, monkeypatch):
                       json={"contacts": [{"name": "Y", "phone": "05321112233"}]})
     assert r.status_code == 403
     assert "telefon doğrulaması" in r.json()["detail"]
+    assert r.headers.get("X-N3-Need") == "phone"  # arayuz dogrulama penceresini acar
 
 
 async def test_greeting_gets_reply_without_intent(client):

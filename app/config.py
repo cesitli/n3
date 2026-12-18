@@ -48,6 +48,22 @@ class Settings(BaseSettings):
 
     dev_allow_unverified_l2: bool = False
 
+    # Telefon dogrulamasi (SMS OTP, Anayasa 15.3-15.6). Saglayici: none | console (gelistirme) | netgsm
+    sms_provider: str = "none"
+    sms_brand: str = "cesitliilanlar.com"     # SMS metninin basi ve tarayici otomatik doldurma alani
+    otp_ttl_s: int = 300                      # kod 5 dakika gecerli
+    otp_resend_s: int = 60                    # ayni hesaba en erken 60 sn'de bir yeni kod
+    otp_daily_per_owner: int = 5              # bir hesap 24 saatte en cok kac kod ister
+    otp_max_attempts: int = 5                 # bir koda en cok kac deneme
+    rate_otp_per_min: int = 3                 # IP basina dakikada kod istegi
+    rate_otp_phone_per_hour: int = 3          # numara basina saatte kod (SMS pompalamaya karsi)
+    verified_session_days: int = 180          # dogrulanmis oturumun omru
+    netgsm_base_url: str = "https://api.netgsm.com.tr"
+    netgsm_usercode: str = ""
+    netgsm_password: str = ""
+    netgsm_msgheader: str = ""                # BTK onayli baslik (gonderici adi)
+    netgsm_appname: str = ""
+
 
 @lru_cache
 def get_settings() -> Settings:

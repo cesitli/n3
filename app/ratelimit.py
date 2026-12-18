@@ -17,10 +17,11 @@ def client_ip(request: Request) -> str:
     return request.client.host if request.client else "?"
 
 
-def check(bucket: str, key: str, per_minute: int) -> None:
+def check(bucket: str, key: str, per_minute: int, window_s: int = 60) -> None:
+    """window_s icinde en cok per_minute istek (adi tarihsel; pencere degistirilebilir)."""
     now = time.monotonic()
     q = _hits[(bucket, key)]
-    while q and now - q[0] > 60:
+    while q and now - q[0] > window_s:
         q.popleft()
     if len(q) >= per_minute:
         raise HTTPException(429, "Çok fazla istek. Lütfen biraz sonra tekrar deneyin.")
