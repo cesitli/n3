@@ -66,6 +66,7 @@ class Type:
     guess_rank: int = 1000
     business_order: int | None = None
     tier: str = "seed"
+    audience: str | None = None            # sayfaya gelenlerin adi ("Vatandaslar", "Uyeler"); yoksa genel ad
 
     @property
     def services(self) -> tuple[tuple[str, int], ...]:
@@ -155,7 +156,8 @@ def make_type(key: str, a: dict) -> Type:
         search_label=str(a["search_label"]) if a.get("search_label") else None,
         business_words=_folded(a.get("business_words")), offerings=offerings_of(a.get("offerings")),
         capabilities=frozenset(_strs(a.get("capabilities"))), guess_rank=int(a.get("guess_rank", 1000)),
-        business_order=int(bo) if bo is not None else None, tier=str(a.get("tier") or "seed"))
+        business_order=int(bo) if bo is not None else None, tier=str(a.get("tier") or "seed"),
+        audience=str(a["audience"]).strip()[:30] if a.get("audience") else None)
 
 
 def _journey(key: str, a: dict) -> Journey:

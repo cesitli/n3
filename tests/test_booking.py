@@ -112,3 +112,38 @@ def test_role_page_intro_and_ref():
     b = public_business({"kind": "offer_booking", "intro": "Merhaba", "role_label": "Meclis üyesi", "capabilities": ["quote"],
                          "offerings": s.offerings(), "hours": {"days": [2, 4], "open": "10:00", "close": "12:00"}})
     assert b["intro"] == "Merhaba" and b["days_text"] == "Sal, Per"
+
+
+def test_role_page_form_follows_role():
+    """Rol sayfasi kuafor formu degildir: tur, konular, sozler ve yetenekler rolden gelir."""
+    from app.agent.booking import (
+        _listing_attrs,
+        is_role_page,
+        page_profile,
+        page_types,
+        role_draft,
+        role_type_guess,
+    )
+
+    assert role_type_guess("Meclis üyeliği") == "meclis_uyesi"
+    assert role_type_guess("Muhtarlık") == "muhtar"
+    assert role_type_guess("Ebeveyn") == "diger"
+    d = role_draft(None, "meclis_uyesi")
+    assert d["capabilities"] == ["quote"] and d["services"] and d["services"][0]["name"] == "İmar ve ruhsat"
+    types = page_types("meclis_uyesi", role=True)
+    assert [t["key"] for t in types] == ["meclis_uyesi", "diger"]           # kuafor listesi yok
+    assert "kuafor" in [t["key"] for t in page_types("kuafor", role=False)]
+    assert page_types("diger", role=True) == []
+    p = page_profile(True, "Meclis üyeliği", "meclis_uyesi")
+    assert p["audience"] == "Vatandaşlar" and "Meclis üyeliği" in p["name_hint"] and "Kuaför" not in p["name_hint"]
+    assert page_profile(True, "Ebeveyn", "diger")["audience"] == "Sayfana gelenler"
+    assert page_profile(False, None, "kuafor")["audience"] == "Müşterilerin"
+    assert is_role_page({"page": "role"}, "isletme")
+    assert is_role_page({"first_message": "Meclis üyeliği sayfası"}, "meclis_uyeligi")
+    assert not is_role_page({"first_message": "Kuaför salonum için randevu vereceğim"}, "isletme")
+    # yalniz mesaj/istek acik sayfada calisma saatleri yayinlanmaz
+    s = Setup.model_validate({**BASE, "business_type": "meclis_uyesi", "capabilities": ["quote"],
+                              "services": [{"name": "İmar ve ruhsat"}]})
+    r = {"role_name": "meclis_uyeligi", "role_label": "Meclis üyeliği", "role_edge_id": "e1", "role_sensitive": True}
+    a = _listing_attrs(s, r, None)
+    assert "hours" not in a and not any(f["label"] == "Saatler" for f in a["fields"]) and a["unlisted"]
