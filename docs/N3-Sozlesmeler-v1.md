@@ -127,6 +127,17 @@ Bu kayıttan üretilir, başka yerde sabit liste tutulmaz: sayfa yetenekleri (`S
 4. Randevu kararı tek kuraldır (`core.decide_booking_as`): sahip ve izinli üye aynı denetimden geçer; olay kaydında kararı veren kişi (`actor_node_id`) durur.
 5. Müşterinin bıraktığı ad ve numara yalnız yanıtlayabilen üyeye görünür. Model üye davet edemez, izin veremez, kimseyi çıkaramaz; asistan yalnız ekibi gösterir (`team.members`).
 
+## 3g. Platform yönetimi
+
+Yönetici ayrı bir roldür; kullanıcı verisini varsayılan olarak görmez (`db/migrations/017_admin.sql`, `app/admin`, `/yonetim`).
+
+1. Yetki alanları: `trust` (şikayet, kaldırma, itiraz, dört göz), `catalog` (yeni türler), `finance` (model maliyeti), `owner` (denetim izi). Ekran yalnız yöneticinin alanlarındaki bölümleri gösterir; denetimi veritabanı yapar (`core.admin_need`). Yönetici yalnız veritabanından eklenir.
+2. Şikayet: numarası doğrulanmış kullanıcı herkese açık sayfayı ya da yorumu nedeniyle şikayet eder (günde en çok 10; kendi içeriğini değil). Şikayet edenin kimliği içerik sahibine gösterilmez.
+3. Karar: kaldır / yerinde değil / (itirazda) geri aç. Gerekçe zorunlu, içerik sahibine bildirilir. Kaldırılan sayfa yeniden yayınlanamaz; sahibi itiraz eder. İtirazı, kaldıran yönetici inceleyemez. Kendi içeriğinde ya da kendi şikayetinde karar verilemez.
+4. Dört göz: toplu ve geri dönüşü zor işler (bir kişinin tüm sayfalarını kaldırma) biri isteyip başka bir yönetici onaylayınca çalışır.
+5. Denetim izi (`core.admin_log`) yalnız eklenir; süper kullanıcı dışında kimse (n3_admin ve SECURITY DEFINER fonksiyonlar dahil) değiştiremez.
+6. Model yönetici kararı vermez; bu modülde model çağrılmaz.
+
 ## 4. İki yüzlü kart
 
 Her niyetin bir **talep eden** ve bir **sağlayıcı** yüzü olabilir.

@@ -100,6 +100,8 @@ Araç kaydındaki her araç bir seviye taşır. Seviyeyi modelin kendisi değiş
 3. TTL ve geçerlilik süresi (vekalet, niyet, teklif) sorgu seviyesinde zorlanır, uygulamanın hatırlamasına bırakılmaz.
 4. Zamanlanmış işler (partisyon oluşturma, süre dolumu, yedek) izlenir; sessiz hata yutma yasaktır.
 
+**Platform yönetimi (017):** Yönetici kullanıcı verisini varsayılan olarak görmez; yalnız yetki alanındaki fonksiyonlarla çalışır. Her içerik kararının gerekçesi zorunludur, sahibine bildirilir ve itiraz yolu açıktır; itirazı kaldıran yönetici inceleyemez. Toplu ve geri dönüşü zor işler iki ayrı yöneticinin onayını ister. Yöneticilerin her eylemi değiştirilemez kayda yazılır.
+
 ## 11. Dil verisi
 
 Eski zenginleştirilmiş sözlük **doğrulanmamış** kabul edilir ve yedekte tutulur. Sisteme girişi yalnızca `proposed` durumunda, temizlenmiş (lemma ayrımlı, derlemle doğrulanmış) ve seçili katmanlarla olur. Çekim ve kök bulma için morfolojik analizör kullanılır, model değil.

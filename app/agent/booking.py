@@ -800,7 +800,16 @@ async def owner_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> 
         "delivery_kinds": [{"kind": k, "label": v} for k, v in DELIVERY_LABELS.items()],
         "reviews": await for_business(conn, owner_id, UUID(str(live["id"])) if live else None),
         "area_source": tr_areas.SOURCE if tr_areas.available() else None,
+        # yonetim kaldirdiysa gerekce ve itiraz durumu (017)
+        "moderation": (await _moderation(conn, c.get("listing_id"))) if not live else None,
     }
+
+
+async def _moderation(conn: AsyncConnection, listing_id: str | None) -> dict | None:
+    from app.admin import moderation
+
+    m = await moderation(conn, listing_id)
+    return {**m, "listing_id": str(listing_id)} if m else None
 
 
 async def save(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, setup: Setup, *, publish: bool,
@@ -819,6 +828,11 @@ async def save(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, setup: Se
     c["place"] = {**setup.place.model_dump(exclude_none=True), "by": "user"}
     live = await _live_listing(conn, owner_id, c)
     out = {"saved": True, "published": live is not None}
+    if publish and not live and c.get("listing_id"):
+        from app.admin import moderation
+
+        if await moderation(conn, c["listing_id"]):   # yonetim kaldirdi: yeni sayfa acip atlatilamaz
+            raise FlowError("Sayfan inceleme sonucu yayından kaldırıldı. Yeniden yayınlamak için itiraz et.", 403)
 
     if publish or live:
         terms_ok = ((r["role_attrs"] or {}).get("booking_terms") or {}).get("v") == TERMS_VERSION

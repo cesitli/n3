@@ -6,10 +6,11 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 import psycopg
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app import ratelimit
+from app import admin, ratelimit, workspace
+from app import phone as otp
 from app.agent import booking, orders, reviews
 from app.agent.flow import FlowError, answer_card, pick_providers, quotes_card
 from app.agent.intents import chat_turn, renew_card
@@ -29,14 +30,12 @@ from app.cards.schema import CardAnswer, CardEnvelope
 from app.cards.validate import AnswerInvalid, validate_answers
 from app.config import get_settings
 from app.db.pool import anon_tx, owner_tx
-from app import phone as otp
 from app.identity import Principal, resolve, start_guest
 from app.llm.client import BudgetExceeded
 from app.places import areas as tr_areas
 from app.places.search import areas
 from app.tools.dilim1 import Contact, normalize_tr_mobile
 from app.tools.registry import PhoneRequired
-from app import workspace
 from app.version import RUNNING_COMMIT
 from app.web import NO_STORE_PAGE, page, wants_html
 
@@ -488,7 +487,7 @@ async def booking_save(intent_id: UUID, body: BookingSetupIn, me: Me) -> dict:
     try:
         setup = booking.Setup.model_validate(body.setup)
     except ValueError as e:
-        errs = getattr(e, "errors", lambda: [])()
+        errs = getattr(e, "errors", list)()
         msg = "; ".join(str(x.get("msg", "")).removeprefix("Value error, ") for x in errs[:3]) or str(e)
         raise HTTPException(422, msg) from e
     try:
@@ -714,6 +713,73 @@ async def membership_decide(member_id: UUID, booking_id: UUID, body: DecideIn, m
     try:
         async with owner_tx(me.owner_id) as conn:
             return await workspace.member_decide(conn, me.owner_id, member_id, booking_id, accept=body.accept)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+# --- Sikayet ve platform yonetimi (017) --------------------------------------
+@router.post("/v1/reports")
+async def report_content(body: admin.ReportIn, me: Me) -> dict:
+    """Sayfa ya da yorum sikayeti; kaldirilan kendi sayfasi icin itiraz. Numara dogrulamasi gerekir."""
+    if not me.verified:
+        raise HTTPException(403, "Şikayet için önce numaranı doğrula.", headers={"X-N3-Need": "phone"})
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await admin.report(conn, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.get("/v1/admin/whoami")
+async def admin_whoami(me: Me) -> dict:
+    """Kendi hesap kimligin (ilk yoneticiyi veritabanindan eklerken gerekir); yalniz dogrulanmis hesapta."""
+    if not me.verified:
+        raise HTTPException(403, "Önce numaranı doğrula.", headers={"X-N3-Need": "phone"})
+    return {"id": str(me.owner_id)}
+
+
+@router.get("/v1/admin")
+async def admin_overview(me: Me) -> dict:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await admin.overview(conn)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/admin/reports/{report_id}/decide")
+async def admin_decide(report_id: UUID, body: admin.DecideIn, me: Me) -> dict:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await admin.decide(conn, report_id, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/admin/requests")
+async def admin_request(body: admin.RequestIn, me: Me) -> dict:
+    """Dort goz: toplu is istegi (baska bir yonetici onaylayinca calisir)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await admin.request(conn, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/admin/requests/{request_id}")
+async def admin_approve(request_id: UUID, body: admin.ApproveIn, me: Me) -> dict:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await admin.approve(conn, request_id, body.accept)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/admin/types/{key}")
+async def admin_type(key: Annotated[str, Path(pattern=r"^[a-z][a-z0-9_]{1,39}$")], body: admin.TypeIn, me: Me) -> dict:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await admin.type_decide(conn, key, body)
     except FlowError as e:
         raise _flow_error(e) from e
 

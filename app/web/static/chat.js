@@ -121,6 +121,7 @@
     if (m) openJob(m[1]);
     else if (inv) { show("panel"); openInvite(inv[1]); }
     else if (mem) { show("panel"); openMembership(mem[1]); }
+    else if (location.pathname === "/yonetim") { show("panel"); openAdmin(); }
     else if (location.pathname === "/panelim") { show("panel"); loadPanel(); }
     else openHome();
   }
@@ -558,8 +559,116 @@
     const ctx = { x, tid: /^[0-9a-fA-F-]{36}$/.test(talep || "") ? talep : null };
     const scr = x.screen || { head: [], blocks: [] };
     $("jobcard").replaceChildren(...renderBlocks(scr.head, ctx));
-    $("now").replaceChildren(...renderBlocks(scr.blocks, ctx));
+    $("now").replaceChildren(...renderBlocks(scr.blocks, ctx), reportBox("listing", x.listing_id || id));
     return true;
+  }
+
+  /* Şikayet: herkese açık sayfa ya da yorum. Nedeni işaretle, istersen kısa not; yönetim inceler. */
+  const REPORT_REASONS = [["misleading", "Yanıltıcı bilgi"], ["fake", "Sahte / gerçek değil"], ["inappropriate", "Uygunsuz içerik"],
+    ["fraud", "Dolandırıcılık şüphesi"], ["other", "Diğer"]];
+  function reportBox(kind, targetId) {
+    const box = el("div", { class: "report" });
+    const open = el("button", { type: "button", class: "linkish muted small", text: kind === "review" ? "Yorumu şikayet et" : "Bu sayfayı şikayet et", onclick: () => {
+      const why = chips(REPORT_REASONS.map(([id, label]) => ({ id, label })), false, null, null);
+      const note = el("input", { type: "text", maxlength: 300, placeholder: "Kısa not (isteğe bağlı)", "aria-label": "Not" });
+      const msg = el("div");
+      const send = el("button", { type: "button", class: "btn", text: "Gönder", onclick: async () => {
+        msg.replaceChildren();
+        if (!why.get()) return msg.append(say("Bir neden seç.", "err"));
+        send.disabled = true;
+        try {
+          await api("POST", "/v1/reports", { target_kind: kind, target_id: targetId, reason: why.get(), ...(note.value.trim() ? { note: note.value.trim() } : {}) });
+          box.replaceChildren(say("Teşekkürler. Yönetim inceleyecek; kimin şikayet ettiği sayfa sahibine gösterilmez."));
+        } catch (e) { send.disabled = false; msg.append(say(e.message, "err")); }
+      } });
+      box.replaceChildren(el("div", { class: "card group" }, [el("b", { class: "small", text: "Neden şikayet ediyorsun?" }), why.node, note,
+        el("div", { class: "actions" }, [send]), msg]));
+    } });
+    box.append(open);
+    return box;
+  }
+
+  /* Yönetimin kaldırdığı sayfa: gerekçe ve itiraz */
+  function moderationCard(m) {
+    const box = el("div", { class: "card group warn" }, [el("h3", { text: "Sayfan yayından kaldırıldı" }),
+      el("p", { class: "small", text: "Gerekçe: " + (m.reason || "-") })]);
+    if (m.appeal_open) { box.append(el("p", { class: "muted small", text: "İtirazın inceleniyor. Karar verilince burada görürsün." })); return box; }
+    const note = el("textarea", { maxlength: 300, rows: 2, placeholder: "Ne değiştirdin, neden yeniden açılmalı?", "aria-label": "İtiraz" });
+    const msg = el("div");
+    const send = el("button", { type: "button", class: "btn primary", text: "İtiraz et", onclick: async () => {
+      msg.replaceChildren();
+      if (note.value.trim().length < 3) return msg.append(say("Kısaca açıkla.", "err"));
+      send.disabled = true;
+      try { await api("POST", "/v1/reports", { target_kind: "listing", target_id: m.listing_id, reason: "appeal", note: note.value.trim() }); refresh(); }
+      catch (e) { send.disabled = false; msg.append(say(e.message, "err")); }
+    } });
+    box.append(el("p", { class: "muted small", text: "Sayfanı düzeltip itiraz edebilirsin; başka bir yönetici inceler." }), note, el("div", { class: "actions" }, [send]), msg);
+    return box;
+  }
+
+  /* ---------- Platform yönetimi: yalnız yetkili alanlar gelir (sunucu denetler, her karar denetim izine) ---------- */
+  async function openAdmin() {
+    let v;
+    try { v = await api("GET", "/v1/admin"); }
+    catch (e) {
+      const box = el("div", { class: "card" }, [say(e.message, "err")]);
+      $("panel").replaceChildren(box);
+      // Yönetici eklemek için hesap kimliği (yalnız veritabanından eklenir; bkz. README)
+      try { const w = await api("GET", "/v1/admin/whoami"); box.append(el("p", { class: "muted small", text: "Hesap kimliğin: " + w.id })); } catch (_) {}
+      return;
+    }
+    afterAct = () => openAdmin();
+    const st = v.stats || {};
+    const parts = [el("div", { class: "phead" }, [el("h1", { text: "Yönetim" }), el("span", { class: "tag shared", text: (v.role_labels || []).join(" · ") })]),
+      section("Bugün", [el("ul", { class: "summary" }, [["Kişi", st.people], ["Yayındaki sayfa", st.pages_live], ["Kaldırılan sayfa", st.pages_removed],
+        ["Son 24 saatte iş", st.intents_24h], ["Son 24 saatte randevu", st.bookings_24h], ["Açık şikayet", st.reports_open],
+        ["Onay bekleyen toplu iş", st.requests_pending]].map(([k, n]) => el("li", {}, [el("span", { class: "k", text: k }), el("span", { class: "v", text: String(n ?? 0) })])))])];
+    if (st.llm) parts.push(section("Model ve maliyet (24 saat)", st.llm.length ? st.llm.map((x) => el("div", { class: "bk-sum" }, [el("span", { class: "rhead" }, [
+      el("b", { text: x.provider }), el("span", { class: "muted small", text: `${x.calls} çağrı · ${x.users} kişi · ${x.failed} hatalı` })]),
+      el("b", { text: "$" + Number(x.cost_usd).toFixed(2) })])) : [el("p", { class: "muted small", text: "Son 24 saatte model çağrısı yok." })]));
+    const reason = (ph) => el("input", { type: "text", maxlength: 300, placeholder: ph, "aria-label": "Gerekçe" });
+    const run = (row, path, body) => async (ev) => {
+      for (const b of row.querySelectorAll("button")) b.disabled = true;
+      try { await api("POST", path, body()); openAdmin(); }
+      catch (e) { for (const b of row.querySelectorAll("button")) b.disabled = false; row.append(say(e.message, "err")); }
+    };
+    if (v.requests) parts.push(section("Dört göz: onay bekleyen toplu işler", v.requests.length ? v.requests.map((q) => {
+      const row = el("div", { class: "card group" }, [el("b", { text: `Bir kişinin ${q.pages} sayfasını kaldır` }), el("span", { class: "small", text: "Gerekçe: " + q.reason })]);
+      row.append(q.mine ? el("p", { class: "muted small", text: "Bu isteği sen açtın; başka bir yönetici onaylamalı." })
+        : el("div", { class: "actions" }, [el("button", { type: "button", class: "btn primary", text: "Onayla ve uygula", onclick: run(row, `/v1/admin/requests/${q.id}`, () => ({ accept: true })) }),
+          el("button", { type: "button", class: "btn", text: "Reddet", onclick: run(row, `/v1/admin/requests/${q.id}`, () => ({ accept: false })) })]));
+      return row;
+    }) : [el("p", { class: "muted small", text: "Bekleyen istek yok." })]));
+    if (v.reports) parts.push(section("Şikayetler", v.reports.length ? v.reports.map((r) => {
+      const why = reason(r.reason === "appeal" ? "Kararın gerekçesi (sahibe gösterilir)" : "Gerekçe (sahibe gösterilir)");
+      const row = el("div", { class: "card group" + (r.reason === "appeal" ? " hot" : "") }, [
+        el("span", { class: "rhead" }, [el("b", { text: r.title || "-" }), el("span", { class: "tag", text: r.reason_label + (r.same_target > 1 ? ` · ${r.same_target} şikayet` : "") })]),
+        r.summary ? el("span", { class: "muted small", text: r.summary }) : null,
+        r.note ? el("span", { class: "small", text: "“" + r.note + "”" }) : null,
+        r.target_kind === "listing" && !r.hidden ? el("a", { class: "small", href: "/is/" + r.target_id, target: "_blank", rel: "noopener", text: "Sayfayı aç" }) : null,
+        why].filter(Boolean));
+      const body = (action) => () => ({ action, reason: why.value.trim() });
+      const acts = r.reason === "appeal"
+        ? [el("button", { type: "button", class: "btn primary", text: "İtirazı kabul et, geri aç", onclick: run(row, `/v1/admin/reports/${r.id}/decide`, body("restore")) }),
+           el("button", { type: "button", class: "btn", text: "İtirazı reddet", onclick: run(row, `/v1/admin/reports/${r.id}/decide`, body("dismiss")) })]
+        : [el("button", { type: "button", class: "btn primary", text: r.target_kind === "review" ? "Yorumu kaldır" : "Sayfayı kaldır", onclick: run(row, `/v1/admin/reports/${r.id}/decide`, body("remove")) }),
+           el("button", { type: "button", class: "btn", text: "Yerinde değil", onclick: run(row, `/v1/admin/reports/${r.id}/decide`, body("dismiss")) }),
+           r.target_owner && r.target_kind === "listing" ? el("button", { type: "button", class: "chip esc", text: "Tüm sayfalarını kaldır (iki onay)",
+             onclick: run(row, "/v1/admin/requests", () => ({ action: "user.suspend_pages", target_id: r.target_owner, reason: why.value.trim() })) }) : null].filter(Boolean);
+      row.append(el("div", { class: "actions" }, acts));
+      return row;
+    }) : [el("p", { class: "muted small", text: "Açık şikayet yok." })]));
+    if (v.types) parts.push(section("Yeni türler (kullanımla büyüyen katalog)", v.types.length ? v.types.map((t) => {
+      const row = el("div", { class: "bk-sum" }, [el("span", { class: "rhead" }, [el("b", { text: t.label || t.key }),
+        el("span", { class: "muted small", text: `${t.key} · ${t.users} kişi kullandı` })])]);
+      row.append(el("span", { class: "rbtns" }, [el("button", { type: "button", class: "chip", text: "Onayla", title: "Ortak listeye al", onclick: run(row, `/v1/admin/types/${t.key}`, () => ({ action: "share" })) }),
+        el("button", { type: "button", class: "chip esc", text: "Arşivle", onclick: run(row, `/v1/admin/types/${t.key}`, () => ({ action: "archive" })) })]));
+      return row;
+    }) : [el("p", { class: "muted small", text: "Yeni tür yok." })]));
+    if (v.log) parts.push(section("Denetim izi (değiştirilemez)", v.log.length ? [el("ul", { class: "summary" }, v.log.map((l) => el("li", {}, [
+      el("span", { class: "k", text: new Date(l.created_at).toLocaleString("tr-TR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) }),
+      el("span", { class: "v", text: l.label + (l.reason ? " · " + l.reason : "") + (l.mine ? " · sen" : "") })])))] : [el("p", { class: "muted small", text: "Kayıt yok." })]));
+    $("panel").replaceChildren(...parts);
   }
 
   // İşletme işlemi (onayla, reddet, yanıtla) sonrası: iş sayfasında sayfa yenilenir; sohbette aynı soru
@@ -1058,6 +1167,7 @@
     catch (e) { now.replaceChildren(say(e.message, "err")); return; }
     if (d.intent_id !== current) return;
     const parts = [];
+    if (v.moderation) parts.push(moderationCard(v.moderation));
     if (v.published) parts.push(bookingLive(d, v));
     const caps0 = v.setup.capabilities || ["booking"];
     if (v.published && (caps0.includes("booking") || caps0.includes("rental"))) parts.push(bookingRequests(v.requests || [], caps0.includes("booking")));

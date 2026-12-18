@@ -81,6 +81,13 @@ def panel_screen(p: dict) -> dict:
     if j.get("need_you"):
         alerts.append({"type": "alert", "id": "a_need", "text": f"{j['need_you']} iş senden bir cevap bekliyor.",
                        "href": "/", "label": "İşlerim"})
+    if ad := p.get("admin"):
+        n, q = ad.get("reports_open") or 0, ad.get("requests_pending") or 0
+        alerts.append({"type": "alert", "id": "a_admin", "emphasis": "primary" if n or q else None,
+                       "text": "Yönetim: " + (", ".join(x for x in (f"{n} açık şikayet" if n else "",
+                                                                     f"{q} onay bekleyen toplu iş" if q else "") if x)
+                                              or "bekleyen iş yok") + ".",
+                       "href": "/yonetim", "label": "Yönetim"})
     roles = p.get("roles") or []
     business = any(r.get("active") and r.get("page") for r in roles)
     parts = {
