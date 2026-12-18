@@ -37,7 +37,9 @@ _COUNTS = """
   (SELECT count(*) FROM core.auth_tokens t
     WHERE t.owner_id = i.owner_id AND t.intent_id = i.id AND t.token_type = 'magic_link') AS links,
   (SELECT count(*) FROM core.events e
-    WHERE e.owner_id = i.owner_id AND e.intent_id = i.id AND e.kind = 'quote_submitted') AS quotes
+    WHERE e.owner_id = i.owner_id AND e.intent_id = i.id AND e.kind = 'quote_submitted') AS quotes,
+  (SELECT count(*) FROM core.events e
+    WHERE e.owner_id = i.owner_id AND e.intent_id = i.id AND e.kind = 'booking_requested') AS booking_requests
 """
 
 _ROLE = """
@@ -53,12 +55,26 @@ _STATUS = {
     "confirm": "Hazır. Özete bir bakıp onaylaman yeterli.",
     "pick_providers": "Kimlere soracağımızı seçmen gerekiyor.",
     "awaiting_quotes": "Bağlantılar hazır. Teklifleri bekliyorum.",
+    "setup": "Randevu sayfanı kurmamız gerekiyor.",
+    "booking_live": "Randevu sayfan yayında.",
 }
 
 
 def _who(route: str) -> str:
     return {"sell_asset": "alıcılardan", "create_listing": "alıcılardan", "buy": "satıcılardan",
             "rent": "kişilerden", "booking": "işletmelerden"}.get(route, "ustalardan")
+
+
+def booking_plan(phase: str | None, pending: int) -> list[dict]:
+    """Isletmenin randevu sayfasi plani."""
+    live = phase == "booking_live"
+    steps = [
+        ("İsteğini anladım: müşterilerine randevu vereceksin", True, False),
+        ("Randevu sayfanı kur: hizmetler, süreler, çalışma saatleri, konum", live, not live),
+        ("Yayınla ve bağlantını paylaş", live, False),
+        (f"{pending} randevu isteği onayını bekliyor" if pending else "Gelen randevuları onayla", False, live),
+    ]
+    return [{"label": label, "status": "done" if done else ("now" if now else "next")} for label, done, now in steps]
 
 
 def plan_steps(phase: str | None, links: int, quotes: int, route: str) -> list[dict]:
@@ -172,9 +188,15 @@ def _summary_row(r: dict) -> dict:
     cons = r["constraints"] or {}
     route = cons.get("route") or r["kind"]
     links, quotes = int(r["links"]), int(r["quotes"])
-    steps = plan_steps(r["phase"], links, quotes, journey_for(route).key)
+    if r["kind"] == "offer_booking":
+        n = int(r.get("booking_requests") or 0)
+        steps = booking_plan(r["phase"], 0)
+        status = status_line(r["phase"], 0, 0) + (f" {n} randevu isteği geldi." if n else "")
+    else:
+        steps = plan_steps(r["phase"], links, quotes, journey_for(route).key)
+        status = status_line(r["phase"], links, quotes)
     return {"intent_id": str(r["id"]), "title": job_title(cons, r["goal_summary"]), "phase": r["phase"],
-            "status": status_line(r["phase"], links, quotes), "progress": _progress(steps),
+            "status": status, "progress": _progress(steps),
             "links": links, "quotes": quotes, "updated_at": r["updated_at"].isoformat(),
             "role": display(r.get("role_name"), r.get("role_label")), "when": cons.get("when"),
             "matrix": cons.get("matrix") or {},
@@ -236,6 +258,13 @@ async def job_detail(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> 
     route = journey_for(cons.get("route") or r["kind"]).key
     links, quotes = int(r["links"]), int(r["quotes"])
     steps = plan_steps(r["phase"], links, quotes, route)
+    if r["kind"] == "offer_booking":
+        from app.agent.booking import KIND, business_bookings
+
+        route = KIND
+        lid = cons.get("listing_id")
+        pending = [b for b in await business_bookings(conn, owner_id, UUID(lid)) if b["status"] == "pending"] if lid else []
+        steps = booking_plan(r["phase"], len(pending))
 
     card, stale = None, False
     cid = cons.get("current_card_id")
@@ -249,5 +278,8 @@ async def job_detail(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> 
         elif env is not None:
             card = env.model_dump(mode="json", by_alias=True)
 
-    return {**_summary_row(r), "route": route, "known": _known(cons), "plan": steps, "card": card,
-            "card_stale": stale}
+    from app.agent.booking import suggests_offer
+
+    known = _known(cons) if r["kind"] != "offer_booking" else []
+    return {**_summary_row(r), "route": route, "known": known, "plan": steps, "progress": _progress(steps),
+            "card": card, "card_stale": stale, "suggest_offer_booking": suggests_offer(r)}

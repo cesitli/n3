@@ -1,0 +1,695 @@
+"""Isletme randevu sayfasi (arz tarafi) ve musterinin randevu istegi.
+
+"Kuafor salonum icin randevu verecegim" bir TALEP degildir: kullanici isletme sahibidir ve
+musterilerinin randevu almasini ister. Bu yuzden boyle bir cumle rakip isletmelere teklif istegine
+donmez; cekirdek onu "Randevu sayfasi" isine cevirir (model onerse de, onermese de; Anayasa 1.1).
+
+Akis:
+  1. Kurulum: isletme adi, hizmetler (coklu secim, her biri icin sure ve istege bagli fiyat), calisma
+     gunleri ve saatleri, ogle arasi, ayni anda kac musteri, kac gun ilerisine randevu, konum (il/ilce/mahalle).
+  2. Yayin: sahibi sartlari onaylayinca sayfa `listing` dugumu olarak yayinlanir (/is/<id>).
+  3. Musteri hizmet(ler)i ve uygun bir saati secer, adini ve numarasini birakir (create_hold, L2).
+  4. Isletme onaylar (confirm_booking, L3) veya reddeder. Otomatik onay yoktur.
+
+Saat, gun ve sure kurallari veritabaninda da (core.booking_slot_ok, core.request_booking) denetlenir;
+burasi yalniz gosterim icin ayni kurali uygular. Fiyat yalniz isletmenin kendi beyanidir (Anayasa: fiyat
+tahmini yok).
+"""
+from __future__ import annotations
+
+import re
+from datetime import date, datetime, time, timedelta, timezone
+from typing import Annotated, Literal
+from uuid import UUID
+
+from psycopg import AsyncConnection, errors
+from psycopg.types.json import Jsonb
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from app.agent.flow import FlowError
+from app.agent.roles import display, resolve_role
+from app.cards.schema import _check_text
+from app.config import get_settings
+from app.llm.redact import redact
+from app.places import areas as tr_areas
+from app.places.tr import IL, fold
+from app.tools.registry import ToolContext, ToolDenied, run_tool
+
+TZ = timezone(timedelta(hours=3))  # Turkiye: yil boyu UTC+3 (veritabaninda 'Europe/Istanbul')
+KIND = "offer_booking"
+PHASE_SETUP, PHASE_LIVE = "setup", "booking_live"
+LIVE_DAYS = 90
+TERMS_VERSION = "b1"
+TERMS = [
+    "Randevu sayfan platformda herkese açık olur; bağlantıyı istediğin yerde paylaşabilirsin.",
+    "Sayfada yalnız işletme adın, hizmetlerin (süre ve yazdığın fiyat), çalışma saatlerin ve il / ilçe / mahallen görünür. "
+    "Telefonun ve diğer işlerin görünmez.",
+    "Müşteri adını ve numarasını yalnız sana bırakır. Her randevuyu sen onaylarsın; otomatik onay yok.",
+    "Onaylanmayan istek en çok 24 saat o saati tutar, sonra boşa çıkar.",
+    f"Sayfa {LIVE_DAYS} gün yayında kalır; istediğin an kapatırsın.",
+]
+DAY_NAMES = ["Pzt", "Sal", "Çar", "Per", "Cum", "Cmt", "Paz"]
+DAY_LONG = ["Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi", "Pazar"]
+MINUTES = (10, 15, 20, 30, 40, 45, 60, 75, 90, 120, 150, 180, 240)
+
+# Isletme turu -> hazir hizmet listesi (ad, varsayilan sure dk). Kullanici secer, suresini degistirir,
+# listede olmayani ekler. Saglik gibi ozel nitelikli alanlar burada yok (Anayasa 8.2).
+TYPES: dict[str, dict] = {
+    "kuafor": {"label": "Kuaför", "trade": "kuafor", "services": [
+        ("Saç kesimi", 30), ("Fön", 30), ("Saç boyama", 90), ("Röfle / balyaj", 120), ("Keratin bakım", 120),
+        ("Saç bakımı", 45), ("Topuz / gelin saçı", 90), ("Kaş alma", 15), ("Manikür", 45), ("Makyaj", 60)]},
+    "berber": {"label": "Berber", "trade": "kuafor", "services": [
+        ("Saç kesimi", 30), ("Sakal tıraşı", 20), ("Saç + sakal", 45), ("Çocuk tıraşı", 20),
+        ("Cilt bakımı", 30), ("Ağda", 15), ("Damat tıraşı", 60)]},
+    "guzellik": {"label": "Güzellik merkezi", "trade": "kuafor", "services": [
+        ("Cilt bakımı", 60), ("Kaş / kirpik", 30), ("Ağda", 30), ("Lazer epilasyon", 30), ("Makyaj", 60),
+        ("Manikür", 45), ("Pedikür", 60), ("Kirpik lifting", 60)]},
+    "tirnak": {"label": "Tırnak / manikür", "trade": "kuafor", "services": [
+        ("Manikür", 45), ("Pedikür", 60), ("Kalıcı oje", 60), ("Protez tırnak", 90), ("Tırnak süsleme", 30)]},
+    "veteriner": {"label": "Veteriner / pet kuaför", "trade": "veteriner", "services": [
+        ("Muayene", 30), ("Aşı", 15), ("Tıraş / bakım", 60), ("Kontrol", 20)]},
+    "oto": {"label": "Oto yıkama / bakım", "trade": "oto", "services": [
+        ("İç-dış yıkama", 45), ("Detaylı temizlik", 120), ("Pasta cila", 180), ("Motor yıkama", 30),
+        ("Yağ değişimi", 45), ("Lastik değişimi", 45)]},
+    "ders": {"label": "Özel ders / kurs", "trade": "ozel_ders", "services": [
+        ("Ders (60 dk)", 60), ("Ders (90 dk)", 90), ("Deneme dersi", 30)]},
+    "spor": {"label": "Spor / pilates", "trade": None, "services": [
+        ("Kişisel antrenman", 60), ("Pilates", 45), ("Yoga", 60)]},
+    "foto": {"label": "Fotoğraf stüdyosu", "trade": "fotograf", "services": [
+        ("Vesikalık", 15), ("Stüdyo çekimi", 60), ("Aile çekimi", 90)]},
+    "terzi": {"label": "Terzi", "trade": "terzi", "services": [("Prova / ölçü", 30), ("Tadilat teslim", 15)]},
+    "diger": {"label": "Diğer", "trade": None, "services": []},
+}
+_TYPE_WORDS = [  # katlanmis kokler -> tur (ilk eslesen)
+    ("berber", "berber"), ("tiras", "berber"), ("sakal", "berber"),
+    ("tirnak", "tirnak"), ("manikur", "tirnak"), ("nail", "tirnak"),
+    ("guzellik", "guzellik"), ("cilt bakim", "guzellik"), ("epilasyon", "guzellik"), ("estetisyen", "guzellik"),
+    ("kuafor", "kuafor"), ("sac", "kuafor"), ("salon", "kuafor"),
+    ("veteriner", "veteriner"), ("pet", "veteriner"),
+    ("yikama", "oto"), ("oto", "oto"), ("lastik", "oto"),
+    ("ders", "ders"), ("kurs", "ders"), ("pilates", "spor"), ("yoga", "spor"), ("spor salon", "spor"),
+    ("fotograf", "foto"), ("studyo", "foto"), ("terzi", "terzi"),
+]
+
+# "randevu verecegim", "randevu vermek istiyorum", "musterilerime randevu", "salonum icin randevu sistemi"
+_GIVE = re.compile(r"\brandevu\w*\s+(?:\w+\s+){0,2}?ver(?:ece|mek|iyor|eyim|ebil(?:eyim|mek|ecegim)|irim|ir\b|elim)")
+_MINE = re.compile(r"\b(musterilerim\w*|salonum\w*|dukkanim\w*|isletmem\w*|isyerim\w*|magazam\w*|studyom\w*|"
+                   r"atolyem\w*|ofisim\w*)\b")
+_SYSTEM = re.compile(r"\b(online|cevrimici|randevu sistemi|randevu sayfa|randevu takvim|randevu defter)")
+_ASK = re.compile(r"\b(misiniz|musunuz|mısınız|alabilir miyim|almak ist|alacag|aliyorum|alicam|almam lazim)")
+
+
+def is_offer_booking(text: str) -> bool:
+    """Kullanici isletme sahibi olarak randevu VERMEK mi istiyor (randevu almak degil)."""
+    t = fold(text)
+    if "randevu" not in t or _ASK.search(t):
+        return False
+    return bool(_GIVE.search(t) or (_MINE.search(t) and ("randevu ver" in t or _SYSTEM.search(t)
+                                                          or re.search(r"\brandevu (al|alsin|alabilsin)", t)))
+                or _SYSTEM.search(t) and _MINE.search(t))
+
+
+def guess_type(text: str) -> str:
+    t = f" {fold(text)} "
+    for stem, key in _TYPE_WORDS:
+        if f" {stem}" in t:
+            return key
+    return "diger"
+
+
+# ---------------------------------------------------------------------------
+# Kurulum formu (sunucu tarafi dogrulama)
+# ---------------------------------------------------------------------------
+_HHMM = r"^(?:[01]\d|2[0-3]):[0-5]\d$"
+
+
+def _mins(hhmm: str) -> int:
+    h, m = hhmm.split(":")
+    return int(h) * 60 + int(m)
+
+
+class _M(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
+class Service(_M):
+    name: Annotated[str, Field(min_length=2, max_length=40)]
+    minutes: int
+    price_try: Annotated[int | None, Field(ge=0, le=1_000_000)] = None
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, v: str) -> str:
+        v = " ".join(v.split())
+        _check_text(v)
+        if redact(v) != v:
+            raise ValueError("hizmet adında iletişim bilgisi olamaz")
+        return v
+
+    @field_validator("minutes")
+    @classmethod
+    def _min(cls, v: int) -> int:
+        if v not in MINUTES:
+            raise ValueError(f"süre şunlardan biri olmalı: {MINUTES}")
+        return v
+
+
+class Break(_M):
+    from_: Annotated[str, Field(alias="from", pattern=_HHMM)]
+    to: Annotated[str, Field(pattern=_HHMM)]
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+
+class Place(_M):
+    city: Annotated[str, Field(min_length=1, max_length=80)]
+    district: Annotated[str, Field(min_length=1, max_length=80)]
+    neighborhood: Annotated[str | None, Field(max_length=80)] = None
+
+
+class Setup(_M):
+    business_name: Annotated[str, Field(min_length=2, max_length=80)]
+    business_type: str
+    services: Annotated[list[Service], Field(min_length=1, max_length=20)]
+    days: Annotated[list[int], Field(min_length=1, max_length=7)]
+    open: Annotated[str, Field(pattern=_HHMM)]
+    close: Annotated[str, Field(pattern=_HHMM)]
+    break_: Annotated[Break | None, Field(alias="break")] = None
+    step: Literal[10, 15, 20, 30, 60] = 30
+    capacity: Annotated[int, Field(ge=1, le=20)] = 1
+    horizon_days: Literal[7, 14, 30, 60] = 14
+    min_notice: Literal[0, 30, 60, 120, 1440] = 60
+    place: Place
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, populate_by_name=True)
+
+    @field_validator("business_name")
+    @classmethod
+    def _bn(cls, v: str) -> str:
+        v = " ".join(v.split())
+        _check_text(v)
+        if redact(v) != v:
+            raise ValueError("işletme adında telefon veya e-posta olamaz")
+        return v
+
+    @field_validator("business_type")
+    @classmethod
+    def _bt(cls, v: str) -> str:
+        if v not in TYPES:
+            raise ValueError("işletme türü listede yok")
+        return v
+
+    @field_validator("days")
+    @classmethod
+    def _days(cls, v: list[int]) -> list[int]:
+        if any(d not in range(1, 8) for d in v):
+            raise ValueError("gün 1 (Pazartesi) ile 7 (Pazar) arası olmalı")
+        return sorted(set(v))
+
+    @model_validator(mode="after")
+    def _hours(self):
+        o, c = _mins(self.open), _mins(self.close)
+        if c - o < 30:
+            raise ValueError("kapanış açılıştan en az 30 dakika sonra olmalı")
+        if self.break_:
+            b0, b1 = _mins(self.break_.from_), _mins(self.break_.to)
+            if not (o < b0 < b1 < c):
+                raise ValueError("ara, çalışma saatlerinin içinde olmalı")
+        names = [fold(s.name) for s in self.services]
+        if len(set(names)) != len(names):
+            raise ValueError("aynı hizmet iki kez yazılmış")
+        if max(s.minutes for s in self.services) > c - o:
+            raise ValueError("bir hizmetin süresi çalışma saatlerinden uzun")
+        city = self.place.city
+        if city not in IL.values():
+            raise ValueError("il bulunamadı")
+        if tr_areas.available():
+            d = tr_areas.canonical_district(city, self.place.district)
+            if not d:
+                raise ValueError("ilçe bulunamadı")
+            self.place.district = d
+            if self.place.neighborhood:
+                n = tr_areas.canonical_neighborhood(city, d, self.place.neighborhood)
+                if not n:
+                    raise ValueError("mahalle bulunamadı")
+                self.place.neighborhood = n
+        return self
+
+    def config(self) -> dict:
+        """Sayfada (ve veritabani denetiminde) kullanilan bicim."""
+        out = {
+            "business_type": self.business_type, "services": [s.model_dump(exclude_none=True) for s in self.services],
+            "days": self.days, "open": self.open, "close": self.close, "step": self.step,
+            "capacity": self.capacity, "horizon_days": self.horizon_days, "min_notice": self.min_notice,
+        }
+        if self.break_:
+            out["break"] = {"from": self.break_.from_, "to": self.break_.to}
+        return out
+
+
+def defaults(text: str, place: dict | None) -> dict:
+    """Bos form: isletme turu cumleden, hizmetler o turun en yaygin ilk ucu secili, Pzt-Cmt 09:00-19:00."""
+    bt = guess_type(text)
+    svc = TYPES[bt]["services"]
+    picked = [{"name": n, "minutes": m} for n, m in svc[:1]]
+    if bt in ("kuafor", "berber") and re.search(r"sac kes", fold(text)):
+        picked = [{"name": "Saç kesimi", "minutes": 30}]
+    return {"business_name": "", "business_type": bt, "services": picked, "days": [1, 2, 3, 4, 5, 6],
+            "open": "09:00", "close": "19:00", "break": None, "step": 30, "capacity": 1,
+            "horizon_days": 14, "min_notice": 60,
+            "place": {k: v for k, v in (place or {}).items() if k in ("city", "district", "neighborhood") and v}}
+
+
+def catalog() -> list[dict]:
+    return [{"key": k, "label": v["label"], "services": [{"name": n, "minutes": m} for n, m in v["services"]]}
+            for k, v in TYPES.items()]
+
+
+# ---------------------------------------------------------------------------
+# Is (niyet) tarafi: isletme sahibinin "Randevu sayfasi" isi
+# ---------------------------------------------------------------------------
+async def start(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None, text: str,
+                place: dict | None = None) -> dict:
+    """Randevu sayfasi isini acar (model cagrilmaz). Rol 'İşletme' olarak onerilir/eslesir."""
+    s = get_settings()
+    r = await resolve_role(conn, owner_id, "İşletme", personal_edge=role_edge_id)
+    cons = {"first_message": text, "route": KIND, "facts": {}, "answers": [], "round": 0, "sensitive_flag": False,
+            "booking_draft": defaults(text, place)}
+    cur = await conn.execute(
+        """INSERT INTO core.intents (owner_id, role_edge_id, kind, state, phase, goal_summary, constraints, ttl_expires_at)
+           VALUES (%s,%s,%s,'awaiting_user',%s,%s,%s,%s) RETURNING *""",
+        (owner_id, r["edge_id"], KIND, PHASE_SETUP, f"Randevu sayfası: {text[:180]}", Jsonb(cons),
+         datetime.now(timezone.utc) + timedelta(days=max(s.intent_ttl_days, LIVE_DAYS))),
+    )
+    row = await cur.fetchone()
+    await _event(conn, owner_id, row["id"], "booking_page_started", {"type": cons["booking_draft"]["business_type"]})
+    return row
+
+
+async def convert(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> None:
+    """Yanlislikla talep olarak acilmis "randevu verecegim" isini randevu sayfasina cevirir.
+    Acilmis teklif baglantilari iptal edilir, yayindaki talep kalkar."""
+    r = await _intent(conn, owner_id, intent_id)
+    if r["kind"] == KIND:
+        return
+    c = dict(r["constraints"] or {})
+    place = c.get("place") or _answer_place(c.get("answers", []))
+    c.update({"route": KIND, "booking_draft": defaults(c.get("first_message") or r["goal_summary"], place),
+              "converted_from": r["kind"]})
+    c.pop("current_card_id", None)
+    from app.agent.match import archive_for_intent
+
+    await archive_for_intent(conn, owner_id, intent_id)
+    c.pop("listing_id", None)
+    await conn.execute(
+        """UPDATE core.auth_tokens SET revoked_at = now()
+            WHERE owner_id = %s AND intent_id = %s AND token_type = 'magic_link' AND used_at IS NULL
+              AND revoked_at IS NULL""", (owner_id, intent_id))
+    role = await resolve_role(conn, owner_id, "İşletme", personal_edge=None)
+    await conn.execute(
+        """UPDATE core.intents SET kind = %s, phase = %s, state = 'awaiting_user', constraints = %s, role_edge_id = %s,
+                  ttl_expires_at = greatest(ttl_expires_at, now() + make_interval(days => %s))
+            WHERE id = %s AND owner_id = %s""",
+        (KIND, PHASE_SETUP, Jsonb(c), role["edge_id"], LIVE_DAYS, intent_id, owner_id))
+    await _event(conn, owner_id, intent_id, "booking_page_converted", {"from": r["kind"]})
+
+
+def suggests_offer(r: dict) -> bool:
+    """Is sayfasi: bu talep aslinda isletmenin randevu vermesi mi (eski, yanlis yola girmis isler)."""
+    c = r.get("constraints") or {}
+    return r.get("kind") != KIND and is_offer_booking(c.get("first_message") or "")
+
+
+def _answer_place(answers: list[dict]) -> dict | None:
+    for a in answers:
+        raw = a.get("raw")
+        if isinstance(raw, dict) and raw.get("area_id"):
+            return {"city": raw["area_id"], "district": raw.get("district"), "neighborhood": raw.get("neighborhood")}
+    return None
+
+
+async def _intent(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict:
+    cur = await conn.execute(
+        """SELECT i.*, e.attributes AS role_attrs, r.name AS role_name, r.attributes ->> 'label' AS role_label,
+                  coalesce((r.attributes ->> 'sensitive')::boolean, false) AS role_sensitive
+             FROM core.intents i
+             LEFT JOIN core.edges e ON e.id = i.role_edge_id AND e.owner_id = i.owner_id
+             LEFT JOIN core.nodes r ON r.id = e.target_id
+            WHERE i.id = %s AND i.owner_id = %s FOR UPDATE OF i""", (intent_id, owner_id))
+    r = await cur.fetchone()
+    if not r or r["state"] in ("closed", "failed", "expired", "cancelled"):
+        raise FlowError("iş bulunamadı", 404)
+    return r
+
+
+async def _live_listing(conn: AsyncConnection, owner_id: UUID, c: dict) -> dict | None:
+    lid = c.get("listing_id")
+    if not lid:
+        return None
+    cur = await conn.execute(
+        """SELECT id, attributes FROM core.nodes WHERE id = %s AND owner_id = %s AND kind = 'listing'
+              AND status = 'active' AND (attributes ->> 'expires_at')::timestamptz > now()""", (lid, owner_id))
+    return await cur.fetchone()
+
+
+def share_url(listing_id: UUID | str) -> str:
+    return f"{get_settings().public_base_url.rstrip('/')}/is/{listing_id}"
+
+
+async def owner_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict:
+    r = await _intent(conn, owner_id, intent_id)
+    if r["kind"] != KIND:
+        raise FlowError("bu iş bir randevu sayfası değil", 409)
+    c = r["constraints"] or {}
+    live = await _live_listing(conn, owner_id, c)
+    terms_ok = ((r["role_attrs"] or {}).get("booking_terms") or {}).get("v") == TERMS_VERSION
+    return {
+        "setup": c.get("booking") or c.get("booking_draft") or defaults(c.get("first_message", ""), None),
+        "saved": bool(c.get("booking")),
+        "catalog": catalog(), "days": DAY_NAMES, "minutes": list(MINUTES),
+        "published": live is not None,
+        "url": share_url(live["id"]) if live else None,
+        "listing_id": str(live["id"]) if live else None,
+        "until": (live["attributes"] or {}).get("expires_at") if live else None,
+        "terms_needed": not terms_ok, "terms": TERMS,
+        "role_label": display(r["role_name"] or "personal", r["role_label"]),
+        "requests": await business_bookings(conn, owner_id, UUID(str(live["id"])) if live else None)
+        if live or c.get("listing_id") else [],
+        "area_source": tr_areas.SOURCE if tr_areas.available() else None,
+    }
+
+
+async def save(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, setup: Setup, *, publish: bool,
+               accept_terms: bool) -> dict:
+    r = await _intent(conn, owner_id, intent_id)
+    if r["kind"] != KIND:
+        raise FlowError("bu iş bir randevu sayfası değil", 409)
+    if r["role_sensitive"]:
+        raise FlowError("Bu rol özel nitelikli olduğu için randevu sayfası yayınlanamaz.", 409)
+    c = dict(r["constraints"] or {})
+    cfg = {**setup.config(), "business_name": setup.business_name, "place": setup.place.model_dump(exclude_none=True)}
+    c["booking"] = cfg
+    c.pop("booking_draft", None)
+    c["place"] = {**setup.place.model_dump(exclude_none=True), "by": "user"}
+    live = await _live_listing(conn, owner_id, c)
+    out = {"saved": True, "published": live is not None}
+
+    if publish or live:
+        terms_ok = ((r["role_attrs"] or {}).get("booking_terms") or {}).get("v") == TERMS_VERSION
+        if not terms_ok:
+            if not accept_terms:
+                raise FlowError("önce randevu sayfası şartlarını onayla", 412)
+            if r["role_edge_id"]:
+                stamp = {"booking_terms": {"v": TERMS_VERSION, "at": datetime.now(timezone.utc).isoformat()}}
+                await conn.execute("UPDATE core.edges SET attributes = attributes || %s WHERE id = %s AND owner_id = %s",
+                                   (Jsonb(stamp), r["role_edge_id"], owner_id))
+            await _event(conn, owner_id, intent_id, "booking_terms_accepted", {"version": TERMS_VERSION})
+        attrs = _listing_attrs(setup, r, live)
+        if live:
+            await conn.execute(
+                "UPDATE core.nodes SET name = %s, attributes = %s, city = %s, district = %s WHERE id = %s AND owner_id = %s",
+                (setup.business_name, Jsonb(attrs), setup.place.city, setup.place.district, live["id"], owner_id))
+            lid = live["id"]
+        else:
+            cur = await conn.execute(
+                """INSERT INTO core.nodes (owner_id, kind, name, visibility, status, source, attributes, city, district)
+                   VALUES (%s,'listing',%s,'public','active','user',%s,%s,%s) RETURNING id""",
+                (owner_id, setup.business_name, Jsonb(attrs), setup.place.city, setup.place.district))
+            lid = (await cur.fetchone())["id"]
+            c["listing_id"] = str(lid)
+        await conn.execute(
+            """UPDATE core.intents SET ttl_expires_at = greatest(ttl_expires_at, %s) WHERE id = %s""",
+            (datetime.fromisoformat(attrs["expires_at"]), intent_id))
+        await _event(conn, owner_id, intent_id, "booking_page_published",
+                     {"listing_id": str(lid), "services": len(setup.services)})
+        out.update({"published": True, "url": share_url(lid), "listing_id": str(lid)})
+    await conn.execute(
+        "UPDATE core.intents SET constraints = %s, phase = %s, state = %s WHERE id = %s",
+        (Jsonb(c), PHASE_LIVE if out["published"] else PHASE_SETUP,
+         "awaiting_external" if out["published"] else "awaiting_user", intent_id))
+    return out
+
+
+def _listing_attrs(setup: Setup, r: dict, live: dict | None) -> dict:
+    t = TYPES[setup.business_type]
+    until = ((live or {}).get("attributes") or {}).get("expires_at") or (
+        datetime.now(timezone.utc) + timedelta(days=LIVE_DAYS)).isoformat()
+    p = setup.place
+    where = " / ".join(x for x in (p.district, p.neighborhood) if x)
+    hours = f"{setup.open}-{setup.close}" + (f" (ara {setup.break_.from_}-{setup.break_.to})" if setup.break_ else "")
+    fields = [
+        {"label": "Hizmetler", "value": ", ".join(s.name for s in setup.services)[:200]},
+        {"label": "Çalışma günleri", "value": days_text(setup.days)},
+        {"label": "Saatler", "value": hours},
+        {"label": "Konum", "value": f"{p.city} / {where}" if where else p.city},
+    ]
+    return {
+        "title": setup.business_name, "side": "supply", "kind": KIND,
+        "role_label": display(r["role_name"] or "personal", r["role_label"]),
+        "topic": " ".join([t["label"].lower(), *[s.name.lower() for s in setup.services]])[:120],
+        "fields": fields, "expires_at": until, "v": 1, "trade": t["trade"], "type_label": t["label"],
+        "place": p.model_dump(exclude_none=True), "booking": setup.config(),
+    }
+
+
+def days_text(days: list[int]) -> str:
+    ds = sorted(days)
+    if len(ds) >= 3 and ds == list(range(ds[0], ds[-1] + 1)):
+        return f"{DAY_LONG[ds[0] - 1]} - {DAY_LONG[ds[-1] - 1]}"
+    return ", ".join(DAY_NAMES[d - 1] for d in ds)
+
+
+async def unpublish(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict:
+    r = await _intent(conn, owner_id, intent_id)
+    c = dict(r["constraints"] or {})
+    live = await _live_listing(conn, owner_id, c)
+    if live:
+        await conn.execute("UPDATE core.nodes SET status = 'archived' WHERE id = %s AND owner_id = %s",
+                           (live["id"], owner_id))
+        await _event(conn, owner_id, intent_id, "booking_page_unpublished", {"listing_id": str(live["id"])})
+    await conn.execute("UPDATE core.intents SET phase = %s, state = 'awaiting_user' WHERE id = %s",
+                       (PHASE_SETUP, intent_id))
+    return {"published": False}
+
+
+# ---------------------------------------------------------------------------
+# Musteri tarafi: musaitlik ve randevu istegi
+# ---------------------------------------------------------------------------
+def public_booking(attrs: dict) -> dict | None:
+    b = attrs.get("booking")
+    if not isinstance(b, dict):
+        return None
+    return {
+        "services": [{k: s[k] for k in ("name", "minutes", "price_try") if k in s} for s in b.get("services", [])],
+        "days": b.get("days", []), "days_text": days_text(b.get("days", []) or [1]),
+        "open": b.get("open"), "close": b.get("close"), "break": b.get("break"),
+        "step": b.get("step", 30), "horizon_days": b.get("horizon_days", 14), "min_notice": b.get("min_notice", 60),
+        "type_label": attrs.get("type_label"), "place": attrs.get("place"),
+    }
+
+
+def grid(cfg: dict, day: date, minutes: int, busy: list[tuple[datetime, datetime]], now: datetime) -> list[dict]:
+    """Bir gunun saatleri: {time, free}. Kural core.booking_slot_ok ile aynidir."""
+    if day.isoweekday() not in cfg.get("days", []):
+        return []
+    o, c, step = _mins(cfg["open"]), _mins(cfg["close"]), int(cfg.get("step", 30))
+    br = cfg.get("break")
+    b0, b1 = (_mins(br["from"]), _mins(br["to"])) if isinstance(br, dict) else (None, None)
+    earliest = now + timedelta(minutes=int(cfg.get("min_notice", 60)))
+    latest = now + timedelta(days=int(cfg.get("horizon_days", 14)))
+    cap = max(1, min(20, int(cfg.get("capacity", 1))))
+    out = []
+    m = o
+    while m + minutes <= c:
+        if b0 is not None and m < b1 and m + minutes > b0:
+            m += step
+            continue
+        start = datetime.combine(day, time(m // 60, m % 60), TZ)
+        end = start + timedelta(minutes=minutes)
+        if earliest <= start <= latest:
+            taken = sum(1 for s, e in busy if s < end and e > start)
+            out.append({"time": f"{m // 60:02d}:{m % 60:02d}", "free": taken < cap})
+        m += step
+    return out
+
+
+def _total(cfg: dict, names: list[str]) -> int:
+    by = {s["name"]: int(s["minutes"]) for s in cfg.get("services", [])}
+    if not names or len(set(names)) != len(names) or any(n not in by for n in names):
+        raise FlowError("hizmet bulunamadı", 422)
+    total = sum(by[n] for n in names)
+    if total > 480:
+        raise FlowError("seçilen hizmetler bir randevuya sığmıyor", 422)
+    return total
+
+
+async def _public_cfg(conn: AsyncConnection, listing_id: UUID) -> dict:
+    cur = await conn.execute(
+        """SELECT attributes FROM core.nodes WHERE id = %s AND kind = 'listing' AND visibility = 'public'
+              AND status = 'active' AND (attributes ->> 'expires_at')::timestamptz > now()
+              AND jsonb_typeof(attributes -> 'booking') = 'object'""", (listing_id,))
+    r = await cur.fetchone()
+    if not r:
+        raise FlowError("Bu randevu sayfası artık yayında değil.", 404)
+    return r["attributes"]["booking"]
+
+
+async def availability(conn: AsyncConnection, listing_id: UUID, services: list[str], day: date | None) -> dict:
+    """Secilen hizmet(ler) icin: randevu alinabilen gunler ve secilen gunun saatleri."""
+    cfg = await _public_cfg(conn, listing_id)
+    minutes = _total(cfg, services)
+    now = datetime.now(TZ)
+    horizon = int(cfg.get("horizon_days", 14))
+    days = [now.date() + timedelta(days=i) for i in range(horizon + 1)]
+    days = [d for d in days if d.isoweekday() in cfg.get("days", [])]
+    lo = datetime.combine(now.date(), time(0), TZ)
+    hi = lo + timedelta(days=horizon + 1)
+    cur = await conn.execute("SELECT starts_at, ends_at FROM core.booking_busy(%s, %s, %s)", (listing_id, lo, hi))
+    busy = [(r["starts_at"], r["ends_at"]) for r in await cur.fetchall()]
+    out_days = []
+    for d in days:
+        g = grid(cfg, d, minutes, busy, now)
+        if g:
+            out_days.append({"date": d.isoformat(), "label": f"{d.day} {_MONTH[d.month - 1]} {DAY_NAMES[d.isoweekday() - 1]}",
+                             "free": sum(1 for s in g if s["free"])})
+    pick = day if day else next((date.fromisoformat(x["date"]) for x in out_days if x["free"]), None)
+    slots = grid(cfg, pick, minutes, busy, now) if pick else []
+    return {"minutes": minutes, "days": out_days, "date": pick.isoformat() if pick else None, "slots": slots}
+
+
+_MONTH = ["Oca", "Şub", "Mar", "Nis", "May", "Haz", "Tem", "Ağu", "Eyl", "Eki", "Kas", "Ara"]
+
+
+async def request(conn: AsyncConnection, owner_id: UUID, *, verified: bool, listing_id: UUID, services: list[str],
+                  day: date, hhmm: str, name: str, phone_e164: str, note: str, intent_id: UUID | None) -> dict:
+    """Musterinin randevu istegi (create_hold, L2). Isletme onaylayana kadar saat en cok 24 saat tutulur."""
+    if not re.fullmatch(_HHMM, hhmm):
+        raise FlowError("saat geçersiz", 422)
+    starts = datetime.combine(day, time(*map(int, hhmm.split(":"))), TZ)
+    if intent_id is not None:
+        cur = await conn.execute("SELECT 1 FROM core.intents WHERE id = %s AND owner_id = %s", (intent_id, owner_id))
+        if not await cur.fetchone():
+            intent_id = None
+    ctx = ToolContext(conn=conn, owner_id=owner_id, role_edge_id=None, intent_id=intent_id, verified=verified,
+                      actor="user")
+    contact = {"name": " ".join(name.split())[:60], "phone": phone_e164, "note": redact(note.strip())[:280]}
+    _check_text(contact["name"])
+    _check_text(contact["note"])
+    try:
+        bid = await run_tool(ctx, "create_hold", {"listing_id": listing_id, "services": services, "starts_at": starts,
+                                                  "contact": contact, "intent_id": intent_id})
+    except ToolDenied as e:
+        raise FlowError(str(e), 403) from e
+    if intent_id:
+        await _event(conn, owner_id, intent_id, "booking_sent", {"booking_id": str(bid), "listing_id": str(listing_id)})
+    return {"ok": True, "booking_id": str(bid), "status": "pending"}
+
+
+def db_error(e: Exception) -> FlowError:
+    if isinstance(e, errors.ExclusionViolation):
+        return FlowError("Bu saat az önce doldu. Başka bir saat seç.", 409)
+    if isinstance(e, errors.NoDataFound):
+        return FlowError("Randevu bulunamadı veya sayfa yayında değil.", 404)
+    if isinstance(e, errors.ProgramLimitExceeded):
+        return FlowError("Bu işletmede cevap bekleyen 2 isteğin var. Önce onların cevabını bekle.", 429)
+    if isinstance(e, errors.InvalidParameterValue):
+        msg = str(getattr(e.diag, "message_primary", "") or "")
+        if "acik degil" in msg:
+            return FlowError("Bu saat randevuya açık değil. Listeden bir saat seç.", 422)
+        if "iptal" in msg or "degistirilemez" in msg or "gecti" in msg:
+            return FlowError("Bu randevu artık değiştirilemez.", 409)
+        return FlowError("Bilgiler kabul edilmedi. Ad, numara ve seçimleri kontrol et.", 422)
+    raise e
+
+
+async def decide(conn: AsyncConnection, owner_id: UUID, booking_id: UUID, *, accept: bool, verified: bool) -> dict:
+    ctx = ToolContext(conn=conn, owner_id=owner_id, role_edge_id=None, verified=verified, actor="user",
+                      user_confirmed=True)  # isletme sahibinin "Onayla" dokunusu (L3 acik onay)
+    try:
+        st = await run_tool(ctx, "confirm_booking" if accept else "decline_booking", {"booking_id": booking_id})
+    except ToolDenied as e:
+        raise FlowError(str(e), 403) from e
+    return {"ok": True, "status": st}
+
+
+async def cancel(conn: AsyncConnection, owner_id: UUID, booking_id: UUID) -> dict:
+    ctx = ToolContext(conn=conn, owner_id=owner_id, role_edge_id=None, actor="user", user_confirmed=True)
+    st = await run_tool(ctx, "cancel_booking", {"booking_id": booking_id})
+    return {"ok": True, "status": st}
+
+
+def _row(b: dict, me: UUID) -> dict:
+    mine_business = b["owner_id"] == me
+    st = b["status"]
+    if st == "pending" and b["hold_until"] <= datetime.now(timezone.utc):
+        st = "expired"
+    out = {
+        "id": str(b["id"]), "listing_id": str(b["listing_id"]), "business": b.get("business"),
+        "services": [s.get("name") for s in b["services"]], "minutes": sum(int(s.get("minutes", 0)) for s in b["services"]),
+        "price_try": sum(int(s["price_try"]) for s in b["services"] if s.get("price_try") is not None)
+        if all(s.get("price_try") is not None for s in b["services"]) else None,
+        "starts_at": b["starts_at"].astimezone(TZ).isoformat(), "status": st,
+        "side": "business" if mine_business else "customer",
+        "can_cancel": st in ("pending", "confirmed") and b["starts_at"] > datetime.now(timezone.utc),
+    }
+    if mine_business:  # musteri kendi verdigi ad/numarayi yalniz isletmeye birakti
+        out["contact"] = b["contact"]
+    return out
+
+
+async def business_bookings(conn: AsyncConnection, owner_id: UUID, listing_id: UUID | None, limit: int = 50) -> list[dict]:
+    cur = await conn.execute(
+        """SELECT b.*, NULL AS business FROM core.bookings b
+            WHERE b.owner_id = %s AND (%s::uuid IS NULL OR b.listing_id = %s)
+              AND b.starts_at > now() - interval '1 day'
+            ORDER BY (b.status = 'pending' AND b.hold_until > now()) DESC, b.starts_at
+            LIMIT %s""", (owner_id, listing_id, listing_id, limit))
+    return [_row(b, owner_id) for b in await cur.fetchall()]
+
+
+async def my_bookings(conn: AsyncConnection, owner_id: UUID, limit: int = 20) -> list[dict]:
+    """Musteri olarak aldigim randevular (yaklasanlar once)."""
+    cur = await conn.execute(
+        """SELECT b.*, (SELECT n.name FROM core.nodes n WHERE n.id = b.listing_id) AS business
+             FROM core.bookings b
+            WHERE b.customer_id = %s AND b.starts_at > now() - interval '1 day'
+            ORDER BY b.starts_at LIMIT %s""", (owner_id, limit))
+    return [_row(b, owner_id) for b in await cur.fetchall()]
+
+
+async def pages_for_intent(conn: AsyncConnection, owner_id: UUID, r: dict, limit: int = 5) -> list[dict]:
+    """Musterinin isine uyan yayindaki randevu sayfalari: ayni is turu, once ayni ilce, sonra ayni il."""
+    from app.places.search import intent_text
+    from app.places.trades import trade_for
+
+    c = r.get("constraints") or {}
+    if r.get("kind") == KIND or c.get("sensitive_flag"):
+        return []
+    trade = trade_for(intent_text(r), c.get("route") or r.get("kind"))
+    if not trade:
+        return []
+    place = c.get("place") or _answer_place(c.get("answers", [])) or {}
+    city, district = place.get("city"), place.get("district")
+    cur = await conn.execute(
+        """SELECT id, name, attributes, city, district FROM core.nodes
+            WHERE kind = 'listing' AND visibility = 'public' AND status = 'active' AND owner_id <> %(me)s
+              AND jsonb_typeof(attributes -> 'booking') = 'object' AND attributes ->> 'trade' = %(trade)s
+              AND (attributes ->> 'expires_at')::timestamptz > now()
+              AND (%(city)s::text IS NULL OR city = %(city)s)
+            ORDER BY (district IS NOT DISTINCT FROM %(district)s) DESC, updated_at DESC
+            LIMIT %(lim)s""",
+        {"me": owner_id, "trade": trade.key, "city": city, "district": district, "lim": limit})
+    out = []
+    for n in await cur.fetchall():
+        a = n["attributes"] or {}
+        b = public_booking(a) or {}
+        p = a.get("place") or {}
+        out.append({"listing_id": str(n["id"]), "name": n["name"], "type_label": a.get("type_label"),
+                    "where": " / ".join(x for x in (p.get("district"), p.get("neighborhood")) if x) or n["city"],
+                    "services": b.get("services", [])[:8], "days_text": b.get("days_text"),
+                    "hours": f"{b.get('open')}-{b.get('close')}"})
+    return out
+
+
+async def _event(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | None, kind: str, payload: dict) -> None:
+    await conn.execute(
+        """INSERT INTO core.events (owner_id, intent_id, actor_kind, channel, direction, kind, payload)
+           VALUES (%s,%s,'user','app','inbound',%s,%s)""", (owner_id, intent_id, kind, Jsonb(payload)))

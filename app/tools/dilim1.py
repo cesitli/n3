@@ -1,7 +1,7 @@
 """Dilim 1 araclari (Sozlesmeler 8). Seviyeler registry.register cagrisindadir.
 
-Kapsam disi (sonraki PR'lar): create_hold,
-confirm_booking, publish_listing, charge_credit (defter Dilim 2), verify_phone (SMS saglayicisi).
+Randevu araclari (create_hold, confirm_booking, ...) app/tools/booking.py'de.
+Kapsam disi (sonraki PR'lar): publish_listing, charge_credit (defter Dilim 2), verify_phone (SMS saglayicisi).
 """
 from __future__ import annotations
 

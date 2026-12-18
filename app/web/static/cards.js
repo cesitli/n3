@@ -23,7 +23,7 @@
   const CITIES = ["Adana","Adıyaman","Afyonkarahisar","Ağrı","Aksaray","Amasya","Ankara","Antalya","Ardahan","Artvin",
     "Aydın","Balıkesir","Bartın","Batman","Bayburt","Bilecik","Bingöl","Bitlis","Bolu","Burdur","Bursa","Çanakkale",
     "Çankırı","Çorum","Denizli","Diyarbakır","Düzce","Edirne","Elazığ","Erzincan","Erzurum","Eskişehir","Gaziantep",
-    "Giresun","Gümüşhane","Hakkâri","Hatay","Iğdır","Isparta","İstanbul","İzmir","Kahramanmaraş","Karabük","Karaman",
+    "Giresun","Gümüşhane","Hakkari","Hatay","Iğdır","Isparta","İstanbul","İzmir","Kahramanmaraş","Karabük","Karaman",
     "Kars","Kastamonu","Kayseri","Kilis","Kırıkkale","Kırklareli","Kırşehir","Kocaeli","Konya","Kütahya","Malatya",
     "Manisa","Mardin","Mersin","Muğla","Muş","Nevşehir","Niğde","Ordu","Osmaniye","Rize","Sakarya","Samsun","Şanlıurfa",
     "Siirt","Sinop","Şırnak","Sivas","Tekirdağ","Tokat","Trabzon","Tunceli","Uşak","Van","Yalova","Yozgat","Zonguldak"];
@@ -82,6 +82,107 @@
     }
     box.append(...btns); paint();
     return { node: box, get: () => (multi ? [...sel] : sel), clear() { sel = multi ? new Set() : null; paint(); } };
+  }
+
+
+  /* ---------- Konum: il → ilçe → mahalle (tüm Türkiye listesi) + "Konumumu bul" ----------
+   * Liste sunucudan gelir (/v1/places). Liste alınamazsa ilçe yazılır (eski davranış).
+   * Konumumu bul: tarayıcı izin verirse nokta sunucuda en yakın mahalleye çevrilir; koordinat saklanmaz. */
+  async function getJSON(path, body) {
+    const r = await fetch(path, body ? { method: "POST", credentials: "same-origin",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : { credentials: "same-origin" });
+    const data = await r.json().catch(() => null);
+    if (!r.ok) { const e = new Error((data && typeof data.detail === "string" && data.detail) || "Konum alınamadı."); e.status = r.status; throw e; }
+    return data;
+  }
+
+  function placeFields(pre, opts) {
+    const o = opts || {};
+    pre = pre || {};
+    const onChange = o.onChange || (() => {});
+    const opt = (v, t) => el("option", { value: v, text: t });
+    const il = el("select", { "aria-label": (o.label || "Konum") + " (il)" }, [opt("", "İl seçin"), ...CITIES.map((x) => opt(x, x))]);
+    const ilce = el("select", { "aria-label": (o.label || "Konum") + " (ilçe)", disabled: true }, [opt("", o.requireDistrict ? "İlçe seçin" : "Tüm ilçeler")]);
+    const ilceText = el("input", { type: "text", maxlength: 80, hidden: true, autocomplete: "address-level2",
+      placeholder: o.requireDistrict ? "İlçe (zorunlu)" : "İlçe", "aria-label": (o.label || "Konum") + " (ilçe)" });
+    const mah = el("select", { "aria-label": (o.label || "Konum") + " (mahalle)", hidden: true }, [opt("", "Mahalle (isteğe bağlı)")]);
+    const status = el("span", { class: "help", text: "" });
+    const find = el("button", { type: "button", class: "chip locate", text: "Konumumu bul" });
+    let want = { district: pre.district || "", neighborhood: pre.neighborhood || "" };
+
+    async function loadNeighborhoods() {
+      mah.replaceChildren(opt("", o.requireNeighborhood ? "Mahalle seçin" : "Mahalle (isteğe bağlı)"));
+      mah.hidden = true;
+      if (!il.value || !ilce.value) return;
+      try {
+        const r = await getJSON("/v1/places?city=" + encodeURIComponent(il.value) + "&district=" + encodeURIComponent(ilce.value));
+        const groups = {};
+        for (const n of r.neighborhoods || []) (groups[n.kind] = groups[n.kind] || []).push(n.name);
+        for (const [kind, names] of Object.entries(groups)) {
+          mah.append(el("optgroup", { label: kind === "Mahalle" ? "Mahalleler" : kind === "Köy" ? "Köyler" : "Beldeler" }, names.map((x) => opt(x, x))));
+        }
+        mah.hidden = !(r.neighborhoods || []).length;
+        if (want.neighborhood) { mah.value = want.neighborhood; want.neighborhood = ""; }
+      } catch (_) { /* mahalle isteğe bağlı */ }
+    }
+    async function loadDistricts() {
+      ilce.replaceChildren(opt("", o.requireDistrict ? "İlçe seçin" : "Tüm ilçeler"));
+      ilce.disabled = true;
+      mah.hidden = true;
+      if (!il.value) return;
+      try {
+        const r = await getJSON("/v1/places?city=" + encodeURIComponent(il.value));
+        for (const d of r.districts || []) ilce.append(opt(d.name, d.name));
+        ilce.disabled = false; ilce.hidden = false; ilceText.hidden = true;
+        if (want.district) {
+          const hit = [...ilce.options].find((x) => x.value.toLocaleLowerCase("tr") === want.district.toLocaleLowerCase("tr"));
+          if (hit) ilce.value = hit.value; else { ilce.hidden = true; ilceText.hidden = false; ilceText.value = want.district; }
+          want.district = "";
+          await loadNeighborhoods();
+        }
+      } catch (_) {
+        ilce.hidden = true; ilceText.hidden = false;
+        if (want.district) { ilceText.value = want.district; want.district = ""; }
+      }
+    }
+    il.addEventListener("change", () => { onChange(); loadDistricts(); });
+    ilce.addEventListener("change", () => { onChange(); loadNeighborhoods(); });
+    mah.addEventListener("change", onChange);
+    ilceText.addEventListener("input", onChange);
+
+    find.addEventListener("click", () => {
+      if (!navigator.geolocation) { status.textContent = "Tarayıcın konum vermiyor; listeden seçebilirsin."; return; }
+      find.disabled = true; status.textContent = "Konumun alınıyor…";
+      navigator.geolocation.getCurrentPosition(async (pos) => {
+        try {
+          const r = await getJSON("/v1/places/locate", { lat: pos.coords.latitude, lon: pos.coords.longitude });
+          const p = r.place || {};
+          want = { district: p.district || "", neighborhood: p.neighborhood || "" };
+          if (!CITIES.includes(p.city)) il.append(opt(p.city, p.city));
+          il.value = p.city;
+          await loadDistricts();
+          onChange();
+          status.textContent = `Bulundu: ${[p.district, p.neighborhood].filter(Boolean).join(" / ")}. Konumun kaydedilmez; yalnız seçim yapılır.`;
+        } catch (e) { status.textContent = e.message; }
+        finally { find.disabled = false; }
+      }, () => { find.disabled = false; status.textContent = "Konum izni verilmedi; listeden seçebilirsin."; },
+      { enableHighAccuracy: false, timeout: 10000, maximumAge: 600000 });
+    });
+
+    if (pre.area_id || pre.city) {
+      const c = pre.area_id || pre.city;
+      if (!CITIES.includes(c)) il.append(opt(c, c));
+      il.value = c;
+      loadDistricts();
+    }
+    return {
+      nodes: [el("div", { class: "row place-row" }, [il, ilce, ilceText]), mah, el("div", { class: "row" }, [find, status])],
+      clear() { il.value = ""; loadDistricts(); },
+      get() {
+        const district = (ilce.hidden ? ilceText.value : ilce.value).trim();
+        return { city: il.value, district, neighborhood: !mah.hidden && mah.value ? mah.value : "" };
+      },
+    };
   }
 
   /* Her bileşen: { node, answer() -> AnswerItem | undefined, error?: string } */
@@ -206,29 +307,21 @@
     },
 
     location(c, pre, ctx) {
-      const sel = el("select", { "aria-label": c.label + " (il)", onchange: () => esc && esc.clear() },
-        [el("option", { value: "", text: "İl seçin" }), ...CITIES.map((x) => el("option", { value: x, text: x }))]);
-      // İlçe: yerel hizmette zorunlu (require_district); açık adres sorulmaz.
-      const dist = el("input", { type: "text", maxlength: 80, autocomplete: "address-level2",
-        placeholder: c.require_district ? "İlçe (zorunlu)" : "İlçe", "aria-label": c.label + " (ilçe)",
-        oninput: () => esc && esc.clear() });
+      // İl → ilçe → mahalle. İlçe yerel hizmette zorunlu (require_district); açık adres sorulmaz.
+      const pf = placeFields(pre, { label: c.label, requireDistrict: c.require_district, onChange: () => esc && esc.clear() });
       const radii = (c.radius_options || [5, 10, 25]).map((r) => ({ id: String(r), label: r + " km" }));
       const ch = chips(radii, false, pre && pre.radius != null ? String(pre.radius) : radii[1]?.id ?? radii[0].id, null);
-      if (pre && pre.area_id) {
-        if (!CITIES.includes(pre.area_id)) sel.append(el("option", { value: pre.area_id, text: pre.area_id }));
-        sel.value = pre.area_id;
-      }
-      if (pre && typeof pre.district === "string") dist.value = pre.district;
       // İl/ilçe zorunluysa "Bilmiyorum / Geç" gösterilmez
-      const esc = ctx.escapes && !c.require_district ? escapes(c, { other: false }, () => { sel.value = ""; dist.value = ""; }) : null;
-      return { nodes: [sel, dist, el("span", { class: "help", text: "Çevresinde ne kadar mesafe olsun?" }), ch.node, ...(esc ? esc.nodes : [])],
+      const esc = ctx.escapes && !c.require_district ? escapes(c, { other: false }, () => pf.clear()) : null;
+      return { nodes: [...pf.nodes, el("span", { class: "help", text: "Çevresinde ne kadar mesafe olsun?" }), ch.node, ...(esc ? esc.nodes : [])],
         answer: () => {
           const e = esc?.answer(); if (e) return e;
-          if (!sel.value) return c.require_district ? { error: "İl seçin" } : undefined;
-          const d = dist.value.trim();
-          if (c.require_district && !d) return { error: "İlçe yazın" };
+          const p = pf.get();
+          if (!p.city) return c.require_district ? { error: "İl seçin" } : undefined;
+          if (c.require_district && !p.district) return { error: "İlçe seçin" };
           if (!ch.get()) return { error: "Mesafe seçin" };
-          return { value: { area_id: sel.value, radius: Number(ch.get()), ...(d ? { district: d } : {}) }, state: "answered" };
+          return { value: { area_id: p.city, radius: Number(ch.get()), ...(p.district ? { district: p.district } : {}),
+            ...(p.district && p.neighborhood ? { neighborhood: p.neighborhood } : {}) }, state: "answered" };
         } };
     },
 
@@ -367,5 +460,5 @@
     return root;
   }
 
-  window.N3Cards = { render, el };
+  window.N3Cards = { render, el, chips, placeFields, getJSON, CITIES };
 })();

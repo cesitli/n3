@@ -208,3 +208,44 @@ input[type=range] { width: 100%; accent-color: var(--brand); }
 .local-row .lr-text { display: flex; flex-direction: column; gap: 2px; }
 .iform.place { flex-direction: row; flex-wrap: wrap; }
 .iform.place select { flex: 1 1 140px; }
+
+/* Konum seçici: il → ilçe → mahalle + Konumumu bul */
+.row .locate { flex: 0 0 auto; white-space: nowrap; }
+.place-row select, .place-row input { flex: 1 1 0; }
+
+/* Randevu sayfası (işletme kurulumu) */
+.bk-form { gap: 18px; }
+.bk-sec { border-top: 1px solid var(--line); padding-top: 14px; }
+.bk-sec legend { padding: 0; margin-bottom: 4px; font-size: 16px; }
+.svc-list { display: flex; flex-direction: column; gap: 6px; }
+.svc-row { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(88px, .7fr) minmax(0, 1fr); gap: 8px; align-items: center;
+  padding: 6px 8px; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
+.svc-row.on { border-color: var(--brand); background: #f5f7ff; }
+.svc-row select, .svc-row input { padding: 8px 10px; font-size: 15px; }
+.svc-row select:disabled, .svc-row input:disabled { opacity: .45; }
+.svc-name { gap: 8px; font-weight: 500; }
+.svc-name input { width: 20px; height: 20px; accent-color: var(--brand); flex: none; }
+.price { display: flex; align-items: center; gap: 6px; }
+.price .unit { color: var(--muted); font-size: 14px; }
+.add-svc .chip { flex: 0 0 auto; }
+.stepper { display: flex; align-items: center; gap: 12px; }
+.stepper .chip { width: 44px; justify-content: center; font-size: 20px; padding: 4px 0; }
+.cap-val { font-size: 22px; min-width: 2ch; text-align: center; }
+.bk-terms { display: flex; flex-direction: column; gap: 6px; background: var(--bg); border-radius: 12px; padding: 10px 12px; }
+.bk-req .actions .btn { min-height: 40px; padding: 8px 14px; }
+@media (max-width: 520px) {
+  .svc-row { grid-template-columns: minmax(0, 1fr) minmax(88px, auto); }
+  .svc-row .price { grid-column: 1 / -1; }
+}
+
+/* Randevu al (müşteri) */
+.bk-book { gap: 14px; }
+.days { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; scrollbar-width: thin; }
+.days .chip { flex: 0 0 auto; white-space: nowrap; }
+.days .chip:disabled { opacity: .4; text-decoration: line-through; }
+.slots { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 8px; }
+.slot { font: inherit; font-variant-numeric: tabular-nums; min-height: 44px; border-radius: 12px; border: 1px solid var(--line);
+  background: #fff; color: var(--ink); cursor: pointer; }
+.slot.on { background: var(--brand); border-color: var(--brand); color: var(--brand-ink); }
+.slot:disabled { background: var(--chip); color: #a3a8b5; text-decoration: line-through; cursor: default; }
+.svc-row:not(.on) .price { display: none; }

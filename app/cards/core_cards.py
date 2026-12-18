@@ -55,6 +55,8 @@ def describe_answer(component, ans: dict) -> str:
         return f"{v}{' ' + component.unit if component.unit else ''}"
     if t == "location":
         place = f"{v['area_id']} / {v['district']}" if v.get("district") else v["area_id"]
+        if v.get("neighborhood"):
+            place += f" / {v['neighborhood']}"
         return f"{place} ({v['radius']} km)"
     if t == "photo_upload":
         return f"{len(v)} fotoğraf"

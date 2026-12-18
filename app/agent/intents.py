@@ -17,7 +17,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from app.agent import prompts
-from app.agent.journeys import CHAT_ONLY, KINDS, LOCAL_KINDS, journey_for
+from app.agent.journeys import CHAT_ONLY, KINDS, LOCAL_KINDS, OFFER_BOOKING, journey_for
 from app.agent.local_cards import LOCAL_REPLY, local_draft
 from app.agent.memory import place_from, recall
 from app.agent.roles import model_safe_role_labels, resolve_role
@@ -49,6 +49,8 @@ SENSITIVE_NOTICE = ("Bu bilgi özel nitelikli olabilir; bu iş için rıza verme
                     "Seçeneklerle devam edebilirsin.")
 CONSENT_REPLY = "Bu konu özel nitelikli bilgi içeriyor. Onayın olmadan kaydetmedim; aşağıdan karar verebilirsin."
 DUPLICATE_REPLY = "Bu iş zaten açık, kaldığımız yerden devam ediyoruz."
+OFFER_BOOKING_REPLY = ("Anladım, müşterilerinin senden randevu alabileceği bir sayfa kuralım. Hizmetlerini, "
+                       "çalışma saatlerini ve konumunu seç; yayınlayınca bağlantıyı paylaşırsın, gelen randevuları sen onaylarsın.")
 
 
 def is_greeting(text: str) -> bool:
@@ -179,6 +181,19 @@ def _model_context(intent: dict | None, first: str, new_msg: str | None, *, duze
     }
 
 
+def place_from_text(text: str, remembered: list[str]) -> dict | None:
+    """Randevu sayfasi formunun on-dolgusu: cumlede gecen il/ilce, yoksa onayli hafizadaki konum."""
+    from app.places.search import resolve_place
+    from app.places import areas as tr_areas
+
+    known = [{"city": c, "district": d, "n": 1} for c in tr_areas.cities() for d in tr_areas.districts(c)]
+    p = resolve_place(text, known) if known else None
+    if p:
+        return {"city": p["city"], "district": p.get("district")}
+    m = place_from(remembered)
+    return {"city": m["area_id"], "district": m.get("district")} if m else None
+
+
 def place_of(answers: list[dict]) -> dict | None:
     """Cevaplardaki konum (location bileseni): {"area_id", "district"?, "radius"}."""
     for a in answers:
@@ -208,7 +223,7 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
     goal = intent["goal_summary"]
 
     if turn is not None:
-        if turn.out.kind not in ("unclear",) and turn.out.kind not in CHAT_ONLY:
+        if turn.out.kind not in ("unclear", OFFER_BOOKING) and turn.out.kind not in CHAT_ONLY:
             kind = turn.out.kind
         if turn.out.goal_summary.strip():
             goal = turn.out.goal_summary.strip()[:2000]
@@ -362,13 +377,18 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
         await _log_message(conn, owner_id, None, text)
         return ChatResult(intent_id=None, card=None, reply=GREETING_REPLY, suggestions=GREETING_SUGGESTIONS)
 
-    # Ayni istek zaten aciksa yeni is acilmaz; kaldigi yerden devam edilir.
+    from app.agent import booking  # dongusel ice aktarmayi onler (booking -> flow -> intents)
+
+    offer = booking.is_offer_booking(text)
+    # Ayni istek zaten aciksa yeni is acilmaz; kaldigi yerden devam edilir. "Randevu verecegim" ise yalniz
+    # randevu sayfasi isiyle eslesir (eskiden talep olarak acilmis is sayfasinda cevirme onerisi cikar).
     cur = await conn.execute(
         """SELECT id FROM core.intents
             WHERE owner_id = %s AND lower(constraints ->> 'first_message') = lower(%s)
               AND state NOT IN ('closed','failed','expired','cancelled') AND ttl_expires_at > now()
+              AND (NOT %s OR kind = %s)
             ORDER BY updated_at DESC LIMIT 1""",
-        (owner_id, text),
+        (owner_id, text, offer, OFFER_BOOKING),
     )
     dup = await cur.fetchone()
     if dup:
@@ -386,9 +406,22 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
                 card = None  # taze kart zaten bekliyor; sayfa onu is kartindan gosterir
         return ChatResult(intent_id=dup["id"], card=card, reply=DUPLICATE_REPLY)
 
+    if offer:
+        # Isletme randevu VERIYOR: rakiplere teklif istegi degil, randevu sayfasi kurulumu (model cagrilmaz).
+        row = await booking.start(conn, owner_id, role_edge_id, text,
+                                  place_from_text(text, await recall(conn, owner_id, role_edge_id)))
+        await _log_message(conn, owner_id, row["id"], text)
+        return ChatResult(intent_id=row["id"], card=None, reply=OFFER_BOOKING_REPLY)
+
     mctx = _model_context(None, text, None, remembered=await recall(conn, owner_id, role_edge_id))
     mctx["roller"] = await model_safe_role_labels(conn, owner_id)
     turn = await _converse(conn, owner_id, None, mctx, need_card=True)
+
+    if turn is not None and turn.out.kind == OFFER_BOOKING:
+        # Model isletmenin randevu verdigini anladi (kural yakalamadiysa): ayni kurulum yolu
+        row = await booking.start(conn, owner_id, role_edge_id, text, None)
+        await _log_message(conn, owner_id, row["id"], text)
+        return ChatResult(intent_id=row["id"], card=None, reply=OFFER_BOOKING_REPLY)
 
     if turn is not None and turn.out.kind in CHAT_ONLY:
         # Selamlasma/sohbet: talep kaydi acilmaz, yalniz yanit verilir.

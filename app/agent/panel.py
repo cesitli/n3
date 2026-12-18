@@ -64,7 +64,8 @@ async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
     counts = {
         "open": len(jobs),
         # Seni bekleyen: cevaplanacak bir sorusu olan isler. Sirada: henuz baslanmamis (coklu mesajdan doganlar).
-        "need_you": sum(1 for j in jobs if j["phase"] in ("collect", "confirm", "pick_providers") and j["has_card"]),
+        "need_you": sum(1 for j in jobs if (j["phase"] in ("collect", "confirm", "pick_providers") and j["has_card"])
+                        or j["phase"] == "setup"),
         "queued": sum(1 for j in jobs if j["phase"] == "collect" and not j["has_card"]),
         "waiting": sum(1 for j in jobs if j["phase"] == "awaiting_quotes" and not j["quotes"]),
         "quotes": sum(j["quotes"] for j in jobs),
@@ -110,8 +111,25 @@ async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
             "available": False,  # SMS dogrulamasi (README: bilincli eksikler) gelince acilir
         },
         "interests": await received(conn, owner_id, limit=10),  # kayitlarina gelen "ilgileniyorum"lar
+        **await _bookings(conn, owner_id),
         "usage": {"used": used, "limit": get_settings().guest_daily_llm_calls},
     }
+
+
+async def _bookings(conn: AsyncConnection, owner_id: UUID) -> dict:
+    """Randevularim (musteri olarak) ve randevu sayfalarima gelen, onay bekleyen istekler.
+    005_bookings.sql yuklu degilse bos (panel bozulmaz)."""
+    from psycopg import errors
+
+    from app.agent.booking import business_bookings, my_bookings
+
+    try:
+        async with conn.transaction():
+            mine = await my_bookings(conn, owner_id)
+            biz = await business_bookings(conn, owner_id, None)
+    except (errors.UndefinedTable, errors.UndefinedFunction):
+        return {"bookings": [], "booking_requests": 0}
+    return {"bookings": mine, "booking_requests": sum(1 for b in biz if b["status"] == "pending")}
 
 
 async def forget(conn: AsyncConnection, owner_id: UUID, memory_id: UUID) -> None:

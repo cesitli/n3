@@ -30,3 +30,4 @@ include = ["app*"]
 
 [tool.setuptools.package-data]
 "app.web" = ["static/*"]
+"app.places" = ["data/*.json.gz"]

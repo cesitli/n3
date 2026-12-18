@@ -1,6 +1,7 @@
 """HTTP uclari (Dilim 1)."""
 from __future__ import annotations
 
+from datetime import date
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -9,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app import ratelimit
+from app.agent import booking
 from app.agent.flow import FlowError, answer_card, pick_providers, quotes_card
 from app.agent.intents import chat_turn, renew_card
 from app.agent.jobs import close_job, job_detail, list_jobs, restore_job
@@ -29,6 +31,7 @@ from app.config import get_settings
 from app.db.pool import anon_tx, owner_tx
 from app.identity import Principal, resolve, start_guest
 from app.llm.client import BudgetExceeded
+from app.places import areas as tr_areas
 from app.places.search import areas
 from app.tools.dilim1 import Contact, normalize_tr_mobile
 from app.version import RUNNING_COMMIT
@@ -191,6 +194,7 @@ async def job_match(intent_id: UUID, me: Me) -> dict:
 class PlaceIn(_In):
     city: Annotated[str, Field(min_length=1, max_length=80)]
     district: Annotated[str | None, Field(max_length=80)] = None
+    neighborhood: Annotated[str | None, Field(max_length=80)] = None
 
 
 @router.post("/v1/jobs/{intent_id}/place")
@@ -198,24 +202,46 @@ async def job_place(intent_id: UUID, body: PlaceIn, me: Me) -> dict:
     """Isin il/ilcesi (yerel isletmeleri bu konuma gore gosterir)."""
     try:
         async with owner_tx(me.owner_id) as conn:
-            return await set_place(conn, me.owner_id, intent_id, body.city, body.district)
+            return await set_place(conn, me.owner_id, intent_id, body.city, body.district, body.neighborhood)
     except FlowError as e:
         raise _flow_error(e) from e
 
 
 @router.get("/v1/places")
-async def place_list(me: Me, city: str | None = None) -> dict:
-    """Konum secici: isletme bulunan iller; il verilirse o ilin ilceleri (isletme sayisiyla)."""
+async def place_list(me: Me, city: str | None = None, district: str | None = None) -> dict:
+    """Konum secici: tum iller; il verilirse tum ilceleri (isletme sayisiyla), ilce de verilirse mahalleleri.
+    Mahalle verisi yoksa yalniz isletme bulunan ilceler doner (eski davranis)."""
     async with owner_tx(me.owner_id) as conn:
         known = await areas(conn)
+    if city and district:
+        d = tr_areas.canonical_district(city, district) or district
+        return {"city": city, "district": d, "neighborhoods": tr_areas.neighborhoods(city, d),
+                "source": tr_areas.SOURCE}
     if city:
-        ds = sorted(((a["district"], a["n"]) for a in known if a["city"] == city and a["district"]),
-                    key=lambda x: x[0])
-        return {"city": city, "districts": [{"name": d, "n": n} for d, n in ds]}
+        n = {a["district"]: a["n"] for a in known if a["city"] == city and a["district"]}
+        names = tr_areas.districts(city) or sorted(n)
+        extra = [d for d in n if d not in names and not tr_areas.canonical_district(city, d)]
+        return {"city": city, "districts": [{"name": d, "n": n.get(d, 0)} for d in [*names, *sorted(extra)]]}
     tot: dict[str, int] = {}
     for a in known:
         tot[a["city"]] = tot.get(a["city"], 0) + a["n"]
-    return {"cities": [{"name": c, "n": n} for c, n in sorted(tot.items(), key=lambda x: x[0])]}
+    names = tr_areas.cities() or sorted(tot)
+    return {"cities": [{"name": c, "n": tot.get(c, 0)} for c in names]}
+
+
+class LocateIn(_In):
+    lat: Annotated[float, Field(ge=-90, le=90)]
+    lon: Annotated[float, Field(ge=-180, le=180)]
+
+
+@router.post("/v1/places/locate")
+async def place_locate(body: LocateIn, me: Me) -> dict:
+    """Konumumu bul: tarayicinin verdigi nokta -> il / ilce / mahalle. Koordinat saklanmaz, kaydedilmez."""
+    ratelimit.check("link", str(me.owner_id), get_settings().rate_link_per_min)
+    hit = tr_areas.locate(body.lat, body.lon)
+    if hit is None:
+        raise HTTPException(404, "Bu konuma yakın bir mahalle bulamadım. Listeden seçebilirsin.")
+    return {"place": {k: hit[k] for k in ("city", "district", "neighborhood")}}
 
 
 class VisibilityIn(_In):
@@ -350,6 +376,133 @@ async def me_forget(memory_id: UUID, me: Me) -> dict:
     return {"ok": True}
 
 
+# --- Randevu sayfasi (isletme) ve randevu istekleri (musteri) -----------------
+@router.get("/v1/jobs/{intent_id}/booking")
+async def booking_get(intent_id: UUID, me: Me) -> dict:
+    """Isletmenin randevu sayfasi: kurulum formu (kayitli ya da on-dolu), yayin durumu, gelen istekler."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await booking.owner_view(conn, me.owner_id, intent_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+class BookingSetupIn(_In):
+    setup: dict
+    publish: bool = False
+    accept_terms: bool = False
+
+
+@router.post("/v1/jobs/{intent_id}/booking")
+async def booking_save(intent_id: UUID, body: BookingSetupIn, me: Me) -> dict:
+    try:
+        setup = booking.Setup.model_validate(body.setup)
+    except ValueError as e:
+        errs = getattr(e, "errors", lambda: [])()
+        msg = "; ".join(str(x.get("msg", "")).removeprefix("Value error, ") for x in errs[:3]) or str(e)
+        raise HTTPException(422, msg) from e
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await booking.save(conn, me.owner_id, intent_id, setup, publish=body.publish,
+                                      accept_terms=body.accept_terms)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/jobs/{intent_id}/booking/off")
+async def booking_off(intent_id: UUID, me: Me) -> dict:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await booking.unpublish(conn, me.owner_id, intent_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/jobs/{intent_id}/booking/convert")
+async def booking_convert(intent_id: UUID, me: Me) -> dict:
+    """Talep olarak acilmis "randevu verecegim" isini randevu sayfasina cevirir (kullanici istegiyle)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            await booking.convert(conn, me.owner_id, intent_id)
+            return {"ok": True}
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.get("/v1/listings/{listing_id}/slots")
+async def booking_slots(listing_id: UUID, request: Request, services: str, day: str | None = None) -> dict:
+    """Musaitlik (oturum gerekmez): secilen hizmet(ler)in suresine gore gunler ve saatler. Kim aldi gorunmez."""
+    ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
+    names = [x for x in (n.strip() for n in services.split("|")) if x][:5]
+    try:
+        d = date.fromisoformat(day) if day else None
+    except ValueError as e:
+        raise HTTPException(422, "tarih geçersiz") from e
+    try:
+        async with anon_tx() as conn:
+            return await booking.availability(conn, listing_id, names, d)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+class BookIn(_In):
+    services: Annotated[list[Annotated[str, Field(min_length=1, max_length=40)]], Field(min_length=1, max_length=5)]
+    day: date
+    time: Annotated[str, Field(pattern=r"^\d{2}:\d{2}$")]
+    name: Annotated[str, Field(min_length=2, max_length=60)]
+    phone: Annotated[str, Field(min_length=7, max_length=24)]
+    note: Annotated[str, Field(max_length=280)] = ""
+    intent_id: UUID | None = None
+    consent: Literal[True]
+
+
+@router.post("/v1/listings/{listing_id}/book")
+async def booking_request(listing_id: UUID, body: BookIn, me: Me) -> dict:
+    """Randevu istegi: ad ve numara yalniz isletmeye gider; isletme onaylayana kadar saat tutulur."""
+    ratelimit.check("link", str(me.owner_id), get_settings().rate_link_per_min)
+    try:
+        phone = normalize_tr_mobile(body.phone)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await booking.request(conn, me.owner_id, verified=me.verified, listing_id=listing_id,
+                                         services=body.services, day=body.day, hhmm=body.time, name=body.name,
+                                         phone_e164=phone, note=body.note, intent_id=body.intent_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+class DecideIn(_In):
+    accept: bool
+
+
+@router.post("/v1/bookings/{booking_id}/decide")
+async def booking_decide(booking_id: UUID, body: DecideIn, me: Me) -> dict:
+    """Isletme: randevuyu onayla (L3, kullanicinin acik dokunusu) ya da reddet."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await booking.decide(conn, me.owner_id, booking_id, accept=body.accept, verified=me.verified)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/bookings/{booking_id}/cancel")
+async def booking_cancel(booking_id: UUID, me: Me) -> dict:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await booking.cancel(conn, me.owner_id, booking_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.get("/v1/bookings")
+async def bookings_mine(me: Me) -> dict:
+    async with owner_tx(me.owner_id) as conn:
+        return {"bookings": await booking.my_bookings(conn, me.owner_id),
+                "requests": await booking.business_bookings(conn, me.owner_id, None)}
+
+
 # --- Yayindaki kayit: herkese acik yuz (/is/<id>) ------------------------------
 async def _viewer(request: Request) -> Principal | None:
     try:
@@ -393,9 +546,11 @@ async def item_page(item_id: str):
         if item is not None:
             what = "İlan" if item.get("side") == "supply" else "Talep"
             facts = " · ".join(f"{f['label']}: {f['value']}" for f in item["fields"][:4])
+            tail = ". İlgileniyorsan aç, sahibine haber ver."
+            if item.get("booking"):
+                what, tail = "Randevu", ". Hizmetini ve saatini seç, randevu iste."
             meta = {"title": item["title"], "url": item["url"],
-                    "description": " · ".join(x for x in (what, facts) if x)
-                    + ". İlgileniyorsan aç, sahibine haber ver."}
+                    "description": " · ".join(x for x in (what, facts) if x) + tail}
     return page("index.html", meta=meta)
 
 
