@@ -16,7 +16,7 @@ from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-from app.agent import prompts
+from app.agent import options, prompts
 from app.agent.journeys import CHAT_ONLY, KINDS, LOCAL_KINDS, OFFER_BOOKING, journey_for
 from app.agent.local_cards import LOCAL_REPLY, local_draft
 from app.agent.memory import place_from, recall
@@ -164,7 +164,7 @@ async def _converse(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | Non
 
 
 def _model_context(intent: dict | None, first: str, new_msg: str | None, *, duzelt: bool = False,
-                   remembered: list[str] | None = None) -> dict:
+                   remembered: list[str] | None = None, known: list[dict] | None = None) -> dict:
     c = (intent or {}).get("constraints") or {}
     answers = []
     for a in c.get("answers", []):
@@ -183,6 +183,8 @@ def _model_context(intent: dict | None, first: str, new_msg: str | None, *, duze
         "duzelt": duzelt,
         # Kullanicinin panelde onayladigi bilgiler (memory.py): tekrar sorulmaz, prefill ile kullanilir
         "hatirlananlar": remembered or [],
+        # Bu turde baska kullanicilarin en sik sectigi degerler (options.py); bos ise anahtar gitmez
+        **({"secenekler": known} if known else {}),
     }
 
 
@@ -374,7 +376,8 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
             # riza/aktarim dayanagi yok: yazilan bilgi modele gitmez, suren kart yerinde kalir (8.2)
             return ChatResult(intent_id=intent["id"], card=None, notice=SENSITIVE_NOTICE)
         ctx = _model_context(intent, c.get("first_message", ""), text,
-                             remembered=await recall(conn, owner_id, intent.get("role_edge_id")))
+                             remembered=await recall(conn, owner_id, intent.get("role_edge_id")),
+                             known=await options.known(conn, c))
         turn = await _converse(conn, owner_id, intent["id"], ctx, need_card=not c.get("answers"))
         if turn is None or turn.out.kind not in CHAT_ONLY:
             return await advance(conn, owner_id, role_edge_id, intent, turn)
@@ -477,7 +480,8 @@ async def next_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
     if int(c.get("round", 0)) < MAX_ROUNDS or duzelt or not c.get("answers"):
         if may_send(c):
             ctx = _model_context(intent, c.get("first_message", ""), None, duzelt=duzelt,
-                                 remembered=await recall(conn, owner_id, intent.get("role_edge_id")))
+                                 remembered=await recall(conn, owner_id, intent.get("role_edge_id")),
+                                 known=await options.known(conn, c))
             # Henuz cevap yoksa (or. yedek kartin yerine) model mutlaka konuya uygun bir kart kurmali
             turn = await _converse(conn, owner_id, intent["id"], ctx, need_card=duzelt or not c.get("answers"))
             if turn is not None and duzelt:

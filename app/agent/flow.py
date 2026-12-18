@@ -12,6 +12,7 @@ from uuid import UUID
 from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
+from app.agent import options
 from app.agent.intents import next_turn
 from app.agent.journeys import journey_for
 from app.agent.memory import learn
@@ -100,7 +101,8 @@ async def answer_card(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID 
 
     if phase == "collect":
         # Cevaplar birikir; ayni id tekrar sorulduysa (Duzelt) son cevap gecerlidir.
-        merged = {a["id"]: a for a in constraints.get("answers", [])}
+        prior = list(constraints.get("answers", []))
+        merged = {a["id"]: a for a in prior}
         for c in card.components:
             if c.id in clean:
                 a = clean[c.id]
@@ -114,6 +116,8 @@ async def answer_card(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID 
                 }
         constraints["answers"] = list(merged.values())
         intent = {**intent, "constraints": constraints}
+        # Secilen secenekler isin turune yazilir; sonraki kullanicilarin kartlarinda one cikar (options.py)
+        await options.observe(conn, constraints, card.components, clean, prior)
         # Baska islerde de verilmis ayni cevaplar hafiza ONERISI olur; kullanici panelde onaylar (memory.py)
         await learn(conn, owner_id, intent["role_edge_id"], card.intent_id, constraints)
         r = await next_turn(conn, owner_id, role_edge_id, intent)
