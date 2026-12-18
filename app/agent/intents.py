@@ -363,7 +363,9 @@ async def next_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
     """Kart cevabindan sonra: model sonraki kucuk karti veya 'hazir' onerir."""
     c = intent["constraints"] or {}
     turn = None
-    if int(c.get("round", 0)) < MAX_ROUNDS or duzelt:
+    # Tur siniri cevaplanan sorular icindir; hic cevap yoksa (or. yedek kart tekrar tekrar verildiyse)
+    # model yine cagrilir, yoksa is sonsuza dek yedek kartta kalir.
+    if int(c.get("round", 0)) < MAX_ROUNDS or duzelt or not c.get("answers"):
         if may_send(c):
             ctx = _model_context(intent, c.get("first_message", ""), None, duzelt=duzelt)
             # Henuz cevap yoksa (or. yedek kartin yerine) model mutlaka konuya uygun bir kart kurmali

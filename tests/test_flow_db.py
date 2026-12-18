@@ -536,3 +536,37 @@ async def test_repeated_message_renews_stale_card(client):
     r = await cl.post("/v1/chat", json={"message": "Mutfağı boyatmak istiyorum"})
     assert r.json()["card"] is None
     llm.set_provider(None)
+
+
+async def test_fallback_after_round_limit_still_asks_model(client):
+    """Model uzun sure yokken tur sayaci sinira dayansa da, cevap yoksa model donunce konuya uygun kart gelir."""
+    from app.llm import client as llm
+    from app.llm.base import LLMError
+    from app.llm.fake import FakeProvider
+
+    class Broken:
+        name, tier = "broken", 3
+
+        async def complete_json(self, system, user, *, purpose):
+            raise LLMError("broken: HTTP 503")
+
+    class Back(FakeProvider):
+        name = "back"
+
+    llm.set_provider(Broken())
+    cl = await _guest(client)
+    r = await cl.post("/v1/chat", json={"message": "Salonu boyatmak istiyorum"})
+    intent_id = r.json()["intent_id"]
+    for _ in range(5):  # her yenileme yine yedek kart verir, tur sayaci artar
+        r = await cl.post(f"/v1/jobs/{intent_id}/next", json={})
+        assert r.status_code == 200, r.text
+    with psycopg.connect(ADMIN) as c:
+        rnd = c.execute("SELECT (constraints ->> 'round')::int FROM core.intents WHERE id = %s",
+                        (intent_id,)).fetchone()[0]
+    assert rnd >= 4
+
+    llm.set_provider(Back())
+    r = await cl.post(f"/v1/jobs/{intent_id}/next", json={})
+    assert r.status_code == 200, r.text
+    assert r.json()["card"]["provenance"]["source"] != "fallback"
+    llm.set_provider(None)
