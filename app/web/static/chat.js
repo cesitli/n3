@@ -342,9 +342,9 @@
     if (turn && turn.notice) now.append(say(turn.notice));
     if (turn && turn.reply) now.append(say(turn.reply));
     const card = (turn && turn.card) || d.card;
-    if (!card && d.phase === "collect" && !(turn && turn.reply)) {
-      // Çok işli mesajdan doğan iş: ilk soruyu şimdi hazırla
-      now.append(working("İlk soruyu hazırlıyorum…"));
+    if (!card && (d.card_stale || (d.phase === "collect" && !(turn && turn.reply)))) {
+      // Çok işli mesajdan doğan iş ya da süresi dolmuş / yedek kart: soruyu şimdi (yeniden) hazırla
+      now.append(working(d.card_stale ? "Soruyu güncelliyorum…" : "İlk soruyu hazırlıyorum…"));
       try {
         const r = await api("POST", "/v1/jobs/" + encodeURIComponent(id) + "/next", {});
         if (id === current) return refresh(r);
@@ -574,6 +574,7 @@
       await refresh(r);
     } catch (e) {
       now.lastChild && now.lastChild.remove();
+      if (e.status === 410) return refresh({ notice: e.message }); // süresi dolan kart: yenisi gelir
       throw e;
     }
   }
