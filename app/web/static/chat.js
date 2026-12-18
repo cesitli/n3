@@ -4,7 +4,7 @@
  * (bekleyen kart, bağlantılar veya teklifler). Kart içeriği her zaman metin olarak basılır. */
 (function () {
   "use strict";
-  const { render, el } = window.N3Cards;
+  const { render, el, chips, placeFields } = window.N3Cards;
   const NOTICE_VERSION = "v1";
   const KEY_NOTICE = "n3_notice";
   const POLL_MS = 45000;
@@ -166,6 +166,8 @@
           el("span", { text: r.title }), el("span", { class: "muted small", text: r.status })])),
         j.archived ? archiveBox(j.archived) : null,
       ]),
+      ...[myBookings(p.bookings)].filter(Boolean),
+      ...(p.booking_requests ? [el("p", { class: "small" }, [el("b", { text: `${p.booking_requests} randevu isteği onayını bekliyor.` })])] : []),
       ...((p.interests || []).length ? [section("Kayıtlarına ilgi", p.interests.map((x) => el("a", {
         class: "plink", href: x.intent_id ? "/is/" + x.intent_id : "/panelim" }, [
         el("span", { text: x.listing_title || "Görünür kaydın" }),
@@ -390,6 +392,16 @@
     $("add-form").hidden = d.phase !== "collect";
     const now = $("now");
     now.replaceChildren();
+    if (d.route === "offer_booking") {
+      $("add-form").hidden = true;
+      if (turn && turn.reply) now.append(say(turn.reply));
+      now.append(working("Randevu sayfanı hazırlıyorum…"));
+      const keep = [...now.childNodes].slice(0, -1);
+      await bookingOwner(d);
+      if (id === current && keep.length) now.prepend(...keep);
+      return;
+    }
+    if (d.suggest_offer_booking) now.append(convertBanner(d));
     if (turn && turn.notice) now.append(say(turn.notice));
     if (turn && turn.reply) now.append(say(turn.reply));
     const card = (turn && turn.card) || d.card;
@@ -427,6 +439,23 @@
       el("span", { class: "muted small", text: [x.role_label, x.age_days ? x.age_days + " gün önce" : "bugün"].filter(Boolean).join(" · ") }),
       fieldList(x.fields) || el("p", { class: "muted", text: "Ayrıntı paylaşılmamış." }),
     );
+    if (x.booking) {
+      const b = x.booking, p = b.place || {};
+      $("jobcard").replaceChildren(
+        el("div", { class: "jc-head" }, [el("h1", { class: "jc-title", text: x.title }),
+          el("span", { class: "jc-status", text: [b.type_label, [p.district, p.neighborhood].filter(Boolean).join(" / ") || p.city].filter(Boolean).join(" · ") })]),
+        el("ul", { class: "summary" }, [
+          el("li", {}, [el("span", { class: "k", text: "Çalışma günleri" }), el("span", { class: "v", text: b.days_text })]),
+          el("li", {}, [el("span", { class: "k", text: "Saatler" }), el("span", { class: "v", text: `${b.open} - ${b.close}` + (b.break ? ` (ara ${b.break.from}-${b.break.to})` : "") })]),
+          p.city ? el("li", {}, [el("span", { class: "k", text: "Konum" }), el("span", { class: "v", text: [p.city, p.district, p.neighborhood].filter(Boolean).join(" / ") })]) : null,
+        ]),
+        el("p", { class: "muted small", text: "Fiyatları işletme kendisi yazdı. Randevuyu işletme onaylar." }),
+      );
+      const talep = new URLSearchParams(location.search).get("talep");
+      $("now").replaceChildren(bookingCustomer(x, /^[0-9a-fA-F-]{36}$/.test(talep || "") ? talep : null),
+        el("a", { class: "btn", href: "/", text: "Ben de bir şey halletmek istiyorum" }));
+      return true;
+    }
     const box = el("div", { class: "card group" }, [el("h3", { text: "İlgileniyor musun?" }),
       el("p", { class: "muted small", text: "Numaranı ve kısa notunu yalnız kayıt sahibine bırakırsın. Sahibi isterse WhatsApp'tan sana döner." })]);
     const go = el("button", { type: "button", class: "btn primary", text: "İlgileniyorum", onclick: () => {
@@ -451,7 +480,8 @@
       return;
     }
     if (id !== current) return;
-    slot.replaceChildren(...[interestsBox(m.interests), suggestBox(m.suggestions, id, m.local), visibilityBox(m.visibility, d)].filter(Boolean));
+    slot.replaceChildren(...[interestsBox(m.interests), bookingPagesBox(m.booking_pages, id), suggestBox(m.suggestions, id, m.local),
+      visibilityBox(m.visibility, d)].filter(Boolean));
   }
 
   function fieldList(fields) {
@@ -565,31 +595,19 @@
   }
 
   function placePicker(intentId, city) {
-    const ilSel = el("select", { "aria-label": "İl" }, [el("option", { value: "", text: "İl seç" })]);
-    const ilceSel = el("select", { "aria-label": "İlçe" }, [el("option", { value: "", text: "Tüm ilçeler" })]);
+    const pf = placeFields(city ? { city } : null, { label: "İşin yeri" });
     const go = el("button", { type: "button", class: "btn", text: "Göster" });
-    const box = el("div", { class: "iform place" }, [ilSel, ilceSel, go]);
-    const fillDistricts = async () => {
-      ilceSel.replaceChildren(el("option", { value: "", text: "Tüm ilçeler" }));
-      if (!ilSel.value) return;
-      try {
-        const r = await api("GET", "/v1/places?city=" + encodeURIComponent(ilSel.value));
-        for (const d of r.districts || []) ilceSel.append(el("option", { value: d.name, text: d.name }));
-      } catch (_) { /* ilçesiz de çalışır */ }
-    };
-    ilSel.addEventListener("change", fillDistricts);
+    const box = el("div", { class: "iform" }, [...pf.nodes, go]);
     go.addEventListener("click", async () => {
-      if (!ilSel.value) return box.append(say("Önce il seç.", "err"));
+      const p = pf.get();
+      if (!p.city) return box.append(say("Önce il seç.", "err"));
       go.disabled = true;
       try {
-        await api("POST", `/v1/jobs/${encodeURIComponent(intentId)}/place`, { city: ilSel.value, district: ilceSel.value || null });
+        await api("POST", `/v1/jobs/${encodeURIComponent(intentId)}/place`,
+          { city: p.city, district: p.district || null, neighborhood: p.neighborhood || null });
         refresh();
       } catch (e) { go.disabled = false; box.append(say(e.message, "err")); }
     });
-    api("GET", "/v1/places").then((r) => {
-      for (const c of r.cities || []) ilSel.append(el("option", { value: c.name, text: c.name }));
-      if (city) { ilSel.value = city; fillDistricts(); }
-    }).catch(() => box.append(say("İl listesi şu an getirilemedi.", "err")));
     return box;
   }
 
@@ -692,7 +710,7 @@
       ]),
       bar(d.progress),
       known.length ? el("ul", { class: "summary" }, known)
-        : el("p", { class: "muted", text: "Söylediklerin burada birikecek." }),
+        : d.route === "offer_booking" ? null : el("p", { class: "muted", text: "Söylediklerin burada birikecek." }),
       el("h2", { class: "plan-h", text: "Planım" }),
       el("ol", { class: "plan" }, steps),
       closeButton(d.intent_id),
@@ -814,6 +832,381 @@
     }
   }
 
+  /* ---------- Randevu sayfası (işletme) ----------
+   * "Randevu vereceğim" bir talep değil: işletme sahibi hizmetlerini, sürelerini, çalışma saatlerini seçer,
+   * sayfayı yayınlar ve gelen randevu isteklerini onaylar. Kurallar sunucuda yeniden denetlenir. */
+  const TL = new Intl.NumberFormat("tr-TR");
+  const DAY_LABELS = ["Pzt", "Sal", "Çar", "Per", "Cum", "Cmt", "Paz"];
+  const STATUS_TR = { pending: "Onay bekliyor", confirmed: "Onaylandı", declined: "Reddedildi", cancelled: "İptal edildi", expired: "Süresi doldu" };
+
+  function times(from, to, step) {
+    const out = [];
+    for (let m = from; m <= to; m += step) out.push(String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0"));
+    return out;
+  }
+  function timeSelect(label, value, list) {
+    const s = el("select", { "aria-label": label }, list.map((t) => el("option", { value: t, text: t })));
+    s.value = list.includes(value) ? value : list[0];
+    return s;
+  }
+  function when(iso) {
+    const d = new Date(iso);
+    return d.toLocaleDateString("tr-TR", { weekday: "short", day: "numeric", month: "long", timeZone: "Europe/Istanbul" }) +
+      " · " + d.toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Istanbul" });
+  }
+  function svcText(s) {
+    return `${s.name} · ${s.minutes} dk` + (s.price_try != null ? ` · ${TL.format(s.price_try)} TL` : "");
+  }
+  function sec(title, help, kids) {
+    return el("fieldset", { class: "comp bk-sec" }, [el("legend", { class: "label", text: title }),
+      help ? el("span", { class: "help", text: help }) : null, ...kids]);
+  }
+
+  async function bookingOwner(d) {
+    const now = $("now");
+    let v;
+    try { v = await api("GET", `/v1/jobs/${encodeURIComponent(d.intent_id)}/booking`); }
+    catch (e) { now.replaceChildren(say(e.message, "err")); return; }
+    if (d.intent_id !== current) return;
+    const parts = [];
+    if (v.published) parts.push(bookingLive(d, v), bookingRequests(v.requests || []));
+    const form = bookingForm(d, v);
+    if (v.published) {
+      const edit = el("button", { type: "button", class: "btn", text: "Sayfayı düzenle", onclick: () => { edit.replaceWith(form); } });
+      parts.push(el("div", { class: "actions" }, [edit]));
+    } else {
+      parts.push(form);
+    }
+    now.replaceChildren(...parts);
+  }
+
+  function bookingLive(d, v) {
+    const box = el("div", { class: "card group hot" }, [el("h3", { text: "Randevu sayfan yayında" })]);
+    const until = v.until ? new Date(v.until).toLocaleDateString("tr-TR", { day: "numeric", month: "long" }) : "";
+    box.append(el("p", { class: "small", text: (until ? until + " tarihine kadar yayında. " : "") +
+      "Bağlantıyı müşterilerine, WhatsApp durumuna veya Instagram profiline koy; randevu istekleri buraya düşer." }));
+    if (typeof v.url === "string" && /^https?:\/\//.test(v.url)) {
+      box.append(el("p", { class: "muted small share" }, [document.createTextNode("Bağlantı: "),
+        el("a", { href: v.url, target: "_blank", rel: "noopener", text: v.url })]));
+      const name = (v.setup && v.setup.business_name) || "Randevu";
+      const copy = el("button", { type: "button", class: "btn", text: "Bağlantıyı kopyala", onclick: async () => {
+        try { await navigator.clipboard.writeText(v.url); copy.textContent = "Kopyalandı"; } catch (_) { copy.textContent = v.url; }
+      } });
+      const off = el("button", { type: "button", class: "btn", text: "Yayından kaldır", onclick: async () => {
+        off.disabled = true;
+        try { await api("POST", `/v1/jobs/${encodeURIComponent(d.intent_id)}/booking/off`, {}); refresh(); }
+        catch (e) { off.disabled = false; box.append(say(e.message, "err")); }
+      } });
+      box.append(el("div", { class: "actions" }, [
+        el("a", { class: "btn wa", target: "_blank", rel: "noopener noreferrer",
+          href: "https://wa.me/?text=" + encodeURIComponent(`${name}: online randevu al ${v.url}`), text: "WhatsApp'ta paylaş" }),
+        copy, off]));
+    }
+    return box;
+  }
+
+  function bookingRequests(list) {
+    const box = el("div", { class: "card group" }, [el("h3", { text: "Gelen randevular" })]);
+    if (!list.length) { box.append(el("p", { class: "muted small", text: "Henüz randevu isteği yok. Bağlantını paylaştıkça burada görünecek." })); return box; }
+    for (const b of list) {
+      const row = el("div", { class: "sugg bk-req" }, [
+        el("span", { class: "rhead" }, [el("b", { text: when(b.starts_at) }),
+          el("span", { class: "tag" + (b.status === "confirmed" ? " shared" : b.status === "pending" ? " unverified" : ""), text: STATUS_TR[b.status] || b.status })]),
+        el("span", { text: b.services.join(" + ") + ` · ${b.minutes} dk` + (b.price_try != null ? ` · ${TL.format(b.price_try)} TL` : "") }),
+        b.contact ? el("span", { class: "muted small", text: [b.contact.name, b.contact.note ? "“" + b.contact.note + "”" : ""].filter(Boolean).join(" · ") }) : null,
+      ]);
+      const acts = el("div", { class: "actions" });
+      const act = (label, path, body, cls) => el("button", { type: "button", class: "btn" + (cls ? " " + cls : ""), text: label, onclick: async (ev) => {
+        for (const x of acts.querySelectorAll("button")) x.disabled = true;
+        try { await api("POST", path, body); refresh(); }
+        catch (e) { for (const x of acts.querySelectorAll("button")) x.disabled = false; row.append(say(e.message, "err")); }
+      } });
+      if (b.status === "pending") {
+        acts.append(act("Onayla", `/v1/bookings/${encodeURIComponent(b.id)}/decide`, { accept: true }, "primary"),
+          act("Reddet", `/v1/bookings/${encodeURIComponent(b.id)}/decide`, { accept: false }));
+      } else if (b.can_cancel) {
+        acts.append(act("İptal et", `/v1/bookings/${encodeURIComponent(b.id)}/cancel`, {}));
+      }
+      const phone = b.contact && b.contact.phone;
+      if (typeof phone === "string" && /^\+905\d{9}$/.test(phone)) {
+        const msg = b.status === "confirmed" ? `Merhaba, ${when(b.starts_at)} randevunuz onaylandı.` : `Merhaba, ${when(b.starts_at)} randevu isteğiniz hakkında yazıyorum.`;
+        acts.append(el("a", { class: "btn wa", target: "_blank", rel: "noopener noreferrer",
+          href: "https://wa.me/" + phone.slice(1) + "?text=" + encodeURIComponent(msg), text: "WhatsApp'tan yaz" }));
+      }
+      if (acts.childNodes.length) row.append(acts);
+      box.append(row);
+    }
+    box.append(el("p", { class: "muted small", text: "Ad ve numarayı müşteri yalnız sana bıraktı. Onaylamadığın istek 24 saat sonra boşa çıkar." }));
+    return box;
+  }
+
+  function bookingForm(d, v) {
+    const s = v.setup || {};
+    const cat = {};
+    for (const c of v.catalog || []) cat[c.key] = c;
+    const MIN = v.minutes || [15, 30, 45, 60, 90, 120];
+    const form = el("div", { class: "card bk-form" }, [
+      el("h3", { text: v.published ? "Randevu sayfanı düzenle" : "Randevu sayfanı kuralım" }),
+      el("p", { class: "sub", text: "Birkaç seçim yeter. Müşterilerin hizmeti ve boş saati seçip senden randevu ister; her randevuyu sen onaylarsın." }),
+    ]);
+
+    // 1) İşletme
+    const name = el("input", { type: "text", maxlength: 80, placeholder: "Örn: Selin Kuaför", "aria-label": "İşletmenin adı", value: s.business_name || "" });
+    let type = cat[s.business_type] ? s.business_type : "diger";
+    const typeChips = chips((v.catalog || []).map((c) => ({ id: c.key, label: c.label })), false, type, null, () => {
+      type = typeChips.get() || "diger"; paintServices(true);
+    });
+    form.append(sec("İşletme", null, [name, el("span", { class: "help", text: "İşletme türü" }), typeChips.node]));
+
+    // 2) Hizmetler: çoklu seçim, her biri için süre ve isteğe bağlı fiyat
+    const chosen = new Map((s.services || []).map((x) => [x.name, { minutes: x.minutes, price_try: x.price_try ?? null }]));
+    const list = el("div", { class: "svc-list" });
+    const custom = new Set((s.services || []).map((x) => x.name).filter((n) => !((cat[type] || {}).services || []).some((c) => c.name === n)));
+    function svcRow(nameText, defMin) {
+      const st = chosen.get(nameText);
+      const cb = el("input", { type: "checkbox", "aria-label": nameText });
+      cb.checked = !!st;
+      const dur = el("select", { "aria-label": nameText + " süresi" }, MIN.map((m) => el("option", { value: String(m), text: m + " dk" })));
+      dur.value = String((st && st.minutes) || defMin || 30);
+      const price = el("input", { type: "number", min: 0, max: 1000000, step: 10, inputmode: "numeric", placeholder: "Fiyat (isteğe bağlı)", "aria-label": nameText + " fiyatı" });
+      if (st && st.price_try != null) price.value = String(st.price_try);
+      const sync = () => {
+        if (cb.checked) chosen.set(nameText, { minutes: Number(dur.value), price_try: price.value === "" ? null : Math.max(0, Math.round(Number(price.value))) });
+        else chosen.delete(nameText);
+        row.classList.toggle("on", cb.checked);
+        dur.disabled = price.disabled = !cb.checked;
+      };
+      cb.addEventListener("change", sync); dur.addEventListener("change", sync); price.addEventListener("input", sync);
+      const row = el("div", { class: "svc-row" }, [el("label", { class: "check svc-name" }, [cb, el("span", { text: nameText })]), dur,
+        el("span", { class: "price" }, [price, el("span", { class: "unit", text: "TL" })])]);
+      sync();
+      return row;
+    }
+    function paintServices(typeChanged) {
+      if (typeChanged) for (const n of [...chosen.keys()]) if (!custom.has(n)) chosen.delete(n);
+      const base = (cat[type] || {}).services || [];
+      list.replaceChildren(...base.map((c) => svcRow(c.name, c.minutes)), ...[...custom].map((n) => svcRow(n, (chosen.get(n) || {}).minutes || 30)));
+    }
+    const newName = el("input", { type: "text", maxlength: 40, placeholder: "Listede yoksa hizmet adı yaz", "aria-label": "Yeni hizmet" });
+    const add = el("button", { type: "button", class: "chip", text: "+ Ekle", onclick: () => {
+      const n = newName.value.trim().replace(/\s+/g, " ");
+      if (n.length < 2) return;
+      custom.add(n); chosen.set(n, { minutes: 30, price_try: null }); newName.value = ""; paintServices(false);
+    } });
+    paintServices(false);
+    form.append(sec("Hizmetler", "Verdiğin hizmetleri işaretle; süresini ve istersen fiyatını yaz. Fiyatı yalnız sen belirlersin.",
+      [list, el("div", { class: "row add-svc" }, [newName, add])]));
+
+    // 3) Çalışma günleri ve saatleri
+    const dayChips = chips(DAY_LABELS.map((l, i) => ({ id: String(i + 1), label: l })), true, (s.days || [1, 2, 3, 4, 5, 6]).map(String), null);
+    const quick = (label, ds) => el("button", { type: "button", class: "chip esc", text: label, onclick: () => {
+      dayChips.clear(); for (const b of dayChips.node.querySelectorAll("button")) if (ds.includes(DAY_LABELS.indexOf(b.textContent) + 1)) b.click();
+    } });
+    const T = times(5 * 60, 24 * 60 - 30, 30);
+    const open = timeSelect("Açılış", s.open || "09:00", T), close = timeSelect("Kapanış", s.close || "19:00", T);
+    const hasBreak = el("input", { type: "checkbox" });
+    hasBreak.checked = !!s.break;
+    const b0 = timeSelect("Ara başlangıcı", (s.break && s.break.from) || "12:30", T), b1 = timeSelect("Ara bitişi", (s.break && s.break.to) || "13:30", T);
+    const breakRow = el("div", { class: "row" }, [b0, el("span", { class: "unit", text: "–" }), b1]);
+    const syncBreak = () => { breakRow.hidden = !hasBreak.checked; };
+    hasBreak.addEventListener("change", syncBreak); syncBreak();
+    form.append(sec("Çalışma günleri ve saatleri", null, [
+      dayChips.node, el("div", { class: "chips" }, [quick("Hafta içi", [1, 2, 3, 4, 5]), quick("Pzt–Cmt", [1, 2, 3, 4, 5, 6]), quick("Her gün", [1, 2, 3, 4, 5, 6, 7])]),
+      el("div", { class: "row" }, [el("span", { class: "unit", text: "Açılış" }), open, el("span", { class: "unit", text: "Kapanış" }), close]),
+      el("label", { class: "check small" }, [hasBreak, document.createTextNode(" Öğle arası var")]), breakRow,
+    ]));
+
+    // 4) Randevu ayarları
+    const step = chips([15, 30, 60].map((m) => ({ id: String(m), label: m + " dk" })), false, String(s.step || 30), null);
+    const capVal = el("b", { class: "cap-val", text: String(s.capacity || 1) });
+    let cap = s.capacity || 1;
+    const capBtn = (t, dlt) => el("button", { type: "button", class: "chip", text: t, "aria-label": dlt > 0 ? "Artır" : "Azalt", onclick: () => {
+      cap = Math.max(1, Math.min(20, cap + dlt)); capVal.textContent = String(cap);
+    } });
+    const horizon = chips([7, 14, 30, 60].map((n) => ({ id: String(n), label: n + " gün" })), false, String(s.horizon_days || 14), null);
+    const notice = chips([{ id: "0", label: "Hemen" }, { id: "60", label: "1 saat önce" }, { id: "120", label: "2 saat önce" }, { id: "1440", label: "1 gün önce" }],
+      false, String(s.min_notice ?? 60), null);
+    form.append(sec("Randevu ayarları", null, [
+      el("span", { class: "help", text: "Saatler kaç dakikada bir başlasın?" }), step.node,
+      el("span", { class: "help", text: "Aynı saatte kaç müşteriye bakabilirsin? (çalışan / koltuk sayısı)" }),
+      el("div", { class: "stepper" }, [capBtn("−", -1), capVal, capBtn("+", 1)]),
+      el("span", { class: "help", text: "Kaç gün ilerisine randevu alınabilsin?" }), horizon.node,
+      el("span", { class: "help", text: "En geç ne kadar önce randevu alınsın?" }), notice.node,
+    ]));
+
+    // 5) Konum
+    const pf = placeFields(s.place || null, { label: "İşletmenin yeri", requireDistrict: true });
+    form.append(sec("Konum", "Açık adres sorulmaz. İl, ilçe ve mahalle sayfanda görünür.", [...pf.nodes,
+      v.area_source ? el("span", { class: "help", text: v.area_source }) : null]));
+
+    // Şartlar + kaydet
+    const ok = el("input", { type: "checkbox" });
+    if (v.terms_needed) form.append(el("div", { class: "bk-terms" }, [
+      el("b", { class: "small", text: "Randevu sayfası şartları (bir kez onaylarsın)" }),
+      el("ul", { class: "terms small" }, (v.terms || []).map((t) => el("li", { text: t }))),
+      el("label", { class: "check small" }, [ok, document.createTextNode(" Şartları okudum, onaylıyorum.")])]));
+    const msg = el("div", { class: "say" });
+    const collect = () => {
+      const p = pf.get();
+      return {
+        business_name: name.value.trim(), business_type: type,
+        services: [...chosen.entries()].map(([n, x]) => ({ name: n, minutes: x.minutes, ...(x.price_try != null ? { price_try: x.price_try } : {}) })),
+        days: dayChips.get().map(Number), open: open.value, close: close.value,
+        break: hasBreak.checked ? { from: b0.value, to: b1.value } : null,
+        step: Number(step.get() || 30), capacity: cap, horizon_days: Number(horizon.get() || 14), min_notice: Number(notice.get() ?? 60),
+        place: { city: p.city, district: p.district, ...(p.neighborhood ? { neighborhood: p.neighborhood } : {}) },
+      };
+    };
+    const check = (x) => {
+      if (x.business_name.length < 2) return "İşletmenin adını yaz.";
+      if (!x.services.length) return "En az bir hizmet seç.";
+      if (!x.days.length) return "En az bir çalışma günü seç.";
+      if (x.close <= x.open) return "Kapanış saati açılıştan sonra olmalı.";
+      if (!x.place.city || !x.place.district) return "İl ve ilçe seç.";
+      return null;
+    };
+    const save = async (publish, btn) => {
+      const x = collect();
+      const err = check(x);
+      msg.replaceChildren();
+      if (err) return msg.append(say(err, "err"));
+      if (publish && v.terms_needed && !ok.checked) return msg.append(say("Yayınlamak için şartları onaylaman gerekiyor.", "err"));
+      btn.disabled = true;
+      try {
+        await api("POST", `/v1/jobs/${encodeURIComponent(d.intent_id)}/booking`, { setup: x, publish, accept_terms: publish && ok.checked });
+        refresh();
+      } catch (e) { btn.disabled = false; msg.append(say(e.message, "err")); }
+    };
+    const pub = el("button", { type: "button", class: "btn primary", text: v.published ? "Değişiklikleri yayınla" : "Kaydet ve yayınla", onclick: () => save(true, pub) });
+    const acts = el("div", { class: "actions" }, [pub]);
+    if (!v.published) {
+      const draft = el("button", { type: "button", class: "btn", text: "Taslak olarak kaydet", onclick: () => save(false, draft) });
+      acts.append(draft);
+    }
+    form.append(acts, msg);
+    return form;
+  }
+
+  /* Eski yol: "randevu vereceğim" talep olarak açılmış. Tek dokunuşla randevu sayfasına çevrilir. */
+  function convertBanner(d) {
+    const go = el("button", { type: "button", class: "btn primary", text: "Evet, randevu sayfası kur", onclick: async () => {
+      go.disabled = true;
+      try { await api("POST", `/v1/jobs/${encodeURIComponent(d.intent_id)}/booking/convert`, {}); refresh(); }
+      catch (e) { go.disabled = false; box.append(say(e.message, "err")); }
+    } });
+    const box = el("div", { class: "card group warn" }, [
+      el("b", { text: "Müşterilerine randevu mu vermek istiyorsun?" }),
+      el("span", { class: "small", text: "Bu iş, başka işletmelerden teklif isteyecek şekilde açılmış. İşletme sahibiysen, müşterilerinin hizmet ve saat seçip senden randevu alabileceği bir sayfa kuralım. Hazırlanan teklif bağlantıları iptal edilir." }),
+      el("div", { class: "actions" }, [go]),
+    ]);
+    return box;
+  }
+
+  /* ---------- Randevu al (müşteri, yayındaki sayfa) ---------- */
+  function bookingCustomer(x, intentId) {
+    const b = x.booking;
+    const box = el("div", { class: "card bk-book" }, [el("h3", { text: "Randevu al" })]);
+    const sel = new Set();
+    let day = null, slot = null;
+    const total = el("span", { class: "help", text: "Bir veya birkaç hizmet seç." });
+    const svc = el("div", { class: "chips" }, b.services.map((s) => {
+      const c = el("button", { type: "button", class: "chip", text: svcText(s), "aria-pressed": "false", onclick: () => {
+        if (sel.has(s.name)) sel.delete(s.name); else if (sel.size < 5) sel.add(s.name);
+        c.classList.toggle("on", sel.has(s.name)); c.setAttribute("aria-pressed", sel.has(s.name) ? "true" : "false");
+        const picked = b.services.filter((z) => sel.has(z.name));
+        const mins = picked.reduce((a, z) => a + z.minutes, 0);
+        const price = picked.every((z) => z.price_try != null) ? picked.reduce((a, z) => a + z.price_try, 0) : null;
+        total.textContent = picked.length ? `Toplam ${mins} dk` + (price != null ? ` · ${TL.format(price)} TL` : "") : "Bir veya birkaç hizmet seç.";
+        day = null; slot = null; loadSlots();
+      } });
+      return c;
+    }));
+    const daysBox = el("div", { class: "chips days" });
+    const slotsBox = el("div", { class: "slots" });
+    const formBox = el("div", { class: "iform", hidden: true });
+    const msg = el("div", { class: "say" });
+
+    async function loadSlots() {
+      daysBox.replaceChildren(); slotsBox.replaceChildren(); formBox.hidden = true;
+      if (!sel.size) return;
+      slotsBox.append(working("Boş saatlere bakıyorum…"));
+      try {
+        const q = "services=" + encodeURIComponent([...sel].join("|")) + (day ? "&day=" + day : "");
+        const r = await api("GET", `/v1/listings/${encodeURIComponent(x.listing_id)}/slots?` + q);
+        day = r.date;
+        daysBox.replaceChildren(...r.days.map((dd) => {
+          const c = el("button", { type: "button", class: "chip" + (dd.date === day ? " on" : ""), text: dd.label, disabled: !dd.free,
+            title: dd.free ? `${dd.free} boş saat` : "Dolu", onclick: () => { day = dd.date; slot = null; loadSlots(); } });
+          return c;
+        }));
+        slotsBox.replaceChildren();
+        if (!r.slots.length) slotsBox.append(el("p", { class: "muted small", text: r.days.length ? "Bu gün için boş saat kalmadı." : "Yakın günlerde boş saat yok." }));
+        for (const t of r.slots) {
+          const c = el("button", { type: "button", class: "slot" + (t.time === slot ? " on" : ""), text: t.time, disabled: !t.free,
+            "aria-label": t.free ? t.time + " boş" : t.time + " dolu", onclick: () => {
+              slot = t.time; for (const o of slotsBox.querySelectorAll(".slot")) o.classList.toggle("on", o === c);
+              formBox.hidden = false; summary.textContent = `${[...sel].join(" + ")} · ${r.days.find((z) => z.date === day)?.label || day} · ${slot}`;
+            } });
+          slotsBox.append(c);
+        }
+      } catch (e) { slotsBox.replaceChildren(say(e.message, "err")); }
+    }
+
+    const summary = el("b", { class: "small" });
+    const nm = el("input", { type: "text", maxlength: 60, placeholder: "Adın", "aria-label": "Adın", autocomplete: "given-name" });
+    const phone = el("input", { type: "tel", maxlength: 24, placeholder: "05xx xxx xx xx", "aria-label": "Telefonun", autocomplete: "tel" });
+    const note = el("input", { type: "text", maxlength: 280, placeholder: "Not (isteğe bağlı)", "aria-label": "Not" });
+    const ok = el("input", { type: "checkbox" });
+    const send = el("button", { type: "button", class: "btn primary", text: "Randevu iste", onclick: async () => {
+      msg.replaceChildren();
+      if (!ok.checked) return msg.append(say("Adının ve numaranın işletmeye gitmesini onaylaman gerekiyor.", "err"));
+      send.disabled = true;
+      try {
+        await api("POST", `/v1/listings/${encodeURIComponent(x.listing_id)}/book`, { services: [...sel], day, time: slot,
+          name: nm.value.trim(), phone: phone.value.trim(), note: note.value.trim(), intent_id: intentId || null, consent: true });
+        box.replaceChildren(el("h3", { text: "İsteğin iletildi" }),
+          el("p", { class: "small", text: `${summary.textContent}. ${x.title} onaylayınca Panelim'deki “Randevularım” bölümünde görürsün; işletme isterse WhatsApp'tan da yazar.` }),
+          el("a", { class: "btn", href: "/panelim", text: "Randevularım" }));
+        loadPanel();
+      } catch (e) {
+        send.disabled = false; msg.append(say(e.message, "err"));
+        if (e.status === 409) { slot = null; loadSlots(); }
+      }
+    } });
+    formBox.append(summary, nm, phone, note,
+      el("label", { class: "check small" }, [ok, document.createTextNode(" Adım ve numaram yalnız bu işletmeye gösterilsin.")]), send);
+    box.append(sec("1. Hizmet", null, [svc, total]), sec("2. Gün ve saat", null, [daysBox, slotsBox]), formBox, msg,
+      el("p", { class: "muted small", text: "İşletme onaylayana kadar saat en çok 24 saat senin için tutulur." }));
+    return box;
+  }
+
+  /* Müşterinin talebinde: platformda randevu alınabilen işletmeler ("talep gönder"in yanında) */
+  function bookingPagesBox(list, intentId) {
+    if (!(list || []).length) return null;
+    return el("div", { class: "card group hot" }, [
+      el("h3", { text: "Hemen randevu alabileceğin işletmeler" }),
+      ...list.map((p) => el("div", { class: "sugg" }, [
+        el("span", { class: "rhead" }, [el("b", { text: p.name }), el("span", { class: "tag shared", text: "Randevu" })]),
+        el("span", { class: "muted small", text: [p.type_label, p.where, p.days_text, p.hours].filter(Boolean).join(" · ") }),
+        el("span", { class: "small", text: (p.services || []).slice(0, 4).map(svcText).join(" · ") }),
+        el("div", { class: "actions" }, [el("a", { class: "btn primary", href: `/is/${p.listing_id}?talep=${intentId}`, text: "Randevu al" })]),
+      ])),
+      el("p", { class: "muted small", text: "Saat seçip doğrudan randevu isteyebilir ya da aşağıdan teklif/müsaitlik sorabilirsin." }),
+    ]);
+  }
+
+  function myBookings(list) {
+    if (!(list || []).length) return null;
+    return section("Randevularım", list.map((b) => el("div", { class: "plink" }, [
+      el("span", { text: `${b.business || "İşletme"} · ${when(b.starts_at)}` }),
+      el("span", { class: "muted small", text: b.services.join(" + ") + " · " + (STATUS_TR[b.status] || b.status) }),
+      b.can_cancel ? el("button", { type: "button", class: "chip esc", text: "İptal et", onclick: async (ev) => {
+        ev.target.disabled = true;
+        try { await api("POST", `/v1/bookings/${encodeURIComponent(b.id)}/cancel`, {}); loadPanel(); } catch (_) { ev.target.disabled = false; }
+      } }) : null,
+    ])));
+  }
+
   /* ---------- Aydınlatma metni ---------- */
   function showNotice() {
     $("notice").hidden = false;
@@ -851,7 +1244,7 @@
     const a = ev.target.closest && ev.target.closest("a[href]");
     if (!a || ev.defaultPrevented || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || a.target) return;
     const href = a.getAttribute("href");
-    if (href === "/" || href === "/panelim" || /^\/is\/[0-9a-fA-F-]{36}$/.test(href)) { ev.preventDefault(); go(href); }
+    if (href === "/" || href === "/panelim" || /^\/is\/[0-9a-fA-F-]{36}(\?talep=[0-9a-fA-F-]{36})?$/.test(href)) { ev.preventDefault(); go(href); }
   });
 
   route();

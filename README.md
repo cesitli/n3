@@ -9,6 +9,7 @@ Sohbet-öncelikli, dinamik, LLM destekli platform. PostgreSQL 18 + pgvector, Pyt
 - `db/migrations/003_a2a.sql`  : A2A pazaryeri temeli, TASLAK (ajan kartı, yetki belgesi, ajanlar arası mesaj, sipariş, kredi defteri, konumlu arama). PostGIS ister.
 - `db/tests/003_a2a_test.sql`  : 003 testi (ROLLBACK, veri bırakmaz)
 - `db/migrations/004_places.sql`: yerel işletme rehberi (Overture açık verisi). 003'ü ister.
+- `db/migrations/005_bookings.sql`: işletme randevu sayfası ve randevu istekleri (çifte randevuyu çekirdek engeller). 003'ü ister.
 - `db/places/load_overture.sql`: `python -m app.places.etl` çıktısını yükler (güncelle / arşivle)
 - `db/roles/create_api_login.sql`: uygulamanın bağlanacağı `n3_api` giriş rolü
 - `app/` : Dilim 1 API iskeleti (aşağıda)
@@ -43,7 +44,13 @@ Durum: şema PG18.7 + pgvector üzerinde 8/8 duman testi geçti. Dilim 1 API isk
 | `GET /v1/intents/{id}/quotes` | Karşılaştırma kartı |
 | `GET /v1/jobs/{id}/match` | Kimlere soralım: platform kayıtları, yerel işletmeler (`local`), görünürlük, gelen ilgiler |
 | `POST /v1/jobs/{id}/place` | İşin il/ilçesi `{"city": "Samsun", "district": "Terme"}` (yerel işletmeleri buna göre gösterir) |
-| `GET /v1/places` | Konum seçici: işletme bulunan iller; `?city=Samsun` ile ilçeler |
+| `GET /v1/places` | Konum seçici: 81 il; `?city=Samsun` ile tüm ilçeler (işletme sayısıyla); `&district=İlkadım` ile mahalle/köyler |
+| `POST /v1/places/locate` | "Konumumu bul": `{"lat", "lon"}` → en yakın il/ilçe/mahalle. Koordinat saklanmaz. |
+| `GET/POST /v1/jobs/{id}/booking` | İşletmenin randevu sayfası: kurulum (hizmetler + süre/fiyat, günler, saatler, ara, kapasite, konum), `publish` + `accept_terms` ile yayın |
+| `POST /v1/jobs/{id}/booking/off` · `/convert` | Sayfayı yayından kaldırır · talep olarak açılmış "randevu vereceğim" işini randevu sayfasına çevirir |
+| `GET /v1/listings/{id}/slots?services=A\|B&day=` | Müsaitlik (oturumsuz): seçilen hizmetlerin süresine göre günler ve saatler; kim aldığı görünmez |
+| `POST /v1/listings/{id}/book` | Randevu isteği (`create_hold`, L2): ad + numara yalnız işletmeye; saat en çok 24 saat tutulur |
+| `POST /v1/bookings/{id}/decide` · `/cancel`, `GET /v1/bookings` | İşletme onaylar (`confirm_booking`, L3) / reddeder; iki taraf iptal eder; randevularım |
 | `GET /v1/jobs` | Süren işler (vekil görünümü): başlık, durum cümlesi, ilerleme, bağlantı ve teklif sayıları |
 | `GET /v1/jobs/{id}` | İş kartı: bilinenler, çekirdeğin kurduğu plan adımları, bekleyen kart |
 | `GET /v1/jobs?archived=true` | Arşiv: 48 saattir (`N3_DRAFT_TTL_HOURS`) dokunulmayan, özeti onaylanmamış taslaklar. Silinmez. |
@@ -99,6 +106,15 @@ sudo systemctl restart n3
 Aylık yenileme için aynı iki komut yeter (Overture her ay yeni sürüm çıkarır): değişen güncellenir, artık
 olmayan arşivlenir. Uygulama il/ilçe listesini 10 dakika önbellekte tutar.
 
+### Randevu sayfası (işletmeler)
+
+"Kuaför salonum için randevu vereceğim" gibi cümleler talep olarak açılmaz: çekirdek bunu **randevu sayfası** işine
+çevirir (rakip işletme listesi gösterilmez). Kurulum için bir kez:
+```bash
+sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/005_bookings.sql && sudo systemctl restart n3
+```
+Daha önce talep olarak açılmış böyle bir işin sayfasında "Evet, randevu sayfası kur" düğmesi çıkar.
+
 ### Yapay zekâ gerçekten çalışıyor mu?
 
 ```bash
@@ -120,6 +136,7 @@ sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/002_listings.sql
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/003_a2a.sql      # önce: sudo apt install postgresql-18-postgis-3
 sudo -u postgres psql -p 5436 -d n3_test -f db/tests/003_a2a_test.sql
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/004_places.sql
+sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/005_bookings.sql
 N3_TEST_ADMIN_URL='postgresql://postgres@/n3_test?host=/var/run/postgresql&port=5436' pytest tests
 ```
 Not: uçtan uca test `postgres` kullanıcısıyla bağlanır; bu yüzden komutu `sudo -u postgres` ile ya da `postgres` rolüne şifre vererek çalıştırın.
@@ -130,9 +147,12 @@ Not: uçtan uca test `postgres` kullanıcısıyla bağlanır; bu yüzden komutu 
 - Çok turlu sohbet var (en çok 4 tur); reçeteler (Anayasa 16.2) sonra.
 - Rızayla görünürlük var (Anayasa 13.11, `002_listings.sql`): onaylanmış bir iş, rol şartları bir kez onaylanınca aynı konudaki kullanıcılara önerilir; ilgilenen kendi numarasını yalnız kayıt sahibine bırakır. Konu eşleşmesi şimdilik pg_trgm ile (embedding sonra). Herkese açık ilan akışı yok.
 - Yerel işletmeler yalnız Overture verisi kadar: küçük ilçelerde az kayıt olabilir (o zaman il geneline genişler). İşletmeler platform üyesi değildir; ilk mesajı kullanıcı gönderir.
-- `create_hold`, `confirm_booking`, `publish_listing`, `charge_credit` (defter Dilim 2) yok.
+- `publish_listing`, `charge_credit` (defter Dilim 2) yok. Randevu (`create_hold` L2) canlıda telefon doğrulaması
+  ister; SMS gelene kadar teklif bağlantıları gibi `N3_DEV_ALLOW_UNVERIFIED_L2=true` ile açılır. Randevu bildirimi
+  (SMS/WhatsApp) yok: istekler işletmenin iş sayfasına ve Panelim'e düşer.
 - Yayındaki kayıtlar `/is/<id>` adresinde önizlenir ama `noindex` kalır: görünürlük şartları (g1) "platform kullanıcılarına" gösterim için onaylandı; Google'da listelenmek şartların güncellenmesini ister.
 - Hız sınırı süreç içi (tek işçi için). Çok işçide paylaşımlı sınırlayıcı gerekir.
-- Sohbet sayfasında fotoğraf yükleme yok (yükleme ucu yok); konum şimdilik il listesi.
+- Sohbet sayfasında fotoğraf yükleme yok (yükleme ucu yok). Konum: il → ilçe → mahalle listesi ve "Konumumu bul"
+  (`app/places/data/tr_areas.json.gz`, Overture divisions / OpenStreetMap ODbL; yenilemek için `python -m app.places.areas_etl`).
 - Karşılaştırma kartında teklif seçme ("Seç") henüz akışa bağlı değil; teklifler yalnız gösterilir.
 - `price_signal` şimdilik her zaman "yeterli veri yok" der (Anayasa 17).

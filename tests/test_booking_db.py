@@ -1,0 +1,181 @@
+"""Isletme randevu sayfasi uctan uca (005_bookings.sql yuklu test veritabani gerekir).
+
+Calistirma: test_flow_db.py ile ayni (N3_TEST_ADMIN_URL). 005 yuklu degilse testler atlanir.
+"""
+import httpx
+import psycopg
+import pytest
+
+from tests.test_flow_db import ADMIN, _guest, client  # noqa: F401  (fixture)
+
+pytestmark = pytest.mark.skipif(not ADMIN, reason="N3_TEST_ADMIN_URL tanimli degil")
+
+
+@pytest.fixture(autouse=True)
+def _needs_005():
+    with psycopg.connect(ADMIN) as c:
+        if not c.execute("SELECT to_regclass('core.bookings')").fetchone()[0]:
+            pytest.skip("005_bookings.sql yuklu degil")
+
+
+SETUP = {
+    "business_name": "Deneme Kuaför", "business_type": "kuafor",
+    "services": [{"name": "Saç kesimi", "minutes": 30, "price_try": 400}, {"name": "Fön", "minutes": 30}],
+    "days": [1, 2, 3, 4, 5, 6, 7], "open": "08:00", "close": "22:00", "break": {"from": "12:00", "to": "13:00"},
+    "step": 30, "capacity": 1, "horizon_days": 14, "min_notice": 0,
+    "place": {"city": "Samsun", "district": "ilkadım", "neighborhood": "Kale"},
+}
+
+
+async def _as(cl, cookie):
+    cl.cookies.clear()
+    cl.cookies.set("n3_oturum", cookie)
+    return cl
+
+
+async def _new_guest(cl):
+    cl.cookies.clear()
+    await _guest(cl)
+    return cl.cookies.get("n3_oturum")
+
+
+async def test_salon_offers_bookable_appointments(client):  # noqa: F811
+    from app.main import app
+    cl = client
+    biz = await _new_guest(cl)
+
+    # 1) "randevu verecegim" talep degil: randevu sayfasi isi (rakip isletme listesi yok, model cagrilmaz)
+    r = await cl.post("/v1/chat", json={"message": "Kuaför salonum için randevu vereceğim"})
+    assert r.status_code == 200, r.text
+    jid = r.json()["intent_id"]
+    assert r.json()["card"] is None and "randevu" in r.json()["reply"]
+    d = (await cl.get(f"/v1/jobs/{jid}")).json()
+    assert d["route"] == "offer_booking" and d["phase"] == "setup" and d["suggest_offer_booking"] is False
+    v = (await cl.get(f"/v1/jobs/{jid}/booking")).json()
+    assert v["setup"]["business_type"] == "kuafor" and not v["published"] and v["terms_needed"]
+    assert any(c["key"] == "berber" for c in v["catalog"])
+    # Ayni cumle tekrar yazilirsa ayni is acilir
+    assert (await cl.post("/v1/chat", json={"message": "Kuaför salonum için randevu vereceğim"})).json()["intent_id"] == jid
+
+    # 2) dogrulama: kapanis acilistan once, bilinmeyen tur, mahalle yanlis
+    bad = {**SETUP, "close": "07:00"}
+    assert (await cl.post(f"/v1/jobs/{jid}/booking", json={"setup": bad})).status_code == 422
+    assert (await cl.post(f"/v1/jobs/{jid}/booking", json={"setup": {**SETUP, "business_type": "x"}})).status_code == 422
+    assert (await cl.post(f"/v1/jobs/{jid}/booking", json={"setup": {**SETUP, "place": {
+        "city": "Samsun", "district": "İlkadım", "neighborhood": "Yok Böyle"}}})).status_code == 422
+
+    # 3) yayin: sartlar onaylanmadan olmaz
+    r = await cl.post(f"/v1/jobs/{jid}/booking", json={"setup": SETUP, "publish": True})
+    assert r.status_code == 412
+    r = await cl.post(f"/v1/jobs/{jid}/booking", json={"setup": SETUP, "publish": True, "accept_terms": True})
+    assert r.status_code == 200, r.text
+    lid = r.json()["listing_id"]
+    assert r.json()["url"] == f"https://test/is/{lid}"
+    v = (await cl.get(f"/v1/jobs/{jid}/booking")).json()
+    assert v["published"] and v["setup"]["place"]["district"] == "İlkadım"
+    assert (await cl.get(f"/v1/jobs/{jid}")).json()["phase"] == "booking_live"
+
+    # 4) herkese acik yuz: hizmetler ve saatler, telefon/kimlik yok
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://test") as bot:
+        pub = (await bot.get(f"/v1/listings/{lid}")).json()["listing"]
+        assert pub["booking"]["services"][0] == {"name": "Saç kesimi", "minutes": 30, "price_try": 400}
+        assert "owner_id" not in pub
+        page = await bot.get(f"/is/{lid}")
+        assert "Randevu" in page.text and "Deneme Kuaför" in page.text
+        s = (await bot.get(f"/v1/listings/{lid}/slots", params={"services": "Saç kesimi|Fön"})).json()
+        assert s["minutes"] == 60 and s["days"] and s["slots"]
+        assert all(not ("12:00" <= x["time"] < "13:00") for x in s["slots"])  # ogle arasi
+        assert "11:30" not in [x["time"] for x in s["slots"]]  # 60 dk araya tasar
+        assert (await bot.get(f"/v1/listings/{lid}/slots", params={"services": "Masaj"})).status_code == 422
+
+    # 5) musteri randevu ister
+    cust = await _new_guest(cl)
+    s = (await cl.get(f"/v1/listings/{lid}/slots", params={"services": "Saç kesimi"})).json()
+    day = next(x["date"] for x in s["days"] if x["free"])
+    s = (await cl.get(f"/v1/listings/{lid}/slots", params={"services": "Saç kesimi", "day": day})).json()
+    slot = next(x["time"] for x in s["slots"] if x["free"])
+    body = {"services": ["Saç kesimi"], "day": day, "time": slot, "name": "Ayşe", "phone": "0532 111 22 33",
+            "note": "", "consent": True}
+    r = await cl.post(f"/v1/listings/{lid}/book", json=body)
+    assert r.status_code == 200, r.text
+    bid = r.json()["booking_id"]
+    # ayni saat artik dolu (kapasite 1, bekleyen istek saati tutar)
+    s2 = (await cl.get(f"/v1/listings/{lid}/slots", params={"services": "Saç kesimi", "day": day})).json()
+    assert next(x for x in s2["slots"] if x["time"] == slot)["free"] is False
+    # kurala uymayan saat reddedilir (istemci sureyi/saati belirleyemez)
+    r = await cl.post(f"/v1/listings/{lid}/book", json={**body, "time": "12:15"})
+    assert r.status_code == 422
+
+    other = await _new_guest(cl)
+    r = await cl.post(f"/v1/listings/{lid}/book", json={**body, "name": "Can", "phone": "0533 111 22 33"})
+    assert r.status_code == 409  # cifte randevu yok
+
+    # 6) isletme gorur ve onaylar
+    await _as(cl, biz)
+    v = (await cl.get(f"/v1/jobs/{jid}/booking")).json()
+    req = next(b for b in v["requests"] if b["id"] == bid)
+    assert req["status"] == "pending" and req["contact"]["phone"] == "+905321112233" and req["price_try"] == 400
+    assert "1 randevu isteği" in (await cl.get(f"/v1/jobs/{jid}")).json()["plan"][-1]["label"]
+    assert (await cl.get("/v1/me")).json()["booking_requests"] == 1
+    r = await cl.post(f"/v1/bookings/{bid}/decide", json={"accept": True})
+    assert r.status_code == 200 and r.json()["status"] == "confirmed"
+    assert (await cl.post(f"/v1/bookings/{bid}/decide", json={"accept": False})).status_code == 409
+
+    # 7) musteri durumu gorur; isletmenin numarasini gormez
+    await _as(cl, cust)
+    mine = (await cl.get("/v1/bookings")).json()["bookings"]
+    assert mine[0]["status"] == "confirmed" and mine[0]["business"] == "Deneme Kuaför" and "contact" not in mine[0]
+    # baskasi bu randevuya dokunamaz
+    await _as(cl, other)
+    assert (await cl.post(f"/v1/bookings/{bid}/cancel")).status_code == 404
+    # musteri iptal eder, saat bosalir
+    await _as(cl, cust)
+    assert (await cl.post(f"/v1/bookings/{bid}/cancel")).json()["status"] == "cancelled"
+    s3 = (await cl.get(f"/v1/listings/{lid}/slots", params={"services": "Saç kesimi", "day": day})).json()
+    assert next(x for x in s3["slots"] if x["time"] == slot)["free"] is True
+
+    # 8) musterinin kendi talebinde "Randevu al": ayni is turu ve ilde yayindaki sayfa onerilir
+    r = await cl.post("/v1/chat", json={"message": "Saçımı kestireceğim"})
+    cid = r.json()["intent_id"]
+    await cl.post(f"/v1/jobs/{cid}/place", json={"city": "Samsun", "district": "İlkadım", "neighborhood": "kale"})
+    m = (await cl.get(f"/v1/jobs/{cid}/match")).json()
+    assert any(p["listing_id"] == lid for p in m["booking_pages"])
+
+    # 9) isletme sayfayi kapatir: musaitlik ve istek kapanir
+    await _as(cl, biz)
+    assert (await cl.post(f"/v1/jobs/{jid}/booking/off")).json()["published"] is False
+    await _as(cl, cust)
+    assert (await cl.get(f"/v1/listings/{lid}/slots", params={"services": "Saç kesimi"})).status_code == 404
+
+
+async def test_misrouted_request_can_become_booking_page(client):  # noqa: F811
+    cl = client
+    await _new_guest(cl)
+    # Eski yol: talep olarak acilmis is (model 'booking' dedi). Is sayfasi cevirmeyi onerir.
+    from app.places import areas  # noqa: F401
+    r = await cl.post("/v1/chat", json={"message": "Kuaförden randevu almak istiyorum"})
+    jid = r.json()["intent_id"]
+    assert (await cl.get(f"/v1/jobs/{jid}")).json()["suggest_offer_booking"] is False
+    with psycopg.connect(ADMIN, autocommit=True) as c:
+        c.execute("""UPDATE core.intents SET constraints = jsonb_set(constraints, '{first_message}',
+                     '"Kuaför salonum için randevu vereceğim"') WHERE id = %s""", (jid,))
+    d = (await cl.get(f"/v1/jobs/{jid}")).json()
+    assert d["suggest_offer_booking"] is True
+    assert (await cl.post(f"/v1/jobs/{jid}/booking/convert")).status_code == 200
+    d = (await cl.get(f"/v1/jobs/{jid}")).json()
+    assert d["route"] == "offer_booking" and d["phase"] == "setup" and not d["suggest_offer_booking"]
+    assert (await cl.get(f"/v1/jobs/{jid}/match")).json()["local"] is None  # rakip listesi yok
+
+
+async def test_places_all_districts_neighborhoods_and_locate(client):  # noqa: F811
+    cl = client
+    await _new_guest(cl)
+    cities = (await cl.get("/v1/places")).json()["cities"]
+    assert len(cities) == 81
+    ds = [d["name"] for d in (await cl.get("/v1/places", params={"city": "Samsun"})).json()["districts"]]
+    assert "İlkadım" in ds and "Terme" in ds and len(ds) == 17
+    ns = (await cl.get("/v1/places", params={"city": "Samsun", "district": "İlkadım"})).json()["neighborhoods"]
+    assert any(n["name"] == "Kale" for n in ns)
+    r = await cl.post("/v1/places/locate", json={"lat": 41.2867, "lon": 36.33})
+    assert r.status_code == 200 and r.json()["place"]["district"] == "İlkadım"
+    assert (await cl.post("/v1/places/locate", json={"lat": 48.1, "lon": 11.5})).status_code == 404

@@ -1,0 +1,66 @@
+"""Randevu sayfasi: niyet ayrimi, kurulum dogrulamasi, saat izgarasi, il/ilce/mahalle verisi (veritabani gerekmez)."""
+from datetime import date, datetime, timedelta
+
+import pytest
+from pydantic import ValidationError
+
+from app.agent.booking import TZ, Setup, grid, guess_type, is_offer_booking
+from app.places import areas
+
+
+@pytest.mark.parametrize("text,yes", [
+    ("Kuaför salonum için randevu vereceğim", True),
+    ("randevu vermek istiyorum", True),
+    ("Müşterilerim online randevu alabilsin", True),
+    ("tırnak salonumda randevu veriyorum", True),
+    ("Kuaförden randevu almak istiyorum", False),
+    ("berbere randevu alacağım", False),
+    ("Bana yarın randevu verir misiniz", False),
+    ("Saçımı kestireceğim", False),
+])
+def test_offer_vs_request(text, yes):
+    assert is_offer_booking(text) is yes
+
+
+def test_guess_type():
+    assert guess_type("Berber dükkanım için randevu") == "berber"
+    assert guess_type("Kuaför salonum") == "kuafor"
+    assert guess_type("randevu vermek istiyorum") == "diger"
+
+
+BASE = {"business_name": "Deneme", "business_type": "kuafor", "services": [{"name": "Saç kesimi", "minutes": 30}],
+        "days": [1, 2, 3, 4, 5, 6], "open": "09:00", "close": "19:00",
+        "place": {"city": "Samsun", "district": "ilkadım"}}
+
+
+def test_setup_validation():
+    s = Setup.model_validate(BASE)
+    assert s.place.district == "İlkadım"
+    for bad in ({"close": "08:00"}, {"business_name": "Ara 0532 111 22 33"}, {"days": [8]},
+                {"services": [{"name": "X kesim", "minutes": 33}]},
+                {"services": [{"name": "Fön", "minutes": 30}, {"name": "fön", "minutes": 30}]},
+                {"break": {"from": "20:00", "to": "21:00"}},
+                {"place": {"city": "Samsun", "district": "Kadıköy"}}):
+        with pytest.raises(ValidationError):
+            Setup.model_validate({**BASE, **bad})
+
+
+def test_grid_respects_break_capacity_and_notice():
+    cfg = {"days": [1, 2, 3, 4, 5, 6, 7], "open": "09:00", "close": "12:00", "step": 30, "capacity": 1,
+           "break": {"from": "10:00", "to": "10:30"}, "horizon_days": 14, "min_notice": 60}
+    day = date.today() + timedelta(days=2)
+    now = datetime.now(TZ)
+    busy = [(datetime(day.year, day.month, day.day, 11, 0, tzinfo=TZ), datetime(day.year, day.month, day.day, 11, 30, tzinfo=TZ))]
+    g = grid(cfg, day, 60, busy, now)
+    assert [s["time"] for s in g] == ["09:00", "10:30", "11:00"]
+    assert [s["free"] for s in g] == [True, False, False]
+    assert grid({**cfg, "capacity": 2}, day, 60, busy, now)[1]["free"] is True
+    assert grid({**cfg, "days": []}, day, 30, [], now) == []
+
+
+def test_areas_data():
+    assert len(areas.cities()) == 81
+    assert "İlkadım" in areas.districts("Samsun")
+    assert any(n["name"] == "Kale" for n in areas.neighborhoods("Samsun", "İlkadım"))
+    assert areas.locate(41.2867, 36.33)["district"] == "İlkadım"
+    assert areas.locate(48.1, 11.5) is None

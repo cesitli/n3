@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
+import app.tools.booking  # noqa: F401  (randevu araclari)
 import app.tools.dilim1  # noqa: F401  (araclari kayda alir)
 from app.api.routes import router
 from app.db.pool import close_pool, open_pool

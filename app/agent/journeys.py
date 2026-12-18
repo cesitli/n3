@@ -89,7 +89,9 @@ JOURNEYS: dict[str, Journey] = {
 
 # Talep olusturmayan niyetler: sohbet yaniti verilir, niyet kaydi acilmaz.
 CHAT_ONLY = {"smalltalk"}
-KINDS = set(JOURNEYS) | CHAT_ONLY | {"unclear"}
+# offer_booking: isletme sahibi randevu VERIR (arz). Talep yolu yoktur; cekirdek randevu sayfasi kurar (booking.py).
+OFFER_BOOKING = "offer_booking"
+KINDS = set(JOURNEYS) | CHAT_ONLY | {"unclear", OFFER_BOOKING}
 # Is turu SABIT listedir (intents.kind): model yalniz bunlardan birini secer, yeni tur uretemez.
 # Kullaniciya gorunen adlar da sabittir; "Satış"/"Satmak" gibi ikilikler olusmaz.
 KIND_LABELS = {
@@ -99,6 +101,7 @@ KIND_LABELS = {
     "buy": "Alım",
     "rent": "Kiralama",
     "booking": "Randevu",
+    "offer_booking": "Randevu sayfası",
     "unknown": "Genel",
 }
 # Yerinde yapilan isler: ozetten once il + ilce zorunlu

@@ -206,7 +206,14 @@ def validate_answers(card: CardEnvelope, ans: CardAnswer) -> dict[str, dict]:
                 v["district"] = " ".join(d.split()) or None
             if c.require_district and not v.get("district"):
                 raise AnswerInvalid(f"{c.id}: ilçe gerekli")
-            if set(v) - {"area_id", "radius", "district"}:
+            n = v.get("neighborhood")
+            if n is not None and (not isinstance(n, str) or len(n) > 80 or not v.get("district")):
+                raise AnswerInvalid(f"{c.id}: geçersiz mahalle")
+            if isinstance(n, str):
+                v["neighborhood"] = " ".join(n.split()) or None
+                if v["neighborhood"] is None:
+                    del v["neighborhood"]
+            if set(v) - {"area_id", "radius", "district", "neighborhood"}:
                 raise AnswerInvalid(f"{c.id}: bilinmeyen alan")
         elif t == "photo_upload":
             if not isinstance(v, list) or len(v) > c.max_files or not all(

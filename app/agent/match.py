@@ -21,6 +21,7 @@ from app.agent.flow import FlowError
 from app.agent.roles import display
 from app.config import get_settings
 from app.llm.redact import redact
+from app.places import areas as tr_areas
 from app.places import search as places
 from app.places.tr import IL
 
@@ -284,6 +285,11 @@ async def public_listing(conn: AsyncConnection, listing_id: UUID, viewer: UUID |
         "age_days": max(0, (datetime.now(timezone.utc) - n["created_at"]).days),
         "own_intent_id": None,
     }
+    from app.agent.booking import public_booking
+
+    b = public_booking(a)
+    if b is not None:
+        out["booking"] = b
     if viewer is not None and n["owner_id"] == viewer:  # kendi kaydi: kendi is sayfasina gider
         cur = await conn.execute(
             "SELECT id FROM core.intents WHERE owner_id = %s AND constraints ->> 'listing_id' = %s LIMIT 1",
@@ -310,13 +316,29 @@ async def match_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> 
             "preview": preview(r),
         },
         "suggestions": await suggestions(conn, owner_id, r),
+        "booking_pages": await _booking_pages(conn, owner_id, r),
         "local": await _local(conn, owner_id, r),
         "interests": await received(conn, owner_id, intent_id),
     }
 
 
+async def _booking_pages(conn: AsyncConnection, owner_id: UUID, r: dict) -> list[dict]:
+    """Randevu alinabilen platform isletmeleri (talep gondermenin yaninda dogrudan randevu)."""
+    from app.agent.booking import pages_for_intent
+
+    try:
+        async with conn.transaction():
+            return await pages_for_intent(conn, owner_id, r)
+    except Exception:
+        log.exception("randevu sayfasi aramasi basarisiz")
+        return []
+
+
 async def _local(conn: AsyncConnection, owner_id: UUID, r: dict) -> dict | None:
-    """Yerel isletmeler istege bagli: hata olursa blok gizlenir, eslesme gorunumu bozulmaz."""
+    """Yerel isletmeler istege bagli: hata olursa blok gizlenir, eslesme gorunumu bozulmaz.
+    Arz tarafindaki islerde (satan, randevu veren isletme) rakip isletmeler listelenmez."""
+    if r["kind"] == "offer_booking" or side_of(r["kind"], ((r["constraints"] or {}).get("matrix") or {}).get("action")) == "supply":
+        return None
     try:
         async with conn.transaction():
             return await places.local_for_intent(conn, owner_id, r)
@@ -325,18 +347,25 @@ async def _local(conn: AsyncConnection, owner_id: UUID, r: dict) -> dict | None:
         return None
 
 
-async def set_place(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, city: str, district: str | None) -> dict:
-    """Kullanicinin sectigi il/ilce (metinden bulunanin yerine gecer)."""
+async def set_place(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, city: str, district: str | None,
+                    neighborhood: str | None = None) -> dict:
+    """Kullanicinin sectigi il/ilce/mahalle (metinden bulunanin yerine gecer)."""
     r = await _intent(conn, owner_id, intent_id)
     if city not in IL.values():
         raise FlowError("il bulunamadı", 422)
-    if district and not any(a["city"] == city and a["district"] == district for a in await places.areas(conn)):
-        raise FlowError("ilçe bulunamadı", 422)
+    if district:
+        d = tr_areas.canonical_district(city, district)
+        if d is None and not any(a["city"] == city and a["district"] == district for a in await places.areas(conn)):
+            raise FlowError("ilçe bulunamadı", 422)
+        district = d or district
+    nb = tr_areas.canonical_neighborhood(city, district, neighborhood) if district and neighborhood else None
+    if neighborhood and not nb:
+        raise FlowError("mahalle bulunamadı", 422)
     c = dict(r["constraints"] or {})
-    c["place"] = {"city": city, "district": district or None, "by": "user"}
+    c["place"] = {"city": city, "district": district or None, "by": "user", **({"neighborhood": nb} if nb else {})}
     await conn.execute("UPDATE core.intents SET constraints = %s WHERE id = %s AND owner_id = %s",
                        (Jsonb(c), intent_id, owner_id))
-    await _event(conn, owner_id, intent_id, "place_set", {"city": city, "district": district})
+    await _event(conn, owner_id, intent_id, "place_set", {"city": city, "district": district, "neighborhood": nb})
     return {"ok": True, "place": c["place"]}
 
 
