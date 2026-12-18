@@ -21,6 +21,16 @@ Status = Literal["stable", "beta"]
 
 
 @dataclass(frozen=True)
+class Act:
+    """Asistanin sohbetten cagirabildigi bir modul eylemi. write=True ise kullanici onay kartina dokunmadan
+    calismaz (plan onayi); okuma eylemleri hemen calisir ve sohbete blok koyar."""
+    name: str                      # "order.set_stock" (modul.eylem)
+    summary: str                   # modele: ne yapar
+    write: bool = False
+    args: tuple[tuple[str, str], ...] = ()   # (ad, aciklama)
+
+
+@dataclass(frozen=True)
 class Module:
     key: str                       # sayfada yetenek adi (attributes.capabilities icindeki)
     label: str                     # kisa ad (panel, yonetim)
@@ -38,6 +48,7 @@ class Module:
     status: Status = "stable"
     order: int = 100               # varsayilan sira (formda ve sayfada)
     aliases: tuple[str, ...] = field(default=())
+    actions: tuple[Act, ...] = ()  # asistanin sohbetten cagirabildigi eylemler
 
 
 from app.modules.registry import (
@@ -73,7 +84,21 @@ def prompt_lines() -> str:
     return " | ".join(out)
 
 
+def actions_for(keys: set[str]) -> list[Act]:
+    """Bu kullanicinin acik modullerinin eylemleri (sayfasinda acik yetenekler + isletme araclari)."""
+    out: dict[str, Act] = {}
+    for m in sorted(REGISTRY.values(), key=lambda m: m.order):
+        if m.key in keys or (m.kind == "business" and keys):
+            for a in m.actions:
+                out.setdefault(a.name, a)
+    return list(out.values())
+
+
+def action(name: str) -> Act | None:
+    return next((a for m in REGISTRY.values() for a in m.actions if a.name == name), None)
+
+
 def manifest() -> list[dict]:
     """Herkese acik modul listesi (GET /v1/modules): ne yapar, hangi araclarla."""
     return [{"key": m.key, "label": m.label, "kind": m.kind, "summary": m.summary, "status": m.status,
-             "tools": list(m.tools)} for m in sorted(REGISTRY.values(), key=lambda m: (m.kind, m.order))]
+             "tools": list(m.tools), "actions": [a.name for a in m.actions]} for m in sorted(REGISTRY.values(), key=lambda m: (m.kind, m.order))]

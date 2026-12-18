@@ -162,7 +162,25 @@ async def chat(body: ChatIn, me: Me) -> dict:
     except BudgetExceeded as e:
         raise HTTPException(429, str(e)) from e
     return {"intent_id": str(r.intent_id) if r.intent_id else None, "card": _card(r.card),
-            "reply": r.reply, "suggestions": r.suggestions, "notice": r.notice, "multi": r.multi}
+            "reply": r.reply, "suggestions": r.suggestions, "notice": r.notice, "multi": r.multi,
+            "screen": r.screen}
+
+
+class PlanIn(_In):
+    accept: bool
+
+
+@router.post("/v1/assistant/plans/{plan_id}")
+async def assistant_plan(plan_id: UUID, body: PlanIn, me: Me) -> dict:
+    """Asistanin onaya sundugu plan: kullanicinin dokunusuyla bir kez calisir ya da iptal edilir."""
+    from app.assistant.actions import confirm
+
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            o = await confirm(conn, me.owner_id, plan_id, body.accept)
+    except FlowError as e:
+        raise _flow_error(e) from e
+    return {"reply": o.reply}
 
 
 @router.post("/v1/cards/answer")

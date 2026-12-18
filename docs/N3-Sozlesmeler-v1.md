@@ -97,6 +97,15 @@ Her iş alanı tek bir kayıtla tanımlanır (`app/modules/registry.py`): anahta
 
 Bu kayıttan üretilir, başka yerde sabit liste tutulmaz: sayfa yetenekleri (`Setup.capabilities`), kurulum formundaki "ne yapabilsin?" seçenekleri, model istemindeki yetenek tanımları ve modelin önerisinin süzgeci, kayıt sayfasındaki bloklar. `GET /v1/modules` kayıtlı modülleri (veri içermeden) listeler. Bir modülün bildirdiği her araç kayıtlı olmalıdır (test denetler).
 
+## 3d. Asistanla yönetim (modül eylemleri)
+
+İşletmesi olan kullanıcı sayfasını sohbetle yönetir ("bekleyen randevularım", "süzme bal stoğum bitti", "sayfamı kapat"). Modüller sohbetten çağrılabilen eylemleri kayıtta bildirir (`Module.actions`: ad, tanım, `write`, argümanlar); çekirdek karşılıkları `app/assistant/actions.py`.
+
+1. Model yalnız bu kullanıcının açık modüllerinin eylemlerini görür (`eylemler`) ve en çok 3 adımlık plan önerir (`kind: "manage"`, `steps`). Listede olmayan eylem düşer.
+2. Okuma eylemleri hemen çalışır, sonucu sohbete blok olarak konur (§3b, `place: "chat"`).
+3. Yazma eylemleri çalışmaz: çekirdek argümanları denetler (kalem adı sayfanın listesinde mi, adet geçerli mi), planı saklar ve sohbete `plan` bloğu koyar. Plan yalnız kullanıcının "Onayla" dokunuşuyla, bir kez ve 2 saat içinde çalışır (`POST /v1/assistant/plans/{id}`); çalışırken durum yeniden denetlenir. Model izin veremez.
+4. Şartlar değişmişse asistan onları kullanıcı adına onaylayamaz; kullanıcı sayfasında onaylar.
+
 ## 4. İki yüzlü kart
 
 Her niyetin bir **talep eden** ve bir **sağlayıcı** yüzü olabilir.

@@ -52,6 +52,12 @@ def listing_screen(x: dict, *, own: bool = False) -> dict:
     return (_business(x, biz, own) if biz is not None else _single(x, own)).model_dump(exclude_none=True)
 
 
+def chat_screen(raw: list[dict]) -> dict | None:
+    """Asistanin sohbete koydugu bloklar (modul eylemlerinin sonucu)."""
+    blocks = _valid(raw)
+    return Screen(screen="chat.assistant", place="chat", blocks=blocks).model_dump(exclude_none=True) if blocks else None
+
+
 def _business(x: dict, biz: dict, own: bool) -> Screen:
     p = biz.get("place") or {}
     where = " / ".join(v for v in (p.get("district"), p.get("neighborhood")) if v) or p.get("city")
