@@ -33,4 +33,4 @@ def test_module_tools_exist():
 
 def test_manifest_has_no_data():
     keys = {k for m in modules.manifest() for k in m}
-    assert keys == {"key", "label", "kind", "summary", "status", "tools", "actions"}
+    assert keys == {"key", "label", "kind", "summary", "status", "tools", "actions", "faces"}

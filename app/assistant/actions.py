@@ -133,6 +133,10 @@ async def _page_status(conn, owner_id, pages, args) -> Outcome:
     if p.listing_id:
         blocks.append({"type": "action", "id": "page_public", "label": "Müşterinin gördüğü sayfa",
                        "href": "/is/" + str(p.listing_id)})
+        faces = [f.title for f in modules.faces_for(set(p.caps))]
+        facts.append({"k": "Ajanlara açık", "v": ", ".join(faces)[:200] or "-"})
+        blocks.append({"type": "action", "id": "page_agent", "label": "Ajan kartı (A2A)",
+                       "href": "/a2a/is/" + str(p.listing_id) + "/.well-known/agent-card.json"})
         reply = f"{p.name} yayında. Bağlantın: {share_url(p.listing_id)}"
     else:
         reply = f"{p.name} henüz yayında değil."

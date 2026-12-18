@@ -565,6 +565,16 @@
     const scr = x.screen || { head: [], blocks: [] };
     $("jobcard").replaceChildren(...renderBlocks(scr.head, ctx));
     $("now").replaceChildren(...renderBlocks(scr.blocks, ctx), reportBox("listing", x.listing_id || id));
+    // Bir asistan (A2A) buraya yönlendirdiyse: istek gönderilmedi, kullanıcı kendisi kontrol edip gönderir.
+    // Adresten gelen metin gösterilmez (yalnız sabit uyarı), yalnız ilgili bölüme gidilir.
+    const ajan = new URLSearchParams(location.search).get("ajan");
+    if (ajan && /^(booking|order|rental|quote)$/.test(ajan)) {
+      $("now").prepend(el("div", { class: "card group hot" }, [el("span", { class: "small",
+        text: "Bir asistan seni bu sayfaya yönlendirdi. İstek henüz gönderilmedi: bilgileri kontrol et ve istersen kendin gönder." })]));
+      const target = $("now").querySelector({ booking: "[data-block=booking]", order: "[data-block=order]",
+        rental: "[data-block=rental]", quote: "[data-block=message]" }[ajan]);
+      if (target) target.scrollIntoView({ block: "start" });
+    }
     return true;
   }
 
@@ -1056,7 +1066,7 @@
     for (const b of list || []) {
       const f = BLOCKS[b.type] || BLOCKS_EXTRA[b.type];
       if (!f) { console.warn("bilinmeyen blok", b.type); continue; }
-      try { const n = f(b, ctx); if (n) out.push(n); } catch (e) { console.warn("blok çizilemedi", b.type, e); }
+      try { const n = f(b, ctx); if (n) { if (n.dataset && !n.dataset.block) n.dataset.block = b.type; out.push(n); } } catch (e) { console.warn("blok çizilemedi", b.type, e); }
     }
     return out;
   }
