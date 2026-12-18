@@ -17,6 +17,19 @@ _RULES = [
 ]
 
 
+# Kullanici kendi isini sunuyor mu (gercek modelde anlam; burada yalniz test icin kaba kural)
+_OFFER = {"booking": ("randevu ver", "randevu alsın", "randevu alabilsin", "randevu sistemi", "randevularımı"),
+          "order": ("sipariş al", "sipariş versin", "sipariş verebilsin", "siparişlerimi")}
+_ASKING = ("randevu almak", "randevu alacağım", "randevu istiyorum", "sipariş vermek", "sipariş vereceğim")
+
+
+def _offer(low: str) -> dict | None:
+    if any(a in low for a in _ASKING):
+        return None
+    caps = [c for c, words in _OFFER.items() if any(w in low for w in words)]
+    return {"capabilities": [*caps, "quote"], "items": []} if caps else None
+
+
 _GREET = ("merhaba", "selam", "günaydın", "iyi akşamlar", "teşekkür", "sağol", "sağ ol", "nasılsın")
 
 
@@ -64,6 +77,9 @@ class FakeProvider:
                 out = {"reply": "Merhaba! Usta bulmak, bir şey satmak ya da almak için tek cümle yazmanız yeterli.",
                        "kind": "smalltalk", "ready": False, "card": None,
                        "suggestions": ["Klimam soğutmuyor", "Arabamı satmak istiyorum", "Ev taşıyacağım"]}
+            elif not ctx.get("niyet") and (offer := _offer(low)):
+                out = {"reply": "İşletme sayfanı kuralım.", "kind": "offer_booking", "ready": False, "card": None,
+                       "goal_summary": text[:200], "facts": {}, "offer": offer}
             else:
                 kind = ctx.get("niyet") if ctx.get("niyet") not in (None, "unknown") else \
                     next((k for words, k in _RULES if any(w in low for w in words)), "get_service")

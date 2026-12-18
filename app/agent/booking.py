@@ -442,9 +442,12 @@ class Setup(_M):
         return out
 
 
-async def resolve_type(conn: AsyncConnection, owner_id: UUID, text: str) -> str:
-    """Isletme turu: once katalog (model cagrilmaz), uyan yoksa model turu o anda kurar."""
+async def resolve_type(conn: AsyncConnection, owner_id: UUID, text: str, hint: str | None = None) -> str:
+    """Isletme turu: once katalog (model cagrilmaz; cumle, yoksa modelin verdigi konu), uyan yoksa model
+    turu o anda kurar."""
     bt = guess_type(text)
+    if bt == OTHER_TYPE and hint:
+        bt = guess_type(hint)
     if bt == OTHER_TYPE and (t := await build_type(conn, owner_id, None, text, route=KIND, business=True)):
         bt = t.key
     return bt
@@ -550,14 +553,36 @@ def page_profile(role: bool, role_label: str | None, bt: str | None) -> dict:
 # ---------------------------------------------------------------------------
 # Is (niyet) tarafi: isletme sahibinin "Randevu sayfasi" isi
 # ---------------------------------------------------------------------------
+def offer_draft(draft: dict, caps: list[str] | None, items: list[str] | None) -> dict:
+    """Modelin anladigini forma isler: neler yapilacagi (randevu/siparis/mesaj) ve sayilan hizmet/urunler.
+    Model yalniz onerir; kullanici formda degistirir. Fiyat hicbir zaman buradan gelmez."""
+    caps = [c for c in (caps or []) if c in CAPABILITIES]
+    if caps:
+        draft["capabilities"] = list(dict.fromkeys(caps if "quote" in caps else [*caps, "quote"]))
+    if items:
+        timed = "booking" in draft["capabilities"]
+        have = {fold(x["name"]) for x in draft["services"]}
+        t = get_type(draft["business_type"])
+        known = {fold(n): (n, m) for n, m in (t.offerings if t else ())}
+        for name in items[:8]:
+            k = fold(name)
+            if k in have:
+                continue
+            n, m = known.get(k, (name, 30))
+            draft["services"].append({"name": n, "minutes": m if timed else None})
+            have.add(k)
+    return draft
+
+
 async def start(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None, text: str,
-                place: dict | None = None, *, role: dict | None = None) -> dict:
+                place: dict | None = None, *, role: dict | None = None, caps: list[str] | None = None,
+                items: list[str] | None = None, hint: str | None = None) -> dict:
     """Sayfa isini acar. Rol verilmezse 'İşletme' olarak onerilir/eslesir (isletme cumlesinden: tur katalogda
     yoksa tek model cagrisi). Rol verilirse (panelden "Sayfam") o rolun sayfasi olur; hassas rolde model cagrilmaz."""
     s = get_settings()
     r = role or await resolve_role(conn, owner_id, "İşletme", personal_edge=role_edge_id)
     if role is None:
-        draft = defaults(text, place, await resolve_type(conn, owner_id, text))
+        draft = offer_draft(defaults(text, place, await resolve_type(conn, owner_id, text, hint)), caps, items)
     else:
         draft = role_draft(place, await role_type(conn, owner_id, role))
     cons = {"first_message": text, "route": KIND, "facts": {}, "answers": [], "round": 0,

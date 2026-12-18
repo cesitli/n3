@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Annotated
@@ -69,6 +70,35 @@ DONE_REPLY = "Teşekkürler, gereken bilgileri topladık. Bir göz atın:"
 PLACE_REPLY = "Son bir şey: iş nerede? İl ve ilçe yeter, açık adres sormam."
 
 
+class OfferOut(BaseModel):
+    """offer_booking: modelin anladigi sayfa yetenekleri ve sunulanlar (fiyat yok; isletme yazar)."""
+    model_config = ConfigDict(extra="ignore")
+    capabilities: list[str] = []
+    items: list[str] = []
+
+    @field_validator("capabilities")
+    @classmethod
+    def _caps(cls, v: list[str]) -> list[str]:
+        return [c for c in dict.fromkeys(v) if c in ("booking", "order", "quote")]
+
+    @field_validator("items")
+    @classmethod
+    def _items(cls, v: list[str]) -> list[str]:
+        out = []
+        for x in v:
+            x = " ".join(str(x).split())
+            if not 2 <= len(x) <= 40 or len(out) >= 8:
+                continue
+            try:
+                _check_text(x)
+            except ValueError:
+                continue
+            # kisisel bilgi ve fiyat sunulan adina girmez (fiyati yalniz isletme yazar)
+            if redact(x) == x and not re.search(r"\d+\s*(tl|₺|lira)", x, re.IGNORECASE):
+                out.append(x)
+        return out
+
+
 class TurnOut(BaseModel):
     """Modelin bir sohbet turu icin onerisi."""
     model_config = ConfigDict(extra="ignore")
@@ -84,6 +114,7 @@ class TurnOut(BaseModel):
     object: str | None = None
     action: str | None = None
     need: str | None = None
+    offer: OfferOut | None = None
 
     @field_validator("role", "object", "action", "need")
     @classmethod
@@ -145,7 +176,9 @@ async def _converse(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | Non
         try:
             out = TurnOut.model_validate(data)
             draft = None
-            if out.kind not in CHAT_ONLY:
+            if out.kind == OFFER_BOOKING:
+                out.card, out.ready = None, False  # kart yok: kurulum formunu cekirdek gosterir
+            elif out.kind not in CHAT_ONLY:
                 if out.card is not None and (not out.ready or need_card):
                     draft = parse_model_draft(out.card)
                     out.ready = out.ready and not need_card
@@ -407,6 +440,7 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
         booking,  # dongusel ice aktarmayi onler (booking -> flow -> intents)
     )
 
+    # Isletme sahibi mi (randevu/siparis/teklif almak isteyen)? Karar modelindir; kural yalniz model yokken yedek.
     offer = booking.is_offer_booking(text)
     # Ayni istek zaten aciksa yeni is acilmaz; kaldigi yerden devam edilir. "Randevu verecegim" ise yalniz
     # randevu sayfasi isiyle eslesir (eskiden talep olarak acilmis is sayfasinda cevirme onerisi cikar).
@@ -434,20 +468,18 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
                 card = None  # taze kart zaten bekliyor; sayfa onu is kartindan gosterir
         return ChatResult(intent_id=dup["id"], card=card, reply=DUPLICATE_REPLY)
 
-    if offer:
-        # Isletme randevu VERIYOR: rakiplere teklif istegi degil, randevu sayfasi kurulumu (model cagrilmaz).
-        row = await booking.start(conn, owner_id, role_edge_id, text,
-                                  place_from_text(text, await recall(conn, owner_id, role_edge_id)))
-        await _log_message(conn, owner_id, row["id"], text)
-        return ChatResult(intent_id=row["id"], card=None, reply=OFFER_BOOKING_REPLY)
-
-    mctx = _model_context(None, text, None, remembered=await recall(conn, owner_id, role_edge_id))
+    remembered = await recall(conn, owner_id, role_edge_id)
+    mctx = _model_context(None, text, None, remembered=remembered)
     mctx["roller"] = await model_safe_role_labels(conn, owner_id)
     turn = await _converse(conn, owner_id, None, mctx, need_card=True)
 
-    if turn is not None and turn.out.kind == OFFER_BOOKING:
-        # Model isletmenin randevu verdigini anladi (kural yakalamadiysa): ayni kurulum yolu
-        row = await booking.start(conn, owner_id, role_edge_id, text, None)
+    if (turn is not None and turn.out.kind == OFFER_BOOKING) or (turn is None and offer):
+        # Kullanici kendi isini sunuyor (randevu / siparis / teklif): talep degil, isletme sayfasi kurulumu.
+        # Yetenekleri ve sunulanlari model onerir; isletme formda degistirir, fiyati yalniz kendisi yazar.
+        o = turn.out.offer if turn is not None else None
+        row = await booking.start(conn, owner_id, role_edge_id, text, place_from_text(text, remembered),
+                                  caps=o.capabilities if o else None, items=o.items if o else None,
+                                  hint=turn.out.object if turn is not None else None)
         await _log_message(conn, owner_id, row["id"], text)
         return ChatResult(intent_id=row["id"], card=None, reply=OFFER_BOOKING_REPLY)
 
