@@ -63,8 +63,13 @@ nano .env     # N3_DATABASE_URL içindeki şifre, N3_HMAC_KEY vb.
 
 # 5) Çalıştır (yalnızca yerelden erişilir)
 uvicorn app.main:app --host 127.0.0.1 --port 8000
-# Deneme: curl http://127.0.0.1:8000/health   ->  {"ok":true,"llm":"deepseek"}
+# Deneme: curl http://127.0.0.1:8000/health   ->  {"ok":true,"llm":"deepseek","version":"60eb962"}
 ```
+
+**Her `git pull` sonrası süreci yeniden başlatın** (`sudo systemctl restart n3`). Sayfa dosyaları (JS/CSS)
+diskten anında yenilenir ama Python uçları ancak yeniden başlatınca gelir; aksi halde yeni sayfa eski sunucuda
+olmayan bir uca gider ve "Bu adım şu an açılamadı" (eskiden "Not Found") görünür. Kontrol:
+`curl -s http://127.0.0.1:8000/health` içindeki `version`, `git rev-parse --short HEAD` ile aynı olmalı.
 
 ### Yapay zekâ gerçekten çalışıyor mu?
 

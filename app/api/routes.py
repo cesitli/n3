@@ -1,6 +1,8 @@
 """HTTP uclari (Dilim 1)."""
 from __future__ import annotations
 
+import subprocess
+from pathlib import Path
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -47,10 +49,24 @@ def _flow_error(e: FlowError) -> HTTPException:
     return HTTPException(e.status, str(e))
 
 
+def _running_commit() -> str:
+    """Sureç acilirken diskteki kod surumu. `git pull` sonrasi yeniden baslatilmayan sureci ele verir."""
+    try:
+        out = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=Path(__file__).resolve().parents[2],
+                             capture_output=True, text=True, timeout=2, check=True)
+        return out.stdout.strip() or "?"
+    except (OSError, subprocess.SubprocessError):
+        return "?"
+
+
+RUNNING_COMMIT = _running_commit()
+
+
 @router.get("/health")
 async def health() -> dict:
-    # Hangi model saglayicisinin calistigi gorunsun ("fake" = yapay zeka kapali, kural tabanli)
-    return {"ok": True, "llm": get_settings().llm_provider}
+    # Hangi model saglayicisinin ve hangi kod surumunun calistigi gorunsun ("fake" = yapay zeka kapali).
+    # Diskteki surumle (git rev-parse --short HEAD) ayni degilse surec yeniden baslatilmamistir.
+    return {"ok": True, "llm": get_settings().llm_provider, "version": RUNNING_COMMIT}
 
 
 # --- Oturum -----------------------------------------------------------------
