@@ -100,7 +100,7 @@
     $("job").hidden = view !== "job";
     document.body.classList.toggle("panel-only", view === "panel");
     $("panel").hidden = view !== "panel";
-    $("to-home").hidden = view === "home";
+    $("to-home").hidden = false;
     $("to-panel").hidden = view === "panel";
     if (view !== "job") { stopPoll(); boardReset(); current = null; setAccent(null); }
     railOpen(false);
@@ -142,69 +142,202 @@
   const stateDot = (st) => el("span", { class: "sdot " + st.cls, "aria-hidden": "true" });
   const statePill = (st) => el("span", { class: "spill " + st.cls }, [stateDot(st), el("span", { text: st.label })]);
 
+  /* Kaç zaman önce: 5 dk, 3 sa, 2 g */
+  function ago(iso) {
+    const t = Date.parse(iso || "");
+    if (!t) return "";
+    const m = Math.max(0, Math.round((Date.now() - t) / 60000));
+    return m < 1 ? "şimdi" : m < 60 ? m + " dk" : m < 1440 ? Math.round(m / 60) + " sa" : Math.round(m / 1440) + " g";
+  }
+
+  /* Sol şerit: sade gezinme. Rollerim (dokununca sağdaki liste o role süzülür) ve son işler. */
+  let roleFilter = null;
   function paintRail() {
-    const groups = new Map();
-    for (const j of railJobs) {
-      const k = j.role || "Kişisel";
-      if (!groups.has(k)) groups.set(k, []);
-      groups.get(k).push(j);
-    }
-    if (!groups.size) {
-      $("rail-list").replaceChildren(el("p", { class: "rail-empty", text: "Açık işin yok. Bir cümleyle başla." }));
-      return;
-    }
-    $("rail-list").replaceChildren(...[...groups.entries()].map(([role, jobs]) => {
+    const roles = new Map();
+    for (const j of railJobs) { const k = j.role || "Kişisel"; roles.set(k, (roles.get(k) || 0) + 1); }
+    $("rail-roles").replaceChildren(...(roles.size ? [...roles.entries()] : [["Kişisel", 0]]).map(([role, n]) => {
       const dot = el("span", { class: "rdot" });
       dot.style.background = accentFor(role);
-      return el("div", { class: "rgroup" }, [
-        el("div", { class: "rg-head" }, [dot, el("span", { text: role }), el("span", { class: "n", text: String(jobs.length) })]),
-        ...jobs.map((j) => el("a", { class: "rjob" + (j.intent_id === current ? " on" : ""), href: "/is/" + j.intent_id,
-          "aria-current": j.intent_id === current ? "page" : null }, [
-          el("span", { class: "t" }, [stateDot(jobState(j)), el("span", { text: j.title })]),
-          el("span", { class: "s " + jobState(j).cls, text: jobState(j).label }),
-        ])),
-      ]);
+      return el("button", { type: "button", class: "rrole" + (roleFilter === role ? " on" : ""), "aria-pressed": String(roleFilter === role),
+        onclick: () => { roleFilter = roleFilter === role ? null : role; paintRail(); boardOpen("jobs"); } },
+        [dot, el("span", { text: role }), n ? el("span", { class: "n", text: String(n) }) : null]);
     }));
+    const recent = railJobs.slice().sort((a, b) => String(b.updated_at || "").localeCompare(String(a.updated_at || ""))).slice(0, 6);
+    $("rail-list").replaceChildren(...(recent.length ? recent.map((j) => el("a", { class: "rjob" + (j.intent_id === current ? " on" : ""),
+      href: "/is/" + j.intent_id, "aria-current": j.intent_id === current ? "page" : null, text: j.title }))
+      : [el("p", { class: "rail-empty", text: "Henüz işin yok." })]));
+    paintJobsPanel();
+    paintHomeFeed();
   }
+
+  /* Sağ paneldeki İşler: duruma göre gruplar (Seni bekleyenler, İncelemeye hazır, Çalışıyor, Yayında) */
+  const GROUPS = [["you", "Seni bekleyenler"], ["ready", "İncelemeye hazır"], ["run", "Çalışıyor"], ["live", "Yayında"]];
+  const groupOpen = {};
+  function stateIcon(st) {
+    const ic = el("span", { class: "sicon " + st.cls, "aria-hidden": "true" });
+    return ic;
+  }
+  function jobItem(j) {
+    const st = jobState(j);
+    const a = el("a", { class: "bjob" + (j.intent_id === current ? " on" : ""), href: "/is/" + j.intent_id }, [
+      stateIcon(st),
+      el("span", { class: "bj-main" }, [
+        el("span", { class: "bj-top" }, [el("span", { class: "bj-t", text: j.title }), el("span", { class: "bj-ago", text: ago(j.updated_at) })]),
+        el("span", { class: "bj-s", text: j.status || st.label }),
+        el("span", { class: "bj-chips" }, [roleChip(j.role), j.quotes ? el("span", { class: "bchip", text: j.quotes + " teklif" }) : null,
+          j.links ? el("span", { class: "bchip", text: j.links + " bağlantı" }) : null]),
+      ]),
+    ]);
+    hoverable(a, j);
+    return a;
+  }
+  function roleChip(role) {
+    const dot = el("span", { class: "rdot" });
+    dot.style.background = accentFor(role);
+    return el("span", { class: "bchip" }, [dot, el("span", { text: role || "Kişisel" })]);
+  }
+  function paintJobsPanel() {
+    const q = ($("jobs-q").value || "").trim().toLocaleLowerCase("tr");
+    const list = railJobs.filter((j) => (!roleFilter || (j.role || "Kişisel") === roleFilter)
+      && (!q || String(j.title).toLocaleLowerCase("tr").includes(q)));
+    $("btab-n").textContent = railJobs.length ? String(railJobs.length) : "";
+    $("jobs-filter").replaceChildren(...(roleFilter ? [el("button", { type: "button", class: "bfilter",
+      onclick: () => { roleFilter = null; paintRail(); } }, [el("span", { text: roleFilter }), el("span", { "aria-hidden": "true", text: "×" })])] : []));
+    if (!list.length) {
+      $("board-jobs").replaceChildren(el("p", { class: "rail-empty", text: q || roleFilter ? "Eşleşen iş yok." : "Henüz işin yok. Ortadaki kutuya bir cümle yaz." }));
+      return;
+    }
+    $("board-jobs").replaceChildren(...GROUPS.map(([cls, label]) => {
+      const items = list.filter((j) => jobState(j).cls === cls);
+      if (!items.length) return null;
+      const d = el("details", { class: "bgroup" }, [el("summary", {}, [el("span", { text: `${label} · ${items.length}` })]), ...items.map(jobItem)]);
+      d.open = groupOpen[cls] !== false;
+      d.addEventListener("toggle", () => { groupOpen[cls] = d.open; });
+      return d;
+    }).filter(Boolean));
+  }
+
+  /* Ana ekran: vekilin akışı. Her iş bir satır; üstüne gelince ince durum kartı açılır. */
+  function paintHomeFeed() {
+    const box = $("home-feed");
+    if (!box) return;
+    if (!railJobs.length) { box.replaceChildren(); document.body.classList.remove("has-jobs"); return; }
+    document.body.classList.add("has-jobs");
+    const waiting = railJobs.filter((j) => jobState(j).cls === "you").length;
+    const ready = railJobs.filter((j) => jobState(j).cls === "ready").length;
+    const parts = [`${railJobs.length} işin sürüyor`];
+    if (waiting) parts.push(`${waiting} tanesi seni bekliyor`);
+    if (ready) parts.push(`${ready} tanesinde teklif geldi`);
+    const order = { you: 0, ready: 1, run: 2, live: 3 };
+    const list = railJobs.slice().sort((a, b) => order[jobState(a).cls] - order[jobState(b).cls]).slice(0, 8);
+    box.replaceChildren(
+      el("div", { class: "msg ai", text: "Merhaba. " + parts.join(", ") + ". Birine dokun, kaldığımız yerden devam edelim." }),
+      ...list.map((j) => {
+        const st = jobState(j);
+        const a = el("a", { class: "jref", href: "/is/" + j.intent_id }, [
+          el("span", { class: "jr-ic", "aria-hidden": "true", text: "↳" }), el("span", { class: "jr-t", text: j.title }), statePill(st)]);
+        hoverable(a, j);
+        return a;
+      }));
+  }
+
+  /* İnce durum kartı (üstüne gelince / odaklanınca) */
+  let hcTimer = null, hcFor = null;
+  function hoverable(anchor, j) {
+    const open = () => { clearTimeout(hcTimer); hcTimer = setTimeout(() => showHover(anchor, j), 220); };
+    const close = () => { clearTimeout(hcTimer); hcTimer = setTimeout(hideHover, 160); };
+    anchor.addEventListener("mouseenter", open);
+    anchor.addEventListener("mouseleave", close);
+    anchor.addEventListener("focus", open);
+    anchor.addEventListener("blur", close);
+  }
+  function hideHover() { $("hovercard").hidden = true; hcFor = null; }
+  function showHover(anchor, j) {
+    if (matchMedia("(hover: none)").matches) return;
+    const st = jobState(j);
+    const hc = $("hovercard");
+    hc.replaceChildren(
+      el("div", { class: "hc-top" }, [stateIcon(st), el("b", { class: "hc-t", text: j.title }), statePill(st)]),
+      el("p", { class: "hc-s", text: j.status || "" }),
+      el("div", { class: "hc-foot" }, [roleChip(j.role), el("span", { class: "muted small", text: ago(j.updated_at) }),
+        el("a", { class: "btn hc-go", href: "/is/" + j.intent_id, text: "İşi aç" })]),
+    );
+    hc.hidden = false;
+    hcFor = anchor;
+    const r = anchor.getBoundingClientRect();
+    const w = hc.offsetWidth, h = hc.offsetHeight;
+    let x = r.left, y = r.top - h - 8;
+    if (anchor.closest(".board")) { x = r.left - w - 12; y = r.top; }
+    if (y < 8) y = r.bottom + 8;
+    x = Math.max(8, Math.min(x, innerWidth - w - 8));
+    y = Math.max(8, Math.min(y, innerHeight - h - 8));
+    hc.style.left = x + "px"; hc.style.top = y + "px";
+  }
+
   async function loadRail() {
     try { const r = await api("GET", "/v1/jobs"); railJobs = (r && r.jobs) || []; } catch (_) { return; }
     paintRail();
   }
 
-  /* ---------- Sağ pano: yalnız işte somut bir sonuç (öneri, teklif, eşleşme) olunca kendiliğinden açılır ----------
-     Masaüstünde yandan kayar; telefonda altta bir şerit belirir, dokununca açılır. Kapatılırsa o iş için kapalı kalır. */
-  const boardClosed = {};
-  let boardForce = false; // kullanıcı üstteki düğmeyle ayrıntıları istedi
+  /* ---------- Sağ panel: sekmeler İşler · Pano · Bağlam ----------
+     Masaüstünde hep açık (kapatılabilir). İşte somut bir sonuç (öneri, teklif) gelince Pano sekmesi kendiliğinden açılır.
+     Telefonda altta "2 teklif geldi" şeridi belirir, dokununca sayfa olarak açılır. */
+  const KEY_BOARD = "n3_board_off";
+  let boardOff = read(KEY_BOARD) === "1";
+  let boardTab = "jobs";
+  const isPhone = () => matchMedia("(max-width: 899px)").matches;
+  function setTab(t) {
+    boardTab = t;
+    document.querySelectorAll(".btab").forEach((b) => {
+      const on = b.dataset.tab === t;
+      b.classList.toggle("on", on); b.setAttribute("aria-selected", String(on));
+    });
+    $("tab-jobs").hidden = t !== "jobs"; $("tab-pano").hidden = t !== "pano"; $("tab-info").hidden = t !== "info";
+    if (t === "pano") $("btab-new").hidden = true;
+  }
   function boardReset() {
     $("board-body").replaceChildren();
     $("board-info").replaceChildren();
-    boardForce = false;
+    $("board-title").textContent = "";
     document.body.classList.remove("has-board", "board-full");
-    $("board").hidden = true;
-    $("board-open").hidden = true;
-  }
-  function boardSync() {
-    const res = $("board-body").childElementCount > 0; // somut sonuç: pano kendiliğinden açılır
-    const has = res || (boardForce && $("board-info").childElementCount > 0);
-    const closed = !!(current && boardClosed[current]) && !boardForce;
-    document.body.classList.toggle("has-board", res);
-    $("board").hidden = !has || closed;
-    $("board-open").hidden = true;
-    $("jb-info").setAttribute("aria-pressed", String(!$("board").hidden));
-    if (!res && !boardForce) $("board-title").textContent = "";
-  }
-  function boardToggle() {
-    const open = !$("board").hidden;
-    if (open) { if (current) boardClosed[current] = true; boardForce = false; document.body.classList.remove("board-full"); }
-    else { if (current) boardClosed[current] = false; boardForce = true; document.body.classList.add("board-full");
-      if (!$("board-body").childElementCount) $("board-title").textContent = $("jb-title").textContent; }
+    if (boardTab !== "jobs") setTab("jobs");
     boardSync();
   }
+  function boardSync() {
+    const res = $("board-body").childElementCount > 0;
+    const info = $("board-info").childElementCount > 0;
+    document.querySelector('.btab[data-tab="pano"]').hidden = !res;
+    document.querySelector('.btab[data-tab="info"]').hidden = !info;
+    if ((boardTab === "pano" && !res) || (boardTab === "info" && !info)) setTab("jobs");
+    document.body.classList.toggle("has-board", res);
+    const full = document.body.classList.contains("board-full");
+    $("board").hidden = isPhone() ? !(res || full) : boardOff;
+    document.body.classList.toggle("board-off", !isPhone() && boardOff);
+    $("board-open").hidden = isPhone() || !boardOff;
+    if ($("jb-info")) $("jb-info").setAttribute("aria-pressed", String(!$("board").hidden && boardTab === "info"));
+  }
+  function boardOpen(tab) {
+    if (tab) setTab(tab);
+    if (isPhone()) document.body.classList.add("board-full");
+    else { boardOff = false; store(KEY_BOARD, null); }
+    boardSync();
+  }
+  function boardToggle() {
+    const showingInfo = !$("board").hidden && boardTab === "info" && (!isPhone() || document.body.classList.contains("board-full"));
+    if (showingInfo) { setTab($("board-body").childElementCount ? "pano" : "jobs"); document.body.classList.remove("board-full"); boardSync(); }
+    else boardOpen("info");
+  }
   function boardShow(title, peek, nodes, opts = {}) {
+    const fresh = $("board-body").childElementCount === 0;
     if (opts.replace !== false) $("board-body").replaceChildren();
     $("board-title").textContent = title;
     $("board-peek-t").textContent = peek || title;
     $("board-body").append(...nodes);
+    // Yeni sonuç: Pano sekmesi kendiliğinden öne gelir (panel kapalıysa açılır)
+    if (fresh) {
+      setTab("pano");
+      if (!isPhone() && boardOff) { boardOff = false; }
+    }
     boardSync();
   }
 
@@ -2718,17 +2851,23 @@
   $("rail-hide").addEventListener("click", () => railHide(true));
   $("rail-show").addEventListener("click", () => railHide(false));
   $("board-close").addEventListener("click", () => {
-    // Telefonda kapatmak şeride indirir; masaüstünde pano o iş için kapanır (sağ üstteki düğmeyle geri gelir)
-    if (current && (boardForce || !matchMedia("(max-width: 899px)").matches)) boardClosed[current] = true;
-    boardForce = false;
-    document.body.classList.remove("board-full");
+    // Telefonda sayfa şeride iner; masaüstünde panel kapanır (sağ üstteki düğmeyle geri gelir)
+    if (isPhone()) document.body.classList.remove("board-full");
+    else { boardOff = true; store(KEY_BOARD, "1"); }
     boardSync();
   });
   $("jb-info").addEventListener("click", boardToggle);
-  $("board-open").addEventListener("click", () => { if (current) boardClosed[current] = false; boardSync(); });
-  $("board-peek").addEventListener("click", () => { if (current) boardClosed[current] = false; document.body.classList.add("board-full"); boardSync(); });
+  $("board-open").addEventListener("click", () => boardOpen());
+  $("board-peek").addEventListener("click", () => boardOpen("pano"));
+  document.querySelectorAll(".btab").forEach((b) => b.addEventListener("click", () => { setTab(b.dataset.tab); boardSync(); }));
+  $("jobs-q").addEventListener("input", paintJobsPanel);
+  $("rail-search").addEventListener("click", () => { railOpen(false); boardOpen("jobs"); $("jobs-q").focus(); });
+  $("hovercard").addEventListener("mouseenter", () => clearTimeout(hcTimer));
+  $("hovercard").addEventListener("mouseleave", () => { hcTimer = setTimeout(hideHover, 160); });
+  window.addEventListener("scroll", hideHover, { passive: true });
+  matchMedia("(max-width: 899px)").addEventListener("change", boardSync);
   if (read(KEY_RAIL) === "1") railHide(true);
-  $("to-home").addEventListener("click", () => go("/"));
+  $("to-home").addEventListener("click", () => boardOpen("jobs"));
   $("to-panel").addEventListener("click", () => go("/panelim"));
   voice($("ask-mic"), $("ask-input"), ask);
   voice($("add-mic"), $("add-input"), addInfo);
