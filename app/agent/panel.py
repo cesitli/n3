@@ -123,8 +123,18 @@ async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
         },
         "interests": await received(conn, owner_id, limit=10),  # kayitlarina gelen "ilgileniyorum"lar
         **await _bookings(conn, owner_id),
+        **await _orders(conn, owner_id),
         "usage": {"used": used, "limit": get_settings().guest_daily_llm_calls},
     }
+
+
+async def _orders(conn: AsyncConnection, owner_id: UUID) -> dict:
+    """Siparislerim (musteri) ve onay bekleyen siparis istekleri (isletme). 012 yuklu degilse bos."""
+    from app.agent.orders import business_orders, my_orders
+
+    biz = await business_orders(conn, owner_id, None)
+    return {"orders": await my_orders(conn, owner_id),
+            "order_requests": sum(1 for o in biz if o["status"] == "pending")}
 
 
 async def _bookings(conn: AsyncConnection, owner_id: UUID) -> dict:

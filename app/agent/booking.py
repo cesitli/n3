@@ -30,6 +30,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.agent.flow import FlowError
+from app.agent.orders import DELIVERY_LABELS
 from app.agent.roles import display, resolve_role
 from app.agent.typebuild import build_type
 from app.agent.typebuild import use as use_type
@@ -52,7 +53,9 @@ LIVE_DAYS = 90
 TERMS_VERSION = "b2"  # sartlar degisti: isletme sayfasi (randevu + teklif)
 # Fiyat birimi: hizmet ve urun icin ortak kume (sure "dk" randevuda ayrica tutulur)
 UNITS = ("dk", "saat", "gün", "adet", "kişi", "m²", "metre", "kg", "litre", "sefer", "paket", "seans", "ay")
-CAPABILITIES = ("booking", "quote")
+CAPABILITIES = ("booking", "quote", "order")
+DELIVERY = ("pickup", "delivery", "cargo")   # gelip alma, adrese teslim, kargo
+MAX_STOCK = 100_000
 TERMS = [
     "İşletme sayfan platformda herkese açık olur; bağlantıyı istediğin yerde paylaşabilirsin.",
     "Sayfada yalnız işletme adın, sundukların (yazdığın fiyat ve birimle), çalışma saatlerin ve il / ilçe / mahallen "
@@ -60,6 +63,8 @@ TERMS = [
     "Müşteri adını ve numarasını yalnız sana bırakır. Randevu isteklerini ve teklif isteklerini sen yanıtlarsın; "
     "otomatik onay yok.",
     "Onaylanmayan randevu isteği en çok 24 saat o saati tutar, sonra boşa çıkar.",
+    "Sipariş isteğini onaylayınca adet stoğundan düşer. Ödeme ve adres seninle müşteri arasında konuşulur; "
+    "platform ödeme almaz, açık adres toplamaz.",
     f"Sayfa {LIVE_DAYS} gün yayında kalır; istediğin an kapatırsın.",
 ]
 DAY_NAMES = ["Pzt", "Sal", "Çar", "Per", "Cum", "Cmt", "Paz"]
@@ -138,6 +143,7 @@ class Variant(_M):
     name: Annotated[str, Field(min_length=1, max_length=30)]
     minutes: int | None = None
     price_try: Annotated[int | None, Field(ge=0, le=1_000_000)] = None
+    stock: Annotated[int | None, Field(ge=0, le=MAX_STOCK)] = None   # siparis icin; yoksa sinirsiz
 
     @field_validator("name")
     @classmethod
@@ -157,6 +163,7 @@ class Service(_M):
     minutes: int | None = None
     unit: Literal[UNITS] | None = None  # type: ignore[valid-type]
     price_try: Annotated[int | None, Field(ge=0, le=1_000_000)] = None
+    stock: Annotated[int | None, Field(ge=0, le=MAX_STOCK)] = None   # siparis icin; yoksa sinirsiz
     variants: Annotated[list[Variant], Field(max_length=10)] = []
 
     @field_validator("name")
@@ -175,6 +182,16 @@ class Service(_M):
         if len(set(names)) != len(names):
             raise ValueError(f"{self.name}: aynı seçenek iki kez yazılmış")
         return self
+
+    def orderable(self) -> list[dict]:
+        """Siparisle alinabilen kalemler (secenek ayri kalem; fiyat/stok secenekten, yoksa ana kalemden)."""
+        base = {**({"unit": self.unit} if self.unit else {})}
+        if not self.variants:
+            return [{"name": self.name, **base, **_price(self.price_try),
+                     **({"stock": self.stock} if self.stock is not None else {})}]
+        return [{"name": f"{self.name} · {v.name}", **base,
+                 **_price(v.price_try if v.price_try is not None else self.price_try),
+                 **({"stock": v.stock} if v.stock is not None else {})} for v in self.variants]
 
     def bookable(self) -> list[dict]:
         """Randevuyla alinabilen kalemler (secenekler ayri kalem: "Saç boyama · Uzun saç")."""
@@ -203,6 +220,12 @@ class Place(_M):
     city: Annotated[str, Field(min_length=1, max_length=80)]
     district: Annotated[str, Field(min_length=1, max_length=80)]
     neighborhood: Annotated[str | None, Field(max_length=80)] = None
+
+
+class Delivery(_M):
+    """Siparisin teslim sekli: gelip alma, adrese teslim, kargo. Ucretini isletme yazar (yoksa ucretsiz/konusulur)."""
+    kind: Literal[DELIVERY]  # type: ignore[valid-type]
+    fee_try: Annotated[int | None, Field(ge=0, le=100_000)] = None
 
 
 class Resource(_M):
@@ -276,6 +299,7 @@ class Setup(_M):
     horizon_days: Literal[7, 14, 30, 60] = 14
     min_notice: Literal[0, 30, 60, 120, 1440] = 60
     resources: Annotated[list[Resource], Field(max_length=20)] = []   # ekip/kaynak (randevuda secilebilir)
+    delivery: Annotated[list[Delivery], Field(max_length=3)] = []      # siparis: teslim sekilleri
     place: Place
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, populate_by_name=True)
 
@@ -327,6 +351,11 @@ class Setup(_M):
             raise ValueError("aynı hizmet iki kez yazılmış")
         self.capabilities = list(dict.fromkeys(self.capabilities))
         self._check_resources({s.name for s in self.services})
+        kinds = [d.kind for d in self.delivery]
+        if len(set(kinds)) != len(kinds):
+            raise ValueError("aynı teslim şekli iki kez yazılmış")
+        if "order" in self.capabilities and not self.delivery:
+            self.delivery = [Delivery(kind="pickup")]
         if "booking" in self.capabilities:
             items = self.bookable()
             if not items:
@@ -381,6 +410,13 @@ class Setup(_M):
             out.append(d)
         return out
 
+    def order_config(self) -> dict | None:
+        """Veritabaninin siparis denetimi (core.request_order) icin: yalniz siparis aciksa."""
+        if "order" not in self.capabilities:
+            return None
+        return {"items": [x for s in self.services for x in s.orderable()][:60],
+                "delivery": [d.model_dump(exclude_none=True) for d in self.delivery]}
+
     def booking_config(self) -> dict | None:
         """Veritabaninin randevu denetimi (core.request_booking) icin: yalniz randevu aciksa."""
         if "booking" not in self.capabilities:
@@ -396,6 +432,8 @@ class Setup(_M):
             "capacity": len(self.resources) if self.resources else self.capacity,
             "horizon_days": self.horizon_days, "min_notice": self.min_notice,
         }
+        if self.delivery:
+            out["delivery"] = [d.model_dump(exclude_none=True) for d in self.delivery]
         if self.resources:
             out["resources"] = [r.model_dump(exclude_none=True, exclude_defaults=True) | {"key": r.key, "name": r.name}
                                 for r in self.resources]
@@ -489,7 +527,8 @@ def page_profile(role: bool, role_label: str | None, bt: str | None) -> dict:
     if not role:
         return {"role": False, "audience": "Müşterilerin",
                 "name_hint": "Sayfanın adı (örn: Selin Kuaför, Usta Tesisat)",
-                "booking_label": "Randevu alınsın", "quote_label": "Mesaj / teklif isteği bıraksın",
+                "booking_label": "Randevu alınsın", "order_label": "Sipariş verilebilsin",
+                "quote_label": "Mesaj / teklif isteği bıraksın",
                 "offer_title": "Hizmetlerin ve ürünlerin",
                 "offer_help": "Sunduklarını işaretle; istersen fiyatını ve birimini yaz, seçenek ekle. Fiyatı yalnız sen belirlersin.",
                 "add_hint": "Listede yoksa hizmet ya da ürün yaz",
@@ -499,7 +538,8 @@ def page_profile(role: bool, role_label: str | None, bt: str | None) -> dict:
     label = role_label or "rolün"
     return {"role": True, "audience": who,
             "name_hint": f"Sayfanın adı (örn: Ayşe Yılmaz · {label})"[:80],
-            "booking_label": "Görüşme randevusu isteyebilsin", "quote_label": "Mesaj / istek bırakabilsin",
+            "booking_label": "Görüşme randevusu isteyebilsin", "order_label": "Sipariş verilebilsin",
+            "quote_label": "Mesaj / istek bırakabilsin",
             "offer_title": "Konuların",
             "offer_help": "Sana hangi konularda ulaşılsın? İşaretle ya da kendin ekle. Ücretli bir şey sunuyorsan fiyatını yalnız sen yazarsın.",
             "add_hint": "Listede yoksa konu yaz",
@@ -659,6 +699,9 @@ async def owner_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> 
         # eski rol taslagi (kuafor formuyla acilmisti): rolun turu katalogdan (model cagrilmaz)
         setup = role_draft(setup.get("place"), role_type_guess(role_label))
     bt = setup.get("business_type")
+    from app.agent.orders import business_orders, overlay_stock
+
+    setup = overlay_stock(setup, live["attributes"] if live else None)
     return {
         "setup": setup,
         "saved": bool(c.get("booking")),
@@ -675,6 +718,9 @@ async def owner_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> 
         "requests": await business_bookings(conn, owner_id, UUID(str(live["id"])) if live else None)
         if live or c.get("listing_id") else [],
         "inquiries": await received(conn, owner_id, intent_id) if c.get("listing_id") else [],
+        "orders": await business_orders(conn, owner_id, UUID(str(live["id"])) if live else None)
+        if live or c.get("listing_id") else [],
+        "delivery_kinds": [{"kind": k, "label": v} for k, v in DELIVERY_LABELS.items()],
         "area_source": tr_areas.SOURCE if tr_areas.available() else None,
     }
 
@@ -764,6 +810,7 @@ def _listing_attrs(setup: Setup, r: dict, live: dict | None) -> dict:
                       **({"break": {"from": setup.break_.from_, "to": setup.break_.to}} if setup.break_ else {})}}
            if booking else {}),
         **({"booking": b} if (b := setup.booking_config()) else {}),
+        **({"order": oc} if (oc := setup.order_config()) else {}),
     }
 
 

@@ -262,7 +262,10 @@ input[type=range] { width: 100%; accent-color: var(--brand); }
 .svc-row .svc-vars, .svc-row > .chip { grid-column: 1 / -1; }
 .svc-vars { display: flex; flex-direction: column; gap: 6px; }
 .svc-vars:empty { display: none; }
-.var-row { display: grid; grid-template-columns: auto minmax(0, 1.6fr) minmax(64px, 1fr) 88px auto; gap: 6px; align-items: center; }
+.var-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.var-row input[type=text] { flex: 2 1 110px; }
+.var-row input[type=number] { flex: 1 1 70px; }
+.var-row [hidden] { display: none; }
 .var-row input, .var-row select { padding: 8px 10px; font-size: 15px; min-width: 0; }
 .var-row select[hidden] { display: none; }
 .svc-row > select[hidden] { display: none; }
@@ -275,3 +278,15 @@ input[type=range] { width: 100%; accent-color: var(--brand); }
 .team-row > .row { display: flex; gap: 8px; align-items: center; }
 .team-row > .row input { flex: 1 1 auto; min-width: 0; }
 .team-row input, .team-row select { padding: 8px 10px; font-size: 15px; }
+/* Sipariş */
+.price input[type=number] { min-width: 0; }
+.dlv-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.dlv-row input[type=number] { flex: 1 1 120px; padding: 8px 10px; }
+.dlv-row input[hidden] { display: none; }
+.ord-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px dashed var(--line); }
+.ord-row.off { opacity: .5; }
+.ord-name { display: flex; flex-direction: column; min-width: 0; }
+.stock-box { display: flex; align-items: center; gap: 8px; grid-column: 1 / -1; }
+.stock-box input { width: 110px; flex: none; }
+.stock-box[hidden], .dlv-row input[hidden] { display: none; }
+.dlv-row label.check { flex: 0 0 150px; display: flex; align-items: center; gap: 8px; justify-content: flex-start; }

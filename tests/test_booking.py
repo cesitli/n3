@@ -185,3 +185,32 @@ def test_team_resources_validate_and_slots():
     assert "09:00" not in g and "12:00" in g   # Mehmet'in kendi saatleri
     g = {x["time"]: x["free"] for x in grid(cfg, d, 60, busy, now, names=["Saç boyama · Uzun"])}
     assert not g["12:00"]                       # boyamayi yalniz Ayse yapar
+
+
+def test_order_items_delivery_and_stock_overlay():
+    """Siparis: kalemler (secenek ayri kalem, stok secenekte), teslim sekli varsayilani, guncel stok formda."""
+    from app.agent.orders import overlay_stock
+
+    svc = [{"name": "Bal", "unit": "adet", "price_try": 450, "stock": 12},
+           {"name": "Tişört", "price_try": 300, "variants": [{"name": "M", "stock": 3}, {"name": "L", "price_try": 320}]},
+           {"name": "Saç kesimi", "minutes": 30}]
+    s = Setup.model_validate({**BASE, "capabilities": ["order", "quote"], "services": svc})
+    assert [d.kind for d in s.delivery] == ["pickup"]              # teslim secilmezse gelip alma
+    oc = s.order_config()
+    assert oc["items"][0] == {"name": "Bal", "unit": "adet", "price_try": 450, "stock": 12}
+    assert oc["items"][1] == {"name": "Tişört · M", "price_try": 300, "stock": 3}
+    assert oc["items"][2] == {"name": "Tişört · L", "price_try": 320}   # stok yok = sinirsiz
+    assert s.booking_config() is None and s.config()["delivery"] == [{"kind": "pickup"}]
+    s2 = Setup.model_validate({**BASE, "capabilities": ["order"], "services": svc,
+                               "delivery": [{"kind": "cargo", "fee_try": 90}, {"kind": "pickup"}]})
+    assert s2.order_config()["delivery"] == [{"kind": "cargo", "fee_try": 90}, {"kind": "pickup"}]
+    with pytest.raises(ValidationError):
+        Setup.model_validate({**BASE, "capabilities": ["order"], "services": svc,
+                              "delivery": [{"kind": "cargo"}, {"kind": "cargo"}]})
+    with pytest.raises(ValidationError):
+        Setup.model_validate({**BASE, "capabilities": ["order"], "services": [{"name": "Bal", "stock": -1}]})
+    # yayindaki sayfada onaylanan siparisler stoktan dustu: form guncel sayiyi gosterir
+    live = {"order": {"items": [{"name": "Bal", "stock": 9}, {"name": "Tişört · M", "stock": 1}]}}
+    form = overlay_stock(s.config(), live)
+    assert form["services"][0]["stock"] == 9 and form["services"][1]["variants"][0]["stock"] == 1
+    assert overlay_stock(s.config(), None) == s.config()

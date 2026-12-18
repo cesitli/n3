@@ -6,7 +6,7 @@ Cifte randevuyu, saat/gun kurallarini ve hizmet surelerini veritabani fonksiyonl
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from psycopg import errors
@@ -83,3 +83,61 @@ async def cancel_booking(ctx: ToolContext, a: BookingIn) -> str:
             return (await cur.fetchone())["st"]
     except errors.Error as e:
         raise db_error(e) from e
+
+
+# ---------------------------------------------------------------------------
+# Siparis araclari (db/migrations/012_orders.sql): stok ve fiyat veritabaninda denetlenir.
+# ---------------------------------------------------------------------------
+class OrderItemIn(_In):
+    name: Annotated[str, Field(min_length=1, max_length=80)]
+    qty: Annotated[int, Field(ge=1, le=999)]
+
+
+class OrderHoldIn(_In):
+    listing_id: UUID
+    items: Annotated[list[OrderItemIn], Field(min_length=1, max_length=20)]
+    delivery: Literal["pickup", "delivery", "cargo"]
+    contact: dict
+    intent_id: UUID | None = None
+
+
+class OrderIn(_In):
+    order_id: UUID
+
+
+async def _order_call(ctx: ToolContext, sql: str, args: tuple) -> str:
+    from app.agent.orders import db_error
+
+    try:
+        async with ctx.conn.transaction():
+            cur = await ctx.conn.execute(sql, args)
+            return (await cur.fetchone())["r"]
+    except errors.Error as e:
+        raise db_error(e) from e
+
+
+@register("create_order", Level.L2, OrderHoldIn, "siparis istegi: adedi isletme cevaplayana kadar (en cok 24 saat) tutar")
+async def create_order(ctx: ToolContext, a: OrderHoldIn) -> UUID:
+    return await _order_call(ctx, "SELECT core.request_order(%s, %s, %s, %s, %s) AS r",
+                             (a.listing_id, Jsonb([i.model_dump() for i in a.items]), a.delivery, Jsonb(a.contact),
+                              a.intent_id))
+
+
+@register("accept_order", Level.L3, OrderIn, "isletmenin siparis onayi (stoktan duser; acik onay)")
+async def accept_order(ctx: ToolContext, a: OrderIn) -> str:
+    return await _order_call(ctx, "SELECT core.decide_order(%s, true) AS r", (a.order_id,))
+
+
+@register("decline_order", Level.L1, OrderIn, "isletmenin siparis istegini reddetmesi (adet bosa cikar)")
+async def decline_order(ctx: ToolContext, a: OrderIn) -> str:
+    return await _order_call(ctx, "SELECT core.decide_order(%s, false) AS r", (a.order_id,))
+
+
+@register("fulfill_order", Level.L1, OrderIn, "isletme: siparis teslim edildi")
+async def fulfill_order(ctx: ToolContext, a: OrderIn) -> str:
+    return await _order_call(ctx, "SELECT core.fulfill_order(%s) AS r", (a.order_id,))
+
+
+@register("cancel_order", Level.L1, OrderIn, "siparis iptali (iki taraf; onayliysa adet stoga doner)")
+async def cancel_order(ctx: ToolContext, a: OrderIn) -> str:
+    return await _order_call(ctx, "SELECT core.cancel_order(%s) AS r", (a.order_id,))
