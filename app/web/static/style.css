@@ -534,3 +534,104 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: #BDB7AB
 @media (prefers-reduced-motion: reduce) { .chip, .btn { transition: none; } }
 .pc-l > b, .pc-n { flex: none; }
 @media (max-width: 520px) { .pc-now { display: none; } .jb-role { display: none; } }
+
+/* ---------- Claude proje düzeni: sade sol gezinme, sekmeli sağ panel, durum grupları ---------- */
+.rail { gap: 4px; padding: 14px 10px; }
+.rail-head { margin-bottom: 8px; }
+.rnavs { display: flex; flex-direction: column; gap: 2px; margin-bottom: 14px; }
+.rnav { display: flex; align-items: center; gap: 12px; min-height: 38px; padding: 0 10px; border-radius: 10px; border: 0; background: none;
+  color: var(--ink); font: inherit; font-size: 15px; text-decoration: none; cursor: pointer; text-align: left; }
+.rnav svg { color: var(--muted); flex: none; }
+.rnav:hover { background: #ECE9E2; }
+.rsec { font-size: 13px; color: var(--muted); padding: 10px 10px 4px; }
+.rail-roles, .rail-list { display: flex; flex-direction: column; gap: 1px; }
+.rrole { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 0 10px; border-radius: 10px; border: 0; background: none;
+  color: var(--ink); font: inherit; font-size: 14.5px; cursor: pointer; text-align: left; }
+.rrole:hover { background: #ECE9E2; }
+.rrole.on { background: #E6E2DA; }
+.rrole .n { margin-left: auto; color: var(--muted); font-size: 13px; }
+.rail .rjob { display: block; padding: 7px 10px; border-radius: 10px; font-size: 14.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rail-foot { display: flex; align-items: center; gap: 10px; padding: 12px 6px 2px; }
+.ava { width: 30px; height: 30px; flex: none; border-radius: 15px; background: #D97757; color: #fff; display: inline-flex; align-items: center;
+  justify-content: center; font-weight: 600; font-size: 13px; }
+
+.board { flex: 0 0 400px; animation: none; background: var(--bg); }
+.board-in { padding: 10px 14px 18px; gap: 12px; }
+.board-head { display: flex; align-items: center; gap: 4px; position: sticky; top: 0; z-index: 2; background: var(--bg); padding: 4px 0 8px; }
+.btab { display: inline-flex; align-items: center; gap: 8px; min-height: 38px; padding: 0 12px; border-radius: 10px; border: 1px solid transparent;
+  background: none; color: var(--muted); font: inherit; font-size: 15px; cursor: pointer; }
+.btab:hover { color: var(--ink); }
+.btab.on { color: var(--ink); border-color: var(--line2); background: var(--card); box-shadow: var(--shadow); }
+.bbadge:empty { display: none; }
+.bbadge { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: #3268D6; color: #fff; font-size: 12px; font-weight: 600;
+  display: inline-flex; align-items: center; justify-content: center; }
+.bnew { width: 7px; height: 7px; border-radius: 4px; background: #3268D6; }
+.board-head .icon-btn { margin-left: auto; }
+.btabpane { display: flex; flex-direction: column; gap: 12px; }
+.bsearch { display: flex; align-items: center; gap: 10px; background: var(--soft); border-radius: 10px; padding: 0 12px; color: var(--muted); }
+.bsearch input[type=search] { border: 0; background: transparent; padding: 0; min-height: 40px; box-shadow: none; }
+.bsearch input[type=search]:focus { box-shadow: none; }
+.bfilter { align-self: flex-start; display: inline-flex; gap: 8px; align-items: center; border: 1px solid var(--line2); background: var(--card);
+  border-radius: 999px; padding: 3px 10px; font: inherit; font-size: 13px; cursor: pointer; color: var(--ink); }
+.bjobs { display: flex; flex-direction: column; gap: 6px; }
+.bgroup > summary { list-style: none; cursor: pointer; color: var(--muted); font-size: 14.5px; padding: 10px 2px 6px; display: flex; align-items: center; gap: 6px; }
+.bgroup > summary::-webkit-details-marker { display: none; }
+.bgroup > summary::after { content: "⌄"; font-size: 13px; transform: translateY(-2px); }
+.bgroup:not([open]) > summary::after { transform: rotate(-90deg); }
+.bjob { display: flex; gap: 12px; padding: 10px 8px; border-radius: 12px; color: var(--ink); text-decoration: none; }
+.bjob:hover, .bjob:focus-visible { background: var(--soft); }
+.bjob.on { background: #ECE9E2; }
+.bj-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
+.bj-top { display: flex; gap: 8px; align-items: baseline; }
+.bj-t { font-size: 15px; font-weight: 500; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bj-ago { color: var(--muted); font-size: 13px; flex: none; }
+.bj-s { color: var(--muted); font-size: 14px; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.bj-chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 2px; }
+.bchip { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; }
+/* Durum simgeleri: bekliyor (amber halka), hazır (yeşil tik), çalışıyor (dönen), yayında (yeşil dolu) */
+.sicon { width: 18px; height: 18px; flex: none; border-radius: 9px; margin-top: 2px; position: relative; border: 2px solid var(--muted); }
+.sicon.you { border-color: var(--you); }
+.sicon.you::after { content: ""; position: absolute; left: 6px; top: 2px; width: 2px; height: 6px; background: var(--you); border-radius: 1px; }
+.sicon.ready { border-color: var(--ready); background: var(--ready); }
+.sicon.ready::after { content: ""; position: absolute; left: 4px; top: 1px; width: 4px; height: 8px; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.sicon.run { border-color: var(--run); border-right-color: transparent; animation: spin 1s linear infinite; }
+.sicon.live { border-color: var(--ready); }
+.sicon.live::after { content: ""; position: absolute; inset: 3px; border-radius: 3px; background: var(--ready); }
+.board-off .board { display: none; }
+.board-open { top: 12px; right: 14px; background: var(--card); border: 1px solid var(--line2); box-shadow: var(--shadow); }
+
+/* İnce durum kartı */
+.hovercard { position: fixed; z-index: 60; width: 380px; max-width: calc(100vw - 16px); background: var(--card); border: 1px solid var(--line);
+  border-radius: 14px; box-shadow: 0 8px 28px rgba(31, 30, 27, .12); padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; }
+.hc-top { display: flex; align-items: center; gap: 10px; }
+.hc-top .sicon { margin-top: 0; }
+.hc-t { flex: 1; font-size: 15.5px; font-weight: 500; }
+.hc-s { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.45; }
+.hc-foot { display: flex; align-items: center; gap: 8px; }
+.hc-go { margin-left: auto; min-height: 34px; padding: 4px 12px; background: var(--soft); border-color: transparent; }
+
+/* Ana ekran: vekil akışı + altta yuvarlak yazma kutusu */
+.view.home { min-height: 100dvh; padding-bottom: 0; }
+body.has-jobs .home .hero, body.has-jobs .home .lead { display: none; }
+.home-feed:empty { display: none; }
+.home-feed { padding-top: 24px; gap: 10px; }
+.home-feed .msg.ai { margin-bottom: 6px; }
+.jref { display: flex; align-items: center; gap: 10px; padding: 8px 10px; margin-left: -10px; border-radius: 10px; color: var(--ink);
+  text-decoration: none; font-size: 15px; }
+.jref:hover, .jref:focus-visible { background: var(--soft); }
+.jr-ic { color: var(--muted); }
+.jr-t { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.home .ask { position: sticky; bottom: 0; margin-top: auto; flex-direction: row; align-items: flex-end; gap: 8px; border-radius: 22px;
+  padding: 8px 8px 8px 18px; margin-bottom: calc(16px + env(safe-area-inset-bottom)); }
+.home .ask textarea { min-height: 40px; max-height: 200px; font-size: 15.5px; padding: 9px 0; field-sizing: content; }
+.home .ask-row { flex: none; align-items: center; }
+.home .ask .btn { min-height: 36px; padding: 6px 14px; border-radius: 18px; }
+.home .ask .btn.go { min-width: 0; font-size: 14px; }
+.home .starters { margin-top: 4px; }
+
+@media (max-width: 1199px) and (min-width: 900px) { .board { flex-basis: 340px; } }
+@media (max-width: 899px) {
+  .board { background: var(--bg); }
+  .hovercard { display: none !important; }
+}
+@media (prefers-reduced-motion: reduce) { .sicon.run { animation: none; } }
