@@ -134,6 +134,12 @@ async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
 
     if (cs := await crm.summary(conn, owner_id))["count"]:
         out["crm"] = cs
+    # Izin ve calisma plani (019): yalniz ekipli ya da izni olan isletmede; bekleyen izin istegi uyari olur
+    from app import hrm
+
+    hs = await hrm.summary(conn, owner_id)
+    if hs["team"] or hs["pending"]:
+        out["hrm"] = hs
     # Platform yoneticisi: yonetim kisayolu ve bekleyenler (017; yonetici degilse hic gorunmez)
     from app import admin
 

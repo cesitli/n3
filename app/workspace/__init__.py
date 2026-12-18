@@ -254,7 +254,7 @@ async def memberships(conn: AsyncConnection, owner_id: UUID) -> list[dict]:
             rows = await cur.fetchall()
     except errors.UndefinedTable:
         return []
-    return [{**_member_row(m), "business": m["business"] or "İşletme"} for m in rows]
+    return [{**_member_row(m), "business": m["business"] or "İşletme", "listing_id": str(m["listing_id"])} for m in rows]
 
 
 async def member_view(conn: AsyncConnection, owner_id: UUID, member_id: UUID) -> dict:
@@ -275,6 +275,10 @@ async def member_view(conn: AsyncConnection, owner_id: UUID, member_id: UUID) ->
     if "order.read" in m["perms"]:
         rows = await _call(conn, "SELECT * FROM core.member_orders(%s)", (member_id,))
         out["orders"] = [order_row({**o, "business": None}, owner_id) for o in rows]
+    # Izinler (019): ekibe bagli calisan kendi iznini ister; IK izinli uye hepsini gorur/yanitlar
+    from app import hrm
+
+    out["leaves"] = await hrm.member_leaves(conn, owner_id, m, UUID(m["listing_id"]) if m.get("listing_id") else None)
     return out
 
 

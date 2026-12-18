@@ -124,6 +124,7 @@
     else if (mem) { show("panel"); openMembership(mem[1]); }
     else if (location.pathname === "/yonetim") { show("panel"); openAdmin(); }
     else if (location.pathname === "/musteriler") { show("panel"); openCustomers(); }
+    else if (location.pathname === "/izinler") { show("panel"); openLeaves(); }
     else if ((cu = /^\/musteriler\/([0-9a-fA-F-]{36})$/.exec(location.pathname))) { show("panel"); openCustomer(cu[1]); }
     else if (location.pathname === "/panelim") { show("panel"); loadPanel(); }
     else openHome();
@@ -691,6 +692,119 @@
       el("div", { class: "actions" }, [el("a", { class: "btn", href: "/musteriler", text: "Tüm müşteriler" }), forget]),
     ].filter(Boolean));
   }
+
+  /* ---------- İzin ve çalışma planı: plan sayfanın randevu ayarından; izin ve kapalı gün o günleri müşteriye kapatır ---------- */
+  function weekTable(w) {
+    if (!w || !(w.rows || []).length) return el("p", { class: "muted small", text: "Plan yok." });
+    return el("div", { class: "wk-wrap" }, [el("table", { class: "wk" }, [
+      el("thead", {}, [el("tr", {}, [el("th", { text: "" }), ...w.days.map((d) => el("th", { text: d.label }))])]),
+      el("tbody", {}, w.rows.map((r) => el("tr", {}, [el("th", { text: r.name }),
+        ...r.cells.map((c) => el("td", { class: "wk-" + c.state, title: c.bookings ? c.bookings + " randevu" : "" }, [
+          el("span", { text: c.text }), c.bookings ? el("span", { class: "wk-n", text: c.bookings + " r." }) : null].filter(Boolean)))]))),
+    ])]);
+  }
+
+  function leaveRow(x, opt = {}) {
+    const msg = el("span");
+    const btns = [];
+    const act = (label, cls, fn) => { const b = el("button", { type: "button", class: "chip" + (cls ? " " + cls : ""), text: label, onclick: async () => {
+      b.disabled = true; msg.replaceChildren();
+      try { const r = await fn(); if (r && r.conflicts) alert0(msg, r.conflicts); else opt.done && opt.done(); }
+      catch (e) { b.disabled = false; msg.replaceChildren(say(e.message, "err")); }
+    } }); btns.push(b); };
+    const alert0 = (m, n) => { m.replaceChildren(say(`Onaylandı. O günlerde ${n} randevu var; müşterilerle sen konuş.`, "")); setTimeout(() => opt.done && opt.done(), 2500); };
+    if (x.status === "requested" && opt.decide) {
+      act("Onayla", "on", () => api("POST", opt.decide(x.id), { accept: true }));
+      act("Reddet", "esc", () => api("POST", opt.decide(x.id), { accept: false }));
+    }
+    if (x.can_cancel && opt.cancel !== false) act(x.status === "requested" ? "Geri çek" : "İptal et", "esc", () => api("DELETE", "/v1/leaves/" + encodeURIComponent(x.id)));
+    return el("div", { class: "lv" + (x.status === "requested" ? " hot" : "") }, [
+      el("b", { text: `${x.who} · ${x.label}` }),
+      el("span", { class: "muted small", text: [x.kind_label, x.days > 1 ? x.days + " gün" : null, x.status_label].filter(Boolean).join(" · ") }),
+      btns.length ? el("div", { class: "chips" }, btns) : null, msg].filter(Boolean));
+  }
+
+  // Gün seçimi: önümüzdeki 21 gün (yazmadan seçilir)
+  function dayChoices(todayIso) {
+    const t0 = new Date(todayIso + "T12:00:00");
+    const DN = ["Paz", "Pzt", "Sal", "Çar", "Per", "Cum", "Cmt"];
+    return Array.from({ length: 21 }, (_, i) => {
+      const d = new Date(t0); d.setDate(t0.getDate() + i);
+      const iso = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+      return { id: iso, label: i === 0 ? "Bugün" : i === 1 ? "Yarın" : DN[d.getDay()] + " " + d.getDate() };
+    });
+  }
+
+  // İzin kartı: (sahip: kim) → hangi gün → kaç gün → tür
+  function leaveForm({ who, kinds, dayN, today, submit, title, button }) {
+    const whoC = who ? chips(who, false, null, null, () => paintKind()) : null;
+    const start = chips(dayChoices(today), false, null, null);
+    const days = chips((dayN || [1, 2, 3, 5, 7, 14]).map((n) => ({ id: String(n), label: n + " gün" })), false, "1", null);
+    const kindBox = el("div");
+    let kind = null;
+    const paintKind = () => {
+      const closed = whoC && whoC.get() === "__closed";
+      kind = closed ? null : chips(kinds, false, "annual", null);
+      kindBox.replaceChildren(...(kind ? [el("span", { class: "help", text: "Tür (sebep yazılmaz)" }), kind.node] : []));
+    };
+    paintKind();
+    const msg = el("div");
+    const go_ = el("button", { type: "button", class: "btn primary", text: button || "Kaydet", onclick: async () => {
+      msg.replaceChildren();
+      if (whoC && !whoC.get()) return msg.append(say("Kim izinli? Seç.", "err"));
+      if (!start.get()) return msg.append(say("Hangi gün başlıyor? Seç.", "err"));
+      go_.disabled = true;
+      try {
+        const r = await submit({ who: whoC ? whoC.get() : null, start: start.get(), days: Number(days.get() || 1), kind: kind ? kind.get() || "annual" : "closed" });
+        msg.append(say(r.text, ""));
+        setTimeout(r.then || (() => {}), r.wait || 1200);
+      } catch (e) { go_.disabled = false; msg.append(say(e.message, "err")); }
+    } });
+    return sec(title || "İzin ekle", null, [
+      ...(whoC ? [el("span", { class: "help", text: "Kim?" }), whoC.node] : []),
+      el("span", { class: "help", text: "Hangi gün başlıyor?" }), start.node,
+      el("span", { class: "help", text: "Kaç gün?" }), days.node, kindBox,
+      el("div", { class: "actions" }, [go_]), msg]);
+  }
+
+  async function openLeaves() {
+    let v;
+    try { v = await api("GET", "/v1/leaves"); }
+    catch (e) { $("panel").replaceChildren(el("div", { class: "card" }, [say(e.message, "err")])); return; }
+    const parts = [el("div", { class: "phead" }, [el("h1", { text: "İzin ve çalışma planı" }),
+      v.pending ? el("span", { class: "tag unverified", text: v.pending + " istek bekliyor" }) : null].filter(Boolean)),
+      el("p", { class: "muted small", text: "Plan, sayfandaki çalışma günleri ve saatlerinden gelir. İzinli günde müşteri o kişiyi, kapalı günde işletmeni seçemez. Var olan randevular kendiliğinden iptal edilmez." })];
+    if (!v.pages.length) parts.push(el("div", { class: "card" }, [el("p", { class: "small", text: "Plan için randevu alan bir sayfan yayında olmalı." }), el("a", { class: "btn", href: "/", text: "Sayfa kur" })]));
+    for (const p of v.pages) {
+      const who = [...p.resources.map((r) => ({ id: r.key, label: r.name })), { id: "__closed", label: "Bütün işletme (kapalı)" }];
+      parts.push(section(v.pages.length > 1 ? p.name : "Bu hafta", [weekTable(p.week)]),
+        section("İzinler", p.leaves.length ? p.leaves.map((x) => leaveRow(x, { decide: (id) => `/v1/leaves/${encodeURIComponent(id)}/decide`, done: openLeaves }))
+          : [el("p", { class: "muted small", text: "Bekleyen ya da yaklaşan izin yok." })]),
+        el("div", { class: "card" }, [leaveForm({ who, kinds: v.kinds, dayN: v.day_choices, today: v.today, title: "İzin ya da kapalı gün ekle", button: "Ekle",
+          submit: async (f) => {
+            const r = await api("POST", "/v1/leaves", { listing_id: p.listing_id, resource_key: f.who === "__closed" ? null : f.who, start: f.start, days: f.days, kind: f.kind });
+            return { text: `${r.label} kapandı.` + (r.conflicts ? ` O günlerde ${r.conflicts} randevu var; müşterilerle sen konuş.` : ""), then: openLeaves, wait: r.conflicts ? 3500 : 900 };
+          } })]));
+    }
+    $("panel").replaceChildren(...parts);
+  }
+
+  // Üye ekranındaki izin bölümü
+  function memberLeaves(id, L) {
+    const kids = [];
+    if (L.week) kids.push(weekTable(L.week));
+    kids.push(...(L.items.length ? L.items.map((x) => leaveRow(x, { decide: L.can_decide ? (lid) => `/v1/memberships/${encodeURIComponent(id)}/leaves/${encodeURIComponent(lid)}/decide` : null,
+      cancel: true, done: () => openMembership(id) })) : [el("p", { class: "muted small", text: "Yaklaşan izin yok." })]));
+    if (L.can_request) kids.push(leaveForm({ kinds: L.kinds, dayN: L.day_choices, today: L.today, title: "İzin iste", button: "İste",
+      submit: async (f) => { const r = await api("POST", `/v1/memberships/${encodeURIComponent(id)}/leaves`, { start: f.start, days: f.days, kind: f.kind });
+        return { text: `${r.label} için isteğin gönderildi. Onaylanınca o günler müşteriye kapanır.`, then: () => openMembership(id) }; } }));
+    return section(L.can_request && !L.can_decide ? "İzinlerim" : "İzinler ve plan", kids);
+  }
+  Object.assign(BLOCKS_EXTRA, {
+    work_week: (b) => section(b.title || "Bu hafta", [weekTable(b.data)]),
+    leaves: (b) => section(b.title || "İzinler", [...b.data.map((x) => leaveRow(x, { decide: (id) => `/v1/leaves/${encodeURIComponent(id)}/decide`, done: () => go("/izinler") })),
+      el("a", { class: "btn", href: "/izinler", text: "İzin ve çalışma planı" })]),
+  });
 
   /* ---------- Platform yönetimi: yalnız yetkili alanlar gelir (sunucu denetler, her karar denetim izine) ---------- */
   async function openAdmin() {
@@ -1474,6 +1588,7 @@
     if (v.bookings) parts.push(bookingRequests(v.bookings, true, { decide: v.can_decide ? (bid) => `/v1/memberships/${encodeURIComponent(id)}/bookings/${encodeURIComponent(bid)}/decide` : null,
       note: v.can_decide ? "Müşterinin bıraktığı bilgiler yalnız bu işletmenin işi için." : "Yalnız görüntüleme iznin var." }));
     if (v.orders) parts.push(orderRequests(v.orders, { readOnly: true }));
+    if (v.leaves) parts.push(memberLeaves(id, v.leaves));
     parts.push(el("p", { class: "muted small", text: "İzinlerin: " + (m.perm_labels || []).join(", ") + ". " +
       (m.access_until ? new Date(m.access_until).toLocaleDateString("tr-TR", { day: "numeric", month: "long" }) + " tarihine kadar." : "") }), el("div", { class: "actions" }, [leave]));
     $("panel").replaceChildren(...parts);

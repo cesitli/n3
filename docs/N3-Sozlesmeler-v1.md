@@ -147,6 +147,15 @@ Yönetici ayrı bir roldür; kullanıcı verisini varsayılan olarak görmez (`d
 5. Toplu mesaj yoktur (ticari ileti izni İYS gerektirir). Arama ve WhatsApp tek tek, işletmenin kendi cihazından.
 6. Asistan: `crm.customers`, `crm.follow_ups` (okuma), `crm.note` (yazma, onay kartıyla; müşteri adı defterde tek kişiye uymalı, uymazsa sorar).
 
+## 3i. İzin ve çalışma planı (İK)
+
+1. Çalışma planı ayrı bir kayıt değildir: ekipteki her kişinin günleri ve saatleri sayfanın randevu ayarındadır (`resources[].days/open/close`). Yalnız istisna tutulur: bir kişinin izni ya da bütün işletmenin kapalı günü (`019_hrm.sql`, `app/hrm`).
+2. Sahip izni ve kapalı günü doğrudan ekler (onaylı). Ekipte bir kişiye bağlı çalışan izin ister; sahip ya da `hrm.write` izinli üye onaylar. Kimse kendi isteğini onaylayamaz. Model izin onaylayamaz; asistanın `hrm.leave_add` eylemi onay kartıyla çalışır.
+3. Onaylı izin günleri sayfanın randevu ayarına işlenir (`off`); `core.booking_slot_ok` o günleri kapatır, müşteri o gün o kişiyi (kapalı günde işletmeyi) seçemez. Sayfa yeniden kaydedilince `core.leave_apply` günleri yeniden işler.
+4. Var olan randevular kendiliğinden iptal edilmez; onayda o günlerdeki randevu sayısı söylenir, müşteriyle işletme konuşur.
+5. Sebep metni tutulmaz, yalnız tür (yıllık, mazeret, diğer, kapalı). Sağlık bilgisi (rapor) istenmez (KVKK özel nitelikli veri).
+6. Asistan: `hrm.week`, `hrm.leaves` (okuma), `hrm.leave_add` (yazma, onay kartıyla; kişi adı ekipte tek kişiye uymalı). Modele bugünün tarihi ve ekipteki adlar verilir; tarih ve kişi çekirdekte yeniden denetlenir.
+
 ## 4. İki yüzlü kart
 
 Her niyetin bir **talep eden** ve bir **sağlayıcı** yüzü olabilir.
