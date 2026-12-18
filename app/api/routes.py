@@ -6,10 +6,10 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 import psycopg
-from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app import admin, ratelimit, workspace
+from app import admin, crm, ratelimit, workspace
 from app import phone as otp
 from app.agent import booking, orders, reviews
 from app.agent.flow import FlowError, answer_card, pick_providers, quotes_card
@@ -713,6 +713,42 @@ async def membership_decide(member_id: UUID, booking_id: UUID, body: DecideIn, m
     try:
         async with owner_tx(me.owner_id) as conn:
             return await workspace.member_decide(conn, me.owner_id, member_id, booking_id, accept=body.accept)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+# --- Musteri defteri (018) ---------------------------------------------------
+@router.get("/v1/customers")
+async def customers_list(me: Me, q: Annotated[str | None, Query(max_length=40)] = None, due: bool = False) -> dict:
+    async with owner_tx(me.owner_id) as conn:
+        return {"customers": await crm.customers(conn, me.owner_id, q, due_only=due),
+                "tag_suggestions": list(crm.TAG_SUGGESTIONS)}
+
+
+@router.get("/v1/customers/{customer_id}")
+async def customer_view(customer_id: UUID, me: Me) -> dict:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await crm.customer(conn, me.owner_id, customer_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.put("/v1/customers/{customer_id}")
+async def customer_save(customer_id: UUID, body: crm.NoteIn, me: Me) -> dict:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await crm.save(conn, me.owner_id, customer_id, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.delete("/v1/customers/{customer_id}")
+async def customer_forget(customer_id: UUID, me: Me) -> dict:
+    """KVKK: defterden cikar (not, etiket, takip silinir)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await crm.forget(conn, me.owner_id, customer_id)
     except FlowError as e:
         raise _flow_error(e) from e
 

@@ -58,8 +58,14 @@ DEFAULT_STARTERS = ("Evimi boyatmak istiyorum", "Mutfak musluğum damlatıyor", 
 
 def starters(caps: set[str]) -> list[str]:
     """Ana ekrandaki dokunulacak cumleler: isletmesi olana acik modullerinin eylemleri, digerine ornek isler."""
-    own = [a.say for a in modules.actions_for(caps) if a.say] if caps else []
-    return (own + list(DEFAULT_STARTERS))[:4] if own else list(DEFAULT_STARTERS)
+    acts = [a for a in modules.actions_for(caps) if a.say] if caps else []
+    if not acts:
+        return list(DEFAULT_STARTERS)
+    # once sayfanin durumu, sonra acik yeteneklerin isleri (randevu, siparis), sonra isletme araclari
+    keys = set(modules.page_keys())
+    rank = {a.name: (0 if a.name.startswith("page.") else 1 if a.name.split(".")[0] in keys else 2) for a in acts}
+    own = [a.say for a in sorted(acts, key=lambda a: rank[a.name])]
+    return (own + list(DEFAULT_STARTERS))[:4]
 
 
 def panel_screen(p: dict) -> dict:
@@ -81,6 +87,10 @@ def panel_screen(p: dict) -> dict:
     if j.get("need_you"):
         alerts.append({"type": "alert", "id": "a_need", "text": f"{j['need_you']} iş senden bir cevap bekliyor.",
                        "href": "/", "label": "İşlerim"})
+    if (cr := p.get("crm")) and cr.get("due"):
+        alerts.append({"type": "alert", "id": "a_crm", "emphasis": "primary",
+                       "text": f"Bugün {cr['due']} müşteriyi araman gerekiyor.", "ask": "Bugün kimi aramalıyım?",
+                       "label": "Göster"})
     if ad := p.get("admin"):
         n, q = ad.get("reports_open") or 0, ad.get("requests_pending") or 0
         alerts.append({"type": "alert", "id": "a_admin", "emphasis": "primary" if n or q else None,
@@ -102,14 +112,17 @@ def panel_screen(p: dict) -> dict:
         # calistigim isletmeler (uyelik): isletme rolu gibi ustte
         "workspaces": [{"type": "workspaces", "id": "workspaces", "title": "Çalıştığın işletmeler", "data": p["workspaces"]}]
         if p.get("workspaces") else [],
+        "crm": [{"type": "links", "id": "crm", "title": "Müşteri defteri", "items": [
+            {"href": "/musteriler", "label": f"{p['crm']['count']} müşteri",
+             "sub": "Randevu ve siparişlerden kendiliğinden oluşur; not ve takip ekle"}]}] if p.get("crm") else [],
         "interests": [{"type": "links", "id": "interests", "title": "Kayıtlarına ilgi", "items": [
             {"href": "/is/" + x["intent_id"] if x.get("intent_id") else "/panelim",
              "label": (x.get("listing_title") or "Görünür kaydın")[:200],
              "sub": ("“" + x["note"] + "”")[:200] if x.get("note") else "Biri ilgilendi"} for x in p["interests"]]}]
         if p.get("interests") else [],
     }
-    order = ("roles", "workspaces", "jobs", "bookings", "orders", "interests") if business else \
-        ("workspaces", "jobs", "bookings", "orders", "roles", "interests")
+    order = ("roles", "crm", "workspaces", "jobs", "bookings", "orders", "interests") if business else \
+        ("workspaces", "jobs", "bookings", "orders", "roles", "crm", "interests")
     raw = [{"type": "header", "id": "head", "text": "Panelim", "subtitle": p.get("level")}, *alerts]
     if p.get("guest_save"):
         raw.append({"type": "guest_save", "id": "guest_save", "emphasis": "primary",

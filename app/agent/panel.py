@@ -129,6 +129,11 @@ async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
         "workspaces": await memberships(conn, owner_id),   # uyesi oldugum isletmeler (016)
         "usage": {"used": used, "limit": get_settings().guest_daily_llm_calls},
     }
+    # Musteri defteri (018): yalniz musterisi olan isletmede; takip tarihi gelenler uyari olur
+    from app import crm
+
+    if (cs := await crm.summary(conn, owner_id))["count"]:
+        out["crm"] = cs
     # Platform yoneticisi: yonetim kisayolu ve bekleyenler (017; yonetici degilse hic gorunmez)
     from app import admin
 
