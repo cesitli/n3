@@ -89,6 +89,22 @@ def resolve_place(text: str, known: list[dict]) -> dict | None:
     return None
 
 
+def answered_place(answers: list[dict], known: list[dict]) -> dict | None:
+    """Kartta secilen konum (location bileseni: {"area_id": il, "district": ilce}). Metinden once gelir."""
+    for a in answers:
+        raw = a.get("raw")
+        if isinstance(raw, dict) and raw.get("area_id"):
+            city = IL_BY_FOLD.get(fold(str(raw["area_id"])))
+            if not city:
+                return None
+            d = fold(str(raw.get("district") or ""))
+            district = next((k["district"] for k in known if k["city"] == city and k["district"]
+                             and fold(k["district"]) == d), None) if d else None
+            return {"city": city, "district": district or (str(raw["district"]).strip()[:80] if d else None),
+                    "by": "answer"}
+    return None
+
+
 def intent_text(r: dict) -> str:
     c = r.get("constraints") or {}
     m = c.get("matrix") or {}
@@ -193,7 +209,7 @@ async def local_for_intent(conn: AsyncConnection, owner_id: UUID, r: dict) -> di
     known = await areas(conn)
     if not trade or not known:
         return None
-    place = c.get("place") or resolve_place(intent_text(r), known)
+    place = c.get("place") or answered_place(c.get("answers", []), known) or resolve_place(intent_text(r), known)
     base = {"trade": trade.label, "trade_key": trade.key, "source": ATTRIBUTION}
     if not place:
         return {**base, "needs_place": True, "place": None, "items": []}

@@ -11,8 +11,15 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app import ratelimit
 from app.agent.flow import FlowError, answer_card, pick_providers, quotes_card
 from app.agent.intents import chat_turn, renew_card
-from app.agent.jobs import close_job, job_detail, list_jobs
-from app.agent.match import express_interest, match_view, set_place, set_visibility
+from app.agent.jobs import close_job, job_detail, list_jobs, restore_job
+from app.agent.match import (
+    express_interest,
+    match_view,
+    public_listing,
+    set_place,
+    set_visibility,
+)
+from app.agent.memory import decide as decide_memory
 from app.agent.panel import forget, panel
 from app.agent.roles import set_role
 from app.agent.split import consent_and_create
@@ -143,10 +150,22 @@ async def quotes(intent_id: UUID, me: Me) -> dict:
 
 # --- Isler (vekil gorunumu) ---------------------------------------------------
 @router.get("/v1/jobs")
-async def jobs(me: Me) -> dict:
-    """Kullanicinin suren isleri: baslik, durum cumlesi, ilerleme, baglanti ve teklif sayilari (L0)."""
+async def jobs(me: Me, archived: bool = False) -> dict:
+    """Kullanicinin suren isleri: baslik, durum cumlesi, ilerleme, baglanti ve teklif sayilari (L0).
+    archived=true: uzun suredir dokunulmayan taslaklar (Arsiv)."""
     async with owner_tx(me.owner_id) as conn:
-        return {"jobs": await list_jobs(conn, me.owner_id)}
+        return {"jobs": await list_jobs(conn, me.owner_id, limit=50 if archived else 10, archived=archived)}
+
+
+@router.post("/v1/jobs/{intent_id}/restore")
+async def job_restore(intent_id: UUID, me: Me) -> dict:
+    """Arsivdeki taslagi suren islere geri alir."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            await restore_job(conn, me.owner_id, intent_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+    return {"ok": True}
 
 
 @router.get("/v1/jobs/{intent_id}")
@@ -307,6 +326,19 @@ async def me_panel(me: Me) -> dict:
         return await panel(conn, me.owner_id, me.role_edge_id, me.verified)
 
 
+class MemoryIn(_In):
+    accept: bool
+
+
+@router.post("/v1/me/memories/{memory_id}")
+async def me_memory_decide(memory_id: UUID, body: MemoryIn, me: Me) -> dict:
+    """Hafiza onerisi: "Doğru, hatırla" (accept) ya da "Hayır" (bir daha onerilmez)."""
+    async with owner_tx(me.owner_id) as conn:
+        if not await decide_memory(conn, me.owner_id, memory_id, body.accept):
+            raise HTTPException(404, "kayıt bulunamadı")
+    return {"ok": True}
+
+
 @router.delete("/v1/me/memories/{memory_id}")
 async def me_forget(memory_id: UUID, me: Me) -> dict:
     """Kullanici istedigi hafizayi siler (Anayasa 6.5, 8.4)."""
@@ -316,6 +348,55 @@ async def me_forget(memory_id: UUID, me: Me) -> dict:
     except FlowError as e:
         raise _flow_error(e) from e
     return {"ok": True}
+
+
+# --- Yayindaki kayit: herkese acik yuz (/is/<id>) ------------------------------
+async def _viewer(request: Request) -> Principal | None:
+    try:
+        return await resolve(request.cookies.get(get_settings().session_cookie))
+    except psycopg.Error:  # oturum cozulemese de herkese acik yuz acilir
+        return None
+
+
+async def _listing(listing_id: UUID, viewer: Principal | None) -> dict | None:
+    if viewer is not None:
+        async with owner_tx(viewer.owner_id) as conn:
+            return await public_listing(conn, listing_id, viewer.owner_id)
+    async with anon_tx() as conn:  # RLS: yalniz visibility='public' dugumler gorunur
+        return await public_listing(conn, listing_id)
+
+
+@router.get("/v1/listings/{listing_id}")
+async def listing_public(listing_id: UUID, request: Request) -> dict:
+    """Yayindaki kayit (oturum gerekmez). Kimlik/iletisim yok; yalniz sahibinin onayladigi alanlar."""
+    ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
+    item = await _listing(listing_id, await _viewer(request))
+    if item is None:
+        raise HTTPException(404, "Bu kayıt artık yayında değil.")
+    return {"listing": item}
+
+
+@router.get("/is/{item_id}", include_in_schema=False)
+async def item_page(item_id: str):
+    """Is sayfasi (yol tabanli adres). Yayindaki bir kayitsa sayfaya baslik/ozet (Open Graph) yazilir:
+    WhatsApp'a atilan baglanti zengin onizleme uretir. Sahibin kendi is sayfasi (niyet kimligi) genel kalir."""
+    meta: dict = {}
+    try:
+        lid = UUID(item_id)
+    except ValueError:
+        lid = None
+    if lid is not None:
+        try:
+            item = await _listing(lid, None)
+        except psycopg.Error:  # veritabani yoksa da sayfa acilir (onizlemesiz)
+            item = None
+        if item is not None:
+            what = "İlan" if item.get("side") == "supply" else "Talep"
+            facts = " · ".join(f"{f['label']}: {f['value']}" for f in item["fields"][:4])
+            meta = {"title": item["title"], "url": item["url"],
+                    "description": " · ".join(x for x in (what, facts) if x)
+                    + ". İlgileniyorsan aç, sahibine haber ver."}
+    return page("index.html", meta=meta)
 
 
 # --- Magic link (saglayici yuzu) ---------------------------------------------

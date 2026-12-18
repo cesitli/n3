@@ -137,6 +137,8 @@ class CapacityPicker(_Base):
 class Location(_Base):
     type: Literal["location"]
     radius_options: Annotated[list[int], Field(max_length=6)] = [5, 10, 25]
+    # Yerel hizmette il + ilce zorunlu (cekirdek koyar): cevapta district dolu olmali, Bilmiyorum/Gec yok.
+    require_district: bool = False
 
 
 class PhotoUpload(_Base):

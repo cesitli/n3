@@ -14,6 +14,7 @@ from psycopg.types.json import Jsonb
 
 from app.agent.intents import next_turn
 from app.agent.journeys import journey_for
+from app.agent.memory import learn
 from app.cards import core_cards
 from app.cards.schema import CardAnswer, CardEnvelope
 from app.cards.validate import AnswerInvalid, validate_answers
@@ -109,9 +110,12 @@ async def answer_card(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID 
                     "shared": c.type not in NOT_SHARED and a["state"] == "answered",
                     "free_text": c.type == "text" or a["state"] == "other",
                     "raw": a["value"],
+                    "type": c.type,
                 }
         constraints["answers"] = list(merged.values())
         intent = {**intent, "constraints": constraints}
+        # Baska islerde de verilmis ayni cevaplar hafiza ONERISI olur; kullanici panelde onaylar (memory.py)
+        await learn(conn, owner_id, intent["role_edge_id"], card.intent_id, constraints)
         r = await next_turn(conn, owner_id, role_edge_id, intent)
         return AnswerResult(card=r.card, reply=r.reply)
 

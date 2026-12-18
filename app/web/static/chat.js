@@ -99,11 +99,20 @@
     window.scrollTo(0, 0);
   }
 
+  /* Adresler yol tabanlı: /is/<id> (iş veya yayındaki kayıt), /panelim, /. Eski #is-<id> adresleri çevrilir. */
+  function go(path) {
+    if (location.pathname + location.hash !== path) history.pushState(null, "", path);
+    route();
+  }
+
   function route() {
+    const old = /^#is-([0-9a-fA-F-]{36})$/.exec(location.hash);
+    if (old) history.replaceState(null, "", "/is/" + old[1]);
+    else if (location.hash === "#panelim") history.replaceState(null, "", "/panelim");
     if (read(KEY_NOTICE) !== NOTICE_VERSION) return showNotice();
-    const m = /^#is-([0-9a-fA-F-]{36})$/.exec(location.hash);
+    const m = /^\/is\/([0-9a-fA-F-]{36})$/.exec(location.pathname);
     if (m) openJob(m[1]);
-    else if (location.hash === "#panelim") { show("panel"); loadPanel(); }
+    else if (location.pathname === "/panelim") { show("panel"); loadPanel(); }
     else openHome();
   }
 
@@ -117,14 +126,20 @@
     try { p = await api("GET", "/v1/me"); } catch (_) { return; }
     const j = p.jobs || {};
     const used = Number(p.usage && p.usage.used) || 0, limit = Number(p.usage && p.usage.limit) || 1;
+    const memCall = (method, m, body) => async (ev) => {
+      ev.target.disabled = true;
+      try { await api(method, "/v1/me/memories/" + encodeURIComponent(m.id), body); loadPanel(); }
+      catch (e) { ev.target.disabled = false; }
+    };
+    // Öneri: aynı bilgiyi birkaç işte verdin. Onaylarsan sonraki işlerde tekrar sorulmaz.
     const mem = (p.memories || []).map((m) => el("li", { class: "mem" }, [
       el("span", {}, [el("span", { class: "tag" + (m.proposed ? "" : " shared"), text: m.proposed ? m.type + " · öneri" : m.type }),
         document.createTextNode(" " + m.content)]),
-      el("button", { type: "button", class: "chip esc", text: "Unut", onclick: async (ev) => {
-        ev.target.disabled = true;
-        try { await api("DELETE", "/v1/me/memories/" + encodeURIComponent(m.id)); loadPanel(); }
-        catch (e) { ev.target.disabled = false; }
-      } }),
+      m.proposed
+        ? el("span", { class: "rbtns" }, [
+            el("button", { type: "button", class: "chip", text: "Doğru, hatırla", onclick: memCall("POST", m, { accept: true }) }),
+            el("button", { type: "button", class: "chip esc", text: "Hayır", onclick: memCall("POST", m, { accept: false }) })])
+        : el("button", { type: "button", class: "chip esc", text: "Unut", onclick: memCall("DELETE", m) }),
     ]));
     $("panel").replaceChildren(
       el("div", { class: "phead" }, [el("h1", { text: "Panelim" }),
@@ -142,24 +157,59 @@
         ])),
         el("p", { class: "muted small", text: "Her rolün bilgisi ayrı tutulur; biri ötekine sen izin vermeden geçmez." }),
       ]),
+      ...(p.guest_save ? [guestSave(p.guest_save, j)] : []),
       section("İşlerim", [
         el("div", { class: "counts four" }, [
           ["Seni bekleyen", j.need_you], ["Sırada", j.queued], ["Teklif bekleyen", j.waiting], ["Gelen teklif", j.quotes],
         ].map(([k, v]) => el("div", {}, [el("b", { text: String(v || 0) }), el("span", { text: k })]))),
-        ...(p.recent || []).map((r) => el("a", { class: "plink", href: "#is-" + r.intent_id }, [
+        ...(p.recent || []).map((r) => el("a", { class: "plink", href: "/is/" + r.intent_id }, [
           el("span", { text: r.title }), el("span", { class: "muted small", text: r.status })])),
+        j.archived ? archiveBox(j.archived) : null,
       ]),
       ...((p.interests || []).length ? [section("Kayıtlarına ilgi", p.interests.map((x) => el("a", {
-        class: "plink", href: x.intent_id ? "#is-" + x.intent_id : "#panelim" }, [
+        class: "plink", href: x.intent_id ? "/is/" + x.intent_id : "/panelim" }, [
         el("span", { text: x.listing_title || "Görünür kaydın" }),
         el("span", { class: "muted small", text: x.note ? "“" + x.note + "”" : "Biri ilgilendi" })])))] : []),
-      section("Hatırladıklarım", mem.length ? [el("ul", { class: "mems" }, mem)]
-        : [el("p", { class: "muted small", text: "Henüz bir şey hatırlamıyorum. Hatırladığım her şey burada görünür; istediğini silebilirsin." })]),
+      section("Hatırladıklarım", mem.length ? [el("ul", { class: "mems" }, mem),
+        el("p", { class: "muted small", text: "Onayladıklarını sonraki işlerinde tekrar sormam. İstediğini silebilirsin." })]
+        : [el("p", { class: "muted small", text: "Henüz bir şey hatırlamıyorum. Aynı bilgiyi (ör. ilçen, evinin tipi) birkaç işte verirsen hatırlamayı önereceğim; yalnız sen onaylarsan hatırlarım." })]),
       section("Bugünkü kullanım", [
         bar(Math.round(100 * used / limit)),
         el("p", { class: "muted small", text: `Son 24 saatte ${used} / ${limit} yapay zekâ isteği.` }),
       ]),
     );
+  }
+
+  /* Misafir: işler yalnız bu tarayıcıda durur. Telefonla kayıt kalıcı yapar. */
+  function guestSave(g, j) {
+    const n = (j.open || 0) + (j.archived || 0);
+    const btn = el("button", { type: "button", class: "btn primary", text: g.available ? "Telefonla kaydet" : "Telefonla kaydet · yakında",
+      disabled: !g.available });
+    return el("div", { class: "card group warn" }, [
+      el("b", { text: "Misafir olarak devam ediyorsun" }),
+      el("span", { class: "small", text: (n ? `${n} işin` : "İşlerin") + ` yalnız bu tarayıcıda duruyor ve ${g.days} gün sonra silinir. ` +
+        "Telefonunla kaydedersen başka cihazdan da devam edersin, ustalar da sana güvenle döner." }),
+      el("div", { class: "actions" }, [btn]),
+    ]);
+  }
+
+  /* Arşiv: 48 saattir dokunulmayan, özeti onaylanmamış taslaklar. Silinmez; geri alınabilir. */
+  function archiveBox(n) {
+    const list = el("div", {});
+    const open = el("button", { type: "button", class: "link-btn", text: `Arşiv (${n}): yarım kalan eski taslaklar`, onclick: async () => {
+      open.disabled = true;
+      try {
+        const r = await api("GET", "/v1/jobs?archived=true");
+        list.replaceChildren(...(r.jobs || []).map((x) => el("div", { class: "plink" }, [
+          el("a", { href: "/is/" + x.intent_id, text: x.title }),
+          el("button", { type: "button", class: "chip", text: "Geri al", onclick: async (ev) => {
+            ev.target.disabled = true;
+            try { await api("POST", `/v1/jobs/${encodeURIComponent(x.intent_id)}/restore`, {}); openHomeLists(); }
+            catch (_) { ev.target.disabled = false; }
+          } })])));
+      } catch (_) { open.disabled = false; }
+    } });
+    return el("div", { class: "archive" }, [open, list]);
   }
 
   /* ---------- Ana ekran ---------- */
@@ -194,7 +244,7 @@
   }
 
   function jobRow(j) {
-    return el("a", { class: "jobrow", href: "#is-" + j.intent_id }, [
+    return el("a", { class: "jobrow", href: "/is/" + j.intent_id }, [
       el("span", { class: "meta" }, [el("span", { class: "tag", text: j.role || "Kişisel" }),
         j.when ? el("span", { class: "tag when", text: j.when }) : null]),
       el("span", { class: "t", text: j.title }),
@@ -215,7 +265,7 @@
       if (r.intent_id) {
         box.replaceChildren();
         pending = r;
-        location.hash = "is-" + r.intent_id; // route → openJob
+        go("/is/" + r.intent_id); // route → openJob
         return;
       }
       if (r.multi) {
@@ -268,7 +318,7 @@
       const head = el("div", { class: "rhead" }, [el("h3", { text: role.label })]);
       const card = el("div", { class: "card group" }, [head]);
       if (role.status === "proposed") head.append(roleButtons(role.key, (ok) => { if (!ok) card.classList.add("done"); }));
-      for (const it of items) card.append(el("a", { class: "plink", href: "#is-" + it.intent_id }, [
+      for (const it of items) card.append(el("a", { class: "plink", href: "/is/" + it.intent_id }, [
         el("span", { text: it.title }), it.when ? el("span", { class: "muted small", text: it.when }) : null]));
       for (const p of pend) card.append(consentBox(p));
       wrap.append(card);
@@ -294,7 +344,7 @@
         for (const b of acts.querySelectorAll("button")) b.disabled = true;
         try {
           const r = await api("POST", "/v1/consents", { category: p.category, role: p.role, text: p.text, consent: true });
-          box.replaceChildren(el("a", { class: "plink", href: "#is-" + r.intent_id }, [el("span", { text: r.title }),
+          box.replaceChildren(el("a", { class: "plink", href: "/is/" + r.intent_id }, [el("span", { text: r.title }),
             el("span", { class: "muted small", text: "rızayla kaydedildi" })]));
           openHomeLists();
         } catch (e) { for (const b of acts.querySelectorAll("button")) b.disabled = false; box.append(say(e.message, "err")); }
@@ -327,9 +377,10 @@
       d = await api("GET", "/v1/jobs/" + encodeURIComponent(id));
     } catch (e) {
       if (id !== current) return;
+      if (e.status === 404 && await openListing(id)) return;
       $("jobcard").replaceChildren();
       $("now").replaceChildren(say(e.status === 404 ? "Bu iş bulunamadı veya kapanmış." : e.message, "err"),
-        el("a", { class: "btn", href: "#", text: "İşlerime dön" }));
+        el("a", { class: "btn", href: "/", text: "İşlerime dön" }));
       $("add-form").hidden = true;
       return;
     }
@@ -358,6 +409,32 @@
       startPoll(d);
     }
     if (d.phase === "pick_providers" || d.phase === "awaiting_quotes") loadMatch(d);
+  }
+
+  /* ---------- Yayındaki kayıt (paylaşılan /is/<id> bağlantısı) ---------- */
+  async function openListing(id) {
+    let x;
+    try { x = (await api("GET", "/v1/listings/" + encodeURIComponent(id))).listing; } catch (_) { return false; }
+    if (id !== current) return true;
+    if (x.own_intent_id) { history.replaceState(null, "", "/is/" + x.own_intent_id); route(); return true; }
+    $("add-form").hidden = true;
+    const until = x.until ? new Date(x.until).toLocaleDateString("tr-TR", { day: "numeric", month: "long" }) : "";
+    $("jobcard").replaceChildren(
+      el("div", { class: "jc-head" }, [
+        el("h1", { class: "jc-title", text: x.title }),
+        el("span", { class: "jc-status", text: (x.side === "supply" ? "İlan" : "Talep") + (until ? ` · ${until} tarihine kadar yayında` : "") }),
+      ]),
+      el("span", { class: "muted small", text: [x.role_label, x.age_days ? x.age_days + " gün önce" : "bugün"].filter(Boolean).join(" · ") }),
+      fieldList(x.fields) || el("p", { class: "muted", text: "Ayrıntı paylaşılmamış." }),
+    );
+    const box = el("div", { class: "card group" }, [el("h3", { text: "İlgileniyor musun?" }),
+      el("p", { class: "muted small", text: "Numaranı ve kısa notunu yalnız kayıt sahibine bırakırsın. Sahibi isterse WhatsApp'tan sana döner." })]);
+    const go = el("button", { type: "button", class: "btn primary", text: "İlgileniyorum", onclick: () => {
+      go.remove(); box.append(interestForm(x, null, box));
+    } });
+    box.append(go);
+    $("now").replaceChildren(box, el("a", { class: "btn", href: "/", text: "Ben de bir şey halletmek istiyorum" }));
+    return true;
   }
 
   /* ---------- Kimlere soralım: platform önerileri + rızayla görünürlük + gelen ilgiler ---------- */
@@ -538,7 +615,9 @@
 
   function visibilityBox(v, d) {
     const supply = (v.preview || {}).side === "supply";
-    const box = el("div", { class: "card group" }, [el("h3", { text: supply ? "İlan olarak yayınla" : "Talebini yayınla" })]);
+    // Yayındaysa "yayınla" çağrısı gösterilmez; başlık durumu söyler.
+    const title = v.on ? (supply ? "İlanın yayında" : "Talebin yayında") : (supply ? "İlan olarak yayınla" : "Talebini yayınla");
+    const box = el("div", { class: "card group" }, [el("h3", { text: title })]);
     if (v.blocked) { box.append(el("p", { class: "muted small", text: v.blocked })); return box; }
     const pv = v.preview || {};
     const shown = el("div", { class: "sugg preview" }, [
@@ -554,9 +633,22 @@
     };
     if (v.on) {
       const until = v.until ? new Date(v.until).toLocaleDateString("tr-TR", { day: "numeric", month: "long" }) : "";
-      box.append(el("p", { class: "small", text: `Yayında${until ? " · " + until + " tarihine kadar" : ""}. İlgilenenler buraya düşer.` }), shown);
+      box.append(el("p", { class: "small", text: `${until ? until + " tarihine kadar yayında" : "Yayında"}. İlgilenenler buraya düşer.` }), shown);
       const off = el("button", { type: "button", class: "btn", text: "Yayından kaldır", onclick: () => post({ on: false }, off) });
-      box.append(el("div", { class: "actions" }, [off]));
+      const acts = el("div", { class: "actions" });
+      if (typeof v.url === "string" && /^https?:\/\//.test(v.url)) {
+        // Paylaşılabilir adres: WhatsApp'ta başlık ve özetle önizlenir (adın/numaran görünmez)
+        box.append(el("p", { class: "muted small share" }, [document.createTextNode("Bağlantı: "),
+          el("a", { href: v.url, target: "_blank", rel: "noopener", text: v.url })]));
+        acts.append(el("a", { class: "btn wa", target: "_blank", rel: "noopener noreferrer",
+          href: "https://wa.me/?text=" + encodeURIComponent(pv.title + " " + v.url), text: "WhatsApp'ta paylaş" }));
+        const copy = el("button", { type: "button", class: "btn", text: "Bağlantıyı kopyala", onclick: async () => {
+          try { await navigator.clipboard.writeText(v.url); copy.textContent = "Kopyalandı"; } catch (_) { copy.textContent = v.url; }
+        } });
+        acts.append(copy);
+      }
+      acts.append(off);
+      box.append(acts);
       return box;
     }
     box.append(el("p", { class: "small", text: "Aynı konuyla ilgilenen kullanıcılar şunu görür:" }), shown);
@@ -586,9 +678,12 @@
         k.source === "understood" ? el("span", { class: "tag", text: "anladığım" })
           : k.shared ? el("span", { class: "tag shared", text: "karşı tarafa gider" }) : null]),
     ]));
+    // Tik işareti CSS ile çizilir (metin değil): kopyalanınca / okuyucu modunda ayrı madde gibi düşmez.
+    const STEP_STATE = { done: "tamamlandı", now: "şimdi", next: "sırada" };
     const steps = (d.plan || []).map((s) => el("li", { class: "step s-" + s.status }, [
-      el("span", { class: "dot", "aria-hidden": "true", text: s.status === "done" ? "✓" : "" }),
-      el("span", { text: s.label }),
+      el("span", { class: "dot", "aria-hidden": "true" }),
+      el("span", { class: "lbl", text: s.label }),
+      el("span", { class: "sr", text: " (" + (STEP_STATE[s.status] || s.status) + ")" }),
     ]));
     $("jobcard").replaceChildren(
       el("div", { class: "jc-head" }, [
@@ -612,7 +707,7 @@
       b.disabled = true;
       try {
         await api("POST", `/v1/jobs/${encodeURIComponent(id)}/close`, {});
-        location.hash = "";
+        go("/");
       } catch (e) {
         b.disabled = false;
         $("now").prepend(say(e.message, "err"));
@@ -708,7 +803,7 @@
     now.prepend(say(text, "me"), working());
     try {
       const r = await api("POST", "/v1/chat", { message: text, intent_id: current });
-      if (r.intent_id && r.intent_id !== current) { pending = r; location.hash = "is-" + r.intent_id; return; }
+      if (r.intent_id && r.intent_id !== current) { pending = r; go("/is/" + r.intent_id); return; }
       if (r.card) return refresh(r);
       // Kart değişmedi (konu dışı söz): yanıtı göster, bekleyen kart yerinde kalır
       await refresh();
@@ -745,11 +840,19 @@
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); ask(); }
   });
   $("add-form").addEventListener("submit", (e) => { e.preventDefault(); addInfo(); });
-  $("to-home").addEventListener("click", () => { location.hash = ""; });
-  $("to-panel").addEventListener("click", () => { location.hash = "panelim"; });
+  $("to-home").addEventListener("click", () => go("/"));
+  $("to-panel").addEventListener("click", () => go("/panelim"));
   voice($("ask-mic"), $("ask-input"), ask);
   voice($("add-mic"), $("add-input"), addInfo);
-  window.addEventListener("hashchange", route);
+  window.addEventListener("hashchange", route); // eski #is-... bağlantıları
+  window.addEventListener("popstate", route);
+  // Uygulama içi bağlantılar sayfayı yeniden yüklemeden açılır (/is/<id>, /panelim, /)
+  document.addEventListener("click", (ev) => {
+    const a = ev.target.closest && ev.target.closest("a[href]");
+    if (!a || ev.defaultPrevented || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || a.target) return;
+    const href = a.getAttribute("href");
+    if (href === "/" || href === "/panelim" || /^\/is\/[0-9a-fA-F-]{36}$/.test(href)) { ev.preventDefault(); go(href); }
+  });
 
   route();
 })();

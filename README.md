@@ -46,6 +46,11 @@ Durum: şema PG18.7 + pgvector üzerinde 8/8 duman testi geçti. Dilim 1 API isk
 | `GET /v1/places` | Konum seçici: işletme bulunan iller; `?city=Samsun` ile ilçeler |
 | `GET /v1/jobs` | Süren işler (vekil görünümü): başlık, durum cümlesi, ilerleme, bağlantı ve teklif sayıları |
 | `GET /v1/jobs/{id}` | İş kartı: bilinenler, çekirdeğin kurduğu plan adımları, bekleyen kart |
+| `GET /v1/jobs?archived=true` | Arşiv: 48 saattir (`N3_DRAFT_TTL_HOURS`) dokunulmayan, özeti onaylanmamış taslaklar. Silinmez. |
+| `POST /v1/jobs/{id}/restore` | Arşivdeki taslağı süren işlere geri alır |
+| `POST /v1/me/memories/{id}` | Hafıza önerisine karar: `{"accept": true}` hatırla, `false` bir daha önerme |
+| `GET /is/{id}` | İş sayfası (yol tabanlı adres). Yayındaki bir kayıtsa başlık ve özet Open Graph etiketi olarak sunucuda yazılır (WhatsApp önizlemesi). Eski `#is-<id>` adresleri kendiliğinden çevrilir. |
+| `GET /v1/listings/{id}` | Yayındaki kaydın herkese açık yüzü (oturum gerekmez; kimlik ve iletişim yok) |
 
 ## Sunucuda çalıştırma
 
@@ -121,11 +126,12 @@ Not: uçtan uca test `postgres` kullanıcısıyla bağlanır; bu yüzden komutu 
 
 ## Bilinçli eksikler (sonraki adımlar)
 
-- Telefon doğrulaması (SMS OTP) yok. Bu yüzden L2 araçları (magic link üretme) canlıda kapalıdır; geliştirmede `N3_DEV_ALLOW_UNVERIFIED_L2=true` ile açılır.
+- Telefon doğrulaması (SMS OTP) yok. Panelde misafire "Telefonla kaydet · yakında" uyarısı görünür; OTP gelince `guest_save.available` açılır. Bu yüzden L2 araçları (magic link üretme) canlıda kapalıdır; geliştirmede `N3_DEV_ALLOW_UNVERIFIED_L2=true` ile açılır.
 - Çok turlu sohbet var (en çok 4 tur); reçeteler (Anayasa 16.2) sonra.
 - Rızayla görünürlük var (Anayasa 13.11, `002_listings.sql`): onaylanmış bir iş, rol şartları bir kez onaylanınca aynı konudaki kullanıcılara önerilir; ilgilenen kendi numarasını yalnız kayıt sahibine bırakır. Konu eşleşmesi şimdilik pg_trgm ile (embedding sonra). Herkese açık ilan akışı yok.
 - Yerel işletmeler yalnız Overture verisi kadar: küçük ilçelerde az kayıt olabilir (o zaman il geneline genişler). İşletmeler platform üyesi değildir; ilk mesajı kullanıcı gönderir.
 - `create_hold`, `confirm_booking`, `publish_listing`, `charge_credit` (defter Dilim 2) yok.
+- Yayındaki kayıtlar `/is/<id>` adresinde önizlenir ama `noindex` kalır: görünürlük şartları (g1) "platform kullanıcılarına" gösterim için onaylandı; Google'da listelenmek şartların güncellenmesini ister.
 - Hız sınırı süreç içi (tek işçi için). Çok işçide paylaşımlı sınırlayıcı gerekir.
 - Sohbet sayfasında fotoğraf yükleme yok (yükleme ucu yok); konum şimdilik il listesi.
 - Karşılaştırma kartında teklif seçme ("Seç") henüz akışa bağlı değil; teklifler yalnız gösterilir.

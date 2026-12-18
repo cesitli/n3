@@ -10,6 +10,17 @@ import pytest
 
 from tests.test_flow_db import ADMIN, _guest, _to_pick, client  # noqa: F401
 
+
+async def _to_pick_at(cl, message, city, district):
+    """_to_pick gibi, ama kartta verilen konumla (il + ilce)."""
+    b = (await cl.post("/v1/chat", json={"message": message})).json()
+    r = await cl.post("/v1/cards/answer", json={"card_id": b["card"]["card_id"], "answers": {
+        "urgency": {"value": "this_week"}, "area": {"value": {"area_id": city, "district": district, "radius": 25}}}})
+    r = await cl.post("/v1/cards/answer", json={"card_id": r.json()["card"]["card_id"], "action": "confirm",
+                                                 "answers": {"ok": {"value": True}}})
+    assert r.status_code == 200, r.text
+    return b["intent_id"]
+
 pytestmark = pytest.mark.skipif(not ADMIN, reason="N3_TEST_ADMIN_URL tanimli degil")
 
 PLACES = [
@@ -54,11 +65,11 @@ def places():
 
 async def test_local_businesses_and_links(client, places):  # noqa: F811
     cl = await _guest(client)
-    iid = await _to_pick(cl, "Testköy'de evimi boyatmak istiyorum")
+    iid = await _to_pick_at(cl, "Evimi boyatmak istiyorum", "Samsun", "testköy")
     m = (await cl.get(f"/v1/jobs/{iid}/match")).json()
     loc = m["local"]
     assert loc["trade"] == "boyacı" and not loc["needs_place"]
-    assert loc["place"] == {"city": "Samsun", "district": "Testköy", "by": "text"}
+    assert loc["place"] == {"city": "Samsun", "district": "Testköy", "by": "answer"}  # kartta secilen konum
     names = [x["name"] for x in loc["items"]]
     assert names[0] == "Testköy Boya Badana"                      # dogrudan kategori once
     assert "Yıldız Yapı Dekorasyon" in names                       # genis kategori + adda is
@@ -99,8 +110,7 @@ async def test_place_picker_and_widening(client, places):  # noqa: F811
     cl = await _guest(client)
     iid = await _to_pick(cl, "Evimi boyatmak istiyorum")
     loc = (await cl.get(f"/v1/jobs/{iid}/match")).json()["local"]
-    # _to_pick 'Samsun' cevabi verir: il bulunur, ilce yok
-    assert loc["place"]["city"] == "Samsun"
+    assert loc["place"]["city"] == "Samsun" and loc["place"]["by"] == "answer"
 
     r = await cl.get("/v1/places?city=Samsun")
     assert {"name": "Testyurt", "n": 1} in r.json()["districts"]

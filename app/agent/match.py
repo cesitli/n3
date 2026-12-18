@@ -19,6 +19,7 @@ from psycopg.types.json import Jsonb
 
 from app.agent.flow import FlowError
 from app.agent.roles import display
+from app.config import get_settings
 from app.llm.redact import redact
 from app.places import search as places
 from app.places.tr import IL
@@ -257,6 +258,41 @@ async def received(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | None
     return out
 
 
+def share_url(listing_id: UUID | str) -> str:
+    """Yayindaki kaydin paylasilabilir adresi: /is/<kayit-id> (WhatsApp onizlemesi bu adresten uretilir)."""
+    return f"{get_settings().public_base_url.rstrip('/')}/is/{listing_id}"
+
+
+async def public_listing(conn: AsyncConnection, listing_id: UUID, viewer: UUID | None = None) -> dict | None:
+    """Yayindaki (gorunur, suresi dolmamis) bir kaydin herkese acik yuzu. Yalniz kullanicinin onayladigi
+    alanlar: baslik, rol adi, "karsi tarafa gider" isaretli bilgiler. Kimlik ve iletisim yok."""
+    cur = await conn.execute(
+        """SELECT id, owner_id, name, attributes, created_at FROM core.nodes
+            WHERE id = %s AND kind = 'listing' AND visibility = 'public' AND status = 'active'
+              AND (attributes ->> 'expires_at')::timestamptz > now()""",
+        (listing_id,),
+    )
+    n = await cur.fetchone()
+    if not n:
+        return None
+    a = n["attributes"] or {}
+    out = {
+        "listing_id": str(n["id"]), "title": n["name"], "role_label": a.get("role_label"),
+        "side": a.get("side"), "kind": a.get("kind"),
+        "fields": (a.get("fields") or [])[:MAX_FIELDS],
+        "until": a.get("expires_at"), "url": share_url(n["id"]),
+        "age_days": max(0, (datetime.now(timezone.utc) - n["created_at"]).days),
+        "own_intent_id": None,
+    }
+    if viewer is not None and n["owner_id"] == viewer:  # kendi kaydi: kendi is sayfasina gider
+        cur = await conn.execute(
+            "SELECT id FROM core.intents WHERE owner_id = %s AND constraints ->> 'listing_id' = %s LIMIT 1",
+            (viewer, str(n["id"])))
+        r = await cur.fetchone()
+        out["own_intent_id"] = str(r["id"]) if r else None
+    return out
+
+
 async def match_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict:
     r = await _intent(conn, owner_id, intent_id)
     listing = await _listing(conn, owner_id, r)
@@ -265,6 +301,8 @@ async def match_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> 
         "visibility": {
             "on": listing is not None,
             "until": listing["expires_at"] if listing else None,
+            "listing_id": str(listing["id"]) if listing else None,
+            "url": share_url(listing["id"]) if listing else None,
             "blocked": _blocked(r),
             "terms_needed": not terms_ok,
             "terms": TERMS,
