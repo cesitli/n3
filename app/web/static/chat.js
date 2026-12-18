@@ -376,10 +376,14 @@
         openHomeLists();
         return;
       }
-      // Selamlaşma / sohbet: talep açılmaz, yalnız yanıt
+      // Selamlaşma / sohbet ya da işletmeni yönetme: talep açılmaz; yanıt ve (varsa) asistanın blokları
       box.replaceChildren(say(text, "me"));
       if (r.notice) box.append(say(r.notice));
       if (r.reply) box.append(say(r.reply));
+      if (r.screen) {
+        afterAct = () => { $("ask-input").value = text; ask(); };
+        box.append(...renderBlocks(r.screen.blocks, { x: {}, tid: null }));
+      }
       if (Array.isArray(r.suggestions) && r.suggestions.length) {
         box.append(el("div", { class: "chips" }, r.suggestions.slice(0, 4).map((t) =>
           el("button", { type: "button", class: "chip", text: t, onclick: () => { $("ask-input").value = t; ask(); } }))));
@@ -464,6 +468,7 @@
   async function openJob(id) {
     show("job");
     current = id;
+    afterAct = () => refresh();
     const first = pending && pending.intent_id === id ? pending : null;
     pending = null;
     $("now").replaceChildren(working());
@@ -538,6 +543,10 @@
     return true;
   }
 
+  // İşletme işlemi (onayla, reddet, yanıtla) sonrası: iş sayfasında sayfa yenilenir; sohbette aynı soru
+  // yeniden sorulur ve güncel liste gelir (asistan bloğu).
+  let afterAct = () => refresh();
+
   /* ---------- Blok çizici: ekran zarfındaki blokları katalogdaki çizicilerle gösterir ----------
    * Katalog dışı blok çizilmez. Yeni bir modül yeni blok tipi getirmedikçe buraya kod eklenmez. */
   const BLOCKS = {
@@ -566,6 +575,26 @@
       return q;
     },
     reviews: (b) => reviewsBox(b.data),
+    booking_requests: (b) => bookingRequests(b.data || [], b.slots !== false),
+    order_requests: (b) => orderRequests(b.data || []),
+    owner_reviews: (b) => ownerReviews(b.data || []),
+    plan: (b) => {
+      const box = el("div", { class: "card group hot" }, [el("h3", { text: b.title || "Onayın gerekiyor" }),
+        el("ul", { class: "summary" }, b.steps.map((t) => el("li", {}, [el("span", { class: "v", text: t })])))]);
+      const msg = el("div", { class: "say" });
+      const answer = (accept) => async () => {
+        for (const x of acts.querySelectorAll("button")) x.disabled = true;
+        try {
+          const r = await api("POST", `/v1/assistant/plans/${encodeURIComponent(b.plan_id)}`, { accept });
+          acts.replaceWith(say(r.reply || "Tamam."));
+        } catch (e) { for (const x of acts.querySelectorAll("button")) x.disabled = false; msg.replaceChildren(say(e.message, "err")); }
+      };
+      const acts = el("div", { class: "actions" }, [
+        el("button", { type: "button", class: "btn primary", text: "Onayla", onclick: answer(true) }),
+        el("button", { type: "button", class: "btn", text: "Vazgeç", onclick: answer(false) })]);
+      box.append(acts, msg);
+      return box;
+    },
   };
   function titled(node, title) {
     const h = title && node.querySelector("h3");
@@ -1074,7 +1103,7 @@
       const acts = el("div", { class: "actions" });
       const act = (label, action, cls) => el("button", { type: "button", class: "btn" + (cls ? " " + cls : ""), text: label, onclick: async () => {
         for (const x of acts.querySelectorAll("button")) x.disabled = true;
-        try { await api("POST", `/v1/orders/${encodeURIComponent(o.id)}`, { action }); refresh(); }
+        try { await api("POST", `/v1/orders/${encodeURIComponent(o.id)}`, { action }); afterAct(); }
         catch (e) { for (const x of acts.querySelectorAll("button")) x.disabled = false; row.append(say(e.message, "err")); }
       } });
       if (o.status === "pending") acts.append(act("Onayla", "accept", "primary"), act("Reddet", "decline"));
@@ -1105,7 +1134,7 @@
       const acts = el("div", { class: "actions" });
       const act = (label, path, body, cls) => el("button", { type: "button", class: "btn" + (cls ? " " + cls : ""), text: label, onclick: async (ev) => {
         for (const x of acts.querySelectorAll("button")) x.disabled = true;
-        try { await api("POST", path, body); refresh(); }
+        try { await api("POST", path, body); afterAct(); }
         catch (e) { for (const x of acts.querySelectorAll("button")) x.disabled = false; row.append(say(e.message, "err")); }
       } });
       if (b.status === "pending") {
@@ -1789,7 +1818,7 @@
         const b = el("button", { type: "button", class: "chip", text: "Yanıtla", onclick: async () => {
           if (!t.value.trim()) return;
           b.disabled = true;
-          try { await api("POST", `/v1/reviews/${encodeURIComponent(r.id)}/reply`, { reply: t.value.trim() }); refresh(); }
+          try { await api("POST", `/v1/reviews/${encodeURIComponent(r.id)}/reply`, { reply: t.value.trim() }); afterAct(); }
           catch (e) { b.disabled = false; row.append(say(e.message, "err")); }
         } });
         row.append(el("div", { class: "row add-svc" }, [t, b]));

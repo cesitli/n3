@@ -1,7 +1,7 @@
 """Kayitli moduller. Yeni bir modul buraya bir kayit olarak eklenir (bloklari, araclari, sozleri ile)."""
 from __future__ import annotations
 
-from app.modules import Module
+from app.modules import Act, Module
 
 
 def _booking(x: dict) -> list[dict]:
@@ -30,18 +30,24 @@ MODULES = (
            form_label="Randevu alınsın", role_form_label="Görüşme randevusu isteyebilsin",
            examples=("salonum icin randevu verecegim", "hastalarim online randevu alsin"),
            tools=("create_hold", "confirm_booking", "decline_booking", "cancel_booking"),
-           migrations=("005_bookings.sql", "011_booking_resources.sql"), public=_booking),
+           migrations=("005_bookings.sql", "011_booking_resources.sql"), public=_booking,
+           actions=(Act("booking.requests", "gelen ve yaklasan randevu/kiralama isteklerini gosterir (onayla/reddet)"),)),
     Module(key="order", label="Sipariş", kind="page", order=20,
            summary="adetle siparis: urun, yemek, el yapimi, toptan",
            form_label="Sipariş verilebilsin", role_form_label="Sipariş verilebilsin",
            examples=("pasta siparisi aliyorum", "evde bal uretiyorum, satmak istiyorum"),
            tools=("create_order", "accept_order", "decline_order", "fulfill_order", "cancel_order"),
-           migrations=("012_orders.sql",), public=_order),
+           migrations=("012_orders.sql",), public=_order,
+           actions=(Act("order.requests", "gelen siparis isteklerini gosterir (onayla/reddet/teslim edildi)"),
+                    Act("order.set_stock", "bir kalemin stogunu yazilan adede ayarlar (bitti = 0)", write=True,
+                        args=(("item", "sunulanlar listesindeki kalem adi, aynen"),
+                              ("stock", "yeni adet, tam sayi; sinirsiz icin null"))))),
     Module(key="rental", label="Kiralama", kind="page", order=30,
            summary="gun secip kiralama: karavan, tekne, gelinlik, bungalov, ekipman",
            form_label="Gün seçip kiralayabilsin", role_form_label="Gün seçip kiralayabilsin",
            examples=("karavanimi kiraya veriyorum", "gelinlik kiraliyorum"),
-           tools=("create_rental",), migrations=("014_rentals.sql",), public=_rental),
+           tools=("create_rental",), migrations=("014_rentals.sql",), public=_rental,
+           actions=(Act("booking.requests", "gelen ve yaklasan randevu/kiralama isteklerini gosterir (onayla/reddet)"),)),
     Module(key="quote", label="Mesaj / teklif", kind="page", order=90, last=True,
            summary="mesaj ya da teklif istegi: usta, nakliye, organizasyon, danisman",
            form_label="Mesaj / teklif isteği bıraksın", role_form_label="Mesaj / istek bırakabilsin",
@@ -49,7 +55,13 @@ MODULES = (
     Module(key="reviews", label="Doğrulanmış yorumlar", kind="business", order=100,
            summary="tamamlanan randevu ya da siparis sonrasi bir kez puan ve not; isletme bir kez yanitlar",
            form_label="Yorumlar", role_form_label="Yorumlar", interactive=False,
-           tools=("leave_review", "reply_review"), migrations=("013_reviews.sql",)),
+           tools=("leave_review", "reply_review"), migrations=("013_reviews.sql",),
+           actions=(Act("reviews.list", "sayfaya gelen yorumlari gosterir (bir kez yanit)"),)),
+    Module(key="page", label="İşletme sayfası", kind="business", order=5,
+           summary="isletme sayfasinin durumu, baglantisi; yayindan kaldirma",
+           form_label="Sayfa", role_form_label="Sayfa", interactive=False,
+           actions=(Act("page.status", "sayfanin durumunu, baglantisini ve bekleyen isleri ozetler"),
+                    Act("page.unpublish", "sayfayi yayindan kaldirir (sonra yeniden yayinlanabilir)", write=True))),
 )
 
 REGISTRY: dict[str, Module] = {m.key: m for m in MODULES}

@@ -31,6 +31,26 @@ def _offer(low: str) -> dict | None:
     return {"capabilities": [*caps, "quote"], "items": []} if caps else None
 
 
+def _manage(low: str, ctx: dict) -> list[dict]:
+    """Isletme sahibinin yonetim cumlesi -> eylem (gercek modelde anlam; burada test icin kaba kural)."""
+    names = {e.get("eylem") for e in ctx.get("eylemler") or []}
+    steps: list[dict] = []
+    if "stok" in low or "stoğ" in low:
+        item = next((i for i in ctx.get("sunulanlar") or [] if i.lower().split(" · ")[0] in low), None)
+        num = next((int(w) for w in low.replace(",", " ").split() if w.isdigit()), None)
+        if item:
+            steps.append({"action": "order.set_stock", "args": {"item": item, "stock": 0 if "bitti" in low else num}})
+    elif "sipariş" in low:
+        steps.append({"action": "order.requests", "args": {}})
+    elif "randevu" in low or "istek" in low or "kiralama" in low:
+        steps.append({"action": "booking.requests", "args": {}})
+    elif "yorum" in low:
+        steps.append({"action": "reviews.list", "args": {}})
+    elif "sayfam" in low:
+        steps.append({"action": "page.unpublish" if "kapat" in low else "page.status", "args": {}})
+    return [x for x in steps if x["action"] in names]
+
+
 _GREET = ("merhaba", "selam", "günaydın", "iyi akşamlar", "teşekkür", "sağol", "sağ ol", "nasılsın")
 
 
@@ -78,6 +98,8 @@ class FakeProvider:
                 out = {"reply": "Merhaba! Usta bulmak, bir şey satmak ya da almak için tek cümle yazmanız yeterli.",
                        "kind": "smalltalk", "ready": False, "card": None,
                        "suggestions": ["Klimam soğutmuyor", "Arabamı satmak istiyorum", "Ev taşıyacağım"]}
+            elif not ctx.get("niyet") and ctx.get("eylemler") and (steps := _manage(low, ctx)):
+                out = {"reply": "Hemen bakıyorum.", "kind": "manage", "ready": False, "card": None, "steps": steps}
             elif not ctx.get("niyet") and (offer := _offer(low)):
                 out = {"reply": "İşletme sayfanı kuralım.", "kind": "offer_booking", "ready": False, "card": None,
                        "goal_summary": text[:200], "facts": {}, "offer": offer}

@@ -55,6 +55,7 @@ SENSITIVE_NOTICE = ("Bu bilgi özel nitelikli olabilir; bu iş için rıza verme
                     "Seçeneklerle devam edebilirsin.")
 CONSENT_REPLY = "Bu konu özel nitelikli bilgi içeriyor. Onayın olmadan kaydetmedim; aşağıdan karar verebilirsin."
 DUPLICATE_REPLY = "Bu iş zaten açık, kaldığımız yerden devam ediyoruz."
+MANAGE = "manage"   # isletmesini sohbetle yonetiyor (modul eylemleri, app/assistant)
 OFFER_BOOKING_REPLY = ("Anladım, müşterilerinin sana ulaşabileceği bir işletme sayfası kuralım. Sunduklarını, "
                        "çalışma saatlerini ve konumunu seç; randevu ve teklif isteğini açıp kapatabilirsin. "
                        "Yayınlayınca bağlantıyı paylaşırsın, gelen istekleri sen yanıtlarsın.")
@@ -116,6 +117,7 @@ class TurnOut(BaseModel):
     action: str | None = None
     need: str | None = None
     offer: OfferOut | None = None
+    steps: Annotated[list[dict], Field(max_length=5)] = []   # manage: modul eylemleri (cekirdek dogrular)
 
     @field_validator("role", "object", "action", "need")
     @classmethod
@@ -157,6 +159,7 @@ class ChatResult:
     notice: str | None = None
     suggestions: list[str] = field(default_factory=list)
     multi: dict | None = None  # tek mesajda birden cok is (split.py)
+    screen: dict | None = None  # sohbete konan bloklar (ekran zarfi, place="chat")
 
 
 # ---------------------------------------------------------------------------
@@ -177,7 +180,7 @@ async def _converse(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | Non
         try:
             out = TurnOut.model_validate(data)
             draft = None
-            if out.kind == OFFER_BOOKING:
+            if out.kind in (OFFER_BOOKING, MANAGE):
                 out.card, out.ready = None, False  # kart yok: kurulum formunu cekirdek gosterir
             elif out.kind not in CHAT_ONLY:
                 if out.card is not None and (not out.ready or need_card):
@@ -472,7 +475,21 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
     remembered = await recall(conn, owner_id, role_edge_id)
     mctx = _model_context(None, text, None, remembered=remembered)
     mctx["roller"] = await model_safe_role_labels(conn, owner_id)
+    from app.assistant import actions as assistant
+
+    # Isletmesi olan kullanicida model, acik modullerin eylemlerini de gorur (sohbetle yonetim)
+    pages = await assistant.owner_pages(conn, owner_id)
+    if pages:
+        mctx["eylemler"] = assistant.model_actions(pages)
+        mctx["sunulanlar"] = sorted({i for p in pages for i in p.items})[:60]
     turn = await _converse(conn, owner_id, None, mctx, need_card=True)
+
+    if turn is not None and turn.out.kind == MANAGE and pages and turn.out.steps:
+        await _log_message(conn, owner_id, None, text)
+        o = await assistant.handle(conn, owner_id, pages, turn.out.steps)
+        from app.screens.compose import chat_screen
+
+        return ChatResult(intent_id=None, card=None, reply=o.reply, screen=chat_screen(o.blocks))
 
     if (turn is not None and turn.out.kind == OFFER_BOOKING) or (turn is None and offer):
         # Kullanici kendi isini sunuyor (randevu / siparis / teklif): talep degil, isletme sayfasi kurulumu.

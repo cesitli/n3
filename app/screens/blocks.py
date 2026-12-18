@@ -126,9 +126,36 @@ class Reviews(_B):
     data: dict[str, Any]
 
 
-Block = Annotated[Header | Rating | Text | Facts | Offerings | Notice | Links | Action | Booking | Rental | Order | Message | Reviews, Field(discriminator="type")]
+class BookingRequests(_B):
+    """Isletmeye gelen randevu/kiralama istekleri (onayla/reddet). Iletisim yalniz sahibine gosterilir."""
+    type: Literal["booking_requests"]
+    slots: bool = True
+    data: Annotated[list[dict[str, Any]], Field(max_length=100)]
+
+
+class OrderRequests(_B):
+    """Isletmeye gelen siparis istekleri (onayla/reddet/teslim edildi)."""
+    type: Literal["order_requests"]
+    data: Annotated[list[dict[str, Any]], Field(max_length=100)]
+
+
+class OwnerReviews(_B):
+    """Sayfaya gelen yorumlar (isletme bir kez yanitlar)."""
+    type: Literal["owner_reviews"]
+    data: Annotated[list[dict[str, Any]], Field(max_length=50)]
+
+
+class Plan(_B):
+    """Asistanin onaya sundugu yazma adimlari; yalniz kullanicinin dokunusuyla calisir."""
+    type: Literal["plan"]
+    plan_id: Annotated[str, Field(pattern=r"^[0-9a-f-]{36}$")]
+    steps: Annotated[list[Short], Field(min_length=1, max_length=5)]
+
+
+Block = Annotated[Header | Rating | Text | Facts | Offerings | Notice | Links | Action | Booking | Rental | Order | Message | Reviews
+              | BookingRequests | OrderRequests | OwnerReviews | Plan, Field(discriminator="type")]
 BLOCK_TYPES = ("header", "rating", "text", "facts", "offerings", "notice", "links", "action", "booking", "rental",
-               "order", "message", "reviews")
+               "order", "message", "reviews", "booking_requests", "order_requests", "owner_reviews", "plan")
 
 
 class Screen(BaseModel):

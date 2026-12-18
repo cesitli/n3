@@ -20,7 +20,7 @@ DEFAULT_ROUTE = "get_service"
 CHAT_ONLY = {"smalltalk"}
 # offer_booking: isletme sahibi randevu VERIR (arz). Talep yolu yoktur; cekirdek randevu sayfasi kurar (booking.py).
 OFFER_BOOKING = "offer_booking"
-KINDS = set(ROUTES) | CHAT_ONLY | {"unclear", OFFER_BOOKING}
+KINDS = set(ROUTES) | CHAT_ONLY | {"unclear", OFFER_BOOKING, "manage"}
 # Yolu olmayan isler icin sabit adlar; yollarin adlari katalogdadir (journey.label).
 _OTHER_LABELS = {OFFER_BOOKING: "İşletme sayfası", "unknown": "Genel"}
 # Yerinde yapilan isler: ozetten once il + ilce zorunlu
