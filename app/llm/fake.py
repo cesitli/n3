@@ -19,8 +19,9 @@ _RULES = [
 
 # Kullanici kendi isini sunuyor mu (gercek modelde anlam; burada yalniz test icin kaba kural)
 _OFFER = {"booking": ("randevu ver", "randevu alsın", "randevu alabilsin", "randevu sistemi", "randevularımı"),
-          "order": ("sipariş al", "sipariş versin", "sipariş verebilsin", "siparişlerimi")}
-_ASKING = ("randevu almak", "randevu alacağım", "randevu istiyorum", "sipariş vermek", "sipariş vereceğim")
+          "order": ("sipariş al", "sipariş versin", "sipariş verebilsin", "siparişlerimi"),
+          "rental": ("kiraya ver", "kiralıyorum", "kiralayabilsin", "günlük kiral")}
+_ASKING = ("kiralamak istiyorum", "kiralık arıyorum", "randevu almak", "randevu alacağım", "randevu istiyorum", "sipariş vermek", "sipariş vereceğim")
 
 
 def _offer(low: str) -> dict | None:

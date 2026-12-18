@@ -79,7 +79,7 @@ class OfferOut(BaseModel):
     @field_validator("capabilities")
     @classmethod
     def _caps(cls, v: list[str]) -> list[str]:
-        return [c for c in dict.fromkeys(v) if c in ("booking", "order", "quote")]
+        return [c for c in dict.fromkeys(v) if c in ("booking", "order", "quote", "rental")]
 
     @field_validator("items")
     @classmethod

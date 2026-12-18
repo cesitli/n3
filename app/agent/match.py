@@ -289,7 +289,7 @@ async def public_listing(conn: AsyncConnection, listing_id: UUID, viewer: UUID |
         "age_days": max(0, (datetime.now(timezone.utc) - n["created_at"]).days),
         "own_intent_id": None,
     }
-    from app.agent.booking import public_booking, public_business
+    from app.agent.booking import public_booking, public_business, public_rental
 
     if (biz := public_business(a)) is not None:
         from app.agent.booking import role_listings
@@ -299,6 +299,8 @@ async def public_listing(conn: AsyncConnection, listing_id: UUID, viewer: UUID |
     b = public_booking(a)
     if b is not None:
         out["booking"] = b
+    if (rt := public_rental(a)) is not None:
+        out["rental"] = rt
     from app.agent.orders import public_order
 
     if (o := await public_order(conn, n["id"], a)) is not None:
