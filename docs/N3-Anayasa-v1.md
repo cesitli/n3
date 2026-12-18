@@ -25,6 +25,7 @@ Bu belge sistemin değişmez kurallarını tanımlar. Şema, kod ve prompt'lar b
 4. Rol çatışması yasaklanmaz, **tespit edilir ve kaydedilir**; çözümü kullanıcıya sorulur.
 5. Vektör aramaları her zaman `owner_id` (ve gerektiğinde rol) filtresiyle yapılır. Kullanıcılar arası vektör araması yalnızca anonimleştirilmiş, açık izinli kamu düğümleri (hizmet sağlayıcı ilanları) üzerinde yapılır.
 6. Hizmet sağlayıcının herkese açık ilan verisi ile özel verisi ayrı katmanlardadır.
+7. **İşletme üyeliği:** Bir işletmenin verisine başka bir hesap yalnız sahibin açıkça verdiği izinle, süre içinde ve SECURITY DEFINER fonksiyonlarla erişir; RLS üyeler için gevşetilmez. İzni yalnız sahip verir ve geri alır; model izin veremez. Üyenin her kararı kendi kimliğiyle kaydedilir.
 
 ## 3. Özerklik seviyeleri
 

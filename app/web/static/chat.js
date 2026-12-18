@@ -116,7 +116,11 @@
     else if (location.hash === "#panelim") history.replaceState(null, "", "/panelim");
     if (read(KEY_NOTICE) !== NOTICE_VERSION) return showNotice();
     const m = /^\/is\/([0-9a-fA-F-]{36})$/.exec(location.pathname);
+    const inv = /^\/davet\/([A-Za-z0-9_-]{20,64})$/.exec(location.pathname);
+    const mem = /^\/ekip\/([0-9a-fA-F-]{36})$/.exec(location.pathname);
     if (m) openJob(m[1]);
+    else if (inv) { show("panel"); openInvite(inv[1]); }
+    else if (mem) { show("panel"); openMembership(mem[1]); }
     else if (location.pathname === "/panelim") { show("panel"); loadPanel(); }
     else openHome();
   }
@@ -172,6 +176,9 @@
       : [el("p", { class: "muted small", text: "Henüz bir şey hatırlamıyorum. Aynı bilgiyi (ör. ilçen, evinin tipi) birkaç işte verirsen hatırlamayı önereceğim; yalnız sen onaylarsan hatırlarım." })];
   }
   Object.assign(BLOCKS_EXTRA, {
+    workspaces: (b) => section(b.title || "Çalıştığın işletmeler", b.data.map((m) => el("a", { class: "sugg bk-sum", href: "/ekip/" + m.id }, [
+      el("span", { class: "rhead" }, [el("b", { text: m.business }), el("span", { class: "muted small", text: m.role_label + (m.resource ? " · " + m.resource : "") })]),
+      el("span", { class: "chip", text: "Aç" })]))),
     alert: (b) => el("div", { class: "card group" + (b.emphasis === "primary" ? " hot" : "") }, [
       el("span", { class: "small", text: b.text }),
       b.ask ? el("button", { type: "button", class: "btn" + (b.emphasis === "primary" ? " primary" : ""), text: b.label || "Göster", onclick: () => {
@@ -1061,6 +1068,12 @@
     if (inq) parts.push(inq);
     parts.push(bookingForm(d, v));
     now.replaceChildren(...parts);
+    if (v.published) {
+      const tc = await teamCard(d);
+      if (d.intent_id !== current) return;
+      now.append(tc);
+      if (new URLSearchParams(location.search).get("bolum") === "ekip") tc.scrollIntoView({ block: "start" });
+    }
   }
 
   function bookingLive(d, v) {
@@ -1096,7 +1109,7 @@
   const orderSum = (o) => itemsText(o.items) + " · " + o.delivery.label + (o.total_try != null ? ` · ${TL.format(o.total_try)} TL` : "");
 
   /* İşletme: gelen sipariş istekleri (onayla → stoktan düşer, reddet, teslim edildi, iptal) */
-  function orderRequests(list) {
+  function orderRequests(list, opt = {}) {
     const box = el("div", { class: "card group" }, [el("h3", { text: "Gelen siparişler" })]);
     if (!list.length) { box.append(el("p", { class: "muted small", text: "Henüz sipariş isteği yok. Bağlantını paylaştıkça burada görünecek." })); return box; }
     for (const o of list) {
@@ -1112,7 +1125,8 @@
         try { await api("POST", `/v1/orders/${encodeURIComponent(o.id)}`, { action }); afterAct(); }
         catch (e) { for (const x of acts.querySelectorAll("button")) x.disabled = false; row.append(say(e.message, "err")); }
       } });
-      if (o.status === "pending") acts.append(act("Onayla", "accept", "primary"), act("Reddet", "decline"));
+      if (opt.readOnly) { /* üye: yalnız görüntüleme */ }
+      else if (o.status === "pending") acts.append(act("Onayla", "accept", "primary"), act("Reddet", "decline"));
       else if (o.status === "accepted") acts.append(act("Teslim edildi", "fulfill", "primary"), act("İptal et", "cancel"));
       const phone = o.contact && o.contact.phone;
       if (typeof phone === "string" && /^\+905\d{9}$/.test(phone)) {
@@ -1127,7 +1141,8 @@
     return box;
   }
 
-  function bookingRequests(list, slots = true) {
+  function bookingRequests(list, slots = true, opt = {}) {
+    const decidePath = opt.decide || ((id) => `/v1/bookings/${encodeURIComponent(id)}/decide`);
     const box = el("div", { class: "card group" }, [el("h3", { text: slots ? "Gelen randevular" : "Gelen kiralama istekleri" })]);
     if (!list.length) { box.append(el("p", { class: "muted small", text: "Henüz randevu isteği yok. Bağlantını paylaştıkça burada görünecek." })); return box; }
     for (const b of list) {
@@ -1144,8 +1159,8 @@
         catch (e) { for (const x of acts.querySelectorAll("button")) x.disabled = false; row.append(say(e.message, "err")); }
       } });
       if (b.status === "pending") {
-        acts.append(act("Onayla", `/v1/bookings/${encodeURIComponent(b.id)}/decide`, { accept: true }, "primary"),
-          act("Reddet", `/v1/bookings/${encodeURIComponent(b.id)}/decide`, { accept: false }));
+        if (opt.decide !== null) acts.append(act("Onayla", decidePath(b.id), { accept: true }, "primary"),
+          act("Reddet", decidePath(b.id), { accept: false }));
       } else if (b.can_cancel) {
         acts.append(act("İptal et", `/v1/bookings/${encodeURIComponent(b.id)}/cancel`, {}));
       }
@@ -1159,8 +1174,113 @@
       if (acts.childNodes.length) row.append(acts);
       box.append(row);
     }
-    box.append(el("p", { class: "muted small", text: "Ad ve numarayı müşteri yalnız sana bıraktı. Onaylamadığın istek 24 saat sonra boşa çıkar." }));
+    box.append(el("p", { class: "muted small", text: opt.note || "Ad ve numarayı müşteri yalnız sana bıraktı. Onaylamadığın istek 24 saat sonra boşa çıkar." }));
     return box;
+  }
+
+  /* ---------- İşletme alanı: ekip ve yetkiler (sahip) ---------- */
+  async function teamCard(d) {
+    const box = el("div", { class: "card group", id: "ekip" }, [el("h3", { text: "Ekip ve yetkiler" })]);
+    let t;
+    try { t = await api("GET", `/v1/jobs/${encodeURIComponent(d.intent_id)}/team`); }
+    catch (e) { box.append(say(e.message, "err")); return box; }
+    const permLabel = Object.fromEntries((t.perms || []).map((p) => [p.id, p.label]));
+    box.append(el("p", { class: "small", text: "İşletmene kişi davet et: yönetici, çalışan ya da muhasebeci. Her kişi yalnız verdiğin izinleri kullanır; istediğin an çıkarırsın." }));
+    for (const m of t.members || []) {
+      const off = el("button", { type: "button", class: "chip esc", text: "Çıkar", onclick: async () => {
+        off.disabled = true;
+        try { await api("DELETE", "/v1/members/" + encodeURIComponent(m.id)); box.replaceWith(await teamCard(d)); }
+        catch (e) { off.disabled = false; row.append(say(e.message, "err")); }
+      } });
+      const row = el("div", { class: "bk-sum" }, [el("span", { class: "rhead" }, [
+        el("b", { text: m.label + " · " + m.role_label + (m.resource ? ` (${m.resource})` : "") }),
+        el("span", { class: "muted small", text: [m.status_label, ...(m.perm_labels || [])].join(" · ") +
+          (m.access_until ? " · " + new Date(m.access_until).toLocaleDateString("tr-TR", { day: "numeric", month: "long" }) + "'e kadar" : "") })]),
+        off]);
+      box.append(row);
+    }
+    if (!t.published) { box.append(el("p", { class: "muted small", text: "Ekip için önce sayfanı yayınla." })); return box; }
+    // Davet kartı: ad → rol → (çalışan: ekipten kim) → (muhasebeci: süre) → izinler (hazır, istersen değiştir)
+    const name = el("input", { type: "text", maxlength: 40, placeholder: "Adı (örn: Ayşe)", "aria-label": "Adı" });
+    const roleHelp = el("span", { class: "help" });
+    const resBox = el("div");
+    const daysBox = el("div");
+    const permBox = el("div");
+    let perms = null, resChips = null, dayChips = null;
+    const paint = () => {
+      const r = (t.roles || []).find((x) => x.id === roleChips.get());
+      roleHelp.textContent = r ? r.help : "";
+      resChips = r && r.id === "staff" && (t.resources || []).length
+        ? chips(t.resources.map((x) => ({ id: x.key, label: x.name })), false, null, null) : null;
+      resBox.replaceChildren(...(resChips ? [el("span", { class: "help", text: "Ekipte kim? (seçersen yalnız kendi randevularını görür)" }), resChips.node] : []));
+      dayChips = r && r.id === "accountant" ? chips((t.accountant_days || [30, 90, 365]).map((n) => ({ id: String(n), label: n + " gün" })), false, "30", null) : null;
+      daysBox.replaceChildren(...(dayChips ? [el("span", { class: "help", text: "Erişim ne kadar sürsün?" }), dayChips.node] : []));
+      perms = r ? chips((t.perms || []).filter((p) => r.id !== "accountant" || p.id.endsWith(".read")).map((p) => ({ id: p.id, label: p.label })), true, r.perms, null) : null;
+      permBox.replaceChildren(...(perms ? [el("span", { class: "help", text: "İzinler (hazır; istersen değiştir)" }), perms.node] : []));
+    };
+    const roleChips = chips((t.roles || []).map((r) => ({ id: r.id, label: r.label })), false, "staff", null, paint);
+    paint();
+    const out = el("div");
+    const send = el("button", { type: "button", class: "btn primary", text: "Davet bağlantısı oluştur", onclick: async () => {
+      out.replaceChildren();
+      if (name.value.trim().length < 1) return out.append(say("Adını yaz.", "err"));
+      if (!roleChips.get()) return out.append(say("Bir rol seç.", "err"));
+      send.disabled = true;
+      try {
+        const x = await api("POST", `/v1/jobs/${encodeURIComponent(d.intent_id)}/team`, { label: name.value.trim(), role: roleChips.get(),
+          perms: perms ? perms.get() : null, ...(resChips && resChips.get() ? { resource_key: resChips.get() } : {}),
+          ...(dayChips && dayChips.get() ? { access_days: Number(dayChips.get()) } : {}) });
+        const copy = el("button", { type: "button", class: "btn", text: "Bağlantıyı kopyala", onclick: async () => {
+          try { await navigator.clipboard.writeText(x.url); copy.textContent = "Kopyalandı"; } catch (_) { copy.textContent = x.url; } } });
+        out.append(el("div", { class: "card group hot" }, [
+          el("b", { text: `${name.value.trim()} için davet hazır` }),
+          el("span", { class: "small", text: `Bağlantı ${x.expires_days} gün geçerli ve tek kişilik. Kendin gönder; açan kişi numarasını doğrulayıp katılır.` }),
+          el("div", { class: "actions" }, [el("a", { class: "btn wa", target: "_blank", rel: "noopener noreferrer",
+            href: "https://wa.me/?text=" + encodeURIComponent("İşletmemin ekibine katıl: " + x.url), text: "WhatsApp'ta gönder" }), copy])]));
+        name.value = "";
+        const list = await teamCard(d); list.append(out); box.replaceWith(list);
+      } catch (e) { send.disabled = false; out.append(say(e.message, "err")); }
+    } });
+    box.append(sec("Kişi davet et", null, [name, roleChips.node, roleHelp, resBox, daysBox, permBox]), el("div", { class: "actions" }, [send]), out);
+    return box;
+  }
+
+  /* Davet bağlantısı: hangi işletme, hangi rol → Katıl (numara doğrulaması gerekir) */
+  async function openInvite(token) {
+    const box = el("div", { class: "card" });
+    $("panel").replaceChildren(box);
+    let x;
+    try { x = await api("POST", "/v1/invites/peek", { token }); }
+    catch (e) { box.append(el("h3", { text: "Davet" }), say(e.message, "err")); return; }
+    const join = el("button", { type: "button", class: "btn primary", text: "Ekibe katıl", onclick: async () => {
+      join.disabled = true;
+      try { const r = await api("POST", "/v1/invites/accept", { token }); go("/ekip/" + r.member_id); }
+      catch (e) { join.disabled = false; box.append(say(e.message, "err")); }
+    } });
+    box.append(el("h3", { text: `${x.business} seni ekibine çağırıyor` }),
+      el("p", { class: "small", text: `${x.label} · ${x.role_label}. ${x.help}` }),
+      el("p", { class: "muted small", text: "Katılınca işletme yalnız verdiği izinlerle sana iş gösterir. İstediğin an ayrılabilirsin." }),
+      el("div", { class: "actions" }, [join, el("a", { class: "btn", href: "/", text: "Vazgeç" })]));
+  }
+
+  /* Üyenin işletme ekranı: yalnız izinli bölümler */
+  async function openMembership(id) {
+    let v;
+    try { v = await api("GET", "/v1/memberships/" + encodeURIComponent(id)); }
+    catch (e) { $("panel").replaceChildren(el("div", { class: "card" }, [say(e.message, "err")])); return; }
+    const m = v.member;
+    afterAct = () => openMembership(id);
+    const leave = el("button", { type: "button", class: "chip esc", text: "Ekipten ayrıl", onclick: async () => {
+      leave.disabled = true;
+      try { await api("DELETE", "/v1/members/" + encodeURIComponent(id)); go("/panelim"); } catch (_) { leave.disabled = false; }
+    } });
+    const parts = [el("div", { class: "phead" }, [el("h1", { text: m.business }), el("span", { class: "tag shared", text: m.role_label + (m.resource ? " · " + m.resource : "") })])];
+    if (v.bookings) parts.push(bookingRequests(v.bookings, true, { decide: v.can_decide ? (bid) => `/v1/memberships/${encodeURIComponent(id)}/bookings/${encodeURIComponent(bid)}/decide` : null,
+      note: v.can_decide ? "Müşterinin bıraktığı bilgiler yalnız bu işletmenin işi için." : "Yalnız görüntüleme iznin var." }));
+    if (v.orders) parts.push(orderRequests(v.orders, { readOnly: true }));
+    parts.push(el("p", { class: "muted small", text: "İzinlerin: " + (m.perm_labels || []).join(", ") + ". " +
+      (m.access_until ? new Date(m.access_until).toLocaleDateString("tr-TR", { day: "numeric", month: "long" }) + " tarihine kadar." : "") }), el("div", { class: "actions" }, [leave]));
+    $("panel").replaceChildren(...parts);
   }
 
   function bookingForm(d, v) {

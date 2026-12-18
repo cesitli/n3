@@ -17,6 +17,7 @@ from app.agent.match import received
 from app.agent.roles import user_roles
 from app.config import get_settings
 from app.sms import sms_enabled
+from app.workspace import memberships
 
 MEMORY_LABELS = {
     "preference": "Tercih",
@@ -125,6 +126,7 @@ async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
         },
         "interests": await received(conn, owner_id, limit=10),  # kayitlarina gelen "ilgileniyorum"lar
         **work,
+        "workspaces": await memberships(conn, owner_id),   # uyesi oldugum isletmeler (016)
         "usage": {"used": used, "limit": get_settings().guest_daily_llm_calls},
     }
     # Paneli ve ana ekran onerilerini sunucu kurar (yalniz icerigi olan bolumler, role gore sira)

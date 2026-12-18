@@ -17,6 +17,7 @@ Sohbet-öncelikli, dinamik, LLM destekli platform. PostgreSQL 18 + pgvector, Pyt
 - `db/migrations/012_orders.sql`: stok ve sipariş isteği; onayda stoktan düşer, bekleyen istek 24 saat adet tutar.
 - `db/migrations/013_reviews.sql`: doğrulanmış yorumlar; yalnız tamamlanmış randevu/sipariş sonrası, iş başına bir kez.
 - `db/migrations/014_rentals.sql`: kiralama; gün aralıklı rezervasyon (karavan, gelinlik, bungalov...), adet kadar.
+- `db/migrations/016_members.sql`: işletme alanı; üyelik ve izinler (yönetici, çalışan, muhasebeci). Davet tek kullanımlık bağlantı (SHA-256), üye işletme verisine yalnız `core.member_*` fonksiyonlarıyla, izin ve süre içinde erişir; randevu kararı sahip ve üye için tek kural (`core.decide_booking_as`). Test: `db/tests/016_members_test.sql`.
 - `db/migrations/015_items.sql`: ürün kaydı (sektörden bağımsız referans kalem; kimlik alanlarını tür söyler: barkod, marka+model...) ve satıcı teklifleri; `core.offer_compare` birim başına aralık, örnek sayısı ve tarihle karşılaştırır (§17.2). Test: `db/tests/015_items_test.sql`.
 - `db/migrations/007_phone_verify.sql`: telefon doğrulaması (SMS kodu) ile numarayı hesaba bağlama. 001'i ister.
 - `db/migrations/008_merge_guest.sql`: kayıtlı numarayla başka cihazdan girilince misafir işlerini hesaba taşıma. 007'yi ister.
@@ -217,6 +218,16 @@ işletme onaylar. Kiralama saat randevularını kapatmaz. En çok 30 gün; topla
 sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/014_rentals.sql && sudo systemctl restart n3
 ```
 
+#### Ekip ve yetkiler (016)
+
+Yayındaki işletme sayfasının altında "Ekip ve yetkiler": sahip kişi davet eder (yönetici, çalışan, muhasebeci),
+izinleri hazır gelir, istenirse değiştirilir. Davet bağlantısı (`/davet/...`) 7 gün geçerli ve tek kişilik;
+açan kişi numarasını doğrulayıp katılır, Panelim'de "Çalıştığın işletmeler" altında işletmeyi açar (`/ekip/...`).
+Çalışan ekipteki bir kişiye bağlanırsa yalnız onun randevularını görür. Muhasebeci yalnız görür, erişimi süreli.
+```bash
+sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/016_members.sql && sudo systemctl restart n3
+```
+
 ### Telefon doğrulaması (SMS)
 
 L2 adımlar (teklif bağlantısı, randevu isteği) doğrulanmış telefon ister. Doğrulanmamış kullanıcı böyle bir
@@ -262,6 +273,7 @@ sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/011_booking_resources.
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/012_orders.sql
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/013_reviews.sql
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/014_rentals.sql
+sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/016_members.sql
 N3_TEST_ADMIN_URL='postgresql://postgres@/n3_test?host=/var/run/postgresql&port=5436' pytest tests
 ```
 Not: uçtan uca test `postgres` kullanıcısıyla bağlanır; bu yüzden komutu `sudo -u postgres` ile ya da `postgres` rolüne şifre vererek çalıştırın.

@@ -82,5 +82,16 @@ def wants_html(accept: str | None) -> bool:
 async def index() -> HTMLResponse:
     return page("index.html", meta={})
 
+
+@router.get("/ekip/{member_id}", include_in_schema=False)
+async def member_page(member_id: str) -> HTMLResponse:
+    return page("index.html", meta={})
+
+
+@router.get("/davet/{token}", include_in_schema=False)
+async def invite_page(token: str) -> HTMLResponse:
+    """Ekip daveti: adreste token var; onbellege alinmaz, aranmaz (sayfa token'i JSON ile sorar)."""
+    return page("index.html", NO_STORE_PAGE, meta={})
+
 # Esnaf sayfasi: adreste token var; onbellege alinmaz, aranmaz, yonlendiren bilgisi gitmez.
 NO_STORE_PAGE = {"Cache-Control": "no-store", "X-Robots-Tag": "noindex"}
