@@ -290,3 +290,9 @@ input[type=range] { width: 100%; accent-color: var(--brand); }
 .stock-box input { width: 110px; flex: none; }
 .stock-box[hidden], .dlv-row input[hidden] { display: none; }
 .dlv-row label.check { flex: 0 0 150px; display: flex; align-items: center; gap: 8px; justify-content: flex-start; }
+/* Yorumlar */
+.rv-box { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+.stars { display: flex; gap: 4px; }
+.star { font-size: 26px; line-height: 1; background: none; border: 0; color: #c9ced8; cursor: pointer; padding: 2px 4px; }
+.star.on { color: #f5a400; }
+.stars-t { color: #f5a400; letter-spacing: 1px; }

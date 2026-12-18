@@ -303,6 +303,11 @@ async def public_listing(conn: AsyncConnection, listing_id: UUID, viewer: UUID |
 
     if (o := await public_order(conn, n["id"], a)) is not None:
         out["order"] = o
+    if out.get("business") is not None:
+        from app.agent.reviews import public as public_reviews
+
+        if (rv := await public_reviews(conn, n["id"])) is not None:
+            out["reviews"] = rv
     if viewer is not None and n["owner_id"] == viewer:  # kendi kaydi: kendi is sayfasina gider
         cur = await conn.execute(
             "SELECT id FROM core.intents WHERE owner_id = %s AND constraints ->> 'listing_id' = %s LIMIT 1",
