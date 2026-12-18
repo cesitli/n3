@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app import ratelimit
 from app.agent.flow import FlowError, answer_card, pick_providers, quotes_card
-from app.agent.intents import chat_turn, next_turn
+from app.agent.intents import chat_turn, renew_card
 from app.agent.jobs import close_job, job_detail, list_jobs
 from app.agent.match import express_interest, match_view, set_visibility
 from app.agent.panel import forget, panel
@@ -225,17 +225,15 @@ async def job_close(intent_id: UUID, me: Me) -> dict:
 
 @router.post("/v1/jobs/{intent_id}/next")
 async def job_next(intent_id: UUID, me: Me) -> dict:
-    """Henuz karti olmayan is (coklu mesajdan dogan) icin ilk soru kartini uretir."""
+    """Karti olmayan (coklu mesajdan dogan) ya da karti bayatlamis is icin bekleyen karti (yeniden) kurar."""
     try:
         async with owner_tx(me.owner_id) as conn:
             cur = await conn.execute(
                 "SELECT * FROM core.intents WHERE id = %s AND owner_id = %s FOR UPDATE", (intent_id, me.owner_id))
             intent = await cur.fetchone()
-            if not intent or intent["phase"] != "collect" or intent["state"] != "active":
-                raise FlowError("bu iş için yeni soru yok", 409)
-            if (intent["constraints"] or {}).get("current_card_id"):
-                raise FlowError("bu işin bekleyen bir sorusu var", 409)
-            r = await next_turn(conn, me.owner_id, intent["role_edge_id"], intent)
+            if not intent:
+                raise FlowError("iş bulunamadı", 404)
+            r = await renew_card(conn, me.owner_id, me.role_edge_id, intent)
     except FlowError as e:
         raise _flow_error(e) from e
     except BudgetExceeded as e:

@@ -6,6 +6,7 @@ model plan kurmaz, adimi tamamlandi saymaz (Anayasa 1.1). Bu modul yalniz okur (
 from __future__ import annotations
 
 import re
+from datetime import datetime, timezone
 from uuid import UUID
 
 from psycopg import AsyncConnection
@@ -13,9 +14,19 @@ from psycopg import AsyncConnection
 from app.agent.flow import FlowError, load_card
 from app.agent.journeys import journey_for
 from app.agent.roles import display
+from app.cards.schema import CardEnvelope
+from app.llm.client import get_provider
 
 CLOSED = ("closed", "failed", "expired", "cancelled")
 LIVE_CARD_PHASES = ("collect", "confirm", "pick_providers")
+
+
+def card_is_stale(card: CardEnvelope, phase: str) -> bool:
+    """Bekleyen kart yenilenmeli mi: suresi dolmus (cevap reddedilir) ya da model o an yokken
+    gosterilmis yedek kart ("Ne yapmak istiyorsunuz?") ve model artik calisiyor."""
+    if card.expires_at <= datetime.now(timezone.utc):
+        return True
+    return phase == "collect" and card.provenance.source == "fallback" and get_provider().name != "fake"
 
 _COUNTS = """
   (SELECT count(*) FROM core.auth_tokens t
@@ -192,12 +203,17 @@ async def job_detail(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> 
     links, quotes = int(r["links"]), int(r["quotes"])
     steps = plan_steps(r["phase"], links, quotes, route)
 
-    card = None
+    card, stale = None, False
     cid = cons.get("current_card_id")
     if r["phase"] in LIVE_CARD_PHASES and cid:
         try:
-            card = (await load_card(conn, owner_id, UUID(cid))).model_dump(mode="json", by_alias=True)
+            env = await load_card(conn, owner_id, UUID(cid))
         except (FlowError, ValueError):
-            card = None
+            env = None
+        if env is not None and card_is_stale(env, r["phase"]):
+            stale = True  # sayfa POST /v1/jobs/{id}/next ile yenisini ister
+        elif env is not None:
+            card = env.model_dump(mode="json", by_alias=True)
 
-    return {**_summary_row(r), "route": route, "known": _known(cons), "plan": steps, "card": card}
+    return {**_summary_row(r), "route": route, "known": _known(cons), "plan": steps, "card": card,
+            "card_stale": stale}

@@ -434,3 +434,69 @@ async def test_sensitive_job_cannot_be_visible(client):
     assert "özel nitelikli" in m["visibility"]["blocked"]
     r = await cl.post(f"/v1/jobs/{iid}/visibility", json={"on": True, "accept_terms": True})
     assert r.status_code == 409
+
+
+async def test_expired_card_is_renewed(client):
+    """Suresi dolan bekleyen kart: is karti onu vermez, cevap 410 doner, /next yenisini kurar."""
+    cl = await _guest(client)
+    r = await cl.post("/v1/chat", json={"message": "Evimi boyatmak istiyorum"})
+    assert r.status_code == 200, r.text
+    intent_id, card = r.json()["intent_id"], r.json()["card"]
+    with psycopg.connect(ADMIN, autocommit=True) as c:
+        # events yalniz eklenebilir: ayni kartin suresi dolmus kopyasi en son kayit olur
+        c.execute("""INSERT INTO core.events (owner_id, intent_id, actor_kind, channel, direction, kind, payload)
+                     SELECT owner_id, intent_id, actor_kind, channel, direction, kind,
+                            jsonb_set(payload, '{expires_at}', '"2020-01-01T00:00:00Z"')
+                       FROM core.events WHERE kind = 'card_rendered' AND payload ->> 'card_id' = %s""",
+                  (card["card_id"],))
+
+    d = (await cl.get(f"/v1/jobs/{intent_id}")).json()
+    assert d["card"] is None and d["card_stale"] is True
+
+    comp = next(x for x in card["components"] if x["required"])
+    ans = {comp["id"]: {"state": "skipped"}} if comp["type"] != "single_select" else \
+        {comp["id"]: {"state": "answered", "value": comp["options"][0]["id"]}}
+    r = await cl.post("/v1/cards/answer", json={"card_id": card["card_id"], "answers": ans, "action": "submit"})
+    assert r.status_code == 410, r.text
+
+    r = await cl.post(f"/v1/jobs/{intent_id}/next", json={})
+    assert r.status_code == 200, r.text
+    fresh = r.json()["card"]
+    assert fresh["card_id"] != card["card_id"]
+    d = (await cl.get(f"/v1/jobs/{intent_id}")).json()
+    assert d["card"]["card_id"] == fresh["card_id"] and d["card_stale"] is False
+
+    # yeni kart taze: ikinci /next reddedilir
+    r = await cl.post(f"/v1/jobs/{intent_id}/next", json={})
+    assert r.status_code == 409
+
+
+async def test_fallback_card_is_replaced_when_model_returns(client):
+    """Model yokken gosterilen yedek kart ("Ne yapmak istiyorsunuz?"), model donunce konuya uygun kartla degisir."""
+    from app.llm import client as llm
+    from app.llm.base import LLMError
+    from app.llm.fake import FakeProvider
+
+    class Broken:
+        name, tier = "broken", 3
+
+        async def complete_json(self, system, user, *, purpose):
+            raise LLMError("broken: HTTP 503")
+
+    class Back(FakeProvider):
+        name = "back"
+
+    llm.set_provider(Broken())
+    cl = await _guest(client)
+    r = await cl.post("/v1/chat", json={"message": "Evimi boyatmak istiyorum"})
+    intent_id, old = r.json()["intent_id"], r.json()["card"]
+    assert old["provenance"]["source"] == "fallback"
+
+    llm.set_provider(Back())
+    d = (await cl.get(f"/v1/jobs/{intent_id}")).json()
+    assert d["card"] is None and d["card_stale"] is True
+    r = await cl.post(f"/v1/jobs/{intent_id}/next", json={})
+    assert r.status_code == 200, r.text
+    new = r.json()["card"]
+    assert new["provenance"]["source"] != "fallback" and new["card_id"] != old["card_id"]
+    llm.set_provider(None)

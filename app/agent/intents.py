@@ -10,7 +10,7 @@ import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Annotated
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
@@ -355,10 +355,47 @@ async def next_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
     if int(c.get("round", 0)) < MAX_ROUNDS or duzelt:
         if may_send(c):
             ctx = _model_context(intent, c.get("first_message", ""), None, duzelt=duzelt)
-            turn = await _converse(conn, owner_id, intent["id"], ctx, need_card=duzelt)
+            # Henuz cevap yoksa (or. yedek kartin yerine) model mutlaka konuya uygun bir kart kurmali
+            turn = await _converse(conn, owner_id, intent["id"], ctx, need_card=duzelt or not c.get("answers"))
             if turn is not None and duzelt:
                 turn.out.ready = False
     if duzelt and turn is None:
         # model yoksa duzeltme: cevaplari sifirla, bastan (yedek kartla) sor
         intent = {**intent, "constraints": {**c, "answers": [], "round": 0}}
     return await advance(conn, owner_id, role_edge_id, intent, turn, allow_confirm=not duzelt)
+
+
+async def renew_card(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None, intent: dict) -> ChatResult:
+    """Isin bekleyen karti yoksa ya da bayatsa (suresi dolmus / yedek kart) yenisini kurar.
+
+    - collect: cevap varsa ve kart yalniz suresi dolduysa ayni kart yeni kimlik ve sureyle yeniden verilir;
+      kart yedek karttiysa veya hic yoksa model sonraki karti kurar.
+    - confirm / pick_providers: ayni cekirdek karti yeni kimlik ve sureyle yeniden verir (model yok).
+    """
+    from app.agent.flow import FlowError, load_card
+    from app.agent.jobs import LIVE_CARD_PHASES, card_is_stale
+
+    if intent["phase"] not in LIVE_CARD_PHASES or intent["state"] not in ("active", "awaiting_user"):
+        raise FlowError("bu iş için yeni soru yok", 409)
+    c = dict(intent["constraints"] or {})
+    card = None
+    if c.get("current_card_id"):
+        try:
+            card = await load_card(conn, owner_id, UUID(c["current_card_id"]))
+        except (FlowError, ValueError):
+            card = None
+    if card is not None and not card_is_stale(card, intent["phase"]):
+        raise FlowError("bu işin bekleyen bir sorusu var", 409)
+
+    if intent["phase"] == "collect" and (card is None or card.provenance.source == "fallback"):
+        return await next_turn(conn, owner_id, intent["role_edge_id"], intent)
+    if card is None:
+        raise FlowError("bu iş için yeni soru yok", 409)
+
+    ttl = timedelta(hours=get_settings().card_ttl_hours)
+    fresh = card.model_copy(update={"card_id": uuid4(), "expires_at": datetime.now(timezone.utc) + ttl})
+    c["current_card_id"] = str(fresh.card_id)
+    await conn.execute("UPDATE core.intents SET constraints = %s WHERE id = %s", (Jsonb(c), intent["id"]))
+    ctx = ToolContext(conn=conn, owner_id=owner_id, role_edge_id=role_edge_id, intent_id=intent["id"], actor="agent")
+    await run_tool(ctx, "render_card", {"card": fresh})
+    return ChatResult(intent_id=intent["id"], card=fresh, reply=None)

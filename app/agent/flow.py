@@ -6,7 +6,7 @@ Niyet asamasi (intents.phase) cekirdekte yurur; model hangi aracin cagrilacagina
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
 from psycopg import AsyncConnection
@@ -79,6 +79,9 @@ async def answer_card(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID 
     cur_id = constraints.get("current_card_id")
     if cur_id and cur_id != str(card.card_id):
         raise FlowError("Bu soru güncelliğini yitirdi; lütfen en son karttan devam edin.", 409)
+    if card.expires_at < datetime.now(timezone.utc):
+        # Sayfa 410'u gorunce isi yeniler; bayat kart POST /v1/jobs/{id}/next ile yeniden kurulur.
+        raise FlowError("Bu kartın süresi doldu; yenisini hazırlıyorum.", 410)
     try:
         clean = validate_answers(card, ans)
     except AnswerInvalid as e:
