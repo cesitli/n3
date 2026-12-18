@@ -10,7 +10,7 @@ Sohbet-öncelikli, dinamik, LLM destekli platform. PostgreSQL 18 + pgvector, Pyt
 - `db/tests/003_a2a_test.sql`  : 003 testi (ROLLBACK, veri bırakmaz)
 - `db/migrations/004_places.sql`: yerel işletme rehberi (Overture açık verisi). 003'ü ister.
 - `db/migrations/005_bookings.sql`: işletme randevu sayfası ve randevu istekleri (çifte randevuyu çekirdek engeller). 003'ü ister.
-- `db/migrations/006_phone_verify.sql`: telefon doğrulaması (SMS kodu) ile numarayı hesaba bağlama. 001'i ister.
+- `db/migrations/007_phone_verify.sql`: telefon doğrulaması (SMS kodu) ile numarayı hesaba bağlama. 001'i ister.
 - `db/places/load_overture.sql`: `python -m app.places.etl` çıktısını yükler (güncelle / arşivle)
 - `db/roles/create_api_login.sql`: uygulamanın bağlanacağı `n3_api` giriş rolü
 - `app/` : Dilim 1 API iskeleti (aşağıda)
@@ -124,7 +124,7 @@ Daha önce talep olarak açılmış böyle bir işin sayfasında "Evet, randevu 
 L2 adımlar (teklif bağlantısı, randevu isteği) doğrulanmış telefon ister. Doğrulanmamış kullanıcı böyle bir
 adımda `403` + `X-N3-Need: phone` alır; sayfa doğrulama penceresini açar, kod doğrulanınca isteği kendisi yineler.
 ```bash
-sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/006_phone_verify.sql
+sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/007_phone_verify.sql
 # .env: önce deneme  ->  N3_SMS_PROVIDER=console   (kod: journalctl -u n3 -f | grep n3.sms)
 #       sonra canlı   ->  N3_SMS_PROVIDER=netgsm, N3_NETGSM_USERCODE/PASSWORD/MSGHEADER, N3_DEV_ALLOW_UNVERIFIED_L2=false
 sudo systemctl restart n3
@@ -154,7 +154,7 @@ sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/003_a2a.sql      # ön
 sudo -u postgres psql -p 5436 -d n3_test -f db/tests/003_a2a_test.sql
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/004_places.sql
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/005_bookings.sql
-sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/006_phone_verify.sql
+sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/007_phone_verify.sql
 N3_TEST_ADMIN_URL='postgresql://postgres@/n3_test?host=/var/run/postgresql&port=5436' pytest tests
 ```
 Not: uçtan uca test `postgres` kullanıcısıyla bağlanır; bu yüzden komutu `sudo -u postgres` ile ya da `postgres` rolüne şifre vererek çalıştırın.

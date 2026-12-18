@@ -1,6 +1,6 @@
 -- =============================================================================
--- N3 | 006 | Telefon doğrulaması (SMS OTP) — Anayasa 15.3-15.6, Sözleşmeler `verify_phone`
--- Gereksinim: 001_core.sql. Çalıştırma: sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/006_phone_verify.sql
+-- N3 | 007 | Telefon doğrulaması (SMS OTP) — Anayasa 15.3-15.6, Sözleşmeler `verify_phone`
+-- Gereksinim: 001_core.sql. Çalıştırma: sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/007_phone_verify.sql
 --
 -- OTP satırları core.auth_tokens'ta (token_type = 'otp') durur; uygulama RLS altında yazar/okur.
 --   meta: {"phone": <numaranın HMAC'i, hex>, "code": <kodun HMAC'i, hex>}. Ham numara ve ham kod saklanmaz.
