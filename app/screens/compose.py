@@ -94,6 +94,9 @@ def panel_screen(p: dict) -> dict:
     if (hr := p.get("hrm")) and hr.get("pending"):
         alerts.append({"type": "alert", "id": "a_hrm", "emphasis": "primary",
                        "text": f"{hr['pending']} izin isteği onayını bekliyor.", "href": "/izinler", "label": "İzinler"})
+    if (sk := p.get("stock")) and sk.get("low"):
+        alerts.append({"type": "alert", "id": "a_stock", "emphasis": "primary",
+                       "text": f"Az kalan: {', '.join(sk.get('low_items') or [])}"[:200] + ".", "href": "/stok", "label": "Stok"})
     if ad := p.get("admin"):
         n, q = ad.get("reports_open") or 0, ad.get("requests_pending") or 0
         alerts.append({"type": "alert", "id": "a_admin", "emphasis": "primary" if n or q else None,
@@ -122,14 +125,17 @@ def panel_screen(p: dict) -> dict:
             {"href": "/izinler", "label": "Bu hafta kim çalışıyor",
              "sub": (f"Bugün {p['hrm']['off_today']} kişi izinli · " if p["hrm"].get("off_today") else "")
              + "İzin ekle, kapalı gün koy; o günler müşteriye kapanır"}]}] if p.get("hrm") else [],
+        "stock": [{"type": "links", "id": "stock", "title": "Stok ve tedarik", "items": [
+            {"href": "/stok", "label": f"{p['stock']['tracked']} kalemin stoğu tutuluyor",
+             "sub": "Mal geldi, fire, sayım; az kalanlar ve tedarikçilerin"}]}] if p.get("stock") else [],
         "interests": [{"type": "links", "id": "interests", "title": "Kayıtlarına ilgi", "items": [
             {"href": "/is/" + x["intent_id"] if x.get("intent_id") else "/panelim",
              "label": (x.get("listing_title") or "Görünür kaydın")[:200],
              "sub": ("“" + x["note"] + "”")[:200] if x.get("note") else "Biri ilgilendi"} for x in p["interests"]]}]
         if p.get("interests") else [],
     }
-    order = ("roles", "crm", "hrm", "workspaces", "jobs", "bookings", "orders", "interests") if business else \
-        ("workspaces", "jobs", "bookings", "orders", "roles", "crm", "hrm", "interests")
+    order = ("roles", "crm", "hrm", "stock", "workspaces", "jobs", "bookings", "orders", "interests") if business else \
+        ("workspaces", "jobs", "bookings", "orders", "roles", "crm", "hrm", "stock", "interests")
     raw = [{"type": "header", "id": "head", "text": "Panelim", "subtitle": p.get("level")}, *alerts]
     if p.get("guest_save"):
         raw.append({"type": "guest_save", "id": "guest_save", "emphasis": "primary",

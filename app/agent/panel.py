@@ -140,6 +140,15 @@ async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
     hs = await hrm.summary(conn, owner_id)
     if hs["team"] or hs["pending"]:
         out["hrm"] = hs
+    # Stok ve tedarik (020): yalniz stok tutan isletmede; az kalanlar uyari olur
+    from app import stock
+
+    try:
+        ss = await stock.summary(conn, owner_id)
+    except FlowError:
+        ss = {"tracked": 0}
+    if ss["tracked"]:
+        out["stock"] = ss
     # Platform yoneticisi: yonetim kisayolu ve bekleyenler (017; yonetici degilse hic gorunmez)
     from app import admin
 

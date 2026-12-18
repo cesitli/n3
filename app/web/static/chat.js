@@ -125,6 +125,7 @@
     else if (location.pathname === "/yonetim") { show("panel"); openAdmin(); }
     else if (location.pathname === "/musteriler") { show("panel"); openCustomers(); }
     else if (location.pathname === "/izinler") { show("panel"); openLeaves(); }
+    else if (location.pathname === "/stok") { show("panel"); openStock(); }
     else if ((cu = /^\/musteriler\/([0-9a-fA-F-]{36})$/.exec(location.pathname))) { show("panel"); openCustomer(cu[1]); }
     else if (location.pathname === "/panelim") { show("panel"); loadPanel(); }
     else openHome();
@@ -805,6 +806,127 @@
     leaves: (b) => section(b.title || "İzinler", [...b.data.map((x) => leaveRow(x, { decide: (id) => `/v1/leaves/${encodeURIComponent(id)}/decide`, done: () => go("/izinler") })),
       el("a", { class: "btn", href: "/izinler", text: "İzin ve çalışma planı" })]),
   });
+
+  /* ---------- Stok ve tedarik: stok sayfanın sipariş ayarında; her değişiklik bir hareket (yalnız eklenir) ---------- */
+  function stockLine(i) {
+    return i.stock == null ? "Sınırsız (stok tutulmuyor)"
+      : `Stok ${i.stock}` + (i.available != null && i.available !== i.stock ? ` · alınabilir ${i.available}` : "") +
+        (i.min_stock != null ? ` · sınır ${i.min_stock}` : "") + (i.supplier ? ` · ${i.supplier}` : "");
+  }
+  function supplierMsg(business, items) {
+    return [`Merhaba, ${business} için sipariş vermek istiyorum:`, ...items.map((i) => `- ${i.name}: ... adet (elimde ${i.available != null ? i.available : i.stock} kaldı)`), "Teşekkürler."].join("\n");
+  }
+  BLOCKS_EXTRA.stock_levels = (b) => section(b.title || "Stok", [...b.data.map((i) => el("div", { class: "lv" + (i.low ? " hot" : "") }, [
+    el("b", { text: i.name }), el("span", { class: "muted small", text: stockLine(i) })])),
+    el("a", { class: "btn", href: "/stok", text: "Stok ve tedarik" })]);
+
+  async function openStock() {
+    let v;
+    try { v = await api("GET", "/v1/stock"); }
+    catch (e) { $("panel").replaceChildren(el("div", { class: "card" }, [say(e.message, "err")])); return; }
+    const sups = v.suppliers || [];
+    const parts = [el("div", { class: "phead" }, [el("h1", { text: "Stok ve tedarik" }),
+      v.low ? el("span", { class: "tag unverified", text: v.low + " kalem az kaldı" }) : null].filter(Boolean)),
+      el("p", { class: "muted small", text: "Müşteri, buradaki adede göre sipariş bırakır. Onaylanan sipariş stoktan düşer; her değişiklik aşağıdaki deftere yazılır, silinmez." })];
+    if (!v.pages.length) parts.push(el("div", { class: "card" }, [el("p", { class: "small", text: "Stok için sipariş alan bir sayfan yayında olmalı." }), el("a", { class: "btn", href: "/", text: "Sayfa kur" })]));
+    for (const p of v.pages) {
+      // az kalanlar: tedarikçi başına hazır mesaj (sen gönderirsin)
+      const lows = p.items.filter((i) => i.low);
+      const bySup = {};
+      for (const i of lows) (bySup[i.supplier_id || ""] = bySup[i.supplier_id || ""] || []).push(i);
+      const lowKids = Object.entries(bySup).map(([sid, its]) => {
+        const s = sups.find((x) => x.id === sid);
+        return el("div", { class: "lv hot" }, [el("b", { text: its.map((i) => i.name).join(", ") }),
+          el("span", { class: "muted small", text: s ? "Tedarikçi: " + s.name : "Tedarikçi seçilmemiş" }),
+          s && s.phone ? el("div", { class: "chips" }, [el("a", { class: "btn wa", target: "_blank", rel: "noopener noreferrer",
+            href: "https://wa.me/" + s.phone.slice(1) + "?text=" + encodeURIComponent(supplierMsg(p.name, its)), text: "Tedarikçiye yaz" })]) : null].filter(Boolean));
+      });
+      if (lowKids.length) parts.push(section("Az kalanlar", [...lowKids, el("p", { class: "muted small", text: "Mesajı sen gönderirsin; adetleri yazıp yolla. Platform tedarikçiye bir şey göndermez." })]));
+      parts.push(section(v.pages.length > 1 ? p.name : "Kalemler", p.items.map((i) => stockItem(p, i, sups))));
+      if (p.moves.length) parts.push(section("Hareketler", p.moves.map((m) => el("div", { class: "lv" }, [
+        el("b", { text: `${m.item} · ${m.delta > 0 ? "+" : ""}${m.delta}` }),
+        el("span", { class: "muted small", text: [new Date(m.at).toLocaleString("tr-TR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }),
+          m.kind_label, m.supplier, m.unit_cost_try != null ? "birim " + TL.format(m.unit_cost_try) + " TL" : null,
+          m.stock_after != null ? "kalan " + m.stock_after : null].filter(Boolean).join(" · ") })]))));
+    }
+    parts.push(suppliersCard(sups));
+    $("panel").replaceChildren(...parts);
+  }
+
+  function stockItem(p, i, sups) {
+    const box = el("div", { class: "lv" + (i.low ? " hot" : "") });
+    const head = [el("b", { text: i.name }), el("span", { class: "muted small", text: stockLine(i) })];
+    const open = el("button", { type: "button", class: "chip", text: "Hareket gir", onclick: () => { open.remove(); box.append(editor()); } });
+    box.append(...head, el("div", { class: "chips" }, [open]));
+    function editor() {
+      const ed = el("div", { class: "stk-ed" });
+      const kinds = (i.stock == null ? [{ id: "count", label: "Sayım (stoğu tutmaya başla)" }]
+        : [{ id: "restock", label: "Mal geldi" }, { id: "waste", label: "Fire" }, { id: "count", label: "Sayım" }]);
+      const supBox = el("div");
+      let supC = null;
+      const cost = el("input", { type: "number", min: 0, inputmode: "numeric", placeholder: "Birim maliyet (TL, isteğe bağlı)", "aria-label": "Birim maliyet" });
+      const kind = chips(kinds, false, kinds[0].id, null, () => paintSup());
+      const paintSup = () => {
+        const restock = kind.get() === "restock";
+        supC = restock && sups.length ? chips(sups.map((s) => ({ id: s.id, label: s.name })), false, i.supplier_id, null) : null;
+        supBox.replaceChildren(...(restock ? [...(supC ? [el("span", { class: "help", text: "Kimden geldi?" }), supC.node] : []), cost] : []));
+      };
+      const qty = el("input", { type: "number", min: 0, max: 100000, inputmode: "numeric", placeholder: "Adet", "aria-label": "Adet" });
+      const quick = el("div", { class: "chips" }, [1, 5, 10, 20, 50].map((n) => el("button", { type: "button", class: "chip", text: String(n), onclick: () => { qty.value = n; } })));
+      // ayar: az kalan sınırı ve tedarikçi
+      const minC = chips([{ id: "none", label: "Uyarı yok" }, ...[...new Set([2, 5, 10, 20, 50, ...(i.min_stock != null ? [i.min_stock] : [])])].sort((a, b) => a - b).map((n) => ({ id: String(n), label: n + " ve altı" }))], false,
+        i.min_stock == null ? "none" : String(i.min_stock), null);
+      const defSup = sups.length ? chips(sups.map((s) => ({ id: s.id, label: s.name })), false, i.supplier_id, null) : null;
+      const msg = el("div");
+      const save = el("button", { type: "button", class: "btn primary", text: "Kaydet", onclick: async () => {
+        msg.replaceChildren(); save.disabled = true;
+        try {
+          if (qty.value !== "") {
+            await api("POST", "/v1/stock/moves", { listing_id: p.listing_id, item: i.name, kind: kind.get(), qty: Number(qty.value),
+              ...(supC && supC.get() ? { supplier_id: supC.get() } : {}), ...(kind.get() === "restock" && cost.value !== "" ? { unit_cost_try: Number(cost.value) } : {}) });
+          }
+          const m = minC.get();
+          const newMin = m === "none" || m === null ? null : Number(m);
+          const newSup = defSup ? defSup.get() : null;
+          if (newMin !== (i.min_stock ?? null) || (newSup || null) !== (i.supplier_id || null)) {
+            await api("PUT", "/v1/stock/items", { listing_id: p.listing_id, item: i.name, min_stock: newMin, supplier_id: newSup || null });
+          }
+          openStock();
+        } catch (e) { save.disabled = false; msg.append(say(e.message, "err")); }
+      } });
+      paintSup();
+      ed.append(el("span", { class: "help", text: "Ne oldu?" }), kind.node, el("span", { class: "help", text: "Kaç adet? (sayımda: elinde olan)" }), qty, quick, supBox,
+        el("span", { class: "help", text: "Ne zaman uyarayım?" }), minC.node,
+        ...(defSup ? [el("span", { class: "help", text: "Tedarikçisi" }), defSup.node] : []),
+        el("div", { class: "actions" }, [save]), msg);
+      return ed;
+    }
+    return box;
+  }
+
+  function suppliersCard(sups) {
+    const kids = sups.map((s) => {
+      const off = el("button", { type: "button", class: "chip esc", text: "Kaldır", onclick: async () => {
+        off.disabled = true;
+        try { await api("DELETE", "/v1/suppliers/" + encodeURIComponent(s.id)); openStock(); } catch (_) { off.disabled = false; }
+      } });
+      return el("div", { class: "lv" }, [el("b", { text: s.name }), el("span", { class: "muted small", text: [s.phone, s.note].filter(Boolean).join(" · ") || "Numara yok" }),
+        el("div", { class: "chips" }, [s.phone ? el("a", { class: "chip", href: "tel:" + s.phone, text: "Ara" }) : null, off].filter(Boolean))]);
+    });
+    const name = el("input", { type: "text", maxlength: 60, placeholder: "Tedarikçinin adı", "aria-label": "Tedarikçi adı" });
+    const phone = el("input", { type: "tel", maxlength: 20, placeholder: "Cep numarası (isteğe bağlı)", "aria-label": "Numara" });
+    const note = el("input", { type: "text", maxlength: 300, placeholder: "Not (ne getirir, ne zaman)", "aria-label": "Not" });
+    const msg = el("div");
+    const add = el("button", { type: "button", class: "btn", text: "Tedarikçi ekle", onclick: async () => {
+      msg.replaceChildren();
+      if (!name.value.trim()) return msg.append(say("Adını yaz.", "err"));
+      add.disabled = true;
+      try { await api("POST", "/v1/suppliers", { name: name.value.trim(), phone: phone.value.trim() || null, note: note.value.trim() || null }); openStock(); }
+      catch (e) { add.disabled = false; msg.append(say(e.message, "err")); }
+    } });
+    return section("Tedarikçiler", [...(kids.length ? kids : [el("p", { class: "muted small", text: "Henüz tedarikçi yok. Mal aldığın kişileri ekle; az kalınca hazır mesajla yazarsın." })]),
+      el("div", { class: "card" }, [name, phone, note, el("div", { class: "actions" }, [add]), msg])]);
+  }
 
   /* ---------- Platform yönetimi: yalnız yetkili alanlar gelir (sunucu denetler, her karar denetim izine) ---------- */
   async function openAdmin() {

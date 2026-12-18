@@ -90,6 +90,12 @@ async def customers_page(customer_id: str | None = None) -> HTMLResponse:
     return page("index.html", NO_STORE_PAGE, meta={})
 
 
+@router.get("/stok", include_in_schema=False)
+async def stock_page() -> HTMLResponse:
+    """Stok ve tedarik (yalniz sahibi gorur; veri JSON ile gelir)."""
+    return page("index.html", NO_STORE_PAGE, meta={})
+
+
 @router.get("/izinler", include_in_schema=False)
 async def leaves_page() -> HTMLResponse:
     """Izin ve calisma plani (yalniz sahibi gorur; veri JSON ile gelir)."""

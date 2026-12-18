@@ -9,7 +9,7 @@ import psycopg
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app import admin, crm, hrm, ratelimit, workspace
+from app import admin, crm, hrm, ratelimit, stock, workspace
 from app import phone as otp
 from app.agent import booking, orders, reviews
 from app.agent.flow import FlowError, answer_card, pick_providers, quotes_card
@@ -806,6 +806,55 @@ async def membership_leave_decide(member_id: UUID, leave_id: UUID, body: DecideI
     try:
         async with owner_tx(me.owner_id) as conn:
             return await hrm.member_decide(conn, me.owner_id, member_id, leave_id, accept=body.accept)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+# --- Stok ve tedarik (020) ---------------------------------------------------
+@router.get("/v1/stock")
+async def stock_view(me: Me) -> dict:
+    """Sahip: kalemler, az kalanlar, son hareketler, tedarikciler."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await stock.overview(conn, me.owner_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/stock/moves")
+async def stock_move(body: stock.MoveIn, me: Me) -> dict:
+    """Mal geldi, fire ya da sayim. Hareket yalniz eklenir."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await stock.move(conn, me.owner_id, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.put("/v1/stock/items")
+async def stock_item(body: stock.ItemIn, me: Me) -> dict:
+    """Kalem ayari: az kalan siniri ve tedarikcisi."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await stock.set_item(conn, me.owner_id, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/suppliers")
+async def supplier_add(body: stock.SupplierIn, me: Me) -> dict:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await stock.add_supplier(conn, me.owner_id, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.delete("/v1/suppliers/{supplier_id}")
+async def supplier_archive(supplier_id: UUID, me: Me) -> dict:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await stock.archive_supplier(conn, me.owner_id, supplier_id)
     except FlowError as e:
         raise _flow_error(e) from e
 

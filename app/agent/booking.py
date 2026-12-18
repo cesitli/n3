@@ -850,6 +850,9 @@ async def save(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, setup: Se
                 "UPDATE core.nodes SET name = %s, attributes = %s, city = %s, district = %s WHERE id = %s AND owner_id = %s",
                 (setup.business_name, Jsonb(attrs), setup.place.city, setup.place.district, live["id"], owner_id))
             lid = live["id"]
+            from app.stock import note_edit   # formdan elle degisen stok harekete yazilir (020)
+
+            await note_edit(conn, lid, ((live["attributes"] or {}).get("order") or {}).get("items"))
         else:
             cur = await conn.execute(
                 """INSERT INTO core.nodes (owner_id, kind, name, visibility, status, source, attributes, city, district)
