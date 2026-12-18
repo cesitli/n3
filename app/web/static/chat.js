@@ -480,7 +480,7 @@
       return;
     }
     if (id !== current) return;
-    slot.replaceChildren(...[interestsBox(m.interests), bookingPagesBox(m.booking_pages, id), suggestBox(m.suggestions, id, m.local),
+    slot.replaceChildren(...[interestsBox(m.interests), bookingPagesBox(m.booking_pages, id), suggestBox(m.suggestions, id, m.local, m.booking_pages),
       visibilityBox(m.visibility, d)].filter(Boolean));
   }
 
@@ -507,16 +507,20 @@
     ]);
   }
 
-  function suggestBox(list, intentId, local) {
+  function suggestBox(list, intentId, local, pages) {
     const head = el("h3", { text: "Platformda uygun kişiler" });
-    const rows = (list || []).map((x) => {
+    // Randevu sayfaları üstteki "Hemen randevu alabileceğin işletmeler" bloğunda zaten varsa tekrar gösterilmez
+    const shown = new Set((pages || []).map((p) => p.listing_id));
+    const rows = (list || []).filter((x) => !shown.has(x.listing_id)).map((x) => {
       const box = el("div", { class: "sugg" }, [
         el("span", { class: "rhead" }, [el("b", { text: x.title }),
           el("span", { class: "tag" + (x.match ? " shared" : ""), text: x.side === "supply" ? "Sunuyor" : "Arıyor" })]),
         el("span", { class: "muted small", text: [x.role_label, x.age_days ? x.age_days + " gün önce" : "bugün"].filter(Boolean).join(" · ") }),
         fieldList(x.fields),
       ]);
-      if (x.interested) box.append(el("span", { class: "muted small", text: "İlgilendiğini bildirdin." }));
+      if (x.booking) box.append(el("div", { class: "actions" }, [el("a", { class: "btn primary",
+        href: `/is/${x.listing_id}?talep=${intentId}`, text: "Randevu al" })]));
+      else if (x.interested) box.append(el("span", { class: "muted small", text: "İlgilendiğini bildirdin." }));
       else box.append(el("button", { type: "button", class: "btn", text: "İlgileniyorum", onclick: (ev) => {
         ev.target.remove(); box.append(interestForm(x, intentId, box));
       } }));

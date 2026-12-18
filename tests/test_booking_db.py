@@ -188,3 +188,25 @@ async def test_places_all_districts_neighborhoods_and_locate(client):  # noqa: F
     r = await cl.post("/v1/places/locate", json={"lat": 41.2867, "lon": 36.33})
     assert r.status_code == 200 and r.json()["place"]["district"] == "İlkadım"
     assert (await cl.post("/v1/places/locate", json={"lat": 48.1, "lon": 11.5})).status_code == 404
+
+
+async def test_booking_page_reaches_customer_in_other_district(client):  # noqa: F811
+    """Salon Canik'te, musteri talebi Atakum'da (ayni il): sayfa 'Randevu al' ile gelir; genel oneri listesinde
+    de randevu sayfasi olarak isaretlidir (Ilgileniyorum degil)."""
+    from tests.test_flow_db import _to_pick
+    cl = client
+    await _new_guest(cl)
+    r = await cl.post("/v1/chat", json={"message": "Kuaför salonum için randevu vereceğim"})
+    jid = r.json()["intent_id"]
+    setup = {**SETUP, "business_name": "Çeşitli kuaför",
+             "place": {"city": "Samsun", "district": "Canik", "neighborhood": "Hasköy"}}
+    r = await cl.post(f"/v1/jobs/{jid}/booking", json={"setup": setup, "publish": True, "accept_terms": True})
+    assert r.status_code == 200, r.text
+    lid = r.json()["listing_id"]
+    await _new_guest(cl)
+    cid = await _to_pick(cl, "Saçımı kestireceğim")
+    m = (await cl.get(f"/v1/jobs/{cid}/match")).json()
+    assert any(p["listing_id"] == lid for p in m["booking_pages"]), m["booking_pages"]
+    for x in m["suggestions"]:
+        if x["listing_id"] == lid:
+            assert x["booking"] is True
