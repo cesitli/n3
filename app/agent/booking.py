@@ -356,6 +356,78 @@ def catalog(current_type: str | None = None) -> list[dict]:
             for t in ts] + [{"key": OTHER_TYPE, "label": OTHER_LABEL, "services": []}]
 
 
+def role_type_guess(label: str) -> str:
+    """Rolun adindan tur (katalogdan, model cagrilmaz): tum turlerin business_words kokleri, en uzun kazanir.
+    "Meclis üyeliği" -> meclis_uyesi, "Muhtarlık" -> muhtar. Bulunamazsa 'diger'."""
+    t = f" {fold(label)} "
+    best, best_key = None, OTHER_TYPE
+    for st in current_catalog().types.values():
+        for stem in st.business_words:
+            if f" {stem}" in t:
+                score = (len(stem), -st.guess_rank)
+                if best is None or score > best:
+                    best, best_key = score, st.key
+    return best_key
+
+
+async def role_type(conn: AsyncConnection, owner_id: UUID, role: dict) -> str:
+    """Rol sayfasinin turu: once katalog; yoksa (ozel nitelikli olmayan rolde) model turu o anda kurar.
+    Kisisel rolde ve ozel nitelikli rolde model cagrilmaz."""
+    from app.agent.roles import PERSONAL
+
+    bt = role_type_guess(role.get("label") or "")
+    if bt == OTHER_TYPE and role.get("key") != PERSONAL and not role.get("sensitive"):
+        t = await build_type(conn, owner_id, None, f"{role.get('label')} sayfası", route=KIND, business=True)
+        bt = t.key if t else OTHER_TYPE
+    return bt
+
+
+def role_draft(place: dict | None, bt: str) -> dict:
+    """Rol sayfasinin bos formu: turun konulari/sunulanlari, turun yetenekleri (randevu yoksa yalniz mesaj)."""
+    t = get_type(bt)
+    d = defaults("", place, bt)
+    caps = ["booking", "quote"] if t and "booking" in t.capabilities else ["quote"]
+    return {**d, "business_name": "", "capabilities": caps}
+
+
+def page_types(current_type: str | None, *, role: bool) -> list[dict]:
+    """Formdaki tur onerileri. Isletme sayfasi: isletme listesi. Rol sayfasi: yalniz rolun turu ve alt turleri
+    (kuafor listesi rol sayfasinda cikmaz); tek tur varsa form tur sorusunu hic gostermez."""
+    if not role:
+        return catalog(current_type)
+    t = get_type(current_type)
+    if not t:
+        return []
+    kids = [x for x in current_catalog().types.values() if t.key in x.parents and x.offerings]
+    return [{"key": x.key, "label": x.label, "services": [{"name": n, "minutes": m} for n, m in x.offerings]}
+            for x in [t, *kids]] + [{"key": OTHER_TYPE, "label": OTHER_LABEL, "services": []}]
+
+
+def page_profile(role: bool, role_label: str | None, bt: str | None) -> dict:
+    """Formun sozleri: isletme sayfasi musteri ve hizmet konusur; rol sayfasi rolun diliyle (turun
+    'audience' adi varsa o: Vatandaslar, Uyeler...) ve konular/talepler uzerinden."""
+    t = get_type(bt)
+    if not role:
+        return {"role": False, "audience": "Müşterilerin",
+                "name_hint": "Sayfanın adı (örn: Selin Kuaför, Usta Tesisat)",
+                "booking_label": "Randevu alınsın", "quote_label": "Mesaj / teklif isteği bıraksın",
+                "offer_title": "Hizmetlerin ve ürünlerin",
+                "offer_help": "Sunduklarını işaretle; istersen fiyatını ve birimini yaz, seçenek ekle. Fiyatı yalnız sen belirlersin.",
+                "add_hint": "Listede yoksa hizmet ya da ürün yaz",
+                "hours_title": "Çalışma günleri ve saatleri", "place_label": "İşletmenin yeri",
+                "sub": "Birkaç seçim yeter. Müşterilerin sayfanda sunduklarını görür; saat seçip randevu ister ya da mesaj bırakır. Her isteği sen yanıtlarsın."}
+    who = (t.audience if t and t.audience else "Sayfana gelenler")
+    label = role_label or "rolün"
+    return {"role": True, "audience": who,
+            "name_hint": f"Sayfanın adı (örn: Ayşe Yılmaz · {label})"[:80],
+            "booking_label": "Görüşme randevusu isteyebilsin", "quote_label": "Mesaj / istek bırakabilsin",
+            "offer_title": "Konuların",
+            "offer_help": "Sana hangi konularda ulaşılsın? İşaretle ya da kendin ekle. Ücretli bir şey sunuyorsan fiyatını yalnız sen yazarsın.",
+            "add_hint": "Listede yoksa konu yaz",
+            "hours_title": "Görüşme günleri ve saatleri", "place_label": "Görev yerin / bölgen",
+            "sub": f"{label} sayfan. {who} konularını görür, sana mesaj ya da istek bırakır; istersen görüşme randevusu da açabilirsin. Her isteği sen yanıtlarsın."}
+
+
 # ---------------------------------------------------------------------------
 # Is (niyet) tarafi: isletme sahibinin "Randevu sayfasi" isi
 # ---------------------------------------------------------------------------
@@ -368,9 +440,10 @@ async def start(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
     if role is None:
         draft = defaults(text, place, await resolve_type(conn, owner_id, text))
     else:
-        draft = {**defaults("", place, OTHER_TYPE), "business_name": "", "capabilities": ["quote"]}
+        draft = role_draft(place, await role_type(conn, owner_id, role))
     cons = {"first_message": text, "route": KIND, "facts": {}, "answers": [], "round": 0,
-            "sensitive_flag": bool(r.get("sensitive")), "booking_draft": draft}
+            "sensitive_flag": bool(r.get("sensitive")), "booking_draft": draft,
+            **({"page": "role"} if role is not None else {})}
     cur = await conn.execute(
         """INSERT INTO core.intents (owner_id, role_edge_id, kind, state, phase, goal_summary, constraints, ttl_expires_at)
            VALUES (%s,%s,%s,'awaiting_user',%s,%s,%s,%s) RETURNING *""",
@@ -481,6 +554,16 @@ def share_url(listing_id: UUID | str) -> str:
     return f"{get_settings().public_base_url.rstrip('/')}/is/{listing_id}"
 
 
+def is_role_page(c: dict, role_name: str | None) -> bool:
+    """Rolun sayfasi mi (panelden "Sayfanı kur"), isletme sayfasi mi? Eski taslaklarda isaret yoktu:
+    "<rol> sayfası" ile acilan ve rolu Isletme olmayan is rol sayfasidir."""
+    from app.agent.roles import slugify
+
+    if c.get("page") == "role":
+        return True
+    return str(c.get("first_message", "")).endswith(" sayfası") and role_name != slugify("İşletme")
+
+
 async def owner_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict:
     from app.agent.match import received
 
@@ -490,17 +573,25 @@ async def owner_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> 
     c = r["constraints"] or {}
     live = await _live_listing(conn, owner_id, c)
     terms_ok = ((r["role_attrs"] or {}).get("booking_terms") or {}).get("v") == TERMS_VERSION
+    role_label = display(r["role_name"] or "personal", r["role_label"])
+    is_role = is_role_page(c, r["role_name"])
+    setup = c.get("booking") or c.get("booking_draft") or defaults(c.get("first_message", ""), None)
+    if is_role and not c.get("booking") and setup.get("business_type") == OTHER_TYPE and not setup.get("services"):
+        # eski rol taslagi (kuafor formuyla acilmisti): rolun turu katalogdan (model cagrilmaz)
+        setup = role_draft(setup.get("place"), role_type_guess(role_label))
+    bt = setup.get("business_type")
     return {
-        "setup": c.get("booking") or c.get("booking_draft") or defaults(c.get("first_message", ""), None),
+        "setup": setup,
         "saved": bool(c.get("booking")),
-        "catalog": catalog((c.get("booking") or c.get("booking_draft") or {}).get("business_type")), "days": DAY_NAMES, "minutes": list(MINUTES),
+        "profile": page_profile(is_role, role_label, bt),
+        "catalog": page_types(bt, role=is_role), "days": DAY_NAMES, "minutes": list(MINUTES),
         "units": list(UNITS),
         "published": live is not None,
         "url": share_url(live["id"]) if live else None,
         "listing_id": str(live["id"]) if live else None,
         "until": (live["attributes"] or {}).get("expires_at") if live else None,
         "terms_needed": not terms_ok, "terms": TERMS,
-        "role_label": display(r["role_name"] or "personal", r["role_label"]),
+        "role_label": role_label,
         "link_only": bool(r["role_sensitive"]),   # ozel nitelikli rol: yalniz baglantiyla, eslesmede yok
         "requests": await business_bookings(conn, owner_id, UUID(str(live["id"])) if live else None)
         if live or c.get("listing_id") else [],
@@ -572,10 +663,11 @@ def _listing_attrs(setup: Setup, r: dict, live: dict | None) -> dict:
     p = setup.place
     where = " / ".join(x for x in (p.district, p.neighborhood) if x)
     hours = f"{setup.open}-{setup.close}" + (f" (ara {setup.break_.from_}-{setup.break_.to})" if setup.break_ else "")
+    booking = "booking" in setup.capabilities
     fields = [
         {"label": "Sunduklarım", "value": ", ".join(s.name for s in setup.services)[:200]},
-        {"label": "Çalışma günleri", "value": days_text(setup.days)},
-        {"label": "Saatler", "value": hours},
+        *([{"label": "Çalışma günleri", "value": days_text(setup.days)}, {"label": "Saatler", "value": hours}]
+          if booking else []),
         {"label": "Konum", "value": f"{p.city} / {where}" if where else p.city},
     ]
     return {
@@ -588,8 +680,10 @@ def _listing_attrs(setup: Setup, r: dict, live: dict | None) -> dict:
         "capabilities": setup.capabilities, "role_ref": role_ref(r["role_edge_id"]),
         **({"intro": setup.intro} if setup.intro else {}),
         **({"unlisted": True} if r["role_sensitive"] else {}),
-        "hours": {"days": setup.days, "open": setup.open, "close": setup.close,
-                  **({"break": {"from": setup.break_.from_, "to": setup.break_.to}} if setup.break_ else {})},
+        # Saatler yalniz randevu aciksa sayfada gorunur (mesaj/istek sayfasinda calisma saati sorulmaz)
+        **({"hours": {"days": setup.days, "open": setup.open, "close": setup.close,
+                      **({"break": {"from": setup.break_.from_, "to": setup.break_.to}} if setup.break_ else {})}}
+           if booking else {}),
         **({"booking": b} if (b := setup.booking_config()) else {}),
     }
 

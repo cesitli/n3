@@ -141,7 +141,7 @@ Kurulum (depo klasöründen, 006'dan sonra bir kez; tekrar çalıştırılabilir
 ```bash
 cd /home/cesitliilanlar.com/n3
 sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/009_types.sql && sudo systemctl restart n3
-journalctl -u n3 -n 50 | grep katalog      # "katalog: db (46 tür, 10 işletme türü)" görünmeli
+journalctl -u n3 -n 50 | grep katalog      # "katalog: db (50 tür, 10 işletme türü)" görünmeli
 ```
 Bakım:
 ```bash

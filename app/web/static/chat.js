@@ -1083,28 +1083,37 @@
     const cat = {};
     for (const c of v.catalog || []) cat[c.key] = c;
     const MIN = v.minutes || [15, 30, 45, 60, 90, 120];
+    // Formun sözleri sayfa türüne göre sunucudan gelir (işletme: müşteri/hizmet; rol: rolün dili ve konuları)
+    const P = Object.assign({ audience: "Müşterilerin", name_hint: "Sayfanın adı", booking_label: "Randevu alınsın",
+      quote_label: "Mesaj / teklif isteği bıraksın", offer_title: "Sundukların",
+      offer_help: "İşaretle; istersen fiyatını ve birimini yaz, seçenek ekle. Fiyatı yalnız sen belirlersin.",
+      add_hint: "Listede yoksa yaz", hours_title: "Çalışma günleri ve saatleri", place_label: "Yer",
+      sub: "Birkaç seçim yeter. Her isteği sen yanıtlarsın." }, v.profile || {});
     const form = el("div", { class: "card bk-form" }, [
       el("h3", { text: (v.published ? "Sayfanı düzenle" : "Sayfanı kuralım") + (v.role_label ? ` · ${v.role_label}` : "") }),
-      el("p", { class: "sub", text: "Birkaç seçim yeter. Sayfana gelen kişi sundukların ya da ilgilendiğin konuları görür; istersen saat seçip randevu ister, istersen mesaj ya da teklif isteği bırakır. Her isteği sen yanıtlarsın." }),
+      el("p", { class: "sub", text: P.sub }),
       v.link_only ? el("p", { class: "say small", text: "Bu rol özel nitelikli. Sayfan yalnız paylaştığın bağlantıyla açılır; platformda aramada ve eşleşmede çıkmaz." }) : null,
     ].filter(Boolean));
 
     // 1) İşletme
-    const name = el("input", { type: "text", maxlength: 80, placeholder: "Sayfanın adı (örn: Selin Kuaför, Ayşe Yılmaz · Meclis Üyesi)", "aria-label": "Sayfanın adı", value: s.business_name || "" });
+    const name = el("input", { type: "text", maxlength: 80, placeholder: P.name_hint, "aria-label": "Sayfanın adı", value: s.business_name || "" });
     const intro = el("textarea", { maxlength: 300, rows: 2, placeholder: "Kısa tanıtım (isteğe bağlı)", "aria-label": "Kısa tanıtım" });
     intro.value = s.intro || "";
     let type = cat[s.business_type] ? s.business_type : "diger";
     const typeChips = chips((v.catalog || []).map((c) => ({ id: c.key, label: c.label })), false, type, null, () => {
       type = typeChips.get() || "diger"; paintServices(true);
     });
-    form.append(sec("Sayfa", null, [name, intro, el("span", { class: "help", text: "Tür (isteğe bağlı)" }), typeChips.node]));
+    // Tür sorusu yalnız gerçekten seçenek varsa (rol sayfasında yalnız rolün türü ve alt türleri gelir)
+    const realTypes = (v.catalog || []).filter((c) => c.key !== "diger");
+    form.append(sec("Sayfa", null, [name, intro,
+      ...(realTypes.length > 1 ? [el("span", { class: "help", text: "Tür (isteğe bağlı)" }), typeChips.node] : [])]));
 
     // 2) Sayfada neler olsun: randevu ve/veya teklif isteği
     const UNITS = v.units || ["dk", "saat", "gün", "adet", "kişi", "m²", "kg", "sefer", "paket"];
-    const capChips = chips([{ id: "booking", label: "Randevu alınsın" }, { id: "quote", label: "Mesaj / teklif isteği bıraksın" }], true,
+    const capChips = chips([{ id: "booking", label: P.booking_label }, { id: "quote", label: P.quote_label }], true,
       s.capabilities || ["booking"], null, () => paintCaps());
     const hasBooking = () => capChips.get().includes("booking");
-    form.append(sec("Müşterilerin ne yapabilsin?", "İkisini birden açabilirsin.", [capChips.node]));
+    form.append(sec(`${P.audience} ne yapabilsin?`, "İkisini birden açabilirsin.", [capChips.node]));
 
     // 3) Sunduklarım: hizmet ya da ürün; birim, isteğe bağlı fiyat, seçenekler (varyant), randevu için süre
     const chosen = new Map((s.services || []).map((x) => [x.name, { minutes: x.minutes ?? null, unit: x.unit || null,
@@ -1154,11 +1163,17 @@
         row.classList.toggle("on", cb.checked);
         dur.disabled = price.disabled = unit.disabled = addVar.disabled = !cb.checked;
         dur.hidden = !hasBooking();
-        vars.hidden = addVar.hidden = !cb.checked;
+        vars.hidden = addVar.hidden = !cb.checked || !priced;
+        priceBox.hidden = !priced;
+        showPrice.hidden = priced || !cb.checked;
       };
       cb.addEventListener("change", sync); dur.addEventListener("change", sync); price.addEventListener("input", sync); unit.addEventListener("change", sync);
+      // Rol sayfasında konular çoğunlukla ücretsizdir: fiyat ve seçenek ancak istenirse açılır
+      const priceBox = el("span", { class: "price" }, [price, el("span", { class: "unit", text: "TL" }), unit]);
+      let priced = !P.role || (st && (st.price_try != null || st.unit || (st.variants || []).length));
+      const showPrice = el("button", { type: "button", class: "chip esc small", text: "+ Fiyat / seçenek", onclick: () => { priced = true; sync(); } });
       const row = el("div", { class: "svc-row" }, [el("label", { class: "check svc-name" }, [cb, el("span", { text: nameText })]), dur,
-        el("span", { class: "price" }, [price, el("span", { class: "unit", text: "TL" }), unit]), vars, addVar]);
+        priceBox, showPrice, vars, addVar]);
       paintVars(); sync();
       return row;
     }
@@ -1167,14 +1182,14 @@
       const base = (cat[type] || {}).services || [];
       list.replaceChildren(...base.map((c) => svcRow(c.name, c.minutes)), ...[...custom].map((n) => svcRow(n, (chosen.get(n) || {}).minutes || 30)));
     }
-    const newName = el("input", { type: "text", maxlength: 40, placeholder: "Listede yoksa hizmet, ürün ya da konu yaz", "aria-label": "Yeni hizmet veya ürün" });
+    const newName = el("input", { type: "text", maxlength: 40, placeholder: P.add_hint, "aria-label": P.add_hint });
     const add = el("button", { type: "button", class: "chip", text: "+ Ekle", onclick: () => {
       const n = newName.value.trim().replace(/\s+/g, " ");
       if (n.length < 2) return;
       custom.add(n); chosen.set(n, { minutes: hasBooking() ? 30 : null, unit: null, price_try: null, variants: [] }); newName.value = ""; paintServices(false);
     } });
     paintServices(false);
-    form.append(sec("Sundukların ya da konuların", "Hizmet, ürün ya da ilgilendiğin konuları işaretle; istersen fiyatını ve birimini yaz, seçenek ekle. Fiyatı yalnız sen belirlersin.",
+    form.append(sec(P.offer_title, P.offer_help,
       [list, el("div", { class: "row add-svc" }, [newName, add])]));
 
     // 4) Çalışma günleri ve saatleri
@@ -1190,11 +1205,12 @@
     const breakRow = el("div", { class: "row" }, [b0, el("span", { class: "unit", text: "–" }), b1]);
     const syncBreak = () => { breakRow.hidden = !hasBreak.checked; };
     hasBreak.addEventListener("change", syncBreak); syncBreak();
-    form.append(sec("Çalışma günleri ve saatleri", null, [
+    const hoursSec = sec(P.hours_title, null, [
       dayChips.node, el("div", { class: "chips" }, [quick("Hafta içi", [1, 2, 3, 4, 5]), quick("Pzt–Cmt", [1, 2, 3, 4, 5, 6]), quick("Her gün", [1, 2, 3, 4, 5, 6, 7])]),
       el("div", { class: "row" }, [el("span", { class: "unit", text: "Açılış" }), open, el("span", { class: "unit", text: "Kapanış" }), close]),
       el("label", { class: "check small" }, [hasBreak, document.createTextNode(" Öğle arası var")]), breakRow,
-    ]));
+    ]);
+    form.append(hoursSec);
 
     // 5) Randevu ayarları (yalnız randevu açıkken)
     const step = chips([15, 30, 60].map((m) => ({ id: String(m), label: m + " dk" })), false, String(s.step || 30), null);
@@ -1208,20 +1224,21 @@
       false, String(s.min_notice ?? 60), null);
     const bookingSec = sec("Randevu ayarları", null, [
       el("span", { class: "help", text: "Saatler kaç dakikada bir başlasın?" }), step.node,
-      el("span", { class: "help", text: "Aynı saatte kaç müşteriye bakabilirsin? (çalışan / koltuk sayısı)" }),
+      el("span", { class: "help", text: P.role ? "Aynı saatte kaç kişiyle görüşebilirsin?" : "Aynı saatte kaç müşteriye bakabilirsin? (çalışan / koltuk sayısı)" }),
       el("div", { class: "stepper" }, [capBtn("−", -1), capVal, capBtn("+", 1)]),
       el("span", { class: "help", text: "Kaç gün ilerisine randevu alınabilsin?" }), horizon.node,
       el("span", { class: "help", text: "En geç ne kadar önce randevu alınsın?" }), notice.node,
     ]);
     form.append(bookingSec);
+    // Saatler yalnız randevu açıkken sorulur; mesaj/istek sayfasında çalışma saati gerekmez
     function paintCaps() {
-      bookingSec.hidden = !hasBooking();
+      bookingSec.hidden = hoursSec.hidden = !hasBooking();
       paintServices(false);
     }
-    bookingSec.hidden = !hasBooking();
+    bookingSec.hidden = hoursSec.hidden = !hasBooking();
 
     // 6) Konum
-    const pf = placeFields(s.place || null, { label: "İşletmenin yeri", requireDistrict: true });
+    const pf = placeFields(s.place || null, { label: P.place_label, requireDistrict: true });
     form.append(sec("Konum", "Açık adres sorulmaz. İl, ilçe ve mahalle sayfanda görünür.", [...pf.nodes,
       v.area_source ? el("span", { class: "help", text: v.area_source }) : null]));
 
@@ -1242,7 +1259,7 @@
           ...(x.price_try != null ? { price_try: x.price_try } : {}),
           ...(x.variants.filter((y) => y.name).length ? { variants: x.variants.filter((y) => y.name).map((y) => ({ name: y.name,
             ...(hasBooking() && y.minutes ? { minutes: y.minutes } : {}), ...(y.price_try != null ? { price_try: y.price_try } : {}) })) } : {}) })),
-        days: dayChips.get().map(Number), open: open.value, close: close.value,
+        days: dayChips.get().length ? dayChips.get().map(Number) : [1, 2, 3, 4, 5, 6], ...(close.value > open.value ? { open: open.value, close: close.value } : { open: "09:00", close: "19:00" }),
         break: hasBreak.checked ? { from: b0.value, to: b1.value } : null,
         step: Number(step.get() || 30), capacity: cap, horizon_days: Number(horizon.get() || 14), min_notice: Number(notice.get() ?? 60),
         place: { city: p.city, district: p.district, ...(p.neighborhood ? { neighborhood: p.neighborhood } : {}) },
@@ -1254,8 +1271,8 @@
       if (x.capabilities.includes("booking") && !x.services.some((y) => y.minutes || (y.variants || []).some((z) => z.minutes)))
         return "Randevu için en az bir hizmetin süresini seç.";
       if (!x.services.length) return "En az bir hizmet, ürün ya da konu seç.";
-      if (!x.days.length) return "En az bir çalışma günü seç.";
-      if (x.close <= x.open) return "Kapanış saati açılıştan sonra olmalı.";
+      if (x.capabilities.includes("booking") && !x.days.length) return "En az bir gün seç.";
+      if (x.capabilities.includes("booking") && x.close <= x.open) return "Kapanış saati açılıştan sonra olmalı.";
       if (!x.place.city || !x.place.district) return "İl ve ilçe seç.";
       return null;
     };
