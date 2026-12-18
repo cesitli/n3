@@ -109,15 +109,15 @@
 
   /* ---------- Sol şerit: roller ve o roldeki açık işler (Claude/ChatGPT'deki proje listesi gibi) ---------- */
   const KEY_RAIL = "n3_rail_off";
-  const ACCENTS = ["#FFB547", "#B9A2FF", "#6CC3FF", "#FF8F70", "#7EE2A8", "#F7A8D8"];
+  const ACCENTS = ["#D08A2E", "#8B6FD6", "#3B8FCF", "#D4664A", "#2F9E6B", "#C45C9E"];
   function accentFor(role) {
     const r = (role || "Kişisel").trim();
-    if (r === "Kişisel") return "#C6F432";
+    if (r === "Kişisel") return "#7A9A2E";
     let h = 0;
     for (const ch of r) h = (h * 31 + ch.codePointAt(0)) >>> 0;
     return ACCENTS[h % ACCENTS.length];
   }
-  function setAccent(role) { document.documentElement.style.setProperty("--brand", accentFor(role)); }
+  function setAccent(role) { document.documentElement.style.setProperty("--accent", accentFor(role)); }
 
   function railOpen(on) {
     document.body.classList.toggle("rail-open", on);
@@ -1206,6 +1206,47 @@
     if (id !== current) return;
     slot.replaceChildren(...[interestsBox(m.interests), bookingPagesBox(m.booking_pages, id), suggestBox(m.suggestions, id, m.local, m.booking_pages),
       visibilityBox(m.visibility, d)].filter(Boolean));
+    const ip = inlinePick(m, d);
+    if (ip) $("now").prepend(ip);
+  }
+
+  /* Panodaki seçimler sohbette de: öneriye dokun, ayrıntısı ve "İlgileniyorum" burada açılır */
+  function inlinePick(m, d) {
+    const list = (m.suggestions || []).filter((x) => !x.interested).slice(0, 6);
+    const pub = m.visibility && !m.visibility.on && !m.visibility.blocked;
+    if (!list.length && !pub && !d.quotes) return null;
+    const detail = el("div", { class: "ip-detail" });
+    const chipsRow = el("div", { class: "chips" });
+    const pickOne = (btn, node) => {
+      const was = btn.classList.contains("on");
+      chipsRow.querySelectorAll(".chip").forEach((c) => { c.classList.remove("on"); c.setAttribute("aria-pressed", "false"); });
+      detail.replaceChildren();
+      if (was) return;
+      btn.classList.add("on"); btn.setAttribute("aria-pressed", "true");
+      detail.append(node());
+    };
+    for (const x of list) {
+      const b = el("button", { type: "button", class: "chip", "aria-pressed": "false", text: x.title });
+      b.addEventListener("click", () => {
+        if (x.booking || x.business) { go(`/is/${x.listing_id}?talep=${d.intent_id}`); return; }
+        pickOne(b, () => {
+          const box = el("div", { class: "sugg" }, [
+            el("span", { class: "rhead" }, [el("b", { text: x.title }), el("span", { class: "tag", text: x.side === "supply" ? "Sunuyor" : "Arıyor" })]),
+            el("span", { class: "muted small", text: [x.role_label, x.age_days ? x.age_days + " gün önce" : "bugün"].filter(Boolean).join(" · ") }),
+            fieldList(x.fields)]);
+          box.append(interestForm(x, d.intent_id, box));
+          return box;
+        });
+      });
+      chipsRow.append(b);
+    }
+    if (d.quotes) chipsRow.append(el("button", { type: "button", class: "chip", text: "Teklifleri karşılaştır", onclick: () => showQuotes(d.intent_id) }));
+    if (pub) chipsRow.append(el("button", { type: "button", class: "chip", text: "İlan olarak yayınla", onclick: (ev) => {
+      pickOne(ev.currentTarget, () => visibilityBox(m.visibility, d));
+    } }));
+    const say1 = list.length ? `Platformda bu işle ilgili ${list.length} kayıt var. Birine dokun, ayrıntısı burada açılsın.`
+      : d.quotes ? "Teklifler hazır. İstersen yan yana koyayım." : "İstersen bu işi ilan olarak da yayınlayabilirim.";
+    return el("div", { class: "inline-pick" }, [el("div", { class: "msg ai", text: say1 }), chipsRow, detail]);
   }
 
   function fieldList(fields) {
