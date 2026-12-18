@@ -123,3 +123,62 @@ async def test_l2_works_after_verification(client):
     assert (await cl.post("/v1/phone/verify", json={"code": _code(cl.sms)})).json()["status"] == "linked"
     r = await cl.post(f"/v1/intents/{body['intent_id']}/providers", json=req)
     assert r.status_code == 200, r.text
+
+
+async def _intent(cl, text="Evimi boyatmak istiyorum"):
+    r = await cl.post("/v1/chat", json={"message": text})
+    assert r.status_code == 200, r.text
+    return r.json()["intent_id"]
+
+
+async def _job_ids(cl):
+    r = await cl.get("/v1/jobs")
+    assert r.status_code == 200, r.text
+    return {j["intent_id"] for j in r.json()["jobs"]}
+
+
+async def test_switch_carries_guest_work(client):
+    cl = client
+    num = _phone()
+    await _guest(cl)
+    own = await _intent(cl, "Klimam soğutmuyor")
+    own_salon = await _intent(cl, "Kuaför salonum için randevu vereceğim")
+    await cl.post("/v1/phone/start", json={"phone": num})
+    assert (await cl.post("/v1/phone/verify", json={"code": _code(cl.sms)})).json()["status"] == "linked"
+
+    # baska cihaz: misafirken is acar, sonra ayni numarayla girer ve islerini tasir
+    await _guest(cl)
+    carried = await _intent(cl)
+    salon = await _intent(cl, "Berber dükkanım için randevu vereceğim")  # isletme rolu: iki hesapta da var
+    detail_before = (await cl.get(f"/v1/jobs/{carried}")).json()
+    await cl.post("/v1/phone/start", json={"phone": num})
+    assert (await cl.post("/v1/phone/verify", json={"code": _code(cl.sms)})).json()["status"] == "exists"
+    r = await cl.post("/v1/phone/switch", json={"merge": True})
+    assert r.status_code == 200, r.text
+    assert r.json()["merged"]["merged"] is True and r.json()["merged"]["intents"] >= 1
+    ids = await _job_ids(cl)
+    assert {own, carried} <= ids
+    assert (await cl.get(f"/v1/jobs/{salon}")).status_code == 200
+    assert (await cl.get(f"/v1/jobs/{own_salon}")).status_code == 200
+    # tasinan isin karti ve gecmisi ayni
+    detail_after = (await cl.get(f"/v1/jobs/{carried}")).json()
+    assert detail_after.get("title") == detail_before.get("title")
+    # tasinan is hesabin kendi rol kenarina bagli; panel calisir
+    me = await _me(cl)
+    assert me["verified"] is True and len([r for r in me["roles"] if r.get("active")]) >= 1
+
+
+async def test_switch_without_merge_leaves_guest_work(client):
+    cl = client
+    num = _phone()
+    await _guest(cl)
+    await cl.post("/v1/phone/start", json={"phone": num})
+    await cl.post("/v1/phone/verify", json={"code": _code(cl.sms)})
+
+    await _guest(cl)
+    left = await _intent(cl)
+    await cl.post("/v1/phone/start", json={"phone": num})
+    await cl.post("/v1/phone/verify", json={"code": _code(cl.sms)})
+    r = await cl.post("/v1/phone/switch", json={"merge": False})
+    assert r.status_code == 200 and r.json()["merged"] is None
+    assert left not in await _job_ids(cl)

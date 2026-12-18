@@ -126,15 +126,20 @@ async def phone_verify(body: PhoneVerifyIn, request: Request, response: Response
     return r
 
 
+class PhoneSwitchIn(_In):
+    merge: bool = True  # bu tarayicidaki misafir islerini o hesaba tasi
+
+
 @router.post("/v1/phone/switch")
-async def phone_switch(request: Request, response: Response, me: Me) -> dict:
-    """Kullanicinin onayiyla numaranin kayitli oldugu hesaba gecer. Bu tarayicidaki misafir isleri tasinmaz."""
+async def phone_switch(request: Request, response: Response, me: Me, body: PhoneSwitchIn | None = None) -> dict:
+    """Kullanicinin onayiyla numaranin kayitli oldugu hesaba gecer; merge=true ise misafir islerini de tasir."""
     try:
-        token = await otp.switch(me.owner_id, request.cookies.get(get_settings().session_cookie))
+        token, merged = await otp.switch(me.owner_id, request.cookies.get(get_settings().session_cookie),
+                                         merge=body.merge if body else True)
     except otp.PhoneError as e:
         raise _phone_error(e) from e
     _session_cookie(response, token)
-    return {"ok": True, "status": "switched"}
+    return {"ok": True, "status": "switched", "merged": merged}
 
 
 # --- Sohbet -> niyet -> kart --------------------------------------------------

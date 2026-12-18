@@ -12,6 +12,7 @@ Sohbet-öncelikli, dinamik, LLM destekli platform. PostgreSQL 18 + pgvector, Pyt
 - `db/migrations/005_bookings.sql`: işletme randevu sayfası ve randevu istekleri (çifte randevuyu çekirdek engeller). 003'ü ister.
 - `db/migrations/006_catalog.sql`: platform kataloğu (iş türleri, işletme türleri ve hazır hizmet listeleri, yol metinleri) veritabanında; tohum `db/seed/catalog.json`.
 - `db/migrations/007_phone_verify.sql`: telefon doğrulaması (SMS kodu) ile numarayı hesaba bağlama. 001'i ister.
+- `db/migrations/008_merge_guest.sql`: kayıtlı numarayla başka cihazdan girilince misafir işlerini hesaba taşıma. 007'yi ister.
 - `db/places/load_overture.sql`: `python -m app.places.etl` çıktısını yükler (güncelle / arşivle)
 - `db/roles/create_api_login.sql`: uygulamanın bağlanacağı `n3_api` giriş rolü
 - `app/` : Dilim 1 API iskeleti (aşağıda)
@@ -39,7 +40,7 @@ Durum: şema PG18.7 + pgvector üzerinde 8/8 duman testi geçti. Dilim 1 API isk
 | `POST /v1/session/guest` | Misafir oturumu. Gövde: `{"privacy_notice_ack": true, "notice_version": "v1"}`. httpOnly çerez döner. |
 | `POST /v1/phone/start` | `{"phone": "05xx..."}` → SMS ile 6 haneli kod (yalnız +90 cep; IP, numara, hesap başına sınırlı) |
 | `POST /v1/phone/verify` | `{"code": "123456"}` → `status: linked` (hesap doğrulandı, oturum 180 gün) veya `exists` (numara başka hesapta) |
-| `POST /v1/phone/switch` | `exists` sonrası kullanıcı onayıyla o hesaba geçer; bu tarayıcıdaki misafir işleri taşınmaz |
+| `POST /v1/phone/switch` | `exists` sonrası kullanıcı onayıyla o hesaba geçer. `{"merge": true}` (varsayılan) bu tarayıcıdaki misafir işlerini (talepler, geçmiş, hafıza, teklif bağlantıları, randevular) o hesaba taşır |
 | `POST /v1/chat` | `{"message": "...", "intent_id": null}` → `{reply, card, suggestions, intent_id}`. Süren talebin `intent_id`'si verilirse mesaj o talebe ek bilgi olur. |
 | `POST /v1/cards/answer` | Kart cevabı → `{reply, card}`: sonraki soru, özet, sonra kişi seçimi |
 | `POST /v1/intents/{id}/providers` | Rehberden seçilen kişiler (`contacts`) ve/veya listeden seçilen yerel işletmeler (`places`, düğüm kimlikleri), toplam en çok 5 → her biri için `wa.me` bağlantısı; sabit hatlı işletmede `tel` + kopyalanacak `link` (göndermeyi kullanıcı yapar) |
@@ -154,6 +155,7 @@ L2 adımlar (teklif bağlantısı, randevu isteği) doğrulanmış telefon ister
 adımda `403` + `X-N3-Need: phone` alır; sayfa doğrulama penceresini açar, kod doğrulanınca isteği kendisi yineler.
 ```bash
 sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/007_phone_verify.sql
+sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/008_merge_guest.sql
 # .env: önce deneme  ->  N3_SMS_PROVIDER=console   (kod: journalctl -u n3 -f | grep n3.sms)
 #       sonra canlı   ->  N3_SMS_PROVIDER=netgsm, N3_NETGSM_USERCODE/PASSWORD/MSGHEADER, N3_DEV_ALLOW_UNVERIFIED_L2=false
 sudo systemctl restart n3
@@ -185,14 +187,17 @@ sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/004_places.sql
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/005_bookings.sql
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/006_catalog.sql
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/007_phone_verify.sql
+sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/008_merge_guest.sql
 N3_TEST_ADMIN_URL='postgresql://postgres@/n3_test?host=/var/run/postgresql&port=5436' pytest tests
 ```
 Not: uçtan uca test `postgres` kullanıcısıyla bağlanır; bu yüzden komutu `sudo -u postgres` ile ya da `postgres` rolüne şifre vererek çalıştırın.
 
 ## Bilinçli eksikler (sonraki adımlar)
 
-- Telefon doğrulaması var (`N3_SMS_PROVIDER`). Numara başka bir hesaba aitse kullanıcı onayıyla o hesaba geçilir ama
-  bu tarayıcıdaki misafir işleri o hesaba **taşınmaz** (birleştirme, Anayasa 15.5, sonraki iş). Numaranın şifreli kopyası
+- Telefon doğrulaması var (`N3_SMS_PROVIDER`). Numara başka bir hesaba aitse kullanıcı onayıyla o hesaba geçilir;
+  misafir işleri kimlikleri değişmeden taşınır (`008`). Bunun için olay günlüğünde (`events`) yalnız `owner_id`
+  değişir: eklenebilir-tablo kuralının tek bilinçli istisnasıdır ve yalnız `n3_admin` sahipli birleştirme
+  fonksiyonu yapabilir. Model çağrı kayıtları (`llm_calls`) misafirde kalır. Numaranın şifreli kopyası
   (`identities.value_enc`) tutulmuyor; yalnız HMAC var. Numara değiştirme ve hesap kurtarma (15.4) yok. OTP hız sınırının
   IP ve numara kısmı süreç içi (tek işçi); hesap başına günlük sınır veritabanında.
 - Çok turlu sohbet var (en çok 4 tur); reçeteler (Anayasa 16.2) sonra.

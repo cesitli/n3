@@ -246,17 +246,18 @@
       }
 
       function askSwitch() {
+        const carry = el("input", { type: "checkbox", checked: true });
         const yes = el("button", { type: "button", class: "btn primary", text: "O hesaba geç", onclick: async () => {
           yes.disabled = true;
           try {
-            await api("POST", "/v1/phone/switch", {}, true);
+            await api("POST", "/v1/phone/switch", { merge: carry.checked }, true);
             wrap.remove(); phoneOpen = null; resolve(true);
             location.reload();  // başka hesap: ekran o hesabın işleriyle yeniden açılır
           } catch (e) { err(e.message); yes.disabled = false; }
         } });
         body.replaceChildren(
           el("p", { class: "small", text: "Bu numara daha önce kaydedilmiş bir hesaba ait. O hesaba geçebilirsin." }),
-          el("p", { class: "muted small", text: "Bu tarayıcıda misafir olarak açtığın işler o hesaba taşınmaz; burada kalır." }),
+          el("label", { class: "check small" }, [carry, document.createTextNode(" Bu tarayıcıda misafir olarak açtığım işleri de o hesaba taşı")]),
           yes);
         msg.replaceChildren();
       }
