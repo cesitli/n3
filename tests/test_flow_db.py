@@ -492,6 +492,8 @@ async def test_fallback_card_is_replaced_when_model_returns(client):
     intent_id, old = r.json()["intent_id"], r.json()["card"]
     assert old["provenance"]["source"] == "fallback"
 
+    assert old["prefill"] == {"category": "get_service"}  # model yokken bile on secim mesajdan
+
     llm.set_provider(Back())
     d = (await cl.get(f"/v1/jobs/{intent_id}")).json()
     assert d["card"] is None and d["card_stale"] is True
@@ -499,4 +501,38 @@ async def test_fallback_card_is_replaced_when_model_returns(client):
     assert r.status_code == 200, r.text
     new = r.json()["card"]
     assert new["provenance"]["source"] != "fallback" and new["card_id"] != old["card_id"]
+    llm.set_provider(None)
+
+
+async def test_repeated_message_renews_stale_card(client):
+    """Ayni istek tekrar yazilinca bayat (yedek) kart sunucuda yenilenir; sayfa eski surumde olsa da kart gelir."""
+    from app.llm import client as llm
+    from app.llm.base import LLMError
+    from app.llm.fake import FakeProvider
+
+    class Broken:
+        name, tier = "broken", 3
+
+        async def complete_json(self, system, user, *, purpose):
+            raise LLMError("broken: HTTP 503")
+
+    class Back(FakeProvider):
+        name = "back"
+
+    llm.set_provider(Broken())
+    cl = await _guest(client)
+    r = await cl.post("/v1/chat", json={"message": "Mutfağı boyatmak istiyorum"})
+    intent_id = r.json()["intent_id"]
+    assert r.json()["card"]["provenance"]["source"] == "fallback"
+
+    llm.set_provider(Back())
+    r = await cl.post("/v1/chat", json={"message": "Mutfağı boyatmak istiyorum"})
+    body = r.json()
+    assert body["intent_id"] == intent_id and body["card"]["provenance"]["source"] != "fallback"
+    d = (await cl.get(f"/v1/jobs/{intent_id}")).json()
+    assert d["card"]["card_id"] == body["card"]["card_id"]
+
+    # kart tazeyken tekrar yazmak karti degistirmez; sayfa bekleyen karti is kartindan gosterir
+    r = await cl.post("/v1/chat", json={"message": "Mutfağı boyatmak istiyorum"})
+    assert r.json()["card"] is None
     llm.set_provider(None)
