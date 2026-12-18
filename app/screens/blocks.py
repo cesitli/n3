@@ -1,0 +1,149 @@
+"""Blok katalogu ve ekran zarfi (ScreenEnvelope).
+
+Bloklari model degil cekirdek kurar; yine de her zarf burada dogrulanir: katalog disi tip, fazla alan,
+uzun metin, HTML/betik reddedilir. Tarayici bilmedigi bir tipi cizmez.
+"""
+from __future__ import annotations
+
+from typing import Annotated, Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from app.cards.schema import _check_text
+
+SCREEN_VERSION = "1"
+MAX_BLOCKS = 24
+
+Short = Annotated[str, Field(max_length=200)]
+Long = Annotated[str, Field(max_length=1000)]
+
+
+class _B(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: Annotated[str, Field(pattern=r"^[a-z0-9_]{1,40}$")]
+    title: Short | None = None
+    emphasis: Literal["primary", "normal", "quiet"] = "normal"
+
+    @field_validator("title")
+    @classmethod
+    def _t(cls, v: str | None) -> str | None:
+        if v is not None:
+            _check_text(v)
+        return v
+
+
+class Header(_B):
+    """Ekranin basligi: ad, alt satir (tur, yer), kucuk not."""
+    type: Literal["header"]
+    text: Short
+    subtitle: Short | None = None
+    meta: Short | None = None
+
+
+class Rating(_B):
+    """Dogrulanmis yorumlarin ozeti (yildiz)."""
+    type: Literal["rating"]
+    avg: Annotated[float, Field(ge=1, le=5)]
+    count: Annotated[int, Field(ge=1)]
+
+
+class Text(_B):
+    type: Literal["text"]
+    text: Long
+
+
+class Fact(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    k: Short
+    v: Long
+
+
+class Facts(_B):
+    """Anahtar-deger listesi (calisma gunleri, saatler, konum, ilan alanlari)."""
+    type: Literal["facts"]
+    rows: Annotated[list[Fact], Field(max_length=20)]
+
+
+class Offerings(_B):
+    """Sunulanlar: ad, sure, fiyat ve birimi, secenekler (fiyati yalniz isletme yazar)."""
+    type: Literal["offerings"]
+    items: Annotated[list[dict[str, Any]], Field(max_length=60)]
+
+
+class Notice(_B):
+    type: Literal["notice"]
+    text: Long
+
+
+class Link(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    href: Annotated[str, Field(pattern=r"^/[A-Za-z0-9/_\-?=&%.]*$", max_length=200)]   # yalniz site ici
+    label: Short
+    sub: Short | None = None
+
+
+class Links(_B):
+    """Site ici baglanti listesi (ayni rolun diger kayitlari...)."""
+    type: Literal["links"]
+    items: Annotated[list[Link], Field(max_length=20)]
+
+
+class Action(_B):
+    """Tek dugme ya da baglanti (site ici)."""
+    type: Literal["action"]
+    label: Short
+    href: Annotated[str, Field(pattern=r"^/[A-Za-z0-9/_\-?=&%.]*$", max_length=200)]
+
+
+class Booking(_B):
+    """Saat secip randevu isteme (hizmet -> kisi -> gun/saat -> bilgiler). data: booking.public_booking."""
+    type: Literal["booking"]
+    data: dict[str, Any]
+
+
+class Rental(_B):
+    """Gun araligiyla kiralama. data: booking.public_rental."""
+    type: Literal["rental"]
+    data: dict[str, Any]
+
+
+class Order(_B):
+    """Adetle siparis. data: orders.public_order."""
+    type: Literal["order"]
+    data: dict[str, Any]
+
+
+class Message(_B):
+    """Not ve numara birakip mesaj/teklif/ilgi istegi (numara yalniz sahibine gider)."""
+    type: Literal["message"]
+    help: Short | None = None
+    button: Short = "Mesaj bırak"
+
+
+class Reviews(_B):
+    """Dogrulanmis yorumlar listesi (yazanin kimligi yok)."""
+    type: Literal["reviews"]
+    data: dict[str, Any]
+
+
+Block = Annotated[Header | Rating | Text | Facts | Offerings | Notice | Links | Action | Booking | Rental | Order | Message | Reviews, Field(discriminator="type")]
+BLOCK_TYPES = ("header", "rating", "text", "facts", "offerings", "notice", "links", "action", "booking", "rental",
+               "order", "message", "reviews")
+
+
+class Screen(BaseModel):
+    """Ekran zarfi. place: ekranin yeri (page = kayit sayfasi; ileride chat, panel, jobcard)."""
+    model_config = ConfigDict(extra="forbid")
+    schema_version: Literal["1"] = SCREEN_VERSION
+    screen: Annotated[str, Field(pattern=r"^[a-z0-9_.]{1,60}$")]
+    place: Literal["page", "chat", "panel", "jobcard"] = "page"
+    head: Annotated[list[Block], Field(max_length=MAX_BLOCKS)] = []   # ust kart (kaydin kendisi)
+    blocks: Annotated[list[Block], Field(max_length=MAX_BLOCKS)] = []  # altinda yapilabilecekler
+
+    @field_validator("blocks", "head")
+    @classmethod
+    def _ids(cls, v: list) -> list:
+        ids = [b.id for b in v]
+        if len(set(ids)) != len(ids):
+            raise ValueError("ayni blok kimligi iki kez")
+        return v

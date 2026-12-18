@@ -51,6 +51,7 @@ Araç kaydındaki her araç bir seviye taşır. Seviyeyi modelin kendisi değiş
 1. Model yalnızca **izinli bileşen kataloğundan** (tarih seçici, kaydırıcı, seçim, onay, metin, liste vb.) bileşen tanımlayan JSON üretir. Katalog dışı bileşen, HTML veya betik reddedilir.
 2. Form cevapları üretilen şemaya karşı sunucuda doğrulanır.
 3. Kullanıcıya gösterilen her onay ekranı, eylemin gerçek parametrelerini (alıcı, tutar, zaman) çekirdekten alır; modelin metninden değil.
+4. Soru kartı dışındaki ekranlar da aynı ilkeyle kurulur: sunucu izinli blok kataloğundan bir ekran zarfı (ScreenEnvelope) üretir, tarayıcı yalnız çizer. Ekran kullanıcıya, etkin role, niyete, türe ve açık modüllere göre kurulur (Sözleşmeler 3b).
 
 ## 6. Öğrenme politikası
 
