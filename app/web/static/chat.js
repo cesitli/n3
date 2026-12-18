@@ -546,6 +546,7 @@
       $("jobcard").replaceChildren(...[
         el("div", { class: "jc-head" }, [el("h1", { class: "jc-title", text: x.title }),
           el("span", { class: "jc-status", text: [biz.type_label, [p.district, p.neighborhood].filter(Boolean).join(" / ") || p.city].filter(Boolean).join(" · ") })]),
+        x.reviews && x.reviews.count ? el("p", { class: "small stars-t", text: `★ ${String(x.reviews.avg).replace(".", ",")} · ${x.reviews.count} doğrulanmış yorum` }) : null,
         biz.intro ? el("p", { text: biz.intro }) : null,
         offeringList(biz.offerings),
         el("ul", { class: "summary" }, [
@@ -569,6 +570,8 @@
         q.append(open);
         parts.push(q);
       }
+      const rvb = reviewsBox(x.reviews);
+      if (rvb) parts.push(rvb);
       if ((biz.listings || []).length) parts.push(el("div", { class: "card group" }, [el("h3", { text: "İlanları" }),
         ...biz.listings.map((l) => el("a", { class: "plink", href: "/is/" + l.listing_id }, [el("span", { text: l.title }),
           el("span", { class: "muted small", text: l.side === "supply" ? "Sunuyor" : "Arıyor" })]))]));
@@ -1007,6 +1010,8 @@
     if (v.published) parts.push(bookingLive(d, v));
     if (v.published && (v.setup.capabilities || ["booking"]).includes("booking")) parts.push(bookingRequests(v.requests || []));
     if (v.published && (v.setup.capabilities || []).includes("order")) parts.push(orderRequests(v.orders || []));
+    const orv = ownerReviews(v.reviews);
+    if (orv) parts.push(orv);
     const inq = interestsBox(v.inquiries || []);
     if (inq) parts.push(inq);
     const form = bookingForm(d, v);
@@ -1625,6 +1630,7 @@
         ev.target.disabled = true;
         try { await api("POST", `/v1/orders/${encodeURIComponent(o.id)}`, { action: "cancel" }); loadPanel(); } catch (_) { ev.target.disabled = false; }
       } }) : null,
+      o.can_review ? reviewButton("order", o.id) : null,
     ])));
   }
 
@@ -1637,7 +1643,72 @@
         ev.target.disabled = true;
         try { await api("POST", `/v1/bookings/${encodeURIComponent(b.id)}/cancel`, {}); loadPanel(); } catch (_) { ev.target.disabled = false; }
       } }) : null,
+      b.can_review ? reviewButton("booking", b.id) : null,
     ])));
+  }
+
+  /* Doğrulanmış yorum: yalnız tamamlanmış iş için, bir kez. Kimliğin sayfada görünmez. */
+  function reviewButton(source, id) {
+    const wrap = el("div", { class: "rv-box" });
+    const open = el("button", { type: "button", class: "chip", text: "★ Puan ver", onclick: () => {
+      let rating = 0;
+      const stars = el("div", { class: "stars", role: "radiogroup", "aria-label": "Puan" });
+      const paint = () => stars.replaceChildren(...[1, 2, 3, 4, 5].map((n) => el("button", { type: "button", class: "star" + (n <= rating ? " on" : ""),
+        text: "★", "aria-label": n + " puan", "aria-pressed": n === rating ? "true" : "false", onclick: () => { rating = n; paint(); } })));
+      paint();
+      const note = el("input", { type: "text", maxlength: 200, placeholder: "Kısa not (isteğe bağlı)", "aria-label": "Not" });
+      const msg = el("div", { class: "say" });
+      const send = el("button", { type: "button", class: "btn primary", text: "Gönder", onclick: async () => {
+        msg.replaceChildren();
+        if (!rating) return msg.append(say("Bir puan seç.", "err"));
+        send.disabled = true;
+        try { await api("POST", "/v1/reviews", { source, source_id: id, rating, note: note.value.trim() }); wrap.replaceChildren(el("span", { class: "muted small", text: "Teşekkürler, yorumun sayfada görünüyor." })); }
+        catch (e) { send.disabled = false; msg.append(say(e.message, "err")); }
+      } });
+      wrap.replaceChildren(stars, note, send, msg,
+        el("span", { class: "muted small", text: "Adın ve numaran görünmez; yorum “Doğrulanmış müşteri” olarak çıkar." }));
+    } });
+    wrap.append(open);
+    return wrap;
+  }
+
+  const starText = (n) => "★".repeat(n) + "☆".repeat(5 - n);
+  /* Sayfadaki yorumlar (herkese açık) */
+  function reviewsBox(rv) {
+    if (!rv || !rv.count) return null;
+    return el("div", { class: "card group" }, [
+      el("h3", { text: `★ ${String(rv.avg).replace(".", ",")} · ${rv.count} doğrulanmış yorum` }),
+      ...rv.items.map((r) => el("div", { class: "sugg" }, [
+        el("span", { class: "rhead" }, [el("b", { class: "stars-t", text: starText(r.rating) }),
+          el("span", { class: "muted small", text: `Doğrulanmış müşteri · ${r.source}` })]),
+        r.note ? el("span", { text: r.note }) : null,
+        r.reply ? el("span", { class: "muted small", text: "İşletmenin yanıtı: " + r.reply }) : null,
+      ])),
+      el("p", { class: "muted small", text: "Yalnız onaylanmış randevu ya da teslim edilmiş sipariş sonrası, iş başına bir yorum." }),
+    ]);
+  }
+
+  /* İşletme: gelen yorumlar ve bir kez yanıt */
+  function ownerReviews(list) {
+    if (!(list || []).length) return null;
+    return el("div", { class: "card group" }, [el("h3", { text: "Yorumlar" }), ...list.map((r) => {
+      const row = el("div", { class: "sugg" }, [
+        el("span", { class: "rhead" }, [el("b", { class: "stars-t", text: starText(r.rating) }), el("span", { class: "muted small", text: `${r.source} · ${r.date}` })]),
+        r.note ? el("span", { text: r.note }) : null,
+      ]);
+      if (r.reply) row.append(el("span", { class: "muted small", text: "Yanıtın: " + r.reply }));
+      else {
+        const t = el("input", { type: "text", maxlength: 200, placeholder: "Kısa yanıt (bir kez)", "aria-label": "Yanıt" });
+        const b = el("button", { type: "button", class: "chip", text: "Yanıtla", onclick: async () => {
+          if (!t.value.trim()) return;
+          b.disabled = true;
+          try { await api("POST", `/v1/reviews/${encodeURIComponent(r.id)}/reply`, { reply: t.value.trim() }); refresh(); }
+          catch (e) { b.disabled = false; row.append(say(e.message, "err")); }
+        } });
+        row.append(el("div", { class: "row add-svc" }, [t, b]));
+      }
+      return row;
+    }), el("p", { class: "muted small", text: "Yorumu yalnız işi tamamlanan müşteri bırakır; sen silemezsin, bir kez yanıt yazabilirsin." })]);
   }
 
   /* ---------- Aydınlatma metni ---------- */

@@ -108,6 +108,8 @@ async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
         (owner_id,),
     )
     used = int((await cur.fetchone())["n"])
+    work = {**await _bookings(conn, owner_id), **await _orders(conn, owner_id)}
+    await _reviewable(conn, owner_id, work)
 
     return {
         "level": "Doğrulanmış" if verified else "Misafir",
@@ -122,10 +124,16 @@ async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
             "available": sms_enabled(),  # N3_SMS_PROVIDER=none iken "yakinda" gorunur
         },
         "interests": await received(conn, owner_id, limit=10),  # kayitlarina gelen "ilgileniyorum"lar
-        **await _bookings(conn, owner_id),
-        **await _orders(conn, owner_id),
+        **work,
         "usage": {"used": used, "limit": get_settings().guest_daily_llm_calls},
     }
+
+
+async def _reviewable(conn: AsyncConnection, owner_id: UUID, work: dict) -> None:
+    """Yorum birakilabilecek isleri isaretler (013 kurulu degilse hicbiri)."""
+    from app.agent.reviews import mark_reviewable, reviewed
+
+    mark_reviewable(work.get("bookings", []), work.get("orders", []), await reviewed(conn, owner_id))
 
 
 async def _orders(conn: AsyncConnection, owner_id: UUID) -> dict:

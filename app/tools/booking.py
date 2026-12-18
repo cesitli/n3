@@ -141,3 +141,40 @@ async def fulfill_order(ctx: ToolContext, a: OrderIn) -> str:
 @register("cancel_order", Level.L1, OrderIn, "siparis iptali (iki taraf; onayliysa adet stoga doner)")
 async def cancel_order(ctx: ToolContext, a: OrderIn) -> str:
     return await _order_call(ctx, "SELECT core.cancel_order(%s) AS r", (a.order_id,))
+
+
+# ---------------------------------------------------------------------------
+# Dogrulanmis yorum araclari (db/migrations/013_reviews.sql)
+# ---------------------------------------------------------------------------
+class ReviewIn(_In):
+    source: Literal["booking", "order"]
+    source_id: UUID
+    rating: Annotated[int, Field(ge=1, le=5)]
+    note: Annotated[str | None, Field(max_length=200)] = None
+
+
+class ReplyIn(_In):
+    review_id: UUID
+    reply: Annotated[str, Field(min_length=1, max_length=200)]
+
+
+async def _review_call(ctx: ToolContext, sql: str, args: tuple):
+    from app.agent.reviews import db_error
+
+    try:
+        async with ctx.conn.transaction():
+            cur = await ctx.conn.execute(sql, args)
+            return (await cur.fetchone())["r"]
+    except errors.Error as e:
+        raise db_error(e) from e
+
+
+@register("leave_review", Level.L1, ReviewIn, "dogrulanmis yorum: yalniz tamamlanmis randevu/siparis musterisi, bir kez")
+async def leave_review(ctx: ToolContext, a: ReviewIn) -> UUID:
+    return await _review_call(ctx, "SELECT core.leave_review(%s, %s, %s, %s) AS r",
+                              (a.source, a.source_id, a.rating, a.note))
+
+
+@register("reply_review", Level.L1, ReplyIn, "isletmenin yoruma bir kez kisa yaniti")
+async def reply_review(ctx: ToolContext, a: ReplyIn) -> None:
+    await _review_call(ctx, "SELECT core.reply_review(%s, %s) AS r", (a.review_id, a.reply))

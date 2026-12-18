@@ -15,6 +15,7 @@ Sohbet-öncelikli, dinamik, LLM destekli platform. PostgreSQL 18 + pgvector, Pyt
 - `db/migrations/010_type_options.sql`: türlerin seçenekleri kullanımla büyür (marka → model gibi bağlı seçenekler dahil).
 - `db/migrations/011_booking_resources.sql`: ekip ve kaynaklar; randevuda kişi/kaynak seçimi, kaynak başına çakışma denetimi.
 - `db/migrations/012_orders.sql`: stok ve sipariş isteği; onayda stoktan düşer, bekleyen istek 24 saat adet tutar.
+- `db/migrations/013_reviews.sql`: doğrulanmış yorumlar; yalnız tamamlanmış randevu/sipariş sonrası, iş başına bir kez.
 - `db/migrations/007_phone_verify.sql`: telefon doğrulaması (SMS kodu) ile numarayı hesaba bağlama. 001'i ister.
 - `db/migrations/008_merge_guest.sql`: kayıtlı numarayla başka cihazdan girilince misafir işlerini hesaba taşıma. 007'yi ister.
 - `db/places/load_overture.sql`: `python -m app.places.etl` çıktısını yükler (güncelle / arşivle)
@@ -194,6 +195,16 @@ açık adres toplamaz: ikisi taraflar arasında (telefon/WhatsApp) konuşulur.
 sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/012_orders.sql && sudo systemctl restart n3
 ```
 
+#### Doğrulanmış yorumlar (013)
+
+Yorumu yalnız işletmenin onayladığı ve saati geçmiş randevunun ya da teslim edilmiş siparişin müşterisi bırakır:
+iş başına bir kez, 30 gün içinde, puan (1-5) ve en çok 200 karakterlik not. Panelde "★ Puan ver" olarak çıkar.
+Sayfada yazanın kimliği görünmez ("Doğrulanmış müşteri · sipariş"). İşletme yorumu silemez, bir kez yanıt yazar;
+yazan kendi yorumunu kaldırabilir. Model yorum üretmez, özetlemez, puan vermez.
+```bash
+sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/013_reviews.sql && sudo systemctl restart n3
+```
+
 ### Telefon doğrulaması (SMS)
 
 L2 adımlar (teklif bağlantısı, randevu isteği) doğrulanmış telefon ister. Doğrulanmamış kullanıcı böyle bir
@@ -237,6 +248,7 @@ sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/009_types.sql
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/010_type_options.sql
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/011_booking_resources.sql
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/012_orders.sql
+sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/013_reviews.sql
 N3_TEST_ADMIN_URL='postgresql://postgres@/n3_test?host=/var/run/postgresql&port=5436' pytest tests
 ```
 Not: uçtan uca test `postgres` kullanıcısıyla bağlanır; bu yüzden komutu `sudo -u postgres` ile ya da `postgres` rolüne şifre vererek çalıştırın.

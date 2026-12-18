@@ -174,6 +174,8 @@ Her araç: kimlik, eylem seviyesi (Anayasa 3), girdi şeması, çıktı, limit. 
 | `decline_order` | L1 | sipariş isteği | ret; adet boşa çıkar | yalnız sayfa sahibi |
 | `fulfill_order` | L1 | onaylı sipariş | teslim edildi | yalnız sayfa sahibi |
 | `cancel_order` | L1 | sipariş | iptal; onaylıysa adet stoğa döner | iki taraf da; karşı tarafa olay düşer |
+| `leave_review` | L1 | randevu/sipariş, puan 1-5, kısa not | doğrulanmış yorum | yalnız onaylı ve bitmiş randevu ya da teslim edilmiş siparişin müşterisi, iş başına bir kez, 30 gün içinde; yazanın kimliği sayfada görünmez; model yorum üretmez |
+| `reply_review` | L1 | yorum, kısa yanıt | işletme yanıtı | yalnız sayfa sahibi, bir kez; işletme yorumu silemez |
 | `publish_listing` | L3 | ilan taslağı | yayınlanmış ilan | doğrulanmış kullanıcı, ücret kuralı |
 | `charge_credit` | L3 | kalem, tutar | `spend` defter kaydı | model önerir, çekirdek düşer |
 | `start_guest_session` | sistem | - | misafir kimliği | Anayasa 15.1 |

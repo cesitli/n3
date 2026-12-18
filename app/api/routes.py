@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app import ratelimit
-from app.agent import booking, orders
+from app.agent import booking, orders, reviews
 from app.agent.flow import FlowError, answer_card, pick_providers, quotes_card
 from app.agent.intents import chat_turn, renew_card
 from app.agent.jobs import close_job, job_detail, list_jobs, restore_job
@@ -576,6 +576,38 @@ async def bookings_mine(me: Me) -> dict:
         return {"bookings": await booking.my_bookings(conn, me.owner_id),
                 "requests": await booking.business_bookings(conn, me.owner_id, None),
                 "orders": await orders.my_orders(conn, me.owner_id)}
+
+
+# --- Dogrulanmis yorum (013) -------------------------------------------------
+class ReviewBody(_In):
+    source: Literal["booking", "order"]
+    source_id: UUID
+    rating: Annotated[int, Field(ge=1, le=5)]
+    note: Annotated[str, Field(max_length=200)] = ""
+
+
+@router.post("/v1/reviews")
+async def review_leave(body: ReviewBody, me: Me) -> dict:
+    """Yalniz tamamlanmis randevu/teslim edilmis siparis icin, bir kez."""
+    ratelimit.check("link", str(me.owner_id), get_settings().rate_link_per_min)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await reviews.leave(conn, me.owner_id, body.source, body.source_id, body.rating, body.note)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+class ReplyBody(_In):
+    reply: Annotated[str, Field(min_length=1, max_length=200)]
+
+
+@router.post("/v1/reviews/{review_id}/reply")
+async def review_reply(review_id: UUID, body: ReplyBody, me: Me) -> dict:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await reviews.reply(conn, me.owner_id, review_id, body.reply)
+    except FlowError as e:
+        raise _flow_error(e) from e
 
 
 # --- Siparis istegi (012) ----------------------------------------------------

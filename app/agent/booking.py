@@ -700,6 +700,7 @@ async def owner_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> 
         setup = role_draft(setup.get("place"), role_type_guess(role_label))
     bt = setup.get("business_type")
     from app.agent.orders import business_orders, overlay_stock
+    from app.agent.reviews import for_business
 
     setup = overlay_stock(setup, live["attributes"] if live else None)
     return {
@@ -721,6 +722,7 @@ async def owner_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> 
         "orders": await business_orders(conn, owner_id, UUID(str(live["id"])) if live else None)
         if live or c.get("listing_id") else [],
         "delivery_kinds": [{"kind": k, "label": v} for k, v in DELIVERY_LABELS.items()],
+        "reviews": await for_business(conn, owner_id, UUID(str(live["id"])) if live else None),
         "area_source": tr_areas.SOURCE if tr_areas.available() else None,
     }
 
