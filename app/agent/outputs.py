@@ -19,7 +19,7 @@ async def job_outputs(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) ->
     out: list[dict] = []
 
     cur = await conn.execute(
-        """SELECT e.created_at, n.name AS provider
+        """SELECT e.created_at, e.verified, e.payload -> 'answers' -> 'price' ->> 'value' AS price, n.name AS provider
              FROM core.events e
              LEFT JOIN core.auth_tokens t ON t.owner_id = e.owner_id AND t.id::text = e.external_ref_id
              LEFT JOIN core.nodes n ON n.owner_id = e.owner_id AND n.id = (t.meta ->> 'provider_node_id')::uuid
@@ -27,7 +27,10 @@ async def job_outputs(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) ->
             ORDER BY e.created_at DESC LIMIT 50""",
         (owner_id, intent_id))
     for r in await cur.fetchall():
-        out.append({"kind": "quote", "title": "Teklif · " + (r["provider"] or "Bir esnaf"), "at": r["created_at"].isoformat()})
+        # Tutar esnafin kendi beyanidir (teklif); model fiyat uretmez.
+        out.append({"kind": "quote", "title": "Teklif · " + (r["provider"] or "Bir esnaf"), "at": r["created_at"].isoformat(),
+                    "status": "Geldi", "tone": "ok", "source": "doğrulanmış" if r["verified"] else "doğrulanmamış",
+                    "amount": _amount(r["price"])})
 
     cid = (intent["constraints"] or {}).get("listing_id")
     if cid:
@@ -38,6 +41,8 @@ async def job_outputs(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) ->
         if n:
             out.append({"kind": "listing", "title": "İlan · " + (n["name"] or "Yayındaki kayıt"),
                         "sub": "Yayında" if n["status"] == "active" else "Yayından kalktı",
+                        "status": "Yayında" if n["status"] == "active" else "Kalktı",
+                        "tone": "ok" if n["status"] == "active" else "off", "source": "herkese açık",
                         "href": f"/is/{n['id']}", "at": n["created_at"].isoformat()})
 
     cur = await conn.execute(
@@ -47,7 +52,8 @@ async def job_outputs(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) ->
         (owner_id, intent_id))
     for r in await cur.fetchall():
         who = ((r["payload"] or {}).get("from") or {}).get("title") or "Bir kullanıcı"
-        out.append({"kind": "interest", "title": "İlgilenen · " + str(who)[:80], "at": r["created_at"].isoformat()})
+        out.append({"kind": "interest", "title": "İlgilenen · " + str(who)[:80], "at": r["created_at"].isoformat(),
+                    "status": "Yeni", "tone": "new", "source": "platform"})
 
     cur = await conn.execute(
         """SELECT t.created_at, t.used_at, t.expires_at < now() AS expired, n.name AS provider
@@ -59,5 +65,18 @@ async def job_outputs(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) ->
     for r in await cur.fetchall():
         sub = "Teklif verdi" if r["used_at"] else "Süresi doldu" if r["expired"] else "Yanıt bekleniyor"
         out.append({"kind": "link", "title": "Teklif bağlantısı · " + (r["provider"] or "Bir kişi"), "sub": sub,
+                    "status": "Teklif verdi" if r["used_at"] else "Süresi doldu" if r["expired"] else "Bekliyor",
+                    "tone": "ok" if r["used_at"] else "off" if r["expired"] else "wait", "source": "rehber",
                     "at": r["created_at"].isoformat()})
     return out
+
+
+def _amount(v: object) -> str | None:
+    """Esnafin yazdigi tutar: 12500 -> '12.500 ₺'. Sayi degilse gosterilmez."""
+    try:
+        n = float(str(v).replace(",", "."))
+    except (TypeError, ValueError):
+        return None
+    if n <= 0:
+        return None
+    return f"{n:,.0f}".replace(",", ".") + " ₺"
