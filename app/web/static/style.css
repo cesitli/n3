@@ -649,3 +649,41 @@ body.has-jobs .home .hero, body.has-jobs .home .lead { display: none; }
 .om-t { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .om-s { color: var(--muted); font-size: 13px; flex: none; }
 .om-wait { padding: 12px; color: var(--muted); font-size: 14px; }
+
+/* Genişleyen iş kartı: özet bağlantı, durum rozetli liste, küçük önizlemeler */
+.bjob-wrap { position: relative; border-radius: 12px; }
+.bjob-wrap.open { background: var(--card); border: 1px solid var(--line); box-shadow: var(--shadow); padding-bottom: 10px; }
+.bjob-wrap.open > .bjob { background: transparent; }
+.bj-caret { position: absolute; right: 8px; bottom: 10px; width: 28px; height: 28px; border-radius: 8px; border: 0; background: none;
+  color: var(--muted); cursor: pointer; }
+.bj-caret::before { content: "⌄"; font-size: 16px; display: inline-block; transform: translateY(-3px); }
+.bj-caret[aria-expanded=true]::before { transform: rotate(180deg) translateY(-1px); }
+.bj-caret:hover { background: var(--soft); color: var(--ink); }
+.bjob-wrap.open .bj-caret { bottom: auto; top: 44px; }
+.bj-more { display: none; flex-direction: column; gap: 10px; padding: 0 12px 0 38px; }
+.bjob-wrap.open .bj-more { display: flex; }
+.bj-sum { align-self: flex-start; display: inline-flex; align-items: center; gap: 8px; border: 0; background: none; padding: 2px 0;
+  color: var(--run); font: inherit; font-size: 14px; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.bj-list { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.bj-row { display: flex; flex-direction: column; gap: 3px; padding: 9px 12px; color: var(--ink); text-decoration: none; border-top: 1px solid var(--line); }
+.bj-row:first-child { border-top: 0; }
+.bj-row:hover { background: var(--soft); }
+.bjr-t { font-size: 14px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bjr-m { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); }
+.bjr-m svg { width: 14px; height: 14px; }
+.bjr-n { margin-left: auto; color: var(--ready); font-weight: 600; font-variant-numeric: tabular-nums; }
+.opill { font-weight: 600; }
+.opill.ok { color: var(--ready); } .opill.wait { color: var(--you); } .opill.off { color: var(--muted); } .opill.new { color: var(--run); }
+.thumbs { display: flex; gap: 8px; overflow-x: auto; }
+.thumb { flex: 0 0 150px; height: 92px; display: flex; flex-direction: column; gap: 3px; padding: 8px 10px; border-radius: 10px;
+  border: 1px solid var(--line); background: var(--bg); color: var(--ink); text-decoration: none; font: inherit; text-align: left; cursor: pointer; overflow: hidden; }
+.thumb:hover { border-color: var(--line2); background: var(--card); }
+.th-h { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 600; }
+.th-r { display: flex; justify-content: space-between; gap: 6px; font-size: 11.5px; }
+.th-r span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.th-big { font-size: 13px; font-weight: 500; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.closed-g > summary::after { content: "›"; transform: none; font-size: 16px; }
+.closed-g[open] > summary::after { transform: rotate(90deg); }
+.bj-arch { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; padding: 4px 8px 8px; }
+.closed-g:not([open]) > summary::after { transform: none; }
+.thumb .opill { font-size: 11.5px; }

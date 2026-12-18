@@ -189,7 +189,67 @@
       ]),
     ]);
     hoverable(a, j);
-    return a;
+    if (!j.outputs) return a;
+    // Genişleyen kart: özet bağlantı, küçük önizlemeler, tıklanınca durum rozetli liste
+    const wrap = el("div", { class: "bjob-wrap" + (expanded[j.intent_id] ? " open" : "") });
+    const more = el("div", { class: "bj-more" });
+    const caret = el("button", { type: "button", class: "bj-caret", "aria-expanded": String(!!expanded[j.intent_id]),
+      "aria-label": "Ürettiklerini göster" });
+    caret.addEventListener("click", () => {
+      expanded[j.intent_id] = !expanded[j.intent_id];
+      wrap.classList.toggle("open", expanded[j.intent_id]);
+      caret.setAttribute("aria-expanded", String(expanded[j.intent_id]));
+      if (expanded[j.intent_id]) fillMore(more, j);
+    });
+    wrap.append(a, caret, more);
+    if (expanded[j.intent_id]) fillMore(more, j);
+    return wrap;
+  }
+  const expanded = {};
+  const outCache = {};
+  function summaryOf(items) {
+    const n = (k) => items.filter((x) => x.kind === k).length;
+    const parts = [];
+    if (n("quote")) parts.push(n("quote") + " teklif");
+    const links = items.filter((x) => x.kind === "link");
+    if (links.length) parts.push(`${links.length} bağlantı` + (links.some((x) => x.tone === "wait") ? ` · ${links.filter((x) => x.tone === "wait").length} bekliyor` : ""));
+    if (n("listing")) parts.push("ilan yayında");
+    if (n("interest")) parts.push(n("interest") + " ilgilenen");
+    return parts.slice(0, 2).join(" · ") + (parts.length > 2 ? ` +${parts.length - 2}` : "");
+  }
+  async function fillMore(box, j) {
+    let items = outCache[j.intent_id];
+    if (!items) {
+      box.replaceChildren(el("span", { class: "muted small", text: "Getiriliyor…" }));
+      try { items = outCache[j.intent_id] = (await api("GET", `/v1/jobs/${encodeURIComponent(j.intent_id)}/outputs`)).items || []; }
+      catch (e) { box.replaceChildren(el("span", { class: "muted small", text: e.message })); return; }
+    }
+    const list = el("div", { class: "bj-list", hidden: true }, items.map((x) => el("a", { class: "bj-row", href: x.href || "/is/" + j.intent_id,
+      onclick: (ev) => { if (x.href) return; ev.preventDefault(); const then = () => { if (x.kind === "quote") showQuotes(j.intent_id); else boardOpen("pano"); };
+        if (current === j.intent_id) then(); else { go("/is/" + j.intent_id); setTimeout(then, 700); } } }, [
+      el("span", { class: "bjr-t", text: x.title }),
+      el("span", { class: "bjr-m" }, [outIcon(x.kind), el("span", { class: "opill " + (x.tone || ""), text: x.status || "" }),
+        x.source ? el("span", { text: "· " + x.source }) : null, x.amount ? el("b", { class: "bjr-n", text: x.amount }) : null]),
+    ])));
+    const sum = el("button", { type: "button", class: "bj-sum", "aria-expanded": "false" }, [outIcon(items[0] ? items[0].kind : "quote"),
+      el("span", { text: summaryOf(items) || "Henüz bir şey yok" })]);
+    sum.addEventListener("click", () => { list.hidden = !list.hidden; sum.setAttribute("aria-expanded", String(!list.hidden)); });
+    box.replaceChildren(sum, thumbs(items, j), list);
+  }
+  /* Küçük önizlemeler: teklif tablosu ve yayındaki ilan (gerçek veriden çizilir, görsel değil) */
+  function thumbs(items, j) {
+    const quotes = items.filter((x) => x.kind === "quote");
+    const listing = items.find((x) => x.kind === "listing");
+    const out = [];
+    if (quotes.length) out.push(el("button", { type: "button", class: "thumb", "aria-label": "Teklifleri karşılaştır", onclick: () => {
+      if (current === j.intent_id) showQuotes(j.intent_id); else { go("/is/" + j.intent_id); setTimeout(() => showQuotes(j.intent_id), 700); } } }, [
+      el("span", { class: "th-h", text: "Teklifler" }),
+      ...quotes.slice(0, 3).map((q) => el("span", { class: "th-r" }, [el("span", { text: q.title.replace(/^Teklif · /, "") }), el("b", { text: q.amount || "—" })])),
+    ]));
+    if (listing) out.push(el("a", { class: "thumb", href: listing.href }, [
+      el("span", { class: "th-h", text: "İlan" }), el("span", { class: "th-big", text: listing.title.replace(/^İlan · /, "") }),
+      el("span", { class: "opill " + listing.tone, text: listing.status })]));
+    return out.length ? el("div", { class: "thumbs" }, out) : el("span");
   }
   /* "+N" rozeti: işin ürettikleri (teklif, bağlantı, ilan, ilgilenen). Dokununca simgeli liste açılır. */
   const OUT_ICON = {
@@ -258,6 +318,7 @@
     return el("span", { class: "bchip" }, [dot, el("span", { text: role || "Kişisel" })]);
   }
   function paintJobsPanel() {
+    if (current && expanded[current] === undefined) expanded[current] = true;
     const q = ($("jobs-q").value || "").trim().toLocaleLowerCase("tr");
     const list = railJobs.filter((j) => (!roleFilter || (j.role || "Kişisel") === roleFilter)
       && (!q || String(j.title).toLocaleLowerCase("tr").includes(q)));
@@ -268,6 +329,9 @@
       $("board-jobs").replaceChildren(el("p", { class: "rail-empty", text: q || roleFilter ? "Eşleşen iş yok." : "Henüz işin yok. Ortadaki kutuya bir cümle yaz." }));
       return;
     }
+    const arch = archivedCount ? el("details", { class: "bgroup closed-g" }, [el("summary", {}, [el("span", { text: `Taslakta kalan · ${archivedCount}` })]),
+      el("div", { class: "bj-arch" }, [el("span", { class: "muted small", text: "Uzun süredir dokunulmayan taslaklar. Panelim'den geri alabilirsin." }),
+        el("a", { class: "btn", href: "/panelim", text: "Panelim'de aç" })])]) : null;
     $("board-jobs").replaceChildren(...GROUPS.map(([cls, label]) => {
       const items = list.filter((j) => jobState(j).cls === cls);
       if (!items.length) return null;
@@ -275,7 +339,7 @@
       d.open = groupOpen[cls] !== false;
       d.addEventListener("toggle", () => { groupOpen[cls] = d.open; });
       return d;
-    }).filter(Boolean));
+    }).filter(Boolean), ...(arch ? [arch] : []));
   }
 
   /* Ana ekran: vekilin akışı. Her iş bir satır; üstüne gelince ince durum kartı açılır. */
@@ -335,8 +399,14 @@
     hc.style.left = x + "px"; hc.style.top = y + "px";
   }
 
+  let archivedCount = 0;
   async function loadRail() {
-    try { const r = await api("GET", "/v1/jobs"); railJobs = (r && r.jobs) || []; } catch (_) { return; }
+    try {
+      const [r, a] = await Promise.all([api("GET", "/v1/jobs"), api("GET", "/v1/jobs?archived=true").catch(() => null)]);
+      railJobs = (r && r.jobs) || [];
+      archivedCount = ((a && a.jobs) || []).length;
+      for (const k of Object.keys(outCache)) delete outCache[k]; // sayılar değişmiş olabilir
+    } catch (_) { return; }
     paintRail();
   }
 
