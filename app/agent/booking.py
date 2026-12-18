@@ -656,7 +656,8 @@ async def my_bookings(conn: AsyncConnection, owner_id: UUID, limit: int = 20) ->
 
 
 async def pages_for_intent(conn: AsyncConnection, owner_id: UUID, r: dict, limit: int = 5) -> list[dict]:
-    """Musterinin isine uyan yayindaki randevu sayfalari: ayni is turu, once ayni ilce, sonra ayni il."""
+    """Musterinin isine uyan yayindaki randevu sayfalari: ayni is turu, once ayni ilce, sonra ayni il.
+    Kullanicinin kendi sayfasi da 'own' isaretiyle (en sonda) gelir."""
     from app.places.search import intent_text
     from app.places.trades import trade_for
 
@@ -669,12 +670,12 @@ async def pages_for_intent(conn: AsyncConnection, owner_id: UUID, r: dict, limit
     place = c.get("place") or _answer_place(c.get("answers", [])) or {}
     city, district = place.get("city"), place.get("district")
     cur = await conn.execute(
-        """SELECT id, name, attributes, city, district FROM core.nodes
-            WHERE kind = 'listing' AND visibility = 'public' AND status = 'active' AND owner_id <> %(me)s
+        """SELECT id, name, attributes, city, district, owner_id = %(me)s AS own FROM core.nodes
+            WHERE kind = 'listing' AND visibility = 'public' AND status = 'active'
               AND jsonb_typeof(attributes -> 'booking') = 'object' AND attributes ->> 'trade' = %(trade)s
               AND (attributes ->> 'expires_at')::timestamptz > now()
               AND (%(city)s::text IS NULL OR city = %(city)s)
-            ORDER BY (district IS NOT DISTINCT FROM %(district)s) DESC, updated_at DESC
+            ORDER BY (owner_id = %(me)s), (district IS NOT DISTINCT FROM %(district)s) DESC, updated_at DESC
             LIMIT %(lim)s""",
         {"me": owner_id, "trade": trade.key, "city": city, "district": district, "lim": limit})
     out = []
@@ -685,7 +686,9 @@ async def pages_for_intent(conn: AsyncConnection, owner_id: UUID, r: dict, limit
         out.append({"listing_id": str(n["id"]), "name": n["name"], "type_label": a.get("type_label"),
                     "where": " / ".join(x for x in (p.get("district"), p.get("neighborhood")) if x) or n["city"],
                     "services": b.get("services", [])[:8], "days_text": b.get("days_text"),
-                    "hours": f"{b.get('open')}-{b.get('close')}"})
+                    "hours": f"{b.get('open')}-{b.get('close')}",
+                    # Kendi sayfan da listede gorunur (nasil gorundugunu gor) ama kendine randevu alamazsin
+                    "own": bool(n["own"])})
     return out
 
 
