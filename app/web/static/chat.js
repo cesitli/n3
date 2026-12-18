@@ -542,7 +542,7 @@
     if (biz) {
       const p = biz.place || {};
       const caps = biz.capabilities || [];
-      $("jobcard").replaceChildren(
+      $("jobcard").replaceChildren(...[
         el("div", { class: "jc-head" }, [el("h1", { class: "jc-title", text: x.title }),
           el("span", { class: "jc-status", text: [biz.type_label, [p.district, p.neighborhood].filter(Boolean).join(" / ") || p.city].filter(Boolean).join(" · ") })]),
         biz.intro ? el("p", { text: biz.intro }) : null,
@@ -553,7 +553,7 @@
           p.city ? el("li", {}, [el("span", { class: "k", text: "Konum" }), el("span", { class: "v", text: [p.city, p.district, p.neighborhood].filter(Boolean).join(" / ") })]) : null,
         ]),
         el("p", { class: "muted small", text: "Fiyatları sayfanın sahibi kendisi yazdı. İstekleri o yanıtlar." }),
-      );
+      ].filter(Boolean));   // null düğüm "null" yazısı olur
       const talep = new URLSearchParams(location.search).get("talep");
       const tid = /^[0-9a-fA-F-]{36}$/.test(talep || "") ? talep : null;
       const parts = [];
@@ -824,7 +824,7 @@
       el("span", { class: "lbl", text: s.label }),
       el("span", { class: "sr", text: " (" + (STEP_STATE[s.status] || s.status) + ")" }),
     ]));
-    $("jobcard").replaceChildren(
+    $("jobcard").replaceChildren(...[
       el("div", { class: "jc-head" }, [
         el("h1", { class: "jc-title", text: d.title }),
         el("span", { class: "jc-status", text: d.status }),
@@ -835,7 +835,7 @@
       el("h2", { class: "plan-h", text: "Planım" }),
       el("ol", { class: "plan" }, steps),
       closeButton(d.intent_id),
-    );
+    ].filter(Boolean));   // null düğüm "null" yazısı olur
   }
 
   /* İki adımlı kapatma: ilk dokunuş sorar, ikincisi kapatır. */
@@ -1050,7 +1050,7 @@
       const row = el("div", { class: "sugg bk-req" }, [
         el("span", { class: "rhead" }, [el("b", { text: when(b.starts_at) }),
           el("span", { class: "tag" + (b.status === "confirmed" ? " shared" : b.status === "pending" ? " unverified" : ""), text: STATUS_TR[b.status] || b.status })]),
-        el("span", { text: b.services.join(" + ") + ` · ${b.minutes} dk` + (b.price_try != null ? ` · ${TL.format(b.price_try)} TL` : "") }),
+        el("span", { text: b.services.join(" + ") + (b.resource ? ` · ${b.resource}` : "") + ` · ${b.minutes} dk` + (b.price_try != null ? ` · ${TL.format(b.price_try)} TL` : "") }),
         b.contact ? el("span", { class: "muted small", text: [b.contact.name, b.contact.note ? "“" + b.contact.note + "”" : ""].filter(Boolean).join(" · ") }) : null,
       ]);
       const acts = el("div", { class: "actions" });
@@ -1083,6 +1083,7 @@
     const cat = {};
     for (const c of v.catalog || []) cat[c.key] = c;
     const MIN = v.minutes || [15, 30, 45, 60, 90, 120];
+    let teamReady = false;   // ekip bölümü kurulunca hizmet işaretleri ekip satırlarını tazeler
     // Formun sözleri sayfa türüne göre sunucudan gelir (işletme: müşteri/hizmet; rol: rolün dili ve konuları)
     const P = Object.assign({ audience: "Müşterilerin", name_hint: "Sayfanın adı", booking_label: "Randevu alınsın",
       quote_label: "Mesaj / teklif isteği bıraksın", offer_title: "Sundukların",
@@ -1167,7 +1168,8 @@
         priceBox.hidden = !priced;
         showPrice.hidden = priced || !cb.checked;
       };
-      cb.addEventListener("change", sync); dur.addEventListener("change", sync); price.addEventListener("input", sync); unit.addEventListener("change", sync);
+      cb.addEventListener("change", sync);
+      cb.addEventListener("change", () => { if (teamReady) paintTeam(); }); dur.addEventListener("change", sync); price.addEventListener("input", sync); unit.addEventListener("change", sync);
       // Rol sayfasında konular çoğunlukla ücretsizdir: fiyat ve seçenek ancak istenirse açılır
       const priceBox = el("span", { class: "price" }, [price, el("span", { class: "unit", text: "TL" }), unit]);
       let priced = !P.role || (st && (st.price_try != null || st.unit || (st.variants || []).length));
@@ -1186,7 +1188,7 @@
     const add = el("button", { type: "button", class: "chip", text: "+ Ekle", onclick: () => {
       const n = newName.value.trim().replace(/\s+/g, " ");
       if (n.length < 2) return;
-      custom.add(n); chosen.set(n, { minutes: hasBooking() ? 30 : null, unit: null, price_try: null, variants: [] }); newName.value = ""; paintServices(false);
+      custom.add(n); chosen.set(n, { minutes: hasBooking() ? 30 : null, unit: null, price_try: null, variants: [] }); newName.value = ""; paintServices(false); if (teamReady) paintTeam();
     } });
     paintServices(false);
     form.append(sec(P.offer_title, P.offer_help,
@@ -1230,12 +1232,58 @@
       el("span", { class: "help", text: "En geç ne kadar önce randevu alınsın?" }), notice.node,
     ]);
     form.append(bookingSec);
+
+    // 5b) Ekip ve kaynaklar (yalnız randevu açıkken): randevuda seçilebilir; her biri aynı saatte tek randevu
+    const team = (s.resources || []).map((r) => ({ ...r, skills: [...(r.skills || [])], days: [...(r.days || [])] }));
+    const teamList = el("div", { class: "team" });
+    const capRow = bookingSec.querySelector(".stepper");
+    const capHelp = capRow ? capRow.previousElementSibling : null;
+    function paintTeam() {
+      if (capRow) capRow.hidden = !!team.length;
+      if (capHelp) capHelp.hidden = !!team.length;
+      const svcNames = [...chosen.keys()];
+      teamList.replaceChildren(...team.map((r, i) => {
+        const nm = el("input", { type: "text", maxlength: 40, placeholder: "Ad (örn: Ayşe, Saha 1, Oda 2)", "aria-label": "Ad", value: r.name || "" });
+        const tt = el("input", { type: "text", maxlength: 40, placeholder: "Görevi / uzmanlığı (isteğe bağlı)", "aria-label": "Görevi", value: r.title || "" });
+        nm.addEventListener("input", () => { r.name = nm.value.trim().replace(/\s+/g, " "); });
+        tt.addEventListener("input", () => { r.title = tt.value.trim().replace(/\s+/g, " ") || null; });
+        r.skills = r.skills.filter((n) => svcNames.includes(n));
+        const sk = el("div", { class: "chips" }, svcNames.map((n) => el("button", { type: "button", class: "chip" + (r.skills.includes(n) ? " on" : ""), text: n,
+          onclick: (ev) => { const k = r.skills.indexOf(n); if (k >= 0) r.skills.splice(k, 1); else r.skills.push(n); ev.target.classList.toggle("on", k < 0); } })));
+        const dy = el("div", { class: "chips" }, DAY_LABELS.map((l, k) => el("button", { type: "button", class: "chip" + (r.days.includes(k + 1) ? " on" : ""), text: l,
+          onclick: (ev) => { const j = r.days.indexOf(k + 1); if (j >= 0) r.days.splice(j, 1); else r.days.push(k + 1); ev.target.classList.toggle("on", j < 0); } })));
+        const own = el("input", { type: "checkbox" });
+        own.checked = !!(r.open && r.close);
+        const ro = timeSelect("Başlangıç", r.open || s.open || "09:00", T), rc = timeSelect("Bitiş", r.close || s.close || "19:00", T);
+        const hrs = el("div", { class: "row" }, [ro, el("span", { class: "unit", text: "–" }), rc]);
+        const syncH = () => { hrs.hidden = !own.checked; r.open = own.checked ? ro.value : null; r.close = own.checked ? rc.value : null; };
+        own.addEventListener("change", syncH); ro.addEventListener("change", syncH); rc.addEventListener("change", syncH); syncH();
+        return el("div", { class: "team-row" }, [
+          el("div", { class: "row" }, [nm, el("button", { type: "button", class: "chip esc", text: "×", "aria-label": "Çıkar", onclick: () => { team.splice(i, 1); paintTeam(); } })]),
+          tt,
+          el("span", { class: "help", text: "Hangi hizmetleri veriyor? (seçmezsen hepsini)" }), sk,
+          el("span", { class: "help", text: "Hangi günler? (seçmezsen sayfanın günleri)" }), dy,
+          el("label", { class: "check small" }, [own, document.createTextNode(" Saatleri farklı")]), hrs,
+        ]);
+      }));
+    }
+    teamReady = true;
+    const addTeam = el("button", { type: "button", class: "chip", text: "+ Kişi / kaynak ekle", onclick: () => {
+      if (team.length >= 20) return;
+      team.push({ name: "", title: null, skills: [], days: [] }); paintTeam();
+      const last = teamList.querySelector(".team-row:last-child input"); if (last) last.focus();
+    } });
+    const teamSec = sec("Ekip ve kaynaklar",
+      "Randevuda seçilebilsin: usta, uzman, saha, oda, araç… Her biri aynı saatte tek randevu alır. Eklemezsen yukarıdaki kapasite geçerli.",
+      [teamList, addTeam]);
+    form.append(teamSec);
+    paintTeam();
     // Saatler yalnız randevu açıkken sorulur; mesaj/istek sayfasında çalışma saati gerekmez
     function paintCaps() {
-      bookingSec.hidden = hoursSec.hidden = !hasBooking();
+      bookingSec.hidden = hoursSec.hidden = teamSec.hidden = !hasBooking();
       paintServices(false);
     }
-    bookingSec.hidden = hoursSec.hidden = !hasBooking();
+    bookingSec.hidden = hoursSec.hidden = teamSec.hidden = !hasBooking();
 
     // 6) Konum
     const pf = placeFields(s.place || null, { label: P.place_label, requireDistrict: true });
@@ -1261,6 +1309,9 @@
             ...(hasBooking() && y.minutes ? { minutes: y.minutes } : {}), ...(y.price_try != null ? { price_try: y.price_try } : {}) })) } : {}) })),
         days: dayChips.get().length ? dayChips.get().map(Number) : [1, 2, 3, 4, 5, 6], ...(close.value > open.value ? { open: open.value, close: close.value } : { open: "09:00", close: "19:00" }),
         break: hasBreak.checked ? { from: b0.value, to: b1.value } : null,
+        resources: hasBooking() ? team.filter((r) => r.name).map((r) => ({ ...(r.key ? { key: r.key } : {}), name: r.name,
+          ...(r.title ? { title: r.title } : {}), skills: r.skills.filter((n) => chosen.has(n)), days: [...r.days].sort(),
+          ...(r.open && r.close ? { open: r.open, close: r.close } : {}) })) : [],
         step: Number(step.get() || 30), capacity: cap, horizon_days: Number(horizon.get() || 14), min_notice: Number(notice.get() ?? 60),
         place: { city: p.city, district: p.district, ...(p.neighborhood ? { neighborhood: p.neighborhood } : {}) },
       };
@@ -1318,7 +1369,21 @@
     const b = x.booking;
     const box = el("div", { class: "card bk-book" }, [el("h3", { text: "Randevu al" })]);
     const sel = new Set();
-    let day = null, slot = null;
+    let day = null, slot = null, who = null;   // who: ekipten seçilen kişi/kaynak (null = farketmez)
+    const RES = b.resources || [];
+    const canDo = (r) => !(r.skills || []).length || [...sel].every((n) => r.skills.includes(n) || r.skills.includes(n.split(" · ")[0]));
+    const whoBox = el("div", { class: "chips" });
+    function paintWho() {
+      if (!RES.length) return;
+      const ok = RES.filter(canDo);
+      if (who && !ok.some((r) => r.key === who)) who = null;
+      const pick = (k) => { who = k; day = null; slot = null; paintWho(); loadSlots(); };
+      whoBox.replaceChildren(
+        el("button", { type: "button", class: "chip" + (who ? "" : " on"), text: "Farketmez", onclick: () => pick(null) }),
+        ...ok.map((r) => el("button", { type: "button", class: "chip" + (who === r.key ? " on" : ""),
+          text: r.name + (r.title ? ` · ${r.title}` : ""), title: r.days_text || "", onclick: () => pick(r.key) })));
+      if (sel.size && !ok.length) whoBox.append(el("p", { class: "muted small", text: "Seçtiğin hizmetlerin hepsini birlikte yapan kimse yok; birini çıkar." }));
+    }
     const total = el("span", { class: "help", text: "Bir veya birkaç hizmet seç." });
     const svc = el("div", { class: "chips" }, b.services.map((s) => {
       const c = el("button", { type: "button", class: "chip", text: svcText(s), "aria-pressed": "false", onclick: () => {
@@ -1328,7 +1393,7 @@
         const mins = picked.reduce((a, z) => a + z.minutes, 0);
         const price = picked.every((z) => z.price_try != null) ? picked.reduce((a, z) => a + z.price_try, 0) : null;
         total.textContent = picked.length ? `Toplam ${mins} dk` + (price != null ? ` · ${TL.format(price)} TL` : "") : "Bir veya birkaç hizmet seç.";
-        day = null; slot = null; loadSlots();
+        day = null; slot = null; paintWho(); loadSlots();
       } });
       return c;
     }));
@@ -1342,7 +1407,7 @@
       if (!sel.size) return;
       slotsBox.append(working("Boş saatlere bakıyorum…"));
       try {
-        const q = "services=" + encodeURIComponent([...sel].join("|")) + (day ? "&day=" + day : "");
+        const q = "services=" + encodeURIComponent([...sel].join("|")) + (day ? "&day=" + day : "") + (who ? "&resource=" + encodeURIComponent(who) : "");
         const r = await api("GET", `/v1/listings/${encodeURIComponent(x.listing_id)}/slots?` + q);
         day = r.date;
         daysBox.replaceChildren(...r.days.map((dd) => {
@@ -1356,7 +1421,8 @@
           const c = el("button", { type: "button", class: "slot" + (t.time === slot ? " on" : ""), text: t.time, disabled: !t.free,
             "aria-label": t.free ? t.time + " boş" : t.time + " dolu", onclick: () => {
               slot = t.time; for (const o of slotsBox.querySelectorAll(".slot")) o.classList.toggle("on", o === c);
-              formBox.hidden = false; summary.textContent = `${[...sel].join(" + ")} · ${r.days.find((z) => z.date === day)?.label || day} · ${slot}`;
+              const wn = who ? (RES.find((z) => z.key === who) || {}).name : null;
+              formBox.hidden = false; summary.textContent = `${[...sel].join(" + ")}${wn ? " · " + wn : ""} · ${r.days.find((z) => z.date === day)?.label || day} · ${slot}`;
             } });
           slotsBox.append(c);
         }
@@ -1374,7 +1440,8 @@
       send.disabled = true;
       try {
         await api("POST", `/v1/listings/${encodeURIComponent(x.listing_id)}/book`, { services: [...sel], day, time: slot,
-          name: nm.value.trim(), phone: phone.value.trim(), note: note.value.trim(), intent_id: intentId || null, consent: true });
+          name: nm.value.trim(), phone: phone.value.trim(), note: note.value.trim(), intent_id: intentId || null,
+          ...(who ? { resource: who } : {}), consent: true });
         box.replaceChildren(el("h3", { text: "İsteğin iletildi" }),
           el("p", { class: "small", text: `${summary.textContent}. ${x.title} onaylayınca Panelim'deki “Randevularım” bölümünde görürsün; işletme isterse WhatsApp'tan da yazar.` }),
           el("a", { class: "btn", href: "/panelim", text: "Randevularım" }));
@@ -1386,7 +1453,9 @@
     } });
     formBox.append(summary, nm, phone, note,
       el("label", { class: "check small" }, [ok, document.createTextNode(" Adım ve numaram yalnız bu işletmeye gösterilsin.")]), send);
-    box.append(sec("1. Hizmet", null, [svc, total]), sec("2. Gün ve saat", null, [daysBox, slotsBox]), formBox, msg,
+    paintWho();
+    box.append(sec("1. Hizmet", null, [svc, total]), ...(RES.length ? [sec("2. Kiminle?", null, [whoBox])] : []),
+      sec(RES.length ? "3. Gün ve saat" : "2. Gün ve saat", null, [daysBox, slotsBox]), formBox, msg,
       el("p", { class: "muted small", text: "İşletme onaylayana kadar saat en çok 24 saat senin için tutulur." }));
     return box;
   }
@@ -1414,7 +1483,7 @@
     if (!(list || []).length) return null;
     return section("Randevularım", list.map((b) => el("div", { class: "plink" }, [
       el("span", { text: `${b.business || "İşletme"} · ${when(b.starts_at)}` }),
-      el("span", { class: "muted small", text: b.services.join(" + ") + " · " + (STATUS_TR[b.status] || b.status) }),
+      el("span", { class: "muted small", text: b.services.join(" + ") + (b.resource ? ` · ${b.resource}` : "") + " · " + (STATUS_TR[b.status] || b.status) }),
       b.can_cancel ? el("button", { type: "button", class: "chip esc", text: "İptal et", onclick: async (ev) => {
         ev.target.disabled = true;
         try { await api("POST", `/v1/bookings/${encodeURIComponent(b.id)}/cancel`, {}); loadPanel(); } catch (_) { ev.target.disabled = false; }

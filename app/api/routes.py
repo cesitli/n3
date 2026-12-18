@@ -323,6 +323,7 @@ class InterestIn(_In):
     phone: Annotated[str, Field(min_length=7, max_length=24)]
     note: Annotated[str, Field(max_length=280)] = ""
     intent_id: UUID | None = None
+    resource: Annotated[str | None, Field(pattern=r"^[a-z0-9_]{1,40}$")] = None   # ekipten secilen; yoksa farketmez
     consent: Literal[True]
 
 
@@ -501,7 +502,8 @@ async def booking_convert(intent_id: UUID, me: Me) -> dict:
 
 
 @router.get("/v1/listings/{listing_id}/slots")
-async def booking_slots(listing_id: UUID, request: Request, services: str, day: str | None = None) -> dict:
+async def booking_slots(listing_id: UUID, request: Request, services: str, day: str | None = None,
+                        resource: str | None = None) -> dict:
     """Musaitlik (oturum gerekmez): secilen hizmet(ler)in suresine gore gunler ve saatler. Kim aldi gorunmez."""
     ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
     names = [x for x in (n.strip() for n in services.split("|")) if x][:5]
@@ -511,7 +513,7 @@ async def booking_slots(listing_id: UUID, request: Request, services: str, day: 
         raise HTTPException(422, "tarih geçersiz") from e
     try:
         async with anon_tx() as conn:
-            return await booking.availability(conn, listing_id, names, d)
+            return await booking.availability(conn, listing_id, names, d, resource or None)
     except FlowError as e:
         raise _flow_error(e) from e
 
@@ -539,7 +541,8 @@ async def booking_request(listing_id: UUID, body: BookIn, me: Me) -> dict:
         async with owner_tx(me.owner_id) as conn:
             return await booking.request(conn, me.owner_id, verified=me.verified, listing_id=listing_id,
                                          services=body.services, day=body.day, hhmm=body.time, name=body.name,
-                                         phone_e164=phone, note=body.note, intent_id=body.intent_id)
+                                         phone_e164=phone, note=body.note, intent_id=body.intent_id,
+                                         resource=body.resource)
     except FlowError as e:
         raise _flow_error(e) from e
 

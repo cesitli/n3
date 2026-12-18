@@ -147,3 +147,41 @@ def test_role_page_form_follows_role():
     r = {"role_name": "meclis_uyeligi", "role_label": "Meclis üyeliği", "role_edge_id": "e1", "role_sensitive": True}
     a = _listing_attrs(s, r, None)
     assert "hours" not in a and not any(f["label"] == "Saatler" for f in a["fields"]) and a["unlisted"]
+
+
+def test_team_resources_validate_and_slots():
+    """Ekip/kaynak: anahtar sabit, yalniz listedeki hizmetler, kisi bazli bos saat (core.request_booking ile ayni)."""
+    from datetime import datetime, timedelta
+
+    from app.agent.booking import TZ, can_do, grid
+
+    svc = [{"name": "Saç kesimi", "minutes": 30}, {"name": "Saç boyama", "minutes": 60, "variants": [{"name": "Uzun"}]}]
+    s = Setup.model_validate({**BASE, "capabilities": ["booking"], "services": svc, "resources": [
+        {"name": "Ayşe", "title": "Usta", "skills": ["Saç kesimi", "Saç boyama"]},
+        {"name": "Mehmet", "skills": ["Saç kesimi"], "days": [2, 3], "open": "12:00", "close": "18:00"}]})
+    assert [r.key for r in s.resources] == ["ayse", "mehmet"]
+    cfg = s.booking_config()
+    assert cfg["capacity"] == 2 and cfg["resources"][1]["days"] == [2, 3] and "skills" in cfg["resources"][0]
+    assert can_do(["Saç boyama"], ["Saç boyama · Uzun"]) and not can_do(["Saç kesimi"], ["Saç boyama · Uzun"])
+    with pytest.raises(ValidationError):   # listede olmayan hizmet
+        Setup.model_validate({**BASE, "services": svc, "resources": [{"name": "Ali", "skills": ["Manikür"]}]})
+    with pytest.raises(ValidationError):   # telefon numarasi ad olarak yazilamaz
+        Setup.model_validate({**BASE, "services": svc, "resources": [{"name": "0532 111 22 33"}]})
+    with pytest.raises(ValidationError):   # ayni ad iki kez
+        Setup.model_validate({**BASE, "services": svc, "resources": [{"name": "Ali"}, {"name": "ali"}]})
+
+    now = datetime.now(TZ)
+    d = now.date() + timedelta(days=1)
+    while d.isoweekday() not in (2, 3):
+        d += timedelta(days=1)
+    cfg = {**cfg, "days": [1, 2, 3, 4, 5, 6], "open": "09:00", "close": "19:00", "min_notice": 0, "horizon_days": 30}
+    noon = datetime.combine(d, datetime.min.time(), TZ).replace(hour=12)
+    busy = [(noon, noon + timedelta(minutes=30), "ayse")]
+    g = {x["time"]: x["free"] for x in grid(cfg, d, 30, busy, now, names=["Saç kesimi"])}
+    assert g["09:00"] and g["12:00"]           # 12:00'de Ayse dolu ama Mehmet bos
+    g = {x["time"]: x["free"] for x in grid(cfg, d, 30, busy, now, names=["Saç kesimi"], resource="ayse")}
+    assert not g["12:00"]
+    g = {x["time"] for x in grid(cfg, d, 30, busy, now, names=["Saç kesimi"], resource="mehmet")}
+    assert "09:00" not in g and "12:00" in g   # Mehmet'in kendi saatleri
+    g = {x["time"]: x["free"] for x in grid(cfg, d, 60, busy, now, names=["Saç boyama · Uzun"])}
+    assert not g["12:00"]                       # boyamayi yalniz Ayse yapar
