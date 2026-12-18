@@ -12,6 +12,7 @@ Sohbet-öncelikli, dinamik, LLM destekli platform. PostgreSQL 18 + pgvector, Pyt
 - `db/migrations/005_bookings.sql`: işletme randevu sayfası ve randevu istekleri (çifte randevuyu çekirdek engeller). 003'ü ister.
 - `db/migrations/006_catalog.sql`: platform kataloğu (yol metinleri, kategori adları); tohum `db/seed/catalog.json`.
 - `db/migrations/009_types.sql`: kullanımla büyüyen tür kataloğu (ürün/hizmet/işletme türleri, üst kategoriler); model yeni türü o anda kurar.
+- `db/migrations/010_type_options.sql`: türlerin seçenekleri kullanımla büyür (marka → model gibi bağlı seçenekler dahil).
 - `db/migrations/007_phone_verify.sql`: telefon doğrulaması (SMS kodu) ile numarayı hesaba bağlama. 001'i ister.
 - `db/migrations/008_merge_guest.sql`: kayıtlı numarayla başka cihazdan girilince misafir işlerini hesaba taşıma. 007'yi ister.
 - `db/places/load_overture.sql`: `python -m app.places.etl` çıktısını yükler (güncelle / arşivle)
@@ -154,6 +155,20 @@ Yeni türün yerel işletmeleri, kategorisi Overture verisinde yoksa ancak ETL y
 kataloğu veritabanından okur). 009 yüklenmemişse uygulama `db/seed/catalog.json` tohumuyla çalışır; yeni tür
 kurulamaz ama akış bozulmaz.
 
+#### Seçenekler kullanımla büyür (010)
+
+Kartta seçilen seçenek işin türüne yazılır (alan = kart sorusunun id'si, ör. `marka`; değer yazımdan bağımsız:
+"iPhone 13" = "iphone13"). Model sonraki kartı kurarken o türde en sık seçilen değerleri görür ve önce onları
+sunar; bağlı alanlarda (marka → model) yalnız kullanıcının üst cevabına uyanlar gelir.
+- Bir değer en az 2 farklı kullanıcı seçince görünür; kullanıcının kendi yazdığı ("Diğer") değer 3 kullanıcıda.
+- Özel nitelikli işler, serbest metin, telefon/e-posta gibi bilgi içeren değerler yazılmaz; kimin seçtiği okunmaz.
+```bash
+sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/010_type_options.sql && sudo systemctl restart n3
+$PSQL -c "SELECT * FROM core.type_options('telefon')"        # türün görünen seçenekleri
+$PSQL -c "DELETE FROM core.type_values v USING core.nodes t WHERE t.id = v.type_id AND t.name = 'telefon' AND v.field = 'model' AND v.k = 'istenmeyen'"   # bir değeri sil
+```
+010 yüklenmemişse akış bozulmaz; yalnız seçenekler birikmez.
+
 ### Telefon doğrulaması (SMS)
 
 L2 adımlar (teklif bağlantısı, randevu isteği) doğrulanmış telefon ister. Doğrulanmamış kullanıcı böyle bir
@@ -194,6 +209,7 @@ sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/006_catalog.sql
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/007_phone_verify.sql
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/008_merge_guest.sql
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/009_types.sql
+sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/010_type_options.sql
 N3_TEST_ADMIN_URL='postgresql://postgres@/n3_test?host=/var/run/postgresql&port=5436' pytest tests
 ```
 Not: uçtan uca test `postgres` kullanıcısıyla bağlanır; bu yüzden komutu `sudo -u postgres` ile ya da `postgres` rolüne şifre vererek çalıştırın.
