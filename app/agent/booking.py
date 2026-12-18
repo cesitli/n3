@@ -857,6 +857,7 @@ async def save(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, setup: Se
                 (owner_id, setup.business_name, Jsonb(attrs), setup.place.city, setup.place.district))
             lid = (await cur.fetchone())["id"]
             c["listing_id"] = str(lid)
+        await apply_leaves(conn, lid)
         await conn.execute(
             """UPDATE core.intents SET ttl_expires_at = greatest(ttl_expires_at, %s) WHERE id = %s""",
             (datetime.fromisoformat(attrs["expires_at"]), intent_id))
@@ -870,6 +871,15 @@ async def save(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, setup: Se
         (Jsonb(c), PHASE_LIVE if out["published"] else PHASE_SETUP,
          "awaiting_external" if out["published"] else "awaiting_user", intent_id))
     return out
+
+
+async def apply_leaves(conn: AsyncConnection, listing_id: UUID) -> None:
+    """Onayli izinleri ve kapali gunleri yeniden yazilan randevu ayarina isler (019; kurulmamissa gecer)."""
+    try:
+        async with conn.transaction():
+            await conn.execute("SELECT core.leave_apply(%s)", (listing_id,))
+    except errors.UndefinedFunction:
+        pass
 
 
 def _listing_attrs(setup: Setup, r: dict, live: dict | None) -> dict:
@@ -1032,6 +1042,8 @@ def res_cfg(cfg: dict, r: dict) -> dict:
         out["days"] = r["days"]
     if r.get("open") and r.get("close"):
         out["open"], out["close"] = r["open"], r["close"]
+    if isinstance(r.get("off"), list):   # izinli gunler sayfanin kapali gunleriyle birlesir (019)
+        out["off"] = [*(cfg.get("off") or []), *r["off"]]
     return out
 
 
@@ -1054,7 +1066,7 @@ def grid(cfg: dict, day: date, minutes: int, busy: list[tuple], now: datetime, *
 
 def _grid(cfg: dict, day: date, minutes: int, busy: list[tuple[datetime, datetime]], now: datetime, *,
           cap: int | None = None) -> list[dict]:
-    if day.isoweekday() not in cfg.get("days", []):
+    if day.isoweekday() not in cfg.get("days", []) or day.isoformat() in (cfg.get("off") or ()):
         return []
     o, c, step = _mins(cfg["open"]), _mins(cfg["close"]), int(cfg.get("step", 30))
     br = cfg.get("break")

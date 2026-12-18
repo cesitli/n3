@@ -62,6 +62,15 @@ def model_actions(pages: list[Page]) -> list[dict]:
              **({"arguman": dict(a.args)} if a.args else {})} for a in modules.actions_for(keys)]
 
 
+def model_calendar(pages: list[Page]) -> dict:
+    """Modele tarih ve ekip: "yarin Ayse izinli" cumlesini tarihe ve kisiye cevirebilsin (karar cekirdekte)."""
+    from app.hrm import _DAY, resources, today
+
+    t = today()
+    team = sorted({r["name"] for p in pages for r in resources(p.cfg)})
+    return {"bugun": f"{t.isoformat()} {_DAY[t.isoweekday() - 1]}", **({"ekip": team[:30]} if team else {})}
+
+
 def _page(pages: list[Page]) -> Page:
     return next((p for p in pages if p.listing_id), pages[0])
 
@@ -259,9 +268,72 @@ async def _crm_note(conn, owner_id, pages, args) -> str:
     return f"{cur['name']} için kaydettim."
 
 
-READ = {"crm.customers": _crm_customers, "crm.follow_ups": _crm_follow_ups, "team.members": _team_members, "booking.requests": _booking_requests, "order.requests": _order_requests,
+async def _hrm_week(conn, owner_id, pages, args) -> Outcome:
+    from app import hrm
+
+    v = await hrm.overview(conn, owner_id)
+    if not v["pages"]:
+        return Outcome("Çalışma planı randevu alan yayındaki sayfadan çıkar; önce sayfanı yayınla.")
+    p = v["pages"][0]
+    off = [r["name"] for r in p["week"]["rows"] if r["cells"] and r["cells"][0]["state"] in ("leave", "closed")]
+    head = f"{p['name']}: bugün " + (", ".join(off) + " izinli." if off else "herkes planında.")
+    if v["pending"]:
+        head += f" {v['pending']} izin isteği onayını bekliyor."
+    return Outcome(head, [{"type": "work_week", "id": "work_week", "title": f"{p['name']} · bu hafta", "data": p["week"]},
+                          {"type": "action", "id": "hrm_open", "label": "İzinler ve plan", "href": "/izinler"}])
+
+
+async def _hrm_leaves(conn, owner_id, pages, args) -> Outcome:
+    from app import hrm
+
+    v = await hrm.overview(conn, owner_id)
+    rows = [x for p in v["pages"] for x in p["leaves"]]
+    if not rows:
+        return Outcome("Bekleyen ya da yaklaşan izin yok.", [{"type": "action", "id": "hrm_open", "label": "İzin ekle", "href": "/izinler"}])
+    head = f"{v['pending']} izin isteği onayını bekliyor." if v["pending"] else f"Yaklaşan {len(rows)} izin var."
+    return Outcome(head, [{"type": "leaves", "id": "leaves", "title": "İzinler", "data": rows[:20]}])
+
+
+def _check_leave_add(pages, args) -> tuple[str, dict]:
+    from datetime import date as _date
+
+    from app import hrm
+
+    p = next((x for x in pages if x.listing_id and "booking" in x.caps), None)
+    if p is None:
+        raise FlowError("izin için randevu alan yayındaki bir sayfan olmalı", 422)
+    who = str(args.get("who") or "").strip()
+    closed = fold(who) in ("isletme", "işletme", "hepsi", "herkes", "dukkan", "salon", "")
+    r = None if closed else hrm.match_resource(p.cfg, who)
+    if not closed and r is None:
+        raise FlowError("ekibinde bu adla tek bir kişi bulamadım", 422)
+    try:
+        start = _date.fromisoformat(str(args.get("start") or ""))
+        days = int(args.get("days") or 1)
+    except (TypeError, ValueError) as e:
+        raise FlowError("tarih ya da gün sayısı geçersiz", 422) from e
+    if not 1 <= days <= hrm.MAX_DAYS or start < hrm.today() or start > hrm.today() + timedelta(days=366):
+        raise FlowError("tarih ya da gün sayısı geçersiz", 422)
+    kind = "closed" if closed else (str(args.get("kind") or "annual") if args.get("kind") in hrm.STAFF_KINDS else "annual")
+    end = start + timedelta(days=days - 1)
+    label = f"{'İşletme kapalı' if closed else r['name'] + ' · ' + hrm.KINDS[kind]}: {hrm.span(start, end)}"
+    return (label, {"listing_id": str(p.listing_id), "resource_key": None if closed else r["key"],
+                    "start": start.isoformat(), "days": days, "kind": kind})
+
+
+async def _leave_add(conn, owner_id, pages, args) -> str:
+    from app import hrm
+
+    body = hrm.LeaveIn(listing_id=UUID(args["listing_id"]), resource_key=args["resource_key"],
+                       start=args["start"], days=args["days"], kind=args["kind"])
+    x = await hrm.add(conn, owner_id, body)
+    tail = f" O günlerde {x['conflicts']} randevu var; müşterilerle sen konuş." if x["conflicts"] else ""
+    return f"{x['label']} kapattım; müşteri o günlerde randevu alamaz.{tail}"
+
+
+READ = {"hrm.week": _hrm_week, "hrm.leaves": _hrm_leaves, "crm.customers": _crm_customers, "crm.follow_ups": _crm_follow_ups, "team.members": _team_members, "booking.requests": _booking_requests, "order.requests": _order_requests,
         "reviews.list": _reviews_list, "page.status": _page_status}
-WRITE = {"crm.note": (_check_crm_note, _crm_note), "order.set_stock": (_check_set_stock, _set_stock), "page.unpublish": (_check_unpublish, _unpublish)}
+WRITE = {"hrm.leave_add": (_check_leave_add, _leave_add), "crm.note": (_check_crm_note, _crm_note), "order.set_stock": (_check_set_stock, _set_stock), "page.unpublish": (_check_unpublish, _unpublish)}
 
 
 # ---------------------------------------------------------------------------

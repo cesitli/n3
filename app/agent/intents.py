@@ -482,6 +482,7 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
     if pages:
         mctx["eylemler"] = assistant.model_actions(pages)
         mctx["sunulanlar"] = sorted({i for p in pages for i in p.items})[:60]
+        mctx.update(assistant.model_calendar(pages))   # izin eylemi icin: bugunun tarihi ve ekipteki kisiler
     turn = await _converse(conn, owner_id, None, mctx, need_card=True)
 
     if turn is not None and turn.out.kind == MANAGE and pages and turn.out.steps:

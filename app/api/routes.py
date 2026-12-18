@@ -9,7 +9,7 @@ import psycopg
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app import admin, crm, ratelimit, workspace
+from app import admin, crm, hrm, ratelimit, workspace
 from app import phone as otp
 from app.agent import booking, orders, reviews
 from app.agent.flow import FlowError, answer_card, pick_providers, quotes_card
@@ -749,6 +749,63 @@ async def customer_forget(customer_id: UUID, me: Me) -> dict:
     try:
         async with owner_tx(me.owner_id) as conn:
             return await crm.forget(conn, me.owner_id, customer_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+# --- Izin ve calisma plani (019) ---------------------------------------------
+@router.get("/v1/leaves")
+async def leaves_view(me: Me, start: date | None = None) -> dict:
+    """Sahip: sayfa basina haftalik plan, bekleyen istekler, yaklasan izinler."""
+    async with owner_tx(me.owner_id) as conn:
+        return await hrm.overview(conn, me.owner_id, start)
+
+
+@router.post("/v1/leaves")
+async def leave_add(body: hrm.LeaveIn, me: Me) -> dict:
+    """Sahip: ekipten birine izin ya da isletmeye kapali gun (onayli; o gunler musteriye kapanir)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await hrm.add(conn, me.owner_id, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/leaves/{leave_id}/decide")
+async def leave_decide(leave_id: UUID, body: DecideIn, me: Me) -> dict:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await hrm.decide(conn, me.owner_id, leave_id, accept=body.accept)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.delete("/v1/leaves/{leave_id}")
+async def leave_cancel(leave_id: UUID, me: Me) -> dict:
+    """Sahip ya da isteyen calisan geri ceker."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await hrm.cancel(conn, me.owner_id, leave_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/memberships/{member_id}/leaves")
+async def membership_leave_request(member_id: UUID, body: hrm.RequestIn, me: Me) -> dict:
+    """Calisan (ekipte bir kisiye bagli): izin ister; sahip ya da IK izinli uye onaylar."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await hrm.member_request(conn, me.owner_id, member_id, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/memberships/{member_id}/leaves/{leave_id}/decide")
+async def membership_leave_decide(member_id: UUID, leave_id: UUID, body: DecideIn, me: Me) -> dict:
+    """Uye (hrm.write): izin istegini onaylar ya da reddeder (kendi istegini degil)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await hrm.member_decide(conn, me.owner_id, member_id, leave_id, accept=body.accept)
     except FlowError as e:
         raise _flow_error(e) from e
 
