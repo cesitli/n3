@@ -1,0 +1,202 @@
+"""Talebe gore yerel isletme arama (yalniz okur, RLS altinda: yalniz herkese acik dugumler).
+
+Akis: talep metni -> is turu (trades) -> il/ilce (kullanicinin sectigi ya da metinden) ->
+core.nodes'ta o il/ilcedeki Overture isletmeleri. Ilcede az sonuc varsa il geneline genisler.
+Siralama koddadir; model isletme secmez, puanlamaz. Dis guven puani gosterilmez (Anayasa 13.1).
+"""
+from __future__ import annotations
+
+import time
+from uuid import UUID
+
+from psycopg import AsyncConnection, errors
+
+from app.places.tr import IL, IL_BY_FOLD, fold
+from app.places.trades import BY_KEY, Trade, name_has, trade_for
+
+ATTRIBUTION = "Kaynak: Overture Maps Foundation (açık veri)"
+MIN_LOCAL = 3        # ilcede bundan az aday varsa il geneline genisle
+LIMIT = 8
+
+# Genis kategoriler icin Turkce etiket (dogrudan kategoride is turunun adi kullanilir).
+CAT_TR = {
+    "contractor": "tadilat / inşaat", "building_or_construction_service": "yapı / inşaat",
+    "handyman": "tamir ustası", "home_service": "ev hizmetleri", "interior_design": "iç mimarlık / dekorasyon",
+    "damage_restoration": "hasar onarımı", "appliance_repair_service": "beyaz eşya servisi",
+    "appliance_store": "beyaz eşya mağazası", "furniture_store": "mobilya", "home_security": "güvenlik sistemleri",
+    "freight_and_cargo_service": "kargo / nakliye", "storage_facility": "depolama", "dry_cleaning": "kuru temizleme",
+    "nursery_and_gardening_store": "fidanlık / bahçe", "auto_parts_store": "oto yedek parça",
+    "auto_detailing": "oto bakım", "mobile_phone_store": "telefoncu", "computer_store": "bilgisayarcı",
+    "camera_and_photography_store": "fotoğraf malzemesi", "pet_groomer": "pet kuaför", "nail_salon": "manikür",
+    "real_estate_service": "gayrimenkul", "plumbing": "tesisatçı", "electrician": "elektrikçi",
+}
+
+# Bitisik yazilan ek (kesme isaretiyle yazilan ek zaten ayri sozcuk olur): Termede, Bafradan, Rizeli.
+_SUFFIX = {"da", "de", "ta", "te", "dan", "den", "tan", "ten", "daki", "deki", "taki", "teki", "ya", "ye", "a", "e",
+           "li", "lu", "nin", "nun", "in", "un"}
+
+_AREAS: tuple[float, list[dict]] | None = None
+_AREAS_TTL = 600.0
+
+
+async def areas(conn: AsyncConnection) -> list[dict]:
+    """il/ilce/isletme sayisi (core.place_areas). 004 yuklu degilse bos liste."""
+    global _AREAS
+    if _AREAS and time.monotonic() - _AREAS[0] < _AREAS_TTL:
+        return _AREAS[1]
+    try:
+        async with conn.transaction():
+            cur = await conn.execute("SELECT city, district, n FROM core.place_areas")
+            rows = [dict(r) for r in await cur.fetchall()]
+    except (errors.UndefinedTable, errors.InsufficientPrivilege):
+        rows = []
+    _AREAS = (time.monotonic(), rows)
+    return rows
+
+
+def reset_cache() -> None:
+    global _AREAS
+    _AREAS = None
+
+
+def _has(text: str, toks: list[str], name: str) -> bool:
+    f = fold(name)
+    if not f:
+        return False
+    if " " in f or len(f) < 4:
+        return f" {f} " in f" {text} "
+    return any(w == f or (w.startswith(f) and w[len(f):] in _SUFFIX) for w in toks)  # Termede, Samsunda
+
+
+def resolve_place(text: str, known: list[dict]) -> dict | None:
+    """Metinden il/ilce. Il + o ilin ilcesi > yalniz il > tek bir ilde gecen ilce adi."""
+    t = fold(text)
+    toks = t.split()
+    cities = {IL_BY_FOLD[w] for w in toks if w in IL_BY_FOLD} | {
+        c for c in IL.values() if " " not in c and _has(t, toks, c)}
+    dist = [a for a in known if a["district"] and _has(t, toks, a["district"])]
+    in_city = [a for a in dist if a["city"] in cities]
+    if in_city:
+        a = max(in_city, key=lambda a: a["n"])
+        return {"city": a["city"], "district": a["district"], "by": "text"}
+    if cities:
+        return {"city": min(cities), "district": None, "by": "text"}
+    if dist:
+        total = sum(a["n"] for a in dist)
+        a = max(dist, key=lambda a: a["n"])
+        if a["n"] / total >= 0.8:
+            return {"city": a["city"], "district": a["district"], "by": "text"}
+    return None
+
+
+def intent_text(r: dict) -> str:
+    c = r.get("constraints") or {}
+    m = c.get("matrix") or {}
+    parts = [c.get("first_message"), r.get("goal_summary"), m.get("object"), m.get("action"), m.get("need")]
+    parts += [str(a.get("value")) for a in c.get("answers", []) if a.get("value")]
+    return " ".join(p for p in parts if p)
+
+
+def _score(row: dict, trade: Trade) -> float | None:
+    cats = set(row["cats"] or [])
+    name = row["name"]
+    if trade.avoid and name_has(name, trade.avoid):
+        return None
+    named = bool(trade.name_words) and name_has(name, trade.name_words)
+    if cats & set(trade.cats):
+        s = 3.0 + named
+    elif named:
+        s = 1.5
+    else:
+        return None
+    s += 1.0 if row["mobile"] else 0.5 if row["phone"] else -2.0
+    return s + float(row["conf"] or 0)
+
+
+async def _fetch(conn: AsyncConnection, trade: Trade, city: str, district: str | None,
+                 not_district: str | None = None) -> list[dict]:
+    cur = await conn.execute(
+        """SELECT id, name, city, district, source_confidence AS conf,
+                  attributes ->> 'category' AS category, attributes -> 'categories' AS cats,
+                  attributes ->> 'phone' AS phone, coalesce((attributes ->> 'phone_mobile')::boolean, false) AS mobile
+             FROM core.nodes
+            WHERE kind = 'provider' AND source = 'overture' AND status = 'active' AND visibility = 'public'
+              AND city = %(city)s
+              AND (%(district)s::text IS NULL OR district = %(district)s)
+              AND (%(nd)s::text IS NULL OR district IS DISTINCT FROM %(nd)s)
+              AND (attributes -> 'categories') ?| %(cats)s::text[]
+            LIMIT 500""",
+        {"city": city, "district": district, "nd": not_district, "cats": list(trade.cats + trade.near)})
+    out = []
+    for r in await cur.fetchall():
+        s = _score(r, trade)
+        if s is not None:
+            out.append({**r, "score": s})
+    out.sort(key=lambda r: (-r["score"], r["name"]))
+    return out
+
+
+def _dedupe(rows: list[dict]) -> list[dict]:
+    """Ayni isletme birden cok kaynaktan gelebilir: ayni telefon ya da ayni ad bir kez."""
+    seen, out = set(), []
+    for r in rows:
+        keys = {fold(r["name"])} | ({r["phone"]} if r["phone"] else set())
+        if keys & seen:
+            continue
+        seen |= keys
+        out.append(r)
+    return out
+
+
+def _item(r: dict, trade: Trade, asked: set[str]) -> dict:
+    direct = bool(set(r["cats"] or []) & set(trade.cats))
+    return {
+        "node_id": str(r["id"]), "name": r["name"], "city": r["city"], "district": r["district"],
+        "label": trade.label if direct else CAT_TR.get(r["category"], trade.label),
+        "reach": "whatsapp" if r["mobile"] else "phone" if r["phone"] else None,
+        "asked": str(r["id"]) in asked,
+    }
+
+
+async def nearby(conn: AsyncConnection, trade: Trade, city: str, district: str | None,
+                 asked: set[str] = frozenset(), limit: int = LIMIT) -> dict:
+    here = _dedupe(await _fetch(conn, trade, city, district))
+    more: list[dict] = []
+    if district and len(here) < MIN_LOCAL:
+        more = await _fetch(conn, trade, city, None, not_district=district)
+    rows = _dedupe(here + more)
+    more = rows[len(here):]
+    rows = rows[:limit]
+    return {"items": [_item(r, trade, asked) for r in rows],
+            "count_here": len(here), "count_city": len(here) + len(more) if district else len(here),
+            "widened": bool(district) and len(here) < MIN_LOCAL and bool(more)}
+
+
+async def asked_places(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> set[str]:
+    """Bu iste teklif baglantisi hazirlanmis isletmeler."""
+    cur = await conn.execute(
+        """SELECT DISTINCT n.attributes ->> 'place_node_id' AS pid
+             FROM core.auth_tokens t
+             JOIN core.nodes n ON n.id::text = t.meta ->> 'provider_node_id' AND n.owner_id = t.owner_id
+            WHERE t.owner_id = %s AND t.intent_id = %s AND n.attributes ? 'place_node_id'""",
+        (owner_id, intent_id))
+    return {r["pid"] for r in await cur.fetchall()}
+
+
+async def local_for_intent(conn: AsyncConnection, owner_id: UUID, r: dict) -> dict | None:
+    """'Platformda uygun kisiler' blogunun yerel isletme kismi. Is turu bulunamazsa None."""
+    c = r.get("constraints") or {}
+    if c.get("sensitive_flag"):
+        return None
+    route = c.get("route") or r.get("kind")
+    trade = BY_KEY.get(c.get("trade") or "") or trade_for(intent_text(r), route)
+    known = await areas(conn)
+    if not trade or not known:
+        return None
+    place = c.get("place") or resolve_place(intent_text(r), known)
+    base = {"trade": trade.label, "trade_key": trade.key, "source": ATTRIBUTION}
+    if not place:
+        return {**base, "needs_place": True, "place": None, "items": []}
+    asked = await asked_places(conn, owner_id, r["id"])
+    found = await nearby(conn, trade, place["city"], place.get("district"), asked)
+    return {**base, "needs_place": False, "place": place, **found}

@@ -8,6 +8,8 @@ Sohbet-öncelikli, dinamik, LLM destekli platform. PostgreSQL 18 + pgvector, Pyt
 - `db/tests/002_smoke_test.sql`: duman testi (ROLLBACK, veri bırakmaz)
 - `db/migrations/003_a2a.sql`  : A2A pazaryeri temeli, TASLAK (ajan kartı, yetki belgesi, ajanlar arası mesaj, sipariş, kredi defteri, konumlu arama). PostGIS ister.
 - `db/tests/003_a2a_test.sql`  : 003 testi (ROLLBACK, veri bırakmaz)
+- `db/migrations/004_places.sql`: yerel işletme rehberi (Overture açık verisi). 003'ü ister.
+- `db/places/load_overture.sql`: `python -m app.places.etl` çıktısını yükler (güncelle / arşivle)
 - `db/roles/create_api_login.sql`: uygulamanın bağlanacağı `n3_api` giriş rolü
 - `app/` : Dilim 1 API iskeleti (aşağıda)
 - `tests/`: birim ve uçtan uca testler
@@ -24,6 +26,7 @@ Durum: şema PG18.7 + pgvector üzerinde 8/8 duman testi geçti. Dilim 1 API isk
 | `app/tools` | Araç kaydı. Her aracın seviyesi (L0-L3) kodda sabit; L2+ telefon doğrulaması, L3 açık onay ister. Her çağrı `events`'e iz bırakır. |
 | `app/agent` | Sohbet: her turda model kısa bir yanıt ve 1-2 soruluk küçük kart önerir (en çok 4 tur), sonra çekirdek özet/onay → rehberden kişi seçimi → magic link + wa.me → teklif → karşılaştırma. Niyet türüne göre yol (`journeys.py`): hizmet, satış, alım, kiralama, randevu. Selamlaşmaya yalnız yanıt verilir, talep açılmaz. |
 | `app/api` | HTTP uçları. |
+| `app/places` | Yerel işletme rehberi (açık veri: Overture Maps Places). İş türü ↔ kategori eşlemesi (`trades.py`), metinden il/ilçe, ilçede az sonuç varsa il geneline genişleyen arama, aktarım betiği (`etl.py`). |
 | `app/web` | Vekil arayüzü (`/`): "Ne halletmemi istersin?" → tek cümle (yazı veya ses) → iş kartı + plan + takip ve esnafın teklif sayfası (`/q/{token}` tarayıcıda). Düz HTML/CSS/JS, derleme adımı yok. |
 
 ## Uçlar (Dilim 1)
@@ -33,11 +36,14 @@ Durum: şema PG18.7 + pgvector üzerinde 8/8 duman testi geçti. Dilim 1 API isk
 | `POST /v1/session/guest` | Misafir oturumu. Gövde: `{"privacy_notice_ack": true, "notice_version": "v1"}`. httpOnly çerez döner. |
 | `POST /v1/chat` | `{"message": "...", "intent_id": null}` → `{reply, card, suggestions, intent_id}`. Süren talebin `intent_id`'si verilirse mesaj o talebe ek bilgi olur. |
 | `POST /v1/cards/answer` | Kart cevabı → `{reply, card}`: sonraki soru, özet, sonra kişi seçimi |
-| `POST /v1/intents/{id}/providers` | Rehberden seçilen kişiler → her biri için `wa.me` bağlantısı (göndermeyi kullanıcı yapar) |
+| `POST /v1/intents/{id}/providers` | Rehberden seçilen kişiler (`contacts`) ve/veya listeden seçilen yerel işletmeler (`places`, düğüm kimlikleri), toplam en çok 5 → her biri için `wa.me` bağlantısı; sabit hatlı işletmede `tel` + kopyalanacak `link` (göndermeyi kullanıcı yapar) |
 | `GET /` | Sohbet sayfası (mobil uyumlu) |
 | `GET /q/{token}` | Esnafın teklif kartı (token'ı tüketmez). Tarayıcıdan açılınca sayfa, aksi halde JSON döner. |
 | `POST /q/{token}` | Esnafın teklifi (tek kullanımlık, "doğrulanmamış" etiketli) |
 | `GET /v1/intents/{id}/quotes` | Karşılaştırma kartı |
+| `GET /v1/jobs/{id}/match` | Kimlere soralım: platform kayıtları, yerel işletmeler (`local`), görünürlük, gelen ilgiler |
+| `POST /v1/jobs/{id}/place` | İşin il/ilçesi `{"city": "Samsun", "district": "Terme"}` (yerel işletmeleri buna göre gösterir) |
+| `GET /v1/places` | Konum seçici: işletme bulunan iller; `?city=Samsun` ile ilçeler |
 | `GET /v1/jobs` | Süren işler (vekil görünümü): başlık, durum cümlesi, ilerleme, bağlantı ve teklif sayıları |
 | `GET /v1/jobs/{id}` | İş kartı: bilinenler, çekirdeğin kurduğu plan adımları, bekleyen kart |
 
@@ -71,6 +77,23 @@ diskten anında yenilenir ama Python uçları ancak yeniden başlatınca gelir; 
 olmayan bir uca gider ve "Bu adım şu an açılamadı" (eskiden "Not Found") görünür. Kontrol:
 `curl -s http://127.0.0.1:8000/health` içindeki `version`, `git rev-parse --short HEAD` ile aynı olmalı.
 
+### Yerel işletmeleri doldurma (Overture Maps)
+
+Platformda henüz kayıt yokken "Platformda uygun kişiler" bloğu, talebin il/ilçesindeki gerçek işletmeleri
+(Overture Maps açık verisi) gösterir ve "Bunlara teklif bağlantısı hazırla" ile seçilenlere magic link hazırlar.
+
+```bash
+cd /home/cesitliilanlar.com/n3 && . .venv/bin/activate
+pip install -e '.[etl]'                                        # pyarrow
+sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/004_places.sql      # bir kez (003 yüklü olmalı)
+python -m app.places.etl --csv /tmp/overture_places.csv        # tüm Türkiye (~350 bin işletme, birkaç dk, ~1.5 GB RAM)
+#   yalnız bir il: --il Samsun   (tekrarlanabilir)   ·   belirli sürüm: --release 2026-12-16.0
+sudo -u postgres psql -p 5436 -d n3_dev -v csv=/tmp/overture_places.csv -f db/places/load_overture.sql
+sudo systemctl restart n3
+```
+Aylık yenileme için aynı iki komut yeter (Overture her ay yeni sürüm çıkarır): değişen güncellenir, artık
+olmayan arşivlenir. Uygulama il/ilçe listesini 10 dakika önbellekte tutar.
+
 ### Yapay zekâ gerçekten çalışıyor mu?
 
 ```bash
@@ -91,6 +114,7 @@ sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/001_core.sql
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/002_listings.sql
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/003_a2a.sql      # önce: sudo apt install postgresql-18-postgis-3
 sudo -u postgres psql -p 5436 -d n3_test -f db/tests/003_a2a_test.sql
+sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/004_places.sql
 N3_TEST_ADMIN_URL='postgresql://postgres@/n3_test?host=/var/run/postgresql&port=5436' pytest tests
 ```
 Not: uçtan uca test `postgres` kullanıcısıyla bağlanır; bu yüzden komutu `sudo -u postgres` ile ya da `postgres` rolüne şifre vererek çalıştırın.
@@ -100,7 +124,8 @@ Not: uçtan uca test `postgres` kullanıcısıyla bağlanır; bu yüzden komutu 
 - Telefon doğrulaması (SMS OTP) yok. Bu yüzden L2 araçları (magic link üretme) canlıda kapalıdır; geliştirmede `N3_DEV_ALLOW_UNVERIFIED_L2=true` ile açılır.
 - Çok turlu sohbet var (en çok 4 tur); reçeteler (Anayasa 16.2) sonra.
 - Rızayla görünürlük var (Anayasa 13.11, `002_listings.sql`): onaylanmış bir iş, rol şartları bir kez onaylanınca aynı konudaki kullanıcılara önerilir; ilgilenen kendi numarasını yalnız kayıt sahibine bırakır. Konu eşleşmesi şimdilik pg_trgm ile (embedding sonra). Herkese açık ilan akışı yok.
-- `place_lookup`, `create_hold`, `confirm_booking`, `publish_listing`, `charge_credit` (defter Dilim 2) yok.
+- Yerel işletmeler yalnız Overture verisi kadar: küçük ilçelerde az kayıt olabilir (o zaman il geneline genişler). İşletmeler platform üyesi değildir; ilk mesajı kullanıcı gönderir.
+- `create_hold`, `confirm_booking`, `publish_listing`, `charge_credit` (defter Dilim 2) yok.
 - Hız sınırı süreç içi (tek işçi için). Çok işçide paylaşımlı sınırlayıcı gerekir.
 - Sohbet sayfasında fotoğraf yükleme yok (yükleme ucu yok); konum şimdilik il listesi.
 - Karşılaştırma kartında teklif seçme ("Seç") henüz akışa bağlı değil; teklifler yalnız gösterilir.

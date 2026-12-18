@@ -1,6 +1,6 @@
 """Dilim 1 araclari (Sozlesmeler 8). Seviyeler registry.register cagrisindadir.
 
-Kapsam disi (sonraki PR'lar): place_lookup (dis veri politikasi), create_hold,
+Kapsam disi (sonraki PR'lar): create_hold,
 confirm_booking, publish_listing, charge_credit (defter Dilim 2), verify_phone (SMS saglayicisi).
 """
 from __future__ import annotations
@@ -21,6 +21,9 @@ from app.agent.journeys import JOURNEYS, journey_for
 from app.cards import core_cards
 from app.cards.schema import CardEnvelope
 from app.config import get_settings
+from app.places.search import asked_places, nearby
+from app.places.tr import is_mobile, phone_e164
+from app.places.trades import BY_KEY
 from app.tools.registry import Level, ToolContext, ToolDenied, register
 
 
@@ -208,6 +211,65 @@ async def contact_pick(ctx: ToolContext, a: ContactPickIn) -> list[dict]:
             )
             node_id = (await cur.fetchone())["id"]
         out.append({"node_id": node_id, "name": c.name, "phone_e164": e164})
+    return out
+
+
+class PlaceLookupIn(_In):
+    trade: Annotated[str, Field(min_length=1, max_length=40)]
+    city: Annotated[str, Field(min_length=1, max_length=80)]
+    district: Annotated[str | None, Field(max_length=80)] = None
+
+
+@register("place_lookup", Level.L0, PlaceLookupIn, "il/ilcede is turune uygun yerel isletmeler (acik veri, yalniz gosterim)")
+async def place_lookup(ctx: ToolContext, a: PlaceLookupIn) -> dict:
+    trade = BY_KEY.get(a.trade)
+    if not trade:
+        raise ValueError("bilinmeyen iş türü")
+    asked = await asked_places(ctx.conn, ctx.owner_id, ctx.intent_id) if ctx.intent_id else set()
+    return await nearby(ctx.conn, trade, a.city, a.district, asked)
+
+
+class PlacePickIn(_In):
+    place_node_ids: Annotated[list[UUID], Field(min_length=1, max_length=5)]
+    purpose: Annotated[str, Field(min_length=1, max_length=80)]
+
+
+@register("place_pick", Level.L1, PlacePickIn, "kullanicinin listeden tek tek sectigi yerel isletmeler -> saglayici dugumu")
+async def place_pick(ctx: ToolContext, a: PlacePickIn) -> list[dict]:
+    """Isletme rehberden degil, acik veriden gelir (Anayasa 13.2: sorgu aninda gosterilen yerel isletme).
+    Kullanicinin kendi saglayici dugumu acilir; isletme telefonu burada da saklanmaz (yalniz HMAC),
+    acik veri dugumune `place_node_id` ile baglanir. Ilk temas yine kullanici eliyle (wa.me)."""
+    out = []
+    for pid in dict.fromkeys(a.place_node_ids):
+        cur = await ctx.conn.execute(
+            """SELECT id, name, attributes ->> 'phone' AS phone FROM core.nodes
+                WHERE id = %s AND kind = 'provider' AND source = 'overture'
+                  AND visibility = 'public' AND status = 'active'""", (pid,))
+        place = await cur.fetchone()
+        if not place:
+            raise ValueError("Seçtiğin işletmelerden biri artık listede değil.")
+        e164 = phone_e164(place["phone"])
+        if not e164:
+            raise ValueError(f"{place['name']} için telefon numarası yok.")
+        h = phone_hmac(e164).hex()
+        name = place["name"][:80]
+        link = {"place_node_id": str(pid), "source": "overture"}
+        cur = await ctx.conn.execute(
+            """SELECT id FROM core.nodes WHERE owner_id = %s AND kind = 'provider_contact'
+                 AND attributes ->> 'phone_hmac' = %s LIMIT 1""", (ctx.owner_id, h))
+        row = await cur.fetchone()
+        if row:
+            node_id = row["id"]
+            await ctx.conn.execute("UPDATE core.nodes SET attributes = attributes || %s WHERE id = %s",
+                                   (Jsonb(link), node_id))
+        else:
+            cur = await ctx.conn.execute(
+                """INSERT INTO core.nodes (owner_id, kind, name, attributes, source)
+                   VALUES (%s, 'provider_contact', %s, %s, 'place_pick') RETURNING id""",
+                (ctx.owner_id, name, Jsonb({"phone_hmac": h, **link,
+                                            "consent": {"purpose": a.purpose, "by": "user_selected_place"}})))
+            node_id = (await cur.fetchone())["id"]
+        out.append({"node_id": node_id, "name": name, "phone_e164": e164, "mobile": is_mobile(e164)})
     return out
 
 

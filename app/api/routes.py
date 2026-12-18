@@ -6,13 +6,13 @@ from uuid import UUID
 
 import psycopg
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app import ratelimit
 from app.agent.flow import FlowError, answer_card, pick_providers, quotes_card
 from app.agent.intents import chat_turn, renew_card
 from app.agent.jobs import close_job, job_detail, list_jobs
-from app.agent.match import express_interest, match_view, set_visibility
+from app.agent.match import express_interest, match_view, set_place, set_visibility
 from app.agent.panel import forget, panel
 from app.agent.roles import set_role
 from app.agent.split import consent_and_create
@@ -22,6 +22,7 @@ from app.config import get_settings
 from app.db.pool import anon_tx, owner_tx
 from app.identity import Principal, resolve, start_guest
 from app.llm.client import BudgetExceeded
+from app.places.search import areas
 from app.tools.dilim1 import Contact, normalize_tr_mobile
 from app.version import RUNNING_COMMIT
 from app.web import NO_STORE_PAGE, page, wants_html
@@ -107,7 +108,14 @@ async def answer(body: CardAnswer, me: Me) -> dict:
 
 
 class ProvidersIn(_In):
-    contacts: Annotated[list[Contact], Field(min_length=1, max_length=5)]
+    contacts: Annotated[list[Contact], Field(max_length=5)] = []
+    places: Annotated[list[UUID], Field(max_length=5)] = []  # yerel isletme (acik veri) dugumleri
+
+    @model_validator(mode="after")
+    def _one_to_five(self):
+        if not 1 <= len(self.contacts) + len(self.places) <= 5:
+            raise ValueError("1 ile 5 arasında kişi seçin")
+        return self
 
 
 @router.post("/v1/intents/{intent_id}/providers")
@@ -115,7 +123,8 @@ async def providers(intent_id: UUID, body: ProvidersIn, me: Me) -> dict:
     try:
         async with owner_tx(me.owner_id) as conn:
             links = await pick_providers(conn, me.owner_id, me.role_edge_id, intent_id=intent_id,
-                                         contacts=[c.model_dump() for c in body.contacts], verified=me.verified)
+                                         contacts=[c.model_dump() for c in body.contacts], verified=me.verified,
+                                         places=body.places)
     except FlowError as e:
         raise _flow_error(e) from e
     # Gonderim kullanicinin wa.me dugmesine basmasiyla olur (L3, kullanici eylemi).
@@ -158,6 +167,36 @@ async def job_match(intent_id: UUID, me: Me) -> dict:
             return await match_view(conn, me.owner_id, intent_id)
     except FlowError as e:
         raise _flow_error(e) from e
+
+
+class PlaceIn(_In):
+    city: Annotated[str, Field(min_length=1, max_length=80)]
+    district: Annotated[str | None, Field(max_length=80)] = None
+
+
+@router.post("/v1/jobs/{intent_id}/place")
+async def job_place(intent_id: UUID, body: PlaceIn, me: Me) -> dict:
+    """Isin il/ilcesi (yerel isletmeleri bu konuma gore gosterir)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await set_place(conn, me.owner_id, intent_id, body.city, body.district)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.get("/v1/places")
+async def place_list(me: Me, city: str | None = None) -> dict:
+    """Konum secici: isletme bulunan iller; il verilirse o ilin ilceleri (isletme sayisiyla)."""
+    async with owner_tx(me.owner_id) as conn:
+        known = await areas(conn)
+    if city:
+        ds = sorted(((a["district"], a["n"]) for a in known if a["city"] == city and a["district"]),
+                    key=lambda x: x[0])
+        return {"city": city, "districts": [{"name": d, "n": n} for d, n in ds]}
+    tot: dict[str, int] = {}
+    for a in known:
+        tot[a["city"]] = tot.get(a["city"], 0) + a["n"]
+    return {"cities": [{"name": c, "n": n} for c, n in sorted(tot.items(), key=lambda x: x[0])]}
 
 
 class VisibilityIn(_In):

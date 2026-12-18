@@ -192,3 +192,12 @@ input[type=range] { width: 100%; accent-color: var(--brand); }
 .terms { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; color: var(--muted); }
 .iform { display: flex; flex-direction: column; gap: 8px; }
 .card.group.hot { border-color: var(--ok); }
+
+/* Yerel işletmeler (açık veri) */
+.local { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--line); padding-top: 10px; margin-top: 4px; }
+.local p { margin: 0; }
+.local-row { align-items: flex-start; cursor: pointer; }
+.local-row input { margin-top: 3px; }
+.local-row .lr-text { display: flex; flex-direction: column; gap: 2px; }
+.iform.place { flex-direction: row; flex-wrap: wrap; }
+.iform.place select { flex: 1 1 140px; }

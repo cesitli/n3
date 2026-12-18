@@ -139,15 +139,17 @@ async def _set_phase(conn: AsyncConnection, intent_id: UUID, phase: str, constra
 
 
 async def pick_providers(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None, *,
-                         intent_id: UUID, contacts: list[dict], verified: bool) -> list[dict]:
-    """Secilen kisiler icin teklif istegi + magic link + wa.me baglantisi uretir.
-    Gonderim YAPILMAZ: kullanici wa.me dugmesine kendisi basar (L3, kullanici eylemi)."""
+                         intent_id: UUID, contacts: list[dict], verified: bool,
+                         places: list[UUID] | None = None) -> list[dict]:
+    """Secilen kisiler (rehber) ve yerel isletmeler (acik veri) icin teklif istegi + magic link +
+    wa.me baglantisi uretir. Sabit hatli isletmeye wa.me olmaz: arama ve kopyalanacak baglanti doner.
+    Gonderim YAPILMAZ: kullanici dugmeye kendisi basar (L3, kullanici eylemi)."""
     intent = await load_intent(conn, intent_id)
     if intent["phase"] not in ("pick_providers", "awaiting_quotes"):
         raise FlowError("önce özeti onaylayın", 409)
 
     ctx = ToolContext(conn=conn, owner_id=owner_id, role_edge_id=role_edge_id, intent_id=intent_id,
-                      verified=verified, actor="user")
+                      verified=verified, actor="user", max_steps=16)
     cons = intent["constraints"] or {}
     j = journey_for(cons.get("route") or intent["kind"])
     answers = cons.get("answers", [])
@@ -155,15 +157,25 @@ async def pick_providers(conn: AsyncConnection, owner_id: UUID, role_edge_id: UU
     shared_text = "; ".join(f"{f['label']}: {f['value']}" for f in share)[:280] or intent["goal_summary"][:280]
 
     try:
-        picked = await run_tool(ctx, "contact_pick", {"contacts": contacts, "purpose": j.pick_purpose})
+        picked = []
+        if contacts:
+            picked += await run_tool(ctx, "contact_pick", {"contacts": contacts, "purpose": j.pick_purpose})
+        if places:
+            picked += await run_tool(ctx, "place_pick", {"place_node_ids": places, "purpose": j.pick_purpose})
+        if not picked:
+            raise FlowError("en az bir kişi seçin", 422)
         req_id = await run_tool(ctx, "create_quote_request", {"share_fields": share})
         out = []
         for p in picked:
             link = await run_tool(ctx, "generate_magic_link", {
                 "provider_node_id": p["node_id"], "quote_request_id": req_id, "shared_text": shared_text, "route": j.key})
-            wa = await run_tool(ctx, "build_wa_link", {"phone_e164": p["phone_e164"], "name": p["name"], "link": link,
-                                                  "route": j.key})
-            out.append({"provider_node_id": str(p["node_id"]), "name": p["name"], "wa_link": wa})
+            if p.get("mobile", True):
+                wa = await run_tool(ctx, "build_wa_link", {"phone_e164": p["phone_e164"], "name": p["name"],
+                                                          "link": link, "route": j.key})
+                out.append({"provider_node_id": str(p["node_id"]), "name": p["name"], "wa_link": wa})
+            else:
+                out.append({"provider_node_id": str(p["node_id"]), "name": p["name"],
+                            "tel": "tel:" + p["phone_e164"], "link": link})
     except ToolDenied as e:
         raise FlowError(str(e), 403) from e
     except ValueError as e:
