@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
@@ -20,6 +21,10 @@ from app.agent.flow import FlowError
 from app.agent.roles import display
 from app.config import get_settings
 from app.llm.redact import redact
+from app.places import search as places
+from app.places.tr import IL
+
+log = logging.getLogger("n3.match")
 
 TERMS_VERSION = "g1"
 VISIBLE_DAYS = 14
@@ -305,8 +310,34 @@ async def match_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> 
             "preview": preview(r),
         },
         "suggestions": await suggestions(conn, owner_id, r),
+        "local": await _local(conn, owner_id, r),
         "interests": await received(conn, owner_id, intent_id),
     }
+
+
+async def _local(conn: AsyncConnection, owner_id: UUID, r: dict) -> dict | None:
+    """Yerel isletmeler istege bagli: hata olursa blok gizlenir, eslesme gorunumu bozulmaz."""
+    try:
+        async with conn.transaction():
+            return await places.local_for_intent(conn, owner_id, r)
+    except Exception:
+        log.exception("yerel isletme aramasi basarisiz")
+        return None
+
+
+async def set_place(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, city: str, district: str | None) -> dict:
+    """Kullanicinin sectigi il/ilce (metinden bulunanin yerine gecer)."""
+    r = await _intent(conn, owner_id, intent_id)
+    if city not in IL.values():
+        raise FlowError("il bulunamadı", 422)
+    if district and not any(a["city"] == city and a["district"] == district for a in await places.areas(conn)):
+        raise FlowError("ilçe bulunamadı", 422)
+    c = dict(r["constraints"] or {})
+    c["place"] = {"city": city, "district": district or None, "by": "user"}
+    await conn.execute("UPDATE core.intents SET constraints = %s WHERE id = %s AND owner_id = %s",
+                       (Jsonb(c), intent_id, owner_id))
+    await _event(conn, owner_id, intent_id, "place_set", {"city": city, "district": district})
+    return {"ok": True, "place": c["place"]}
 
 
 async def express_interest(conn: AsyncConnection, owner_id: UUID, listing_id: UUID, *, phone_e164: str,

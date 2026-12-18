@@ -1,0 +1,132 @@
+"""Yerel isletmeler uctan uca: 'Platformda uygun kisiler' blogu ve 'Bunlara teklif baglantisi hazirla'.
+
+004_places.sql yuklu bir test veritabani ister (yoksa atlanir). Kendi isletmelerini sahte bir ilcede
+('Testköy', Samsun) olusturur ve test sonunda siler.
+"""
+import json
+
+import psycopg
+import pytest
+
+from tests.test_flow_db import ADMIN, _guest, _to_pick, client  # noqa: F401
+
+
+async def _to_pick_at(cl, message, city, district):
+    """_to_pick gibi, ama kartta verilen konumla (il + ilce)."""
+    b = (await cl.post("/v1/chat", json={"message": message})).json()
+    r = await cl.post("/v1/cards/answer", json={"card_id": b["card"]["card_id"], "answers": {
+        "urgency": {"value": "this_week"}, "area": {"value": {"area_id": city, "district": district, "radius": 25}}}})
+    r = await cl.post("/v1/cards/answer", json={"card_id": r.json()["card"]["card_id"], "action": "confirm",
+                                                 "answers": {"ok": {"value": True}}})
+    assert r.status_code == 200, r.text
+    return b["intent_id"]
+
+pytestmark = pytest.mark.skipif(not ADMIN, reason="N3_TEST_ADMIN_URL tanimli degil")
+
+PLACES = [
+    # ref, ad, ilce, kategoriler, telefon
+    ("t-1", "Testköy Boya Badana", "Testköy", ["painting"], "+905321110001"),
+    ("t-2", "Yıldız Yapı Dekorasyon", "Testköy", ["building_or_construction_service"], "+903621110002"),
+    ("t-3", "Testköy Oto Kaporta Boya", "Testköy", ["automotive_repair"], "+905321110003"),
+    ("t-4", "Mytaş", "Testköy", ["building_or_construction_service"], "+905321110004"),
+    ("t-5", "Uzak Boyacı", "Testyurt", ["painting"], "+905321110005"),
+    ("t-6", "Telefonsuz Boya", "Testköy", ["painting"], None),
+]
+
+
+def _refresh(c):
+    c.execute("REFRESH MATERIALIZED VIEW core.place_areas")
+    from app.places import search
+    search.reset_cache()
+
+
+@pytest.fixture
+def places():
+    with psycopg.connect(ADMIN, autocommit=True) as c:
+        if not c.execute("SELECT to_regclass('core.place_areas')").fetchone()[0]:
+            pytest.skip("004_places.sql yuklu degil")
+        src = c.execute("""SELECT id FROM core.nodes WHERE owner_id IS NULL AND kind = 'data_source'
+                            AND name = 'overture_places'""").fetchone()[0]
+        c.execute("DELETE FROM core.nodes WHERE source = 'overture' AND source_ref LIKE 't-%'")
+        ids = {}
+        for ref, name, dist, cats, phone in PLACES:
+            attrs = {"category": cats[0], "categories": cats, "phone": phone,
+                     "phone_mobile": bool(phone and phone.startswith("+905"))}
+            ids[ref] = c.execute(
+                """INSERT INTO core.nodes (owner_id, kind, name, visibility, status, source, source_ref,
+                                           source_confidence, city, district, attributes)
+                   VALUES (%s,'provider',%s,'public','active','overture',%s,0.8,'Samsun',%s,%s) RETURNING id""",
+                (src, name, ref, dist, json.dumps(attrs))).fetchone()[0]
+        _refresh(c)
+        yield {k: str(v) for k, v in ids.items()}
+        c.execute("DELETE FROM core.nodes WHERE source = 'overture' AND source_ref LIKE 't-%'")
+        _refresh(c)
+
+
+async def test_local_businesses_and_links(client, places):  # noqa: F811
+    cl = await _guest(client)
+    iid = await _to_pick_at(cl, "Evimi boyatmak istiyorum", "Samsun", "testköy")
+    m = (await cl.get(f"/v1/jobs/{iid}/match")).json()
+    loc = m["local"]
+    assert loc["trade"] == "boyacı" and not loc["needs_place"]
+    assert loc["place"] == {"city": "Samsun", "district": "Testköy", "by": "answer"}  # kartta secilen konum
+    names = [x["name"] for x in loc["items"]]
+    assert names[0] == "Testköy Boya Badana"                      # dogrudan kategori once
+    assert "Yıldız Yapı Dekorasyon" in names                       # genis kategori + adda is
+    assert "Testköy Oto Kaporta Boya" not in names and "Mytaş" not in names
+    assert "Uzak Boyacı" not in names                              # ilcede yeterli aday var
+    assert "+90" not in json.dumps(m)                              # telefon istemciye gitmez
+    reach = {x["name"]: x["reach"] for x in loc["items"]}
+    assert reach["Yıldız Yapı Dekorasyon"] == "phone" and reach["Telefonsuz Boya"] is None
+
+    r = await cl.post(f"/v1/intents/{iid}/providers",
+                      json={"places": [places["t-1"], places["t-2"]]})
+    assert r.status_code == 200, r.text
+    links = {x["name"]: x for x in r.json()["links"]}
+    assert links["Testköy Boya Badana"]["wa_link"].startswith("https://wa.me/905321110001?text=")
+    assert links["Yıldız Yapı Dekorasyon"]["tel"] == "tel:+903621110002"
+    assert "/q/" in links["Yıldız Yapı Dekorasyon"]["link"]
+
+    loc = (await cl.get(f"/v1/jobs/{iid}/match")).json()["local"]
+    asked = {x["name"] for x in loc["items"] if x["asked"]}
+    assert asked == {"Testköy Boya Badana", "Yıldız Yapı Dekorasyon"}
+    job = (await cl.get(f"/v1/jobs/{iid}")).json()
+    assert job["links"] == 2
+
+    # telefonu olmayan isletme secilemez; 5'ten fazla secilemez
+    r = await cl.post(f"/v1/intents/{iid}/providers", json={"places": [places["t-6"]]})
+    assert r.status_code == 422
+    r = await cl.post(f"/v1/intents/{iid}/providers", json={"places": [places["t-1"]] * 6})
+    assert r.status_code == 422
+
+    # isletmenin ham telefonu kullanicinin dugumunde saklanmaz (yalniz HMAC)
+    with psycopg.connect(ADMIN) as c:
+        attrs = c.execute("""SELECT attributes FROM core.nodes WHERE kind = 'provider_contact'
+                              AND attributes ->> 'place_node_id' = %s""", (places["t-1"],)).fetchone()[0]
+    assert "phone_hmac" in attrs and "+90" not in json.dumps(attrs)
+
+
+async def test_place_picker_and_widening(client, places):  # noqa: F811
+    cl = await _guest(client)
+    iid = await _to_pick(cl, "Evimi boyatmak istiyorum")
+    loc = (await cl.get(f"/v1/jobs/{iid}/match")).json()["local"]
+    assert loc["place"]["city"] == "Samsun" and loc["place"]["by"] == "answer"
+
+    r = await cl.get("/v1/places?city=Samsun")
+    assert {"name": "Testyurt", "n": 1} in r.json()["districts"]
+    assert any(c["name"] == "Samsun" for c in (await cl.get("/v1/places")).json()["cities"])
+
+    assert (await cl.post(f"/v1/jobs/{iid}/place", json={"city": "Atlantis"})).status_code == 422
+    assert (await cl.post(f"/v1/jobs/{iid}/place", json={"city": "Samsun", "district": "Yok"})).status_code == 422
+    r = await cl.post(f"/v1/jobs/{iid}/place", json={"city": "Samsun", "district": "Testyurt"})
+    assert r.status_code == 200, r.text
+    loc = (await cl.get(f"/v1/jobs/{iid}/match")).json()["local"]
+    assert loc["place"]["by"] == "user" and loc["count_here"] == 1 and loc["widened"]
+    names = [x["name"] for x in loc["items"]]
+    assert names[0] == "Uzak Boyacı" and "Testköy Boya Badana" in names
+
+
+async def test_no_trade_no_local_block(client, places):  # noqa: F811
+    cl = await _guest(client)
+    iid = await _to_pick(cl, "Arabamı satmak istiyorum")
+    assert (await cl.get(f"/v1/jobs/{iid}/match")).json()["local"] is None

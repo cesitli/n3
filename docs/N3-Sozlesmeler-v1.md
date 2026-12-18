@@ -154,11 +154,12 @@ Her araç: kimlik, eylem seviyesi (Anayasa 3), girdi şeması, çıktı, limit. 
 |---|---|---|---|---|
 | `memory_query` | L0 | rol kapsamı, sorgu | ilgili hafıza kayıtları | `owner_id` ve rol kilitli |
 | `reference_lookup` | L0 | alan (marka/model/kasa/şehir...), filtre | seçenek listesi + kaynak | doğrulanabilir seçenekler |
-| `place_lookup` | L0 | konum, kategori, yarıçap | işletme listesi (yalnızca gösterim) | yalnızca `place_id` saklanır |
+| `place_lookup` | L0 | iş türü, il, ilçe | işletme listesi (yalnızca gösterim; işletme telefonu istemciye gitmez) | saklama kaynağın şartına bağlı (Anayasa 13.1): açık veri (Overture, CDLA-Permissive-2.0) kaynak ve sürüm etiketiyle saklanır, yeni sürümde olmayan arşivlenir; şartı kısıtlı kaynakta yalnızca `place_id` |
 | `price_signal` | L0 | nesne tipi, öznitelikler, bölge | `{range, n, as_of, source_types, confidence}` veya `insufficient_data` | yalnızca platform teklifleri/işlemleri, izinli dış kaynak, kullanıcı beyanı; model tahmini yok |
 | `render_card` | L1 | CardEnvelope | doğrulanmış kart | Bölüm 5 doğrulaması |
 | `propose_memory` | L1 | rol, içerik, kaynak niyet | `proposed` hafıza kaydı | etkinleşmez |
 | `contact_pick` | L1 | amaç, azami kişi | kullanıcının seçtiği kişiler | rehber toplu okunmaz |
+| `place_pick` | L1 | amaç, işletme düğümleri (en çok 5) | kullanıcının listeden seçtiği işletmeler | kullanıcının kendi sağlayıcı düğümü; telefon yalnız HMAC; ilk temas kullanıcı eliyle (13.2) |
 | `create_quote_request` | L2 | niyet, `share_fields`, TTL | teklif isteği (gönderilmez) | niyete bağlı |
 | `generate_magic_link` | L2 | teklif isteği, kapsam, TTL | link (token özeti saklanır) | Anayasa 14.3 şartnamesi |
 | `build_wa_link` | L2 | alıcı, mesaj şablonu, link | `wa.me` bağlantısı | **gönderen kullanıcıdır (L3, kullanıcı eylemi)** |

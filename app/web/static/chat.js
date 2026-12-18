@@ -451,7 +451,7 @@
       return;
     }
     if (id !== current) return;
-    slot.replaceChildren(...[interestsBox(m.interests), suggestBox(m.suggestions, id), visibilityBox(m.visibility, d)].filter(Boolean));
+    slot.replaceChildren(...[interestsBox(m.interests), suggestBox(m.suggestions, id, m.local), visibilityBox(m.visibility, d)].filter(Boolean));
   }
 
   function fieldList(fields) {
@@ -477,11 +477,9 @@
     ]);
   }
 
-  function suggestBox(list, intentId) {
+  function suggestBox(list, intentId, local) {
     const head = el("h3", { text: "Platformda uygun kişiler" });
-    if (!(list || []).length) return el("div", { class: "card group" }, [head,
-      el("p", { class: "muted small", text: "Şu an bu konuda yayında bir kayıt yok. Yayınlarsan ilgilenenler sana ulaşır." })]);
-    return el("div", { class: "card group" }, [head, ...list.map((x) => {
+    const rows = (list || []).map((x) => {
       const box = el("div", { class: "sugg" }, [
         el("span", { class: "rhead" }, [el("b", { text: x.title }),
           el("span", { class: "tag" + (x.match ? " shared" : ""), text: x.side === "supply" ? "Sunuyor" : "Arıyor" })]),
@@ -493,7 +491,106 @@
         ev.target.remove(); box.append(interestForm(x, intentId, box));
       } }));
       return box;
-    })]);
+    });
+    const near = localBlock(local, intentId);
+    if (!rows.length && !near) return el("div", { class: "card group" }, [head,
+      el("p", { class: "muted small", text: "Şu an bu konuda yayında bir kayıt yok. Yayınlarsan ilgilenenler sana ulaşır." })]);
+    return el("div", { class: "card group" }, [head, ...rows, near].filter(Boolean));
+  }
+
+  /* Türkçe bulunma eki: Terme'de, Samsun'da, 19 Mayıs'ta */
+  function at(word) {
+    const w = String(word || "").toLocaleLowerCase("tr");
+    const v = (w.match(/[aıoueiöü](?=[^aıoueiöü]*$)/) || ["e"])[0];
+    const hard = /[çfhkpsşt]$/.test(w) ? "t" : "d";
+    return word + "'" + hard + ("aıou".includes(v) ? "a" : "e");
+  }
+
+  /* Yerel işletmeler (açık veri): platformda kayıt yokken ilk kullanıcıya boş ekran yerine gerçek esnaf. */
+  function localBlock(local, intentId) {
+    if (!local) return null;
+    const box = el("div", { class: "local" });
+    if (local.needs_place) {
+      box.append(el("p", { class: "small", text: `Yakındaki ${local.trade} işletmelerini göstereyim. İş nerede?` }), placePicker(intentId));
+      return box;
+    }
+    const p = local.place || {};
+    const where = p.district ? `${p.district} / ${at(p.city)}` : at(p.city);
+    const items = local.items || [];
+    const change = el("button", { type: "button", class: "link-btn small", text: "Konumu değiştir", onclick: () => {
+      change.replaceWith(placePicker(intentId, p.city));
+    } });
+    if (!items.length) {
+      box.append(el("p", { class: "small", text: `${where} bu iş için kayıtlı ${local.trade} bulamadım.` }), change);
+      return box;
+    }
+    // Hepsi doğrudan o işi yapıyorsa "5 boyacı", genel kategoriden gelen varsa "5 uygun işletme".
+    const what = items.every((x) => x.label === local.trade) ? local.trade : "uygun işletme";
+    let line;
+    if (local.widened && !local.count_here) line = `${at(p.district)} ${local.trade} bulamadım; ${p.city} genelinde ${items.length} uygun işletme var.`;
+    else if (local.widened) line = `${where} ${local.count_here} uygun işletme bulundu; ${p.city} genelinden de ekledim.`;
+    else line = `${where} ${items.length} ${what} bulundu.`;
+    box.append(el("p", { class: "small" }, [el("b", { text: line })]));
+
+    const MAX = 5;
+    const checks = [];
+    let pre = 0;
+    for (const x of items) {
+      const can = !!x.reach && !x.asked;
+      const cb = el("input", { type: "checkbox", "aria-label": x.name });
+      cb.disabled = !can;
+      if (can && pre < MAX) { cb.checked = true; pre++; }
+      cb.addEventListener("change", () => {
+        if (checks.filter((c) => c.cb.checked).length > MAX) { cb.checked = false; box.append(say(`En çok ${MAX} işletme seçebilirsin.`, "err")); }
+      });
+      checks.push({ cb, x });
+      const how = x.asked ? "bağlantı hazırlandı" : x.reach === "whatsapp" ? "WhatsApp" : x.reach === "phone" ? "sabit hat" : "telefon yok";
+      box.append(el("label", { class: "sugg check local-row" }, [cb, el("span", { class: "lr-text" }, [
+        el("b", { text: x.name }),
+        el("span", { class: "muted small", text: [x.label, x.district || x.city, how].filter(Boolean).join(" · ") }),
+      ])]));
+    }
+    const go = el("button", { type: "button", class: "btn primary", text: "Bunlara teklif bağlantısı hazırla", onclick: async () => {
+      const ids = checks.filter((c) => c.cb.checked).map((c) => c.x.node_id);
+      if (!ids.length) return box.append(say("Önce en az bir işletme seç.", "err"));
+      go.disabled = true;
+      try { await pickProviders(intentId, { places: ids }); }
+      catch (e) { go.disabled = false; box.append(say(e.message, "err")); }
+    } });
+    if (checks.some((c) => !c.cb.disabled)) box.append(el("div", { class: "actions" }, [go]));
+    box.append(
+      el("p", { class: "muted small", text: `Bu işletmeler platform üyesi değil; bilgiler açık veriden (${local.source.replace(/^Kaynak: /, "")}). Mesajı sen gönderirsin, ben kimseye kendiliğimden yazmam.` }),
+      change);
+    return box;
+  }
+
+  function placePicker(intentId, city) {
+    const ilSel = el("select", { "aria-label": "İl" }, [el("option", { value: "", text: "İl seç" })]);
+    const ilceSel = el("select", { "aria-label": "İlçe" }, [el("option", { value: "", text: "Tüm ilçeler" })]);
+    const go = el("button", { type: "button", class: "btn", text: "Göster" });
+    const box = el("div", { class: "iform place" }, [ilSel, ilceSel, go]);
+    const fillDistricts = async () => {
+      ilceSel.replaceChildren(el("option", { value: "", text: "Tüm ilçeler" }));
+      if (!ilSel.value) return;
+      try {
+        const r = await api("GET", "/v1/places?city=" + encodeURIComponent(ilSel.value));
+        for (const d of r.districts || []) ilceSel.append(el("option", { value: d.name, text: d.name }));
+      } catch (_) { /* ilçesiz de çalışır */ }
+    };
+    ilSel.addEventListener("change", fillDistricts);
+    go.addEventListener("click", async () => {
+      if (!ilSel.value) return box.append(say("Önce il seç.", "err"));
+      go.disabled = true;
+      try {
+        await api("POST", `/v1/jobs/${encodeURIComponent(intentId)}/place`, { city: ilSel.value, district: ilceSel.value || null });
+        refresh();
+      } catch (e) { go.disabled = false; box.append(say(e.message, "err")); }
+    });
+    api("GET", "/v1/places").then((r) => {
+      for (const c of r.cities || []) ilSel.append(el("option", { value: c.name, text: c.name }));
+      if (city) { ilSel.value = city; fillDistricts(); }
+    }).catch(() => box.append(say("İl listesi şu an getirilemedi.", "err")));
+    return box;
   }
 
   function interestForm(x, intentId, box) {
@@ -661,7 +758,7 @@
   function stopPoll() { if (poll) clearInterval(poll); poll = null; }
 
   async function onAction(card, action, answers, contacts) {
-    if (contacts) return pickProviders(card.intent_id, contacts);
+    if (contacts) return pickProviders(card.intent_id, { contacts });
     const now = $("now");
     now.append(working());
     try {
@@ -674,16 +771,27 @@
     }
   }
 
-  async function pickProviders(intentId, contacts) {
-    const r = await api("POST", `/v1/intents/${encodeURIComponent(intentId)}/providers`, { contacts });
-    const items = (r.links || []).filter((l) => typeof l.wa_link === "string" && l.wa_link.startsWith("https://wa.me/"));
+  async function pickProviders(intentId, body) {
+    const r = await api("POST", `/v1/intents/${encodeURIComponent(intentId)}/providers`, body);
+    const rows = [];
+    for (const l of r.links || []) {
+      if (typeof l.wa_link === "string" && l.wa_link.startsWith("https://wa.me/")) {
+        rows.push(el("a", { class: "btn wa", href: l.wa_link, target: "_blank", rel: "noopener noreferrer", text: `${l.name} · WhatsApp'ta gönder` }));
+      } else if (typeof l.tel === "string" && /^tel:\+90\d{10}$/.test(l.tel) && typeof l.link === "string" && /^https?:\/\//.test(l.link)) {
+        const copy = el("button", { type: "button", class: "btn", text: "Bağlantıyı kopyala", onclick: async () => {
+          try { await navigator.clipboard.writeText(l.link); copy.textContent = "Kopyalandı"; }
+          catch (_) { copy.replaceWith(el("input", { type: "text", value: l.link, readonly: "readonly", "aria-label": "Teklif bağlantısı" })); }
+        } });
+        rows.push(el("div", { class: "sugg" }, [el("b", { text: l.name }),
+          el("span", { class: "muted small", text: "Sabit hat, WhatsApp yok: arayıp bağlantıyı SMS veya e-postayla iletebilirsin." }),
+          el("div", { class: "actions" }, [el("a", { class: "btn", href: l.tel, text: "Ara" }), copy])]));
+      }
+    }
     await refresh();
     $("now").prepend(el("div", { class: "card approve" }, [
       el("h3", { text: "Tek bir onayın lazım" }),
       el("p", { class: "sub", text: "Her kişi için düğmeye bas, mesajı WhatsApp'ta sen gönder. Ben kimseye kendiliğimden mesaj atmam." }),
-      el("div", { class: "links" }, items.map((l) => el("a", {
-        class: "btn wa", href: l.wa_link, target: "_blank", rel: "noopener noreferrer", text: `${l.name} · WhatsApp'ta gönder`,
-      }))),
+      el("div", { class: "links" }, rows),
     ]));
   }
 
