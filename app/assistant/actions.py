@@ -2,6 +2,7 @@
 burada calisir. Okuma eylemi blok listesi dondurur; yazma eylemi yalniz onaylanmis planda calisir."""
 from __future__ import annotations
 
+import inspect
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
@@ -206,14 +207,74 @@ async def _team_members(conn, owner_id, pages, args) -> Outcome:
                    blocks)
 
 
-READ = {"team.members": _team_members, "booking.requests": _booking_requests, "order.requests": _order_requests,
+async def _crm_list(conn, owner_id, pages, args, *, due: bool) -> Outcome:
+    from app import crm
+
+    cs = await crm.customers(conn, owner_id, due_only=due, limit=20)
+    if not cs:
+        return Outcome("Bugün araman gereken müşteri yok." if due else "Defterinde henüz müşteri yok. Randevu ve siparişlerle kendiliğinden dolar.")
+    head = f"Bugün {len(cs)} müşteriyi araman gerekiyor." if due else f"Defterinde {len(cs)} müşteri var (son gelenler önce)."
+    return Outcome(head, [{"type": "customers", "id": "customers", "title": "Aranacaklar" if due else "Müşterilerin", "data": cs}])
+
+
+async def _crm_customers(conn, owner_id, pages, args) -> Outcome:
+    return await _crm_list(conn, owner_id, pages, args, due=False)
+
+
+async def _crm_follow_ups(conn, owner_id, pages, args) -> Outcome:
+    return await _crm_list(conn, owner_id, pages, args, due=True)
+
+
+async def _check_crm_note(conn, owner_id, pages, args) -> tuple[str, dict]:
+    from app import crm
+
+    c = crm.match(await crm.customers(conn, owner_id, limit=500), str(args.get("customer") or ""))
+    if c is None:
+        raise FlowError("defterinde bu adla tek bir müşteri bulamadım", 422)
+    note = " ".join(str(args.get("note") or "").split())[:500] or None
+    days = args.get("days")
+    try:
+        days = None if days in (None, "") else max(0, min(365, int(days)))
+    except (TypeError, ValueError) as e:
+        raise FlowError("gün sayısı geçersiz", 422) from e
+    if note is None and days is None:
+        raise FlowError("not ya da takip günü gerekli", 422)
+    parts = [f"{c['name']}: " + (f"not “{note}”" if note else "not aynı")]
+    if days is not None:
+        parts.append("bugün ara" if days == 0 else f"{days} gün sonra ara")
+    return (", ".join(parts), {"customer_id": c["id"], "note": note, "days": days})
+
+
+async def _crm_note(conn, owner_id, pages, args) -> str:
+    from app import crm
+
+    cur = await crm.customer(conn, owner_id, UUID(args["customer_id"]))
+    body = crm.NoteIn(note=args["note"] if args["note"] is not None else cur["note"], tags=cur["tags"],
+                      follow_up_days=args["days"])
+    if args["days"] is None and cur["follow_up"]:   # takip istenmediyse eskisi kalir
+        from datetime import date
+
+        body.follow_up_days = max(0, (date.fromisoformat(cur["follow_up"]) - datetime.now(crm.TZ).date()).days)
+    await crm.save(conn, owner_id, UUID(args["customer_id"]), body)
+    return f"{cur['name']} için kaydettim."
+
+
+READ = {"crm.customers": _crm_customers, "crm.follow_ups": _crm_follow_ups, "team.members": _team_members, "booking.requests": _booking_requests, "order.requests": _order_requests,
         "reviews.list": _reviews_list, "page.status": _page_status}
-WRITE = {"order.set_stock": (_check_set_stock, _set_stock), "page.unpublish": (_check_unpublish, _unpublish)}
+WRITE = {"crm.note": (_check_crm_note, _crm_note), "order.set_stock": (_check_set_stock, _set_stock), "page.unpublish": (_check_unpublish, _unpublish)}
 
 
 # ---------------------------------------------------------------------------
 # Plan: dogrula, okumalari calistir, yazmalari onaya bagla
 # ---------------------------------------------------------------------------
+async def _check(name: str, conn, owner_id, pages, args) -> tuple[str, dict]:
+    """Yazma eyleminin denetimi: veritabanina bakmasi gerekenler (musteri defteri) async calisir."""
+    f = WRITE[name][0]
+    if inspect.iscoroutinefunction(f):
+        return await f(conn, owner_id, pages, args)
+    return f(pages, args)
+
+
 async def handle(conn: AsyncConnection, owner_id: UUID, pages: list[Page], steps: list[dict]) -> Outcome:
     allowed = {a.name for a in modules.actions_for({c for p in pages for c in p.caps})}
     replies, blocks, writes = [], [], []
@@ -228,7 +289,7 @@ async def handle(conn: AsyncConnection, owner_id: UUID, pages: list[Page], steps
                 replies.append(o.reply)
                 blocks += [{**b, "id": f"{b['id']}_{len(blocks)}"} for b in o.blocks]
             elif name in WRITE:
-                text, clean = WRITE[name][0](pages, args)
+                text, clean = await _check(name, conn, owner_id, pages, args)
                 writes.append({"action": name, "args": clean, "text": text})
         except FlowError as e:
             replies.append(f"Yapamadım: {e}")
@@ -268,7 +329,7 @@ async def confirm(conn: AsyncConnection, owner_id: UUID, plan_id: UUID, accept: 
         if not pages:
             raise FlowError("işletme sayfan bulunamadı", 404)
         for w in pl.get("steps", []):
-            _, clean = WRITE[w["action"]][0](pages, w["args"])    # durum degismis olabilir: yeniden denetle
+            _, clean = await _check(w["action"], conn, owner_id, pages, w["args"])   # durum degismis olabilir: yeniden denetle
             out.append(await WRITE[w["action"]][1](conn, owner_id, pages, clean))
             pages = await owner_pages(conn, owner_id)
     await conn.execute(

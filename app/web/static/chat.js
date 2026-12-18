@@ -111,6 +111,7 @@
   }
 
   function route() {
+    let cu;
     const old = /^#is-([0-9a-fA-F-]{36})$/.exec(location.hash);
     if (old) history.replaceState(null, "", "/is/" + old[1]);
     else if (location.hash === "#panelim") history.replaceState(null, "", "/panelim");
@@ -122,6 +123,8 @@
     else if (inv) { show("panel"); openInvite(inv[1]); }
     else if (mem) { show("panel"); openMembership(mem[1]); }
     else if (location.pathname === "/yonetim") { show("panel"); openAdmin(); }
+    else if (location.pathname === "/musteriler") { show("panel"); openCustomers(); }
+    else if ((cu = /^\/musteriler\/([0-9a-fA-F-]{36})$/.exec(location.pathname))) { show("panel"); openCustomer(cu[1]); }
     else if (location.pathname === "/panelim") { show("panel"); loadPanel(); }
     else openHome();
   }
@@ -604,6 +607,89 @@
     } });
     box.append(el("p", { class: "muted small", text: "Sayfanı düzeltip itiraz edebilirsin; başka bir yönetici inceler." }), note, el("div", { class: "actions" }, [send]), msg);
     return box;
+  }
+
+  /* ---------- Müşteri defteri: randevu ve siparişlerden kendiliğinden; not, etiket, takip yalnız işletmenin ---------- */
+  const dShort = (iso) => new Date(iso).toLocaleDateString("tr-TR", { day: "numeric", month: "short" });
+  function customerRow(c) {
+    const sub = [c.total + " iş", c.last_at ? "son: " + dShort(c.last_at) : null, c.next_at ? "sıradaki: " + dShort(c.next_at) : null,
+      c.spent_try ? TL.format(c.spent_try) + " TL" : null].filter(Boolean).join(" · ");
+    return el("a", { class: "bk-sum cust", href: "/musteriler/" + c.id }, [el("span", { class: "rhead" }, [
+      el("b", { text: c.name }), el("span", { class: "muted small", text: sub }),
+      c.note ? el("span", { class: "small", text: "“" + c.note + "”" }) : null].filter(Boolean)),
+      el("span", { class: "chips" }, [...(c.due ? [el("span", { class: "tag unverified", text: "Ara" })] : []),
+        ...[...c.badges, ...c.tags].slice(0, 3).map((t) => el("span", { class: "tag", text: t }))])]);
+  }
+  BLOCKS_EXTRA.customers = (b) => section(b.title || "Müşterilerin", [...b.data.map(customerRow),
+    el("a", { class: "btn", href: "/musteriler", text: "Müşteri defteri" })]);
+
+  async function openCustomers() {
+    const list = el("div", { class: "bk-sums" });
+    const q = el("input", { type: "search", maxlength: 40, placeholder: "Ad, etiket ya da numara", "aria-label": "Ara" });
+    let only = false;
+    const dueBtn = el("button", { type: "button", class: "chip", text: "Bugün aranacaklar", onclick: () => { only = !only; dueBtn.classList.toggle("on", only); load(); } });
+    let t;
+    q.addEventListener("input", () => { clearTimeout(t); t = setTimeout(load, 250); });
+    async function load() {
+      let v;
+      try { v = await api("GET", "/v1/customers?" + new URLSearchParams({ ...(q.value.trim() ? { q: q.value.trim() } : {}), ...(only ? { due: "true" } : {}) })); }
+      catch (e) { list.replaceChildren(say(e.message, "err")); return; }
+      list.replaceChildren(...(v.customers.length ? v.customers.map(customerRow)
+        : [el("p", { class: "muted small", text: q.value || only ? "Uyan müşteri yok." : "Defterin boş. Randevu, kiralama ve siparişlerle kendiliğinden dolar." })]));
+    }
+    $("panel").replaceChildren(el("div", { class: "phead" }, [el("h1", { text: "Müşteri defteri" })]),
+      el("p", { class: "muted small", text: "Müşterinin sana bıraktığı ad ve numaradan oluşur; yalnız sen görürsün. Toplu mesaj gönderilmez." }),
+      el("div", { class: "row" }, [q, dueBtn]), list);
+    load();
+  }
+
+  async function openCustomer(id) {
+    let c;
+    try { c = await api("GET", "/v1/customers/" + encodeURIComponent(id)); }
+    catch (e) { $("panel").replaceChildren(el("div", { class: "card" }, [say(e.message, "err"), el("a", { class: "btn", href: "/musteriler", text: "Müşteri defteri" })])); return; }
+    const acts = [];
+    if (typeof c.phone === "string" && /^\+905\d{9}$/.test(c.phone)) {
+      acts.push(el("a", { class: "btn", href: "tel:" + c.phone, text: "Ara" }),
+        el("a", { class: "btn wa", target: "_blank", rel: "noopener noreferrer", href: "https://wa.me/" + c.phone.slice(1), text: "WhatsApp" }));
+    }
+    const note = el("textarea", { maxlength: 500, rows: 3, placeholder: "Not (yalnız sen görürsün): tercihleri, dikkat edilecekler…", "aria-label": "Not" });
+    note.value = c.note || "";
+    const tags = new Set(c.tags || []);
+    const tagBox = el("div", { class: "chips" });
+    const paintTags = () => tagBox.replaceChildren(...[...new Set([...(c.tag_suggestions || []), ...tags])].map((x) => el("button", { type: "button",
+      class: "chip" + (tags.has(x) ? " on" : ""), text: x, onclick: () => { if (tags.has(x)) tags.delete(x); else if (tags.size < 10) tags.add(x); paintTags(); } })));
+    paintTags();
+    const newTag = el("input", { type: "text", maxlength: 24, placeholder: "Başka etiket", "aria-label": "Etiket" });
+    const addTag = el("button", { type: "button", class: "chip", text: "+ Ekle", onclick: () => { const x = newTag.value.trim(); if (x && tags.size < 10) { tags.add(x); newTag.value = ""; paintTags(); } } });
+    const FU = [{ id: "none", label: "Takip yok" }, { id: "0", label: "Bugün" }, ...(c.follow_days || [1, 7, 30, 90]).map((d) => ({ id: String(d), label: d === 1 ? "Yarın" : d + " gün sonra" }))];
+    const fu = chips(FU, false, c.follow_up ? "keep" : "none", null);
+    const msg = el("div");
+    const save = el("button", { type: "button", class: "btn primary", text: "Kaydet", onclick: async () => {
+      save.disabled = true; msg.replaceChildren();
+      const sel = fu.get();
+      const keepDays = c.follow_up ? Math.max(0, Math.round((new Date(c.follow_up) - new Date(new Date().toDateString())) / 864e5)) : null;
+      const days = sel === "none" || sel === null ? (sel === null && c.follow_up ? keepDays : null) : Number(sel);
+      try { await api("PUT", "/v1/customers/" + encodeURIComponent(id), { note: note.value.trim() || null, tags: [...tags], follow_up_days: days }); openCustomer(id); }
+      catch (e) { save.disabled = false; msg.append(say(e.message, "err")); }
+    } });
+    const forget = el("button", { type: "button", class: "chip esc", text: "Defterden çıkar", onclick: async () => {
+      if (forget.dataset.sure !== "1") { forget.dataset.sure = "1"; forget.textContent = "Emin misin? Not ve etiketler silinir"; return; }
+      forget.disabled = true;
+      try { await api("DELETE", "/v1/customers/" + encodeURIComponent(id)); go("/musteriler"); } catch (e) { forget.disabled = false; msg.append(say(e.message, "err")); }
+    } });
+    const stat = [c.total + " iş", c.done + " tamamlandı", c.spent_try ? TL.format(c.spent_try) + " TL (yazdığın fiyatlarla)" : null].filter(Boolean).join(" · ");
+    $("panel").replaceChildren(...[
+      el("div", { class: "phead" }, [el("h1", { text: c.name }), ...[...c.badges].map((b) => el("span", { class: "tag shared", text: b }))]),
+      el("p", { class: "small", text: stat + (c.follow_up ? " · takip: " + dShort(c.follow_up) : "") }),
+      acts.length ? el("div", { class: "actions" }, acts) : null,
+      section("Not ve etiketler", [note, tagBox, el("div", { class: "row add-svc" }, [newTag, addTag]),
+        el("span", { class: "help", text: c.follow_up ? "Takip (şu an " + dShort(c.follow_up) + "; seçmezsen aynı kalır)" : "Takip: ne zaman aransın?" }), fu.node,
+        el("div", { class: "actions" }, [save]), msg]),
+      section("Geçmiş", c.history.map((h) => el("div", { class: "bk-sum" }, [el("span", { class: "rhead" }, [
+        el("b", { text: dShort(h.at) + " · " + (h.what || "") }),
+        el("span", { class: "muted small", text: { booking: "Randevu", rental: "Kiralama", order: "Sipariş" }[h.kind] + " · " + h.status + (h.amount_try != null ? " · " + TL.format(h.amount_try) + " TL" : "") })])]))),
+      el("div", { class: "actions" }, [el("a", { class: "btn", href: "/musteriler", text: "Tüm müşteriler" }), forget]),
+    ].filter(Boolean));
   }
 
   /* ---------- Platform yönetimi: yalnız yetkili alanlar gelir (sunucu denetler, her karar denetim izine) ---------- */

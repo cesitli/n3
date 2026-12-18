@@ -83,6 +83,13 @@ async def index() -> HTMLResponse:
     return page("index.html", meta={})
 
 
+@router.get("/musteriler", include_in_schema=False)
+@router.get("/musteriler/{customer_id}", include_in_schema=False)
+async def customers_page(customer_id: str | None = None) -> HTMLResponse:
+    """Musteri defteri (yalniz sahibi gorur; veri JSON ile gelir)."""
+    return page("index.html", NO_STORE_PAGE, meta={})
+
+
 @router.get("/yonetim", include_in_schema=False)
 async def admin_page() -> HTMLResponse:
     """Platform yonetimi (yetkiyi sunucu denetler; sayfa yalniz kabuk)."""

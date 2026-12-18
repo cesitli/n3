@@ -146,7 +146,7 @@ body {
 .starters { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
 .starters::-webkit-scrollbar { display: none; }
 .starters .chip { flex: 0 0 auto; white-space: nowrap; }
-input[type=text], input[type=tel], input[type=number], input[type=date], select, textarea {
+input[type=text], input[type=search], input[type=tel], input[type=number], input[type=date], select, textarea {
   font: inherit; font-size: 16px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: #fff; width: 100%; color: var(--ink);
 }
 textarea { resize: vertical; min-height: 64px; }
@@ -308,3 +308,8 @@ input[type=range] { width: 100%; accent-color: var(--brand); }
 /* Şikayet bağlantısı (sayfanın en altında, göze batmadan) */
 .report { margin-top: 18px; }
 .linkish { background: none; border: 0; padding: 4px 0; text-decoration: underline; cursor: pointer; font: inherit; }
+/* Müşteri defteri */
+a.cust, a.cust:visited { color: inherit; text-decoration: none; }
+a.cust b { color: var(--accent, inherit); }
+.row input[type=search] { flex: 1 1 160px; }
+.bk-sum .chips { flex-wrap: wrap; justify-content: flex-end; gap: 4px; }

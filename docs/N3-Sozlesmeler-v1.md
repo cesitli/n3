@@ -138,6 +138,15 @@ Yönetici ayrı bir roldür; kullanıcı verisini varsayılan olarak görmez (`d
 5. Denetim izi (`core.admin_log`) yalnız eklenir; süper kullanıcı dışında kimse (n3_admin ve SECURITY DEFINER fonksiyonlar dahil) değiştiremez.
 6. Model yönetici kararı vermez; bu modülde model çağrılmaz.
 
+## 3h. Müşteri defteri (CRM)
+
+1. Defter ayrı bir kişi kaydı tutmaz: randevu, kiralama ve siparişlerde müşterinin işletmeye bıraktığı ad ve numaradan müşteri başına kendiliğinden oluşur (RLS: yalnız işletme). İşletme yalnız not, etiket ve takip tarihi ekler (`018_crm.sql`, `app/crm`).
+2. Tutar yalnız işletmenin yazdığı fiyatlardan toplanır; fiyatı eksik kalemli iş toplama girmez. Model tahmin etmez.
+3. Hesaplanan işaretler (Yeni, Düzenli) işletmenin etiketlerinden ayrıdır.
+4. Defterden çıkarma (KVKK): not, etiket ve takip silinir; müşterinin yeni bir işi gelene kadar defterde görünmez. Randevu/sipariş kaydı işin kendisi için kalır.
+5. Toplu mesaj yoktur (ticari ileti izni İYS gerektirir). Arama ve WhatsApp tek tek, işletmenin kendi cihazından.
+6. Asistan: `crm.customers`, `crm.follow_ups` (okuma), `crm.note` (yazma, onay kartıyla; müşteri adı defterde tek kişiye uymalı, uymazsa sorar).
+
 ## 4. İki yüzlü kart
 
 Her niyetin bir **talep eden** ve bir **sağlayıcı** yüzü olabilir.
