@@ -194,6 +194,7 @@ GRANT EXECUTE ON FUNCTION core.catalog_propose(text, text, text, text, jsonb) TO
 -- Tohum: kodda duran listeler (db/seed/catalog.json). Yalnız eksik kayıtları ekler.
 SELECT count(core.catalog_put(k.kind, item ->> 'key', item - 'key', false)) AS katalog_kaydi
   FROM jsonb_each(:'catalog'::jsonb) AS k(kind, items),
-       jsonb_array_elements(k.items) AS item;
+       jsonb_array_elements(k.items) AS item
+ WHERE k.kind IN ('trade', 'service_type', 'journey', 'place_category');  -- 009 'type' kaydını kendisi yükler
 
 COMMIT;

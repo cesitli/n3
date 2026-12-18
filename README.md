@@ -10,7 +10,8 @@ Sohbet-öncelikli, dinamik, LLM destekli platform. PostgreSQL 18 + pgvector, Pyt
 - `db/tests/003_a2a_test.sql`  : 003 testi (ROLLBACK, veri bırakmaz)
 - `db/migrations/004_places.sql`: yerel işletme rehberi (Overture açık verisi). 003'ü ister.
 - `db/migrations/005_bookings.sql`: işletme randevu sayfası ve randevu istekleri (çifte randevuyu çekirdek engeller). 003'ü ister.
-- `db/migrations/006_catalog.sql`: platform kataloğu (iş türleri, işletme türleri ve hazır hizmet listeleri, yol metinleri) veritabanında; tohum `db/seed/catalog.json`.
+- `db/migrations/006_catalog.sql`: platform kataloğu (yol metinleri, kategori adları); tohum `db/seed/catalog.json`.
+- `db/migrations/009_types.sql`: kullanımla büyüyen tür kataloğu (ürün/hizmet/işletme türleri, üst kategoriler); model yeni türü o anda kurar.
 - `db/migrations/007_phone_verify.sql`: telefon doğrulaması (SMS kodu) ile numarayı hesaba bağlama. 001'i ister.
 - `db/migrations/008_merge_guest.sql`: kayıtlı numarayla başka cihazdan girilince misafir işlerini hesaba taşıma. 007'yi ister.
 - `db/places/load_overture.sql`: `python -m app.places.etl` çıktısını yükler (güncelle / arşivle)
@@ -121,33 +122,37 @@ sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/005_bookings.sql && sud
 ```
 Daha önce talep olarak açılmış böyle bir işin sayfasında "Evet, randevu sayfası kur" düğmesi çıkar.
 
-### Katalog: iş türleri ve hazır hizmet listeleri (veritabanında)
+### Katalog: kullanımla büyüyen türler (veritabanında)
 
-İş türleri (`trade`), randevu sayfası işletme türleri ve hazır hizmetleri (`service_type`), yol metinleri
-(`journey`) ve kategori adları (`place_category`) kodda değil, `core.nodes` içinde sahipsiz platform düğümleridir.
-Kod yalnız akışları (teklif, randevu, ilan) bilir. Yeni tür eklemek kod değişikliği istemez; uygulama
-kataloğu açılışta ve sonra 5 dakikada bir yeniden okur. Kurulum için bir kez (depo klasöründen):
+Ürün, hizmet ve işletme türleri sabit bir liste değildir. Her tür `core.nodes` içinde sahipsiz bir `type`
+düğümüdür; üst kategoriler de türdür (`parents`, birden çok üst olabilir). Yol metinleri (`journey`) ve kategori
+adları (`place_category`) da katalogdadır. Kod yalnız akışları (teklif, randevu, ilan) ve kuralları bilir.
+
+- Cümle bilinen bir türe uyuyorsa hazır bilgi kullanılır (model çağrılmaz).
+- Uymuyorsa model türü **o anda** kurar (ad, üst kategori, kökler, yerel işletme kategorisi, işletme ise hazır
+  hizmetler). Çekirdek denetler: üst kategori ve Overture kategorisi yalnız var olanlardan seçilir, özel nitelikli
+  alan (sağlık vb.) tür olarak açılmaz, kullanıcı başına günde en çok 20 yeni tür. Tür o işte hemen çalışır.
+- Benzer adlı tür zaten varsa yenisi açılmaz, o kullanılır. 5 farklı kullanıcının kullandığı yeni tür
+  kendiliğinden ortak listeye geçer (`tier`: `seed` → tohum, `emerging` → yeni, `shared` → ortak).
+- Senin onayın gerekmez; istemediğin türü arşivlersin.
+
+Kurulum (depo klasöründen, 006'dan sonra bir kez; tekrar çalıştırılabilir):
 ```bash
 cd /home/cesitliilanlar.com/n3
-sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/006_catalog.sql && sudo systemctl restart n3
-journalctl -u n3 -n 50 | grep katalog      # "katalog: db (29 is turu, 11 isletme turu)" görünmeli
+sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/009_types.sql && sudo systemctl restart n3
+journalctl -u n3 -n 50 | grep katalog      # "katalog: db (46 tür, 10 işletme türü)" görünmeli
 ```
-Katalogda olmayan bir şey istendiğinde (modelin adlandırdığı iş nesnesi hiçbir iş türüne uymuyorsa, ya da bir
-işletme "Diğer" türüyle randevu sayfası yayınlarsa) **öneri** olarak kaydedilir: gizlidir, hiçbir akışta
-kullanılmaz. Önerileri görmek, onaylamak, reddetmek:
+Bakım:
 ```bash
 PSQL="sudo -u postgres psql -p 5436 -d n3_dev"
-$PSQL -c "SELECT kind, key, label, count, examples FROM core.catalog_proposals"
-# İş türü onayı: talep metninde aranacak kökler (words) ve Overture kategorileri (cats) zorunlu
-$PSQL -c "SELECT core.catalog_approve('trade', 'akvaryum', '{\"label\": \"akvaryumcu\", \"words\": [\"akvaryum\"], \"cats\": [\"pet_store\"]}')"
-# İşletme türü onayı: ad, cümleden tahmin kökleri, hazır hizmetler (dk)
-$PSQL -c "SELECT core.catalog_approve('service_type', 'grup_dersi', '{\"label\": \"Yoga stüdyosu\", \"words\": [\"yoga\"], \"services\": [{\"name\": \"Grup dersi\", \"minutes\": 60}]}', 'yoga')"
-$PSQL -c "SELECT core.catalog_reject('trade', 'akvaryum')"
-# Var olanı düzenlemek ya da doğrudan eklemek (tüm nitelikleri verin):
-$PSQL -c "SELECT core.catalog_put('service_type', 'kuafor', (SELECT attributes FROM core.nodes WHERE owner_id IS NULL AND kind='service_type' AND name='kuafor') || '{\"label\": \"Kuaför salonu\"}')"
+$PSQL -c "SELECT key, label, tier, users, parents, overture FROM core.catalog_types LIMIT 50"   # yeniler önce
+$PSQL -c "SELECT core.catalog_archive('type', 'istenmeyen_tur')"                                 # kaldır
+# Düzenle (tüm nitelikleri verin; örnek: yeni bir hazır hizmet eklemek)
+$PSQL -c "SELECT core.catalog_put('type', 'berber', (SELECT attributes FROM core.nodes WHERE owner_id IS NULL AND kind='type' AND name='berber') || '{\"label\": \"Berber salonu\"}')"
 ```
-Yeni iş türünün kategorileri Overture verisine ancak ETL yeniden çalışınca girer (ETL kataloğu veritabanından okur).
-006 yüklenmemişse uygulama `db/seed/catalog.json` tohumuyla eskisi gibi çalışır.
+Yeni türün yerel işletmeleri, kategorisi Overture verisinde yoksa ancak ETL yeniden çalışınca gelir (ETL
+kataloğu veritabanından okur). 009 yüklenmemişse uygulama `db/seed/catalog.json` tohumuyla çalışır; yeni tür
+kurulamaz ama akış bozulmaz.
 
 ### Telefon doğrulaması (SMS)
 
@@ -188,6 +193,7 @@ sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/005_bookings.sql
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/006_catalog.sql
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/007_phone_verify.sql
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/008_merge_guest.sql
+sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/009_types.sql
 N3_TEST_ADMIN_URL='postgresql://postgres@/n3_test?host=/var/run/postgresql&port=5436' pytest tests
 ```
 Not: uçtan uca test `postgres` kullanıcısıyla bağlanır; bu yüzden komutu `sudo -u postgres` ile ya da `postgres` rolüne şifre vererek çalıştırın.

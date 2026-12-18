@@ -35,6 +35,19 @@ def _card() -> dict:
     }
 
 
+_STOP = {"icin", "için", "randevu", "vereceğim", "verecegim", "istiyorum", "lazım", "lazim", "bir", "benim"}
+
+
+def _type_build(ctx: dict) -> dict:
+    """Kural tabanli tur: ipucu ya da cumlenin ilk anlamli sozcukleri."""
+    words = [w.strip(".,!?").removesuffix("m") if i == 1 else w.strip(".,!?")
+             for i, w in enumerate((ctx.get("ipucu") or ctx.get("cumle") or "").split())]
+    words = [w for w in words if w.lower() not in _STOP][:2]
+    label = " ".join(words).capitalize() or "Yeni tür"
+    return {"label": label, "parent": None, "words": [label.lower()], "overture": [],
+            "offerings": [{"name": f"{label} hizmeti", "minutes": 60}] if ctx.get("isletme") else []}
+
+
 class FakeProvider:
     name = "fake"
     tier = 0
@@ -58,6 +71,8 @@ class FakeProvider:
                 out = {"reply": "Teşekkürler, özet hazır." if done else "Anladım. Birkaç kısa soru soralım.",
                        "kind": kind, "goal_summary": (ctx.get("ilk_cumle") or text)[:200] or "Yardım talebi",
                        "facts": {}, "ready": done, "card": None if done else _card()}
+        elif purpose == "type_build":
+            out = _type_build(json.loads(user))
         else:
             out = {}
         return LLMResult(text=json.dumps(out, ensure_ascii=False), provider=self.name, model="rules-v0",

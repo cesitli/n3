@@ -1,0 +1,167 @@
+"""Katalogda olmayan turu o anda kurmak (model onerir, cekirdek denetler; Anayasa 1.1).
+
+Akis:
+  1. Ipucu (modelin adlandirdigi nesne) varsa: ayni ya da cok benzer tur zaten var mi? Varsa o kullanilir
+     (ikinci kopya acilmaz) ve kullanim sayaci artar.
+  2. Yoksa tek model cagrisi: ad, ust kategori, sozcuk kokleri, Overture kategorileri, (isletme ise) hazir
+     hizmetler. Ust kategori ve Overture kategorisi YALNIZ var olan listeden secilebilir; digerleri atilir.
+  3. Cekirdek turu `core.type_create` ile acar (emerging). Tur kuranin isinde hemen calisir; farkli
+     kullanicilar kullandikca ortak listeye kendiliginden gecer (core.type_use).
+
+Ozel nitelikli alan (saglik vb.) tur olarak acilmaz (Anayasa 8.2). Hata ya da butce asimi akisi bozmaz:
+tur kurulamazsa None doner ve akis eskisi gibi (turusuz) devam eder.
+"""
+from __future__ import annotations
+
+import json
+import logging
+from typing import Annotated
+from uuid import UUID
+
+import psycopg
+from psycopg import AsyncConnection
+from psycopg.types.json import Jsonb
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from app import catalog
+from app.agent import prompts
+from app.cards.schema import _check_text
+from app.llm.client import BudgetExceeded, call_json
+from app.llm.redact import has_sensitive, redact
+from app.places.tr import fold
+
+log = logging.getLogger("n3.types")
+SIMILAR = 0.6          # anahtar benzerligi (pg_trgm): bunun ustu ayni tur sayilir
+MAX_CONTEXT_TYPES = 150
+
+
+class _Offer(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    name: Annotated[str, Field(min_length=2, max_length=40)]
+    minutes: int = 30
+
+
+class TypeOut(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    label: Annotated[str, Field(min_length=2, max_length=40)]
+    parent: str | None = None
+    words: Annotated[list[Annotated[str, Field(max_length=40)]], Field(max_length=12)] = []
+    overture: Annotated[list[str], Field(max_length=6)] = []
+    offerings: Annotated[list[_Offer], Field(max_length=12)] = []
+    sensitive: bool = False
+
+
+def _snap(m: int) -> int:
+    return min(catalog.MINUTES, key=lambda x: abs(x - m))
+
+
+async def similar(conn: AsyncConnection, key: str) -> catalog.Type | None:
+    """Ayni ya da cok benzer anahtarli etkin tur (yazim farki, ek: kuafor / kuafor_salonu degil)."""
+    if t := catalog.get(key) or await catalog.fetch(conn, key):
+        return t
+    try:
+        async with conn.transaction():
+            cur = await conn.execute(
+                """SELECT name FROM core.nodes
+                    WHERE owner_id IS NULL AND kind = 'type' AND status = 'active'
+                      AND extensions.similarity(name, %(k)s) >= %(s)s
+                    ORDER BY extensions.similarity(name, %(k)s) DESC LIMIT 1""", {"k": key, "s": SIMILAR})
+            row = await cur.fetchone()
+    except psycopg.Error:
+        return None
+    return await catalog.fetch(conn, row["name"]) if row else None
+
+
+async def use(conn: AsyncConnection, key: str) -> None:
+    """Bu kullanici bu turu kullandi (farkli kullanici sayisi ortak listeye gecisi belirler)."""
+    try:
+        async with conn.transaction():
+            await conn.execute("SELECT core.type_use(%s)", (key,))
+    except psycopg.Error as e:  # 009 yuklu degil: sayac yok, akis surer
+        log.info("tur kullanimi kaydedilmedi (%s): %s", key, e)
+
+
+def _context(text: str, hint: str | None, route: str | None, business: bool) -> dict:
+    cur = catalog.current()
+    types = sorted(cur.types.values(), key=lambda t: (len(t.parents) > 0, t.key))[:MAX_CONTEXT_TYPES]
+    return {
+        "cumle": redact(text)[:300], "ipucu": hint, "yol": route, "isletme": business,
+        "kategoriler": [{"key": t.key, "label": t.label} for t in types],
+        "overture": [{"key": c, "label": cur.cat_labels.get(c, c.replace("_", " "))}
+                     for c in sorted(cur.all_categories)],
+    }
+
+
+def attrs_from(out: TypeOut, *, hint: str | None, business: bool) -> dict | None:
+    """Model ciktisini cekirdek kurallarina gore suzer. Gecersizse None."""
+    if out.sensitive:
+        return None
+    label = " ".join(out.label.split())
+    try:
+        _check_text(label)
+    except ValueError:
+        return None
+    if has_sensitive(label):
+        return None
+    allowed = catalog.current().all_categories
+    words = []
+    for w in [label, hint or "", *out.words]:
+        f = fold(w)
+        if 3 <= len(f) <= 40 and f not in words:
+            words.append(f)
+    offers, seen = [], set()
+    if business:
+        for o in out.offerings:
+            name = " ".join(o.name.split())
+            if fold(name) in seen or has_sensitive(name):
+                continue
+            seen.add(fold(name))
+            offers.append({"name": name, "minutes": _snap(o.minutes)})
+    a: dict = {"label": label, "words": words[:8], "origin": {"by": "model", "v": prompts.TYPE_VERSION}}
+    if out.parent and catalog.get(out.parent):
+        a["parents"] = [out.parent]
+    if cats := [c for c in dict.fromkeys(out.overture) if c in allowed][:3]:
+        a["overture"] = {"cats": cats}
+    if offers:
+        a["offerings"] = offers[:12]
+        a["capabilities"] = ["booking"]
+    return a
+
+
+async def build_type(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | None, text: str, *,
+                     hint: str | None = None, route: str | None = None,
+                     business: bool = False) -> catalog.Type | None:
+    """Uyan turu bulur ya da modelle kurar. Kurulamazsa None (akis turusuz devam eder)."""
+    if has_sensitive(text) or (hint and has_sensitive(hint)):
+        return None
+    if hint and (key := catalog.slug(hint)) and (t := await similar(conn, key)):
+        await use(conn, t.key)
+        return t
+    try:
+        data, err = await call_json(conn, owner_id=owner_id, intent_id=intent_id, purpose="type_build",
+                                    prompt_version=prompts.TYPE_VERSION, system=prompts.TYPE_SYSTEM,
+                                    user=json.dumps(_context(text, hint, route, business), ensure_ascii=False))
+    except BudgetExceeded:
+        return None
+    if not data:
+        log.info("tur kurulamadi: %s", err)
+        return None
+    try:
+        out = TypeOut.model_validate(data)
+    except ValidationError:
+        return None
+    attrs = attrs_from(out, hint=hint, business=business)
+    key = catalog.slug(attrs["label"]) if attrs else ""
+    if not attrs or not key:
+        return None
+    if t := await similar(conn, key):   # model bilinen bir turu adlandirdi
+        await use(conn, t.key)
+        return t
+    try:
+        async with conn.transaction():
+            cur = await conn.execute("SELECT core.type_create(%s, %s) AS key", (key, Jsonb(attrs)))
+            key = (await cur.fetchone())["key"] or ""
+    except psycopg.Error as e:  # 009 yuklu degil ya da cekirdek reddetti
+        log.info("tur acilamadi (%s): %s", key, e)
+        return None
+    return await catalog.fetch(conn, key) if key else None

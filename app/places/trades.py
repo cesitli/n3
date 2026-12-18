@@ -7,13 +7,14 @@ Overture `taxonomy.primary` kategorilerine baglanir. Iki kume vardir:
   geciyorsa sayilir ("Hayal Yapı Dekorasyon" -> boya isi icin aday, "Mytaş" degil).
 `avoid`: adda geciyorsa elenir ("Oto Kaporta Boya" boya isi icin aday degildir).
 
-Is turlerinin kendisi kodda degil, veritabanindadir (kind='trade' platform dugumleri, bkz.
-app/catalog.py ve db/seed/catalog.json). Ayni tablo ETL'de hangi kategorilerin aktarilacagini da
-belirler (all_categories). Model kategori uretmez; yeni tur yalniz onayla etkinlesir.
+Turler kodda degil, veritabanindadir (kind='type' platform dugumleri, bkz. app/catalog.py ve
+db/seed/catalog.json). Ayni tablo ETL'de hangi kategorilerin aktarilacagini da belirler (all_categories).
+Katalogda uyan tur yoksa model turu o anda kurar (app/agent/typebuild.py); Overture kategorisini yalniz
+var olan listeden secebilir.
 """
 from __future__ import annotations
 
-from app.catalog import SERVICE_ROUTES, Trade, current
+from app.catalog import SERVICE_ROUTES, Trade, current, get
 from app.places.tr import fold
 
 __all__ = ["SERVICE_ROUTES", "Trade", "all_categories", "by_key", "name_has", "trade_for", "trades"]
@@ -24,7 +25,7 @@ def trades() -> tuple[Trade, ...]:
 
 
 def by_key(key: str | None) -> Trade | None:
-    return current().by_key.get(key or "")
+    return get(key)
 
 
 def all_categories() -> frozenset[str]:

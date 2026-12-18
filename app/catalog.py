@@ -1,65 +1,82 @@
-"""Platform katalogu: is turleri, isletme turleri (hazir hizmet listeleri), yol metinleri, kategori adlari.
+"""Platform katalogu: turler (urun/hizmet/isletme), ust kategoriler, yol metinleri, kategori adlari.
 
-Bu listeler kodda degil veritabanindadir: `core.nodes` icinde sahipsiz (owner_id NULL) platform
-dugumleri (006_catalog.sql). Kod yalniz akislari (teklif, randevu, ilan) bilir; hangi is turu var,
-hangi isletmenin hazir hizmetleri ne, hangi kategoriye bakilir gibi bilgiler buradan okunur.
+Katalog bir KAPI degil, IPUCUDUR. Bilinen bir tur varsa hazir bilgiyle hizli ilerlenir (model cagrilmaz);
+yoksa model turu o anda kurar (app/agent/typebuild.py) ve tur o kullanici icin hemen calisir.
+Turler kodda degil, `core.nodes` icinde sahipsiz (owner_id NULL) platform dugumleridir (006, 009):
 
-  kind='trade'          is turu <-> Overture kategorileri, talep metninde aranan kokler
-  kind='service_type'   randevu sayfasi isletme turu + hazir hizmet listesi (ad, sure)
-  kind='journey'        yol (get_service, booking, ...) metinleri: onay sorusu, esnafa giden mesaj
+  kind='type'           tur. Ust kategoriler de turdur; bag `parents` ile (birden cok ust olabilir).
+                        Talep metni kokleri (words), Overture kategorileri (overture), hazir sunulanlar
+                        (offerings), yetenekler (capabilities: booking, ...), kademe (tier).
+  kind='journey'        yol (get_service, booking, ...) metinleri; yollarin kendisi koddadir
   kind='place_category' Overture kategorisinin Turkce adi
 
-Yeni tur eklemek kod degisikligi istemez: veritabanina eklenir (ya da onerilen tur onaylanir).
-Modelin/kullanicinin onerdigi yeni turler 'proposed' durumunda ve gizli kaydedilir (`propose`);
-yonetici onaylayana kadar hicbir akista kullanilmaz (Anayasa 1.1: model onerir, cekirdek karar verir).
+Kademe (attributes.tier):
+  seed     tohumdan gelir                        -> bellekte, herkese hazir liste
+  shared   en az 5 farkli kullanici kullandi     -> bellekte, herkese hazir liste
+  emerging modelin yeni kurdugu tur              -> kuranin isinde hemen calisir; ayni turu isteyen
+                                                    baskasi da kullanir (benzerlikle bulunur), sayac artar
+Ortak listeye gecis kendiliginden olur (core.type_use); yonetici istedigi turu arsivler.
 
-Okuma: uygulama acilisinda ve sonra her REFRESH_SECONDS saniyede bir veritabanindan yuklenir. Senkron
-kod (`trade_for`, `guess_type`) bellekteki son kopyayi kullanir. Veritabaninda katalog yoksa (006
-yuklenmemisse) `db/seed/catalog.json` tohum dosyasi kullanilir; birim testleri de onu kullanir.
+Okuma: acilista ve her REFRESH_SECONDS saniyede bir seed+shared turler bellege yuklenir; emerging turler
+ihtiyac aninda tek tek okunur (`fetch`) ve sinirli bir onbellekte tutulur. Senkron kod (`trade_for`,
+`guess_type`) bellekteki kopyayi kullanir. Veritabaninda katalog yoksa `db/seed/catalog.json` kullanilir.
 """
 from __future__ import annotations
 
 import json
 import logging
 import re
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import psycopg
 from psycopg import AsyncConnection, errors
-from psycopg.types.json import Jsonb
 
 from app.places.tr import fold
 
 log = logging.getLogger("n3.catalog")
 
 SEED_PATH = Path(__file__).resolve().parent.parent / "db" / "seed" / "catalog.json"
-KINDS = ("trade", "service_type", "journey", "place_category")
+KINDS = ("type", "journey", "place_category")
 REFRESH_SECONDS = 300
 SERVICE_ROUTES = frozenset({"get_service", "booking"})
-OTHER_TYPE = "diger"   # randevu sayfasi: listede olmayan isletme turu (her zaman vardir)
+OTHER_TYPE = "diger"   # randevu sayfasi: tur belirlenemedi (model kapali ya da yanit yok)
+KEY_RE = re.compile(r"^[a-z][a-z0-9_]{1,39}$")
+_EXTRA_MAX = 2000      # bellekteki emerging tur onbellegi
+# Hizmet sureleri (dk): randevu formu ve modelin onerdigi hazir hizmetler bu degerlere yuvarlanir
+MINUTES = (10, 15, 20, 30, 40, 45, 60, 75, 90, 120, 150, 180, 240)
 
 
 @dataclass(frozen=True)
-class Trade:
-    key: str
-    label: str                    # tekil: "boyacı"
-    words: tuple[str, ...]        # talep metninde aranan kokler (katlanmis)
-    cats: tuple[str, ...]         # dogrudan o isi yapan Overture kategorileri
-    near: tuple[str, ...] = ()    # genis kategoriler: yalniz adda `name_words` gecerse
-    name_words: tuple[str, ...] = ()
-    avoid: tuple[str, ...] = ()   # adda geciyorsa elenir
-    routes: frozenset[str] = SERVICE_ROUTES
-
-
-@dataclass(frozen=True)
-class ServiceType:
+class Type:
     key: str
     label: str
-    trade: str | None
-    services: tuple[tuple[str, int], ...]   # (ad, varsayilan sure dk)
-    words: tuple[str, ...] = ()             # cumleden tahmin icin katlanmis kokler
-    guess_rank: int = 1000                  # esit eslesmede kucuk olan kazanir ("berber" > "salon")
+    parents: tuple[str, ...] = ()
+    words: tuple[str, ...] = ()            # talep metninde aranan kokler (katlanmis)
+    cats: tuple[str, ...] = ()             # Overture: dogrudan o isi yapan isletmeler
+    near: tuple[str, ...] = ()             # Overture: genis kategoriler, yalniz adda name_words gecerse
+    name_words: tuple[str, ...] = ()
+    avoid: tuple[str, ...] = ()            # adda geciyorsa elenir
+    routes: frozenset[str] = SERVICE_ROUTES
+    search_label: str | None = None        # yerel isletme listesinde gorunen ad ("kuaför / berber")
+    business_words: tuple[str, ...] = ()   # isletme sahibinin cumlesinden tur tahmini
+    offerings: tuple[tuple[str, int], ...] = ()   # hazir sunulanlar (ad, sure dk)
+    capabilities: frozenset[str] = frozenset()
+    guess_rank: int = 1000
+    business_order: int | None = None
+    tier: str = "seed"
+
+    @property
+    def services(self) -> tuple[tuple[str, int], ...]:
+        return self.offerings
+
+    @property
+    def local_label(self) -> str:
+        return self.search_label or self.label
+
+
+Trade = Type   # eski ad: is turu (talep tarafi)
 
 
 @dataclass(frozen=True)
@@ -83,17 +100,25 @@ _JOURNEY_FIELDS = ("label", "confirm_label", "consequence", "pick_title", "pick_
 
 @dataclass(frozen=True)
 class Catalog:
-    trades: tuple[Trade, ...]
-    types: dict[str, ServiceType]
+    types: dict[str, Type]             # seed + shared, katalog sirasiyla
     journeys: dict[str, Journey]
     cat_labels: dict[str, str]
     source: str = "seed"
-    by_key: dict[str, Trade] = field(init=False)
+    trades: tuple[Type, ...] = field(init=False)      # talep metninden secilebilen turler (words var)
+    business: tuple[Type, ...] = field(init=False)    # randevu sayfasi listesi
     all_categories: frozenset[str] = field(init=False)
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "by_key", {t.key: t for t in self.trades})
-        object.__setattr__(self, "all_categories", frozenset(c for t in self.trades for c in t.cats + t.near))
+        ts = tuple(self.types.values())
+        object.__setattr__(self, "trades", tuple(t for t in ts if t.words))
+        biz = sorted((t for t in ts if "booking" in t.capabilities),
+                     key=lambda t: (t.business_order is None, t.business_order or 0))
+        object.__setattr__(self, "business", tuple(biz))
+        object.__setattr__(self, "all_categories", frozenset(c for t in ts for c in t.cats + t.near))
+
+    @property
+    def by_key(self) -> dict[str, Type]:
+        return self.types
 
 
 # ---------------------------------------------------------------------------
@@ -103,26 +128,34 @@ def _strs(v) -> tuple[str, ...]:
     return tuple(str(x) for x in v) if isinstance(v, list) else ()
 
 
-def _trade(key: str, a: dict) -> Trade:
-    words = tuple(fold(w) for w in _strs(a.get("words")))
-    if not a.get("label") or not words or not _strs(a.get("cats")):
-        raise ValueError("label, words ve cats zorunlu")
-    return Trade(key, str(a["label"]), words, _strs(a.get("cats")), _strs(a.get("near")),
-                 tuple(fold(w) for w in _strs(a.get("name_words"))), tuple(fold(w) for w in _strs(a.get("avoid"))),
-                 frozenset(_strs(a.get("routes"))) or SERVICE_ROUTES)
+def _folded(v) -> tuple[str, ...]:
+    return tuple(fold(w) for w in _strs(v) if fold(w))
 
 
-def _type(key: str, a: dict) -> ServiceType:
-    svcs = []
-    for s in a.get("services") or []:
-        name, mins = str(s["name"]).strip(), int(s["minutes"])
+def offerings_of(v) -> tuple[tuple[str, int], ...]:
+    out = []
+    for s in v or []:
+        name, mins = " ".join(str(s["name"]).split()), int(s["minutes"])
         if not 2 <= len(name) <= 40 or not 5 <= mins <= 480:
             raise ValueError(f"gecersiz hizmet: {s}")
-        svcs.append((name, mins))
-    if not a.get("label"):
-        raise ValueError("label zorunlu")
-    return ServiceType(key, str(a["label"]), a.get("trade") or None, tuple(svcs),
-                       tuple(fold(w) for w in _strs(a.get("words"))), int(a.get("guess_rank", 1000)))
+        out.append((name, mins))
+    return tuple(out)
+
+
+def make_type(key: str, a: dict) -> Type:
+    if not KEY_RE.match(key) or not str(a.get("label") or "").strip():
+        raise ValueError("anahtar ve label zorunlu")
+    o = a.get("overture") if isinstance(a.get("overture"), dict) else {}
+    bo = a.get("business_order")
+    return Type(
+        key=key, label=str(a["label"]).strip(), parents=tuple(p for p in _strs(a.get("parents")) if p != key),
+        words=_folded(a.get("words")), cats=_strs(o.get("cats")), near=_strs(o.get("near")),
+        name_words=_folded(o.get("name_words")), avoid=_folded(o.get("avoid")),
+        routes=frozenset(_strs(a.get("routes"))) or SERVICE_ROUTES,
+        search_label=str(a["search_label"]) if a.get("search_label") else None,
+        business_words=_folded(a.get("business_words")), offerings=offerings_of(a.get("offerings")),
+        capabilities=frozenset(_strs(a.get("capabilities"))), guess_rank=int(a.get("guess_rank", 1000)),
+        business_order=int(bo) if bo is not None else None, tier=str(a.get("tier") or "seed"))
 
 
 def _journey(key: str, a: dict) -> Journey:
@@ -134,7 +167,7 @@ def _journey(key: str, a: dict) -> Journey:
 
 def build(rows: dict[str, list[tuple[str, dict]]], source: str, fallback: Catalog | None = None) -> Catalog:
     """rows: tur -> [(anahtar, nitelikler)] (siraya gore). Bozuk satir atlanir ve gunluge yazilir;
-    eksik yol metni ve 'diger' isletme turu yedekten (tohum) tamamlanir."""
+    eksik yol metni yedekten (tohum) tamamlanir."""
     def each(kind, fn):
         out = []
         for key, a in rows.get(kind, []):
@@ -144,17 +177,13 @@ def build(rows: dict[str, list[tuple[str, dict]]], source: str, fallback: Catalo
                 log.warning("katalog: %s/%s atlandi (%s)", kind, key, e)
         return out
 
-    trades = tuple(each("trade", _trade))
-    types = {t.key: t for t in each("service_type", _type)}
+    types = {t.key: t for t in each("type", make_type)}
     journeys = {j.key: j for j in each("journey", _journey)}
     cats = {k: str(a.get("label")) for k, a in rows.get("place_category", []) if a.get("label")}
     if fallback:
         journeys = {**fallback.journeys, **journeys}
-        if OTHER_TYPE not in types and OTHER_TYPE in fallback.types:
-            types[OTHER_TYPE] = fallback.types[OTHER_TYPE]
-    if OTHER_TYPE in types:  # 'Diğer' her zaman listenin sonunda
-        types[OTHER_TYPE] = types.pop(OTHER_TYPE)
-    return Catalog(trades, types, journeys, cats, source)
+        cats = {**fallback.cat_labels, **cats}
+    return Catalog(types, journeys, cats, source)
 
 
 def _seed_rows(data: dict) -> dict[str, list[tuple[str, dict]]]:
@@ -171,6 +200,7 @@ def load_seed(path: Path = SEED_PATH) -> Catalog:
 
 _SEED = load_seed()
 _current: Catalog = _SEED
+_extra: OrderedDict[str, Type] = OrderedDict()   # veritabanindan tek tek okunan emerging turler
 
 
 def current() -> Catalog:
@@ -178,9 +208,48 @@ def current() -> Catalog:
 
 
 def set_current(c: Catalog | None) -> None:
-    """Testler icin: None tohuma doner."""
+    """Testler icin: None tohuma doner (onbellek de bosalir)."""
     global _current
     _current = c or _SEED
+    _extra.clear()
+
+
+def remember(t: Type) -> Type:
+    _extra[t.key] = t
+    _extra.move_to_end(t.key)
+    while len(_extra) > _EXTRA_MAX:
+        _extra.popitem(last=False)
+    return t
+
+
+def get(key: str | None) -> Type | None:
+    """Bellekteki tur (seed/shared ya da daha once okunmus emerging)."""
+    if not key:
+        return None
+    return _current.types.get(key) or _extra.get(key)
+
+
+def path(key: str | None) -> list[str]:
+    """Tur ve tum ustleri (genisligine), dongusuz: berber -> [berber, kuafor, kisisel_bakim]."""
+    out: list[str] = []
+    queue = [key] if key else []
+    while queue and len(out) < 20:
+        k = queue.pop(0)
+        if k in out:
+            continue
+        out.append(k)
+        t = get(k)
+        queue += list(t.parents) if t else []
+    return out
+
+
+def local_trade(key: str | None) -> Type | None:
+    """Yerel isletme aramasinda kullanilacak tur: kendisi ya da Overture kategorisi olan en yakin ustu."""
+    for k in path(key):
+        t = get(k)
+        if t and (t.cats or t.near):
+            return t
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -188,7 +257,10 @@ def set_current(c: Catalog | None) -> None:
 # ---------------------------------------------------------------------------
 _SELECT = """SELECT kind, name, attributes FROM core.nodes
               WHERE owner_id IS NULL AND kind = ANY(%s) AND status = 'active'
+                AND (kind <> 'type' OR attributes ->> 'tier' IN ('seed', 'shared') OR %s)
               ORDER BY kind, (attributes ->> 'order')::numeric NULLS LAST, name"""
+_ONE = """SELECT name, attributes FROM core.nodes
+           WHERE owner_id IS NULL AND kind = 'type' AND status = 'active' AND name = ANY(%s)"""
 
 
 def rows_from(db_rows) -> dict[str, list[tuple[str, dict]]]:
@@ -200,53 +272,67 @@ def rows_from(db_rows) -> dict[str, list[tuple[str, dict]]]:
 
 
 async def refresh(conn: AsyncConnection) -> Catalog:
-    """Veritabanindaki etkin katalogu yukler. Katalog yoksa (006 yuklu degil) tohum kalir."""
+    """Veritabanindaki seed+shared turleri yukler. Katalog yoksa (009 yuklu degil) tohum kalir."""
     global _current
     try:
         async with conn.transaction():
-            cur = await conn.execute(_SELECT, (list(KINDS),))
+            cur = await conn.execute(_SELECT, (list(KINDS), False))
             rows = rows_from(await cur.fetchall())
     except (errors.UndefinedTable, errors.InsufficientPrivilege) as e:
         log.warning("katalog veritabanindan okunamadi, tohum kullaniliyor: %s", e)
         return _current
-    if not rows.get("trade") or not rows.get("service_type"):
+    if not rows.get("type"):
         if _current.source != "seed":
-            log.warning("veritabaninda etkin katalog yok; tohum dosyasi kullaniliyor (006_catalog.sql yuklu mu?)")
+            log.warning("veritabaninda etkin tur yok; tohum dosyasi kullaniliyor (009_types.sql yuklu mu?)")
         _current = _SEED
         return _current
     _current = build(rows, "db", fallback=_SEED)
+    for k in [k for k in _extra if k in _current.types]:
+        _extra.pop(k)
     return _current
 
 
+async def fetch(conn: AsyncConnection, key: str | None) -> Type | None:
+    """Tur bellekte yoksa (emerging) veritabanindan okur; ustleri de getirir."""
+    if not key or not KEY_RE.match(key):
+        return None
+    want, seen = [key], set()
+    for _ in range(4):  # en cok 4 kat ust
+        need = [k for k in want if not get(k) and k not in seen]
+        if not need:
+            break
+        seen.update(need)
+        try:
+            async with conn.transaction():
+                cur = await conn.execute(_ONE, (need,))
+                found = await cur.fetchall()
+        except psycopg.Error:
+            break
+        want = []
+        for r in found:
+            try:
+                t = remember(make_type(r["name"], r["attributes"] or {}))
+            except (ValueError, KeyError, TypeError):
+                continue
+            want += list(t.parents)
+    return get(key)
+
+
 def refresh_sync(database_url: str) -> Catalog:
-    """Komut satiri araclari (ETL) icin senkron yukleme."""
+    """Komut satiri araclari (ETL) icin senkron yukleme; tum kademeler."""
     global _current
     try:
         with psycopg.connect(database_url) as c:
-            rows = rows_from(c.execute(_SELECT, (list(KINDS),)).fetchall())
+            rows = rows_from(c.execute(_SELECT, (list(KINDS), True)).fetchall())
     except psycopg.Error as e:
         log.warning("katalog veritabanindan okunamadi, tohum kullaniliyor: %s", e)
         return _current
-    if rows.get("trade"):
+    if rows.get("type"):
         _current = build(rows, "db", fallback=_SEED)
     return _current
 
 
 def slug(text: str) -> str:
-    """Onerilen tur icin anahtar: katlanmis, a-z0-9_ ("Akvaryum bakımı" -> "akvaryum_bakimi")."""
-    s = re.sub(r"[^a-z0-9]+", "_", fold(text)).strip("_")[:39]
-    return s if re.match(r"^[a-z][a-z0-9_]{1,38}$", s) else ""
-
-
-async def propose(conn: AsyncConnection, kind: str, label: str, ref: str, example: dict) -> None:
-    """Katalogda olmayan bir turu ONERI olarak kaydeder (gizli, 'proposed'). Ayni anahtar tekrar
-    onerilirse sayaci artar. Etkin bir tur zaten varsa hicbir sey yapilmaz. Hata akisi bozmaz."""
-    key = slug(label)
-    if kind not in ("trade", "service_type") or not key:
-        return
-    try:
-        async with conn.transaction():
-            await conn.execute("SELECT core.catalog_propose(%s, %s, %s, %s, %s)",
-                               (kind, key, label[:80], ref[:80], Jsonb(example)))
-    except psycopg.Error as e:  # 006 yuklu degil ya da gecersiz oneri: akis bozulmaz
-        log.info("katalog onerisi kaydedilmedi (%s/%s): %s", kind, key, e)
+    """Tur anahtari: katlanmis, a-z0-9_ ("Akvaryum bakımı" -> "akvaryum_bakimi")."""
+    s = re.sub(r"[^a-z0-9]+", "_", fold(text)).strip("_")[:39].rstrip("_")
+    return s if KEY_RE.match(s) else ""
