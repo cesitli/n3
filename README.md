@@ -10,6 +10,7 @@ Sohbet-öncelikli, dinamik, LLM destekli platform. PostgreSQL 18 + pgvector, Pyt
 - `db/tests/003_a2a_test.sql`  : 003 testi (ROLLBACK, veri bırakmaz)
 - `db/migrations/004_places.sql`: yerel işletme rehberi (Overture açık verisi). 003'ü ister.
 - `db/migrations/005_bookings.sql`: işletme randevu sayfası ve randevu istekleri (çifte randevuyu çekirdek engeller). 003'ü ister.
+- `db/migrations/006_phone_verify.sql`: telefon doğrulaması (SMS kodu) ile numarayı hesaba bağlama. 001'i ister.
 - `db/places/load_overture.sql`: `python -m app.places.etl` çıktısını yükler (güncelle / arşivle)
 - `db/roles/create_api_login.sql`: uygulamanın bağlanacağı `n3_api` giriş rolü
 - `app/` : Dilim 1 API iskeleti (aşağıda)
@@ -35,6 +36,9 @@ Durum: şema PG18.7 + pgvector üzerinde 8/8 duman testi geçti. Dilim 1 API isk
 | Uç | Açıklama |
 |---|---|
 | `POST /v1/session/guest` | Misafir oturumu. Gövde: `{"privacy_notice_ack": true, "notice_version": "v1"}`. httpOnly çerez döner. |
+| `POST /v1/phone/start` | `{"phone": "05xx..."}` → SMS ile 6 haneli kod (yalnız +90 cep; IP, numara, hesap başına sınırlı) |
+| `POST /v1/phone/verify` | `{"code": "123456"}` → `status: linked` (hesap doğrulandı, oturum 180 gün) veya `exists` (numara başka hesapta) |
+| `POST /v1/phone/switch` | `exists` sonrası kullanıcı onayıyla o hesaba geçer; bu tarayıcıdaki misafir işleri taşınmaz |
 | `POST /v1/chat` | `{"message": "...", "intent_id": null}` → `{reply, card, suggestions, intent_id}`. Süren talebin `intent_id`'si verilirse mesaj o talebe ek bilgi olur. |
 | `POST /v1/cards/answer` | Kart cevabı → `{reply, card}`: sonraki soru, özet, sonra kişi seçimi |
 | `POST /v1/intents/{id}/providers` | Rehberden seçilen kişiler (`contacts`) ve/veya listeden seçilen yerel işletmeler (`places`, düğüm kimlikleri), toplam en çok 5 → her biri için `wa.me` bağlantısı; sabit hatlı işletmede `tel` + kopyalanacak `link` (göndermeyi kullanıcı yapar) |
@@ -115,6 +119,19 @@ sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/005_bookings.sql && sud
 ```
 Daha önce talep olarak açılmış böyle bir işin sayfasında "Evet, randevu sayfası kur" düğmesi çıkar.
 
+### Telefon doğrulaması (SMS)
+
+L2 adımlar (teklif bağlantısı, randevu isteği) doğrulanmış telefon ister. Doğrulanmamış kullanıcı böyle bir
+adımda `403` + `X-N3-Need: phone` alır; sayfa doğrulama penceresini açar, kod doğrulanınca isteği kendisi yineler.
+```bash
+sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/006_phone_verify.sql
+# .env: önce deneme  ->  N3_SMS_PROVIDER=console   (kod: journalctl -u n3 -f | grep n3.sms)
+#       sonra canlı   ->  N3_SMS_PROVIDER=netgsm, N3_NETGSM_USERCODE/PASSWORD/MSGHEADER, N3_DEV_ALLOW_UNVERIFIED_L2=false
+sudo systemctl restart n3
+```
+Sağlayıcı `app/sms/` altında tek arayüzdür (`send(numara, metin)`); kodu çekirdek üretir ve doğrular, yalnız
+HMAC'i saklanır. Başka sağlayıcı eklemek tek dosyadır.
+
 ### Yapay zekâ gerçekten çalışıyor mu?
 
 ```bash
@@ -137,18 +154,22 @@ sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/003_a2a.sql      # ön
 sudo -u postgres psql -p 5436 -d n3_test -f db/tests/003_a2a_test.sql
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/004_places.sql
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/005_bookings.sql
+sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/006_phone_verify.sql
 N3_TEST_ADMIN_URL='postgresql://postgres@/n3_test?host=/var/run/postgresql&port=5436' pytest tests
 ```
 Not: uçtan uca test `postgres` kullanıcısıyla bağlanır; bu yüzden komutu `sudo -u postgres` ile ya da `postgres` rolüne şifre vererek çalıştırın.
 
 ## Bilinçli eksikler (sonraki adımlar)
 
-- Telefon doğrulaması (SMS OTP) yok. Panelde misafire "Telefonla kaydet · yakında" uyarısı görünür; OTP gelince `guest_save.available` açılır. Bu yüzden L2 araçları (magic link üretme) canlıda kapalıdır; geliştirmede `N3_DEV_ALLOW_UNVERIFIED_L2=true` ile açılır.
+- Telefon doğrulaması var (`N3_SMS_PROVIDER`). Numara başka bir hesaba aitse kullanıcı onayıyla o hesaba geçilir ama
+  bu tarayıcıdaki misafir işleri o hesaba **taşınmaz** (birleştirme, Anayasa 15.5, sonraki iş). Numaranın şifreli kopyası
+  (`identities.value_enc`) tutulmuyor; yalnız HMAC var. Numara değiştirme ve hesap kurtarma (15.4) yok. OTP hız sınırının
+  IP ve numara kısmı süreç içi (tek işçi); hesap başına günlük sınır veritabanında.
 - Çok turlu sohbet var (en çok 4 tur); reçeteler (Anayasa 16.2) sonra.
 - Rızayla görünürlük var (Anayasa 13.11, `002_listings.sql`): onaylanmış bir iş, rol şartları bir kez onaylanınca aynı konudaki kullanıcılara önerilir; ilgilenen kendi numarasını yalnız kayıt sahibine bırakır. Konu eşleşmesi şimdilik pg_trgm ile (embedding sonra). Herkese açık ilan akışı yok.
 - Yerel işletmeler yalnız Overture verisi kadar: küçük ilçelerde az kayıt olabilir (o zaman il geneline genişler). İşletmeler platform üyesi değildir; ilk mesajı kullanıcı gönderir.
 - `publish_listing`, `charge_credit` (defter Dilim 2) yok. Randevu (`create_hold` L2) canlıda telefon doğrulaması
-  ister; SMS gelene kadar teklif bağlantıları gibi `N3_DEV_ALLOW_UNVERIFIED_L2=true` ile açılır. Randevu bildirimi
+  ister. Randevu bildirimi
   (SMS/WhatsApp) yok: istekler işletmenin iş sayfasına ve Panelim'e düşer.
 - Yayındaki kayıtlar `/is/<id>` adresinde önizlenir ama `noindex` kalır: görünürlük şartları (g1) "platform kullanıcılarına" gösterim için onaylandı; Google'da listelenmek şartların güncellenmesini ister.
 - Hız sınırı süreç içi (tek işçi için). Çok işçide paylaşımlı sınırlayıcı gerekir.

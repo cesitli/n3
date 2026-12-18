@@ -29,11 +29,13 @@ from app.cards.schema import CardAnswer, CardEnvelope
 from app.cards.validate import AnswerInvalid, validate_answers
 from app.config import get_settings
 from app.db.pool import anon_tx, owner_tx
+from app import phone as otp
 from app.identity import Principal, resolve, start_guest
 from app.llm.client import BudgetExceeded
 from app.places import areas as tr_areas
 from app.places.search import areas
 from app.tools.dilim1 import Contact, normalize_tr_mobile
+from app.tools.registry import PhoneRequired
 from app.version import RUNNING_COMMIT
 from app.web import NO_STORE_PAGE, page, wants_html
 
@@ -56,7 +58,9 @@ Me = Annotated[Principal, Depends(principal)]
 
 
 def _flow_error(e: FlowError) -> HTTPException:
-    return HTTPException(e.status, str(e))
+    # Telefon dogrulamasi gereken adim: arayuz bu basligi gorunce dogrulama penceresini acip istegi yineler.
+    need = {"X-N3-Need": "phone"} if isinstance(e.__cause__, PhoneRequired) else None
+    return HTTPException(e.status, str(e), headers=need)
 
 
 @router.get("/health")
@@ -80,6 +84,57 @@ async def guest(body: GuestIn, request: Request, response: Response) -> dict:
     response.set_cookie(s.session_cookie, token, httponly=True, secure=s.cookie_secure, samesite="lax",
                         max_age=s.guest_ttl_days * 86400, path="/")
     return {"ok": True, "level": 0}
+
+
+# --- Telefon dogrulamasi (SMS OTP) --------------------------------------------
+class PhoneStartIn(_In):
+    phone: str = Field(min_length=10, max_length=24)
+
+
+class PhoneVerifyIn(_In):
+    code: str = Field(pattern=r"^[0-9]{6}$")
+
+
+def _phone_error(e: otp.PhoneError) -> HTTPException:
+    return HTTPException(e.status, str(e))
+
+
+def _session_cookie(response: Response, token: str) -> None:
+    s = get_settings()
+    response.set_cookie(s.session_cookie, token, httponly=True, secure=s.cookie_secure, samesite="lax",
+                        max_age=s.verified_session_days * 86400, path="/")
+
+
+@router.post("/v1/phone/start")
+async def phone_start(body: PhoneStartIn, request: Request, me: Me) -> dict:
+    try:
+        return await otp.start(me.owner_id, body.phone, ratelimit.client_ip(request))
+    except otp.PhoneError as e:
+        raise _phone_error(e) from e
+
+
+@router.post("/v1/phone/verify")
+async def phone_verify(body: PhoneVerifyIn, request: Request, response: Response, me: Me) -> dict:
+    """status: linked (bu hesap dogrulandi) | exists (numara baska hesapta; /v1/phone/switch ile gecilir)."""
+    ratelimit.check("otp_verify", str(me.owner_id), 10)
+    try:
+        r = await otp.verify(me.owner_id, body.code)
+    except otp.PhoneError as e:
+        raise _phone_error(e) from e
+    if r["status"] == "linked":
+        _session_cookie(response, request.cookies.get(get_settings().session_cookie, ""))
+    return r
+
+
+@router.post("/v1/phone/switch")
+async def phone_switch(request: Request, response: Response, me: Me) -> dict:
+    """Kullanicinin onayiyla numaranin kayitli oldugu hesaba gecer. Bu tarayicidaki misafir isleri tasinmaz."""
+    try:
+        token = await otp.switch(me.owner_id, request.cookies.get(get_settings().session_cookie))
+    except otp.PhoneError as e:
+        raise _phone_error(e) from e
+    _session_cookie(response, token)
+    return {"ok": True, "status": "switched"}
 
 
 # --- Sohbet -> niyet -> kart --------------------------------------------------

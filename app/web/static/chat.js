@@ -46,6 +46,10 @@
       return api(method, path, body, true);
     }
     const data = await r.json().catch(() => null);
+    // Telefon doğrulaması gereken adım (L2): kayıt son onay anında istenir; doğrulanınca istek yinelenir.
+    if (r.status === 403 && r.headers.get("X-N3-Need") === "phone" && !retried) {
+      if (await verifyPhone()) return api(method, path, body, true);
+    }
     if (!r.ok) {
       if (r.status === 401) showNotice();
       const e = new Error(errorText(r.status, data));
@@ -182,11 +186,93 @@
     );
   }
 
+  /* Telefon doğrulaması (SMS kodu). Pencere açılır; doğrulanınca true, vazgeçilirse false döner.
+   * Numara başka bir hesaba aitse o hesaba geçmek kullanıcıya sorulur (bu tarayıcıdaki misafir işleri taşınmaz). */
+  let phoneOpen = null;
+  function verifyPhone() {
+    if (phoneOpen) return phoneOpen;
+    phoneOpen = new Promise((resolve) => {
+      const msg = el("div", { class: "pv-msg", "aria-live": "polite" });
+      const body = el("div", { class: "iform" });
+      const close = (ok) => { wrap.remove(); phoneOpen = null; resolve(ok); };
+      const cancel = el("button", { type: "button", class: "btn", text: "Vazgeç", onclick: () => close(false) });
+      const box = el("div", { class: "pv-box card", role: "dialog", "aria-modal": "true", "aria-label": "Telefonunu doğrula" }, [
+        el("h3", { text: "Telefonunu doğrula" }),
+        el("p", { class: "muted small", text: "Bu adım için numaranı bir kez doğrulaman gerekiyor. Numaran kimseyle paylaşılmaz; " +
+          "işlerin kalıcı olur ve başka cihazdan da devam edersin." }),
+        body, msg, el("div", { class: "actions" }, [cancel]),
+      ]);
+      const wrap = el("div", { class: "pv-wrap", onclick: (e) => { if (e.target === wrap) close(false); } }, [box]);
+      const err = (t) => msg.replaceChildren(say(t, "err"));
+
+      const phone = el("input", { type: "tel", maxlength: 24, placeholder: "05xx xxx xx xx", "aria-label": "Cep numaran", autocomplete: "tel" });
+      const send = el("button", { type: "button", class: "btn primary", text: "Kod gönder" });
+      const askPhone = () => { body.replaceChildren(phone, send); msg.replaceChildren(); phone.focus(); };
+      send.addEventListener("click", async () => {
+        send.disabled = true;
+        try {
+          const r = await api("POST", "/v1/phone/start", { phone: phone.value.trim() }, true);
+          askCode(r);
+        } catch (e) { err(e.message); }
+        send.disabled = false;
+      });
+
+      function askCode(r) {
+        const code = el("input", { type: "text", inputmode: "numeric", maxlength: 6, autocomplete: "one-time-code",
+          placeholder: "6 haneli kod", "aria-label": "SMS kodu" });
+        const ok = el("button", { type: "button", class: "btn primary", text: "Doğrula" });
+        const again = el("button", { type: "button", class: "link-btn", text: "Numarayı değiştir / yeni kod", onclick: askPhone });
+        const check = async () => {
+          if (!/^\d{6}$/.test(code.value.trim())) return err("SMS'teki 6 haneli kodu yaz.");
+          ok.disabled = true;
+          try {
+            const v = await api("POST", "/v1/phone/verify", { code: code.value.trim() }, true);
+            if (v.status === "linked") return close(true);
+            askSwitch();
+          } catch (e) { err(e.message); ok.disabled = false; }
+        };
+        ok.addEventListener("click", check);
+        code.addEventListener("input", () => { if (/^\d{6}$/.test(code.value.trim())) check(); });
+        body.replaceChildren(el("p", { class: "small", text: `${r.masked} numarasına kod gönderdim. ${Math.round(r.ttl_s / 60)} dakika geçerli.` }),
+          code, ok, again);
+        msg.replaceChildren();
+        code.focus();
+        // Destekleyen tarayıcı SMS'teki kodu kendisi doldurur (WebOTP).
+        if ("OTPCredential" in window) {
+          navigator.credentials.get({ otp: { transport: ["sms"] } })
+            .then((c) => { if (c && c.code && document.body.contains(code)) { code.value = c.code; check(); } })
+            .catch(() => {});
+        }
+      }
+
+      function askSwitch() {
+        const yes = el("button", { type: "button", class: "btn primary", text: "O hesaba geç", onclick: async () => {
+          yes.disabled = true;
+          try {
+            await api("POST", "/v1/phone/switch", {}, true);
+            wrap.remove(); phoneOpen = null; resolve(true);
+            location.reload();  // başka hesap: ekran o hesabın işleriyle yeniden açılır
+          } catch (e) { err(e.message); yes.disabled = false; }
+        } });
+        body.replaceChildren(
+          el("p", { class: "small", text: "Bu numara daha önce kaydedilmiş bir hesaba ait. O hesaba geçebilirsin." }),
+          el("p", { class: "muted small", text: "Bu tarayıcıda misafir olarak açtığın işler o hesaba taşınmaz; burada kalır." }),
+          yes);
+        msg.replaceChildren();
+      }
+
+      askPhone();
+      document.body.append(wrap);
+      phone.focus();
+    });
+    return phoneOpen;
+  }
+
   /* Misafir: işler yalnız bu tarayıcıda durur. Telefonla kayıt kalıcı yapar. */
   function guestSave(g, j) {
     const n = (j.open || 0) + (j.archived || 0);
     const btn = el("button", { type: "button", class: "btn primary", text: g.available ? "Telefonla kaydet" : "Telefonla kaydet · yakında",
-      disabled: !g.available });
+      disabled: !g.available, onclick: async () => { if (await verifyPhone()) loadPanel(); } });
     return el("div", { class: "card group warn" }, [
       el("b", { text: "Misafir olarak devam ediyorsun" }),
       el("span", { class: "small", text: (n ? `${n} işin` : "İşlerin") + ` yalnız bu tarayıcıda duruyor ve ${g.days} gün sonra silinir. ` +

@@ -16,6 +16,7 @@ from app.agent.journeys import KIND_LABELS
 from app.agent.match import received
 from app.agent.roles import user_roles
 from app.config import get_settings
+from app.sms import sms_enabled
 
 MEMORY_LABELS = {
     "preference": "Tercih",
@@ -108,7 +109,7 @@ async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
         # Misafir: isler yalniz bu tarayicida ve oturum suresi kadar durur; telefonla kayit kalici yapar
         "guest_save": None if verified else {
             "days": get_settings().guest_ttl_days,
-            "available": False,  # SMS dogrulamasi (README: bilincli eksikler) gelince acilir
+            "available": sms_enabled(),  # N3_SMS_PROVIDER=none iken "yakinda" gorunur
         },
         "interests": await received(conn, owner_id, limit=10),  # kayitlarina gelen "ilgileniyorum"lar
         **await _bookings(conn, owner_id),
