@@ -328,3 +328,5 @@ table.wk .wk-rest { color: var(--muted, #999); }
 .lv { display: flex; flex-direction: column; gap: .25rem; padding: .55rem 0; border-bottom: 1px solid var(--line, #e5e5e5); }
 .lv.hot { border-left: 3px solid #d98a00; padding-left: .6rem; }
 .lv .chips { margin-top: .2rem; }
+.stk-ed { display: flex; flex-direction: column; gap: .35rem; margin-top: .4rem; }
+.stk-ed input[type=number] { max-width: 14rem; }

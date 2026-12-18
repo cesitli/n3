@@ -156,6 +156,15 @@ Yönetici ayrı bir roldür; kullanıcı verisini varsayılan olarak görmez (`d
 5. Sebep metni tutulmaz, yalnız tür (yıllık, mazeret, diğer, kapalı). Sağlık bilgisi (rapor) istenmez (KVKK özel nitelikli veri).
 6. Asistan: `hrm.week`, `hrm.leaves` (okuma), `hrm.leave_add` (yazma, onay kartıyla; kişi adı ekipte tek kişiye uymalı). Modele bugünün tarihi ve ekipteki adlar verilir; tarih ve kişi çekirdekte yeniden denetlenir.
 
+## 3j. Stok ve tedarik (ERP-lite)
+
+1. Stoğun kendisi sayfanın sipariş ayarındadır (`attributes.order.items[].stock`); müşteri o adede göre sipariş bırakır (012). Her değişiklik `core.stock_moves` defterine bir hareket olarak yazılır ve güncellenmez (`020_stock.sql`, `app/stock`).
+2. Hareket türleri: sipariş onayı (−) ve onaylı sipariş iptali (+) tetikleyiciyle; mal geldi (+), fire (−), sayım (stok = adet) işletmenin dokunuşuyla; sayfa formundan elle değişiklik fark olarak. Stok eksiye düşmez. Sınırsız kalem yalnız sayımla takibe girer.
+3. Kalem başına "az kaldı" sınırı ve tedarikçi işletmenindir. Uyarı, bekleyen siparişler düşülmüş alınabilir adede bakar.
+4. Tedarikçi defteri yalnız işletmenindir. Platform tedarikçiye mesaj göndermez: işletme hazır metni kendi cihazından (WhatsApp) yollar. Metin adet önermez; adedi işletme yazar.
+5. Birim maliyet yalnız işletmenin yazdığıdır; model maliyet ya da fiyat tahmin etmez.
+6. Asistan: `stock.levels` (okuma), `stock.move` (yazma, onay kartıyla; kalem adı sayfada tek kaleme uymalı). `order.set_stock` sayıda sayım hareketi yazar.
+
 ## 4. İki yüzlü kart
 
 Her niyetin bir **talep eden** ve bir **sağlayıcı** yüzü olabilir.

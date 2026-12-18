@@ -171,6 +171,16 @@ async def _set_stock(conn, owner_id, pages, args) -> str:
     from app.agent.booking import Setup, save
 
     p = _page(pages)
+    if args["stock"] is not None and p.listing_id:   # sayi: sayim hareketi (020); sinirsiz: sayfa ayari
+        from app import stock
+
+        try:
+            x = await stock.move(conn, owner_id, stock.MoveIn(listing_id=p.listing_id, item=args["item"], kind="count",
+                                                             qty=args["stock"]))
+            return f"{args['item']} stoğu {x['stock']} oldu."
+        except FlowError as e:
+            if e.status != 503:
+                raise
     cfg = dict(p.cfg)
     base, _, var = args["item"].partition(" · ")
     for s in cfg.get("services", []):
@@ -331,9 +341,56 @@ async def _leave_add(conn, owner_id, pages, args) -> str:
     return f"{x['label']} kapattım; müşteri o günlerde randevu alamaz.{tail}"
 
 
-READ = {"hrm.week": _hrm_week, "hrm.leaves": _hrm_leaves, "crm.customers": _crm_customers, "crm.follow_ups": _crm_follow_ups, "team.members": _team_members, "booking.requests": _booking_requests, "order.requests": _order_requests,
+async def _stock_levels(conn, owner_id, pages, args) -> Outcome:
+    from app import stock
+
+    v = await stock.overview(conn, owner_id)
+    if not v["pages"]:
+        return Outcome("Stok, sipariş alan yayındaki sayfandan çıkar; önce sayfanı yayınla.")
+    p = v["pages"][0]
+    tracked = [i for i in p["items"] if i["stock"] is not None]
+    lows = [i["name"] for i in p["items"] if i["low"]]
+    head = (f"{p['name']}: {len(tracked)} kalemin stoğu tutuluyor." if tracked else f"{p['name']}: stok tutulan kalem yok (hepsi sınırsız).")
+    if lows:
+        head += " Az kalan: " + ", ".join(lows[:5]) + "."
+    return Outcome(head, [{"type": "stock_levels", "id": "stock_levels", "title": f"{p['name']} · stok", "data": p["items"][:30]},
+                          {"type": "action", "id": "stock_open", "label": "Stok ve tedarik", "href": "/stok"}])
+
+
+def _check_stock_move(pages, args) -> tuple[str, dict]:
+    from app import stock
+
+    p = next((x for x in pages if x.listing_id and "order" in x.caps), None)
+    if p is None:
+        raise FlowError("stok için sipariş alan yayındaki bir sayfan olmalı", 422)
+    it = stock.match_item([{"name": i} for i in p.items], str(args.get("item") or ""))
+    if it is None:
+        raise FlowError("hangi kalem olduğunu bulamadım", 422)
+    kind = str(args.get("kind") or "")
+    if kind not in stock.MOVE_KINDS:
+        raise FlowError("ne olduğunu anlamadım (geldi, fire ya da sayım)", 422)
+    try:
+        qty = int(args.get("qty"))
+    except (TypeError, ValueError) as e:
+        raise FlowError("adet geçersiz", 422) from e
+    if not (0 if kind == "count" else 1) <= qty <= 100_000:
+        raise FlowError("adet geçersiz", 422)
+    label = {"restock": f"{it['name']}: {qty} adet geldi", "waste": f"{it['name']}: {qty} adet fire",
+             "count": f"{it['name']}: sayımda {qty} adet"}[kind]
+    return (label, {"listing_id": str(p.listing_id), "item": it["name"], "kind": kind, "qty": qty})
+
+
+async def _stock_move(conn, owner_id, pages, args) -> str:
+    from app import stock
+
+    x = await stock.move(conn, owner_id, stock.MoveIn(listing_id=UUID(args["listing_id"]), item=args["item"],
+                                                     kind=args["kind"], qty=args["qty"]))
+    return f"{x['item']} stoğu şimdi {x['stock']}."
+
+
+READ = {"stock.levels": _stock_levels, "hrm.week": _hrm_week, "hrm.leaves": _hrm_leaves, "crm.customers": _crm_customers, "crm.follow_ups": _crm_follow_ups, "team.members": _team_members, "booking.requests": _booking_requests, "order.requests": _order_requests,
         "reviews.list": _reviews_list, "page.status": _page_status}
-WRITE = {"hrm.leave_add": (_check_leave_add, _leave_add), "crm.note": (_check_crm_note, _crm_note), "order.set_stock": (_check_set_stock, _set_stock), "page.unpublish": (_check_unpublish, _unpublish)}
+WRITE = {"stock.move": (_check_stock_move, _stock_move), "hrm.leave_add": (_check_leave_add, _leave_add), "crm.note": (_check_crm_note, _crm_note), "order.set_stock": (_check_set_stock, _set_stock), "page.unpublish": (_check_unpublish, _unpublish)}
 
 
 # ---------------------------------------------------------------------------
