@@ -1,4 +1,5 @@
 """N3 API giris noktasi.  Calistirma:  uvicorn app.main:app --host 127.0.0.1 --port 8000"""
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 
@@ -6,12 +7,12 @@ from fastapi import FastAPI
 
 import app.tools.booking  # noqa: F401  (randevu araclari)
 import app.tools.dilim1  # noqa: F401  (araclari kayda alir)
+from app import catalog
 from app.api.routes import router
-from app.db.pool import close_pool, open_pool
+from app.db.pool import anon_tx, close_pool, open_pool
 from app.llm.client import get_provider
 from app.web import router as web_router
 from app.web import static
-
 
 # Uygulama gunlukleri (n3.*) systemd/journalctl'de gorunsun
 _log = logging.getLogger("n3")
@@ -23,11 +24,30 @@ if not _log.handlers:
     _log.propagate = False
 
 
+async def _load_catalog() -> None:
+    try:
+        async with anon_tx() as conn:
+            c = await catalog.refresh(conn)
+        _log.info("katalog: %s (%d is turu, %d isletme turu)", c.source, len(c.trades), len(c.types))
+    except Exception:  # noqa: BLE001  katalog okunamazsa son kopya (ya da tohum) ile devam
+        _log.exception("katalog yuklenemedi")
+
+
+async def _catalog_loop() -> None:
+    """Onaylanan yeni turler yeniden baslatmadan en gec REFRESH_SECONDS icinde devreye girer."""
+    while True:
+        await asyncio.sleep(catalog.REFRESH_SECONDS)
+        await _load_catalog()
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     get_provider()  # baslangicta hangi saglayicinin calistigini gunluge yazar
     await open_pool()
+    await _load_catalog()
+    task = asyncio.create_task(_catalog_loop())
     yield
+    task.cancel()
     await close_pool()
 
 

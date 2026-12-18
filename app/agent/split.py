@@ -20,7 +20,7 @@ from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from app.agent.journeys import JOURNEYS
+from app.agent.journeys import ROUTES
 from app.agent.roles import (
     PERSONAL_LABEL,
     model_safe_role_labels,
@@ -182,7 +182,7 @@ async def _classify(conn: AsyncConnection, owner_id: UUID, segs: list[tuple[int,
     if data:
         try:
             out = _Out.model_validate(data)
-            items = [it.model_dump() for it in out.items if it.i in valid and it.kind in JOURNEYS]
+            items = [it.model_dump() for it in out.items if it.i in valid and it.kind in ROUTES]
             if items:
                 covered = {it["i"] for it in items}
                 items += [_rule_item(i, s) for i, s in segs if i not in covered]

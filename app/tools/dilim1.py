@@ -17,13 +17,13 @@ from uuid import UUID
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.agent.journeys import JOURNEYS, journey_for
+from app.agent.journeys import ROUTES, journey_for
 from app.cards import core_cards
 from app.cards.schema import CardEnvelope
 from app.config import get_settings
 from app.places.search import asked_places, nearby
 from app.places.tr import is_mobile, phone_e164
-from app.places.trades import BY_KEY
+from app.places.trades import by_key
 from app.tools.registry import Level, ToolContext, ToolDenied, register
 
 
@@ -222,7 +222,7 @@ class PlaceLookupIn(_In):
 
 @register("place_lookup", Level.L0, PlaceLookupIn, "il/ilcede is turune uygun yerel isletmeler (acik veri, yalniz gosterim)")
 async def place_lookup(ctx: ToolContext, a: PlaceLookupIn) -> dict:
-    trade = BY_KEY.get(a.trade)
+    trade = by_key(a.trade)
     if not trade:
         raise ValueError("bilinmeyen iş türü")
     asked = await asked_places(ctx.conn, ctx.owner_id, ctx.intent_id) if ctx.intent_id else set()
@@ -323,7 +323,7 @@ class MagicLinkIn(_In):
     provider_node_id: UUID
     quote_request_id: UUID
     shared_text: Annotated[str, Field(max_length=280)]
-    route: Literal[tuple(JOURNEYS)] = "get_service"  # type: ignore[valid-type]
+    route: Literal[ROUTES] = "get_service"  # type: ignore[valid-type]
 
 
 @register("generate_magic_link", Level.L2, MagicLinkIn, "tek kullanimlik, sureli, niyete kapsamli baglanti")
@@ -348,7 +348,7 @@ class WaLinkIn(_In):
     phone_e164: str = Field(pattern=r"^\+905\d{9}$")
     name: Annotated[str, Field(max_length=80)]
     link: str
-    route: Literal[tuple(JOURNEYS)] = "get_service"  # type: ignore[valid-type]
+    route: Literal[ROUTES] = "get_service"  # type: ignore[valid-type]
 
 
 @register("build_wa_link", Level.L2, WaLinkIn, "wa.me baglantisi; gonderen kullanicinin kendisidir (L3 kullanici eylemi)")

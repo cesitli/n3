@@ -11,25 +11,14 @@ from uuid import UUID
 
 from psycopg import AsyncConnection, errors
 
+from app.catalog import current as catalog
 from app.places.tr import IL, IL_BY_FOLD, fold
-from app.places.trades import BY_KEY, Trade, name_has, trade_for
+from app.places.trades import Trade, by_key, name_has, trade_for
 
 ATTRIBUTION = "Kaynak: Overture Maps Foundation (açık veri)"
 MIN_LOCAL = 3        # ilcede bundan az aday varsa il geneline genisle
 LIMIT = 8
 
-# Genis kategoriler icin Turkce etiket (dogrudan kategoride is turunun adi kullanilir).
-CAT_TR = {
-    "contractor": "tadilat / inşaat", "building_or_construction_service": "yapı / inşaat",
-    "handyman": "tamir ustası", "home_service": "ev hizmetleri", "interior_design": "iç mimarlık / dekorasyon",
-    "damage_restoration": "hasar onarımı", "appliance_repair_service": "beyaz eşya servisi",
-    "appliance_store": "beyaz eşya mağazası", "furniture_store": "mobilya", "home_security": "güvenlik sistemleri",
-    "freight_and_cargo_service": "kargo / nakliye", "storage_facility": "depolama", "dry_cleaning": "kuru temizleme",
-    "nursery_and_gardening_store": "fidanlık / bahçe", "auto_parts_store": "oto yedek parça",
-    "auto_detailing": "oto bakım", "mobile_phone_store": "telefoncu", "computer_store": "bilgisayarcı",
-    "camera_and_photography_store": "fotoğraf malzemesi", "pet_groomer": "pet kuaför", "nail_salon": "manikür",
-    "real_estate_service": "gayrimenkul", "plumbing": "tesisatçı", "electrician": "elektrikçi",
-}
 
 # Bitisik yazilan ek (kesme isaretiyle yazilan ek zaten ayri sozcuk olur): Termede, Bafradan, Rizeli.
 _SUFFIX = {"da", "de", "ta", "te", "dan", "den", "tan", "ten", "daki", "deki", "taki", "teki", "ya", "ye", "a", "e",
@@ -168,7 +157,7 @@ def _item(r: dict, trade: Trade, asked: set[str]) -> dict:
     direct = bool(set(r["cats"] or []) & set(trade.cats))
     return {
         "node_id": str(r["id"]), "name": r["name"], "city": r["city"], "district": r["district"],
-        "label": trade.label if direct else CAT_TR.get(r["category"], trade.label),
+        "label": trade.label if direct else catalog().cat_labels.get(r["category"], trade.label),
         "reach": "whatsapp" if r["mobile"] else "phone" if r["phone"] else None,
         "asked": str(r["id"]) in asked,
     }
@@ -205,7 +194,7 @@ async def local_for_intent(conn: AsyncConnection, owner_id: UUID, r: dict) -> di
     if c.get("sensitive_flag"):
         return None
     route = c.get("route") or r.get("kind")
-    trade = BY_KEY.get(c.get("trade") or "") or trade_for(intent_text(r), route)
+    trade = by_key(c.get("trade")) or trade_for(intent_text(r), route)
     known = await areas(conn)
     if not trade or not known:
         return None
