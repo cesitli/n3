@@ -6,6 +6,8 @@ Sohbet-öncelikli, dinamik, LLM destekli platform. PostgreSQL 18 + pgvector, Pyt
 - `docs/N3-Sozlesmeler-v1.md`  : kart (UI) sözleşmesi, araç kayıt defteri
 - `db/migrations/001_core.sql` : çekirdek şema (süper kullanıcıyla çalıştırın)
 - `db/tests/002_smoke_test.sql`: duman testi (ROLLBACK, veri bırakmaz)
+- `db/migrations/003_a2a.sql`  : A2A pazaryeri temeli, TASLAK (ajan kartı, yetki belgesi, ajanlar arası mesaj, sipariş, kredi defteri, konumlu arama). PostGIS ister.
+- `db/tests/003_a2a_test.sql`  : 003 testi (ROLLBACK, veri bırakmaz)
 - `db/roles/create_api_login.sql`: uygulamanın bağlanacağı `n3_api` giriş rolü
 - `app/` : Dilim 1 API iskeleti (aşağıda)
 - `tests/`: birim ve uçtan uca testler
@@ -82,6 +84,8 @@ pytest tests/test_cards.py tests/test_redact.py        # veritabanı gerekmez
 sudo -u postgres createdb -p 5436 n3_test
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/001_core.sql
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/002_listings.sql
+sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/003_a2a.sql      # önce: sudo apt install postgresql-18-postgis-3
+sudo -u postgres psql -p 5436 -d n3_test -f db/tests/003_a2a_test.sql
 N3_TEST_ADMIN_URL='postgresql://postgres@/n3_test?host=/var/run/postgresql&port=5436' pytest tests
 ```
 Not: uçtan uca test `postgres` kullanıcısıyla bağlanır; bu yüzden komutu `sudo -u postgres` ile ya da `postgres` rolüne şifre vererek çalıştırın.
