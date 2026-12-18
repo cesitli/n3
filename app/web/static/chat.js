@@ -19,7 +19,9 @@
   function read(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }
 
   function errorText(status, body) {
-    if (body && typeof body.detail === "string") return body.detail;
+    // Uygulamanın kendi hataları Türkçedir; "Not Found" gibi çerçeve iletileri kullanıcıya gösterilmez.
+    if (body && typeof body.detail === "string" && !/^(Not Found|Method Not Allowed)$/.test(body.detail)) return body.detail;
+    if (status === 404 || status === 405) return "Bu adım şu an açılamadı. Sayfayı yenileyip tekrar deneyin.";
     if (status === 429) return "Çok hızlı gidiyoruz. Biraz bekleyip tekrar deneyin.";
     if (status === 422) return "Gönderilen bilgi kabul edilmedi. Seçimlerinizi kontrol edin.";
     return "Bir sorun oluştu. Biraz sonra tekrar deneyin.";
@@ -366,7 +368,11 @@
     if (d.phase === "pick_providers") $("now").prepend(slot); else $("now").append(slot);
     let m;
     try { m = await api("GET", `/v1/jobs/${encodeURIComponent(id)}/match`); }
-    catch (e) { slot.replaceChildren(say(e.message, "err")); return; }
+    catch (e) {
+      // Platform önerileri isteğe bağlı: alınamazsa rehberden seçim yine çalışır, hata akışı kesmez.
+      slot.replaceChildren(say("Platformdaki uygun kişiler şu an getirilemedi. Rehberinden seçerek devam edebilirsin."));
+      return;
+    }
     if (id !== current) return;
     slot.replaceChildren(...[interestsBox(m.interests), suggestBox(m.suggestions, id), visibilityBox(m.visibility, d)].filter(Boolean));
   }
