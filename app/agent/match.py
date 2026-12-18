@@ -239,6 +239,8 @@ async def suggestions(conn: AsyncConnection, owner_id: UUID, r: dict, limit: int
             **{k: a[k] for k in ("object", "action", "need") if a.get(k)},
             "age_days": max(0, (datetime.now(timezone.utc) - x["created_at"]).days),
             "interested": str(x["id"]) in sent,
+            # Randevu sayfasi: "Ilgileniyorum" yerine dogrudan randevu (hizmet + saat secimi)
+            "booking": isinstance(a.get("booking"), dict),
         })
     return out
 
