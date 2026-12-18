@@ -28,6 +28,7 @@ class Act:
     summary: str                   # modele: ne yapar
     write: bool = False
     args: tuple[tuple[str, str], ...] = ()   # (ad, aciklama)
+    say: str = ""                  # ana ekranda dokunulacak ornek cumle ("Bekleyen randevularım")
 
 
 @dataclass(frozen=True)

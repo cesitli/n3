@@ -52,6 +52,67 @@ def listing_screen(x: dict, *, own: bool = False) -> dict:
     return (_business(x, biz, own) if biz is not None else _single(x, own)).model_dump(exclude_none=True)
 
 
+DEFAULT_STARTERS = ("Evimi boyatmak istiyorum", "Mutfak musluğum damlatıyor", "Klimam soğutmuyor",
+                    "Arabamı satmak istiyorum")
+
+
+def starters(caps: set[str]) -> list[str]:
+    """Ana ekrandaki dokunulacak cumleler: isletmesi olana acik modullerinin eylemleri, digerine ornek isler."""
+    own = [a.say for a in modules.actions_for(caps) if a.say] if caps else []
+    return (own + list(DEFAULT_STARTERS))[:4] if own else list(DEFAULT_STARTERS)
+
+
+def panel_screen(p: dict) -> dict:
+    """Panelim: yalniz icerigi olan bolumler; seni bekleyenler en ustte; etkin rol isletmeyse isletme
+    bolumleri, degilse kendi islerin once gelir. p: panel.panel ciktisi."""
+    j = p.get("jobs") or {}
+    alerts = []
+    if p.get("booking_requests"):
+        alerts.append({"type": "alert", "id": "a_booking", "emphasis": "primary",
+                       "text": f"{p['booking_requests']} randevu / kiralama isteği onayını bekliyor.",
+                       "ask": "Bekleyen randevularım", "label": "Göster"})
+    if p.get("order_requests"):
+        alerts.append({"type": "alert", "id": "a_order", "emphasis": "primary",
+                       "text": f"{p['order_requests']} sipariş isteği onayını bekliyor.",
+                       "ask": "Siparişler geldi mi?", "label": "Göster"})
+    if j.get("quotes"):
+        alerts.append({"type": "alert", "id": "a_quotes", "text": f"İşlerine {j['quotes']} teklif geldi.",
+                       "href": "/", "label": "İşlerim"})
+    if j.get("need_you"):
+        alerts.append({"type": "alert", "id": "a_need", "text": f"{j['need_you']} iş senden bir cevap bekliyor.",
+                       "href": "/", "label": "İşlerim"})
+    roles = p.get("roles") or []
+    business = any(r.get("active") and r.get("page") for r in roles)
+    parts = {
+        "roles": [{"type": "roles", "id": "roles", "title": "Rollerim", "data": roles}] if roles else [],
+        "jobs": [{"type": "jobs_summary", "id": "jobs", "title": "İşlerim",
+                  "data": {"counts": j, "recent": p.get("recent") or []}}]
+        if (j.get("open") or j.get("archived") or p.get("recent")) else [],
+        "bookings": [{"type": "my_bookings", "id": "my_bookings", "title": "Randevularım", "data": p["bookings"]}]
+        if p.get("bookings") else [],
+        "orders": [{"type": "my_orders", "id": "my_orders", "title": "Siparişlerim", "data": p["orders"]}]
+        if p.get("orders") else [],
+        "interests": [{"type": "links", "id": "interests", "title": "Kayıtlarına ilgi", "items": [
+            {"href": "/is/" + x["intent_id"] if x.get("intent_id") else "/panelim",
+             "label": (x.get("listing_title") or "Görünür kaydın")[:200],
+             "sub": ("“" + x["note"] + "”")[:200] if x.get("note") else "Biri ilgilendi"} for x in p["interests"]]}]
+        if p.get("interests") else [],
+    }
+    order = ("roles", "jobs", "bookings", "orders", "interests") if business else \
+        ("jobs", "bookings", "orders", "roles", "interests")
+    raw = [{"type": "header", "id": "head", "text": "Panelim", "subtitle": p.get("level")}, *alerts]
+    if p.get("guest_save"):
+        raw.append({"type": "guest_save", "id": "guest_save", "emphasis": "primary",
+                    "data": {**p["guest_save"], "jobs": j}})
+    for k in order:
+        raw += parts[k]
+    raw.append({"type": "memories", "id": "memories", "title": "Hatırladıklarım", "data": p.get("memories") or []})
+    raw.append({"type": "usage", "id": "usage", "title": "Bugünkü kullanım", "emphasis": "quiet",
+                "data": p.get("usage") or {}})
+    return Screen(screen="panel.business" if business else "panel.personal", place="panel",
+                  blocks=_valid(raw)).model_dump(exclude_none=True)
+
+
 def chat_screen(raw: list[dict]) -> dict | None:
     """Asistanin sohbete koydugu bloklar (modul eylemlerinin sonucu)."""
     blocks = _valid(raw)

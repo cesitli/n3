@@ -63,3 +63,40 @@ def test_unknown_or_bad_blocks_are_dropped():
     with pytest.raises(ValidationError):   # ayni kimlik iki kez
         Screen.model_validate({"screen": "x", "blocks": [{"type": "text", "id": "a", "text": "1"},
                                                          {"type": "text", "id": "a", "text": "2"}]})
+
+
+def _panel(**kw):
+    base = {"level": "Doğrulanmış", "verified": True, "roles": [], "jobs": {"open": 0}, "recent": [], "memories": [],
+            "guest_save": None, "interests": [], "bookings": [], "orders": [], "booking_requests": 0,
+            "order_requests": 0, "usage": {"used": 1, "limit": 50}}
+    return {**base, **kw}
+
+
+def test_panel_shows_only_what_exists():
+    from app.screens.compose import panel_screen
+
+    s = panel_screen(_panel())
+    assert _types(s["blocks"]) == ["header", "memories", "usage"]
+    s = panel_screen(_panel(verified=False, level="Misafir", guest_save={"days": 7, "available": True}))
+    assert _types(s["blocks"])[:2] == ["header", "guest_save"]
+
+
+def test_panel_puts_waiting_first_and_orders_by_role():
+    from app.screens.compose import panel_screen
+
+    roles = [{"key": "isletme", "label": "İşletme", "active": True, "page": {"intent_id": "x", "live": True}}]
+    s = panel_screen(_panel(roles=roles, booking_requests=2, jobs={"open": 1, "need_you": 1}, recent=[{"intent_id": "i", "title": "t", "status": "s"}],
+                            bookings=[{"id": "b"}]))
+    t = _types(s["blocks"])
+    assert t[:4] == ["header", "alert", "alert", "roles"] and s["screen"] == "panel.business"
+    assert s["blocks"][1]["ask"] == "Bekleyen randevularım"
+    s = panel_screen(_panel(roles=[{**roles[0], "active": False}], jobs={"open": 1}, recent=[{"intent_id": "i", "title": "t", "status": "s"}]))
+    assert _types(s["blocks"])[1:3] == ["jobs_summary", "roles"] and s["screen"] == "panel.personal"
+
+
+def test_starters_follow_open_modules():
+    from app.screens.compose import DEFAULT_STARTERS, starters
+
+    assert starters(set()) == list(DEFAULT_STARTERS)
+    own = starters({"order", "quote"})
+    assert own[0] == "Sayfam nasıl gidiyor?" and "Siparişler geldi mi?" in own and "Bekleyen randevularım" not in own
