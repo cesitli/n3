@@ -404,6 +404,17 @@ async def role_decide(key: str, body: RoleIn, me: Me) -> dict:
     return {"ok": True}
 
 
+@router.post("/v1/roles/{key}/page")
+async def role_page(key: str, me: Me) -> dict:
+    """Rolun sayfasi ("Sayfam"): varsa onu, yoksa yenisini acar; arayuz /is/<intent_id> sayfasina gider."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            iid = await booking.page_for_role(conn, me.owner_id, key, me.role_edge_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+    return {"intent_id": str(iid)}
+
+
 # --- Panel (kullanicinin kendi verisi) -----------------------------------------
 @router.get("/v1/me")
 async def me_panel(me: Me) -> dict:

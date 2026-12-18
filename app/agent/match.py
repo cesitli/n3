@@ -168,7 +168,9 @@ async def set_visibility(conn: AsyncConnection, owner_id: UUID, intent_id: UUID,
 
     pv = preview(r)
     until = min(r["ttl_expires_at"], datetime.now(timezone.utc) + timedelta(days=VISIBLE_DAYS))
-    attrs = {**pv, "expires_at": until.isoformat(), "v": 1}
+    from app.agent.booking import role_ref
+
+    attrs = {**pv, "expires_at": until.isoformat(), "v": 1, "role_ref": role_ref(r["role_edge_id"])}
     if cur_listing:
         await conn.execute(
             "UPDATE core.nodes SET name = %s, attributes = %s WHERE id = %s AND owner_id = %s",
@@ -217,7 +219,7 @@ async def suggestions(conn: AsyncConnection, owner_id: UUID, r: dict, limit: int
                       AS score
                FROM core.nodes n
               WHERE n.kind = 'listing' AND n.visibility = 'public' AND n.status = 'active'
-                AND n.owner_id <> %(me)s
+                AND n.owner_id <> %(me)s AND NOT n.attributes ? 'unlisted'
                 AND (n.attributes ->> 'expires_at')::timestamptz > now())
            SELECT * FROM cand WHERE score >= 0.5
             ORDER BY (attributes ->> 'side' <> %(side)s) DESC, score DESC, created_at DESC
@@ -290,6 +292,9 @@ async def public_listing(conn: AsyncConnection, listing_id: UUID, viewer: UUID |
     from app.agent.booking import public_booking, public_business
 
     if (biz := public_business(a)) is not None:
+        from app.agent.booking import role_listings
+
+        biz["listings"] = await role_listings(conn, n["owner_id"], a.get("role_ref"), n["id"])
         out["business"] = biz
     b = public_booking(a)
     if b is not None:

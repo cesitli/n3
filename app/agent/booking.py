@@ -19,6 +19,7 @@ tahmini yok).
 """
 from __future__ import annotations
 
+import hashlib
 import re
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Annotated, Literal
@@ -207,6 +208,7 @@ class Place(_M):
 class Setup(_M):
     business_name: Annotated[str, Field(min_length=2, max_length=80)]
     business_type: str
+    intro: Annotated[str | None, Field(max_length=300)] = None   # kisa tanitim (sayfanin ustunde)
     services: Annotated[list[Service], Field(min_length=1, max_length=30)]
     # Sayfada acik yetenekler: randevu (saat secip istek), teklif (not + numara birakip teklif/bilgi istemek)
     capabilities: Annotated[list[Literal[CAPABILITIES]], Field(min_length=1, max_length=4)] = ["booking"]  # type: ignore[valid-type]
@@ -228,6 +230,17 @@ class Setup(_M):
         _check_text(v)
         if redact(v) != v:
             raise ValueError("işletme adında telefon veya e-posta olamaz")
+        return v
+
+    @field_validator("intro")
+    @classmethod
+    def _intro(cls, v: str | None) -> str | None:
+        v = " ".join((v or "").split())
+        if not v:
+            return None
+        _check_text(v)
+        if redact(v) != v:
+            raise ValueError("tanıtımda telefon veya e-posta olamaz")
         return v
 
     @field_validator("business_type")
@@ -303,6 +316,7 @@ class Setup(_M):
         """Kurulum formunun kaydi (formu yeniden doldurur)."""
         out = {
             "business_type": self.business_type, "services": self.offerings(), "capabilities": self.capabilities,
+            **({"intro": self.intro} if self.intro else {}),
             "days": self.days, "open": self.open, "close": self.close, "step": self.step,
             "capacity": self.capacity, "horizon_days": self.horizon_days, "min_notice": self.min_notice,
         }
@@ -346,21 +360,54 @@ def catalog(current_type: str | None = None) -> list[dict]:
 # Is (niyet) tarafi: isletme sahibinin "Randevu sayfasi" isi
 # ---------------------------------------------------------------------------
 async def start(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None, text: str,
-                place: dict | None = None) -> dict:
-    """Randevu sayfasi isini acar (tur katalogda yoksa tek model cagrisi). Rol 'İşletme' olarak onerilir/eslesir."""
+                place: dict | None = None, *, role: dict | None = None) -> dict:
+    """Sayfa isini acar. Rol verilmezse 'İşletme' olarak onerilir/eslesir (isletme cumlesinden: tur katalogda
+    yoksa tek model cagrisi). Rol verilirse (panelden "Sayfam") o rolun sayfasi olur; hassas rolde model cagrilmaz."""
     s = get_settings()
-    r = await resolve_role(conn, owner_id, "İşletme", personal_edge=role_edge_id)
-    cons = {"first_message": text, "route": KIND, "facts": {}, "answers": [], "round": 0, "sensitive_flag": False,
-            "booking_draft": defaults(text, place, await resolve_type(conn, owner_id, text))}
+    r = role or await resolve_role(conn, owner_id, "İşletme", personal_edge=role_edge_id)
+    if role is None:
+        draft = defaults(text, place, await resolve_type(conn, owner_id, text))
+    else:
+        draft = {**defaults("", place, OTHER_TYPE), "business_name": "", "capabilities": ["quote"]}
+    cons = {"first_message": text, "route": KIND, "facts": {}, "answers": [], "round": 0,
+            "sensitive_flag": bool(r.get("sensitive")), "booking_draft": draft}
     cur = await conn.execute(
         """INSERT INTO core.intents (owner_id, role_edge_id, kind, state, phase, goal_summary, constraints, ttl_expires_at)
            VALUES (%s,%s,%s,'awaiting_user',%s,%s,%s,%s) RETURNING *""",
-        (owner_id, r["edge_id"], KIND, PHASE_SETUP, f"İşletme sayfası: {text[:180]}", Jsonb(cons),
+        (owner_id, r["edge_id"], KIND, PHASE_SETUP, f"Sayfa: {text[:180]}", Jsonb(cons),
          datetime.now(timezone.utc) + timedelta(days=max(s.intent_ttl_days, LIVE_DAYS))),
     )
     row = await cur.fetchone()
     await _event(conn, owner_id, row["id"], "booking_page_started", {"type": cons["booking_draft"]["business_type"]})
     return row
+
+
+async def page_for_role(conn: AsyncConnection, owner_id: UUID, role_key: str, personal_edge: UUID | None) -> UUID:
+    """Rolun sayfasi (panelde "Sayfam"): varsa acik olani, yoksa yenisini acar. Her rolun tek sayfasi olur."""
+    from app.agent.roles import PERSONAL, PERSONAL_LABEL, user_roles
+
+    rows = await user_roles(conn, owner_id)
+    if role_key == PERSONAL and personal_edge is not None:
+        role = {"edge_id": personal_edge, "key": PERSONAL, "label": PERSONAL_LABEL, "sensitive": False}
+    else:
+        row = next((x for x in rows if x["name"] == role_key and x["status"] == "active"), None)
+        if row is None:
+            raise FlowError("rol bulunamadı (önerilen rolü önce onayla)", 404)
+        role = {"edge_id": row["edge_id"], "key": row["name"], "label": row["label"], "sensitive": row["sensitive"]}
+    cur = await conn.execute(
+        """SELECT id FROM core.intents
+            WHERE owner_id = %s AND role_edge_id = %s AND kind = %s
+              AND state NOT IN ('closed','failed','expired','cancelled') AND ttl_expires_at > now()
+            ORDER BY (phase = %s) DESC, updated_at DESC LIMIT 1""", (owner_id, role["edge_id"], KIND, PHASE_LIVE))
+    if found := await cur.fetchone():
+        return found["id"]
+    row = await start(conn, owner_id, personal_edge, f"{role['label']} sayfası", None, role=role)
+    return row["id"]
+
+
+def role_ref(edge_id: UUID | str | None) -> str | None:
+    """Ayni rolun herkese acik kayitlarini bir araya getiren isaret (rol kenarinin kimligi acik edilmez)."""
+    return hashlib.sha256(f"n3-role:{edge_id}".encode()).hexdigest()[:16] if edge_id else None
 
 
 async def convert(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> None:
@@ -454,6 +501,7 @@ async def owner_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> 
         "until": (live["attributes"] or {}).get("expires_at") if live else None,
         "terms_needed": not terms_ok, "terms": TERMS,
         "role_label": display(r["role_name"] or "personal", r["role_label"]),
+        "link_only": bool(r["role_sensitive"]),   # ozel nitelikli rol: yalniz baglantiyla, eslesmede yok
         "requests": await business_bookings(conn, owner_id, UUID(str(live["id"])) if live else None)
         if live or c.get("listing_id") else [],
         "inquiries": await received(conn, owner_id, intent_id) if c.get("listing_id") else [],
@@ -466,8 +514,8 @@ async def save(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, setup: Se
     r = await _intent(conn, owner_id, intent_id)
     if r["kind"] != KIND:
         raise FlowError("bu iş bir işletme sayfası değil", 409)
-    if r["role_sensitive"]:
-        raise FlowError("Bu rol özel nitelikli olduğu için işletme sayfası yayınlanamaz.", 409)
+    # Ozel nitelikli rol (siyasi gorev, dernek...): sayfa yalniz baglantiyla acilir; aramada ve eslesmede
+    # cikmaz (attributes.unlisted). Model cagrilmaz (tur secimi yalniz katalogdan).
     if setup.business_type != OTHER_TYPE and not await fetch_type(conn, setup.business_type):
         raise FlowError("işletme türü bulunamadı", 422)
     c = dict(r["constraints"] or {})
@@ -537,7 +585,9 @@ def _listing_attrs(setup: Setup, r: dict, live: dict | None) -> dict:
         "fields": fields, "expires_at": until, "v": 1, "trade": trade.key if trade else None, "type_label": t.label if t else OTHER_LABEL,
         "type": setup.business_type, "type_path": type_path(setup.business_type),
         "place": p.model_dump(exclude_none=True), "offerings": setup.offerings(),
-        "capabilities": setup.capabilities,
+        "capabilities": setup.capabilities, "role_ref": role_ref(r["role_edge_id"]),
+        **({"intro": setup.intro} if setup.intro else {}),
+        **({"unlisted": True} if r["role_sensitive"] else {}),
         "hours": {"days": setup.days, "open": setup.open, "close": setup.close,
                   **({"break": {"from": setup.break_.from_, "to": setup.break_.to}} if setup.break_ else {})},
         **({"booking": b} if (b := setup.booking_config()) else {}),
@@ -581,8 +631,23 @@ def public_business(attrs: dict) -> dict | None:
         "offerings": offers, "capabilities": [c for c in caps if c in CAPABILITIES],
         "days_text": days_text(h.get("days") or [1]) if h.get("days") else None,
         "open": h.get("open"), "close": h.get("close"), "break": h.get("break"),
-        "type_label": attrs.get("type_label"), "place": attrs.get("place"),
+        "type_label": attrs.get("type_label"), "place": attrs.get("place"), "intro": attrs.get("intro"),
+        "role_label": attrs.get("role_label"),
     }
+
+
+async def role_listings(conn: AsyncConnection, owner_id: UUID, ref: str | None, exclude: UUID,
+                        limit: int = 10) -> list[dict]:
+    """Ayni rolun yayindaki diger kayitlari (sayfada "İlanları"); yalniz herkese acik olanlar."""
+    if not ref:
+        return []
+    cur = await conn.execute(
+        """SELECT id, name, attributes ->> 'side' AS side FROM core.nodes
+            WHERE owner_id = %s AND kind = 'listing' AND visibility = 'public' AND status = 'active'
+              AND attributes ->> 'role_ref' = %s AND id <> %s
+              AND (attributes ->> 'expires_at')::timestamptz > now()
+            ORDER BY updated_at DESC LIMIT %s""", (owner_id, ref, exclude, limit))
+    return [{"listing_id": str(x["id"]), "title": x["name"], "side": x["side"]} for x in await cur.fetchall()]
 
 
 def public_booking(attrs: dict) -> dict | None:
@@ -783,7 +848,7 @@ async def pages_for_intent(conn: AsyncConnection, owner_id: UUID, r: dict, limit
     cur = await conn.execute(
         """SELECT id, name, attributes, city, district, owner_id = %(me)s AS own FROM core.nodes
             WHERE kind = 'listing' AND visibility = 'public' AND status = 'active'
-              AND attributes ->> 'kind' = 'offer_booking' AND (attributes ->> 'trade' = %(trade)s OR attributes -> 'type_path' ? %(trade)s)
+              AND attributes ->> 'kind' = 'offer_booking' AND NOT attributes ? 'unlisted' AND (attributes ->> 'trade' = %(trade)s OR attributes -> 'type_path' ? %(trade)s)
               AND (attributes ->> 'expires_at')::timestamptz > now()
               AND (%(city)s::text IS NULL OR city = %(city)s)
             ORDER BY (owner_id = %(me)s), (district IS NOT DISTINCT FROM %(district)s) DESC, updated_at DESC
