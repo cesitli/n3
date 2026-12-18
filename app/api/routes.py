@@ -323,7 +323,6 @@ class InterestIn(_In):
     phone: Annotated[str, Field(min_length=7, max_length=24)]
     note: Annotated[str, Field(max_length=280)] = ""
     intent_id: UUID | None = None
-    resource: Annotated[str | None, Field(pattern=r"^[a-z0-9_]{1,40}$")] = None   # ekipten secilen; yoksa farketmez
     consent: Literal[True]
 
 
@@ -526,6 +525,7 @@ class BookIn(_In):
     phone: Annotated[str, Field(min_length=7, max_length=24)]
     note: Annotated[str, Field(max_length=280)] = ""
     intent_id: UUID | None = None
+    resource: Annotated[str | None, Field(pattern=r"^[a-z0-9_]{1,40}$")] = None   # ekipten secilen; yoksa farketmez
     consent: Literal[True]
 
 

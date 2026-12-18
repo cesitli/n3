@@ -214,3 +214,13 @@ def test_order_items_delivery_and_stock_overlay():
     form = overlay_stock(s.config(), live)
     assert form["services"][0]["stock"] == 9 and form["services"][1]["variants"][0]["stock"] == 1
     assert overlay_stock(s.config(), None) == s.config()
+
+
+def test_book_in_takes_resource():
+    """Ekipten secilen kisi randevu isteginde gelir (alan yanlis modele konmustu)."""
+    from app.api.routes import BookIn, InterestIn
+
+    b = BookIn.model_validate({"services": ["Saç kesimi"], "day": "2030-01-02", "time": "10:00", "name": "Ali Can",
+                               "phone": "05321112233", "consent": True, "resource": "ayse"})
+    assert b.resource == "ayse"
+    assert "resource" not in InterestIn.model_fields
