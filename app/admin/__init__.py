@@ -1,0 +1,183 @@
+"""Platform yonetimi (plan adimi G; veritabani: 017_admin.sql).
+
+Yonetici ayri bir roldur ve kullanici verisini varsayilan olarak gormez: yalniz core.admin_* fonksiyonlariyla,
+kendi yetki alaninda (trust: sikayet/kaldirma/itiraz, catalog: turler, finance: maliyet, owner: denetim izi)
+calisir. Her eylem degistirilemez denetim izine yazilir; her kararin gerekcesi zorunludur ve icerik sahibine
+bildirilir. Toplu isler (bir kullanicinin tum sayfalarini kaldirma) iki ayri yoneticinin onayiyla calisir.
+Model yonetici karari veremez; bu modulde model cagrilmaz.
+"""
+from __future__ import annotations
+
+from typing import Annotated, Literal
+from uuid import UUID
+
+from psycopg import AsyncConnection, errors
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from app.agent.flow import FlowError
+from app.cards.schema import _check_text
+
+REASONS = {"misleading": "Yanıltıcı bilgi", "fake": "Sahte / gerçek değil", "inappropriate": "Uygunsuz içerik",
+           "fraud": "Dolandırıcılık şüphesi", "other": "Diğer", "appeal": "İtiraz"}
+ROLE_LABELS = {"trust": "Güven ve güvenlik", "catalog": "Katalog", "finance": "Maliyet", "owner": "Denetim"}
+ACTIONS = {"report.remove": "Kaldırıldı", "report.dismiss": "Şikayet yerinde görülmedi", "report.restore": "İtiraz kabul, geri açıldı",
+           "request.open": "Dört göz isteği açıldı", "request.execute": "Dört göz: onaylandı ve uygulandı",
+           "request.reject": "Dört göz: reddedildi", "type.share": "Tür ortak listeye alındı",
+           "type.archive": "Tür arşivlendi", "admin.grant": "Yönetici eklendi", "admin.revoke": "Yönetici çıkarıldı"}
+
+
+class _Reason(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    @field_validator("reason", "note", check_fields=False)
+    @classmethod
+    def _txt(cls, v: str | None) -> str | None:
+        v = " ".join((v or "").split()) or None
+        if v:
+            _check_text(v)
+        return v
+
+
+class ReportIn(_Reason):
+    """Kullanicinin sikayeti (ya da kaldirilan kendi sayfasi icin itiraz)."""
+    target_kind: Literal["listing", "review"]
+    target_id: UUID
+    reason: Literal["misleading", "fake", "inappropriate", "fraud", "other", "appeal"]
+    note: Annotated[str | None, Field(max_length=300)] = None
+
+class DecideIn(_Reason):
+    action: Literal["remove", "dismiss", "restore"]
+    reason: Annotated[str, Field(min_length=3, max_length=300)]
+
+
+class RequestIn(_Reason):
+    action: Literal["user.suspend_pages"]
+    target_id: UUID
+    reason: Annotated[str, Field(min_length=3, max_length=300)]
+
+
+class ApproveIn(BaseModel):
+    accept: bool
+    model_config = ConfigDict(extra="forbid")
+
+
+class TypeIn(_Reason):
+    action: Literal["share", "archive"]
+    reason: Annotated[str | None, Field(max_length=300)] = None
+
+
+def _err(e: Exception) -> FlowError:
+    msg = str(getattr(getattr(e, "diag", None), "message_primary", "") or "")
+    if isinstance(e, errors.InsufficientPrivilege):
+        if "itirazi kaldiran" in msg:
+            return FlowError("Bu sayfayı sen kaldırdın; itirazı başka bir yönetici incelemeli.", 403)
+        if "ikinci onay" in msg:
+            return FlowError("İkinci onay başka bir yöneticiden gelmeli.", 403)
+        if "kendi" in msg:
+            return FlowError("Kendi işinde karar veremezsin.", 403)
+        return FlowError("Bu işlem için yönetici yetkin yok.", 403)
+    if isinstance(e, errors.NoDataFound):
+        return FlowError("Bulunamadı ya da zaten karara bağlanmış.", 404)
+    if isinstance(e, errors.ProgramLimitExceeded):
+        return FlowError("Bugün için şikayet sınırına ulaştın.", 429)
+    if isinstance(e, errors.UniqueViolation):
+        return FlowError("Bu iş için bekleyen bir istek zaten var.", 409)
+    if isinstance(e, (errors.InvalidParameterValue, errors.CheckViolation)):
+        if "kendi icerigini" in msg:
+            return FlowError("Kendi içeriğini şikayet edemezsin.", 422)
+        if "itiraz" in msg:
+            return FlowError("İtiraz yalnız kaldırılan kendi sayfan için.", 422)
+        return FlowError("Bilgiler kabul edilmedi.", 422)
+    raise e
+
+
+async def _q(conn: AsyncConnection, sql: str, args: tuple = ()) -> list[dict]:
+    try:
+        async with conn.transaction():
+            cur = await conn.execute(sql, args)
+            return await cur.fetchall()
+    except errors.UndefinedFunction as e:   # 017 kurulmamis
+        raise FlowError("Yönetim henüz açılmadı.", 503) from e
+    except errors.Error as e:
+        raise _err(e) from e
+
+
+async def roles(conn: AsyncConnection) -> list[str]:
+    """Oturumdaki kisinin yonetici alanlari (yonetici degilse ya da 017 kurulmamissa bos)."""
+    try:
+        async with conn.transaction():
+            cur = await conn.execute("SELECT core.admin_me() AS r")
+            return list((await cur.fetchone())["r"] or [])
+    except (errors.UndefinedFunction, errors.UndefinedTable):
+        return []
+
+
+# ---------------------------------------------------------------------------
+# Kullanici tarafi: sikayet, itiraz, kaldirma gerekcesi
+# ---------------------------------------------------------------------------
+async def report(conn: AsyncConnection, body: ReportIn) -> dict:
+    rows = await _q(conn, "SELECT core.report_content(%s, %s, %s, %s) AS id",
+                    (body.target_kind, body.target_id, body.reason, body.note))
+    return {"ok": True, "id": str(rows[0]["id"])}
+
+
+async def moderation(conn: AsyncConnection, listing_id: UUID | str | None) -> dict | None:
+    """Sahibin kaldirilan sayfasi: gerekce ve itiraz durumu (yoksa None)."""
+    if not listing_id:
+        return None
+    try:
+        async with conn.transaction():
+            cur = await conn.execute("SELECT core.my_moderation(%s) AS m", (listing_id,))
+            m = (await cur.fetchone())["m"]
+    except (errors.UndefinedFunction, errors.UndefinedTable):
+        return None
+    return {"reason": m.get("reason"), "at": m.get("at"), "appeal_open": bool(m.get("appeal_open"))} if m else None
+
+
+# ---------------------------------------------------------------------------
+# Yonetici tarafi
+# ---------------------------------------------------------------------------
+async def overview(conn: AsyncConnection) -> dict:
+    """Yonetim ekrani: yetki alanlarina gore bolumler (yetkisiz bolum hic gelmez)."""
+    rs = await roles(conn)
+    if not rs:
+        raise FlowError("Bu sayfa yalnız platform yöneticileri içindir.", 403)
+    stats = (await _q(conn, "SELECT core.admin_stats() AS s"))[0]["s"]
+    out: dict = {"roles": rs, "role_labels": [ROLE_LABELS[r] for r in rs], "stats": stats,
+                 "reasons": REASONS}
+    if "trust" in rs:
+        out["reports"] = [{**r, "id": str(r["id"]), "target_id": str(r["target_id"]),
+                           "target_owner": str(r["target_owner"]) if r["target_owner"] else None,
+                           "reason_label": REASONS.get(r["reason"], r["reason"]),
+                           "created_at": r["created_at"].isoformat()}
+                          for r in await _q(conn, "SELECT * FROM core.admin_reports(50)")]
+        out["requests"] = [{**q, "id": str(q["id"]), "target_id": str(q["target_id"]),
+                            "created_at": q["created_at"].isoformat()}
+                           for q in await _q(conn, "SELECT * FROM core.admin_pending_requests()")]
+    if "catalog" in rs:
+        out["types"] = [{**t, "created_at": t["created_at"].isoformat()}
+                        for t in await _q(conn, "SELECT * FROM core.admin_types(50)")]
+    if "owner" in rs:
+        out["log"] = [{**x, "label": ACTIONS.get(x["action"], x["action"]), "created_at": x["created_at"].isoformat()}
+                      for x in await _q(conn, "SELECT * FROM core.admin_log_tail(30)")]
+    return out
+
+
+async def decide(conn: AsyncConnection, report_id: UUID, body: DecideIn) -> dict:
+    rows = await _q(conn, "SELECT core.admin_decide_report(%s, %s, %s) AS st", (report_id, body.action, body.reason))
+    return {"ok": True, "status": rows[0]["st"]}
+
+
+async def request(conn: AsyncConnection, body: RequestIn) -> dict:
+    rows = await _q(conn, "SELECT core.admin_request(%s, %s, %s) AS id", (body.action, body.target_id, body.reason))
+    return {"ok": True, "id": str(rows[0]["id"])}
+
+
+async def approve(conn: AsyncConnection, request_id: UUID, accept: bool) -> dict:
+    rows = await _q(conn, "SELECT core.admin_approve(%s, %s) AS st", (request_id, accept))
+    return {"ok": True, "status": rows[0]["st"]}
+
+
+async def type_decide(conn: AsyncConnection, key: str, body: TypeIn) -> dict:
+    await _q(conn, "SELECT core.admin_type_decide(%s, %s, %s)", (key, body.action, body.reason))
+    return {"ok": True}

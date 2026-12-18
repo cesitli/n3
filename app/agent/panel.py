@@ -129,6 +129,16 @@ async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
         "workspaces": await memberships(conn, owner_id),   # uyesi oldugum isletmeler (016)
         "usage": {"used": used, "limit": get_settings().guest_daily_llm_calls},
     }
+    # Platform yoneticisi: yonetim kisayolu ve bekleyenler (017; yonetici degilse hic gorunmez)
+    from app import admin
+
+    if rs := await admin.roles(conn):
+        try:
+            st = (await admin._q(conn, "SELECT core.admin_stats() AS s"))[0]["s"]
+        except FlowError:
+            st = {}
+        out["admin"] = {"roles": rs, "reports_open": st.get("reports_open", 0),
+                        "requests_pending": st.get("requests_pending", 0)}
     # Paneli ve ana ekran onerilerini sunucu kurar (yalniz icerigi olan bolumler, role gore sira)
     from app.assistant.actions import owner_pages
     from app.screens.compose import panel_screen, starters

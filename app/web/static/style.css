@@ -305,3 +305,6 @@ input[type=range] { width: 100%; accent-color: var(--brand); }
 .bk-sum .rhead { display: grid; gap: 2px; }
 .bk-review { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
 .sugg-caps { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
+/* Şikayet bağlantısı (sayfanın en altında, göze batmadan) */
+.report { margin-top: 18px; }
+.linkish { background: none; border: 0; padding: 4px 0; text-decoration: underline; cursor: pointer; font: inherit; }

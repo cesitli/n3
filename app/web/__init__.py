@@ -83,6 +83,12 @@ async def index() -> HTMLResponse:
     return page("index.html", meta={})
 
 
+@router.get("/yonetim", include_in_schema=False)
+async def admin_page() -> HTMLResponse:
+    """Platform yonetimi (yetkiyi sunucu denetler; sayfa yalniz kabuk)."""
+    return page("index.html", NO_STORE_PAGE, meta={})
+
+
 @router.get("/ekip/{member_id}", include_in_schema=False)
 async def member_page(member_id: str) -> HTMLResponse:
     return page("index.html", meta={})
