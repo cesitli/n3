@@ -139,7 +139,16 @@ async def test_salon_offers_bookable_appointments(client):  # noqa: F811
     cid = r.json()["intent_id"]
     await cl.post(f"/v1/jobs/{cid}/place", json={"city": "Samsun", "district": "İlkadım", "neighborhood": "kale"})
     m = (await cl.get(f"/v1/jobs/{cid}/match")).json()
-    assert any(p["listing_id"] == lid for p in m["booking_pages"])
+    assert any(p["listing_id"] == lid and not p["own"] for p in m["booking_pages"])
+    # isletme sahibinin kendi talebinde kendi sayfasi da gorunur ("Senin sayfan"), ama kendine randevu alamaz
+    await _as(cl, biz)
+    r = await cl.post("/v1/chat", json={"message": "Saçımı kestireceğim"})
+    oid = r.json()["intent_id"]
+    await cl.post(f"/v1/jobs/{oid}/place", json={"city": "Samsun", "district": "İlkadım"})
+    own = (await cl.get(f"/v1/jobs/{oid}/match")).json()["booking_pages"]
+    assert any(p["listing_id"] == lid and p["own"] for p in own)
+    assert (await cl.post(f"/v1/listings/{lid}/book", json=body)).status_code == 404
+    await _as(cl, cust)
 
     # 9) isletme sayfayi kapatir: musaitlik ve istek kapanir
     await _as(cl, biz)

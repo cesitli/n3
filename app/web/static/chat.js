@@ -1186,10 +1186,12 @@
     return el("div", { class: "card group hot" }, [
       el("h3", { text: "Hemen randevu alabileceğin işletmeler" }),
       ...list.map((p) => el("div", { class: "sugg" }, [
-        el("span", { class: "rhead" }, [el("b", { text: p.name }), el("span", { class: "tag shared", text: "Randevu" })]),
+        el("span", { class: "rhead" }, [el("b", { text: p.name }), el("span", { class: "tag shared", text: p.own ? "Senin sayfan" : "Randevu" })]),
         el("span", { class: "muted small", text: [p.type_label, p.where, p.days_text, p.hours].filter(Boolean).join(" · ") }),
         el("span", { class: "small", text: (p.services || []).slice(0, 4).map(svcText).join(" · ") }),
-        el("div", { class: "actions" }, [el("a", { class: "btn primary", href: `/is/${p.listing_id}?talep=${intentId}`, text: "Randevu al" })]),
+        p.own
+          ? el("p", { class: "muted small", text: "Bu senin randevu sayfan; kendine randevu alamazsın. Müşteri gözüyle denemek için bağlantıyı gizli pencerede veya başka bir telefonda aç." })
+          : el("div", { class: "actions" }, [el("a", { class: "btn primary", href: `/is/${p.listing_id}?talep=${intentId}`, text: "Randevu al" })]),
       ])),
       el("p", { class: "muted small", text: "Saat seçip doğrudan randevu isteyebilir ya da aşağıdan teklif/müsaitlik sorabilirsin." }),
     ]);
