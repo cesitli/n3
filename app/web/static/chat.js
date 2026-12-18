@@ -97,11 +97,89 @@
     $("home").hidden = view !== "home";
     $("job").hidden = view !== "job";
     document.body.classList.toggle("panel-only", view === "panel");
-    $("panel").hidden = false;
+    $("panel").hidden = view !== "panel";
     $("to-home").hidden = view === "home";
     $("to-panel").hidden = view === "panel";
-    if (view !== "job") stopPoll();
+    if (view !== "job") { stopPoll(); boardReset(); current = null; setAccent(null); }
+    railOpen(false);
     window.scrollTo(0, 0);
+  }
+
+  /* ---------- Sol şerit: roller ve o roldeki açık işler (Claude/ChatGPT'deki proje listesi gibi) ---------- */
+  const KEY_RAIL = "n3_rail_off";
+  const ACCENTS = ["#FFB547", "#B9A2FF", "#6CC3FF", "#FF8F70", "#7EE2A8", "#F7A8D8"];
+  function accentFor(role) {
+    const r = (role || "Kişisel").trim();
+    if (r === "Kişisel") return "#C6F432";
+    let h = 0;
+    for (const ch of r) h = (h * 31 + ch.codePointAt(0)) >>> 0;
+    return ACCENTS[h % ACCENTS.length];
+  }
+  function setAccent(role) { document.documentElement.style.setProperty("--brand", accentFor(role)); }
+
+  function railOpen(on) {
+    document.body.classList.toggle("rail-open", on);
+    $("rail-scrim").hidden = !on;
+    $("rail-toggle").setAttribute("aria-expanded", on ? "true" : "false");
+  }
+  function railHide(off) {
+    document.body.classList.toggle("rail-off", off);
+    $("rail-show").hidden = !off;
+    store(KEY_RAIL, off ? "1" : null);
+  }
+
+  let railJobs = [];
+  function paintRail() {
+    const groups = new Map();
+    for (const j of railJobs) {
+      const k = j.role || "Kişisel";
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push(j);
+    }
+    if (!groups.size) {
+      $("rail-list").replaceChildren(el("p", { class: "rail-empty", text: "Açık işin yok. Bir cümleyle başla." }));
+      return;
+    }
+    $("rail-list").replaceChildren(...[...groups.entries()].map(([role, jobs]) => {
+      const dot = el("span", { class: "rdot" });
+      dot.style.background = accentFor(role);
+      return el("div", { class: "rgroup" }, [
+        el("div", { class: "rg-head" }, [dot, el("span", { text: role }), el("span", { class: "n", text: String(jobs.length) })]),
+        ...jobs.map((j) => el("a", { class: "rjob" + (j.intent_id === current ? " on" : ""), href: "/is/" + j.intent_id,
+          "aria-current": j.intent_id === current ? "page" : null }, [
+          el("span", { class: "t", text: j.title }),
+          el("span", { class: "s" + (j.quotes ? " hot" : ""), text: j.status }),
+        ])),
+      ]);
+    }));
+  }
+  async function loadRail() {
+    try { const r = await api("GET", "/v1/jobs"); railJobs = (r && r.jobs) || []; } catch (_) { return; }
+    paintRail();
+  }
+
+  /* ---------- Sağ pano: yalnız işte somut bir sonuç (öneri, teklif, eşleşme) olunca kendiliğinden açılır ----------
+     Masaüstünde yandan kayar; telefonda altta bir şerit belirir, dokununca açılır. Kapatılırsa o iş için kapalı kalır. */
+  const boardClosed = {};
+  function boardReset() {
+    $("board-body").replaceChildren();
+    document.body.classList.remove("has-board", "board-full");
+    $("board").hidden = true;
+    $("board-open").hidden = true;
+  }
+  function boardSync() {
+    const has = $("board-body").childElementCount > 0;
+    const closed = !!(current && boardClosed[current]);
+    document.body.classList.toggle("has-board", has);
+    $("board").hidden = !has || closed;
+    $("board-open").hidden = !has || !closed;
+  }
+  function boardShow(title, peek, nodes, opts = {}) {
+    if (opts.replace !== false) $("board-body").replaceChildren();
+    $("board-title").textContent = title;
+    $("board-peek-t").textContent = peek || title;
+    $("board-body").append(...nodes);
+    boardSync();
   }
 
   /* Adresler yol tabanlı: /is/<id> (iş veya yayındaki kayıt), /panelim, /. Eski #is-<id> adresleri çevrilir. */
@@ -116,6 +194,7 @@
     if (old) history.replaceState(null, "", "/is/" + old[1]);
     else if (location.hash === "#panelim") history.replaceState(null, "", "/panelim");
     if (read(KEY_NOTICE) !== NOTICE_VERSION) return showNotice();
+    loadRail();
     const m = /^\/is\/([0-9a-fA-F-]{36})$/.exec(location.pathname);
     const inv = /^\/davet\/([A-Za-z0-9_-]{20,64})$/.exec(location.pathname);
     const mem = /^\/ekip\/([0-9a-fA-F-]{36})$/.exec(location.pathname);
@@ -516,8 +595,10 @@
       return;
     }
     if (id !== current) return;
+    setAccent(d.role);
+    paintRail();
+    boardReset();
     paintJobCard(d);
-    loadPanel();
     $("add-form").hidden = d.phase !== "collect";
     const now = $("now");
     now.replaceChildren();
@@ -546,7 +627,7 @@
     if (card) {
       now.append(render(card, { onAction }));
     } else if (d.phase === "awaiting_quotes") {
-      now.append(trackPanel(d));
+      boardShow(d.quotes ? `${d.quotes} teklif geldi` : "Teklifleri bekliyorum", d.quotes ? `${d.quotes} teklif geldi · bakmak için dokun` : "Gerisini ben takip ediyorum", [trackPanel(d)]);
       startPoll(d);
     }
     if (d.phase === "pick_providers" || d.phase === "awaiting_quotes") loadMatch(d);
@@ -1075,8 +1156,10 @@
   async function loadMatch(d) {
     const id = d.intent_id;
     const slot = el("div", { class: "match" }, [working("Platformda uygun kişilere bakıyorum…")]);
-    // Önce platform, sonra rehber (rehber isteğe bağlı)
-    if (d.phase === "pick_providers") $("now").prepend(slot); else $("now").append(slot);
+    // Platform önerileri sağ panoda; rehber (isteğe bağlı) ortadaki kartta kalır
+    const pick = d.phase === "pick_providers";
+    boardShow(pick ? "Kimlere soralım" : $("board-title").textContent || "Canlı iş panosu",
+      pick ? "Platformda uygun kişiler · bakmak için dokun" : $("board-peek-t").textContent, [slot], { replace: pick });
     let m;
     try { m = await api("GET", `/v1/jobs/${encodeURIComponent(id)}/match`); }
     catch (e) {
@@ -1360,14 +1443,14 @@
   }
 
   async function showQuotes(intentId) {
-    const now = $("now");
-    now.replaceChildren(working("Teklifler getiriliyor…"));
+    document.body.classList.add("board-full");
+    boardShow("Teklifler yan yana", "Teklifler", [working("Teklifler getiriliyor…")]);
     try {
       const r = await api("GET", `/v1/intents/${encodeURIComponent(intentId)}/quotes`);
-      now.replaceChildren(render(r.card, { hideActions: true }),
-        el("div", { class: "actions" }, [el("button", { type: "button", class: "btn", text: "Yenile", onclick: () => showQuotes(intentId) })]));
+      boardShow("Teklifler yan yana", "Teklifler", [render(r.card, { hideActions: true }),
+        el("div", { class: "actions" }, [el("button", { type: "button", class: "btn", text: "Yenile", onclick: () => showQuotes(intentId) })])]);
     } catch (e) {
-      now.replaceChildren(say(e.message, "err"));
+      boardShow("Teklifler", "Teklifler", [say(e.message, "err")]);
     }
   }
 
@@ -2488,6 +2571,19 @@
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); ask(); }
   });
   $("add-form").addEventListener("submit", (e) => { e.preventDefault(); addInfo(); });
+  $("rail-toggle").addEventListener("click", () => railOpen(!document.body.classList.contains("rail-open")));
+  $("rail-scrim").addEventListener("click", () => railOpen(false));
+  $("rail-hide").addEventListener("click", () => railHide(true));
+  $("rail-show").addEventListener("click", () => railHide(false));
+  $("board-close").addEventListener("click", () => {
+    // Telefonda kapatmak şeride indirir; masaüstünde pano o iş için kapanır (sağ üstteki düğmeyle geri gelir)
+    if (current && !matchMedia("(max-width: 899px)").matches) boardClosed[current] = true;
+    document.body.classList.remove("board-full");
+    boardSync();
+  });
+  $("board-open").addEventListener("click", () => { if (current) boardClosed[current] = false; boardSync(); });
+  $("board-peek").addEventListener("click", () => { if (current) boardClosed[current] = false; document.body.classList.add("board-full"); boardSync(); });
+  if (read(KEY_RAIL) === "1") railHide(true);
   $("to-home").addEventListener("click", () => go("/"));
   $("to-panel").addEventListener("click", () => go("/panelim"));
   voice($("ask-mic"), $("ask-input"), ask);
