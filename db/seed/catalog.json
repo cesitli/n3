@@ -1,0 +1,1496 @@
+{
+ "trade": [
+  {
+   "key": "boya",
+   "label": "boyacı",
+   "order": 0,
+   "words": [
+    "boya",
+    "boyat",
+    "badana",
+    "alci",
+    "siva",
+    "duvar kagit",
+    "macun"
+   ],
+   "cats": [
+    "painting"
+   ],
+   "near": [
+    "contractor",
+    "building_or_construction_service",
+    "handyman",
+    "home_service",
+    "interior_design",
+    "damage_restoration"
+   ],
+   "name_words": [
+    "boya",
+    "badana",
+    "dekor",
+    "alci",
+    "siva",
+    "tadilat",
+    "renovasyon",
+    "dizayn"
+   ],
+   "avoid": [
+    "oto",
+    "otomotiv",
+    "kaporta",
+    "arac",
+    "galeri",
+    "lastik",
+    "resim",
+    "sanat",
+    "kurs"
+   ]
+  },
+  {
+   "key": "tesisat",
+   "label": "tesisatçı",
+   "order": 10,
+   "words": [
+    "musluk",
+    "tesisat",
+    "su kac",
+    "kacak",
+    "lavabo",
+    "klozet",
+    "tikan",
+    "rezervuar",
+    "batarya",
+    "sifon",
+    "su borusu",
+    "boru patla",
+    "sizinti",
+    "banyo"
+   ],
+   "cats": [
+    "plumbing",
+    "water_heater_installation_repair"
+   ],
+   "near": [
+    "contractor",
+    "building_or_construction_service",
+    "handyman",
+    "home_service"
+   ],
+   "name_words": [
+    "tesisat",
+    "sihhi",
+    "su",
+    "boru"
+   ],
+   "avoid": [
+    "oto",
+    "otomotiv",
+    "kaporta",
+    "arac",
+    "galeri",
+    "lastik"
+   ]
+  },
+  {
+   "key": "elektrik",
+   "label": "elektrikçi",
+   "order": 20,
+   "words": [
+    "elektrik",
+    "priz",
+    "sigorta",
+    "kablo",
+    "aydinlatma",
+    "avize",
+    "kacak akim",
+    "elektrikci"
+   ],
+   "cats": [
+    "electrician"
+   ],
+   "near": [
+    "contractor",
+    "building_or_construction_service",
+    "handyman",
+    "home_service"
+   ],
+   "name_words": [
+    "elektrik"
+   ],
+   "avoid": [
+    "oto",
+    "otomotiv",
+    "kaporta",
+    "arac",
+    "galeri",
+    "lastik"
+   ]
+  },
+  {
+   "key": "isitma",
+   "label": "kombi ve klima servisi",
+   "order": 30,
+   "words": [
+    "klima",
+    "kombi",
+    "kalorifer",
+    "petek",
+    "isitma",
+    "sogutmuyor",
+    "isitmiyor",
+    "dogalgaz",
+    "sofben"
+   ],
+   "cats": [
+    "hvac_service"
+   ],
+   "near": [
+    "appliance_repair_service",
+    "plumbing",
+    "contractor",
+    "building_or_construction_service",
+    "handyman",
+    "home_service"
+   ],
+   "name_words": [
+    "klima",
+    "kombi",
+    "isi",
+    "isitma",
+    "dogalgaz",
+    "sogutma",
+    "iklimlendirme",
+    "servis"
+   ],
+   "avoid": [
+    "oto",
+    "otomotiv",
+    "kaporta",
+    "arac",
+    "galeri",
+    "lastik"
+   ]
+  },
+  {
+   "key": "beyaz_esya",
+   "label": "beyaz eşya servisi",
+   "order": 40,
+   "words": [
+    "camasir makin",
+    "bulasik makin",
+    "buzdolab",
+    "derin dondurucu",
+    "beyaz esya",
+    "kurutma makin",
+    "firin"
+   ],
+   "cats": [
+    "appliance_repair_service"
+   ],
+   "near": [
+    "appliance_store",
+    "home_service"
+   ],
+   "name_words": [
+    "servis",
+    "teknik",
+    "beyaz esya"
+   ],
+   "avoid": [
+    "oto",
+    "otomotiv",
+    "kaporta",
+    "arac",
+    "galeri",
+    "lastik"
+   ]
+  },
+  {
+   "key": "marangoz",
+   "label": "marangoz",
+   "order": 50,
+   "words": [
+    "marangoz",
+    "dolap",
+    "mutfak dolab",
+    "kapi",
+    "parke",
+    "mobilya tamir",
+    "ahsap",
+    "vestiyer",
+    "gardrop"
+   ],
+   "cats": [
+    "carpenter",
+    "furniture_assembly"
+   ],
+   "near": [
+    "furniture_store",
+    "contractor",
+    "building_or_construction_service",
+    "handyman",
+    "home_service"
+   ],
+   "name_words": [
+    "marangoz",
+    "ahsap",
+    "mobilya",
+    "dekor",
+    "kapi",
+    "parke",
+    "mutfak"
+   ],
+   "avoid": [
+    "oto",
+    "otomotiv",
+    "kaporta",
+    "arac",
+    "galeri",
+    "lastik"
+   ]
+  },
+  {
+   "key": "cilingir",
+   "label": "çilingir",
+   "order": 60,
+   "words": [
+    "cilingir",
+    "kilit",
+    "anahtar",
+    "kapida kaldim",
+    "kapi acma"
+   ],
+   "cats": [
+    "key_and_locksmith"
+   ],
+   "near": [
+    "home_security"
+   ],
+   "name_words": [
+    "cilingir",
+    "anahtar",
+    "kilit"
+   ],
+   "avoid": [
+    "oto",
+    "otomotiv",
+    "kaporta",
+    "arac",
+    "galeri",
+    "lastik"
+   ]
+  },
+  {
+   "key": "temizlik",
+   "label": "temizlik firması",
+   "order": 70,
+   "words": [
+    "temizlik",
+    "temizle",
+    "hali yika",
+    "koltuk yika",
+    "cam sil",
+    "insaat sonrasi"
+   ],
+   "cats": [
+    "home_cleaning",
+    "carpet_cleaning"
+   ],
+   "near": [
+    "home_service",
+    "dry_cleaning"
+   ],
+   "name_words": [
+    "temizlik",
+    "hali",
+    "yikama"
+   ],
+   "avoid": [
+    "oto",
+    "otomotiv",
+    "kaporta",
+    "arac",
+    "galeri",
+    "lastik"
+   ]
+  },
+  {
+   "key": "nakliyat",
+   "label": "nakliyeci",
+   "order": 80,
+   "words": [
+    "nakliye",
+    "nakliyat",
+    "evden eve",
+    "tasima",
+    "tasin",
+    "esya tasi"
+   ],
+   "cats": [
+    "mover"
+   ],
+   "near": [
+    "freight_and_cargo_service",
+    "storage_facility"
+   ],
+   "name_words": [
+    "nakliyat",
+    "nakliye",
+    "tasima",
+    "evden eve"
+   ]
+  },
+  {
+   "key": "cam",
+   "label": "camcı / PVC",
+   "order": 90,
+   "words": [
+    "cam",
+    "pencere",
+    "pvc",
+    "cambalkon",
+    "sineklik",
+    "dograma",
+    "panjur"
+   ],
+   "cats": [
+    "glass_and_mirror_sales_service",
+    "windows_installation"
+   ],
+   "near": [
+    "contractor",
+    "building_or_construction_service",
+    "handyman",
+    "home_service"
+   ],
+   "name_words": [
+    "cam",
+    "pvc",
+    "pencere",
+    "dograma",
+    "aluminyum"
+   ],
+   "avoid": [
+    "oto",
+    "otomotiv",
+    "kaporta",
+    "arac",
+    "galeri",
+    "lastik"
+   ]
+  },
+  {
+   "key": "cati",
+   "label": "çatı ve yalıtım ustası",
+   "order": 100,
+   "words": [
+    "cati",
+    "oluk",
+    "akinti",
+    "izolasyon",
+    "yalitim",
+    "mantolama",
+    "kiremit",
+    "su aliyor",
+    "rutubet",
+    "nem"
+   ],
+   "cats": [
+    "roofing"
+   ],
+   "near": [
+    "contractor",
+    "building_or_construction_service",
+    "handyman",
+    "home_service"
+   ],
+   "name_words": [
+    "cati",
+    "izolasyon",
+    "yalitim",
+    "mantolama"
+   ],
+   "avoid": [
+    "oto",
+    "otomotiv",
+    "kaporta",
+    "arac",
+    "galeri",
+    "lastik"
+   ]
+  },
+  {
+   "key": "tadilat",
+   "label": "tadilat ustası",
+   "order": 110,
+   "words": [
+    "tadilat",
+    "renovasyon",
+    "insaat",
+    "fayans",
+    "seramik",
+    "yenile",
+    "duvar or",
+    "mutfak yenile",
+    "banyo yenile",
+    "alcipan",
+    "asma tavan",
+    "usta"
+   ],
+   "cats": [
+    "contractor",
+    "building_or_construction_service",
+    "handyman"
+   ],
+   "near": [
+    "interior_design",
+    "home_service"
+   ],
+   "name_words": [
+    "tadilat",
+    "insaat",
+    "yapi",
+    "dekor",
+    "renovasyon",
+    "usta",
+    "tamir"
+   ],
+   "avoid": [
+    "oto",
+    "otomotiv",
+    "kaporta",
+    "arac",
+    "galeri",
+    "lastik",
+    "beton",
+    "mermer",
+    "maden"
+   ]
+  },
+  {
+   "key": "bahce",
+   "label": "bahçe ve peyzaj",
+   "order": 120,
+   "words": [
+    "bahce",
+    "peyzaj",
+    "cim",
+    "agac kes",
+    "budama",
+    "cit cek"
+   ],
+   "cats": [
+    "landscaping"
+   ],
+   "near": [
+    "nursery_and_gardening_store",
+    "home_service"
+   ],
+   "name_words": [
+    "peyzaj",
+    "bahce",
+    "fidan"
+   ],
+   "avoid": [
+    "oto",
+    "otomotiv",
+    "kaporta",
+    "arac",
+    "galeri",
+    "lastik"
+   ]
+  },
+  {
+   "key": "ilaclama",
+   "label": "ilaçlama",
+   "order": 130,
+   "words": [
+    "bocek",
+    "ilacla",
+    "fare",
+    "hamam bocegi",
+    "pire",
+    "akrep",
+    "tahta kurusu"
+   ],
+   "cats": [
+    "pest_control_service"
+   ],
+   "near": [
+    "home_service"
+   ],
+   "name_words": [
+    "ilaclama",
+    "ilac"
+   ],
+   "avoid": [
+    "oto",
+    "otomotiv",
+    "kaporta",
+    "arac",
+    "galeri",
+    "lastik"
+   ]
+  },
+  {
+   "key": "oto",
+   "label": "oto servis",
+   "order": 140,
+   "words": [
+    "araba",
+    "otomobil",
+    "arac",
+    "motor arizasi",
+    "kaporta",
+    "fren",
+    "debriyaj",
+    "sanziman",
+    "lastik",
+    "aku",
+    "egzoz",
+    "yag degis",
+    "oto"
+   ],
+   "cats": [
+    "automotive_repair",
+    "auto_body_shop",
+    "automotive_service",
+    "tire_dealer_and_repair",
+    "towing_service"
+   ],
+   "near": [
+    "auto_parts_store",
+    "auto_detailing"
+   ],
+   "name_words": [
+    "oto",
+    "servis",
+    "tamir",
+    "kaporta",
+    "lastik"
+   ]
+  },
+  {
+   "key": "bilgisayar",
+   "label": "bilgisayar ve telefon tamiri",
+   "order": 150,
+   "words": [
+    "bilgisayar",
+    "laptop",
+    "notebook",
+    "ekran kir",
+    "telefon tamir",
+    "tablet",
+    "yazici",
+    "modem",
+    "internet"
+   ],
+   "cats": [
+    "it_service_and_computer_repair"
+   ],
+   "near": [
+    "mobile_phone_store",
+    "computer_store"
+   ],
+   "name_words": [
+    "tamir",
+    "teknik",
+    "servis"
+   ],
+   "avoid": [
+    "oto",
+    "otomotiv",
+    "kaporta",
+    "arac",
+    "galeri",
+    "lastik"
+   ]
+  },
+  {
+   "key": "terzi",
+   "label": "terzi",
+   "order": 160,
+   "words": [
+    "terzi",
+    "paca",
+    "elbise",
+    "kiyafet",
+    "fermuar",
+    "dikis"
+   ],
+   "cats": [
+    "sewing_and_alterations",
+    "tailor"
+   ],
+   "near": [
+    "dry_cleaning"
+   ],
+   "name_words": [
+    "terzi",
+    "dikis"
+   ],
+   "avoid": [
+    "oto",
+    "otomotiv",
+    "kaporta",
+    "arac",
+    "galeri",
+    "lastik"
+   ]
+  },
+  {
+   "key": "kuru_temizleme",
+   "label": "kuru temizleme",
+   "order": 170,
+   "words": [
+    "kuru temizle",
+    "utu"
+   ],
+   "cats": [
+    "dry_cleaning"
+   ],
+   "avoid": [
+    "oto",
+    "otomotiv",
+    "kaporta",
+    "arac",
+    "galeri",
+    "lastik"
+   ]
+  },
+  {
+   "key": "fotograf",
+   "label": "fotoğrafçı",
+   "order": 180,
+   "words": [
+    "fotograf",
+    "dugun cekim",
+    "video cekim",
+    "drone cekim"
+   ],
+   "cats": [
+    "event_photography_service"
+   ],
+   "near": [
+    "camera_and_photography_store"
+   ],
+   "name_words": [
+    "foto",
+    "studyo",
+    "produksiyon"
+   ],
+   "avoid": [
+    "oto",
+    "otomotiv",
+    "kaporta",
+    "arac",
+    "galeri",
+    "lastik"
+   ]
+  },
+  {
+   "key": "ozel_ders",
+   "label": "özel ders / kurs",
+   "order": 190,
+   "words": [
+    "ozel ders",
+    "kurs",
+    "dershane",
+    "etut",
+    "ogretmen",
+    "matematik",
+    "ingilizce"
+   ],
+   "cats": [
+    "tutoring_service",
+    "educational_service",
+    "language_school"
+   ],
+   "avoid": [
+    "oto",
+    "otomotiv",
+    "kaporta",
+    "arac",
+    "galeri",
+    "lastik"
+   ]
+  },
+  {
+   "key": "veteriner",
+   "label": "veteriner",
+   "order": 200,
+   "words": [
+    "veteriner",
+    "kedim",
+    "kopegim",
+    "kisirlas"
+   ],
+   "cats": [
+    "veterinarian"
+   ],
+   "near": [
+    "pet_groomer"
+   ],
+   "name_words": [
+    "veteriner",
+    "pet"
+   ],
+   "avoid": [
+    "oto",
+    "otomotiv",
+    "kaporta",
+    "arac",
+    "galeri",
+    "lastik"
+   ]
+  },
+  {
+   "key": "kuafor",
+   "label": "kuaför / berber",
+   "order": 210,
+   "words": [
+    "kuafor",
+    "sacim",
+    "sac kes",
+    "sacimi boya",
+    "berber",
+    "tiras",
+    "manikur",
+    "gelin saci",
+    "makyaj"
+   ],
+   "cats": [
+    "hair_salon",
+    "barber",
+    "beauty_salon"
+   ],
+   "near": [
+    "nail_salon"
+   ],
+   "name_words": [
+    "kuafor",
+    "berber",
+    "guzellik"
+   ],
+   "avoid": [
+    "oto",
+    "otomotiv",
+    "kaporta",
+    "arac",
+    "galeri",
+    "lastik"
+   ]
+  },
+  {
+   "key": "organizasyon",
+   "label": "organizasyon / catering",
+   "order": 220,
+   "words": [
+    "dugun",
+    "organizasyon",
+    "nisan",
+    "kina",
+    "catering",
+    "dogum gunu",
+    "sunnet"
+   ],
+   "cats": [
+    "party_and_event_planning",
+    "wedding_planning",
+    "caterer"
+   ],
+   "avoid": [
+    "oto",
+    "otomotiv",
+    "kaporta",
+    "arac",
+    "galeri",
+    "lastik"
+   ]
+  },
+  {
+   "key": "uydu",
+   "label": "uydu ve anten",
+   "order": 230,
+   "words": [
+    "uydu",
+    "anten",
+    "tv montaj",
+    "televizyon montaj"
+   ],
+   "cats": [
+    "television_service_provider",
+    "tv_mounting"
+   ],
+   "near": [
+    "electrician"
+   ],
+   "name_words": [
+    "uydu",
+    "anten"
+   ],
+   "avoid": [
+    "oto",
+    "otomotiv",
+    "kaporta",
+    "arac",
+    "galeri",
+    "lastik"
+   ]
+  },
+  {
+   "key": "asansor",
+   "label": "asansör servisi",
+   "order": 240,
+   "words": [
+    "asansor"
+   ],
+   "cats": [
+    "elevator_service"
+   ],
+   "avoid": [
+    "oto",
+    "otomotiv",
+    "kaporta",
+    "arac",
+    "galeri",
+    "lastik"
+   ]
+  },
+  {
+   "key": "guvenlik",
+   "label": "kamera ve alarm",
+   "order": 250,
+   "words": [
+    "kamera",
+    "alarm",
+    "guvenlik sistemi",
+    "diafon",
+    "goruntulu"
+   ],
+   "cats": [
+    "home_security"
+   ],
+   "near": [
+    "electrician"
+   ],
+   "name_words": [
+    "guvenlik",
+    "kamera",
+    "alarm"
+   ],
+   "avoid": [
+    "oto",
+    "otomotiv",
+    "kaporta",
+    "arac",
+    "galeri",
+    "lastik"
+   ]
+  },
+  {
+   "key": "gunes",
+   "label": "güneş enerjisi",
+   "order": 260,
+   "words": [
+    "gunes panel",
+    "gunes enerji",
+    "solar"
+   ],
+   "cats": [
+    "solar_installation"
+   ],
+   "avoid": [
+    "oto",
+    "otomotiv",
+    "kaporta",
+    "arac",
+    "galeri",
+    "lastik"
+   ]
+  },
+  {
+   "key": "kuyu",
+   "label": "su kuyusu",
+   "order": 270,
+   "words": [
+    "kuyu",
+    "sondaj"
+   ],
+   "cats": [
+    "well_drilling"
+   ],
+   "avoid": [
+    "oto",
+    "otomotiv",
+    "kaporta",
+    "arac",
+    "galeri",
+    "lastik"
+   ]
+  },
+  {
+   "key": "emlak",
+   "label": "emlakçı",
+   "order": 280,
+   "words": [
+    "ev",
+    "daire",
+    "arsa",
+    "dukkan",
+    "kiralik",
+    "satilik",
+    "emlak",
+    "3+1",
+    "2+1",
+    "1+1"
+   ],
+   "cats": [
+    "real_estate_agent"
+   ],
+   "near": [
+    "real_estate_service"
+   ],
+   "name_words": [
+    "emlak",
+    "gayrimenkul"
+   ],
+   "avoid": [
+    "oto",
+    "otomotiv",
+    "kaporta",
+    "arac",
+    "galeri",
+    "lastik"
+   ],
+   "routes": [
+    "buy",
+    "rent",
+    "sell_asset"
+   ]
+  }
+ ],
+ "service_type": [
+  {
+   "key": "kuafor",
+   "label": "Kuaför",
+   "order": 0,
+   "trade": "kuafor",
+   "words": [
+    "kuafor",
+    "sac",
+    "salon"
+   ],
+   "services": [
+    {
+     "name": "Saç kesimi",
+     "minutes": 30
+    },
+    {
+     "name": "Fön",
+     "minutes": 30
+    },
+    {
+     "name": "Saç boyama",
+     "minutes": 90
+    },
+    {
+     "name": "Röfle / balyaj",
+     "minutes": 120
+    },
+    {
+     "name": "Keratin bakım",
+     "minutes": 120
+    },
+    {
+     "name": "Saç bakımı",
+     "minutes": 45
+    },
+    {
+     "name": "Topuz / gelin saçı",
+     "minutes": 90
+    },
+    {
+     "name": "Kaş alma",
+     "minutes": 15
+    },
+    {
+     "name": "Manikür",
+     "minutes": 45
+    },
+    {
+     "name": "Makyaj",
+     "minutes": 60
+    }
+   ],
+   "guess_rank": 30
+  },
+  {
+   "key": "berber",
+   "label": "Berber",
+   "order": 10,
+   "trade": "kuafor",
+   "words": [
+    "berber",
+    "tiras",
+    "sakal"
+   ],
+   "services": [
+    {
+     "name": "Saç kesimi",
+     "minutes": 30
+    },
+    {
+     "name": "Sakal tıraşı",
+     "minutes": 20
+    },
+    {
+     "name": "Saç + sakal",
+     "minutes": 45
+    },
+    {
+     "name": "Çocuk tıraşı",
+     "minutes": 20
+    },
+    {
+     "name": "Cilt bakımı",
+     "minutes": 30
+    },
+    {
+     "name": "Ağda",
+     "minutes": 15
+    },
+    {
+     "name": "Damat tıraşı",
+     "minutes": 60
+    }
+   ],
+   "guess_rank": 0
+  },
+  {
+   "key": "guzellik",
+   "label": "Güzellik merkezi",
+   "order": 20,
+   "trade": "kuafor",
+   "words": [
+    "guzellik",
+    "cilt bakim",
+    "epilasyon",
+    "estetisyen"
+   ],
+   "services": [
+    {
+     "name": "Cilt bakımı",
+     "minutes": 60
+    },
+    {
+     "name": "Kaş / kirpik",
+     "minutes": 30
+    },
+    {
+     "name": "Ağda",
+     "minutes": 30
+    },
+    {
+     "name": "Lazer epilasyon",
+     "minutes": 30
+    },
+    {
+     "name": "Makyaj",
+     "minutes": 60
+    },
+    {
+     "name": "Manikür",
+     "minutes": 45
+    },
+    {
+     "name": "Pedikür",
+     "minutes": 60
+    },
+    {
+     "name": "Kirpik lifting",
+     "minutes": 60
+    }
+   ],
+   "guess_rank": 20
+  },
+  {
+   "key": "tirnak",
+   "label": "Tırnak / manikür",
+   "order": 30,
+   "trade": "kuafor",
+   "words": [
+    "tirnak",
+    "manikur",
+    "nail"
+   ],
+   "services": [
+    {
+     "name": "Manikür",
+     "minutes": 45
+    },
+    {
+     "name": "Pedikür",
+     "minutes": 60
+    },
+    {
+     "name": "Kalıcı oje",
+     "minutes": 60
+    },
+    {
+     "name": "Protez tırnak",
+     "minutes": 90
+    },
+    {
+     "name": "Tırnak süsleme",
+     "minutes": 30
+    }
+   ],
+   "guess_rank": 10
+  },
+  {
+   "key": "veteriner",
+   "label": "Veteriner / pet kuaför",
+   "order": 40,
+   "trade": "veteriner",
+   "words": [
+    "veteriner",
+    "pet"
+   ],
+   "services": [
+    {
+     "name": "Muayene",
+     "minutes": 30
+    },
+    {
+     "name": "Aşı",
+     "minutes": 15
+    },
+    {
+     "name": "Tıraş / bakım",
+     "minutes": 60
+    },
+    {
+     "name": "Kontrol",
+     "minutes": 20
+    }
+   ],
+   "guess_rank": 40
+  },
+  {
+   "key": "oto",
+   "label": "Oto yıkama / bakım",
+   "order": 50,
+   "trade": "oto",
+   "words": [
+    "yikama",
+    "oto",
+    "lastik"
+   ],
+   "services": [
+    {
+     "name": "İç-dış yıkama",
+     "minutes": 45
+    },
+    {
+     "name": "Detaylı temizlik",
+     "minutes": 120
+    },
+    {
+     "name": "Pasta cila",
+     "minutes": 180
+    },
+    {
+     "name": "Motor yıkama",
+     "minutes": 30
+    },
+    {
+     "name": "Yağ değişimi",
+     "minutes": 45
+    },
+    {
+     "name": "Lastik değişimi",
+     "minutes": 45
+    }
+   ],
+   "guess_rank": 50
+  },
+  {
+   "key": "ders",
+   "label": "Özel ders / kurs",
+   "order": 60,
+   "trade": "ozel_ders",
+   "words": [
+    "ders",
+    "kurs"
+   ],
+   "services": [
+    {
+     "name": "Ders (60 dk)",
+     "minutes": 60
+    },
+    {
+     "name": "Ders (90 dk)",
+     "minutes": 90
+    },
+    {
+     "name": "Deneme dersi",
+     "minutes": 30
+    }
+   ],
+   "guess_rank": 60
+  },
+  {
+   "key": "spor",
+   "label": "Spor / pilates",
+   "order": 70,
+   "trade": null,
+   "words": [
+    "pilates",
+    "yoga",
+    "spor salon"
+   ],
+   "services": [
+    {
+     "name": "Kişisel antrenman",
+     "minutes": 60
+    },
+    {
+     "name": "Pilates",
+     "minutes": 45
+    },
+    {
+     "name": "Yoga",
+     "minutes": 60
+    }
+   ],
+   "guess_rank": 70
+  },
+  {
+   "key": "foto",
+   "label": "Fotoğraf stüdyosu",
+   "order": 80,
+   "trade": "fotograf",
+   "words": [
+    "fotograf",
+    "studyo"
+   ],
+   "services": [
+    {
+     "name": "Vesikalık",
+     "minutes": 15
+    },
+    {
+     "name": "Stüdyo çekimi",
+     "minutes": 60
+    },
+    {
+     "name": "Aile çekimi",
+     "minutes": 90
+    }
+   ],
+   "guess_rank": 80
+  },
+  {
+   "key": "terzi",
+   "label": "Terzi",
+   "order": 90,
+   "trade": "terzi",
+   "words": [
+    "terzi"
+   ],
+   "services": [
+    {
+     "name": "Prova / ölçü",
+     "minutes": 30
+    },
+    {
+     "name": "Tadilat teslim",
+     "minutes": 15
+    }
+   ],
+   "guess_rank": 90
+  },
+  {
+   "key": "diger",
+   "label": "Diğer",
+   "order": 100,
+   "trade": null,
+   "words": [],
+   "services": []
+  }
+ ],
+ "journey": [
+  {
+   "key": "get_service",
+   "confirm_label": "Bu bilgilerle teklif isteyelim mi?",
+   "consequence": "Onaylarsanız rehberinizden seçeceğiniz ustalara gönderebileceğiniz teklif bağlantısı hazırlanır. Göndermeyi siz yaparsınız.",
+   "pick_title": "Hangi ustalardan teklif alalım?",
+   "pick_purpose": "Teklif isteği göndermek",
+   "wa_text": "sizden bir iş için teklif almak istiyorum",
+   "provider_subtitle": "Bir müşteri cesitliilanlar.com üzerinden sizden teklif istiyor.",
+   "price_label": "Teklifiniz",
+   "when_label": "Ne zaman başlayabilirsiniz?",
+   "label": "Hizmet talebi"
+  },
+  {
+   "key": "sell_asset",
+   "confirm_label": "Bu bilgilerle alıcılardan teklif isteyelim mi?",
+   "consequence": "Onaylarsanız rehberinizden seçeceğiniz alıcı veya galerilere gönderebileceğiniz teklif bağlantısı hazırlanır. Göndermeyi siz yaparsınız.",
+   "pick_title": "Kimlere soralım?",
+   "pick_purpose": "Satış için teklif istemek",
+   "wa_text": "satmak istediğim bir şey için teklifinizi almak istiyorum",
+   "provider_subtitle": "Bir kullanıcı satmak istediği bir şey için sizden alış teklifi istiyor.",
+   "price_label": "Alış teklifiniz",
+   "when_label": "Ne zaman alabilirsiniz?",
+   "label": "Satış"
+  },
+  {
+   "key": "create_listing",
+   "confirm_label": "Bu bilgilerle alıcılardan teklif isteyelim mi?",
+   "consequence": "Onaylarsanız rehberinizden seçeceğiniz alıcı veya galerilere gönderebileceğiniz teklif bağlantısı hazırlanır. Göndermeyi siz yaparsınız.",
+   "pick_title": "Kimlere soralım?",
+   "pick_purpose": "Satış için teklif istemek",
+   "wa_text": "satmak istediğim bir şey için teklifinizi almak istiyorum",
+   "provider_subtitle": "Bir kullanıcı satmak istediği bir şey için sizden alış teklifi istiyor.",
+   "price_label": "Alış teklifiniz",
+   "when_label": "Ne zaman alabilirsiniz?",
+   "note": "Onaydan sonra ilanını platformda yayınlayabilir, istersen tanıdıklarına da gönderebilirsin.",
+   "label": "İlan"
+  },
+  {
+   "key": "buy",
+   "confirm_label": "Bu bilgilerle satıcılara soralım mı?",
+   "consequence": "Onaylarsanız rehberinizden seçeceğiniz satıcılara gönderebileceğiniz teklif bağlantısı hazırlanır. Göndermeyi siz yaparsınız.",
+   "pick_title": "Hangi satıcılara soralım?",
+   "pick_purpose": "Alım için teklif istemek",
+   "wa_text": "aradığım bir ürün için teklifinizi almak istiyorum",
+   "provider_subtitle": "Bir kullanıcı aradığı bir ürün için sizden teklif istiyor.",
+   "price_label": "Satış fiyatınız",
+   "when_label": "Ne zaman teslim edebilirsiniz?",
+   "label": "Alım"
+  },
+  {
+   "key": "rent",
+   "confirm_label": "Bu bilgilerle kiralama teklifi isteyelim mi?",
+   "consequence": "Onaylarsanız rehberinizden seçeceğiniz kişilere gönderebileceğiniz teklif bağlantısı hazırlanır. Göndermeyi siz yaparsınız.",
+   "pick_title": "Kimlere soralım?",
+   "pick_purpose": "Kiralama için teklif istemek",
+   "wa_text": "bir kiralama için teklifinizi almak istiyorum",
+   "provider_subtitle": "Bir kullanıcı bir kiralama için sizden teklif istiyor.",
+   "price_label": "Kira teklifiniz",
+   "when_label": "Ne zamandan itibaren uygun?",
+   "label": "Kiralama"
+  },
+  {
+   "key": "booking",
+   "confirm_label": "Bu bilgilerle müsaitlik soralım mı?",
+   "consequence": "Onaylarsanız rehberinizden seçeceğiniz işletmelere gönderebileceğiniz bağlantı hazırlanır. Göndermeyi siz yaparsınız.",
+   "pick_title": "Hangi işletmelere soralım?",
+   "pick_purpose": "Randevu / müsaitlik sormak",
+   "wa_text": "randevu için müsaitliğinizi ve fiyatınızı öğrenmek istiyorum",
+   "provider_subtitle": "Bir kullanıcı randevu için müsaitliğinizi ve fiyatınızı soruyor.",
+   "price_label": "Fiyatınız",
+   "when_label": "En erken ne zaman uygun?",
+   "label": "Randevu"
+  }
+ ],
+ "place_category": [
+  {
+   "key": "contractor",
+   "label": "tadilat / inşaat"
+  },
+  {
+   "key": "building_or_construction_service",
+   "label": "yapı / inşaat"
+  },
+  {
+   "key": "handyman",
+   "label": "tamir ustası"
+  },
+  {
+   "key": "home_service",
+   "label": "ev hizmetleri"
+  },
+  {
+   "key": "interior_design",
+   "label": "iç mimarlık / dekorasyon"
+  },
+  {
+   "key": "damage_restoration",
+   "label": "hasar onarımı"
+  },
+  {
+   "key": "appliance_repair_service",
+   "label": "beyaz eşya servisi"
+  },
+  {
+   "key": "appliance_store",
+   "label": "beyaz eşya mağazası"
+  },
+  {
+   "key": "furniture_store",
+   "label": "mobilya"
+  },
+  {
+   "key": "home_security",
+   "label": "güvenlik sistemleri"
+  },
+  {
+   "key": "freight_and_cargo_service",
+   "label": "kargo / nakliye"
+  },
+  {
+   "key": "storage_facility",
+   "label": "depolama"
+  },
+  {
+   "key": "dry_cleaning",
+   "label": "kuru temizleme"
+  },
+  {
+   "key": "nursery_and_gardening_store",
+   "label": "fidanlık / bahçe"
+  },
+  {
+   "key": "auto_parts_store",
+   "label": "oto yedek parça"
+  },
+  {
+   "key": "auto_detailing",
+   "label": "oto bakım"
+  },
+  {
+   "key": "mobile_phone_store",
+   "label": "telefoncu"
+  },
+  {
+   "key": "computer_store",
+   "label": "bilgisayarcı"
+  },
+  {
+   "key": "camera_and_photography_store",
+   "label": "fotoğraf malzemesi"
+  },
+  {
+   "key": "pet_groomer",
+   "label": "pet kuaför"
+  },
+  {
+   "key": "nail_salon",
+   "label": "manikür"
+  },
+  {
+   "key": "real_estate_service",
+   "label": "gayrimenkul"
+  },
+  {
+   "key": "plumbing",
+   "label": "tesisatçı"
+  },
+  {
+   "key": "electrician",
+   "label": "elektrikçi"
+  }
+ ]
+}

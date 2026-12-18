@@ -12,7 +12,7 @@ from psycopg import AsyncConnection
 
 from app.agent.flow import FlowError
 from app.agent.jobs import count_archived, list_jobs
-from app.agent.journeys import KIND_LABELS
+from app.agent.journeys import kind_label
 from app.agent.match import received
 from app.agent.roles import user_roles
 from app.config import get_settings
@@ -44,7 +44,7 @@ async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
     acts: dict = {}
     for a in await cur.fetchall():
         # Hassas rolde tur adi yerine "Görev"
-        label = "Görev" if a["role_edge_id"] in sensitive_edges else KIND_LABELS.get(a["kind"], "Genel")
+        label = "Görev" if a["role_edge_id"] in sensitive_edges else kind_label(a["kind"])
         bucket = acts.setdefault(a["role_edge_id"], {})
         cur_ = bucket.setdefault(label, {"label": label, "count": 0, "open": 0})  # ayni etiket birlesir
         cur_["count"] += int(a["n"])

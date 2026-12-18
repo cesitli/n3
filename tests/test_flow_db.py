@@ -644,7 +644,7 @@ async def test_stale_drafts_go_to_archive(client):
 
 
 async def test_panel_kind_labels_are_fixed(client):
-    from app.agent.journeys import KIND_LABELS
+    from app.agent.journeys import kind_labels
     cl = await _guest(client)
     iid = (await cl.post("/v1/chat", json={"message": "Arabamı satmak istiyorum"})).json()["intent_id"]
     with psycopg.connect(ADMIN) as c:  # model serbest eylem yazmis olsa da etiket sabit tur adindan gelir
@@ -652,7 +652,7 @@ async def test_panel_kind_labels_are_fixed(client):
                       WHERE id = %s""", (iid,))
     await cl.post("/v1/chat", json={"message": "Telefonumu satmak istiyorum"})
     acts = [a for r in (await cl.get("/v1/me")).json()["roles"] for a in r["actions"]]
-    assert {a["label"] for a in acts} <= set(KIND_LABELS.values())
+    assert {a["label"] for a in acts} <= set(kind_labels().values())
     assert next(a for a in acts if a["label"] == "Satış")["count"] == 2
 
 

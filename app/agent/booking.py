@@ -29,6 +29,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from app.agent.flow import FlowError
 from app.agent.roles import display, resolve_role
 from app.cards.schema import _check_text
+from app.catalog import OTHER_TYPE, ServiceType, propose
+from app.catalog import current as current_catalog
 from app.config import get_settings
 from app.llm.redact import redact
 from app.places import areas as tr_areas
@@ -52,44 +54,15 @@ DAY_NAMES = ["Pzt", "Sal", "Çar", "Per", "Cum", "Cmt", "Paz"]
 DAY_LONG = ["Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi", "Pazar"]
 MINUTES = (10, 15, 20, 30, 40, 45, 60, 75, 90, 120, 150, 180, 240)
 
-# Isletme turu -> hazir hizmet listesi (ad, varsayilan sure dk). Kullanici secer, suresini degistirir,
-# listede olmayani ekler. Saglik gibi ozel nitelikli alanlar burada yok (Anayasa 8.2).
-TYPES: dict[str, dict] = {
-    "kuafor": {"label": "Kuaför", "trade": "kuafor", "services": [
-        ("Saç kesimi", 30), ("Fön", 30), ("Saç boyama", 90), ("Röfle / balyaj", 120), ("Keratin bakım", 120),
-        ("Saç bakımı", 45), ("Topuz / gelin saçı", 90), ("Kaş alma", 15), ("Manikür", 45), ("Makyaj", 60)]},
-    "berber": {"label": "Berber", "trade": "kuafor", "services": [
-        ("Saç kesimi", 30), ("Sakal tıraşı", 20), ("Saç + sakal", 45), ("Çocuk tıraşı", 20),
-        ("Cilt bakımı", 30), ("Ağda", 15), ("Damat tıraşı", 60)]},
-    "guzellik": {"label": "Güzellik merkezi", "trade": "kuafor", "services": [
-        ("Cilt bakımı", 60), ("Kaş / kirpik", 30), ("Ağda", 30), ("Lazer epilasyon", 30), ("Makyaj", 60),
-        ("Manikür", 45), ("Pedikür", 60), ("Kirpik lifting", 60)]},
-    "tirnak": {"label": "Tırnak / manikür", "trade": "kuafor", "services": [
-        ("Manikür", 45), ("Pedikür", 60), ("Kalıcı oje", 60), ("Protez tırnak", 90), ("Tırnak süsleme", 30)]},
-    "veteriner": {"label": "Veteriner / pet kuaför", "trade": "veteriner", "services": [
-        ("Muayene", 30), ("Aşı", 15), ("Tıraş / bakım", 60), ("Kontrol", 20)]},
-    "oto": {"label": "Oto yıkama / bakım", "trade": "oto", "services": [
-        ("İç-dış yıkama", 45), ("Detaylı temizlik", 120), ("Pasta cila", 180), ("Motor yıkama", 30),
-        ("Yağ değişimi", 45), ("Lastik değişimi", 45)]},
-    "ders": {"label": "Özel ders / kurs", "trade": "ozel_ders", "services": [
-        ("Ders (60 dk)", 60), ("Ders (90 dk)", 90), ("Deneme dersi", 30)]},
-    "spor": {"label": "Spor / pilates", "trade": None, "services": [
-        ("Kişisel antrenman", 60), ("Pilates", 45), ("Yoga", 60)]},
-    "foto": {"label": "Fotoğraf stüdyosu", "trade": "fotograf", "services": [
-        ("Vesikalık", 15), ("Stüdyo çekimi", 60), ("Aile çekimi", 90)]},
-    "terzi": {"label": "Terzi", "trade": "terzi", "services": [("Prova / ölçü", 30), ("Tadilat teslim", 15)]},
-    "diger": {"label": "Diğer", "trade": None, "services": []},
-}
-_TYPE_WORDS = [  # katlanmis kokler -> tur (ilk eslesen)
-    ("berber", "berber"), ("tiras", "berber"), ("sakal", "berber"),
-    ("tirnak", "tirnak"), ("manikur", "tirnak"), ("nail", "tirnak"),
-    ("guzellik", "guzellik"), ("cilt bakim", "guzellik"), ("epilasyon", "guzellik"), ("estetisyen", "guzellik"),
-    ("kuafor", "kuafor"), ("sac", "kuafor"), ("salon", "kuafor"),
-    ("veteriner", "veteriner"), ("pet", "veteriner"),
-    ("yikama", "oto"), ("oto", "oto"), ("lastik", "oto"),
-    ("ders", "ders"), ("kurs", "ders"), ("pilates", "spor"), ("yoga", "spor"), ("spor salon", "spor"),
-    ("fotograf", "foto"), ("studyo", "foto"), ("terzi", "terzi"),
-]
+# Isletme turu -> hazir hizmet listesi (ad, varsayilan sure dk) veritabanindadir (kind='service_type',
+# bkz. app/catalog.py). Kullanici secer, suresini degistirir, listede olmayani ekler. Saglik gibi ozel
+# nitelikli alanlar katalogda yer almaz (Anayasa 8.2). 'Diğer' secilip yayinlanan sayfalar yeni tur
+# ONERISI olarak kaydedilir; onaylanana kadar listede gorunmez.
+
+
+def types() -> dict[str, ServiceType]:
+    return current_catalog().types
+
 
 # "randevu verecegim", "randevu vermek istiyorum", "musterilerime randevu", "salonum icin randevu sistemi"
 _GIVE = re.compile(r"\brandevu\w*\s+(?:\w+\s+){0,2}?ver(?:ece|mek|iyor|eyim|ebil(?:eyim|mek|ecegim)|irim|ir\b|elim)")
@@ -110,11 +83,16 @@ def is_offer_booking(text: str) -> bool:
 
 
 def guess_type(text: str) -> str:
+    """Cumleden isletme turu: en uzun kok kazanir, esitlikte guess_rank ("berber salonu" -> berber)."""
     t = f" {fold(text)} "
-    for stem, key in _TYPE_WORDS:
-        if f" {stem}" in t:
-            return key
-    return "diger"
+    best, best_key = None, OTHER_TYPE
+    for st in types().values():
+        for stem in st.words:
+            if f" {stem}" in t:
+                score = (len(stem), -st.guess_rank)
+                if best is None or score > best:
+                    best, best_key = score, st.key
+    return best_key
 
 
 # ---------------------------------------------------------------------------
@@ -193,7 +171,7 @@ class Setup(_M):
     @field_validator("business_type")
     @classmethod
     def _bt(cls, v: str) -> str:
-        if v not in TYPES:
+        if v not in types():
             raise ValueError("işletme türü listede yok")
         return v
 
@@ -248,7 +226,7 @@ class Setup(_M):
 def defaults(text: str, place: dict | None) -> dict:
     """Bos form: isletme turu cumleden, hizmetler o turun en yaygin ilk ucu secili, Pzt-Cmt 09:00-19:00."""
     bt = guess_type(text)
-    svc = TYPES[bt]["services"]
+    svc = types()[bt].services
     picked = [{"name": n, "minutes": m} for n, m in svc[:1]]
     if bt in ("kuafor", "berber") and re.search(r"sac kes", fold(text)):
         picked = [{"name": "Saç kesimi", "minutes": 30}]
@@ -259,8 +237,8 @@ def defaults(text: str, place: dict | None) -> dict:
 
 
 def catalog() -> list[dict]:
-    return [{"key": k, "label": v["label"], "services": [{"name": n, "minutes": m} for n, m in v["services"]]}
-            for k, v in TYPES.items()]
+    return [{"key": k, "label": v.label, "services": [{"name": n, "minutes": m} for n, m in v.services]}
+            for k, v in types().items()]
 
 
 # ---------------------------------------------------------------------------
@@ -421,6 +399,11 @@ async def save(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, setup: Se
         await _event(conn, owner_id, intent_id, "booking_page_published",
                      {"listing_id": str(lid), "services": len(setup.services)})
         out.update({"published": True, "url": share_url(lid), "listing_id": str(lid)})
+        if setup.business_type == OTHER_TYPE:
+            # Listede olmayan isletme turu: yeni tur ONERISI (gizli; yonetici onaylayana kadar listede yok)
+            await propose(conn, "service_type", setup.services[0].name, f"listing:{lid}", {
+                "text": redact(str(c.get("first_message") or ""))[:160],
+                "services": [{"name": s.name, "minutes": s.minutes} for s in setup.services]})
     await conn.execute(
         "UPDATE core.intents SET constraints = %s, phase = %s, state = %s WHERE id = %s",
         (Jsonb(c), PHASE_LIVE if out["published"] else PHASE_SETUP,
@@ -429,7 +412,7 @@ async def save(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, setup: Se
 
 
 def _listing_attrs(setup: Setup, r: dict, live: dict | None) -> dict:
-    t = TYPES[setup.business_type]
+    t = types().get(setup.business_type) or types()[OTHER_TYPE]
     until = ((live or {}).get("attributes") or {}).get("expires_at") or (
         datetime.now(timezone.utc) + timedelta(days=LIVE_DAYS)).isoformat()
     p = setup.place
@@ -444,8 +427,8 @@ def _listing_attrs(setup: Setup, r: dict, live: dict | None) -> dict:
     return {
         "title": setup.business_name, "side": "supply", "kind": KIND,
         "role_label": display(r["role_name"] or "personal", r["role_label"]),
-        "topic": " ".join([t["label"].lower(), *[s.name.lower() for s in setup.services]])[:120],
-        "fields": fields, "expires_at": until, "v": 1, "trade": t["trade"], "type_label": t["label"],
+        "topic": " ".join([t.label.lower(), *[s.name.lower() for s in setup.services]])[:120],
+        "fields": fields, "expires_at": until, "v": 1, "trade": t.trade, "type_label": t.label,
         "place": p.model_dump(exclude_none=True), "booking": setup.config(),
     }
 

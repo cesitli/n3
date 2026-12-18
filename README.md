@@ -10,6 +10,7 @@ Sohbet-öncelikli, dinamik, LLM destekli platform. PostgreSQL 18 + pgvector, Pyt
 - `db/tests/003_a2a_test.sql`  : 003 testi (ROLLBACK, veri bırakmaz)
 - `db/migrations/004_places.sql`: yerel işletme rehberi (Overture açık verisi). 003'ü ister.
 - `db/migrations/005_bookings.sql`: işletme randevu sayfası ve randevu istekleri (çifte randevuyu çekirdek engeller). 003'ü ister.
+- `db/migrations/006_catalog.sql`: platform kataloğu (iş türleri, işletme türleri ve hazır hizmet listeleri, yol metinleri) veritabanında; tohum `db/seed/catalog.json`.
 - `db/migrations/007_phone_verify.sql`: telefon doğrulaması (SMS kodu) ile numarayı hesaba bağlama. 001'i ister.
 - `db/places/load_overture.sql`: `python -m app.places.etl` çıktısını yükler (güncelle / arşivle)
 - `db/roles/create_api_login.sql`: uygulamanın bağlanacağı `n3_api` giriş rolü
@@ -26,9 +27,9 @@ Durum: şema PG18.7 + pgvector üzerinde 8/8 duman testi geçti. Dilim 1 API isk
 | `app/cards` | CardEnvelope + 15 bileşen şeması, doğrulama, yedek kart, cevap doğrulama, çekirdek kartları (onay, kişi seçimi, esnaf kartı, karşılaştırma). |
 | `app/llm` | Tek LLM katmanı. `fake` (internetsiz, kural tabanlı) ve `deepseek`. Her çağrı `llm_calls`'a yazılır; iletişim bilgisi maskelenir; özel nitelikli veri açık rıza olmadan kaydedilmez; rızalı veri modele yalnız `N3_LLM_TRANSFER_BASIS` aktarım dayanağı varsa gider (Anayasa 8.2). |
 | `app/tools` | Araç kaydı. Her aracın seviyesi (L0-L3) kodda sabit; L2+ telefon doğrulaması, L3 açık onay ister. Her çağrı `events`'e iz bırakır. |
-| `app/agent` | Sohbet: her turda model kısa bir yanıt ve 1-2 soruluk küçük kart önerir (en çok 4 tur), sonra çekirdek özet/onay → rehberden kişi seçimi → magic link + wa.me → teklif → karşılaştırma. Niyet türüne göre yol (`journeys.py`): hizmet, satış, alım, kiralama, randevu. Selamlaşmaya yalnız yanıt verilir, talep açılmaz. |
+| `app/agent` | Sohbet: her turda model kısa bir yanıt ve 1-2 soruluk küçük kart önerir (en çok 4 tur), sonra çekirdek özet/onay → rehberden kişi seçimi → magic link + wa.me → teklif → karşılaştırma. Niyet türüne göre yol (`journeys.py`; metinler katalogda): hizmet, satış, alım, kiralama, randevu. Selamlaşmaya yalnız yanıt verilir, talep açılmaz. |
 | `app/api` | HTTP uçları. |
-| `app/places` | Yerel işletme rehberi (açık veri: Overture Maps Places). İş türü ↔ kategori eşlemesi (`trades.py`), metinden il/ilçe, ilçede az sonuç varsa il geneline genişleyen arama, aktarım betiği (`etl.py`). |
+| `app/places` | Yerel işletme rehberi (açık veri: Overture Maps Places). İş türü seçimi (`trades.py`; türlerin kendisi katalogda), metinden il/ilçe, ilçede az sonuç varsa il geneline genişleyen arama, aktarım betiği (`etl.py`). |
 | `app/web` | Vekil arayüzü (`/`): "Ne halletmemi istersin?" → tek cümle (yazı veya ses) → iş kartı + plan + takip ve esnafın teklif sayfası (`/q/{token}` tarayıcıda). Düz HTML/CSS/JS, derleme adımı yok. |
 
 ## Uçlar (Dilim 1)
@@ -119,6 +120,34 @@ sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/005_bookings.sql && sud
 ```
 Daha önce talep olarak açılmış böyle bir işin sayfasında "Evet, randevu sayfası kur" düğmesi çıkar.
 
+### Katalog: iş türleri ve hazır hizmet listeleri (veritabanında)
+
+İş türleri (`trade`), randevu sayfası işletme türleri ve hazır hizmetleri (`service_type`), yol metinleri
+(`journey`) ve kategori adları (`place_category`) kodda değil, `core.nodes` içinde sahipsiz platform düğümleridir.
+Kod yalnız akışları (teklif, randevu, ilan) bilir. Yeni tür eklemek kod değişikliği istemez; uygulama
+kataloğu açılışta ve sonra 5 dakikada bir yeniden okur. Kurulum için bir kez (depo klasöründen):
+```bash
+cd /home/cesitliilanlar.com/n3
+sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/006_catalog.sql && sudo systemctl restart n3
+journalctl -u n3 -n 50 | grep katalog      # "katalog: db (29 is turu, 11 isletme turu)" görünmeli
+```
+Katalogda olmayan bir şey istendiğinde (modelin adlandırdığı iş nesnesi hiçbir iş türüne uymuyorsa, ya da bir
+işletme "Diğer" türüyle randevu sayfası yayınlarsa) **öneri** olarak kaydedilir: gizlidir, hiçbir akışta
+kullanılmaz. Önerileri görmek, onaylamak, reddetmek:
+```bash
+PSQL="sudo -u postgres psql -p 5436 -d n3_dev"
+$PSQL -c "SELECT kind, key, label, count, examples FROM core.catalog_proposals"
+# İş türü onayı: talep metninde aranacak kökler (words) ve Overture kategorileri (cats) zorunlu
+$PSQL -c "SELECT core.catalog_approve('trade', 'akvaryum', '{\"label\": \"akvaryumcu\", \"words\": [\"akvaryum\"], \"cats\": [\"pet_store\"]}')"
+# İşletme türü onayı: ad, cümleden tahmin kökleri, hazır hizmetler (dk)
+$PSQL -c "SELECT core.catalog_approve('service_type', 'grup_dersi', '{\"label\": \"Yoga stüdyosu\", \"words\": [\"yoga\"], \"services\": [{\"name\": \"Grup dersi\", \"minutes\": 60}]}', 'yoga')"
+$PSQL -c "SELECT core.catalog_reject('trade', 'akvaryum')"
+# Var olanı düzenlemek ya da doğrudan eklemek (tüm nitelikleri verin):
+$PSQL -c "SELECT core.catalog_put('service_type', 'kuafor', (SELECT attributes FROM core.nodes WHERE owner_id IS NULL AND kind='service_type' AND name='kuafor') || '{\"label\": \"Kuaför salonu\"}')"
+```
+Yeni iş türünün kategorileri Overture verisine ancak ETL yeniden çalışınca girer (ETL kataloğu veritabanından okur).
+006 yüklenmemişse uygulama `db/seed/catalog.json` tohumuyla eskisi gibi çalışır.
+
 ### Telefon doğrulaması (SMS)
 
 L2 adımlar (teklif bağlantısı, randevu isteği) doğrulanmış telefon ister. Doğrulanmamış kullanıcı böyle bir
@@ -154,6 +183,7 @@ sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/003_a2a.sql      # ön
 sudo -u postgres psql -p 5436 -d n3_test -f db/tests/003_a2a_test.sql
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/004_places.sql
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/005_bookings.sql
+sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/006_catalog.sql
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/007_phone_verify.sql
 N3_TEST_ADMIN_URL='postgresql://postgres@/n3_test?host=/var/run/postgresql&port=5436' pytest tests
 ```
