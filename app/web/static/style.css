@@ -40,7 +40,23 @@ h1, h2, .brand { letter-spacing: -.02em; }
 .rjob.on { background: #1C212B; }
 .rjob .t { display: block; font-size: 14px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rjob .s { display: block; font-size: 12px; color: var(--muted); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.rjob .s.hot { color: var(--brand); }
+.rjob .t { display: flex; align-items: center; gap: 8px; }
+.rjob .t > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.rjob { padding-left: 14px; }
+.rjob .s { padding-left: 16px; }
+/* Durum: seni bekliyor (amber) · çalışıyor (yanıp sönen) · teklif geldi (yeşil) · yayında */
+.sdot { width: 8px; height: 8px; flex: none; border-radius: 4px; background: var(--muted); }
+.sdot.you { background: #FFB547; }
+.sdot.run { background: transparent; border: 2px solid #7FB2FF; border-right-color: transparent; width: 10px; height: 10px; border-radius: 5px;
+  animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.sdot.ready { background: #7EE2A8; }
+.sdot.live { background: #7EE2A8; }
+.rjob .s.you { color: #FFB547; }
+.rjob .s.ready, .rjob .s.live { color: #7EE2A8; }
+.spill { display: inline-flex; align-items: center; gap: 6px; flex: none; font-size: 12px; font-weight: 600; padding: 3px 10px;
+  border-radius: 999px; background: #1C212B; color: var(--muted); }
+.spill.you { color: #FFB547; } .spill.ready, .spill.live { color: #7EE2A8; } .spill.run { color: #A9C8FF; }
 .rail-empty { color: var(--muted); font-size: 13px; padding: 4px 8px; margin: 0; }
 .rail-foot { margin-top: auto; padding: 12px 8px 0; border-top: 1px solid #1E232D; color: var(--ink); text-decoration: none; font-size: 14px; }
 .scrim { position: fixed; inset: 0; background: rgba(0, 0, 0, .55); z-index: 30; }
@@ -98,9 +114,14 @@ body.rail-off .rail { display: none; }
   body:not(.board-full) .board-in { display: none; }
   body.board-full .board-peek { display: none; }
   body.has-board .center { padding-bottom: 64px; }
+  .jobbar { position: static; }
+  body.rail-off .jobbar { padding-left: 20px; }
+  .jb-live { display: none; }
+  .jb-live + .icon-btn { margin-left: auto; }
+  body.has-board .add { bottom: 56px; }
 }
 @media (min-width: 900px) { #to-panel, #to-home, #jobs-box { display: none !important; } }
-@media (prefers-reduced-motion: reduce) { .board { animation: none; } .rail { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .board { animation: none; } .rail { transition: none; } .pulse, .sdot.run { animation: none; } }
 
 /* Ana ekran */
 .hero { margin: 24px 0 0; font-size: clamp(32px, 8vw, 44px); line-height: 1.08; letter-spacing: -.02em; }
@@ -160,8 +181,68 @@ body.rail-off .rail { display: none; }
 .link-btn.close { align-self: flex-start; font-size: 14px; text-decoration: underline; }
 .muted { color: var(--muted); margin: 0; font-size: 15px; }
 .now { display: flex; flex-direction: column; gap: 12px; }
-.add { position: sticky; bottom: 0; z-index: 2; display: flex; gap: 8px; padding: 8px 0 calc(8px + env(safe-area-inset-bottom)); background: var(--bg); }
-.add input { flex: 1; }
+.jobcard:empty { display: none; }
+
+/* İş ekranı = sohbet: üst çubuk, konuşma akışı, tek soruluk kart, altta yazma kutusu */
+.view.job { max-width: none; min-height: 100dvh; padding: 0; gap: 14px; }
+.view.job > :not(.jobbar) { width: 100%; max-width: 760px; margin-left: auto; margin-right: auto; padding-left: 20px; padding-right: 20px; }
+.view.job > .add { margin-top: auto; }
+.jobbar { position: sticky; top: 0; z-index: 3; display: flex; align-items: center; gap: 10px; min-height: 60px;
+  padding: 10px 20px; background: var(--bg); border-bottom: 1px solid #1E232D; }
+body.rail-off .jobbar { padding-left: 68px; }
+.jb-role { flex: none; font-size: 12px; font-weight: 600; padding: 4px 10px; border-radius: 999px; background: var(--brand); color: var(--brand-ink); }
+.jb-title { font-weight: 600; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.jb-live { margin-left: auto; display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.jb-live.you { color: #FFB547; } .jb-live.ready, .jb-live.live { color: #7EE2A8; } .jb-live.run { color: #A9C8FF; }
+.jb-live.you .pulse { background: #FFB547; } .jb-live.ready .pulse, .jb-live.live .pulse { background: #7EE2A8; animation: none; }
+.jb-live.run .pulse { background: #7FB2FF; }
+.pulse { width: 7px; height: 7px; flex: none; border-radius: 4px; background: var(--brand); animation: blink 2s ease-in-out infinite; }
+@keyframes blink { 50% { opacity: .3; } }
+.jobbar .icon-btn { margin-left: auto; }
+.jb-live + .icon-btn { margin-left: 0; }
+.jobbar .icon-btn[aria-pressed=true] { background: #262B36; }
+.thread { display: flex; flex-direction: column; gap: 14px; padding-top: 14px; }
+.msg { font-size: 15px; line-height: 1.55; white-space: pre-wrap; word-wrap: break-word; }
+.msg.me { align-self: flex-end; max-width: 78%; background: #262B36; border-radius: 18px 18px 6px 18px; padding: 10px 14px; }
+.msg.ai { align-self: flex-start; max-width: 92%; color: #E3E5EA; display: flex; flex-direction: column; gap: 2px; }
+.msg-sub { color: var(--muted); font-size: 14px; }
+.trace { display: flex; gap: 8px; align-items: center; font-size: 13px; color: var(--muted); }
+.trace .tl { width: 16px; height: 1px; flex: none; background: #3A404C; }
+.trace.hot { color: var(--brand); }
+.trace.hot .tl { background: var(--brand); }
+.trace-fold summary { list-style: none; cursor: pointer; display: flex; gap: 8px; align-items: center; font-size: 13px; color: var(--muted); }
+.trace-fold summary::-webkit-details-marker { display: none; }
+.trace-fold summary::after { content: "›"; font-size: 16px; transition: transform .2s; }
+.trace-fold[open] summary::after { transform: rotate(90deg); }
+.trace-fold.hot summary { color: var(--brand); }
+.trace-fold .tl { width: 16px; height: 1px; flex: none; background: #3A404C; }
+.trace-fold.hot summary .tl { background: var(--brand); }
+.trace-fold > .trace { margin: 8px 0 0 24px; }
+.plancard { background: var(--card); border: 1px solid var(--line); border-radius: 16px; }
+.plancard summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 10px; padding: 12px 14px; min-height: 48px; }
+.plancard summary::-webkit-details-marker { display: none; }
+.plancard summary::after { content: "›"; color: var(--muted); font-size: 18px; transition: transform .2s; }
+.plancard[open] summary::after { transform: rotate(90deg); }
+.pc-l { flex: 1; display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 14px; }
+.pc-n { color: var(--muted); }
+.pc-now { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.plancard .plan { padding: 0 14px 14px; }
+.thread .bubble.typing, .now > .bubble.typing { background: none; border: 0; padding: 0; }
+.now { padding-bottom: 8px; }
+.add { position: sticky; bottom: 0; z-index: 2; padding: 12px 0 calc(16px + env(safe-area-inset-bottom));
+  background: linear-gradient(to bottom, rgba(12, 14, 19, 0), var(--bg) 30%); }
+.composer { display: flex; align-items: center; gap: 8px; background: var(--card); border: 1px solid #2E3441; border-radius: 26px; padding: 6px 6px 6px 18px; }
+.composer:focus-within { border-color: var(--brand); }
+.composer input[type=text] { flex: 1; background: transparent; border: 0; padding: 0; min-height: 44px; font-size: 15px; color: var(--ink); box-shadow: none; }
+.composer input[type=text]:focus { outline: none; }
+.cbtn { width: 44px; height: 44px; flex: none; border-radius: 22px; border: 0; background: #262B36; color: var(--ink);
+  display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+.cbtn.send, .cbtn.on { background: var(--brand); color: var(--brand-ink); }
+.board-info:empty { display: none; }
+.jobinfo { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.ji-h { margin: 0; font-size: 16px; }
+.jobinfo .jc-status { color: var(--muted); font-size: 14px; font-weight: 500; }
 .counts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .counts div { background: var(--chip); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; }
 .counts b { font-size: 26px; line-height: 1.1; }

@@ -27,6 +27,7 @@ from app.agent.memory import decide as decide_memory
 from app.agent.panel import forget, panel
 from app.agent.roles import set_role
 from app.agent.split import consent_and_create
+from app.agent.timeline import job_timeline
 from app.cards.schema import CardAnswer, CardEnvelope
 from app.cards.validate import AnswerInvalid, validate_answers
 from app.config import get_settings
@@ -256,6 +257,16 @@ async def job(intent_id: UUID, me: Me) -> dict:
     try:
         async with owner_tx(me.owner_id) as conn:
             return await job_detail(conn, me.owner_id, intent_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.get("/v1/jobs/{intent_id}/timeline")
+async def job_chat(intent_id: UUID, me: Me) -> dict:
+    """Isin sohbet akisi: mesajlar, kart cevaplari ve kisa iz satirlari (kayitli olaylardan)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return {"items": await job_timeline(conn, me.owner_id, intent_id)}
     except FlowError as e:
         raise _flow_error(e) from e
 

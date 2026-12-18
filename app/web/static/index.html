@@ -66,13 +66,28 @@
   </section>
 </main>
 
-<main id="job" class="view" hidden>
+<main id="job" class="view job" hidden>
+  <header id="jobbar" class="jobbar" hidden>
+    <span id="jb-role" class="jb-role"></span>
+    <span id="jb-title" class="jb-title"></span>
+    <span id="jb-live" class="jb-live"><span class="pulse" aria-hidden="true"></span><span id="jb-live-t"></span></span>
+    <button type="button" id="jb-info" class="icon-btn" aria-label="İşin ayrıntıları ve panosu" aria-pressed="false">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M15 4v16"/></svg>
+    </button>
+  </header>
   <section id="jobcard" class="jobcard" aria-live="polite"></section>
+  <section id="thread" class="thread" aria-label="Sohbet" aria-live="polite"></section>
   <section id="now" class="now" aria-live="polite"></section>
   <form id="add-form" class="add" hidden>
-    <input id="add-input" type="text" maxlength="1000" autocomplete="off" placeholder="Bir şey ekle veya düzelt…" aria-label="Bir şey ekle veya düzelt">
-    <button type="button" id="add-mic" class="btn mic" hidden>Ses</button>
-    <button type="submit" class="btn primary">Ekle</button>
+    <div class="composer">
+      <input id="add-input" type="text" maxlength="1000" autocomplete="off" placeholder="Vekiline yaz…" aria-label="Vekiline yaz">
+      <button type="button" id="add-mic" class="cbtn" aria-label="Sesle söyle" hidden>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg>
+      </button>
+      <button type="submit" class="cbtn send" aria-label="Gönder">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+      </button>
+    </div>
   </form>
 </main>
 
@@ -91,6 +106,7 @@
     </div>
     <h2 id="board-title" class="board-title"></h2>
     <div id="board-body" class="board-body" aria-live="polite"></div>
+    <div id="board-info" class="board-info"></div>
   </div>
 </aside>
 <button type="button" id="board-open" class="icon-btn board-open" aria-label="Panoyu göster" hidden>

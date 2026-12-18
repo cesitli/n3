@@ -69,7 +69,9 @@
     if (!SR) return;
     button.hidden = false;
     let rec = null;
-    const label = button.textContent;
+    const icon = button.classList.contains("cbtn"); // ikonlu düğme: yazı yerine durum sınıfı
+    const label = icon ? button.getAttribute("aria-label") : button.textContent;
+    const setLabel = (t) => { if (icon) button.setAttribute("aria-label", t); else button.textContent = t; };
     button.addEventListener("click", () => {
       if (rec) { rec.stop(); return; }
       rec = new SR();
@@ -82,13 +84,13 @@
         input.value = (before + t).slice(0, 1000);
       };
       rec.onend = () => {
-        rec = null; button.textContent = label; button.classList.remove("on");
+        rec = null; setLabel(label); button.classList.remove("on");
         if (onDone && input.value.trim()) onDone();
       };
       rec.onerror = () => {};
-      button.textContent = "Dinliyorum… bitir";
+      setLabel("Dinliyorum… bitir");
       button.classList.add("on");
-      try { rec.start(); } catch (_) { rec = null; button.textContent = label; button.classList.remove("on"); }
+      try { rec.start(); } catch (_) { rec = null; setLabel(label); button.classList.remove("on"); }
     });
   }
 
@@ -129,6 +131,17 @@
   }
 
   let railJobs = [];
+  /* İşin durumu tek bakışta: seni bekliyor / çalışıyor / teklif geldi / yayında */
+  const WAITS_YOU = ["collect", "confirm", "pick_providers", "setup"];
+  function jobState(j) {
+    if (j.quotes) return { cls: "ready", label: j.quotes + " teklif geldi" };
+    if (WAITS_YOU.includes(j.phase)) return { cls: "you", label: "Seni bekliyor" };
+    if (j.phase === "booking_live") return { cls: "live", label: "Yayında" };
+    return { cls: "run", label: "Çalışıyor" };
+  }
+  const stateDot = (st) => el("span", { class: "sdot " + st.cls, "aria-hidden": "true" });
+  const statePill = (st) => el("span", { class: "spill " + st.cls }, [stateDot(st), el("span", { text: st.label })]);
+
   function paintRail() {
     const groups = new Map();
     for (const j of railJobs) {
@@ -147,8 +160,8 @@
         el("div", { class: "rg-head" }, [dot, el("span", { text: role }), el("span", { class: "n", text: String(jobs.length) })]),
         ...jobs.map((j) => el("a", { class: "rjob" + (j.intent_id === current ? " on" : ""), href: "/is/" + j.intent_id,
           "aria-current": j.intent_id === current ? "page" : null }, [
-          el("span", { class: "t", text: j.title }),
-          el("span", { class: "s" + (j.quotes ? " hot" : ""), text: j.status }),
+          el("span", { class: "t" }, [stateDot(jobState(j)), el("span", { text: j.title })]),
+          el("span", { class: "s " + jobState(j).cls, text: jobState(j).label }),
         ])),
       ]);
     }));
@@ -161,18 +174,31 @@
   /* ---------- Sağ pano: yalnız işte somut bir sonuç (öneri, teklif, eşleşme) olunca kendiliğinden açılır ----------
      Masaüstünde yandan kayar; telefonda altta bir şerit belirir, dokununca açılır. Kapatılırsa o iş için kapalı kalır. */
   const boardClosed = {};
+  let boardForce = false; // kullanıcı üstteki düğmeyle ayrıntıları istedi
   function boardReset() {
     $("board-body").replaceChildren();
+    $("board-info").replaceChildren();
+    boardForce = false;
     document.body.classList.remove("has-board", "board-full");
     $("board").hidden = true;
     $("board-open").hidden = true;
   }
   function boardSync() {
-    const has = $("board-body").childElementCount > 0;
-    const closed = !!(current && boardClosed[current]);
-    document.body.classList.toggle("has-board", has);
+    const res = $("board-body").childElementCount > 0; // somut sonuç: pano kendiliğinden açılır
+    const has = res || (boardForce && $("board-info").childElementCount > 0);
+    const closed = !!(current && boardClosed[current]) && !boardForce;
+    document.body.classList.toggle("has-board", res);
     $("board").hidden = !has || closed;
-    $("board-open").hidden = !has || !closed;
+    $("board-open").hidden = true;
+    $("jb-info").setAttribute("aria-pressed", String(!$("board").hidden));
+    if (!res && !boardForce) $("board-title").textContent = "";
+  }
+  function boardToggle() {
+    const open = !$("board").hidden;
+    if (open) { if (current) boardClosed[current] = true; boardForce = false; document.body.classList.remove("board-full"); }
+    else { if (current) boardClosed[current] = false; boardForce = true; document.body.classList.add("board-full");
+      if (!$("board-body").childElementCount) $("board-title").textContent = $("jb-title").textContent; }
+    boardSync();
   }
   function boardShow(title, peek, nodes, opts = {}) {
     if (opts.replace !== false) $("board-body").replaceChildren();
@@ -575,6 +601,8 @@
     afterAct = () => refresh();
     const first = pending && pending.intent_id === id ? pending : null;
     pending = null;
+    $("thread").replaceChildren();
+    $("jobbar").hidden = true;
     $("now").replaceChildren(working());
     await refresh(first);
   }
@@ -582,13 +610,17 @@
   /* İş kartını sunucudan yeniden çizer; turn verilirse (yanıt + kart) onu gösterir, yoksa bekleyen kartı. */
   async function refresh(turn) {
     const id = current;
-    let d;
+    let d, tl;
     try {
-      d = await api("GET", "/v1/jobs/" + encodeURIComponent(id));
+      // Sohbet akışı isteğe bağlı: alınamazsa iş yine açılır
+      [d, tl] = await Promise.all([api("GET", "/v1/jobs/" + encodeURIComponent(id)),
+        api("GET", "/v1/jobs/" + encodeURIComponent(id) + "/timeline").catch(() => null)]);
     } catch (e) {
       if (id !== current) return;
       if (e.status === 404 && await openListing(id)) return;
       $("jobcard").replaceChildren();
+      $("jobbar").hidden = true;
+      $("thread").replaceChildren();
       $("now").replaceChildren(say(e.status === 404 ? "Bu iş bulunamadı veya kapanmış." : e.message, "err"),
         el("a", { class: "btn", href: "/", text: "İşlerime dön" }));
       $("add-form").hidden = true;
@@ -598,13 +630,17 @@
     setAccent(d.role);
     paintRail();
     boardReset();
+    $("jobcard").replaceChildren();
+    paintJobBar(d);
     paintJobCard(d);
-    $("add-form").hidden = d.phase !== "collect";
+    const card = (turn && turn.card) || d.card;
+    paintThread((tl && tl.items) || [], d, card, turn);
+    $("add-form").hidden = false;
+    $("add-input").placeholder = d.phase === "collect" ? "Vekiline yaz: bir şey ekle ya da düzelt…" : "Vekiline yaz…";
     const now = $("now");
     now.replaceChildren();
     if (d.route === "offer_booking") {
       $("add-form").hidden = true;
-      if (turn && turn.reply) now.append(say(turn.reply));
       now.append(working("İşletme sayfanı hazırlıyorum…"));
       const keep = [...now.childNodes].slice(0, -1);
       await bookingOwner(d);
@@ -612,9 +648,6 @@
       return;
     }
     if (d.suggest_offer_booking) now.append(convertBanner(d));
-    if (turn && turn.notice) now.append(say(turn.notice));
-    if (turn && turn.reply) now.append(say(turn.reply));
-    const card = (turn && turn.card) || d.card;
     if (!card && (d.card_stale || (d.phase === "collect" && !(turn && turn.reply)))) {
       // Çok işli mesajdan doğan iş ya da süresi dolmuş / yedek kart: soruyu şimdi (yeniden) hazırla
       now.append(working(d.card_stale ? "Soruyu güncelliyorum…" : "İlk soruyu hazırlıyorum…"));
@@ -627,6 +660,7 @@
     if (card) {
       now.append(render(card, { onAction }));
     } else if (d.phase === "awaiting_quotes") {
+      now.append(traceLine(d.quotes ? `${d.quotes} teklif geldi, yanda açtım` : "Teklifleri bekliyorum; gelince yanda açarım", true));
       boardShow(d.quotes ? `${d.quotes} teklif geldi` : "Teklifleri bekliyorum", d.quotes ? `${d.quotes} teklif geldi · bakmak için dokun` : "Gerisini ben takip ediyorum", [trackPanel(d)]);
       startPoll(d);
     }
@@ -640,6 +674,8 @@
     if (id !== current) return true;
     if (x.own_intent_id) { history.replaceState(null, "", "/is/" + x.own_intent_id); route(); return true; }
     $("add-form").hidden = true;
+    $("jobbar").hidden = true;
+    $("thread").replaceChildren();
     // Sayfayı sunucu kurar (hangi bloklar, hangi sırayla); burada yalnız çizilir.
     const talep = new URLSearchParams(location.search).get("talep");
     const ctx = { x, tid: /^[0-9a-fA-F-]{36}$/.test(talep || "") ? talep : null };
@@ -1388,25 +1424,91 @@
         k.source === "understood" ? el("span", { class: "tag", text: "anladığım" })
           : k.shared ? el("span", { class: "tag shared", text: "karşı tarafa gider" }) : null]),
     ]));
-    // Tik işareti CSS ile çizilir (metin değil): kopyalanınca / okuyucu modunda ayrı madde gibi düşmez.
-    const STEP_STATE = { done: "tamamlandı", now: "şimdi", next: "sırada" };
-    const steps = (d.plan || []).map((s) => el("li", { class: "step s-" + s.status }, [
-      el("span", { class: "dot", "aria-hidden": "true" }),
-      el("span", { class: "lbl", text: s.label }),
-      el("span", { class: "sr", text: " (" + (STEP_STATE[s.status] || s.status) + ")" }),
-    ]));
-    $("jobcard").replaceChildren(...[
-      el("div", { class: "jc-head" }, [
-        el("h1", { class: "jc-title", text: d.title }),
-        el("span", { class: "jc-status", text: d.status }),
-      ]),
+    // İşin bilinenleri panonun parçası; plan sohbette tek satırlık kartta (planCard).
+    $("board-info").replaceChildren(el("div", { class: "jobinfo" }, [
+      el("h3", { class: "ji-h", text: "Bu iş" }),
+      el("span", { class: "jc-status", text: d.status }),
       bar(d.progress),
       known.length ? el("ul", { class: "summary" }, known)
         : d.route === "offer_booking" ? null : el("p", { class: "muted", text: "Söylediklerin burada birikecek." }),
-      el("h2", { class: "plan-h", text: "Planım" }),
-      el("ol", { class: "plan" }, steps),
       closeButton(d.intent_id),
-    ].filter(Boolean));   // null düğüm "null" yazısı olur
+    ].filter(Boolean)));   // null düğüm "null" yazısı olur
+  }
+
+  /* Vekilin planı sohbette tek satır: "Plan · 3/5 · Şimdi: …"; dokununca adımlar açılır */
+  const planOpen = {};
+  function planCard(d) {
+    const steps = d.plan || [];
+    const done = steps.filter((x) => x.status === "done").length;
+    const now = steps.find((x) => x.status === "now");
+    const st = jobState(d);
+    const box = el("details", { class: "plancard" }, [
+      el("summary", {}, [
+        el("span", { class: "pc-l" }, [el("b", { text: "Planım" }), el("span", { class: "pc-n", text: `${done}/${steps.length}` }),
+          now ? el("span", { class: "pc-now", text: now.label }) : null]),
+        statePill(st),
+      ]),
+      // Tik işareti CSS ile çizilir (metin değil): kopyalanınca ayrı madde gibi düşmez.
+      el("ol", { class: "plan" }, steps.map((x) => el("li", { class: "step s-" + x.status }, [
+        el("span", { class: "dot", "aria-hidden": "true" }), el("span", { class: "lbl", text: x.label }),
+        el("span", { class: "sr", text: " (" + ({ done: "tamamlandı", now: "şimdi", next: "sırada" }[x.status] || x.status) + ")" }),
+      ]))),
+    ]);
+    if (planOpen[d.intent_id]) box.open = true;
+    box.addEventListener("toggle", () => { planOpen[d.intent_id] = box.open; });
+    return box;
+  }
+
+  /* Üst çubuk: rol etiketi, işin adı ve canlı durum */
+  function paintJobBar(d) {
+    $("jobbar").hidden = false;
+    $("jb-role").textContent = d.role || "Kişisel";
+    $("jb-role").hidden = !d.role;
+    $("jb-title").textContent = d.title;
+    const st = jobState(d);
+    $("jb-live-t").textContent = st.label;
+    $("jb-live").className = "jb-live " + st.cls;
+    $("jb-live").title = d.status || "";
+  }
+
+  const hhmm = (iso) => { try { return new Date(iso).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" }); } catch (_) { return ""; } };
+  function traceLine(text, hot, at) {
+    return el("div", { class: "trace" + (hot ? " hot" : "") }, [el("span", { class: "tl", "aria-hidden": "true" }),
+      el("span", { text: text + (at ? " · " + hhmm(at) : "") })]);
+  }
+
+  /* Sohbet: kayıtlı olaylardan (mesaj, kart cevabı, iz). Bekleyen kartın başlığı kartta zaten görünür. */
+  function paintThread(items, d, card, turn) {
+    const out = [];
+    const list = items.slice();
+    if (card && list.length && list[list.length - 1].card_id === card.card_id) list.pop();
+    let run = [];
+    const flush = () => {
+      // Uzun ilerleme tek satıra katlanır; dokununca açılır
+      if (run.length >= 3) {
+        const last = run[run.length - 1];
+        out.push(el("details", { class: "trace-fold" + (run.some((x) => x.hot) ? " hot" : "") }, [
+          el("summary", {}, [el("span", { class: "tl", "aria-hidden": "true" }),
+            el("span", { text: `${run.length} adım · son: ${last.text}` + (last.at ? " · " + hhmm(last.at) : "") })]),
+          ...run.map((x) => traceLine(x.text, x.hot, x.at)),
+        ]));
+      } else out.push(...run.map((x) => traceLine(x.text, x.hot, x.at)));
+      run = [];
+    };
+    for (const it of list) {
+      if (it.who === "trace") { run.push(it); continue; }
+      flush();
+      if (it.who === "me") out.push(el("div", { class: "msg me", text: it.text }));
+      else out.push(el("div", { class: "msg ai" }, [el("span", { text: it.text }),
+        it.sub ? el("span", { class: "msg-sub", text: it.sub }) : null]));
+    }
+    flush();
+    if (!out.length && d.title) out.push(el("div", { class: "msg me", text: d.title }));
+    const lastAi = [...list].reverse().find((x) => x.who === "ai");
+    if (turn && turn.notice) out.push(el("div", { class: "msg ai", text: turn.notice }));
+    if (turn && turn.reply && (!lastAi || lastAi.text !== turn.reply)) out.push(el("div", { class: "msg ai", text: turn.reply }));
+    if ((d.plan || []).length) out.push(planCard(d));
+    $("thread").replaceChildren(...out);
   }
 
   /* İki adımlı kapatma: ilk dokunuş sorar, ikincisi kapatır. */
@@ -1509,18 +1611,17 @@
     const text = $("add-input").value.trim();
     if (!text || !current) return;
     $("add-input").value = "";
-    const now = $("now");
-    now.prepend(say(text, "me"), working());
+    const wait = working();
+    $("thread").append(el("div", { class: "msg me", text }), wait);
+    wait.scrollIntoView({ block: "nearest" });
     try {
       const r = await api("POST", "/v1/chat", { message: text, intent_id: current });
       if (r.intent_id && r.intent_id !== current) { pending = r; go("/is/" + r.intent_id); return; }
-      if (r.card) return refresh(r);
-      // Kart değişmedi (konu dışı söz): yanıtı göster, bekleyen kart yerinde kalır
-      await refresh();
-      if (r.notice) $("now").prepend(say(r.notice));
-      if (r.reply) $("now").prepend(say(r.reply));
+      // Kart değişmese de (konu dışı söz) yanıt sohbete düşer, bekleyen kart yerinde kalır
+      await refresh(r.card ? r : { reply: r.reply, notice: r.notice });
     } catch (e) {
-      now.prepend(say(e.message, "err"));
+      wait.remove();
+      $("thread").append(say(e.message, "err"));
     }
   }
 
@@ -2577,10 +2678,12 @@
   $("rail-show").addEventListener("click", () => railHide(false));
   $("board-close").addEventListener("click", () => {
     // Telefonda kapatmak şeride indirir; masaüstünde pano o iş için kapanır (sağ üstteki düğmeyle geri gelir)
-    if (current && !matchMedia("(max-width: 899px)").matches) boardClosed[current] = true;
+    if (current && (boardForce || !matchMedia("(max-width: 899px)").matches)) boardClosed[current] = true;
+    boardForce = false;
     document.body.classList.remove("board-full");
     boardSync();
   });
+  $("jb-info").addEventListener("click", boardToggle);
   $("board-open").addEventListener("click", () => { if (current) boardClosed[current] = false; boardSync(); });
   $("board-peek").addEventListener("click", () => { if (current) boardClosed[current] = false; document.body.classList.add("board-full"); boardSync(); });
   if (read(KEY_RAIL) === "1") railHide(true);
