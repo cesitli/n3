@@ -58,11 +58,30 @@ def build_envelope(
     )
 
 
-def fallback_draft() -> ModelCardDraft:
-    """Sabit yedek kart: tek single_select (niyet kategorisi) + istege bagli text (Sozlesmeler 5.3)."""
+# Model yokken bile yedek kartin ilk secimi mesajdan kuralla tahmin edilir (yalniz on secim; kullanici degistirir).
+_GUESS = [
+    ("rent", ("kirala", "kiraya", "kiralık", "kiralik")),
+    ("booking", ("randevu", "rezervasyon", "masa ayırt", "yer ayırt")),
+    ("sell", ("satmak", "satıyorum", "satacağım", "satılık", "elden çıkar")),
+    ("buy", ("almak", "alacağım", "satın al", "arıyorum", "hediye")),
+    ("get_service", ("yaptır", "boya", "tamir", "usta", "tesisat", "temizlik", "taşın", "nakliye", "montaj",
+                     "kurulum", "bakım", "arıza", "arızalı", "damlat", "bozuk", "tadilat", "döşe")),
+]
+
+
+def guess_category(text: str) -> str | None:
+    t = (text or "").replace("I", "ı").replace("İ", "i").lower()
+    return next((cid for cid, words in _GUESS if any(w in t for w in words)), None)
+
+
+def fallback_draft(text: str = "") -> ModelCardDraft:
+    """Yedek kart (model yokken): single_select (niyet kategorisi) + istege bagli text (Sozlesmeler 5.3).
+    Mesajdan tahmin edilebiliyorsa kategori on secili gelir."""
+    guess = guess_category(text)
     return ModelCardDraft.model_validate(
         {
             "title": "Size nasıl yardımcı olalım?",
+            "prefill": {"category": guess} if guess else {},
             "components": [
                 {
                     "type": "single_select", "id": "category", "label": "Ne yapmak istiyorsunuz?",

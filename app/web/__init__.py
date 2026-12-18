@@ -5,11 +5,14 @@ kart icerigi her zaman metin olarak (textContent) basilir, HTML olarak degil (An
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from fastapi import APIRouter
-from fastapi.responses import FileResponse
+from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
+
+from app.version import RUNNING_COMMIT
 
 STATIC_DIR = Path(__file__).parent / "static"
 
@@ -27,9 +30,13 @@ router = APIRouter()
 static = StaticFiles(directory=STATIC_DIR)
 
 
-def page(name: str, extra: dict | None = None) -> FileResponse:
-    return FileResponse(STATIC_DIR / name, media_type="text/html; charset=utf-8",
-                        headers={**PAGE_HEADERS, **(extra or {})})
+_ASSET = re.compile(r'((?:src|href)="/static/[\w.-]+\.(?:js|css))"')
+
+
+def page(name: str, extra: dict | None = None) -> HTMLResponse:
+    """Sayfadaki JS/CSS adreslerine surum eklenir (?v=commit): guncellemeden sonra tarayici eski dosyayi kullanmaz."""
+    html = _ASSET.sub(rf'\1?v={RUNNING_COMMIT}"', (STATIC_DIR / name).read_text(encoding="utf-8"))
+    return HTMLResponse(html, headers={**PAGE_HEADERS, **(extra or {})})
 
 
 def wants_html(accept: str | None) -> bool:
@@ -39,7 +46,7 @@ def wants_html(accept: str | None) -> bool:
 
 
 @router.get("/", include_in_schema=False)
-async def index() -> FileResponse:
+async def index() -> HTMLResponse:
     return page("index.html")
 
 # Esnaf sayfasi: adreste token var; onbellege alinmaz, aranmaz, yonlendiren bilgisi gitmez.

@@ -223,7 +223,7 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
                 draft, prov = local_draft(c.get("first_message") or goal), Provenance(source="core")
                 reply = reply or LOCAL_REPLY
             else:
-                draft, prov = fallback_draft(), Provenance(source="fallback")
+                draft, prov = fallback_draft(c.get("first_message") or goal), Provenance(source="fallback")
             reply = reply or FALLBACK_REPLY
             log.warning("yedek kart gosterildi (niyet=%s)", intent_id)
         card = build_envelope(draft, intent_id=intent_id, audience="requester", role_scope="personal",
@@ -322,7 +322,18 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
     dup = await cur.fetchone()
     if dup:
         await _log_message(conn, owner_id, dup["id"], text)
-        return ChatResult(intent_id=dup["id"], card=None, reply=DUPLICATE_REPLY)
+        # Bekleyen kart bayatsa (suresi dolmus / model yokken verilmis yedek kart) burada yenilenir;
+        # sayfa (eski surumu bile) kartsiz kalmaz.
+        card = None
+        cur = await conn.execute("SELECT * FROM core.intents WHERE id = %s FOR UPDATE", (dup["id"],))
+        row = await cur.fetchone()
+        if row is not None:
+            from app.agent.flow import FlowError
+            try:
+                card = (await renew_card(conn, owner_id, role_edge_id, row)).card
+            except FlowError:
+                card = None  # taze kart zaten bekliyor; sayfa onu is kartindan gosterir
+        return ChatResult(intent_id=dup["id"], card=card, reply=DUPLICATE_REPLY)
 
     mctx = _model_context(None, text, None)
     mctx["roller"] = await model_safe_role_labels(conn, owner_id)

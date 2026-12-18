@@ -113,3 +113,20 @@ def test_answer_for_other_card_rejected():
     card = _env()
     with pytest.raises(AnswerInvalid):
         validate_answers(card, CardAnswer.model_validate({"card_id": str(uuid4()), "answers": {}}))
+
+
+def test_fallback_preselects_category_from_message():
+    from app.cards.validate import guess_category
+    assert guess_category("Evimi boyatmak istiyorum") == "get_service"
+    assert guess_category("Arabamı satmak istiyorum") == "sell"
+    assert guess_category("Abime hediye almak istiyorum") == "buy"
+    assert guess_category("Merhaba") is None
+    assert fallback_draft("Evimi boyatmak istiyorum").prefill == {"category": "get_service"}
+    assert fallback_draft().prefill == {}
+
+
+def test_page_assets_are_versioned():
+    from app.version import RUNNING_COMMIT
+    from app.web import page
+    html = page("index.html").body.decode()
+    assert f'/static/chat.js?v={RUNNING_COMMIT}"' in html and f'/static/style.css?v={RUNNING_COMMIT}"' in html

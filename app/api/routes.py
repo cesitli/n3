@@ -1,8 +1,6 @@
 """HTTP uclari (Dilim 1)."""
 from __future__ import annotations
 
-import subprocess
-from pathlib import Path
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -25,6 +23,7 @@ from app.db.pool import anon_tx, owner_tx
 from app.identity import Principal, resolve, start_guest
 from app.llm.client import BudgetExceeded
 from app.tools.dilim1 import Contact, normalize_tr_mobile
+from app.version import RUNNING_COMMIT
 from app.web import NO_STORE_PAGE, page, wants_html
 
 router = APIRouter()
@@ -47,19 +46,6 @@ Me = Annotated[Principal, Depends(principal)]
 
 def _flow_error(e: FlowError) -> HTTPException:
     return HTTPException(e.status, str(e))
-
-
-def _running_commit() -> str:
-    """Sureç acilirken diskteki kod surumu. `git pull` sonrasi yeniden baslatilmayan sureci ele verir."""
-    try:
-        out = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=Path(__file__).resolve().parents[2],
-                             capture_output=True, text=True, timeout=2, check=True)
-        return out.stdout.strip() or "?"
-    except (OSError, subprocess.SubprocessError):
-        return "?"
-
-
-RUNNING_COMMIT = _running_commit()
 
 
 @router.get("/health")
