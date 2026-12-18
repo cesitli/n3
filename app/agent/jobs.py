@@ -15,10 +15,15 @@ from app.agent.flow import FlowError, load_card
 from app.agent.journeys import journey_for
 from app.agent.roles import display
 from app.cards.schema import CardEnvelope
+from app.config import get_settings
 from app.llm.client import get_provider
 
 CLOSED = ("closed", "failed", "expired", "cancelled")
 LIVE_CARD_PHASES = ("collect", "confirm", "pick_providers")
+# Taslak: ozeti henuz onaylanmamis is. draft_ttl_hours boyunca dokunulmazsa Arsiv'de sayilir (kayit degismez,
+# yalniz listeden cikar). Ise donmek (acmak, cevaplamak, Geri al) updated_at'i yeniler ve is geri gelir.
+DRAFT_PHASES = ("collect", "confirm")
+_ARCHIVED = "(i.phase = ANY(%(drafts)s) AND i.updated_at < now() - make_interval(hours => %(draft_h)s))"
 
 
 def card_is_stale(card: CardEnvelope, phase: str) -> bool:
@@ -173,27 +178,56 @@ def _summary_row(r: dict) -> dict:
             "links": links, "quotes": quotes, "updated_at": r["updated_at"].isoformat(),
             "role": display(r.get("role_name"), r.get("role_label")), "when": cons.get("when"),
             "matrix": cons.get("matrix") or {},
-            "has_card": bool(cons.get("current_card_id"))}
+            "has_card": bool(cons.get("current_card_id")), "archived": bool(r.get("archived"))}
 
 
-async def list_jobs(conn: AsyncConnection, owner_id: UUID, limit: int = 10) -> list[dict]:
+def _draft_params() -> dict:
+    return {"drafts": list(DRAFT_PHASES), "draft_h": get_settings().draft_ttl_hours}
+
+
+async def list_jobs(conn: AsyncConnection, owner_id: UUID, limit: int = 10, *, archived: bool = False) -> list[dict]:
+    """Suren isler; archived=True ise Arsiv (uzun suredir dokunulmayan taslaklar)."""
     cur = await conn.execute(
-        f"""SELECT i.id, i.kind, i.phase, i.goal_summary, i.constraints, i.updated_at, {_ROLE}, {_COUNTS}
+        f"""SELECT i.id, i.kind, i.phase, i.goal_summary, i.constraints, i.updated_at, {_ARCHIVED} AS archived,
+                   {_ROLE}, {_COUNTS}
               FROM core.intents i
-             WHERE i.owner_id = %s AND i.state <> ALL(%s) AND i.ttl_expires_at > now()
+             WHERE i.owner_id = %(me)s AND i.state <> ALL(%(closed)s) AND i.ttl_expires_at > now()
+               AND {_ARCHIVED} = %(archived)s
              ORDER BY coalesce((i.constraints ->> 'priority')::int, 9), i.updated_at DESC
-             LIMIT %s""",
-        (owner_id, list(CLOSED), limit),
+             LIMIT %(lim)s""",
+        {"me": owner_id, "closed": list(CLOSED), "archived": archived, "lim": limit, **_draft_params()},
     )
     return [_summary_row(r) for r in await cur.fetchall()]
 
 
+async def count_archived(conn: AsyncConnection, owner_id: UUID) -> int:
+    cur = await conn.execute(
+        f"""SELECT count(*) AS n FROM core.intents i
+             WHERE i.owner_id = %(me)s AND i.state <> ALL(%(closed)s) AND i.ttl_expires_at > now() AND {_ARCHIVED}""",
+        {"me": owner_id, "closed": list(CLOSED), **_draft_params()},
+    )
+    return int((await cur.fetchone())["n"])
+
+
+async def restore_job(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> None:
+    """Arsivdeki taslagi geri alir: dokunmak (updated_at) yeterli."""
+    cur = await conn.execute(
+        """UPDATE core.intents SET constraints = constraints || jsonb_build_object('restored_at', now())
+            WHERE id = %s AND owner_id = %s AND state NOT IN ('closed','failed','expired','cancelled')
+           RETURNING id""",
+        (intent_id, owner_id),
+    )
+    if not await cur.fetchone():
+        raise FlowError("iş bulunamadı", 404)
+
+
 async def job_detail(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict:
     cur = await conn.execute(
-        f"""SELECT i.id, i.kind, i.phase, i.state, i.goal_summary, i.constraints, i.updated_at, {_ROLE}, {_COUNTS}
+        f"""SELECT i.id, i.kind, i.phase, i.state, i.goal_summary, i.constraints, i.updated_at,
+                   {_ARCHIVED} AS archived, {_ROLE}, {_COUNTS}
               FROM core.intents i
-             WHERE i.id = %s AND i.owner_id = %s""",
-        (intent_id, owner_id),
+             WHERE i.id = %(id)s AND i.owner_id = %(me)s""",
+        {"id": intent_id, "me": owner_id, **_draft_params()},
     )
     r = await cur.fetchone()  # RLS: baskasinin niyeti hic gorunmez
     if not r or r["state"] in CLOSED:

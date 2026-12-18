@@ -80,7 +80,7 @@ async def test_full_dilim1_flow(client):
 
     # 2) kart cevabi -> onay karti
     r = await cl.post("/v1/cards/answer", json={"card_id": card["card_id"], "answers": {
-        "urgency": {"value": "today"}, "area": {"value": {"area_id": "samsun-atakum", "radius": 10}},
+        "urgency": {"value": "today"}, "area": {"value": {"area_id": "samsun-atakum", "district": "Atakum", "radius": 10}},
         "note": {"value": "Kombi su akıtıyor"}}})
     assert r.status_code == 200, r.text
     confirm = r.json()["card"]
@@ -90,7 +90,7 @@ async def test_full_dilim1_flow(client):
 
     # ayni kart iki kez cevaplanamaz
     r = await cl.post("/v1/cards/answer", json={"card_id": card["card_id"], "answers": {
-        "urgency": {"value": "today"}, "area": {"value": {"area_id": "x", "radius": 10}}}})
+        "urgency": {"value": "today"}, "area": {"value": {"area_id": "x", "district": "Atakum", "radius": 10}}}})
     assert r.status_code == 409
 
     # 3) onay -> kisi secimi karti
@@ -211,7 +211,7 @@ async def test_l2_requires_verified_phone(client, monkeypatch):
     body = r.json()
     card = body["card"]
     r = await cl.post("/v1/cards/answer", json={"card_id": card["card_id"], "answers": {
-        "urgency": {"value": "today"}, "area": {"value": {"area_id": "a", "radius": 5}}}})
+        "urgency": {"value": "today"}, "area": {"value": {"area_id": "a", "district": "Atakum", "radius": 5}}}})
     c2 = r.json()["card"]
     await cl.post("/v1/cards/answer", json={"card_id": c2["card_id"], "action": "confirm", "answers": {"ok": {"value": True}}})
     r = await cl.post(f"/v1/intents/{body['intent_id']}/providers",
@@ -243,12 +243,12 @@ async def test_conversation_turns(client):
     assert b["intent_id"] == intent_id and b["card"]["card_id"] != card1["card_id"]
     card2 = b["card"]
     r = await cl.post("/v1/cards/answer", json={"card_id": card1["card_id"], "answers": {
-        "urgency": {"value": "today"}, "area": {"value": {"area_id": "Samsun", "radius": 10}}}})
+        "urgency": {"value": "today"}, "area": {"value": {"area_id": "Samsun", "district": "Atakum", "radius": 10}}}})
     assert r.status_code == 409
 
     # cevap -> ozet; satis yolu cekirdekten gelen metinle
     r = await cl.post("/v1/cards/answer", json={"card_id": card2["card_id"], "answers": {
-        "urgency": {"state": "unknown"}, "area": {"value": {"area_id": "Samsun", "radius": 10}}}})
+        "urgency": {"state": "unknown"}, "area": {"value": {"area_id": "Samsun", "district": "Atakum", "radius": 10}}}})
     assert r.status_code == 200, r.text
     b = r.json()
     ok = next(c for c in b["card"]["components"] if c["type"] == "confirm")
@@ -262,7 +262,7 @@ async def test_conversation_turns(client):
 
     # tekrar cevap -> ozet -> onay -> kisi secimi basligi satis yoluna gore
     r = await cl.post("/v1/cards/answer", json={"card_id": again["card_id"], "answers": {
-        "urgency": {"value": "this_week"}, "area": {"value": {"area_id": "Samsun", "radius": 25}}}})
+        "urgency": {"value": "this_week"}, "area": {"value": {"area_id": "Samsun", "district": "Atakum", "radius": 25}}}})
     conf = r.json()["card"]
     summary = next(c for c in conf["components"] if c["type"] == "confirm")["summary_fields"]
     assert {f["id"]: f["value"] for f in summary}["urgency"] == "Bu hafta"
@@ -361,7 +361,7 @@ async def _to_pick(cl, message):
     b = r.json()
     iid, card = b["intent_id"], b["card"]
     r = await cl.post("/v1/cards/answer", json={"card_id": card["card_id"], "answers": {
-        "urgency": {"value": "this_week"}, "area": {"value": {"area_id": "Samsun", "radius": 25}}}})
+        "urgency": {"value": "this_week"}, "area": {"value": {"area_id": "Samsun", "district": "Atakum", "radius": 25}}}})
     conf = r.json()["card"]
     r = await cl.post("/v1/cards/answer", json={"card_id": conf["card_id"], "action": "confirm",
                                                  "answers": {"ok": {"value": True}}})
@@ -570,3 +570,113 @@ async def test_fallback_after_round_limit_still_asks_model(client):
     assert r.status_code == 200, r.text
     assert r.json()["card"]["provenance"]["source"] != "fallback"
     llm.set_provider(None)
+
+
+async def test_local_service_requires_district(client):
+    """Yerel hizmette il + ilce zorunlu: konum Bilmiyorum/Gec ile ya da ilcesiz gecilemez."""
+    cl = await _guest(client)
+    card = (await cl.post("/v1/chat", json={"message": "Evimi boyatmak istiyorum"})).json()["card"]
+    area = next(c for c in card["components"] if c["type"] == "location")
+    assert area["require_district"] and area["required"]
+    for bad in ({"state": "skipped"}, {"value": {"area_id": "Samsun", "radius": 10}}):
+        r = await cl.post("/v1/cards/answer", json={"card_id": card["card_id"], "answers": {
+            "urgency": {"value": "today"}, "area": bad}})
+        assert r.status_code == 422, r.text
+    r = await cl.post("/v1/cards/answer", json={"card_id": card["card_id"], "answers": {
+        "urgency": {"value": "today"}, "area": {"value": {"area_id": "Samsun", "district": "Terme", "radius": 10}}}})
+    conf = r.json()["card"]
+    assert conf["components"][-1]["type"] == "confirm"
+    assert any(f["value"] == "Samsun / Terme (10 km)" for f in conf["components"][-1]["summary_fields"])
+
+
+def test_location_gate_rules():
+    from app.agent.intents import _local_place, needs_place
+    from app.cards.validate import parse_model_draft
+    from app.llm.fake import _card
+    assert needs_place("get_service", []) and needs_place("booking", [{"raw": {"area_id": "Samsun", "radius": 5}}])
+    assert not needs_place("get_service", [{"raw": {"area_id": "Samsun", "district": "Terme", "radius": 5}}])
+    assert not needs_place("sell_asset", [])
+    d = _local_place(parse_model_draft(_card()), "get_service", ["Konum: Samsun / Terme"])
+    loc = next(c for c in d.components if c.type == "location")
+    assert loc.require_district and d.prefill["area"] == {"area_id": "Samsun", "district": "Terme"}
+    assert not next(c for c in _local_place(parse_model_draft(_card()), "rent", []).components
+                    if c.type == "location").require_district
+
+
+async def test_repeated_answers_become_confirmable_memory(client):
+    """Ayni konum iki iste verilince hafiza onerisi olur; onaylaninca sonraki kartta on-dolu gelir."""
+    cl = await _guest(client)
+    for msg in ("Evimi boyatmak istiyorum", "Klimam soğutmuyor usta lazım"):
+        card = (await cl.post("/v1/chat", json={"message": msg})).json()["card"]
+        r = await cl.post("/v1/cards/answer", json={"card_id": card["card_id"], "answers": {
+            "urgency": {"value": "today"},
+            "area": {"value": {"area_id": "Samsun", "district": "Terme", "radius": 10}}}})
+        assert r.status_code == 200, r.text
+    mems = (await cl.get("/v1/me")).json()["memories"]
+    m = next(x for x in mems if x["content"] == "Konum: Samsun / Terme")
+    assert m["proposed"]
+    assert not any("Bugün" in x["content"] for x in mems)  # gecici cevaplar hatirlanmaz
+    card = (await cl.post("/v1/chat", json={"message": "Mutfak musluğum damlatıyor tamir"})).json()["card"]
+    assert "area" not in card["prefill"]  # onaylanmadan kullanilmaz
+    assert (await cl.post(f"/v1/me/memories/{m['id']}", json={"accept": True})).status_code == 200
+    mems = (await cl.get("/v1/me")).json()["memories"]
+    assert not next(x for x in mems if x["id"] == m["id"])["proposed"]
+    card = (await cl.post("/v1/chat", json={"message": "Kombim arızalı usta lazım"})).json()["card"]
+    assert card["prefill"]["area"] == {"area_id": "Samsun", "district": "Terme"}
+
+
+async def test_stale_drafts_go_to_archive(client):
+    cl = await _guest(client)
+    iid = (await cl.post("/v1/chat", json={"message": "Evimi boyatmak istiyorum"})).json()["intent_id"]
+    assert [j["intent_id"] for j in (await cl.get("/v1/jobs")).json()["jobs"]] == [iid]
+    with psycopg.connect(ADMIN) as c:  # 49 saat once dokunulmus gibi (touch tetikleyicisi atlanir)
+        c.execute("SET session_replication_role = replica")
+        c.execute("UPDATE core.intents SET updated_at = now() - interval '49 hours' WHERE id = %s", (iid,))
+    assert (await cl.get("/v1/jobs")).json()["jobs"] == []
+    arch = (await cl.get("/v1/jobs?archived=true")).json()["jobs"]
+    assert [j["intent_id"] for j in arch] == [iid] and arch[0]["archived"]
+    p = (await cl.get("/v1/me")).json()
+    assert p["jobs"]["archived"] == 1 and p["jobs"]["need_you"] == 0
+    assert p["guest_save"]["days"] == 30
+    assert (await cl.post(f"/v1/jobs/{iid}/restore", json={})).status_code == 200
+    assert [j["intent_id"] for j in (await cl.get("/v1/jobs")).json()["jobs"]] == [iid]
+
+
+async def test_panel_kind_labels_are_fixed(client):
+    from app.agent.journeys import KIND_LABELS
+    cl = await _guest(client)
+    iid = (await cl.post("/v1/chat", json={"message": "Arabamı satmak istiyorum"})).json()["intent_id"]
+    with psycopg.connect(ADMIN) as c:  # model serbest eylem yazmis olsa da etiket sabit tur adindan gelir
+        c.execute("""UPDATE core.intents SET constraints = jsonb_set(constraints, '{matrix}', '{"action": "Satmak"}')
+                      WHERE id = %s""", (iid,))
+    await cl.post("/v1/chat", json={"message": "Telefonumu satmak istiyorum"})
+    acts = [a for r in (await cl.get("/v1/me")).json()["roles"] for a in r["actions"]]
+    assert {a["label"] for a in acts} <= set(KIND_LABELS.values())
+    assert next(a for a in acts if a["label"] == "Satış")["count"] == 2
+
+
+async def test_published_listing_has_path_url_and_preview(client):
+    from app.main import app
+    seller = await _guest(client)
+    sid = await _to_pick(seller, "Arabamı satmak istiyorum")
+    await seller.post(f"/v1/jobs/{sid}/visibility", json={"on": True, "accept_terms": True})
+    v = (await seller.get(f"/v1/jobs/{sid}/match")).json()["visibility"]
+    lid = v["listing_id"]
+    assert v["url"] == f"https://test/is/{lid}"
+    own = (await seller.get(f"/v1/listings/{lid}")).json()["listing"]
+    assert own["own_intent_id"] == sid
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://test") as bot:
+        # Onizleme botu: oturum yok, sayfa sunucuda baslik ve ozetle gelir
+        r = await bot.get(f"/is/{lid}")
+        assert r.status_code == 200
+        assert '<meta property="og:title" content="Arabamı satmak istiyorum">' in r.text
+        assert f'<meta property="og:url" content="https://test/is/{lid}">' in r.text
+        pub = (await bot.get(f"/v1/listings/{lid}")).json()["listing"]
+        assert pub["own_intent_id"] is None and "owner_id" not in pub and "+90" not in str(pub)
+        # sahibin is sayfasi (niyet kimligi) ve bilinmeyen kimlik: genel sayfa, ozel bilgi yok
+        r = await bot.get(f"/is/{sid}")
+        assert r.status_code == 200 and "Arabamı" not in r.text
+        assert (await bot.get("/is/abc")).status_code == 200
+        await seller.post(f"/v1/jobs/{sid}/visibility", json={"on": False})
+        assert (await bot.get(f"/v1/listings/{lid}")).status_code == 404
+        assert "Arabamı" not in (await bot.get(f"/is/{lid}")).text

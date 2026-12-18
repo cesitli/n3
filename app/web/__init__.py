@@ -5,6 +5,7 @@ kart icerigi her zaman metin olarak (textContent) basilir, HTML olarak degil (An
 """
 from __future__ import annotations
 
+import html
 import re
 from pathlib import Path
 
@@ -33,10 +34,41 @@ static = StaticFiles(directory=STATIC_DIR)
 _ASSET = re.compile(r'((?:src|href)="/static/[\w.-]+\.(?:js|css))"')
 
 
-def page(name: str, extra: dict | None = None) -> HTMLResponse:
-    """Sayfadaki JS/CSS adreslerine surum eklenir (?v=commit): guncellemeden sonra tarayici eski dosyayi kullanmaz."""
-    html = _ASSET.sub(rf'\1?v={RUNNING_COMMIT}"', (STATIC_DIR / name).read_text(encoding="utf-8"))
-    return HTMLResponse(html, headers={**PAGE_HEADERS, **(extra or {})})
+SITE = "Çeşitli İlanlar"
+DEFAULT_META = {
+    "title": SITE,
+    "description": "Ne halletmemi istersin? Bir cümle yaz; usta, alıcı veya satıcıdan teklifleri senin için toplayayım.",
+}
+
+
+def _meta_tags(meta: dict) -> str:
+    """Baglanti onizlemesi (WhatsApp, Telegram, X): Open Graph etiketleri. Degerler metin olarak kacislanir."""
+    def e(v: object) -> str:
+        return html.escape(str(v)[:300], quote=True)
+
+    tags = [f'<meta property="og:site_name" content="{e(SITE)}">',
+            '<meta property="og:type" content="website">',
+            '<meta property="og:locale" content="tr_TR">',
+            f'<meta property="og:title" content="{e(meta["title"])}">',
+            f'<meta property="og:description" content="{e(meta["description"])}">',
+            f'<meta name="description" content="{e(meta["description"])}">',
+            '<meta name="twitter:card" content="summary">']
+    if meta.get("url"):
+        tags.append(f'<meta property="og:url" content="{e(meta["url"])}">')
+        tags.append(f'<link rel="canonical" href="{e(meta["url"])}">')
+    return "\n".join(tags)
+
+
+def page(name: str, extra: dict | None = None, meta: dict | None = None) -> HTMLResponse:
+    """Sayfadaki JS/CSS adreslerine surum eklenir (?v=commit): guncellemeden sonra tarayici eski dosyayi kullanmaz.
+    meta verilirse (yalniz index.html) baslik ve Open Graph etiketleri sayfaya sunucuda yazilir."""
+    doc = _ASSET.sub(rf'\1?v={RUNNING_COMMIT}"', (STATIC_DIR / name).read_text(encoding="utf-8"))
+    if meta is not None:
+        m = {**DEFAULT_META, **meta}
+        title = m["title"] if m["title"] == SITE else f"{m['title']} · {SITE}"
+        doc = doc.replace(f"<title>{SITE}</title>",
+                          f"<title>{html.escape(title)}</title>\n{_meta_tags(m)}", 1)
+    return HTMLResponse(doc, headers={**PAGE_HEADERS, **(extra or {})})
 
 
 def wants_html(accept: str | None) -> bool:
@@ -46,8 +78,9 @@ def wants_html(accept: str | None) -> bool:
 
 
 @router.get("/", include_in_schema=False)
+@router.get("/panelim", include_in_schema=False)
 async def index() -> HTMLResponse:
-    return page("index.html")
+    return page("index.html", meta={})
 
 # Esnaf sayfasi: adreste token var; onbellege alinmaz, aranmaz, yonlendiren bilgisi gitmez.
 NO_STORE_PAGE = {"Cache-Control": "no-store", "X-Robots-Tag": "noindex"}

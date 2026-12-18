@@ -22,6 +22,8 @@ class Settings(BaseSettings):
     intent_ttl_days: int = 14
     magic_link_ttl_hours: int = 72
     card_ttl_hours: int = 24
+    # Tamamlanmamis taslak (ozet onaylanmamis is) bu kadar saat dokunulmazsa Arsiv'e duser; silinmez, geri alinir.
+    draft_ttl_hours: int = 48
 
     # LLM (Anayasa 16.7: saglayici degisimi yapilandirmadir)
     llm_provider: str = "fake"  # fake | deepseek

@@ -17,13 +17,19 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from app.agent import prompts
-from app.agent.journeys import CHAT_ONLY, KINDS, journey_for
+from app.agent.journeys import CHAT_ONLY, KINDS, LOCAL_KINDS, journey_for
 from app.agent.local_cards import LOCAL_REPLY, local_draft
+from app.agent.memory import place_from, recall
 from app.agent.roles import model_safe_role_labels, resolve_role
 from app.agent.split import is_multi, sensitive_category, single_pending, split_message
 from app.cards import core_cards
 from app.cards.schema import CardEnvelope, ModelCardDraft, Provenance, _check_text
-from app.cards.validate import CardInvalid, build_envelope, fallback_draft, parse_model_draft
+from app.cards.validate import (
+    CardInvalid,
+    build_envelope,
+    fallback_draft,
+    parse_model_draft,
+)
 from app.config import get_settings
 from app.llm.client import call_json, get_provider
 from app.llm.redact import has_sensitive, redact
@@ -53,6 +59,7 @@ def is_greeting(text: str) -> bool:
 MAX_ROUNDS = 4  # Sozlesmeler 1.5: bir niyette en cok 4 tur
 FALLBACK_REPLY = "Tam anlayamadım, birkaç seçenekle ilerleyelim."
 DONE_REPLY = "Teşekkürler, gereken bilgileri topladık. Bir göz atın:"
+PLACE_REPLY = "Son bir şey: iş nerede? İl ve ilçe yeter, açık adres sormam."
 
 
 class TurnOut(BaseModel):
@@ -149,7 +156,8 @@ async def _converse(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | Non
     return None
 
 
-def _model_context(intent: dict | None, first: str, new_msg: str | None, *, duzelt: bool = False) -> dict:
+def _model_context(intent: dict | None, first: str, new_msg: str | None, *, duzelt: bool = False,
+                   remembered: list[str] | None = None) -> dict:
     c = (intent or {}).get("constraints") or {}
     answers = []
     for a in c.get("answers", []):
@@ -166,7 +174,24 @@ def _model_context(intent: dict | None, first: str, new_msg: str | None, *, duze
         "bilinenler": c.get("facts", {}),
         "cevaplar": answers,
         "duzelt": duzelt,
+        # Kullanicinin panelde onayladigi bilgiler (memory.py): tekrar sorulmaz, prefill ile kullanilir
+        "hatirlananlar": remembered or [],
     }
+
+
+def place_of(answers: list[dict]) -> dict | None:
+    """Cevaplardaki konum (location bileseni): {"area_id", "district"?, "radius"}."""
+    for a in answers:
+        raw = a.get("raw")
+        if isinstance(raw, dict) and raw.get("area_id"):
+            return raw
+    return None
+
+
+def needs_place(kind: str, answers: list[dict]) -> bool:
+    """Yerel hizmette il + ilce olmadan ozete gecilmez (uygun usta aranamaz, usta fiyat veremez)."""
+    p = place_of(answers)
+    return kind in LOCAL_KINDS and not (p and p.get("district"))
 
 
 # ---------------------------------------------------------------------------
@@ -205,8 +230,18 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
     go_confirm = allow_confirm and bool(answers) and (rounds >= MAX_ROUNDS or (turn is not None and turn.out.ready)
                                     or (turn is None and rounds >= 1))
     reply = turn.out.reply if turn else None
+    remembered = await recall(conn, owner_id, intent.get("role_edge_id"))
 
-    if go_confirm:
+    if go_confirm and needs_place(kind, answers):
+        # Cekirdek karti: il + ilce. On-dolgu: yarim cevap (yalniz il) ya da onayli hafizadaki konum.
+        pre = place_of(answers) or place_from(remembered)
+        pre = {k: v for k, v in (pre or {}).items() if k in ("area_id", "district", "radius")}
+        if pre.get("radius") not in (5, 10, 20, 50):
+            pre.pop("radius", None)
+        card = core_cards.location_card(intent_id, "personal", ttl, pre or None)
+        phase, state = "collect", "active"
+        reply = PLACE_REPLY
+    elif go_confirm:
         j = journey_for(kind)
         c["route"] = j.key
         card = core_cards.confirm_card(intent_id, "personal", _summary(answers), ttl, j)
@@ -215,7 +250,7 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
             reply = DONE_REPLY
     else:
         if turn is not None and turn.draft is not None:
-            draft = turn.draft
+            draft = _local_place(turn.draft, kind, remembered)
             prov = Provenance(source="model", model=get_provider().name, prompt_version=prompts.CONVERSE_VERSION)
         else:
             if c.get("sensitive_flag") and rounds == 0:
@@ -245,6 +280,21 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
     ctx = ToolContext(conn=conn, owner_id=owner_id, role_edge_id=role_edge_id, intent_id=intent_id, actor="agent")
     await run_tool(ctx, "render_card", {"card": card})
     return ChatResult(intent_id=intent_id, card=card, reply=reply)
+
+
+def _local_place(draft: ModelCardDraft, kind: str, remembered: list[str]) -> ModelCardDraft:
+    """Yerel hizmette modelin konum sorusu da il + ilce ister; onayli konum varsa on-dolu gelir."""
+    if kind not in LOCAL_KINDS or not any(c.type == "location" for c in draft.components):
+        return draft
+    comps = [c.model_copy(update={"require_district": True, "required": True}) if c.type == "location" else c
+             for c in draft.components]
+    prefill = dict(draft.prefill)
+    place = place_from(remembered)
+    if place:
+        for c in comps:
+            if c.type == "location" and c.id not in prefill:
+                prefill[c.id] = place
+    return draft.model_copy(update={"components": comps, "prefill": prefill})
 
 
 def _summary(answers: list[dict]) -> list[dict]:
@@ -285,7 +335,8 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
         if not may_send(c) or (sensitive and not c.get("sensitive_flag") and get_provider().tier >= 3):
             # riza/aktarim dayanagi yok: yazilan bilgi modele gitmez, suren kart yerinde kalir (8.2)
             return ChatResult(intent_id=intent["id"], card=None, notice=SENSITIVE_NOTICE)
-        ctx = _model_context(intent, c.get("first_message", ""), text)
+        ctx = _model_context(intent, c.get("first_message", ""), text,
+                             remembered=await recall(conn, owner_id, intent.get("role_edge_id")))
         turn = await _converse(conn, owner_id, intent["id"], ctx, need_card=not c.get("answers"))
         if turn is None or turn.out.kind not in CHAT_ONLY:
             return await advance(conn, owner_id, role_edge_id, intent, turn)
@@ -335,7 +386,7 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
                 card = None  # taze kart zaten bekliyor; sayfa onu is kartindan gosterir
         return ChatResult(intent_id=dup["id"], card=card, reply=DUPLICATE_REPLY)
 
-    mctx = _model_context(None, text, None)
+    mctx = _model_context(None, text, None, remembered=await recall(conn, owner_id, role_edge_id))
     mctx["roller"] = await model_safe_role_labels(conn, owner_id)
     turn = await _converse(conn, owner_id, None, mctx, need_card=True)
 
@@ -367,7 +418,8 @@ async def next_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
     # model yine cagrilir, yoksa is sonsuza dek yedek kartta kalir.
     if int(c.get("round", 0)) < MAX_ROUNDS or duzelt or not c.get("answers"):
         if may_send(c):
-            ctx = _model_context(intent, c.get("first_message", ""), None, duzelt=duzelt)
+            ctx = _model_context(intent, c.get("first_message", ""), None, duzelt=duzelt,
+                                 remembered=await recall(conn, owner_id, intent.get("role_edge_id")))
             # Henuz cevap yoksa (or. yedek kartin yerine) model mutlaka konuya uygun bir kart kurmali
             turn = await _converse(conn, owner_id, intent["id"], ctx, need_card=duzelt or not c.get("answers"))
             if turn is not None and duzelt:

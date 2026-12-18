@@ -147,6 +147,8 @@ def validate_answers(card: CardEnvelope, ans: CardAnswer) -> dict[str, dict]:
             raise AnswerInvalid(f"{c.id}: other_text yalnız 'Diğer' seçiminde")
         if a.state == "other" and not getattr(c, "allow_other", True):
             raise AnswerInvalid(f"{c.id}: 'Diğer' kapalı")
+        if a.state != "answered" and getattr(c, "require_district", False):
+            raise AnswerInvalid(f"{c.id}: il ve ilçe gerekli")
         if a.state != "answered":
             out[c.id] = {"state": a.state, "value": None, "other_text": a.other_text}
             continue
@@ -197,6 +199,15 @@ def validate_answers(card: CardEnvelope, ans: CardAnswer) -> dict[str, dict]:
                 raise AnswerInvalid(f"{c.id}: {{area_id, radius}} bekleniyor")
             if v.get("radius") not in c.radius_options:
                 raise AnswerInvalid(f"{c.id}: geçersiz yarıçap")
+            d = v.get("district")
+            if d is not None and (not isinstance(d, str) or len(d) > 80):
+                raise AnswerInvalid(f"{c.id}: geçersiz ilçe")
+            if isinstance(d, str):
+                v["district"] = " ".join(d.split()) or None
+            if c.require_district and not v.get("district"):
+                raise AnswerInvalid(f"{c.id}: ilçe gerekli")
+            if set(v) - {"area_id", "radius", "district"}:
+                raise AnswerInvalid(f"{c.id}: bilinmeyen alan")
         elif t == "photo_upload":
             if not isinstance(v, list) or len(v) > c.max_files or not all(
                 isinstance(x, str) and re.fullmatch(r"[A-Za-z0-9_-]{8,64}", x) for x in v
