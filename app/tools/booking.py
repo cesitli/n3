@@ -5,7 +5,7 @@ Cifte randevuyu, saat/gun kurallarini ve hizmet surelerini veritabani fonksiyonl
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -43,6 +43,30 @@ async def create_hold(ctx: ToolContext, a: HoldIn) -> UUID:
                 cur = await ctx.conn.execute("SELECT core.request_booking(%s, %s, %s, %s, %s, %s) AS id",
                                              (a.listing_id, Jsonb(a.services), a.starts_at, Jsonb(a.contact),
                                               a.intent_id, a.resource))
+            return (await cur.fetchone())["id"]
+    except errors.Error as e:
+        raise db_error(e) from e
+
+
+class RentalIn(_In):
+    listing_id: UUID
+    item: Annotated[str, Field(min_length=1, max_length=40)]
+    date_from: date
+    date_to: date
+    contact: dict
+    intent_id: UUID | None = None
+
+
+@register("create_rental", Level.L2, RentalIn,
+          "kiralama istegi: gun araligini isletme cevaplayana kadar (en cok 24 saat) tutar")
+async def create_rental(ctx: ToolContext, a: RentalIn) -> UUID:
+    from app.agent.booking import db_error
+
+    try:
+        async with ctx.conn.transaction():
+            cur = await ctx.conn.execute("SELECT core.request_rental(%s, %s, %s, %s, %s, %s) AS id",
+                                         (a.listing_id, a.item, a.date_from, a.date_to, Jsonb(a.contact),
+                                          a.intent_id))
             return (await cur.fetchone())["id"]
     except errors.Error as e:
         raise db_error(e) from e

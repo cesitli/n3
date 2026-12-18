@@ -323,7 +323,6 @@ class InterestIn(_In):
     phone: Annotated[str, Field(min_length=7, max_length=24)]
     note: Annotated[str, Field(max_length=280)] = ""
     intent_id: UUID | None = None
-    resource: Annotated[str | None, Field(pattern=r"^[a-z0-9_]{1,40}$")] = None   # ekipten secilen; yoksa farketmez
     consent: Literal[True]
 
 
@@ -526,6 +525,7 @@ class BookIn(_In):
     phone: Annotated[str, Field(min_length=7, max_length=24)]
     note: Annotated[str, Field(max_length=280)] = ""
     intent_id: UUID | None = None
+    resource: Annotated[str | None, Field(pattern=r"^[a-z0-9_]{1,40}$")] = None   # ekipten secilen; yoksa farketmez
     consent: Literal[True]
 
 
@@ -543,6 +543,45 @@ async def booking_request(listing_id: UUID, body: BookIn, me: Me) -> dict:
                                          services=body.services, day=body.day, hhmm=body.time, name=body.name,
                                          phone_e164=phone, note=body.note, intent_id=body.intent_id,
                                          resource=body.resource)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.get("/v1/listings/{listing_id}/rental")
+async def rental_days(listing_id: UUID, request: Request, item: str) -> dict:
+    """Kiralik bir sey icin bos gunler (oturum gerekmez). Kim kiraladi gorunmez."""
+    ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
+    try:
+        async with anon_tx() as conn:
+            return await booking.rental_days(conn, listing_id, item.strip()[:40])
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+class RentIn(_In):
+    item: Annotated[str, Field(min_length=1, max_length=40)]
+    date_from: date
+    date_to: date
+    name: Annotated[str, Field(min_length=2, max_length=60)]
+    phone: Annotated[str, Field(min_length=7, max_length=24)]
+    note: Annotated[str, Field(max_length=280)] = ""
+    intent_id: UUID | None = None
+    consent: Literal[True]
+
+
+@router.post("/v1/listings/{listing_id}/rent")
+async def rental_request(listing_id: UUID, body: RentIn, me: Me) -> dict:
+    """Kiralama istegi: ad ve numara yalniz isletmeye gider; isletme onaylayana kadar gunler tutulur."""
+    ratelimit.check("link", str(me.owner_id), get_settings().rate_link_per_min)
+    try:
+        phone = normalize_tr_mobile(body.phone)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await booking.rent(conn, me.owner_id, verified=me.verified, listing_id=listing_id,
+                                      item=body.item, date_from=body.date_from, date_to=body.date_to,
+                                      name=body.name, phone_e164=phone, note=body.note, intent_id=body.intent_id)
     except FlowError as e:
         raise _flow_error(e) from e
 
