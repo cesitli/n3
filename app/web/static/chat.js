@@ -185,12 +185,73 @@
         el("span", { class: "bj-top" }, [el("span", { class: "bj-t", text: j.title }), el("span", { class: "bj-ago", text: ago(j.updated_at) })]),
         el("span", { class: "bj-s", text: j.status || st.label }),
         el("span", { class: "bj-chips" }, [roleChip(j.role), j.quotes ? el("span", { class: "bchip", text: j.quotes + " teklif" }) : null,
-          j.links ? el("span", { class: "bchip", text: j.links + " bağlantı" }) : null]),
+          outBadge(j)]),
       ]),
     ]);
     hoverable(a, j);
     return a;
   }
+  /* "+N" rozeti: işin ürettikleri (teklif, bağlantı, ilan, ilgilenen). Dokununca simgeli liste açılır. */
+  const OUT_ICON = {
+    quote: '<path d="M4 7h16v10H4z"/><path d="M8 12h8"/>',
+    link: '<path d="M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1-1"/>',
+    listing: '<path d="M4 10v4h3l6 4V6L7 10z"/><path d="M17 9a4 4 0 010 6"/>',
+    interest: '<circle cx="12" cy="8" r="3.5"/><path d="M5 20a7 7 0 0114 0"/>',
+  };
+  function outIcon(kind) {
+    const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    s.setAttribute("width", "16"); s.setAttribute("height", "16"); s.setAttribute("viewBox", "0 0 24 24");
+    s.setAttribute("fill", "none"); s.setAttribute("stroke", "currentColor"); s.setAttribute("stroke-width", "1.8");
+    s.setAttribute("aria-hidden", "true");
+    s.innerHTML = OUT_ICON[kind] || OUT_ICON.quote; // sabit simge, kullanıcı verisi değil
+    return s;
+  }
+  function outBadge(j) {
+    if (!j.outputs) return null;
+    const b = el("span", { class: "bchip obadge", role: "button", tabindex: "0", "aria-haspopup": "menu",
+      "aria-label": `Bu işin ürettikleri: ${j.outputs}`, text: "+" + j.outputs });
+    const open = (ev) => { ev.preventDefault(); ev.stopPropagation(); openOutputs(b, j); };
+    b.addEventListener("click", open);
+    b.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") open(ev); });
+    return b;
+  }
+  let outFor = null;
+  function closeOutputs() { $("outmenu").hidden = true; outFor = null; }
+  async function openOutputs(anchor, j) {
+    const m = $("outmenu");
+    if (outFor === anchor && !m.hidden) return closeOutputs();
+    hideHover();
+    outFor = anchor;
+    m.replaceChildren(el("div", { class: "om-wait", text: "Getiriliyor…" }));
+    m.hidden = false;
+    place(m, anchor);
+    let items = [];
+    try { items = (await api("GET", `/v1/jobs/${encodeURIComponent(j.intent_id)}/outputs`)).items || []; }
+    catch (e) { m.replaceChildren(el("div", { class: "om-wait", text: e.message })); return; }
+    if (outFor !== anchor) return;
+    if (!items.length) { m.replaceChildren(el("div", { class: "om-wait", text: "Henüz bir şey yok." })); return; }
+    m.replaceChildren(...items.map((x) => {
+      const row = el("a", { class: "om-row", role: "menuitem", href: x.href || "/is/" + j.intent_id }, [
+        outIcon(x.kind), el("span", { class: "om-t", text: x.title }), x.sub ? el("span", { class: "om-s", text: x.sub }) : null]);
+      row.addEventListener("click", (ev) => {
+        if (x.href) { closeOutputs(); return; } // ilan sayfası: normal bağlantı
+        ev.preventDefault(); closeOutputs();
+        const then = () => { if (x.kind === "quote") showQuotes(j.intent_id); else boardOpen("pano"); };
+        if (current === j.intent_id) then(); else { go("/is/" + j.intent_id); setTimeout(then, 700); }
+      });
+      return row;
+    }));
+    place(m, anchor);
+  }
+  function place(m, anchor) {
+    const r = anchor.getBoundingClientRect();
+    const w = m.offsetWidth, h = m.offsetHeight;
+    let x = r.right - w, y = r.bottom + 6;
+    if (y + h > innerHeight - 8) y = Math.max(8, r.top - h - 6);
+    x = Math.max(8, Math.min(x, innerWidth - w - 8));
+    m.style.left = x + "px"; m.style.top = y + "px";
+  }
+
   function roleChip(role) {
     const dot = el("span", { class: "rdot" });
     dot.style.background = accentFor(role);
@@ -235,7 +296,7 @@
       ...list.map((j) => {
         const st = jobState(j);
         const a = el("a", { class: "jref", href: "/is/" + j.intent_id }, [
-          el("span", { class: "jr-ic", "aria-hidden": "true", text: "↳" }), el("span", { class: "jr-t", text: j.title }), statePill(st)]);
+          el("span", { class: "jr-ic", "aria-hidden": "true", text: "↳" }), el("span", { class: "jr-t", text: j.title }), outBadge(j), statePill(st)]);
         hoverable(a, j);
         return a;
       }));
@@ -253,13 +314,13 @@
   }
   function hideHover() { $("hovercard").hidden = true; hcFor = null; }
   function showHover(anchor, j) {
-    if (matchMedia("(hover: none)").matches) return;
+    if (matchMedia("(hover: none)").matches || !$("outmenu").hidden) return;
     const st = jobState(j);
     const hc = $("hovercard");
     hc.replaceChildren(
       el("div", { class: "hc-top" }, [stateIcon(st), el("b", { class: "hc-t", text: j.title }), statePill(st)]),
       el("p", { class: "hc-s", text: j.status || "" }),
-      el("div", { class: "hc-foot" }, [roleChip(j.role), el("span", { class: "muted small", text: ago(j.updated_at) }),
+      el("div", { class: "hc-foot" }, [roleChip(j.role), outBadge(j), el("span", { class: "muted small", text: ago(j.updated_at) }),
         el("a", { class: "btn hc-go", href: "/is/" + j.intent_id, text: "İşi aç" })]),
     );
     hc.hidden = false;
@@ -1639,6 +1700,7 @@
     $("jb-role").textContent = d.role || "Kişisel";
     $("jb-role").hidden = !d.role;
     $("jb-title").textContent = d.title;
+    $("jb-out").replaceChildren(...[outBadge(d)].filter(Boolean));
     const st = jobState(d);
     $("jb-live-t").textContent = st.label;
     $("jb-live").className = "jb-live " + st.cls;
@@ -2861,6 +2923,8 @@
   $("board-peek").addEventListener("click", () => boardOpen("pano"));
   document.querySelectorAll(".btab").forEach((b) => b.addEventListener("click", () => { setTab(b.dataset.tab); boardSync(); }));
   $("jobs-q").addEventListener("input", paintJobsPanel);
+  document.addEventListener("click", (ev) => { if (!$("outmenu").hidden && !ev.target.closest("#outmenu, .obadge")) closeOutputs(); });
+  document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") { closeOutputs(); hideHover(); } });
   $("rail-search").addEventListener("click", () => { railOpen(false); boardOpen("jobs"); $("jobs-q").focus(); });
   $("hovercard").addEventListener("mouseenter", () => clearTimeout(hcTimer));
   $("hovercard").addEventListener("mouseleave", () => { hcTimer = setTimeout(hideHover, 160); });

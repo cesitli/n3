@@ -39,7 +39,9 @@ _COUNTS = """
   (SELECT count(*) FROM core.events e
     WHERE e.owner_id = i.owner_id AND e.intent_id = i.id AND e.kind = 'quote_submitted') AS quotes,
   (SELECT count(*) FROM core.events e
-    WHERE e.owner_id = i.owner_id AND e.intent_id = i.id AND e.kind = 'booking_requested') AS booking_requests
+    WHERE e.owner_id = i.owner_id AND e.intent_id = i.id AND e.kind = 'booking_requested') AS booking_requests,
+  (SELECT count(*) FROM core.events e
+    WHERE e.owner_id = i.owner_id AND e.intent_id = i.id AND e.kind = 'interest_received') AS interests
 """
 
 _ROLE = """
@@ -200,7 +202,9 @@ def _summary_row(r: dict) -> dict:
             "links": links, "quotes": quotes, "updated_at": r["updated_at"].isoformat(),
             "role": display(r.get("role_name"), r.get("role_label")), "when": cons.get("when"),
             "matrix": cons.get("matrix") or {},
-            "has_card": bool(cons.get("current_card_id")), "archived": bool(r.get("archived"))}
+            "has_card": bool(cons.get("current_card_id")), "archived": bool(r.get("archived")),
+            # Isin urettikleri (teklif, baglanti, ilan, ilgilenen): rozet sayisi; ayrinti /v1/jobs/{id}/outputs
+            "outputs": quotes + links + int(r.get("interests") or 0) + (1 if cons.get("listing_id") else 0)}
 
 
 def _draft_params() -> dict:

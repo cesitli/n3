@@ -24,6 +24,7 @@ from app.agent.match import (
     set_visibility,
 )
 from app.agent.memory import decide as decide_memory
+from app.agent.outputs import job_outputs
 from app.agent.panel import forget, panel
 from app.agent.roles import set_role
 from app.agent.split import consent_and_create
@@ -267,6 +268,16 @@ async def job_chat(intent_id: UUID, me: Me) -> dict:
     try:
         async with owner_tx(me.owner_id) as conn:
             return {"items": await job_timeline(conn, me.owner_id, intent_id)}
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.get("/v1/jobs/{intent_id}/outputs")
+async def job_outs(intent_id: UUID, me: Me) -> dict:
+    """Isin urettikleri: teklifler, baglantilar, ilan, ilgilenenler (rozet listesi)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return {"items": await job_outputs(conn, me.owner_id, intent_id)}
     except FlowError as e:
         raise _flow_error(e) from e
 

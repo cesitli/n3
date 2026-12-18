@@ -635,3 +635,17 @@ body.has-jobs .home .hero, body.has-jobs .home .lead { display: none; }
   .hovercard { display: none !important; }
 }
 @media (prefers-reduced-motion: reduce) { .sicon.run { animation: none; } }
+
+/* "+N" rozeti ve işin ürettikleri listesi */
+.obadge { cursor: pointer; color: var(--ink); background: var(--card); }
+.obadge:hover, .obadge:focus-visible { border-color: var(--line2); background: var(--soft); }
+.jb-out { flex: none; display: inline-flex; }
+.jref .obadge { flex: none; }
+.outmenu { position: fixed; z-index: 70; width: 440px; max-width: calc(100vw - 16px); max-height: 60vh; overflow-y: auto; background: var(--card);
+  border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 10px 30px rgba(31, 30, 27, .14); padding: 6px; }
+.om-row { display: flex; align-items: center; gap: 12px; padding: 9px 12px; border-radius: 9px; color: var(--ink); text-decoration: none; font-size: 15px; }
+.om-row:hover, .om-row:focus-visible { background: var(--soft); }
+.om-row svg { color: var(--muted); flex: none; }
+.om-t { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.om-s { color: var(--muted); font-size: 13px; flex: none; }
+.om-wait { padding: 12px; color: var(--muted); font-size: 14px; }
