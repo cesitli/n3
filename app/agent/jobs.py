@@ -168,7 +168,7 @@ def plan_steps(phase: str | None, links: int, quotes: int, route: str, *, listed
     out = [{"label": label, "status": "done" if done else ("now" if now else "next")}
            for label, done, now in steps]
     if quotes:
-        out[-1]["label"] = f"{quotes} teklif geldi, karşılaştır"
+        out[-1]["label"] = f"{quotes} teklif geldi, önerimi onayla"
     elif interests:
         out[-1]["label"] = f"{interests} kişi ilgilendi, değerlendir"
     return out

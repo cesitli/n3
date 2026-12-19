@@ -308,6 +308,17 @@ input[type=range] { width: 100%; accent-color: var(--brand); }
 .quote { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; }
 .quote .p { font-weight: 700; font-size: 18px; text-align: right; }
 .quote .w, .quote .t { color: var(--muted); font-size: 14px; }
+.quote.rec { border-color: var(--brand); }
+.tag.rec { background: var(--chip); color: var(--brand); }
+.rec-head { border: 2px solid var(--brand); border-radius: 12px; padding: 12px; display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; align-items: baseline; }
+.rec-head b { font-size: 17px; }
+.rec-head .p { font-weight: 700; font-size: 20px; text-align: right; }
+.rec-head .w { color: var(--muted); font-size: 14px; }
+.rec-head .tag { justify-self: end; margin-left: 0; }
+.rec-why { margin: 8px 2px 4px; font-size: 14px; line-height: 1.45; }
+.rec-all { margin-top: 6px; }
+.rec-all > summary { cursor: pointer; color: var(--brand); font-size: 14px; padding: 6px 2px; }
+.rec-all[open] > summary { margin-bottom: 6px; }
 .quote.pick { cursor: pointer; }
 .quote.pick:has(input:checked) { border-color: var(--accent, #2a6); box-shadow: 0 0 0 1px var(--accent, #2a6); }
 .contacts { display: flex; flex-direction: column; gap: 8px; }

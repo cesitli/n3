@@ -1451,7 +1451,17 @@
       $("add-form").hidden = true;
       now.append(await planGather(d));
     } else if (d.phase === "awaiting_quotes") {
-      now.append(traceLine(d.quotes ? `${d.quotes} teklif geldi, yanda açtım` : "Teklifleri bekliyorum; gelince yanda açarım", true));
+      now.append(traceLine(d.quotes ? (d.quotes > 1 ? `${d.quotes} teklif geldi; birini öneriyorum` : "Bir teklif geldi") : "Teklifleri bekliyorum; gelince burada öneririm", true));
+      if (d.quotes) {
+        // Vekil önerir, kullanıcı onaylar: öneri sohbetin içinde, tablo "Hepsini göster" altında
+        const slot = el("div", {}, [working("Teklifleri tartıyorum…")]);
+        now.append(slot);
+        api("GET", `/v1/intents/${encodeURIComponent(id)}/quotes`).then((r) => {
+          if (id !== current) return;
+          const ok = (r.card.components || []).some((c) => c.type === "comparison");
+          slot.replaceChildren(ok ? render(r.card, { onAction: closeWith, escapes: false }) : el("span"));
+        }).catch((e) => slot.replaceChildren(say(e.message, "err")));
+      }
       if (!$("lv-slot") || !$("lv-slot").dataset.live)
         showStage(d.quotes ? `${d.quotes} teklif geldi` : "Teklifleri bekliyorum", d.quotes ? `${d.quotes} teklif geldi · bakmak için dokun` : "Gerisini ben takip ediyorum", trackPanel(d));
       startPoll(d);
@@ -2036,7 +2046,8 @@
     // üstte durur; rehberden tanıdıklara teklif bağlantısı göndermek isteğe bağlıdır, altta kapalı katlanır.
     // Böylece özet onayından sonra kişi seçimi zorunlu bir adım gibi görünmez.
     const v = m.visibility || {};
-    const lead = !v.blocked && (d.phase === "pick_providers" || d.phase === "awaiting_quotes");
+    // Teklif geldiyse ön planda vekilin önerisi durur; yayın kutusu panoya iner.
+    const lead = !v.blocked && (d.phase === "pick_providers" || (d.phase === "awaiting_quotes" && !d.quotes));
     if (lead) {
       const now = $("now");
       const rest = [...now.childNodes].filter((n) => !n.classList || !n.classList.contains("lv-lead"));
@@ -2409,7 +2420,7 @@
       ]),
     ]);
     const acts = el("div", { class: "actions" });
-    if (d.quotes) acts.append(el("button", { type: "button", class: "btn primary", text: "Teklifleri karşılaştır", onclick: () => showQuotes(d.intent_id) }));
+    if (d.quotes) acts.append(el("button", { type: "button", class: "btn primary", text: "Hepsini yan yana gör", onclick: () => showQuotes(d.intent_id) }));
     else acts.append(el("button", { type: "button", class: "btn", text: "Şimdi kontrol et", onclick: () => refresh() }));
     box.append(acts);
     return box;

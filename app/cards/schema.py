@@ -185,7 +185,8 @@ class ContactPick(_Base):
 class Comparison(_Base):
     type: Literal["comparison"]
     quotes: list[dict[str, Any]] = []  # cekirdekten gelir
-    highlight: Annotated[str, Field(max_length=40)] | None = None
+    highlight: Annotated[str, Field(max_length=40)] | None = None  # vekilin onerisi (cekirdek kurali)
+    reason: Annotated[str, Field(max_length=200)] | None = None  # onerinin gerekcesi; tekliflerin kendi verisinden
 
 
 class Confirm(_Base):

@@ -48,6 +48,9 @@ async def test_pick_quote_closes_job_with_result(client):
     assert comp["required"] is True and card["actions"][0]["kind"] == "confirm"
     assert any(c["id"] == "ack" for c in card["components"])  # dogrulanmamis teklif: uyari onayi
     qid = comp["quotes"][0]["id"]
+    # vekil tek oneriyle gelir: cekirdek kurali, gerekce teklifin kendi verisinden; son soz kullanicida
+    assert comp["highlight"] == qid and comp["reason"].startswith("Şimdilik tek teklif bu: 1.500 TL")
+    assert card["actions"][0]["label"] == "Ahmet Usta ile devam"
 
     # uyari onaylanmadan dogrulanmamis teklif secilemez (Anayasa 14.4); kart yanmaz
     r = await cl.post("/v1/cards/answer", json={"card_id": card["card_id"], "action": "confirm",

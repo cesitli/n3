@@ -97,7 +97,7 @@ def outcome_card(intent_id: UUID, role_scope: str, types: list[dict], *, has_quo
     comps: list[dict] = []
     if has_quotes:
         comps.append({"type": "info", "id": "hint", "label": "Teklif seçtiysen",
-                      "text": "Gelen bir teklifi seçtiysen teklifleri karşılaştır ekranından seç; tutar ve esnaf oradan kaydedilir."})
+                      "text": "Gelen bir teklifle devam ettiysen teklif ekranından seç; tutar ve esnaf oradan kaydedilir."})
     comps.append({"type": "single_select", "id": "outcome", "label": "Bu iş ne oldu?", "required": True,
                   "allow_other": False, "options": opts})
     return core_cards._env(
