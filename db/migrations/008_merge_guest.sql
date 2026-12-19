@@ -126,7 +126,7 @@ REVOKE ALL ON FUNCTION core.merge_guest(uuid, uuid) FROM PUBLIC;   -- uygulama d
 
 -- link_phone: 'switched' yolunda p_merge=true ise misafirin işleri de taşınır.
 DROP FUNCTION IF EXISTS core.link_phone(bytea, boolean, bytea, interval);
-CREATE FUNCTION core.link_phone(p_hmac bytea, p_switch boolean DEFAULT false,
+CREATE OR REPLACE FUNCTION core.link_phone(p_hmac bytea, p_switch boolean DEFAULT false,
                                 p_token_hash bytea DEFAULT NULL,
                                 p_ttl interval DEFAULT interval '180 days',
                                 p_merge boolean DEFAULT false)

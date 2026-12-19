@@ -147,7 +147,7 @@ async def verify(owner_id: UUID, code: str) -> dict:
             await conn.execute("UPDATE core.auth_tokens SET used_at = now(), attempts = attempts + 1 WHERE id = %s",
                                (row["id"],))
             try:
-                cur = await conn.execute("SELECT o_status FROM core.link_phone(%s, false, NULL, %s)",
+                cur = await conn.execute("SELECT o_status FROM core.link_phone(%s, false, NULL::bytea, %s)",
                                          (bytes.fromhex(ph), timedelta(days=s.verified_session_days)))
             except psycopg.errors.UniqueViolation:
                 raise PhoneError("Hesabında başka bir doğrulanmış numara var.", 409) from None

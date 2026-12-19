@@ -99,5 +99,14 @@ END $$;
 REVOKE ALL ON FUNCTION core.link_phone(bytea, boolean, bytea, interval) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION core.link_phone(bytea, boolean, bytea, interval) TO n3_app;
 
+-- 008 yüklüyse (5 parametreli link_phone) bu dosya yeniden çalıştırıldığında 4 parametreli eski sürüm
+-- geri gelmesin: ikisi birlikte dururken uygulamanın çağrısı belirsiz olur ("function is not unique").
+DO $$
+BEGIN
+  IF to_regprocedure('core.link_phone(bytea, boolean, bytea, interval, boolean)') IS NOT NULL THEN
+    DROP FUNCTION core.link_phone(bytea, boolean, bytea, interval);
+  END IF;
+END $$;
+
 RESET ROLE;
 COMMIT;
