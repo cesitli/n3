@@ -33,7 +33,7 @@ from app.agent.match import match_view
 from app.agent.outputs import job_outputs
 from app.agent.timeline import job_timeline
 from app.cards.schema import _check_text
-from app.llm.client import call_json, get_provider
+from app.llm.client import BudgetExceeded, call_json, get_provider
 from app.llm.redact import redact
 
 log = logging.getLogger(__name__)
@@ -487,9 +487,12 @@ async def compose(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, *, fre
     screen = None
     sensitive = ctx.pop("_sensitive")
     if not sensitive and get_provider().tier > 0:
-        data, _err = await call_json(conn, owner_id=owner_id, intent_id=intent_id, purpose="screen",
-                                     prompt_version=PROMPT_VERSION, system=SYSTEM,
-                                     user=json.dumps(ctx, ensure_ascii=False, default=str))
+        try:
+            data, _err = await call_json(conn, owner_id=owner_id, intent_id=intent_id, purpose="screen",
+                                         prompt_version=PROMPT_VERSION, system=SYSTEM,
+                                         user=json.dumps(ctx, ensure_ascii=False, default=str))
+        except BudgetExceeded:
+            data = None   # ekran istege bagli: tavan dolunca kural tabanli ekran, kullaniciya hata yok
         if data is not None:
             screen = finalize(data, ctx, by="model")
     if screen is None:

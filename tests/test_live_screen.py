@@ -177,3 +177,30 @@ async def test_two_jobs_in_one_sentence_are_split(client):
     await cl.post("/v1/cards/answer", json={"card_id": card["card_id"], "answers": {
         "urgency": {"value": "today"}, "area": {"value": {"area_id": "Samsun", "district": "Atakum", "radius": 10}}}})
     assert len((await cl.get("/v1/jobs")).json()["jobs"]) == 2
+
+
+@db
+async def test_screen_builds_do_not_use_user_quota(client, monkeypatch):
+    """Ekran kurma arka plan cagrisidir: kullanicinin gunluk sinirindan sayilmaz; kendi tavani dolunca
+    kullaniciya hata degil kural tabanli ekran doner."""
+    cl = client
+    monkeypatch.setenv("N3_GUEST_DAILY_LLM_CALLS", "10")
+    monkeypatch.setenv("N3_BACKGROUND_DAILY_LLM_CALLS", "1")
+    from app.config import get_settings
+    get_settings.cache_clear()
+    from app.llm import client as llm
+    stub = _Stub()
+    llm.set_provider(stub)
+    await _guest(cl)
+    r = await cl.post("/v1/chat", json={"message": "Kombim arızalı, usta lazım"})
+    assert r.status_code == 200, r.text
+    intent_id = r.json()["intent_id"]
+    used = (await cl.get("/v1/me")).json()["usage"]["used"]
+
+    r = await cl.post(f"/v1/jobs/{intent_id}/screen", json={})
+    assert r.status_code == 200 and r.json()["by"] == "model"
+    r = await cl.post(f"/v1/jobs/{intent_id}/screen", json={"fresh": True})   # tavan doldu
+    assert r.status_code == 200, r.text
+    assert r.json()["by"] == "rules" and stub.calls == 1
+    # ekran cagrisi kullanim sayacini artirmaz
+    assert (await cl.get("/v1/me")).json()["usage"]["used"] == used

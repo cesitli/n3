@@ -104,11 +104,9 @@ async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
             for m in await cur.fetchall()
         ]
 
-    cur = await conn.execute(
-        "SELECT count(*) AS n FROM core.llm_calls WHERE owner_id = %s AND created_at > now() - interval '1 day'",
-        (owner_id,),
-    )
-    used = int((await cur.fetchone())["n"])
+    from app.llm.client import user_calls_today
+
+    used = await user_calls_today(conn, owner_id)
     work = {**await _bookings(conn, owner_id), **await _orders(conn, owner_id)}
     await _reviewable(conn, owner_id, work)
 
