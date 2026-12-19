@@ -430,7 +430,7 @@
     $("board-body").replaceChildren();
     $("board-info").replaceChildren();
     $("board-title").textContent = "";
-    document.body.classList.remove("has-board", "board-full");
+    document.body.classList.remove("has-board", "board-full", "stage-wide");
     if (boardTab !== "jobs") setTab("jobs");
     boardSync();
   }
@@ -470,6 +470,51 @@
       if (!isPhone() && boardOff) { boardOff = false; }
     }
     boardSync();
+  }
+
+  /* Sahne yuvası: panonun en üstü. Canlı ekran (ya da yedeği) burayı değiştirir; altındaki araçlar kalır. */
+  function showStage(title, peek, node, live) {
+    const fresh = $("board-body").childElementCount === 0;
+    let slot = $("lv-slot");
+    if (!slot) { slot = el("div", { id: "lv-slot", class: "lv-slot" }); $("board-body").prepend(slot); }
+    slot.replaceChildren(node);
+    if (live) slot.dataset.live = "1"; else delete slot.dataset.live;
+    $("board-title").textContent = title;
+    $("board-peek-t").textContent = peek || title;
+    if (fresh) {
+      setTab("pano");
+      if (!isPhone() && boardOff) { boardOff = false; }
+    }
+    boardSync();
+  }
+
+  /* Canlı ekran: model işin o anki ekranını kurar (yerleşim + parçalar), çekirdek denetler.
+   * Sohbet içi parçalar akışa, sahne yana ya da geniş alana düşer. Durum değişmedikçe sunucu kayıtlı ekranı verir. */
+  let liveSeq = 0;
+  async function liveScreen(d) {
+    const id = d.intent_id, seq = ++liveSeq;
+    const sk = N3Live.skeleton();
+    $("thread").append(sk);
+    let s = null;
+    try { s = await api("POST", `/v1/jobs/${encodeURIComponent(id)}/screen`, {}); } catch (_) { /* ekran isteğe bağlı */ }
+    sk.remove();
+    if (!s || id !== current || seq !== liveSeq) return;
+    const ctx = {
+      say: (text) => { if (!text) return; $("add-input").value = text; addInfo(); },
+      tool: () => {
+        const f = document.querySelector(".lv-tools");
+        if (!f) return;
+        f.open = true; boardOpen("pano"); f.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      },
+    };
+    const inl = N3Live.inline(s, ctx);
+    if (inl) {
+      const plan = $("thread").querySelector(".plancard");
+      plan ? $("thread").insertBefore(inl, plan) : $("thread").append(inl);
+    }
+    const st = N3Live.stage(s, ctx);
+    if (st) showStage(s.stage.title, s.stage.sub || s.stage.title, st, true);
+    document.body.classList.toggle("stage-wide", !!st && s.layout === "full");
   }
 
   /* Adresler yol tabanlı: /is/<id> (iş veya yayındaki kayıt), /panelim, /. Eski #is-<id> adresleri çevrilir. */
@@ -899,6 +944,7 @@
     paintJobCard(d);
     const card = (turn && turn.card) || d.card;
     paintThread((tl && tl.items) || [], d, card, turn);
+    if (d.route !== "offer_booking") liveScreen(d);
     $("add-form").hidden = false;
     $("add-input").placeholder = d.phase === "collect" ? "Vekiline yaz: bir şey ekle ya da düzelt…" : "Vekiline yaz…";
     const now = $("now");
@@ -925,7 +971,8 @@
       now.append(render(card, { onAction }));
     } else if (d.phase === "awaiting_quotes") {
       now.append(traceLine(d.quotes ? `${d.quotes} teklif geldi, yanda açtım` : "Teklifleri bekliyorum; gelince yanda açarım", true));
-      boardShow(d.quotes ? `${d.quotes} teklif geldi` : "Teklifleri bekliyorum", d.quotes ? `${d.quotes} teklif geldi · bakmak için dokun` : "Gerisini ben takip ediyorum", [trackPanel(d)]);
+      if (!$("lv-slot") || !$("lv-slot").dataset.live)
+        showStage(d.quotes ? `${d.quotes} teklif geldi` : "Teklifleri bekliyorum", d.quotes ? `${d.quotes} teklif geldi · bakmak için dokun` : "Gerisini ben takip ediyorum", trackPanel(d));
       startPoll(d);
     }
     if (d.phase === "pick_providers" || d.phase === "awaiting_quotes") loadMatch(d);
@@ -1456,10 +1503,13 @@
   async function loadMatch(d) {
     const id = d.intent_id;
     const slot = el("div", { class: "match" }, [working("Platformda uygun kişilere bakıyorum…")]);
-    // Platform önerileri sağ panoda; rehber (isteğe bağlı) ortadaki kartta kalır
+    // Kişiler, ilgi ve görünürlük işlemleri: canlı ekranın altında katlanır bir bölüm (ekranı model kurar)
     const pick = d.phase === "pick_providers";
-    boardShow(pick ? "Kimlere soralım" : $("board-title").textContent || "Canlı iş panosu",
-      pick ? "Platformda uygun kişiler · bakmak için dokun" : $("board-peek-t").textContent, [slot], { replace: pick });
+    document.querySelectorAll(".lv-tools").forEach((x) => x.remove());
+    const fold = el("details", { class: "lv-tools", open: pick && !$("lv-slot") }, [
+      el("summary", { text: "Kişiler, ilgi ve görünürlük" }), slot]);
+    boardShow($("board-title").textContent || (pick ? "Kimlere soralım" : "Canlı iş panosu"),
+      $("board-peek-t").textContent || "Platformda uygun kişiler · bakmak için dokun", [fold], { replace: false });
     let m;
     try { m = await api("GET", `/v1/jobs/${encodeURIComponent(id)}/match`); }
     catch (e) {
@@ -1470,47 +1520,6 @@
     if (id !== current) return;
     slot.replaceChildren(...[interestsBox(m.interests), bookingPagesBox(m.booking_pages, id), suggestBox(m.suggestions, id, m.local, m.booking_pages),
       visibilityBox(m.visibility, d)].filter(Boolean));
-    const ip = inlinePick(m, d);
-    if (ip) $("now").prepend(ip);
-  }
-
-  /* Panodaki seçimler sohbette de: öneriye dokun, ayrıntısı ve "İlgileniyorum" burada açılır */
-  function inlinePick(m, d) {
-    const list = (m.suggestions || []).filter((x) => !x.interested).slice(0, 6);
-    const pub = m.visibility && !m.visibility.on && !m.visibility.blocked;
-    if (!list.length && !pub && !d.quotes) return null;
-    const detail = el("div", { class: "ip-detail" });
-    const chipsRow = el("div", { class: "chips" });
-    const pickOne = (btn, node) => {
-      const was = btn.classList.contains("on");
-      chipsRow.querySelectorAll(".chip").forEach((c) => { c.classList.remove("on"); c.setAttribute("aria-pressed", "false"); });
-      detail.replaceChildren();
-      if (was) return;
-      btn.classList.add("on"); btn.setAttribute("aria-pressed", "true");
-      detail.append(node());
-    };
-    for (const x of list) {
-      const b = el("button", { type: "button", class: "chip", "aria-pressed": "false", text: x.title });
-      b.addEventListener("click", () => {
-        if (x.booking || x.business) { go(`/is/${x.listing_id}?talep=${d.intent_id}`); return; }
-        pickOne(b, () => {
-          const box = el("div", { class: "sugg" }, [
-            el("span", { class: "rhead" }, [el("b", { text: x.title }), el("span", { class: "tag", text: x.side === "supply" ? "Sunuyor" : "Arıyor" })]),
-            el("span", { class: "muted small", text: [x.role_label, x.age_days ? x.age_days + " gün önce" : "bugün"].filter(Boolean).join(" · ") }),
-            fieldList(x.fields)]);
-          box.append(interestForm(x, d.intent_id, box));
-          return box;
-        });
-      });
-      chipsRow.append(b);
-    }
-    if (d.quotes) chipsRow.append(el("button", { type: "button", class: "chip", text: "Teklifleri karşılaştır", onclick: () => showQuotes(d.intent_id) }));
-    if (pub) chipsRow.append(el("button", { type: "button", class: "chip", text: "İlan olarak yayınla", onclick: (ev) => {
-      pickOne(ev.currentTarget, () => visibilityBox(m.visibility, d));
-    } }));
-    const say1 = list.length ? `Platformda bu işle ilgili ${list.length} kayıt var. Birine dokun, ayrıntısı burada açılsın.`
-      : d.quotes ? "Teklifler hazır. İstersen yan yana koyayım." : "İstersen bu işi ilan olarak da yayınlayabilirim.";
-    return el("div", { class: "inline-pick" }, [el("div", { class: "msg ai", text: say1 }), chipsRow, detail]);
   }
 
   function fieldList(fields) {
