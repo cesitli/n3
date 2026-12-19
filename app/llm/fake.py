@@ -114,7 +114,10 @@ def _type_build(ctx: dict) -> dict:
     words = [w for w in words if w.lower() not in _STOP][:2]
     label = " ".join(words).capitalize() or "Yeni tür"
     return {"label": label, "parent": None, "words": [label.lower()], "overture": [],
-            "offerings": [{"name": f"{label} hizmeti", "minutes": 60}] if ctx.get("isletme") else []}
+            "offerings": [{"name": f"{label} hizmeti", "minutes": 60}] if ctx.get("isletme") else [],
+            "fields": [{"id": "marka", "label": "Marka", "type": "text"},
+                       {"id": "durum", "label": "Durumu", "type": "choice", "options": ["Sıfır", "İkinci el"]}]
+            if ctx.get("kalem") else [], "goods": bool(ctx.get("kalem"))}
 
 
 class FakeProvider:

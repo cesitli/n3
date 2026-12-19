@@ -41,6 +41,15 @@ class _Offer(BaseModel):
     minutes: int = 30
 
 
+class _FieldOut(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    id: str = ""
+    label: str = ""
+    type: str = "text"
+    unit: str | None = None
+    options: list = []
+
+
 class TypeOut(BaseModel):
     model_config = ConfigDict(extra="ignore")
     label: Annotated[str, Field(min_length=2, max_length=40)]
@@ -48,6 +57,8 @@ class TypeOut(BaseModel):
     words: Annotated[list[Annotated[str, Field(max_length=40)]], Field(max_length=12)] = []
     overture: Annotated[list[str], Field(max_length=6)] = []
     offerings: Annotated[list[_Offer], Field(max_length=12)] = []
+    fields: Annotated[list[_FieldOut], Field(max_length=20)] = []   # kalem alanlari (yalniz kalem=true, 045)
+    goods: bool = False          # alinip satilan / kiralanan bir sey (hizmet degil)
     sensitive: bool = False
 
 
@@ -81,11 +92,11 @@ async def use(conn: AsyncConnection, key: str) -> None:
         log.info("tur kullanimi kaydedilmedi (%s): %s", key, e)
 
 
-def _context(text: str, hint: str | None, route: str | None, business: bool) -> dict:
+def _context(text: str, hint: str | None, route: str | None, business: bool, item: bool = False) -> dict:
     cur = catalog.current()
     types = sorted(cur.types.values(), key=lambda t: (len(t.parents) > 0, t.key))[:MAX_CONTEXT_TYPES]
     return {
-        "cumle": redact(text)[:300], "ipucu": hint, "yol": route, "isletme": business,
+        "cumle": redact(text)[:300], "ipucu": hint, "yol": route, "isletme": business, "kalem": item,
         "kategoriler": [{"key": t.key, "label": t.label} for t in types],
         "overture": [{"key": c, "label": cur.cat_labels.get(c, c.replace("_", " "))}
                      for c in sorted(cur.all_categories)],
@@ -101,7 +112,32 @@ def routes_for(route: str | None) -> list[str] | None:
     return [r for r in actions.typed_routes() if r not in catalog.SERVICE_ROUTES][:8]
 
 
-def attrs_from(out: TypeOut, *, hint: str | None, business: bool) -> dict | None:
+def fields_from(out: TypeOut) -> list[dict]:
+    """Modelin onerdigi kalem alanlari, cekirdek kuraliyla (catalog.field_of; veritabaninda
+    core.type_fields_check). Gecersiz, yinelenen ya da ozel nitelikli alan atilir; fiyat alani olmaz
+    (fiyati yalniz isletme yazar, kalemin kendi fiyat kutusunda)."""
+    out_f, seen = [], set()
+    for f in out.fields:
+        fid = (catalog.slug(f.id) or catalog.slug(f.label))[:30].rstrip("_")
+        label = " ".join(str(f.label).split())
+        if not fid or fid in seen or not catalog.FIELD_ID_RE.match(fid) or has_sensitive(label):
+            continue
+        if "fiyat" in fold(label) or "ucret" in fold(label):
+            continue
+        opts = [o for o in f.options if isinstance(o, str) and not has_sensitive(o)]
+        try:
+            _check_text(label)
+            fd = catalog.field_of({"id": fid, "label": label, "type": f.type, "unit": f.unit, "options": opts})
+        except (ValueError, TypeError):
+            continue
+        seen.add(fid)
+        out_f.append(fd.to_dict())
+        if len(out_f) >= catalog.MAX_FIELDS:
+            break
+    return out_f
+
+
+def attrs_from(out: TypeOut, *, hint: str | None, business: bool, item: bool = False) -> dict | None:
     """Model ciktisini cekirdek kurallarina gore suzer. Gecersizse None."""
     if out.sensitive:
         return None
@@ -134,13 +170,20 @@ def attrs_from(out: TypeOut, *, hint: str | None, business: bool) -> dict | None
     if offers:
         a["offerings"] = offers[:12]
         a["capabilities"] = ["booking"]
+    if item:
+        if fields := fields_from(out):
+            a["fields"] = fields
+        a["item_words"] = words[:8]
+        if out.goods and (rs := routes_for("create_listing")):
+            a["routes"] = rs   # urun: alinir, satilir, kiralanir (islem sozlugunden)
     return a
 
 
 async def build_type(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | None, text: str, *,
                      hint: str | None = None, route: str | None = None,
-                     business: bool = False) -> catalog.Type | None:
-    """Uyan turu bulur ya da modelle kurar. Kurulamazsa None (akis turusuz devam eder)."""
+                     business: bool = False, item: bool = False) -> catalog.Type | None:
+    """Uyan turu bulur ya da modelle kurar. Kurulamazsa None (akis turusuz devam eder).
+    item=True: isletme sayfasindaki bir kalemin turu (045); model turun kalem alanlarini da onerir."""
     if has_sensitive(text) or (hint and has_sensitive(hint)):
         return None
     def fits(t: catalog.Type) -> bool:
@@ -153,7 +196,7 @@ async def build_type(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | No
     try:
         data, err = await call_json(conn, owner_id=owner_id, intent_id=intent_id, purpose="type_build",
                                     prompt_version=prompts.TYPE_VERSION, system=prompts.TYPE_SYSTEM,
-                                    user=json.dumps(_context(text, hint, route, business), ensure_ascii=False))
+                                    user=json.dumps(_context(text, hint, route, business, item), ensure_ascii=False))
     except BudgetExceeded:
         return None
     if not data:
@@ -163,7 +206,7 @@ async def build_type(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | No
         out = TypeOut.model_validate(data)
     except ValidationError:
         return None
-    attrs = attrs_from(out, hint=hint, business=business)
+    attrs = attrs_from(out, hint=hint, business=business, item=item)
     key = catalog.slug(attrs["label"]) if attrs else ""
     if not attrs or not key:
         return None

@@ -1424,6 +1424,20 @@ async def booking_seo(intent_id: UUID, body: SeoSuggestIn, me: Me) -> dict:
         raise _flow_error(e) from e
 
 
+class ItemKindIn(_In):
+    name: Annotated[str, Field(min_length=2, max_length=40)]
+
+
+@router.post("/v1/jobs/{intent_id}/booking/kind")
+async def booking_item_kind(intent_id: UUID, body: ItemKindIn, me: Me) -> dict:
+    """Sayfadaki bir kalemin turu ve alanlari (045): katalogdan, yoksa model kurar. Hicbir kalem yazilmaz."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await booking.item_kind(conn, me.owner_id, intent_id, body.name)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
 @router.post("/v1/jobs/{intent_id}/booking/off")
 async def booking_off(intent_id: UUID, me: Me) -> dict:
     try:

@@ -37,7 +37,7 @@ from app.agent.roles import display, resolve_role
 from app.agent.typebuild import build_type
 from app.agent.typebuild import use as use_type
 from app.cards.schema import _check_text
-from app.catalog import KEY_RE, MINUTES, OTHER_TYPE, local_trade
+from app.catalog import KEY_RE, MINUTES, OTHER_TYPE, fields_for, kind_for, local_trade
 from app.catalog import current as current_catalog
 from app.catalog import fetch as fetch_type
 from app.catalog import get as get_type
@@ -59,6 +59,8 @@ CAPABILITIES = modules.page_keys()   # sayfa yetenekleri modul kaydindan (app/mo
 DELIVERY = ("pickup", "delivery", "cargo")   # gelip alma, adrese teslim, kargo
 MAX_STOCK = 100_000
 MAX_RENT_UNITS = 50
+MAX_SPECS = 16          # bir kalemin ozellikleri (turun alanlari + isletmenin kendi ekledikleri)
+MAX_SPEC_VALUES = 12    # cok secimli alanda en cok deger
 RENT_MAX_DAYS = 30
 TERMS = [
     "İşletme sayfan platformda herkese açık olur; bağlantıyı istediğin yerde paylaşabilirsin.",
@@ -161,10 +163,50 @@ class Variant(_M):
         return _check_minutes(v)
 
 
+def _spec_text(v: str, n: int) -> str:
+    v = " ".join(str(v).split())
+    if not 1 <= len(v) <= n:
+        raise ValueError(f"özellik 1-{n} karakter olmalı")
+    _check_text(v)
+    if redact(v) != v:
+        raise ValueError("özellikte telefon veya e-posta olamaz")
+    return v
+
+
+class Spec(_M):
+    """Bir kalemin ozelligi: "Oda sayısı: 3+1", "Beden: S, M, L", "Kilometre: 85000 km". k, kalemin turundeki
+    alanin id'sidir (katalog, 045); k yoksa isletmenin kendi ekledigi alandir. Etiket ve birim kalemde durur:
+    katalog sonradan degisse de sayfa ayni gorunur."""
+    k: Annotated[str | None, Field(pattern=r"^[a-z][a-z0-9_]{0,29}$")] = None
+    label: Annotated[str, Field(min_length=1, max_length=30)]
+    v: str | Annotated[list[str], Field(min_length=1, max_length=MAX_SPEC_VALUES)]
+    unit: Annotated[str | None, Field(max_length=10)] = None
+
+    @field_validator("label")
+    @classmethod
+    def _label(cls, v: str) -> str:
+        return _spec_text(v, 30)
+
+    @field_validator("v")
+    @classmethod
+    def _value(cls, v: str | list[str]) -> str | list[str]:
+        if isinstance(v, list):
+            out = list(dict.fromkeys(_spec_text(x, 30) for x in v))
+            return out
+        return _spec_text(v, 60)
+
+    def text(self) -> str:
+        val = ", ".join(self.v) if isinstance(self.v, list) else self.v
+        return f"{val} {self.unit}" if self.unit else val
+
+
 class Service(_M):
     """Isletmenin sundugu bir hizmet ya da urun. Fiyat birimiyle tutulur (400 TL / adet, 150 TL / m²).
-    Suresi olan (dk) sunulanlar randevuyla alinabilir; fiyati yalniz isletme yazar."""
+    Suresi olan (dk) sunulanlar randevuyla alinabilir; fiyati yalniz isletme yazar. Her kalemin kendi turu
+    (kind: konut, gomlek, otomobil...) olabilir; o turun alanlari (katalog) kalemin ozelliklerini (specs) sorar."""
     name: Annotated[str, Field(min_length=2, max_length=40)]
+    kind: Annotated[str | None, Field(pattern=r"^[a-z][a-z0-9_]{1,39}$")] = None
+    specs: Annotated[list[Spec], Field(max_length=MAX_SPECS)] = []
     minutes: int | None = None
     unit: Literal[UNITS] | None = None  # type: ignore[valid-type]
     price_try: Annotated[int | None, Field(ge=0, le=1_000_000)] = None
@@ -187,6 +229,9 @@ class Service(_M):
         names = [fold(x.name) for x in self.variants]
         if len(set(names)) != len(names):
             raise ValueError(f"{self.name}: aynı seçenek iki kez yazılmış")
+        labels = [fold(x.label) for x in self.specs]
+        if len(set(labels)) != len(labels):
+            raise ValueError(f"{self.name}: aynı özellik iki kez yazılmış")
         return self
 
     def orderable(self) -> list[dict]:
@@ -433,6 +478,8 @@ class Setup(_M):
                 d.pop("variants", None)
             else:
                 d["variants"] = [v.model_dump(exclude_none=True) for v in s.variants]
+            if not d.get("specs"):
+                d.pop("specs", None)
             out.append(d)
         return out
 
@@ -790,8 +837,14 @@ async def owner_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> 
     setup = overlay_stock(setup, live["attributes"] if live else None)
     profile = page_profile(is_role, role_label, bt)
     t = get_type(bt)
+    kinds = {}
+    for k in dict.fromkeys([bt, *[x.get("kind") for x in setup.get("services") or []]]):
+        if k and (info := await kind_info(conn, k)):
+            kinds[k] = info
     return {
         "setup": setup,
+        # kalem turleri (045): bu sayfadaki turlerin alanlari ve secilebilecek turler (katalogdan)
+        "kinds": kinds, "kind_choices": kind_choices(),
         "saved": bool(c.get("booking")),
         "profile": profile,
         # kurulum kisa kart adimlari (modul kaydindan) ve bu tur icin onerilen yetenekler
@@ -836,6 +889,7 @@ async def save(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, setup: Se
     # cikmaz (attributes.unlisted). Model cagrilmaz (tur secimi yalniz katalogdan).
     if setup.business_type != OTHER_TYPE and not await fetch_type(conn, setup.business_type):
         raise FlowError("işletme türü bulunamadı", 422)
+    await check_specs(conn, setup)
     c = dict(r["constraints"] or {})
     cfg = {**setup.config(), "business_name": setup.business_name, "place": setup.place.model_dump(exclude_none=True)}
     c["booking"] = cfg
@@ -889,11 +943,140 @@ async def save(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, setup: Se
         out.update({"published": True, "url": seo.url_for(lid, setup.business_name, attrs), "listing_id": str(lid)})
         if setup.business_type != OTHER_TYPE:
             await use_type(conn, setup.business_type)   # farkli isletmeler kullandikca ortak listeye gecer
+        if not r["role_sensitive"]:
+            await observe_specs(conn, setup)   # kalem degerleri turun secenekleri olarak buyur (010)
     await conn.execute(
         "UPDATE core.intents SET constraints = %s, phase = %s, state = %s WHERE id = %s",
         (Jsonb(c), PHASE_LIVE if out["published"] else PHASE_SETUP,
          "awaiting_external" if out["published"] else "awaiting_user", intent_id))
     return out
+
+
+# ---------------------------------------------------------------------------
+# Kalem turu ve ozellikleri (045): alanlar katalogdan, cevaplar kalemde
+# ---------------------------------------------------------------------------
+_NUM_TR = re.compile(r"^\d{1,3}(?:\.\d{3})+(?:,\d+)?$")   # 1.250 / 12.500,5
+_NUM = re.compile(r"^\d{1,9}(?:[.,]\d{1,3})?$")
+
+
+def _number(v: str) -> str | None:
+    t = v.replace(" ", "")
+    if _NUM_TR.match(t):
+        t = t.replace(".", "").replace(",", ".")
+    elif _NUM.match(t):
+        t = t.replace(",", ".")
+    else:
+        return None
+    return t.rstrip("0").rstrip(".") if "." in t else t
+
+
+def apply_fields(svc: Service, fields: list) -> None:
+    """Kalemin ozelliklerini turun alanlarina gore duzeltir: alan etiketi ve birimi katalogdan, sayi alani
+    sayi, tek secim tek deger. Turde olmayan alan isletmenin kendi alani olur (silinmez)."""
+    by = {f.id: f for f in fields}
+    for sp in svc.specs:
+        f = by.get(sp.k) if sp.k else None
+        if not f:
+            sp.k = None
+            continue
+        sp.label, sp.unit = f.label, f.unit
+        if f.type == "multi":
+            sp.v = sp.v if isinstance(sp.v, list) else [sp.v]
+            continue
+        if isinstance(sp.v, list):
+            if len(sp.v) != 1:
+                raise ValueError(f"{svc.name}: {f.label} için tek değer seç")
+            sp.v = sp.v[0]
+        if f.type == "number":
+            n = _number(sp.v)
+            if n is None:
+                raise ValueError(f"{svc.name}: {f.label} sayı olmalı")
+            sp.v = n
+
+
+async def check_specs(conn: AsyncConnection, setup: Setup) -> None:
+    """Kaydetmeden once: kalemin turu katalogda yoksa tur dusulur (ozellikleri isletmenin kendi alani olur)."""
+    for svc in setup.services:
+        if svc.kind and not await fetch_type(conn, svc.kind):
+            svc.kind = None
+        try:
+            apply_fields(svc, fields_for(svc.kind) if svc.kind else [])
+        except ValueError as e:
+            raise FlowError(str(e), 422) from e
+
+
+async def observe_specs(conn: AsyncConnection, setup: Setup) -> int:
+    """Secimli ve yazili alanlarin degerleri turun gozlemi olur (010): baska isletmeler ayni turde bu
+    degerleri oneri olarak gorur. Sayi alanlari ve isletmenin kendi alanlari yazilmaz. Hata kaydi durdurmaz."""
+    from app.agent import options
+
+    total = 0
+    by_kind: dict[str, list[dict]] = {}
+    for svc in setup.services:
+        if not svc.kind:
+            continue
+        types = {f.id: f.type for f in fields_for(svc.kind)}
+        for sp in svc.specs:
+            if not sp.k or types.get(sp.k) not in ("text", "choice", "multi"):
+                continue
+            for val in sp.v if isinstance(sp.v, list) else [sp.v]:
+                label = options._clean_label(val)
+                if label and (k := options.key(label)):
+                    by_kind.setdefault(svc.kind, []).append({"field": sp.k, "field_label": sp.label, "k": k, "label": label})
+    for kind, obs in by_kind.items():
+        try:
+            async with conn.transaction():
+                cur = await conn.execute("SELECT core.type_observe(%s, %s) AS n", (kind, Jsonb(obs[:options.MAX_OBS])))
+                total += int(((await cur.fetchone()) or {}).get("n") or 0)
+        except errors.Error:
+            continue
+    return total
+
+
+async def kind_info(conn: AsyncConnection, key: str | None) -> dict | None:
+    """Formun bir kalem turu icin bilgisi: ad, alanlar (mirasla) ve kullanimla buyuyen degerler (010)."""
+    t = get_type(key) or (await fetch_type(conn, key) if key else None)
+    fields = fields_for(t.key) if t else []
+    if not t or not fields:
+        return None
+    known: dict[str, list[str]] = {}
+    try:
+        async with conn.transaction():
+            cur = await conn.execute("SELECT field, label FROM core.type_options(%s) WHERE under_field = ''", (t.key,))
+            for row in await cur.fetchall():
+                known.setdefault(row["field"], []).append(row["label"])
+    except errors.Error:
+        pass
+    out = []
+    for f in fields:
+        d = f.to_dict()
+        if f.type != "number" and known.get(f.id):
+            have = {fold(o) for o in f.options}
+            d["known"] = [x for x in known[f.id] if fold(x) not in have][:12]
+        out.append(d)
+    return {"key": t.key, "label": t.label, "fields": out}
+
+
+def kind_choices() -> list[dict]:
+    """Formdaki tur secimi: alani olan ortak turler (katalog verisi; kodda liste yok)."""
+    ts = [t for t in current_catalog().types.values() if t.fields]
+    return sorted(({"key": t.key, "label": t.label[:1].upper() + t.label[1:],
+                    "fields": [f.to_dict() for f in fields_for(t.key)]} for t in ts), key=lambda x: fold(x["label"]))
+
+
+async def item_kind(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, name: str) -> dict:
+    """Kalemin adindan turu: once katalog (model cagrilmaz), yoksa model turu alanlariyla kurar (L1; cekirdek
+    denetler). Ozel nitelikli rol sayfasinda model cagrilmaz. Bulunamazsa kind None: isletme kendi alanini yazar."""
+    r = await _intent(conn, owner_id, intent_id)
+    if r["kind"] != KIND:
+        raise FlowError("bu iş bir işletme sayfası değil", 409)
+    name = " ".join((name or "").split())[:40]
+    if len(name) < 2:
+        raise FlowError("kalemin adını yaz", 422)
+    t = kind_for(name)
+    if t is None and not r["role_sensitive"]:
+        t = await build_type(conn, owner_id, intent_id, name, hint=name, item=True)
+    return {"kind": await kind_info(conn, t.key) if t else None}
 
 
 async def seo_suggest(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, setup: Setup) -> dict:
