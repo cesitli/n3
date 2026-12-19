@@ -187,7 +187,9 @@ async def test_cashbook_end_to_end(client):  # noqa: F811
     # panel: bu ayin ozeti
     p = (await cl.get("/v1/me")).json()
     assert p["cashbook"]["income"] == "2.000 TL" and p["cashbook"]["net"] == "+2.000 TL"
-    assert "cashbook" in [b["id"] for b in p["screen"]["blocks"]]
+    # defter ayri kart degil: isletme rolunun akordeonunda
+    roles = next(b for b in p["screen"]["blocks"] if b["id"] == "roles")["data"]
+    assert "cashbook" in [t["id"] for r in roles for t in r.get("tools") or []]
 
     # yabanci: ne gorur ne yazar
     await _guest(cl)

@@ -805,3 +805,23 @@ a.lv-p:hover { background: var(--soft); }
 .clist { margin: 4px 0; padding-left: 18px; display: flex; flex-direction: column; gap: 2px; }
 .mrow { display: flex; align-items: center; gap: 8px; }
 .mrow > .plink { flex: 1; }
+
+/* Sağ panel düğmesi: ana ekranda hazırlanmış bir sonuç varsa küçük nokta */
+.board-open.has-new::after { content: ""; position: absolute; top: 5px; right: 5px; width: 7px; height: 7px;
+  border-radius: 50%; background: var(--accent, #2563eb); }
+.rdot.all { background: transparent; border: 1.5px solid currentColor; box-sizing: border-box; }
+.plan-gather h4 { margin: 14px 0 6px; font-size: 14px; }
+
+/* Panelim sekmeleri ve rol akordeonu */
+.ptabs { display: flex; gap: 4px; flex-wrap: wrap; border-bottom: 1px solid var(--line2, #e5e2da); margin: 8px 0 12px; }
+.ptab { background: none; border: 0; border-bottom: 2px solid transparent; padding: 8px 12px; font: inherit; color: inherit;
+  opacity: .7; cursor: pointer; margin-bottom: -1px; }
+.ptab.on { opacity: 1; border-bottom-color: currentColor; font-weight: 600; }
+.racc { border: 1px solid var(--line2, #e5e2da); border-radius: 10px; padding: 0; margin: 8px 0; }
+.racc > summary { list-style: none; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 12px; cursor: pointer; }
+.racc > summary::-webkit-details-marker { display: none; }
+.racc > summary::after { content: "▾"; margin-left: auto; opacity: .6; }
+.racc[open] > summary::after { content: "▴"; }
+.racc-body { padding: 0 12px 12px; display: grid; gap: 8px; }
+.rbtns-row { display: flex; gap: 6px; flex-wrap: wrap; }
+.rtool { display: grid; gap: 2px; }

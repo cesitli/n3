@@ -59,10 +59,34 @@ def _unique_options(opts: list[Option]) -> list[Option]:
     return opts
 
 
+# "Diger" anlamina gelen secenek etiketleri: model zaten koyduysa kartin kendi "Diger" kacisi tekrarlanmaz
+OTHER_LABELS = frozenset({"diger", "baska bir sey", "baska", "hicbiri", "baska bir sey yapmak"})
+
+
+def _fold(s: str) -> str:
+    t = s.replace("İ", "i").replace("I", "ı").casefold()
+    return " ".join(t.translate(str.maketrans("ıöüşçğâî", "iouscgai")).replace(".", " ").split())
+
+
+def is_other_label(label: str) -> bool:
+    return _fold(label) in OTHER_LABELS
+
+
 class SingleSelect(_Base):
     type: Literal["single_select"]
     options: Annotated[list[Option], Field(min_length=1, max_length=8)]
     allow_other: bool = True
+    # Akisi belirleyen niyet ayrimi sorusu (or. "Satmak mi, almak mi, tamir mi?"): zorunludur;
+    # "Bilmiyorum" ve "Gec" kacislari yoktur (Sozlesmeler 1.4 istisnasi). Cekirdek isaretler.
+    decides: bool = False
+
+    @model_validator(mode="after")
+    def _decides(self):
+        if self.decides:
+            self.required = True
+        if self.allow_other and any(is_other_label(o.label) for o in self.options):
+            self.allow_other = False   # "Baska bir sey" zaten secenek: ikinci "Diger" cikmaz
+        return self
 
     @field_validator("options")
     @classmethod

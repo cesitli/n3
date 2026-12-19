@@ -43,5 +43,6 @@ def test_module_and_panel():
     scr = panel_screen({"jobs": {}, "roles": [{"active": True, "page": {"live": True}, "label": "İşletme", "key": "isletme"}],
                         "crm": {"count": 12, "due": 2}})
     ids = [b["id"] for b in scr["blocks"]]
-    assert "a_crm" in ids and "crm" in ids
+    roles = next(b for b in scr["blocks"] if b["id"] == "roles")["data"]
+    assert "a_crm" in ids and [t["id"] for t in roles[0]["tools"]] == ["crm"]
     assert "a_crm" not in [b["id"] for b in panel_screen({"jobs": {}, "roles": [], "crm": {"count": 3, "due": 0}})["blocks"]]

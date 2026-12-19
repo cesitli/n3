@@ -56,6 +56,16 @@ async def user_roles(conn: AsyncConnection, owner_id: UUID) -> list[dict]:
     return [{**r, "label": display(r["name"], r["label"])} for r in await cur.fetchall()]
 
 
+async def role_edge(conn: AsyncConnection, owner_id: UUID, key: str, personal_edge: UUID | None) -> UUID | None:
+    """Kullanicinin secili rolunun kenari (anahtarla). Kisisel: kisisel kenar. Kullanicida olmayan rol: None."""
+    if key == PERSONAL:
+        return personal_edge
+    for r in await user_roles(conn, owner_id):
+        if r["name"] == key and r["status"] == "active":
+            return r["edge_id"]
+    return None
+
+
 async def model_safe_role_labels(conn: AsyncConnection, owner_id: UUID) -> list[str]:
     """Modele verilebilecek rol adlari. Hassas roller (or. siyasi gorev) rizayla acilir; aktarim dayanagi
     yoksa modele gonderilmez (8.2)."""

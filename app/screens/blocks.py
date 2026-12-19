@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.cards.schema import _check_text
 
@@ -175,6 +175,14 @@ BLOCK_TYPES = ("header", "rating", "text", "facts", "offerings", "notice", "link
                "memories", "usage")
 
 
+class Tab(BaseModel):
+    """Ekran sekmesi: baslik ve o sekmede gorunen bloklarin kimlikleri (sekmesiz blok her zaman ustte)."""
+    model_config = ConfigDict(extra="forbid")
+    id: Annotated[str, Field(pattern=r"^[a-z0-9_]{1,40}$")]
+    title: Short
+    blocks: Annotated[list[Annotated[str, Field(pattern=r"^[a-z0-9_]{1,40}$")]], Field(max_length=MAX_BLOCKS)]
+
+
 class Screen(BaseModel):
     """Ekran zarfi. place: ekranin yeri (page = kayit sayfasi; ileride chat, panel, jobcard)."""
     model_config = ConfigDict(extra="forbid")
@@ -183,6 +191,7 @@ class Screen(BaseModel):
     place: Literal["page", "chat", "panel", "jobcard"] = "page"
     head: Annotated[list[Block], Field(max_length=MAX_BLOCKS)] = []   # ust kart (kaydin kendisi)
     blocks: Annotated[list[Block], Field(max_length=MAX_BLOCKS)] = []  # altinda yapilabilecekler
+    tabs: Annotated[list[Tab], Field(max_length=6)] = []               # bos: sekmesiz ekran
 
     @field_validator("blocks", "head")
     @classmethod
@@ -191,3 +200,14 @@ class Screen(BaseModel):
         if len(set(ids)) != len(ids):
             raise ValueError("ayni blok kimligi iki kez")
         return v
+
+    @model_validator(mode="after")
+    def _tab_ids(self):
+        known = {b.id for b in self.blocks}
+        seen: set[str] = set()
+        for t in self.tabs:
+            for b in t.blocks:
+                if b not in known or b in seen:
+                    raise ValueError(f"sekmede bilinmeyen ya da tekrar eden blok: {b}")
+                seen.add(b)
+        return self

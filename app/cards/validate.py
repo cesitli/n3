@@ -86,7 +86,7 @@ def fallback_draft(text: str = "", more: list[dict] | None = None) -> ModelCardD
             "components": [
                 {
                     "type": "single_select", "id": "category", "label": "Ne yapmak istiyorsunuz?",
-                    "required": True, "allow_other": True,
+                    "required": True, "allow_other": True, "decides": True,
                     "options": [
                         {"id": "get_service", "label": "Usta / hizmet bulmak"},
                         {"id": "sell", "label": "Bir şey satmak"},
@@ -151,6 +151,8 @@ def validate_answers(card: CardEnvelope, ans: CardAnswer) -> dict[str, dict]:
             raise AnswerInvalid(f"{c.id}: 'Diğer' kapalı")
         if a.state != "answered" and getattr(c, "require_district", False):
             raise AnswerInvalid(f"{c.id}: il ve ilçe gerekli")
+        if a.state in ("unknown", "skipped") and getattr(c, "decides", False):
+            raise AnswerInvalid(f"{c.id}: bu soru akışı belirler, bir seçenek seçilmeli")
         if a.state != "answered":
             out[c.id] = {"state": a.state, "value": None, "other_text": a.other_text}
             continue

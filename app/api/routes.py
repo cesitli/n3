@@ -29,7 +29,7 @@ from app import (
 from app import packages as pkgs
 from app import auth, profile
 from app import phone as otp
-from app.agent import booking, orders, reviews
+from app.agent import booking, orders, plan, reviews
 from app.agent.flow import FlowError, answer_card, outcome_card, pick_providers, quotes_card
 from app.agent.intents import chat_turn, renew_card
 from app.agent.jobs import close_job, job_detail, list_jobs, restore_job
@@ -43,7 +43,7 @@ from app.agent.match import (
 from app.agent.memory import decide as decide_memory
 from app.agent.outputs import job_outputs
 from app.agent.panel import forget, panel
-from app.agent.roles import set_role
+from app.agent.roles import role_edge, set_role
 from app.agent.split import consent_and_create
 from app.agent.timeline import job_timeline
 from app.cards.schema import CardAnswer, CardEnvelope
@@ -340,6 +340,9 @@ class ChatIn(_In):
     intent_id: UUID | None = None
     # Benzer yarim is soruldu ve kullanici "yeni is ac" dedi: benzerlik denetimi atlanir
     new: bool = False
+    # Sol seritte acikca secilen etkin rol (anahtar): yeni is bu role acilir, benzer is bu rolde aranir.
+    # Yoksa (Tumu ya da secim yok) rolu model onerir, cekirdek eslestirir.
+    role: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_]{1,39}$")
 
 
 def _card(c) -> dict | None:
@@ -351,8 +354,9 @@ async def chat(body: ChatIn, me: Me) -> dict:
     ratelimit.check("chat", str(me.owner_id), get_settings().rate_chat_per_min)
     try:
         async with owner_tx(me.owner_id) as conn:
-            r = await chat_turn(conn, me.owner_id, me.role_edge_id, body.message, body.intent_id,
-                                force_new=body.new)
+            edge = await role_edge(conn, me.owner_id, body.role, me.role_edge_id) if body.role else None
+            r = await chat_turn(conn, me.owner_id, edge or me.role_edge_id, body.message, body.intent_id,
+                                force_new=body.new, role_fixed=edge is not None)
     except BudgetExceeded as e:
         raise HTTPException(429, str(e)) from e
     return {"intent_id": str(r.intent_id) if r.intent_id else None, "card": _card(r.card),
@@ -460,6 +464,60 @@ async def job(intent_id: UUID, me: Me) -> dict:
     try:
         async with owner_tx(me.owner_id) as conn:
             return await job_detail(conn, me.owner_id, intent_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+# --- Plan: katilim / oylama baglantisi (033) ------------------------------------
+@router.get("/v1/jobs/{intent_id}/plan")
+async def plan_view(intent_id: UUID, me: Me) -> dict:
+    """Isin sahibi: plan ozeti, secenekler ve gelen yanitlar (kim katiliyor, hangi secenek)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await plan.view(conn, me.owner_id, intent_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/jobs/{intent_id}/plan/link")
+async def plan_relink(intent_id: UUID, me: Me) -> dict:
+    """Yeni katilim baglantisi (eskisi gecersiz olur). Token yalniz bu yanitta doner."""
+    ratelimit.check("plan_link", str(me.owner_id), 10)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return {"poll": await plan.relink(conn, me.owner_id, intent_id)}
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/jobs/{intent_id}/plan/finalize")
+async def plan_finalize(intent_id: UUID, body: plan.FinalIn, me: Me) -> dict:
+    """Sonucu kesinlestir: is islemin sonucuyla kapanir (or. Plan yapildi)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return {"result": await plan.finalize(conn, me.owner_id, intent_id, body)}
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.get("/v1/oy/{token}")
+async def plan_peek(token: Annotated[str, Path(max_length=64)], request: Request) -> dict:
+    """Katilimci (oturumsuz): plan basligi, paylasilan satirlar, secenekler ve oy sayilari."""
+    ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
+    try:
+        async with anon_tx() as conn:
+            return await plan.peek(conn, token)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/oy/{token}")
+async def plan_vote(token: Annotated[str, Path(max_length=64)], body: plan.VoteIn, request: Request) -> dict:
+    """Katilimci yaniti: katiliyorum / katilamiyorum ve (varsa) secenegi. Ayni tarayicinin son yaniti gecerli."""
+    ratelimit.check("poll", ratelimit.client_ip(request), get_settings().rate_link_per_min)
+    try:
+        async with anon_tx() as conn:
+            return await plan.vote(conn, token, body)
     except FlowError as e:
         raise _flow_error(e) from e
 

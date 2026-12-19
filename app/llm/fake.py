@@ -69,7 +69,22 @@ def _manage(low: str, ctx: dict) -> list[dict]:
     return [x for x in steps if x["action"] in names]
 
 
-_GREET = ("merhaba", "selam", "günaydın", "iyi akşamlar", "teşekkür", "sağol", "sağ ol", "nasılsın")
+_GREET = ("merhaba", "selam", "günaydın", "iyi akşamlar", "teşekkür", "sağol", "sağ ol", "nasılsın", "naber",
+          "nasıl gidiyor", "sadece sohbet")
+# Nesnesi belli ama ne yapilacagi belli olmayan kisa mesaj (gercek modelde anlam; burada test icin kaba kural)
+_UNCLEAR = ("casio saat", "eski saatim")
+_DECIDE = {"sell": "sell_asset", "buy": "buy", "fix": "get_service",
+           "satmak": "sell_asset", "almak": "buy", "tamir ettirmek": "get_service"}
+
+
+def _decide_card(obj: str) -> dict:
+    return {"title": f"{obj.capitalize()} için ne yapmak istiyorsun?",
+            "actions": [{"id": "next", "kind": "submit", "label": "Devam"}],
+            "components": [{"type": "single_select", "id": "eylem", "label": "Ne yapmak istiyorsun?",
+                            "required": True, "allow_other": False,
+                            "options": [{"id": "sell", "label": "Satmak"}, {"id": "buy", "label": "Almak"},
+                                        {"id": "fix", "label": "Tamir ettirmek"},
+                                        {"id": "other", "label": "Başka bir şey"}]}]}
 
 
 def _card() -> dict:
@@ -112,17 +127,31 @@ class FakeProvider:
                 ctx = {"ilk_cumle": user}
             text = (ctx.get("yeni_mesaj") or ctx.get("ilk_cumle") or "").strip()
             low = text.lower()
+            prior = " ".join(ctx.get("onceki_sohbet") or []).lower()
+            picked = next((_DECIDE.get(str(c.get("cevap")).lower()) for c in ctx.get("cevaplar") or []
+                           if c.get("id") == "eylem"), None)
+            if not ctx.get("niyet") and low.startswith("evet") and prior:
+                # 2. kademe: niyet onceki sohbetle dogdu ("evet, bir is acalim")
+                low = prior
+                text = prior
             if not ctx.get("niyet") and len(low) < 40 and any(g in low for g in _GREET):
                 out = {"reply": "Merhaba! Usta bulmak, bir şey satmak ya da almak için tek cümle yazmanız yeterli.",
                        "kind": "smalltalk", "ready": False, "card": None,
                        "suggestions": ["Klimam soğutmuyor", "Arabamı satmak istiyorum", "Ev taşıyacağım"]}
             elif not ctx.get("niyet") and ctx.get("eylemler") and (steps := _manage(low, ctx)):
                 out = {"reply": "Hemen bakıyorum.", "kind": "manage", "ready": False, "card": None, "steps": steps}
+            elif not ctx.get("niyet") and low.strip(" .!?") in _UNCLEAR:
+                out = {"reply": "Saatin için ne yapmak istiyorsun?", "kind": "unclear", "goal_summary": text[:200],
+                       "facts": {}, "ready": False, "object": low.strip(" .!?"), "card": _decide_card(low.strip(" .!?"))}
+            elif ctx.get("niyet") == "unknown" and not picked and not ctx.get("cevaplar") \
+                    and (ctx.get("ilk_cumle") or "").lower().strip(" .!?") in _UNCLEAR:
+                out = {"reply": "Ne yapmak istediğini seç.", "kind": "unclear", "goal_summary": text[:200],
+                       "facts": {}, "ready": False, "card": _decide_card((ctx.get("ilk_cumle") or "").lower())}
             elif not ctx.get("niyet") and (offer := _offer(low)):
                 out = {"reply": "İşletme sayfanı kuralım.", "kind": "offer_booking", "ready": False, "card": None,
                        "goal_summary": text[:200], "facts": {}, "offer": offer}
             else:
-                kind = ctx.get("niyet") if ctx.get("niyet") not in (None, "unknown") else \
+                kind = ctx.get("niyet") if ctx.get("niyet") not in (None, "unknown") else picked or \
                     next((k for words, k in _RULES if any(w in low for w in words)), "get_service")
                 done = bool(ctx.get("cevaplar")) and not ctx.get("duzelt")
                 card = _card()
@@ -131,14 +160,22 @@ class FakeProvider:
                 ask = [q for q in (ctx.get("adimlar") or {}).get(kind) or [] if q["id"] not in said]
                 if (ctx.get("adimlar") or {}).get(kind):
                     done = not ask and not ctx.get("duzelt")
+                    # Mekan / secenekler: birden cok secilebilir (katilimcilar oylar)
+                    comp = {"type": "multi_select", "id": ask[0]["id"], "label": ask[0]["soru"], "required": True,
+                            "max_select": 4, "options": [{"id": "a", "label": "Restoran"}, {"id": "b", "label": "Kafe"},
+                                                         {"id": "c", "label": "Ev"}]} \
+                        if ask and ask[0]["id"] == "place" else \
+                        {"type": "single_select", "id": ask[0]["id"], "label": ask[0]["soru"],
+                         "required": True, "allow_other": True,
+                         "options": [{"id": "a", "label": "Birinci seçenek"}, {"id": "b", "label": "İkinci seçenek"}]} \
+                        if ask else None
                     card = {"title": ask[0]["soru"], "actions": [{"id": "next", "kind": "submit", "label": "Devam"}],
-                            "components": [{"type": "single_select", "id": ask[0]["id"], "label": ask[0]["soru"],
-                                            "required": True, "allow_other": True,
-                                            "options": [{"id": "a", "label": "Birinci seçenek"},
-                                                        {"id": "b", "label": "İkinci seçenek"}]}]} if ask else None
+                            "components": [comp]} if ask else None
                 out = {"reply": "Teşekkürler, özet hazır." if done else "Anladım. Birkaç kısa soru soralım.",
                        "kind": kind, "goal_summary": (ctx.get("ilk_cumle") or text)[:200] or "Yardım talebi",
                        "facts": {}, "ready": done, "card": None if done else card}
+                if prior and text == prior:
+                    out["title"] = text[:60]
                 # "X'i satip Y alacagim": iki bagimsiz is (gercek modelde anlam; burada test icin kaba kural)
                 if not ctx.get("niyet") and " satıp " in f" {low} ":
                     head, rest = low.split(" satıp ", 1)

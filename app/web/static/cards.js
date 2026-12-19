@@ -47,8 +47,9 @@
       box.append(btns[state]);
     };
     if (opts.other) make("other", "Diğer");
-    make("unknown", "Bilmiyorum");
-    make("skipped", "Geç");
+    // Akışı belirleyen soruda (decides) "Bilmiyorum" ve "Geç" yok: bir seçenek seçilir
+    if (!opts.decides) { make("unknown", "Bilmiyorum"); make("skipped", "Geç"); }
+    if (!Object.keys(btns).length) return null;
     return {
       nodes: [box, other], st,
       clear() { st.state = null; for (const b of Object.values(btns)) b.classList.remove("on"); other.hidden = true; },
@@ -59,6 +60,13 @@
       },
     };
   }
+
+  /* Seçeneklerde zaten "Diğer" / "Başka bir şey" varsa kartın kendi "Diğer" kaçışı tekrarlanmaz */
+  const fold = (t) => String(t || "").replace(/İ/g, "i").replace(/I/g, "ı").toLocaleLowerCase("tr")
+    .replace(/ı/g, "i").replace(/ö/g, "o").replace(/ü/g, "u").replace(/ş/g, "s").replace(/ç/g, "c").replace(/ğ/g, "g")
+    .replace(/[.…]/g, " ").replace(/\s+/g, " ").trim();
+  const OTHER = new Set(["diger", "baska bir sey", "baska", "hicbiri", "baska bir sey yapmak"]);
+  const hasOther = (options) => (options || []).some((o) => OTHER.has(fold(o.label)));
 
   function chips(options, multi, initial, max, onChange) {
     const box = el("div", { class: "chips", role: multi ? "group" : "radiogroup" });
@@ -202,7 +210,7 @@
     single_select(c, pre, ctx) {
       // Kartta tek soru varsa seçime dokunmak cevabı hemen gönderir (sohbet gibi); ctx.pick render'da bağlanır.
       const ch = chips(c.options, false, pre, null, () => { esc && esc.clear(); if (ch.get()) ctx.pick && ctx.pick(); });
-      const esc = ctx.escapes ? escapes(c, { other: c.allow_other !== false }, (st) => {
+      const esc = ctx.escapes ? escapes(c, { other: c.allow_other !== false && !hasOther(c.options), decides: !!c.decides }, (st) => {
         ch.clear(); if (st && st !== "other") ctx.pick && ctx.pick(); }) : null;
       return { nodes: [ch.node, ...(esc ? esc.nodes : [])],
         answer: () => esc?.answer() ?? (ch.get() ? { value: ch.get(), state: "answered" } : undefined) };

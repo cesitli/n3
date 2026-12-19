@@ -161,6 +161,7 @@ Disallow: /stok
 Disallow: /gelir-gider
 Disallow: /is-emirleri
 Disallow: /ie/
+Disallow: /oy/
 Disallow: /paketler
 Disallow: /pk/
 Disallow: /izinler
@@ -198,6 +199,12 @@ async def workorders_page() -> HTMLResponse:
 @router.get("/ie/{token}", include_in_schema=False)
 async def workorder_public_page(token: str) -> HTMLResponse:
     """Musterinin is durumu sayfasi (oturumsuz; veri /v1/ie/{token} ile gelir, dizine eklenmez)."""
+    return page("index.html", NO_STORE_PAGE, meta={})
+
+
+@router.get("/oy/{token}", include_in_schema=False)
+async def plan_poll_page(token: str) -> HTMLResponse:
+    """Plan katilim / oylama sayfasi (oturumsuz; veri /v1/oy/{token} ile gelir, dizine eklenmez)."""
     return page("index.html", NO_STORE_PAGE, meta={})
 
 
