@@ -785,3 +785,13 @@ a.lv-p:hover { background: var(--soft); }
 @media (prefers-reduced-motion: reduce) { .lv-blk, .lv-skel span { animation: none; } }
 .lv-side { margin-top: 12px; }
 .lv-side > summary { cursor: pointer; color: var(--muted); font-size: 14px; font-weight: 600; padding: 8px 0; }
+/* Tek mesajdan çok iş: konuşma başlayınca karşılama geri çekilir; rol kartları kısa */
+#home.talking .hero, #home.talking .lead, #home.talking #starters { display: none; }
+.soonrow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 4px 0 8px; }
+.soonrow .chip { text-decoration: none; color: var(--ink); }
+.mrole .rhead { align-items: baseline; gap: 10px; }
+.mrole .rhead .rbtns { margin-left: auto; }
+.mlinks { display: flex; flex-direction: column; }
+.clist { margin: 4px 0; padding-left: 18px; display: flex; flex-direction: column; gap: 2px; }
+.mrow { display: flex; align-items: center; gap: 8px; }
+.mrow > .plink { flex: 1; }

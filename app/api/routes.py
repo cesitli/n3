@@ -241,7 +241,7 @@ async def jobs(me: Me, archived: bool = False) -> dict:
     """Kullanicinin suren isleri: baslik, durum cumlesi, ilerleme, baglanti ve teklif sayilari (L0).
     archived=true: uzun suredir dokunulmayan taslaklar (Arsiv)."""
     async with owner_tx(me.owner_id) as conn:
-        return {"jobs": await list_jobs(conn, me.owner_id, limit=50 if archived else 10, archived=archived)}
+        return {"jobs": await list_jobs(conn, me.owner_id, limit=50 if archived else 30, archived=archived)}
 
 
 @router.post("/v1/jobs/{intent_id}/restore")
@@ -303,6 +303,18 @@ async def job_screen(intent_id: UUID, body: ScreenIn, me: Me) -> dict:
         raise _flow_error(e) from e
     except BudgetExceeded as e:
         raise HTTPException(429, str(e)) from e
+
+
+@router.post("/v1/jobs/{intent_id}/split")
+async def job_split(intent_id: UUID, me: Me) -> dict:
+    """Birlesik isi ikiye ayirir ("arabami satip yeni araba almak" -> iki is). Yalniz kullanicinin dokunusuyla."""
+    from app.agent.split import split_job
+
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await split_job(conn, me.owner_id, intent_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
 
 
 @router.get("/v1/jobs/{intent_id}/match")

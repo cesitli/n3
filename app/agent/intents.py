@@ -23,7 +23,14 @@ from app.agent.journeys import CHAT_ONLY, KINDS, LOCAL_KINDS, OFFER_BOOKING, ROU
 from app.agent.local_cards import LOCAL_REPLY, local_draft
 from app.agent.memory import place_from, recall
 from app.agent.roles import model_safe_role_labels, resolve_role
-from app.agent.split import create_intent, is_multi, sensitive_category, single_pending, split_message
+from app.agent.split import (
+    create_intent,
+    is_multi,
+    multi_reply,
+    sensitive_category,
+    single_pending,
+    split_message,
+)
 from app.agent.typebuild import build_type
 from app.agent.typebuild import use as use_type
 from app.cards import core_cards
@@ -473,10 +480,7 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
         # Cok isli mesaj: once yerelde bolunur, hassas parcalar modele gitmez ve kaydedilmez (split.py).
         # Tam metin bu yuzden chat_message olarak da kaydedilmez.
         out = await split_message(conn, owner_id, role_edge_id, text)
-        n = len(out["items"])
-        reply = (f"{n} iş çıkardım ve rollerine ayırdım." if n else "Mesajını parçalara ayırdım.")
-        if out["pending"]:
-            reply += " Bazı konular hassas bilgi içeriyor; onları onayın olmadan kaydetmedim."
+        reply = multi_reply(out)
         return ChatResult(intent_id=None, card=None, reply=reply, multi=out)
 
     if sensitive:
