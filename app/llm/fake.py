@@ -40,6 +40,13 @@ def _manage(low: str, ctx: dict) -> list[dict]:
         num = next((int(w) for w in low.replace(",", " ").split() if w.isdigit()), None)
         if item:
             steps.append({"action": "order.set_stock", "args": {"item": item, "stock": 0 if "bitti" in low else num}})
+    elif any(w in low for w in ("ödedim", "harcadım", "tahsil ettim")) and any(c.isdigit() for c in low):
+        num = next((w for w in low.split() if w[:1].isdigit()), None)
+        cat = next((c for c in ("kira", "elektrik", "maaş", "doğalgaz") if c in low), None)
+        steps.append({"action": "cashbook.add", "args": {"kind": "income" if "tahsil" in low else "expense",
+                                                          "amount": num, "category": cat, "date": None, "note": None}})
+    elif "kazandım" in low or "gelir" in low or "gider" in low:
+        steps.append({"action": "cashbook.month", "args": {}})
     elif "sipariş" in low:
         steps.append({"action": "order.requests", "args": {}})
     elif "randevu" in low or "istek" in low or "kiralama" in low:

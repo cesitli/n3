@@ -158,6 +158,7 @@ Disallow: /ekip/
 Disallow: /panelim
 Disallow: /musteriler
 Disallow: /stok
+Disallow: /gelir-gider
 Disallow: /izinler
 Disallow: /yonetim
 Disallow: /a2a
@@ -181,6 +182,12 @@ async def customers_page(customer_id: str | None = None) -> HTMLResponse:
 @router.get("/stok", include_in_schema=False)
 async def stock_page() -> HTMLResponse:
     """Stok ve tedarik (yalniz sahibi gorur; veri JSON ile gelir)."""
+    return page("index.html", NO_STORE_PAGE, meta={})
+
+
+@router.get("/gelir-gider", include_in_schema=False)
+async def cashbook_page() -> HTMLResponse:
+    """Gelir-gider defteri (sahibi ve izinli uye gorur; veri JSON ile gelir)."""
     return page("index.html", NO_STORE_PAGE, meta={})
 
 

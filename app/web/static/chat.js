@@ -549,6 +549,7 @@
     else if (location.pathname === "/musteriler") { show("panel"); openCustomers(); }
     else if (location.pathname === "/izinler") { show("panel"); openLeaves(); }
     else if (location.pathname === "/stok") { show("panel"); openStock(); }
+    else if (location.pathname === "/gelir-gider") { show("panel"); openCashbook(); }
     else if ((cu = /^\/musteriler\/([0-9a-fA-F-]{36})$/.exec(location.pathname))) { show("panel"); openCustomer(cu[1]); }
     else if (location.pathname === "/panelim") { show("panel"); loadPanel(); }
     else openHome();
@@ -2274,6 +2275,136 @@
       el("div", { class: "actions" }, [join, el("a", { class: "btn", href: "/", text: "Vazgeç" })]));
   }
 
+  /* ---------- Gelir-gider defteri: işletmenin kendi kaydı (para hareketi değil); yalnız eklenir, düzeltme ters kayıtla ---------- */
+  // opts.memberId: izinli üyenin görünümü (muhasebeci yalnız görür). Aynı ekran, aynı uçlar; izni sunucu denetler.
+  async function openCashbook(opts) {
+    const o = opts || {};
+    let v, book, listingId, title;
+    const q = new URLSearchParams();
+    if (o.month) q.set("month", o.month);
+    try {
+      if (o.memberId) {
+        v = await api("GET", `/v1/memberships/${encodeURIComponent(o.memberId)}/cashbook` + (q.toString() ? "?" + q : ""));
+        book = v; listingId = v.listing_id; title = v.business;
+      } else {
+        if (o.listingId) q.set("listing_id", o.listingId);
+        v = await api("GET", "/v1/cashbook" + (q.toString() ? "?" + q : ""));
+        book = v.book; listingId = v.listing_id; title = v.name;
+      }
+    } catch (e) { $("panel").replaceChildren(el("div", { class: "card" }, [say(e.message, "err")])); return; }
+    const again = (extra) => openCashbook({ ...o, ...(extra || {}) });
+    const parts = [el("div", { class: "phead" }, [el("h1", { text: "Gelir-gider defteri" }),
+      book ? el("span", { class: "tag", text: title || "" }) : null].filter(Boolean))];
+    if (!book) {
+      parts.push(el("div", { class: "card" }, [el("p", { class: "small", text: "Defter işletme sayfana bağlıdır. Önce sayfanı kur." }), el("a", { class: "btn", href: "/", text: "Sayfa kur" })]));
+      $("panel").replaceChildren(...parts); return;
+    }
+    parts.push(el("p", { class: "muted small", text: "Bu senin kaydın; para hareketi değildir, platform para tutmaz. Kayıt silinmez, yanlışı ters kayıtla düzeltirsin. Vergi hesabı yapılmaz: dökümü mali müşavirine ver." }));
+    // sayfa (birden çoksa) ve ay
+    if (!o.memberId && v.pages && v.pages.length > 1) {
+      const pc = chips(v.pages.map((p) => ({ id: p.listing_id, label: p.name + (p.live ? "" : " (yayında değil)") })), false, listingId, null,
+        () => { const id = pc.get(); if (id && id !== listingId) again({ listingId: id }); });
+      parts.push(pc.node);
+    }
+    const nav = el("div", { class: "chips" }, [
+      el("button", { type: "button", class: "chip", text: "‹ Önceki ay", onclick: () => again({ month: book.prev }) }),
+      el("span", { class: "chip on", text: book.month_label }),
+      book.next ? el("button", { type: "button", class: "chip", text: "Sonraki ay ›", onclick: () => again({ month: book.next }) }) : null].filter(Boolean));
+    parts.push(nav);
+    const t = book.totals;
+    parts.push(section("Bu ay", [
+      el("div", { class: "lv" }, [el("b", { text: "Gelir: " + t.income }), el("span", { class: "muted small", text: (t.by_category.income || []).map((c) => c.category + " " + c.total).join(" · ") || "Kayıt yok" })]),
+      el("div", { class: "lv" }, [el("b", { text: "Gider: " + t.expense }), el("span", { class: "muted small", text: (t.by_category.expense || []).map((c) => c.category + " " + c.total).join(" · ") || "Kayıt yok" })]),
+      el("div", { class: "lv" + (t.net_kurus < 0 ? " hot" : "") }, [el("b", { text: "Net: " + t.net })]),
+      el("div", { class: "actions" }, [el("a", { class: "btn", href: "/v1/cashbook/export?" + new URLSearchParams({ listing_id: listingId, month: book.month }), download: "", text: "Dökümü indir (CSV)" })])]));
+    // platformdaki işler: tek dokunuşla deftere (tutar işin kendisinden)
+    if (book.can_write && book.pending.length) {
+      parts.push(section("Deftere yazılmayı bekleyenler", [
+        el("p", { class: "muted small", text: "Tutar işin kendisinden gelir (sayfandaki fiyatlar, yazdığın birim maliyet). Başka tutar aldıysan elle yaz." }),
+        ...book.pending.map((c) => {
+          const b = el("button", { type: "button", class: "chip", text: "Deftere yaz", onclick: async () => {
+            b.disabled = true;
+            try { await api("POST", "/v1/cashbook/record", { listing_id: listingId, source: c.source, ref_id: c.ref_id }); again(); }
+            catch (e) { b.disabled = false; row.append(say(e.message, "err")); }
+          } });
+          const row = el("div", { class: "lv" }, [el("b", { text: `${c.kind_label} · ${c.category} · ${c.amount}` }),
+            el("span", { class: "muted small", text: [new Date(c.on + "T12:00:00").toLocaleDateString("tr-TR", { day: "numeric", month: "short" }), c.note].filter(Boolean).join(" · ") }),
+            el("div", { class: "chips" }, [b])]);
+          return row;
+        })]));
+    }
+    if (book.can_write) parts.push(cashForm(book, listingId, () => again()));
+    parts.push(section("Kayıtlar", book.entries.length ? book.entries.map((e) => cashRow(e, book.can_write, () => again()))
+      : [el("p", { class: "muted small", text: book.month_label + " için kayıt yok." })]));
+    if (o.memberId) parts.push(el("div", { class: "actions" }, [el("button", { type: "button", class: "btn", text: "İşletmeye dön", onclick: () => openMembership(o.memberId) })]));
+    $("panel").replaceChildren(...parts);
+  }
+
+  function cashRow(e, canWrite, done) {
+    const sign = e.kind === "income" ? "+" : "−";
+    const amt = e.correction ? e.amount.replace("−", "") + " geri alındı" : sign + e.amount;
+    const box = el("div", { class: "lv" }, [
+      el("b", { text: `${e.kind_label} · ${e.category} · ${amt}` }),
+      el("span", { class: "muted small", text: [new Date(e.on + "T12:00:00").toLocaleDateString("tr-TR", { day: "numeric", month: "short" }),
+        e.method_label, e.source !== "manual" ? e.source_label : null, e.note, e.by_owner ? null : "ekipten yazıldı"].filter(Boolean).join(" · ") }),
+      e.correction ? el("span", { class: "tag", text: "Ters kayıt (düzeltme)" }) : null,
+      e.reversed ? el("span", { class: "tag unverified", text: "Düzeltildi" }) : null].filter(Boolean));
+    if (canWrite && !e.correction && !e.reversed) {
+      const b = el("button", { type: "button", class: "chip esc", text: "Yanlış, düzelt", onclick: async () => {
+        b.disabled = true;
+        try { await api("POST", `/v1/cashbook/entries/${encodeURIComponent(e.id)}/reverse`); done(); }
+        catch (err) { b.disabled = false; box.append(say(err.message, "err")); }
+      } });
+      box.append(el("div", { class: "chips" }, [b]));
+    }
+    return box;
+  }
+
+  // Elle kayıt: gelir mi gider mi → kategori (kullandıkların önce) → tutar → gün → (ödeme, not)
+  function cashForm(book, listingId, done) {
+    const catBox = el("div");
+    let cat = null;
+    const other = el("input", { type: "text", maxlength: 40, placeholder: "Başka kategori (ör. Kargo)", "aria-label": "Kategori" });
+    const kind = chips(book.kinds, false, "expense", null, () => paintCat());
+    const paintCat = () => {
+      const k = kind.get() || "expense";
+      cat = chips((book.categories[k] || []).map((c) => ({ id: c, label: c })), false, null, null);
+      catBox.replaceChildren(cat.node, other);
+    };
+    paintCat();
+    const amount = el("input", { type: "text", inputmode: "decimal", maxlength: 16, placeholder: "Tutar (TL), ör. 1.250,50", "aria-label": "Tutar" });
+    const t0 = new Date(book.today + "T12:00:00");
+    const days = Array.from({ length: 7 }, (_, i) => {
+      const d = new Date(t0); d.setDate(t0.getDate() - i);
+      const iso = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+      return { id: iso, label: i === 0 ? "Bugün" : i === 1 ? "Dün" : d.toLocaleDateString("tr-TR", { day: "numeric", month: "short" }) };
+    });
+    const day = chips(days, false, book.today, null);
+    const dayOther = el("input", { type: "date", max: book.today, "aria-label": "Başka gün" });
+    const method = chips(book.methods, false, null, null);
+    const note = el("input", { type: "text", maxlength: 200, placeholder: "Not (isteğe bağlı)", "aria-label": "Not" });
+    const msg = el("div");
+    const save = el("button", { type: "button", class: "btn primary", text: "Deftere yaz", onclick: async () => {
+      msg.replaceChildren();
+      const category = other.value.trim() || (cat && cat.get());
+      if (!category) return msg.append(say("Kategori seç ya da yaz.", "err"));
+      if (!amount.value.trim()) return msg.append(say("Tutarı yaz.", "err"));
+      save.disabled = true;
+      try {
+        await api("POST", "/v1/cashbook/entries", { listing_id: listingId, kind: kind.get() || "expense", amount: amount.value.trim(), category,
+          occurred_on: dayOther.value || day.get() || book.today, ...(method.get() ? { method: method.get() } : {}), ...(note.value.trim() ? { note: note.value.trim() } : {}) });
+        done();
+      } catch (e) { save.disabled = false; msg.append(say(e.message, "err")); }
+    } });
+    return el("div", { class: "card" }, [sec("Elle kayıt", "Tutarı sen yazarsın; tahmin edilmez.", [
+      el("span", { class: "help", text: "Ne?" }), kind.node,
+      el("span", { class: "help", text: "Kategori" }), catBox,
+      el("span", { class: "help", text: "Tutar" }), amount,
+      el("span", { class: "help", text: "Hangi gün?" }), day.node, dayOther,
+      el("span", { class: "help", text: "Nasıl ödendi? (isteğe bağlı)" }), method.node, note,
+      el("div", { class: "actions" }, [save]), msg])]);
+  }
+
   /* Üyenin işletme ekranı: yalnız izinli bölümler */
   async function openMembership(id) {
     let v;
@@ -2290,6 +2421,8 @@
       note: v.can_decide ? "Müşterinin bıraktığı bilgiler yalnız bu işletmenin işi için." : "Yalnız görüntüleme iznin var." }));
     if (v.orders) parts.push(orderRequests(v.orders, { readOnly: true }));
     if (v.leaves) parts.push(memberLeaves(id, v.leaves));
+    if (v.cashbook) parts.push(section("Gelir-gider defteri", [el("div", { class: "actions" }, [
+      el("button", { type: "button", class: "btn", text: "Defteri aç", onclick: () => openCashbook({ memberId: id }) })])]));
     parts.push(el("p", { class: "muted small", text: "İzinlerin: " + (m.perm_labels || []).join(", ") + ". " +
       (m.access_until ? new Date(m.access_until).toLocaleDateString("tr-TR", { day: "numeric", month: "long" }) + " tarihine kadar." : "") }), el("div", { class: "actions" }, [leave]));
     $("panel").replaceChildren(...parts);

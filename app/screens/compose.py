@@ -97,6 +97,10 @@ def panel_screen(p: dict) -> dict:
     if (sk := p.get("stock")) and sk.get("low"):
         alerts.append({"type": "alert", "id": "a_stock", "emphasis": "primary",
                        "text": f"Az kalan: {', '.join(sk.get('low_items') or [])}"[:200] + ".", "href": "/stok", "label": "Stok"})
+    if (cb := p.get("cashbook")) and cb.get("pending"):
+        alerts.append({"type": "alert", "id": "a_cashbook",
+                       "text": f"{cb['pending']} iş gelir-gider defterine yazılmayı bekliyor.", "href": "/gelir-gider",
+                       "label": "Defter"})
     if ad := p.get("admin"):
         n, q = ad.get("reports_open") or 0, ad.get("requests_pending") or 0
         alerts.append({"type": "alert", "id": "a_admin", "emphasis": "primary" if n or q else None,
@@ -128,14 +132,17 @@ def panel_screen(p: dict) -> dict:
         "stock": [{"type": "links", "id": "stock", "title": "Stok ve tedarik", "items": [
             {"href": "/stok", "label": f"{p['stock']['tracked']} kalemin stoğu tutuluyor",
              "sub": "Mal geldi, fire, sayım; az kalanlar ve tedarikçilerin"}]}] if p.get("stock") else [],
+        "cashbook": [{"type": "links", "id": "cashbook", "title": "Gelir-gider defteri", "items": [
+            {"href": "/gelir-gider", "label": f"{p['cashbook']['month_label']}: net {p['cashbook']['net']}",
+             "sub": f"Gelir {p['cashbook']['income']} · gider {p['cashbook']['expense']}"}]}] if p.get("cashbook") else [],
         "interests": [{"type": "links", "id": "interests", "title": "Kayıtlarına ilgi", "items": [
             {"href": "/is/" + x["intent_id"] if x.get("intent_id") else "/panelim",
              "label": (x.get("listing_title") or "Görünür kaydın")[:200],
              "sub": ("“" + x["note"] + "”")[:200] if x.get("note") else "Biri ilgilendi"} for x in p["interests"]]}]
         if p.get("interests") else [],
     }
-    order = ("roles", "crm", "hrm", "stock", "workspaces", "jobs", "bookings", "orders", "interests") if business else \
-        ("workspaces", "jobs", "bookings", "orders", "roles", "crm", "hrm", "stock", "interests")
+    order = ("roles", "crm", "hrm", "stock", "cashbook", "workspaces", "jobs", "bookings", "orders", "interests") if business else \
+        ("workspaces", "jobs", "bookings", "orders", "roles", "crm", "hrm", "stock", "cashbook", "interests")
     raw = [{"type": "header", "id": "head", "text": "Panelim", "subtitle": p.get("level")}, *alerts]
     if p.get("guest_save"):
         raw.append({"type": "guest_save", "id": "guest_save", "emphasis": "primary",

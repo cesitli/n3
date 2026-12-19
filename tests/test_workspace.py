@@ -10,10 +10,11 @@ from app.workspace import MemberIn
 
 def test_perms_come_from_modules():
     ids = [p["id"] for p in modules.perms()]
-    assert ids == ["booking.read", "booking.write", "order.read", "hrm.read", "hrm.write"]   # randevu ve kiralama ayni izni paylasir
+    assert ids == ["booking.read", "booking.write", "order.read", "hrm.read", "hrm.write",
+                   "cashbook.read", "cashbook.write"]   # randevu ve kiralama ayni izni paylasir
     assert workspace.preset("manager") == ids
     assert workspace.preset("staff") == ["booking.read", "booking.write"]
-    assert workspace.preset("accountant") == ["booking.read", "order.read", "hrm.read"]
+    assert workspace.preset("accountant") == ["booking.read", "order.read", "hrm.read", "cashbook.read"]
     assert [r["id"] for r in workspace.roles()] == ["manager", "staff", "accountant"]
 
 

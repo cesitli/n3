@@ -147,6 +147,15 @@ async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
         ss = {"tracked": 0}
     if ss["tracked"]:
         out["stock"] = ss
+    # Gelir-gider defteri (022): yalniz defterinde kayit ya da yazilmayi bekleyen isi olan isletmede
+    from app import cashbook
+
+    try:
+        cb = await cashbook.summary(conn, owner_id)
+    except FlowError:
+        cb = None
+    if cb:
+        out["cashbook"] = cb
     # Platform yoneticisi: yonetim kisayolu ve bekleyenler (017; yonetici degilse hic gorunmez)
     from app import admin
 

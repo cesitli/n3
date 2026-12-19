@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Res
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app import a2a, admin, crm, directory, hrm, ratelimit, seo, stock, workspace
+from app import a2a, admin, cashbook, crm, directory, hrm, ratelimit, seo, stock, workspace
 from app import phone as otp
 from app.agent import booking, orders, reviews
 from app.agent.flow import FlowError, answer_card, pick_providers, quotes_card
@@ -931,6 +931,80 @@ async def supplier_archive(supplier_id: UUID, me: Me) -> dict:
     try:
         async with owner_tx(me.owner_id) as conn:
             return await stock.archive_supplier(conn, me.owner_id, supplier_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+# --- Gelir-gider defteri (022) -------------------------------------------------
+# Sahip ve izinli uye ayni uclari kullanir: listing_id verilirse erisimi veritabani denetler (core.cash_access);
+# verilmezse sahibin ilk isletme sayfasi.
+async def _cash_listing(conn, owner_id: UUID, listing_id: UUID | None) -> UUID:
+    return listing_id if listing_id is not None else (await cashbook.listing_for(conn, owner_id, None))["id"]
+
+
+@router.get("/v1/cashbook")
+async def cashbook_view(me: Me, listing_id: UUID | None = None, month: str | None = Query(None, max_length=7)) -> dict:
+    """Sahip: aylik gelir, gider, net; kategoriler, kayitlar ve deftere yazilabilecek isler."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await cashbook.overview(conn, me.owner_id, listing_id, month)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/cashbook/entries")
+async def cashbook_add(body: cashbook.EntryIn, me: Me) -> dict:
+    """Elle kayit: tutar ve tarih isletmenin yazdigi. Kayit yalniz eklenir."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await cashbook.add(conn, await _cash_listing(conn, me.owner_id, body.listing_id), body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/cashbook/record")
+async def cashbook_record(body: cashbook.RecordIn, me: Me) -> dict:
+    """Deftere yaz: teslim edilen siparis, gecmis randevu, mal gelisi. Tutari cekirdek isin kendisinden okur."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await cashbook.record(conn, await _cash_listing(conn, me.owner_id, body.listing_id), body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/cashbook/entries/{entry_id}/reverse")
+async def cashbook_reverse(entry_id: UUID, me: Me) -> dict:
+    """Duzeltme: ters kayit (kayit silinmez)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await cashbook.reverse(conn, entry_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.get("/v1/cashbook/export")
+async def cashbook_export(me: Me, listing_id: UUID | None = None, month: str | None = Query(None, max_length=7)) -> Response:
+    """Donem dokumu (CSV, noktali virgul ayracli): mali musavire verilir."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            body, name = await cashbook.export_csv(conn, await _cash_listing(conn, me.owner_id, listing_id), month)
+    except FlowError as e:
+        raise _flow_error(e) from e
+    return Response(body, media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
+
+
+@router.get("/v1/memberships/{member_id}/cashbook")
+async def membership_cashbook(member_id: UUID, me: Me, month: str | None = Query(None, max_length=7)) -> dict:
+    """Uye (cashbook.read / cashbook.write): isletmenin defteri, secilen ay."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            mine = {m["id"]: m for m in await workspace.memberships(conn, me.owner_id)}
+            m = mine.get(str(member_id))
+            v = await cashbook.member_book(conn, m, month) if m else None
+            if v is None:
+                raise FlowError("Bu işletmenin defterini görme iznin yok.", 403)
+            return {**v, "listing_id": m["listing_id"], "business": m["business"]}
     except FlowError as e:
         raise _flow_error(e) from e
 
