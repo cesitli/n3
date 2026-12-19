@@ -4234,7 +4234,8 @@
         priceBox.hidden = !priced;
         showPrice.hidden = priced || !cb.checked;
       };
-      cb.addEventListener("change", sync);
+      // Kiralama açıkken yeni işaretlenen şey 1 adetle başlar (boş kalırsa kiralanmaz; işletme değiştirir)
+      cb.addEventListener("change", () => { if (cb.checked && hasRental() && !rent.value) rent.value = "1"; sync(); });
       cb.addEventListener("change", () => { if (teamReady) paintTeam(); }); dur.addEventListener("change", sync); price.addEventListener("input", sync); unit.addEventListener("change", sync);
       stock.addEventListener("input", sync); rent.addEventListener("input", sync);
       // Rol sayfasında konular çoğunlukla ücretsizdir: fiyat ve seçenek ancak istenirse açılır
@@ -4259,7 +4260,7 @@
     const add = el("button", { type: "button", class: "chip", text: "+ Ekle", onclick: () => {
       const n = newName.value.trim().replace(/\s+/g, " ");
       if (n.length < 2) return;
-      custom.add(n); chosen.set(n, { minutes: hasBooking() ? 30 : null, unit: null, price_try: null, variants: [] }); newName.value = ""; paintServices(false); if (teamReady) paintTeam();
+      custom.add(n); chosen.set(n, { minutes: hasBooking() ? 30 : null, unit: null, price_try: null, rent_units: hasRental() ? 1 : null, variants: [] }); newName.value = ""; paintServices(false); if (teamReady) paintTeam();
     } });
     paintServices(false);
     SEC.offer = sec(P.offer_title, P.offer_help, [list, el("div", { class: "row add-svc" }, [newName, add])]);
@@ -4445,7 +4446,9 @@
       caps: (x) => (!x.capabilities.length ? "Sayfada ne yapılabilsin? En az birini seç." : null),
       offer: (x) => (!x.services.length ? "En az bir hizmet, ürün ya da konu seç."
         : x.capabilities.includes("booking") && !x.services.some((y) => y.minutes || (y.variants || []).some((z) => z.minutes))
-          ? "Randevu için en az bir hizmetin süresini seç." : null),
+          ? "Randevu için en az bir hizmetin süresini seç."
+          : x.capabilities.includes("rental") && !x.services.some((y) => y.rent_units)
+            ? "Kiralama açık: en az bir şeyin yanına kiralık adedini yaz ya da kiralamayı kapat." : null),
       hours: (x) => (!x.days.length ? "En az bir gün seç." : x.close <= x.open ? "Kapanış saati açılıştan sonra olmalı." : null),
       delivery: (x) => (!x.delivery.length ? "Sipariş için en az bir teslim şekli seç." : null),
       place: (x) => (!x.place.city || !x.place.district ? "İl ve ilçe seç." : null),
