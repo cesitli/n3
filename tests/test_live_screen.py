@@ -158,3 +158,22 @@ def test_listing_title_from_object_not_first_sentence():
     assert listing_title("get_service", {"object": "kombi", "action": "tamir ettirmek"}, first) == "Kombi için usta aranıyor"
     assert listing_title("rent", {"object": "daire", "action": "kiraya vermek"}, first) == "Kiralık daire"
     assert listing_title("sell_asset", {}, first) == "Bisikletimi satıp telefon alacağım"   # nesne yoksa son care
+
+
+@db
+async def test_two_jobs_in_one_sentence_are_split(client):
+    """'bisikletimi satip telefon alacagim': ilk is satis, telefon almak ayri is; ilan basligi cumle degil."""
+    cl = await _guest(client)
+    r = await cl.post("/v1/chat", json={"message": "bisikletimi satıp telefon alacağım"})
+    assert r.status_code == 200, r.text
+    b = r.json()
+    assert "ayrı bir iş açtım" in b["reply"]
+    jobs = {j["title"]: j for j in (await cl.get("/v1/jobs")).json()["jobs"]}
+    assert "Bisikletimi satmak" in jobs and "Telefon almak" in jobs
+    m = (await cl.get(f"/v1/jobs/{b['intent_id']}/match")).json()
+    assert m["visibility"]["preview"]["title"].startswith("Satılık bisiklet")
+    # ikinci tur yeni is acmaz
+    card = b["card"]
+    await cl.post("/v1/cards/answer", json={"card_id": card["card_id"], "answers": {
+        "urgency": {"value": "today"}, "area": {"value": {"area_id": "Samsun", "district": "Atakum", "radius": 10}}}})
+    assert len((await cl.get("/v1/jobs")).json()["jobs"]) == 2

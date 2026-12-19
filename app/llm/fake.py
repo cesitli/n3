@@ -110,6 +110,14 @@ class FakeProvider:
                 out = {"reply": "Teşekkürler, özet hazır." if done else "Anladım. Birkaç kısa soru soralım.",
                        "kind": kind, "goal_summary": (ctx.get("ilk_cumle") or text)[:200] or "Yardım talebi",
                        "facts": {}, "ready": done, "card": None if done else _card()}
+                # "X'i satip Y alacagim": iki bagimsiz is (gercek modelde anlam; burada test icin kaba kural)
+                if not ctx.get("niyet") and " satıp " in f" {low} ":
+                    head, rest = low.split(" satıp ", 1)
+                    obj = rest.split()[0] if rest.split() else None
+                    out.update(kind="sell_asset", title=f"{head.split()[-1].capitalize()} satmak",
+                               object=head.split()[-1], action="satmak",
+                               also=[{"kind": "buy", "title": f"{(obj or 'Bir şey').capitalize()} almak",
+                                      "object": obj, "action": "almak"}])
         elif purpose == "type_build":
             out = _type_build(json.loads(user))
         else:
