@@ -23,10 +23,12 @@ log = logging.getLogger("n3.actions")
 
 SEED_PATH = Path(__file__).resolve().parent.parent / "db" / "seed" / "actions.json"
 # Kodun bildigi sohbet akislari. Model yalniz bu akislardan birini kullanan islemi secebilir (talep yolu).
-ROUTE_FLOWS = ("quote", "listing")
+#   quote: kisilerden teklif/yanit toplanir · listing: ilan yayinlanir
+#   plan:  kimlerle / ne zaman / nerede toplanir; onayla is sonucla kapanir (teklif ve ilan yok, 032)
+ROUTE_FLOWS = ("quote", "listing", "plan")
 FLOWS = (*ROUTE_FLOWS, "page_setup")
 # Yolu metni (catalog journey) olmayan yeni islem, akisinin varsayilan metnini kullanir.
-FLOW_JOURNEY = {"quote": "get_service", "listing": "create_listing"}
+FLOW_JOURNEY = {"quote": "get_service", "listing": "create_listing", "plan": "plan_event"}
 DEFAULT_COUNTERPART = "kişilerden"
 
 
@@ -144,6 +146,25 @@ def is_typed(kind: str | None) -> bool:
 def is_listing(kind: str | None) -> bool:
     """Ilan akisi: satan/sunan kisi ilan yayinlar (plan ve eslesme bu akisa gore kurulur)."""
     return flow(kind) == "listing"
+
+
+def is_plan(kind: str | None) -> bool:
+    """Planlama akisi: teklif istenmez, ilan acilmaz; sorular islemin adimlarindan gelir."""
+    return flow(kind) == "plan"
+
+
+def questions(kind: str | None) -> list[dict]:
+    """Islemin kullaniciya sorulan adimlari: etiketi '?' ile bitenler ({"id", "label"}, sozluk sirasiyla).
+    Model bu sorulari ayni id ile sorar; model yokken yedek kart bunlardan kurulur."""
+    x = get(kind)
+    return [{"id": str(s["id"]), "label": str(s["label"])} for s in (x.steps if x else ())
+            if str(s.get("label") or "").rstrip().endswith("?") and s.get("id")]
+
+
+def close_outcome(kind: str | None) -> str | None:
+    """Onayla kapanan akista (plan) yazilacak sonuc: islemin ilk sonucu (veride, kodda degil)."""
+    x = get(kind)
+    return x.outcomes[0] if x and x.outcomes else None
 
 
 def counterpart(kind: str | None) -> str:

@@ -10,6 +10,7 @@ import json
 from app.llm.base import LLMResult
 
 _RULES = [
+    (("planla", "yemeği", "yemegi", "buluş", "toplantı", "takılmak"), "plan_event"),
     (("tamir", "usta", "tesisat", "boya", "elektrik", "montaj", "temizlik", "nakliye", "tadilat"), "get_service"),
     (("sat",), "sell_asset"),
     (("kirala", "kira"), "rent"),
@@ -124,9 +125,20 @@ class FakeProvider:
                 kind = ctx.get("niyet") if ctx.get("niyet") not in (None, "unknown") else \
                     next((k for words, k in _RULES if any(w in low for w in words)), "get_service")
                 done = bool(ctx.get("cevaplar")) and not ctx.get("duzelt")
+                card = _card()
+                # Sorulari islem sozlugunde olan is (or. plan): siradaki cevaplanmamis soru, ayni id ile
+                said = {c.get("id") for c in ctx.get("cevaplar") or []}
+                ask = [q for q in (ctx.get("adimlar") or {}).get(kind) or [] if q["id"] not in said]
+                if (ctx.get("adimlar") or {}).get(kind):
+                    done = not ask and not ctx.get("duzelt")
+                    card = {"title": ask[0]["soru"], "actions": [{"id": "next", "kind": "submit", "label": "Devam"}],
+                            "components": [{"type": "single_select", "id": ask[0]["id"], "label": ask[0]["soru"],
+                                            "required": True, "allow_other": True,
+                                            "options": [{"id": "a", "label": "Birinci seçenek"},
+                                                        {"id": "b", "label": "İkinci seçenek"}]}]} if ask else None
                 out = {"reply": "Teşekkürler, özet hazır." if done else "Anladım. Birkaç kısa soru soralım.",
                        "kind": kind, "goal_summary": (ctx.get("ilk_cumle") or text)[:200] or "Yardım talebi",
-                       "facts": {}, "ready": done, "card": None if done else _card()}
+                       "facts": {}, "ready": done, "card": None if done else card}
                 # "X'i satip Y alacagim": iki bagimsiz is (gercek modelde anlam; burada test icin kaba kural)
                 if not ctx.get("niyet") and " satıp " in f" {low} ":
                     head, rest = low.split(" satıp ", 1)

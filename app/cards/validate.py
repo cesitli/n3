@@ -74,9 +74,10 @@ def guess_category(text: str) -> str | None:
     return next((cid for cid, words in _GUESS if any(w in t for w in words)), None)
 
 
-def fallback_draft(text: str = "") -> ModelCardDraft:
+def fallback_draft(text: str = "", more: list[dict] | None = None) -> ModelCardDraft:
     """Yedek kart (model yokken): single_select (niyet kategorisi) + istege bagli text (Sozlesmeler 5.3).
-    Mesajdan tahmin edilebiliyorsa kategori on secili gelir."""
+    Mesajdan tahmin edilebiliyorsa kategori on secili gelir. more: islem sozlugunden ek yollar
+    ({"id": yol anahtari, "label"}; or. Plan yapmak), ticari olmayan isler de secilebilsin diye."""
     guess = guess_category(text)
     return ModelCardDraft.model_validate(
         {
@@ -92,6 +93,7 @@ def fallback_draft(text: str = "") -> ModelCardDraft:
                         {"id": "buy", "label": "Bir şey almak"},
                         {"id": "rent", "label": "Kiralamak"},
                         {"id": "booking", "label": "Randevu / rezervasyon"},
+                        *(more or [])[:3],
                     ],
                 },
                 {"type": "text", "id": "detail", "label": "Eklemek istediğiniz (isteğe bağlı)",

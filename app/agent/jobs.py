@@ -24,7 +24,10 @@ LIVE_CARD_PHASES = ("collect", "confirm", "pick_providers")
 # Taslak: ozeti henuz onaylanmamis is. draft_ttl_hours boyunca dokunulmazsa Arsiv'de sayilir (kayit degismez,
 # yalniz listeden cikar). Ise donmek (acmak, cevaplamak, Geri al) updated_at'i yeniler ve is geri gelir.
 DRAFT_PHASES = ("collect", "confirm")
-_ARCHIVED = "(i.phase = ANY(%(drafts)s) AND i.updated_at < now() - make_interval(hours => %(draft_h)s))"
+# Hic ilerletilmemis taslak (tek cevabi yok) ana listeyi sisirmesin: empty_draft_minutes sonra Arsiv'e duser.
+_ARCHIVED = """((i.phase = ANY(%(drafts)s) AND i.updated_at < now() - make_interval(hours => %(draft_h)s))
+  OR (i.phase = 'collect' AND coalesce(i.constraints -> 'answers', '[]'::jsonb) = '[]'::jsonb
+      AND i.updated_at < now() - make_interval(mins => %(empty_m)s)))"""
 
 
 def card_is_stale(card: CardEnvelope, phase: str) -> bool:
@@ -97,9 +100,29 @@ def listing_plan(phase: str | None, listed: bool, interests: int, links: int, qu
     return [{"label": label, "status": "done" if done else ("now" if now else "next")} for label, done, now in steps]
 
 
+def steps_plan(route: str, phase: str | None, answered: set[str]) -> list[dict]:
+    """Planlama akisi: adimlar islem sozlugunden (Kimlerle? Saat kacta? ...), teklif ve ilan adimi yok.
+    Soru adimi, ayni id'li cevap geldiyse ya da ozet asamasina gecildiyse tamamdir; soru olmayan adim
+    (or. "Planı onayla") onayla is kapandigi icin acik iste hep siradadir."""
+    x = actions.get(route)
+    past = phase not in (None, "collect")
+    steps = [("İsteğini anladım", True)]
+    for s in x.steps if x else ():
+        label = str(s.get("label") or s.get("id"))
+        steps.append((label, label.rstrip().endswith("?") and (past or s.get("id") in answered)))
+    out, now = [], False
+    for label, done in steps:
+        st = "done" if done else ("next" if now else "now")
+        now = now or st == "now"
+        out.append({"label": label, "status": st})
+    return out
+
+
 def plan_steps(phase: str | None, links: int, quotes: int, route: str, *, listed: bool = False,
-               interests: int = 0) -> list[dict]:
+               interests: int = 0, answered: set[str] | None = None) -> list[dict]:
     """Vekilin plani. status: done | now | next. Tamamen cekirdek kurali."""
+    if actions.is_plan(route):
+        return steps_plan(route, phase, answered or set())
     if actions.is_listing(route):
         return listing_plan(phase, listed, interests, links, quotes)
     who = actions.counterpart(route)   # islem sozlugunden: "ustalardan", "işletmelerden" ...
@@ -123,6 +146,9 @@ def status_line(phase: str | None, links: int, quotes: int, *, route: str = "", 
                 interests: int = 0) -> str:
     if quotes:
         return f"{quotes} teklif geldi."
+    if actions.is_plan(route):
+        return {"collect": "Planı birlikte kuruyoruz.", "confirm": "Plan hazır. Bir bakıp onaylaman yeterli."}.get(
+            phase or "", "Plan üzerinde çalışıyorum.")
     if actions.is_listing(route) and phase in ("pick_providers", "awaiting_quotes"):
         if interests:
             return f"{interests} kişi ilanınla ilgilendi."
@@ -239,7 +265,7 @@ def _summary_row(r: dict) -> dict:
         status = status_line(r["phase"], 0, 0) + (f" {n} randevu isteği geldi." if n else "")
     else:
         key, listed, ints = _route(route), bool(cons.get("listing_id")), int(r.get("interests") or 0)
-        steps = plan_steps(r["phase"], links, quotes, key, listed=listed, interests=ints)
+        steps = plan_steps(r["phase"], links, quotes, key, listed=listed, interests=ints, answered=_answered(cons))
         status = status_line(r["phase"], links, quotes, route=key, listed=listed, interests=ints)
     return {"intent_id": str(r["id"]), "title": job_title(cons, r["goal_summary"]), "phase": r["phase"],
             "status": status, "progress": _progress(steps),
@@ -247,14 +273,20 @@ def _summary_row(r: dict) -> dict:
             "role": display(r.get("role_name"), r.get("role_label")), "when": cons.get("when"),
             "matrix": cons.get("matrix") or {},
             "supply": actions.is_listing(_route(route)) if r["kind"] != "offer_booking" else False,
+            "planning": actions.is_plan(_route(route)) if r["kind"] != "offer_booking" else False,
             "listed": bool(cons.get("listing_id")),
             "has_card": bool(cons.get("current_card_id")), "archived": bool(r.get("archived")),
             # Isin urettikleri (teklif, baglanti, ilan, ilgilenen): rozet sayisi; ayrinti /v1/jobs/{id}/outputs
             "outputs": quotes + links + int(r.get("interests") or 0) + (1 if cons.get("listing_id") else 0)}
 
 
+def _answered(cons: dict) -> set[str]:
+    return {str(a.get("id")) for a in cons.get("answers") or [] if a.get("value") not in (None, "")}
+
+
 def _draft_params() -> dict:
-    return {"drafts": list(DRAFT_PHASES), "draft_h": get_settings().draft_ttl_hours}
+    s = get_settings()
+    return {"drafts": list(DRAFT_PHASES), "draft_h": s.draft_ttl_hours, "empty_m": s.empty_draft_minutes}
 
 
 async def list_jobs(conn: AsyncConnection, owner_id: UUID, limit: int = 10, *, archived: bool = False) -> list[dict]:
@@ -279,6 +311,54 @@ async def count_archived(conn: AsyncConnection, owner_id: UUID) -> int:
         {"me": owner_id, "closed": list(CLOSED), **_draft_params()},
     )
     return int((await cur.fetchone())["n"])
+
+
+# Istek bildiren dolgu sozcukleri (sadelestirilmis): basligin konusunu degistirmez
+_FILLER = set("istiyorum istiyoruz istiyom isterim lazim gerek gerekiyor bir icin benim ben ve de da".split())
+
+
+def _fold(text: str) -> str:
+    """Karsilastirma anahtari: kucuk harf, Turkce harfler sadelestirilir, noktalama atilir."""
+    t = str(text or "").replace("İ", "i").replace("I", "ı").lower()
+    t = t.translate(str.maketrans("ıiğüşöçâîû", "iigusocaiu"))
+    return " ".join("".join(ch if ch.isalnum() else " " for ch in t).split())
+
+
+def similar_titles(a: str, b: str) -> bool:
+    """Iki is basligi ayni isi mi anlatiyor: sadelestirilmis metin ayni ya da sozcuk kokleri (ilk 5 harf)
+    buyuk olcude ortak ("Arkadaşlarla yarın akşam takılmak" ~ "arkadaşlarımla yarın akşam takılacağım").
+    Farkli gun/zaman ("bu akşam" / "yarın akşam") ayri is sayilir."""
+    fa, fb = (" ".join(w for w in _fold(x).split() if w not in _FILLER) for x in (a, b))
+    if not fa or not fb:
+        return False
+    if fa == fb:
+        return True
+    ka, kb = {w[:5] for w in fa.split()}, {w[:5] for w in fb.split()}
+    common = ka & kb
+    return len(common) >= 2 and len(common) / len(ka | kb) >= 0.75
+
+
+async def similar_open(conn: AsyncConnection, owner_id: UUID, text: str, *, role_edge_id: UUID | None = None,
+                       any_role: bool = True) -> dict | None:
+    """Benzer baslikta yarim kalmis is (seni bekleyen asamalarda: collect / confirm / pick_providers).
+    any_role=False ise yalniz ayni roldeki isler. Donus: {"intent_id", "title", "role"} | None."""
+    cur = await conn.execute(
+        f"""SELECT i.id, i.role_edge_id, i.goal_summary, i.constraints, {_ROLE}
+              FROM core.intents i
+             WHERE i.owner_id = %(me)s AND i.state <> ALL(%(closed)s) AND i.ttl_expires_at > now()
+               AND i.phase = ANY(%(phases)s) AND i.kind <> 'offer_booking'
+             ORDER BY i.updated_at DESC LIMIT 80""",
+        {"me": owner_id, "closed": list(CLOSED), "phases": list(LIVE_CARD_PHASES)},
+    )
+    for r in await cur.fetchall():
+        if not any_role and r["role_edge_id"] != role_edge_id:
+            continue
+        cons = r["constraints"] or {}
+        title = job_title(cons, r["goal_summary"])
+        if similar_titles(text, title) or similar_titles(text, cons.get("first_message") or ""):
+            return {"intent_id": str(r["id"]), "title": title,
+                    "role": display(r.get("role_name"), r.get("role_label"))}
+    return None
 
 
 async def restore_job(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> None:
@@ -308,7 +388,7 @@ async def job_detail(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> 
     route = _route(cons.get("route") or r["kind"])
     links, quotes = int(r["links"]), int(r["quotes"])
     steps = plan_steps(r["phase"], links, quotes, route, listed=bool(cons.get("listing_id")),
-                       interests=int(r.get("interests") or 0))
+                       interests=int(r.get("interests") or 0), answered=_answered(cons))
     if r["kind"] == "offer_booking":
         from app.agent.booking import KIND, business_bookings
 

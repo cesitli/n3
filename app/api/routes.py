@@ -338,6 +338,8 @@ class ChatIn(_In):
     message: str = Field(min_length=1, max_length=1000)
     # Suren bir talebe yazarak ek bilgi verilirse (kart yerine), o talebin kimligi
     intent_id: UUID | None = None
+    # Benzer yarim is soruldu ve kullanici "yeni is ac" dedi: benzerlik denetimi atlanir
+    new: bool = False
 
 
 def _card(c) -> dict | None:
@@ -349,12 +351,13 @@ async def chat(body: ChatIn, me: Me) -> dict:
     ratelimit.check("chat", str(me.owner_id), get_settings().rate_chat_per_min)
     try:
         async with owner_tx(me.owner_id) as conn:
-            r = await chat_turn(conn, me.owner_id, me.role_edge_id, body.message, body.intent_id)
+            r = await chat_turn(conn, me.owner_id, me.role_edge_id, body.message, body.intent_id,
+                                force_new=body.new)
     except BudgetExceeded as e:
         raise HTTPException(429, str(e)) from e
     return {"intent_id": str(r.intent_id) if r.intent_id else None, "card": _card(r.card),
             "reply": r.reply, "suggestions": r.suggestions, "notice": r.notice, "multi": r.multi,
-            "screen": r.screen}
+            "screen": r.screen, "resume": r.resume}
 
 
 class PlanIn(_In):

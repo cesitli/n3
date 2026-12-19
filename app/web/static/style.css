@@ -635,6 +635,9 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: #BDB7AB
 /* Ana ekran: vekil akışı + altta yuvarlak yazma kutusu */
 .view.home { min-height: 100dvh; padding-bottom: 0; }
 body.has-jobs .home .hero, body.has-jobs .home .lead { display: none; }
+/* İşler ana ekranda tek yerde: vekil akışı. Eski "Süren işlerin" listesi (telefon) akış varken gizli. */
+body.has-jobs #jobs-box { display: none !important; }
+.home-feed .msg.ai .bfilter { margin-left: 8px; vertical-align: middle; }
 .home-feed:empty { display: none; }
 .home-feed { padding-top: 24px; gap: 10px; }
 .home-feed .msg.ai { margin-bottom: 6px; }
