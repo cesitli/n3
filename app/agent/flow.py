@@ -175,9 +175,20 @@ async def _close_from_card(conn: AsyncConnection, owner_id: UUID, card: CardEnve
         if card.component("pick") is not None:
             if action != "confirm" or not pick:
                 raise FlowError("Bir teklif seç.", 422)
+            ack = (clean.get("ack") or {}).get("value") is True
+            cur = await conn.execute("SELECT kind, constraints ->> 'route' AS route FROM core.intents WHERE id = %s",
+                                     (card.intent_id,))
+            it = await cur.fetchone() or {}
+            if actions.after_steps(it.get("route") or it.get("kind")):
+                # Eslesme sonrasi adimlar (035): secim isi kapatmaz; adimlar iki tarafin onayiyla ilerler.
+                m = await outcomes.match_select(conn, owner_id, card.intent_id, pick, ack_unverified=ack)
+                if m["state"].get("closed"):
+                    return AnswerResult(card=None, reply=outcomes.done_text(m["result"]), result=m["result"])
+                q = await outcomes.match_quote(conn, card.intent_id)
+                return AnswerResult(card=None, reply=outcomes.match_text(m["state"], q),
+                                    result={"match": m["state"], "quote": q, "link": m.get("link"), "wa": m.get("wa")})
             result = await outcomes.close_intent(
-                conn, owner_id, card.intent_id, "quote_selected", quote_event_id=pick,
-                ack_unverified=(clean.get("ack") or {}).get("value") is True)
+                conn, owner_id, card.intent_id, "quote_selected", quote_event_id=pick, ack_unverified=ack)
         else:
             key = (clean.get("outcome") or {}).get("value")
             if not key:

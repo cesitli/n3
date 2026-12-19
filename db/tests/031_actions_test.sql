@@ -47,6 +47,15 @@ DO $$ BEGIN PERFORM core.action_check('abc', '{"label":"a","side":"demand","entr
   RAISE EXCEPTION 'FAIL'; EXCEPTION WHEN invalid_parameter_value THEN RAISE NOTICE 'ok: bilinmeyen aktor turu reddedilir'; END $$;
 DO $$ BEGIN PERFORM core.action_check('abc', '{"label":"a","side":"demand","entry":["page"],"steps":[{"id":"days","primitive":"hold","dimension":"day_range"},{"id":"pay","primitive":"ledger"}],"risk":"money","actors":["person","ai"]}');
   RAISE NOTICE 'ok: gecerli islem (tutma + defter, para riski)'; END $$;
+-- eslesmeden sonraki adimlar (035): yalniz teklif akisinda, kimligi tekil, onaylayan self | counterpart | both
+DO $$ BEGIN PERFORM core.action_check('abc', '{"label":"a","side":"supply","entry":["chat"],"flow":"listing","hint":"bir is","steps":[{"id":"a1","primitive":"advance","confirm":"self"}],"after":[{"id":"x1","label":"Teslim","confirm":"both"}],"risk":"normal"}');
+  RAISE EXCEPTION 'FAIL'; EXCEPTION WHEN invalid_parameter_value THEN RAISE NOTICE 'ok: eslesme adimlari yalniz teklif akisinda'; END $$;
+DO $$ BEGIN PERFORM core.action_check('abc', '{"label":"a","side":"demand","entry":["chat"],"flow":"quote","hint":"bir is","steps":[{"id":"a1","primitive":"advance","confirm":"self"}],"after":[{"id":"x1","label":"Teslim","confirm":"herkes"}],"risk":"normal"}');
+  RAISE EXCEPTION 'FAIL'; EXCEPTION WHEN invalid_parameter_value THEN RAISE NOTICE 'ok: eslesme adiminda onaylayan self | counterpart | both'; END $$;
+DO $$ BEGIN PERFORM core.action_check('abc', '{"label":"a","side":"demand","entry":["chat"],"flow":"quote","hint":"bir is","steps":[{"id":"a1","primitive":"advance","confirm":"self"}],"after":[{"id":"x1","label":"A","confirm":"both"},{"id":"x1","label":"B","confirm":"self"}],"risk":"normal"}');
+  RAISE EXCEPTION 'FAIL'; EXCEPTION WHEN invalid_parameter_value THEN RAISE NOTICE 'ok: eslesme adim kimligi tekrar edemez'; END $$;
+DO $$ BEGIN PERFORM core.action_check('hali_yikama', '{"label":"Halı yıkatmak","side":"demand","entry":["chat"],"flow":"quote","hint":"hali yikama","steps":[{"id":"a1","primitive":"advance","confirm":"self"}],"after":[{"id":"pickup","label":"Teslim alındı","confirm":"both"},{"id":"wash","label":"Yıkandı","confirm":"counterpart"},{"id":"back","label":"Geri getirildi","confirm":"both"}],"risk":"normal"}');
+  RAISE NOTICE 'ok: hali yikama yalniz JSON ile tanimlanir'; END $$;
 DO $$ BEGIN PERFORM core.action_refs_check('abc', '{"outcomes":["boyle_sonuc_yok"]}');
   RAISE EXCEPTION 'FAIL'; EXCEPTION WHEN invalid_parameter_value THEN RAISE NOTICE 'ok: sozlukte olmayan sonuc reddedilir'; END $$;
 DO $$ BEGIN PERFORM core.action_refs_check('abc', '{"requirements":["boyle_set_yok"]}');

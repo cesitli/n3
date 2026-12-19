@@ -29,7 +29,7 @@ from app import (
 from app import packages as pkgs
 from app import auth, profile
 from app import phone as otp
-from app.agent import booking, orders, plan, reviews
+from app.agent import booking, orders, outcomes, plan, reviews
 from app.agent.flow import FlowError, answer_card, outcome_card, pick_providers, quotes_card
 from app.agent.intents import chat_turn, renew_card
 from app.agent.jobs import close_job, job_detail, list_jobs, restore_job
@@ -459,6 +459,44 @@ async def job_restore(intent_id: UUID, me: Me) -> dict:
             await restore_job(conn, me.owner_id, intent_id)
     except FlowError as e:
         raise _flow_error(e) from e
+    return {"ok": True}
+
+
+# --- Eslesme sonrasi adimlar (035) --------------------------------------------
+def _outcome_error(e: outcomes.OutcomeError) -> HTTPException:
+    return HTTPException(e.status, str(e))
+
+
+@router.post("/v1/jobs/{intent_id}/steps/{step}")
+async def job_step(intent_id: UUID, step: Annotated[str, Path(pattern=r"^[a-z][a-z0-9_]{1,29}$")], me: Me) -> dict:
+    """Talep eden: sirasi gelen adimi onaylar. Son adimsa is iki tarafin onayiyla kapanir."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            st = await outcomes.step_confirm(conn, me.owner_id, intent_id, step)
+            q = await outcomes.match_quote(conn, intent_id) if not st.get("closed") else None
+    except outcomes.OutcomeError as e:
+        raise _outcome_error(e) from e
+    return {"state": st, "reply": outcomes.match_text(st, q)}
+
+
+@router.post("/v1/jobs/{intent_id}/match/link")
+async def job_match_link(intent_id: UUID, me: Me) -> dict:
+    """Esnafin adim baglantisini yeniler (eskisi gecersiz olur); gonderen kullanicinin kendisidir."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await outcomes.match_relink(conn, intent_id)
+    except outcomes.OutcomeError as e:
+        raise _outcome_error(e) from e
+
+
+@router.post("/v1/jobs/{intent_id}/match/leave")
+async def job_match_leave(intent_id: UUID, me: Me) -> dict:
+    """Eslesmeyi birak: is teklif asamasina doner, diger teklifler yerinde durur."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            await outcomes.match_leave(conn, intent_id)
+    except outcomes.OutcomeError as e:
+        raise _outcome_error(e) from e
     return {"ok": True}
 
 
@@ -1888,16 +1926,72 @@ async def _peek(token: str) -> CardEnvelope:
     return CardEnvelope.model_validate(row["o_card"])
 
 
+async def _match_peek(token: str) -> dict | None:
+    """Eslesme baglantisi (035): esnafin gordugu adimlar. Teklif baglantisi degilse None."""
+    if len(token) > 200:
+        return None
+    try:
+        async with anon_tx() as conn:
+            cur = await conn.execute("SELECT core.step_link_peek(%s) AS r", (token,))
+            return (await cur.fetchone())["r"]
+    except (psycopg.errors.InvalidAuthorizationSpecification, psycopg.errors.UndefinedFunction):
+        return None
+
+
 @router.get("/q/{token}")
 async def link_view(token: str, request: Request, response: Response):
     """Goruntuleme token'i TUKETMEZ (onizleme botlari linki harcayamaz).
-    Tarayicidan acilirsa esnaf sayfasi doner; sayfa ayni adresten JSON'u ceker."""
+    Tarayicidan acilirsa esnaf sayfasi doner; sayfa ayni adresten JSON'u ceker.
+    Ayni adres eslesme baglantisi da olabilir: o zaman kart yerine adimlar doner (035)."""
     if wants_html(request.headers.get("accept")):
         return page("esnaf.html", NO_STORE_PAGE)
     ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
-    card = await _peek(token)
+    try:
+        card = await _peek(token)
+    except HTTPException:
+        m = await _match_peek(token)
+        if m is None:
+            raise
+        response.headers.update(NO_STORE)
+        return {"match": m}
     response.headers.update(NO_STORE)
     return {"card": card.model_dump(mode="json", by_alias=True)}
+
+
+class StepIn(_In):
+    step: Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{1,29}$")]
+    decision: Literal["confirm", "decline"]
+
+
+_STEP_MSG = {
+    "adim: sirasi degil": ("Önce önceki adım tamamlanmalı.", 409),
+    "adim: bu taraf onaylamaz": ("Bu adımı karşı taraf onaylar.", 403),
+    "adim: is bu asamada degil": ("Bu iş artık bu adımda değil.", 409),
+    "adim: onaylanan eslesme reddedilemez": ("Onaylanan eşleşme artık reddedilemez.", 409),
+}
+
+
+@router.post("/q/{token}/step")
+async def link_step(token: str, body: StepIn, request: Request, response: Response) -> dict:
+    """Esnaf: sirasi gelen adimi onaylar ya da (ilk adim onaylanmadan) eslesmeyi reddeder."""
+    ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
+    if len(token) > 200:
+        raise _BAD_LINK
+    try:
+        async with anon_tx() as conn:
+            cur = await conn.execute("SELECT core.step_link_confirm(%s, %s, %s) AS r", (token, body.step, body.decision))
+            r = (await cur.fetchone())["r"]
+    except psycopg.errors.InvalidAuthorizationSpecification:
+        raise _BAD_LINK
+    except (psycopg.errors.RaiseException, psycopg.errors.ObjectNotInPrerequisiteState,
+            psycopg.errors.InsufficientPrivilege, psycopg.errors.InvalidParameterValue) as e:
+        text, status = _STEP_MSG.get((e.diag.message_primary or "").strip(), ("İşlem yapılamadı.", 422))
+        raise HTTPException(status, text, headers=NO_STORE) from e
+    response.headers.update(NO_STORE)
+    if r.get("declined"):
+        return {"ok": True, "message": "Reddettiğini ilettik. Teşekkürler."}
+    return {"ok": True, "message": "Tamamlandı, iş kapandı. Teşekkürler." if r.get("closed") else "Onayın iletildi.",
+            "match": await _match_peek(token)}
 
 
 class QuoteIn(_In):

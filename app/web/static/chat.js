@@ -145,6 +145,7 @@
   /* İşin durumu tek bakışta: seni bekliyor / çalışıyor / teklif geldi / yayında */
   const WAITS_YOU = ["collect", "confirm", "pick_providers", "setup"];
   function jobState(j) {
+    if (j.phase === "fulfil") return { cls: "live", label: "Devam ediyor" };
     if (j.quotes) return { cls: "ready", label: j.quotes + " teklif geldi" };
     if (j.listed && ["pick_providers", "awaiting_quotes"].includes(j.phase)) return { cls: "live", label: j.supply ? "İlan yayında" : "Talep yayında" };
     if (j.planning && j.phase === "gathering") return { cls: "live", label: "Yanıt bekleniyor" };
@@ -577,7 +578,7 @@
     if (!s || id !== current || seq !== liveSeq) return;
     const ctx = {
       say: (text) => { if (!text) return; $("add-input").value = text; addInfo(); },
-      pick: () => showQuotes(id),
+      pick: d.phase === "fulfil" ? null : () => showQuotes(id),   // eşleşme sürerken yeniden seçim yok (035)
       tool: () => {
         const f = document.querySelector(".lv-tools");
         if (!f) return;
@@ -1447,6 +1448,10 @@
     }
     if (card) {
       now.append(render(card, { onAction }));
+    } else if (d.phase === "fulfil" && d.match) {
+      // Eşleşme sonrası adımlar (035): sıradaki adım, kimin onayı bekleniyor, ustaya bağlantı
+      now.append(matchPanel(d, turn && turn.link ? turn : null));
+      startPoll(d);
     } else if (d.planning && d.phase === "gathering") {
       $("add-form").hidden = true;
       now.append(await planGather(d));
@@ -2426,9 +2431,77 @@
     return box;
   }
 
-  /* Sonuç kartlarının cevabı (teklif seçimi, "ne oldu?"): iş kapanır, sonuç panoda yazılır. */
+  /* Eşleşme sonrası adımlar (035): teklif seçimi işi kapatmaz. Adımlar işlem sözlüğünden gelir;
+     her adımı onu isteyen taraf(lar) onaylar. Ustaya bağlantıyı kullanıcı kendisi WhatsApp'tan gönderir. */
+  function matchPanel(d, fresh) {
+    const m = d.match;
+    const who = (m.quote && m.quote.provider) || "Karşı taraf";
+    const id = d.intent_id;
+    const cur = (m.steps || []).find((s) => s.id === m.current);
+    const mine = cur && (cur.confirm === "self" || cur.confirm === "both") && !cur.requester;
+    const theirs = cur && (cur.confirm === "counterpart" || cur.confirm === "both") && !cur.provider;
+    const price = m.quote && m.quote.price != null ? " · " + Number(m.quote.price).toLocaleString("tr-TR") + " TL" : "";
+    const list = el("ol", { class: "msteps" }, (m.steps || []).map((s) => {
+      const wait = [];
+      if (!s.done && (s.confirm === "self" || s.confirm === "both") && !s.requester) wait.push("sen");
+      if (!s.done && (s.confirm === "counterpart" || s.confirm === "both") && !s.provider) wait.push(who);
+      return el("li", { class: s.done ? "done" : (s.id === m.current ? "now" : "next") }, [
+        el("b", { text: s.label }),
+        el("span", { class: "muted small", text: s.done ? "tamam" : (wait.length ? "onay: " + wait.join(", ") : "") })]);
+    }));
+    const acts = el("div", { class: "actions" });
+    const err = el("div", { class: "bubble err", hidden: true });
+    const fail = (e) => { err.textContent = e.message; err.hidden = false; };
+    if (mine) acts.append(el("button", { type: "button", class: "btn primary", text: "Onayla: " + cur.label, onclick: async (ev) => {
+      ev.target.disabled = true;
+      try {
+        const r = await api("POST", `/v1/jobs/${encodeURIComponent(id)}/steps/${encodeURIComponent(cur.id)}`, {});
+        if (r.state && r.state.closed) return matchDone(r.reply);
+        refresh({ reply: r.reply });
+      } catch (e) { ev.target.disabled = false; fail(e); }
+    } }));
+    const send = (link) => el("a", { class: "btn" + (mine ? "" : " primary"), href: link.wa, target: "_blank", rel: "noopener",
+      text: "Onay bağlantısını WhatsApp'tan gönder" });
+    if (fresh && fresh.wa && theirs) acts.append(send(fresh));
+    else if (theirs) acts.append(el("button", { type: "button", class: "btn" + (mine ? "" : " primary"), text: "Onay bağlantısını gönder", onclick: async (ev) => {
+      ev.target.disabled = true;
+      try {
+        const r = await api("POST", `/v1/jobs/${encodeURIComponent(id)}/match/link`, {});
+        ev.target.replaceWith(send(r));
+      } catch (e) { ev.target.disabled = false; fail(e); }
+    } }));
+    if (cur && !(m.steps[0] && m.steps[0].provider)) acts.append(el("button", { type: "button", class: "btn", text: "Başka teklife geç", onclick: async (ev) => {
+      ev.target.disabled = true;
+      try { await api("POST", `/v1/jobs/${encodeURIComponent(id)}/match/leave`, {}); refresh(); }
+      catch (e) { ev.target.disabled = false; fail(e); }
+    } }));
+    return el("div", { class: "card" }, [
+      el("h3", { text: who + " ile devam ediyorsun" + price }),
+      el("p", { class: "sub", text: theirs && !mine
+        ? "Sıradaki adımı " + who + " kendi bağlantısından onaylayacak. Bağlantıyı sen gönderirsin; onaylayınca burada görünür."
+        : "Adımlar iki tarafın onayıyla ilerler; son adım tamamlanınca iş kapanır." }),
+      list, err, acts]);
+  }
+
+  function matchDone(text) {
+    document.body.classList.remove("board-full");
+    boardShow("Sonuç kaydedildi", "Sonuç", [el("div", { class: "card" }, [
+      el("h3", { text: "İş tamamlandı" }),
+      el("p", { text: text || "Sonuç kaydedildi." }),
+      el("div", { class: "actions" }, [el("button", { type: "button", class: "btn primary", text: "İşlerime dön", onclick: () => go("/") })]),
+    ])]);
+    stopPoll();
+    $("now").replaceChildren(say(text || "İş tamamlandı."), el("a", { class: "btn", href: "/", text: "İşlerime dön" }));
+  }
+
+  /* Sonuç kartlarının cevabı (teklif seçimi, "ne oldu?"): iş kapanır, sonuç panoda yazılır.
+     Eşleşme adımları olan işte seçim işi kapatmaz: iş ekranı adımlarla yenilenir (035). */
   async function closeWith(card, action, answers) {
     const r = await api("POST", "/v1/cards/answer", { card_id: card.card_id, answers, action: action.kind });
+    if (r.result && r.result.match) {
+      document.body.classList.remove("board-full");
+      return refresh({ reply: r.reply, link: r.result.link, wa: r.result.wa });
+    }
     document.body.classList.remove("board-full");
     boardShow("Sonuç kaydedildi", "Sonuç", [el("div", { class: "card" }, [
       el("h3", { text: "İş kapandı" }),
@@ -2453,13 +2526,18 @@
 
   function startPoll(d) {
     stopPoll();
-    const seen = d.quotes;
+    // Teklif sayısı, aşama ya da eşleşme adımları değişince iş yenilenir (usta adımı onayladı/reddetti)
+    const sig = (x) => JSON.stringify([x.quotes, x.phase, x.match && (x.match.steps || []).map((s) => [s.requester, s.provider])]);
+    const seen = sig(d);
     poll = setInterval(async () => {
       if (document.visibilityState !== "visible" || current !== d.intent_id) return;
       try {
         const n = await api("GET", "/v1/jobs/" + encodeURIComponent(d.intent_id));
-        if (n.quotes !== seen) refresh();
-      } catch (_) { /* sessizce tekrar dener */ }
+        if (sig(n) !== seen) refresh();
+      } catch (e) {
+        // Eşleşmede son onayı karşı taraf verince iş kapanır ve listeden düşer
+        if (e.status === 404 && d.phase === "fulfil") matchDone("Son adım iki tarafça onaylandı; iş kapandı.");
+      }
     }, POLL_MS);
   }
   function stopPoll() { if (poll) clearInterval(poll); poll = null; }

@@ -37,7 +37,8 @@ async def _job_with_quote(cl, transport):
     return intent_id
 
 
-async def test_pick_quote_closes_job_with_result(client):
+async def test_pick_quote_starts_match_and_both_sides_close_it(client):
+    """Teklif secimi isi kapatmaz (035): adimlar islem sozlugunden, iki tarafin onayiyla ilerler (7.10)."""
     cl = await _guest(client)
     intent_id = await _job_with_quote(cl, client._transport)
 
@@ -62,24 +63,82 @@ async def test_pick_quote_closes_job_with_result(client):
                                                  "answers": {"pick": {"value": qid}, "ack": {"value": True}}})
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["card"] is None and "Ahmet Usta" in body["reply"] and "1.500 TL" in body["reply"]
     res = body["result"]
-    assert res["outcome"] == "quote_selected" and res["matched"] is True
-    assert res["quote"]["price"] == 1500 and res["quote"]["verified"] is False
+    assert body["card"] is None and "Ahmet Usta ile devam ediyorsun" in body["reply"]
+    st = res["match"]
+    assert [x["id"] for x in st["steps"]] == ["agree", "done"] and st["current"] == "agree"
+    assert st["steps"][0]["requester"] is True and st["steps"][0]["provider"] is False  # secim = talep edenin onayi
+    assert res["link"].split("/q/")[1] and res["wa"].startswith("https://wa.me/?text=")
+    mtoken = res["link"].rsplit("/q/", 1)[1]
 
-    # is kapandi: listede yok, ikinci secim olmaz
-    assert (await cl.get(f"/v1/jobs/{intent_id}")).status_code == 404
-    assert all(j["intent_id"] != intent_id for j in (await cl.get("/v1/jobs")).json()["jobs"])
+    # is suruyor: listede, asama 'fulfil', plan adimlari islem sozlugunden
+    j = (await cl.get(f"/v1/jobs/{intent_id}")).json()
+    assert j["phase"] == "fulfil" and j["match"]["current"] == "agree"
+    assert any(p["label"].startswith("Anlaşma (onay bekleniyor: Ahmet Usta)") and p["status"] == "now" for p in j["plan"])
+    # ikinci secim yok
     r = await cl.post("/v1/cards/answer", json={"card_id": card["card_id"], "action": "confirm",
                                                  "answers": {"pick": {"value": qid}, "ack": {"value": True}}})
     assert r.status_code == 409
+    # talep eden esnafin adimini onaylayamaz; sirasi gelmeyen adim da onaylanmaz
+    assert (await cl.post(f"/v1/jobs/{intent_id}/steps/done")).status_code == 409
 
+    async with httpx.AsyncClient(transport=client._transport, base_url="https://test") as esnaf:
+        v = (await esnaf.get(f"/q/{mtoken}")).json()["match"]
+        assert v["current"] == "agree" and v["can_decline"] is True and v["quote"]["price"] == 1500
+        assert "owner_id" not in str(v) and "phone" not in str(v)
+        r = await esnaf.post(f"/q/{mtoken}/step", json={"step": "agree", "decision": "confirm"})
+        assert r.status_code == 200, r.text
+        assert r.json()["match"]["current"] == "done" and r.json()["match"]["can_decline"] is False
+        # onaylanan eslesme reddedilemez
+        r = await esnaf.post(f"/q/{mtoken}/step", json={"step": "done", "decision": "decline"})
+        assert r.status_code == 409
+
+    # son adim: iki taraf da onaylayinca is kapanir
+    r = await cl.post(f"/v1/jobs/{intent_id}/steps/done")
+    assert r.status_code == 200, r.text
+    assert r.json()["state"]["complete"] is False and "onay bekleniyor: Ahmet Usta" in r.json()["reply"]
+    async with httpx.AsyncClient(transport=client._transport, base_url="https://test") as esnaf:
+        r = await esnaf.post(f"/q/{mtoken}/step", json={"step": "done", "decision": "confirm"})
+        assert r.status_code == 200, r.text and "iş kapandı" in r.json()["message"]
+        assert (await esnaf.get(f"/q/{mtoken}")).json()["match"]["closed"] is True
+
+    assert (await cl.get(f"/v1/jobs/{intent_id}")).status_code == 404
     with psycopg.connect(ADMIN) as c:
         state, result = c.execute("SELECT state, result FROM core.intents WHERE id = %s", (intent_id,)).fetchone()
-        assert state == "closed" and result["quote"]["provider"] == "Ahmet Usta"
-        n = c.execute("SELECT count(*) FROM core.auth_tokens WHERE intent_id = %s AND revoked_at IS NULL AND used_at IS NULL",
-                      (intent_id,)).fetchone()[0]
+        assert state == "closed" and result["outcome"] == "quote_selected" and result["declared_by"] == "both"
+        assert result["quote"]["provider"] == "Ahmet Usta" and result["quote"]["price"] == 1500
+        assert result["steps"] == ["agree", "done"]
+        n = c.execute("SELECT count(*) FROM core.auth_tokens WHERE intent_id = %s AND revoked_at IS NULL AND used_at IS NULL "
+                      "AND NOT ('match_step' = ANY (scopes))", (intent_id,)).fetchone()[0]
         assert n == 0
+
+
+async def test_provider_decline_returns_job_to_quotes(client):
+    cl = await _guest(client)
+    intent_id = await _job_with_quote(cl, client._transport)
+    card = (await cl.get(f"/v1/intents/{intent_id}/quotes")).json()["card"]
+    qid = next(c for c in card["components"] if c["type"] == "comparison")["quotes"][0]["id"]
+    r = await cl.post("/v1/cards/answer", json={"card_id": card["card_id"], "action": "confirm",
+                                                 "answers": {"pick": {"value": qid}, "ack": {"value": True}}})
+    first = r.json()["result"]["link"].rsplit("/q/", 1)[1]
+    # baglanti yenilenince eskisi gecersiz olur
+    r = await cl.post(f"/v1/jobs/{intent_id}/match/link")
+    assert r.status_code == 200, r.text
+    mtoken = r.json()["link"].rsplit("/q/", 1)[1]
+    async with httpx.AsyncClient(transport=client._transport, base_url="https://test") as esnaf:
+        assert (await esnaf.get(f"/q/{first}")).status_code == 404
+        r = await esnaf.post(f"/q/{mtoken}/step", json={"step": "agree", "decision": "decline"})
+        assert r.status_code == 200, r.text
+        assert (await esnaf.get(f"/q/{mtoken}")).status_code == 404
+    j = (await cl.get(f"/v1/jobs/{intent_id}")).json()
+    assert j["phase"] == "awaiting_quotes" and j["match"] is None and j["quotes"] == 1
+    # talep eden yeniden secebilir, sonra kendisi birakabilir
+    card = (await cl.get(f"/v1/intents/{intent_id}/quotes")).json()["card"]
+    r = await cl.post("/v1/cards/answer", json={"card_id": card["card_id"], "action": "confirm",
+                                                 "answers": {"pick": {"value": qid}, "ack": {"value": True}}})
+    assert r.status_code == 200, r.text
+    assert (await cl.post(f"/v1/jobs/{intent_id}/match/leave")).status_code == 200
+    assert (await cl.get(f"/v1/jobs/{intent_id}")).json()["phase"] == "awaiting_quotes"
 
 
 async def test_outcome_card_and_close_write_result(client):
