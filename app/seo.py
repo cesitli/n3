@@ -145,8 +145,10 @@ def schema_type(attrs: dict) -> str:
 
 def schema(attrs: dict) -> dict:
     """public_listing'e eklenen, JSON-LD icin gereken ham alanlar (tur ve calisma saatleri)."""
+    from app import catalog
+
     sx = attrs.get("seo") or {}
-    return {"type": schema_type(attrs), "hours": attrs.get("hours"),
+    return {"type": schema_type(attrs), "hours": attrs.get("hours"), "key": attrs.get("type") if catalog.get(attrs.get("type")) else None,
             **({"title": sx["title"]} if sx.get("title") else {}),
             **({"description": sx["description"]} if sx.get("description") else {})}
 

@@ -126,3 +126,17 @@ def test_search_text_ok_and_rule_fallback():
 def test_owner_text_wins_over_rule():
     x = _item(schema={**seo.schema({**BIZ, "seo": {"title": "Selin Kuaför – İlkadım", "description": "D" * 50}})})
     assert seo.title(x) == "Selin Kuaför – İlkadım" and seo.description(x) == "D" * 50
+
+
+def test_directory_paths():
+    from app import directory
+    assert directory.part("İlkadım") == "ilkadim" and directory.part("kuru_temizleme") == "kuru-temizleme"
+    assert directory.path("Samsun", "İlkadım", "kuafor") == "/samsun/ilkadim/kuafor"
+    city, district, t = directory.resolve("samsun", "ilkadim", "kuafor")
+    assert (city, district, t.key) == ("Samsun", "İlkadım", "kuafor")
+    assert directory.resolve("samsun", "yok", "kuafor") is None and directory.resolve("x", "ilkadim", "kuafor") is None
+
+
+async def test_directory_unknown_is_404(cl):
+    r = await cl.get("/samsunx/ilkadim/kuafor")
+    assert r.status_code == 404 and r.headers["x-robots-tag"] == "noindex"
