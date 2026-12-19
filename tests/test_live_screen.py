@@ -96,7 +96,8 @@ class _Stub:
         qs = [k for k, v in ctx["kayitlar"].items() if v["kind"] == "quote"]
         out = {"layout": "side", "say": "İki teklif geldi; piyasa 5.000 ₺ civarı.",
                "inline": [{"type": "choices", "title": "Neye göre seçelim?", "options": ["Fiyat", "Hız"]}],
-               "stage": {"title": "Teklifler", "blocks": [{"type": "compare", "refs": qs, "highlight": qs[0]}]},
+               "stage": {"title": "Teklifler", "blocks": [{"type": "compare", "refs": qs, "highlight": qs[0]}]}
+               if qs else None,   # teklif yoksa sahne yok (kotada calisan testler teklifsiz isle gelir)
                "next": ["Ucuz olanı seç"]}
         return LLMResult(text=json.dumps(out, ensure_ascii=False), provider="stub", model="stub")
 
@@ -204,3 +205,27 @@ async def test_screen_builds_do_not_use_user_quota(client, monkeypatch):
     assert r.json()["by"] == "rules" and stub.calls == 1
     # ekran cagrisi kullanim sayacini artirmaz
     assert (await cl.get("/v1/me")).json()["usage"]["used"] == used
+
+
+@db
+async def test_long_message_split_keeps_every_job(client):
+    """Uzun mesaj: her parca bir is ya da riza bekleyen kayit; 'satip ... almak' ikiye ayrilir;
+    birlesik olabilecek is kullanicinin dokunusuyla ayrilir."""
+    cl = await _guest(client)
+    msg = ("hafta sonu eşimle vakit geçirmek istiyorum, ayrıca personel eksiğimiz var işe alım yapmalıyım, "
+           "hammadde tedariki ve üretim ile ilgili sorunları çözmeliyim, oğluma bir telefon alacağım, "
+           "öğrenim için gittiği şehirde ev kiralamam gerekiyor, ayrıca arabamı satıp yeni bir araba almak istiyorum. "
+           "ayrıca belediyede meclis üyesi olarak bazı belgeleri incelemem gerekiyor")
+    b = (await cl.post("/v1/chat", json={"message": msg})).json()
+    m = b["multi"]
+    titles = {i["title"]: i for i in m["items"]}
+    assert "Arabamı satmak" in titles and "Yeni bir araba almak istiyorum" in titles
+    assert len(m["items"]) + len(m["pending"]) == 8 and b["reply"].startswith("8 iş çıkardım.")
+    roles = {r["key"]: r["label"] for r in m["roles"]}
+    rent = next(i for i in m["items"] if "kiralamam" in i["title"])
+    assert roles[rent["role"]] == "Ebeveyn"
+    merged = next(i for i in m["items"] if i.get("merged"))
+    r = await cl.post(f"/v1/jobs/{merged['intent_id']}/split", json={})
+    assert r.status_code == 200, r.text
+    assert [x["title"] for x in r.json()["items"]][0] == "Hammadde tedariki"
+    assert (await cl.post(f"/v1/jobs/{merged['intent_id']}/split", json={})).status_code == 409

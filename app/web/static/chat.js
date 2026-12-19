@@ -770,6 +770,7 @@
   async function openHome() {
     current = null;
     show("home");
+    $("home").classList.remove("talking");
     paintStarters();
     await openHomeLists();
   }
@@ -818,10 +819,13 @@
         return;
       }
       if (r.multi) {
+        $("home").classList.add("talking");
         box.replaceChildren(say(text, "me"));
         if (r.reply) box.append(say(r.reply));
         box.append(multiView(r.multi));
+        multiStage(r.multi);
         openHomeLists();
+        loadRail();
         return;
       }
       // Selamlaşma / sohbet ya da işletmeni yönetme: talep açılmaz; yanıt ve (varsa) asistanın blokları
@@ -860,50 +864,94 @@
     return box;
   }
 
+  /* Tek mesajdan çıkan işler: ortada rol rol kısa kartlar, yanda bir bakışta tüm tablo.
+     Hassas parçalar rol başına tek rıza kutusunda toplanır (aynı açıklama dört kez yazılmaz). */
   function multiView(m) {
     const wrap = el("div", { class: "multi" });
-    const soon = (m.items || []).filter((i) => i.when);
-    if (soon.length) wrap.append(el("div", { class: "card soon" }, [el("b", { text: "Önce bunlar" }),
-      el("span", { text: soon.slice(0, 4).map((i) => `${i.title} (${i.when})`).join(" · ") })]));
-    for (const role of m.roles || []) {
-      const items = (m.items || []).filter((i) => i.role === role.key);
-      const pend = (m.pending || []).filter((p) => p.role_key === role.key);
-      const head = el("div", { class: "rhead" }, [el("h3", { text: role.label })]);
-      const card = el("div", { class: "card group" }, [head]);
+    const items = m.items || [], pend = m.pending || [];
+    const soon = items.filter((i) => i.when);
+    if (soon.length) wrap.append(el("div", { class: "soonrow" }, [el("span", { class: "muted small", text: "Yakında:" }),
+      ...soon.slice(0, 4).map((i) => el("a", { class: "chip", href: "/is/" + i.intent_id, text: `${i.title} · ${i.when}` }))]));
+    const roles = (m.roles || []).slice();
+    const keyed = new Set(roles.map((r) => r.key));
+    for (const p of pend) if (!keyed.has(p.role_key)) { roles.push({ key: p.role_key, label: p.role, status: "needs_consent" }); keyed.add(p.role_key); }
+    for (const role of roles) {
+      const mine = items.filter((i) => i.role === role.key);
+      const wait = pend.filter((p) => p.role_key === role.key);
+      const head = el("div", { class: "rhead" }, [el("h3", { text: role.label }),
+        el("span", { class: "muted small", text: [mine.length ? `${mine.length} iş` : "", wait.length ? `${wait.length} onay bekliyor` : ""].filter(Boolean).join(" · ") })]);
+      const card = el("div", { class: "card group mrole" }, [head]);
       if (role.status === "proposed") head.append(roleButtons(role.key, (ok) => { if (!ok) card.classList.add("done"); }));
-      for (const it of items) card.append(el("a", { class: "plink", href: "/is/" + it.intent_id }, [
-        el("span", { text: it.title }), it.when ? el("span", { class: "muted small", text: it.when }) : null]));
-      for (const p of pend) card.append(consentBox(p));
+      if (mine.length) card.append(el("div", { class: "mlinks" }, mine.map((it) => {
+        const row = el("div", { class: "mrow" }, [el("a", { class: "plink", href: "/is/" + it.intent_id }, [
+          el("span", { text: it.title }), it.when ? el("span", { class: "muted small", text: it.when }) : null])]);
+        if (it.merged) {
+          // İki iş birleşmiş olabilir: tek dokunuşla ikiye ayrılır
+          const b = el("button", { type: "button", class: "chip", text: "İkiye ayır", onclick: async () => {
+            b.disabled = true;
+            try {
+              const r = await api("POST", `/v1/jobs/${encodeURIComponent(it.intent_id)}/split`, {});
+              row.replaceChildren(...r.items.map((x) => el("a", { class: "plink", href: "/is/" + x.intent_id }, [el("span", { text: x.title })])));
+              loadRail();
+            } catch (e) { b.disabled = false; row.append(say(e.message, "err")); }
+          } });
+          row.append(b);
+        }
+        return row;
+      })));
+      if (wait.length) card.append(consentGroup(wait));
       wrap.append(card);
     }
-    const loose = (m.pending || []).filter((p) => !(m.roles || []).some((r) => r.key === p.role_key));
-    if (loose.length) wrap.append(el("div", { class: "card group" }, loose.map(consentBox)));
     return wrap;
   }
 
-  /* Hassas parça: kaydedilmedi, modele gitmedi. Açık rıza verilirse iş olarak kaydedilir (Anayasa 8.2):
-     aktarım dayanağı varsa (p.ai) yapay zekâyla, yoksa yerel seçeneklerle ilerler. */
-  function consentBox(p) {
+  /* Yan panoda genel tablo: canlı ekran parçalarıyla (sayılar + rol sütunları) */
+  function multiStage(m) {
+    const items = m.items || [], pend = m.pending || [];
+    const roles = (m.roles || []).map((r) => ({ title: r.label,
+      items: [...items.filter((i) => i.role === r.key).map((i) => i.title),
+        ...pend.filter((p) => p.role_key === r.key).map((p) => "Onayını bekliyor · " + p.label)].slice(0, 8) }))
+      .filter((c) => c.items.length);
+    if (!roles.length) return;
+    const s = { layout: "side", stage: { title: `${items.length + pend.length} iş, ${roles.length} rol`,
+      sub: "Tek mesajından çıkardım. Bir işe dokununca o iş açılır.", blocks: [
+        { type: "stats", items: [{ value: String(items.length), label: "iş açıldı" }, { value: String(roles.length), label: "rol" },
+          ...(pend.length ? [{ value: String(pend.length), label: "onayını bekliyor" }] : [])] },
+        ...roles.map((c) => ({ type: "checklist", title: `${c.title} · ${c.items.length}`, items: c.items.map((t) => ({ text: t })) })),
+      ] } };
+    const st = N3Live.stage(s, { say: () => {}, tool: () => {} });
+    if (!st) return;
+    showStage(s.stage.title, s.stage.title, st, true);
+  }
+
+  /* Hassas parçalar: kaydedilmedi, modele gitmedi. Açık rıza verilirse iş olarak kaydedilir (Anayasa 8.2):
+     aktarım dayanağı varsa (p.ai) yapay zekâyla, yoksa yerel seçeneklerle ilerler. Rol başına tek kutu. */
+  function consentGroup(list) {
+    const p0 = list[0];
     const box = el("div", { class: "consent" }, [
-      el("b", { text: p.label }),
-      el("span", { text: "“" + p.text + "”" }),
-      el("span", { class: "small", text: p.ai
-        ? "Bu bilgi özel nitelikli olabilir; henüz kaydedilmedi. Açık rıza verirsen bu iş kaydedilir ve sana uygun seçenekleri hazırlamak için yapay zekâ ile işlenir. Yapay zekâ hizmeti yurt dışında olabilir; aktarım KVKK'ya uygun sözleşmeyle yapılır. Kimlik ve iletişim bilgin gönderilmez. İstediğin an işi kapatabilirsin."
-        : "Bu bilgi özel nitelikli olabilir; henüz kaydedilmedi. Açık rıza verirsen bu iş kaydedilir ve seçeneklerle (yapay zekâya gönderilmeden) ilerler. İstediğin an işi kapatabilirsin." }),
+      el("b", { text: p0.label + (list.length > 1 ? ` · ${list.length} iş` : "") }),
+      el("ul", { class: "clist" }, list.map((p) => el("li", { text: "“" + p.text + "”" }))),
+      el("span", { class: "small", text: p0.ai
+        ? "Özel nitelikli olabilir; henüz kaydedilmedi. Açık rıza verirsen kaydedilir ve yapay zekâyla işlenir (hizmet yurt dışında olabilir; aktarım KVKK'ya uygun sözleşmeyle). Kimlik ve iletişim bilgin gönderilmez. İstediğin an kapatabilirsin."
+        : "Özel nitelikli olabilir; henüz kaydedilmedi. Açık rıza verirsen kaydedilir ve yapay zekâya gönderilmeden seçeneklerle ilerler. İstediğin an kapatabilirsin." }),
     ]);
     const acts = el("div", { class: "actions" });
     acts.append(
-      el("button", { type: "button", class: "btn", text: "Açık rıza ver", onclick: async () => {
+      el("button", { type: "button", class: "btn", text: list.length > 1 ? "Hepsine açık rıza ver" : "Açık rıza ver", onclick: async () => {
         for (const b of acts.querySelectorAll("button")) b.disabled = true;
+        const done = [];
         try {
-          const r = await api("POST", "/v1/consents", { category: p.category, role: p.role, text: p.text, consent: true });
-          box.replaceChildren(el("a", { class: "plink", href: "/is/" + r.intent_id }, [el("span", { text: r.title }),
-            el("span", { class: "muted small", text: "rızayla kaydedildi" })]));
-          openHomeLists();
-        } catch (e) { for (const b of acts.querySelectorAll("button")) b.disabled = false; box.append(say(e.message, "err")); }
+          for (const p of list) {
+            const r = await api("POST", "/v1/consents", { category: p.category, role: p.role, text: p.text, consent: true });
+            done.push(el("a", { class: "plink", href: "/is/" + r.intent_id }, [el("span", { text: r.title }),
+              el("span", { class: "muted small", text: "rızayla kaydedildi" })]));
+          }
+          box.replaceChildren(...done);
+        } catch (e) { for (const b of acts.querySelectorAll("button")) b.disabled = false; box.append(...done, say(e.message, "err")); }
+        openHomeLists(); loadRail();
       } }),
       el("button", { type: "button", class: "btn", text: "Şimdilik geç", onclick: () => {
-        box.replaceChildren(el("span", { class: "muted small", text: "Geçildi. Bu bilgi saklanmadı." }));
+        box.replaceChildren(el("span", { class: "muted small", text: "Geçildi. Bu bilgiler saklanmadı." }));
       } }),
     );
     box.append(acts);

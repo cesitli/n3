@@ -62,3 +62,25 @@ def test_slugify_dynamic_roles():
     assert slugify("3D yazıcı ustası").startswith("r_3d")
     assert slugify("") == "personal"
     assert display("personal", "Kisisel") == "Kişisel" and display("ev_sahibi", "Ev sahibi") == "Ev sahibi"
+
+
+def test_clean_title_never_cuts_mid_word():
+    from app.agent.split import clean_title
+    t = clean_title("pazarlama ve reklam için neler yapabileceğimi de merak ediyorum")
+    assert t.startswith("Pazarlama") and t.endswith("…") and "ediyo…" not in t and len(t) <= 60
+    assert clean_title("ılık su") == "Ilık su" and clean_title("içme suyu") == "İçme suyu"
+
+
+def test_halves_and_reply_show_everything():
+    from app.agent.split import halves, multi_reply
+    assert halves("arabamı satıp yeni bir araba almak istiyorum") == ["Arabamı satmak", "Yeni bir araba almak istiyorum"]
+    assert halves("Hammadde tedariki ve üretim sorunlarını çözmeliyim")[0] == "Hammadde tedariki"
+    assert halves("Kargo ve teslimatta çözüm arıyoruz") is None      # tek sozcuk + ve: ayni is
+    assert halves("Oğluma bir telefon alacağım") is None
+    out = {"items": [{"title": "A", "role": "isletme"}, {"title": "Hammadde tedariki ve üretim", "role": "isletme", "merged": True},
+                     {"title": "C", "role": "personal"}],
+           "roles": [{"key": "isletme", "label": "İşletme"}, {"key": "personal", "label": "Kişisel"}],
+           "pending": [{"category": "council"}, {"category": "health"}]}
+    r = multi_reply(out)
+    assert r.startswith("5 iş çıkardım.") and "İşletme 2, Kişisel 1" in r and "meclis görevi 1" in r
+    assert "birleşmiş olabilir" in r
