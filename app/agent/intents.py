@@ -70,10 +70,25 @@ OFFER_BOOKING_REPLY = ("Anladım, müşterilerinin sana ulaşabileceği bir işl
                        "Yayınlayınca bağlantıyı paylaşırsın, gelen istekleri sen yanıtlarsın.")
 
 
-def is_greeting(text: str) -> bool:
+# Hal hatir sorusu ya da tesekkur: kalip selamla degil, karsilikla yanitlanir (modele gider)
+_ASKS_BACK = set("""naber nbr nasılsın nasilsin nasılsınız nasilsiniz teşekkürler tesekkurler teşekkür tesekkur
+ederim sağol sagol sağolun sagolun""".split())  # noqa: SIM905
+
+
+def _words(text: str) -> list[str]:
     t = text.replace("İ", "i").replace("I", "ı").lower()
-    words = "".join(ch if ch.isalnum() else " " for ch in t).split()
+    return "".join(ch if ch.isalnum() else " " for ch in t).split()
+
+
+def is_greeting(text: str) -> bool:
+    words = _words(text)
     return 0 < len(words) <= 6 and all(w in _GREET for w in words)
+
+
+def is_plain_greeting(text: str) -> bool:
+    """Yalniz selam ("merhaba", "iyi aksamlar"): kayitlardan kurulan selamla yanitlanir. "Naber", "nasilsin"
+    ya da "tesekkurler" bir karsilik bekler; onlar modele gider."""
+    return is_greeting(text) and not _ASKS_BACK.intersection(_words(text))
 
 MAX_ROUNDS = 4  # Sozlesmeler 1.5: bir niyette en cok 4 tur
 FALLBACK_REPLY = "Tam anlayamadım, birkaç seçenekle ilerleyelim."
@@ -550,15 +565,17 @@ async def _recent_chat(conn: AsyncConnection, owner_id: UUID, n: int) -> list[di
 async def _chitchat(conn: AsyncConnection, owner_id: UUID, text: str, reply: str | None,
                     suggestions: list[str] | None, *, talk: int, care: bool = False) -> ChatResult:
     """1. kademe: is kaydi yok, Pano ve kart yok. talk: ekranda bu mesajdan once gorunen issiz mesaj sayisi;
-    sohbet uzarsa (CHAT_DOOR_AFTER) bir kez kapi aralanir. care: kullanici duygusunu paylasiyor; o an is onerisi
-    ve kapi aralama yok, yalniz sohbet. Oneriler modelden ya da kayitlardan (chitchat.chips)."""
+    sohbet uzarsa (CHAT_DOOR_AFTER) bir kez kapi aralanir: konusulanda bir is varsa teklifi model kendi cumlesiyle
+    yapar (kapi_arala); model yanit veremediyse kalip cumle eklenir. care: kullanici duygusunu paylasiyor; o an is
+    onerisi ve kapi aralama yok, yalniz sohbet. Oneriler modelden ya da kayitlardan (chitchat.chips)."""
     await _log_message(conn, owner_id, None, text)
-    if talk == CHAT_DOOR_AFTER and not care:
-        reply = f"{(reply or '').strip()} {CHAT_DOOR}".strip()[:400]
-        suggestions = CHAT_DOOR_SUGGESTIONS
+    if talk == CHAT_DOOR_AFTER and not care and not (reply or "").strip():
+        reply, suggestions = CHAT_DOOR, CHAT_DOOR_SUGGESTIONS
     elif care:
         suggestions = suggestions or []
-    elif not suggestions or len(suggestions) < 2 or not reply:
+    elif not (reply or "").strip() or (talk == 0 and len(suggestions or []) < 2):
+        # Acilis ya da model yaniti yok: selam ve oneriler kayitlardan. Sohbet surerken modelin onerileri
+        # (bos olsa bile) kalir; araya is cipi sokulmaz.
         jobs, pages, caps, used = await chitchat.context(conn, owner_id)
         reply = reply or chitchat.greeting(text, jobs, pages, seed=str(owner_id))
         suggestions = suggestions if suggestions and len(suggestions) >= 2 else chitchat.chips(jobs, caps, used)
@@ -567,7 +584,7 @@ async def _chitchat(conn: AsyncConnection, owner_id: UUID, text: str, reply: str
     await conn.execute(
         """INSERT INTO core.events (owner_id, intent_id, actor_kind, channel, direction, kind, payload)
            VALUES (%s,NULL,'agent','chat','outbound','chat_reply',%s)""", (owner_id, Jsonb({"text": reply})))
-    return ChatResult(intent_id=None, card=None, reply=reply, suggestions=suggestions[:4])
+    return ChatResult(intent_id=None, card=None, reply=reply, suggestions=(suggestions or [])[:4])
 
 
 async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None, message: str,
@@ -612,9 +629,9 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
         # Tek cumlelik hassas mesaj: once acik riza (KVKK md.6); kaydedilmez, modele gitmez.
         return ChatResult(intent_id=None, card=None, reply=CONSENT_REPLY, multi=single_pending(text))
 
-    if is_greeting(text) and talk == 0:
+    if is_plain_greeting(text) and talk == 0:
         # Katman 0 (Anayasa 16.1): sohbeti acan selam modele gitmez; yanit kayitlardan kurulur (chitchat.py).
-        # Sohbet surerken gelen selam ise sohbetin parcasidir: modele gider.
+        # Sohbet surerken gelen selam ve hal hatir sorusu ise sohbetin parcasidir: modele gider.
         return await _chitchat(conn, owner_id, text, None, None, talk=0)
 
     from app.agent import (
@@ -666,6 +683,9 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
     prior = await _recent_chat(conn, owner_id, talk)
     if prior:
         mctx["onceki_sohbet"] = prior
+    if talk == CHAT_DOOR_AFTER:
+        # Sohbet uzadi: konusulanda yurutulecek bir is varsa model onu is olarak acmayi bir kez teklif eder
+        mctx["kapi_arala"] = True
     # Katman 0 (Anayasa 16.1): modelsiz Turkce kelime ipuclari; karar degil, modele ipucu ve olcum kaydi
     found = signals.detect(text)
     if found:

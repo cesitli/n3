@@ -253,6 +253,25 @@ async def test_greeting_and_chitchat_open_no_job(client):  # noqa: F811
     assert r["suggestions"][0] == jobs_[0]["title"]
 
 
+def test_how_are_you_is_answered_not_greeted():
+    assert intents.is_plain_greeting("Merhaba") and intents.is_plain_greeting("iyi akşamlar")
+    for t in ("naber", "Merhaba, nasılsın?", "teşekkürler", "sağol abi"):
+        assert intents.is_greeting(t) and not intents.is_plain_greeting(t)
+
+
+@pytest.mark.skipif(not ADMIN, reason="N3_TEST_ADMIN_URL tanimli degil")
+async def test_chitchat_door_is_offered_by_model_only_with_a_topic(client):  # noqa: F811
+    cl = await _guest(client)
+    # "naber" kalip selamla degil, modelin karsiligiyla yanitlanir
+    r = (await cl.post("/v1/chat", json={"message": "Naber"})).json()
+    assert r["intent_id"] is None and "Hoş geldin" not in r["reply"]
+    # ekranda onceki sohbet yok (konu yok): ucuncu mesajda bile kalip kapi cumlesi eklenmez
+    cl2 = await _guest(client)
+    r = (await cl2.post("/v1/chat", json={"message": "Selam, nasılsın?", "talk": 2})).json()
+    assert r["intent_id"] is None and intents.CHAT_DOOR not in r["reply"]
+    assert r["suggestions"] != intents.CHAT_DOOR_SUGGESTIONS
+
+
 @pytest.mark.skipif(not ADMIN, reason="N3_TEST_ADMIN_URL tanimli degil")
 async def test_feelings_get_a_conversation_not_a_job_and_crisis_gets_help(client):  # noqa: F811
     cl = await _guest(client)
