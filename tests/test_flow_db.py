@@ -677,7 +677,7 @@ async def test_published_listing_has_path_url_and_preview(client):
         # sahibin is sayfasi (niyet kimligi) ve bilinmeyen kimlik: genel sayfa, ozel bilgi yok
         r = await bot.get(f"/is/{sid}")
         assert r.status_code == 200 and "Arabamı" not in r.text
-        assert (await bot.get("/is/abc")).status_code == 200
+        assert (await bot.get("/is/abc")).status_code == 404   # ne kimlik ne okunur adres
         await seller.post(f"/v1/jobs/{sid}/visibility", json={"on": False})
         assert (await bot.get(f"/v1/listings/{lid}")).status_code == 404
         assert "Arabamı" not in (await bot.get(f"/is/{lid}")).text

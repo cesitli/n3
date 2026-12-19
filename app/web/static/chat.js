@@ -517,6 +517,13 @@
     document.body.classList.toggle("stage-wide", !!st && s.layout === "full");
   }
 
+  /* İşletme sayfasının okunur adresi (/is/<ad>-<ilçe>-<il>-<kısa-id>): kaydın kimliğini sunucu sayfaya yazar. */
+  const SSR_PAGE = (() => {
+    const mt = document.querySelector('meta[name="n3-listing"]');
+    const id = mt && mt.getAttribute("content");
+    return id && /^[0-9a-fA-F-]{36}$/.test(id) ? { path: location.pathname, id } : null;
+  })();
+
   /* Adresler yol tabanlı: /is/<id> (iş veya yayındaki kayıt), /panelim, /. Eski #is-<id> adresleri çevrilir. */
   function go(path) {
     if (location.pathname + location.hash !== path) history.pushState(null, "", path);
@@ -530,7 +537,8 @@
     else if (location.hash === "#panelim") history.replaceState(null, "", "/panelim");
     if (read(KEY_NOTICE) !== NOTICE_VERSION) return showNotice();
     loadRail();
-    const m = /^\/is\/([0-9a-fA-F-]{36})$/.exec(location.pathname);
+    const m = /^\/is\/([0-9a-fA-F-]{36})$/.exec(location.pathname)
+      || (SSR_PAGE && location.pathname === SSR_PAGE.path ? [null, SSR_PAGE.id] : null);
     const inv = /^\/davet\/([A-Za-z0-9_-]{20,64})$/.exec(location.pathname);
     const mem = /^\/ekip\/([0-9a-fA-F-]{36})$/.exec(location.pathname);
     if (m) openJob(m[1]);
@@ -993,6 +1001,8 @@
     const scr = x.screen || { head: [], blocks: [] };
     $("jobcard").replaceChildren(...renderBlocks(scr.head, ctx));
     $("now").replaceChildren(...renderBlocks(scr.blocks, ctx), reportBox("listing", x.listing_id || id));
+    const ssr = $("ssr");   // sunucunun düz HTML hali: etkileşimli sayfa kurulunca gerekmez
+    if (ssr) ssr.remove();
     // Bir asistan (A2A) buraya yönlendirdiyse: istek gönderilmedi, kullanıcı kendisi kontrol edip gönderir.
     // Adresten gelen metin gösterilmez (yalnız sabit uyarı), yalnız ilgili bölüme gidilir.
     const ajan = new URLSearchParams(location.search).get("ajan");
@@ -2492,8 +2502,12 @@
 
     // Şartlar + kaydet
     const ok = el("input", { type: "checkbox" });
+    // Arama motorlarında görünürlük (Anayasa 13.13): ayrı satırda, işaretli gelir; özel nitelikli rolde hiç sorulmaz
+    const searchOk = el("input", { type: "checkbox", checked: !v.link_only && v.setup.search !== false });
     const review = el("ul", { class: "bk-review small" });
     SEC.publish = sec("Yayınla", "Sayfan böyle görünecek. Bir adımı değiştirmek için üstteki adıma dokun.", [review,
+      v.link_only ? null : el("label", { class: "check small" }, [searchOk,
+        document.createTextNode(" Google ve diğer arama motorlarında görünsün. Telefonun ve açık adresin görünmez; istediğin zaman kapatırsın.")]),
       v.terms_needed ? el("div", { class: "bk-terms" }, [
         el("b", { class: "small", text: "Sayfa şartları (bir kez onaylarsın)" }),
         el("ul", { class: "terms small" }, (v.terms || []).map((t) => el("li", { text: t }))),
@@ -2520,6 +2534,7 @@
           ...(r.open && r.close ? { open: r.open, close: r.close } : {}) })) : [],
         step: Number(step.get() || 30), capacity: cap, horizon_days: Number(horizon.get() || 14), min_notice: Number(notice.get() ?? 60),
         place: { city: p.city, district: p.district, ...(p.neighborhood ? { neighborhood: p.neighborhood } : {}) },
+        search: !v.link_only && searchOk.checked,
       };
     };
     // Her adımın kendi denetimi: "İleri" yalnız o adımı, "Yayınla" hepsini sırayla denetler

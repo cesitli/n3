@@ -70,7 +70,8 @@ async def test_salon_offers_bookable_appointments(client):  # noqa: F811
     r = await cl.post(f"/v1/jobs/{jid}/booking", json={"setup": SETUP, "publish": True, "accept_terms": True})
     assert r.status_code == 200, r.text
     lid = r.json()["listing_id"]
-    assert r.json()["url"] == f"https://test/is/{lid}"
+    from app import seo
+    assert r.json()["url"] == f"https://test/is/deneme-kuafor-ilkadim-samsun-{seo.short_id(lid)}"
     v = (await cl.get(f"/v1/jobs/{jid}/booking")).json()
     assert v["published"] and v["setup"]["place"]["district"] == "İlkadım"
     assert (await cl.get(f"/v1/jobs/{jid}")).json()["phase"] == "booking_live"
@@ -80,8 +81,23 @@ async def test_salon_offers_bookable_appointments(client):  # noqa: F811
         pub = (await bot.get(f"/v1/listings/{lid}")).json()["listing"]
         assert pub["booking"]["services"][0] == {"name": "Saç kesimi", "minutes": 30, "price_try": 400}
         assert "owner_id" not in pub
-        page = await bot.get(f"/is/{lid}")
+        # eski adres okunur adrese kalici yonlenir (sorgu korunur)
+        old = await bot.get(f"/is/{lid}?ajan=booking")
+        assert old.status_code == 301
+        slug = f"/is/deneme-kuafor-ilkadim-samsun-{seo.short_id(lid)}"
+        assert old.headers["location"] == slug + "?ajan=booking"
+        page = await bot.get(slug)
+        assert page.status_code == 200
         assert "Randevu" in page.text and "Deneme Kuaför" in page.text
+        # arama motoru (Anayasa 13.13): onayli sayfa dizine acik, sunucuda duz HTML ve JSON-LD; telefon yok
+        assert '<meta name="robots" content="index, follow">' in page.text
+        assert '<article id="ssr"' in page.text and "<h1>Deneme Kuaför</h1>" in page.text
+        assert '"@type": "HairSalon"' in page.text and '"addressLocality": "İlkadım"' in page.text
+        assert f'<link rel="canonical" href="https://test{slug}">' in page.text
+        assert "+90" not in page.text and "0532" not in page.text
+        assert (await bot.get(f"/is/baska-ad-{seo.short_id(lid)}")).headers["location"] == slug
+        assert (await bot.get("/is/yok-000000000000")).status_code == 404
+        assert f"https://test{slug}" in (await bot.get("/sitemap.xml")).text
         s = (await bot.get(f"/v1/listings/{lid}/slots", params={"services": "Saç kesimi|Fön"})).json()
         assert s["minutes"] == 60 and s["days"] and s["slots"]
         assert all(not ("12:00" <= x["time"] < "13:00") for x in s["slots"])  # ogle arasi
@@ -155,6 +171,36 @@ async def test_salon_offers_bookable_appointments(client):  # noqa: F811
     assert (await cl.post(f"/v1/jobs/{jid}/booking/off")).json()["published"] is False
     await _as(cl, cust)
     assert (await cl.get(f"/v1/listings/{lid}/slots", params={"services": "Saç kesimi"})).status_code == 404
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://test") as bot:
+        gone = await bot.get(slug)   # kapanan sayfanin okunur adresi: bulunamadi, dizinden duser
+        assert gone.status_code == 404 and "noindex" in gone.headers.get("x-robots-tag", "")
+        assert slug not in (await bot.get("/sitemap.xml")).text
+
+
+async def test_search_consent_controls_indexing(client):  # noqa: F811
+    """Arama onayi (13.13): sahibi kapatirsa sayfa acik kalir ama dizine kapanir ve site haritasindan cikar."""
+    from app import seo
+    from app.main import app
+    cl = client
+    await _new_guest(cl)
+    jid = (await cl.post("/v1/chat", json={"message": "Berber dükkanım için randevu vereceğim"})).json()["intent_id"]
+    setup = {**SETUP, "business_name": "Gizli Berber", "business_type": "berber", "search": False}
+    r = await cl.post(f"/v1/jobs/{jid}/booking", json={"setup": setup, "publish": True, "accept_terms": True})
+    assert r.status_code == 200, r.text
+    lid = r.json()["listing_id"]
+    slug = f"/is/gizli-berber-ilkadim-samsun-{seo.short_id(lid)}"
+    assert (await cl.get(f"/v1/jobs/{jid}/booking")).json()["setup"]["search"] is False
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://test") as bot:
+        page = await bot.get(slug)
+        assert page.status_code == 200 and "Gizli Berber" in page.text
+        assert '<meta name="robots" content="noindex">' in page.text and "application/ld+json" not in page.text
+        assert slug not in (await bot.get("/sitemap.xml")).text
+        # sahibi acar: dizine girer
+        r = await cl.post(f"/v1/jobs/{jid}/booking", json={"setup": {**setup, "search": True}, "publish": True})
+        assert r.status_code == 200, r.text
+        page = await bot.get(slug)
+        assert '<meta name="robots" content="index, follow">' in page.text
+        assert slug in (await bot.get("/sitemap.xml")).text
 
 
 async def test_misrouted_request_can_become_booking_page(client):  # noqa: F811

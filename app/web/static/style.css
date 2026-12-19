@@ -326,6 +326,15 @@ input[type=range] { width: 100%; accent-color: var(--brand); }
 .notice p { margin: 0; color: var(--muted); font-size: 15px; }
 .check { display: flex; gap: 8px; align-items: center; }
 
+/* Kayıt sayfasının sunucuda kurulan düz hali (arama motorları, betik açılmadan önce) */
+.ssr { width: calc(100% - 32px); max-width: 608px; margin: 24px auto; padding: 16px; background: var(--card); border: 1px solid var(--line); border-radius: 18px; }
+.ssr h1 { margin: 0 0 4px; font-size: 22px; }
+.ssr h2 { margin: 16px 0 6px; font-size: 16px; }
+.ssr p, .ssr li, .ssr dd { color: var(--muted); font-size: 15px; }
+.ssr dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 12px 0 0; }
+.ssr dt { font-weight: 600; }
+.ssr dd { margin: 0; }
+
 @media (prefers-reduced-motion: reduce) { .step.s-now .dot { animation: none; } .bar .fill { transition: none; } }
 
 /* Kimlere soralım: platform önerileri ve görünürlük */
