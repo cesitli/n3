@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from app import actions, modules, signals
 from app.agent import options, prompts
+from app.agent import chitchat
 from app.agent.journeys import CHAT_ONLY, OFFER_BOOKING, is_local, journey_for, kinds, routes
 from app.agent.local_cards import LOCAL_REPLY, local_draft
 from app.agent.memory import place_from, recall
@@ -55,13 +56,10 @@ _GREET = set("""merhaba merhabalar meraba mrb mrhb selam selamlar slm sa as sela
 aleykümselam günaydın gunaydin iyi günler gunler akşamlar aksamlar geceler hayırlı hayirli hey alo naber nbr nasılsın
 nasilsin nasılsınız nasilsiniz kolay gelsin teşekkürler tesekkurler teşekkür tesekkur ederim sağol sagol sağolun
 sagolun hocam abi abla kardeşim kardesim""".split())  # noqa: SIM905
-GREETING_REPLY = "Merhaba! Hoş geldin. Bugün halletmemi istediğin bir şey var mı, yoksa biraz sohbet mi edelim?"
-GREETING_SUGGESTIONS = ["Evimi boyatmak istiyorum", "Klimam soğutmuyor", "Arabamı satmak istiyorum"]
-# Iki kademeli sohbet: is acmayan (selamlasma, hal hatir, genel sohbet) mesajlar birikince kapi aralanir
-CHAT_DOOR = "Bunun için bir iş açıp senin yerine ilgilenmemi ister misin?"
-CHAT_DOOR_AFTER = 2          # bu kadar issiz mesajdan sonraki yanitta (3. mesaj) bir kez sorulur
-CHAT_WINDOW_MINUTES = 30     # sohbet akisi: son is acilisindan sonraki ve bu sure icindeki issiz mesajlar
-CHAT_DOOR_SUGGESTIONS = ["Evet, bir iş açalım", "Sadece sohbet ediyorum"]
+# Iki kademeli sohbet (chitchat.py): is acmayan mesajlar birikince bir kez kapi aralanir
+CHAT_DOOR = chitchat.DOOR
+CHAT_DOOR_AFTER = chitchat.DOOR_AFTER
+CHAT_DOOR_SUGGESTIONS = chitchat.DOOR_CHIPS
 SENSITIVE_NOTICE = ("Bu bilgi özel nitelikli olabilir; bu iş için rıza vermediğin için yapay zekâya gönderilmedi. "
                     "Seçeneklerle devam edebilirsin.")
 CONSENT_REPLY = "Bu konu özel nitelikli bilgi içeriyor. Onayın olmadan kaydetmedim; aşağıdan karar verebilirsin."
@@ -527,38 +525,43 @@ def _no_intent(turn: Turn) -> bool:
     return o.kind == "unclear" and not (o.object or o.action or o.need)
 
 
-async def _recent_chat(conn: AsyncConnection, owner_id: UUID) -> list[str]:
-    """Son is acilisindan sonraki, CHAT_WINDOW_MINUTES icindeki issiz mesajlar (eskiden yeniye, en cok 4).
-    Kayitli metin zaten maskelidir; ozel nitelikli tek mesajlar hic kaydedilmez."""
+async def _recent_chat(conn: AsyncConnection, owner_id: UUID, n: int) -> list[str]:
+    """Ekranda gorunen sohbetin onceki issiz mesajlari (eskiden yeniye, en cok n). Yalniz son is acilisindan
+    sonrakiler ve son 30 dakika. Kayitli metin zaten maskelidir; ozel nitelikli tek mesajlar hic kaydedilmez."""
+    if n <= 0:
+        return []
     cur = await conn.execute(
         """SELECT payload ->> 'text' AS t FROM core.events e
             WHERE e.owner_id = %(me)s AND e.intent_id IS NULL AND e.kind = 'chat_message'
-              AND e.created_at > now() - make_interval(mins => %(m)s)
+              AND e.created_at > now() - interval '30 minutes'
               AND e.created_at > coalesce((SELECT max(i.created_at) FROM core.intents i WHERE i.owner_id = %(me)s),
                                           '-infinity'::timestamptz)
-            ORDER BY e.created_at DESC LIMIT 4""",
-        {"me": owner_id, "m": CHAT_WINDOW_MINUTES},
+            ORDER BY e.created_at DESC LIMIT %(n)s""",
+        {"me": owner_id, "n": min(n, 4)},
     )
     return [r["t"] for r in reversed(await cur.fetchall()) if r["t"]]
 
 
 async def _chitchat(conn: AsyncConnection, owner_id: UUID, text: str, reply: str | None,
-                    suggestions: list[str]) -> ChatResult:
-    """1. kademe: is kaydi yok. Sohbet uzarsa (CHAT_DOOR_AFTER issiz mesajdan sonra) bir kez kapi aralanir."""
-    n = len(await _recent_chat(conn, owner_id))
+                    suggestions: list[str] | None, *, talk: int) -> ChatResult:
+    """1. kademe: is kaydi yok, Pano ve kart yok. talk: ekranda bu mesajdan once gorunen issiz mesaj sayisi;
+    sohbet uzarsa (CHAT_DOOR_AFTER) bir kez kapi aralanir. Oneriler modelden ya da kayitlardan (chitchat.chips)."""
     await _log_message(conn, owner_id, None, text)
-    reply = (reply or GREETING_REPLY).strip()
-    if n == CHAT_DOOR_AFTER:
-        reply = f"{reply.rstrip()} {CHAT_DOOR}"[:400]
-        suggestions = CHAT_DOOR_SUGGESTIONS
-    return ChatResult(intent_id=None, card=None, reply=reply, suggestions=suggestions[:4])
+    if talk == CHAT_DOOR_AFTER:
+        return ChatResult(intent_id=None, card=None, reply=f"{(reply or '').strip()} {CHAT_DOOR}".strip()[:400],
+                          suggestions=CHAT_DOOR_SUGGESTIONS)
+    if not suggestions or len(suggestions) < 2 or not reply:
+        jobs, pages, caps, used = await chitchat.context(conn, owner_id)
+        reply = reply or chitchat.greeting(text, jobs, pages, seed=str(owner_id))
+        suggestions = suggestions if suggestions and len(suggestions) >= 2 else chitchat.chips(jobs, caps, used)
+    return ChatResult(intent_id=None, card=None, reply=reply.strip(), suggestions=suggestions[:4])
 
 
 async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None, message: str,
                     intent_id: UUID | None = None, *, force_new: bool = False,
-                    role_fixed: bool = False) -> ChatResult:
+                    role_fixed: bool = False, talk: int = 0) -> ChatResult:
     """role_fixed: kullanici sol seritte rolu acikca secti; yeni is o role acilir (model rol degistirmez) ve
-    benzer yarim is yalniz o rolde aranir."""
+    benzer yarim is yalniz o rolde aranir. talk: ekranda bu mesajdan once gorunen issiz (sohbet) mesaj sayisi."""
     s = get_settings()
     text = redact(message.strip())[:1000]
     # Ozel nitelikli veri: rizasiz kaydedilmez; modele yalniz riza + aktarim dayanagiyla gider (Anayasa 8.2)
@@ -593,8 +596,10 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
         # Tek cumlelik hassas mesaj: once acik riza (KVKK md.6); kaydedilmez, modele gitmez.
         return ChatResult(intent_id=None, card=None, reply=CONSENT_REPLY, multi=single_pending(text))
 
-    if is_greeting(text):
-        return await _chitchat(conn, owner_id, text, GREETING_REPLY, GREETING_SUGGESTIONS)
+    if is_greeting(text) and talk == 0:
+        # Katman 0 (Anayasa 16.1): sohbeti acan selam modele gitmez; yanit kayitlardan kurulur (chitchat.py).
+        # Sohbet surerken gelen selam ise sohbetin parcasidir: modele gider.
+        return await _chitchat(conn, owner_id, text, None, None, talk=0)
 
     from app.agent import (
         booking,  # dongusel ice aktarmayi onler (booking -> flow -> intents)
@@ -642,7 +647,7 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
     remembered = await recall(conn, owner_id, role_edge_id)
     mctx = _model_context(None, text, None, remembered=remembered)
     # Iki kademeli sohbet: is acmamis son mesajlar baglamdir; niyet onlarla birlikte dogabilir ("evet, ac")
-    prior = await _recent_chat(conn, owner_id)
+    prior = await _recent_chat(conn, owner_id, talk)
     if prior:
         mctx["onceki_sohbet"] = prior
     # Katman 0 (Anayasa 16.1): modelsiz Turkce kelime ipuclari; karar degil, modele ipucu ve olcum kaydi
@@ -679,8 +684,7 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
 
     if turn is not None and (turn.out.kind in CHAT_ONLY or _no_intent(turn)):
         # 1. kademe (serbest sohbet): talep kaydi acilmaz, Pano ve kart yok; yalniz kisa dogal yanit.
-        return await _chitchat(conn, owner_id, text, turn.out.reply,
-                               turn.out.suggestions or GREETING_SUGGESTIONS)
+        return await _chitchat(conn, owner_id, text, turn.out.reply, turn.out.suggestions, talk=talk)
 
     kind = turn.out.kind if turn and turn.out.kind != "unclear" else "unknown"
     goal = (turn.out.goal_summary.strip() if turn else "") or text[:200] or "Belirsiz talep"

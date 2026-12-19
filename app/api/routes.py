@@ -343,6 +343,9 @@ class ChatIn(_In):
     # Sol seritte acikca secilen etkin rol (anahtar): yeni is bu role acilir, benzer is bu rolde aranir.
     # Yoksa (Tumu ya da secim yok) rolu model onerir, cekirdek eslestirir.
     role: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_]{1,39}$")
+    # Ekranda bu mesajdan once gorunen, is acmamis sohbet mesaji sayisi (iki kademeli sohbet: kapi aralama ve
+    # modelin onceki sohbeti gormesi yalniz kullanicinin gordugu sohbete gore)
+    talk: int = Field(default=0, ge=0, le=50)
 
 
 def _card(c) -> dict | None:
@@ -356,7 +359,7 @@ async def chat(body: ChatIn, me: Me) -> dict:
         async with owner_tx(me.owner_id) as conn:
             edge = await role_edge(conn, me.owner_id, body.role, me.role_edge_id) if body.role else None
             r = await chat_turn(conn, me.owner_id, edge or me.role_edge_id, body.message, body.intent_id,
-                                force_new=body.new, role_fixed=edge is not None)
+                                force_new=body.new, role_fixed=edge is not None, talk=body.talk)
     except BudgetExceeded as e:
         raise HTTPException(429, str(e)) from e
     return {"intent_id": str(r.intent_id) if r.intent_id else None, "card": _card(r.card),

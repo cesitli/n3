@@ -1112,6 +1112,7 @@
     $("home").classList.remove("talking");
     $("home-say").replaceChildren();
     delete $("home-say").dataset.chat;
+    delete $("home-say").dataset.turns;
     paintStarters();
     await openHomeLists();
   }
@@ -1150,15 +1151,17 @@
     const box = $("home-say");
     // Serbest sohbet (iş açılmayan mesajlar) ekranda birikir; iş doğunca o işe geçilir
     const talk = box.dataset.chat === "1";
+    const turns = talk ? Number(box.dataset.turns || 0) : 0;   // ekranda görünen işsiz sohbet mesajları
     box.querySelectorAll(".chips").forEach((x) => x.remove());
     const wait = working("Anlamaya çalışıyorum…");
     if (talk) box.append(say(text, "me"), wait); else box.replaceChildren(say(text, "me"), wait);
     $("ask-go").disabled = true;
     try {
       const r = await api("POST", "/v1/chat", { message: text, ...(opts.fresh ? { new: true } : {}),
-        ...(roleChosen && roleFilter !== ALL ? { role: roleFilter } : {}) });
+        ...(roleChosen && roleFilter !== ALL ? { role: roleFilter } : {}), ...(turns ? { talk: turns } : {}) });
       $("ask-input").value = "";
-      if (!r.intent_id && !r.multi && !r.resume) box.dataset.chat = "1"; else delete box.dataset.chat;
+      if (!r.intent_id && !r.multi && !r.resume) { box.dataset.chat = "1"; box.dataset.turns = String(turns + 1); }
+      else { delete box.dataset.chat; delete box.dataset.turns; }
       if (r.resume) {
         // Benzer yarım iş var: kopyası açılmadı. Oradan devam ya da (bilerek) yeni iş.
         $("home").classList.add("talking");
