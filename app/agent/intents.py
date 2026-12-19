@@ -55,8 +55,13 @@ _GREET = set("""merhaba merhabalar meraba mrb mrhb selam selamlar slm sa as sela
 aleykümselam günaydın gunaydin iyi günler gunler akşamlar aksamlar geceler hayırlı hayirli hey alo naber nbr nasılsın
 nasilsin nasılsınız nasilsiniz kolay gelsin teşekkürler tesekkurler teşekkür tesekkur ederim sağol sagol sağolun
 sagolun hocam abi abla kardeşim kardesim""".split())  # noqa: SIM905
-GREETING_REPLY = "Merhaba! Ne halletmemi istersin? Bir cümle yeter, gerisini ben yürütürüm."
+GREETING_REPLY = "Merhaba! Hoş geldin. Bugün halletmemi istediğin bir şey var mı, yoksa biraz sohbet mi edelim?"
 GREETING_SUGGESTIONS = ["Evimi boyatmak istiyorum", "Klimam soğutmuyor", "Arabamı satmak istiyorum"]
+# Iki kademeli sohbet: is acmayan (selamlasma, hal hatir, genel sohbet) mesajlar birikince kapi aralanir
+CHAT_DOOR = "Bunun için bir iş açıp senin yerine ilgilenmemi ister misin?"
+CHAT_DOOR_AFTER = 2          # bu kadar issiz mesajdan sonraki yanitta (3. mesaj) bir kez sorulur
+CHAT_WINDOW_MINUTES = 30     # sohbet akisi: son is acilisindan sonraki ve bu sure icindeki issiz mesajlar
+CHAT_DOOR_SUGGESTIONS = ["Evet, bir iş açalım", "Sadece sohbet ediyorum"]
 SENSITIVE_NOTICE = ("Bu bilgi özel nitelikli olabilir; bu iş için rıza vermediğin için yapay zekâya gönderilmedi. "
                     "Seçeneklerle devam edebilirsin.")
 CONSENT_REPLY = "Bu konu özel nitelikli bilgi içeriyor. Onayın olmadan kaydetmedim; aşağıdan karar verebilirsin."
@@ -78,6 +83,7 @@ DONE_REPLY = "Teşekkürler, gereken bilgileri topladık. Bir göz atın:"
 PLACE_REPLY = "Son bir şey: iş nerede? İl ve ilçe yeter, açık adres sormam."
 PLAN_REPLY = "Planı birlikte kuralım."
 SIMILAR_REPLY = "Devam eden “{title}” işin var, oradan devam edelim mi?"
+ROLE_SIMILAR_REPLY = "Bu rolde devam eden “{title}” işin var, oradan devam edelim mi?"
 
 
 class OfferOut(BaseModel):
@@ -392,7 +398,9 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
             c["matrix"] = {**c.get("matrix", {}), **m}
             await _ensure_type(conn, owner_id, intent_id, kind, c, goal)
         # Yalniz tek cumleyle acilan islerde (coklu mesajdan doganlarin rolu zaten belirlendi)
-        if turn.out.role and not c.get("source_text") and intent.get("role_edge_id") == role_edge_id:
+        # Rol sol seritte acikca secildiyse (role_fixed) model rolu degistirmez (rol izolasyonu, 2.3)
+        if turn.out.role and not c.get("source_text") and not c.get("role_fixed") \
+                and intent.get("role_edge_id") == role_edge_id:
             # Rol sabit degil: model adlandirir, cekirdek eslestirir veya 'proposed' acar
             r = await resolve_role(conn, owner_id, turn.out.role, personal_edge=role_edge_id)
             if r["edge_id"] != intent.get("role_edge_id"):
@@ -425,6 +433,8 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
     else:
         if turn is not None and turn.draft is not None:
             draft = _local_place(turn.draft, kind, remembered)
+            if turn.out.kind == "unclear" and kind not in routes():
+                draft = _decisive(draft)
             prov = Provenance(source="model", model=get_provider().name, prompt_version=prompts.converse_version())
         else:
             if c.get("sensitive_flag") and rounds == 0:
@@ -458,6 +468,18 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
     ctx = ToolContext(conn=conn, owner_id=owner_id, role_edge_id=role_edge_id, intent_id=intent_id, actor="agent")
     await run_tool(ctx, "render_card", {"card": card})
     return ChatResult(intent_id=intent_id, card=card, reply=reply)
+
+
+def _decisive(draft: ModelCardDraft) -> ModelCardDraft:
+    """Tur belli degilken modelin kartindaki ilk tek secim, isin yolunu belirleyen sorudur (satmak mi, almak mi,
+    tamir mi?): zorunlu olur, "Bilmiyorum" / "Gec" kacislari kalkar (Sozlesmeler 1.4 istisnasi)."""
+    comps, done = [], False
+    for c in draft.components:
+        if not done and c.type == "single_select":
+            c = type(c).model_validate({**c.model_dump(), "decides": True})
+            done = True
+        comps.append(c)
+    return draft.model_copy(update={"components": comps}) if done else draft
 
 
 def _local_place(draft: ModelCardDraft, kind: str, remembered: list[str]) -> ModelCardDraft:
@@ -498,8 +520,45 @@ async def _log_message(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | 
     )
 
 
+def _no_intent(turn: Turn) -> bool:
+    """Model 'unclear' dedi ama ortada ne nesne ne eylem ne ihtiyac var (or. "selam kanka naber"): bu bir is
+    degildir; kayit acilmaz. Nesnesi olan belirsiz mesaj ("Casio saat") ise acilir ve ne yapilacagi sorulur."""
+    o = turn.out
+    return o.kind == "unclear" and not (o.object or o.action or o.need)
+
+
+async def _recent_chat(conn: AsyncConnection, owner_id: UUID) -> list[str]:
+    """Son is acilisindan sonraki, CHAT_WINDOW_MINUTES icindeki issiz mesajlar (eskiden yeniye, en cok 4).
+    Kayitli metin zaten maskelidir; ozel nitelikli tek mesajlar hic kaydedilmez."""
+    cur = await conn.execute(
+        """SELECT payload ->> 'text' AS t FROM core.events e
+            WHERE e.owner_id = %(me)s AND e.intent_id IS NULL AND e.kind = 'chat_message'
+              AND e.created_at > now() - make_interval(mins => %(m)s)
+              AND e.created_at > coalesce((SELECT max(i.created_at) FROM core.intents i WHERE i.owner_id = %(me)s),
+                                          '-infinity'::timestamptz)
+            ORDER BY e.created_at DESC LIMIT 4""",
+        {"me": owner_id, "m": CHAT_WINDOW_MINUTES},
+    )
+    return [r["t"] for r in reversed(await cur.fetchall()) if r["t"]]
+
+
+async def _chitchat(conn: AsyncConnection, owner_id: UUID, text: str, reply: str | None,
+                    suggestions: list[str]) -> ChatResult:
+    """1. kademe: is kaydi yok. Sohbet uzarsa (CHAT_DOOR_AFTER issiz mesajdan sonra) bir kez kapi aralanir."""
+    n = len(await _recent_chat(conn, owner_id))
+    await _log_message(conn, owner_id, None, text)
+    reply = (reply or GREETING_REPLY).strip()
+    if n == CHAT_DOOR_AFTER:
+        reply = f"{reply.rstrip()} {CHAT_DOOR}"[:400]
+        suggestions = CHAT_DOOR_SUGGESTIONS
+    return ChatResult(intent_id=None, card=None, reply=reply, suggestions=suggestions[:4])
+
+
 async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None, message: str,
-                    intent_id: UUID | None = None, *, force_new: bool = False) -> ChatResult:
+                    intent_id: UUID | None = None, *, force_new: bool = False,
+                    role_fixed: bool = False) -> ChatResult:
+    """role_fixed: kullanici sol seritte rolu acikca secti; yeni is o role acilir (model rol degistirmez) ve
+    benzer yarim is yalniz o rolde aranir."""
     s = get_settings()
     text = redact(message.strip())[:1000]
     # Ozel nitelikli veri: rizasiz kaydedilmez; modele yalniz riza + aktarim dayanagiyla gider (Anayasa 8.2)
@@ -535,8 +594,7 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
         return ChatResult(intent_id=None, card=None, reply=CONSENT_REPLY, multi=single_pending(text))
 
     if is_greeting(text):
-        await _log_message(conn, owner_id, None, text)
-        return ChatResult(intent_id=None, card=None, reply=GREETING_REPLY, suggestions=GREETING_SUGGESTIONS)
+        return await _chitchat(conn, owner_id, text, GREETING_REPLY, GREETING_SUGGESTIONS)
 
     from app.agent import (
         booking,  # dongusel ice aktarmayi onler (booking -> flow -> intents)
@@ -575,12 +633,18 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
         # Model cagrilmaz (Anayasa 9.2: once ucuz yol).
         from app.agent.jobs import similar_open
 
-        if (sim := await similar_open(conn, owner_id, text)) is not None:
+        sim = await similar_open(conn, owner_id, text, role_edge_id=role_edge_id, any_role=not role_fixed)
+        if sim is not None:
             await _log_message(conn, owner_id, None, text)
-            return ChatResult(intent_id=None, card=None, reply=SIMILAR_REPLY.format(title=sim["title"]), resume=sim)
+            msg = ROLE_SIMILAR_REPLY if role_fixed else SIMILAR_REPLY
+            return ChatResult(intent_id=None, card=None, reply=msg.format(title=sim["title"]), resume=sim)
 
     remembered = await recall(conn, owner_id, role_edge_id)
     mctx = _model_context(None, text, None, remembered=remembered)
+    # Iki kademeli sohbet: is acmamis son mesajlar baglamdir; niyet onlarla birlikte dogabilir ("evet, ac")
+    prior = await _recent_chat(conn, owner_id)
+    if prior:
+        mctx["onceki_sohbet"] = prior
     # Katman 0 (Anayasa 16.1): modelsiz Turkce kelime ipuclari; karar degil, modele ipucu ve olcum kaydi
     found = signals.detect(text)
     if found:
@@ -613,10 +677,10 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
         await _log_message(conn, owner_id, row["id"], text)
         return ChatResult(intent_id=row["id"], card=None, reply=OFFER_BOOKING_REPLY)
 
-    if turn is not None and turn.out.kind in CHAT_ONLY:
-        # Selamlasma/sohbet: talep kaydi acilmaz, yalniz yanit verilir.
-        await _log_message(conn, owner_id, None, text)
-        return ChatResult(intent_id=None, card=None, reply=turn.out.reply, suggestions=turn.out.suggestions)
+    if turn is not None and (turn.out.kind in CHAT_ONLY or _no_intent(turn)):
+        # 1. kademe (serbest sohbet): talep kaydi acilmaz, Pano ve kart yok; yalniz kisa dogal yanit.
+        return await _chitchat(conn, owner_id, text, turn.out.reply,
+                               turn.out.suggestions or GREETING_SUGGESTIONS)
 
     kind = turn.out.kind if turn and turn.out.kind != "unclear" else "unknown"
     goal = (turn.out.goal_summary.strip() if turn else "") or text[:200] or "Belirsiz talep"
@@ -625,7 +689,10 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
            VALUES (%s,%s,%s,'active','collect',%s,%s,%s) RETURNING *""",
         (owner_id, role_edge_id, kind, goal[:2000],
          Jsonb({"facts": {}, "sensitive_flag": False, "first_message": text, "answers": [], "round": 0,
-                **({"signals": signals.for_record(found)} if found else {})}),
+                **({"signals": signals.for_record(found)} if found else {}),
+                **({"role_fixed": True} if role_fixed else {}),
+                # 2. kademe: niyet onceki sohbetle dogduysa baslik modelin kisa basligi ("Evet, ac" degil)
+                **({"title": turn.out.title[:80]} if prior and turn and turn.out.title else {})}),
          datetime.now(timezone.utc) + timedelta(days=s.intent_ttl_days)),
     )
     intent = await cur.fetchone()

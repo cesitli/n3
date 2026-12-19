@@ -78,7 +78,8 @@ def test_panel_shows_only_what_exists():
     s = panel_screen(_panel())
     assert _types(s["blocks"]) == ["header", "memories", "usage"]
     s = panel_screen(_panel(verified=False, level="Misafir", guest_save={"days": 7, "available": True}))
-    assert _types(s["blocks"])[:2] == ["header", "guest_save"]
+    assert _types(s["blocks"])[:2] == ["header", "alert"] and "7 gün" in s["blocks"][1]["text"]
+    assert next(t for t in s["tabs"] if t["id"] == "bilgilerim")["blocks"] == ["guest_save"]
 
 
 def test_panel_puts_waiting_first_and_orders_by_role():
@@ -91,7 +92,34 @@ def test_panel_puts_waiting_first_and_orders_by_role():
     assert t[:4] == ["header", "alert", "alert", "roles"] and s["screen"] == "panel.business"
     assert s["blocks"][1]["ask"] == "Bekleyen randevularım"
     s = panel_screen(_panel(roles=[{**roles[0], "active": False}], jobs={"open": 1}, recent=[{"intent_id": "i", "title": "t", "status": "s"}]))
-    assert _types(s["blocks"])[1:3] == ["jobs_summary", "roles"] and s["screen"] == "panel.personal"
+    # Islerim ozeti Panelim'de tekrarlanmaz (isler ana ekranda ve sagdaki listede)
+    assert _types(s["blocks"])[1] == "roles" and "jobs_summary" not in _types(s["blocks"])
+    assert s["screen"] == "panel.personal"
+
+
+def test_panel_tabs_and_business_tools_inside_business_role():
+    from app.screens.compose import panel_screen
+
+    roles = [{"key": "personal", "label": "Kişisel", "active": True, "page": None},
+             {"key": "isletme", "label": "İşletme", "active": False, "page": {"intent_id": "x", "live": True}}]
+    s = panel_screen(_panel(roles=roles, hrm={"team": 2, "pending": 0, "off_today": 1}, crm={"count": 3, "due": 0},
+                            profile={"name": "A"}, account={"has_password": True}))
+    assert [t["title"] for t in s["tabs"]] == ["Rollerim", "Hatırladıklarım", "Kullanım", "Bilgilerim & Güvenlik"]
+    tabs = {t["id"]: t["blocks"] for t in s["tabs"]}
+    assert tabs["rollerim"] == ["roles"] and tabs["hatirladiklarim"] == ["memories"] and tabs["kullanim"] == ["usage"]
+    assert tabs["bilgilerim"] == ["profile", "account"]
+    ids = [b["id"] for b in s["blocks"]]
+    assert "hrm" not in ids and "crm" not in ids   # ayri kart degil: isletme rolunun akordeonunda
+    data = next(b for b in s["blocks"] if b["id"] == "roles")["data"]
+    assert "tools" not in data[0]
+    assert [t["title"] for t in data[1]["tools"]] == ["Müşteri defteri", "İzin ve çalışma planı"]
+    # sekmede olmayan blok kimligi reddedilir
+    from pydantic import ValidationError
+
+    from app.screens.blocks import Screen
+    with pytest.raises(ValidationError):
+        Screen.model_validate({"screen": "x", "blocks": [{"type": "text", "id": "a", "text": "1"}],
+                               "tabs": [{"id": "t", "title": "T", "blocks": ["b"]}]})
 
 
 def test_starters_follow_open_modules():

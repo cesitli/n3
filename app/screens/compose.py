@@ -116,68 +116,79 @@ def panel_screen(p: dict) -> dict:
                                                                      f"{q} onay bekleyen toplu iş" if q else "") if x)
                                               or "bekleyen iş yok") + ".",
                        "href": "/yonetim", "label": "Yönetim"})
-    roles = p.get("roles") or []
+    roles = [dict(r) for r in p.get("roles") or []]
+    # Isletme araclari (izin ve calisma plani, musteri defteri, stok ...) yalniz isletme rolunun akordeonunda
+    # durur: sayfasi olan rol (etkinse o, degilse ilki). Sayfali rol yoksa Rollerim sekmesinde ayri bloklardir.
+    tools = {
+        "workorders": ("İş emirleri", "/is-emirleri", f"{p['workorders']['open']} açık iş",
+                       (f"{p['workorders']['done']} iş teslim bekliyor · " if p["workorders"].get("done") else "")
+                       + "Kalemler, tutar, müşteri onayı; teslim edilen iş deftere") if p.get("workorders") else None,
+        "packages": ("Abonelik ve paket", "/paketler", f"{p['packages']['active']} geçerli paket",
+                     (f"{p['packages']['low']} müşterinin son hakkı · " if p["packages"].get("low") else "")
+                     + "Sat, kullanım düş, yenile; satış deftere") if p.get("packages") else None,
+        "crm": ("Müşteri defteri", "/musteriler", f"{p['crm']['count']} müşteri",
+                "Randevu ve siparişlerden kendiliğinden oluşur; not ve takip ekle") if p.get("crm") else None,
+        "hrm": ("İzin ve çalışma planı", "/izinler", "Bu hafta kim çalışıyor",
+                (f"Bugün {p['hrm']['off_today']} kişi izinli · " if p["hrm"].get("off_today") else "")
+                + "İzin ekle, kapalı gün koy; o günler müşteriye kapanır") if p.get("hrm") else None,
+        "stock": ("Stok ve tedarik", "/stok", f"{p['stock']['tracked']} kalemin stoğu tutuluyor",
+                  "Mal geldi, fire, sayım; az kalanlar ve tedarikçilerin") if p.get("stock") else None,
+        "cashbook": ("Gelir-gider defteri", "/gelir-gider",
+                     f"{p['cashbook']['month_label']}: net {p['cashbook']['net']}",
+                     f"Gelir {p['cashbook']['income']} · gider {p['cashbook']['expense']}") if p.get("cashbook") else None,
+    }
+    tools = {k: v for k, v in tools.items() if v}
+    biz = next((r for r in roles if r.get("page") and r.get("active")), None) or \
+        next((r for r in roles if r.get("page")), None)
     business = any(r.get("active") and r.get("page") for r in roles)
-    parts = {
-        "roles": [{"type": "roles", "id": "roles", "title": "Rollerim", "data": roles}] if roles else [],
-        "jobs": [{"type": "jobs_summary", "id": "jobs", "title": "İşlerim",
-                  "data": {"counts": j, "recent": p.get("recent") or []}}]
-        if (j.get("open") or j.get("archived") or p.get("recent")) else [],
-        "bookings": [{"type": "my_bookings", "id": "my_bookings", "title": "Randevularım", "data": p["bookings"]}]
-        if p.get("bookings") else [],
-        "orders": [{"type": "my_orders", "id": "my_orders", "title": "Siparişlerim", "data": p["orders"]}]
-        if p.get("orders") else [],
-        # calistigim isletmeler (uyelik): isletme rolu gibi ustte
-        "workspaces": [{"type": "workspaces", "id": "workspaces", "title": "Çalıştığın işletmeler", "data": p["workspaces"]}]
-        if p.get("workspaces") else [],
-        "crm": [{"type": "links", "id": "crm", "title": "Müşteri defteri", "items": [
-            {"href": "/musteriler", "label": f"{p['crm']['count']} müşteri",
-             "sub": "Randevu ve siparişlerden kendiliğinden oluşur; not ve takip ekle"}]}] if p.get("crm") else [],
-        "hrm": [{"type": "links", "id": "hrm", "title": "İzin ve çalışma planı", "items": [
-            {"href": "/izinler", "label": "Bu hafta kim çalışıyor",
-             "sub": (f"Bugün {p['hrm']['off_today']} kişi izinli · " if p["hrm"].get("off_today") else "")
-             + "İzin ekle, kapalı gün koy; o günler müşteriye kapanır"}]}] if p.get("hrm") else [],
-        "stock": [{"type": "links", "id": "stock", "title": "Stok ve tedarik", "items": [
-            {"href": "/stok", "label": f"{p['stock']['tracked']} kalemin stoğu tutuluyor",
-             "sub": "Mal geldi, fire, sayım; az kalanlar ve tedarikçilerin"}]}] if p.get("stock") else [],
-        "workorders": [{"type": "links", "id": "workorders", "title": "İş emirleri", "items": [
-            {"href": "/is-emirleri", "label": f"{p['workorders']['open']} açık iş",
-             "sub": (f"{p['workorders']['done']} iş teslim bekliyor · " if p["workorders"].get("done") else "")
-             + "Kalemler, tutar, müşteri onayı; teslim edilen iş deftere"}]}] if p.get("workorders") else [],
-        "packages": [{"type": "links", "id": "packages", "title": "Abonelik ve paket", "items": [
-            {"href": "/paketler", "label": f"{p['packages']['active']} geçerli paket",
-             "sub": (f"{p['packages']['low']} müşterinin son hakkı · " if p["packages"].get("low") else "")
-             + "Sat, kullanım düş, yenile; satış deftere"}]}] if p.get("packages") else [],
-        "cashbook": [{"type": "links", "id": "cashbook", "title": "Gelir-gider defteri", "items": [
-            {"href": "/gelir-gider", "label": f"{p['cashbook']['month_label']}: net {p['cashbook']['net']}",
-             "sub": f"Gelir {p['cashbook']['income']} · gider {p['cashbook']['expense']}"}]}] if p.get("cashbook") else [],
-        "interests": [{"type": "links", "id": "interests", "title": "Kayıtlarına ilgi", "items": [
+    if biz is not None and tools:
+        biz["tools"] = [{"id": k, "title": t, "href": h, "label": lb, "sub": sb} for k, (t, h, lb, sb) in tools.items()]
+    loose = [] if biz is not None else [
+        {"type": "links", "id": k, "title": t, "items": [{"href": h, "label": lb, "sub": sb}]}
+        for k, (t, h, lb, sb) in tools.items()]
+    raw = [{"type": "header", "id": "head", "text": "Panelim", "subtitle": p.get("level")}, *alerts]
+    if p.get("guest_save"):   # misafir: kisa hatirlatma sekmelerin ustunde; kaydetme Bilgilerim & Guvenlik'te
+        raw.append({"type": "alert", "id": "a_guest", "emphasis": "primary",
+                    "text": f"Misafirsin: işlerin yalnız bu tarayıcıda duruyor ve {p['guest_save'].get('days', 30)} gün "
+                            "sonra silinir. Telefonunla kaydetmek için “Bilgilerim & Güvenlik” sekmesine bak."})
+    mine = [
+        *([{"type": "workspaces", "id": "workspaces", "title": "Çalıştığın işletmeler", "data": p["workspaces"]}]
+          if p.get("workspaces") else []),
+        # Rollerim: her rol bir akordeon satiri; yalniz etkin ya da tiklanan rol acilir
+        *([{"type": "roles", "id": "roles", "title": "Rollerim", "data": roles}] if roles else []),
+        *loose,
+        *([{"type": "my_bookings", "id": "my_bookings", "title": "Randevularım", "data": p["bookings"]}]
+          if p.get("bookings") else []),
+        *([{"type": "my_orders", "id": "my_orders", "title": "Siparişlerim", "data": p["orders"]}]
+          if p.get("orders") else []),
+        *([{"type": "links", "id": "interests", "title": "Kayıtlarına ilgi", "items": [
             {"href": "/is/" + x["intent_id"] if x.get("intent_id") else "/panelim",
              "label": (x.get("listing_title") or "Görünür kaydın")[:200],
              "sub": ("“" + x["note"] + "”")[:200] if x.get("note") else "Biri ilgilendi"} for x in p["interests"]]}]
-        if p.get("interests") else [],
-    }
-    order = ("roles", "workorders", "packages", "crm", "hrm", "stock", "cashbook", "workspaces", "jobs", "bookings", "orders",
-             "interests") if business else \
-        ("workspaces", "jobs", "bookings", "orders", "roles", "workorders", "packages", "crm", "hrm", "stock", "cashbook", "interests")
-    raw = [{"type": "header", "id": "head", "text": "Panelim", "subtitle": p.get("level")}, *alerts]
-    if p.get("guest_save"):
-        raw.append({"type": "guest_save", "id": "guest_save", "emphasis": "primary",
-                    "data": {**p["guest_save"], "jobs": j}})
-    for k in order:
-        raw += parts[k]
-    raw.append({"type": "memories", "id": "memories", "title": "Hatırladıklarım", "data": p.get("memories") or []})
-    raw.append({"type": "usage", "id": "usage", "title": "Bugünkü kullanım", "emphasis": "quiet",
-                "data": p.get("usage") or {}})
-    if p.get("profile") is not None:
-        raw.append({"type": "profile", "id": "profile", "title": "Bilgilerim",
-                    "emphasis": "primary" if not p["profile"].get("name") else "normal", "data": p["profile"]})
-    if p.get("account"):
-        raw.append({"type": "account", "id": "account", "title": "Giriş ve güvenlik",
-                    "emphasis": "primary" if not p["account"].get("has_password") else "normal", "data": p["account"]})
+          if p.get("interests") else []),
+    ]
+    me = [
+        *([{"type": "guest_save", "id": "guest_save", "emphasis": "primary",
+            "data": {**p["guest_save"], "jobs": j}}] if p.get("guest_save") else []),
+        *([{"type": "profile", "id": "profile", "title": "Bilgilerim",
+            "emphasis": "primary" if not p["profile"].get("name") else "normal", "data": p["profile"]}]
+          if p.get("profile") is not None else []),
+        *([{"type": "account", "id": "account", "title": "Giriş ve güvenlik",
+            "emphasis": "primary" if not p["account"].get("has_password") else "normal", "data": p["account"]}]
+          if p.get("account") else []),
+    ]
+    remember = [{"type": "memories", "id": "memories", "title": "Hatırladıklarım", "data": p.get("memories") or []}]
+    usage = [{"type": "usage", "id": "usage", "title": "Bugünkü kullanım", "emphasis": "quiet",
+              "data": p.get("usage") or {}}]
+    # Isler (sayilar, son isler, arsiv) ana ekranin akisinda ve sagdaki Isler listesinde; burada tekrarlanmaz.
+    blocks = _valid(raw + mine + remember + usage + me)
+    have = {b.id for b in blocks}
+    tabs = [{"id": tid, "title": title, "blocks": [b["id"] for b in part if b["id"] in have]}
+            for tid, title, part in (("rollerim", "Rollerim", mine), ("hatirladiklarim", "Hatırladıklarım", remember),
+                                     ("kullanim", "Kullanım", usage), ("bilgilerim", "Bilgilerim & Güvenlik", me))]
     business = business or bool(p.get("workspaces"))
     return Screen(screen="panel.business" if business else "panel.personal", place="panel",
-                  blocks=_valid(raw)).model_dump(exclude_none=True)
+                  blocks=blocks, tabs=tabs).model_dump(exclude_none=True)
 
 
 def chat_screen(raw: list[dict]) -> dict | None:

@@ -5,6 +5,7 @@ Ilk kisim veritabani istemez; ikinci kisim N3_TEST_ADMIN_URL ile uctan uca calis
 import json
 from pathlib import Path
 
+import httpx
 import psycopg
 import pytest
 
@@ -25,7 +26,7 @@ def test_plan_is_a_route_from_data_not_a_commercial_one():
     assert "plan_event" in journeys.routes()
     assert actions.is_plan("plan_event") and not actions.is_plan("get_service")
     assert not actions.is_listing("plan_event") and not actions.is_local("plan_event")
-    assert [q["label"] for q in actions.questions("plan_event")] == ["Kimlerle?", "Saat kaçta?", "Mekân / seçenekler ne?"]
+    assert [q["label"] for q in actions.questions("plan_event")] == ["Kimlerle?", "Tarih / saat?", "Mekân / seçenekler?"]
     assert actions.questions("get_service") == []
     assert actions.close_outcome("plan_event") == "plan_made"
     j = journeys.journey_for("plan_event")
@@ -45,7 +46,7 @@ def test_new_plan_action_is_data_only():
         assert "oylama" in journeys.routes() and actions.is_plan("oylama")
         assert journeys.journey_for("oylama").key == "plan_event"   # metni yok: akisinin metni
         labels = [s["label"] for s in jobs.plan_steps("collect", 0, 0, "oylama")]
-        assert labels == ["İsteğini anladım", "Neyi oyluyoruz?", "Sonucu ilan et"]
+        assert labels == ["İsteğini anladım", "Detayları netleştir", "Sonucu ilan et"]
     finally:
         actions.set_current(None)
 
@@ -53,12 +54,46 @@ def test_new_plan_action_is_data_only():
 def test_plan_steps_have_no_quote_or_listing_step():
     steps = jobs.plan_steps("collect", 0, 0, "plan_event", answered={"who"})
     labels = [s["label"] for s in steps]
-    assert labels == ["İsteğini anladım", "Kimlerle?", "Saat kaçta?", "Mekân / seçenekler ne?", "Planı onayla ve paylaş"]
-    assert [s["status"] for s in steps] == ["done", "done", "now", "next", "next"]
-    assert not any("teklif" in x.lower() or "ilan" in x.lower() for x in labels)
+    assert labels == ["İsteğini anladım", "Detayları netleştir", "Katılımcılara sor / oylama bağlantısı hazırla",
+                      "Sonucu kesinleştir"]
+    assert [s["status"] for s in steps] == ["done", "now", "next", "next"]
+    assert not any("teklif" in x.lower() or "ilan" in x.lower() or "aranıyor" in x.lower() for x in labels)
     conf = jobs.plan_steps("confirm", 0, 0, "plan_event")
-    assert [s["status"] for s in conf][-1] == "now" and all(s["status"] == "done" for s in conf[:-1])
+    assert [s["status"] for s in conf] == ["done", "done", "now", "next"]
+    sent = jobs.plan_steps("gathering", 0, 0, "plan_event", linked=True)
+    assert [s["status"] for s in sent] == ["done", "done", "done", "now"]
     assert jobs.status_line("collect", 0, 0, route="plan_event") == "Planı birlikte kuruyoruz."
+
+
+def test_undecided_job_has_no_commercial_plan():
+    assert jobs.undecided("unknown") and jobs.undecided(None) and jobs.undecided("unclear")
+    assert not jobs.undecided("get_service") and not jobs.undecided("plan_event")
+    assert not jobs.undecided("offer_booking")
+    row = {"id": "00000000-0000-0000-0000-000000000001", "kind": "unknown", "phase": "collect", "goal_summary": "Casio saat",
+           "constraints": {"first_message": "Casio saat"}, "links": 0, "quotes": 0, "updated_at": __import__("datetime").datetime.now()}
+    s = jobs._summary_row(row)
+    assert s["undecided"] is True and s["progress"] == 0 and s["status"] == jobs.UNDECIDED_STATUS
+    from app.screens import live
+
+    ctx = {"is": {"baslik": "Casio saat", "durum": jobs.UNDECIDED_STATUS, "plan": [], "bilinenler": []},
+           "sohbet": [], "kayitlar": {}, "kendi_kaydi": None}
+    scr = live.finalize(live.undecided_screen(ctx), ctx, by="rules")
+    texts = json.dumps(scr, ensure_ascii=False)
+    assert "Niyetin netleştiğinde önizleme ve adımlar burada oluşacak" in texts
+    assert "aranıyor" not in texts and "teklif" not in texts.lower() and "Görünür olursa" not in texts
+
+
+def test_plan_poll_share_and_options():
+    from app.agent import plan
+
+    c = {"answers": [{"id": "who", "label": "Kimlerle?", "value": "İş arkadaşları", "raw": "a", "type": "single_select"},
+                     {"id": "place", "label": "Mekân / seçenekler?", "value": "Restoran, Kafe", "raw": ["a", "b"],
+                      "type": "multi_select"},
+                     {"id": "when", "label": "Tarih / saat?", "value": "Geçildi", "raw": None}]}
+    assert plan.lines_of(c) == ["Kimlerle: İş arkadaşları", "Mekân / seçenekler: Restoran, Kafe"]
+    assert plan.options_of(c) == ["Restoran", "Kafe"]
+    t = plan.share_text("Bu akşam iş yemeği", plan.lines_of(c), "https://x/oy/abc")
+    assert t.startswith("Bu akşam iş yemeği\n") and t.endswith("https://x/oy/abc")
 
 
 def test_model_sees_questions_and_plan_rules():
@@ -76,7 +111,7 @@ def test_model_sees_questions_and_plan_rules():
 
 def test_fallback_for_plan_never_offers_commercial_categories():
     d = intents._steps_draft("plan_event", [{"id": "who", "value": "İş arkadaşları"}])
-    assert d is not None and d.components[0].id == "when" and d.title == "Saat kaçta?"
+    assert d is not None and d.components[0].id == "when" and d.title == "Tarih / saat?"
     assert intents._steps_draft("plan_event", [{"id": q["id"]} for q in actions.questions("plan_event")]) is None
     assert intents._steps_draft("get_service", []) is None
     # genel yedek kartta da plan secilebilir (sozlukten)
@@ -125,10 +160,12 @@ async def _answer(cl, card, answers, action="submit"):
 
 
 @pytest.mark.skipif(not ADMIN, reason="N3_TEST_ADMIN_URL tanimli degil")
-async def test_plan_flow_closes_with_plan_without_quotes(client):  # noqa: F811
+async def test_plan_flow_poll_and_finalize_without_quotes(client):  # noqa: F811
     with psycopg.connect(ADMIN, autocommit=True) as c:
         if not c.execute("SELECT 1 FROM core.nodes WHERE owner_id IS NULL AND kind = 'outcome' AND name = 'plan_made'").fetchone():
             pytest.skip("032_plan_flow.sql yuklu degil")
+        if not c.execute("SELECT 1 FROM pg_proc WHERE proname = 'plan_poll_vote'").fetchone():
+            pytest.skip("033_plan_poll.sql yuklu degil")
     from app.db.pool import anon_tx
     async with anon_tx() as conn:
         await actions.refresh(conn)
@@ -139,23 +176,117 @@ async def test_plan_flow_closes_with_plan_without_quotes(client):  # noqa: F811
         assert card["components"][0]["id"] == "who"
         d = (await cl.get(f"/v1/jobs/{iid}")).json()
         assert d["route"] == "plan_event" and d["planning"] is True
-        assert not any("teklif" in s["label"].lower() for s in d["plan"])
-        for _ in range(3):   # Kimlerle? Saat kacta? Mekan?
-            card = (await _answer(cl, card, {card["components"][0]["id"]: {"value": "a"}}))["card"]
+        assert [s["label"] for s in d["plan"]] == ["İsteğini anladım", "Detayları netleştir",
+                                                     "Katılımcılara sor / oylama bağlantısı hazırla", "Sonucu kesinleştir"]
+        for _ in range(3):   # Kimlerle? Tarih / saat? Mekan / secenekler? (coklu secim)
+            comp = card["components"][0]
+            val = ["a", "b"] if comp["type"] == "multi_select" else "a"
+            card = (await _answer(cl, card, {comp["id"]: {"value": val}}))["card"]
         assert card["title"] == "Özet: doğru mu?"
         assert "teklif" not in json.dumps(card["components"], ensure_ascii=False).lower().replace("teklif istenmez", "")
-        done = await _answer(cl, card, {"ok": {"value": True}}, action="confirm")
-        assert done["card"] is None and done["result"]["outcome"] == "plan_made"
-        assert done["result"]["plan"]["title"] == "Bu akşam iş yemeği" and len(done["result"]["plan"]["lines"]) == 3
+        sent = await _answer(cl, card, {"ok": {"value": True}}, action="confirm")
+        poll = sent["result"]["poll"]
+        assert sent["card"] is None and poll["url"] and "/oy/" in poll["url"] and poll["options"] == ["Restoran", "Kafe"]
+        assert poll["wa"].startswith("https://wa.me/?text=")
+        d = (await cl.get(f"/v1/jobs/{iid}")).json()
+        assert d["phase"] == "gathering" and [s["status"] for s in d["plan"]] == ["done", "done", "done", "now"]
+        v = (await cl.get(f"/v1/jobs/{iid}/plan")).json()
+        assert v["url"] == poll["url"] and v["tally"]["yes"] == 0   # ayni baglanti yeniden gosterilir
+        token = poll["url"].rsplit("/oy/", 1)[1]
+        # katilimci: oturumsuz (oturum cerezi bir kenara alinir)
+        jar = httpx.Cookies(client.cookies)
+        client.cookies.clear()
+        pk = (await client.get(f"/v1/oy/{token}")).json()
+        assert pk["title"] == "Bu akşam iş yemeği" and pk["options"] == ["Restoran", "Kafe"] and pk["open"] is True
+        assert (await client.post(f"/v1/oy/{token}", json={"voter": "voter-aaaa1", "name": "Ali", "attend": True,
+                                                           "option": "Kafe"})).status_code == 200
+        assert (await client.post(f"/v1/oy/{token}", json={"voter": "voter-bbbb2", "attend": False})).status_code == 200
+        bad = await client.post(f"/v1/oy/{token}", json={"voter": "voter-cccc3", "attend": True, "option": "Sinema"})
+        assert bad.status_code == 422
+        t = (await client.post(f"/v1/oy/{token}", json={"voter": "voter-aaaa1", "name": "Ali", "attend": True,
+                                                        "option": "Restoran"})).json()["tally"]
+        assert t == {"yes": 1, "no": 1, "options": {"Restoran": 1}}   # ayni kisinin son yaniti gecerli
+        assert (await client.get("/v1/oy/" + "x" * 32)).status_code == 404
+        client.cookies = jar
+        # sahibi: kim ne dedi, sonra kesinlestir
+        v = (await cl.get(f"/v1/jobs/{iid}/plan")).json()
+        assert [p["name"] for p in v["tally"]["people"]] == ["İsimsiz", "Ali"]
+        assert (await cl.post(f"/v1/jobs/{iid}/plan/finalize", json={"option": "Sinema"})).status_code == 422
+        done = (await cl.post(f"/v1/jobs/{iid}/plan/finalize", json={"option": "Restoran"})).json()["result"]
+        assert done["outcome"] == "plan_made" and "Seçilen: Restoran" in done["plan"]["lines"]
         with psycopg.connect(ADMIN, autocommit=True) as c:
             st, n = c.execute("""SELECT state, (SELECT count(*) FROM core.events e WHERE e.intent_id = i.id
                                                    AND e.kind IN ('quote_request_created', 'magic_link_created'))
                                    FROM core.intents i WHERE id = %s""", (iid,)).fetchone()
         assert st == "closed" and n == 0
-        # live ekran: eslesme / ilan onizlemesi kurulmaz
         assert (await cl.get(f"/v1/jobs/{iid}")).status_code == 404
+        # kesinlesen plana yanit degismez
+        client.cookies.clear()
+        assert (await client.post(f"/v1/oy/{token}", json={"voter": "voter-dddd4", "attend": True,
+                                                           "option": "Kafe"})).status_code == 409
     finally:
         actions.set_current(None)
+
+
+@pytest.mark.skipif(not ADMIN, reason="N3_TEST_ADMIN_URL tanimli degil")
+async def test_greeting_and_chitchat_open_no_job(client):  # noqa: F811
+    cl = await _guest(client)
+    r = (await cl.post("/v1/chat", json={"message": "Merhaba"})).json()
+    assert r["intent_id"] is None and r["card"] is None and r["reply"] == intents.GREETING_REPLY
+    r = (await cl.post("/v1/chat", json={"message": "Naber, arabam bozuldu"})).json()
+    assert r["intent_id"] is None and r["card"] is None and intents.CHAT_DOOR not in r["reply"]
+    r = (await cl.post("/v1/chat", json={"message": "Sadece sohbet ediyorum"})).json()
+    assert r["intent_id"] is None and intents.CHAT_DOOR in r["reply"] and r["suggestions"] == intents.CHAT_DOOR_SUGGESTIONS
+    assert (await cl.get("/v1/jobs")).json()["jobs"] == []
+    # 2. kademe: niyet onceki sohbetle dogdu, is arka planda acilir; baslik "Evet..." degil
+    r = (await cl.post("/v1/chat", json={"message": "Evet, bir iş açalım"})).json()
+    assert r["intent_id"] and r["card"]
+    jobs_ = (await cl.get("/v1/jobs")).json()["jobs"]
+    assert len(jobs_) == 1 and not jobs_[0]["title"].startswith("Evet")
+
+
+@pytest.mark.skipif(not ADMIN, reason="N3_TEST_ADMIN_URL tanimli degil")
+async def test_unclear_intent_waits_without_commercial_steps(client):  # noqa: F811
+    cl = await _guest(client)
+    r = (await cl.post("/v1/chat", json={"message": "Casio saat"})).json()
+    iid, card = r["intent_id"], r["card"]
+    comp = card["components"][0]
+    assert comp["decides"] is True and comp["required"] is True and comp["allow_other"] is False
+    d = (await cl.get(f"/v1/jobs/{iid}")).json()
+    assert d["undecided"] is True and d["plan"] == [] and d["route"] == "unknown"
+    scr = (await cl.post(f"/v1/jobs/{iid}/screen", json={})).json()
+    texts = json.dumps(scr, ensure_ascii=False)
+    assert "Niyetin netleştiğinde önizleme ve adımlar burada oluşacak" in texts and "aranıyor" not in texts
+    # akisi belirleyen soruda Bilmiyorum / Gec kabul edilmez
+    bad = await cl.post("/v1/cards/answer", json={"card_id": card["card_id"], "action": "submit",
+                                                    "answers": {comp["id"]: {"state": "unknown", "value": None}}})
+    assert bad.status_code == 422
+    await _answer(cl, card, {comp["id"]: {"value": "sell"}})
+    d = (await cl.get(f"/v1/jobs/{iid}")).json()
+    assert d["undecided"] is False and d["route"] != "unknown" and d["plan"]
+
+
+@pytest.mark.skipif(not ADMIN, reason="N3_TEST_ADMIN_URL tanimli degil")
+async def test_chosen_role_scopes_new_job_and_similar_check(client):  # noqa: F811
+    cl = await _guest(client)
+    first = (await cl.post("/v1/chat", json={"message": "Klimam soğutmuyor"})).json()["intent_id"]
+    with psycopg.connect(ADMIN, autocommit=True) as c:
+        owner = c.execute("SELECT owner_id FROM core.intents WHERE id = %s", (first,)).fetchone()[0]
+        node = c.execute("""INSERT INTO core.nodes (owner_id, kind, name, attributes, source)
+                            VALUES (%s,'role','ebeveyn','{"label":"Ebeveyn"}','user') RETURNING id""", (owner,)).fetchone()[0]
+        c.execute("""INSERT INTO core.edges (owner_id, source_id, target_id, role, status)
+                     VALUES (%s,%s,%s,'holds_role','active')""", (owner, owner, node))
+    a = (await cl.post("/v1/chat", json={"message": "Evimi boyatmak istiyorum", "role": "ebeveyn"})).json()
+    j = next(x for x in (await cl.get("/v1/jobs")).json()["jobs"] if x["intent_id"] == a["intent_id"])
+    assert j["role_key"] == "ebeveyn" and j["role"] == "Ebeveyn"
+    # ayni rolde benzer is: "Bu rolde devam eden ..."
+    r = (await cl.post("/v1/chat", json={"message": "Evimi boyatmak", "role": "ebeveyn"})).json()
+    assert r["resume"]["intent_id"] == a["intent_id"] and r["reply"].startswith("Bu rolde devam eden")
+    # baska rolde ayni cumle: o rolde benzer is yok, yeni is acilir
+    r = (await cl.post("/v1/chat", json={"message": "Evimi boyatmak", "role": "personal"})).json()
+    assert r["intent_id"] and r["intent_id"] != a["intent_id"]
+    # kullanicida olmayan rol yok sayilir (model/kisisel)
+    assert (await cl.post("/v1/chat", json={"message": "Klimam soğutmuyor", "role": "yok_rol"})).status_code == 200
 
 
 @pytest.mark.skipif(not ADMIN, reason="N3_TEST_ADMIN_URL tanimli degil")

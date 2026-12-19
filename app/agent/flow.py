@@ -137,7 +137,7 @@ async def answer_card(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID 
             r = await next_turn(conn, owner_id, role_edge_id, intent, duzelt=True)
             return AnswerResult(card=r.card, reply=r.reply or "Peki, neyi değiştirmek istersiniz?")
         if actions.is_plan(constraints.get("route") or intent["kind"]):
-            return await _close_plan(conn, owner_id, intent, constraints)
+            return await _start_plan(conn, owner_id, intent, constraints)
         j = journey_for(constraints.get("route") or intent["kind"])
         nxt = core_cards.contact_pick_card(card.intent_id, card.role_scope, ttl, j)
         constraints["current_card_id"] = str(nxt.card_id)
@@ -148,33 +148,16 @@ async def answer_card(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID 
     raise FlowError("bu aşamada kart cevabı beklenmiyor", 409)
 
 
-async def _close_plan(conn: AsyncConnection, owner_id: UUID, intent: dict, constraints: dict) -> AnswerResult:
-    """Planlama akisi: onaylanan ozet isin sonucudur. Kimseden teklif istenmez, ilan acilmaz; is islemin
-    ilk sonucuyla (sozlukte, or. 'Plan yapıldı') kapanir. Paylasim metnini kullanici kendisi gonderir."""
-    from app.agent import outcomes
+async def _start_plan(conn: AsyncConnection, owner_id: UUID, intent: dict, constraints: dict) -> AnswerResult:
+    """Planlama akisi: onaylanan ozetle katilimcilara katilim / oylama baglantisi hazirlanir (app/agent/plan.py).
+    Kimseden teklif istenmez, ilan acilmaz; gondermeyi kullanici yapar, sonucu kendisi kesinlestirir."""
+    from app.agent import plan
     from app.agent.jobs import job_title
 
-    key = actions.close_outcome(constraints.get("route") or intent["kind"])
-    title = job_title(constraints, intent["goal_summary"])
-    # Metni kullanici gorur ve kendisi gonderir (platform kimseye gondermez)
-    lines = [f"{a['label'].rstrip('?').strip()}: {a['value']}" for a in constraints.get("answers", [])
-             if a.get("value") not in (None, "", "Geçildi", "Bilmiyorum")]
-    share = "\n".join([title, *lines])[:600]
-    if key and await outcomes.available(conn):
-        try:
-            result = await outcomes.close_intent(conn, owner_id, intent["id"], key)
-        except outcomes.OutcomeError as e:
-            raise FlowError(str(e), e.status) from e
-    else:
-        # 030 kurulu degilse: is sonucsuz kapanir (akis bozulmaz)
-        await _set_phase(conn, intent["id"], "done", constraints, state="closed")
-        result = {"outcome": key, "label": "Plan yapıldı"}
-    await conn.execute(
-        """INSERT INTO core.events (owner_id, intent_id, actor_kind, channel, direction, kind, payload)
-           VALUES (%s,%s,'user','app','inbound','plan_confirmed',%s)""",
-        (owner_id, intent["id"], Jsonb({"outcome": key, "fields": len(lines)})))
-    return AnswerResult(card=None, reply="Planın hazır. Özetini katılanlarla paylaşabilirsin.",
-                        result={**(result or {}), "plan": {"title": title, "lines": lines, "share_text": share}})
+    poll = await plan.start(conn, owner_id, intent, constraints, job_title(constraints, intent["goal_summary"]))
+    reply = ("Katılım bağlantın hazır. Katılımcılara gönder; yanıtlar gelince sonucu kesinleştirirsin."
+             if poll["url"] else "Planın hazır. Özetini katılımcılarla paylaşabilirsin.")
+    return AnswerResult(card=None, reply=reply, result={"poll": poll})
 
 
 async def _close_from_card(conn: AsyncConnection, owner_id: UUID, card: CardEnvelope, clean: dict,

@@ -29,7 +29,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError,
 
 from app import actions
 from app.agent.flow import FlowError
-from app.agent.jobs import job_detail
+from app.agent.jobs import UNDECIDED_NOTE, job_detail
 from app.agent.match import match_view
 from app.agent.outputs import job_outputs
 from app.agent.timeline import job_timeline
@@ -255,7 +255,8 @@ async def job_context(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) ->
     tl = await job_timeline(conn, owner_id, intent_id)
     try:
         # Planlama isinde eslesme, gorunurluk ve ilan onizlemesi yok ("... aranıyor" gibi ticari kayit kurulmaz)
-        mv = {} if actions.is_plan(d.get("route")) else await match_view(conn, owner_id, intent_id)
+        # Turu henuz belli olmayan iste de yok: niyet secilmeden ticari/usta varsayimi uretilmez
+        mv = {} if actions.is_plan(d.get("route")) or d.get("undecided") else await match_view(conn, owner_id, intent_id)
     except FlowError:
         mv = {}
     refs: dict[str, dict] = {}
@@ -299,6 +300,7 @@ async def job_context(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) ->
         "kayitlar": refs,
         "kendi_kaydi": listing,
         "_sensitive": sensitive,
+        "_undecided": bool(d.get("undecided")),
     }
 
 
@@ -469,6 +471,15 @@ def rules_screen(ctx: dict) -> dict:
             "say": None, "inline": inline, "stage": stage, "next": []}
 
 
+def undecided_screen(ctx: dict) -> dict:
+    """Turu belli olmayan is: Pano'da yalniz bekleme notu; kullanici ne yapmak istedigini secince dolar."""
+    job = ctx["is"]
+    return {"layout": "side", "say": None, "inline": [],
+            "stage": {"title": job["baslik"] or "Bu iş", "sub": job["durum"],
+                      "blocks": [{"type": "note", "text": UNDECIDED_NOTE, "tone": "info"}]},
+            "next": [], "by": "rules"}
+
+
 # ---------------------------------------------------------------------------
 # Giris noktasi
 # ---------------------------------------------------------------------------
@@ -488,7 +499,10 @@ async def compose(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, *, fre
         return {**hit, "fp": fp, "cached": True}
     screen = None
     sensitive = ctx.pop("_sensitive")
-    if not sensitive and get_provider().tier > 0:
+    if ctx.pop("_undecided"):
+        # Niyet netlesmedi: onizleme ve plan yok, model cagrilmaz; yalniz sade bekleme notu
+        screen = finalize(undecided_screen(ctx), ctx, by="rules")
+    elif not sensitive and get_provider().tier > 0:
         try:
             data, _err = await call_json(conn, owner_id=owner_id, intent_id=intent_id, purpose="screen",
                                          prompt_version=PROMPT_VERSION, system=SYSTEM,
