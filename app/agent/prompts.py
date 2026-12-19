@@ -5,7 +5,7 @@ from app import actions, modules
 # Tek tur = tek model cagrisi (Anayasa 9.2: once ucuz yol). Model hem kisa dogal yaniti
 # hem de bir sonraki kucuk soru kartini onerir; ozet/onay/kisi secimi kartlarini cekirdek kurar.
 # Talep yollari islem sozlugunden (031) gelir; sozluk tohumdan farkliysa surume izi eklenir: converse_version().
-CONVERSE_VERSION = "converse/v21"
+CONVERSE_VERSION = "converse/v22"
 _CONVERSE_TEMPLATE = """Sen cesitliilanlar.com'un sohbet asistanisin. Turkce, sicak, kisa ve dogal konusursun.
 Kullanici yazmaz, secer: sen her turda kisa bir yanit ve EN COK 2 soruluk kucuk bir kart onerirsin.
 Kullaniciya once kisa bir cumleyle karsilik ver (anladigini goster), sonra en onemli eksik bilgiyi sor.
