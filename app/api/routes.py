@@ -27,6 +27,7 @@ from app import (
     workspace,
 )
 from app import packages as pkgs
+from app import auth
 from app import phone as otp
 from app.agent import booking, orders, reviews
 from app.agent.flow import FlowError, answer_card, pick_providers, quotes_card
@@ -99,7 +100,8 @@ class GuestIn(_In):
 async def guest(body: GuestIn, request: Request, response: Response) -> dict:
     ratelimit.check("guest", ratelimit.client_ip(request), get_settings().rate_guest_per_min)
     s = get_settings()
-    token, _ = await start_guest(body.notice_version)
+    token, owner = await start_guest(body.notice_version)
+    await auth.tag_session(owner, token, request.headers.get("user-agent"))
     response.set_cookie(s.session_cookie, token, httponly=True, secure=s.cookie_secure, samesite="lax",
                         max_age=s.guest_ttl_days * 86400, path="/")
     return {"ok": True, "level": 0}
@@ -112,16 +114,28 @@ class PhoneStartIn(_In):
 
 class PhoneVerifyIn(_In):
     code: str = Field(pattern=r"^[0-9]{6}$")
+    remember: bool = True   # iki asamali giriste: bu cihazda hatirla
 
 
 def _phone_error(e: otp.PhoneError) -> HTTPException:
     return HTTPException(e.status, str(e))
 
 
-def _session_cookie(response: Response, token: str) -> None:
+def _session_cookie(response: Response, token: str, remember: bool = True) -> None:
+    """remember=False: cerez tarayici kapaninca silinir (oturum zaten 1 gun)."""
     s = get_settings()
     response.set_cookie(s.session_cookie, token, httponly=True, secure=s.cookie_secure, samesite="lax",
-                        max_age=s.verified_session_days * 86400, path="/")
+                        max_age=s.verified_session_days * 86400 if remember else None, path="/")
+
+
+def _keep_guest(request: Request, response: Response, me: Principal) -> None:
+    """Baskasinin cihazinda giris: bu tarayicinin misafir oturumu saklanir, cikista geri gelir
+    (cihaz sahibinin misafir isleri hesaba karismaz ve kaybolmaz)."""
+    s = get_settings()
+    tok = request.cookies.get(s.session_cookie)
+    if tok and not me.verified:
+        response.set_cookie(s.session_cookie + "_misafir", tok, httponly=True, secure=s.cookie_secure, samesite="lax",
+                            max_age=s.guest_ttl_days * 86400, path="/")
 
 
 @router.post("/v1/phone/start")
@@ -134,14 +148,21 @@ async def phone_start(body: PhoneStartIn, request: Request, me: Me) -> dict:
 
 @router.post("/v1/phone/verify")
 async def phone_verify(body: PhoneVerifyIn, request: Request, response: Response, me: Me) -> dict:
-    """status: linked (bu hesap dogrulandi) | exists (numara baska hesapta; /v1/phone/switch ile gecilir)."""
+    """status: linked (bu hesap dogrulandi) | exists (numara baska hesapta; /v1/phone/switch ile gecilir)
+    | login (iki asamali giris tamamlandi)."""
     ratelimit.check("otp_verify", str(me.owner_id), 10)
+    tok = request.cookies.get(get_settings().session_cookie, "")
     try:
-        r = await otp.verify(me.owner_id, body.code)
+        r = await otp.verify(me.owner_id, body.code, session_token=tok, remember=body.remember)
     except otp.PhoneError as e:
         raise _phone_error(e) from e
     if r["status"] == "linked":
-        _session_cookie(response, request.cookies.get(get_settings().session_cookie, ""))
+        _session_cookie(response, tok)
+    elif r["status"] == "login":
+        _keep_guest(request, response, me)
+        tok = r.pop("token")
+        await auth.tag_session(r.pop("owner_id"), tok, request.headers.get("user-agent"))
+        _session_cookie(response, tok, body.remember)
     return r
 
 
@@ -151,14 +172,120 @@ class PhoneSwitchIn(_In):
 
 @router.post("/v1/phone/switch")
 async def phone_switch(request: Request, response: Response, me: Me, body: PhoneSwitchIn | None = None) -> dict:
-    """Kullanicinin onayiyla numaranin kayitli oldugu hesaba gecer; merge=true ise misafir islerini de tasir."""
+    """Kullanicinin onayiyla numaranin kayitli oldugu hesaba gecer (sifremi unuttum yolu da budur);
+    merge=true ise misafir islerini de tasir, false ise misafir oturumu cikista geri gelsin diye saklanir."""
+    merge = body.merge if body else True
     try:
-        token, merged = await otp.switch(me.owner_id, request.cookies.get(get_settings().session_cookie),
-                                         merge=body.merge if body else True)
+        token, merged, needs_pw, owner = await otp.switch(
+            me.owner_id, request.cookies.get(get_settings().session_cookie) if merge else None, merge=merge)
     except otp.PhoneError as e:
         raise _phone_error(e) from e
+    if not merge:
+        _keep_guest(request, response, me)
+    await auth.tag_session(owner, token, request.headers.get("user-agent"))
     _session_cookie(response, token)
-    return {"ok": True, "status": "switched", "merged": merged}
+    return {"ok": True, "status": "switched", "merged": merged, "needs_password": needs_pw}
+
+
+# --- Sifreyle giris / cikis (028) ---------------------------------------------
+class LoginIn(_In):
+    phone: str = Field(min_length=10, max_length=24)
+    password: str = Field(min_length=1, max_length=128)
+    remember: bool = False   # baskasinin cihazinda: isaretsiz (oturum 1 gun, tarayici kapaninca biter)
+
+
+@router.post("/v1/session/login")
+async def session_login(body: LoginIn, request: Request, response: Response, me: Me) -> dict:
+    """Numara + sifre. status: ok (giris yapildi) | code (iki asamali: SMS kodu /v1/phone/verify ile girilir)."""
+    try:
+        r = await auth.login(me.owner_id, body.phone, body.password, body.remember, ratelimit.client_ip(request))
+    except otp.PhoneError as e:
+        raise _phone_error(e) from e
+    if r["status"] == "ok":
+        _keep_guest(request, response, me)
+        tok = r.pop("token")
+        await auth.tag_session(r.pop("owner_id"), tok, request.headers.get("user-agent"))
+        _session_cookie(response, tok, body.remember)
+    return r
+
+
+@router.post("/v1/session/logout")
+async def session_logout(request: Request, response: Response, me: Me) -> dict:
+    """Bu cihazdaki oturumu kapatir. Giristen once bu tarayicida bir misafir oturumu varsa ona doner."""
+    s = get_settings()
+    await auth.logout(me.owner_id, request.cookies.get(s.session_cookie))
+    prev = request.cookies.get(s.session_cookie + "_misafir")
+    back = await resolve(prev) if prev else None
+    response.delete_cookie(s.session_cookie + "_misafir", path="/")
+    if back is not None and not back.verified:
+        response.set_cookie(s.session_cookie, prev, httponly=True, secure=s.cookie_secure, samesite="lax",
+                            max_age=s.guest_ttl_days * 86400, path="/")
+        return {"ok": True, "guest": "restored"}
+    response.delete_cookie(s.session_cookie, path="/")
+    return {"ok": True, "guest": None}
+
+
+@router.post("/v1/session/logout-others")
+async def session_logout_others(request: Request, me: Me) -> dict:
+    """Bu cihaz disindaki tum cihazlardan cikis (kayip telefon, acik kalan oturum)."""
+    if not me.verified:
+        raise HTTPException(403, "Önce numaranı doğrula.", headers={"X-N3-Need": "phone"})
+    n = await auth.logout_others(me.owner_id, request.cookies.get(get_settings().session_cookie))
+    return {"ok": True, "closed": n}
+
+
+@router.get("/v1/me/devices")
+async def me_devices(request: Request, me: Me) -> dict:
+    """Hesabin acik oldugu cihazlar (oturumlar): kaba cihaz adi, ilk giris, son gorulme, bu cihaz mi."""
+    if not me.verified:
+        raise HTTPException(403, "Önce numaranı doğrula.", headers={"X-N3-Need": "phone"})
+    return {"devices": await auth.devices(me.owner_id, request.cookies.get(get_settings().session_cookie))}
+
+
+@router.post("/v1/me/devices/{session_id}/logout")
+async def me_device_logout(session_id: UUID, me: Me) -> dict:
+    if not me.verified:
+        raise HTTPException(403, "Önce numaranı doğrula.", headers={"X-N3-Need": "phone"})
+    if not await auth.logout_device(me.owner_id, session_id):
+        raise HTTPException(404, "Bu cihaz bulunamadı ya da zaten çıkış yapılmış.")
+    return {"ok": True}
+
+
+class PasswordIn(_In):
+    password: str = Field(min_length=1, max_length=128)
+    current: str | None = Field(default=None, max_length=128)
+
+
+@router.post("/v1/me/password")
+async def me_password(body: PasswordIn, request: Request, me: Me) -> dict:
+    """Sifre belirle / degistir. Degistirirken mevcut sifre ya da son 15 dk icinde SMS koduyla giris gerekir."""
+    if not me.verified:
+        raise HTTPException(403, "Önce numaranı doğrula.", headers={"X-N3-Need": "phone"})
+    ratelimit.check("password", str(me.owner_id), 10)
+    try:
+        await auth.set_password(me.owner_id, request.cookies.get(get_settings().session_cookie), body.password,
+                                body.current)
+    except otp.PhoneError as e:
+        raise _phone_error(e) from e
+    return {"ok": True}
+
+
+class TwoFactorIn(_In):
+    on: bool
+    password: str = Field(min_length=1, max_length=128)
+
+
+@router.post("/v1/me/two-factor")
+async def me_two_factor(body: TwoFactorIn, me: Me) -> dict:
+    """Iki asamali giris (sifre + SMS kodu) ac/kapat; sifre ister."""
+    if not me.verified:
+        raise HTTPException(403, "Önce numaranı doğrula.", headers={"X-N3-Need": "phone"})
+    ratelimit.check("password", str(me.owner_id), 10)
+    try:
+        await auth.set_two_factor(me.owner_id, body.on, body.password)
+    except otp.PhoneError as e:
+        raise _phone_error(e) from e
+    return {"ok": True, "two_factor": body.on}
 
 
 # --- Sohbet -> niyet -> kart --------------------------------------------------

@@ -285,7 +285,7 @@ body.rail-off .jobbar { padding-left: 68px; }
 .starters { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
 .starters::-webkit-scrollbar { display: none; }
 .starters .chip { flex: 0 0 auto; white-space: nowrap; }
-input[type=text], input[type=search], input[type=tel], input[type=number], input[type=date], select, textarea {
+input[type=text], input[type=search], input[type=tel], input[type=password], input[type=number], input[type=date], select, textarea {
   font: inherit; font-size: 16px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--field); width: 100%; color: var(--ink);
 }
 textarea { resize: vertical; min-height: 64px; }
@@ -516,7 +516,7 @@ body { font-size: 15px; -webkit-font-smoothing: antialiased; }
 .chip.on { background: var(--ink); border-color: var(--ink); color: #fff; }
 .chip.esc { border-style: dashed; }
 .chip.esc.on { background: var(--soft); border-color: var(--line2); color: var(--ink); }
-input[type=text], input[type=search], input[type=tel], input[type=number], input[type=date], select, textarea {
+input[type=text], input[type=search], input[type=tel], input[type=password], input[type=number], input[type=date], select, textarea {
   font-size: 15px; padding: 9px 12px; border-radius: 10px; border-color: var(--line2); }
 input:focus, select:focus, textarea:focus { outline: none; border-color: #BDB7AB; box-shadow: 0 0 0 3px rgba(31, 30, 27, .06); }
 .btn { font-weight: 500; font-size: 14px; border-radius: 10px; padding: 8px 16px; min-height: 40px; border-color: var(--line2); transition: background .15s; }

@@ -163,7 +163,7 @@ class Alert(_B):
 
 class Data(_B):
     """Panelin veri bloklari: tarayicidaki hazir ciziciyle gosterilir (tip adi neyi cizecegini soyler)."""
-    type: Literal["roles", "guest_save", "jobs_summary", "my_bookings", "my_orders", "memories", "usage", "workspaces", "customers",
+    type: Literal["roles", "guest_save", "account", "jobs_summary", "my_bookings", "my_orders", "memories", "usage", "workspaces", "customers",
                   "work_week", "leaves", "stock_levels"]
     data: Any = None
 
@@ -171,7 +171,7 @@ class Data(_B):
 Block = Annotated[Header | Rating | Text | Facts | Offerings | Notice | Links | Action | Booking | Rental | Order | Message | Reviews
               | BookingRequests | OrderRequests | OwnerReviews | Plan | Alert | Data, Field(discriminator="type")]
 BLOCK_TYPES = ("header", "rating", "text", "facts", "offerings", "notice", "links", "action", "booking", "rental",
-               "order", "message", "reviews", "booking_requests", "order_requests", "owner_reviews", "plan", "alert", "roles", "guest_save", "jobs_summary", "my_bookings", "my_orders",
+               "order", "message", "reviews", "booking_requests", "order_requests", "owner_reviews", "plan", "alert", "roles", "guest_save", "account", "jobs_summary", "my_bookings", "my_orders",
                "memories", "usage")
 
 

@@ -169,6 +169,9 @@ def panel_screen(p: dict) -> dict:
     raw.append({"type": "memories", "id": "memories", "title": "Hatırladıklarım", "data": p.get("memories") or []})
     raw.append({"type": "usage", "id": "usage", "title": "Bugünkü kullanım", "emphasis": "quiet",
                 "data": p.get("usage") or {}})
+    if p.get("account"):
+        raw.append({"type": "account", "id": "account", "title": "Giriş ve güvenlik",
+                    "emphasis": "primary" if not p["account"].get("has_password") else "normal", "data": p["account"]})
     business = business or bool(p.get("workspaces"))
     return Screen(screen="panel.business" if business else "panel.personal", place="panel",
                   blocks=_valid(raw)).model_dump(exclude_none=True)

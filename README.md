@@ -56,6 +56,8 @@ Durum: şema PG18.7 + pgvector üzerinde 8/8 duman testi geçti. Dilim 1 API isk
 | `POST /v1/session/guest` | Misafir oturumu. Gövde: `{"privacy_notice_ack": true, "notice_version": "v1"}`. httpOnly çerez döner. |
 | `POST /v1/phone/start` | `{"phone": "05xx..."}` → SMS ile 6 haneli kod (yalnız +90 cep; IP, numara, hesap başına sınırlı) |
 | `POST /v1/phone/verify` | `{"code": "123456"}` → `status: linked` (hesap doğrulandı, oturum 180 gün) veya `exists` (numara başka hesapta) |
+| `POST /v1/session/login` · `/logout` · `/logout-others` | Numara + şifre (`remember`), iki aşamalıda `status: code` sonra `/v1/phone/verify`; çıkış önceki misafir oturumuna döner |
+| `POST /v1/me/password` · `/v1/me/two-factor`, `GET /v1/me/devices`, `POST /v1/me/devices/{id}/logout` | Şifre belirle/değiştir, iki aşamalı giriş, cihazlarım |
 | `POST /v1/phone/switch` | `exists` sonrası kullanıcı onayıyla o hesaba geçer. `{"merge": true}` (varsayılan) bu tarayıcıdaki misafir işlerini (talepler, geçmiş, hafıza, teklif bağlantıları, randevular) o hesaba taşır |
 | `POST /v1/chat` | `{"message": "...", "intent_id": null}` → `{reply, card, suggestions, intent_id}`. Süren talebin `intent_id`'si verilirse mesaj o talebe ek bilgi olur. |
 | `POST /v1/cards/answer` | Kart cevabı → `{reply, card}`: sonraki soru, özet, sonra kişi seçimi |
@@ -265,12 +267,22 @@ adımda `403` + `X-N3-Need: phone` alır; sayfa doğrulama penceresini açar, ko
 ```bash
 sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/007_phone_verify.sql
 sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/008_merge_guest.sql
+sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/028_password_login.sql
 # .env: önce deneme  ->  N3_SMS_PROVIDER=console   (kod: journalctl -u n3 -f | grep n3.sms)
 #       sonra canlı   ->  N3_SMS_PROVIDER=netgsm, N3_NETGSM_USERCODE/PASSWORD/MSGHEADER, N3_DEV_ALLOW_UNVERIFIED_L2=false
 sudo systemctl restart n3
 ```
 Sağlayıcı `app/sms/` altında tek arayüzdür (`send(numara, metin)`); kodu çekirdek üretir ve doğrular, yalnız
 HMAC'i saklanır. Başka sağlayıcı eklemek tek dosyadır.
+
+**Şifreyle giriş (028).** Numara bir kez SMS ile doğrulanır; hemen ardından şifre belirlenir ve sonraki girişler
+numara + şifreyle olur (SMS gerekmez). Şifre scrypt ile özetlenir; 5 yanlış denemede hesap 15 dk kilitlenir.
+"Şifremi unuttum" = SMS koduyla giriş; böyle açılan oturum 15 dk içinde eski şifre sormadan yenisini belirler.
+İsteyen Panelim'den **iki aşamalı girişi** açar (şifre + SMS kodu); bu hesaplarda yalnız SMS ile giriş kapalıdır.
+Başkasının cihazında: "Beni hatırla" işaretsizse oturum 1 gün sürer ve tarayıcı kapanınca biter; giriş öncesi
+o tarayıcıdaki misafir oturumu saklanır ve **çıkışta geri gelir** (cihaz sahibinin işleri hesaba karışmaz).
+Panelim > Giriş ve güvenlik: şifre, iki aşama, çıkış ve **Cihazlarım** (her oturum; kaba cihaz adı, son kullanım,
+tek tek ya da hepsinden çıkış). Tam tarayıcı kimliği ve IP saklanmaz.
 
 ### Yapay zekâ gerçekten çalışıyor mu?
 

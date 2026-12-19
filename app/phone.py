@@ -61,7 +61,8 @@ async def _is_verified(conn, owner_id: UUID) -> bool:
     return await cur.fetchone() is not None
 
 
-async def start(owner_id: UUID, raw_phone: str, ip: str) -> dict:
+async def start(owner_id: UUID, raw_phone: str, ip: str, login_for: UUID | None = None) -> dict:
+    """login_for: iki asamali giriste kodun ait oldugu hesap (kod bu tarayicinin misafir oturumuna baglanir)."""
     s = get_settings()
     provider = get_sms_provider()
     if provider is None:
@@ -76,7 +77,7 @@ async def start(owner_id: UUID, raw_phone: str, ip: str) -> dict:
 
     code = f"{secrets.randbelow(10 ** 6):06d}"
     async with owner_tx(owner_id) as conn:
-        if await _is_verified(conn, owner_id):
+        if login_for is None and await _is_verified(conn, owner_id):
             raise PhoneError("Telefonun zaten doğrulanmış.", 409)
         cur = await conn.execute(
             """SELECT count(*) AS n,
@@ -98,7 +99,8 @@ async def start(owner_id: UUID, raw_phone: str, ip: str) -> dict:
             """INSERT INTO core.auth_tokens (owner_id, token_hash, token_type, meta, max_attempts, expires_at)
                VALUES (%s, %s, 'otp', %s, %s, now() + %s) RETURNING id""",
             (owner_id, hashlib.sha256(secrets.token_bytes(32)).digest(),
-             Jsonb({"phone": ph, "code": _code_mac(owner_id, ph, code)}),
+             Jsonb({"phone": ph, "code": _code_mac(owner_id, ph, code),
+                    **({"login": str(login_for)} if login_for else {})}),
              s.otp_max_attempts, timedelta(seconds=s.otp_ttl_s)))
         otp_id = (await cur.fetchone())["id"]
 
@@ -119,11 +121,15 @@ async def start(owner_id: UUID, raw_phone: str, ip: str) -> dict:
     return {"ok": True, "masked": _masked(e164), "ttl_s": s.otp_ttl_s, "resend_s": s.otp_resend_s}
 
 
-async def verify(owner_id: UUID, code: str) -> dict:
-    """Kodu dener. Yanlis deneme islemle birlikte yazilir (hata firlatmadan once islem kapanir)."""
+async def verify(owner_id: UUID, code: str, session_token: str | None = None, remember: bool = True) -> dict:
+    """Kodu dener. Yanlis deneme islemle birlikte yazilir (hata firlatmadan once islem kapanir).
+    status: linked (bu hesap dogrulandi) | exists (numara baska hesapta) | login (iki asamali giris tamam; token doner)."""
+    from app import auth
+
     s = get_settings()
     fail: PhoneError | None = None
     status = None
+    token = None
     async with owner_tx(owner_id) as conn:
         cur = await conn.execute(
             """SELECT id, meta, attempts, max_attempts FROM core.auth_tokens
@@ -146,19 +152,37 @@ async def verify(owner_id: UUID, code: str) -> dict:
         else:
             await conn.execute("UPDATE core.auth_tokens SET used_at = now(), attempts = attempts + 1 WHERE id = %s",
                                (row["id"],))
+            if row["meta"].get("login"):   # iki asamali girisin ikinci adimi
+                token = secrets.token_urlsafe(32)
+                cur = await conn.execute("SELECT core.login_2fa(%s, %s) AS acc",
+                                         (hashlib.sha256(token.encode()).digest(), auth.session_ttl(remember)))
+                acc = (await cur.fetchone())["acc"]
+                return {"ok": True, "status": "login", "token": token, "owner_id": acc}
             try:
                 cur = await conn.execute("SELECT o_status FROM core.link_phone(%s, false, NULL::bytea, %s)",
                                          (bytes.fromhex(ph), timedelta(days=s.verified_session_days)))
             except psycopg.errors.UniqueViolation:
                 raise PhoneError("Hesabında başka bir doğrulanmış numara var.", 409) from None
             status = (await cur.fetchone())["o_status"]
+            if status == "linked" and session_token:
+                # SMS ile yeni dogrulanan oturum 15 dk icinde eski sifre sormadan sifre belirleyebilir
+                await conn.execute(
+                    """UPDATE core.auth_tokens SET meta = meta || jsonb_build_object('otp_at', now())
+                        WHERE owner_id = %s AND token_type = 'session' AND token_hash = %s""",
+                    (owner_id, hashlib.sha256(session_token.encode()).digest()))
     if fail:
         raise fail
-    return {"ok": True, "status": status}
+    out = {"ok": True, "status": status}
+    if status == "linked":
+        out["needs_password"] = not await auth.has_password(ph)
+    return out
 
 
-async def switch(owner_id: UUID, old_token: str | None, merge: bool = True) -> tuple[str, dict | None]:
-    """Numara baska hesaba aitse, kullanici onayiyla o hesaba yeni oturum. (yeni ham token, tasima ozeti)."""
+async def switch(owner_id: UUID, old_token: str | None, merge: bool = True) -> tuple[str, dict | None, bool, UUID]:
+    """Numara baska hesaba aitse, kullanici onayiyla o hesaba yeni oturum.
+    (yeni ham token, tasima ozeti, hesapta sifre yok mu). Sifremi unuttum yolu da budur."""
+    from app import auth
+
     s = get_settings()
     token = secrets.token_urlsafe(32)
     async with owner_tx(owner_id) as conn:
@@ -171,8 +195,10 @@ async def switch(owner_id: UUID, old_token: str | None, merge: bool = True) -> t
         row = await cur.fetchone()
         if row is None:
             raise PhoneError("Doğrulamanın süresi doldu. Yeniden kod iste.", 410)
+        if await auth.two_factor_for(row["ph"]):
+            raise PhoneError("Bu hesapta iki aşamalı giriş açık. Numaran ve şifrenle giriş yap.", 403)
         cur = await conn.execute(
-            "SELECT o_status, o_merge FROM core.link_phone(%s, true, %s, %s, %s)",
+            "SELECT o_status, o_owner_id, o_merge FROM core.link_phone(%s, true, %s, %s, %s)",
             (bytes.fromhex(row["ph"]), hashlib.sha256(token.encode()).digest(),
              timedelta(days=s.verified_session_days), merge))
         res = await cur.fetchone()
@@ -182,4 +208,9 @@ async def switch(owner_id: UUID, old_token: str | None, merge: bool = True) -> t
             await conn.execute(
                 "UPDATE core.auth_tokens SET revoked_at = now() WHERE owner_id = %s AND token_type = 'session' AND token_hash = %s",
                 (owner_id, hashlib.sha256(old_token.encode()).digest()))
-    return token, res["o_merge"]
+    async with owner_tx(res["o_owner_id"]) as conn:   # 15 dk icinde eski sifre sormadan yeni sifre
+        await conn.execute(
+            """UPDATE core.auth_tokens SET meta = meta || jsonb_build_object('otp_at', now())
+                WHERE owner_id = %s AND token_type = 'session' AND token_hash = %s""",
+            (res["o_owner_id"], hashlib.sha256(token.encode()).digest()))
+    return token, res["o_merge"], not await auth.has_password(row["ph"]), res["o_owner_id"]
