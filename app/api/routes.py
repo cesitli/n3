@@ -27,7 +27,7 @@ from app import (
     workspace,
 )
 from app import packages as pkgs
-from app import auth
+from app import auth, profile
 from app import phone as otp
 from app.agent import booking, orders, reviews
 from app.agent.flow import FlowError, answer_card, pick_providers, quotes_card
@@ -249,6 +249,51 @@ async def me_device_logout(session_id: UUID, me: Me) -> dict:
     if not await auth.logout_device(me.owner_id, session_id):
         raise HTTPException(404, "Bu cihaz bulunamadı ya da zaten çıkış yapılmış.")
     return {"ok": True}
+
+
+# --- Hesap bilgileri: asamali toplama (029) -----------------------------------
+async def _has_password(conn, owner_id) -> bool:
+    try:
+        async with conn.transaction():
+            return (await auth.account(conn, owner_id))["has_password"]
+    except psycopg.errors.UndefinedTable:
+        return False
+
+
+@router.get("/v1/me/profile")
+async def me_profile(me: Me) -> dict:
+    """Bilgilerim: kayitli degerler ve form icin alan tanimlari. Misafirde bos doner (bilgi tutulmaz)."""
+    async with owner_tx(me.owner_id) as conn:
+        fields, _ = await profile.definitions(conn)
+        vals = await profile.values(conn, me.owner_id) if me.verified else {}
+    return {"verified": me.verified, "values": vals, "fields": profile.public_fields(fields)}
+
+
+@router.post("/v1/me/profile")
+async def me_profile_save(body: dict, me: Me) -> dict:
+    """Alanlari kaydeder (yalniz store='profile'). Bos metin alani siler. TC/vergi no, IBAN gibi kasa alanlari
+    odeme sistemi acilana kadar kabul edilmez."""
+    if not me.verified:
+        raise HTTPException(403, "Önce numaranı doğrula.", headers={"X-N3-Need": "phone"})
+    if not isinstance(body, dict) or len(json.dumps(body)) > 8000:
+        raise HTTPException(422, "Gönderilen bilgi kabul edilmedi.")
+    ratelimit.check("profile", str(me.owner_id), 20)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return {"ok": True, "values": await profile.save(conn, me.owner_id, body)}
+    except profile.ProfileError as e:
+        raise HTTPException(e.status, str(e)) from e
+
+
+@router.get("/v1/me/requirements/{key}")
+async def me_requirements(key: str, me: Me) -> dict:
+    """Bir gereksinim setinde (kayit, randevu, siparis, rol...) bu hesapta eksik olanlar."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await profile.missing(conn, me.owner_id, key, verified=me.verified,
+                                         has_password=await _has_password(conn, me.owner_id))
+    except profile.ProfileError as e:
+        raise HTTPException(e.status, str(e)) from e
 
 
 class PasswordIn(_In):
