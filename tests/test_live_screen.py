@@ -148,3 +148,13 @@ async def test_screen_endpoint_with_real_quotes(client):
         n = c.execute("SELECT count(*) FROM core.llm_calls WHERE intent_id = %s AND purpose = 'screen'",
                       (intent_id,)).fetchone()[0]
         assert n == 1
+
+
+def test_listing_title_from_object_not_first_sentence():
+    from app.agent.match import listing_title
+    first = "bisikletimi satıp telefon alacağım"
+    assert listing_title("sell_asset", {"object": "bisiklet", "action": "satmak"}, first) == "Satılık bisiklet"
+    assert listing_title("buy", {"object": "telefon", "action": "almak"}, first) == "Telefon aranıyor"
+    assert listing_title("get_service", {"object": "kombi", "action": "tamir ettirmek"}, first) == "Kombi için usta aranıyor"
+    assert listing_title("rent", {"object": "daire", "action": "kiraya vermek"}, first) == "Kiralık daire"
+    assert listing_title("sell_asset", {}, first) == "Bisikletimi satıp telefon alacağım"   # nesne yoksa son care

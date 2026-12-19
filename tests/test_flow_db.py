@@ -404,7 +404,7 @@ async def test_visibility_suggestions_and_interest(client):
 
         got = (await seller.get(f"/v1/jobs/{sid}/match")).json()["interests"]
         assert got[0]["phone"] == "+905321112233" and got[0]["note"] == "Nakit alırım"
-        assert got[0]["from"]["title"] == "araba almak istiyorum"
+        assert got[0]["from"]["title"] == "Araba almak istiyorum"
         assert (await seller.get("/v1/me")).json()["interests"][0]["listing_title"] == "Arabamı satmak istiyorum"
         # kendi kaydina ilgi bildirilemez
         assert (await seller.post(f"/v1/listings/{lid}/interest",
