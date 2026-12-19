@@ -10,17 +10,18 @@ from app.workspace import MemberIn
 
 def test_perms_come_from_modules():
     ids = [p["id"] for p in modules.perms()]
-    assert ids == ["booking.read", "booking.write", "order.read", "hrm.read", "hrm.write",
-                   "cashbook.read", "cashbook.write"]   # randevu ve kiralama ayni izni paylasir
+    assert ids == ["booking.read", "booking.write", "order.read", "workorder.read", "workorder.write", "hrm.read",
+                   "hrm.write", "cashbook.read", "cashbook.write"]   # randevu ve kiralama ayni izni paylasir
     assert workspace.preset("manager") == ids
-    assert workspace.preset("staff") == ["booking.read", "booking.write"]
-    assert workspace.preset("accountant") == ["booking.read", "order.read", "hrm.read", "cashbook.read"]
+    assert workspace.preset("staff") == ["booking.read", "booking.write", "workorder.read", "workorder.write"]
+    assert workspace.preset("accountant") == ["booking.read", "order.read", "workorder.read", "hrm.read", "cashbook.read"]
     assert [r["id"] for r in workspace.roles()] == ["manager", "staff", "accountant"]
 
 
 def test_member_in_rules():
     m = MemberIn(label="  Ayşe  ", role="staff", resource_key="ayse")
-    assert m.label == "Ayşe" and m.perms == ["booking.read", "booking.write"] and m.until() is None
+    assert m.label == "Ayşe" and m.perms == ["booking.read", "booking.write", "workorder.read", "workorder.write"]
+    assert m.until() is None
     # yazma izni okumayi da getirir; bilinmeyen izin reddedilir
     assert set(MemberIn(label="A", role="manager", perms=["booking.write"]).perms) == {"booking.write", "booking.read"}
     with pytest.raises(ValidationError):

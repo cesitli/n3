@@ -159,6 +159,8 @@ Disallow: /panelim
 Disallow: /musteriler
 Disallow: /stok
 Disallow: /gelir-gider
+Disallow: /is-emirleri
+Disallow: /ie/
 Disallow: /izinler
 Disallow: /yonetim
 Disallow: /a2a
@@ -182,6 +184,18 @@ async def customers_page(customer_id: str | None = None) -> HTMLResponse:
 @router.get("/stok", include_in_schema=False)
 async def stock_page() -> HTMLResponse:
     """Stok ve tedarik (yalniz sahibi gorur; veri JSON ile gelir)."""
+    return page("index.html", NO_STORE_PAGE, meta={})
+
+
+@router.get("/is-emirleri", include_in_schema=False)
+async def workorders_page() -> HTMLResponse:
+    """Is emirleri (sahibi ve izinli uye gorur; veri JSON ile gelir)."""
+    return page("index.html", NO_STORE_PAGE, meta={})
+
+
+@router.get("/ie/{token}", include_in_schema=False)
+async def workorder_public_page(token: str) -> HTMLResponse:
+    """Musterinin is durumu sayfasi (oturumsuz; veri /v1/ie/{token} ile gelir, dizine eklenmez)."""
     return page("index.html", NO_STORE_PAGE, meta={})
 
 

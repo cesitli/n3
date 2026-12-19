@@ -463,9 +463,57 @@ async def _cashbook_add(conn, owner_id, pages, args) -> str:
     return f"Deftere yazdım: {x['label']}."
 
 
-READ = {"cashbook.month": _cashbook_month, "stock.levels": _stock_levels, "hrm.week": _hrm_week, "hrm.leaves": _hrm_leaves, "crm.customers": _crm_customers, "crm.follow_ups": _crm_follow_ups, "team.members": _team_members, "booking.requests": _booking_requests, "order.requests": _order_requests,
+async def _wo_board(conn, owner_id, pages) -> tuple[Page, dict]:
+    from app import workorders
+
+    p = next((x for x in pages if x.listing_id), None)
+    if p is None:
+        raise FlowError("iş emirleri için işletme sayfan yayında olmalı", 422)
+    return p, await workorders.board(conn, p.listing_id)
+
+
+async def _workorder_list(conn, owner_id, pages, args) -> Outcome:
+    p, b = await _wo_board(conn, owner_id, pages)
+    items = b["items"]
+    open_btn = {"type": "action", "id": "wo_open", "label": "İş emirleri", "href": "/is-emirleri"}
+    if not items:
+        return Outcome(f"{p.name}: açık iş emri yok.", [open_btn])
+    t = b["today"]
+    head = f"{p.name}: {len(items)} açık iş."
+    if b["overdue"]:
+        head += f" {b['overdue']} iş gecikti."
+    if n := sum(1 for i in items if i["due_on"] == t):
+        head += f" {n} iş bugün teslim."
+    rows = [{"k": f"#{i['no']} {i['title']}"[:80], "v": " · ".join(x for x in (
+        i["status_label"], i.get("resource"), ("gecikti" if i["overdue"] else (f"teslim {i['due_on'][8:]}.{i['due_on'][5:7]}" if i["due_on"] else "")),
+        i["total"] if i["total_kurus"] else "") if x)} for i in items[:15]]
+    return Outcome(head, [{"type": "facts", "id": "workorders", "title": f"{p.name} · açık işler", "rows": rows}, open_btn])
+
+
+async def _check_workorder_status(conn, owner_id, pages, args) -> tuple[str, dict]:
+    from app import workorders
+
+    _, b = await _wo_board(conn, owner_id, pages)
+    w = workorders.match(b["items"], str(args.get("order") or ""))
+    if w is None:
+        raise FlowError("hangi iş olduğunu bulamadım (numarasını söyle)", 422)
+    st = str(args.get("status") or "")
+    if st not in workorders.NEXT.get(w["status"], ()):
+        raise FlowError(f"#{w['no']} şu an “{w['status_label']}”; oradan “{workorders.STATUS.get(st, st)}” olmaz", 422)
+    tail = " (tutar deftere aday olur)" if st == "delivered" and w["total_kurus"] else ""
+    return (f"#{w['no']} {w['title']}: {workorders.STATUS[st]}{tail}", {"order_id": w["id"], "status": st})
+
+
+async def _workorder_status(conn, owner_id, pages, args) -> str:
+    from app import workorders
+
+    x = await workorders.set_status(conn, UUID(args["order_id"]), args["status"])
+    return f"İş emri: {x['status_label']}."
+
+
+READ = {"workorder.list": _workorder_list, "cashbook.month": _cashbook_month, "stock.levels": _stock_levels, "hrm.week": _hrm_week, "hrm.leaves": _hrm_leaves, "crm.customers": _crm_customers, "crm.follow_ups": _crm_follow_ups, "team.members": _team_members, "booking.requests": _booking_requests, "order.requests": _order_requests,
         "reviews.list": _reviews_list, "page.status": _page_status}
-WRITE = {"cashbook.add": (_check_cashbook_add, _cashbook_add), "stock.move": (_check_stock_move, _stock_move), "hrm.leave_add": (_check_leave_add, _leave_add), "crm.note": (_check_crm_note, _crm_note), "order.set_stock": (_check_set_stock, _set_stock), "page.unpublish": (_check_unpublish, _unpublish)}
+WRITE = {"workorder.status": (_check_workorder_status, _workorder_status), "cashbook.add": (_check_cashbook_add, _cashbook_add), "stock.move": (_check_stock_move, _stock_move), "hrm.leave_add": (_check_leave_add, _leave_add), "crm.note": (_check_crm_note, _crm_note), "order.set_stock": (_check_set_stock, _set_stock), "page.unpublish": (_check_unpublish, _unpublish)}
 
 
 # ---------------------------------------------------------------------------

@@ -484,6 +484,11 @@ table.wk .wk-rest { color: var(--muted, #999); }
 .lv .chips { margin-top: .2rem; }
 .stk-ed { display: flex; flex-direction: column; gap: .35rem; margin-top: .4rem; }
 .stk-ed input[type=number] { max-width: 14rem; }
+.wo-line { flex-wrap: nowrap; gap: .35rem; }
+.wo-line input { min-width: 0; }
+.wo-line input:first-child { flex: 3; }
+.wo-line input:nth-child(2) { flex: 1; max-width: 4.5rem; }
+.wo-line input:nth-child(3) { flex: 2; }
 
 /* ---------- İncelik: açık tema için ölçüler (önceki kaba kutuların yerine) ---------- */
 body { font-size: 15px; -webkit-font-smoothing: antialiased; }
