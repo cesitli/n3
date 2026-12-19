@@ -326,6 +326,9 @@ input[type=range] { width: 100%; accent-color: var(--brand); }
 .notice p { margin: 0; color: var(--muted); font-size: 15px; }
 .check { display: flex; gap: 8px; align-items: center; }
 
+.bk-seo { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.bk-seo .btn { align-self: flex-start; }
+
 /* Kayıt sayfasının sunucuda kurulan düz hali (arama motorları, betik açılmadan önce) */
 .ssr { width: calc(100% - 32px); max-width: 608px; margin: 24px auto; padding: 16px; background: var(--card); border: 1px solid var(--line); border-radius: 18px; }
 .ssr h1 { margin: 0 0 4px; font-size: 22px; }

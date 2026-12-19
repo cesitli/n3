@@ -20,6 +20,7 @@ tahmini yok).
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Annotated, Literal
@@ -314,7 +315,17 @@ class Setup(_M):
     place: Place
     # Arama motorlarinda gorunsun mu (Anayasa 13.13): yayinla adiminda ayri satir, isaretli gelir; ozel nitelikli rolde yok sayilir
     search: bool = True
+    # Arama basligi ve aciklamasi (13.13): model onerir, sahibi gorur ve onaylar; bossa kuralla kurulur
+    seo_title: Annotated[str | None, Field(max_length=120)] = None
+    seo_description: Annotated[str | None, Field(max_length=300)] = None
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, populate_by_name=True)
+
+    @field_validator("seo_title", "seo_description")
+    @classmethod
+    def _seo(cls, v: str | None, info) -> str | None:
+        if not v or not v.strip():
+            return None
+        return seo.check_title(v) if info.field_name == "seo_title" else seo.check_description(v)
 
     @field_validator("business_name")
     @classmethod
@@ -456,6 +467,8 @@ class Setup(_M):
             "days": self.days, "open": self.open, "close": self.close, "step": self.step,
             "capacity": len(self.resources) if self.resources else self.capacity,
             "horizon_days": self.horizon_days, "min_notice": self.min_notice, "search": self.search,
+            **({"seo_title": self.seo_title} if self.seo_title else {}),
+            **({"seo_description": self.seo_description} if self.seo_description else {}),
         }
         if self.delivery:
             out["delivery"] = [d.model_dump(exclude_none=True) for d in self.delivery]
@@ -883,6 +896,39 @@ async def save(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, setup: Se
     return out
 
 
+async def seo_suggest(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, setup: Setup) -> dict:
+    """Arama basligi ve aciklamasi onerisi (13.13). Modele yalniz sayfanin herkese acik alanlari gider; oneri
+    cekirdek denetiminden gecmezse ya da model yoksa kuralla kurulur. Yayina girmesi sahibinin onayiyla olur."""
+    from app.agent import prompts
+    from app.llm.client import BudgetExceeded, call_json
+    from app.llm.redact import has_sensitive
+
+    r = await _intent(conn, owner_id, intent_id)
+    if r["kind"] != KIND:
+        raise FlowError("bu iş bir işletme sayfası değil", 409)
+    if r["role_sensitive"]:   # ozel nitelikli rol: aramada cikmaz, model cagrilmaz
+        raise FlowError("Bu sayfa yalnız bağlantıyla açılır; arama motorlarında görünmez.", 409)
+    t = get_type(setup.business_type)
+    hours = (f"{days_text(setup.days)} {setup.open}-{setup.close}" if "booking" in setup.capabilities else None)
+    ctx = seo.suggestion_context(setup.business_name, t.label if t else None, setup.place.model_dump(exclude_none=True),
+                                 [x.name for x in setup.services], setup.capabilities, hours, setup.intro)
+    if has_sensitive(json.dumps(ctx, ensure_ascii=False)):
+        return seo.rule_text(ctx)
+    try:
+        data, _ = await call_json(conn, owner_id=owner_id, intent_id=intent_id, purpose="seo_text",
+                                  prompt_version=prompts.SEO_VERSION, system=prompts.SEO_SYSTEM,
+                                  user=json.dumps(ctx, ensure_ascii=False))
+    except BudgetExceeded:
+        data = None
+    try:
+        out = {"title": seo.check_title((data or {}).get("title") or ""),
+               "description": seo.check_description((data or {}).get("description") or ""), "by": "model"}
+    except ValueError:
+        return seo.rule_text(ctx)
+    await _event(conn, owner_id, intent_id, "seo_suggested", {"by": "model"})
+    return out
+
+
 async def apply_leaves(conn: AsyncConnection, listing_id: UUID) -> None:
     """Onayli izinleri ve kapali gunleri yeniden yazilan randevu ayarina isler (019; kurulmamissa gecer)."""
     try:
@@ -919,6 +965,8 @@ def _listing_attrs(setup: Setup, r: dict, live: dict | None) -> dict:
         **({"unlisted": True} if r["role_sensitive"] else {}),
         # arama motoru onayi (13.13): yalniz sahibinin acik secimi; ozel nitelikli rolde hicbir zaman
         "search": bool(setup.search) and not r["role_sensitive"],
+        **({"seo": {k: v for k, v in (("title", setup.seo_title), ("description", setup.seo_description)) if v}}
+           if setup.search and not r["role_sensitive"] and (setup.seo_title or setup.seo_description) else {}),
         # Saatler yalniz randevu aciksa sayfada gorunur (mesaj/istek sayfasinda calisma saati sorulmaz)
         **({"hours": {"days": setup.days, "open": setup.open, "close": setup.close,
                       **({"break": {"from": setup.break_.from_, "to": setup.break_.to}} if setup.break_ else {})}}
