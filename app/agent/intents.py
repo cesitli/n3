@@ -734,9 +734,16 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
 
         return ChatResult(intent_id=None, card=None, reply=o.reply, screen=chat_screen(o.blocks))
 
-    if turn is None and is_greeting(text):
-        # Model yanit veremedi: selam kayitlardan kurulan yedek yanitla karsilanir (chitchat.py)
-        return await _chitchat(conn, owner_id, text, None, None, talk=talk)
+    if turn is None and not offer and (is_greeting(text) or local_kind(text) is None):
+        # Model yanit veremedi (gunluk hak, saglayici hatasi): sohbet mesajina sabit sablon yerine benzer gecmis
+        # mesajlara verilmis gercek bir yanit (041 havuzu); yoksa selam kayitlardan kurulur, gerisi yedek yoldan.
+        from app.agent import replypool
+
+        if (hit := await replypool.recall(conn, owner_id, text)) is not None:
+            return await _chitchat(conn, owner_id, text, hit["reply"], hit["suggestions"], talk=talk,
+                                   care=hit["kind"] != "smalltalk")
+        if is_greeting(text):
+            return await _chitchat(conn, owner_id, text, None, None, talk=talk)
 
     if turn is not None and (dest := navigate.by_key(turn.out.git)) is not None:
         # Kullanici bir yerini gormek istiyor (model secti): bloklar sohbete konur; gosterecek bir sey yoksa
@@ -755,6 +762,14 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
     if turn is not None and (turn.out.kind in CHAT_ONLY or _no_intent(turn) or turn.out.vazgec):
         # 1. kademe (serbest sohbet): talep kaydi acilmaz, Pano ve kart yok; yalniz kisa dogal yanit.
         # Vazgecme ("etmeyelim") de sohbettir: is acilmaz, kapi aralanmaz, is cipi konmaz.
+        # Modelin yaniti anonimlestirilebiliyorsa yanit havuzuna girer; model yokken benzer mesaja kullanilir.
+        from app.agent import replypool
+
+        if turn.out.kind in CHAT_ONLY and not turn.out.devam and not turn.out.git:
+            await replypool.remember(
+                conn, owner_id, text, turn.out.reply, turn.out.suggestions, version=prompts.converse_version(),
+                kind="vazgec" if turn.out.vazgec else "care" if turn.out.care else "smalltalk",
+                titles=[j["title"] for j in open_jobs])
         return await _chitchat(conn, owner_id, text, turn.out.reply, turn.out.suggestions, talk=talk,
                                care=turn.out.care or turn.out.vazgec)
 
