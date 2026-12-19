@@ -23,7 +23,7 @@ from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from app import catalog
+from app import actions, catalog
 from app.agent import prompts
 from app.cards.schema import _check_text
 from app.llm.client import BudgetExceeded, call_json
@@ -92,6 +92,15 @@ def _context(text: str, hint: str | None, route: str | None, business: bool) -> 
     }
 
 
+def routes_for(route: str | None) -> list[str] | None:
+    """Yeni turun gecerli oldugu islemler (036). Hizmet isinde kurulan tur eski bicimde kalir (routes yok =
+    hizmet almak + randevu). Alim, satis, kiralama ve ilanda kurulan tur bu islemlerin hepsinde gecerlidir:
+    "cep telefonu" alinir da, satilir da. Liste islem sozlugunden gelir (typed=true), kodda sektor yok."""
+    if not route or route in catalog.SERVICE_ROUTES or not actions.is_typed(route):
+        return None
+    return [r for r in actions.typed_routes() if r not in catalog.SERVICE_ROUTES][:8]
+
+
 def attrs_from(out: TypeOut, *, hint: str | None, business: bool) -> dict | None:
     """Model ciktisini cekirdek kurallarina gore suzer. Gecersizse None."""
     if out.sensitive:
@@ -134,7 +143,11 @@ async def build_type(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | No
     """Uyan turu bulur ya da modelle kurar. Kurulamazsa None (akis turusuz devam eder)."""
     if has_sensitive(text) or (hint and has_sensitive(hint)):
         return None
-    if hint and (key := catalog.slug(hint)) and (t := await similar(conn, key)):
+    def fits(t: catalog.Type) -> bool:
+        # Var olan tur yalniz bu islemde gecerliyse kullanilir: "kombimi satiyorum" isine kombi tamiri baglanmaz
+        return business or not route or route in t.routes
+
+    if hint and (key := catalog.slug(hint)) and (t := await similar(conn, key)) and fits(t):
         await use(conn, t.key)
         return t
     try:
@@ -154,7 +167,11 @@ async def build_type(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | No
     key = catalog.slug(attrs["label"]) if attrs else ""
     if not attrs or not key:
         return None
+    if not business and (rs := routes_for(route)):
+        attrs["routes"] = rs
     if t := await similar(conn, key):   # model bilinen bir turu adlandirdi
+        if not fits(t):
+            return None   # ayni adli tur baska islemler icin; bu is turusuz devam eder
         await use(conn, t.key)
         return t
     try:
