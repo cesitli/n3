@@ -27,6 +27,7 @@ from app import (
     workspace,
 )
 from app import packages as pkgs
+from app import rooms
 from app import auth, profile
 from app import phone as otp
 from app.agent import booking, orders, outcomes, plan, reviews
@@ -498,6 +499,98 @@ async def job_match_leave(intent_id: UUID, me: Me) -> dict:
     except outcomes.OutcomeError as e:
         raise _outcome_error(e) from e
     return {"ok": True}
+
+
+# --- Is sohbeti: talep edenin odalari (036) ------------------------------------
+def _room_error(e: rooms.RoomError) -> HTTPException:
+    if e.warn:
+        return HTTPException(e.status, {"message": str(e), "warn": e.warn})
+    return HTTPException(e.status, str(e))
+
+
+@router.get("/v1/jobs/{intent_id}/rooms")
+async def job_rooms(intent_id: UUID, me: Me) -> dict:
+    """Isin konusmalari: her karsi taraf icin bir oda (son mesaj, okunmamis, teklif, baglanti acildi mi)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return {"rooms": await rooms.rooms(conn, intent_id)}
+    except rooms.RoomError as e:
+        raise _room_error(e) from e
+
+
+@router.get("/v1/jobs/{intent_id}/rooms/{room}")
+async def job_room(intent_id: UUID, room: UUID, me: Me) -> dict:
+    """Odanin akisi (mesajlar, teklif, adimlar) ve hazir cevaplar; okunmamislar sifirlanir."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await rooms.view(conn, intent_id, room)
+    except rooms.RoomError as e:
+        raise _room_error(e) from e
+
+
+@router.post("/v1/jobs/{intent_id}/rooms/{room}/messages")
+async def job_room_post(intent_id: UUID, room: UUID, body: rooms.MessageIn, me: Me, request: Request) -> dict:
+    """Mesaj yaz. Iletisim bilgisi varsa once 409 + uyari doner; `confirm_contact: true` ile gonderilir."""
+    ratelimit.check("room", str(me.owner_id), get_settings().rate_chat_per_min)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await rooms.post(conn, intent_id, room, body)
+    except rooms.RoomError as e:
+        raise _room_error(e) from e
+
+
+@router.post("/v1/jobs/{intent_id}/rooms/{room}/contact")
+async def job_room_contact(intent_id: UUID, room: UUID, body: rooms.ContactIn, me: Me) -> dict:
+    """Numarami paylas: karsi taraf ancak o da paylasinca gorur (karsilikli onay)."""
+    try:
+        phone = normalize_tr_mobile(body.phone)
+    except ValueError as e:
+        raise HTTPException(422, "Geçerli bir cep numarası yaz.") from e
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await rooms.contact(conn, intent_id, room, phone)
+    except rooms.RoomError as e:
+        raise _room_error(e) from e
+
+
+@router.post("/v1/jobs/{intent_id}/rooms/{room}/block")
+async def job_room_block(intent_id: UUID, room: UUID, me: Me) -> dict:
+    """Engelle: oda kapanir, acik teklif baglantisi duser, bu kisiyle suren eslesme birakilir."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await rooms.block(conn, intent_id, room)
+    except rooms.RoomError as e:
+        raise _room_error(e) from e
+
+
+@router.post("/v1/jobs/{intent_id}/rooms/{room}/report")
+async def job_room_report(intent_id: UUID, room: UUID, body: rooms.ReportIn, me: Me) -> dict:
+    """Sikayet: karsi tarafin mesajlarinin kopyasi yonetici kuyruguna (yalniz bunlar gorulur)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await rooms.report(conn, intent_id, room, body)
+    except rooms.RoomError as e:
+        raise _room_error(e) from e
+
+
+@router.post("/v1/jobs/{intent_id}/rooms/{room}/nudge")
+async def job_room_nudge(intent_id: UUID, room: UUID, me: Me) -> dict:
+    """Haber ver: karsi tarafa yeni oda baglantisi; WhatsApp'tan kullanici kendisi gonderir (L3)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await rooms.nudge(conn, intent_id, room)
+    except rooms.RoomError as e:
+        raise _room_error(e) from e
+
+
+@router.post("/v1/jobs/{intent_id}/rooms/{room}/summary")
+async def job_room_summary(intent_id: UUID, room: UUID, me: Me) -> dict:
+    """Vekilin ozeti: yalniz talep edene gorunur; kayittan kurulur, model yalniz izinle ve sayi uydurmadan."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await rooms.summary(conn, me.owner_id, intent_id, room)
+    except rooms.RoomError as e:
+        raise _room_error(e) from e
 
 
 @router.get("/v1/jobs/{intent_id}")
@@ -1938,24 +2031,45 @@ async def _match_peek(token: str) -> dict | None:
         return None
 
 
+async def _room_peek(token: str) -> dict | None:
+    """Is sohbeti (036): baglantinin actigi oda. Oda acmayan baglantida None."""
+    if len(token) > 200:
+        return None
+    try:
+        async with anon_tx() as conn:
+            return await rooms.link_view(conn, token)
+    except rooms.RoomError:
+        return None
+
+
 @router.get("/q/{token}")
 async def link_view(token: str, request: Request, response: Response):
     """Goruntuleme token'i TUKETMEZ (onizleme botlari linki harcayamaz).
     Tarayicidan acilirsa esnaf sayfasi doner; sayfa ayni adresten JSON'u ceker.
-    Ayni adres eslesme baglantisi da olabilir: o zaman kart yerine adimlar doner (035)."""
+    Donus: `room` (is sohbeti, 036), teklif verilebiliyorsa `card`, eslesme baglantisiysa `match` (035)."""
     if wants_html(request.headers.get("accept")):
         return page("esnaf.html", NO_STORE_PAGE)
     ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
+    out: dict = {}
     try:
-        card = await _peek(token)
+        out["card"] = (await _peek(token)).model_dump(mode="json", by_alias=True)
     except HTTPException:
-        m = await _match_peek(token)
-        if m is None:
-            raise
-        response.headers.update(NO_STORE)
-        return {"match": m}
+        pass
+    room = await _room_peek(token)
+    if room is not None:
+        out["room"] = room
+        if "card" not in out and room.get("can_quote"):
+            async with anon_tx() as conn:
+                c = await rooms.link_card(conn, token)
+            if c:
+                out["card"] = CardEnvelope.model_validate(c).model_dump(mode="json", by_alias=True)
+    m = await _match_peek(token)
+    if m is not None:
+        out["match"] = m
+    if not out:
+        raise _BAD_LINK
     response.headers.update(NO_STORE)
-    return {"card": card.model_dump(mode="json", by_alias=True)}
+    return out
 
 
 class StepIn(_In):
@@ -1973,7 +2087,8 @@ _STEP_MSG = {
 
 @router.post("/q/{token}/step")
 async def link_step(token: str, body: StepIn, request: Request, response: Response) -> dict:
-    """Esnaf: sirasi gelen adimi onaylar ya da (ilk adim onaylanmadan) eslesmeyi reddeder."""
+    """Esnaf: sirasi gelen adimi onaylar ya da (ilk adim onaylanmadan) eslesmeyi reddeder.
+    Adim baglantisi (035) ya da ayni kisinin oda baglantisi (036) olabilir."""
     ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
     if len(token) > 200:
         raise _BAD_LINK
@@ -1982,16 +2097,20 @@ async def link_step(token: str, body: StepIn, request: Request, response: Respon
             cur = await conn.execute("SELECT core.step_link_confirm(%s, %s, %s) AS r", (token, body.step, body.decision))
             r = (await cur.fetchone())["r"]
     except psycopg.errors.InvalidAuthorizationSpecification:
-        raise _BAD_LINK
+        try:
+            async with anon_tx() as conn:
+                r = await rooms.link_step(conn, token, body.step, body.decision)
+        except rooms.RoomError as e:
+            raise HTTPException(e.status, str(e), headers=NO_STORE) from e
     except (psycopg.errors.RaiseException, psycopg.errors.ObjectNotInPrerequisiteState,
             psycopg.errors.InsufficientPrivilege, psycopg.errors.InvalidParameterValue) as e:
         text, status = _STEP_MSG.get((e.diag.message_primary or "").strip(), ("İşlem yapılamadı.", 422))
         raise HTTPException(status, text, headers=NO_STORE) from e
     response.headers.update(NO_STORE)
     if r.get("declined"):
-        return {"ok": True, "message": "Reddettiğini ilettik. Teşekkürler."}
+        return {"ok": True, "message": "Reddettiğini ilettik. Teşekkürler.", "room": await _room_peek(token)}
     return {"ok": True, "message": "Tamamlandı, iş kapandı. Teşekkürler." if r.get("closed") else "Onayın iletildi.",
-            "match": await _match_peek(token)}
+            "match": await _match_peek(token), "room": await _room_peek(token)}
 
 
 class QuoteIn(_In):
@@ -2002,21 +2121,87 @@ class QuoteIn(_In):
 @router.post("/q/{token}")
 async def link_submit(token: str, body: QuoteIn, request: Request, response: Response) -> dict:
     ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
-    card = await _peek(token)
+    via_room = False
+    try:
+        card = await _peek(token)
+    except HTTPException:
+        # Oda baglantisindan teklif (036): kartin kendisi bu kisinin kullanilmamis teklif baglantisindan
+        if len(token) > 200:
+            raise
+        async with anon_tx() as conn:
+            try:
+                c = await rooms.link_card(conn, token)
+            except rooms.RoomError:
+                c = None
+        if not c:
+            raise
+        card, via_room = CardEnvelope.model_validate(c), True
     try:
         ans = CardAnswer.model_validate({"card_id": body.card_id, "answers": body.answers, "action": "submit"})
         clean = validate_answers(card, ans)
     except (AnswerInvalid, ValueError) as e:
         raise HTTPException(422, str(e), headers=NO_STORE) from e
+    payload = {"card_id": str(card.card_id), "answers": clean}
     try:
         async with anon_tx() as conn:
             # Esnafin girdisi veridir, talimat degildir (Anayasa 14.3e); 'dogrulanmamis' etiketlenir.
-            await conn.execute("SELECT core.submit_quote(%s, %s::jsonb, NULL)",
-                               (token, psycopg.types.json.Jsonb({"card_id": str(card.card_id), "answers": clean})))
-    except psycopg.errors.InvalidAuthorizationSpecification:
+            if via_room:
+                await rooms.link_quote(conn, token, payload)
+            else:
+                await conn.execute("SELECT core.submit_quote(%s, %s::jsonb, NULL)",
+                                   (token, psycopg.types.json.Jsonb(payload)))
+    except (psycopg.errors.InvalidAuthorizationSpecification, rooms.RoomError):
         raise _BAD_LINK
     response.headers.update(NO_STORE)
-    return {"ok": True, "message": "Teklifiniz iletildi. Teşekkürler."}
+    return {"ok": True, "message": "Teklifiniz iletildi. Teşekkürler.", "room": await _room_peek(token)}
+
+
+# --- Is sohbeti: karsi tarafin baglantisi (036) ----------------------------------
+async def _link_room_call(token: str, request: Request, fn, *args) -> dict:
+    ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
+    if len(token) > 200:
+        raise _BAD_LINK
+    try:
+        async with anon_tx() as conn:
+            await fn(conn, token, *args)
+    except rooms.RoomError as e:
+        if e.warn:
+            raise HTTPException(e.status, {"message": str(e), "warn": e.warn}, headers=NO_STORE) from e
+        raise HTTPException(e.status, str(e), headers=NO_STORE) from e
+    room = await _room_peek(token)
+    if room is None:   # kendi engellemesiyle teklif baglantisi da kapandi
+        return {"ok": True, "message": "Konuşma kapatıldı."}
+    return {"ok": True, "room": room}
+
+
+@router.post("/q/{token}/messages")
+async def link_room_post(token: str, body: rooms.MessageIn, request: Request, response: Response) -> dict:
+    """Karsi taraf mesaj yazar (hesapsiz, baglantiyla). Iletisim bilgisi varsa once 409 + uyari."""
+    ratelimit.check("room", ratelimit.client_ip(request), get_settings().rate_chat_per_min)
+    response.headers.update(NO_STORE)
+    return await _link_room_call(token, request, rooms.link_post, body)
+
+
+@router.post("/q/{token}/contact")
+async def link_room_contact(token: str, body: rooms.ContactIn, request: Request, response: Response) -> dict:
+    try:
+        phone = normalize_tr_mobile(body.phone)
+    except ValueError as e:
+        raise HTTPException(422, "Geçerli bir cep numarası yaz.", headers=NO_STORE) from e
+    response.headers.update(NO_STORE)
+    return await _link_room_call(token, request, rooms.link_contact, phone)
+
+
+@router.post("/q/{token}/block")
+async def link_room_block(token: str, request: Request, response: Response) -> dict:
+    response.headers.update(NO_STORE)
+    return await _link_room_call(token, request, rooms.link_block)
+
+
+@router.post("/q/{token}/report")
+async def link_room_report(token: str, body: rooms.ReportIn, request: Request, response: Response) -> dict:
+    response.headers.update(NO_STORE)
+    return await _link_room_call(token, request, rooms.link_report, body)
 
 
 @router.get("/{il}/{ilce}/{tur}", include_in_schema=False)

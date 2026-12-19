@@ -1,4 +1,5 @@
-/* Esnafın teklif sayfası: /q/{token} tarayıcıda açılınca. Token adresin kendisindedir. */
+/* Esnafın sayfası: /q/{token} tarayıcıda açılınca. Token adresin kendisindedir.
+   Bağlantı bir iş sohbeti açıyorsa (036) sayfa sohbettir: teklif kartı, adımlar ve mesajlar aynı akışta. */
 (function () {
   "use strict";
   const { render, el } = window.N3Cards;
@@ -14,6 +15,7 @@
     } catch (_) { return msg("err", "Bağlantı kurulamadı. Biraz sonra tekrar deneyin."); }
     const data = await r.json().catch(() => null);
     if (!r.ok) return msg("err", (data && typeof data.detail === "string") ? data.detail : "Bağlantı geçersiz veya süresi dolmuş.");
+    if (data.room && window.N3Room) return window.N3Room.mount(log, { side: "provider", base: path, initial: data });
     if (data.match) return showMatch(data.match);
     log.replaceChildren(render(data.card, { onAction: submit }));
   }
@@ -53,7 +55,8 @@
         });
         const data = await r.json().catch(() => null);
         if (!r.ok) throw new Error((data && typeof data.detail === "string") ? data.detail : "İşlem yapılamadı.");
-        if (data.match) return showMatch(data.match);
+        if (data.room && window.N3Room) return window.N3Room.mount(log, { side: "provider", base: path, initial: data });
+    if (data.match) return showMatch(data.match);
         log.replaceChildren(el("div", { class: "bubble sys", text: data.message || "İletildi." }));
       } catch (e) {
         err.textContent = e.message; err.hidden = false;

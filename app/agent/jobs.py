@@ -41,7 +41,7 @@ def card_is_stale(card: CardEnvelope, phase: str) -> bool:
 _COUNTS = """
   (SELECT count(*) FROM core.auth_tokens t
     WHERE t.owner_id = i.owner_id AND t.intent_id = i.id AND t.token_type = 'magic_link'
-      AND NOT ('match_step' = ANY (t.scopes))) AS links,
+      AND 'submit_quote' = ANY (t.scopes)) AS links,   -- adim (035) ve oda (036) baglantilari teklif istegi degildir
   (SELECT count(*) FROM core.events e
     WHERE e.owner_id = i.owner_id AND e.intent_id = i.id AND e.kind = 'quote_submitted') AS quotes,
   (SELECT count(*) FROM core.events e

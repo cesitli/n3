@@ -8,7 +8,7 @@ Kullanıcı "BMW'mi satmak istiyorum" gibi **tek cümle** söyler (yazarak veya 
 
 1. **Ön doldurma.** Kullanıcının cümlesinden ve hafızadan çıkarılan her bilgi karta hazır gelir; yalnızca eksik olan sorulur ("BMW" söylendiyse marka sorulmaz).
 2. **Dokunuşla cevap.** Her soru seçenek, aralık, kaydırıcı, takvim, harita veya fotoğraf bileşeni ile cevaplanır. Sayısal değerler (kilometre, fiyat, yıl) tam sayı yazdırmak yerine aralık/kaydırıcı ile alınır; kesin değer gerekirse sonraki adımda ve isteğe bağlı sorulur.
-3. **Yazım bütçesi.** Bir kartta en çok **1** serbest metin alanı olabilir ve her zaman isteğe bağlıdır. Bir niyet boyunca zorunlu serbest metin istenmez.
+3. **Yazım bütçesi.** Bir kartta en çok **1** serbest metin alanı olabilir ve her zaman isteğe bağlıdır. Bir niyet boyunca zorunlu serbest metin istenmez. İstisna: iş sohbetinde (§3l) taraflar arası mesaj serbest yazıdır; yine de yazı kutusunun üstünde hazır cevaplar durur.
 4. **Kaçış seçenekleri.** Her seçim bileşeninde `Diğer`, `Bilmiyorum` ve `Geç` bulunur (bilinmeyen/atlanan cevaplar kabul edilir; sonraki adımda ya da sağlayıcı tarafında netleşir). İki istisna: (a) Seçeneklerde zaten `Diğer` / `Başka bir şey` varsa kartın kendi `Diğer` kaçışı eklenmez (`allow_other` kendiliğinden kapanır). (b) İşin yolunu belirleyen niyet ayrımı sorusu (`single_select`, `decides: true`; ör. satmak mı, almak mı, tamir mi?) zorunludur ve `Bilmiyorum` / `Geç` içermez; bu alanı çekirdek işaretler (yedek kategori kartı ve tür belli değilken modelin ilk tek seçimi).
 5. **Küçük turlar.** Bir kartta en çok 5 soru, bir niyette en çok 4 tur. Daha fazlası gerekiyorsa model önceliklendirir, kalanını işlem sürerken sorar.
 6. **Her tur sonunda özet.** Son adım, toplanan bilgiyi gösteren `confirm` kartıdır; onay (L3) bu kartla verilir.
@@ -176,6 +176,28 @@ Yönetici ayrı bir roldür; kullanıcı verisini varsayılan olarak görmez (`d
 5. Yalnız bağlantıyla açılan (özel nitelikli rol) sayfaların kartı yoktur. Hız sınırı IP başına.
 6. Bağlantı açılınca sayfa sabit bir uyarı gösterir ("istek henüz gönderilmedi"); adresten gelen metin gösterilmez.
 
+## 3l. İş sohbeti (oda)
+
+Talep eden ile karşı taraf işin içinde yazışır (`db/migrations/036_rooms.sql`, `app/rooms`, `app/web/static/room.js`; Anayasa 13.14).
+
+1. Oda = (iş, karşı tarafın düğümü). Ayrıca açılmaz: karşı tarafa bağlantı (teklif, adım ya da oda bağlantısı) gittiği anda vardır. Talep eden işin odalarını `GET /v1/jobs/{id}/rooms` ile görür (son mesaj, okunmamış, teklif verdi mi, bağlantıyı açtı mı); karşı taraf aynı `/q/{token}` adresinden girer.
+2. Akış işin olaylarından kurulur: `room_msg`, bu kişinin teklifi (`quote_submitted`), eşleşme adımları (035), numara paylaşımı (`room_contact`, yalnız kendi paylaşımı görünür), kapatma (`room_blocked`) ve işin kapanışı. Sıradaki adımın onay düğmesi o anki eşleşme durumundan çizilir; karşı taraf adımı teklif bağlantısından da onaylar.
+3. Mesaj en çok 1000 karakter; bir taraf karşı taraf cevap vermeden art arda en çok 5 mesaj yazar; oda başına 300 mesaj.
+4. Kural katmanı (`app/rooms.scan`): telefon, e-posta, IBAN, bağlantı, kapora/ön ödeme. İletişim bilgisi içeren mesajda gönderene `409` + uyarı döner; `confirm_contact: true` ile gider. Alana ödeme ve bağlantı uyarısı şerit olarak gösterilir. Bağlantılar tıklanmaz.
+5. Numara paylaşımı karşılıklıdır: iki taraf da paylaşınca iki numara da görünür.
+6. Hazır cevaplar (`chips`) kuraldır: teklifte eksik olan (başlama zamanı, malzeme dahil mi) vekil önerisi olarak işaretlenir. Özet (`POST .../summary`) önce kayıttan kurulur; model yalnız işin metni modele gidebiliyorsa (8.2), konuşma yeterince uzunsa ve çıktısındaki her sayı konuşmada geçiyorsa kullanılır.
+7. "Haber ver" (`POST .../nudge`): karşı tarafa yeni oda bağlantısı; saatte en çok 3, bir öncekini geçersiz kılar; teklif ve adım bağlantıları yerinde kalır. Gönderen kullanıcıdır (numarasız `wa.me`).
+8. Şikâyet karşı tarafın son (ya da seçilen) mesajlarının kopyasıyla 017 kuyruğuna `message` türünde düşer; yöneticinin "kaldır" kararı odayı kapatır ve süren eşleşmeyi bırakır. Engelleme de aynısını yapar; talep eden engellediyse kullanılmamış teklif bağlantısı düşer.
+
+| Uç (talep eden) | Uç (karşı taraf) | Ne yapar |
+|---|---|---|
+| `GET /v1/jobs/{id}/rooms/{oda}` | `GET /q/{token}` | Akış, durum, hazır cevaplar (`room`; teklif verilebiliyorsa `card`) |
+| `POST .../messages` | `POST /q/{token}/messages` | Mesaj |
+| `POST .../contact` | `POST /q/{token}/contact` | Numaramı paylaş |
+| `POST .../report` | `POST /q/{token}/report` | Şikâyet |
+| `POST .../block` | `POST /q/{token}/block` | Odayı kapat |
+| `POST .../nudge`, `POST .../summary` | `POST /q/{token}/step` | Haber ver, özet · adım onayı |
+
 ## 4. İki yüzlü kart
 
 Her niyetin bir **talep eden** ve bir **sağlayıcı** yüzü olabilir.
@@ -270,6 +292,11 @@ Her araç: kimlik, eylem seviyesi (Anayasa 3), girdi şeması, çıktı, limit. 
 | `compare_quotes` | L1 | teklifler | `comparison` kartı verisi: sıralı teklifler, tek öneri ve gerekçesi | öneri açık çekirdek kuralıdır, model değil: acil işte önce en erken başlama, sonra en düşük tutar; değilse önce tutar, sonra başlama; eşitlikte doğrulanmış, sonra ilk gelen. Gerekçe yalnız tekliflerin kendi tutar ve zamanından kurulur (17.1); ücretli konumlandırma sıralamaya girmez (17.4); puan üretmez; son söz kullanıcıdadır |
 | `match_select` | L2 | niyet, seçilen teklif, doğrulanmamış uyarı onayı | eşleşme: iş kapanmaz, `fulfil` aşaması; esnafa adım bağlantısı (gönderen kullanıcıdır, L3) | yalnız işleminde `after` adımı olan işte (035); seçim ilk adımın talep eden onayıdır; adımlar seçim anında işe kopyalanır |
 | `step_confirm` | L1 | eşleşme, adım | adımın bir tarafının onayı; son adımda iş `quote_selected` ile kapanır (`declared_by: both`) | sıra bozulmaz; adımı yalnız `confirm` alanının istediği taraf onaylar (self / counterpart / both); esnaf bağlantısından onaylar, ilk adımdan önce reddedebilir; talep eden eşleşmeyi bırakabilir |
+| `room_post` | L3 | iş, oda, metin | odaya mesaj | gönderen kişidir (model göndermez); iletişim kalıbında önce uyarı; art arda 5 mesaj sınırı |
+| `room_contact` | L3 | iş, oda, numara | numara paylaşımı | karşılıklı: karşı taraf da paylaşınca görünür |
+| `room_report` | L1 | iş, oda, sebep | 017 kuyruğuna `message` şikâyeti | kanıt yalnız karşı tarafın mesajlarının kopyası |
+| `room_block` | L1 | iş, oda | oda kapanır | açık teklif bağlantısı düşer, süren eşleşme bırakılır |
+| `room_relink` | L2 | iş, oda | yeni oda bağlantısı | gönderen kullanıcıdır (wa.me, L3 kullanıcı eylemi); saatte en çok 3 |
 | `create_hold` | L2 | slot veya adet, TTL | kısa süreli tutma | çifte rezervasyonu çekirdek engeller |
 | `confirm_booking` | L3 | tutma, kullanıcı onayı | kesinleşmiş kayıt | OTP doğrulanmış kullanıcı |
 | `decline_booking` | L1 | tutma | işletmenin reddi; saat boşa çıkar | yalnız sayfa sahibi |
