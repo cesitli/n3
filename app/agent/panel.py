@@ -222,7 +222,11 @@ async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
     if org:
         out["acting"] = {**org, "members": await orgs.members(conn) if org.get("manage") else []}
     else:
-        out["orgs"] = {"list": await orgs.mine(conn), "verified": verified}
+        # Kuruma tasinabilecek isletmeler (040): sayfasi olan, hassas olmayan roller (onerilmis rol de; tasimak kabul etmektir) (Kisisel dahil:
+        # o zaman yalniz sayfa ve ona bagli kayitlar tasinir)
+        movable = [{"key": r["name"], "label": r["label"] + " · sayfam" if r["name"] == "personal" else r["label"]}
+                   for r in role_rows if not r["sensitive"] and pages.get(r["edge_id"])]
+        out["orgs"] = {"list": await orgs.mine(conn), "verified": verified, "movable": movable}
     out["screen"] = panel_screen(out)
     out["starters"] = starters({c for pg in await owner_pages(conn, owner_id) for c in pg.caps})
     return out

@@ -71,6 +71,16 @@ _MESSAGES = {
     "son sahip ayrilamaz; once sahipligi devret": ("Kurumun son sahibi ayrılamaz; önce başka birini sahip yap.", 409),
     "once kendi hesabina don": ("Önce kendi hesabına dön.", 409),
     "bu kurumun uyesi degilsin": ("Bu kurumun üyesi değilsin.", 404),
+    "tasima kisi kendi adina yapilir": ("Taşımayı kendi hesabından yaparsın; önce kendi hesabına dön.", 409),
+    "yalniz kurumun sahibi tasiyabilir": ("İşletmeyi yalnız kurumun sahibi taşıyabilir.", 403),
+    "rol bulunamadi": ("Bu rol bulunamadı ya da taşınamaz.", 404),
+    "kurumda bu adda rol var": ("Kurumda bu adda bir rol zaten var.", 409),
+}
+
+BLOCKED = {
+    "money": "Bu roldeki işlerde para kaydı var; şimdilik taşınamaz.",
+    "empty": "Bu rolde taşınacak iş ya da sayfa yok.",
+    "shared_supplier": "Bir tedarikçin hem bu sayfada hem başka bir sayfanda kayıtlı; şimdilik taşınamaz.",
 }
 
 
@@ -230,3 +240,17 @@ async def invite(conn: AsyncConnection, body: OrgInviteIn) -> dict:
 async def revoke(conn: AsyncConnection, member_id: UUID) -> dict:
     await _call(conn, "SELECT core.org_member_revoke(%s)", (member_id,))
     return {"ok": True}
+
+
+# ---------------------------------------------------------------------------
+# Isletmeyi kuruma tasima (040): kisinin rolu, isleri, sayfalari ve sayfaya bagli her kayit
+# ---------------------------------------------------------------------------
+async def adopt(conn: AsyncConnection, org_id: UUID, role: str, *, apply: bool) -> dict:
+    """apply=False: on izleme (sayilar ve varsa engel). apply=True: tek seferlik, geri alinmaz tasima."""
+    if not role or len(role) > 40:
+        raise FlowError("Bu rol bulunamadı ya da taşınamaz.", 404)
+    rows = await _call(conn, "SELECT core.org_adopt(%s, %s, %s) AS r", (role, org_id, apply))
+    r = dict(rows[0]["r"])
+    if r.get("blocked"):
+        r["blocked_text"] = BLOCKED.get(r["blocked"], "Şimdilik taşınamaz.")
+    return r

@@ -160,3 +160,110 @@ async def test_app_cannot_read_other_org_members(client):
     async with owner_tx(owner) as conn:
         cur = await conn.execute("SELECT count(*) AS n FROM core.org_members WHERE org_id = %s", (oid,))
         assert (await cur.fetchone())["n"] == 1
+
+
+async def test_adopt_business_into_org(client):
+    """040: kisinin randevu sayfasi (isletme rolu) kuruma tasinir; adres, musteri randevusu ve defter aynen calisir.
+    Kisinin kendi talebi kisisel kalir."""
+    from tests.test_booking_db import SETUP
+
+    cl = client
+    await _account(cl)
+    a_person = await _person(cl)
+    own_job = (await cl.get("/v1/jobs")).json()["jobs"][0]["intent_id"]     # hesabin kendi talebi
+    r = await cl.post("/v1/chat", json={"message": "Kuaför salonum için randevu vereceğim"})
+    jid = r.json()["intent_id"]
+    r = await cl.post(f"/v1/jobs/{jid}/booking", json={"setup": SETUP, "publish": True, "accept_terms": True})
+    assert r.status_code == 200, r.text
+    lid = r.json()["listing_id"]
+    a_jar = _jar(cl)
+
+    # Musteri randevu ister, isletme onaylar (deftere gelir dusmeye hazir)
+    await _account(cl)
+    s = (await cl.get(f"/v1/listings/{lid}/slots", params={"services": "Saç kesimi"})).json()
+    day = next(x["date"] for x in s["days"] if x["free"])
+    s = (await cl.get(f"/v1/listings/{lid}/slots", params={"services": "Saç kesimi", "day": day})).json()
+    slot = next(x["time"] for x in s["slots"] if x["free"])
+    r = await cl.post(f"/v1/listings/{lid}/book", json={"services": ["Saç kesimi"], "day": day, "time": slot,
+                                                         "name": "Ayşe", "phone": "0532 111 22 33", "note": "", "consent": True})
+    assert r.status_code == 200, r.text
+    bid = r.json()["booking_id"]
+    cust_jar = _jar(cl)
+    _use(cl, a_jar)
+    assert (await cl.post(f"/v1/bookings/{bid}/decide", json={"accept": True})).json()["status"] == "confirmed"
+
+    # Kurum kur; tasinabilir isletme listede (Kisisel · sayfam)
+    oid = (await cl.post("/v1/orgs", json={"type": "sahis_isletmesi", "name": "Deneme Kuaför"})).json()["org"]["id"]
+    me = (await cl.get("/v1/me")).json()
+    role = me["orgs"]["movable"][0]["key"]    # sayfanin rolu (randevu sayfasi isletme rolu onerir)
+    assert len(me["orgs"]["movable"]) == 1 and role != "personal"
+
+    # On izleme hicbir sey yazmaz
+    v = (await cl.get(f"/v1/orgs/{oid}/adopt", params={"role": role})).json()
+    assert v["intents"] == 1 and v["listings"] == 1 and v["bookings"] == 1 and "blocked" not in v
+    assert str(_q("SELECT owner_id FROM core.nodes WHERE id = %s", lid)[0][0]) == a_person
+    assert (await cl.get(f"/v1/orgs/{oid}/adopt", params={"role": "yok_boyle"})).status_code == 404
+
+    # Tasi
+    r = await cl.post(f"/v1/orgs/{oid}/adopt", json={"role": role})
+    assert r.status_code == 200, r.text
+    assert r.json()["moved"] is True
+    assert str(_q("SELECT owner_id FROM core.nodes WHERE id = %s", lid)[0][0]) == oid
+    assert str(_q("SELECT owner_id FROM core.bookings WHERE id = %s", bid)[0][0]) == oid
+    assert str(_q("SELECT owner_id FROM core.intents WHERE id = %s", jid)[0][0]) == oid
+    assert str(_q("SELECT owner_id FROM core.intents WHERE id = %s", own_job)[0][0]) == a_person   # kisinin talebi kalir
+    assert _q("SELECT count(*) FROM core.events WHERE intent_id = %s AND owner_id <> %s", jid, oid)[0][0] == 0
+    # Rol de kuruma gecti: kisinin listesinde sayfa ve rol yok, ikinci tasima olmaz
+    jobs = str((await cl.get("/v1/jobs")).json())
+    assert jid not in jobs and own_job in jobs
+    assert (await cl.post(f"/v1/orgs/{oid}/adopt", json={"role": role})).status_code == 404
+    me = (await cl.get("/v1/me")).json()
+    assert role not in [r["key"] for r in me["roles"]] and me["orgs"]["movable"] == []
+    # Kisisel rolde sayfa yok: tasinacak sey yok
+    v = (await cl.get(f"/v1/orgs/{oid}/adopt", params={"role": "personal"})).json()
+    assert v.get("blocked") == "empty", v
+    assert (await cl.post(f"/v1/orgs/{oid}/adopt", json={"role": "personal"})).status_code == 409
+
+    # Kurum adina: sayfa, randevu istekleri ve panel kurumun
+    assert (await cl.post(f"/v1/orgs/{oid}/act")).status_code == 200
+    assert jid in str((await cl.get("/v1/jobs")).json())
+    b = (await cl.get(f"/v1/jobs/{jid}/booking")).json()
+    assert b["published"] and any(x["id"] == bid for x in b["requests"])
+    cl.cookies.delete("n3_as")
+
+    # Musteri: randevusu ve herkese acik sayfa aynen calisir
+    _use(cl, cust_jar)
+    mine = (await cl.get("/v1/bookings")).json()["bookings"]
+    assert mine[0]["status"] == "confirmed"
+    assert (await cl.get(f"/v1/listings/{lid}")).status_code == 200
+
+    # Sahip olmayan tasiyamaz
+    await _account(cl)
+    assert (await cl.get(f"/v1/orgs/{oid}/adopt", params={"role": role})).status_code == 403
+
+
+async def test_adopt_personal_page_keeps_personal_work(client):
+    """Kisisel roldeki sayfa: yalniz sayfa ve ona bagli kayitlar tasinir; kisinin kendi talepleri kalir."""
+    from tests.test_booking_db import SETUP
+
+    cl = client
+    await _account(cl)
+    me_id = await _person(cl)
+    own_job = (await cl.get("/v1/jobs")).json()["jobs"][0]["intent_id"]
+    jid = (await cl.post("/v1/chat", json={"message": "Kuaför salonum için randevu vereceğim"})).json()["intent_id"]
+    lid = (await cl.post(f"/v1/jobs/{jid}/booking", json={"setup": SETUP, "publish": True, "accept_terms": True})).json()["listing_id"]
+    # eski kayit bicimi: sayfa kisisel rolde
+    _q("""UPDATE core.intents SET role_edge_id = (SELECT e.id FROM core.edges e JOIN core.nodes r ON r.id = e.target_id
+           WHERE e.owner_id = %s AND e.source_id = %s AND r.name = 'personal' AND r.owner_id IS NULL) WHERE id = %s""",
+       me_id, me_id, jid)
+    oid = (await cl.post("/v1/orgs", json={"type": "limited", "name": "Deneme Ltd"})).json()["org"]["id"]
+    movable = (await cl.get("/v1/me")).json()["orgs"]["movable"]
+    assert {"key": "personal", "label": "Kişisel · sayfam"} in movable
+    v = (await cl.get(f"/v1/orgs/{oid}/adopt", params={"role": "personal"})).json()
+    assert v["intents"] == 1 and v["listings"] == 1 and v["memories"] == 0
+    assert (await cl.post(f"/v1/orgs/{oid}/adopt", json={"role": "personal"})).status_code == 200
+    row = _q("""SELECT i.owner_id::text, r.name, e.owner_id::text FROM core.intents i JOIN core.edges e ON e.id = i.role_edge_id
+                JOIN core.nodes r ON r.id = e.target_id WHERE i.id = %s""", jid)[0]
+    assert row == (oid, "personal", oid)                      # kurumun kisisel rolune baglandi
+    assert str(_q("SELECT owner_id FROM core.nodes WHERE id = %s", lid)[0][0]) == oid
+    assert str(_q("SELECT owner_id FROM core.intents WHERE id = %s", own_job)[0][0]) == me_id
