@@ -938,3 +938,8 @@ body.panel-only .panel-ask + .panel { padding-top: 12px; }
 .org-badge-in input { flex: 1; min-width: 0; }
 .org-badge code { word-break: break-all; font-size: 12px; }
 .org-badge .steps { padding-left: 18px; margin: 4px 0; }
+.org-branches { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; }
+.org-branch { border-top: 1px solid var(--line); padding: 6px 0; }
+.org-branch:first-of-type { border-top: 0; }
+.org-place { display: flex; gap: 6px; margin-top: 6px; }
+.org-place input { flex: 1; min-width: 0; }

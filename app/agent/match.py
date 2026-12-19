@@ -333,6 +333,10 @@ async def public_listing(conn: AsyncConnection, listing_id: UUID, viewer: UUID |
 
         if bd := await public_badges(conn, n["owner_id"]):   # sayfanin sahibi dogrulanmis bir kurum (042)
             biz["badges"] = bd
+        from app.orgs import public_branch
+
+        if br := await public_branch(conn, n["id"]):   # kurumun subesi ve obur subeleri (043)
+            biz["branch"] = br
     b = public_booking(a)
     if b is not None:
         out["booking"] = b
