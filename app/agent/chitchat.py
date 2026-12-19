@@ -9,6 +9,7 @@ sozlugundeki yollar (031). Koda yazili ornek cumle listesi yoktur.
 """
 from __future__ import annotations
 
+import re
 import zlib
 from datetime import datetime
 from uuid import UUID
@@ -31,6 +32,23 @@ _ASK = ("Bugün halletmemi istediğin bir şey var mı, yoksa biraz sohbet mi ed
 
 def _fold(t: str) -> str:
     return t.replace("İ", "i").replace("I", "ı").lower()
+
+
+# Kriz (kendine zarar verme) belirtisi: kural katmaninda yakalanir, modele gitmez, metni kaydedilmez.
+# Yanit sabittir ve kisiyi acil yardima yonlendirir; is acilmaz, oneri ve kapi aralama yoktur.
+_CRISIS = re.compile(
+    r"intihar|kendimi\s*(öldür|oldur|asa|as\b|kes)|kendime\s*zarar|canıma\s*kıy|canima\s*kiy|"
+    r"ölmek\s*istiyorum|olmek\s*istiyorum|yaşamak\s*istemiyorum|yasamak\s*istemiyorum|"
+    r"hayatıma\s*son|hayatima\s*son|yaşamanın\s*anlamı\s*yok|yasamanin\s*anlami\s*yok|"
+    r"ölsem\s*daha\s*iyi|olsem\s*daha\s*iyi")
+CRISIS_REPLY = ("Bunu benimle paylaştığın için teşekkür ederim; şu an çok zor bir yerde olduğun anlaşılıyor. "
+                "Kendine zarar verme düşüncen varsa lütfen hemen 112 Acil Çağrı Merkezi'ni ara ya da en yakın "
+                "acil servise git. Güvendiğin birine, şimdi, nasıl hissettiğini söylemen de çok iyi gelir. "
+                "Yalnız değilsin.")
+
+
+def crisis(text: str) -> bool:
+    return bool(_CRISIS.search(_fold(text)))
 
 
 def hello(text: str, now: datetime | None = None) -> str:

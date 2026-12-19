@@ -253,6 +253,24 @@ async def test_greeting_and_chitchat_open_no_job(client):  # noqa: F811
     assert r["suggestions"][0] == jobs_[0]["title"]
 
 
+@pytest.mark.skipif(not ADMIN, reason="N3_TEST_ADMIN_URL tanimli degil")
+async def test_feelings_get_a_conversation_not_a_job_and_crisis_gets_help(client):  # noqa: F811
+    cl = await _guest(client)
+    a = (await cl.post("/v1/chat", json={"message": "Canım sıkkın"})).json()
+    b = (await cl.post("/v1/chat", json={"message": "Canım sıkkın, işler üst üste geldi", "talk": 1})).json()
+    c = (await cl.post("/v1/chat", json={"message": "Canım sıkkın yine", "talk": 2})).json()
+    assert a["intent_id"] is None and b["intent_id"] is None and c["intent_id"] is None
+    assert a["reply"] != b["reply"]                         # model onceki yanitini gorur, tekrarlamaz
+    assert intents.CHAT_DOOR not in c["reply"] and c["suggestions"] == []   # duygu anında is onerisi yok
+    # kriz: modele gitmez, metni kaydedilmez, acil yardima yonlendirir
+    r = (await cl.post("/v1/chat", json={"message": "Artık yaşamak istemiyorum"})).json()
+    assert r["intent_id"] is None and "112" in r["reply"]
+    with psycopg.connect(ADMIN, autocommit=True) as conn:
+        assert conn.execute("SELECT count(*) FROM core.events WHERE payload ->> 'text' ILIKE '%yaşamak istemiyorum%'"
+                            ).fetchone()[0] == 0
+    assert (await cl.get("/v1/jobs")).json()["jobs"] == []
+
+
 def test_greeting_is_built_from_records_not_fixed_text():
     from datetime import datetime
 
