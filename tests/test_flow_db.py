@@ -253,7 +253,7 @@ async def test_conversation_turns(client):
     assert r.status_code == 200, r.text
     b = r.json()
     ok = next(c for c in b["card"]["components"] if c["type"] == "confirm")
-    assert "alıcı" in ok["label"] and b["reply"]
+    assert "ilan" in ok["label"] and b["reply"]   # satista ana yol ilan (021)
 
     # Duzelt -> yeniden soru karti (onay degil)
     r = await cl.post("/v1/cards/answer", json={"card_id": b["card"]["card_id"], "action": "back", "answers": {}})
@@ -270,7 +270,7 @@ async def test_conversation_turns(client):
     r = await cl.post("/v1/cards/answer", json={"card_id": conf["card_id"], "action": "confirm",
                                                  "answers": {"ok": {"value": True}}})
     assert r.status_code == 200, r.text
-    assert r.json()["card"]["title"] == "Kimlere soralım?"
+    assert r.json()["card"]["title"] == "Tanıdıklarına da sormak ister misin?"
     r = await cl.post(f"/v1/intents/{intent_id}/providers",
                       json={"contacts": [{"name": "Galeri", "phone": "05324445567"}]})
     from urllib.parse import unquote

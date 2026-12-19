@@ -780,3 +780,5 @@ a.lv-p:hover { background: var(--soft); }
   body.stage-wide .lv-grid > .wide, body.stage-wide .lv-grid > .lv-b-stats { grid-column: 1 / -1; }
 }
 @media (prefers-reduced-motion: reduce) { .lv-blk, .lv-skel span { animation: none; } }
+.lv-side { margin-top: 12px; }
+.lv-side > summary { cursor: pointer; color: var(--muted); font-size: 14px; font-weight: 600; padding: 8px 0; }

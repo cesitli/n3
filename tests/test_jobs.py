@@ -14,7 +14,8 @@ def test_plan_follows_phase():
 
 
 def test_plan_wording_by_route_and_quotes():
-    assert "alıcılardan" in plan_steps("collect", 0, 0, "sell_asset")[3]["label"]
+    assert "İlanını yayınla" in plan_steps("collect", 0, 0, "sell_asset")[3]["label"]   # satista ana yol ilan
+    assert "kişilerden" in plan_steps("collect", 0, 0, "rent")[3]["label"]
     assert "ustalardan" in plan_steps("collect", 0, 0, "get_service")[3]["label"]
     assert plan_steps("awaiting_quotes", 2, 2, "get_service")[-1]["label"].startswith("2 teklif")
 
@@ -58,3 +59,13 @@ def test_greeting_prefilter():
         assert is_greeting(t), t
     for t in ["merhaba, musluğum damlatıyor", "selam araba satmak istiyorum", "boya", ""]:
         assert not is_greeting(t), t
+
+
+def test_selling_leads_with_listing():
+    st = lambda xs: [x["status"] for x in xs]  # noqa: E731
+    assert st(plan_steps("pick_providers", 0, 0, "sell_asset")) == ["done", "done", "done", "now", "next"]
+    assert st(plan_steps("pick_providers", 0, 0, "sell_asset", listed=True)) == ["done", "done", "done", "done", "now"]
+    assert plan_steps("pick_providers", 0, 0, "sell_asset", listed=True, interests=2)[-1]["label"].startswith("2 ilgi")
+    assert status_line("pick_providers", 0, 0, route="sell_asset") == "Hazır. İlanını yayınlaman yeterli."
+    assert status_line("pick_providers", 0, 0, route="sell_asset", listed=True).startswith("İlanın yayında")
+    assert status_line("pick_providers", 0, 0, route="get_service").startswith("Kimlere")

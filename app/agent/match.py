@@ -131,7 +131,9 @@ def preview(r: dict) -> dict:
     """Gorunur yapilirsa tam olarak ne gorunecek (onaydan once kullaniciya gosterilir)."""
     c = r["constraints"] or {}
     m = c.get("matrix") or {}
-    fields = [{"label": a["label"][:80], "value": redact(str(a["value"]))[:200]}
+    from app.agent.jobs import nice_value
+
+    fields = [{"label": a["label"][:80], "value": nice_value(redact(str(a["value"])))[:200]}
               for a in c.get("answers", []) if a.get("shared")][:MAX_FIELDS]
     return {
         "title": _title(r),

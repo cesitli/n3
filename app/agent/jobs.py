@@ -79,8 +79,31 @@ def booking_plan(phase: str | None, pending: int) -> list[dict]:
     return [{"label": label, "status": "done" if done else ("now" if now else "next")} for label, done, now in steps]
 
 
-def plan_steps(phase: str | None, links: int, quotes: int, route: str) -> list[dict]:
+SUPPLY_ROUTES = {"sell_asset", "create_listing"}
+
+
+def listing_plan(phase: str | None, listed: bool, interests: int, links: int, quotes: int) -> list[dict]:
+    """Satan/sunan icin plan: ana yol ilan. Tanidiklara teklif baglantisi isteğe bağlı bir yan yol."""
+    order = ["collect", "confirm", "pick_providers", "awaiting_quotes"]
+    at = order.index(phase) if phase in order else 0
+    out_ = listed or links > 0
+    got = interests + quotes
+    steps = [
+        ("İsteğini anladım", True, False),
+        ("Eksik bilgileri tamamlayalım", at > 0, at == 0),
+        ("Özeti onayla", at > 1, at == 1),
+        ("İlanını yayınla (istersen tanıdıklarına da gönder)", out_, at >= 2 and not out_),
+        (f"{got} ilgi ve teklif geldi, değerlendir" if got else "İlgilenenleri ve teklifleri değerlendir",
+         False, out_),
+    ]
+    return [{"label": label, "status": "done" if done else ("now" if now else "next")} for label, done, now in steps]
+
+
+def plan_steps(phase: str | None, links: int, quotes: int, route: str, *, listed: bool = False,
+               interests: int = 0) -> list[dict]:
     """Vekilin plani. status: done | now | next. Tamamen cekirdek kurali."""
+    if route in SUPPLY_ROUTES:
+        return listing_plan(phase, listed, interests, links, quotes)
     who = _who(route)
     order = ["collect", "confirm", "pick_providers", "awaiting_quotes"]
     at = order.index(phase) if phase in order else 0
@@ -98,9 +121,16 @@ def plan_steps(phase: str | None, links: int, quotes: int, route: str) -> list[d
     return out
 
 
-def status_line(phase: str | None, links: int, quotes: int) -> str:
+def status_line(phase: str | None, links: int, quotes: int, *, route: str = "", listed: bool = False,
+                interests: int = 0) -> str:
     if quotes:
         return f"{quotes} teklif geldi."
+    if route in SUPPLY_ROUTES and phase in ("pick_providers", "awaiting_quotes"):
+        if interests:
+            return f"{interests} kişi ilanınla ilgilendi."
+        if listed:
+            return "İlanın yayında. İlgilenenleri bekliyorum."
+        return "Hazır. İlanını yayınlaman yeterli."
     if phase == "awaiting_quotes" and links:
         return f"{links} bağlantı hazırlandı. Teklifleri bekliyorum."
     return _STATUS.get(phase or "", "Üzerinde çalışıyorum.")
@@ -115,6 +145,12 @@ def _norm(v: object) -> str:
     return " ".join(str(v).casefold().replace("ı", "i").split())
 
 
+def nice_value(v: object) -> str:
+    """Gorunen deger: uzun sayilar binlik noktali ("2100000 - 2400000 TL" -> "2.100.000 - 2.400.000 TL").
+    4 haneli sayilar (yil gibi) olduklari gibi kalir."""
+    return re.sub(r"(?<![\d.,])\d{5,}(?![\d,])", lambda m: f"{int(m.group(0)):,}".replace(",", "."), str(v))
+
+
 def _known(constraints: dict) -> list[dict]:
     """Is kartinda gorunen bilgiler: kullanicinin cevaplari (+ modelin cumleden anladiklari, oneri olarak).
     Modelin anladigi bir bilgi cevaplarda ya da basliktaki cumlede zaten varsa tekrar gosterilmez."""
@@ -124,7 +160,7 @@ def _known(constraints: dict) -> list[dict]:
         if a.get("value") in (None, ""):
             continue
         said.append(_norm(a.get("label", "")) + " " + _norm(a["value"]))
-        out.append({"label": str(a.get("label", ""))[:80], "value": str(a["value"])[:200],
+        out.append({"label": str(a.get("label", ""))[:80], "value": nice_value(a["value"])[:200],
                     "shared": bool(a.get("shared")), "source": "answer"})
     blob = " | ".join(said)
 
@@ -195,13 +231,16 @@ def _summary_row(r: dict) -> dict:
         steps = booking_plan(r["phase"], 0)
         status = status_line(r["phase"], 0, 0) + (f" {n} randevu isteği geldi." if n else "")
     else:
-        steps = plan_steps(r["phase"], links, quotes, journey_for(route).key)
-        status = status_line(r["phase"], links, quotes)
+        key, listed, ints = journey_for(route).key, bool(cons.get("listing_id")), int(r.get("interests") or 0)
+        steps = plan_steps(r["phase"], links, quotes, key, listed=listed, interests=ints)
+        status = status_line(r["phase"], links, quotes, route=key, listed=listed, interests=ints)
     return {"intent_id": str(r["id"]), "title": job_title(cons, r["goal_summary"]), "phase": r["phase"],
             "status": status, "progress": _progress(steps),
             "links": links, "quotes": quotes, "updated_at": r["updated_at"].isoformat(),
             "role": display(r.get("role_name"), r.get("role_label")), "when": cons.get("when"),
             "matrix": cons.get("matrix") or {},
+            "supply": (journey_for(route).key in SUPPLY_ROUTES) if r["kind"] != "offer_booking" else False,
+            "listed": bool(cons.get("listing_id")),
             "has_card": bool(cons.get("current_card_id")), "archived": bool(r.get("archived")),
             # Isin urettikleri (teklif, baglanti, ilan, ilgilenen): rozet sayisi; ayrinti /v1/jobs/{id}/outputs
             "outputs": quotes + links + int(r.get("interests") or 0) + (1 if cons.get("listing_id") else 0)}
@@ -261,7 +300,8 @@ async def job_detail(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> 
     cons = r["constraints"] or {}
     route = journey_for(cons.get("route") or r["kind"]).key
     links, quotes = int(r["links"]), int(r["quotes"])
-    steps = plan_steps(r["phase"], links, quotes, route)
+    steps = plan_steps(r["phase"], links, quotes, route, listed=bool(cons.get("listing_id")),
+                       interests=int(r.get("interests") or 0))
     if r["kind"] == "offer_booking":
         from app.agent.booking import KIND, business_bookings
 

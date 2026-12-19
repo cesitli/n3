@@ -396,7 +396,13 @@ def _blocks(raw: list, ctx: dict, limit: int) -> list[dict]:
 
 
 def _allowed_amounts(ctx: dict) -> set[str]:
-    return {_digits(r["amount"]) for r in ctx["kayitlar"].values() if r.get("amount")}
+    """Ekranda gecebilecek tutarlar: esnafin teklifi ve kullanicinin kendi beyani (fiyat beklentisi gibi)."""
+    out = {_digits(r["amount"]) for r in ctx["kayitlar"].values() if r.get("amount")}
+    for k in ctx["is"].get("bilinenler") or []:
+        out |= {_digits(n) for n in re.findall(r"\d[\d.,]*", str(k.get("v")))}
+    for f in (ctx.get("kendi_kaydi") or {}).get("fields") or []:
+        out |= {_digits(n) for n in re.findall(r"\d[\d.,]*", str(f.get("value")))}
+    return out - {""}
 
 
 def finalize(data: dict, ctx: dict, *, by: str) -> dict | None:
