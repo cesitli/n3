@@ -40,6 +40,7 @@ from app.cards.validate import (
     CardInvalid,
     build_envelope,
     fallback_draft,
+    guess_category,
     parse_model_draft,
 )
 from app.config import get_settings
@@ -295,6 +296,33 @@ def _steps_draft(kind: str, answers: list[dict]) -> ModelCardDraft | None:
     })
 
 
+# Yedek kart tahmini (guess_category) -> islem sozlugundeki yol
+_GUESS_ROUTE = {"sell": "sell_asset"}
+
+
+def local_kind(text: str) -> str | None:
+    """Model yokken acik bir istegin yolu ucuz katmanda (kelime kokleri) bulunur: "Evimi boyatmak istiyorum" ->
+    get_service. Bulunamazsa None ve yalniz o zaman kategori sorulur ("Tam anlayamadim")."""
+    g = guess_category(text)
+    k = _GUESS_ROUTE.get(g, g) if g else None
+    return k if k in routes() else None
+
+
+def _route_draft(kind: str) -> ModelCardDraft:
+    """Model yokken yolu belli is: kategori sorulmaz; zaman ve istege bagli ayrinti. Yer (gerekiyorsa) ve
+    ozet sonra cekirdek kartlariyla gelir."""
+    return ModelCardDraft.model_validate({
+        "title": f"{actions.get(kind).label}: birkaç soru",
+        "components": [
+            {"type": "single_select", "id": "when", "label": "Ne zaman?", "required": True, "allow_other": False,
+             "options": [{"id": "today", "label": "Bugün"}, {"id": "this_week", "label": "Bu hafta"},
+                         {"id": "this_month", "label": "Bu ay"}, {"id": "flexible", "label": "Acelem yok"}]},
+            {"type": "text", "id": "detail", "label": "Eklemek istediğin (isteğe bağlı)", "required": False,
+             "max_len": 280}],
+        "actions": [{"id": "next", "kind": "submit", "label": "Devam"}],
+    })
+
+
 def _fallback_options() -> list[dict]:
     """Yedek kategori kartina sozlukteki ticari olmayan yollar da eklenir (or. Plan yapmak)."""
     return [{"id": k, "label": actions.get(k).label} for k in routes() if actions.is_plan(k)]
@@ -459,6 +487,10 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
             elif (sd := _steps_draft(kind, answers)) is not None:
                 draft, prov = sd, Provenance(source="fallback")
                 reply = reply or PLAN_REPLY
+            elif kind in routes():
+                # Yolu belli (model ya da ucuz katman buldu): kategori yeniden sorulmaz
+                draft, prov = _route_draft(kind), Provenance(source="fallback")
+                reply = reply or f"{actions.get(kind).label} için birkaç seçenekle ilerleyelim."
             else:
                 draft, prov = (fallback_draft(c.get("first_message") or goal, more=_fallback_options()),
                                Provenance(source="fallback"))
@@ -702,9 +734,16 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
 
         return ChatResult(intent_id=None, card=None, reply=o.reply, screen=chat_screen(o.blocks))
 
-    if turn is None and is_greeting(text):
-        # Model yanit veremedi: selam kayitlardan kurulan yedek yanitla karsilanir (chitchat.py)
-        return await _chitchat(conn, owner_id, text, None, None, talk=talk)
+    if turn is None and not offer and (is_greeting(text) or local_kind(text) is None):
+        # Model yanit veremedi (gunluk hak, saglayici hatasi): sohbet mesajina sabit sablon yerine benzer gecmis
+        # mesajlara verilmis gercek bir yanit (041 havuzu); yoksa selam kayitlardan kurulur, gerisi yedek yoldan.
+        from app.agent import replypool
+
+        if (hit := await replypool.recall(conn, owner_id, text)) is not None:
+            return await _chitchat(conn, owner_id, text, hit["reply"], hit["suggestions"], talk=talk,
+                                   care=hit["kind"] != "smalltalk")
+        if is_greeting(text):
+            return await _chitchat(conn, owner_id, text, None, None, talk=talk)
 
     if turn is not None and (dest := navigate.by_key(turn.out.git)) is not None:
         # Kullanici bir yerini gormek istiyor (model secti): bloklar sohbete konur; gosterecek bir sey yoksa
@@ -723,6 +762,14 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
     if turn is not None and (turn.out.kind in CHAT_ONLY or _no_intent(turn) or turn.out.vazgec):
         # 1. kademe (serbest sohbet): talep kaydi acilmaz, Pano ve kart yok; yalniz kisa dogal yanit.
         # Vazgecme ("etmeyelim") de sohbettir: is acilmaz, kapi aralanmaz, is cipi konmaz.
+        # Modelin yaniti anonimlestirilebiliyorsa yanit havuzuna girer; model yokken benzer mesaja kullanilir.
+        from app.agent import replypool
+
+        if turn.out.kind in CHAT_ONLY and not turn.out.devam and not turn.out.git:
+            await replypool.remember(
+                conn, owner_id, text, turn.out.reply, turn.out.suggestions, version=prompts.converse_version(),
+                kind="vazgec" if turn.out.vazgec else "care" if turn.out.care else "smalltalk",
+                titles=[j["title"] for j in open_jobs])
         return await _chitchat(conn, owner_id, text, turn.out.reply, turn.out.suggestions, talk=talk,
                                care=turn.out.care or turn.out.vazgec)
 
@@ -775,7 +822,9 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
             msg = ROLE_SIMILAR_REPLY if role_fixed else SIMILAR_REPLY
             return ChatResult(intent_id=None, card=None, reply=msg.format(title=sim["title"]), resume=sim)
 
-    kind = turn.out.kind if turn and turn.out.kind != "unclear" else "unknown"
+    # Model yoksa (gunluk hak doldu, hata) acik istegin yolu ucuz katmanda bulunur
+    kind = turn.out.kind if turn and turn.out.kind != "unclear" else \
+        (local_kind(text) or "unknown") if turn is None else "unknown"
     goal = (turn.out.goal_summary.strip() if turn else "") or text[:200] or "Belirsiz talep"
     cur = await conn.execute(
         """INSERT INTO core.intents (owner_id, role_edge_id, kind, state, phase, goal_summary, constraints, ttl_expires_at)

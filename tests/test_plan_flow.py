@@ -325,8 +325,17 @@ async def test_daily_model_limit_degrades_instead_of_blocking(client, monkeypatc
         # hak doldu: hata yok, sohbet modelsiz surer ve acikca bildirilir
         r = await cl.post("/v1/chat", json={"message": "Merhaba", "talk": 1})
         assert r.status_code == 200 and "hakkın doldu" in r.json()["notice"] and r.json()["reply"]
-        r = (await cl.post("/v1/chat", json={"message": "Klimam soğutmuyor"})).json()
-        assert r["intent_id"] and r["card"] and "hakkın doldu" in r["reply"]   # is yedek kartla acilir
+        r = (await cl.post("/v1/chat", json={"message": "Evimi boyatmak istiyorum"})).json()
+        assert r["intent_id"] and "hakkın doldu" in r["reply"] and "Tam anlayamadım" not in r["reply"]
+        # acik istek modelsiz de dogru yola gider: kategori yeniden sorulmaz, zaman sorulur, sonra yer
+        assert [c["id"] for c in r["card"]["components"]] == ["when", "detail"]
+        assert (await cl.get(f"/v1/jobs/{r['intent_id']}")).json()["route"] == "get_service"
+        nxt = await cl.post("/v1/cards/answer", json={"card_id": r["card"]["card_id"], "action": "submit",
+                                                      "answers": {"when": {"value": "this_week"}}})
+        assert nxt.status_code == 200 and nxt.json()["card"]["components"][0]["type"] == "location"
+        # gercekten belirsizse kategori sorulur
+        r = (await cl.post("/v1/chat", json={"message": "Casio saat"})).json()
+        assert r["card"]["components"][0]["id"] == "category"
         assert (await cl.get("/v1/me")).json()["usage"]["limit"] == 1
         # sinirsiz hesap (.env): ayni kullanici devam eder, panelde sinir 0 (sinirsiz)
         with psycopg.connect(ADMIN, autocommit=True) as conn:
@@ -335,6 +344,49 @@ async def test_daily_model_limit_degrades_instead_of_blocking(client, monkeypatc
         get_settings.cache_clear()
         assert (await cl.post("/v1/chat", json={"message": "Naber", "talk": 2})).json()["notice"] is None
         assert (await cl.get("/v1/me")).json()["usage"]["limit"] == 0
+    finally:
+        monkeypatch.undo()
+        get_settings.cache_clear()
+
+
+def test_reply_pool_keeps_only_anonymous_short_pairs():
+    from app.agent.replypool import poolable
+    assert poolable("Canım sıkkın", "Bunu duyduğuma üzüldüm. Anlatmak ister misin?", ["Anlatayım"], [])
+    assert not poolable("Benim adım Ayşe Kaya, naber", "Merhaba!", [], [])                 # ad
+    assert not poolable("naber", "Selam! 0532 111 22 33 numarasını arayabilirsin.", [], [])  # telefon
+    assert not poolable("etmeyelim", "Tamam, iş yemeği planı olduğu gibi duruyor.", [],
+                        ["Bu akşam iş yemeği"])                                             # kullanicinin isi
+    assert not poolable("kanser tedavisi görüyorum moralim bozuk", "Geçmiş olsun.", [], [])  # ozel nitelikli
+    assert not poolable(" ".join(["çok"] * 20), "Anladım.", [], [])                         # uzun anlatim
+    assert poolable("Merhaba", "Selam!", [], [], {"Ayşe"})                                   # adi gecmiyorsa girer
+
+
+@pytest.mark.skipif(not ADMIN, reason="N3_TEST_ADMIN_URL tanimli degil")
+async def test_without_model_chat_reuses_past_real_replies(client, monkeypatch):  # noqa: F811
+    from app.config import get_settings
+    with psycopg.connect(ADMIN, autocommit=True) as conn:
+        if not conn.execute("SELECT to_regproc('core.reply_pool_match')").fetchone()[0]:
+            pytest.skip("041_reply_pool.sql yuklu degil")
+    # 1) bir kullanicinin sohbetine model yanit verir: anonim cift havuza girer (kimlik yok)
+    cl = await _guest(client)
+    said = (await cl.post("/v1/chat", json={"message": "Canım sıkkın"})).json()["reply"]
+    with psycopg.connect(ADMIN, autocommit=True) as conn:
+        row = conn.execute("SELECT kind, message, reply FROM core.reply_pool WHERE reply = %s", (said,)).fetchone()
+        assert row == ("care", "canim sikkin", said)
+        cols = {r[0] for r in conn.execute("SELECT column_name FROM information_schema.columns "
+                                           "WHERE table_schema = 'core' AND table_name = 'reply_pool'")}
+        assert "owner_id" not in cols
+    # 2) baska bir kullanicinin gunluk hakki dolmus: ayni duyguya sabit kart degil, gercek yanit gelir
+    monkeypatch.setenv("N3_GUEST_DAILY_LLM_CALLS", "1")
+    get_settings.cache_clear()
+    try:
+        cl = await _guest(client)
+        await cl.post("/v1/chat", json={"message": "Merhaba"})
+        r = (await cl.post("/v1/chat", json={"message": "canim sikkin ya", "talk": 1})).json()
+        assert r["intent_id"] is None and r["card"] is None and r["reply"] == said and "hakkın doldu" in r["notice"]
+        # havuzda benzeri olmayan acik istek yine dogru yola, belirsiz istek kategori kartina gider
+        r = (await cl.post("/v1/chat", json={"message": "Casio saat"})).json()
+        assert r["card"]["components"][0]["id"] == "category"
     finally:
         monkeypatch.undo()
         get_settings.cache_clear()
