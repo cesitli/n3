@@ -60,7 +60,7 @@ _ROLE = """
 _STATUS = {
     "collect": "Birkaç bilgi eksik, seninle tamamlıyorum.",
     "confirm": "Hazır. Özete bir bakıp onaylaman yeterli.",
-    "pick_providers": "Kimlere soracağımızı seçmen gerekiyor.",
+    "pick_providers": "Özet hazır. Talebini yayınla; istersen tanıdıklarına da sor.",
     "awaiting_quotes": "Bağlantılar hazır. Teklifleri bekliyorum.",
     "setup": "İşletme sayfanı kurmamız gerekiyor.",
     "booking_live": "İşletme sayfan yayında.",
@@ -157,17 +157,20 @@ def plan_steps(phase: str | None, links: int, quotes: int, route: str, *, listed
     who = actions.counterpart(route)   # islem sozlugunden: "ustalardan", "işletmelerden" ...
     order = ["collect", "confirm", "pick_providers", "awaiting_quotes"]
     at = order.index(phase) if phase in order else 0
+    out_ = links > 0 or listed   # talep yayinda ya da rehberden bir kisiye baglanti gitti
     steps = [
         ("İsteğini anladım", True, False),
         ("Eksik bilgileri tamamlayalım", at > 0, at == 0),
         ("Özeti onayla", at > 1, at == 1),
-        (f"Platformdaki veya rehberindeki {who} teklif iste", links > 0, at == 2),
-        ("Gelen teklifleri karşılaştır", False, links > 0),
+        (f"Talebini yayınla ya da rehberindeki {who} teklif iste", out_, at >= 2 and not out_),
+        ("Gelen ilgi ve teklifleri değerlendir", False, out_),
     ]
     out = [{"label": label, "status": "done" if done else ("now" if now else "next")}
            for label, done, now in steps]
     if quotes:
         out[-1]["label"] = f"{quotes} teklif geldi, karşılaştır"
+    elif interests:
+        out[-1]["label"] = f"{interests} kişi ilgilendi, değerlendir"
     return out
 
 
@@ -185,6 +188,11 @@ def status_line(phase: str | None, links: int, quotes: int, *, route: str = "", 
         if listed:
             return "İlanın yayında. İlgilenenleri bekliyorum."
         return "Hazır. İlanını yayınlaman yeterli."
+    if phase in ("pick_providers", "awaiting_quotes"):
+        if interests:
+            return f"{interests} kişi talebinle ilgilendi."
+        if listed:
+            return "Talebin yayında. İlgilenen ya da teklif gelince burada görünür."
     if phase == "awaiting_quotes" and links:
         return f"{links} bağlantı hazırlandı. Teklifleri bekliyorum."
     return _STATUS.get(phase or "", "Üzerinde çalışıyorum.")

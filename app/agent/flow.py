@@ -143,7 +143,10 @@ async def answer_card(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID 
         constraints["current_card_id"] = str(nxt.card_id)
         await _set_phase(conn, card.intent_id, "pick_providers", constraints, state="awaiting_user")
         await run_tool(ctx, "render_card", {"card": nxt})
-        return AnswerResult(card=nxt)
+        # Sonraki adim acikca soylenir: ana yol yayinlamak, rehberden kisi secmek istege bagli (cekirdek metni)
+        side = "İlanını" if actions.is_listing(constraints.get("route") or intent["kind"]) else "Talebini"
+        return AnswerResult(card=nxt, reply=f"Özet tamam. {side} platformda yayınlayabilirsin; ilgilenen ya da "
+                                             "teklif veren olunca burada görürsün. İstersen rehberindeki tanıdıklarına da sorarız.")
 
     raise FlowError("bu aşamada kart cevabı beklenmiyor", 409)
 
