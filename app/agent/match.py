@@ -17,6 +17,7 @@ from uuid import UUID
 from psycopg import AsyncConnection, errors
 from psycopg.types.json import Jsonb
 
+from app import seo
 from app.agent.flow import FlowError
 from app.agent.roles import display
 from app.config import get_settings
@@ -314,7 +315,9 @@ async def public_listing(conn: AsyncConnection, listing_id: UUID, viewer: UUID |
         "listing_id": str(n["id"]), "title": n["name"], "role_label": a.get("role_label"),
         "side": a.get("side"), "kind": a.get("kind"),
         "fields": (a.get("fields") or [])[:MAX_FIELDS],
-        "until": a.get("expires_at"), "url": share_url(n["id"]),
+        "until": a.get("expires_at"), "url": seo.url_for(n["id"], n["name"], a),
+        "indexable": seo.indexable(a),
+        **({"schema": seo.schema(a)} if seo.indexable(a) else {}),
         "age_days": max(0, (datetime.now(timezone.utc) - n["created_at"]).days),
         "own_intent_id": None,
     }

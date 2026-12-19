@@ -1,0 +1,100 @@
+"""Arama motorlari (Anayasa 13.13): adres, dizine acilma karari, JSON-LD, duz HTML (veritabani gerekmez)."""
+import json
+import re
+from uuid import UUID
+
+import httpx
+import pytest
+
+from app import seo
+from app.main import app
+from app.web import render_ssr
+
+LID = UUID("0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b")
+BIZ = {"kind": "offer_booking", "search": True, "title": "Selin Kuaför", "type": "kuafor",
+       "place": {"city": "Samsun", "district": "İlkadım"}}
+
+
+@pytest.fixture
+async def cl():
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://test") as c:
+        yield c
+
+
+def test_slug_and_short_id():
+    assert seo.slugify("Selin Kuaför", "İlkadım", "Samsun") == "selin-kuafor-ilkadim-samsun"
+    assert seo.slugify("Ilgaz Berber", "Ilgaz", "Çankırı") == "ilgaz-berber-cankiri"   # tekrar eden sozcuk bir kez
+    path = seo.path_for(LID, "Selin Kuaför", BIZ)
+    assert path == "/is/selin-kuafor-ilkadim-samsun-0193a1b2c3d4"
+    short = seo.parse_path(path.removeprefix("/is/"))
+    assert short == "0193a1b2c3d4"
+    lo, hi = seo.id_range(short)
+    assert lo <= LID <= hi
+    assert seo.parse_path("selin-kuafor") is None and seo.parse_path("../etc") is None
+
+
+def test_only_consented_business_pages_are_indexable():
+    assert seo.indexable(BIZ)
+    assert not seo.indexable({**BIZ, "search": False})
+    assert not seo.indexable({k: v for k, v in BIZ.items() if k != "search"})   # onaydan once yayinlanmis sayfa
+    assert not seo.indexable({**BIZ, "unlisted": True})                         # ozel nitelikli rol
+    assert not seo.indexable({"kind": "listing", "search": True})               # talep/ilan kaydi
+    # ozel nitelikli rol ve talepler okunur adres almaz
+    assert seo.path_for(LID, "Meclis", {**BIZ, "unlisted": True}) == f"/is/{LID}"
+    assert seo.path_for(LID, "Araba", {"side": "supply"}) == f"/is/{LID}"
+
+
+def _item(**kw):
+    return {"title": "Selin Kuaför", "url": "https://test/is/selin-0193a1b2c3d4",
+            "schema": seo.schema({**BIZ, "hours": {"days": [1, 2, 3], "open": "09:00", "close": "19:00"}}),
+            "business": {"type_label": "Kuaför", "place": BIZ["place"], "capabilities": ["booking"],
+                         "offerings": [{"name": "Saç kesimi", "minutes": 30, "price_try": 400}, {"name": "Fön"}],
+                         "days_text": "Pazartesi - Çarşamba", "open": "09:00", "close": "19:00"}, **kw}
+
+
+def test_json_ld_has_no_contact_and_only_declared_prices():
+    d = json.loads(seo.json_ld(_item()))
+    assert d["@type"] == "HairSalon" and d["address"] == {
+        "@type": "PostalAddress", "addressCountry": "TR", "addressRegion": "Samsun", "addressLocality": "İlkadım"}
+    assert d["makesOffer"][0]["price"] == 400 and "price" not in d["makesOffer"][1]
+    assert d["openingHoursSpecification"][0]["dayOfWeek"] == ["Monday", "Tuesday", "Wednesday"]
+    assert "telephone" not in d and "email" not in d and "streetAddress" not in d["address"]
+    assert "aggregateRating" not in d   # yorum yok
+    few = json.loads(seo.json_ld(_item(reviews={"avg": 5.0, "count": 2})))
+    assert "aggregateRating" not in few   # en az 3 dogrulanmis yorum
+    ok = json.loads(seo.json_ld(_item(reviews={"avg": 4.66, "count": 3})))
+    assert ok["aggregateRating"]["ratingValue"] == 4.7
+
+
+def test_json_ld_cannot_close_script_tag():
+    s = seo.json_ld(_item(title="</script><script>alert(1)</script>"))
+    assert "<" not in s and json.loads(s)["name"].startswith("</script>")
+
+
+def test_title_and_description_fit():
+    assert seo.title(_item()) == "Selin Kuaför – Kuaför, İlkadım/Samsun"
+    d = seo.description(_item())
+    assert d.startswith("Selin Kuaför (İlkadım, Samsun). Saç kesimi, Fön.") and "online randevu" in d
+    assert len(seo.description(_item(title="x" * 300))) <= seo.DESC_MAX
+    assert len(seo.title(_item(title="Uzun " * 40))) <= seo.TITLE_MAX
+
+
+def test_ssr_escapes_and_keeps_links_on_site():
+    html = render_ssr({"head": [{"type": "header", "id": "h", "text": "<b>Ad</b>", "subtitle": "Kuaför"},
+                                {"type": "facts", "id": "f", "rows": [{"k": "Konum", "v": "Samsun / İlkadım"}]}],
+                       "blocks": [{"type": "links", "id": "l", "title": "İlanları", "items": [
+                           {"href": "/is/abc", "label": "Bir"}, {"href": "https://kotu.example", "label": "Dış"}]}]})
+    assert "<h1>&lt;b&gt;Ad&lt;/b&gt;</h1>" in html and "<dd>Samsun / İlkadım</dd>" in html
+    assert 'href="/is/abc"' in html and "kotu.example" not in html
+    assert render_ssr({}) == ""
+
+
+async def test_robots_and_home(cl):
+    r = await cl.get("/robots.txt")
+    assert r.status_code == 200 and "Disallow: /v1/" in r.text and "Allow: /is/" in r.text
+    assert re.search(r"^Sitemap: .+/sitemap\.xml$", r.text, re.MULTILINE)
+    home = await cl.get("/")
+    assert '<meta name="robots" content="index, follow">' in home.text and "x-robots-tag" not in home.headers
+    for path in ("/panelim", "/stok", "/yonetim", "/is/abc"):
+        r = await cl.get(path)
+        assert '<meta name="robots" content="noindex">' in r.text and r.headers["x-robots-tag"] == "noindex", path

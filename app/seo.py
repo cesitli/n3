@@ -1,0 +1,178 @@
+"""Arama motorlari (Anayasa 13.13): okunur adres, dizine acilma karari, baslik/aciklama, yapilandirilmis veri.
+
+Yalniz sahibinin "aramada gorunsun" onayini verdigi isletme/rol sayfasi dizine acilir. Ozel nitelikli rol
+(unlisted), 14 gunluk talep/ilan kayitlari ve panel hicbir kosulda acilmaz. Sayfada ve JSON-LD'de kimlik,
+telefon ve acik adres yoktur; konum il/ilce duzeyindedir, fiyat yalniz isletmenin beyani, puan yalniz
+dogrulanmis yorumdan. Model cagrilmaz: buradaki metin kuralla kurulur.
+"""
+from __future__ import annotations
+
+import json
+import re
+from uuid import UUID
+
+from app.config import get_settings
+from app.places.tr import fold
+
+SHORT_ID = 12           # adresteki kisa kimlik: kayit kimliginin ilk 12 onaltilik hanesi (48 bit)
+TITLE_MAX = 60
+DESC_MAX = 155
+MIN_REVIEWS = 3         # puan yapilandirilmis veriye en az bu kadar dogrulanmis yorumla girer
+BUSINESS = "offer_booking"   # booking.KIND (dongusel import olmasin diye burada)
+
+_SLUG_PATH = re.compile(rf"^(?:[a-z0-9]+(?:-[a-z0-9]+)*-)?([0-9a-f]{{{SHORT_ID}}})$")
+
+# Katalog turu -> schema.org alt tipi (yoksa ust turleri, en sonda LocalBusiness)
+SCHEMA_TYPES = {
+    "kuafor": "HairSalon", "berber": "HairSalon", "guzellik": "BeautySalon", "tirnak": "NailSalon",
+    "kisisel_bakim": "HealthAndBeautyBusiness", "spor": "SportsActivityLocation", "spor_yasam": "SportsActivityLocation",
+    "tesisat": "Plumber", "elektrik": "Electrician", "boya": "HousePainter", "cilingir": "Locksmith",
+    "cati": "RoofingContractor", "isitma": "HVACBusiness", "tadilat": "GeneralContractor",
+    "ev_hizmetleri": "HomeAndConstructionBusiness", "temizlik": "HomeAndConstructionBusiness",
+    "nakliyat": "MovingCompany", "oto": "AutoRepair", "arac": "AutomotiveBusiness",
+    "veteriner": "VeterinaryCare", "emlak": "RealEstateAgent", "gayrimenkul": "RealEstateAgent",
+    "fotograf": "ProfessionalService", "foto": "ProfessionalService", "ders": "EducationalOrganization",
+    "ozel_ders": "EducationalOrganization", "egitim": "EducationalOrganization", "terzi": "ProfessionalService",
+    "kuru_temizleme": "DryCleaningOrLaundry", "bilgisayar": "ElectronicsStore",
+}
+
+
+def base() -> str:
+    return get_settings().public_base_url.rstrip("/")
+
+
+def slugify(*parts: str | None) -> str:
+    """"Selin Kuaför", "İlkadım", "Samsun" -> "selin-kuafor-ilkadim-samsun" (Turkce harfler ASCII)."""
+    words = fold(" ".join(p for p in parts if p)).split()
+    out: list[str] = []
+    for w in words:   # tekrar eden sozcuk bir kez (ad zaten ilceyi iceriyorsa)
+        if w not in out:
+            out.append(w)
+    return "-".join(out)[:80].strip("-")
+
+
+def short_id(listing_id: UUID | str) -> str:
+    return UUID(str(listing_id)).hex[:SHORT_ID]
+
+
+def id_range(short: str) -> tuple[UUID, UUID]:
+    """Kisa kimligin kapsadigi kayit kimligi araligi (birincil anahtar dizinini kullanir)."""
+    return UUID(short + "0" * (32 - SHORT_ID)), UUID(short + "f" * (32 - SHORT_ID))
+
+
+def parse_path(item: str) -> str | None:
+    """/is/<ad>-<ilce>-<il>-<kisa-id> adresinden kisa kimlik; uymuyorsa None."""
+    m = _SLUG_PATH.match(item)
+    return m.group(1) if m else None
+
+
+def is_business(attrs: dict | None) -> bool:
+    return (attrs or {}).get("kind") == BUSINESS
+
+
+def indexable(attrs: dict | None) -> bool:
+    """Dizine acilir mi: isletme/rol sayfasi, ozel nitelikli degil, sahibi onay vermis (onaysiz eski sayfa: hayir)."""
+    a = attrs or {}
+    return is_business(a) and not a.get("unlisted") and a.get("search") is True
+
+
+def path_for(listing_id: UUID | str, name: str | None, attrs: dict | None) -> str:
+    """Kaydin adresi. Isletme sayfasi: /is/<ad>-<ilce>-<il>-<kisa-id>; diger kayitlar /is/<kimlik>."""
+    a = attrs or {}
+    if not is_business(a) or a.get("unlisted"):
+        return f"/is/{listing_id}"
+    p = a.get("place") or {}
+    slug = slugify(name or a.get("title"), p.get("district"), p.get("city"))
+    return f"/is/{slug + '-' if slug else ''}{short_id(listing_id)}"
+
+
+def url_for(listing_id: UUID | str, name: str | None, attrs: dict | None) -> str:
+    return base() + path_for(listing_id, name, attrs)
+
+
+def _cut(s: str, n: int) -> str:
+    s = " ".join(s.split())
+    return s if len(s) <= n else s[: n - 1].rsplit(" ", 1)[0].rstrip(",;·-") + "…"
+
+
+def title(x: dict) -> str:
+    """"Selin Kuaför – Kuaför, İlkadım/Samsun" (site adi sayfa basliginda ayrica eklenir)."""
+    biz = x.get("business") or {}
+    p = biz.get("place") or {}
+    where = "/".join(v for v in (p.get("district"), p.get("city")) if v)
+    tail = ", ".join(v for v in (biz.get("type_label"), where) if v)
+    return _cut(f"{x['title']} – {tail}" if tail else x["title"], TITLE_MAX)
+
+
+def description(x: dict) -> str:
+    """Sahibin onayladigi alanlardan: tanitim ya da sunulanlar, gunler/saatler, yapilabilecekler."""
+    biz = x.get("business") or {}
+    p = biz.get("place") or {}
+    where = ", ".join(v for v in (p.get("district"), p.get("city")) if v)
+    offers = [o.get("name") for o in biz.get("offerings") or [] if o.get("name")]
+    caps = biz.get("capabilities") or []
+    can = [w for c, w in (("booking", "online randevu"), ("order", "sipariş"), ("rental", "kiralama"),
+                          ("quote", "teklif isteği")) if c in caps]
+    parts = [
+        f"{x['title']}{' (' + where + ')' if where else ''}",
+        biz.get("intro") or (", ".join(offers[:4]) if offers else None),
+        f"{biz['days_text']} {biz.get('open')}-{biz.get('close')}" if biz.get("days_text") and biz.get("open") else None,
+        ("Sayfadan " + ", ".join(can) + ".") if can else None,
+    ]
+    return _cut(". ".join(s.rstrip(".") for s in parts[:3] if s) + ". " + (parts[3] or ""), DESC_MAX)
+
+
+def _hours(biz: dict) -> list[dict]:
+    days = {1: "Monday", 2: "Tuesday", 3: "Wednesday", 4: "Thursday", 5: "Friday", 6: "Saturday", 7: "Sunday"}
+    h = biz.get("hours") or {}
+    if not h.get("days") or not h.get("open"):
+        return []
+    return [{"@type": "OpeningHoursSpecification", "dayOfWeek": [days[d] for d in h["days"] if d in days],
+             "opens": h["open"], "closes": h["close"]}]
+
+
+def schema_type(attrs: dict) -> str:
+    for k in [attrs.get("type"), *(attrs.get("type_path") or []), attrs.get("trade")]:
+        if isinstance(k, str) and k in SCHEMA_TYPES:
+            return SCHEMA_TYPES[k]
+    return "LocalBusiness"
+
+
+def schema(attrs: dict) -> dict:
+    """public_listing'e eklenen, JSON-LD icin gereken ham alanlar (tur ve calisma saatleri)."""
+    return {"type": schema_type(attrs), "hours": attrs.get("hours")}
+
+
+def json_ld(x: dict) -> str:
+    """LocalBusiness (alt tipi turden). Telefon, e-posta, acik adres, kisi adi yok."""
+    biz = x.get("business") or {}
+    sc = x.get("schema") or {}
+    p = biz.get("place") or {}
+    d: dict = {
+        "@context": "https://schema.org", "@type": sc.get("type") or "LocalBusiness", "name": x["title"], "url": x["url"],
+        "address": {"@type": "PostalAddress", "addressCountry": "TR",
+                    **({"addressRegion": p["city"]} if p.get("city") else {}),
+                    **({"addressLocality": p["district"]} if p.get("district") else {})},
+    }
+    if p.get("district") or p.get("city"):
+        d["areaServed"] = {"@type": "AdministrativeArea", "name": ", ".join(v for v in (p.get("district"), p.get("city")) if v)}
+    if biz.get("intro"):
+        d["description"] = biz["intro"]
+    if hs := _hours(sc):
+        d["openingHoursSpecification"] = hs
+    offers = []
+    for o in (biz.get("offerings") or [])[:30]:
+        if not o.get("name"):
+            continue
+        item: dict = {"@type": "Offer", "itemOffered": {"@type": "Service", "name": o["name"]}}
+        if isinstance(o.get("price_try"), int | float) and o["price_try"] > 0:   # yalniz isletmenin yazdigi fiyat
+            item.update({"price": o["price_try"], "priceCurrency": "TRY"})
+        offers.append(item)
+    if offers:
+        d["makesOffer"] = offers
+    rv = x.get("reviews") or {}
+    if (rv.get("count") or 0) >= MIN_REVIEWS:
+        d["aggregateRating"] = {"@type": "AggregateRating", "ratingValue": round(float(rv["avg"]), 1),
+                                "reviewCount": rv["count"], "bestRating": 5, "worstRating": 1}
+    # </script> kacisi: JSON icinde "<" hic gecmez
+    return json.dumps(d, ensure_ascii=False).replace("<", "\\u003c")

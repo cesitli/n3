@@ -5,12 +5,14 @@ import json
 from datetime import date
 from typing import Annotated, Literal
 from uuid import UUID
+from xml.sax.saxutils import escape as xml_escape
 
 import psycopg
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app import a2a, admin, crm, hrm, ratelimit, stock, workspace
+from app import a2a, admin, crm, hrm, ratelimit, seo, stock, workspace
 from app import phone as otp
 from app.agent import booking, orders, reviews
 from app.agent.flow import FlowError, answer_card, pick_providers, quotes_card
@@ -40,7 +42,7 @@ from app.places.search import areas
 from app.tools.dilim1 import Contact, normalize_tr_mobile
 from app.tools.registry import PhoneRequired
 from app.version import RUNNING_COMMIT
-from app.web import NO_STORE_PAGE, page, wants_html
+from app.web import NO_STORE_PAGE, page, render_ssr, wants_html
 
 router = APIRouter()
 NO_STORE = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex"}
@@ -1119,29 +1121,91 @@ async def listing_public(listing_id: UUID, request: Request) -> dict:
     return {"listing": item}
 
 
+async def _by_short(short: str) -> UUID | None:
+    """Okunur adresteki kisa kimlikten kayit kimligi (yalniz yayindaki herkese acik kayitlar; tek eslesme)."""
+    lo, hi = seo.id_range(short)
+    async with anon_tx() as conn:
+        cur = await conn.execute(
+            """SELECT id FROM core.nodes WHERE id BETWEEN %s AND %s AND kind = 'listing' AND visibility = 'public'
+                  AND status = 'active' LIMIT 2""", (lo, hi))
+        rows = await cur.fetchall()
+    return rows[0]["id"] if len(rows) == 1 else None
+
+
+def _gone_page() -> Response:
+    return page("index.html", meta={"title": "Bu sayfa yayında değil"}, status=404)
+
+
 @router.get("/is/{item_id}", include_in_schema=False)
-async def item_page(item_id: str):
-    """Is sayfasi (yol tabanli adres). Yayindaki bir kayitsa sayfaya baslik/ozet (Open Graph) yazilir:
-    WhatsApp'a atilan baglanti zengin onizleme uretir. Sahibin kendi is sayfasi (niyet kimligi) genel kalir."""
-    meta: dict = {}
+async def item_page(item_id: str, request: Request):
+    """Is sayfasi (yol tabanli adres). Yayindaki bir kayitsa baslik/ozet (Open Graph), sayfanin duz HTML hali ve
+    (sahibi onay verdiyse) yapilandirilmis veri sunucuda yazilir. Isletme sayfasinin adresi okunur:
+    /is/<ad>-<ilce>-<il>-<kisa-id>; eski /is/<kimlik> adresi oraya kalici yonlenir. Sahibin kendi is sayfasi
+    (niyet kimligi) genel kalir ve dizine acilmaz."""
     try:
         lid = UUID(item_id)
     except ValueError:
         lid = None
-    if lid is not None:
-        try:
+    short = None if lid else seo.parse_path(item_id)
+    if lid is None and short is None:
+        return _gone_page()
+    item = None
+    try:
+        if short:
+            lid = await _by_short(short)
+        if lid is not None:
             item = await _listing(lid, None)
-        except psycopg.Error:  # veritabani yoksa da sayfa acilir (onizlemesiz)
-            item = None
-        if item is not None:
-            what = "İlan" if item.get("side") == "supply" else "Talep"
-            facts = " · ".join(f"{f['label']}: {f['value']}" for f in item["fields"][:4])
-            tail = ". İlgileniyorsan aç, sahibine haber ver."
-            if item.get("booking"):
-                what, tail = "Randevu", ". Hizmetini ve saatini seç, randevu iste."
-            meta = {"title": item["title"], "url": item["url"],
-                    "description": " · ".join(x for x in (what, facts) if x) + tail}
-    return page("index.html", meta=meta)
+    except psycopg.Error:  # veritabani yoksa da sayfa acilir (onizlemesiz)
+        item = None
+    if short and item is None:
+        return _gone_page()
+    if item is None:
+        return page("index.html", meta={})
+    path = item["url"][len(seo.base()):]
+    if path != f"/is/{item_id}":   # eski ya da ad degismis adres: kalici yonlendirme (sorgu korunur)
+        q = request.url.query
+        return RedirectResponse(path + (f"?{q}" if q else ""), status_code=301)
+    what = "İlan" if item.get("side") == "supply" else "Talep"
+    facts = " · ".join(f"{f['label']}: {f['value']}" for f in item["fields"][:4])
+    tail = ". İlgileniyorsan aç, sahibine haber ver."
+    if item.get("booking"):
+        what, tail = "Randevu", ". Hizmetini ve saatini seç, randevu iste."
+    meta = {"title": item["title"], "url": item["url"],
+            "description": " · ".join(x for x in (what, facts) if x) + tail}
+    head = f'<meta name="n3-listing" content="{item["listing_id"]}">'
+    robots = "noindex"
+    if item.get("indexable") and item.get("business"):
+        meta = {"title": seo.title(item), "url": item["url"], "description": seo.description(item)}
+        head += f'\n<script type="application/ld+json">{seo.json_ld(item)}</script>'
+        robots = "index, follow"
+    return page("index.html", meta=meta, robots=robots, head=head, body=render_ssr(item.get("screen") or {}))
+
+
+@router.get("/sitemap.xml", include_in_schema=False)
+async def sitemap() -> Response:
+    """Site haritasi: ana sayfa ve sahibinin arama onayi verdigi, yayindaki isletme sayfalari (13.13)."""
+    rows: list = []
+    try:
+        async with anon_tx() as conn:
+            cur = await conn.execute(
+                """SELECT id, name, attributes, updated_at FROM core.nodes
+                    WHERE kind = 'listing' AND visibility = 'public' AND status = 'active'
+                      AND attributes ->> 'kind' = %s AND attributes ->> 'search' = 'true'
+                      AND NOT attributes ? 'unlisted'
+                      AND (attributes ->> 'expires_at')::timestamptz > now()
+                    ORDER BY updated_at DESC LIMIT 45000""", (seo.BUSINESS,))
+            rows = await cur.fetchall()
+    except psycopg.Error:
+        rows = []
+    urls = [f"<url><loc>{xml_escape(seo.base() + '/')}</loc></url>"]
+    for r in rows:
+        if not seo.indexable(r["attributes"]):
+            continue
+        urls.append(f"<url><loc>{xml_escape(seo.url_for(r['id'], r['name'], r['attributes']))}</loc>"
+                    f"<lastmod>{r['updated_at'].date().isoformat()}</lastmod></url>")
+    body = ('<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' + "".join(urls) + "</urlset>")
+    return Response(body, media_type="application/xml", headers={"Cache-Control": "public, max-age=900"})
 
 
 # --- Magic link (saglayici yuzu) ---------------------------------------------

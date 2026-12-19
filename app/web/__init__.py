@@ -10,9 +10,10 @@ import re
 from pathlib import Path
 
 from fastapi import APIRouter
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
+from app import seo
 from app.version import RUNNING_COMMIT
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -59,16 +60,75 @@ def _meta_tags(meta: dict) -> str:
     return "\n".join(tags)
 
 
-def page(name: str, extra: dict | None = None, meta: dict | None = None) -> HTMLResponse:
+def page(name: str, extra: dict | None = None, meta: dict | None = None, *, robots: str = "noindex",
+         head: str = "", body: str = "", status: int = 200) -> HTMLResponse:
     """Sayfadaki JS/CSS adreslerine surum eklenir (?v=commit): guncellemeden sonra tarayici eski dosyayi kullanmaz.
-    meta verilirse (yalniz index.html) baslik ve Open Graph etiketleri sayfaya sunucuda yazilir."""
+    meta verilirse (yalniz index.html) baslik ve Open Graph etiketleri sayfaya sunucuda yazilir.
+    robots: varsayilan noindex; yalniz ana sayfa ve sahibinin onay verdigi isletme sayfasi dizine acilir (Anayasa 13.13).
+    head/body: sunucuda kurulmus, kacislanmis ek HTML (JSON-LD, sayfanin duz metin hali)."""
     doc = _ASSET.sub(rf'\1?v={RUNNING_COMMIT}"', (STATIC_DIR / name).read_text(encoding="utf-8"))
+    doc = doc.replace('<meta name="robots" content="noindex">', f'<meta name="robots" content="{html.escape(robots)}">', 1)
     if meta is not None:
         m = {**DEFAULT_META, **meta}
         title = m["title"] if m["title"] == SITE else f"{m['title']} · {SITE}"
         doc = doc.replace(f"<title>{SITE}</title>",
-                          f"<title>{html.escape(title)}</title>\n{_meta_tags(m)}", 1)
-    return HTMLResponse(doc, headers={**PAGE_HEADERS, **(extra or {})})
+                          f"<title>{html.escape(title)}</title>\n{_meta_tags(m)}" + (f"\n{head}" if head else ""), 1)
+    if body:
+        doc = doc.replace(_SSR_MARK, body, 1)
+    hdr = {**PAGE_HEADERS, **(extra or {})}
+    if robots.startswith("noindex"):
+        hdr.setdefault("X-Robots-Tag", "noindex")
+    return HTMLResponse(doc, status_code=status, headers=hdr)
+
+
+_SSR_MARK = "<!--ssr-->"
+
+
+def _e(v: object) -> str:
+    return html.escape(str(v), quote=True)
+
+
+def _offer_line(o: dict) -> str:
+    bits = [f"{o['minutes']} dk" if o.get("minutes") else None,
+            f"{o['price_try']} TL" + (f" / {o['unit']}" if o.get("unit") else "") if o.get("price_try") is not None else None]
+    tail = " · ".join(b for b in bits if b)
+    vs = ", ".join(v["name"] for v in o.get("variants") or [] if v.get("name"))
+    return _e(o.get("name", "")) + (f" <small>{_e(tail)}</small>" if tail else "") + (f" <small>({_e(vs)})</small>" if vs else "")
+
+
+def render_ssr(screen: dict) -> str:
+    """Kayit ekraninin duz HTML hali: arama motorlari ve JS calistirmayan onizleyiciler icin. Tarayicidaki
+    betik sayfayi kurunca bu bolumu kaldirir. Tum metin kacislanir (dis icerik veridir); yalniz site ici baglanti."""
+    out: list[str] = []
+    for b in [*(screen.get("head") or []), *(screen.get("blocks") or [])]:
+        t = b.get("type")
+        if t == "header":
+            out.append(f"<h1>{_e(b['text'])}</h1>")
+            if b.get("subtitle"):
+                out.append(f"<p class=\"muted\">{_e(b['subtitle'])}</p>")
+        elif t == "rating":
+            out.append(f"<p>Puan: {_e(round(float(b['avg']), 1))} / 5 ({_e(b['count'])} doğrulanmış yorum)</p>")
+        elif t in ("text", "notice"):
+            out.append(f"<p>{_e(b['text'])}</p>")
+        elif t == "offerings" and b.get("items"):
+            out.append("<h2>Sunulanlar</h2><ul>" + "".join(f"<li>{_offer_line(o)}</li>" for o in b["items"]) + "</ul>")
+        elif t == "facts" and b.get("rows"):
+            out.append("<dl>" + "".join(f"<dt>{_e(r['k'])}</dt><dd>{_e(r['v'])}</dd>" for r in b["rows"]) + "</dl>")
+        elif t == "reviews":
+            items = (b.get("data") or {}).get("items") or []
+            if items:
+                out.append("<h2>Yorumlar</h2><ul>" + "".join(
+                    f"<li>{_e(r.get('rating'))}/5" + (f" · {_e(r['note'])}" if r.get("note") else "") + "</li>"
+                    for r in items) + "</ul>")
+        elif t == "links" and b.get("items"):
+            out.append(f"<h2>{_e(b.get('title') or 'Bağlantılar')}</h2><ul>" + "".join(
+                f"<li><a href=\"{_e(i['href'])}\">{_e(i['label'])}</a></li>" for i in b["items"]
+                if str(i.get("href", "")).startswith("/")) + "</ul>")
+        elif t in ("booking", "order", "rental", "message") and b.get("title"):
+            out.append(f"<h2>{_e(b['title'])}</h2>")
+    if not out:
+        return ""
+    return '<article id="ssr" class="ssr">' + "".join(out) + "</article>"
 
 
 def wants_html(accept: str | None) -> bool:
@@ -78,9 +138,37 @@ def wants_html(accept: str | None) -> bool:
 
 
 @router.get("/", include_in_schema=False)
-@router.get("/panelim", include_in_schema=False)
 async def index() -> HTMLResponse:
+    return page("index.html", meta={"url": seo.base() + "/"}, robots="index, follow")
+
+
+@router.get("/panelim", include_in_schema=False)
+async def panel_page() -> HTMLResponse:
     return page("index.html", meta={})
+
+
+ROBOTS_TXT = """User-agent: *
+Allow: /$
+Allow: /is/
+Allow: /static/
+Disallow: /v1/
+Disallow: /q/
+Disallow: /davet/
+Disallow: /ekip/
+Disallow: /panelim
+Disallow: /musteriler
+Disallow: /stok
+Disallow: /izinler
+Disallow: /yonetim
+Disallow: /a2a
+
+Sitemap: {base}/sitemap.xml
+"""
+
+
+@router.get("/robots.txt", include_in_schema=False)
+async def robots_txt() -> PlainTextResponse:
+    return PlainTextResponse(ROBOTS_TXT.format(base=seo.base()), headers={"Cache-Control": "public, max-age=3600"})
 
 
 @router.get("/musteriler", include_in_schema=False)

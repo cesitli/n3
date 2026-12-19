@@ -29,7 +29,7 @@ from psycopg import AsyncConnection, errors
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app import modules
+from app import modules, seo
 from app.agent.flow import FlowError
 from app.agent.orders import DELIVERY_LABELS
 from app.agent.roles import display, resolve_role
@@ -312,6 +312,8 @@ class Setup(_M):
     resources: Annotated[list[Resource], Field(max_length=20)] = []   # ekip/kaynak (randevuda secilebilir)
     delivery: Annotated[list[Delivery], Field(max_length=3)] = []      # siparis: teslim sekilleri
     place: Place
+    # Arama motorlarinda gorunsun mu (Anayasa 13.13): yayinla adiminda ayri satir, isaretli gelir; ozel nitelikli rolde yok sayilir
+    search: bool = True
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, populate_by_name=True)
 
     @field_validator("business_name")
@@ -453,7 +455,7 @@ class Setup(_M):
             **({"intro": self.intro} if self.intro else {}),
             "days": self.days, "open": self.open, "close": self.close, "step": self.step,
             "capacity": len(self.resources) if self.resources else self.capacity,
-            "horizon_days": self.horizon_days, "min_notice": self.min_notice,
+            "horizon_days": self.horizon_days, "min_notice": self.min_notice, "search": self.search,
         }
         if self.delivery:
             out["delivery"] = [d.model_dump(exclude_none=True) for d in self.delivery]
@@ -786,7 +788,7 @@ async def owner_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> 
         "catalog": page_types(bt, role=is_role), "days": DAY_NAMES, "minutes": list(MINUTES),
         "units": list(UNITS),
         "published": live is not None,
-        "url": share_url(live["id"]) if live else None,
+        "url": seo.url_for(live["id"], (live["attributes"] or {}).get("title"), live["attributes"]) if live else None,
         "listing_id": str(live["id"]) if live else None,
         "until": (live["attributes"] or {}).get("expires_at") if live else None,
         "terms_needed": not terms_ok, "terms": TERMS,
@@ -845,12 +847,17 @@ async def save(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, setup: Se
                                    (Jsonb(stamp), r["role_edge_id"], owner_id))
             await _event(conn, owner_id, intent_id, "booking_terms_accepted", {"version": TERMS_VERSION})
         attrs = _listing_attrs(setup, r, live)
+        was = ((live or {}).get("attributes") or {}).get("search") is True
+        if attrs["search"] != was:
+            await _event(conn, owner_id, intent_id, "search_consent", {"on": attrs["search"]})
         if live:
             await conn.execute(
                 "UPDATE core.nodes SET name = %s, attributes = %s, city = %s, district = %s WHERE id = %s AND owner_id = %s",
                 (setup.business_name, Jsonb(attrs), setup.place.city, setup.place.district, live["id"], owner_id))
             lid = live["id"]
-            from app.stock import note_edit   # formdan elle degisen stok harekete yazilir (020)
+            from app.stock import (
+                note_edit,  # formdan elle degisen stok harekete yazilir (020)
+            )
 
             await note_edit(conn, lid, ((live["attributes"] or {}).get("order") or {}).get("items"))
         else:
@@ -866,7 +873,7 @@ async def save(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, setup: Se
             (datetime.fromisoformat(attrs["expires_at"]), intent_id))
         await _event(conn, owner_id, intent_id, "booking_page_published",
                      {"listing_id": str(lid), "services": len(setup.services)})
-        out.update({"published": True, "url": share_url(lid), "listing_id": str(lid)})
+        out.update({"published": True, "url": seo.url_for(lid, setup.business_name, attrs), "listing_id": str(lid)})
         if setup.business_type != OTHER_TYPE:
             await use_type(conn, setup.business_type)   # farkli isletmeler kullandikca ortak listeye gecer
     await conn.execute(
@@ -910,6 +917,8 @@ def _listing_attrs(setup: Setup, r: dict, live: dict | None) -> dict:
         "capabilities": setup.capabilities, "role_ref": role_ref(r["role_edge_id"]),
         **({"intro": setup.intro} if setup.intro else {}),
         **({"unlisted": True} if r["role_sensitive"] else {}),
+        # arama motoru onayi (13.13): yalniz sahibinin acik secimi; ozel nitelikli rolde hicbir zaman
+        "search": bool(setup.search) and not r["role_sensitive"],
         # Saatler yalniz randevu aciksa sayfada gorunur (mesaj/istek sayfasinda calisma saati sorulmaz)
         **({"hours": {"days": setup.days, "open": setup.open, "close": setup.close,
                       **({"break": {"from": setup.break_.from_, "to": setup.break_.to}} if setup.break_ else {})}}
