@@ -495,7 +495,8 @@ async def test_fallback_card_is_replaced_when_model_returns(client):
     intent_id, old = r.json()["intent_id"], r.json()["card"]
     assert old["provenance"]["source"] == "fallback"
 
-    assert old["prefill"] == {"category": "get_service"}  # model yokken bile on secim mesajdan
+    # model yokken bile acik istegin yolu ucuz katmanda bulunur: kategori sorulmaz
+    assert [c["id"] for c in old["components"]] == ["when", "detail"]
 
     llm.set_provider(Back())
     d = (await cl.get(f"/v1/jobs/{intent_id}")).json()

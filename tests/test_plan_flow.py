@@ -325,8 +325,17 @@ async def test_daily_model_limit_degrades_instead_of_blocking(client, monkeypatc
         # hak doldu: hata yok, sohbet modelsiz surer ve acikca bildirilir
         r = await cl.post("/v1/chat", json={"message": "Merhaba", "talk": 1})
         assert r.status_code == 200 and "hakkın doldu" in r.json()["notice"] and r.json()["reply"]
-        r = (await cl.post("/v1/chat", json={"message": "Klimam soğutmuyor"})).json()
-        assert r["intent_id"] and r["card"] and "hakkın doldu" in r["reply"]   # is yedek kartla acilir
+        r = (await cl.post("/v1/chat", json={"message": "Evimi boyatmak istiyorum"})).json()
+        assert r["intent_id"] and "hakkın doldu" in r["reply"] and "Tam anlayamadım" not in r["reply"]
+        # acik istek modelsiz de dogru yola gider: kategori yeniden sorulmaz, zaman sorulur, sonra yer
+        assert [c["id"] for c in r["card"]["components"]] == ["when", "detail"]
+        assert (await cl.get(f"/v1/jobs/{r['intent_id']}")).json()["route"] == "get_service"
+        nxt = await cl.post("/v1/cards/answer", json={"card_id": r["card"]["card_id"], "action": "submit",
+                                                      "answers": {"when": {"value": "this_week"}}})
+        assert nxt.status_code == 200 and nxt.json()["card"]["components"][0]["type"] == "location"
+        # gercekten belirsizse kategori sorulur
+        r = (await cl.post("/v1/chat", json={"message": "Casio saat"})).json()
+        assert r["card"]["components"][0]["id"] == "category"
         assert (await cl.get("/v1/me")).json()["usage"]["limit"] == 1
         # sinirsiz hesap (.env): ayni kullanici devam eder, panelde sinir 0 (sinirsiz)
         with psycopg.connect(ADMIN, autocommit=True) as conn:
