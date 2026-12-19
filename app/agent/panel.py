@@ -184,6 +184,12 @@ async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
                 out["account"] = await auth.account(conn, owner_id)
         except pg_errors.UndefinedTable:
             pass
+        # Bilgilerim (029): ad soyad, e-posta, il/ilce, adres ve fatura ozeti; kayitta istenen eksikler
+        from app import profile
+        vals = await profile.values(conn, owner_id)
+        out["profile"] = {"name": vals.get("name"), "email": vals.get("email"), "city": vals.get("city"),
+                          "district": vals.get("district"), "addresses": len(vals.get("addresses") or []),
+                          "billing": (vals.get("billing") or {}).get("type")}
     # Platform yoneticisi: yonetim kisayolu ve bekleyenler (017; yonetici degilse hic gorunmez)
     from app import admin
 

@@ -736,7 +736,8 @@
       try {
         const r = await api("POST", "/v1/phone/start", { phone: phone.value.trim() }, true);
         codeStep(d, r, true, (v) => {
-          if (v.status === "linked") return v.needs_password ? passwordStep(d, { skip: true }, () => d.close(true)) : d.close(true);
+          const fin = () => signupRest(d, () => d.close(true));
+          if (v.status === "linked") return v.needs_password ? passwordStep(d, { skip: true }, fin) : fin();
           askSwitch();
         }, askPhone);
       } catch (e) { d.err(e.message); }
@@ -749,7 +750,7 @@
         yes.disabled = true;
         try {
           const r = await api("POST", "/v1/phone/switch", { merge: carry.checked }, true);
-          const done = () => { d.close(true); location.reload(); };  // başka hesap: ekran o hesabın işleriyle açılır
+          const done = () => signupRest(d, () => { d.close(true); location.reload(); });  // başka hesap: ekran o hesabın işleriyle açılır
           passwordStep(d, { skip: !r.needs_password, text: r.needs_password ? null
             : "Şifreni unuttuysan şimdi yenisini belirleyebilirsin (15 dakika içinde, eski şifre sorulmaz)." }, done);
         } catch (e) { d.err(e.message); yes.disabled = false; }
@@ -829,6 +830,108 @@
     ].filter(Boolean));
   }
   BLOCKS_EXTRA.account = accountBox;
+
+  /* Bilgilerim: ad soyad, e-posta, il/ilçe, adresler, fatura. Bir kez girilen sonraki işlemlerde hazır gelir.
+   * Hangi bilginin ne zaman istendiği sunucudaki tanımdan gelir (029); burada yalnız form var. */
+  const BILLING_TR = { bireysel: "Bireysel fatura", kurumsal: "Kurumsal fatura" };
+  function profileBox(b) {
+    const v = b.data || {};
+    const row = (k, t) => el("li", {}, [el("span", { class: "muted small", text: k + ": " }), el("span", { class: "small", text: t || "—" })]);
+    return section(b.title || "Bilgilerim", [
+      v.name ? null : el("p", { class: "small", text: "Adını yaz; randevu ve tekliflerde her seferinde sorulmasın." }),
+      el("ul", { class: "flist" }, [row("Ad soyad", v.name), row("E-posta", v.email),
+        row("İl / ilçe", [v.city, v.district].filter(Boolean).join(" / ")),
+        row("Adresler", v.addresses ? `${v.addresses} kayıtlı` : null), row("Fatura", BILLING_TR[v.billing])]),
+      el("p", { class: "muted small", text: "Yalnız sen görürsün. Adresin ve fatura bilgin yalnız ilgili işlemde, onayınla karşı tarafa gider." }),
+      el("div", { class: "actions" }, [el("button", { type: "button", class: "btn" + (v.name ? "" : " primary"), text: "Düzenle",
+        onclick: async () => { if (await editProfile()) loadPanel(); } })]),
+    ].filter(Boolean));
+  }
+  BLOCKS_EXTRA.profile = profileBox;
+
+  /* only: yalnız bu alanlar (ör. kayıtta ["name", "city"]); yoksa hepsi. */
+  async function editProfile(only, d0) {
+    let r;
+    try { r = await api("GET", "/v1/me/profile"); } catch (e) { return false; }
+    const v = r.values || {};
+    const want = (k) => !only || only.includes(k);
+    const d = d0 || dialog("Bilgilerim");
+    const name = el("input", { type: "text", maxlength: 80, placeholder: "Ad soyad", "aria-label": "Ad soyad", autocomplete: "name", value: v.name || "" });
+    const email = el("input", { type: "email", maxlength: 120, placeholder: "E-posta (isteğe bağlı)", "aria-label": "E-posta", autocomplete: "email", value: v.email || "" });
+    const pf = placeFields({ city: v.city, district: v.district }, { label: "İl / ilçe" });
+    const addrs = (v.addresses || []).slice();
+    const addrBox = el("div", { class: "iform" });
+    const paintAddr = () => addrBox.replaceChildren(...addrs.map((a, i) => el("div", { class: "plink" }, [
+      el("span", { class: "small", text: [a.label, a.line, [a.district, a.city].filter(Boolean).join(" / ")].filter(Boolean).join(" · ") }),
+      el("button", { type: "button", class: "chip esc", text: "Sil", onclick: () => { addrs.splice(i, 1); paintAddr(); } })])),
+      ...(addrs.length < 5 ? [el("button", { type: "button", class: "link-btn", text: "+ Adres ekle", onclick: () => addAddr() })] : []));
+    const addAddr = () => {
+      const lab = el("input", { type: "text", maxlength: 40, placeholder: "Ad (ör. Ev, İş)", "aria-label": "Adres adı" });
+      const line = el("input", { type: "text", maxlength: 300, placeholder: "Açık adres", "aria-label": "Açık adres", autocomplete: "street-address" });
+      const ap = placeFields(null, { label: "Adres", requireDistrict: true });
+      const ok = el("button", { type: "button", class: "btn", text: "Ekle", onclick: () => {
+        const p = ap.get();
+        if (!line.value.trim() || !p.city) return d.err("Açık adres ve il gerekli.");
+        addrs.push({ label: lab.value.trim() || null, line: line.value.trim(), city: p.city, district: p.district || null });
+        d.clear(); paintAddr();
+      } });
+      addrBox.replaceChildren(lab, line, ...ap.nodes, ok);
+    };
+    paintAddr();
+    const bType = el("select", { "aria-label": "Fatura türü" }, [el("option", { value: "", text: "Fatura bilgisi yok" }),
+      el("option", { value: "bireysel", text: "Bireysel" }), el("option", { value: "kurumsal", text: "Kurumsal (şirket)" })]);
+    const bi = v.billing || {};
+    bType.value = bi.type || "";
+    const bName = el("input", { type: "text", maxlength: 80, placeholder: "Faturadaki ad soyad", "aria-label": "Faturadaki ad soyad", value: bi.name || "" });
+    const bCo = el("input", { type: "text", maxlength: 160, placeholder: "Şirket unvanı", "aria-label": "Şirket unvanı", value: bi.company || "" });
+    const bOff = el("input", { type: "text", maxlength: 60, placeholder: "Vergi dairesi", "aria-label": "Vergi dairesi", value: bi.tax_office || "" });
+    const bNo = el("input", { type: "text", inputmode: "numeric", maxlength: 10, placeholder: "Vergi no (10 hane)", "aria-label": "Vergi no", value: bi.tax_no || "" });
+    const bBox = el("div", { class: "iform" });
+    const paintB = () => bBox.replaceChildren(...(bType.value === "bireysel" ? [bName] : bType.value === "kurumsal" ? [bCo, bOff, bNo] : []));
+    bType.addEventListener("change", paintB); paintB();
+    const save = el("button", { type: "button", class: "btn primary", text: "Kaydet" });
+    save.addEventListener("click", async () => {
+      const body = {};
+      if (want("name")) { if (!name.value.trim()) return d.err("Adını ve soyadını yaz."); body.name = name.value.trim(); }
+      if (want("email")) body.email = email.value.trim();
+      if (want("city")) { const p = pf.get(); body.city = p.city || ""; body.district = p.district || ""; }
+      if (want("addresses")) body.addresses = addrs;
+      if (want("billing")) body.billing = !bType.value ? null : bType.value === "bireysel" ? { type: "bireysel", name: bName.value.trim() }
+        : { type: "kurumsal", company: bCo.value.trim(), tax_office: bOff.value.trim(), tax_no: bNo.value.trim() };
+      save.disabled = true;
+      try { await api("POST", "/v1/me/profile", body, true); nameCache = null; d.close(true); }
+      catch (e) { d.err(e.message); save.disabled = false; }
+    });
+    const lab = (t) => el("b", { class: "small", text: t });
+    d.body.replaceChildren(...[
+      want("name") ? [lab("Ad soyad"), name] : [],
+      want("city") ? [lab("İl / ilçe (isteğe bağlı; yakınındaki iş ve kişilerle eşleşmek için)"), ...pf.nodes] : [],
+      want("email") ? [lab("E-posta"), email] : [],
+      want("addresses") ? [lab("Teslimat adresleri"), addrBox] : [],
+      want("billing") ? [lab("Fatura bilgisi"), bType, bBox] : [],
+      [save]].flat());
+    d.clear();
+    (want("name") ? name : save).focus();
+    return d.done;
+  }
+
+  /* Kayıtlı ad (Bilgilerim). Misafirde boş; formları önceden doldurmak için. */
+  let nameCache = null;
+  function myName() {
+    if (!nameCache) nameCache = api("GET", "/v1/me/profile", null, true).then((r) => (r.values || {}).name || "").catch(() => "");
+    return nameCache;
+  }
+
+  /* Kayıttan hemen sonra: kayıt setinde eksik olan (ad soyad, il/ilçe) aynı pencerede istenir. */
+  async function signupRest(d, onDone) {
+    let m;
+    try { m = await api("GET", "/v1/me/requirements/signup", null, true); } catch (_) { return onDone(); }
+    const keys = (m.ask || []).map((x) => x.key).filter((k) => k !== "phone" && k !== "password");
+    if (!keys.includes("name")) return onDone();
+    const only = keys.includes("city") || keys.includes("district") ? ["name", "city"] : ["name"];
+    await editProfile(only, d);   // kaydedince ya da vazgeçince pencereyi kendisi kapatır
+    onDone();
+  }
 
   /* Cihazlarım: hesabın açık olduğu her cihaz; tek tek ya da hepsinden (bu cihaz hariç) çıkış. */
   function deviceList() {
@@ -3414,6 +3517,7 @@
 
     const summary = el("b", { class: "small" });
     const nm = el("input", { type: "text", maxlength: 60, placeholder: "Adın", "aria-label": "Adın", autocomplete: "given-name" });
+    myName().then((n) => { if (n && !nm.value) nm.value = n; });   // Bilgilerim'den hazır gelir
     const phone = el("input", { type: "tel", maxlength: 24, placeholder: "05xx xxx xx xx", "aria-label": "Telefonun", autocomplete: "tel" });
     const note = el("input", { type: "text", maxlength: 280, placeholder: "Not (isteğe bağlı)", "aria-label": "Not" });
     const ok = el("input", { type: "checkbox" });
@@ -3488,6 +3592,7 @@
     const items = chips(R.items.map((i) => ({ id: i.name, label: i.name + (i.price_try != null ? ` · ${TL.format(i.price_try)} TL / gün` : "") })), false,
       item, null, () => { item = items.get(); if (item) load(); else { days = []; daysBox.replaceChildren(); help.textContent = ""; formBox.hidden = true; } });
     const nm = el("input", { type: "text", maxlength: 60, placeholder: "Adın", "aria-label": "Adın", autocomplete: "given-name" });
+    myName().then((n) => { if (n && !nm.value) nm.value = n; });   // Bilgilerim'den hazır gelir
     const phone = el("input", { type: "tel", maxlength: 24, placeholder: "05xx xxx xx xx", "aria-label": "Telefonun", autocomplete: "tel" });
     const note = el("input", { type: "text", maxlength: 280, placeholder: "Not (isteğe bağlı)", "aria-label": "Not" });
     const ok = el("input", { type: "checkbox" });
@@ -3547,6 +3652,7 @@
       kind = dlv.get() || kind; paintTotal();
     });
     const nm = el("input", { type: "text", maxlength: 60, placeholder: "Adın", "aria-label": "Adın", autocomplete: "given-name" });
+    myName().then((n) => { if (n && !nm.value) nm.value = n; });   // Bilgilerim'den hazır gelir
     const phone = el("input", { type: "tel", maxlength: 24, placeholder: "05xx xxx xx xx", "aria-label": "Telefonun", autocomplete: "tel" });
     const note = el("input", { type: "text", maxlength: 280, placeholder: "Not (isteğe bağlı; açık adres yazma)", "aria-label": "Not" });
     const ok = el("input", { type: "checkbox" });

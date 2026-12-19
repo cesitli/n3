@@ -58,6 +58,7 @@ Durum: şema PG18.7 + pgvector üzerinde 8/8 duman testi geçti. Dilim 1 API isk
 | `POST /v1/phone/verify` | `{"code": "123456"}` → `status: linked` (hesap doğrulandı, oturum 180 gün) veya `exists` (numara başka hesapta) |
 | `POST /v1/session/login` · `/logout` · `/logout-others` | Numara + şifre (`remember`), iki aşamalıda `status: code` sonra `/v1/phone/verify`; çıkış önceki misafir oturumuna döner |
 | `POST /v1/me/password` · `/v1/me/two-factor`, `GET /v1/me/devices`, `POST /v1/me/devices/{id}/logout` | Şifre belirle/değiştir, iki aşamalı giriş, cihazlarım |
+| `GET`/`POST /v1/me/profile`, `GET /v1/me/requirements/{key}` | Bilgilerim (ad soyad, e-posta, il/ilçe, adresler, fatura); bir adımın (signup, order, payout…) eksik alanları |
 | `POST /v1/phone/switch` | `exists` sonrası kullanıcı onayıyla o hesaba geçer. `{"merge": true}` (varsayılan) bu tarayıcıdaki misafir işlerini (talepler, geçmiş, hafıza, teklif bağlantıları, randevular) o hesaba taşır |
 | `POST /v1/chat` | `{"message": "...", "intent_id": null}` → `{reply, card, suggestions, intent_id}`. Süren talebin `intent_id`'si verilirse mesaj o talebe ek bilgi olur. |
 | `POST /v1/cards/answer` | Kart cevabı → `{reply, card}`: sonraki soru, özet, sonra kişi seçimi |
@@ -283,6 +284,19 @@ Başkasının cihazında: "Beni hatırla" işaretsizse oturum 1 gün sürer ve t
 o tarayıcıdaki misafir oturumu saklanır ve **çıkışta geri gelir** (cihaz sahibinin işleri hesaba karışmaz).
 Panelim > Giriş ve güvenlik: şifre, iki aşama, çıkış ve **Cihazlarım** (her oturum; kaba cihaz adı, son kullanım,
 tek tek ya da hepsinden çıkış). Tam tarayıcı kimliği ve IP saklanmaz.
+
+**Hesap bilgileri, aşamalı (029).** Hangi bilginin ne zaman istendiği kodda değil veridedir:
+`db/seed/profile_fields.json` alan sözlüğünü (`profile_field`) ve gereksinimleri (`requirement`) tanımlar; 029
+bunları platform düğümü olarak yükler (tekrar çalıştırmak günceller). Gereksinim `applies_to` ile eşleşir
+(`{"stage":"signup"}`, `{"action":"order"}`, `{"role":"*"}`, meslek/sektör anahtarları); hiçbir rol ya da meslek
+koda yazılmaz. Kayıtta: doğrulanmış telefon, şifre, ad soyad (il/ilçe isteğe bağlı). İlk alışveriş/hizmette
+adres, fatura, e-posta istenir, saklanır ve sonra hazır gelir. Ödeme kartını ödeme kuruluşu saklar. Satıcıdan
+ilk ödeme öncesi istenecek TC/vergi no, IBAN, belgeler (`store: vault`) tanımlıdır ama ödeme sistemi ve şifreli
+saklama gelene kadar **kaydedilmez**. Puan, yorum, üyelik tarihi sistemce üretilir.
+```bash
+sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/029_profile_fields.sql   # repo dizininden
+sudo systemctl restart n3
+```
 
 ### Yapay zekâ gerçekten çalışıyor mu?
 
