@@ -1,0 +1,30 @@
+{
+  "_aciklama": "Sohbetle gezinme sozlugu (Sozlesmeler 1.9). Kullanici 'islerim', 'hesabim' gibi bir yerini sorunca ilgili bloklar sohbetin icine konur. Kisa ve acik istek kural katmaninda (words) eslesir, model cagrilmaz; belirsizse model listeden 'git' secer. Yeni hedef yalniz buraya eklenir. source: panel (Panelim ekranindan sekme ya da blok), jobs (isler; filter: supply | planning, archived), page (site ici sayfa; needs: paneldeki modul). words: kucuk harf, Turkce; sonuna en cok 3 harflik ek gelebilir (islerime, ilanlarimi).",
+  "filler": ["benim", "bana", "goster", "göster", "gösterir", "misin", "mısın", "ac", "aç", "bak", "nerede", "nerde", "listele", "git", "hani", "tum", "tüm", "butun", "bütün", "lutfen", "lütfen", "sayfasi", "sayfası", "sayfam", "ekrani", "ekranı", "neler", "ne", "durumu", "var", "mi", "mı"],
+  "destinations": [
+    {"key": "isler", "label": "İşlerim", "words": ["işlerim", "işler", "süren işlerim", "taleplerim"], "source": "jobs",
+     "empty": "Şu an süren bir işin yok."},
+    {"key": "ilanlar", "label": "İlanlarım", "words": ["ilanlarım", "ilanlar", "ilanım"], "source": "jobs", "filter": "supply",
+     "empty": "Şu an yayında ya da hazırlanan bir ilanın yok."},
+    {"key": "planlar", "label": "Planlarım", "words": ["planlarım", "planlar", "buluşmalarım"], "source": "jobs", "filter": "planning",
+     "empty": "Şu an süren bir planın yok."},
+    {"key": "arsiv", "label": "Arşiv", "words": ["arşiv", "arşivim", "eski işlerim"], "source": "jobs", "archived": true,
+     "empty": "Arşivde iş yok."},
+    {"key": "roller", "label": "Rollerim", "words": ["rollerim", "roller", "rolüm"], "source": "panel", "tab": "rollerim"},
+    {"key": "hesap", "label": "Hesabım", "words": ["hesabım", "hesap", "bilgilerim", "profilim", "güvenlik", "şifrem", "giriş ayarlarım"],
+     "source": "panel", "tab": "bilgilerim"},
+    {"key": "hatirladiklarim", "label": "Hatırladıklarım ve sohbetlerim", "words": ["hatırladıkların", "hatırladıklarım", "sohbetlerim", "verilerim", "hafıza"],
+     "source": "panel", "tab": "hatirladiklarim"},
+    {"key": "kullanim", "label": "Kullanım", "words": ["kullanımım", "kullanım", "kotam"], "source": "panel", "tab": "kullanim"},
+    {"key": "randevularim", "label": "Randevularım", "words": ["randevularım", "randevum"], "source": "panel", "blocks": ["my_bookings"]},
+    {"key": "siparislerim", "label": "Siparişlerim", "words": ["siparişlerim", "siparişim"], "source": "panel", "blocks": ["my_orders"]},
+    {"key": "isletmeler", "label": "Çalıştığın işletmeler", "words": ["işletmelerim", "çalıştığım işletmeler", "ekibim"], "source": "panel", "blocks": ["workspaces"]},
+    {"key": "panel", "label": "Panelim", "words": ["panelim", "panel", "ayarlarım", "ayarlar"], "source": "page", "href": "/panelim"},
+    {"key": "stok", "label": "Stok ve tedarik", "words": ["stok", "stoğum", "stoklarım", "tedarikçilerim"], "source": "page", "href": "/stok", "needs": "stock"},
+    {"key": "musteriler", "label": "Müşteri defteri", "words": ["müşterilerim", "müşteri defteri", "müşteriler"], "source": "page", "href": "/musteriler", "needs": "crm"},
+    {"key": "izinler", "label": "İzin ve çalışma planı", "words": ["izinler", "izinlerim", "çalışma planı", "vardiyalar"], "source": "page", "href": "/izinler", "needs": "hrm"},
+    {"key": "defter", "label": "Gelir-gider defteri", "words": ["gelir gider", "defterim", "kasam", "gelir-gider"], "source": "page", "href": "/gelir-gider", "needs": "cashbook"},
+    {"key": "is_emirleri", "label": "İş emirleri", "words": ["iş emirleri", "iş emirlerim"], "source": "page", "href": "/is-emirleri", "needs": "workorders"},
+    {"key": "paketler", "label": "Abonelik ve paketler", "words": ["paketler", "paketlerim", "abonelikler"], "source": "page", "href": "/paketler", "needs": "packages"}
+  ]
+}

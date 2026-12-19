@@ -276,6 +276,44 @@ async def test_greeting_refusal_and_resume_are_answered_by_the_model(client):  #
     assert r["resume"]["intent_id"] == job["intent_id"] and r["resume"]["go"] is True
 
 
+def test_navigation_words_match_only_short_clear_requests():
+    from app.agent import navigate
+    for t, key in (("işlerim", "isler"), ("İşlerimi göster", "isler"), ("ilanlarıma bak", "ilanlar"),
+                   ("Hesabım", "hesap"), ("rollerim neler", "roller"), ("şifrem", "hesap")):
+        assert (navigate.match(t) or {}).get("key") == key, t
+    for t in ("bal stoğum bitti", "Bekleyen randevularım", "Arabamı satmak istiyorum", "merhaba"):
+        assert navigate.match(t) is None, t
+    assert {d["key"] for d in navigate.destinations()} >= {"isler", "ilanlar", "roller", "hesap"}
+
+
+@pytest.mark.skipif(not ADMIN, reason="N3_TEST_ADMIN_URL tanimli degil")
+async def test_chat_works_as_navigation(client):  # noqa: F811
+    cl = await _guest(client)
+    job = (await cl.post("/v1/chat", json={"message": "Bu akşam iş yemeği"})).json()
+    with psycopg.connect(ADMIN, autocommit=True) as conn:
+        def calls() -> int:
+            return conn.execute("SELECT count(*) FROM core.llm_calls WHERE purpose = 'converse'").fetchone()[0]
+        before = calls()
+        # kisa ve acik istek: model cagrilmaz, isler sohbete konur
+        r = (await cl.post("/v1/chat", json={"message": "İşlerim"})).json()
+        assert calls() == before and r["intent_id"] is None and r["card"] is None
+        ids = {b["id"]: b for b in r["screen"]["blocks"]}
+        assert ids["nav_head"]["text"] == "İşlerim"
+        assert ids["nav_jobs"]["items"][0]["href"] == "/is/" + job["intent_id"]
+        # ilan yok: bos durum metni sozlukten
+        r = (await cl.post("/v1/chat", json={"message": "ilanlarım", "talk": 1})).json()
+        assert [b["type"] for b in r["screen"]["blocks"]] == ["header", "text"]
+        # hesap: Panelim'in Bilgilerim sekmesindeki bloklar sohbette
+        r = (await cl.post("/v1/chat", json={"message": "Hesabım", "talk": 2})).json()
+        assert r["screen"]["place"] == "chat" and any(b["type"] in ("profile", "account", "guest_save")
+                                                      for b in r["screen"]["blocks"])
+        assert calls() == before
+    # belirsiz istek: model listeden secer
+    r = (await cl.post("/v1/chat", json={"message": "Rollerimi görmek istiyorum"})).json()
+    assert r["intent_id"] is None and r["reply"] and any(b["type"] == "roles" for b in r["screen"]["blocks"])
+    assert len((await cl.get("/v1/jobs")).json()["jobs"]) == 1   # gezinme is acmaz
+
+
 @pytest.mark.skipif(not ADMIN, reason="N3_TEST_ADMIN_URL tanimli degil")
 async def test_giving_up_inside_a_fresh_job_closes_it(client):  # noqa: F811
     cl = await _guest(client)

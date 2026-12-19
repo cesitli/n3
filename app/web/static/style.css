@@ -831,3 +831,4 @@ a.lv-p:hover { background: var(--soft); }
 .panel-ask[hidden] { display: none; }
 .panel-ask .ask { position: static; margin: 0; }
 body.panel-only .panel-ask + .panel { padding-top: 12px; }
+.feedsum { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--muted); font-size: 14px; }

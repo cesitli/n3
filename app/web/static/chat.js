@@ -413,16 +413,16 @@
     const mine = railJobs.filter(inRole);
     const waiting = mine.filter((j) => jobState(j).cls === "you").length;
     const ready = mine.filter((j) => jobState(j).cls === "ready").length;
-    const rl = roleFilter === ALL ? "" : `“${roleName(roleFilter)}” rolünde `;
-    const parts = [mine.length ? `${rl}${mine.length} işin sürüyor` : `${rl}süren iş yok`];
-    if (waiting) parts.push(`${waiting} tanesi seni bekliyor`);
-    if (ready) parts.push(`${ready} tanesinde teklif geldi`);
+    // Sohbet cümlesi değil, durum özeti: selamlaşma ve yönlendirme modelin işi (Sözleşmeler 1.8)
+    const rl = roleFilter === ALL ? "" : `${roleName(roleFilter)} · `;
+    const parts = [mine.length ? `${rl}${mine.length} süren iş` : `${rl}süren iş yok`];
+    if (waiting) parts.push(`${waiting} seni bekliyor`);
+    if (ready) parts.push(`${ready} teklif geldi`);
     const order = { you: 0, ready: 1, run: 2, live: 3 };
     const list = mine.sort((a, b) => order[jobState(a).cls] - order[jobState(b).cls]).slice(0, 8);
     const clear = roleChipBar();
     box.replaceChildren(
-      el("div", { class: "msg ai" }, [el("span", { text: "Merhaba. " + parts.join(", ") + "." + (mine.length ? " Birine dokun, kaldığımız yerden devam edelim." : "") }),
-        clear].filter(Boolean)),
+      el("div", { class: "feedsum" }, [el("span", { text: parts.join(" · ") }), clear].filter(Boolean)),
       ...list.map((j) => {
         const st = jobState(j);
         const a = el("a", { class: "jref", href: "/is/" + j.intent_id }, [

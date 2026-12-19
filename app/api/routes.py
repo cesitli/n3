@@ -359,7 +359,8 @@ async def chat(body: ChatIn, me: Me) -> dict:
         async with owner_tx(me.owner_id) as conn:
             edge = await role_edge(conn, me.owner_id, body.role, me.role_edge_id) if body.role else None
             r = await chat_turn(conn, me.owner_id, edge or me.role_edge_id, body.message, body.intent_id,
-                                force_new=body.new, role_fixed=edge is not None, talk=body.talk)
+                                force_new=body.new, role_fixed=edge is not None, talk=body.talk,
+                                verified=me.verified)
     except BudgetExceeded as e:
         raise HTTPException(429, str(e)) from e
     return {"intent_id": str(r.intent_id) if r.intent_id else None, "card": _card(r.card),
