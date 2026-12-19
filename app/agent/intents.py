@@ -160,6 +160,8 @@ class TurnOut(BaseModel):
     devam: Annotated[int, Field(ge=1, le=20)] | None = None
     # Kullanici onerilen ya da suren isi istemiyor ("etmeyelim", "vazgectim"): is acilmaz, akis birakilir
     vazgec: bool = False
+    # Kullanici bir yerini gormek istiyor ("islerim", "hesabim"): girdideki "gidilecekler" anahtari
+    git: Annotated[str, Field(max_length=40)] | None = None
 
     @field_validator("role", "object", "action", "need")
     @classmethod
@@ -584,9 +586,20 @@ async def _chitchat(conn: AsyncConnection, owner_id: UUID, text: str, reply: str
     return ChatResult(intent_id=None, card=None, reply=reply, suggestions=(suggestions or [])[:4])
 
 
+async def _shown(conn: AsyncConnection, owner_id: UUID, text: str, reply: str | None, scr: dict,
+                 dest: dict) -> ChatResult:
+    """Gezinme: istenen yerin bloklari sohbete konur. Sohbetin parcasidir; model sonraki turda ne gosterildigini gorur."""
+    await _log_message(conn, owner_id, None, text)
+    await conn.execute(
+        """INSERT INTO core.events (owner_id, intent_id, actor_kind, channel, direction, kind, payload)
+           VALUES (%s,NULL,'agent','chat','outbound','chat_reply',%s)""",
+        (owner_id, Jsonb({"text": reply or f"[{dest['label']} gösterildi]", "nav": dest["key"]})))
+    return ChatResult(intent_id=None, card=None, reply=reply, screen=scr)
+
+
 async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None, message: str,
                     intent_id: UUID | None = None, *, force_new: bool = False,
-                    role_fixed: bool = False, talk: int = 0) -> ChatResult:
+                    role_fixed: bool = False, talk: int = 0, verified: bool = False) -> ChatResult:
     """role_fixed: kullanici sol seritte rolu acikca secti; yeni is o role acilir (model rol degistirmez) ve
     benzer yarim is yalniz o rolde aranir. talk: ekranda bu mesajdan once gorunen issiz (sohbet) mesaj sayisi."""
     s = get_settings()
@@ -638,8 +651,15 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
 
     from app.agent import (
         booking,  # dongusel ice aktarmayi onler (booking -> flow -> intents)
+        navigate,
     )
     from app.agent.jobs import list_jobs
+
+    if (dest := navigate.match(text)) is not None:
+        # Kisa ve acik gezinme istegi ("islerim", "hesabimi goster"): model cagrilmaz, bloklar sohbete konur
+        scr = await navigate.screen(conn, owner_id, role_edge_id, verified, dest)
+        if scr is not None:
+            return await _shown(conn, owner_id, text, None, scr, dest)
 
     # Isletme sahibi mi (randevu/siparis/teklif almak isteyen)? Karar modelindir; kural yalniz model yokken yedek.
     offer = booking.is_offer_booking(text)
@@ -656,6 +676,7 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
     # Selam, "devam edelim" ve ayni isi yeniden isteme dahil her mesaji model yanitlar: suren isleri gorur,
     # anmaya ya da oraya donmeye kendisi karar verir (sabit karsilama ya da yonlendirme yok).
     open_jobs = await list_jobs(conn, owner_id, limit=6)
+    mctx["gidilecekler"] = navigate.for_model()
     if open_jobs:
         mctx["acik_isler"] = [{"no": n, "baslik": j["title"], "durum": j["status"], "rol": j.get("role") or "Kişisel"}
                               for n, j in enumerate(open_jobs, 1)]
@@ -684,6 +705,13 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
     if turn is None and is_greeting(text):
         # Model yanit veremedi: selam kayitlardan kurulan yedek yanitla karsilanir (chitchat.py)
         return await _chitchat(conn, owner_id, text, None, None, talk=talk)
+
+    if turn is not None and (dest := navigate.by_key(turn.out.git)) is not None:
+        # Kullanici bir yerini gormek istiyor (model secti): bloklar sohbete konur; gosterecek bir sey yoksa
+        # modelin yaniti sohbet olarak kalir
+        scr = await navigate.screen(conn, owner_id, role_edge_id, verified, dest)
+        if scr is not None:
+            return await _shown(conn, owner_id, text, turn.out.reply, scr, dest)
 
     if turn is not None and turn.out.devam and turn.out.devam <= len(open_jobs):
         # Kullanici suren islerinden birine donmek istiyor (model secti, cekirdek listeden dogruladi)

@@ -142,6 +142,11 @@ class FakeProvider:
                 # vazgecme: is acilmaz, ayni isle ilgili soru sorulmaz
                 out = {"reply": "Tamam, açmıyorum.", "kind": "smalltalk", "ready": False, "card": None,
                        "vazgec": True, "suggestions": []}
+            elif not ctx.get("niyet") and any(w in low for w in ("görmek", "nereden", "nerede")) and \
+                    (go := next((g["key"] for g in ctx.get("gidilecekler") or []
+                                 if g["ad"].lower()[:max(4, len(g["ad"]) - 2)] in low), None)):
+                # gezinme: kullanici bir yerini gormek istiyor
+                out = {"reply": "İşte burada.", "kind": "smalltalk", "ready": False, "card": None, "git": go}
             elif not ctx.get("niyet") and jobs and "devam" in low:
                 out = {"reply": "Hemen açıyorum.", "kind": "smalltalk", "ready": False, "card": None, "devam": 1}
             elif not ctx.get("niyet") and any(w in low for w in _SAD):
