@@ -44,7 +44,7 @@ from app.agent.match import (
 from app.agent.memory import decide as decide_memory
 from app.agent.outputs import job_outputs
 from app.agent.panel import forget, panel
-from app.agent.roles import role_edge, set_role
+from app.agent.roles import occupation_choices, role_edge, set_occupation, set_role
 from app.agent.split import consent_and_create
 from app.agent.timeline import job_timeline
 from app.cards.schema import CardAnswer, CardEnvelope
@@ -501,7 +501,7 @@ async def job_match_leave(intent_id: UUID, me: Me) -> dict:
     return {"ok": True}
 
 
-# --- Is sohbeti: talep edenin odalari (036) ------------------------------------
+# --- Is sohbeti: talep edenin odalari (038) ------------------------------------
 def _room_error(e: rooms.RoomError) -> HTTPException:
     if e.warn:
         return HTTPException(e.status, {"message": str(e), "warn": e.warn})
@@ -895,6 +895,35 @@ async def role_page(key: str, me: Me) -> dict:
     except FlowError as e:
         raise _flow_error(e) from e
     return {"intent_id": str(iid)}
+
+
+@router.get("/v1/roles/{key}/occupations")
+async def role_occupations(key: str, me: Me, sector: str | None = None) -> dict:
+    """Rolun meslek kolu secenekleri: rol adindan oneriler ve sektorler; ?sector= ile o sektorun meslek kollari.
+    Model cagrisi yok; yalniz resmi sozluk (027, 037)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await occupation_choices(conn, me.owner_id, key, sector)
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from e
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+
+
+class OccupationIn(_In):
+    occupation: str | None = Field(default=None, max_length=40)
+
+
+@router.post("/v1/roles/{key}/occupation")
+async def role_occupation(key: str, body: OccupationIn, me: Me) -> dict:
+    """Rolun meslek kolunu kullanici secer ya da kaldirir (occupation: null)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await set_occupation(conn, me.owner_id, key, body.occupation)
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from e
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
 
 
 # --- Panel (kullanicinin kendi verisi) -----------------------------------------
@@ -2032,7 +2061,7 @@ async def _match_peek(token: str) -> dict | None:
 
 
 async def _room_peek(token: str) -> dict | None:
-    """Is sohbeti (036): baglantinin actigi oda. Oda acmayan baglantida None."""
+    """Is sohbeti (038): baglantinin actigi oda. Oda acmayan baglantida None."""
     if len(token) > 200:
         return None
     try:
@@ -2046,7 +2075,7 @@ async def _room_peek(token: str) -> dict | None:
 async def link_view(token: str, request: Request, response: Response):
     """Goruntuleme token'i TUKETMEZ (onizleme botlari linki harcayamaz).
     Tarayicidan acilirsa esnaf sayfasi doner; sayfa ayni adresten JSON'u ceker.
-    Donus: `room` (is sohbeti, 036), teklif verilebiliyorsa `card`, eslesme baglantisiysa `match` (035)."""
+    Donus: `room` (is sohbeti, 038), teklif verilebiliyorsa `card`, eslesme baglantisiysa `match` (035)."""
     if wants_html(request.headers.get("accept")):
         return page("esnaf.html", NO_STORE_PAGE)
     ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
@@ -2088,7 +2117,7 @@ _STEP_MSG = {
 @router.post("/q/{token}/step")
 async def link_step(token: str, body: StepIn, request: Request, response: Response) -> dict:
     """Esnaf: sirasi gelen adimi onaylar ya da (ilk adim onaylanmadan) eslesmeyi reddeder.
-    Adim baglantisi (035) ya da ayni kisinin oda baglantisi (036) olabilir."""
+    Adim baglantisi (035) ya da ayni kisinin oda baglantisi (038) olabilir."""
     ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
     if len(token) > 200:
         raise _BAD_LINK
@@ -2125,7 +2154,7 @@ async def link_submit(token: str, body: QuoteIn, request: Request, response: Res
     try:
         card = await _peek(token)
     except HTTPException:
-        # Oda baglantisindan teklif (036): kartin kendisi bu kisinin kullanilmamis teklif baglantisindan
+        # Oda baglantisindan teklif (038): kartin kendisi bu kisinin kullanilmamis teklif baglantisindan
         if len(token) > 200:
             raise
         async with anon_tx() as conn:
@@ -2156,7 +2185,7 @@ async def link_submit(token: str, body: QuoteIn, request: Request, response: Res
     return {"ok": True, "message": "Teklifiniz iletildi. Teşekkürler.", "room": await _room_peek(token)}
 
 
-# --- Is sohbeti: karsi tarafin baglantisi (036) ----------------------------------
+# --- Is sohbeti: karsi tarafin baglantisi (038) ----------------------------------
 async def _link_room_call(token: str, request: Request, fn, *args) -> dict:
     ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
     if len(token) > 200:

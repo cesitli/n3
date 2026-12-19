@@ -1,4 +1,4 @@
-"""Is sohbeti (oda): talep eden ile karsi taraf arasinda ise bagli mesajlasma (migration 036).
+"""Is sohbeti (oda): talep eden ile karsi taraf arasinda ise bagli mesajlasma (migration 038).
 
 Oda = (is, karsi tarafin dugumu). Ayrica acilmaz: karsi tarafa bir baglanti gittigi anda vardir. Odada yazi
 mesajlari, teklif karti, eslesme adimlari (035), numara paylasimi ve kapanis satirlari ayni akista durur; hepsi

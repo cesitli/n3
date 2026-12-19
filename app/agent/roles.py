@@ -44,16 +44,104 @@ def display(name: str | None, label: str | None) -> str:
 
 
 async def user_roles(conn: AsyncConnection, owner_id: UUID) -> list[dict]:
+    """Kullanicinin rolleri. Meslek kolu bagi (037) varsa `occupation` {key, label, code, sector_key,
+    sector_label}; sozlukte artik etkin olmayan baglar gorunmez (bag silinmez, liste yenilenince geri gelir)."""
     cur = await conn.execute(
         """SELECT e.id AS edge_id, e.status, r.name, r.attributes ->> 'label' AS label,
-                  coalesce((r.attributes ->> 'sensitive')::boolean, false) AS sensitive
+                  coalesce((r.attributes ->> 'sensitive')::boolean, false) AS sensitive,
+                  o.name AS occ_key, o.attributes ->> 'label' AS occ_label, o.attributes ->> 'code' AS occ_code,
+                  s.name AS sec_key, s.attributes ->> 'label' AS sec_label
              FROM core.edges e JOIN core.nodes r ON r.id = e.target_id
+             LEFT JOIN core.nodes o ON o.owner_id IS NULL AND o.kind = 'occupation' AND o.status = 'active'
+                                   AND o.name = r.attributes ->> 'occupation'
+             LEFT JOIN core.nodes s ON s.owner_id IS NULL AND s.kind = 'sector'
+                                   AND s.name = o.attributes #>> '{parents,0}'
             WHERE e.owner_id = %s AND e.source_id = %s AND e.role = 'holds_role'
               AND e.status IN ('active','proposed') AND r.kind = 'role'
             ORDER BY e.created_at""",
         (owner_id, owner_id),
     )
-    return [{**r, "label": display(r["name"], r["label"])} for r in await cur.fetchall()]
+    out = []
+    for r in await cur.fetchall():
+        occ = None
+        if r["occ_key"]:
+            occ = {"key": r["occ_key"], "label": r["occ_label"], "code": r["occ_code"],
+                   "sector_key": r["sec_key"], "sector_label": r["sec_label"]}
+        out.append({"edge_id": r["edge_id"], "status": r["status"], "name": r["name"],
+                    "label": display(r["name"], r["label"]), "sensitive": r["sensitive"], "occupation": occ})
+    return out
+
+
+def occupation_allowed(role: dict) -> bool:
+    """Meslek kolu baglanabilir mi: Kisisel ve hassas (yalniz baglantiyla acilan) roller baglanmaz."""
+    return role["name"] != PERSONAL and not role["sensitive"]
+
+
+def role_context(role: dict) -> dict:
+    """Gereksinim setleri icin baglam (029, profile.requirements_for): rol, meslek kolu, sektor."""
+    ctx = {"role": role["name"]}
+    if occ := role.get("occupation"):
+        ctx["occupation"] = occ["key"]
+        if occ.get("sector_key"):
+            ctx["sector"] = occ["sector_key"]
+    return ctx
+
+
+async def _my_role(conn: AsyncConnection, owner_id: UUID, key: str) -> dict:
+    for r in await user_roles(conn, owner_id):
+        if r["name"] == key:
+            return r
+    raise LookupError("rol bulunamadı")
+
+
+async def occupation_choices(conn: AsyncConnection, owner_id: UUID, key: str, sector: str | None = None) -> dict:
+    """Rolun meslek kolu secimi icin secenekler. Model cagrisi yok: oneriler rol adindan sozluk benzerligiyle
+    (core.occupation_suggest), tam liste sektor sektor (resmi sozluk). Kullanici secer; hicbir sey yazilmaz."""
+    role = await _my_role(conn, owner_id, key)
+    if not occupation_allowed(role):
+        raise ValueError("Bu role meslek kolu bağlanmaz.")
+    out: dict = {"key": role["name"], "label": role["label"], "occupation": role["occupation"]}
+    if sector:
+        if not re.fullmatch(r"[a-z][a-z0-9_]{1,39}", sector):
+            raise ValueError("geçersiz sektör")
+        cur = await conn.execute(
+            """SELECT o.name AS key, o.attributes ->> 'label' AS label, o.attributes ->> 'code' AS code
+                 FROM core.nodes o
+                WHERE o.owner_id IS NULL AND o.kind = 'occupation' AND o.status = 'active'
+                  AND o.attributes -> 'parents' ? %s
+                ORDER BY o.attributes ->> 'label'""",
+            (sector,),
+        )
+        out["sector"] = sector
+        out["occupations"] = await cur.fetchall()
+        return out
+    cur = await conn.execute(
+        "SELECT key, label, code, sector_key, sector_label FROM core.occupation_suggest(%s, 5)", (role["label"],))
+    out["suggestions"] = await cur.fetchall()
+    cur = await conn.execute(
+        """SELECT name AS key, attributes ->> 'label' AS label FROM core.nodes
+            WHERE owner_id IS NULL AND kind = 'sector' AND status = 'active'
+            ORDER BY attributes ->> 'code', name""")
+    out["sectors"] = await cur.fetchall()
+    return out
+
+
+async def set_occupation(conn: AsyncConnection, owner_id: UUID, key: str, occupation: str | None) -> dict:
+    """Rolun meslek kolunu kullanici secer ya da kaldirir (None). Dogrulama ve olay cekirdekte (037)."""
+    from psycopg import errors
+
+    role = await _my_role(conn, owner_id, key)
+    if not occupation_allowed(role):
+        raise ValueError("Bu role meslek kolu bağlanmaz.")
+    if occupation is not None and not re.fullmatch(r"[a-z][a-z0-9_]{1,39}", occupation):
+        raise ValueError("geçersiz meslek kolu")
+    try:
+        async with conn.transaction():
+            cur = await conn.execute("SELECT core.role_set_occupation(%s, %s) AS r", (key, occupation))
+            row = await cur.fetchone()
+    except errors.NoDataFound as e:
+        raise LookupError("meslek kolu bulunamadı") from e
+    return row["r"]
 
 
 async def role_edge(conn: AsyncConnection, owner_id: UUID, key: str, personal_edge: UUID | None) -> UUID | None:

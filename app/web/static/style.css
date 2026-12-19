@@ -911,3 +911,10 @@ body.panel-only .panel-ask + .panel { padding-top: 12px; }
 .log .room-feed { max-height: none; overflow: visible; }
 .log .room { min-height: 0; }
 .room-input { min-height: 42px; }
+/* Rolün meslek kolu (037) */
+.occ { display: grid; gap: 6px; }
+.occ-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.occ-pick { display: grid; gap: 8px; padding: 8px 10px; border: 1px dashed var(--line2, #e5e2da); border-radius: 8px; }
+.occ-pick p { margin: 0; }
+.occ-all > summary { cursor: pointer; font-size: 14px; color: var(--muted); margin-bottom: 6px; }
+.occ-list { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line2, #e5e2da); display: grid; gap: 6px; }

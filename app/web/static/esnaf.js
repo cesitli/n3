@@ -1,5 +1,5 @@
 /* Esnafın sayfası: /q/{token} tarayıcıda açılınca. Token adresin kendisindedir.
-   Bağlantı bir iş sohbeti açıyorsa (036) sayfa sohbettir: teklif kartı, adımlar ve mesajlar aynı akışta. */
+   Bağlantı bir iş sohbeti açıyorsa (038) sayfa sohbettir: teklif kartı, adımlar ve mesajlar aynı akışta. */
 (function () {
   "use strict";
   const { render, el } = window.N3Cards;

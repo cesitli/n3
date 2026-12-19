@@ -1,4 +1,4 @@
-/* İş sohbeti (036): talep eden ile karşı tarafın aynı işteki konuşması. Tek çizici, iki yüz:
+/* İş sohbeti (038): talep eden ile karşı tarafın aynı işteki konuşması. Tek çizici, iki yüz:
  *  - talep eden (oturumlu): /v1/jobs/<iş>/rooms/<oda>
  *  - karşı taraf (hesapsız, bağlantıyla): /q/<token>
  * Akışı sunucu kurar (mesaj, teklif kartı, adımlar, numara paylaşımı, kapanış); burada yalnız çizilir.

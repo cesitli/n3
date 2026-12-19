@@ -178,7 +178,7 @@ Yönetici ayrı bir roldür; kullanıcı verisini varsayılan olarak görmez (`d
 
 ## 3l. İş sohbeti (oda)
 
-Talep eden ile karşı taraf işin içinde yazışır (`db/migrations/036_rooms.sql`, `app/rooms`, `app/web/static/room.js`; Anayasa 13.14).
+Talep eden ile karşı taraf işin içinde yazışır (`db/migrations/038_rooms.sql`, `app/rooms`, `app/web/static/room.js`; Anayasa 13.14).
 
 1. Oda = (iş, karşı tarafın düğümü). Ayrıca açılmaz: karşı tarafa bağlantı (teklif, adım ya da oda bağlantısı) gittiği anda vardır. Talep eden işin odalarını `GET /v1/jobs/{id}/rooms` ile görür (son mesaj, okunmamış, teklif verdi mi, bağlantıyı açtı mı); karşı taraf aynı `/q/{token}` adresinden girer.
 2. Akış işin olaylarından kurulur: `room_msg`, bu kişinin teklifi (`quote_submitted`), eşleşme adımları (035), numara paylaşımı (`room_contact`, yalnız kendi paylaşımı görünür), kapatma (`room_blocked`) ve işin kapanışı. Sıradaki adımın onay düğmesi o anki eşleşme durumundan çizilir; karşı taraf adımı teklif bağlantısından da onaylar.

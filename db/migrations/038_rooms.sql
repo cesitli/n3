@@ -1,5 +1,5 @@
 -- =============================================================================
--- 036 — İş sohbeti (oda): talep eden ile karşı taraf arasında işe bağlı mesajlaşma.
+-- 038 — İş sohbeti (oda): talep eden ile karşı taraf arasında işe bağlı mesajlaşma.
 --
 -- Her işte, teklif istenen her karşı taraf için bir oda vardır: oda = (iş, karşı tarafın düğümü).
 -- Oda ayrıca açılmaz; karşı tarafa bir bağlantı (teklif 'submit_quote', adım 'match_step' ya da bu
@@ -24,8 +24,8 @@
 -- Şikâyet: 017'deki kuyruğa 'message' türüyle düşer; yönetici yalnız şikâyet edilen mesajların
 -- kopyasını görür (evidence). "Kaldır" kararı odayı kapatır.
 --
--- Çalıştırma (depo klasöründen, 035'ten sonra; tekrar çalıştırılabilir):
---   sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/036_rooms.sql
+-- Çalıştırma (depo klasöründen, 037'den sonra; tekrar çalıştırılabilir):
+--   sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/038_rooms.sql
 -- =============================================================================
 \set ON_ERROR_STOP on
 BEGIN;

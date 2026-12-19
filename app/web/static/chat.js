@@ -652,6 +652,53 @@
     return b;
   }
 
+  /* Rolün meslek kolu (resmî liste): öneriler rol adından gelir, kullanıcı seçer; listede yoksa sektörden seçer.
+     Meslek kolu zorunlu değildir; seçilince rolün gereksinimleri ve eşleşmeleri buna göre çalışır. */
+  function occupationRow(r) {
+    const o = r.occupation;
+    const box = el("div", { class: "occ" });
+    const pick = el("div", { class: "occ-pick", hidden: true });
+    const base = `/v1/roles/${encodeURIComponent(r.key)}/occupation`;
+    const save = async (key, btn) => {
+      for (const b of pick.querySelectorAll("button")) b.disabled = true;
+      try { await api("POST", base, { occupation: key }); loadPanel(); }
+      catch (e) { for (const b of pick.querySelectorAll("button")) b.disabled = false; pick.append(say(e.message, "err")); }
+    };
+    const chip = (x) => el("button", { type: "button", class: "chip" + (o && o.key === x.key ? " on" : ""),
+      text: x.label, title: x.sector_label || "", onclick: (ev) => save(x.key, ev.target) });
+    const open = async () => {
+      if (!pick.hidden) { pick.hidden = true; return; }
+      pick.hidden = false;
+      pick.replaceChildren(el("p", { class: "muted small", text: "Yükleniyor…" }));
+      let c;
+      try { c = await api("GET", base + "s"); } catch (e) { pick.replaceChildren(say(e.message, "err")); return; }
+      const list = el("div", { class: "occ-list" });
+      const sectors = el("div", { class: "chips" }, (c.sectors || []).map((s) => el("button", { type: "button", class: "chip",
+        text: s.label, onclick: async (ev) => {
+          sectors.querySelectorAll(".chip").forEach((x) => x.classList.toggle("on", x === ev.target));
+          list.replaceChildren(el("p", { class: "muted small", text: "Yükleniyor…" }));
+          try {
+            const x = await api("GET", base + "s?sector=" + encodeURIComponent(s.key));
+            list.replaceChildren(el("p", { class: "muted small", text: `${s.label} içindeki meslek kolları:` }),
+              el("div", { class: "chips" }, (x.occupations || []).map((y) => chip({ ...y, sector_label: s.label }))));
+          } catch (e) { list.replaceChildren(say(e.message, "err")); }
+        } })));
+      const sug = c.suggestions || [];
+      pick.replaceChildren(
+        sug.length ? el("p", { class: "small", text: `“${r.label}” için uygun görünenler:` }) : el("p", { class: "muted small", text: `“${r.label}” adından bir meslek kolu çıkaramadım; aşağıdan seçebilirsin.` }),
+        sug.length ? el("div", { class: "chips" }, sug.map(chip)) : null,
+        el("details", { class: "occ-all", open: !sug.length }, [el("summary", { text: "Resmî listeden seç (sektör → meslek kolu)" }), sectors, list]),
+        el("div", { class: "chips" }, [
+          o ? el("button", { type: "button", class: "chip esc", text: "Meslek kolunu kaldır", onclick: (ev) => save(null, ev.target) }) : null,
+          el("button", { type: "button", class: "chip esc", text: "Vazgeç", onclick: () => { pick.hidden = true; } })].filter(Boolean)));
+    };
+    box.append(el("div", { class: "occ-head" }, [
+      el("span", { class: "muted small", text: "Meslek kolu:" }),
+      o ? el("b", { class: "small", text: o.label, title: o.sector_label || "" }) : el("span", { class: "small", text: "seçilmedi" }),
+      el("button", { type: "button", class: "chip", text: o ? "Değiştir" : "Seç", onclick: open })]), pick);
+    return box;
+  }
+
   /* ---------- Panelim: kullanıcının kendi verisi (yalnız kendisi görür) ---------- */
   function section(title, kids) {
     return el("section", { class: "psec" }, [el("h2", { text: title }), ...kids]);
@@ -772,6 +819,7 @@
           el("div", { class: "racc-body" }, [
             el("div", { class: "rbtns-row" }, [r.proposed ? roleButtons(r.key, () => loadPanel()) : rolePageButton(r),
               el("button", { type: "button", class: "chip", text: "Bu roldeki işler", onclick: () => { setRole(r.key); go("/"); } })]),
+            r.can_occupation && !r.proposed ? occupationRow(r) : null,
             (r.actions || []).length
               ? el("ul", { class: "acts" }, r.actions.map((a) => el("li", {}, [
                   el("span", { text: a.label }),
@@ -2485,7 +2533,7 @@
       list, err, acts]);
   }
 
-  /* İş sohbeti (036): teklif istenen her kişiyle ayrı bir konuşma. Liste sohbet akışında durur, konuşma panoda
+  /* İş sohbeti (038): teklif istenen her kişiyle ayrı bir konuşma. Liste sohbet akışında durur, konuşma panoda
      açılır. Kişiler birbirini görmez; numaralar gizlidir. */
   function roomsCard(d) {
     const id = d.intent_id;

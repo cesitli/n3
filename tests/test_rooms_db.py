@@ -1,6 +1,6 @@
-"""Is sohbeti (036) uctan uca: talep eden ile hesapsiz usta ayni odada yazisir, teklif ve adimlar odada akar.
+"""Is sohbeti (038) uctan uca: talep eden ile hesapsiz usta ayni odada yazisir, teklif ve adimlar odada akar.
 
-Gercek PostgreSQL 18 ister (036 yuklu): N3_TEST_ADMIN_URL tanimli degilse atlanir (bkz. test_flow_db.py).
+Gercek PostgreSQL 18 ister (038 yuklu): N3_TEST_ADMIN_URL tanimli degilse atlanir (bkz. test_flow_db.py).
 """
 from urllib.parse import unquote
 

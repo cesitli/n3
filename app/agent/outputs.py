@@ -64,7 +64,7 @@ async def job_outputs(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) ->
              FROM core.auth_tokens t
              LEFT JOIN core.nodes n ON n.owner_id = t.owner_id AND n.id = (t.meta ->> 'provider_node_id')::uuid
             WHERE t.owner_id = %s AND t.intent_id = %s AND t.token_type = 'magic_link'
-              AND 'submit_quote' = ANY (t.scopes)   -- adim (035) ve oda (036) baglantilari teklif istegi degildir
+              AND 'submit_quote' = ANY (t.scopes)   -- adim (035) ve oda (038) baglantilari teklif istegi degildir
             ORDER BY t.created_at DESC LIMIT 50""",
         (owner_id, intent_id))
     for r in await cur.fetchall():

@@ -1,4 +1,4 @@
-"""Is sohbeti (036): kural katmani, hazir cevaplar ve vekil ozetinin denetimi (veritabani gerekmez)."""
+"""Is sohbeti (038): kural katmani, hazir cevaplar ve vekil ozetinin denetimi (veritabani gerekmez)."""
 from app import rooms
 
 
