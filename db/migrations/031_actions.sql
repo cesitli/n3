@@ -18,6 +18,10 @@
 --                  primitive: hold (bir kaynağın kapasitesini tutar; dimension slot | day_range | quantity | usage)
 --                             advance (durum ilerler; confirm self | counterpart | both | none)
 --                             ledger (yalnız eklenen deftere yazar; bu adım varsa risk normal olamaz)
+--     after        eşleşmeden sonraki adımlar (yalnız teklif akışında, 035): [{id, label, confirm}]
+--                  teklif seçimi işi kapatmaz; bu adımlar sırayla, confirm'in istediği tarafların onayıyla
+--                  ilerler (self: talep eden, counterpart: karşı taraf, both: ikisi; Anayasa 7.10).
+--                  Son adım tamamlanınca iş 'quote_selected' sonucuyla kapanır.
 --     outcomes     030 sonuç sözlüğünden bu işte seçilebilenler (iptal türündeki sonuçlar her işte geçerli)
 --     requirements 029 gereksinim setleri; actors person | business | semi_institution | institution | ai
 --     risk         normal | money | legal | health;  order  sıralama
@@ -52,6 +56,7 @@ DECLARE
   v_s     jsonb;
   v_ids   text[] := '{}';
   v_led   boolean := false;
+  v_after jsonb := p_attrs -> 'after';
 BEGIN
   IF coalesce(p_key, '') !~ '^[a-z][a-z0-9_]{1,39}$' THEN
     RAISE EXCEPTION 'islem: anahtar a-z0-9_ olmali: %', p_key USING ERRCODE = '22023';
@@ -62,7 +67,7 @@ BEGIN
   END IF;
   SELECT string_agg(k, ', ') INTO v_bad FROM jsonb_object_keys(p_attrs) k
    WHERE k NOT IN ('label', 'side', 'entry', 'flow', 'local', 'typed', 'counterpart', 'hint', 'steps',
-                   'outcomes', 'requirements', 'actors', 'risk', 'order');
+                   'outcomes', 'requirements', 'actors', 'risk', 'order', 'after');
   IF v_bad IS NOT NULL THEN
     RAISE EXCEPTION 'islem: bilinmeyen alan: %', v_bad USING ERRCODE = '22023';
   END IF;
@@ -98,6 +103,17 @@ BEGIN
          OR EXISTS (SELECT 1 FROM jsonb_array_elements(p_attrs -> 'actors') o
                      WHERE o NOT IN ('"person"', '"business"', '"semi_institution"', '"institution"', '"ai"'))) THEN 'actors'
     WHEN jsonb_typeof(v_steps) IS DISTINCT FROM 'array' OR jsonb_array_length(v_steps) NOT BETWEEN 1 AND 12 THEN 'steps'
+    WHEN v_after IS NOT NULL AND coalesce(v_flow, '') <> 'quote' THEN 'after (yalniz teklif akisinda)'
+    WHEN v_after IS NOT NULL AND (jsonb_typeof(v_after) IS DISTINCT FROM 'array'
+         OR jsonb_array_length(v_after) NOT BETWEEN 1 AND 8
+         OR EXISTS (SELECT 1 FROM jsonb_array_elements(v_after) a
+                     WHERE jsonb_typeof(a) IS DISTINCT FROM 'object'
+                        OR EXISTS (SELECT 1 FROM jsonb_object_keys(a) k WHERE k NOT IN ('id', 'label', 'confirm'))
+                        OR coalesce(a ->> 'id', '') !~ '^[a-z][a-z0-9_]{1,29}$'
+                        OR length(btrim(coalesce(a ->> 'label', ''))) NOT BETWEEN 1 AND 60
+                        OR core.has_hidden_chars(coalesce(a ->> 'label', ''))
+                        OR coalesce(a ->> 'confirm', '') NOT IN ('self', 'counterpart', 'both'))
+         OR (SELECT count(DISTINCT a ->> 'id') FROM jsonb_array_elements(v_after) a) <> jsonb_array_length(v_after)) THEN 'after'
     ELSE NULL END;
   IF v_bad IS NOT NULL THEN
     RAISE EXCEPTION 'islem: % gecersiz (%)', v_bad, p_key USING ERRCODE = '22023';

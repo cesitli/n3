@@ -843,3 +843,10 @@ a.lv-p:hover { background: var(--soft); }
 .panel-ask .ask { position: static; margin: 0; }
 body.panel-only .panel-ask + .panel { padding-top: 12px; }
 .feedsum { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--muted); font-size: 14px; }
+
+/* Eşleşme sonrası adımlar (035) */
+.msteps { list-style: none; padding: 0; margin: 10px 0; display: flex; flex-direction: column; gap: 6px; }
+.msteps li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; }
+.msteps li.done { color: var(--muted); }
+.msteps li.done b::before { content: "✓ "; color: var(--ok); }
+.msteps li.now { border-color: var(--brand); }

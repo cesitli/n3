@@ -6,15 +6,20 @@ esnafi ve tutari olay kaydindan okunur, istemciden alinmaz. Model sonuc yazamaz;
 cevabi yazar.
 
 Iki kart:
-- Karsilastirma karti ("Bu teklifi sec"): teklif secimi = `needs: quote` olan sonuc.
+- Karsilastirma karti ("X ile devam"): teklif secimi = `needs: quote` olan sonuc. Isleminde `after` adimlari
+  olan iste (035) secim isi kapatmaz: eslesme baslar, adimlar iki tarafin onayiyla ilerler ve son adimla
+  ayni sonuc iki tarafin onayi olarak yazilir (match_select, step_confirm).
 - "Bu is ne oldu?" karti: sozlukteki sonuclar (teklif yoksa teklif isteyenler gizlenir).
 
 030 yuklenmemisse kapatma eski yoldan (cancelled, sonucsuz) yurur; akis bozulmaz.
 """
 from __future__ import annotations
 
+import hashlib
+import secrets
 from datetime import timedelta
 from typing import Any
+from urllib.parse import quote
 from uuid import UUID
 
 from psycopg import AsyncConnection, errors
@@ -25,7 +30,8 @@ from app.cards import core_cards
 from app.cards.schema import CardEnvelope
 from app.config import get_settings
 
-GAVE_UP = "gave_up"  # "Bu isi kapat" dugmesinin sonucu (sozlukte tanimli olmali)
+GAVE_UP = "gave_up"
+MATCH_LINK_TTL = timedelta(days=30)  # esnafin adim baglantisi (035)  # "Bu isi kapat" dugmesinin sonucu (sozlukte tanimli olmali)
 
 
 class OutcomeError(Exception):
@@ -63,6 +69,12 @@ _MESSAGES = {
     "sonuc: bu islemde secilemez": ("Bu sonuç bu iş için seçilemez.", 422),
     "sonuc: dogrulanmamis teklif icin uyari onayi gerekli":
         ("Teklif doğrulanmamış: seçmeden önce uyarıyı onayla.", 422),
+    "eslesme: zaten var": ("Bu iş için zaten bir teklifle devam ediyorsun.", 409),
+    "eslesme: bu islemde adim yok": ("Bu iş için eşleşme adımı tanımlı değil.", 409),
+    "adim: is bu asamada degil": ("Bu iş şu an bu adımda değil.", 409),
+    "adim: sirasi degil": ("Önce önceki adım tamamlanmalı.", 409),
+    "adim: bu taraf onaylamaz": ("Bu adımı karşı taraf onaylar.", 403),
+    "adim: onaylanan eslesme reddedilemez": ("Onaylanan eşleşme artık reddedilemez.", 409),
 }
 
 
@@ -91,6 +103,91 @@ async def close_intent(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, o
     return row["r"]
 
 
+async def _sql(conn: AsyncConnection, q: str, args: tuple) -> dict | None:
+    try:
+        async with conn.transaction():
+            cur = await conn.execute(q, args)
+            return await cur.fetchone()
+    except (errors.RaiseException, errors.NoDataFound, errors.ObjectNotInPrerequisiteState,
+            errors.InvalidParameterValue, errors.InsufficientPrivilege) as e:
+        msg = (e.diag.message_primary or "").strip()
+        text, status = _MESSAGES.get(msg, ("İşlem yapılamadı.", 422))
+        raise OutcomeError(text, status) from e
+
+
+def _match_link() -> tuple[str, bytes, timedelta]:
+    """Esnafin adim baglantisi: token yalniz bir kez kullaniciya doner, ozeti saklanir (Anayasa 14.3)."""
+    token = secrets.token_urlsafe(32)
+    url = f"{get_settings().public_base_url.rstrip('/')}/q/{token}"
+    return url, hashlib.sha256(token.encode()).digest(), MATCH_LINK_TTL
+
+
+def wa_share(provider: str | None, url: str) -> str:
+    """Numarasiz wa.me: kisiyi kullanici WhatsApp'ta kendisi secer ve gonderir (L3 kullanici eylemi)."""
+    who = f"Merhaba {provider}, " if provider else "Merhaba, "
+    msg = (f"{who}cesitliilanlar.com üzerinden verdiğin teklifle devam etmek istiyorum. "
+           f"Onaylamak ve işin adımlarını görmek için: {url}")
+    return "https://wa.me/?text=" + quote(msg)
+
+
+async def match_select(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, quote_event_id: str, *,
+                       ack_unverified: bool = False) -> dict:
+    """Teklif secimi isi kapatmaz (035): eslesme baslar, secim ilk adimin talep eden onayidir.
+    Donus: {state, link, wa}. Baglantiyi esnafa kullanici kendisi iletir."""
+    url, h, ttl = _match_link()
+    row = await _sql(conn, "SELECT core.match_select(%s, %s::uuid, %s, %s, %s) AS r",
+                     (intent_id, str(quote_event_id), bool(ack_unverified), h, ttl))
+    state = row["r"]
+    if state.get("closed"):
+        from app.agent.match import archive_for_intent
+        await archive_for_intent(conn, owner_id, intent_id)
+        return {"state": state, "result": state.get("result")}
+    prov = await match_quote(conn, intent_id)
+    return {"state": state, "link": url, "wa": wa_share((prov or {}).get("provider"), url)}
+
+
+async def match_quote(conn: AsyncConnection, intent_id: UUID) -> dict | None:
+    cur = await conn.execute("SELECT constraints #> '{match,quote}' AS q FROM core.intents WHERE id = %s", (intent_id,))
+    r = await cur.fetchone()
+    return (r or {}).get("q")
+
+
+async def match_view(conn: AsyncConnection, intent_id: UUID) -> dict | None:
+    row = await _sql(conn, "SELECT core.match_view(%s) AS r", (intent_id,))
+    return (row or {}).get("r")
+
+
+async def step_confirm(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, step: str) -> dict:
+    row = await _sql(conn, "SELECT core.step_confirm(%s, %s) AS r", (intent_id, step))
+    state = row["r"]
+    if state.get("closed"):
+        from app.agent.match import archive_for_intent
+        await archive_for_intent(conn, owner_id, intent_id)
+    return state
+
+
+async def match_leave(conn: AsyncConnection, intent_id: UUID) -> None:
+    await _sql(conn, "SELECT core.match_leave(%s)", (intent_id,))
+
+
+async def match_relink(conn: AsyncConnection, intent_id: UUID) -> dict:
+    url, h, ttl = _match_link()
+    await _sql(conn, "SELECT core.match_relink(%s, %s, %s)", (intent_id, h, ttl))
+    prov = await match_quote(conn, intent_id)
+    return {"link": url, "wa": wa_share((prov or {}).get("provider"), url)}
+
+
+def match_text(state: dict, quote: dict | None) -> str:
+    """Eslesme sonrasi kullaniciya tek cumle (cekirdekten; model yok)."""
+    if state.get("closed"):
+        return done_text(state.get("result") or {})
+    from app.agent.jobs import match_status  # dongusel ice aktarmayi onler
+    cur = next((s for s in state.get("steps", []) if s["id"] == state.get("current")), None)
+    tail = (" Bağlantıyı WhatsApp'tan sen gönderirsin; onaylayınca burada görünür."
+            if cur and cur["confirm"] != "self" and not cur["provider"] else "")
+    return match_status(state, quote) + tail
+
+
 def outcome_card(intent_id: UUID, role_scope: str, types: list[dict], *, has_quotes: bool) -> CardEnvelope:
     """'Bu is ne oldu?' karti. Teklif isteyen sonuc (needs=quote) burada yok: o, karsilastirma kartindan secilir."""
     opts = [{"id": t["key"], "label": t["label"]} for t in types if t["needs"] != "quote"]
@@ -116,6 +213,9 @@ def done_text(result: dict) -> str:
         who = q.get("provider") or "Esnaf"
         price = q.get("price")
         amount = f" ({_tl(price)})" if price is not None else ""
+        if result.get("declared_by") == "both":
+            return (f"Tamamlandı: {who} ile iş iki tarafın onayıyla kapandı{amount}. "
+                    "Platform ödeme almaz; ödemeyi esnafla kendiniz yaparsınız.")
         return (f"Sonuç kaydedildi: {who} teklifini seçtin{amount}. İş kapandı. "
                 "Platform ödeme almaz; işin ayrıntısını esnafla sen konuşursun.")
     return f"Sonuç kaydedildi: {result.get('label') or 'iş kapandı'}. İş kapandı."

@@ -40,13 +40,15 @@ def card_is_stale(card: CardEnvelope, phase: str) -> bool:
 
 _COUNTS = """
   (SELECT count(*) FROM core.auth_tokens t
-    WHERE t.owner_id = i.owner_id AND t.intent_id = i.id AND t.token_type = 'magic_link') AS links,
+    WHERE t.owner_id = i.owner_id AND t.intent_id = i.id AND t.token_type = 'magic_link'
+      AND NOT ('match_step' = ANY (t.scopes))) AS links,
   (SELECT count(*) FROM core.events e
     WHERE e.owner_id = i.owner_id AND e.intent_id = i.id AND e.kind = 'quote_submitted') AS quotes,
   (SELECT count(*) FROM core.events e
     WHERE e.owner_id = i.owner_id AND e.intent_id = i.id AND e.kind = 'booking_requested') AS booking_requests,
   (SELECT count(*) FROM core.events e
-    WHERE e.owner_id = i.owner_id AND e.intent_id = i.id AND e.kind = 'interest_received') AS interests
+    WHERE e.owner_id = i.owner_id AND e.intent_id = i.id AND e.kind = 'interest_received') AS interests,
+  CASE WHEN i.phase = 'fulfil' THEN core.match_view(i.id) END AS match_state
 """
 
 _ROLE = """
@@ -172,6 +174,42 @@ def plan_steps(phase: str | None, links: int, quotes: int, route: str, *, listed
     elif interests:
         out[-1]["label"] = f"{interests} kişi ilgilendi, değerlendir"
     return out
+
+
+def match_plan(state: dict | None, quote: dict | None) -> list[dict]:
+    """Eslesme sonrasi plan (035): onceki adimlar tamam, sonra islemin `after` adimlari sirayla.
+    Her adimda kimin onayi beklendigi yazilir; etiketler islem sozlugunden (veride, kodda degil)."""
+    who = (quote or {}).get("provider") or "Karşı taraf"
+    out = [{"label": "İsteğini anladım", "status": "done"},
+           {"label": f"{who} ile devam etmeye karar verdin", "status": "done"}]
+    cur = (state or {}).get("current")
+    for s in (state or {}).get("steps", []):
+        st = "done" if s["done"] else ("now" if s["id"] == cur else "next")
+        label = s["label"]
+        if st == "now" and (wait := waiting(s, who)):
+            label += " (onay bekleniyor: " + ", ".join(wait) + ")"
+        out.append({"label": label, "status": st})
+    return out
+
+
+def waiting(step: dict, who: str) -> list[str]:
+    """Adimda onayi beklenen taraflar: "sen" ve/veya karsi tarafin adi."""
+    out = []
+    if step["confirm"] in ("self", "both") and not step["requester"]:
+        out.append("sen")
+    if step["confirm"] in ("counterpart", "both") and not step["provider"]:
+        out.append(who)
+    return out
+
+
+def match_status(state: dict | None, quote: dict | None) -> str:
+    who = (quote or {}).get("provider") or "Karşı taraf"
+    cur = next((s for s in (state or {}).get("steps", []) if s["id"] == (state or {}).get("current")), None)
+    if not cur:
+        return f"{who} ile devam ediyorsun."
+    if cur["confirm"] in ("self", "both") and not cur["requester"]:
+        return f"{who} ile devam ediyorsun. \"{cur['label']}\" adımı senin onayını bekliyor."
+    return f"{who} ile devam ediyorsun. \"{cur['label']}\" için onay bekleniyor: {who}."
 
 
 def status_line(phase: str | None, links: int, quotes: int, *, route: str = "", listed: bool = False,
@@ -305,6 +343,9 @@ def _summary_row(r: dict) -> dict:
         status = status_line(r["phase"], 0, 0) + (f" {n} randevu isteği geldi." if n else "")
     elif undecided(route):
         steps, status = [], UNDECIDED_STATUS
+    elif r["phase"] == "fulfil" and cons.get("match"):
+        steps = match_plan(r.get("match_state"), cons["match"].get("quote"))
+        status = match_status(r.get("match_state"), cons["match"].get("quote"))
     else:
         key, listed, ints = _route(route), bool(cons.get("listing_id")), int(r.get("interests") or 0)
         steps = plan_steps(r["phase"], links, quotes, key, listed=listed, interests=ints, answered=_answered(cons),
@@ -321,6 +362,9 @@ def _summary_row(r: dict) -> dict:
             "undecided": r["kind"] != "offer_booking" and undecided(route),
             "listed": bool(cons.get("listing_id")),
             "has_card": bool(cons.get("current_card_id")), "archived": bool(r.get("archived")),
+            # Eslesme sonrasi adimlar (035): kimle, hangi adimda, kimin onayi bekleniyor
+            "match": ({"quote": cons["match"].get("quote"), **(r.get("match_state") or {})}
+                      if r["phase"] == "fulfil" and cons.get("match") else None),
             # Isin urettikleri (teklif, baglanti, ilan, ilgilenen): rozet sayisi; ayrinti /v1/jobs/{id}/outputs
             "outputs": quotes + links + int(r.get("interests") or 0) + (1 if cons.get("listing_id") else 0)}
 
@@ -437,6 +481,8 @@ async def job_detail(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> 
     steps = [] if unsure else plan_steps(
         r["phase"], links, quotes, route, listed=bool(cons.get("listing_id")),
         interests=int(r.get("interests") or 0), answered=_answered(cons), linked=bool(cons.get("poll")))
+    if r["phase"] == "fulfil" and cons.get("match"):
+        steps = match_plan(r.get("match_state"), cons["match"].get("quote"))
     if r["kind"] == "offer_booking":
         from app.agent.booking import KIND, business_bookings
 

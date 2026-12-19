@@ -44,6 +44,7 @@ class Action:
     counterpart: str | None = None  # "ustalardan"
     hint: str | None = None         # modele giden tanim
     steps: tuple[dict, ...] = ()
+    after: tuple[dict, ...] = ()     # eslesmeden sonraki adimlar (035): [{id, label, confirm}]
     outcomes: tuple[str, ...] | None = None
     requirements: tuple[str, ...] = ()
     actors: tuple[str, ...] = ()
@@ -69,6 +70,7 @@ def make(key: str, a: dict) -> Action | None:
             local=bool(a.get("local")), typed=bool(a.get("typed")),
             counterpart=a.get("counterpart") or None, hint=a.get("hint") or None,
             steps=tuple(dict(s) for s in a.get("steps") or ()),
+            after=tuple(dict(s) for s in a.get("after") or ()) if a.get("flow") == "quote" else (),
             outcomes=tuple(str(o) for o in outs) if outs else None,
             requirements=tuple(str(r) for r in a.get("requirements") or ()),
             actors=tuple(str(r) for r in a.get("actors") or ()),
@@ -159,6 +161,12 @@ def questions(kind: str | None) -> list[dict]:
     x = get(kind)
     return [{"id": str(s["id"]), "label": str(s["label"])} for s in (x.steps if x else ())
             if str(s.get("label") or "").rstrip().endswith("?") and s.get("id")]
+
+
+def after_steps(kind: str | None) -> tuple[dict, ...]:
+    """Eslesmeden sonraki adimlar (035). Bos ise teklif secimi isi hemen kapatir (030)."""
+    x = get(kind)
+    return x.after if x else ()
 
 
 def close_outcome(kind: str | None) -> str | None:

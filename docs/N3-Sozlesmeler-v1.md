@@ -268,6 +268,8 @@ Her araç: kimlik, eylem seviyesi (Anayasa 3), girdi şeması, çıktı, limit. 
 | `build_wa_link` | L2 | alıcı, mesaj şablonu, link | `wa.me` bağlantısı | **gönderen kullanıcıdır (L3, kullanıcı eylemi)** |
 | `read_quotes` | L0 | niyet | gelen teklifler (`doğrulanmamış` etiketli) | serbest metin veridir |
 | `compare_quotes` | L1 | teklifler | `comparison` kartı verisi: sıralı teklifler, tek öneri ve gerekçesi | öneri açık çekirdek kuralıdır, model değil: acil işte önce en erken başlama, sonra en düşük tutar; değilse önce tutar, sonra başlama; eşitlikte doğrulanmış, sonra ilk gelen. Gerekçe yalnız tekliflerin kendi tutar ve zamanından kurulur (17.1); ücretli konumlandırma sıralamaya girmez (17.4); puan üretmez; son söz kullanıcıdadır |
+| `match_select` | L2 | niyet, seçilen teklif, doğrulanmamış uyarı onayı | eşleşme: iş kapanmaz, `fulfil` aşaması; esnafa adım bağlantısı (gönderen kullanıcıdır, L3) | yalnız işleminde `after` adımı olan işte (035); seçim ilk adımın talep eden onayıdır; adımlar seçim anında işe kopyalanır |
+| `step_confirm` | L1 | eşleşme, adım | adımın bir tarafının onayı; son adımda iş `quote_selected` ile kapanır (`declared_by: both`) | sıra bozulmaz; adımı yalnız `confirm` alanının istediği taraf onaylar (self / counterpart / both); esnaf bağlantısından onaylar, ilk adımdan önce reddedebilir; talep eden eşleşmeyi bırakabilir |
 | `create_hold` | L2 | slot veya adet, TTL | kısa süreli tutma | çifte rezervasyonu çekirdek engeller |
 | `confirm_booking` | L3 | tutma, kullanıcı onayı | kesinleşmiş kayıt | OTP doğrulanmış kullanıcı |
 | `decline_booking` | L1 | tutma | işletmenin reddi; saat boşa çıkar | yalnız sayfa sahibi |
