@@ -14,7 +14,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "pytest-asyncio>=0.24"]
-etl = ["pyarrow>=17"]  # python -m app.places.etl (Overture yerel isletme aktarimi)
+etl = ["pyarrow>=17", "openpyxl>=3.1"]  # python -m app.places.etl (Overture), db/seed/esnaf_meslek_build.py (meslek kollari)
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
