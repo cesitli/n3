@@ -45,6 +45,10 @@ def _manage(low: str, ctx: dict) -> list[dict]:
         cat = next((c for c in ("kira", "elektrik", "maaş", "doğalgaz") if c in low), None)
         steps.append({"action": "cashbook.add", "args": {"kind": "income" if "tahsil" in low else "expense",
                                                           "amount": num, "category": cat, "date": None, "note": None}})
+    elif "paket" in low or "seans" in low or "abonelik" in low:
+        who = low.split(" ", 1)[0] if ("kullandı" in low or "geldi" in low) else None
+        steps.append({"action": "package.use", "args": {"customer": who, "note": None}} if who
+                     else {"action": "package.list", "args": {}})
     elif "iş emri" in low or "açık iş" in low:
         num = next((w.lstrip("#") for w in low.split() if w.lstrip("#").isdigit()), None)
         st = next((v for k, v in (("teslim", "delivered"), ("bitti", "done"), ("başla", "in_progress"), ("iptal", "cancelled"))

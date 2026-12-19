@@ -511,9 +511,59 @@ async def _workorder_status(conn, owner_id, pages, args) -> str:
     return f"İş emri: {x['status_label']}."
 
 
-READ = {"workorder.list": _workorder_list, "cashbook.month": _cashbook_month, "stock.levels": _stock_levels, "hrm.week": _hrm_week, "hrm.leaves": _hrm_leaves, "crm.customers": _crm_customers, "crm.follow_ups": _crm_follow_ups, "team.members": _team_members, "booking.requests": _booking_requests, "order.requests": _order_requests,
+async def _pkg_board(conn, owner_id, pages) -> tuple[Page, dict]:
+    from app import packages
+
+    p = next((x for x in pages if x.listing_id), None)
+    if p is None:
+        raise FlowError("paketler için işletme sayfan yayında olmalı", 422)
+    return p, await packages.board(conn, p.listing_id)
+
+
+async def _package_list(conn, owner_id, pages, args) -> Outcome:
+    from app import packages
+
+    p, b = await _pkg_board(conn, owner_id, pages)
+    items = [i for i in b["items"] if i["state"] in ("active", "upcoming")]
+    open_btn = {"type": "action", "id": "pkg_open", "label": "Abonelik ve paketler", "href": "/paketler"}
+    if not items:
+        return Outcome(f"{p.name}: geçerli paket yok.", [open_btn])
+    head = f"{p.name}: {b['active']} geçerli paket."
+    if low := sum(1 for i in items if i["low"]):
+        head += f" {low} paketin hakkı bitmek üzere."
+    if b["renew_soon"]:
+        head += f" {b['renew_soon']} aboneliğin yenilemesi yaklaştı."
+    items.sort(key=lambda i: (not (i["low"] or i["renew_soon"]), i["ends_on"] or "9999"))
+    rows = [{"k": f"{i['customer_name'] or 'Müşteri'} · {i['name']}"[:80], "v": " · ".join(x for x in (
+        (f"{i['remaining']} hak kaldı" if i["remaining"] is not None else "sınırsız"),
+        packages.ends_text(i["ends_on"]), i["state_label"] if i["state"] != "active" else "") if x)} for i in items[:15]]
+    return Outcome(head, [{"type": "facts", "id": "packages", "title": f"{p.name} · paketler", "rows": rows}, open_btn])
+
+
+async def _check_package_use(conn, owner_id, pages, args) -> tuple[str, dict]:
+    from app import packages
+
+    _, b = await _pkg_board(conn, owner_id, pages)
+    i = packages.match(b["items"], str(args.get("customer") or ""))
+    if i is None:
+        raise FlowError("hangi müşterinin paketi olduğunu bulamadım (adını söyle)", 422)
+    note = (str(args.get("note") or "").strip() or None)
+    if note:
+        note = note[:120]
+    left = "" if i["remaining"] is None else f" (kalan {i['remaining'] - 1} hak)"
+    return (f"{i['customer_name']} · {i['name']}: 1 kullanım düş{left}", {"package_id": i["id"], "note": note})
+
+
+async def _package_use(conn, owner_id, pages, args) -> str:
+    from app import packages
+
+    x = await packages.use(conn, UUID(args["package_id"]), packages.UseIn(note=args.get("note")))
+    return "Kullanım yazıldı." + ("" if x["remaining"] is None else f" Kalan hak: {x['remaining']}.")
+
+
+READ = {"package.list": _package_list, "workorder.list": _workorder_list, "cashbook.month": _cashbook_month, "stock.levels": _stock_levels, "hrm.week": _hrm_week, "hrm.leaves": _hrm_leaves, "crm.customers": _crm_customers, "crm.follow_ups": _crm_follow_ups, "team.members": _team_members, "booking.requests": _booking_requests, "order.requests": _order_requests,
         "reviews.list": _reviews_list, "page.status": _page_status}
-WRITE = {"workorder.status": (_check_workorder_status, _workorder_status), "cashbook.add": (_check_cashbook_add, _cashbook_add), "stock.move": (_check_stock_move, _stock_move), "hrm.leave_add": (_check_leave_add, _leave_add), "crm.note": (_check_crm_note, _crm_note), "order.set_stock": (_check_set_stock, _set_stock), "page.unpublish": (_check_unpublish, _unpublish)}
+WRITE = {"package.use": (_check_package_use, _package_use), "workorder.status": (_check_workorder_status, _workorder_status), "cashbook.add": (_check_cashbook_add, _cashbook_add), "stock.move": (_check_stock_move, _stock_move), "hrm.leave_add": (_check_leave_add, _leave_add), "crm.note": (_check_crm_note, _crm_note), "order.set_stock": (_check_set_stock, _set_stock), "page.unpublish": (_check_unpublish, _unpublish)}
 
 
 # ---------------------------------------------------------------------------
