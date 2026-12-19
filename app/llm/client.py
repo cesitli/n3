@@ -21,6 +21,12 @@ class BudgetExceeded(Exception):
     pass
 
 
+# Sistemin kendi basina yaptigi arka plan cagrilari (ekran kurma, SEO metni, baglanti denemesi).
+# Kullanicinin "gunluk model kullanimi"ndan sayilmaz; kendi ayri tavanlari vardir ve tavan dolunca
+# kural tabanli yola dusulur (kullaniciya hata gosterilmez).
+BACKGROUND_PURPOSES: tuple[str, ...] = ("screen", "seo_text", "check")
+
+
 def get_provider() -> LLMProvider:
     global _provider
     if _provider is None:
@@ -46,14 +52,28 @@ def set_provider(p: LLMProvider | None) -> None:
     _provider = p
 
 
-async def check_budget(conn: AsyncConnection, owner_id: UUID) -> None:
-    s = get_settings()
+async def user_calls_today(conn: AsyncConnection, owner_id: UUID) -> int:
+    """Kullanicinin kendi istegiyle yapilan (arka plan olmayan) son 24 saatteki model cagrisi sayisi."""
     cur = await conn.execute(
-        "SELECT count(*) AS n FROM core.llm_calls WHERE owner_id = %s AND created_at > now() - interval '1 day'",
-        (owner_id,),
+        """SELECT count(*) AS n FROM core.llm_calls
+            WHERE owner_id = %s AND created_at > now() - interval '1 day' AND purpose <> ALL(%s)""",
+        (owner_id, list(BACKGROUND_PURPOSES)),
     )
-    n = (await cur.fetchone())["n"]
-    if n >= s.guest_daily_llm_calls:
+    return int((await cur.fetchone())["n"])
+
+
+async def check_budget(conn: AsyncConnection, owner_id: UUID, purpose: str | None = None) -> None:
+    s = get_settings()
+    if purpose in BACKGROUND_PURPOSES:
+        cur = await conn.execute(
+            """SELECT count(*) AS n FROM core.llm_calls
+                WHERE owner_id = %s AND created_at > now() - interval '1 day' AND purpose = %s""",
+            (owner_id, purpose),
+        )
+        if (await cur.fetchone())["n"] >= s.background_daily_llm_calls:
+            raise BudgetExceeded("Arka plan model siniri doldu; kural tabanli yola dusulur.")
+        return
+    if await user_calls_today(conn, owner_id) >= s.guest_daily_llm_calls:
         # Sessizce degil, acikca bildirilir (Anayasa 9.4)
         raise BudgetExceeded("Günlük model kullanım sınırına ulaştınız. Yarın tekrar deneyin.")
 
@@ -70,7 +90,7 @@ async def call_json(
 ) -> tuple[dict[str, Any] | None, str | None]:
     """Modeli cagirir, JSON nesnesi dondurur. Her cagri llm_calls'a yazilir.
     Donus: (veri, hata). Ham girdi/cikti (io) varsayilan olarak SAKLANMAZ."""
-    await check_budget(conn, owner_id)
+    await check_budget(conn, owner_id, purpose)
     p = get_provider()
     t0 = time.monotonic()
     data: dict | None = None

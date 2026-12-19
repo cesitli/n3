@@ -39,7 +39,10 @@ class Settings(BaseSettings):
 
     # Butce (Anayasa 9, 15.1): kullanici basina son 24 saatteki model cagrisi siniri.
     # Bir sohbet turu 1 cagri (gecersiz cikti olursa 2). Deneme yaparken .env'de artirin.
+    # Ekran kurma, SEO metni gibi arka plan cagrilari bu sinira sayilmaz (app/llm/client.py BACKGROUND_PURPOSES).
     guest_daily_llm_calls: int = 60
+    # Arka plan cagrilari icin amac basina ayri 24 saatlik tavan; dolunca kural tabanli yol kullanilir.
+    background_daily_llm_calls: int = 150
 
     # Hiz siniri (surec ici; cok surecli kurulumda paylasimli sinirlayici gerekir)
     rate_guest_per_min: int = 5
