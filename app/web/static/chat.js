@@ -135,6 +135,7 @@
   const WAITS_YOU = ["collect", "confirm", "pick_providers", "setup"];
   function jobState(j) {
     if (j.quotes) return { cls: "ready", label: j.quotes + " teklif geldi" };
+    if (j.supply && j.listed && ["pick_providers", "awaiting_quotes"].includes(j.phase)) return { cls: "live", label: "İlan yayında" };
     if (WAITS_YOU.includes(j.phase)) return { cls: "you", label: "Seni bekliyor" };
     if (j.phase === "booking_live") return { cls: "live", label: "Yayında" };
     return { cls: "run", label: "Çalışıyor" };
@@ -1528,8 +1529,19 @@
       return;
     }
     if (id !== current) return;
+    // Satan/sunan için ana yol ilan: yayınla (ya da yayındaki ilanı paylaş) ortada en üstte; tanıdıklara
+    // teklif bağlantısı göndermek isteğe bağlı, altta katlanır.
+    const v = m.visibility || {};
+    const lead = d.supply && !v.blocked && (d.phase === "pick_providers" || d.phase === "awaiting_quotes");
+    if (lead) {
+      const now = $("now");
+      const rest = [...now.childNodes].filter((n) => !n.classList || !n.classList.contains("lv-lead"));
+      const side = rest.length ? el("details", { class: "lv-side" }, [
+        el("summary", { text: "İstersen tanıdıklarına da sor (isteğe bağlı)" }), ...rest]) : null;
+      now.replaceChildren(el("div", { class: "lv-lead" }, [visibilityBox(v, d)]), ...[side].filter(Boolean));
+    }
     slot.replaceChildren(...[interestsBox(m.interests), bookingPagesBox(m.booking_pages, id), suggestBox(m.suggestions, id, m.local, m.booking_pages),
-      visibilityBox(m.visibility, d)].filter(Boolean));
+      lead ? null : visibilityBox(m.visibility, d)].filter(Boolean));
   }
 
   function fieldList(fields) {
