@@ -2504,10 +2504,34 @@
     const ok = el("input", { type: "checkbox" });
     // Arama motorlarında görünürlük (Anayasa 13.13): ayrı satırda, işaretli gelir; özel nitelikli rolde hiç sorulmaz
     const searchOk = el("input", { type: "checkbox", checked: !v.link_only && v.setup.search !== false });
+    // Aramada görünecek başlık ve açıklama: model önerir, sahibi görür ve düzeltir; boşsa sayfadan kurulur
+    const seoTitle = el("input", { type: "text", maxlength: 60, placeholder: "Arama başlığı (boşsa sayfandan kurulur)", "aria-label": "Arama başlığı" });
+    const seoDesc = el("textarea", { maxlength: 155, rows: 2, placeholder: "Arama açıklaması (boşsa sayfandan kurulur)", "aria-label": "Arama açıklaması" });
+    seoTitle.value = v.setup.seo_title || "";
+    seoDesc.value = v.setup.seo_description || "";
+    const seoSay = el("div", { class: "say small" });
+    const seoGo = el("button", { type: "button", class: "btn", text: "Benim için yaz", onclick: async () => {
+      seoSay.replaceChildren();
+      seoGo.disabled = true;
+      try {
+        const x = collect();
+        delete x.seo_title; delete x.seo_description;
+        const r = await api("POST", `/v1/jobs/${encodeURIComponent(d.intent_id)}/booking/seo`, { setup: x });
+        seoTitle.value = r.title; seoDesc.value = r.description;
+        seoSay.append(say("Önerimi yazdım. Beğenmediğin yeri düzelt; yayınlayınca bu metin aramada görünür."));
+      } catch (e) { seoSay.append(say(e.message, "err")); }
+      seoGo.disabled = false;
+    } });
+    const seoBox = el("div", { class: "bk-seo" }, [
+      el("b", { class: "small", text: "Google'da nasıl görünsün?" }), seoTitle, seoDesc, seoGo, seoSay]);
+    const seoShow = () => { seoBox.hidden = !searchOk.checked; };
+    searchOk.addEventListener("change", seoShow);
+    seoShow();
     const review = el("ul", { class: "bk-review small" });
     SEC.publish = sec("Yayınla", "Sayfan böyle görünecek. Bir adımı değiştirmek için üstteki adıma dokun.", [review,
       v.link_only ? null : el("label", { class: "check small" }, [searchOk,
         document.createTextNode(" Google ve diğer arama motorlarında görünsün. Telefonun ve açık adresin görünmez; istediğin zaman kapatırsın.")]),
+      v.link_only ? null : seoBox,
       v.terms_needed ? el("div", { class: "bk-terms" }, [
         el("b", { class: "small", text: "Sayfa şartları (bir kez onaylarsın)" }),
         el("ul", { class: "terms small" }, (v.terms || []).map((t) => el("li", { text: t }))),
@@ -2535,6 +2559,8 @@
         step: Number(step.get() || 30), capacity: cap, horizon_days: Number(horizon.get() || 14), min_notice: Number(notice.get() ?? 60),
         place: { city: p.city, district: p.district, ...(p.neighborhood ? { neighborhood: p.neighborhood } : {}) },
         search: !v.link_only && searchOk.checked,
+        ...(!v.link_only && searchOk.checked && seoTitle.value.trim() ? { seo_title: seoTitle.value.trim().replace(/\s+/g, " ") } : {}),
+        ...(!v.link_only && searchOk.checked && seoDesc.value.trim() ? { seo_description: seoDesc.value.trim().replace(/\s+/g, " ") } : {}),
       };
     };
     // Her adımın kendi denetimi: "İleri" yalnız o adımı, "Yayınla" hepsini sırayla denetler

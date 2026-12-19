@@ -98,3 +98,31 @@ async def test_robots_and_home(cl):
     for path in ("/panelim", "/stok", "/yonetim", "/is/abc"):
         r = await cl.get(path)
         assert '<meta name="robots" content="noindex">' in r.text and r.headers["x-robots-tag"] == "noindex", path
+
+
+@pytest.mark.parametrize("bad", [
+    "Selin Kuaför 0532 111 22 33 arayın",          # telefon
+    "Selin Kuaför www.selin.com",                  # baglanti
+    "Selin Kuaför selin@ornek.com",                # e-posta
+    "Selin Kuaför saç kesimi 400 TL",              # fiyat
+    "Selin Kuaför <b>indirim</b>",                 # HTML
+    "kısa",                                        # uzunluk
+])
+def test_search_title_is_checked_by_core(bad):
+    with pytest.raises(ValueError):
+        seo.check_title(bad)
+
+
+def test_search_text_ok_and_rule_fallback():
+    assert seo.check_title("  Selin Kuaför –  İlkadım'da kuaför ") == "Selin Kuaför – İlkadım'da kuaför"
+    ctx = seo.suggestion_context("Selin Kuaför", "Kuaför", {"city": "Samsun", "district": "İlkadım"},
+                                 ["Saç kesimi", "Fön"], ["booking"], "Pazartesi - Cumartesi 09:00-19:00", None)
+    assert "telefon" not in json.dumps(ctx) and ctx["yapilabilenler"] == ["online randevu"]
+    r = seo.rule_text(ctx)
+    assert r["by"] == "rule" and r["title"] == "Selin Kuaför – Kuaför, İlkadım/Samsun"
+    assert seo.check_description(r["description"]) == r["description"]
+
+
+def test_owner_text_wins_over_rule():
+    x = _item(schema={**seo.schema({**BIZ, "seo": {"title": "Selin Kuaför – İlkadım", "description": "D" * 50}})})
+    assert seo.title(x) == "Selin Kuaför – İlkadım" and seo.description(x) == "D" * 50

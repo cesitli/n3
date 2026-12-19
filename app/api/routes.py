@@ -543,6 +543,24 @@ async def booking_save(intent_id: UUID, body: BookingSetupIn, me: Me) -> dict:
         raise _flow_error(e) from e
 
 
+class SeoSuggestIn(_In):
+    setup: dict
+
+
+@router.post("/v1/jobs/{intent_id}/booking/seo")
+async def booking_seo(intent_id: UUID, body: SeoSuggestIn, me: Me) -> dict:
+    """Arama basligi ve aciklamasi onerisi (formdaki kaydedilmemis sayfa uzerinden; hicbir sey yazilmaz)."""
+    try:
+        setup = booking.Setup.model_validate({**body.setup, "seo_title": None, "seo_description": None})
+    except ValueError as e:
+        raise HTTPException(422, "Önce sayfanın adını, türünü, sunduklarını ve konumunu doldur.") from e
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await booking.seo_suggest(conn, me.owner_id, intent_id, setup)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
 @router.post("/v1/jobs/{intent_id}/booking/off")
 async def booking_off(intent_id: UUID, me: Me) -> dict:
     try:

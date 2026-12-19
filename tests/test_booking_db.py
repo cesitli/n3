@@ -195,12 +195,23 @@ async def test_search_consent_controls_indexing(client):  # noqa: F811
         assert page.status_code == 200 and "Gizli Berber" in page.text
         assert '<meta name="robots" content="noindex">' in page.text and "application/ld+json" not in page.text
         assert slug not in (await bot.get("/sitemap.xml")).text
-        # sahibi acar: dizine girer
-        r = await cl.post(f"/v1/jobs/{jid}/booking", json={"setup": {**setup, "search": True}, "publish": True})
+        # model basligi ve aciklamayi onerir (hicbir sey yazilmaz); cekirdek denetler
+        r = await cl.post(f"/v1/jobs/{jid}/booking/seo", json={"setup": setup})
+        assert r.status_code == 200, r.text
+        sug = r.json()
+        assert sug["by"] == "model" and "Gizli Berber" in sug["title"] and len(sug["description"]) <= 155
+        bad = {**setup, "search": True, "seo_title": "Gizli Berber 0532 111 22 33"}
+        assert (await cl.post(f"/v1/jobs/{jid}/booking", json={"setup": bad, "publish": True})).status_code == 422
+        # sahibi acar ve oneriyi onaylar: dizine girer, baslik onun onayladigi metin
+        ok = {**setup, "search": True, "seo_title": sug["title"], "seo_description": sug["description"]}
+        r = await cl.post(f"/v1/jobs/{jid}/booking", json={"setup": ok, "publish": True})
         assert r.status_code == 200, r.text
         page = await bot.get(slug)
         assert '<meta name="robots" content="index, follow">' in page.text
         assert slug in (await bot.get("/sitemap.xml")).text
+        import html as _html
+        assert f"<title>{_html.escape(sug['title'])} · Çeşitli İlanlar</title>" in page.text
+        assert (await cl.get(f"/v1/jobs/{jid}/booking")).json()["setup"]["seo_title"] == sug["title"]
 
 
 async def test_misrouted_request_can_become_booking_page(client):  # noqa: F811

@@ -3,7 +3,8 @@
 Yalniz sahibinin "aramada gorunsun" onayini verdigi isletme/rol sayfasi dizine acilir. Ozel nitelikli rol
 (unlisted), 14 gunluk talep/ilan kayitlari ve panel hicbir kosulda acilmaz. Sayfada ve JSON-LD'de kimlik,
 telefon ve acik adres yoktur; konum il/ilce duzeyindedir, fiyat yalniz isletmenin beyani, puan yalniz
-dogrulanmis yorumdan. Model cagrilmaz: buradaki metin kuralla kurulur.
+dogrulanmis yorumdan. Arama basligini ve aciklamasini model onerebilir; sahibi onaylamadan yayina
+girmez ve cekirdek (check_text) denetler. Onay yoksa metin kuralla kurulur.
 """
 from __future__ import annotations
 
@@ -96,7 +97,9 @@ def _cut(s: str, n: int) -> str:
 
 
 def title(x: dict) -> str:
-    """"Selin Kuaför – Kuaför, İlkadım/Samsun" (site adi sayfa basliginda ayrica eklenir)."""
+    """Sahibin onayladigi arama basligi; yoksa "Selin Kuaför – Kuaför, İlkadım/Samsun" (site adi ayrica eklenir)."""
+    if own := (x.get("schema") or {}).get("title"):
+        return own
     biz = x.get("business") or {}
     p = biz.get("place") or {}
     where = "/".join(v for v in (p.get("district"), p.get("city")) if v)
@@ -105,7 +108,9 @@ def title(x: dict) -> str:
 
 
 def description(x: dict) -> str:
-    """Sahibin onayladigi alanlardan: tanitim ya da sunulanlar, gunler/saatler, yapilabilecekler."""
+    """Sahibin onayladigi arama aciklamasi; yoksa onayli alanlardan: tanitim ya da sunulanlar, saatler, yetenekler."""
+    if own := (x.get("schema") or {}).get("description"):
+        return own
     biz = x.get("business") or {}
     p = biz.get("place") or {}
     where = ", ".join(v for v in (p.get("district"), p.get("city")) if v)
@@ -140,7 +145,10 @@ def schema_type(attrs: dict) -> str:
 
 def schema(attrs: dict) -> dict:
     """public_listing'e eklenen, JSON-LD icin gereken ham alanlar (tur ve calisma saatleri)."""
-    return {"type": schema_type(attrs), "hours": attrs.get("hours")}
+    sx = attrs.get("seo") or {}
+    return {"type": schema_type(attrs), "hours": attrs.get("hours"),
+            **({"title": sx["title"]} if sx.get("title") else {}),
+            **({"description": sx["description"]} if sx.get("description") else {})}
 
 
 def json_ld(x: dict) -> str:
@@ -176,3 +184,55 @@ def json_ld(x: dict) -> str:
                                 "reviewCount": rv["count"], "bestRating": 5, "worstRating": 1}
     # </script> kacisi: JSON icinde "<" hic gecmez
     return json.dumps(d, ensure_ascii=False).replace("<", "\\u003c")
+
+
+# --- Arama basligi ve aciklamasi: model onerir, sahibi onaylar, cekirdek denetler (13.13) -------------------
+TITLE_MIN, DESC_MIN = 10, 40
+_LINKISH = re.compile(r"https?:|www\.|\b[\w-]+\.(?:com|net|org|tr|io|app)\b|@", re.IGNORECASE)
+_PRICE = re.compile(r"₺|\$|€|\b\d[\d.,]*\s*(?:tl|try|lira|bin)\b|\bfiyat\w*\s*:?\s*\d", re.IGNORECASE)
+
+
+def check_text(v: str, *, low: int, high: int, what: str) -> str:
+    """Arama metni: tek satir, uzunluk sinirli; telefon, e-posta, baglanti, fiyat ve ozel nitelikli bilgi yok."""
+    from app.cards.schema import _check_text
+    from app.llm.redact import has_sensitive, redact
+
+    v = " ".join(str(v).split())
+    if not low <= len(v) <= high:
+        raise ValueError(f"{what} {low}-{high} karakter olmalı")
+    _check_text(v)
+    if redact(v) != v or _LINKISH.search(v):
+        raise ValueError(f"{what} telefon, e-posta veya bağlantı içeremez")
+    if _PRICE.search(v):
+        raise ValueError(f"{what} fiyat içeremez; fiyatı sayfadaki listeye yaz")
+    if has_sensitive(v):
+        raise ValueError(f"{what} özel nitelikli bilgi içeremez")
+    return v
+
+
+def check_title(v: str) -> str:
+    return check_text(v, low=TITLE_MIN, high=TITLE_MAX, what="Arama başlığı")
+
+
+def check_description(v: str) -> str:
+    return check_text(v, low=DESC_MIN, high=DESC_MAX, what="Arama açıklaması")
+
+
+def suggestion_context(name: str, type_label: str | None, place: dict, offerings: list[str], capabilities: list[str],
+                       hours: str | None, intro: str | None) -> dict:
+    """Modele giden yalniz sahibin sayfada onayladigi, herkese acik alanlar (kimlik, iletisim, fiyat yok)."""
+    can = {"booking": "online randevu", "order": "sipariş", "rental": "kiralama", "quote": "mesaj / teklif isteği"}
+    return {"ad": name, "tur": type_label, "il": place.get("city"), "ilce": place.get("district"),
+            "mahalle": place.get("neighborhood"), "sunulanlar": offerings[:12],
+            "yapilabilenler": [can[c] for c in capabilities if c in can], "saatler": hours,
+            "tanitim": (intro or "")[:300] or None}
+
+
+def rule_text(ctx: dict) -> dict:
+    """Model yoksa ya da onerisi denetimden gecmezse: kuralla baslik ve aciklama."""
+    x = {"title": ctx["ad"], "business": {
+        "type_label": ctx.get("tur"), "place": {"city": ctx.get("il"), "district": ctx.get("ilce")},
+        "intro": ctx.get("tanitim"), "offerings": [{"name": n} for n in ctx.get("sunulanlar") or []],
+        "capabilities": [k for k, w in (("booking", "online randevu"), ("order", "sipariş"), ("rental", "kiralama"),
+                                        ("quote", "mesaj / teklif isteği")) if w in (ctx.get("yapilabilenler") or [])]}}
+    return {"title": title(x), "description": description(x), "by": "rule"}

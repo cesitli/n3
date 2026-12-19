@@ -120,6 +120,12 @@ class FakeProvider:
                                       "object": obj, "action": "almak"}])
         elif purpose == "type_build":
             out = _type_build(json.loads(user))
+        elif purpose == "seo_text":
+            c = json.loads(user)
+            where = c.get("ilce") or c.get("il") or ""
+            out = {"title": f"{c['ad']} – {where} {c.get('tur') or ''}".strip()[:60],
+                   "description": (f"{where} bölgesinde {', '.join(c.get('sunulanlar') or [])[:80]}. "
+                                   + ("Sayfadan " + ", ".join(c.get("yapilabilenler") or []) + "." if c.get("yapilabilenler") else ""))[:155]}
         else:
             out = {}
         return LLMResult(text=json.dumps(out, ensure_ascii=False), provider=self.name, model="rules-v0",
