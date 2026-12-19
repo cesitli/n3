@@ -51,7 +51,7 @@ from app.tools.registry import ToolContext, run_tool
 
 log = logging.getLogger("n3.agent")
 
-# Katman 0 (Anayasa 16.1): yalniz selamlasmadan olusan mesaj modele gitmez, talep acmaz.
+# Yalniz selamlasmadan olusan mesaj: model yanit veremezse kayitlardan kurulan yedek selamla karsilanir.
 _GREET = set("""merhaba merhabalar meraba mrb mrhb selam selamlar slm sa as selamün selamun selamünaleyküm aleyküm aleykum
 aleykümselam günaydın gunaydin iyi günler gunler akşamlar aksamlar geceler hayırlı hayirli hey alo naber nbr nasılsın
 nasilsin nasılsınız nasilsiniz kolay gelsin teşekkürler tesekkurler teşekkür tesekkur ederim sağol sagol sağolun
@@ -70,11 +70,6 @@ OFFER_BOOKING_REPLY = ("Anladım, müşterilerinin sana ulaşabileceği bir işl
                        "Yayınlayınca bağlantıyı paylaşırsın, gelen istekleri sen yanıtlarsın.")
 
 
-# Hal hatir sorusu ya da tesekkur: kalip selamla degil, karsilikla yanitlanir (modele gider)
-_ASKS_BACK = set("""naber nbr nasılsın nasilsin nasılsınız nasilsiniz teşekkürler tesekkurler teşekkür tesekkur
-ederim sağol sagol sağolun sagolun""".split())  # noqa: SIM905
-
-
 def _words(text: str) -> list[str]:
     t = text.replace("İ", "i").replace("I", "ı").lower()
     return "".join(ch if ch.isalnum() else " " for ch in t).split()
@@ -84,11 +79,6 @@ def is_greeting(text: str) -> bool:
     words = _words(text)
     return 0 < len(words) <= 6 and all(w in _GREET for w in words)
 
-
-def is_plain_greeting(text: str) -> bool:
-    """Yalniz selam ("merhaba", "iyi aksamlar"): kayitlardan kurulan selamla yanitlanir. "Naber", "nasilsin"
-    ya da "tesekkurler" bir karsilik bekler; onlar modele gider."""
-    return is_greeting(text) and not _ASKS_BACK.intersection(_words(text))
 
 MAX_ROUNDS = 4  # Sozlesmeler 1.5: bir niyette en cok 4 tur
 FALLBACK_REPLY = "Tam anlayamadım, birkaç seçenekle ilerleyelim."
@@ -166,6 +156,10 @@ class TurnOut(BaseModel):
     # smalltalk: kullanici duygusunu paylasiyor (sikkin, uzgun, yorgun, stresli). Cekirdek o an is acmayi
     # onermez ve is onerisi cipi koymaz.
     care: bool = False
+    # Kullanici acik islerinden birine donmek istiyor: girdideki "acik_isler" sira numarasi (cekirdek dogrular)
+    devam: Annotated[int, Field(ge=1, le=20)] | None = None
+    # Kullanici onerilen ya da suren isi istemiyor ("etmeyelim", "vazgectim"): is acilmaz, akis birakilir
+    vazgec: bool = False
 
     @field_validator("role", "object", "action", "need")
     @classmethod
@@ -210,6 +204,8 @@ class ChatResult:
     multi: dict | None = None  # tek mesajda birden cok is (split.py)
     screen: dict | None = None  # sohbete konan bloklar (ekran zarfi, place="chat")
     resume: dict | None = None  # benzer yarim is var: {"intent_id", "title"}; yeni is acilmadi (kullanici secer)
+    closed: bool = False        # kullanici vazgecti, henuz bos olan is kapatildi (sayfa ana ekrana doner)
+    ask_close: bool = False     # kullanici vazgecti ama iste ilerleme var: kapatmayi kullanici onaylar
 
 
 # ---------------------------------------------------------------------------
@@ -438,7 +434,8 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
             pre.pop("radius", None)
         card = core_cards.location_card(intent_id, "personal", ttl, pre or None)
         phase, state = "collect", "active"
-        reply = PLACE_REPLY
+        if turn is None or not turn.out.ready:   # model hazir dediyse gecis cumlesi onundur
+            reply = PLACE_REPLY
     elif go_confirm:
         j = journey_for(kind)
         c["route"] = j.key
@@ -612,6 +609,16 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
                              remembered=await recall(conn, owner_id, intent.get("role_edge_id")),
                              known=await options.known(conn, c))
         turn = await _converse(conn, owner_id, intent["id"], ctx, need_card=not c.get("answers"))
+        if turn is not None and turn.out.vazgec:
+            # Kullanici bu isi istemiyor: akis birakilir. Bos (cevapsiz) is kapatilir; ilerlemesi olan isi
+            # kapatmak geri alinamaz, kullanici onaylar.
+            if intent["phase"] == "collect" and not c.get("answers"):
+                from app.agent.jobs import close_job
+
+                await close_job(conn, owner_id, intent["id"])
+                return ChatResult(intent_id=None, card=None, reply=turn.out.reply,
+                                  suggestions=turn.out.suggestions, closed=True)
+            return ChatResult(intent_id=intent["id"], card=None, reply=turn.out.reply, ask_close=True)
         if turn is None or turn.out.kind not in CHAT_ONLY:
             return await advance(conn, owner_id, role_edge_id, intent, turn)
         # konu disi sohbet: suren kart yerinde kalir
@@ -629,53 +636,13 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
         # Tek cumlelik hassas mesaj: once acik riza (KVKK md.6); kaydedilmez, modele gitmez.
         return ChatResult(intent_id=None, card=None, reply=CONSENT_REPLY, multi=single_pending(text))
 
-    if is_plain_greeting(text) and talk == 0:
-        # Katman 0 (Anayasa 16.1): sohbeti acan selam modele gitmez; yanit kayitlardan kurulur (chitchat.py).
-        # Sohbet surerken gelen selam ve hal hatir sorusu ise sohbetin parcasidir: modele gider.
-        return await _chitchat(conn, owner_id, text, None, None, talk=0)
-
     from app.agent import (
         booking,  # dongusel ice aktarmayi onler (booking -> flow -> intents)
     )
+    from app.agent.jobs import list_jobs
 
     # Isletme sahibi mi (randevu/siparis/teklif almak isteyen)? Karar modelindir; kural yalniz model yokken yedek.
     offer = booking.is_offer_booking(text)
-    # Ayni istek zaten aciksa yeni is acilmaz; kaldigi yerden devam edilir. "Randevu verecegim" ise yalniz
-    # randevu sayfasi isiyle eslesir (eskiden talep olarak acilmis is sayfasinda cevirme onerisi cikar).
-    cur = await conn.execute(
-        """SELECT id FROM core.intents
-            WHERE owner_id = %s AND lower(constraints ->> 'first_message') = lower(%s)
-              AND state NOT IN ('closed','failed','expired','cancelled') AND ttl_expires_at > now()
-              AND (NOT %s OR kind = %s)
-            ORDER BY updated_at DESC LIMIT 1""",
-        (owner_id, text, offer, OFFER_BOOKING),
-    )
-    dup = await cur.fetchone()
-    if dup:
-        await _log_message(conn, owner_id, dup["id"], text)
-        # Bekleyen kart bayatsa (suresi dolmus / model yokken verilmis yedek kart) burada yenilenir;
-        # sayfa (eski surumu bile) kartsiz kalmaz.
-        card = None
-        cur = await conn.execute("SELECT * FROM core.intents WHERE id = %s FOR UPDATE", (dup["id"],))
-        row = await cur.fetchone()
-        if row is not None:
-            from app.agent.flow import FlowError
-            try:
-                card = (await renew_card(conn, owner_id, role_edge_id, row)).card
-            except FlowError:
-                card = None  # taze kart zaten bekliyor; sayfa onu is kartindan gosterir
-        return ChatResult(intent_id=dup["id"], card=card, reply=DUPLICATE_REPLY)
-
-    if not force_new and not offer:
-        # Benzer baslikta yarim kalmis is varsa yenisi acilmaz: kullanici "oradan devam" ya da "yeni is" secer.
-        # Model cagrilmaz (Anayasa 9.2: once ucuz yol).
-        from app.agent.jobs import similar_open
-
-        sim = await similar_open(conn, owner_id, text, role_edge_id=role_edge_id, any_role=not role_fixed)
-        if sim is not None:
-            await _log_message(conn, owner_id, None, text)
-            msg = ROLE_SIMILAR_REPLY if role_fixed else SIMILAR_REPLY
-            return ChatResult(intent_id=None, card=None, reply=msg.format(title=sim["title"]), resume=sim)
 
     remembered = await recall(conn, owner_id, role_edge_id)
     mctx = _model_context(None, text, None, remembered=remembered)
@@ -686,6 +653,12 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
     if talk == CHAT_DOOR_AFTER:
         # Sohbet uzadi: konusulanda yurutulecek bir is varsa model onu is olarak acmayi bir kez teklif eder
         mctx["kapi_arala"] = True
+    # Selam, "devam edelim" ve ayni isi yeniden isteme dahil her mesaji model yanitlar: suren isleri gorur,
+    # anmaya ya da oraya donmeye kendisi karar verir (sabit karsilama ya da yonlendirme yok).
+    open_jobs = await list_jobs(conn, owner_id, limit=6)
+    if open_jobs:
+        mctx["acik_isler"] = [{"no": n, "baslik": j["title"], "durum": j["status"], "rol": j.get("role") or "Kişisel"}
+                              for n, j in enumerate(open_jobs, 1)]
     # Katman 0 (Anayasa 16.1): modelsiz Turkce kelime ipuclari; karar degil, modele ipucu ve olcum kaydi
     found = signals.detect(text)
     if found:
@@ -708,7 +681,52 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
 
         return ChatResult(intent_id=None, card=None, reply=o.reply, screen=chat_screen(o.blocks))
 
-    if (turn is not None and turn.out.kind == OFFER_BOOKING) or (turn is None and offer):
+    if turn is None and is_greeting(text):
+        # Model yanit veremedi: selam kayitlardan kurulan yedek yanitla karsilanir (chitchat.py)
+        return await _chitchat(conn, owner_id, text, None, None, talk=talk)
+
+    if turn is not None and turn.out.devam and turn.out.devam <= len(open_jobs):
+        # Kullanici suren islerinden birine donmek istiyor (model secti, cekirdek listeden dogruladi)
+        j = open_jobs[turn.out.devam - 1]
+        await _log_message(conn, owner_id, None, text)
+        return ChatResult(intent_id=None, card=None, reply=turn.out.reply,
+                          resume={"intent_id": j["intent_id"], "title": j["title"], "role": j["role"], "go": True})
+
+    if turn is not None and (turn.out.kind in CHAT_ONLY or _no_intent(turn) or turn.out.vazgec):
+        # 1. kademe (serbest sohbet): talep kaydi acilmaz, Pano ve kart yok; yalniz kisa dogal yanit.
+        # Vazgecme ("etmeyelim") de sohbettir: is acilmaz, kapi aralanmaz, is cipi konmaz.
+        return await _chitchat(conn, owner_id, text, turn.out.reply, turn.out.suggestions, talk=talk,
+                               care=turn.out.care or turn.out.vazgec)
+
+    offering = turn.out.kind == OFFER_BOOKING if turn is not None else offer
+    reply = turn.out.reply if turn is not None else None
+    if not force_new:
+        # Ayni istek zaten aciksa yeni is acilmaz; kaldigi yerden devam edilir. "Randevu verecegim" ise yalniz
+        # randevu sayfasi isiyle eslesir. Model suren isleri gordu; bu yalniz cift gonderime karsi cekirdek korumasi.
+        cur = await conn.execute(
+            """SELECT id FROM core.intents
+                WHERE owner_id = %s AND lower(constraints ->> 'first_message') = lower(%s)
+                  AND state NOT IN ('closed','failed','expired','cancelled') AND ttl_expires_at > now()
+                  AND (NOT %s OR kind = %s)
+                ORDER BY updated_at DESC LIMIT 1""",
+            (owner_id, text, offering, OFFER_BOOKING),
+        )
+        dup = await cur.fetchone()
+        if dup:
+            await _log_message(conn, owner_id, dup["id"], text)
+            # Bekleyen kart bayatsa (suresi dolmus / model yokken verilmis yedek kart) burada yenilenir
+            card = None
+            cur = await conn.execute("SELECT * FROM core.intents WHERE id = %s FOR UPDATE", (dup["id"],))
+            row = await cur.fetchone()
+            if row is not None:
+                from app.agent.flow import FlowError
+                try:
+                    card = (await renew_card(conn, owner_id, role_edge_id, row)).card
+                except FlowError:
+                    card = None  # taze kart zaten bekliyor; sayfa onu is kartindan gosterir
+            return ChatResult(intent_id=dup["id"], card=card, reply=reply or DUPLICATE_REPLY)
+
+    if offering:
         # Kullanici kendi isini sunuyor (randevu / siparis / teklif): talep degil, isletme sayfasi kurulumu.
         # Yetenekleri ve sunulanlari model onerir; isletme formda degistirir, fiyati yalniz kendisi yazar.
         o = turn.out.offer if turn is not None else None
@@ -716,12 +734,18 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
                                   caps=o.capabilities if o else None, items=o.items if o else None,
                                   hint=turn.out.object if turn is not None else None)
         await _log_message(conn, owner_id, row["id"], text)
-        return ChatResult(intent_id=row["id"], card=None, reply=OFFER_BOOKING_REPLY)
+        return ChatResult(intent_id=row["id"], card=None, reply=reply or OFFER_BOOKING_REPLY)
 
-    if turn is not None and (turn.out.kind in CHAT_ONLY or _no_intent(turn)):
-        # 1. kademe (serbest sohbet): talep kaydi acilmaz, Pano ve kart yok; yalniz kisa dogal yanit.
-        return await _chitchat(conn, owner_id, text, turn.out.reply, turn.out.suggestions, talk=talk,
-                               care=turn.out.care)
+    if not force_new:
+        # Model suren isleri gordu ama yeni is dedi; benzer baslikta yarim is varsa cekirdek yine sorar
+        # (kopya is acilmaz; kullanici "oradan devam" ya da "yeni is" secer).
+        from app.agent.jobs import similar_open
+
+        sim = await similar_open(conn, owner_id, text, role_edge_id=role_edge_id, any_role=not role_fixed)
+        if sim is not None:
+            await _log_message(conn, owner_id, None, text)
+            msg = ROLE_SIMILAR_REPLY if role_fixed else SIMILAR_REPLY
+            return ChatResult(intent_id=None, card=None, reply=msg.format(title=sim["title"]), resume=sim)
 
     kind = turn.out.kind if turn and turn.out.kind != "unclear" else "unknown"
     goal = (turn.out.goal_summary.strip() if turn else "") or text[:200] or "Belirsiz talep"

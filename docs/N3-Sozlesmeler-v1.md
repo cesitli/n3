@@ -13,6 +13,7 @@ Kullanıcı "BMW'mi satmak istiyorum" gibi **tek cümle** söyler (yazarak veya 
 5. **Küçük turlar.** Bir kartta en çok 5 soru, bir niyette en çok 4 tur. Daha fazlası gerekiyorsa model önceliklendirir, kalanını işlem sürerken sorar.
 6. **Her tur sonunda özet.** Son adım, toplanan bilgiyi gösteren `confirm` kartıdır; onay (L3) bu kartla verilir.
 7. **Aynı niyet, aynı kart.** Başarıyla tamamlanan kart yapısı reçete olur (Anayasa 16.2); benzer niyette tutarlı soru sırası korunur.
+8. **Sohbet modelindir.** Kullanıcıya dönük sohbet cümlelerini (selam, hal hatır, vazgeçme, süren işe dönme, iş açmayı teklif etme) model kurar; model süren işlerin başlıklarını (`acik_isler`) görür, `devam` ile birine döner, `vazgec` ile akışı bırakır. Kartlar ve adımlar sohbetin yan ürünüdür. Kodda sabit cümle yalnız şu üç durumda kullanılır: model yanıt veremediğinde yedek olarak, kendine zarar belirtisinde (112 yönlendirmesi; modele gitmez) ve özel nitelikli veride rıza sorusunda (rızasız modele gitmez). Aynı mesajın çift gönderimi ve benzer yarım iş denetimi modelden sonra, yalnız model yeni iş açmak istediğinde çekirdek koruması olarak çalışır. Aynı sohbet kutusu Panelim'de de bulunur.
 
 ## 2. Kart zarfı (CardEnvelope)
 

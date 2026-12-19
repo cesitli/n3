@@ -100,6 +100,17 @@
     $("job").hidden = view !== "job";
     document.body.classList.toggle("panel-only", view === "panel");
     $("panel").hidden = view !== "panel";
+    // Panelim'de de aynı sohbet: sohbet kutusu ve yanıtlar panelin üstüne taşınır (işler sohbetle de yürür)
+    const talkHere = view === "panel" && location.pathname === "/panelim";
+    $("panel-ask").hidden = !talkHere;
+    if (talkHere && $("ask-form").parentElement !== $("panel-ask")) {
+      $("home-say").replaceChildren();
+      delete $("home-say").dataset.chat; delete $("home-say").dataset.turns;
+      $("panel-ask").append($("home-say"), $("ask-form"));
+    } else if (!talkHere && $("ask-form").parentElement !== $("home")) {
+      $("jobs-box").before($("home-say"));
+      $("jobs-box").after($("ask-form"));
+    }
     $("to-home").hidden = false;
     $("to-panel").hidden = view === "panel";
     if (view !== "job") { stopPoll(); current = null; boardReset(); setAccent(null); }
@@ -1162,6 +1173,14 @@
       $("ask-input").value = "";
       if (!r.intent_id && !r.multi && !r.resume) { box.dataset.chat = "1"; box.dataset.turns = String(turns + 1); }
       else { delete box.dataset.chat; delete box.dataset.turns; }
+      if (r.resume && r.resume.go) {
+        // Kullanıcı sürmekte olan bir işine dönmek istedi (model seçti): doğrudan o işe
+        const id = r.resume.intent_id;
+        try { await api("POST", `/v1/jobs/${encodeURIComponent(id)}/restore`, {}); } catch (_) { /* arşivde değilse gerekmez */ }
+        box.replaceChildren();
+        go("/is/" + id);
+        return;
+      }
       if (r.resume) {
         // Benzer yarım iş var: kopyası açılmadı. Oradan devam ya da (bilerek) yeni iş.
         $("home").classList.add("talking");
@@ -2501,6 +2520,31 @@
     wait.scrollIntoView({ block: "nearest" });
     try {
       const r = await api("POST", "/v1/chat", { message: text, intent_id: current });
+      if (r.closed) {
+        // Vazgeçti, iş henüz boştu ve kapandı: modelin yanıtıyla ana ekrana
+        go("/");
+        const box = $("home-say");
+        box.replaceChildren(say(text, "me"), say(r.reply));
+        box.dataset.chat = "1"; box.dataset.turns = "1";
+        $("home").classList.add("talking");
+        loadRail();
+        return;
+      }
+      if (r.ask_close) {
+        // Vazgeçti ama işte ilerleme var: kapatmak geri alınamaz, kullanıcı seçer
+        wait.remove();
+        const id = current;
+        const row = el("div", { class: "chips" }, [
+          el("button", { type: "button", class: "chip esc", text: "İşi kapat", onclick: async () => {
+            try { await api("POST", `/v1/jobs/${encodeURIComponent(id)}/close`, {}); loadRail(); go("/"); }
+            catch (e) { $("thread").append(say(e.message, "err")); }
+          } }),
+          el("button", { type: "button", class: "chip", text: "Devam edelim", onclick: () => row.remove() }),
+        ]);
+        $("thread").append(say(r.reply), row);
+        row.scrollIntoView({ block: "nearest" });
+        return;
+      }
       if (r.intent_id && r.intent_id !== current) { pending = r; go("/is/" + r.intent_id); return; }
       if (r.resume && r.resume.intent_id !== current) { go("/is/" + r.resume.intent_id); return; }  // benzer yarım iş
       // Kart değişmese de (konu dışı söz) yanıt sohbete düşer, bekleyen kart yerinde kalır

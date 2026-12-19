@@ -253,18 +253,40 @@ async def test_greeting_and_chitchat_open_no_job(client):  # noqa: F811
     assert r["suggestions"][0] == jobs_[0]["title"]
 
 
-def test_how_are_you_is_answered_not_greeted():
-    assert intents.is_plain_greeting("Merhaba") and intents.is_plain_greeting("iyi akşamlar")
-    for t in ("naber", "Merhaba, nasılsın?", "teşekkürler", "sağol abi"):
-        assert intents.is_greeting(t) and not intents.is_plain_greeting(t)
+@pytest.mark.skipif(not ADMIN, reason="N3_TEST_ADMIN_URL tanimli degil")
+async def test_greeting_refusal_and_resume_are_answered_by_the_model(client):  # noqa: F811
+    cl = await _guest(client)
+    job = (await cl.post("/v1/chat", json={"message": "Bu akşam iş yemeği"})).json()
+    assert job["intent_id"]
+    with psycopg.connect(ADMIN, autocommit=True) as conn:
+        def calls() -> int:
+            return conn.execute("SELECT count(*) FROM core.llm_calls WHERE purpose = 'converse'").fetchone()[0]
+        before = calls()
+        # selam modele gider; model suren isi gorur (sabit karsilama yok)
+        r = (await cl.post("/v1/chat", json={"message": "Merhaba"})).json()
+        assert calls() == before + 1 and r["intent_id"] is None and "iş yemeği" in r["reply"]
+    # vazgecme: is acilmaz, ayni isle ilgili soru ya da "zaten acik" kalibi gelmez (iki kez de)
+    for n in (1, 2):
+        r = (await cl.post("/v1/chat", json={"message": "etmeyelim", "talk": n})).json()
+        assert r["intent_id"] is None and r["card"] is None and r["resume"] is None
+        assert r["reply"] != intents.DUPLICATE_REPLY and intents.CHAT_DOOR not in r["reply"]
+    assert len((await cl.get("/v1/jobs")).json()["jobs"]) == 1
+    # suren ise donmek: model listeden secer, sayfa dogrudan o ise gider
+    r = (await cl.post("/v1/chat", json={"message": "İş yemeğine devam edelim"})).json()
+    assert r["resume"]["intent_id"] == job["intent_id"] and r["resume"]["go"] is True
+
+
+@pytest.mark.skipif(not ADMIN, reason="N3_TEST_ADMIN_URL tanimli degil")
+async def test_giving_up_inside_a_fresh_job_closes_it(client):  # noqa: F811
+    cl = await _guest(client)
+    job = (await cl.post("/v1/chat", json={"message": "Bu akşam iş yemeği"})).json()
+    r = (await cl.post("/v1/chat", json={"message": "vazgeçtim", "intent_id": job["intent_id"]})).json()
+    assert r["closed"] is True and r["intent_id"] is None and r["reply"]
+    assert (await cl.get("/v1/jobs")).json()["jobs"] == []
 
 
 @pytest.mark.skipif(not ADMIN, reason="N3_TEST_ADMIN_URL tanimli degil")
 async def test_chitchat_door_is_offered_by_model_only_with_a_topic(client):  # noqa: F811
-    cl = await _guest(client)
-    # "naber" kalip selamla degil, modelin karsiligiyla yanitlanir
-    r = (await cl.post("/v1/chat", json={"message": "Naber"})).json()
-    assert r["intent_id"] is None and "Hoş geldin" not in r["reply"]
     # ekranda onceki sohbet yok (konu yok): ucuncu mesajda bile kalip kapi cumlesi eklenmez
     cl2 = await _guest(client)
     r = (await cl2.post("/v1/chat", json={"message": "Selam, nasılsın?", "talk": 2})).json()
