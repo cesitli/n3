@@ -53,6 +53,7 @@ from app.config import get_settings
 from app.db.pool import anon_tx, owner_tx
 from app.identity import Principal, resolve, start_guest
 from app.llm.client import BudgetExceeded
+from app.llm.client import offline as llm_offline
 from app.places import areas as tr_areas
 from app.places.search import areas
 from app.tools.dilim1 import Contact, normalize_tr_mobile
@@ -349,6 +350,15 @@ class ChatIn(_In):
     talk: int = Field(default=0, ge=0, le=50)
 
 
+async def _offline(fn):
+    """Ayni istegi model cagirmadan (kural tabanli yedek yol) yeniden calistirir."""
+    tok = llm_offline.set(True)
+    try:
+        return await fn()
+    finally:
+        llm_offline.reset(tok)
+
+
 def _card(c) -> dict | None:
     return c.model_dump(mode="json", by_alias=True) if c is not None else None
 
@@ -356,14 +366,22 @@ def _card(c) -> dict | None:
 @router.post("/v1/chat")
 async def chat(body: ChatIn, me: Me) -> dict:
     ratelimit.check("chat", str(me.owner_id), get_settings().rate_chat_per_min)
-    try:
+    async def turn():
         async with owner_tx(me.owner_id) as conn:
             edge = await role_edge(conn, me.owner_id, body.role, me.role_edge_id) if body.role else None
-            r = await chat_turn(conn, me.owner_id, edge or me.role_edge_id, body.message, body.intent_id,
-                                force_new=body.new, role_fixed=edge is not None, talk=body.talk,
-                                verified=me.verified)
+            return await chat_turn(conn, me.owner_id, edge or me.role_edge_id, body.message, body.intent_id,
+                                   force_new=body.new, role_fixed=edge is not None, talk=body.talk,
+                                   verified=me.verified)
+    try:
+        r = await turn()
     except BudgetExceeded as e:
-        raise HTTPException(429, str(e)) from e
+        # Gunluk model hakki doldu: sohbet durmaz, ayni tur modelsiz (kural tabanli yedek yol) yeniden kurulur
+        # ve kullaniciya acikca bildirilir (Anayasa 9.4)
+        r = await _offline(turn)
+        if r.intent_id:   # is sayfasina gecilir: bildirim yanitla birlikte gider
+            r.reply = " ".join(x for x in (str(e), r.reply) if x)
+        else:
+            r.notice = " ".join(x for x in (r.notice, str(e)) if x)
     return {"intent_id": str(r.intent_id) if r.intent_id else None, "card": _card(r.card),
             "reply": r.reply, "suggestions": r.suggestions, "notice": r.notice, "multi": r.multi,
             "screen": r.screen, "resume": r.resume, "closed": r.closed, "ask_close": r.ask_close}
@@ -388,13 +406,18 @@ async def assistant_plan(plan_id: UUID, body: PlanIn, me: Me) -> dict:
 
 @router.post("/v1/cards/answer")
 async def answer(body: CardAnswer, me: Me) -> dict:
-    try:
+    async def turn():
         async with owner_tx(me.owner_id) as conn:
-            r = await answer_card(conn, me.owner_id, me.role_edge_id, body)
+            return await answer_card(conn, me.owner_id, me.role_edge_id, body)
+    try:
+        try:
+            r = await turn()
+        except BudgetExceeded as e:
+            # Gunluk hak doldu: kart akisi modelsiz (sozlukteki sorular, yedek kart) surer
+            r = await _offline(turn)
+            r.reply = " ".join(x for x in (r.reply, str(e)) if x)
     except FlowError as e:
         raise _flow_error(e) from e
-    except BudgetExceeded as e:
-        raise HTTPException(429, str(e)) from e
     return {"card": _card(r.card), "reply": r.reply, "result": r.result}
 
 

@@ -49,6 +49,12 @@ class Settings(BaseSettings):
     # Bir sohbet turu 1 cagri (gecersiz cikti olursa 2). Deneme yaparken .env'de artirin.
     # Ekran kurma, SEO metni gibi arka plan cagrilari bu sinira sayilmaz (app/llm/client.py BACKGROUND_PURPOSES).
     guest_daily_llm_calls: int = 60
+    # Telefonu dogrulanmis hesap ve platform yoneticisi (017 admin_me) icin ayri sinirlar; 0 = sinirsiz.
+    verified_daily_llm_calls: int = 300
+    admin_daily_llm_calls: int = 0
+    # Sinirsiz hesaplar (virgulle ayrilmis hesap kimlikleri; kendi kimligin: GET /v1/admin/whoami). Ornek:
+    # N3_LLM_UNLIMITED_OWNERS=0190...,0191...
+    llm_unlimited_owners: str = ""
     # Arka plan cagrilari icin amac basina ayri 24 saatlik tavan; dolunca kural tabanli yol kullanilir.
     background_daily_llm_calls: int = 150
 
