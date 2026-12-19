@@ -163,6 +163,11 @@ def questions(kind: str | None) -> list[dict]:
             if str(s.get("label") or "").rstrip().endswith("?") and s.get("id")]
 
 
+def typed_routes() -> tuple[str, ...]:
+    """Tur baglanan etkin islemler (sozluk sirasiyla)."""
+    return tuple(x.key for x in _current.ordered() if x.typed)
+
+
 def after_steps(kind: str | None) -> tuple[dict, ...]:
     """Eslesmeden sonraki adimlar (035). Bos ise teklif secimi isi hemen kapatir (030)."""
     x = get(kind)

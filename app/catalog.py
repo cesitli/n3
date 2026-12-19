@@ -33,7 +33,6 @@ from pathlib import Path
 import psycopg
 from psycopg import AsyncConnection, errors
 
-from app import actions
 from app.places.tr import fold
 
 log = logging.getLogger("n3.catalog")
@@ -41,8 +40,10 @@ log = logging.getLogger("n3.catalog")
 SEED_PATH = Path(__file__).resolve().parent.parent / "db" / "seed" / "catalog.json"
 KINDS = ("type", "journey", "place_category")
 REFRESH_SECONDS = 300
-# Tur baglanan yollar (islem sozlugu tohumundan, typed=true); calisirken: actions.is_typed
-SERVICE_ROUTES = frozenset(k for k, x in actions.load_seed().items.items() if x.typed)
+# `routes` alani olmayan tur kayitlari (009 tohumu ve 036 oncesi modelin kurdugu turler) hizmet turudur:
+# hizmet almak ve randevu. Bu bir sektor listesi degil, eski kayit bicimin anlamidir; yeni turler (typebuild)
+# gecerli olduklari islemleri `routes` ile acikca tasir (036). Tur baglanan islemler: actions.is_typed.
+SERVICE_ROUTES = frozenset({"get_service", "booking"})
 OTHER_TYPE = "diger"   # randevu sayfasi: tur belirlenemedi (model kapali ya da yanit yok)
 KEY_RE = re.compile(r"^[a-z][a-z0-9_]{1,39}$")
 _EXTRA_MAX = 2000      # bellekteki emerging tur onbellegi
