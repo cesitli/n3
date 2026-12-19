@@ -825,3 +825,9 @@ a.lv-p:hover { background: var(--soft); }
 .racc-body { padding: 0 12px 12px; display: grid; gap: 8px; }
 .rbtns-row { display: flex; gap: 6px; flex-wrap: wrap; }
 .rtool { display: grid; gap: 2px; }
+
+/* Panelim'de sohbet kutusu (ana sayfadaki kutunun kendisi taşınır) */
+.panel-ask { width: 100%; max-width: 760px; margin: 0 auto; padding: 24px 20px 0; display: flex; flex-direction: column; gap: 12px; }
+.panel-ask[hidden] { display: none; }
+.panel-ask .ask { position: static; margin: 0; }
+body.panel-only .panel-ask + .panel { padding-top: 12px; }

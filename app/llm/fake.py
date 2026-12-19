@@ -71,6 +71,7 @@ def _manage(low: str, ctx: dict) -> list[dict]:
 
 _GREET = ("merhaba", "selam", "günaydın", "iyi akşamlar", "teşekkür", "sağol", "sağ ol", "nasılsın", "naber",
           "nasıl gidiyor", "sadece sohbet")
+_NO = ("etmeyelim", "istemiyorum", "vazgeçtim", "boş ver", "boşver", "gerek yok")
 _SAD = ("canım sıkkın", "canim sikkin", "moralim bozuk", "üzgünüm", "çok yoruldum", "bunaldım")
 # Nesnesi belli ama ne yapilacagi belli olmayan kisa mesaj (gercek modelde anlam; burada test icin kaba kural)
 _UNCLEAR = ("casio saat", "eski saatim")
@@ -136,16 +137,24 @@ class FakeProvider:
                 # 2. kademe: niyet onceki sohbetle dogdu ("evet, bir is acalim")
                 low = prior
                 text = prior
-            if not ctx.get("niyet") and any(w in low for w in _SAD):
+            jobs = ctx.get("acik_isler") or []
+            if (ctx.get("yeni_mesaj") or not ctx.get("niyet")) and len(low) < 40 and any(w in low for w in _NO):
+                # vazgecme: is acilmaz, ayni isle ilgili soru sorulmaz
+                out = {"reply": "Tamam, açmıyorum.", "kind": "smalltalk", "ready": False, "card": None,
+                       "vazgec": True, "suggestions": []}
+            elif not ctx.get("niyet") and jobs and "devam" in low:
+                out = {"reply": "Hemen açıyorum.", "kind": "smalltalk", "ready": False, "card": None, "devam": 1}
+            elif not ctx.get("niyet") and any(w in low for w in _SAD):
                 # duygusunu paylasiyor: is onerisi yok, sicak karsilik ve nazik bir soru (gercek modelde dogal)
                 seen = len(ctx.get("onceki_sohbet") or [])
                 out = {"reply": "Bunu duyduğuma üzüldüm. Neler oluyor, anlatmak ister misin?" if not seen
                        else "Anlıyorum, bazen her şey üst üste geliyor. Seni en çok ne yoruyor?",
                        "kind": "smalltalk", "ready": False, "card": None, "care": True, "suggestions": []}
             elif not ctx.get("niyet") and len(low) < 40 and any(g in low for g in _GREET):
-                out = {"reply": "Merhaba! Usta bulmak, bir şey satmak ya da almak için tek cümle yazmanız yeterli.",
-                       "kind": "smalltalk", "ready": False, "card": None,
-                       "suggestions": ["Klimam soğutmuyor", "Arabamı satmak istiyorum", "Ev taşıyacağım"]}
+                hi = "Selam" if "selam" in low else "Merhaba"
+                out = {"reply": f"{hi}! “{jobs[0]['baslik']}” işin seni bekliyor." if jobs and not prior
+                       else f"{hi}! Hoş geldin, bugün ne yapalım?",
+                       "kind": "smalltalk", "ready": False, "card": None, "suggestions": []}
                 if ctx.get("kapi_arala") and prior:
                     # sohbet uzadi ve konusulanda bir is var: teklifi model kendi cumlesiyle yapar
                     from app.agent.chitchat import DOOR, DOOR_CHIPS
@@ -160,7 +169,7 @@ class FakeProvider:
                 out = {"reply": "Ne yapmak istediğini seç.", "kind": "unclear", "goal_summary": text[:200],
                        "facts": {}, "ready": False, "card": _decide_card((ctx.get("ilk_cumle") or "").lower())}
             elif not ctx.get("niyet") and (offer := _offer(low)):
-                out = {"reply": "İşletme sayfanı kuralım.", "kind": "offer_booking", "ready": False, "card": None,
+                out = {"reply": "Anladım, randevu ve istek alabileceğin işletme sayfanı kuralım.", "kind": "offer_booking", "ready": False, "card": None,
                        "goal_summary": text[:200], "facts": {}, "offer": offer}
             else:
                 kind = ctx.get("niyet") if ctx.get("niyet") not in (None, "unknown") else picked or \

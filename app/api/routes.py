@@ -364,7 +364,7 @@ async def chat(body: ChatIn, me: Me) -> dict:
         raise HTTPException(429, str(e)) from e
     return {"intent_id": str(r.intent_id) if r.intent_id else None, "card": _card(r.card),
             "reply": r.reply, "suggestions": r.suggestions, "notice": r.notice, "multi": r.multi,
-            "screen": r.screen, "resume": r.resume}
+            "screen": r.screen, "resume": r.resume, "closed": r.closed, "ask_close": r.ask_close}
 
 
 class PlanIn(_In):
