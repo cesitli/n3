@@ -5,6 +5,8 @@ degisince dogrulama mantigi, deneme sinirlari ve kayitlar degismez.
   none    : SMS kapali (varsayilan). "Telefonla kaydet" gorunur ama acilmaz.
   console : GELISTIRME. Kod gonderilmez, sunucu gunlugune yazilir (journalctl -u n3 | grep n3.sms).
   netgsm  : Netgsm OTP hatti (/sms/rest/v2/otp).
+  twilio  : Twilio Programmable Messaging (kayitli alfanumerik baslik gerekir).
+  twilio_verify : Twilio Verify; kodu Twilio uretir ve dogrular (saglayicida remote_code=True, check()).
 """
 from __future__ import annotations
 
@@ -42,6 +44,12 @@ def _build() -> SmsProvider | None:
     if name == "netgsm":
         from app.sms.netgsm import NetgsmSms
         return NetgsmSms()
+    if name == "twilio":
+        from app.sms.twilio import TwilioSms
+        return TwilioSms()
+    if name == "twilio_verify":
+        from app.sms.twilio import TwilioVerifySms
+        return TwilioVerifySms()
     raise RuntimeError(f"bilinmeyen N3_SMS_PROVIDER: {name}")
 
 
