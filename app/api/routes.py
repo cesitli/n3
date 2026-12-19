@@ -1,6 +1,7 @@
 """HTTP uclari (Dilim 1)."""
 from __future__ import annotations
 
+import html
 import json
 from datetime import date
 from typing import Annotated, Literal
@@ -12,7 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Res
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app import a2a, admin, crm, hrm, ratelimit, seo, stock, workspace
+from app import a2a, admin, crm, directory, hrm, ratelimit, seo, stock, workspace
 from app import phone as otp
 from app.agent import booking, orders, reviews
 from app.agent.flow import FlowError, answer_card, pick_providers, quotes_card
@@ -1196,7 +1197,14 @@ async def item_page(item_id: str, request: Request):
         meta = {"title": seo.title(item), "url": item["url"], "description": seo.description(item)}
         head += f'\n<script type="application/ld+json">{seo.json_ld(item)}</script>'
         robots = "index, follow"
-    return page("index.html", meta=meta, robots=robots, head=head, body=render_ssr(item.get("screen") or {}))
+    body = render_ssr(item.get("screen") or {})
+    biz = item.get("business") or {}
+    p, tkey = biz.get("place") or {}, (item.get("schema") or {}).get("key")
+    if robots.startswith("index") and body and p.get("city") and p.get("district") and tkey:
+        crumb = (f'<p class="crumb"><a href="{directory.path(p["city"], p["district"], tkey)}">'
+                 f'{html.escape(p["district"])} {html.escape(biz.get("type_label") or "")}</a></p>')
+        body = body.replace('<article id="ssr" class="ssr">', '<article id="ssr" class="ssr">' + crumb, 1)
+    return page("index.html", meta=meta, robots=robots, head=head, body=body)
 
 
 @router.get("/sitemap.xml", include_in_schema=False)
@@ -1213,9 +1221,11 @@ async def sitemap() -> Response:
                       AND (attributes ->> 'expires_at')::timestamptz > now()
                     ORDER BY updated_at DESC LIMIT 45000""", (seo.BUSINESS,))
             rows = await cur.fetchall()
+            dirs = await directory.sitemap_paths(conn)
     except psycopg.Error:
-        rows = []
+        rows, dirs = [], []
     urls = [f"<url><loc>{xml_escape(seo.base() + '/')}</loc></url>"]
+    urls += [f"<url><loc>{xml_escape(seo.base() + p)}</loc></url>" for p in dirs]
     for r in rows:
         if not seo.indexable(r["attributes"]):
             continue
@@ -1276,3 +1286,23 @@ async def link_submit(token: str, body: QuoteIn, request: Request, response: Res
         raise _BAD_LINK
     response.headers.update(NO_STORE)
     return {"ok": True, "message": "Teklifiniz iletildi. Teşekkürler."}
+
+
+@router.get("/{il}/{ilce}/{tur}", include_in_schema=False)
+async def directory_page(il: str, ilce: str, tur: str):
+    """Isletme dizini: /samsun/ilkadim/kuafor (13.13). Yalniz arama onayli isletmeler; en az 3 yoksa noindex."""
+    if not all(len(x) <= 60 for x in (il, ilce, tur)) or (r := directory.resolve(il, ilce, tur)) is None:
+        return page("index.html", meta={"title": "Sayfa bulunamadı"}, status=404)
+    city, district, t = r
+    try:
+        async with anon_tx() as conn:
+            d = await directory.page_data(conn, city, district, t)
+    except psycopg.Error:
+        return page("index.html", meta={"title": "Sayfa bulunamadı"}, status=404)
+    if not d["items"]:
+        return page("index.html", meta={"title": "Sayfa bulunamadı"}, status=404)
+    ok = len(d["items"]) >= directory.MIN_INDEX
+    meta = {"title": directory.title(d), "description": directory.description(d), "url": seo.base() + d["path"]}
+    head = f'<script type="application/ld+json">{directory.json_ld(d)}</script>' if ok else ""
+    return page("index.html", meta=meta, robots="index, follow" if ok else "noindex", head=head,
+                body=directory.render(d))

@@ -267,3 +267,47 @@ async def test_booking_page_reaches_customer_in_other_district(client):  # noqa:
     for x in m["suggestions"]:
         if x["listing_id"] == lid:
             assert x["booking"] is True
+
+
+async def test_directory_page_lists_only_consented_pages(client):  # noqa: F811
+    """Isletme dizini (13.13): /samsun/<ilce>/kuafor yalniz arama onayli sayfalari listeler; 3'ten azsa noindex."""
+    import uuid
+
+    from app.main import app
+    cl = client
+    ilce = "Atakum"   # bu testin kendi ilcesi (diger testlerin sayfalari karismasin)
+    tag = uuid.uuid4().hex[:6]
+    made = []
+
+    async def biz(name, search=True):
+        await _new_guest(cl)
+        jid = (await cl.post("/v1/chat", json={"message": "Kuaför salonum için randevu vereceğim"})).json()["intent_id"]
+        setup = {**SETUP, "business_name": name, "search": search, "place": {"city": "Samsun", "district": ilce}}
+        r = await cl.post(f"/v1/jobs/{jid}/booking", json={"setup": setup, "publish": True, "accept_terms": True})
+        assert r.status_code == 200, r.text
+        made.append(r.json()["url"])
+        return jid
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://test") as bot:
+        assert (await bot.get("/samsun/yokboyle/kuafor")).status_code == 404
+        assert (await bot.get("/samsun/atakum/yokboyle")).status_code == 404
+        before = await bot.get("/samsun/atakum/kuafor")
+        n0 = before.text.count('<li><a href="/is/')
+        await biz(f"Gizli {tag}", search=False)
+        await biz(f"Bir {tag}")
+        page = await bot.get("/samsun/atakum/kuafor")
+        assert page.status_code == 200 and f"Bir {tag}" in page.text and f"Gizli {tag}" not in page.text
+        if n0 + 1 < 3:
+            assert '<meta name="robots" content="noindex">' in page.text
+        await biz(f"İki {tag}")
+        await biz(f"Üç {tag}")
+        page = await bot.get("/samsun/atakum/kuafor")
+        assert '<meta name="robots" content="index, follow">' in page.text
+        assert '"@type": "ItemList"' in page.text and '<link rel="canonical" href="https://test/samsun/atakum/kuafor">' in page.text
+        assert page.text.count('<li><a href="/is/') == n0 + 3
+        assert "/samsun/atakum/kuafor" in (await bot.get("/sitemap.xml")).text
+        # ust tur de dizin sayfasidir (kuafor -> kisisel bakim)
+        assert f"Üç {tag}" in (await bot.get("/samsun/atakum/kisisel-bakim")).text
+        # isletme sayfasindan dizine baglanti
+        one = await bot.get(made[-1].removeprefix("https://test"))
+        assert 'href="/samsun/atakum/kuafor"' in one.text
