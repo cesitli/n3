@@ -20,6 +20,7 @@ from app import (
     crm,
     directory,
     hrm,
+    orgs,
     ratelimit,
     seo,
     stock,
@@ -50,8 +51,8 @@ from app.agent.timeline import job_timeline
 from app.cards.schema import CardAnswer, CardEnvelope
 from app.cards.validate import AnswerInvalid, validate_answers
 from app.config import get_settings
-from app.db.pool import anon_tx, owner_tx
-from app.identity import Principal, resolve, start_guest
+from app.db.pool import anon_tx, owner_tx, set_actor
+from app.identity import Principal, act_as, resolve, start_guest
 from app.llm.client import BudgetExceeded
 from app.llm.client import offline as llm_offline
 from app.places import areas as tr_areas
@@ -69,10 +70,28 @@ class _In(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+# Kurum adina calisirken bile yalniz kisinin kendisine ait uclar: oturum, telefon, giris ve guvenlik,
+# Bilgilerim, sohbet silme ve veri tercihi, ekip uyelikleri (016), kurumlarim (039), platform yonetimi.
+PERSON_ONLY = ("/v1/session/", "/v1/phone/", "/v1/me/devices", "/v1/me/profile", "/v1/me/requirements",
+               "/v1/me/password", "/v1/me/two-factor", "/v1/me/chats/", "/v1/me/dataset", "/v1/invites/",
+               "/v1/memberships/", "/v1/orgs", "/v1/admin")
+
+
 async def principal(request: Request) -> Principal:
+    set_actor(None)
     p = await resolve(request.cookies.get(get_settings().session_cookie))
     if p is None:
         raise HTTPException(401, "Oturum yok veya süresi doldu.")
+    # "Hesap degistir" (039): secilen kurum cerezde; yetki her istekte cekirdekte yeniden denetlenir.
+    raw = request.cookies.get(orgs.COOKIE)
+    if raw and not request.url.path.startswith(PERSON_ONLY):
+        try:
+            org_id = UUID(raw)
+        except ValueError:
+            org_id = None
+        if org_id is not None and (a := await act_as(p, org_id)) is not None:
+            set_actor(a.actor_id)
+            return a
     return p
 
 
@@ -219,6 +238,7 @@ async def session_logout(request: Request, response: Response, me: Me) -> dict:
     prev = request.cookies.get(s.session_cookie + "_misafir")
     back = await resolve(prev) if prev else None
     response.delete_cookie(s.session_cookie + "_misafir", path="/")
+    response.delete_cookie(orgs.COOKIE, path="/")   # kurum adina calisma (039) oturumla biter
     if back is not None and not back.verified:
         response.set_cookie(s.session_cookie, prev, httponly=True, secure=s.cookie_secure, samesite="lax",
                             max_age=s.guest_ttl_days * 86400, path="/")
@@ -472,7 +492,10 @@ async def jobs(me: Me, archived: bool = False) -> dict:
     """Kullanicinin suren isleri: baslik, durum cumlesi, ilerleme, baglanti ve teklif sayilari (L0).
     archived=true: uzun suredir dokunulmayan taslaklar (Arsiv)."""
     async with owner_tx(me.owner_id) as conn:
-        return {"jobs": await list_jobs(conn, me.owner_id, limit=50 if archived else 30, archived=archived)}
+        out = {"jobs": await list_jobs(conn, me.owner_id, limit=50 if archived else 30, archived=archived)}
+    if me.org:   # kurum adina calisiliyor (039): arayuz ustte kimin adina calisildigini gosterir
+        out["acting"] = {"id": me.org["id"], "name": me.org["name"], "role_label": me.org.get("role_label")}
+    return out
 
 
 @router.post("/v1/jobs/{intent_id}/restore")
@@ -949,12 +972,169 @@ async def role_occupation(key: str, body: OccupationIn, me: Me) -> dict:
         raise HTTPException(422, str(e)) from e
 
 
+# --- Kurumlarim: tuzel kisilik ve "X adina calis" (039) --------------------------
+def _org_cookie(response: Response, org_id: str | None) -> None:
+    s = get_settings()
+    if org_id is None:
+        response.delete_cookie(orgs.COOKIE, path="/")
+    else:
+        response.set_cookie(orgs.COOKIE, org_id, httponly=True, secure=s.cookie_secure, samesite="lax",
+                            max_age=30 * 86400, path="/")
+
+
+@router.get("/v1/orgs")
+async def orgs_list(request: Request, me: Me) -> dict:
+    """Kurumlarim (kisi kendi adina): uyesi oldugum kurumlar, kurulabilecek turler ve su an adina calistigim."""
+    async with owner_tx(me.owner_id) as conn:
+        mine = await orgs.mine(conn)
+        types = await orgs.types(conn)
+    raw = request.cookies.get(orgs.COOKIE)
+    acting = next((o["id"] for o in mine if o["id"] == raw and o["act_as"]), None)
+    return {"orgs": mine, "types": types, "acting": acting}
+
+
+@router.post("/v1/orgs")
+async def orgs_create(body: orgs.OrgIn, me: Me) -> dict:
+    """Kurum kur (isletme, kooperatif, dernek ...). Kuran sahip olur; kurum turu onay istiyorsa bekler."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await orgs.create(conn, body, verified=me.verified)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/orgs/{org_id}/act")
+async def orgs_act(org_id: UUID, response: Response, me: Me) -> dict:
+    """"X adina calis": bundan sonraki istekler kurumun kapsaminda (yetki her istekte yeniden denetlenir)."""
+    a = await act_as(me, org_id)
+    if a is None:
+        raise HTTPException(403, "Bu kurum adına çalışma yetkin yok.")
+    _org_cookie(response, str(org_id))
+    return {"ok": True, "org": a.org}
+
+
+@router.post("/v1/orgs/self")
+async def orgs_self(response: Response, me: Me) -> dict:
+    """Kendi hesabima don."""
+    _org_cookie(response, None)
+    return {"ok": True}
+
+
+@router.post("/v1/orgs/{org_id}/leave")
+async def orgs_leave(org_id: UUID, request: Request, response: Response, me: Me) -> dict:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            r = await orgs.leave(conn, org_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+    if request.cookies.get(orgs.COOKIE) == str(org_id):
+        _org_cookie(response, None)
+    return r
+
+
+class AdoptIn(_In):
+    role: Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{1,39}$")]
+
+
+@router.get("/v1/orgs/{org_id}/adopt")
+async def orgs_adopt_preview(org_id: UUID, role: str, me: Me) -> dict:
+    """Isletmemi kuruma tasi: on izleme (neler tasinacak, engel var mi). Hicbir sey yazmaz."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await orgs.adopt(conn, org_id, role, apply=False)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/orgs/{org_id}/adopt")
+async def orgs_adopt(org_id: UUID, body: AdoptIn, me: Me) -> dict:
+    """Isletmemi kuruma tasi (yalniz sahip; tek seferlik, geri alinmaz)."""
+    _phone_ok = me.verified or get_settings().dev_allow_unverified_l2
+    if not _phone_ok:
+        raise HTTPException(403, "Önce numaranı doğrula.", headers={"X-N3-Need": "phone"})
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            r = await orgs.adopt(conn, org_id, body.role, apply=True)
+    except FlowError as e:
+        raise _flow_error(e) from e
+    if r.get("blocked"):
+        raise HTTPException(409, r["blocked_text"])
+    return r
+
+
+class OrgJoinIn(_In):
+    token: Annotated[str, Field(min_length=20, max_length=64)]
+
+
+@router.post("/v1/orgs/invites/peek")
+async def orgs_invite_peek(body: OrgJoinIn, me: Me) -> dict:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await orgs.peek(conn, body.token)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/orgs/invites/accept")
+async def orgs_invite_accept(body: OrgJoinIn, me: Me) -> dict:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await orgs.accept(conn, body.token, verified=me.verified)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+def _acting(me: Principal) -> None:
+    if me.org is None:
+        raise HTTPException(409, "Bu işlem için kurum adına çalışıyor olmalısın.")
+
+
+@router.get("/v1/org")
+async def org_view(me: Me) -> dict:
+    """Adina calistigim kurum: bilgi, uyeler ve davet edebilecegim roller."""
+    _acting(me)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            members = await orgs.members(conn)
+            roles = await orgs.roles(conn)
+    except FlowError as e:
+        raise _flow_error(e) from e
+    rank = me.org.get("rank", 0)
+    invitable = [r for r in roles if me.org.get("manage") and r["rank"] <= rank
+                 and (r["key"] != "sahip" or me.org.get("role") == "sahip")]
+    for m in members:
+        m["can_revoke"] = bool(me.org.get("manage")) and not m["me"] and m["rank"] <= rank \
+            and (m["role"] != "sahip" or me.org.get("role") == "sahip")
+    return {"org": me.org, "members": members, "roles": invitable}
+
+
+@router.post("/v1/org/members")
+async def org_invite(body: orgs.OrgInviteIn, me: Me) -> dict:
+    """Kurum adina: kisi davet et (tek kullanimlik baglanti, 7 gun). Baglantiyi davet eden kendisi paylasir."""
+    _acting(me)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await orgs.invite(conn, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.delete("/v1/org/members/{member_id}")
+async def org_revoke(member_id: UUID, me: Me) -> dict:
+    _acting(me)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await orgs.revoke(conn, member_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
 # --- Panel (kullanicinin kendi verisi) -----------------------------------------
 @router.get("/v1/me")
 async def me_panel(me: Me) -> dict:
     """Kullanici paneli: seviye, roller, is sayilari, hatirlananlar, bugunku model kullanimi (L0)."""
     async with owner_tx(me.owner_id) as conn:
-        return await panel(conn, me.owner_id, me.role_edge_id, me.verified)
+        return await panel(conn, me.owner_id, me.role_edge_id, me.verified, org=me.org)
 
 
 class MemoryIn(_In):

@@ -918,3 +918,16 @@ body.panel-only .panel-ask + .panel { padding-top: 12px; }
 .occ-pick p { margin: 0; }
 .occ-all > summary { cursor: pointer; font-size: 14px; color: var(--muted); margin-bottom: 6px; }
 .occ-list { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line2, #e5e2da); display: grid; gap: 6px; }
+
+/* Kurumlarım ve "X adına çalış" (039) */
+.acting-strip { display: flex; align-items: center; justify-content: center; gap: 12px; flex-wrap: wrap; padding: 6px 12px;
+  background: var(--ink, #1d1b16); color: var(--bg, #fff); font-size: 14px; }
+.acting-strip .link-btn { color: inherit; text-decoration: underline; }
+.org-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 8px 0;
+  border-bottom: 1px solid var(--line2, #e5e2da); }
+.org-new, .org-members { display: grid; gap: 8px; margin-top: 8px; }
+.org-new p, .org-members p { margin: 0; }
+.org-invite { margin-top: 8px; display: grid; gap: 8px; }
+.org-invite > summary { cursor: pointer; font-weight: 600; }
+.org-wrap { border-bottom: 1px solid var(--line2, #e5e2da); padding-bottom: 6px; }
+.org-wrap .org-row { border-bottom: 0; }

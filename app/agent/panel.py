@@ -28,7 +28,10 @@ MEMORY_LABELS = {
 }
 
 
-async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None, verified: bool) -> dict:
+async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None, verified: bool,
+                org: dict | None = None) -> dict:
+    """org: kurum adina calisirken (039) kurumun bilgisi; o zaman panel kurumun panelidir ve kisinin kendi
+    bolumleri (Bilgilerim, giris ve guvenlik, sohbet silme, misafir kaydi, ekip uyelikleri) gosterilmez."""
     role_rows = await user_roles(conn, owner_id)  # dinamik roller (roles.py)
 
     # Her rolde yapilanlar: SABIT is turune gore toplam ve acik sayisi (rol izolasyonu: rol kenarina gore).
@@ -121,19 +124,19 @@ async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
         "recent": [{"intent_id": j["intent_id"], "title": j["title"], "status": j["status"]} for j in jobs[:5]],
         "memories": memories,
         # Misafir: isler yalniz bu tarayicida ve oturum suresi kadar durur; telefonla kayit kalici yapar
-        "guest_save": None if verified else {
+        "guest_save": None if verified or org else {
             "days": get_settings().guest_ttl_days,
             "available": sms_enabled(),  # N3_SMS_PROVIDER=none iken "yakinda" gorunur
         },
         "interests": await received(conn, owner_id, limit=10),  # kayitlarina gelen "ilgileniyorum"lar
         **work,
-        "workspaces": await memberships(conn, owner_id),   # uyesi oldugum isletmeler (016)
+        "workspaces": [] if org else await memberships(conn, owner_id),   # uyesi oldugum isletmeler (016)
         "usage": {"used": used, "limit": await daily_limit(conn, owner_id)},   # 0 = sinirsiz
     }
     # Sohbetlerim ve veri (034): silme, veri seti tercihi, saklama sureleri. 034 kurulmamissa gorunmez.
     from app import privacy
 
-    pv = await privacy.summary(conn, owner_id)
+    pv = {"available": False} if org else await privacy.summary(conn, owner_id)
     if pv["available"]:
         out["privacy"] = pv
     # Musteri defteri (018): yalniz musterisi olan isletmede; takip tarihi gelenler uyari olur
@@ -184,7 +187,7 @@ async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
     if pk:
         out["packages"] = pk
     # Giris ve guvenlik (028): sifre, iki asamali giris, cikis. 028 kurulmamissa bolum gorunmez.
-    if verified:
+    if verified and not org:
         from psycopg import errors as pg_errors
 
         from app import auth
@@ -213,6 +216,17 @@ async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
     from app.assistant.actions import owner_pages
     from app.screens.compose import panel_screen, starters
 
+    # Kurumlarim (039): kurum adina calisirken baslik ve uyeler; kendi adina iken uyesi oldugum kurumlar
+    from app import orgs
+
+    if org:
+        out["acting"] = {**org, "members": await orgs.members(conn) if org.get("manage") else []}
+    else:
+        # Kuruma tasinabilecek isletmeler (040): sayfasi olan, hassas olmayan roller (onerilmis rol de; tasimak kabul etmektir) (Kisisel dahil:
+        # o zaman yalniz sayfa ve ona bagli kayitlar tasinir)
+        movable = [{"key": r["name"], "label": r["label"] + " · sayfam" if r["name"] == "personal" else r["label"]}
+                   for r in role_rows if not r["sensitive"] and pages.get(r["edge_id"])]
+        out["orgs"] = {"list": await orgs.mine(conn), "verified": verified, "movable": movable}
     out["screen"] = panel_screen(out)
     out["starters"] = starters({c for pg in await owner_pages(conn, owner_id) for c in pg.caps})
     return out
