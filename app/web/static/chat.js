@@ -850,7 +850,9 @@
     memories: (b) => section(b.title || "Hatırladıklarım", memoryList(b.data)),
     privacy: (b) => section(b.title || "Sohbetlerim", privacyBox(b.data || {})),
     usage: (b) => {
-      const used = Number(b.data.used) || 0, limit = Number(b.data.limit) || 1;
+      const used = Number(b.data.used) || 0, limit = Number(b.data.limit) || 0;   // 0 = sınırsız
+      if (!limit) return section(b.title || "Bugünkü kullanım", [
+        el("p", { class: "muted small", text: `Son 24 saatte ${used} yapay zekâ isteği · sınırsız.` })]);
       return section(b.title || "Bugünkü kullanım", [bar(Math.round(100 * used / limit)),
         el("p", { class: "muted small", text: `Son 24 saatte ${used} / ${limit} yapay zekâ isteği.` })]);
     },

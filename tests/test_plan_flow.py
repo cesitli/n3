@@ -315,6 +315,32 @@ async def test_chat_works_as_navigation(client):  # noqa: F811
 
 
 @pytest.mark.skipif(not ADMIN, reason="N3_TEST_ADMIN_URL tanimli degil")
+async def test_daily_model_limit_degrades_instead_of_blocking(client, monkeypatch):  # noqa: F811
+    from app.config import get_settings
+    monkeypatch.setenv("N3_GUEST_DAILY_LLM_CALLS", "1")
+    get_settings.cache_clear()
+    try:
+        cl = await _guest(client)
+        assert (await cl.post("/v1/chat", json={"message": "Merhaba"})).json()["notice"] is None
+        # hak doldu: hata yok, sohbet modelsiz surer ve acikca bildirilir
+        r = await cl.post("/v1/chat", json={"message": "Merhaba", "talk": 1})
+        assert r.status_code == 200 and "hakkın doldu" in r.json()["notice"] and r.json()["reply"]
+        r = (await cl.post("/v1/chat", json={"message": "Klimam soğutmuyor"})).json()
+        assert r["intent_id"] and r["card"] and "hakkın doldu" in r["reply"]   # is yedek kartla acilir
+        assert (await cl.get("/v1/me")).json()["usage"]["limit"] == 1
+        # sinirsiz hesap (.env): ayni kullanici devam eder, panelde sinir 0 (sinirsiz)
+        with psycopg.connect(ADMIN, autocommit=True) as conn:
+            owner = conn.execute("SELECT owner_id FROM core.llm_calls ORDER BY created_at DESC LIMIT 1").fetchone()[0]
+        monkeypatch.setenv("N3_LLM_UNLIMITED_OWNERS", str(owner))
+        get_settings.cache_clear()
+        assert (await cl.post("/v1/chat", json={"message": "Naber", "talk": 2})).json()["notice"] is None
+        assert (await cl.get("/v1/me")).json()["usage"]["limit"] == 0
+    finally:
+        monkeypatch.undo()
+        get_settings.cache_clear()
+
+
+@pytest.mark.skipif(not ADMIN, reason="N3_TEST_ADMIN_URL tanimli degil")
 async def test_giving_up_inside_a_fresh_job_closes_it(client):  # noqa: F811
     cl = await _guest(client)
     job = (await cl.post("/v1/chat", json={"message": "Bu akşam iş yemeği"})).json()

@@ -107,7 +107,7 @@ async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
             for m in await cur.fetchall()
         ]
 
-    from app.llm.client import user_calls_today
+    from app.llm.client import daily_limit, user_calls_today
 
     used = await user_calls_today(conn, owner_id)
     work = {**await _bookings(conn, owner_id), **await _orders(conn, owner_id)}
@@ -128,7 +128,7 @@ async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
         "interests": await received(conn, owner_id, limit=10),  # kayitlarina gelen "ilgileniyorum"lar
         **work,
         "workspaces": await memberships(conn, owner_id),   # uyesi oldugum isletmeler (016)
-        "usage": {"used": used, "limit": get_settings().guest_daily_llm_calls},
+        "usage": {"used": used, "limit": await daily_limit(conn, owner_id)},   # 0 = sinirsiz
     }
     # Sohbetlerim ve veri (034): silme, veri seti tercihi, saklama sureleri. 034 kurulmamissa gorunmez.
     from app import privacy

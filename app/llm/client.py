@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import logging
 import time
+from contextvars import ContextVar
 from typing import Any
 from uuid import UUID
 
@@ -19,6 +20,12 @@ _provider: LLMProvider | None = None
 
 class BudgetExceeded(Exception):
     pass
+
+
+BUDGET_NOTICE = ("Bugünkü yapay zekâ kullanım hakkın doldu; yarına kadar seçeneklerle ve kayıtlarınla devam "
+                 "ediyorum, sohbet yanıtlarım daha kısa olacak.")
+# Bu istekte model cagrilmaz (gunluk hak doldu): sohbet ve kart akisi kural tabanli yedek yoldan yurur
+offline: ContextVar[bool] = ContextVar("n3_llm_offline", default=False)
 
 
 # Sistemin kendi basina yaptigi arka plan cagrilari (ekran kurma, SEO metni, baglanti denemesi).
@@ -62,6 +69,22 @@ async def user_calls_today(conn: AsyncConnection, owner_id: UUID) -> int:
     return int((await cur.fetchone())["n"])
 
 
+async def daily_limit(conn: AsyncConnection, owner_id: UUID) -> int:
+    """Kullanicinin 24 saatlik model cagrisi siniri; 0 = sinirsiz. Sinirsiz listede (.env) > yonetici >
+    telefonu dogrulanmis hesap > misafir."""
+    s = get_settings()
+    if str(owner_id) in {x.strip() for x in s.llm_unlimited_owners.split(",") if x.strip()}:
+        return 0
+    from app.admin import roles as admin_roles  # dongusel ice aktarmayi onler
+
+    if await admin_roles(conn):
+        return s.admin_daily_llm_calls
+    cur = await conn.execute(
+        "SELECT 1 FROM core.identities WHERE owner_id = %s AND kind = 'phone' AND verified_at IS NOT NULL LIMIT 1",
+        (owner_id,))
+    return s.verified_daily_llm_calls if await cur.fetchone() else s.guest_daily_llm_calls
+
+
 async def check_budget(conn: AsyncConnection, owner_id: UUID, purpose: str | None = None) -> None:
     s = get_settings()
     if purpose in BACKGROUND_PURPOSES:
@@ -73,9 +96,10 @@ async def check_budget(conn: AsyncConnection, owner_id: UUID, purpose: str | Non
         if (await cur.fetchone())["n"] >= s.background_daily_llm_calls:
             raise BudgetExceeded("Arka plan model siniri doldu; kural tabanli yola dusulur.")
         return
-    if await user_calls_today(conn, owner_id) >= s.guest_daily_llm_calls:
-        # Sessizce degil, acikca bildirilir (Anayasa 9.4)
-        raise BudgetExceeded("Günlük model kullanım sınırına ulaştınız. Yarın tekrar deneyin.")
+    limit = await daily_limit(conn, owner_id)
+    if limit and await user_calls_today(conn, owner_id) >= limit:
+        # Sessizce degil, acikca bildirilir (Anayasa 9.4); sohbet kural tabanli yola duser (routes.chat)
+        raise BudgetExceeded(BUDGET_NOTICE)
 
 
 async def call_json(
@@ -90,6 +114,8 @@ async def call_json(
 ) -> tuple[dict[str, Any] | None, str | None]:
     """Modeli cagirir, JSON nesnesi dondurur. Her cagri llm_calls'a yazilir.
     Donus: (veri, hata). Ham girdi/cikti (io) varsayilan olarak SAKLANMAZ."""
+    if offline.get():
+        return None, "model bu istekte kapali (gunluk hak doldu)"
     await check_budget(conn, owner_id, purpose)
     p = get_provider()
     t0 = time.monotonic()
