@@ -85,6 +85,13 @@ _MESSAGES = {
     "cok fazla dogrulama istegi": ("Bugün çok fazla doğrulama isteği açıldı; yarın yeniden dene.", 429),
     "bu rozet icin acik bir istek var": ("Bu doğrulama için açık bir istek var.", 409),
     "istek bulunamadi": ("İstek bulunamadı.", 404),
+    "subeleri yonetme yetkin yok": ("Şubeleri yönetme yetkin yok.", 403),
+    "sube yeri gecersiz": ("Şubenin yeri geçersiz (en çok 60 karakter).", 422),
+    "sube adi 2-60 karakter olmali": ("Şubenin adı 2 ile 60 karakter arasında olmalı.", 422),
+    "bu adda sube var": ("Bu adda bir şube zaten var.", 409),
+    "en cok 100 sube": ("Bir kurumda en çok 100 şube olabilir.", 409),
+    "sube bulunamadi": ("Şube bulunamadı.", 404),
+    "sayfa bulunamadi": ("Sayfa bulunamadı.", 404),
 }
 
 BLOCKED = {
@@ -362,3 +369,84 @@ async def public_badges(conn: AsyncConnection, owner_id: UUID | str) -> list[dic
                     for r in await cur.fetchall()]
     except errors.Error:
         return []
+
+
+# ---------------------------------------------------------------------------
+# Sube (043): kurum icinde adli yer; kurumun sayfalari subelere baglanir (sayfanin ekibi, stogu, defteri subenindir)
+# ---------------------------------------------------------------------------
+class BranchIn(BaseModel):
+    name: Annotated[str, Field(min_length=2, max_length=60)]
+    city: Annotated[str, Field(max_length=60)] = ""
+    district: Annotated[str, Field(max_length=60)] = ""
+    neighborhood: Annotated[str, Field(max_length=60)] = ""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    @field_validator("name", "city", "district", "neighborhood")
+    @classmethod
+    def _one_line(cls, v: str) -> str:
+        return " ".join(v.split())
+
+
+class BranchAssignIn(BaseModel):
+    branch_id: UUID | None = None
+    model_config = ConfigDict(extra="forbid")
+
+
+def _where(place: dict | None) -> str | None:
+    p = place or {}
+    return " / ".join(v for v in (p.get("city"), p.get("district"), p.get("neighborhood")) if v) or None
+
+
+async def branches(conn: AsyncConnection) -> dict:
+    """Kurum adina: subeler ve sayfalari (bekleyen randevu/siparis, ekip sayisi); subesiz sayfalar ayri."""
+    rows = await _call(conn, "SELECT * FROM core.org_branches()")
+    out: dict[str, dict] = {}
+    loose: list[dict] = []
+    for r in rows:
+        page = None
+        if r["listing_id"]:
+            page = {"id": str(r["listing_id"]), "title": r["listing_title"], "live": bool(r["listing_live"]),
+                    "bookings_pending": int(r["bookings_pending"]), "orders_pending": int(r["orders_pending"]),
+                    "team": int(r["team"])}
+        if r["branch_id"] is None:
+            if page:
+                loose.append(page)
+            continue
+        b = out.setdefault(str(r["branch_id"]), {"id": str(r["branch_id"]), "name": r["name"],
+                                                 "place": r["place"] or {}, "where": _where(r["place"]), "pages": []})
+        if page:
+            b["pages"].append(page)
+    items = sorted(out.values(), key=lambda b: b["name"].casefold())
+    return {"branches": items, "unassigned": loose}
+
+
+async def branch_save(conn: AsyncConnection, branch_id: UUID | None, body: BranchIn) -> dict:
+    rows = await _call(conn, "SELECT core.org_branch_save(%s, %s, %s, %s, %s) AS id",
+                       (branch_id, body.name, body.city, body.district, body.neighborhood))
+    return {"ok": True, "id": str(rows[0]["id"])}
+
+
+async def branch_archive(conn: AsyncConnection, branch_id: UUID) -> dict:
+    await _call(conn, "SELECT core.org_branch_archive(%s)", (branch_id,))
+    return {"ok": True}
+
+
+async def branch_assign(conn: AsyncConnection, listing_id: UUID, branch_id: UUID | None) -> dict:
+    await _call(conn, "SELECT core.org_branch_assign(%s, %s)", (listing_id, branch_id))
+    return {"ok": True}
+
+
+async def public_branch(conn: AsyncConnection, listing_id: UUID | str) -> dict | None:
+    """Sayfanin subesi ve ayni kurumun obur subelerindeki yayindaki sayfalar (043 kurulu degilse None)."""
+    try:
+        async with conn.transaction():
+            cur = await conn.execute("SELECT * FROM core.branch_public(%s)", (listing_id,))
+            rows = await cur.fetchall()
+    except errors.Error:
+        return None
+    own = next((r for r in rows if r["own"]), None)
+    if own is None:
+        return None
+    return {"name": own["branch"], "where": _where(own["place"]),
+            "others": [{"listing_id": str(r["listing_id"]), "title": r["title"], "branch": r["branch"],
+                        "where": _where(r["place"])} for r in rows if not r["own"]]}

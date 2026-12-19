@@ -211,11 +211,13 @@ def _business(x: dict, biz: dict, own: bool) -> Screen:
     where = " / ".join(v for v in (p.get("district"), p.get("neighborhood")) if v) or p.get("city")
     rv = x.get("reviews") or {}
     bd = biz.get("badges") or []
+    br = biz.get("branch")
     seal = ("Doğrulanmış kurum" if any(b["official"] for b in bd)
             else "Doğrulanmış işletme" if any(b["reviewed"] for b in bd) else None)
     head = [
         {"type": "header", "id": "head", "text": x["title"],
-         "subtitle": " · ".join(v for v in (biz.get("type_label"), where) if v) or None,
+         "subtitle": " · ".join(v for v in (biz.get("type_label"), f"{br['name']} şubesi" if br else None, where)
+                                if v) or None,
          **({"meta": "✓ " + seal} if seal else {})},
         *([{"type": "rating", "id": "rating", "avg": rv["avg"], "count": rv["count"]}] if rv.get("count") else []),
         *([{"type": "text", "id": "intro", "text": biz["intro"]}] if biz.get("intro") else []),
@@ -240,6 +242,10 @@ def _business(x: dict, biz: dict, own: bool) -> Screen:
     tail = []
     if rv.get("count"):
         tail.append({"type": "reviews", "id": "reviews", "title": "Yorumlar", "data": rv})
+    if br and br.get("others"):
+        tail.append({"type": "links", "id": "branches", "title": "Diğer şubeleri", "items": [
+            {"href": "/is/" + o["listing_id"], "label": f"{o['branch']} şubesi",
+             "sub": " · ".join(v for v in (o["title"], o.get("where")) if v)} for o in br["others"]]})
     if biz.get("listings"):
         tail.append({"type": "links", "id": "listings", "title": "İlanları", "items": [
             {"href": "/is/" + li["listing_id"], "label": li["title"],

@@ -3263,7 +3263,84 @@
     const box = el("div", { class: "card group hot acting-card" }, [
       el("p", { class: "small", text: `Şu an ${a.name} adına çalışıyorsun (${a.role_label || ""}). Açtığın işler, sayfa, randevu, sipariş ve defter kurumun hesabına yazılır; kimin yaptığı ayrıca kaydedilir.` }),
       el("div", { class: "actions" }, [back])]);
+    box.append(orgBranches(!!a.manage));
     if (a.manage) box.append(orgMembers());
+    return box;
+  }
+
+  /* Şubeler (043): kurum içinde adlı yerler; sayfalar şubelere bağlanır (ekip, stok, defter sayfanındır) */
+  function orgBranches(manage) {
+    const box = el("div", { class: "org-branches" }, [el("p", { class: "muted small", text: "Şubeler yükleniyor…" })]);
+    const reload = () => box.replaceWith(orgBranches(manage));
+    (async () => {
+      let v;
+      try { v = await api("GET", "/v1/org/branches"); } catch (e) { box.replaceChildren(say(e.message, "err")); return; }
+      const list = v.branches || [];
+      const pageRow = (p, cur) => {
+        const facts = [p.live ? null : "yayında değil", p.bookings_pending ? `${p.bookings_pending} randevu bekliyor` : null,
+          p.orders_pending ? `${p.orders_pending} sipariş bekliyor` : null, p.team ? `ekip ${p.team}` : null].filter(Boolean);
+        const moveBox = el("div", { hidden: true });
+        const move = manage && list.length ? el("button", { type: "button", class: "chip",
+          text: cur ? "Şubesini değiştir" : "Şubeye bağla", onclick: () => {
+            moveBox.hidden = !moveBox.hidden;
+            if (moveBox.hidden) return;
+            const opts = [...list.filter((b) => b.id !== cur).map((b) => ({ key: b.id, label: b.name })),
+              ...(cur ? [{ key: null, label: "Şubesiz" }] : [])];
+            moveBox.replaceChildren(pickChips(opts, async (o) => {
+              try { await api("POST", `/v1/org/pages/${encodeURIComponent(p.id)}/branch`, { branch_id: o.key }); reload(); }
+              catch (e) { moveBox.append(say(e.message, "err")); }
+            }).node);
+          } }) : null;
+        return el("div", {}, [el("div", { class: "org-row" }, [
+          el("div", {}, [el("a", { href: "/is/" + p.id, text: p.title || "Sayfa" }),
+            facts.length ? el("span", { class: "muted small", text: " · " + facts.join(" · ") }) : null].filter(Boolean)),
+          move].filter(Boolean)), moveBox]);
+      };
+      const form = (b, host) => {
+        const f = (ph, val, max) => el("input", { type: "text", maxlength: String(max || 60), placeholder: ph, value: val || "" });
+        const name = f("Şubenin adı (ör. Atakum)", b && b.name), city = f("İl", b && b.place.city),
+          district = f("İlçe", b && b.place.district), hood = f("Mahalle (isteğe bağlı)", b && b.place.neighborhood);
+        const out = el("div", {});
+        const go = el("button", { type: "button", class: "btn primary", text: b ? "Kaydet" : "Şubeyi aç", onclick: async () => {
+          out.replaceChildren();
+          if (name.value.trim().length < 2) return out.append(say("Şubenin adını yaz.", "err"));
+          go.disabled = true;
+          const body = { name: name.value.trim(), city: city.value.trim(), district: district.value.trim(), neighborhood: hood.value.trim() };
+          try { await api(b ? "PUT" : "POST", "/v1/org/branches" + (b ? "/" + encodeURIComponent(b.id) : ""), body); reload(); }
+          catch (e) { go.disabled = false; out.append(say(e.message, "err")); }
+        } });
+        host.replaceChildren(name, el("div", { class: "org-place" }, [city, district, hood]), el("div", { class: "actions" }, [go]), out);
+      };
+      const rows = list.map((b) => {
+        const edit = el("div", { class: "org-new", hidden: true });
+        const btns = manage ? [
+          el("button", { type: "button", class: "chip", text: "Düzenle", onclick: () => { edit.hidden = !edit.hidden; if (!edit.hidden) form(b, edit); } }),
+          (() => {
+            const c = el("button", { type: "button", class: "chip esc", text: "Kapat" });
+            c.onclick = async () => {
+              if (c.dataset.sure !== "1") { c.dataset.sure = "1"; c.textContent = "Eminim, kapat"; return; }
+              c.disabled = true;
+              try { await api("DELETE", "/v1/org/branches/" + encodeURIComponent(b.id)); reload(); }
+              catch (e) { c.disabled = false; c.after(say(e.message, "err")); }
+            };
+            return c;
+          })()] : [];
+        return el("div", { class: "org-branch" }, [
+          el("div", { class: "org-row" }, [el("div", {}, [el("b", { text: b.name + " şubesi" }),
+            b.where ? el("span", { class: "muted small", text: " · " + b.where }) : null].filter(Boolean)),
+            el("div", { class: "rbtns-row" }, btns)]),
+          edit,
+          ...(b.pages.length ? b.pages.map((p) => pageRow(p, b.id)) : [el("p", { class: "muted small", text: "Bu şubeye bağlı sayfa yok." })])]);
+      });
+      const loose = (v.unassigned || []).map((p) => pageRow(p, null));
+      const newBox = el("div", { class: "org-new", hidden: true });
+      const open = manage ? el("button", { type: "button", class: "chip", text: "+ Şube aç",
+        onclick: () => { newBox.hidden = !newBox.hidden; if (!newBox.hidden) form(null, newBox); } }) : null;
+      box.replaceChildren(el("p", { class: "small", text: "Şubeler" }),
+        ...(rows.length ? rows : [el("p", { class: "muted small", text: "Birden çok yerde hizmet veriyorsan her yer için bir şube aç ve sayfasını bağla. Şubenin ekibi, stoğu ve defteri o sayfanınkidir." })]),
+        ...(loose.length ? [el("p", { class: "muted small", text: list.length ? "Şubesiz sayfalar" : "Sayfalar" }), ...loose] : []),
+        ...(open ? [el("div", { class: "rbtns-row" }, [open]), newBox] : []));
+    })();
     return box;
   }
 

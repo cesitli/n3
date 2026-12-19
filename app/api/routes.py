@@ -1169,6 +1169,59 @@ async def org_revoke(member_id: UUID, me: Me) -> dict:
         raise _flow_error(e) from e
 
 
+@router.get("/v1/org/branches")
+async def org_branches(me: Me) -> dict:
+    """Kurum adina: subeler, her subenin sayfalari ve subesiz sayfalar."""
+    _acting(me)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return {**await orgs.branches(conn), "manage": bool(me.org.get("manage"))}
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/org/branches")
+async def org_branch_create(body: orgs.BranchIn, me: Me) -> dict:
+    _acting(me)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await orgs.branch_save(conn, None, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.put("/v1/org/branches/{branch_id}")
+async def org_branch_update(branch_id: UUID, body: orgs.BranchIn, me: Me) -> dict:
+    _acting(me)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await orgs.branch_save(conn, branch_id, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.delete("/v1/org/branches/{branch_id}")
+async def org_branch_archive(branch_id: UUID, me: Me) -> dict:
+    """Subeyi kapat: sayfalari subesiz kalir, kayit silinmez."""
+    _acting(me)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await orgs.branch_archive(conn, branch_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/org/pages/{listing_id}/branch")
+async def org_page_branch(listing_id: UUID, body: orgs.BranchAssignIn, me: Me) -> dict:
+    """Sayfayi subeye bagla ya da subeden cikar (branch_id: null)."""
+    _acting(me)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await orgs.branch_assign(conn, listing_id, body.branch_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
 # --- Panel (kullanicinin kendi verisi) -----------------------------------------
 @router.get("/v1/me")
 async def me_panel(me: Me) -> dict:
