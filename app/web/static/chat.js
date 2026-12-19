@@ -472,6 +472,7 @@
     try {
       const [r, a] = await Promise.all([api("GET", "/v1/jobs"), api("GET", "/v1/jobs?archived=true").catch(() => null)]);
       railJobs = (r && r.jobs) || [];
+      paintActing(r && r.acting);
       archivedCount = ((a && a.jobs) || []).length;
       railLoaded = true;
       for (const k of Object.keys(outCache)) delete outCache[k]; // sayılar değişmiş olabilir
@@ -628,6 +629,7 @@
     const mem = /^\/ekip\/([0-9a-fA-F-]{36})$/.exec(location.pathname);
     if (m) openJob(m[1]);
     else if (inv) { show("panel"); openInvite(inv[1]); }
+    else if ((cu = /^\/kurum-davet\/([A-Za-z0-9_-]{20,64})$/.exec(location.pathname))) { show("panel"); openOrgInvite(cu[1]); }
     else if (mem) { show("panel"); openMembership(mem[1]); }
     else if (location.pathname === "/yonetim") { show("panel"); openAdmin(); }
     else if (location.pathname === "/musteriler") { show("panel"); openCustomers(); }
@@ -848,6 +850,8 @@
     my_bookings: (b) => myBookings(b.data),
     my_orders: (b) => myOrders(b.data),
     memories: (b) => section(b.title || "Hatırladıklarım", memoryList(b.data)),
+    orgs: (b) => orgsBlock(b),
+    acting: (b) => actingBlock(b.data || {}),
     privacy: (b) => section(b.title || "Sohbetlerim", privacyBox(b.data || {})),
     usage: (b) => {
       const used = Number(b.data.used) || 0, limit = Number(b.data.limit) || 0;   // 0 = sınırsız
@@ -3039,6 +3043,176 @@
     } });
     box.append(sec("Kişi davet et", null, [name, roleChips.node, roleHelp, resBox, daysBox, permBox]), el("div", { class: "actions" }, [send]), out);
     return box;
+  }
+
+  /* ---------- Kurumlarım (039): tüzel kişilik ve "X adına çalış" ----------
+     Kurumun (işletme, kooperatif, dernek, kurum) verisi kişisel hesabından ayrıdır. Sahip, ortak ve yönetici
+     "Adına çalış" ile kurumun hesabına geçer; yetki her istekte sunucuda yeniden denetlenir. */
+  function pickChips(items, onPick) {
+    let cur = null;
+    const node = el("div", { class: "chips" }, items.map((x) => el("button", { type: "button", class: "chip", text: x.label,
+      onclick: (ev) => { cur = x; node.querySelectorAll(".chip").forEach((c) => c.classList.toggle("on", c === ev.target)); onPick && onPick(x); } })));
+    return { node, get: () => cur };
+  }
+
+  async function orgAct(id, btn) {
+    if (btn) btn.disabled = true;
+    try { await api("POST", `/v1/orgs/${encodeURIComponent(id)}/act`, {}); location.href = "/panelim"; }
+    catch (e) { if (btn) { btn.disabled = false; btn.after(say(e.message, "err")); } }
+  }
+  async function orgSelf(btn) {
+    if (btn) btn.disabled = true;
+    try { await api("POST", "/v1/orgs/self", {}); location.href = "/panelim"; } catch (_) { if (btn) btn.disabled = false; }
+  }
+
+  // Üstte şerit: kimin adına çalıştığın her ekranda görünür (yalnız kurum adına çalışırken)
+  function paintActing(a) {
+    let strip = $("acting-strip");
+    if (!a) { if (strip) strip.remove(); return; }
+    if (!strip) {
+      strip = el("div", { id: "acting-strip", class: "acting-strip", role: "status" });
+      document.querySelector("header.top").after(strip);
+    }
+    const back = el("button", { type: "button", class: "link-btn", text: "Kendi hesabıma dön", onclick: () => orgSelf(back) });
+    strip.replaceChildren(el("span", { text: `${a.name} adına çalışıyorsun` + (a.role_label ? ` · ${a.role_label}` : "") }), back);
+    const foot = document.querySelector(".rail-foot span:last-child");
+    if (foot) foot.textContent = `${a.name} · Panelim`;
+  }
+
+  function orgsBlock(b) {
+    const d = b.data || {};
+    const rows = (d.list || []).map((o) => {
+      const leave = el("button", { type: "button", class: "chip esc", text: "Ayrıl" });
+      leave.onclick = async () => {
+        if (leave.dataset.sure !== "1") { leave.dataset.sure = "1"; leave.textContent = "Eminim, ayrıl"; return; }
+        leave.disabled = true;
+        try { await api("POST", `/v1/orgs/${encodeURIComponent(o.id)}/leave`, {}); loadPanel(); }
+        catch (e) { leave.disabled = false; leave.after(say(e.message, "err")); }
+      };
+      const act = o.act_as ? el("button", { type: "button", class: "chip", text: "Adına çalış" }) : null;
+      if (act) act.onclick = () => orgAct(o.id, act);
+      return el("div", { class: "org-row" }, [
+        el("div", {}, [el("b", { text: o.name }),
+          el("span", { class: "muted small", text: ` · ${o.type_label || "Kurum"} · ${o.role_label || ""}` + (o.pending ? " · onay bekliyor" : "") })]),
+        el("div", { class: "rbtns-row" }, [act, o.role === "sahip" ? null : leave].filter(Boolean))]);
+    });
+    const form = el("div", { class: "org-new", hidden: true });
+    const APPROVAL = "Bu tür yönetici onayıyla açılır; onaylanana kadar adına çalışılamaz.";
+    const open = el("button", { type: "button", class: "chip", text: "+ Kurum kur", onclick: async () => {
+      if (!form.hidden) { form.hidden = true; return; }
+      form.hidden = false;
+      form.replaceChildren(el("p", { class: "muted small", text: "Yükleniyor…" }));
+      let x;
+      try { x = await api("GET", "/v1/orgs"); } catch (e) { form.replaceChildren(say(e.message, "err")); return; }
+      let kind = null;
+      const subBox = el("div", {});
+      const note = el("p", { class: "muted small" });
+      const name = el("input", { type: "text", maxlength: "120", placeholder: "Kurumun adı (ör. Yılmaz Kuaför, Atakum Kadın Kooperatifi)" });
+      const tops = pickChips(x.types || [], (t) => {
+        kind = t.kinds && t.kinds.length ? null : t;
+        note.textContent = t.approval ? APPROVAL : "";
+        subBox.replaceChildren(...(t.kinds && t.kinds.length
+          ? [el("p", { class: "small", text: "Türü:" }), pickChips(t.kinds, (k) => { kind = k; note.textContent = k.approval ? APPROVAL : ""; }).node]
+          : []));
+      });
+      const out = el("div", {});
+      const go = el("button", { type: "button", class: "btn primary", text: "Kur", onclick: async () => {
+        out.replaceChildren();
+        if (!kind) return out.append(say("Kurumun türünü seç.", "err"));
+        if (name.value.trim().length < 2) return out.append(say("Kurumun adını yaz.", "err"));
+        go.disabled = true;
+        try { await api("POST", "/v1/orgs", { type: kind.key, name: name.value.trim() }); loadPanel(); }
+        catch (e) { go.disabled = false; out.append(say(e.message, "err")); }
+      } });
+      form.replaceChildren(el("p", { class: "small", text: "Ne kuruyorsun?" }), tops.node, subBox, name, note,
+        el("p", { class: "muted small", text: "Kurumun işleri, sayfası ve defteri kişisel hesabından ayrı tutulur. Kuran kişi sahip olur; ortak ve çalışanlarını sonra davet edersin." }),
+        el("div", { class: "actions" }, [go]), out);
+    } });
+    return section(b.title || "Kurumlarım", [
+      ...(rows.length ? rows : [el("p", { class: "muted small", text: "İşletmen, kooperatifin ya da derneğin varsa burada kurabilirsin; sonra onun adına çalışırsın." })]),
+      el("div", { class: "rbtns-row" }, [open]), form]);
+  }
+
+  function actingBlock(a) {
+    const back = el("button", { type: "button", class: "btn", text: "Kendi hesabıma dön", onclick: () => orgSelf(back) });
+    const box = el("div", { class: "card group hot acting-card" }, [
+      el("p", { class: "small", text: `Şu an ${a.name} adına çalışıyorsun (${a.role_label || ""}). Açtığın işler, sayfa, randevu, sipariş ve defter kurumun hesabına yazılır; kimin yaptığı ayrıca kaydedilir.` }),
+      el("div", { class: "actions" }, [back])]);
+    if (a.manage) box.append(orgMembers());
+    return box;
+  }
+
+  function orgMembers() {
+    const box = el("div", { class: "org-members" }, [el("p", { class: "muted small", text: "Üyeler yükleniyor…" })]);
+    (async () => {
+      let v;
+      try { v = await api("GET", "/v1/org"); } catch (e) { box.replaceChildren(say(e.message, "err")); return; }
+      const rows = (v.members || []).map((m) => {
+        const rm = m.can_revoke ? el("button", { type: "button", class: "chip esc", text: m.status === "invited" ? "Daveti geri al" : "Çıkar" }) : null;
+        if (rm) rm.onclick = async () => {
+          if (rm.dataset.sure !== "1") { rm.dataset.sure = "1"; rm.textContent = "Eminim"; return; }
+          rm.disabled = true;
+          try { await api("DELETE", `/v1/org/members/${encodeURIComponent(m.id)}`); box.replaceWith(orgMembers()); }
+          catch (e) { rm.disabled = false; rm.after(say(e.message, "err")); }
+        };
+        return el("div", { class: "org-row" }, [
+          el("div", {}, [el("b", { text: m.label + (m.me ? " (sen)" : "") }),
+            el("span", { class: "muted small", text: ` · ${m.role_label || m.role}` + (m.name && m.name !== m.label ? ` · ${m.name}` : "")
+              + (m.status === "invited" ? " · davet gönderildi" : "") + (m.access_until ? ` · ${m.access_until.slice(0, 10)} tarihine kadar` : "") })]),
+          rm].filter(Boolean));
+      });
+      const roles = v.roles || [];
+      const label = el("input", { type: "text", maxlength: "40", placeholder: "Kim? (adı ya da görevi)" });
+      const help = el("p", { class: "muted small" });
+      const daysBox = el("div", {});
+      let days = null;
+      const rolePick = pickChips(roles, (r) => {
+        help.textContent = r.help || ""; days = null;
+        daysBox.replaceChildren(...(Array.isArray(r.days) && r.days.length
+          ? [el("p", { class: "small", text: "Erişim süresi:" }), pickChips(r.days.map((d) => ({ key: d, label: `${d} gün` })), (d) => { days = d.key; }).node]
+          : []));
+      });
+      const out = el("div", {});
+      const send = el("button", { type: "button", class: "btn primary", text: "Davet bağlantısı oluştur", onclick: async () => {
+        out.replaceChildren();
+        if (!rolePick.get()) return out.append(say("Bir rol seç.", "err"));
+        if (!label.value.trim()) return out.append(say("Kimi davet ettiğini yaz.", "err"));
+        send.disabled = true;
+        try {
+          const x = await api("POST", "/v1/org/members", { role: rolePick.get().key, label: label.value.trim(), ...(days ? { access_days: days } : {}) });
+          const copy = el("button", { type: "button", class: "btn", text: "Bağlantıyı kopyala", onclick: async () => {
+            try { await navigator.clipboard.writeText(x.url); copy.textContent = "Kopyalandı"; } catch (_) { copy.textContent = x.url; } } });
+          out.append(el("div", { class: "card group hot" }, [
+            el("b", { text: `${label.value.trim()} için davet hazır` }),
+            el("span", { class: "small", text: `Bağlantı ${x.expires_days} gün geçerli ve tek kişilik. Kendin gönder; açan kişi numarasını doğrulayıp katılır.` }),
+            el("div", { class: "actions" }, [el("a", { class: "btn wa", target: "_blank", rel: "noopener noreferrer",
+              href: "https://wa.me/?text=" + encodeURIComponent("Kurumumuza katıl: " + x.url), text: "WhatsApp'ta gönder" }), copy])]));
+          send.disabled = false; label.value = "";
+        } catch (e) { send.disabled = false; out.append(say(e.message, "err")); }
+      } });
+      box.replaceChildren(el("h3", { text: "Üyeler" }), ...rows,
+        roles.length ? el("details", { class: "org-invite" }, [el("summary", { text: "Kişi davet et" }),
+          el("p", { class: "small", text: "Rolü:" }), rolePick.node, help, daysBox, label, el("div", { class: "actions" }, [send]), out]) : null);
+    })();
+    return box;
+  }
+
+  /* Kurum daveti: hangi kurum, hangi rol → Katıl (numara doğrulaması gerekir) */
+  async function openOrgInvite(token) {
+    const box = el("div", { class: "card" });
+    $("panel").replaceChildren(box);
+    let x;
+    try { x = await api("POST", "/v1/orgs/invites/peek", { token }); }
+    catch (e) { box.append(el("h3", { text: "Davet" }), say(e.message, "err")); return; }
+    const join = el("button", { type: "button", class: "btn primary", text: "Katıl", onclick: async () => {
+      join.disabled = true;
+      try { await api("POST", "/v1/orgs/invites/accept", { token }); go("/panelim"); }
+      catch (e) { join.disabled = false; box.append(say(e.message, "err")); }
+    } });
+    box.append(el("h3", { text: `${x.org} seni çağırıyor` }),
+      el("p", { class: "small", text: `${x.type_label || "Kurum"} · ${x.label} · ${x.role_label}. ${x.help || ""}` }),
+      el("p", { class: "muted small", text: "Katılınca kurum Panelim › Kurumlarım'da görünür. İstediğin an ayrılabilirsin." }),
+      el("div", { class: "actions" }, [join, el("a", { class: "btn", href: "/", text: "Vazgeç" })]));
   }
 
   /* Davet bağlantısı: hangi işletme, hangi rol → Katıl (numara doğrulaması gerekir) */

@@ -1,0 +1,34 @@
+{
+  "_note": "Aktor turleri ve kurum uyelik rolleri (039). Kodda degil burada: yeni bir tuzel kisi turu (or. sirket turu, kooperatif turu) ya da uyelik rolu yalniz bu dosyaya eklenir ve 039 yeniden calistirilir. actor_types: label, parents (ust tur), org (kurum olarak kurulabilir mi), approval (yonetici onayiyla acilir). org_roles: label, rank (1..100; kendinden yuksek rolu davet edemez, cikaramaz), act_as (kurum adina calisabilir: kurumun butun verisini gorur), manage (uye davet eder, cikarir), days (sureli erisim secenekleri), help.",
+  "source": {"version": "2026.12"},
+  "actor_types": {
+    "kisi":            {"label": "Kişi", "order": 1},
+    "isletme":         {"label": "İşletme", "order": 2, "org": true},
+    "yari_kurum":      {"label": "Yarı kurum", "order": 3, "org": true},
+    "kurum":           {"label": "Kurum", "order": 4, "org": true, "approval": true},
+    "ai":              {"label": "Yapay zekâ vekili", "order": 5},
+    "sahis_isletmesi": {"label": "Şahıs işletmesi (esnaf)", "parents": ["isletme"], "org": true, "order": 10},
+    "limited":         {"label": "Limited şirket", "parents": ["isletme"], "org": true, "order": 11},
+    "anonim":          {"label": "Anonim şirket", "parents": ["isletme"], "org": true, "order": 12},
+    "kooperatif":      {"label": "Kooperatif", "parents": ["yari_kurum"], "org": true, "order": 20},
+    "dernek":          {"label": "Dernek", "parents": ["yari_kurum"], "org": true, "order": 21},
+    "vakif":           {"label": "Vakıf", "parents": ["yari_kurum"], "org": true, "order": 22},
+    "meslek_odasi":    {"label": "Meslek odası, birlik", "parents": ["yari_kurum"], "org": true, "order": 23},
+    "belediye":        {"label": "Belediye", "parents": ["kurum"], "org": true, "approval": true, "order": 30},
+    "kamu_kurumu":     {"label": "Kamu kurumu", "parents": ["kurum"], "org": true, "approval": true, "order": 31}
+  },
+  "org_roles": {
+    "sahip":      {"label": "Sahip", "rank": 100, "act_as": true, "manage": true,
+                   "help": "Kurumun her şeyini görür ve yönetir; sahipliği devredebilir."},
+    "ortak":      {"label": "Ortak", "rank": 90, "act_as": true, "manage": true,
+                   "help": "Sahip gibi çalışır; yalnız sahip ekleyip çıkaramaz."},
+    "yonetici":   {"label": "Yönetici", "rank": 70, "act_as": true, "manage": true,
+                   "help": "Kurum adına çalışır, çalışan ve muhasebeci davet eder."},
+    "calisan":    {"label": "Çalışan", "rank": 30, "act_as": false, "manage": false,
+                   "help": "Yalnız kendisine verilen işleri görür ve yürütür."},
+    "muhasebeci": {"label": "Muhasebeci", "rank": 30, "act_as": false, "manage": false, "days": [30, 90, 365],
+                   "help": "Yalnız görür (gelir-gider, sipariş); erişimi süreli."},
+    "uye":        {"label": "Üye", "rank": 10, "act_as": false, "manage": false,
+                   "help": "Kurumun üyesidir (ör. kooperatif ya da dernek üyesi); kurum verisini görmez."}
+  }
+}
