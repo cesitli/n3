@@ -25,7 +25,8 @@ ACTIONS = {"report.remove": "Kaldırıldı", "report.dismiss": "Şikayet yerinde
            "request.reject": "Dört göz: reddedildi", "type.share": "Tür ortak listeye alındı",
            "type.archive": "Tür arşivlendi",
            "signal.activate": "Ön süzgeç sinyali açıldı", "signal.archive": "Ön süzgeç sinyali kapatıldı",
-           "action.activate": "İşlem açıldı", "action.archive": "İşlem kapatıldı", "admin.grant": "Yönetici eklendi", "admin.revoke": "Yönetici çıkarıldı"}
+           "action.activate": "İşlem açıldı", "badge.accept": "Kurum doğrulaması onaylandı",
+           "badge.reject": "Kurum doğrulaması reddedildi", "badge.revoke": "Kurum rozeti geri alındı", "action.archive": "İşlem kapatıldı", "admin.grant": "Yönetici eklendi", "admin.revoke": "Yönetici çıkarıldı"}
 
 
 class _Reason(BaseModel):
@@ -68,6 +69,11 @@ class TypeIn(_Reason):
     reason: Annotated[str | None, Field(max_length=300)] = None
 
 
+class BadgeDecideIn(_Reason):
+    action: Literal["accept", "reject", "revoke"]
+    reason: Annotated[str, Field(min_length=3, max_length=300)]
+
+
 class SignalIn(_Reason):
     action: Literal["activate", "archive"]
     reason: Annotated[str | None, Field(max_length=300)] = None
@@ -93,12 +99,16 @@ def _err(e: Exception) -> FlowError:
     if isinstance(e, errors.ProgramLimitExceeded):
         return FlowError("Bugün için şikayet sınırına ulaştın.", 429)
     if isinstance(e, errors.UniqueViolation):
+        if "baska bir kurumda" in msg:
+            return FlowError("Bu kayıt başka bir kurumda doğrulanmış; önce oradaki rozeti incele.", 409)
         return FlowError("Bu iş için bekleyen bir istek zaten var.", 409)
     if isinstance(e, (errors.InvalidParameterValue, errors.CheckViolation)):
         if "kendi icerigini" in msg:
             return FlowError("Kendi içeriğini şikayet edemezsin.", 422)
         if "itiraz" in msg:
             return FlowError("İtiraz yalnız kaldırılan kendi sayfan için.", 422)
+        if "gerekce" in msg:
+            return FlowError("Gerekçe yazmalısın.", 422)
         return FlowError("Bilgiler kabul edilmedi.", 422)
     raise e
 
@@ -166,6 +176,18 @@ async def overview(conn: AsyncConnection) -> dict:
         out["requests"] = [{**q, "id": str(q["id"]), "target_id": str(q["target_id"]),
                             "created_at": q["created_at"].isoformat()}
                            for q in await _q(conn, "SELECT * FROM core.admin_pending_requests()")]
+        try:
+            out["badges"] = [{"id": str(b["id"]), "org_id": str(b["org_id"]), "org_name": b["org_name"],
+                              "org_type": b["org_type"], "org_pending": b["org_status"] == "proposed",
+                              "badge": b["badge"], "label": b["label"], "method": b["method"], "value": b["value"],
+                              "registry": b["registry"], "activates": bool(b["activates"]), "status": b["status"],
+                              "checked": b["checked_at"] is not None, "created_at": b["created_at"].isoformat(),
+                              **({"proof_url": f"https://{b['value']}/.well-known/cesitliilanlar-dogrulama.txt"}
+                                 if b["method"] == "domain" else {})}
+                             for b in await _q(conn, "SELECT * FROM core.admin_badges(50)")]
+        except FlowError as e:   # 042 kurulmamis
+            if e.status != 503:
+                raise
     if "catalog" in rs:
         out["types"] = [{**t, "created_at": t["created_at"].isoformat()}
                         for t in await _q(conn, "SELECT * FROM core.admin_types(50)")]
@@ -211,6 +233,12 @@ async def action_decide(conn: AsyncConnection, key: str, body: ActionIn) -> dict
     """Islem sozlugu (031): islemi ac ya da kapat; uygulama en gec katalog yenilemesinde alir."""
     await _q(conn, "SELECT core.admin_action_decide(%s, %s, %s)", (key, body.action, body.reason))
     return {"ok": True}
+
+
+async def badge_decide(conn: AsyncConnection, badge_id: UUID, body: BadgeDecideIn) -> dict:
+    """Kurum dogrulamasi: onay (gerekirse kurumu acar), red ya da etkin rozeti geri alma."""
+    rows = await _q(conn, "SELECT core.admin_badge_decide(%s, %s, %s) AS st", (badge_id, body.action, body.reason))
+    return {"ok": True, "status": rows[0]["st"]}
 
 
 async def signal_decide(conn: AsyncConnection, key: str, body: SignalIn) -> dict:

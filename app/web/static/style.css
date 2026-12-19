@@ -931,3 +931,10 @@ body.panel-only .panel-ask + .panel { padding-top: 12px; }
 .org-invite > summary { cursor: pointer; font-weight: 600; }
 .org-wrap { border-bottom: 1px solid var(--line2, #e5e2da); padding-bottom: 6px; }
 .org-wrap .org-row { border-bottom: 0; }
+.tag.seal { margin-left: 0; margin-top: 4px; font-weight: 600; }
+.org-badge { border-top: 1px solid var(--line, #e5e5e5); padding: 8px 0; }
+.org-badge:first-child { border-top: 0; }
+.org-badge-in { display: flex; gap: 6px; }
+.org-badge-in input { flex: 1; min-width: 0; }
+.org-badge code { word-break: break-all; font-size: 12px; }
+.org-badge .steps { padding-left: 18px; margin: 4px 0; }

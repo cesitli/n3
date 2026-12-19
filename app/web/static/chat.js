@@ -1953,6 +1953,25 @@
           el("button", { type: "button", class: "btn", text: "Reddet", onclick: run(row, `/v1/admin/requests/${q.id}`, () => ({ accept: false })) })]));
       return row;
     }) : [el("p", { class: "muted small", text: "Bekleyen istek yok." })]));
+    if (v.badges) parts.push(section("Kurum doğrulamaları", v.badges.length ? v.badges.map((b) => {
+      const why = reason(b.status === "active" ? "Geri alma gerekçesi (kuruma gösterilir)" : "Gerekçe (kuruma gösterilir)");
+      const reg = b.registry || {};
+      const row = el("div", { class: "card group" + (b.org_pending && b.activates ? " hot" : "") }, [
+        el("span", { class: "rhead" }, [el("b", { text: b.org_name }),
+          el("span", { class: "tag" + (b.status === "active" ? " shared" : ""), text: `${b.org_type || "Kurum"}${b.org_pending ? " · onay bekliyor" : ""}` })]),
+        el("span", { class: "small", text: `${b.label}: ${b.value}` + (b.method === "domain" ? (b.checked ? " · dosya görüldü" : "") : "") }),
+        b.activates && b.org_pending ? el("span", { class: "muted small", text: "Onaylarsan kurum açılır ve adına çalışılabilir." }) : null,
+        b.method === "domain" ? el("a", { class: "small", href: b.proof_url, target: "_blank", rel: "noopener noreferrer", text: "Doğrulama dosyasını aç" })
+          : reg.url ? el("a", { class: "small", href: reg.url, target: "_blank", rel: "noopener noreferrer", text: `Resmî kayıtta bak: ${reg.label || reg.url}` })
+          : reg.label ? el("span", { class: "muted small", text: `Bakılacak kayıt: ${reg.label}` }) : null,
+        why].filter(Boolean));
+      const body = (action) => () => ({ action, reason: why.value.trim() });
+      row.append(el("div", { class: "actions" }, b.status === "active"
+        ? [el("button", { type: "button", class: "chip esc", text: "Rozeti geri al", onclick: run(row, `/v1/admin/badges/${b.id}`, body("revoke")) })]
+        : [el("button", { type: "button", class: "btn primary", text: "Onayla", onclick: run(row, `/v1/admin/badges/${b.id}`, body("accept")) }),
+           el("button", { type: "button", class: "btn", text: "Reddet", onclick: run(row, `/v1/admin/badges/${b.id}`, body("reject")) })]));
+      return row;
+    }) : [el("p", { class: "muted small", text: "Bekleyen doğrulama yok." })]));
     if (v.reports) parts.push(section("Şikayetler", v.reports.length ? v.reports.map((r) => {
       const why = reason(r.reason === "appeal" ? "Kararın gerekçesi (sahibe gösterilir)" : "Gerekçe (sahibe gösterilir)");
       const row = el("div", { class: "card group" + (r.reason === "appeal" ? " hot" : "") }, [
@@ -2026,7 +2045,7 @@
     header: (b) => el("div", {}, [
       el("div", { class: "jc-head" }, [el("h1", { class: "jc-title", text: b.text }),
         b.subtitle ? el("span", { class: "jc-status", text: b.subtitle }) : null].filter(Boolean)),
-      b.meta ? el("span", { class: "muted small", text: b.meta }) : null].filter(Boolean)),
+      b.meta ? el("span", { class: b.meta.startsWith("✓ ") ? "tag shared seal" : "muted small", text: b.meta }) : null].filter(Boolean)),
     rating: (b) => el("p", { class: "small stars-t", text: `★ ${String(b.avg).replace(".", ",")} · ${b.count} doğrulanmış yorum` }),
     text: (b) => el("p", { text: b.text }),
     offerings: (b) => offeringList(b.items),
@@ -3095,10 +3114,15 @@
       const adoptBox = el("div", { class: "org-new", hidden: true });
       const adopt = movable.length ? el("button", { type: "button", class: "chip", text: "İşletmemi buraya taşı",
         onclick: () => { adoptBox.hidden = !adoptBox.hidden; if (!adoptBox.hidden) adoptForm(o, movable, adoptBox); } }) : null;
+      const badgeBox = el("div", { class: "org-new", hidden: true });
+      const verify = o.manage ? el("button", { type: "button", class: "chip" + (o.pending ? " primary" : ""), text: "Doğrula",
+        onclick: () => { badgeBox.hidden = !badgeBox.hidden; if (!badgeBox.hidden) badgeForm(o, badgeBox); } }) : null;
+      const seal = (o.badges || []).length ? el("span", { class: "tag shared", text: "✓ " + o.badges.map((x) => x.label).join(", ") }) : null;
       return el("div", { class: "org-wrap" }, [el("div", { class: "org-row" }, [
         el("div", {}, [el("b", { text: o.name }),
-          el("span", { class: "muted small", text: ` · ${o.type_label || "Kurum"} · ${o.role_label || ""}` + (o.pending ? " · onay bekliyor" : "") })]),
-        el("div", { class: "rbtns-row" }, [act, adopt, o.role === "sahip" ? null : leave].filter(Boolean))]), adoptBox]);
+          el("span", { class: "muted small", text: ` · ${o.type_label || "Kurum"} · ${o.role_label || ""}` + (o.pending ? " · onay bekliyor" : "") }),
+          seal].filter(Boolean)),
+        el("div", { class: "rbtns-row" }, [act, verify, adopt, o.role === "sahip" ? null : leave].filter(Boolean))]), badgeBox, adoptBox]);
     });
     const form = el("div", { class: "org-new", hidden: true });
     const APPROVAL = "Bu tür yönetici onayıyla açılır; onaylanana kadar adına çalışılamaz.";
@@ -3135,6 +3159,70 @@
     return section(b.title || "Kurumlarım", [
       ...(rows.length ? rows : [el("p", { class: "muted small", text: "İşletmen, kooperatifin ya da derneğin varsa burada kurabilirsin; sonra onun adına çalışırsın." })]),
       el("div", { class: "rbtns-row" }, [open]), form]);
+  }
+
+  /* Kurum doğrulama (042): sicil numarası (yönetici inceler) ya da web sitesine konan satır (sistem bakar) */
+  async function badgeForm(o, box) {
+    const base = `/v1/orgs/${encodeURIComponent(o.id)}/badges`;
+    box.replaceChildren(el("p", { class: "muted small", text: "Yükleniyor…" }));
+    let x;
+    try { x = await api("GET", base); } catch (e) { box.replaceChildren(say(e.message, "err")); return; }
+    const reload = () => badgeForm(o, box);
+    const twoStep = (text, sure, fn) => {
+      const btn = el("button", { type: "button", class: "chip esc", text });
+      btn.onclick = async () => {
+        if (btn.dataset.sure !== "1") { btn.dataset.sure = "1"; btn.textContent = sure; return; }
+        btn.disabled = true;
+        try { await fn(); reload(); } catch (e) { btn.disabled = false; btn.after(say(e.message, "err")); }
+      };
+      return btn;
+    };
+    const rows = (x.items || []).map((b) => {
+      const out = el("div", {});
+      const head = el("div", { class: "org-row" }, [
+        el("div", {}, [el("b", { text: b.label }),
+          b.status_label ? el("span", { class: "tag" + (b.status === "active" ? " shared" : b.status === "rejected" || b.status === "revoked" ? "" : " unverified"), text: b.status_label }) : null,
+          b.activates && x.org_pending ? el("span", { class: "muted small", text: " · onaylanınca kurum açılır" }) : null].filter(Boolean))]);
+      const parts = [head, el("p", { class: "muted small", text: b.help || "" })];
+      const del = (t, sure) => twoStep(t, sure, () => api("DELETE", `${base}/${encodeURIComponent(b.id)}`));
+      if (b.status === "active" || b.status === "pending") {
+        parts.push(el("p", { class: "small", text: b.value }), el("div", { class: "rbtns-row" }, [
+          b.status === "active" ? del("Rozeti kaldır", "Eminim, kaldır") : del("Geri çek", "Eminim, geri çek")]));
+      } else if (b.status === "draft") {
+        const check = el("button", { type: "button", class: "btn primary", text: "Dosyaya bak" });
+        check.onclick = async () => {
+          out.replaceChildren();
+          check.disabled = true;
+          try {
+            const r = await api("POST", `${base}/${encodeURIComponent(b.id)}/check`, {});
+            if (!r.found) { check.disabled = false; out.append(say(r.text, "err")); return; }
+            reload();
+          } catch (e) { check.disabled = false; out.append(say(e.message, "err")); }
+        };
+        parts.push(el("ol", { class: "small steps" }, [
+          el("li", {}, [el("span", { text: "Sitende şu adreste bir metin dosyası aç: " }), el("code", { text: b.proof_url })]),
+          el("li", {}, [el("span", { text: "İçine yalnız şu satırı yaz: " }), el("code", { text: b.proof })]),
+          el("li", { text: "Sonra aşağıdaki düğmeye bas. Dosya bulununca " + (b.review ? "yönetici inceler." : "rozet hemen eklenir.") })]),
+          el("div", { class: "actions" }, [check, del("Vazgeç", "Eminim, vazgeç")]));
+      } else {
+        if (b.reason) parts.push(say(`${b.status_label}: ${b.reason}`, "err"));
+        const inp = el("input", { type: "text", maxlength: "253", placeholder: b.hint || "" });
+        const send = el("button", { type: "button", class: "btn", text: b.method === "domain" ? "Satırı al" : "Gönder" });
+        send.onclick = async () => {
+          out.replaceChildren();
+          if (!inp.value.trim()) return out.append(say(b.method === "domain" ? "Alan adını yaz." : "Numarayı yaz.", "err"));
+          send.disabled = true;
+          try { await api("POST", base, { badge: b.key, value: inp.value.trim() }); reload(); }
+          catch (e) { send.disabled = false; out.append(say(e.message, "err")); }
+        };
+        parts.push(el("div", { class: "org-badge-in" }, [inp, send]));
+      }
+      return el("div", { class: "org-badge" }, [...parts, out]);
+    });
+    box.replaceChildren(
+      ...(x.org_pending ? [el("p", { class: "small", text: "Bu kurum onay bekliyor. “Onaylanınca kurum açılır” yazan kanıtlardan birini gönder; yönetici resmî kayda bakıp karar verir." })] : []),
+      ...(rows.length ? rows : [el("p", { class: "muted small", text: "Bu kurum türü için henüz doğrulama yolu yok." })]),
+      el("p", { class: "muted small", text: "Sicil numarası sayfanda gösterilmez; yalnız “doğrulandı” işareti görünür. Web sitesi adresi görünür." }));
   }
 
   /* İşletmeyi kuruma taşı (040): rolü seç → ne taşınacağını gör → onayla (tek seferlik, geri alınmaz) */

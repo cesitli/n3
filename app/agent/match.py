@@ -329,6 +329,10 @@ async def public_listing(conn: AsyncConnection, listing_id: UUID, viewer: UUID |
 
         biz["listings"] = await role_listings(conn, n["owner_id"], a.get("role_ref"), n["id"])
         out["business"] = biz
+        from app.orgs import public_badges
+
+        if bd := await public_badges(conn, n["owner_id"]):   # sayfanin sahibi dogrulanmis bir kurum (042)
+            biz["badges"] = bd
     b = public_booking(a)
     if b is not None:
         out["booking"] = b

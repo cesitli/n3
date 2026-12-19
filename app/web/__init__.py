@@ -106,6 +106,8 @@ def render_ssr(screen: dict) -> str:
             out.append(f"<h1>{_e(b['text'])}</h1>")
             if b.get("subtitle"):
                 out.append(f"<p class=\"muted\">{_e(b['subtitle'])}</p>")
+            if b.get("meta"):
+                out.append(f"<p class=\"muted\">{_e(b['meta'])}</p>")
         elif t == "rating":
             out.append(f"<p>Puan: {_e(round(float(b['avg']), 1))} / 5 ({_e(b['count'])} doğrulanmış yorum)</p>")
         elif t in ("text", "notice"):
