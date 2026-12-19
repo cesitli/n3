@@ -337,6 +337,10 @@ async def public_listing(conn: AsyncConnection, listing_id: UUID, viewer: UUID |
 
         if br := await public_branch(conn, n["id"]):   # kurumun subesi ve obur subeleri (043)
             biz["branch"] = br
+        from app.orgs import public_dealers
+
+        if dl := await public_dealers(conn, n["id"]):   # yetkili bayisi oldugu markalar / bayileri (044)
+            biz["dealers"] = dl
     b = public_booking(a)
     if b is not None:
         out["booking"] = b

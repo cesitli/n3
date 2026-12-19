@@ -92,6 +92,11 @@ _MESSAGES = {
     "en cok 100 sube": ("Bir kurumda en çok 100 şube olabilir.", 409),
     "sube bulunamadi": ("Şube bulunamadı.", 404),
     "sayfa bulunamadi": ("Sayfa bulunamadı.", 404),
+    "cok fazla acik davet": ("Çok fazla açık bayi daveti var; önce eskileri geri al.", 409),
+    "bu kurum adina kabul yetkin yok": ("Bu kurum adına kabul etme yetkin yok (kurum etkin olmalı).", 403),
+    "kurum kendi bayisi olamaz": ("Kurum kendi bayisi olamaz; başka bir kurum seç.", 422),
+    "zaten bu markanin bayisisin": ("Bu kurum zaten bu markanın bayisi.", 409),
+    "bag bulunamadi": ("Bağ bulunamadı.", 404),
 }
 
 BLOCKED = {
@@ -450,3 +455,118 @@ async def public_branch(conn: AsyncConnection, listing_id: UUID | str) -> dict |
     return {"name": own["branch"], "where": _where(own["place"]),
             "others": [{"listing_id": str(r["listing_id"]), "title": r["title"], "branch": r["branch"],
                         "where": _where(r["place"])} for r in rows if not r["own"]]}
+
+
+# ---------------------------------------------------------------------------
+# Bayi (044): iki tarafin onayiyla kurulan marka-bayi bagi; bayinin verisi bayide, izni bayinin elinde
+# ---------------------------------------------------------------------------
+class DealerInviteIn(BaseModel):
+    label: Annotated[str, Field(min_length=1, max_length=40)]
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    @field_validator("label")
+    @classmethod
+    def _label(cls, v: str) -> str:
+        return " ".join(v.split())
+
+
+class LinkShareIn(BaseModel):
+    sales: bool
+    model_config = ConfigDict(extra="forbid")
+
+
+class CatalogIn(BaseModel):
+    listing_id: UUID | None = None
+    model_config = ConfigDict(extra="forbid")
+
+
+def dealer_invite_url(token: str) -> str:
+    return f"{get_settings().public_base_url.rstrip('/')}/bayi-davet/{token}"
+
+
+async def dealer_invite(conn: AsyncConnection, body: DealerInviteIn) -> dict:
+    token = secrets.token_urlsafe(24)
+    rows = await _call(conn, "SELECT core.org_dealer_invite(%s, %s) AS id", (body.label, token_hash(token)))
+    return {"id": str(rows[0]["id"]), "url": dealer_invite_url(token), "expires_days": 14}
+
+
+async def dealer_peek(conn: AsyncConnection, token: str) -> dict:
+    if not 20 <= len(token) <= 64:
+        raise FlowError("Davet bulunamadı ya da süresi geçti.", 404)
+    rows = await _call(conn, "SELECT * FROM core.org_dealer_peek(%s)", (token_hash(token),))
+    if not rows:
+        raise FlowError("Davet bulunamadı ya da süresi geçti.", 404)
+    r = rows[0]
+    mine_ = [o for o in await mine(conn) if o["manage"] and not o["pending"] and o["id"] != str(r["brand_id"])]
+    return {"brand": r["brand"], "type_label": r["type_label"], "label": r["label"],
+            "orgs": [{"id": o["id"], "name": o["name"], "type_label": o["type_label"]} for o in mine_]}
+
+
+async def dealer_accept(conn: AsyncConnection, token: str, org_id: UUID, *, verified: bool) -> dict:
+    _phone(verified, "Bayi olmak")
+    if not 20 <= len(token) <= 64:
+        raise FlowError("Davet bulunamadı ya da süresi geçti.", 404)
+    rows = await _call(conn, "SELECT core.org_dealer_accept(%s, %s) AS id", (token_hash(token), org_id))
+    return {"ok": True, "link_id": str(rows[0]["id"])}
+
+
+async def links(conn: AsyncConnection, org_id: UUID) -> dict:
+    """Kurum adina: marka olarak bayiler ve davetler, bayi olarak markalar; marka kataloğu secimi."""
+    rows = await _call(conn, "SELECT * FROM core.org_links_list()")
+    out: dict = {"dealers": [], "brands": []}
+    for r in rows:
+        x = {"id": str(r["id"]), "name": r["other_name"], "type_label": r["other_type"], "label": r["label"],
+             "status": r["status"], "place": r["place"] or None,
+             "since": r["accepted_at"].isoformat() if r["accepted_at"] else None,
+             "invite_expires": r["invite_expires"].isoformat() if r["status"] == "invited" and r["invite_expires"] else None,
+             "share_sales": bool((r["share"] or {}).get("sales"))}
+        if r["orders_30d"] is not None:
+            x["sales_30d"] = {"orders": int(r["orders_30d"]), "fulfilled": int(r["fulfilled_30d"])}
+        (out["dealers"] if r["side"] == "brand" else out["brands"]).append(x)
+    cur = await conn.execute(
+        """SELECT o.attributes ->> 'dealer_catalog' AS cat,
+                  coalesce((SELECT jsonb_agg(jsonb_build_object('id', l.id, 'title', l.name) ORDER BY l.name)
+                              FROM core.nodes l WHERE l.owner_id = o.id AND l.kind = 'listing' AND l.status <> 'archived'
+                               AND (l.attributes ? 'order' OR l.attributes ? 'booking')), '[]'::jsonb) AS pages
+             FROM core.nodes o WHERE o.id = %s AND o.owner_id = %s""", (org_id, org_id))
+    o = await cur.fetchone()
+    out["catalog"] = {"listing_id": o["cat"] if o else None, "pages": (o["pages"] if o else [])[:50]}
+    return out
+
+
+async def link_share(conn: AsyncConnection, link_id: UUID, sales: bool) -> dict:
+    await _call(conn, "SELECT core.org_link_share(%s, %s)", (link_id, sales))
+    return {"ok": True}
+
+
+async def link_end(conn: AsyncConnection, link_id: UUID) -> dict:
+    await _call(conn, "SELECT core.org_link_end(%s)", (link_id,))
+    return {"ok": True}
+
+
+async def catalog_set(conn: AsyncConnection, listing_id: UUID | None) -> dict:
+    await _call(conn, "SELECT core.org_dealer_catalog_set(%s)", (listing_id,))
+    return {"ok": True}
+
+
+async def catalog(conn: AsyncConnection, link_id: UUID) -> dict:
+    rows = await _call(conn, "SELECT * FROM core.org_dealer_catalog(%s)", (link_id,))
+    if not rows:
+        return {"items": [], "note": "Marka henüz bir katalog açmadı."}
+    r = rows[0]
+    return {"brand": r["brand"], "title": r["listing_title"], "items": r["items"] or [],
+            "note": "Fiyatlar markanın önerdiği fiyatlardır; kendi sayfandaki fiyatı sen belirlersin."}
+
+
+async def public_dealers(conn: AsyncConnection, listing_id: UUID | str) -> dict | None:
+    """Sayfanin sahibi bir markanin yetkili bayisiyse markalar; markaysa bayilerinin sayfalari (044 yoksa None)."""
+    try:
+        async with conn.transaction():
+            cur = await conn.execute("SELECT * FROM core.org_dealer_public(%s)", (listing_id,))
+            rows = await cur.fetchall()
+    except errors.Error:
+        return None
+    brands = sorted({r["name"] for r in rows if r["side"] == "brand"})
+    dealers = [{"listing_id": str(r["listing_id"]), "name": r["name"], "title": r["title"], "where": r["place"] or None}
+               for r in rows if r["side"] == "dealer"]
+    return {"brands": brands, "dealers": dealers} if brands or dealers else None

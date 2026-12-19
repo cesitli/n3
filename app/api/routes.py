@@ -1106,6 +1106,32 @@ class OrgJoinIn(_In):
     token: Annotated[str, Field(min_length=20, max_length=64)]
 
 
+class DealerJoinIn(_In):
+    token: Annotated[str, Field(min_length=20, max_length=64)]
+    org_id: UUID | None = None
+
+
+@router.post("/v1/orgs/dealer-invites/peek")
+async def orgs_dealer_peek(body: DealerJoinIn, me: Me) -> dict:
+    """Bayi daveti: hangi marka ve hangi kurumlarimla kabul edebilirim."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await orgs.dealer_peek(conn, body.token)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/orgs/dealer-invites/accept")
+async def orgs_dealer_accept(body: DealerJoinIn, me: Me) -> dict:
+    if body.org_id is None:
+        raise HTTPException(422, "Hangi kurumunla bayi olacağını seç.")
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await orgs.dealer_accept(conn, body.token, body.org_id, verified=me.verified)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
 @router.post("/v1/orgs/invites/peek")
 async def orgs_invite_peek(body: OrgJoinIn, me: Me) -> dict:
     try:
@@ -1218,6 +1244,72 @@ async def org_page_branch(listing_id: UUID, body: orgs.BranchAssignIn, me: Me) -
     try:
         async with owner_tx(me.owner_id) as conn:
             return await orgs.branch_assign(conn, listing_id, body.branch_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.get("/v1/org/links")
+async def org_links(me: Me) -> dict:
+    """Kurum adina: bayilerim (marka olarak), markalarim (bayi olarak) ve bayilere acik katalog."""
+    _acting(me)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return {**await orgs.links(conn, me.owner_id), "manage": bool(me.org.get("manage"))}
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/org/dealers")
+async def org_dealer_invite(body: orgs.DealerInviteIn, me: Me) -> dict:
+    """Marka: bayi daveti (tek kullanimlik baglanti, 14 gun). Baglantiyi marka kendisi paylasir."""
+    _acting(me)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await orgs.dealer_invite(conn, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/org/links/{link_id}/share")
+async def org_link_share(link_id: UUID, body: orgs.LinkShareIn, me: Me) -> dict:
+    """Bayi: markanin gorecegi (satis ozeti) izni."""
+    _acting(me)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await orgs.link_share(conn, link_id, body.sales)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.delete("/v1/org/links/{link_id}")
+async def org_link_end(link_id: UUID, me: Me) -> dict:
+    """Bagi bitir (iki taraf da) ya da acik daveti geri al (marka)."""
+    _acting(me)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await orgs.link_end(conn, link_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.get("/v1/org/links/{link_id}/catalog")
+async def org_link_catalog(link_id: UUID, me: Me) -> dict:
+    """Bayi: markanin katalogu (urun ve markanin onerdigi fiyat)."""
+    _acting(me)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await orgs.catalog(conn, link_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.put("/v1/org/dealer-catalog")
+async def org_dealer_catalog(body: orgs.CatalogIn, me: Me) -> dict:
+    """Marka: bayilere acilan katalog sayfasi (null: kapat)."""
+    _acting(me)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await orgs.catalog_set(conn, body.listing_id)
     except FlowError as e:
         raise _flow_error(e) from e
 

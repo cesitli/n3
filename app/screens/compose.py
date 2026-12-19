@@ -212,6 +212,7 @@ def _business(x: dict, biz: dict, own: bool) -> Screen:
     rv = x.get("reviews") or {}
     bd = biz.get("badges") or []
     br = biz.get("branch")
+    dl = biz.get("dealers") or {}
     seal = ("Doğrulanmış kurum" if any(b["official"] for b in bd)
             else "Doğrulanmış işletme" if any(b["reviewed"] for b in bd) else None)
     head = [
@@ -225,7 +226,8 @@ def _business(x: dict, biz: dict, own: bool) -> Screen:
         {"type": "facts", "id": "facts", "rows": [r for r in (
             {"k": "Çalışma günleri", "v": biz.get("days_text")}, {"k": "Saatler", "v": _hours(biz)},
             {"k": "Konum", "v": _place(p)},
-            {"k": "Doğrulama", "v": ", ".join(b["label"] + (f" ({b['shown']})" if b.get("shown") else "") for b in bd)})
+            {"k": "Doğrulama", "v": ", ".join(b["label"] + (f" ({b['shown']})" if b.get("shown") else "") for b in bd)},
+            {"k": "Yetkili bayisi", "v": ", ".join(dl.get("brands") or [])})
             if r["v"]]},
         {"type": "notice", "id": "price_note", "emphasis": "quiet",
          "text": "Fiyatları sayfanın sahibi kendisi yazdı. İstekleri o yanıtlar."},
@@ -242,6 +244,11 @@ def _business(x: dict, biz: dict, own: bool) -> Screen:
     tail = []
     if rv.get("count"):
         tail.append({"type": "reviews", "id": "reviews", "title": "Yorumlar", "data": rv})
+    if dl.get("dealers"):
+        tail.append({"type": "links", "id": "dealers", "title": "Bayileri", "items": [
+            {"href": "/is/" + d["listing_id"], "label": d["name"],
+             "sub": " · ".join(v for v in (d["title"] if d["title"] != d["name"] else None, d.get("where")) if v) or None}
+            for d in dl["dealers"]]})
     if br and br.get("others"):
         tail.append({"type": "links", "id": "branches", "title": "Diğer şubeleri", "items": [
             {"href": "/is/" + o["listing_id"], "label": f"{o['branch']} şubesi",

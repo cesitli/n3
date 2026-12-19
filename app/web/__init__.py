@@ -157,6 +157,7 @@ Disallow: /v1/
 Disallow: /q/
 Disallow: /davet/
 Disallow: /kurum-davet/
+Disallow: /bayi-davet/
 Disallow: /ekip/
 Disallow: /panelim
 Disallow: /musteriler
@@ -244,6 +245,12 @@ async def admin_page() -> HTMLResponse:
 @router.get("/ekip/{member_id}", include_in_schema=False)
 async def member_page(member_id: str) -> HTMLResponse:
     return page("index.html", meta={})
+
+
+@router.get("/bayi-davet/{token}", include_in_schema=False)
+async def dealer_invite_page(token: str) -> HTMLResponse:
+    """Bayi daveti (044): adreste token var; onbellege alinmaz, aranmaz."""
+    return page("index.html", NO_STORE_PAGE, meta={})
 
 
 @router.get("/kurum-davet/{token}", include_in_schema=False)

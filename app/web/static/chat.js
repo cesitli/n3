@@ -630,6 +630,7 @@
     if (m) openJob(m[1]);
     else if (inv) { show("panel"); openInvite(inv[1]); }
     else if ((cu = /^\/kurum-davet\/([A-Za-z0-9_-]{20,64})$/.exec(location.pathname))) { show("panel"); openOrgInvite(cu[1]); }
+    else if ((cu = /^\/bayi-davet\/([A-Za-z0-9_-]{20,64})$/.exec(location.pathname))) { show("panel"); openDealerInvite(cu[1]); }
     else if (mem) { show("panel"); openMembership(mem[1]); }
     else if (location.pathname === "/yonetim") { show("panel"); openAdmin(); }
     else if (location.pathname === "/musteriler") { show("panel"); openCustomers(); }
@@ -3264,7 +3265,97 @@
       el("p", { class: "small", text: `Şu an ${a.name} adına çalışıyorsun (${a.role_label || ""}). Açtığın işler, sayfa, randevu, sipariş ve defter kurumun hesabına yazılır; kimin yaptığı ayrıca kaydedilir.` }),
       el("div", { class: "actions" }, [back])]);
     box.append(orgBranches(!!a.manage));
+    box.append(orgLinks(!!a.manage));
     if (a.manage) box.append(orgMembers());
+    return box;
+  }
+
+  /* Bayiler ve markalar (044): marka bayi davet eder, katalog açar; bayi izin verir, kataloğu görür */
+  function orgLinks(manage) {
+    const box = el("div", { class: "org-branches" }, [el("p", { class: "muted small", text: "Bayiler yükleniyor…" })]);
+    const reload = () => box.replaceWith(orgLinks(manage));
+    const endBtn = (l, text) => {
+      const c = el("button", { type: "button", class: "chip esc", text });
+      c.onclick = async () => {
+        if (c.dataset.sure !== "1") { c.dataset.sure = "1"; c.textContent = "Eminim"; return; }
+        c.disabled = true;
+        try { await api("DELETE", "/v1/org/links/" + encodeURIComponent(l.id)); reload(); }
+        catch (e) { c.disabled = false; c.after(say(e.message, "err")); }
+      };
+      return c;
+    };
+    (async () => {
+      let v;
+      try { v = await api("GET", "/v1/org/links"); } catch (e) { box.replaceChildren(say(e.message, "err")); return; }
+      const parts = [];
+      // Marka tarafı
+      const dealers = (v.dealers || []).map((d) => {
+        const facts = d.status === "invited" ? [`davet açık (${(d.invite_expires || "").slice(0, 10)} tarihine kadar)`]
+          : [d.place, d.sales_30d ? `son 30 gün ${d.sales_30d.orders} sipariş, ${d.sales_30d.fulfilled} teslim` : "satış özeti kapalı"].filter(Boolean);
+        return el("div", { class: "org-row" }, [
+          el("div", {}, [el("b", { text: d.name || d.label }), el("span", { class: "muted small", text: " · " + [d.name ? d.label : null, ...facts].filter(Boolean).join(" · ") })]),
+          manage ? endBtn(d, d.status === "invited" ? "Daveti geri al" : "Bağı bitir") : null].filter(Boolean));
+      });
+      const inviteBox = el("div", { class: "org-new", hidden: true });
+      const invite = manage ? el("button", { type: "button", class: "chip", text: "+ Bayi davet et", onclick: () => {
+        inviteBox.hidden = !inviteBox.hidden;
+        if (inviteBox.hidden) return;
+        const label = el("input", { type: "text", maxlength: "40", placeholder: "Not (ör. Samsun bayisi)" });
+        const out = el("div", {});
+        const go = el("button", { type: "button", class: "btn primary", text: "Davet bağlantısı oluştur", onclick: async () => {
+          out.replaceChildren();
+          if (!label.value.trim()) return out.append(say("Kısa bir not yaz.", "err"));
+          go.disabled = true;
+          try {
+            const r = await api("POST", "/v1/org/dealers", { label: label.value.trim() });
+            out.append(el("p", { class: "small", text: "Bu bağlantıyı bayine gönder (14 gün geçerli, tek kullanımlık):" }), el("code", { text: r.url }));
+          } catch (e) { go.disabled = false; out.append(say(e.message, "err")); }
+        } });
+        inviteBox.replaceChildren(label, el("div", { class: "actions" }, [go]), out);
+      } }) : null;
+      const cat = v.catalog || {};
+      const catBox = manage && (cat.pages || []).length ? el("div", {}, [
+        el("p", { class: "muted small", text: "Bayilere açık katalog (ürünler ve senin önerdiğin fiyatlar):" }),
+        pickChips([...cat.pages.map((p) => ({ key: p.id, label: p.title })), { key: null, label: "Kapalı" }], async (o) => {
+          try { await api("PUT", "/v1/org/dealer-catalog", { listing_id: o.key }); reload(); }
+          catch (e) { catBox.append(say(e.message, "err")); }
+        }).node]) : null;
+      if (catBox) catBox.querySelectorAll(".chip").forEach((c, i) => {
+        const p = cat.pages[i];
+        if ((p && p.id === cat.listing_id) || (!p && !cat.listing_id)) c.classList.add("on");
+      });
+      if (dealers.length || manage) parts.push(el("p", { class: "small", text: "Bayilerim" }),
+        ...(dealers.length ? dealers : (v.brands || []).length ? [] : [el("p", { class: "muted small", text: "Ürününü ya da hizmetini başka işletmeler de satıyorsa onları bayi olarak davet et. Bayinin verisi bayide kalır; satış özetini yalnız bayi izin verirse görürsün." })]),
+        ...(invite ? [el("div", { class: "rbtns-row" }, [invite]), inviteBox] : []), ...(catBox ? [catBox] : []));
+      // Bayi tarafı
+      const brands = (v.brands || []).map((b) => {
+        const catView = el("div", { hidden: true });
+        const share = manage ? el("button", { type: "button", class: "chip" + (b.share_sales ? " on" : ""),
+          text: b.share_sales ? "Satış özeti açık" : "Satış özeti kapalı",
+          title: "Markanın son 30 günün sipariş sayısını görmesine izin ver", onclick: async () => {
+            share.disabled = true;
+            try { await api("POST", `/v1/org/links/${encodeURIComponent(b.id)}/share`, { sales: !b.share_sales }); reload(); }
+            catch (e) { share.disabled = false; share.after(say(e.message, "err")); }
+          } }) : null;
+        const look = el("button", { type: "button", class: "chip", text: "Kataloğu", onclick: async () => {
+          catView.hidden = !catView.hidden;
+          if (catView.hidden) return;
+          catView.replaceChildren(el("p", { class: "muted small", text: "Yükleniyor…" }));
+          try {
+            const c = await api("GET", `/v1/org/links/${encodeURIComponent(b.id)}/catalog`);
+            catView.replaceChildren(...(c.items.length ? [el("ul", { class: "summary" }, c.items.map((i) => el("li", {}, [
+              el("span", { class: "k", text: i.name + (i.unit ? ` (${i.unit})` : "") }),
+              el("span", { class: "v", text: i.price_try != null ? `${i.price_try} TL` : "—" })])))] : []),
+              el("p", { class: "muted small", text: c.note }));
+          } catch (e) { catView.replaceChildren(say(e.message, "err")); }
+        } });
+        return el("div", {}, [el("div", { class: "org-row" }, [
+          el("div", {}, [el("b", { text: b.name }), el("span", { class: "muted small", text: ` · yetkili bayisisin${b.since ? " · " + b.since.slice(0, 10) + "'den beri" : ""}` })]),
+          el("div", { class: "rbtns-row" }, [look, share, manage ? endBtn(b, "Bağı bitir") : null].filter(Boolean))]), catView]);
+      });
+      if (brands.length) parts.push(el("p", { class: "small", text: "Bayisi olduğum markalar" }), ...brands);
+      box.replaceChildren(...parts);
+    })();
     return box;
   }
 
@@ -3415,6 +3506,36 @@
       el("p", { class: "small", text: `${x.type_label || "Kurum"} · ${x.label} · ${x.role_label}. ${x.help || ""}` }),
       el("p", { class: "muted small", text: "Katılınca kurum Panelim › Kurumlarım'da görünür. İstediğin an ayrılabilirsin." }),
       el("div", { class: "actions" }, [join, el("a", { class: "btn", href: "/", text: "Vazgeç" })]));
+  }
+
+  /* Bayi daveti (044): hangi marka → kendi kurumlarından birini seç → kabul */
+  async function openDealerInvite(token) {
+    const box = el("div", { class: "card" });
+    $("panel").replaceChildren(box);
+    let x;
+    try { x = await api("POST", "/v1/orgs/dealer-invites/peek", { token }); }
+    catch (e) { box.append(el("h3", { text: "Bayi daveti" }), say(e.message, "err")); return; }
+    box.append(el("h3", { text: `${x.brand} seni bayisi olmaya çağırıyor` }),
+      el("p", { class: "small", text: `${x.type_label || "Kurum"} · ${x.label}` }),
+      el("p", { class: "muted small", text: "Bayi olunca müşterilerin, siparişlerin ve defterin sende kalır; marka yalnız senin izin verdiğini görür. Sayfanda “yetkili bayisi” yazar. Bağı istediğin an bitirebilirsin." }));
+    if (!(x.orgs || []).length) {
+      box.append(say("Bayi olmak için önce Panelim › Kurumlarım'dan kendi işletmeni kur.", "err"),
+        el("div", { class: "actions" }, [el("a", { class: "btn primary", href: "/panelim", text: "Panelim" })]));
+      return;
+    }
+    const out = el("div", {});
+    let org = x.orgs.length === 1 ? x.orgs[0] : null;
+    const join = el("button", { type: "button", class: "btn primary", text: "Bayi ol", onclick: async () => {
+      out.replaceChildren();
+      if (!org) return out.append(say("Hangi kurumunla bayi olacağını seç.", "err"));
+      join.disabled = true;
+      try { await api("POST", "/v1/orgs/dealer-invites/accept", { token, org_id: org.id }); await orgAct(org.id); }
+      catch (e) { join.disabled = false; out.append(say(e.message, "err")); }
+    } });
+    if (x.orgs.length > 1) box.append(el("p", { class: "small", text: "Hangi kurumunla?" }),
+      pickChips(x.orgs.map((o) => ({ ...o, label: o.name })), (o) => { org = o; }).node);
+    else box.append(el("p", { class: "small", text: `Kurumun: ${org.name}` }));
+    box.append(el("div", { class: "actions" }, [join, el("a", { class: "btn", href: "/", text: "Vazgeç" })]), out);
   }
 
   /* Davet bağlantısı: hangi işletme, hangi rol → Katıl (numara doğrulaması gerekir) */
