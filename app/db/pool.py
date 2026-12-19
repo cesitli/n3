@@ -7,6 +7,7 @@ Ayar yoksa RLS hicbir satir gostermez (varsayilan-red).
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from typing import AsyncIterator
 from uuid import UUID
 
@@ -17,6 +18,14 @@ from psycopg_pool import AsyncConnectionPool
 from app.config import get_settings
 
 _pool: AsyncConnectionPool | None = None
+
+# Kurum adina calisirken isi yapan kisi (039). Istek basinda oturumdan kurulur; kisinin kendi kapsamindaki
+# islemlerde (owner_id == kisi) yazilmaz, boylece kisi kendi adina calisir.
+_ACTOR: ContextVar[UUID | None] = ContextVar("n3_actor", default=None)
+
+
+def set_actor(actor_id: UUID | None) -> None:
+    _ACTOR.set(actor_id)
 
 
 async def open_pool() -> AsyncConnectionPool:
@@ -49,6 +58,9 @@ async def owner_tx(owner_id: UUID | str) -> AsyncIterator[AsyncConnection]:
     async with pool.connection() as conn:
         async with conn.transaction():
             await conn.execute("SELECT set_config('app.owner_id', %s, true)", (str(owner_id),))
+            actor = _ACTOR.get()
+            if actor is not None and str(actor) != str(owner_id):
+                await conn.execute("SELECT set_config('app.actor_id', %s, true)", (str(actor),))
             yield conn
 
 

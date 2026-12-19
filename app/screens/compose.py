@@ -146,7 +146,12 @@ def panel_screen(p: dict) -> dict:
     loose = [] if biz is not None else [
         {"type": "links", "id": k, "title": t, "items": [{"href": h, "label": lb, "sub": sb}]}
         for k, (t, h, lb, sb) in tools.items()]
-    raw = [{"type": "header", "id": "head", "text": "Panelim", "subtitle": p.get("level")}, *alerts]
+    acting = p.get("acting")
+    raw = [{"type": "header", "id": "head", "text": acting["name"] if acting else "Panelim",
+            "subtitle": f"{acting.get('type_label') or 'Kurum'} · {acting.get('role_label') or ''} olarak" if acting
+            else p.get("level")},
+           # Kurum adina calisirken: kim adina calistigin ve kendi hesabina donus her zaman ustte (039)
+           *([{"type": "acting", "id": "acting", "data": acting}] if acting else []), *alerts]
     if p.get("guest_save"):   # misafir: kisa hatirlatma sekmelerin ustunde; kaydetme Bilgilerim & Guvenlik'te
         raw.append({"type": "alert", "id": "a_guest", "emphasis": "primary",
                     "text": f"Misafirsin: işlerin yalnız bu tarayıcıda duruyor ve {p['guest_save'].get('days', 30)} gün "
@@ -154,6 +159,8 @@ def panel_screen(p: dict) -> dict:
     mine = [
         *([{"type": "workspaces", "id": "workspaces", "title": "Çalıştığın işletmeler", "data": p["workspaces"]}]
           if p.get("workspaces") else []),
+        # Kurumlarim (039): uyesi oldugum isletme, kooperatif, dernek ve kurumlar; "X adina calis" ve "Kurum kur"
+        *([{"type": "orgs", "id": "orgs", "title": "Kurumlarım", "data": p["orgs"]}] if p.get("orgs") else []),
         # Rollerim: her rol bir akordeon satiri; yalniz etkin ya da tiklanan rol acilir
         *([{"type": "roles", "id": "roles", "title": "Rollerim", "data": roles}] if roles else []),
         *loose,
@@ -188,7 +195,7 @@ def panel_screen(p: dict) -> dict:
     tabs = [{"id": tid, "title": title, "blocks": [b["id"] for b in part if b["id"] in have]}
             for tid, title, part in (("rollerim", "Rollerim", mine), ("hatirladiklarim", "Hatırladıklarım & Sohbetlerim", remember),
                                      ("kullanim", "Kullanım", usage), ("bilgilerim", "Bilgilerim & Güvenlik", me))]
-    business = business or bool(p.get("workspaces"))
+    business = business or bool(p.get("workspaces")) or bool(acting)
     return Screen(screen="panel.business" if business else "panel.personal", place="panel",
                   blocks=blocks, tabs=tabs).model_dump(exclude_none=True)
 
