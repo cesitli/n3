@@ -71,6 +71,7 @@ def _manage(low: str, ctx: dict) -> list[dict]:
 
 _GREET = ("merhaba", "selam", "günaydın", "iyi akşamlar", "teşekkür", "sağol", "sağ ol", "nasılsın", "naber",
           "nasıl gidiyor", "sadece sohbet")
+_SAD = ("canım sıkkın", "canim sikkin", "moralim bozuk", "üzgünüm", "çok yoruldum", "bunaldım")
 # Nesnesi belli ama ne yapilacagi belli olmayan kisa mesaj (gercek modelde anlam; burada test icin kaba kural)
 _UNCLEAR = ("casio saat", "eski saatim")
 _DECIDE = {"sell": "sell_asset", "buy": "buy", "fix": "get_service",
@@ -127,14 +128,21 @@ class FakeProvider:
                 ctx = {"ilk_cumle": user}
             text = (ctx.get("yeni_mesaj") or ctx.get("ilk_cumle") or "").strip()
             low = text.lower()
-            prior = " ".join(ctx.get("onceki_sohbet") or []).lower()
+            prior = " ".join(x.get("metin", "") if isinstance(x, dict) else str(x) for x in ctx.get("onceki_sohbet") or []
+                             if not isinstance(x, dict) or x.get("kim") == "kullanici").lower()
             picked = next((_DECIDE.get(str(c.get("cevap")).lower()) for c in ctx.get("cevaplar") or []
                            if c.get("id") == "eylem"), None)
             if not ctx.get("niyet") and low.startswith("evet") and prior:
                 # 2. kademe: niyet onceki sohbetle dogdu ("evet, bir is acalim")
                 low = prior
                 text = prior
-            if not ctx.get("niyet") and len(low) < 40 and any(g in low for g in _GREET):
+            if not ctx.get("niyet") and any(w in low for w in _SAD):
+                # duygusunu paylasiyor: is onerisi yok, sicak karsilik ve nazik bir soru (gercek modelde dogal)
+                seen = len(ctx.get("onceki_sohbet") or [])
+                out = {"reply": "Bunu duyduğuma üzüldüm. Neler oluyor, anlatmak ister misin?" if not seen
+                       else "Anlıyorum, bazen her şey üst üste geliyor. Seni en çok ne yoruyor?",
+                       "kind": "smalltalk", "ready": False, "card": None, "care": True, "suggestions": []}
+            elif not ctx.get("niyet") and len(low) < 40 and any(g in low for g in _GREET):
                 out = {"reply": "Merhaba! Usta bulmak, bir şey satmak ya da almak için tek cümle yazmanız yeterli.",
                        "kind": "smalltalk", "ready": False, "card": None,
                        "suggestions": ["Klimam soğutmuyor", "Arabamı satmak istiyorum", "Ev taşıyacağım"]}

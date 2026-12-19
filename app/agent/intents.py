@@ -148,6 +148,9 @@ class TurnOut(BaseModel):
     # Ilk cumlede birden cok bagimsiz is: bu tur ilk is icindir, digerleri ayri is olarak acilir
     title: Annotated[str, Field(max_length=60)] | None = None
     also: Annotated[list[AlsoOut], Field(max_length=3)] = []
+    # smalltalk: kullanici duygusunu paylasiyor (sikkin, uzgun, yorgun, stresli). Cekirdek o an is acmayi
+    # onermez ve is onerisi cipi koymaz.
+    care: bool = False
 
     @field_validator("role", "object", "action", "need")
     @classmethod
@@ -525,36 +528,46 @@ def _no_intent(turn: Turn) -> bool:
     return o.kind == "unclear" and not (o.object or o.action or o.need)
 
 
-async def _recent_chat(conn: AsyncConnection, owner_id: UUID, n: int) -> list[str]:
-    """Ekranda gorunen sohbetin onceki issiz mesajlari (eskiden yeniye, en cok n). Yalniz son is acilisindan
-    sonrakiler ve son 30 dakika. Kayitli metin zaten maskelidir; ozel nitelikli tek mesajlar hic kaydedilmez."""
+async def _recent_chat(conn: AsyncConnection, owner_id: UUID, n: int) -> list[dict]:
+    """Ekranda gorunen sohbet: onceki issiz mesajlar ve verilen yanitlar (eskiden yeniye; n mesaj, en cok 4 mesaj +
+    yanitlari). Yalniz son is acilisindan sonrakiler ve son 30 dakika. Kayitli metin zaten maskelidir; ozel
+    nitelikli tek mesajlar ve kriz mesajlari hic kaydedilmez."""
     if n <= 0:
         return []
     cur = await conn.execute(
-        """SELECT payload ->> 'text' AS t FROM core.events e
-            WHERE e.owner_id = %(me)s AND e.intent_id IS NULL AND e.kind = 'chat_message'
+        """SELECT kind, payload ->> 'text' AS t FROM core.events e
+            WHERE e.owner_id = %(me)s AND e.intent_id IS NULL AND e.kind IN ('chat_message', 'chat_reply')
               AND e.created_at > now() - interval '30 minutes'
               AND e.created_at > coalesce((SELECT max(i.created_at) FROM core.intents i WHERE i.owner_id = %(me)s),
                                           '-infinity'::timestamptz)
             ORDER BY e.created_at DESC LIMIT %(n)s""",
-        {"me": owner_id, "n": min(n, 4)},
+        {"me": owner_id, "n": 2 * min(n, 4)},
     )
-    return [r["t"] for r in reversed(await cur.fetchall()) if r["t"]]
+    return [{"kim": "kullanici" if r["kind"] == "chat_message" else "asistan", "metin": r["t"]}
+            for r in reversed(await cur.fetchall()) if r["t"]]
 
 
 async def _chitchat(conn: AsyncConnection, owner_id: UUID, text: str, reply: str | None,
-                    suggestions: list[str] | None, *, talk: int) -> ChatResult:
+                    suggestions: list[str] | None, *, talk: int, care: bool = False) -> ChatResult:
     """1. kademe: is kaydi yok, Pano ve kart yok. talk: ekranda bu mesajdan once gorunen issiz mesaj sayisi;
-    sohbet uzarsa (CHAT_DOOR_AFTER) bir kez kapi aralanir. Oneriler modelden ya da kayitlardan (chitchat.chips)."""
+    sohbet uzarsa (CHAT_DOOR_AFTER) bir kez kapi aralanir. care: kullanici duygusunu paylasiyor; o an is onerisi
+    ve kapi aralama yok, yalniz sohbet. Oneriler modelden ya da kayitlardan (chitchat.chips)."""
     await _log_message(conn, owner_id, None, text)
-    if talk == CHAT_DOOR_AFTER:
-        return ChatResult(intent_id=None, card=None, reply=f"{(reply or '').strip()} {CHAT_DOOR}".strip()[:400],
-                          suggestions=CHAT_DOOR_SUGGESTIONS)
-    if not suggestions or len(suggestions) < 2 or not reply:
+    if talk == CHAT_DOOR_AFTER and not care:
+        reply = f"{(reply or '').strip()} {CHAT_DOOR}".strip()[:400]
+        suggestions = CHAT_DOOR_SUGGESTIONS
+    elif care:
+        suggestions = suggestions or []
+    elif not suggestions or len(suggestions) < 2 or not reply:
         jobs, pages, caps, used = await chitchat.context(conn, owner_id)
         reply = reply or chitchat.greeting(text, jobs, pages, seed=str(owner_id))
         suggestions = suggestions if suggestions and len(suggestions) >= 2 else chitchat.chips(jobs, caps, used)
-    return ChatResult(intent_id=None, card=None, reply=reply.strip(), suggestions=suggestions[:4])
+    reply = (reply or "").strip()
+    # Yanit da sohbetin parcasidir: sonraki turda model ne dedigini gorur, ayni seyi tekrarlamaz
+    await conn.execute(
+        """INSERT INTO core.events (owner_id, intent_id, actor_kind, channel, direction, kind, payload)
+           VALUES (%s,NULL,'agent','chat','outbound','chat_reply',%s)""", (owner_id, Jsonb({"text": reply})))
+    return ChatResult(intent_id=None, card=None, reply=reply, suggestions=suggestions[:4])
 
 
 async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None, message: str,
@@ -563,6 +576,9 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
     """role_fixed: kullanici sol seritte rolu acikca secti; yeni is o role acilir (model rol degistirmez) ve
     benzer yarim is yalniz o rolde aranir. talk: ekranda bu mesajdan once gorunen issiz (sohbet) mesaj sayisi."""
     s = get_settings()
+    if chitchat.crisis(message):
+        # Kriz belirtisi (kendine zarar): modele gitmez, metni kaydedilmez, is acilmaz; acil yardima yonlendirilir
+        return ChatResult(intent_id=intent_id if intent_id else None, card=None, reply=chitchat.CRISIS_REPLY)
     text = redact(message.strip())[:1000]
     # Ozel nitelikli veri: rizasiz kaydedilmez; modele yalniz riza + aktarim dayanagiyla gider (Anayasa 8.2)
     sensitive = sensitive_category(text) is not None  # saglik, siyasi gorev, dernek
@@ -684,7 +700,8 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
 
     if turn is not None and (turn.out.kind in CHAT_ONLY or _no_intent(turn)):
         # 1. kademe (serbest sohbet): talep kaydi acilmaz, Pano ve kart yok; yalniz kisa dogal yanit.
-        return await _chitchat(conn, owner_id, text, turn.out.reply, turn.out.suggestions, talk=talk)
+        return await _chitchat(conn, owner_id, text, turn.out.reply, turn.out.suggestions, talk=talk,
+                               care=turn.out.care)
 
     kind = turn.out.kind if turn and turn.out.kind != "unclear" else "unknown"
     goal = (turn.out.goal_summary.strip() if turn else "") or text[:200] or "Belirsiz talep"
