@@ -13,7 +13,7 @@
 -- yalnız veri kalitesi süzgecidir (`source_confidence`). İlk temas kullanıcı eliyle (wa.me, 13.2).
 --
 -- Gereksinim: 001, 002, 003 yüklenmiş olmalı (003: PostGIS, city/district/source_ref sütunları).
--- Çalıştırma (süper kullanıcıyla, bir kez):
+-- Çalıştırma (süper kullanıcıyla; tekrar çalıştırmak zararsızdır):
 --   sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/004_places.sql
 -- =============================================================================
 \set ON_ERROR_STOP on
@@ -35,17 +35,17 @@ VALUES (NULL, 'data_source', 'overture_places', 'private', 'active', 'system', j
 ON CONFLICT DO NOTHING;
 
 -- 2. Kategori araması (attributes.categories bir metin dizisi).
-CREATE INDEX nodes_place_categories_idx ON core.nodes USING gin ((attributes -> 'categories'))
+CREATE INDEX IF NOT EXISTS nodes_place_categories_idx ON core.nodes USING gin ((attributes -> 'categories'))
   WHERE kind = 'provider' AND source = 'overture' AND status = 'active';
 
 -- 3. İl/ilçe özetleri. ETL her çalışmada yeniler.
-CREATE MATERIALIZED VIEW core.place_areas AS
+CREATE MATERIALIZED VIEW IF NOT EXISTS core.place_areas AS
   SELECT city, district, count(*)::integer AS n
     FROM core.nodes
    WHERE kind = 'provider' AND source = 'overture' AND status = 'active'
      AND visibility = 'public' AND city IS NOT NULL
    GROUP BY city, district;
-CREATE INDEX place_areas_city_idx ON core.place_areas (city, district);
+CREATE INDEX IF NOT EXISTS place_areas_city_idx ON core.place_areas (city, district);
 
 GRANT SELECT ON core.place_areas TO n3_app, n3_worker;
 
