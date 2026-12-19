@@ -73,6 +73,7 @@ def answer_text(card: dict | None, answers: dict, action: str | None) -> str:
         else:
             val = _value(a.get("value"), opts, ctype)
         if val:
+            label = label.rstrip("?").rstrip()   # soru etiketi ("Kimlerle?") -> "Kimlerle: ..."
             parts.append(f"{label}: {val}" if label and len(parts) < 6 else val)
     if parts:
         return " · ".join(parts[:6])

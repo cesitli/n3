@@ -1,5 +1,5 @@
 {
- "_note": "Islem sozlugu (031, action_schema v1). Bir islem kodda degil burada tanimlanir; kod yalniz uc ilkeli (tutma, ilerletme ve onay, deftere yazma) ve var olan akislari (flow) bilir. side: demand (arayan/alan) | supply (satan/sunan). entry: chat (sohbetten acilir, model bu anahtari secebilir) | page (isletme sayfasindan, ayni anahtarli modulle). flow: sohbet akisi (quote: kisilerden teklif/yanit toplanir; listing: ilan yayinlanir; page_setup: isletme sayfasi kurulur). local: ozetten once il + ilce zorunlu. typed: ise tur (katalog) baglanir. counterpart: karsi tarafin adi (planda 'ustalardan teklif'). hint: modele giden tek satirlik tanim (Turkce, ASCII). steps: ilkellerle adimlar; hold icin dimension (slot | day_range | quantity | usage), advance icin confirm (self | counterpart | both | none). outcomes: 030 sonuc sozlugunden, bu iste secilebilenler (Vazgectim gibi iptal sonuclari her iste gecerlidir). risk: normal | money | legal | health; normal disindakiler yalniz yonetici onayiyla acilir. requirements: 029 gereksinim setleri. actors: person | business | semi_institution | institution | ai (bos = hepsi).",
+ "_note": "Islem sozlugu (031, action_schema v1). Bir islem kodda degil burada tanimlanir; kod yalniz uc ilkeli (tutma, ilerletme ve onay, deftere yazma) ve var olan akislari (flow) bilir. side: demand (arayan/alan) | supply (satan/sunan). entry: chat (sohbetten acilir, model bu anahtari secebilir) | page (isletme sayfasindan, ayni anahtarli modulle). flow: sohbet akisi (quote: kisilerden teklif/yanit toplanir; listing: ilan yayinlanir; plan: kimlerle/ne zaman/nerede toplanir, onayla plan sonucuyla kapanir, teklif ya da ilan yoktur; page_setup: isletme sayfasi kurulur). local: ozetten once il + ilce zorunlu. typed: ise tur (katalog) baglanir. counterpart: karsi tarafin adi (planda 'ustalardan teklif'). hint: modele giden tek satirlik tanim (Turkce, ASCII). steps: ilkellerle adimlar (label '?' ile biterse kullaniciya sorulan adimdir: model o soruyu ayni id ile sorar, model yokken yedek kart bu sorulardan kurulur); hold icin dimension (slot | day_range | quantity | usage), advance icin confirm (self | counterpart | both | none). outcomes: 030 sonuc sozlugunden, bu iste secilebilenler (plan akisinda onay ilk sonucla kapatir) (Vazgectim gibi iptal sonuclari her iste gecerlidir). risk: normal | money | legal | health; normal disindakiler yalniz yonetici onayiyla acilir. requirements: 029 gereksinim setleri. actors: person | business | semi_institution | institution | ai (bos = hepsi).",
  "actions": [
   {"key": "get_service", "label": "Hizmet almak", "side": "demand", "entry": ["chat"], "flow": "quote",
    "local": true, "typed": true, "counterpart": "ustalardan",
@@ -49,6 +49,14 @@
              {"id": "confirm", "primitive": "advance", "confirm": "counterpart"}],
    "outcomes": ["quote_selected", "agreed_platform", "agreed_offline", "not_found", "gave_up"],
    "requirements": ["booking"], "risk": "normal", "order": 60},
+  {"key": "plan_event", "label": "Plan yapmak", "side": "demand", "entry": ["chat"], "flow": "plan",
+   "counterpart": "katılanlarla",
+   "hint": "bulusma, yemek, toplanti, gezi, kutlama ya da oylama gibi bir seyi planlamak (kimlerle, ne zaman, nerede). Teklif ya da ilan degildir.",
+   "steps": [{"id": "who", "primitive": "advance", "confirm": "self", "label": "Kimlerle?"},
+             {"id": "when", "primitive": "advance", "confirm": "self", "label": "Saat kaçta?"},
+             {"id": "place", "primitive": "advance", "confirm": "self", "label": "Mekân / seçenekler ne?"},
+             {"id": "close", "primitive": "advance", "confirm": "self", "label": "Planı onayla ve paylaş"}],
+   "outcomes": ["plan_made", "gave_up"], "risk": "normal", "order": 65},
   {"key": "offer_booking", "label": "İşletme sayfası kurmak", "side": "supply", "entry": ["chat"], "flow": "page_setup",
    "steps": [{"id": "setup", "primitive": "advance", "confirm": "self"},
              {"id": "publish", "primitive": "advance", "confirm": "self"}],

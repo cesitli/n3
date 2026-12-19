@@ -76,6 +76,8 @@ MAX_ROUNDS = 4  # Sozlesmeler 1.5: bir niyette en cok 4 tur
 FALLBACK_REPLY = "Tam anlayamadım, birkaç seçenekle ilerleyelim."
 DONE_REPLY = "Teşekkürler, gereken bilgileri topladık. Bir göz atın:"
 PLACE_REPLY = "Son bir şey: iş nerede? İl ve ilçe yeter, açık adres sormam."
+PLAN_REPLY = "Planı birlikte kuralım."
+SIMILAR_REPLY = "Devam eden “{title}” işin var, oradan devam edelim mi?"
 
 
 class OfferOut(BaseModel):
@@ -185,6 +187,7 @@ class ChatResult:
     suggestions: list[str] = field(default_factory=list)
     multi: dict | None = None  # tek mesajda birden cok is (split.py)
     screen: dict | None = None  # sohbete konan bloklar (ekran zarfi, place="chat")
+    resume: dict | None = None  # benzer yarim is var: {"intent_id", "title"}; yeni is acilmadi (kullanici secer)
 
 
 # ---------------------------------------------------------------------------
@@ -247,7 +250,34 @@ def _model_context(intent: dict | None, first: str, new_msg: str | None, *, duze
         "hatirlananlar": remembered or [],
         # Bu turde baska kullanicilarin en sik sectigi degerler (options.py); bos ise anahtar gitmez
         **({"secenekler": known} if known else {}),
+        # Sorulari islem sozlugunde olan isler (or. plan: Kimlerle? Saat kacta?); bos ise anahtar gitmez
+        **({"adimlar": steps} if (steps := _model_steps((intent or {}).get("kind"), intent is None)) else {}),
     }
+
+
+def _model_steps(kind: str | None, first: bool) -> dict:
+    """Islem sozlugundeki sorular: ilk turda tum yollar icin, sonra yalniz isin kendi turu icin."""
+    keys = routes() if first else ((kind,) if kind else ())
+    return {k: [{"id": q["id"], "soru": q["label"]} for q in qs] for k in keys if (qs := actions.questions(k))}
+
+
+def _steps_draft(kind: str, answers: list[dict]) -> ModelCardDraft | None:
+    """Model yokken sorulari sozlukte olan isin yedek karti: siradaki cevaplanmamis soru (tek soru, kisa metin).
+    Ticari kategori karti ("Usta / hizmet bulmak ...") bu islerde gosterilmez."""
+    done = {a["id"] for a in answers}
+    q = next((x for x in actions.questions(kind) if x["id"] not in done), None)
+    if q is None:
+        return None
+    return ModelCardDraft.model_validate({
+        "title": q["label"], "subtitle": "Kısaca yaz; bilmiyorsan boş bırakabilirsin.",
+        "components": [{"type": "text", "id": q["id"], "label": q["label"], "required": False, "max_len": 120}],
+        "actions": [{"id": "next", "kind": "submit", "label": "Devam"}],
+    })
+
+
+def _fallback_options() -> list[dict]:
+    """Yedek kategori kartina sozlukteki ticari olmayan yollar da eklenir (or. Plan yapmak)."""
+    return [{"id": k, "label": actions.get(k).label} for k in routes() if actions.is_plan(k)]
 
 
 def place_from_text(text: str, remembered: list[str]) -> dict | None:
@@ -304,8 +334,12 @@ async def _split_off(conn: AsyncConnection, owner_id: UUID, intent: dict, turn: 
     extra = [a for a in turn.out.also if a.kind in routes()][:3]
     if not extra or c.get("source_text") or c.get("split_from"):
         return None
+    from app.agent.jobs import similar_open
+
     titles = []
     for a in extra:
+        if await similar_open(conn, owner_id, a.title) is not None:
+            continue  # ayni is zaten yarim duruyor: kopyasi acilmaz
         iid = await create_intent(conn, owner_id, intent.get("role_edge_id"), kind=a.kind, title=a.title,
                                   text=redact(a.title), when=None, sensitive=False,
                                   matrix={"object": a.object, "action": a.action, "need": a.need})
@@ -313,6 +347,8 @@ async def _split_off(conn: AsyncConnection, owner_id: UUID, intent: dict, turn: 
             "UPDATE core.intents SET constraints = constraints || %s WHERE id = %s AND owner_id = %s",
             (Jsonb({"split_from": str(intent["id"])}), iid, owner_id))
         titles.append(a.title)
+    if not titles:
+        return None
     if turn.out.title:
         c["title"] = turn.out.title
     c["split_into"] = len(titles)
@@ -340,6 +376,11 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
         if turn.out.goal_summary.strip():
             goal = turn.out.goal_summary.strip()[:2000]
         c["facts"] = {**c.get("facts", {}), **turn.out.facts}
+    elif kind not in routes():
+        # Model yokken yedek kartta secilen yol (category = sozlukteki yol anahtari) isin turu olur
+        pick = next((a.get("raw") for a in answers if a.get("id") == "category"), None)
+        if isinstance(pick, str) and pick in routes():
+            kind = pick
 
     rounds = int(c.get("round", 0))
     if turn is not None and rounds == 0 and may_send(c):
@@ -358,8 +399,10 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
                 await conn.execute("UPDATE core.intents SET role_edge_id = %s WHERE id = %s",
                                    (r["edge_id"], intent_id))
 
-    go_confirm = allow_confirm and bool(answers) and (rounds >= MAX_ROUNDS or (turn is not None and turn.out.ready)
-                                    or (turn is None and rounds >= 1))
+    # Model yokken sozlukteki sorular (or. plan: Kimlerle? Saat kacta?) bitmeden ozete gecilmez
+    asking = turn is None and rounds < MAX_ROUNDS and _steps_draft(kind, answers) is not None
+    go_confirm = allow_confirm and bool(answers) and not asking and (
+        rounds >= MAX_ROUNDS or (turn is not None and turn.out.ready) or (turn is None and rounds >= 1))
     reply = turn.out.reply if turn else None
     remembered = await recall(conn, owner_id, intent.get("role_edge_id"))
 
@@ -388,8 +431,12 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
                 # Riza verilmis hassas is, aktarim dayanagi yok: konu yerelde taninir (Anayasa 8.2)
                 draft, prov = local_draft(c.get("first_message") or goal), Provenance(source="core")
                 reply = reply or LOCAL_REPLY
+            elif (sd := _steps_draft(kind, answers)) is not None:
+                draft, prov = sd, Provenance(source="fallback")
+                reply = reply or PLAN_REPLY
             else:
-                draft, prov = fallback_draft(c.get("first_message") or goal), Provenance(source="fallback")
+                draft, prov = (fallback_draft(c.get("first_message") or goal, more=_fallback_options()),
+                               Provenance(source="fallback"))
             reply = reply or FALLBACK_REPLY
             log.warning("yedek kart gosterildi (niyet=%s)", intent_id)
         card = build_envelope(draft, intent_id=intent_id, audience="requester", role_scope="personal",
@@ -452,7 +499,7 @@ async def _log_message(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | 
 
 
 async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None, message: str,
-                    intent_id: UUID | None = None) -> ChatResult:
+                    intent_id: UUID | None = None, *, force_new: bool = False) -> ChatResult:
     s = get_settings()
     text = redact(message.strip())[:1000]
     # Ozel nitelikli veri: rizasiz kaydedilmez; modele yalniz riza + aktarim dayanagiyla gider (Anayasa 8.2)
@@ -522,6 +569,15 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
             except FlowError:
                 card = None  # taze kart zaten bekliyor; sayfa onu is kartindan gosterir
         return ChatResult(intent_id=dup["id"], card=card, reply=DUPLICATE_REPLY)
+
+    if not force_new and not offer:
+        # Benzer baslikta yarim kalmis is varsa yenisi acilmaz: kullanici "oradan devam" ya da "yeni is" secer.
+        # Model cagrilmaz (Anayasa 9.2: once ucuz yol).
+        from app.agent.jobs import similar_open
+
+        if (sim := await similar_open(conn, owner_id, text)) is not None:
+            await _log_message(conn, owner_id, None, text)
+            return ChatResult(intent_id=None, card=None, reply=SIMILAR_REPLY.format(title=sim["title"]), resume=sim)
 
     remembered = await recall(conn, owner_id, role_edge_id)
     mctx = _model_context(None, text, None, remembered=remembered)

@@ -24,6 +24,8 @@ class Settings(BaseSettings):
     card_ttl_hours: int = 24
     # Tamamlanmamis taslak (ozet onaylanmamis is) bu kadar saat dokunulmazsa Arsiv'e duser; silinmez, geri alinir.
     draft_ttl_hours: int = 48
+    # Hic ilerletilmemis (tek cevabi bile olmayan) taslak bu kadar dakika sonra ana listeden Arsiv'e duser.
+    empty_draft_minutes: int = 60
 
     # LLM (Anayasa 16.7: saglayici degisimi yapilandirmadir)
     llm_provider: str = "fake"  # fake | deepseek

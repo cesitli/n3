@@ -27,6 +27,7 @@ from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, field_validator
 
+from app import actions
 from app.agent.flow import FlowError
 from app.agent.jobs import job_detail
 from app.agent.match import match_view
@@ -253,7 +254,8 @@ async def job_context(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) ->
     outs = await job_outputs(conn, owner_id, intent_id)
     tl = await job_timeline(conn, owner_id, intent_id)
     try:
-        mv = await match_view(conn, owner_id, intent_id)
+        # Planlama isinde eslesme, gorunurluk ve ilan onizlemesi yok ("... aranıyor" gibi ticari kayit kurulmaz)
+        mv = {} if actions.is_plan(d.get("route")) else await match_view(conn, owner_id, intent_id)
     except FlowError:
         mv = {}
     refs: dict[str, dict] = {}

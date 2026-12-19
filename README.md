@@ -338,6 +338,7 @@ sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/017_admin.sql
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/018_crm.sql
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/030_outcomes.sql
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/031_actions.sql
+sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/032_plan_flow.sql   # planlama akışı (030 + 031'i yeniden çalıştırır)
 N3_TEST_ADMIN_URL='postgresql://postgres@/n3_test?host=/var/run/postgresql&port=5436' pytest tests
 ```
 Not: uçtan uca test `postgres` kullanıcısıyla bağlanır; bu yüzden komutu `sudo -u postgres` ile ya da `postgres` rolüne şifre vererek çalıştırın.

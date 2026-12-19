@@ -10,10 +10,10 @@
 --     label        kullanıcıya görünen ad
 --     side         demand (arayan/alan) | supply (satan/sunan)
 --     entry        ["chat"] | ["page"] | ["chat","page"]  sohbetten mi, işletme sayfasından mı açılır
---     flow         sohbet akışı (entry chat ise zorunlu): quote | listing | page_setup
+--     flow         sohbet akışı (entry chat ise zorunlu): quote | listing | plan | page_setup (plan: 032)
 --     local, typed il + ilçe zorunlu mu; işe katalog türü bağlanır mı
 --     counterpart  karşı tarafın adı ("ustalardan"); plan cümlesinde kullanılır
---     hint         modele giden tek satırlık tanım (flow quote/listing ise zorunlu)
+--     hint         modele giden tek satırlık tanım (flow quote/listing/plan ise zorunlu)
 --     steps        [{id, primitive, dimension?, confirm?, label?}]
 --                  primitive: hold (bir kaynağın kapasitesini tutar; dimension slot | day_range | quantity | usage)
 --                             advance (durum ilerler; confirm self | counterpart | both | none)
@@ -72,9 +72,9 @@ BEGIN
     WHEN jsonb_typeof(v_entry) IS DISTINCT FROM 'array' OR jsonb_array_length(v_entry) NOT BETWEEN 1 AND 2
          OR EXISTS (SELECT 1 FROM jsonb_array_elements(v_entry) e WHERE e NOT IN ('"chat"', '"page"'))
          OR (SELECT count(DISTINCT e) FROM jsonb_array_elements(v_entry) e) <> jsonb_array_length(v_entry) THEN 'entry'
-    WHEN (v_entry ? 'chat') AND coalesce(v_flow, '') NOT IN ('quote', 'listing', 'page_setup') THEN 'flow'
+    WHEN (v_entry ? 'chat') AND coalesce(v_flow, '') NOT IN ('quote', 'listing', 'plan', 'page_setup') THEN 'flow'
     WHEN NOT (v_entry ? 'chat') AND p_attrs ? 'flow' THEN 'flow (yalniz sohbetten acilan islemde)'
-    WHEN v_flow IN ('quote', 'listing') AND length(btrim(coalesce(p_attrs ->> 'hint', ''))) NOT BETWEEN 3 AND 300 THEN 'hint'
+    WHEN v_flow IN ('quote', 'listing', 'plan') AND length(btrim(coalesce(p_attrs ->> 'hint', ''))) NOT BETWEEN 3 AND 300 THEN 'hint'
     -- hint modelin istemine girer: tek satir, yalniz harf, rakam ve sade noktalama (talimat sokulamasin diye dar)
     WHEN p_attrs ? 'hint' AND (jsonb_typeof(p_attrs -> 'hint') IS DISTINCT FROM 'string'
                               OR length(p_attrs ->> 'hint') > 300
