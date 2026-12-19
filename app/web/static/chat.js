@@ -536,6 +536,9 @@
     const old = /^#is-([0-9a-fA-F-]{36})$/.exec(location.hash);
     if (old) history.replaceState(null, "", "/is/" + old[1]);
     else if (location.hash === "#panelim") history.replaceState(null, "", "/panelim");
+    // Müşterinin iş durumu sayfası: oturum ve kayıt gerekmez (yalnız görür ve tutarı onaylar)
+    const ie = /^\/ie\/([A-Za-z0-9_-]{20,64})$/.exec(location.pathname);
+    if (ie) { show("panel"); openWorkOrderPublic(ie[1]); return; }
     if (read(KEY_NOTICE) !== NOTICE_VERSION) return showNotice();
     loadRail();
     const m = /^\/is\/([0-9a-fA-F-]{36})$/.exec(location.pathname)
@@ -550,6 +553,7 @@
     else if (location.pathname === "/izinler") { show("panel"); openLeaves(); }
     else if (location.pathname === "/stok") { show("panel"); openStock(); }
     else if (location.pathname === "/gelir-gider") { show("panel"); openCashbook(); }
+    else if (location.pathname === "/is-emirleri") { show("panel"); openWorkOrders(); }
     else if ((cu = /^\/musteriler\/([0-9a-fA-F-]{36})$/.exec(location.pathname))) { show("panel"); openCustomer(cu[1]); }
     else if (location.pathname === "/panelim") { show("panel"); loadPanel(); }
     else openHome();
@@ -2405,6 +2409,183 @@
       el("div", { class: "actions" }, [save]), msg])]);
   }
 
+  /* ---------- İş emirleri: ne yapılacak, kimin için, kim yapacak, kalemler ve tutar, durum; teslim → defter ---------- */
+  const dmy = (iso) => new Date(iso + "T12:00:00").toLocaleDateString("tr-TR", { day: "numeric", month: "short" });
+  async function openWorkOrders(opts) {
+    const o = opts || {};
+    let v, b, listingId, canWrite = true, title;
+    try {
+      if (o.memberId) {
+        v = await api("GET", `/v1/memberships/${encodeURIComponent(o.memberId)}/workorders` + (o.closed ? "?closed=true" : ""));
+        b = v; listingId = v.listing_id; canWrite = v.can_write; title = v.business;
+      } else {
+        const q = new URLSearchParams();
+        if (o.listingId) q.set("listing_id", o.listingId);
+        if (o.closed) q.set("closed", "true");
+        v = await api("GET", "/v1/workorders" + (q.toString() ? "?" + q : ""));
+        b = v.board; listingId = v.listing_id; title = v.name;
+      }
+    } catch (e) { $("panel").replaceChildren(el("div", { class: "card" }, [say(e.message, "err")])); return; }
+    const again = (extra) => openWorkOrders({ ...o, ...(extra || {}) });
+    const parts = [el("div", { class: "phead" }, [el("h1", { text: "İş emirleri" }),
+      b && b.overdue ? el("span", { class: "tag unverified", text: b.overdue + " iş gecikti" }) : (title ? el("span", { class: "tag", text: title }) : null)].filter(Boolean))];
+    if (!b) {
+      parts.push(el("div", { class: "card" }, [el("p", { class: "small", text: "İş emirleri işletme sayfana bağlıdır. Önce sayfanı kur." }), el("a", { class: "btn", href: "/", text: "Sayfa kur" })]));
+      $("panel").replaceChildren(...parts); return;
+    }
+    parts.push(el("p", { class: "muted small", text: "Kalemleri ve fiyatı sen yazarsın. Müşteriye bağlantı verirsen durumu görür ve tutarı onaylar. Teslim ettiğin işin tutarı gelir-gider defterine yazılmayı bekler." }));
+    if (!o.memberId && v.pages && v.pages.length > 1) {
+      const pc = chips(v.pages.map((p) => ({ id: p.listing_id, label: p.name })), false, listingId, null,
+        () => { const id = pc.get(); if (id && id !== listingId) again({ listingId: id }); });
+      parts.push(pc.node);
+    }
+    parts.push(el("div", { class: "chips" }, [
+      el("button", { type: "button", class: "chip" + (o.closed ? "" : " on"), text: "Açık işler", onclick: () => again({ closed: false }) }),
+      el("button", { type: "button", class: "chip" + (o.closed ? " on" : ""), text: "Kapananlar (60 gün)", onclick: () => again({ closed: true }) })]));
+    if (canWrite && !o.closed) {
+      const holder = el("div");
+      const add = el("button", { type: "button", class: "btn primary", text: "+ Yeni iş emri", onclick: () => {
+        add.hidden = true;
+        holder.replaceChildren(woForm(b, null, async (body) => { await api("POST", "/v1/workorders", { listing_id: listingId, ...body }); again(); }, () => { add.hidden = false; holder.replaceChildren(); }));
+      } });
+      parts.push(el("div", { class: "actions" }, [add]), holder);
+    }
+    parts.push(section(o.closed ? "Kapananlar" : "Açık işler", b.items.length ? b.items.map((w) => woCard(w, b, canWrite, () => again()))
+      : [el("p", { class: "muted small", text: o.closed ? "Son 60 günde kapanan iş yok." : "Açık iş yok." })]));
+    if (o.memberId) parts.push(el("div", { class: "actions" }, [el("button", { type: "button", class: "btn", text: "İşletmeye dön", onclick: () => openMembership(o.memberId) })]));
+    $("panel").replaceChildren(...parts);
+  }
+
+  function woCard(w, b, canWrite, done) {
+    const box = el("div", { class: "lv" + (w.overdue ? " hot" : "") });
+    const info = [w.customer_name, w.resource, w.due_on ? (w.overdue ? "gecikti · " : "teslim ") + dmy(w.due_on) : null,
+      w.total_kurus ? w.total : "tutar yazılmadı"].filter(Boolean).join(" · ");
+    box.append(el("b", { text: `#${w.no} ${w.title}` }), el("span", { class: "muted small", text: info }),
+      el("div", { class: "chips" }, [el("span", { class: "tag" + (w.status === "done" ? " unverified" : ""), text: w.status_label }),
+        w.approved ? el("span", { class: "tag shared", text: "Müşteri onayladı" }) : null].filter(Boolean)));
+    if (w.lines.length) box.append(el("span", { class: "muted small", text: w.lines.map((l) => `${l.qty} × ${l.name}` + (l.unit_kurus ? ` (${l.unit})` : "")).join(", ") }));
+    if (w.note) box.append(el("span", { class: "muted small", text: "Not: " + w.note }));
+    const msg = el("div");
+    const acts = [];
+    if (canWrite) {
+      for (const n of w.next) {
+        const btn = el("button", { type: "button", class: "chip" + (n.id === "cancelled" ? " esc" : ""), text: n.label, onclick: async () => {
+          btn.disabled = true; msg.replaceChildren();
+          try { await api("POST", `/v1/workorders/${encodeURIComponent(w.id)}/status`, { status: n.id }); done(); }
+          catch (e) { btn.disabled = false; msg.append(say(e.message, "err")); }
+        } });
+        acts.push(btn);
+      }
+      if (!w.closed_at) {
+        acts.push(el("button", { type: "button", class: "chip", text: "Düzenle", onclick: () => {
+          box.replaceChildren(woForm(b, w, async (body) => { await api("PUT", `/v1/workorders/${encodeURIComponent(w.id)}`, body); done(); }, done));
+        } }));
+        const lk = el("button", { type: "button", class: "chip", text: w.linked ? "Yeni müşteri bağlantısı" : "Müşteriye bağlantı", onclick: async () => {
+          lk.disabled = true; msg.replaceChildren();
+          try {
+            const r = await api("POST", `/v1/workorders/${encodeURIComponent(w.id)}/link`);
+            const copy = el("button", { type: "button", class: "chip", text: "Bağlantıyı kopyala", onclick: async () => {
+              try { await navigator.clipboard.writeText(r.url); copy.textContent = "Kopyalandı"; } catch (_) { copy.textContent = r.url; }
+            } });
+            msg.append(el("div", { class: "chips" }, [r.wa ? el("a", { class: "btn wa", target: "_blank", rel: "noopener noreferrer", href: r.wa, text: "WhatsApp'tan gönder" }) : null, copy].filter(Boolean)),
+              el("p", { class: "muted small", text: "Mesajı sen gönderirsin. Yeni bağlantı eskisini geçersiz kılar." }));
+          } catch (e) { msg.append(say(e.message, "err")); }
+          lk.disabled = false;
+        } });
+        acts.push(lk);
+      }
+    }
+    const hist = el("button", { type: "button", class: "chip", text: "Geçmiş", onclick: async () => {
+      hist.disabled = true;
+      try {
+        const d = await api("GET", `/v1/workorders/${encodeURIComponent(w.id)}`);
+        msg.replaceChildren(...d.history.map((h) => el("span", { class: "muted small", text: [new Date(h.at).toLocaleString("tr-TR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }),
+          h.label, h.text, h.by_customer ? "müşteri" : null].filter(Boolean).join(" · ") })));
+      } catch (e) { hist.disabled = false; msg.append(say(e.message, "err")); }
+    } });
+    acts.push(hist);
+    box.append(el("div", { class: "chips" }, acts), msg);
+    return box;
+  }
+
+  // İş emri kartı: ne yapılacak → kimin için → kim yapacak → kalemler → ne zaman → not
+  function woForm(b, w, submit, cancel) {
+    const x = w || {};
+    const title = el("input", { type: "text", maxlength: 120, placeholder: "Ne yapılacak? (ör. Kombi bakımı)", "aria-label": "İş", value: x.title || "" });
+    const cname = el("input", { type: "text", maxlength: 60, placeholder: "Müşterinin adı (isteğe bağlı)", "aria-label": "Müşteri", value: x.customer_name || "" });
+    const cphone = el("input", { type: "tel", maxlength: 20, placeholder: "Müşterinin cep numarası (isteğe bağlı)", "aria-label": "Numara", value: x.customer_phone ? "0" + x.customer_phone.slice(3) : "" });
+    const who = b.team.length ? chips(b.team.map((t) => ({ id: t.key, label: t.name })), false, x.resource_key || null, null) : null;
+    const rows = el("div", { class: "stk-ed" });
+    const addRow = (l) => {
+      const name = el("input", { type: "text", maxlength: 80, placeholder: "Kalem", "aria-label": "Kalem", value: (l && l.name) || "" });
+      const qty = el("input", { type: "text", inputmode: "decimal", maxlength: 8, placeholder: "Adet", "aria-label": "Adet", value: l ? String(l.qty).replace(".", ",") : "1" });
+      const price = el("input", { type: "text", inputmode: "decimal", maxlength: 16, placeholder: "Fiyat (TL)", "aria-label": "Birim fiyat",
+        value: l && l.unit_kurus ? (l.unit_kurus / 100).toFixed(2).replace(".", ",") : "" });
+      const rm = el("button", { type: "button", class: "chip esc", text: "Sil", onclick: () => r.remove() });
+      const r = el("div", { class: "chips wo-line" }, [name, qty, price, rm]);
+      r._get = () => ({ name: name.value.trim(), qty: qty.value.trim().replace(",", "."), unit_price: price.value.trim() || null });
+      rows.append(r);
+    };
+    (x.lines || []).forEach(addRow);
+    if (!(x.lines || []).length) addRow(null);
+    const dueC = chips([{ id: "", label: "Teslim günü yok" }, { id: "0", label: "Bugün" }, { id: "1", label: "Yarın" }, { id: "3", label: "3 gün" }, { id: "7", label: "1 hafta" }], false, x.due_on ? null : "", null);
+    const dueOther = el("input", { type: "date", min: b.today, "aria-label": "Teslim günü", value: x.due_on || "" });
+    const note = el("input", { type: "text", maxlength: 500, placeholder: "İç not (müşteri görmez)", "aria-label": "Not", value: x.note || "" });
+    const msg = el("div");
+    const save = el("button", { type: "button", class: "btn primary", text: w ? "Kaydet" : "İş emrini aç", onclick: async () => {
+      msg.replaceChildren();
+      if (!title.value.trim()) return msg.append(say("Ne yapılacağını yaz.", "err"));
+      const lines = [...rows.children].map((r) => r._get()).filter((l) => l.name);
+      let due = dueOther.value || null;
+      const dc = dueC.get();
+      if (!due && dc) { const d = new Date(b.today + "T12:00:00"); d.setDate(d.getDate() + Number(dc)); due = d.toISOString().slice(0, 10); }
+      save.disabled = true;
+      try {
+        await submit({ title: title.value.trim(), customer_name: cname.value.trim() || null, customer_phone: cphone.value.trim() || null,
+          resource_key: who ? who.get() || null : null, lines, due_on: due, note: note.value.trim() || null });
+      } catch (e) { save.disabled = false; msg.append(say(e.message, "err")); }
+    } });
+    return el("div", { class: "card" }, [sec(w ? `#${w.no} düzenle` : "Yeni iş emri", "Fiyatı sen yazarsın; tahmin edilmez. Kalemleri sonra da ekleyebilirsin.", [
+      el("span", { class: "help", text: "İş" }), title,
+      el("span", { class: "help", text: "Kimin için?" }), cname, cphone,
+      ...(who ? [el("span", { class: "help", text: "Kim yapacak?" }), who.node] : []),
+      el("span", { class: "help", text: "Kalemler (adet × birim fiyat)" }), rows,
+      el("button", { type: "button", class: "chip", text: "+ Kalem", onclick: () => addRow(null) }),
+      el("span", { class: "help", text: "Ne zaman teslim?" }), dueC.node, dueOther,
+      note, el("div", { class: "actions" }, [save, el("button", { type: "button", class: "btn", text: "Vazgeç", onclick: cancel })]), msg])]);
+  }
+
+  // Müşteri: işin durumu ve tutarı; gördüğü tutarı onaylar (oturum gerekmez)
+  async function openWorkOrderPublic(token) {
+    const get = async (method, body) => {
+      const r = await fetch("/v1/ie/" + encodeURIComponent(token) + (body ? "/approve" : ""), { method, credentials: "omit",
+        headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
+      const d = await r.json().catch(() => null);
+      if (!r.ok) throw new Error((d && typeof d.detail === "string" && d.detail) || "Bir sorun oldu.");
+      return d;
+    };
+    let w;
+    try { w = await get("GET"); }
+    catch (e) { $("panel").replaceChildren(el("div", { class: "card" }, [say(e.message, "err")])); return; }
+    const msg = el("div");
+    const lines = w.lines.map((l) => el("div", { class: "lv" }, [el("b", { text: `${l.qty} × ${l.name}` }), el("span", { class: "muted small", text: l.unit !== "0 TL" ? `${l.unit} · ${l.total}` : "" })]));
+    const kids = [el("div", { class: "phead" }, [el("h1", { text: w.business }), el("span", { class: "tag", text: w.status_label })]),
+      el("p", { class: "small", text: `İş #${w.no}: ${w.title}` + (w.due_on ? ` · teslim ${dmy(w.due_on)}` : "") }),
+      section("Kalemler", lines.length ? [...lines, el("div", { class: "lv" }, [el("b", { text: "Toplam: " + w.total })])]
+        : [el("p", { class: "muted small", text: "İşletme henüz kalem yazmadı." })])];
+    if (w.approved) kids.push(el("p", { class: "small", text: `${w.total} tutarını onayladın.` }));
+    if (w.can_approve) {
+      const ok = el("button", { type: "button", class: "btn primary", text: `${w.total} tutarını onaylıyorum`, onclick: async () => {
+        ok.disabled = true; msg.replaceChildren();
+        try { await get("POST", { total_kurus: w.total_kurus }); openWorkOrderPublic(token); }
+        catch (e) { ok.disabled = false; msg.append(say(e.message, "err")); }
+      } });
+      kids.push(el("div", { class: "actions" }, [ok]), msg);
+    }
+    kids.push(el("p", { class: "muted small", text: "Fiyatları işletme yazdı. Ödemeyi işletmeyle konuşursun; platform ödeme almaz. Kalemler değişirse onay düşer ve yeniden sorulur." }));
+    $("panel").replaceChildren(...kids);
+  }
+
   /* Üyenin işletme ekranı: yalnız izinli bölümler */
   async function openMembership(id) {
     let v;
@@ -2421,6 +2602,8 @@
       note: v.can_decide ? "Müşterinin bıraktığı bilgiler yalnız bu işletmenin işi için." : "Yalnız görüntüleme iznin var." }));
     if (v.orders) parts.push(orderRequests(v.orders, { readOnly: true }));
     if (v.leaves) parts.push(memberLeaves(id, v.leaves));
+    if (v.workorders) parts.push(section("İş emirleri", [el("div", { class: "actions" }, [
+      el("button", { type: "button", class: "btn", text: "İşleri aç", onclick: () => openWorkOrders({ memberId: id }) })])]));
     if (v.cashbook) parts.push(section("Gelir-gider defteri", [el("div", { class: "actions" }, [
       el("button", { type: "button", class: "btn", text: "Defteri aç", onclick: () => openCashbook({ memberId: id }) })])]));
     parts.push(el("p", { class: "muted small", text: "İzinlerin: " + (m.perm_labels || []).join(", ") + ". " +

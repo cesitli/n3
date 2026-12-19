@@ -97,6 +97,11 @@ def panel_screen(p: dict) -> dict:
     if (sk := p.get("stock")) and sk.get("low"):
         alerts.append({"type": "alert", "id": "a_stock", "emphasis": "primary",
                        "text": f"Az kalan: {', '.join(sk.get('low_items') or [])}"[:200] + ".", "href": "/stok", "label": "Stok"})
+    if (wo := p.get("workorders")) and (wo.get("overdue") or wo.get("due_today")):
+        alerts.append({"type": "alert", "id": "a_workorders", "emphasis": "primary",
+                       "text": "İş emirleri: " + ", ".join(x for x in (f"{wo['overdue']} geciken" if wo.get("overdue") else "",
+                                                                     f"{wo['due_today']} bugün teslim" if wo.get("due_today") else "") if x) + ".",
+                       "href": "/is-emirleri", "label": "İşler"})
     if (cb := p.get("cashbook")) and cb.get("pending"):
         alerts.append({"type": "alert", "id": "a_cashbook",
                        "text": f"{cb['pending']} iş gelir-gider defterine yazılmayı bekliyor.", "href": "/gelir-gider",
@@ -132,6 +137,10 @@ def panel_screen(p: dict) -> dict:
         "stock": [{"type": "links", "id": "stock", "title": "Stok ve tedarik", "items": [
             {"href": "/stok", "label": f"{p['stock']['tracked']} kalemin stoğu tutuluyor",
              "sub": "Mal geldi, fire, sayım; az kalanlar ve tedarikçilerin"}]}] if p.get("stock") else [],
+        "workorders": [{"type": "links", "id": "workorders", "title": "İş emirleri", "items": [
+            {"href": "/is-emirleri", "label": f"{p['workorders']['open']} açık iş",
+             "sub": (f"{p['workorders']['done']} iş teslim bekliyor · " if p["workorders"].get("done") else "")
+             + "Kalemler, tutar, müşteri onayı; teslim edilen iş deftere"}]}] if p.get("workorders") else [],
         "cashbook": [{"type": "links", "id": "cashbook", "title": "Gelir-gider defteri", "items": [
             {"href": "/gelir-gider", "label": f"{p['cashbook']['month_label']}: net {p['cashbook']['net']}",
              "sub": f"Gelir {p['cashbook']['income']} · gider {p['cashbook']['expense']}"}]}] if p.get("cashbook") else [],
@@ -141,8 +150,8 @@ def panel_screen(p: dict) -> dict:
              "sub": ("“" + x["note"] + "”")[:200] if x.get("note") else "Biri ilgilendi"} for x in p["interests"]]}]
         if p.get("interests") else [],
     }
-    order = ("roles", "crm", "hrm", "stock", "cashbook", "workspaces", "jobs", "bookings", "orders", "interests") if business else \
-        ("workspaces", "jobs", "bookings", "orders", "roles", "crm", "hrm", "stock", "cashbook", "interests")
+    order = ("roles", "workorders", "crm", "hrm", "stock", "cashbook", "workspaces", "jobs", "bookings", "orders", "interests") if business else \
+        ("workspaces", "jobs", "bookings", "orders", "roles", "workorders", "crm", "hrm", "stock", "cashbook", "interests")
     raw = [{"type": "header", "id": "head", "text": "Panelim", "subtitle": p.get("level")}, *alerts]
     if p.get("guest_save"):
         raw.append({"type": "guest_save", "id": "guest_save", "emphasis": "primary",

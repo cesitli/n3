@@ -4,9 +4,9 @@ Isletmenin kendi tuttugu kayittir; para hareketi degildir. Platform para tutmaz,
 (Anayasa 7); hizmet kredisi defteriyle (core.credit_ledger) karismaz. Kayit yalniz eklenir; yanlis kayit ters
 kayitla duzeltilir. Tutar kurus olarak tutulur.
 
-Tutari model tahmin etmez: elle kayitta isletme yazar; "Deftere yaz" ile platformdaki bir isi (teslim edilen
-siparis, saati gecmis onayli randevu, birim maliyeti yazilmis mal gelisi) kaydeder ve tutari cekirdek o isin
-kendisinden okur. Kategoriler sabit tablo degildir: sayfanin kendi kullandiklari once, yanina kisa bir baslangic
+Tutari model tahmin etmez: elle kayitta isletme yazar; "Deftere yaz" ile platformdaki bir isi kaydeder ve
+tutari cekirdek o isin kendisinden okur. Hangi islerin aday oldugu veridir: her islem turu (siparis, randevu,
+mal gelisi, is emri ...) kendi sonucunu core.cash_outcomes'a yazar (023); defter kodu tur bilmez. Kategoriler sabit tablo degildir: sayfanin kendi kullandiklari once, yanina kisa bir baslangic
 onerisi. Vergi/KDV hesabi yapilmaz; mali musavire verilecek donem dokumu (CSV) uretilir.
 
 Erisim: sayfanin sahibi; "cashbook.read" (gorur) / "cashbook.write" (yazar) izinli uye (016). Kural
@@ -32,7 +32,11 @@ from app.places.tr import fold
 TZ = timezone(timedelta(hours=3))
 KINDS = {"income": "Gelir", "expense": "Gider"}
 METHODS = {"cash": "Nakit", "card": "Kart", "transfer": "Havale / EFT", "other": "Diğer"}
-SOURCES = {"manual": "Elle", "order": "Sipariş", "booking": "Randevu", "stock": "Mal gelişi"}
+# Kaynak veridir (023 core.cash_outcomes): her islem turu kendi sonucunu yazar; burada tur listesi yok.
+
+
+def source_label(source: str) -> str:
+    return "Elle" if source == "manual" else "Platformdan"
 # Baslangic onerisi (sabit kategori tablosu degil): sayfanin kendi kategorileri her zaman once gelir.
 STARTER = {"income": ("Satış", "Hizmet", "Diğer gelir"),
            "expense": ("Mal alımı", "Kira", "Elektrik, su, doğalgaz", "Maaş", "Ulaşım", "Vergi, SGK", "Diğer gider")}
@@ -155,7 +159,7 @@ class EntryIn(BaseModel):
 class RecordIn(BaseModel):
     """"Deftere yaz": platformdaki bir isi kaydeder. Tutar gonderilmez; cekirdek isin kendisinden okur."""
     listing_id: UUID | None = None
-    source: Literal["order", "booking", "stock"]
+    source: Annotated[str, Field(pattern=r"^[a-z][a-z_]{0,29}$")]
     ref_id: UUID
     method: Method | None = None
     model_config = ConfigDict(extra="forbid")
@@ -221,7 +225,7 @@ def _entry(r: dict) -> dict:
             "amount": tl(int(r["amount_kurus"])), "category": r["category"], "note": r["note"],
             "on": r["occurred_on"].isoformat(), "method": r["method"],
             "method_label": METHODS.get(r["method"] or "", None), "source": r["source"],
-            "source_label": SOURCES.get(r["source"], r["source"]), "correction": r["reverses"] is not None,
+            "source_label": source_label(r["source"]), "correction": r["reverses"] is not None,
             "reversed": bool(r["reversed"]), "by_owner": bool(r["by_owner"])}
 
 
@@ -264,7 +268,7 @@ async def book(conn: AsyncConnection, listing_id: UUID, month: str | None, *, ca
            "methods": [{"id": k, "label": v} for k, v in METHODS.items()], "can_write": can_write, "pending": []}
     if can_write:
         cs = await _call(conn, "SELECT * FROM core.cash_candidates(%s)", (listing_id,))
-        out["pending"] = [{"source": c["source"], "source_label": SOURCES[c["source"]], "ref_id": str(c["ref_id"]),
+        out["pending"] = [{"source": c["source"], "source_label": c["category"], "ref_id": str(c["ref_id"]),
                            "kind": c["kind"], "kind_label": KINDS[c["kind"]], "amount": tl(int(c["amount_kurus"])),
                            "amount_kurus": int(c["amount_kurus"]), "category": c["category"], "note": c["note"],
                            "on": c["occurred_on"].isoformat()} for c in cs]
@@ -325,7 +329,7 @@ async def export_csv(conn: AsyncConnection, listing_id: UUID, month: str | None)
     for r in sorted(rows, key=lambda r: (r["occurred_on"], r["created_at"])):
         w.writerow([r["occurred_on"].strftime("%d.%m.%Y"), KINDS[r["kind"]], _cell(r["category"]),
                     _num(int(r["amount_kurus"]) * (1 if r["kind"] == "income" else -1)),
-                    METHODS.get(r["method"] or "", ""), SOURCES.get(r["source"], ""), _cell(r["note"]),
+                    METHODS.get(r["method"] or "", ""), source_label(r["source"]), _cell(r["note"]),
                     "Ters kayıt" if r["reverses"] else ""])
     return "\ufeff" + buf.getvalue(), f"gelir-gider-{first.year:04d}-{first.month:02d}.csv"
 

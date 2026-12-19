@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Res
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app import a2a, admin, cashbook, crm, directory, hrm, ratelimit, seo, stock, workspace
+from app import a2a, admin, cashbook, crm, directory, hrm, ratelimit, seo, stock, workorders, workspace
 from app import phone as otp
 from app.agent import booking, orders, reviews
 from app.agent.flow import FlowError, answer_card, pick_providers, quotes_card
@@ -1005,6 +1005,102 @@ async def membership_cashbook(member_id: UUID, me: Me, month: str | None = Query
             if v is None:
                 raise FlowError("Bu işletmenin defterini görme iznin yok.", 403)
             return {**v, "listing_id": m["listing_id"], "business": m["business"]}
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+# --- Is emri (024) ---------------------------------------------------------------
+# Sahip ve izinli uye ayni uclari kullanir; erisimi veritabani denetler (core.wo_scope).
+@router.get("/v1/workorders")
+async def workorders_view(me: Me, listing_id: UUID | None = None, closed: bool = False) -> dict:
+    """Sahip: acik is emirleri (teslim gunune gore) ya da son 60 gunun kapananlari."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            if listing_id is not None and not any(p["id"] == listing_id for p in await cashbook.pages(conn, me.owner_id)):
+                return {"board": await workorders.board(conn, listing_id, closed=closed)}   # izinli uye
+            return await workorders.overview(conn, me.owner_id, listing_id, closed=closed)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/workorders")
+async def workorder_create(body: workorders.OrderIn, me: Me) -> dict:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await workorders.create(conn, await _cash_listing(conn, me.owner_id, body.listing_id), body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.get("/v1/workorders/{order_id}")
+async def workorder_detail(order_id: UUID, me: Me) -> dict:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await workorders.detail(conn, order_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.put("/v1/workorders/{order_id}")
+async def workorder_update(order_id: UUID, body: workorders.OrderIn, me: Me) -> dict:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await workorders.update(conn, order_id, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/workorders/{order_id}/status")
+async def workorder_status(order_id: UUID, body: workorders.StatusIn, me: Me) -> dict:
+    """Durum gecisi; teslim edilen is gelir-gider defterine aday olur."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await workorders.set_status(conn, order_id, body.status)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/workorders/{order_id}/link")
+async def workorder_link(order_id: UUID, me: Me) -> dict:
+    """Musteri durum baglantisi (platform gondermez; isletme paylasir)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await workorders.link(conn, order_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.get("/v1/memberships/{member_id}/workorders")
+async def membership_workorders(member_id: UUID, me: Me, closed: bool = False) -> dict:
+    """Uye (workorder.read / workorder.write): isletmenin is emirleri (kisiye bagliysa yalniz kendisininkiler)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            mine = {m["id"]: m for m in await workspace.memberships(conn, me.owner_id)}
+            m = mine.get(str(member_id))
+            v = await workorders.member_board(conn, m, closed=closed) if m else None
+            if v is None:
+                raise FlowError("Bu işletmenin iş emirlerini görme iznin yok.", 403)
+            return {**v, "business": m["business"]}
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.get("/v1/ie/{token}")
+async def workorder_peek(token: Annotated[str, Path(max_length=64)], request: Request) -> dict:
+    """Musteri (oturumsuz): isin durumu, kalemleri ve tutari."""
+    try:
+        async with anon_tx() as conn:
+            return await workorders.peek(conn, token)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/ie/{token}/approve")
+async def workorder_approve(token: Annotated[str, Path(max_length=64)], body: workorders.ApproveIn) -> dict:
+    """Musteri onayi: gordugu tutara bagli."""
+    try:
+        async with anon_tx() as conn:
+            return await workorders.approve(conn, token, body)
     except FlowError as e:
         raise _flow_error(e) from e
 

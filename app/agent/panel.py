@@ -156,6 +156,15 @@ async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
         cb = None
     if cb:
         out["cashbook"] = cb
+    # Is emirleri (024): yalniz acik isi olan isletmede; geciken ve bugun teslim edilecekler uyari olur
+    from app import workorders
+
+    try:
+        wo = await workorders.summary(conn, owner_id)
+    except FlowError:
+        wo = None
+    if wo:
+        out["workorders"] = wo
     # Platform yoneticisi: yonetim kisayolu ve bekleyenler (017; yonetici degilse hic gorunmez)
     from app import admin
 
