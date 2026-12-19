@@ -29,6 +29,7 @@ Sohbet-öncelikli, dinamik, LLM destekli platform. PostgreSQL 18 + pgvector, Pyt
 - `db/migrations/027_esnaf_meslek.sql`: esnaf ve sanatkâr meslek kolları, rol sözlüğü olarak (Ticaret Bakanlığı Sektör-Meslek-NACE listesi, 2026.03: 11 sektör, 184 meslek kolu, 1534 NACE Rev. 2.1 kodu). Veridedir: sahipsiz `sector` ve `occupation` düğümleri, bağ `parents` ile, NACE kodları `nace` içinde referans olarak; tohum `db/seed/esnaf_meslek.json`. Liste yenilenince `python db/seed/esnaf_meslek_build.py <xlsx> --version <sürüm>` ve migration yeniden çalıştırılır (değişen güncellenir, düşen arşivlenir). `core.occupations_for_nace('47.79')` NACE kodundan meslek koluna. 003'ten sonra. Test: `db/tests/027_esnaf_meslek_test.sql`.
 - `db/migrations/030_outcomes.sql`: sonuç kaydı (çekirdek denklemin "= Sonuç" kısmı). Her iş bir sonuçla kapanır: sonuç türleri veridedir (sahipsiz `outcome` düğümleri: teklifi seçtim, platformdan biriyle anlaştım, platform dışında hallettim, uygun kimse çıkmadı, vazgeçtim; yeni tür kod değişikliği istemez). İşi kapatan tek yol `core.close_intent`: `intents.result` + `state` yazar, açık teklif bağlantılarını iptal eder, `intent_closed` olayı bırakır. Teklif seçiminde esnaf ve tutar teklif kaydından okunur (istemciden değil); doğrulanmamış teklif uyarı onayı olmadan seçilemez (§14.4). `matched` yalnız talep sahibinin beyanıdır, ücret doğurmaz (§7.10). Arayüz: teklifler bloğunda "Birini seç", Bağlam'da "Bu işi sonuçlandır" (`GET /v1/jobs/{id}/outcome`). "Bu işi kapat" artık "Vazgeçtim" sonucudur. Test: `db/tests/030_outcomes_test.sql`, `tests/test_outcomes_db.py`.
 - `db/migrations/031_actions.sql`: işlem sözlüğü (action_schema v1, çekirdek denklemin "n İşlem" kısmı). Hangi işlemler olduğu artık kodda değil veride: sahipsiz `action` düğümleri (`db/seed/actions.json`): yan (arayan/sunan), giriş (sohbet/sayfa), akış (`quote`, `listing`, `page_setup`), il+ilçe zorunluluğu, tür bağlama, karşı tarafın adı, modele giden tanım, üç ilkelle adımlar (tutma, ilerletme ve onay, deftere yazma), izinli sonuçlar, 029 gereksinim setleri, risk. Kod (`app/actions.py`) talep yollarını, yerel işleri, ilan akışını, plan cümlesini ve model istemindeki niyet listesini buradan okur; sözlük tohumdan farklıysa istem sürümüne iz eklenir (`converse/v14+<iz>`). Açılış: para/hukuk/sağlık işlemleri yalnız katalog yöneticisiyle (`/yonetim` → İşlemler), diğer model önerileri (`core.action_propose`) 5 farklı kullanıcıda kendiliğinden. Sonuç bekçisi: iş, işleminin izin vermediği sonuçla kapatılamaz (Vazgeçtim her işte geçerli). Test: `db/tests/031_actions_test.sql`, `tests/test_actions.py`.
+- `db/migrations/034_chat_erase.sql`: sohbet silme ve anonim öğrenme veri seti (Anayasa 8.6, 16.3). İşin sayfasında "Bu sohbeti sil" (açık iş önce "Vazgeçtim" ile kapanır), Panelim → "Hatırladıklarım & Sohbetlerim" → "Tüm sohbet geçmişimi sil" (işe bağlanmamış sohbet + kapanmış işler). Silme `core.erase_chat` ile yapılır (olay günlüğünün tek kontrollü silme yolu, yalnız çağıranın kendi verisi); içeriksiz iskelet, sonuç türü, rıza/şart kanıtları ve işlem kayıtları kalır. Silmeden hemen önce kimlik, ad, iletişim, adres, kesin tarih çıkarılmış anonim örnek `core.learning_inbox`'a eklenir (`app/privacy/anonymize.py`); gece görevi örnekleri toplu ve karışık sırayla `core.learning_samples`'a taşır (uygulama rolleri ikisini de okuyamaz). Özel nitelikli, rızalı ve işletme sayfası işleri veri setine girmez; kullanıcı Panelim'den kapatabilir. Saklama süreleri gece görevidir (aşağıda). Test: `tests/test_privacy.py`, `tests/test_privacy_db.py`.
 - `db/migrations/007_phone_verify.sql`: telefon doğrulaması (SMS kodu) ile numarayı hesaba bağlama. 001'i ister.
 - `db/migrations/008_merge_guest.sql`: kayıtlı numarayla başka cihazdan girilince misafir işlerini hesaba taşıma. 007'yi ister.
 - `db/places/load_overture.sql`: `python -m app.places.etl` çıktısını yükler (güncelle / arşivle)
@@ -340,9 +341,22 @@ sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/030_outcomes.sql
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/031_actions.sql
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/032_plan_flow.sql   # planlama akışı (030 + 031'i yeniden çalıştırır)
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/033_plan_poll.sql   # plan katılım / oylama bağlantısı
+sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/034_chat_erase.sql   # sohbet silme, anonim veri seti, saklama süreleri
 N3_TEST_ADMIN_URL='postgresql://postgres@/n3_test?host=/var/run/postgresql&port=5436' pytest tests
 ```
 Not: uçtan uca test `postgres` kullanıcısıyla bağlanır; bu yüzden komutu `sudo -u postgres` ile ya da `postgres` rolüne şifre vererek çalıştırın.
+
+### Saklama süreleri (gece görevi, 034)
+
+Günde bir kez çalıştırın (systemd timer ya da cron). Süresi dolan sohbetin önce anonim örneği alınır, sonra silinir;
+yeterince örnek biriktiyse (`N3_LEARNING_BATCH_MIN`, varsayılan 20) veri setine karışık sırayla geçer.
+```bash
+cd /home/cesitliilanlar.com/n3 && . .venv/bin/activate && python -m app.privacy.retention
+# crontab: 30 3 * * * cd /home/cesitliilanlar.com/n3 && .venv/bin/python -m app.privacy.retention >> /var/log/n3-retention.log 2>&1
+```
+Süreler: işe dönüşmeyen sohbet `N3_LOOSE_CHAT_RETENTION_DAYS=30`, kapanmış işin sohbeti
+`N3_CLOSED_JOB_RETENTION_DAYS=365`, misafir oturumu bittikten sonra `N3_GUEST_GRACE_DAYS=7`. Süreyi değiştirirseniz
+aydınlatma metnini (`app/web/static/index.html`) de güncelleyin.
 
 ## Bilinçli eksikler (sonraki adımlar)
 

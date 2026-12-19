@@ -178,13 +178,15 @@ def panel_screen(p: dict) -> dict:
           if p.get("account") else []),
     ]
     remember = [{"type": "memories", "id": "memories", "title": "Hatırladıklarım", "data": p.get("memories") or []}]
+    if p.get("privacy"):   # sohbet silme ve veri seti tercihi (034)
+        remember.append({"type": "privacy", "id": "privacy", "title": "Sohbetlerim", "data": p["privacy"]})
     usage = [{"type": "usage", "id": "usage", "title": "Bugünkü kullanım", "emphasis": "quiet",
               "data": p.get("usage") or {}}]
     # Isler (sayilar, son isler, arsiv) ana ekranin akisinda ve sagdaki Isler listesinde; burada tekrarlanmaz.
     blocks = _valid(raw + mine + remember + usage + me)
     have = {b.id for b in blocks}
     tabs = [{"id": tid, "title": title, "blocks": [b["id"] for b in part if b["id"] in have]}
-            for tid, title, part in (("rollerim", "Rollerim", mine), ("hatirladiklarim", "Hatırladıklarım", remember),
+            for tid, title, part in (("rollerim", "Rollerim", mine), ("hatirladiklarim", "Hatırladıklarım & Sohbetlerim", remember),
                                      ("kullanim", "Kullanım", usage), ("bilgilerim", "Bilgilerim & Güvenlik", me))]
     business = business or bool(p.get("workspaces"))
     return Screen(screen="panel.business" if business else "panel.personal", place="panel",
