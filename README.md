@@ -27,6 +27,7 @@ Sohbet-öncelikli, dinamik, LLM destekli platform. PostgreSQL 18 + pgvector, Pyt
 - `db/migrations/025_packages.sql`: abonelik ve paket; sektörden bağımsız kullanım hakkı (ad + kaç kullanım + kaç gün + işletmenin fiyatı). Satılan paket tanımın kopyasıdır; kalan hak yalnız eklenen kullanım defterinden türer (yanlış kullanım ters kayıtla geri alınır). Süreli paket bir kez yenilenir (abonelik). Satış/yenileme tutarı deftere aday olur (kaynak `package`), iptal adayı düşürür. Müşteri durum bağlantısından (`/pk/…`) kalan hakkını ve bitiş gününü görür. İzinler `package.read` / `package.write`. Test: `db/tests/025_packages_test.sql`.
 - `db/migrations/026_signals.sql`: ön süzgeç (Anayasa 16.1, katman 0). Modelden önce Türkçe kelime ipuçları: aciliyet, zaman, bütçe yönü, konum biçimi. Kelimeler veridedir (`core.nodes`, kind `signal`; tohum `db/seed/signals.json`), koda sabit değildir. Tohum `proposed` yüklenir ve uygulama görmez; katalog yöneticisi /yonetim'de tek tek açar (denetim izine yazılır). Açık sinyal karar vermez: modele `on_sinyaller` ipucu olarak gider ve talebin kaydına (`constraints.signals`) ölçüm için yazılır. Test: `db/tests/026_signals_test.sql`.
 - `db/migrations/027_esnaf_meslek.sql`: esnaf ve sanatkâr meslek kolları, rol sözlüğü olarak (Ticaret Bakanlığı Sektör-Meslek-NACE listesi, 2026.03: 11 sektör, 184 meslek kolu, 1534 NACE Rev. 2.1 kodu). Veridedir: sahipsiz `sector` ve `occupation` düğümleri, bağ `parents` ile, NACE kodları `nace` içinde referans olarak; tohum `db/seed/esnaf_meslek.json`. Liste yenilenince `python db/seed/esnaf_meslek_build.py <xlsx> --version <sürüm>` ve migration yeniden çalıştırılır (değişen güncellenir, düşen arşivlenir). `core.occupations_for_nace('47.79')` NACE kodundan meslek koluna. 003'ten sonra. Test: `db/tests/027_esnaf_meslek_test.sql`.
+- `db/migrations/030_outcomes.sql`: sonuç kaydı (çekirdek denklemin "= Sonuç" kısmı). Her iş bir sonuçla kapanır: sonuç türleri veridedir (sahipsiz `outcome` düğümleri: teklifi seçtim, platformdan biriyle anlaştım, platform dışında hallettim, uygun kimse çıkmadı, vazgeçtim; yeni tür kod değişikliği istemez). İşi kapatan tek yol `core.close_intent`: `intents.result` + `state` yazar, açık teklif bağlantılarını iptal eder, `intent_closed` olayı bırakır. Teklif seçiminde esnaf ve tutar teklif kaydından okunur (istemciden değil); doğrulanmamış teklif uyarı onayı olmadan seçilemez (§14.4). `matched` yalnız talep sahibinin beyanıdır, ücret doğurmaz (§7.10). Arayüz: teklifler bloğunda "Birini seç", Bağlam'da "Bu işi sonuçlandır" (`GET /v1/jobs/{id}/outcome`). "Bu işi kapat" artık "Vazgeçtim" sonucudur. Test: `db/tests/030_outcomes_test.sql`, `tests/test_outcomes_db.py`.
 - `db/migrations/007_phone_verify.sql`: telefon doğrulaması (SMS kodu) ile numarayı hesaba bağlama. 001'i ister.
 - `db/migrations/008_merge_guest.sql`: kayıtlı numarayla başka cihazdan girilince misafir işlerini hesaba taşıma. 007'yi ister.
 - `db/places/load_overture.sql`: `python -m app.places.etl` çıktısını yükler (güncelle / arşivle)
@@ -332,6 +333,7 @@ sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/014_rentals.sql
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/016_members.sql
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/017_admin.sql
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/018_crm.sql
+sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/030_outcomes.sql
 N3_TEST_ADMIN_URL='postgresql://postgres@/n3_test?host=/var/run/postgresql&port=5436' pytest tests
 ```
 Not: uçtan uca test `postgres` kullanıcısıyla bağlanır; bu yüzden komutu `sudo -u postgres` ile ya da `postgres` rolüne şifre vererek çalıştırın.
@@ -354,5 +356,5 @@ Not: uçtan uca test `postgres` kullanıcısıyla bağlanır; bu yüzden komutu 
 - Hız sınırı süreç içi (tek işçi için). Çok işçide paylaşımlı sınırlayıcı gerekir.
 - Sohbet sayfasında fotoğraf yükleme yok (yükleme ucu yok). Konum: il → ilçe → mahalle listesi ve "Konumumu bul"
   (`app/places/data/tr_areas.json.gz`, Overture divisions / OpenStreetMap ODbL; yenilemek için `python -m app.places.areas_etl`).
-- Karşılaştırma kartında teklif seçme ("Seç") henüz akışa bağlı değil; teklifler yalnız gösterilir.
+- Sonuç kaydı (030) talep sahibinin beyanıdır; karşı tarafın onayı (çift taraflı doğrulama, §7.10), reçeteye dönüşme (16.2) ve süresi dolan işte kendiliğinden "ne oldu?" sorusu henüz yok.
 - `price_signal` şimdilik her zaman "yeterli veri yok" der (Anayasa 17).

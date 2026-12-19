@@ -33,15 +33,17 @@
       return box(b, [head(b), row, b.multi ? go : null]);
     },
 
-    compare(b) {
+    compare(b, ctx) {
       const rows = b.rows.map((r) => el("div", { class: "lv-q" + (r.ref === b.highlight ? " hi" : "") }, [
         el("span", { class: "lv-q-n" }, [el("b", { text: r.name || "Esnaf" }),
           el("span", { class: "lv-tag", text: r.source || "" })]),
         el("span", { class: "lv-q-a", text: r.amount || "Tutar yazılmadı" }),
         r.ref === b.highlight ? el("span", { class: "lv-q-pick", text: "Önerim" }) : null,
       ]));
+      // Seçim işin sonucudur (030): çekirdeğin karşılaştırma kartını açar, seçimi orada kullanıcı yapar.
       return box(b, [head(b, "Teklifler"), el("div", { class: "lv-qs" }, rows),
-        b.note ? el("p", { class: "lv-note", text: b.note }) : null]);
+        b.note ? el("p", { class: "lv-note", text: b.note }) : null,
+        ctx && ctx.pick ? el("button", { type: "button", class: "lv-btn", text: "Birini seç", onclick: () => ctx.pick() }) : null]);
     },
 
     people(b) {

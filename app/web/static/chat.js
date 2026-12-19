@@ -502,6 +502,7 @@
     if (!s || id !== current || seq !== liveSeq) return;
     const ctx = {
       say: (text) => { if (!text) return; $("add-input").value = text; addInfo(); },
+      pick: () => showQuotes(id),
       tool: () => {
         const f = document.querySelector(".lv-tools");
         if (!f) return;
@@ -2141,11 +2142,22 @@
     $("thread").replaceChildren(...out);
   }
 
-  /* İki adımlı kapatma: ilk dokunuş sorar, ikincisi kapatır. */
+  /* İşi sonuçlandır: "Bu iş ne oldu?" kartı panoda açılır; sonuç seçilince iş kapanır (030).
+     Sunucuda sonuç kaydı yoksa eski iki adımlı kapatma: ilk dokunuş sorar, ikincisi kapatır. */
   function closeButton(id) {
     let armed = false;
-    const b = el("button", { type: "button", class: "link-btn close", text: "Bu işi kapat", onclick: async () => {
-      if (!armed) { armed = true; b.textContent = "Emin misin? Kapatmak için tekrar dokun"; return; }
+    const b = el("button", { type: "button", class: "link-btn close", text: "Bu işi sonuçlandır", onclick: async () => {
+      if (!armed) {
+        try {
+          const r = await api("GET", `/v1/jobs/${encodeURIComponent(id)}/outcome`);
+          boardShow("Bu işi sonuçlandır", "Sonuç", [render(r.card, { onAction: closeWith, escapes: false })]);
+          boardOpen("pano");   // düğme Bağlam sekmesinde: kart Pano'da açılır
+          return;
+        } catch (e) {
+          if (e.status !== 409) { $("now").prepend(say(e.message, "err")); return; }
+        }
+        armed = true; b.textContent = "Emin misin? Kapatmak için tekrar dokun"; return;
+      }
       b.disabled = true;
       try {
         await api("POST", `/v1/jobs/${encodeURIComponent(id)}/close`, {});
@@ -2174,12 +2186,25 @@
     return box;
   }
 
+  /* Sonuç kartlarının cevabı (teklif seçimi, "ne oldu?"): iş kapanır, sonuç panoda yazılır. */
+  async function closeWith(card, action, answers) {
+    const r = await api("POST", "/v1/cards/answer", { card_id: card.card_id, answers, action: action.kind });
+    document.body.classList.remove("board-full");
+    boardShow("Sonuç kaydedildi", "Sonuç", [el("div", { class: "card" }, [
+      el("h3", { text: "İş kapandı" }),
+      el("p", { text: r.reply || "Sonuç kaydedildi." }),
+      el("div", { class: "actions" }, [el("button", { type: "button", class: "btn primary", text: "İşlerime dön", onclick: () => go("/") })]),
+    ])]);
+    stopPoll();
+  }
+
   async function showQuotes(intentId) {
     document.body.classList.add("board-full");
     boardShow("Teklifler yan yana", "Teklifler", [working("Teklifler getiriliyor…")]);
     try {
       const r = await api("GET", `/v1/intents/${encodeURIComponent(intentId)}/quotes`);
-      boardShow("Teklifler yan yana", "Teklifler", [render(r.card, { hideActions: true }),
+      const pickable = (r.card.components || []).some((c) => c.type === "comparison");
+      boardShow("Teklifler yan yana", "Teklifler", [render(r.card, pickable ? { onAction: closeWith, escapes: false } : { hideActions: true }),
         el("div", { class: "actions" }, [el("button", { type: "button", class: "btn", text: "Yenile", onclick: () => showQuotes(intentId) })])]);
     } catch (e) {
       boardShow("Teklifler", "Teklifler", [say(e.message, "err")]);

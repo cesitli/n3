@@ -145,15 +145,21 @@ def comparison_card(intent_id: UUID, role_scope: str, quotes: list[dict], ttl: t
         {"type": "info", "id": "note", "label": "Uyarı",
          "text": "Teklifler doğrulanmamıştır. Kabul etmeden önce esnafın telefonunu doğrulayın. Platform ödeme almaz ve aracılık etmez."},
     ]
-    if quotes:
-        comps.append({"type": "comparison", "id": "pick", "label": "Gelen teklifler",
-                      "required": False, "quotes": quotes})
-    else:
+    if not quotes:
         comps.append({"type": "info", "id": "empty", "label": "Henüz teklif yok",
                       "text": "Gelen teklifler burada yan yana gösterilecek."})
+        return _env(intent_id, "requester", role_scope, ttl, title="Teklifleri karşılaştır", components=comps,
+                    actions=[{"id": "submit", "kind": "submit", "label": "Seç"}])
+    # Secim = isin sonucu (030). Dogrulanmamis teklif yalniz uyari acikca onaylanirsa secilir (Anayasa 14.4).
+    comps.append({"type": "comparison", "id": "pick", "label": "Gelen teklifler", "required": True, "quotes": quotes})
+    if any(not q.get("verified") for q in quotes):
+        comps.append({"type": "confirm", "id": "ack", "label": "Doğrulanmamış teklif", "required": True,
+                      "summary_fields": [],
+                      "consequence": "Seçtiğim teklif doğrulanmamışsa esnafın kimliğini ve telefonunu kendim doğrularım."})
     return _env(
         intent_id, "requester", role_scope, ttl,
         title="Teklifleri karşılaştır",
+        subtitle="Birini seçersen sonuç kaydedilir ve iş kapanır.",
         components=comps,
-        actions=[{"id": "submit", "kind": "submit", "label": "Seç"}],
+        actions=[{"id": "confirm", "kind": "confirm", "label": "Bu teklifi seç"}],
     )
