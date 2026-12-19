@@ -14,6 +14,9 @@ def _settings(monkeypatch):
     monkeypatch.setenv("N3_NETGSM_USERCODE", "850xxx")
     monkeypatch.setenv("N3_NETGSM_PASSWORD", "sifre")
     monkeypatch.setenv("N3_NETGSM_MSGHEADER", "CESITLI")
+    monkeypatch.setenv("N3_TWILIO_ACCOUNT_SID", "ACtest")
+    monkeypatch.setenv("N3_TWILIO_AUTH_TOKEN", "tok")
+    monkeypatch.setenv("N3_TWILIO_MESSAGING_SERVICE_SID", "MGtest")
     monkeypatch.setenv("N3_PUBLIC_BASE_URL", "https://cesitliilanlar.com")
     get_settings.cache_clear()
     yield
@@ -52,6 +55,49 @@ async def test_netgsm_sends_otp_body():
 async def test_netgsm_errors_raise(resp):
     with pytest.raises(SmsError):
         await _netgsm(lambda req: resp).send("+905321112233", "x")
+
+
+def _twilio(handler):
+    from app.sms.twilio import TwilioSms
+    p = TwilioSms()
+    p._client = httpx.AsyncClient(base_url="https://api.twilio.com", auth=("ACtest", "tok"),
+                                  transport=httpx.MockTransport(handler))
+    return p
+
+
+async def test_twilio_sends_form():
+    seen = {}
+
+    def handler(req: httpx.Request):
+        from urllib.parse import parse_qs
+        seen["url"] = str(req.url)
+        seen["auth"] = req.headers.get("authorization", "")
+        seen["body"] = {k: v[0] for k, v in parse_qs(req.content.decode()).items()}
+        return httpx.Response(201, json={"sid": "SM123", "status": "queued"})
+
+    ref = await _twilio(handler).send("+905321112233", "kod 123456")
+    assert ref == "SM123"
+    assert seen["url"].endswith("/2010-04-01/Accounts/ACtest/Messages.json")
+    assert seen["auth"].startswith("Basic ")
+    assert seen["body"] == {"To": "+905321112233", "Body": "kod 123456", "MessagingServiceSid": "MGtest"}
+
+
+@pytest.mark.parametrize("resp", [
+    httpx.Response(400, json={"code": 21408, "message": "Permission", "status": 400}),
+    httpx.Response(401, json={"code": 20003, "message": "Authenticate"}),
+    httpx.Response(500, text="oops"),
+])
+async def test_twilio_errors_raise(resp):
+    with pytest.raises(SmsError):
+        await _twilio(lambda req: resp).send("+905321112233", "x")
+
+
+async def test_twilio_requires_sender(monkeypatch):
+    monkeypatch.setenv("N3_TWILIO_MESSAGING_SERVICE_SID", "")
+    get_settings.cache_clear()
+    from app.sms.twilio import TwilioSms
+    with pytest.raises(RuntimeError):
+        TwilioSms()
 
 
 async def test_console_records():

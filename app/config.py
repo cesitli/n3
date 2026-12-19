@@ -51,7 +51,7 @@ class Settings(BaseSettings):
 
     dev_allow_unverified_l2: bool = False
 
-    # Telefon dogrulamasi (SMS OTP, Anayasa 15.3-15.6). Saglayici: none | console (gelistirme) | netgsm
+    # Telefon dogrulamasi (SMS OTP, Anayasa 15.3-15.6). Saglayici: none | console (gelistirme) | netgsm | twilio
     sms_provider: str = "none"
     sms_brand: str = "cesitliilanlar.com"     # SMS metninin basi ve tarayici otomatik doldurma alani
     otp_ttl_s: int = 300                      # kod 5 dakika gecerli
@@ -66,6 +66,11 @@ class Settings(BaseSettings):
     netgsm_password: str = ""
     netgsm_msgheader: str = ""                # BTK onayli baslik (gonderici adi)
     netgsm_appname: str = ""
+    twilio_base_url: str = "https://api.twilio.com"
+    twilio_account_sid: str = ""              # AC...
+    twilio_auth_token: str = ""
+    twilio_messaging_service_sid: str = ""    # MG... (onerilen) ya da:
+    twilio_from: str = ""                     # kayitli alfanumerik baslik (Turkiye'de numara desteklenmez)
 
 
 @lru_cache
