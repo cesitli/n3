@@ -1032,6 +1032,36 @@ async def orgs_leave(org_id: UUID, request: Request, response: Response, me: Me)
     return r
 
 
+class AdoptIn(_In):
+    role: Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{1,39}$")]
+
+
+@router.get("/v1/orgs/{org_id}/adopt")
+async def orgs_adopt_preview(org_id: UUID, role: str, me: Me) -> dict:
+    """Isletmemi kuruma tasi: on izleme (neler tasinacak, engel var mi). Hicbir sey yazmaz."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await orgs.adopt(conn, org_id, role, apply=False)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/orgs/{org_id}/adopt")
+async def orgs_adopt(org_id: UUID, body: AdoptIn, me: Me) -> dict:
+    """Isletmemi kuruma tasi (yalniz sahip; tek seferlik, geri alinmaz)."""
+    _phone_ok = me.verified or get_settings().dev_allow_unverified_l2
+    if not _phone_ok:
+        raise HTTPException(403, "Önce numaranı doğrula.", headers={"X-N3-Need": "phone"})
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            r = await orgs.adopt(conn, org_id, body.role, apply=True)
+    except FlowError as e:
+        raise _flow_error(e) from e
+    if r.get("blocked"):
+        raise HTTPException(409, r["blocked_text"])
+    return r
+
+
 class OrgJoinIn(_In):
     token: Annotated[str, Field(min_length=20, max_length=64)]
 

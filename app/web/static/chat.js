@@ -3091,10 +3091,14 @@
       };
       const act = o.act_as ? el("button", { type: "button", class: "chip", text: "Adına çalış" }) : null;
       if (act) act.onclick = () => orgAct(o.id, act);
-      return el("div", { class: "org-row" }, [
+      const movable = o.role === "sahip" && !o.pending ? (d.movable || []) : [];
+      const adoptBox = el("div", { class: "org-new", hidden: true });
+      const adopt = movable.length ? el("button", { type: "button", class: "chip", text: "İşletmemi buraya taşı",
+        onclick: () => { adoptBox.hidden = !adoptBox.hidden; if (!adoptBox.hidden) adoptForm(o, movable, adoptBox); } }) : null;
+      return el("div", { class: "org-wrap" }, [el("div", { class: "org-row" }, [
         el("div", {}, [el("b", { text: o.name }),
           el("span", { class: "muted small", text: ` · ${o.type_label || "Kurum"} · ${o.role_label || ""}` + (o.pending ? " · onay bekliyor" : "") })]),
-        el("div", { class: "rbtns-row" }, [act, o.role === "sahip" ? null : leave].filter(Boolean))]);
+        el("div", { class: "rbtns-row" }, [act, adopt, o.role === "sahip" ? null : leave].filter(Boolean))]), adoptBox]);
     });
     const form = el("div", { class: "org-new", hidden: true });
     const APPROVAL = "Bu tür yönetici onayıyla açılır; onaylanana kadar adına çalışılamaz.";
@@ -3131,6 +3135,39 @@
     return section(b.title || "Kurumlarım", [
       ...(rows.length ? rows : [el("p", { class: "muted small", text: "İşletmen, kooperatifin ya da derneğin varsa burada kurabilirsin; sonra onun adına çalışırsın." })]),
       el("div", { class: "rbtns-row" }, [open]), form]);
+  }
+
+  /* İşletmeyi kuruma taşı (040): rolü seç → ne taşınacağını gör → onayla (tek seferlik, geri alınmaz) */
+  const ADOPT_LABELS = [["intents", "iş"], ["listings", "sayfa ve ilan"], ["bookings", "randevu"], ["orders", "sipariş"],
+    ["cashbook", "defter kaydı"], ["stock", "stok kalemi"], ["workorders", "iş emri"], ["packages", "paket"],
+    ["members", "ekip üyesi"], ["memories", "hatırlanan bilgi"]];
+  function adoptForm(o, movable, box) {
+    const info = el("div", {});
+    const pick = pickChips(movable, async (r) => {
+      info.replaceChildren(el("p", { class: "muted small", text: "Bakılıyor…" }));
+      let v;
+      try { v = await api("GET", `/v1/orgs/${encodeURIComponent(o.id)}/adopt?role=${encodeURIComponent(r.key)}`); }
+      catch (e) { info.replaceChildren(say(e.message, "err")); return; }
+      const parts = ADOPT_LABELS.filter(([k]) => v[k]).map(([k, t]) => `${v[k]} ${t}`);
+      if (v.blocked) { info.replaceChildren(say(v.blocked_text, "err")); return; }
+      const go = el("button", { type: "button", class: "btn primary", text: `“${r.label}” rolünü ${o.name} kurumuna taşı` });
+      go.onclick = async () => {
+        if (go.dataset.sure !== "1") { go.dataset.sure = "1"; go.textContent = "Eminim, taşı (geri alınmaz)"; return; }
+        go.disabled = true;
+        try {
+          await api("POST", `/v1/orgs/${encodeURIComponent(o.id)}/adopt`, { role: r.key });
+          const act = el("button", { type: "button", class: "btn primary", text: `${o.name} adına çalış` });
+          act.onclick = () => orgAct(o.id, act);
+          info.replaceChildren(el("p", { class: "small", text: `Taşındı. “${r.label}” rolünün işleri ve sayfası artık ${o.name} kurumunun.` }),
+            el("div", { class: "actions" }, [act]));
+        } catch (e) { go.disabled = false; info.append(say(e.message, "err")); }
+      };
+      info.replaceChildren(
+        el("p", { class: "small", text: "Taşınacak: " + (parts.length ? parts.join(", ") : "rolün kendisi") + "." }),
+        el("p", { class: "muted small", text: "Sayfanın adresi, müşterilerin randevuları ve gönderdiğin bağlantılar aynen çalışır; ekibin aynı izinlerle devam eder. Taşıma tek seferliktir, geri alınmaz." }),
+        el("div", { class: "actions" }, [go]));
+    });
+    box.replaceChildren(el("p", { class: "small", text: "Hangi rolün işleri ve sayfası kuruma geçsin?" }), pick.node, info);
   }
 
   function actingBlock(a) {

@@ -929,3 +929,5 @@ body.panel-only .panel-ask + .panel { padding-top: 12px; }
 .org-new p, .org-members p { margin: 0; }
 .org-invite { margin-top: 8px; display: grid; gap: 8px; }
 .org-invite > summary { cursor: pointer; font-weight: 600; }
+.org-wrap { border-bottom: 1px solid var(--line2, #e5e2da); padding-bottom: 6px; }
+.org-wrap .org-row { border-bottom: 0; }
