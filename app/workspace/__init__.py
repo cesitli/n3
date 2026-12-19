@@ -30,7 +30,7 @@ ROLE_LABELS = {"manager": "Yönetici", "staff": "Çalışan", "accountant": "Muh
 ROLE_HELP = {
     "manager": "Randevuları ve siparişleri görür, yanıtlar.",
     "staff": "Randevuları görür ve yanıtlar (ekipte bir kişiye bağlıysa yalnız onun randevularını).",
-    "accountant": "Yalnız görür (randevu, sipariş); erişimi süreli.",
+    "accountant": "Yalnız görür (randevu, sipariş, gelir-gider defteri); erişimi süreli.",
 }
 ACCOUNTANT_DAYS = (30, 90, 365)
 STATUS_LABELS = {"invited": "Davet gönderildi", "active": "Etkin", "revoked": "Çıkarıldı"}
@@ -279,6 +279,8 @@ async def member_view(conn: AsyncConnection, owner_id: UUID, member_id: UUID) ->
     from app import hrm
 
     out["leaves"] = await hrm.member_leaves(conn, owner_id, m, UUID(m["listing_id"]) if m.get("listing_id") else None)
+    # Gelir-gider defteri (022): izinli uye ayri uctan okur (/v1/memberships/{id}/cashbook); burada yalniz var mi
+    out["cashbook"] = bool({"cashbook.read", "cashbook.write"} & set(m["perms"]))
     return out
 
 

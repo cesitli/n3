@@ -392,9 +392,80 @@ async def _stock_move(conn, owner_id, pages, args) -> str:
     return f"{x['item']} stoğu şimdi {x['stock']}."
 
 
-READ = {"stock.levels": _stock_levels, "hrm.week": _hrm_week, "hrm.leaves": _hrm_leaves, "crm.customers": _crm_customers, "crm.follow_ups": _crm_follow_ups, "team.members": _team_members, "booking.requests": _booking_requests, "order.requests": _order_requests,
+async def _cashbook_month(conn, owner_id, pages, args) -> Outcome:
+    from app import cashbook
+
+    v = await cashbook.overview(conn, owner_id)
+    b = v.get("book")
+    if not b:
+        return Outcome("Gelir-gider defteri işletme sayfana bağlıdır; önce sayfanı kur.")
+    t = b["totals"]
+    head = (f"{v['name']} · {b['month_label']}: gelir {t['income']}, gider {t['expense']}, net {t['net']}."
+            if b["entries"] else f"{v['name']}: {b['month_label']} için defterde henüz kayıt yok.")
+    if b["pending"]:
+        head += f" {len(b['pending'])} iş deftere yazılmayı bekliyor."
+    rows = [{"k": f"{x['kind_label']} · {x['category']}", "v": x["total"]}
+            for k in ("income", "expense") for x in t["by_category"][k]][:12]
+    blocks = [{"type": "facts", "id": "cashbook", "title": f"{b['month_label']} · gelir-gider", "rows": rows}] if rows else []
+    blocks.append({"type": "action", "id": "cashbook_open", "label": "Gelir-gider defteri", "href": "/gelir-gider"})
+    return Outcome(head, blocks)
+
+
+async def _check_cashbook_add(conn, owner_id, pages, args) -> tuple[str, dict]:
+    from datetime import date as _date
+
+    from app import cashbook
+    from app.cards.schema import _check_text
+
+    p = next((x for x in pages if x.listing_id), None)
+    if p is None:
+        raise FlowError("defter için işletme sayfan yayında olmalı", 422)
+    kind = str(args.get("kind") or "")
+    if kind not in cashbook.KINDS:
+        raise FlowError("gelir mi gider mi anlamadım", 422)
+    try:
+        kurus = cashbook.to_kurus(args.get("amount") if args.get("amount") is not None else "")
+    except ValueError as e:
+        raise FlowError("tutarı anlamadım; rakamla söyle (ör. 1250,50)", 422) from e
+    try:
+        on = _date.fromisoformat(str(args["date"])) if args.get("date") else cashbook.today()
+    except ValueError as e:
+        raise FlowError("tarih geçersiz", 422) from e
+    if not cashbook.today() - timedelta(days=cashbook.BACK_DAYS) <= on <= cashbook.today():
+        raise FlowError("tarih geçersiz: bugün ya da geçmiş, en çok iki yıl", 422)
+    try:
+        used = [r["category"] for r in await cashbook._call(conn, "SELECT category FROM core.cash_categories(%s, %s)",
+                                                            (p.listing_id, kind))]
+    except FlowError:   # 022 kurulmamis ya da izin yok: yazarken soylenir
+        used = []
+    cat = cashbook.match_category(cashbook.categories({kind: used})[kind], str(args.get("category") or ""))
+    note = " ".join(str(args.get("note") or "").split())[:200] or None
+    try:
+        _check_text(cat)
+        _check_text(note)
+    except ValueError as e:
+        raise FlowError("metinde bağlantı olamaz", 422) from e
+    if cat is None:
+        cat = "Diğer gelir" if kind == "income" else "Diğer gider"
+    when = "" if on == cashbook.today() else f" · {on.strftime('%d.%m.%Y')}"
+    label = f"{cashbook.KINDS[kind]}: {cat} · {cashbook.tl(kurus)}{when}" + (f" · “{note}”" if note else "")
+    return (label, {"listing_id": str(p.listing_id), "kind": kind, "amount_kurus": kurus, "category": cat[:40],
+                    "date": on.isoformat(), "note": note})
+
+
+async def _cashbook_add(conn, owner_id, pages, args) -> str:
+    from app import cashbook
+
+    lira, k = divmod(int(args["amount_kurus"]), 100)
+    body = cashbook.EntryIn(kind=args["kind"], amount=f"{lira}.{k:02d}", category=args["category"],
+                            occurred_on=args["date"], note=args["note"])
+    x = await cashbook.add(conn, UUID(args["listing_id"]), body)
+    return f"Deftere yazdım: {x['label']}."
+
+
+READ = {"cashbook.month": _cashbook_month, "stock.levels": _stock_levels, "hrm.week": _hrm_week, "hrm.leaves": _hrm_leaves, "crm.customers": _crm_customers, "crm.follow_ups": _crm_follow_ups, "team.members": _team_members, "booking.requests": _booking_requests, "order.requests": _order_requests,
         "reviews.list": _reviews_list, "page.status": _page_status}
-WRITE = {"stock.move": (_check_stock_move, _stock_move), "hrm.leave_add": (_check_leave_add, _leave_add), "crm.note": (_check_crm_note, _crm_note), "order.set_stock": (_check_set_stock, _set_stock), "page.unpublish": (_check_unpublish, _unpublish)}
+WRITE = {"cashbook.add": (_check_cashbook_add, _cashbook_add), "stock.move": (_check_stock_move, _stock_move), "hrm.leave_add": (_check_leave_add, _leave_add), "crm.note": (_check_crm_note, _crm_note), "order.set_stock": (_check_set_stock, _set_stock), "page.unpublish": (_check_unpublish, _unpublish)}
 
 
 # ---------------------------------------------------------------------------
