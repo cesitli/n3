@@ -19,7 +19,8 @@ async def job_outputs(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) ->
     out: list[dict] = []
 
     cur = await conn.execute(
-        """SELECT e.created_at, e.verified, e.payload -> 'answers' -> 'price' ->> 'value' AS price, n.name AS provider
+        """SELECT e.id, e.created_at, e.verified, e.payload -> 'answers' -> 'price' ->> 'value' AS price,
+                  e.payload -> 'answers' -> 'when' ->> 'value' AS when_key, n.name AS provider
              FROM core.events e
              LEFT JOIN core.auth_tokens t ON t.owner_id = e.owner_id AND t.id::text = e.external_ref_id
              LEFT JOIN core.nodes n ON n.owner_id = e.owner_id AND n.id = (t.meta ->> 'provider_node_id')::uuid
@@ -30,7 +31,10 @@ async def job_outputs(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) ->
         # Tutar esnafin kendi beyanidir (teklif); model fiyat uretmez.
         out.append({"kind": "quote", "title": "Teklif · " + (r["provider"] or "Bir esnaf"), "at": r["created_at"].isoformat(),
                     "status": "Geldi", "tone": "ok", "source": "doğrulanmış" if r["verified"] else "doğrulanmamış",
-                    "amount": _amount(r["price"])})
+                    "amount": _amount(r["price"]),
+                    # vekilin onerisi icin (core_cards.recommend_quote); ekrana degil kurala gider
+                    "rank": {"id": str(r["id"]), "price": r["price"], "when_key": r["when_key"],
+                             "verified": bool(r["verified"]), "received_at": r["created_at"].isoformat()}})
 
     cid = (intent["constraints"] or {}).get("listing_id")
     if cid:

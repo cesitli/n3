@@ -304,11 +304,13 @@ async def compare_quotes(ctx: ToolContext, a: CompareQuotesIn) -> CardEnvelope:
 
 
 async def _urgent(ctx: ToolContext) -> bool:
+    return await intent_urgent(ctx.conn, ctx.owner_id, ctx.intent_id) if ctx.intent_id else False
+
+
+async def intent_urgent(conn, owner_id, intent_id) -> bool:
     """Is acil mi: kullanicinin kendi soyledigi zaman (metinde bugun/yarin ya da kartta "Bugun"/"Acil" secenegi),
     ya da on suzgecin onayli aciliyet sinyali (anahtar degil, sinyalin kendi degeri; 026)."""
-    if not ctx.intent_id:
-        return False
-    cur = await ctx.conn.execute(
+    cur = await conn.execute(
         """SELECT coalesce((i.constraints ->> 'priority')::int, 9) <= 2
                   OR EXISTS (SELECT 1 FROM jsonb_array_elements(coalesce(i.constraints -> 'answers', '[]')) a
                               WHERE a ->> 'raw' IN ('today', 'urgent', 'emergency'))
@@ -316,7 +318,7 @@ async def _urgent(ctx: ToolContext) -> bool:
                               WHERE s.owner_id IS NULL AND s.kind = 'signal' AND s.status = 'active'
                                 AND s.name = i.constraints #>> '{signals,urgency}'
                                 AND s.attributes ->> 'value' IN ('high', 'emergency')) AS u
-             FROM core.intents i WHERE i.owner_id = %s AND i.id = %s""", (ctx.owner_id, ctx.intent_id))
+             FROM core.intents i WHERE i.owner_id = %s AND i.id = %s""", (owner_id, intent_id))
     r = await cur.fetchone()
     return bool(r and r["u"])
 

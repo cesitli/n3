@@ -33,12 +33,14 @@ from app.agent.jobs import UNDECIDED_NOTE, job_detail
 from app.agent.match import match_view
 from app.agent.outputs import job_outputs
 from app.agent.timeline import job_timeline
+from app.cards.core_cards import recommend_quote
 from app.cards.schema import _check_text
 from app.llm.client import BudgetExceeded, call_json, get_provider
 from app.llm.redact import redact
+from app.tools.dilim1 import intent_urgent
 
 log = logging.getLogger(__name__)
-PROMPT_VERSION = "live-1"
+PROMPT_VERSION = "live-2"
 MAX_INLINE = 3
 MAX_STAGE = 6
 
@@ -190,6 +192,8 @@ EKRANI kurmak. Sabit sayfa yok; ekrani her seferinde isin o anki durumuna gore s
 
 Girdi: isin durumu (asama, rol, bilinenler), son sohbet, ve gercek kayitlar. Kayitlarin her birinin bir ref'i var
 (q1 = gelen teklif, l1 = teklif baglantisi, s1 = platform onerisi, i1 = ilgilenen).
+"onerim": cekirdegin acik kuralla sectigi teklif ref'i (acil iste en erken, degilse en uygun tutar). Teklif
+onerirsen yalniz onu oner; baska teklifi one cikarma.
 
 Cikti yalniz su JSON:
 {"layout": "inline"|"side"|"full",
@@ -205,7 +209,7 @@ Yerlesimi sen sec:
 
 Bloklar (yalniz bunlar):
 choices {title, options[2-8], multi}        - secim vekile cumle olarak gider
-compare {title?, refs[q..], highlight?, note?} - yalniz q ref'leri; satirlari cekirdek doldurur
+compare {title?, refs[q..], note?} - yalniz q ref'leri; satirlari ve oneriyi ("onerim") cekirdek doldurur
 people {title?, refs[s.. i.. l..]}         - kisi/kayit kartlari; icerigi cekirdek doldurur
 steps {title?, items[{label, state: done|now|next}]}
 timeline {title?, items[{when, text}]}
@@ -261,9 +265,12 @@ async def job_context(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) ->
         mv = {}
     refs: dict[str, dict] = {}
     q = l = i = s = 0
+    ranks: dict[str, dict] = {}
     for o in outs:
         if o["kind"] == "quote":
             q += 1
+            if o.get("rank"):
+                ranks[f"q{q}"] = {**o["rank"], "provider": o["title"].removeprefix("Teklif · ")}
             refs[f"q{q}"] = {"kind": "quote", "name": o["title"].removeprefix("Teklif · "), "amount": o.get("amount"),
                              "source": o.get("source"), "status": o.get("status"), "at": o.get("at")}
         elif o["kind"] == "link":
@@ -298,17 +305,27 @@ async def job_context(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) ->
                "bekleyen_soru": bool(d.get("card"))},
         "sohbet": chat,
         "kayitlar": refs,
+        # Vekilin onerisi cekirdegin acik kuralidir (Sozlesmeler compare_quotes); model secmez, yalniz soyleyebilir.
+        "onerim": await _recommended(conn, owner_id, intent_id, ranks),
         "kendi_kaydi": listing,
         "_sensitive": sensitive,
         "_undecided": bool(d.get("undecided")),
     }
 
 
+async def _recommended(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, ranks: dict[str, dict]) -> str | None:
+    if not ranks:
+        return None
+    by_id = {r["id"]: ref for ref, r in ranks.items()}
+    _, rec, _ = recommend_quote(list(ranks.values()), urgent=await intent_urgent(conn, owner_id, intent_id))
+    return by_id.get(rec)
+
+
 def fingerprint(ctx: dict) -> str:
     """Durumun parmak izi: ayni durumda ekran yeniden kurulmaz."""
     keep = {"is": ctx["is"], "son": ctx["sohbet"][-4:], "kayitlar": {k: {kk: vv for kk, vv in v.items() if kk != "at"}
                                                                     for k, v in ctx["kayitlar"].items()},
-            "kendi": ctx["kendi_kaydi"]}
+            "kendi": ctx["kendi_kaydi"], "onerim": ctx.get("onerim")}
     return hashlib.sha256(json.dumps(keep, ensure_ascii=False, sort_keys=True, default=str).encode()).hexdigest()[:20]
 
 
@@ -355,8 +372,9 @@ def _resolve(b: dict, ctx: dict) -> dict | None:
         if not rows:
             return None
         b["rows"] = rows
-        if b.get("highlight") not in {r["ref"] for r in rows}:
-            b["highlight"] = None
+        # "Önerim" yalniz cekirdegin onerisidir; modelin isaretledigi yok sayilir (iki yerde iki oneri olmaz)
+        rec = ctx.get("onerim")
+        b["highlight"] = rec if rec in {r["ref"] for r in rows} else None
     elif b["type"] == "people":
         items = [{"ref": r, **{k: refs[r].get(k) for k in ("kind", "name", "role", "status", "href", "tone", "fit")
                                if refs[r].get(k) is not None}}
