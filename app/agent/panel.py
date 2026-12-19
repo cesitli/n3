@@ -127,6 +127,12 @@ async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
         "workspaces": await memberships(conn, owner_id),   # uyesi oldugum isletmeler (016)
         "usage": {"used": used, "limit": get_settings().guest_daily_llm_calls},
     }
+    # Sohbetlerim ve veri (034): silme, veri seti tercihi, saklama sureleri. 034 kurulmamissa gorunmez.
+    from app import privacy
+
+    pv = await privacy.summary(conn, owner_id)
+    if pv["available"]:
+        out["privacy"] = pv
     # Musteri defteri (018): yalniz musterisi olan isletmede; takip tarihi gelenler uyari olur
     from app import crm
 

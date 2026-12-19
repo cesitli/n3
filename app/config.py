@@ -26,6 +26,12 @@ class Settings(BaseSettings):
     draft_ttl_hours: int = 48
     # Hic ilerletilmemis (tek cevabi bile olmayan) taslak bu kadar dakika sonra ana listeden Arsiv'e duser.
     empty_draft_minutes: int = 60
+    # Saklama sureleri (Anayasa 8.6; 034, gece gorevi: python -m app.privacy.retention).
+    # Sure dolunca anonim ornek veri setine alinir, kisisel kayit silinir.
+    loose_chat_retention_days: int = 30      # ise baglanmamis sohbet
+    closed_job_retention_days: int = 365     # kapanmis isin sohbeti
+    guest_grace_days: int = 7                # misafir oturumu bittikten sonra
+    learning_batch_min: int = 20             # veri setine en az bu kadar ornek birlikte, karisik sirayla gecer
 
     # LLM (Anayasa 16.7: saglayici degisimi yapilandirmadir)
     llm_provider: str = "fake"  # fake | deepseek
