@@ -174,6 +174,16 @@ async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
         pk = None
     if pk:
         out["packages"] = pk
+    # Giris ve guvenlik (028): sifre, iki asamali giris, cikis. 028 kurulmamissa bolum gorunmez.
+    if verified:
+        from psycopg import errors as pg_errors
+
+        from app import auth
+        try:
+            async with conn.transaction():
+                out["account"] = await auth.account(conn, owner_id)
+        except pg_errors.UndefinedTable:
+            pass
     # Platform yoneticisi: yonetim kisayolu ve bekleyenler (017; yonetici degilse hic gorunmez)
     from app import admin
 

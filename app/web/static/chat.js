@@ -654,99 +654,218 @@
     },
   });
 
-  /* Telefon doğrulaması (SMS kodu). Pencere açılır; doğrulanınca true, vazgeçilirse false döner.
-   * Numara başka bir hesaba aitse o hesaba geçmek kullanıcıya sorulur (bu tarayıcıdaki misafir işleri taşınmaz). */
-  let phoneOpen = null;
-  function verifyPhone() {
-    if (phoneOpen) return phoneOpen;
-    phoneOpen = new Promise((resolve) => {
-      const msg = el("div", { class: "pv-msg", "aria-live": "polite" });
-      const body = el("div", { class: "iform" });
-      const close = (ok) => { wrap.remove(); phoneOpen = null; resolve(ok); };
-      const cancel = el("button", { type: "button", class: "btn", text: "Vazgeç", onclick: () => close(false) });
-      const box = el("div", { class: "pv-box card", role: "dialog", "aria-modal": "true", "aria-label": "Telefonunu doğrula" }, [
-        el("h3", { text: "Telefonunu doğrula" }),
-        el("p", { class: "muted small", text: "Bu adım için numaranı bir kez doğrulaman gerekiyor. Numaran kimseyle paylaşılmaz; " +
-          "işlerin kalıcı olur ve başka cihazdan da devam edersin." }),
-        body, msg, el("div", { class: "actions" }, [cancel]),
-      ]);
-      const wrap = el("div", { class: "pv-wrap", onclick: (e) => { if (e.target === wrap) close(false); } }, [box]);
-      const err = (t) => msg.replaceChildren(say(t, "err"));
+  /* Pencere (doğrulama, giriş, şifre). body'ye adımlar konur; close(sonuç) pencereyi kapatıp sözü çözer. */
+  function dialog(title, intro) {
+    let resolve;
+    const done = new Promise((r) => { resolve = r; });
+    const msg = el("div", { class: "pv-msg", "aria-live": "polite" });
+    const body = el("div", { class: "iform" });
+    const close = (v) => { wrap.remove(); resolve(v); };
+    const box = el("div", { class: "pv-box card", role: "dialog", "aria-modal": "true", "aria-label": title }, [
+      el("h3", { text: title }), intro ? el("p", { class: "muted small", text: intro }) : null,
+      body, msg, el("div", { class: "actions" }, [el("button", { type: "button", class: "btn", text: "Vazgeç", onclick: () => close(false) })]),
+    ].filter(Boolean));
+    const wrap = el("div", { class: "pv-wrap", onclick: (e) => { if (e.target === wrap) close(false); } }, [box]);
+    document.body.append(wrap);
+    return { body, msg, close, done, err: (t) => msg.replaceChildren(say(t, "err")), clear: () => msg.replaceChildren() };
+  }
 
-      const phone = el("input", { type: "tel", maxlength: 24, placeholder: "05xx xxx xx xx", "aria-label": "Cep numaran", autocomplete: "tel" });
-      const send = el("button", { type: "button", class: "btn primary", text: "Kod gönder" });
-      const askPhone = () => { body.replaceChildren(phone, send); msg.replaceChildren(); phone.focus(); };
-      send.addEventListener("click", async () => {
-        send.disabled = true;
-        try {
-          const r = await api("POST", "/v1/phone/start", { phone: phone.value.trim() }, true);
-          askCode(r);
-        } catch (e) { err(e.message); }
-        send.disabled = false;
-      });
+  const pwInput = (ph, auto) => el("input", { type: "password", maxlength: 128, placeholder: ph, "aria-label": ph,
+    autocomplete: auto || "new-password" });
 
-      function askCode(r) {
-        const code = el("input", { type: "text", inputmode: "numeric", maxlength: 6, autocomplete: "one-time-code",
-          placeholder: "6 haneli kod", "aria-label": "SMS kodu" });
-        const ok = el("button", { type: "button", class: "btn primary", text: "Doğrula" });
-        const again = el("button", { type: "button", class: "link-btn", text: "Numarayı değiştir / yeni kod", onclick: askPhone });
-        const check = async () => {
-          if (!/^\d{6}$/.test(code.value.trim())) return err("SMS'teki 6 haneli kodu yaz.");
-          ok.disabled = true;
-          try {
-            const v = await api("POST", "/v1/phone/verify", { code: code.value.trim() }, true);
-            if (v.status === "linked") return close(true);
-            askSwitch();
-          } catch (e) { err(e.message); ok.disabled = false; }
-        };
-        ok.addEventListener("click", check);
-        code.addEventListener("input", () => { if (/^\d{6}$/.test(code.value.trim())) check(); });
-        body.replaceChildren(el("p", { class: "small", text: `${r.masked} numarasına kod gönderdim. ${Math.round(r.ttl_s / 60)} dakika geçerli.` }),
-          code, ok, again);
-        msg.replaceChildren();
-        code.focus();
-        // Destekleyen tarayıcı SMS'teki kodu kendisi doldurur (WebOTP).
-        if ("OTPCredential" in window) {
-          navigator.credentials.get({ otp: { transport: ["sms"] } })
-            .then((c) => { if (c && c.code && document.body.contains(code)) { code.value = c.code; check(); } })
-            .catch(() => {});
-        }
-      }
-
-      function askSwitch() {
-        const carry = el("input", { type: "checkbox", checked: true });
-        const yes = el("button", { type: "button", class: "btn primary", text: "O hesaba geç", onclick: async () => {
-          yes.disabled = true;
-          try {
-            await api("POST", "/v1/phone/switch", { merge: carry.checked }, true);
-            wrap.remove(); phoneOpen = null; resolve(true);
-            location.reload();  // başka hesap: ekran o hesabın işleriyle yeniden açılır
-          } catch (e) { err(e.message); yes.disabled = false; }
-        } });
-        body.replaceChildren(
-          el("p", { class: "small", text: "Bu numara daha önce kaydedilmiş bir hesaba ait. O hesaba geçebilirsin." }),
-          el("label", { class: "check small" }, [carry, document.createTextNode(" Bu tarayıcıda misafir olarak açtığım işleri de o hesaba taşı")]),
-          yes);
-        msg.replaceChildren();
-      }
-
-      askPhone();
-      document.body.append(wrap);
-      phone.focus();
+  /* Şifre belirleme adımı (doğrulamadan hemen sonra ya da Panelim'den). current: mevcut şifre sorulsun mu. */
+  function passwordStep(d, opts, onDone) {
+    const cur = opts.current ? pwInput("Mevcut şifren", "current-password") : null;
+    const a = pwInput("Yeni şifre (en az 8 karakter)"), b = pwInput("Yeni şifre (tekrar)");
+    const save = el("button", { type: "button", class: "btn primary", text: "Şifreyi kaydet" });
+    save.addEventListener("click", async () => {
+      if (a.value.length < 8) return d.err("Şifre en az 8 karakter olmalı.");
+      if (a.value !== b.value) return d.err("İki şifre aynı değil.");
+      save.disabled = true;
+      try {
+        await api("POST", "/v1/me/password", { password: a.value, current: cur ? cur.value : null }, true);
+        onDone();
+      } catch (e) { d.err(e.message); save.disabled = false; }
     });
+    d.body.replaceChildren(
+      el("p", { class: "small", text: opts.text || "Bundan sonra numaran ve bu şifreyle her cihazdan girersin; SMS kodu yalnız şifreni unutursan gerekir." }),
+      ...(cur ? [cur] : []), a, b, save,
+      ...(opts.skip ? [el("button", { type: "button", class: "link-btn", text: "Sonra belirleyeceğim", onclick: onDone })] : []));
+    d.clear();
+    (cur || a).focus();
+  }
+
+  /* SMS kodu adımı. path'e {code, remember} gönderilir; sonuç onResult'a gider. */
+  function codeStep(d, r, remember, onResult, again) {
+    const code = el("input", { type: "text", inputmode: "numeric", maxlength: 6, autocomplete: "one-time-code",
+      placeholder: "6 haneli kod", "aria-label": "SMS kodu" });
+    const ok = el("button", { type: "button", class: "btn primary", text: "Doğrula" });
+    const check = async () => {
+      if (!/^\d{6}$/.test(code.value.trim())) return d.err("SMS'teki 6 haneli kodu yaz.");
+      ok.disabled = true;
+      try { onResult(await api("POST", "/v1/phone/verify", { code: code.value.trim(), remember }, true)); }
+      catch (e) { d.err(e.message); ok.disabled = false; }
+    };
+    ok.addEventListener("click", check);
+    code.addEventListener("input", () => { if (/^\d{6}$/.test(code.value.trim())) check(); });
+    d.body.replaceChildren(el("p", { class: "small", text: `${r.masked} numarasına kod gönderdim. ${Math.round(r.ttl_s / 60)} dakika geçerli.` }),
+      code, ok, again ? el("button", { type: "button", class: "link-btn", text: "Numarayı değiştir / yeni kod", onclick: again }) : null);
+    d.clear();
+    code.focus();
+    // Destekleyen tarayıcı SMS'teki kodu kendisi doldurur (WebOTP).
+    if ("OTPCredential" in window) {
+      navigator.credentials.get({ otp: { transport: ["sms"] } })
+        .then((c) => { if (c && c.code && document.body.contains(code)) { code.value = c.code; check(); } })
+        .catch(() => {});
+    }
+  }
+
+  /* Telefon doğrulaması (SMS kodu, bir kez). Doğrulanınca şifre belirlenir; true döner, vazgeçilirse false.
+   * Numara başka bir hesaba aitse o hesaba geçmek sorulur (şifremi unuttum yolu da budur). */
+  let phoneOpen = null;
+  function verifyPhone(title) {
+    if (phoneOpen) return phoneOpen;
+    const d = dialog(title || "Telefonunu doğrula", "Numaranı bir kez SMS koduyla doğrularsın, sonra şifreyle girersin. " +
+      "Numaran kimseyle paylaşılmaz; işlerin kalıcı olur ve başka cihazdan da devam edersin.");
+    phoneOpen = d.done.then((v) => { phoneOpen = null; return v; });
+    const phone = el("input", { type: "tel", maxlength: 24, placeholder: "05xx xxx xx xx", "aria-label": "Cep numaran", autocomplete: "tel" });
+    const send = el("button", { type: "button", class: "btn primary", text: "Kod gönder" });
+    const askPhone = () => { d.body.replaceChildren(phone, send); d.clear(); phone.focus(); };
+    send.addEventListener("click", async () => {
+      send.disabled = true;
+      try {
+        const r = await api("POST", "/v1/phone/start", { phone: phone.value.trim() }, true);
+        codeStep(d, r, true, (v) => {
+          if (v.status === "linked") return v.needs_password ? passwordStep(d, { skip: true }, () => d.close(true)) : d.close(true);
+          askSwitch();
+        }, askPhone);
+      } catch (e) { d.err(e.message); }
+      send.disabled = false;
+    });
+
+    function askSwitch() {
+      const carry = el("input", { type: "checkbox", checked: true });
+      const yes = el("button", { type: "button", class: "btn primary", text: "O hesaba geç", onclick: async () => {
+        yes.disabled = true;
+        try {
+          const r = await api("POST", "/v1/phone/switch", { merge: carry.checked }, true);
+          const done = () => { d.close(true); location.reload(); };  // başka hesap: ekran o hesabın işleriyle açılır
+          passwordStep(d, { skip: !r.needs_password, text: r.needs_password ? null
+            : "Şifreni unuttuysan şimdi yenisini belirleyebilirsin (15 dakika içinde, eski şifre sorulmaz)." }, done);
+        } catch (e) { d.err(e.message); yes.disabled = false; }
+      } });
+      d.body.replaceChildren(
+        el("p", { class: "small", text: "Bu numara daha önce kaydedilmiş bir hesaba ait. O hesaba geçebilirsin." }),
+        el("label", { class: "check small" }, [carry, document.createTextNode(" Bu tarayıcıda misafir olarak açtığım işleri de o hesaba taşı (başkasının cihazıysa işaretini kaldır)")]),
+        yes);
+      d.clear();
+    }
+    askPhone();
     return phoneOpen;
   }
 
-  /* Misafir: işler yalnız bu tarayıcıda durur. Telefonla kayıt kalıcı yapar. */
+  /* Giriş: numara + şifre. Başkasının cihazında "hatırla" işaretsiz kalır (oturum 1 gün, tarayıcı kapanınca biter);
+   * çıkışta bu tarayıcının önceki misafir oturumu geri gelir. İki aşamalı hesapta ardından SMS kodu sorulur. */
+  function loginDialog() {
+    const d = dialog("Giriş yap");
+    const phone = el("input", { type: "tel", maxlength: 24, placeholder: "05xx xxx xx xx", "aria-label": "Cep numaran", autocomplete: "tel" });
+    const pw = pwInput("Şifren", "current-password");
+    const keep = el("input", { type: "checkbox" });
+    const go = el("button", { type: "button", class: "btn primary", text: "Giriş yap" });
+    const ok = () => { d.close(true); location.reload(); };
+    go.addEventListener("click", async () => {
+      go.disabled = true;
+      try {
+        const r = await api("POST", "/v1/session/login", { phone: phone.value.trim(), password: pw.value, remember: keep.checked }, true);
+        if (r.status === "ok") return ok();
+        codeStep(d, r, keep.checked, (v) => (v.status === "login" ? ok() : d.err("Kod doğrulanamadı.")));
+      } catch (e) { d.err(e.message); go.disabled = false; }
+    });
+    pw.addEventListener("keydown", (e) => { if (e.key === "Enter") go.click(); });
+    d.body.replaceChildren(phone, pw,
+      el("label", { class: "check small" }, [keep, document.createTextNode(" Beni bu cihazda hatırla (kendi cihazın değilse işaretleme)")]),
+      go,
+      el("button", { type: "button", class: "link-btn", text: "Şifremi unuttum / ilk kez giriyorum: SMS koduyla gir", onclick: async () => {
+        d.close(false); if (await verifyPhone("SMS koduyla gir")) location.reload(); } }));
+    phone.focus();
+    return d.done;
+  }
+
+  async function logout() {
+    try { await api("POST", "/v1/session/logout", {}, true); } catch (_) {}
+    location.href = "/";
+  }
+
+  /* Panelim: giriş ve güvenlik (doğrulanmış hesap). */
+  function accountBox(b) {
+    const a = b.data || {};
+    const pwBtn = el("button", { type: "button", class: "btn" + (a.has_password ? "" : " primary"),
+      text: a.has_password ? "Şifreyi değiştir" : "Şifre belirle", onclick: async () => {
+        const d = dialog(a.has_password ? "Şifreyi değiştir" : "Şifre belirle");
+        passwordStep(d, { current: a.has_password }, () => d.close(true));
+        if (await d.done) loadPanel();
+      } });
+    const tf = el("button", { type: "button", class: "btn", text: a.two_factor ? "İki aşamalı girişi kapat" : "İki aşamalı girişi aç",
+      disabled: !a.has_password, onclick: async () => {
+        const d = dialog(a.two_factor ? "İki aşamalı girişi kapat" : "İki aşamalı girişi aç",
+          a.two_factor ? null : "Açıkken her girişte şifrenden sonra telefonuna SMS kodu gelir. Şifreni unutursan SMS koduyla tek başına giremezsin.");
+        const pw = pwInput("Şifren", "current-password");
+        const go = el("button", { type: "button", class: "btn primary", text: "Onayla", onclick: async () => {
+          go.disabled = true;
+          try { await api("POST", "/v1/me/two-factor", { on: !a.two_factor, password: pw.value }, true); d.close(true); }
+          catch (e) { d.err(e.message); go.disabled = false; }
+        } });
+        d.body.replaceChildren(pw, go);
+        pw.focus();
+        if (await d.done) loadPanel();
+      } });
+    return section(b.title || "Giriş ve güvenlik", [
+      el("p", { class: "small", text: a.has_password
+        ? "Numaran ve şifrenle her cihazdan girersin." + (a.two_factor ? " İki aşamalı giriş açık: şifreden sonra SMS kodu da sorulur." : "")
+        : "Henüz şifren yok. Başka bir cihazdan girebilmek için bir şifre belirle." }),
+      el("div", { class: "actions" }, [pwBtn, tf,
+        el("button", { type: "button", class: "btn", text: "Çıkış yap", onclick: logout })]),
+      deviceList(),
+    ].filter(Boolean));
+  }
+  BLOCKS_EXTRA.account = accountBox;
+
+  /* Cihazlarım: hesabın açık olduğu her cihaz; tek tek ya da hepsinden (bu cihaz hariç) çıkış. */
+  function deviceList() {
+    const box = el("div", { class: "devices" }, [el("b", { class: "small", text: "Cihazlarım" })]);
+    const when = (t) => new Date(t).toLocaleString("tr-TR", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
+    const load = async () => {
+      let r;
+      try { r = await api("GET", "/v1/me/devices"); } catch (_) { return; }
+      const list = r.devices || [];
+      box.replaceChildren(el("b", { class: "small", text: `Cihazlarım (${list.length})` }),
+        ...list.map((x) => el("div", { class: "plink" }, [
+          el("span", { class: "rhead" }, [el("span", { text: x.device + (x.current ? " · bu cihaz" : "") }),
+            el("span", { class: "muted small", text: `Son kullanım ${when(x.seen)}` + (x.remembered ? "" : " · hatırlanmıyor") })]),
+          x.current ? null : el("button", { type: "button", class: "chip esc", text: "Çıkış yap", onclick: async (ev) => {
+            ev.target.disabled = true;
+            try { await api("POST", `/v1/me/devices/${encodeURIComponent(x.id)}/logout`, {}); load(); } catch (_) { ev.target.disabled = false; }
+          } })].filter(Boolean))),
+        ...(list.length > 1 ? [el("button", { type: "button", class: "link-btn", text: "Bu cihaz dışındaki hepsinden çıkış yap", onclick: async (ev) => {
+          ev.target.disabled = true;
+          try { await api("POST", "/v1/session/logout-others", {}); load(); } catch (_) { ev.target.disabled = false; }
+        } })] : []));
+    };
+    load();
+    return box;
+  }
+
+  /* Misafir: işler yalnız bu tarayıcıda durur. Telefonla kayıt kalıcı yapar; hesabı olan giriş yapar. */
   function guestSave(g, j) {
     const n = (j.open || 0) + (j.archived || 0);
     const btn = el("button", { type: "button", class: "btn primary", text: g.available ? "Telefonla kaydet" : "Telefonla kaydet · yakında",
       disabled: !g.available, onclick: async () => { if (await verifyPhone()) loadPanel(); } });
+    const login = el("button", { type: "button", class: "btn", text: "Giriş yap", onclick: loginDialog });
     return el("div", { class: "card group warn" }, [
       el("b", { text: "Misafir olarak devam ediyorsun" }),
       el("span", { class: "small", text: (n ? `${n} işin` : "İşlerin") + ` yalnız bu tarayıcıda duruyor ve ${g.days} gün sonra silinir. ` +
         "Telefonunla kaydedersen başka cihazdan da devam edersin, ustalar da sana güvenle döner." }),
-      el("div", { class: "actions" }, [btn]),
+      el("div", { class: "actions" }, [btn, login]),
     ]);
   }
 
