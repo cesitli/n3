@@ -1492,6 +1492,21 @@
         el("button", { type: "button", class: "chip esc", text: "Arşivle", onclick: run(row, `/v1/admin/types/${t.key}`, () => ({ action: "archive" })) })]));
       return row;
     }) : [el("p", { class: "muted small", text: "Yeni tür yok." })]));
+    if (v.signals) {
+      const dims = { urgency: "Aciliyet", time: "Zaman", budget: "Bütçe", location: "Konum" };
+      const stat = { proposed: "Önerildi", active: "Açık", archived: "Kapalı" };
+      parts.push(section("Ön süzgeç sinyalleri (modelden önce, kelimeyle)", [
+        el("p", { class: "muted small", text: "Açık sinyal yalnız ipucudur: modele “şunu zaten söyledi” diye gider, karar vermez. Önerilenler açılana kadar hiçbir akışta kullanılmaz. Değişiklik en geç 5 dakikada devreye girer." }),
+        ...(v.signals.length ? v.signals.map((g) => {
+          const row = el("div", { class: "bk-sum" }, [el("span", { class: "rhead" }, [el("b", { text: `${dims[g.dimension] || g.dimension}: ${g.label}` }),
+            el("span", { class: "muted small", text: `${stat[g.status] || g.status} · ${(g.words || []).join(", ")}` })])]);
+          const b = [];
+          if (g.status !== "active") b.push(el("button", { type: "button", class: "chip", text: "Aç", onclick: run(row, `/v1/admin/signals/${g.key}`, () => ({ action: "activate" })) }));
+          if (g.status !== "archived") b.push(el("button", { type: "button", class: "chip esc", text: "Kapat", onclick: run(row, `/v1/admin/signals/${g.key}`, () => ({ action: "archive" })) }));
+          row.append(el("span", { class: "rbtns" }, b));
+          return row;
+        }) : [el("p", { class: "muted small", text: "Sinyal yok." })])]));
+    }
     if (v.log) parts.push(section("Denetim izi (değiştirilemez)", v.log.length ? [el("ul", { class: "summary" }, v.log.map((l) => el("li", {}, [
       el("span", { class: "k", text: new Date(l.created_at).toLocaleString("tr-TR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) }),
       el("span", { class: "v", text: l.label + (l.reason ? " · " + l.reason : "") + (l.mine ? " · sen" : "") })])))] : [el("p", { class: "muted small", text: "Kayıt yok." })]));

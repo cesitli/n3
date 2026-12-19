@@ -17,7 +17,7 @@ from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-from app import modules
+from app import modules, signals
 from app.agent import options, prompts
 from app.agent.journeys import CHAT_ONLY, KINDS, LOCAL_KINDS, OFFER_BOOKING, ROUTES, journey_for
 from app.agent.local_cards import LOCAL_REPLY, local_draft
@@ -525,6 +525,10 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
 
     remembered = await recall(conn, owner_id, role_edge_id)
     mctx = _model_context(None, text, None, remembered=remembered)
+    # Katman 0 (Anayasa 16.1): modelsiz Turkce kelime ipuclari; karar degil, modele ipucu ve olcum kaydi
+    found = signals.detect(text)
+    if found:
+        mctx["on_sinyaller"] = signals.for_model(found)
     mctx["roller"] = await model_safe_role_labels(conn, owner_id)
     from app.assistant import actions as assistant
 
@@ -564,7 +568,8 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
         """INSERT INTO core.intents (owner_id, role_edge_id, kind, state, phase, goal_summary, constraints, ttl_expires_at)
            VALUES (%s,%s,%s,'active','collect',%s,%s,%s) RETURNING *""",
         (owner_id, role_edge_id, kind, goal[:2000],
-         Jsonb({"facts": {}, "sensitive_flag": False, "first_message": text, "answers": [], "round": 0}),
+         Jsonb({"facts": {}, "sensitive_flag": False, "first_message": text, "answers": [], "round": 0,
+                **({"signals": signals.for_record(found)} if found else {})}),
          datetime.now(timezone.utc) + timedelta(days=s.intent_ttl_days)),
     )
     intent = await cur.fetchone()
