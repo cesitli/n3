@@ -43,7 +43,7 @@ from app.agent.match import (
 from app.agent.memory import decide as decide_memory
 from app.agent.outputs import job_outputs
 from app.agent.panel import forget, panel
-from app.agent.roles import role_edge, set_role
+from app.agent.roles import occupation_choices, role_edge, set_occupation, set_role
 from app.agent.split import consent_and_create
 from app.agent.timeline import job_timeline
 from app.cards.schema import CardAnswer, CardEnvelope
@@ -802,6 +802,35 @@ async def role_page(key: str, me: Me) -> dict:
     except FlowError as e:
         raise _flow_error(e) from e
     return {"intent_id": str(iid)}
+
+
+@router.get("/v1/roles/{key}/occupations")
+async def role_occupations(key: str, me: Me, sector: str | None = None) -> dict:
+    """Rolun meslek kolu secenekleri: rol adindan oneriler ve sektorler; ?sector= ile o sektorun meslek kollari.
+    Model cagrisi yok; yalniz resmi sozluk (027, 037)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await occupation_choices(conn, me.owner_id, key, sector)
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from e
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+
+
+class OccupationIn(_In):
+    occupation: str | None = Field(default=None, max_length=40)
+
+
+@router.post("/v1/roles/{key}/occupation")
+async def role_occupation(key: str, body: OccupationIn, me: Me) -> dict:
+    """Rolun meslek kolunu kullanici secer ya da kaldirir (occupation: null)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await set_occupation(conn, me.owner_id, key, body.occupation)
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from e
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
 
 
 # --- Panel (kullanicinin kendi verisi) -----------------------------------------

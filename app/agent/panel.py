@@ -14,7 +14,7 @@ from app.agent.flow import FlowError
 from app.agent.jobs import count_archived, list_jobs
 from app.agent.journeys import kind_label
 from app.agent.match import received
-from app.agent.roles import user_roles
+from app.agent.roles import occupation_allowed, user_roles
 from app.config import get_settings
 from app.sms import sms_enabled
 from app.workspace import memberships
@@ -68,6 +68,9 @@ async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
             "actions": sorted(acts.get(r["edge_id"], {}).values(), key=lambda x: -x["count"]),
             "page": pages.get(r["edge_id"]),
             "link_only": bool(r["sensitive"]),
+            # Meslek kolu (037): kullanici secer; Kisisel ve hassas rolde yok
+            "occupation": r["occupation"],
+            "can_occupation": occupation_allowed(r),
         }
         for r in role_rows
     ]
