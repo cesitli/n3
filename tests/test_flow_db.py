@@ -132,7 +132,9 @@ async def test_full_dilim1_flow(client):
         r = await esnaf.post(f"/q/{token}", json={"card_id": pcard["card_id"],
                                                   "answers": {"price": {"value": 1}, "when": {"value": "today"}}})
         assert r.status_code == 404
-        assert (await esnaf.get(f"/q/{token}")).status_code == 404
+        # teklif tek kullanimlik; ayni baglanti artik is sohbetini acar (038), teklif karti gelmez
+        v = (await esnaf.get(f"/q/{token}")).json()
+        assert "card" not in v and v["room"]["can_quote"] is False
 
     # 6) karsilastirma karti: dogrulanmamis etiketli
     r = await cl.get(f"/v1/intents/{intent_id}/quotes")

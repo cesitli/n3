@@ -1499,12 +1499,14 @@
     } else if (d.phase === "fulfil" && d.match) {
       // Eşleşme sonrası adımlar (035): sıradaki adım, kimin onayı bekleniyor, ustaya bağlantı
       now.append(matchPanel(d, turn && turn.link ? turn : null));
+      now.append(roomsCard(d));
       startPoll(d);
     } else if (d.planning && d.phase === "gathering") {
       $("add-form").hidden = true;
       now.append(await planGather(d));
     } else if (d.phase === "awaiting_quotes") {
       now.append(traceLine(d.quotes ? (d.quotes > 1 ? `${d.quotes} teklif geldi; birini öneriyorum` : "Bir teklif geldi") : "Teklifleri bekliyorum; gelince burada öneririm", true));
+      if (d.links) now.append(roomsCard(d));
       if (d.quotes) {
         // Vekil önerir, kullanıcı onaylar: öneri sohbetin içinde, tablo "Hepsini göster" altında
         const slot = el("div", {}, [working("Teklifleri tartıyorum…")]);
@@ -2529,6 +2531,51 @@
         ? "Sıradaki adımı " + who + " kendi bağlantısından onaylayacak. Bağlantıyı sen gönderirsin; onaylayınca burada görünür."
         : "Adımlar iki tarafın onayıyla ilerler; son adım tamamlanınca iş kapanır." }),
       list, err, acts]);
+  }
+
+  /* İş sohbeti (038): teklif istenen her kişiyle ayrı bir konuşma. Liste sohbet akışında durur, konuşma panoda
+     açılır. Kişiler birbirini görmez; numaralar gizlidir. */
+  function roomsCard(d) {
+    const id = d.intent_id;
+    const list = el("div", { class: "room-list" });
+    const box = el("div", { class: "card rooms", hidden: true }, [
+      el("h3", { text: "Konuşmalar" }),
+      el("p", { class: "sub", text: "Teklif istediğin kişilerle buradan yazışabilirsin. Numaran gizli kalır." }), list]);
+    const draw = (rs) => {
+      box.hidden = !rs.length;
+      list.replaceChildren(...rs.map((r) => el("button", { type: "button", class: "room-row" + (r.unread ? " new" : ""),
+        onclick: () => openRoom(id, r, load) }, [
+        el("span", { class: "room-av", text: (r.name || "?").slice(0, 1).toUpperCase() }),
+        el("span", { class: "room-row-t" }, [
+          el("b", { text: r.name + (r.matched ? " · devam ediyorsun" : "") }),
+          el("span", { class: "muted small", text: r.blocked ? "Konuşma kapatıldı"
+            : r.last ? (r.last.side === "requester" ? "Sen: " : "") + r.last.text
+            : r.quoted ? "Teklif verdi" : r.opened ? "Bağlantını açtı" : "Bağlantını henüz açmadı" })]),
+        r.unread ? el("span", { class: "room-badge", text: String(r.unread), "aria-label": r.unread + " yeni mesaj" }) : null,
+      ])));
+    };
+    async function load() {
+      try { draw((await api("GET", `/v1/jobs/${encodeURIComponent(id)}/rooms`)).rooms || []); }
+      catch (_) { box.hidden = true; }
+    }
+    load();
+    const t = setInterval(() => {
+      if (!box.isConnected) return clearInterval(t);
+      if (document.visibilityState === "visible" && current === id) load();
+    }, 20000);
+    return box;
+  }
+
+  function openRoom(id, r, onChange) {
+    const host = el("div", { class: "room-host" });
+    boardShow("Konuşma", "Konuşma · " + r.name, [host]);
+    boardOpen("pano");
+    N3Room.mount(host, {
+      side: "requester", counterpart: r.name,
+      base: `/v1/jobs/${encodeURIComponent(id)}/rooms/${encodeURIComponent(r.room)}`,
+      onStep: (step) => api("POST", `/v1/jobs/${encodeURIComponent(id)}/steps/${encodeURIComponent(step)}`, {}),
+      onChange: () => onChange && onChange(),
+    });
   }
 
   function matchDone(text) {
