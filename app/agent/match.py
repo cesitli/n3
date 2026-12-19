@@ -60,7 +60,7 @@ def topic(text: str) -> str:
 
 def _topic_of(r: dict) -> str:
     m = (r["constraints"] or {}).get("matrix") or {}
-    return topic(m.get("object") or "") or topic(_title(r)) or _title(r)
+    return topic(m.get("object") or "") or topic(_first(r)) or _first(r)
 
 
 _SUPPLY_KINDS = {"sell_asset", "create_listing"}
@@ -92,9 +92,38 @@ async def _intent(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dic
     return r
 
 
-def _title(r: dict) -> str:
+def _first(r: dict) -> str:
+    """Kullanicinin ilk cumlesi (maskelenmis). Yalniz konu anahtari icin; ilan basligi degildir."""
     c = r["constraints"] or {}
     return redact((c.get("first_message") or r["goal_summary"] or "").strip())[:120] or "Talep"
+
+
+def _cap(t: str) -> str:
+    return ({"i": "İ", "ı": "I"}.get(t[0]) or t[0].upper()) + t[1:] if t else t
+
+
+def listing_title(kind: str, m: dict, fallback: str) -> str:
+    """Ilan basligi isin nesnesinden ve eyleminden kurulur, kullanicinin cumlesinden degil:
+    "bisikletimi satip telefon alacagim" -> "Satılık bisiklet". Nesne yoksa cumle (son care)."""
+    obj = " ".join(str(m.get("object") or "").split())[:60]
+    if not obj:
+        return _cap(fallback)
+    a = str(m.get("action") or "").lower()
+    side = side_of(kind, a)
+    if "kiraya" in a or ("kirala" in a and side == "supply"):
+        return f"Kiralık {obj}"
+    if "kirala" in a:
+        return f"Kiralık {obj} aranıyor"
+    if side == "supply":
+        return f"Satılık {obj}" if "sat" in a or kind == "sell_asset" else _cap(obj)
+    if any(w in a for w in ("tamir", "yaptır", "yaptir", "onar", "bakım", "bakim", "montaj", "temizl", "boya", "taşı", "tasi")):
+        return f"{_cap(obj)} için usta aranıyor"
+    return f"{_cap(obj)} aranıyor"
+
+
+def _title(r: dict) -> str:
+    c = r["constraints"] or {}
+    return redact(listing_title(r["kind"], c.get("matrix") or {}, _first(r)))[:120]
 
 
 def preview(r: dict) -> dict:
