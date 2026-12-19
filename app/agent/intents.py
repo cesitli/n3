@@ -19,11 +19,11 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from app import modules
 from app.agent import options, prompts
-from app.agent.journeys import CHAT_ONLY, KINDS, LOCAL_KINDS, OFFER_BOOKING, journey_for
+from app.agent.journeys import CHAT_ONLY, KINDS, LOCAL_KINDS, OFFER_BOOKING, ROUTES, journey_for
 from app.agent.local_cards import LOCAL_REPLY, local_draft
 from app.agent.memory import place_from, recall
 from app.agent.roles import model_safe_role_labels, resolve_role
-from app.agent.split import is_multi, sensitive_category, single_pending, split_message
+from app.agent.split import create_intent, is_multi, sensitive_category, single_pending, split_message
 from app.agent.typebuild import build_type
 from app.agent.typebuild import use as use_type
 from app.cards import core_cards
@@ -101,6 +101,21 @@ class OfferOut(BaseModel):
         return out
 
 
+class AlsoOut(BaseModel):
+    """Ayni ilk cumledeki baska bir bagimsiz is (or. 'bisikletimi satip telefon alacagim' -> telefon almak)."""
+    model_config = ConfigDict(extra="ignore")
+    kind: str
+    title: Annotated[str, Field(min_length=1, max_length=60)]
+    object: Annotated[str, Field(max_length=40)] | None = None
+    action: Annotated[str, Field(max_length=30)] | None = None
+    need: Annotated[str, Field(max_length=80)] | None = None
+
+    @field_validator("title", "object", "action", "need")
+    @classmethod
+    def _plain(cls, v: str | None) -> str | None:
+        return _check_text(" ".join(v.split())) if v else v
+
+
 class TurnOut(BaseModel):
     """Modelin bir sohbet turu icin onerisi."""
     model_config = ConfigDict(extra="ignore")
@@ -118,6 +133,9 @@ class TurnOut(BaseModel):
     need: str | None = None
     offer: OfferOut | None = None
     steps: Annotated[list[dict], Field(max_length=5)] = []   # manage: modul eylemleri (cekirdek dogrular)
+    # Ilk cumlede birden cok bagimsiz is: bu tur ilk is icindir, digerleri ayri is olarak acilir
+    title: Annotated[str, Field(max_length=60)] | None = None
+    also: Annotated[list[AlsoOut], Field(max_length=3)] = []
 
     @field_validator("role", "object", "action", "need")
     @classmethod
@@ -273,6 +291,32 @@ async def _ensure_type(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, k
         c["type"] = t.key
 
 
+async def _split_off(conn: AsyncConnection, owner_id: UUID, intent: dict, turn: Turn, c: dict) -> str | None:
+    """Ilk cumledeki diger bagimsiz isleri ayri is olarak acar (model onerir, cekirdek acar).
+    Bu is yalniz kendi konusuyla kalir: basligi modelin verdigi kisa basliktir. Donus: kullaniciya bir cumle."""
+    extra = [a for a in turn.out.also if a.kind in ROUTES][:3]
+    if not extra or c.get("source_text") or c.get("split_from"):
+        return None
+    titles = []
+    for a in extra:
+        iid = await create_intent(conn, owner_id, intent.get("role_edge_id"), kind=a.kind, title=a.title,
+                                  text=redact(a.title), when=None, sensitive=False,
+                                  matrix={"object": a.object, "action": a.action, "need": a.need})
+        await conn.execute(
+            "UPDATE core.intents SET constraints = constraints || %s WHERE id = %s AND owner_id = %s",
+            (Jsonb({"split_from": str(intent["id"])}), iid, owner_id))
+        titles.append(a.title)
+    if turn.out.title:
+        c["title"] = turn.out.title
+    c["split_into"] = len(titles)
+    await conn.execute(
+        """INSERT INTO core.events (owner_id, intent_id, actor_kind, channel, direction, kind, payload)
+           VALUES (%s,%s,'agent','app','internal','message_split',%s)""",
+        (owner_id, intent["id"], Jsonb({"created": len(titles), "from": "converse"})))
+    return ("“" + "”, “".join(titles) + "” için ayrı " + ("bir iş" if len(titles) == 1 else "işler")
+            + " açtım; sol listede.")
+
+
 async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None, intent: dict,
                   turn: Turn | None, *, allow_confirm: bool = True) -> ChatResult:
     s = get_settings()
@@ -293,6 +337,9 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
     rounds = int(c.get("round", 0))
     if turn is not None and rounds == 0 and may_send(c):
         m = {k: getattr(turn.out, k) for k in ("object", "action", "need") if getattr(turn.out, k)}
+        split_off = await _split_off(conn, owner_id, intent, turn, c)
+        if split_off:
+            turn.out.reply = (turn.out.reply.rstrip() + " " + split_off)[:400]
         if m:
             c["matrix"] = {**c.get("matrix", {}), **m}
             await _ensure_type(conn, owner_id, intent_id, kind, c, goal)

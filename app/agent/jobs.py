@@ -151,7 +151,7 @@ def _known(constraints: dict) -> list[dict]:
 
 def job_title(constraints: dict, goal_summary: str) -> str:
     """Kullaniciya gorunen baslik: kullanicinin kendi cumlesi (maskelenmis), modelin ic ozeti degil."""
-    t = " ".join(str(constraints.get("first_message") or goal_summary or "").split())
+    t = " ".join(str(constraints.get("title") or constraints.get("first_message") or goal_summary or "").split())
     if len(t) > 60:
         t = t[:59].rsplit(" ", 1)[0] + "…"
     if not t:
