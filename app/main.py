@@ -7,7 +7,7 @@ from fastapi import FastAPI
 
 import app.tools.booking  # noqa: F401  (randevu araclari)
 import app.tools.dilim1  # noqa: F401  (araclari kayda alir)
-from app import catalog, signals
+from app import actions, catalog, signals
 from app.api.routes import router
 from app.db.pool import anon_tx, close_pool, open_pool
 from app.llm.client import get_provider
@@ -31,6 +31,12 @@ async def _load_catalog() -> None:
         _log.info("katalog: %s (%d tür, %d işletme türü)", c.source, len(c.types), len(c.business))
     except Exception:  # noqa: BLE001  katalog okunamazsa son kopya (ya da tohum) ile devam
         _log.exception("katalog yuklenemedi")
+    try:
+        async with anon_tx() as conn:
+            a = await actions.refresh(conn)
+        _log.info("islem sozlugu: %s (%d islem, %d talep yolu)", a.source, len(a.items), len(actions.routes()))
+    except Exception:  # noqa: BLE001  okunamazsa onceki kopya (ya da tohum) ile devam
+        _log.exception("islem sozlugu yuklenemedi")
     try:
         async with anon_tx() as conn:
             n = await signals.refresh(conn)

@@ -24,7 +24,8 @@ ACTIONS = {"report.remove": "Kaldırıldı", "report.dismiss": "Şikayet yerinde
            "request.open": "Dört göz isteği açıldı", "request.execute": "Dört göz: onaylandı ve uygulandı",
            "request.reject": "Dört göz: reddedildi", "type.share": "Tür ortak listeye alındı",
            "type.archive": "Tür arşivlendi",
-           "signal.activate": "Ön süzgeç sinyali açıldı", "signal.archive": "Ön süzgeç sinyali kapatıldı", "admin.grant": "Yönetici eklendi", "admin.revoke": "Yönetici çıkarıldı"}
+           "signal.activate": "Ön süzgeç sinyali açıldı", "signal.archive": "Ön süzgeç sinyali kapatıldı",
+           "action.activate": "İşlem açıldı", "action.archive": "İşlem kapatıldı", "admin.grant": "Yönetici eklendi", "admin.revoke": "Yönetici çıkarıldı"}
 
 
 class _Reason(BaseModel):
@@ -68,6 +69,11 @@ class TypeIn(_Reason):
 
 
 class SignalIn(_Reason):
+    action: Literal["activate", "archive"]
+    reason: Annotated[str | None, Field(max_length=300)] = None
+
+
+class ActionIn(_Reason):
     action: Literal["activate", "archive"]
     reason: Annotated[str | None, Field(max_length=300)] = None
 
@@ -169,6 +175,12 @@ async def overview(conn: AsyncConnection) -> dict:
         except FlowError as e:   # 026 kurulmamis
             if e.status != 503:
                 raise
+        try:
+            out["actions"] = [{**x, "supporters": int(x["supporters"]), "updated_at": x["updated_at"].isoformat()}
+                              for x in await _q(conn, "SELECT * FROM core.admin_actions()")]
+        except FlowError as e:   # 031 kurulmamis
+            if e.status != 503:
+                raise
     if "owner" in rs:
         out["log"] = [{**x, "label": ACTIONS.get(x["action"], x["action"]), "created_at": x["created_at"].isoformat()}
                       for x in await _q(conn, "SELECT * FROM core.admin_log_tail(30)")]
@@ -192,6 +204,12 @@ async def approve(conn: AsyncConnection, request_id: UUID, accept: bool) -> dict
 
 async def type_decide(conn: AsyncConnection, key: str, body: TypeIn) -> dict:
     await _q(conn, "SELECT core.admin_type_decide(%s, %s, %s)", (key, body.action, body.reason))
+    return {"ok": True}
+
+
+async def action_decide(conn: AsyncConnection, key: str, body: ActionIn) -> dict:
+    """Islem sozlugu (031): islemi ac ya da kapat; uygulama en gec katalog yenilemesinde alir."""
+    await _q(conn, "SELECT core.admin_action_decide(%s, %s, %s)", (key, body.action, body.reason))
     return {"ok": True}
 
 

@@ -182,7 +182,8 @@ async def outcome_card(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID
         "SELECT count(*) AS n FROM core.events WHERE owner_id = %s AND intent_id = %s AND kind = 'quote_submitted'",
         (owner_id, intent_id))
     has_quotes = (await cur.fetchone())["n"] > 0
-    card = outcomes.outcome_card(intent_id, "personal", await outcomes.outcome_types(conn), has_quotes=has_quotes)
+    card = outcomes.outcome_card(intent_id, "personal", await outcomes.outcome_types(conn, intent["kind"]),
+                                  has_quotes=has_quotes)
     ctx = ToolContext(conn=conn, owner_id=owner_id, role_edge_id=role_edge_id, intent_id=intent_id, actor="user")
     await run_tool(ctx, "render_card", {"card": card})
     await conn.execute(

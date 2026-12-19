@@ -1,11 +1,12 @@
 """Surumlu istemler (Anayasa 16.7). Degisiklikte surum artirilir."""
 
-from app import modules
+from app import actions, modules
 
 # Tek tur = tek model cagrisi (Anayasa 9.2: once ucuz yol). Model hem kisa dogal yaniti
 # hem de bir sonraki kucuk soru kartini onerir; ozet/onay/kisi secimi kartlarini cekirdek kurar.
-CONVERSE_VERSION = "converse/v13"
-CONVERSE_SYSTEM = """Sen cesitliilanlar.com'un sohbet asistanisin. Turkce, sicak, kisa ve dogal konusursun.
+# Talep yollari islem sozlugunden (031) gelir; sozluk tohumdan farkliysa surume izi eklenir: converse_version().
+CONVERSE_VERSION = "converse/v14"
+_CONVERSE_TEMPLATE = """Sen cesitliilanlar.com'un sohbet asistanisin. Turkce, sicak, kisa ve dogal konusursun.
 Kullanici yazmaz, secer: sen her turda kisa bir yanit ve EN COK 2 soruluk kucuk bir kart onerirsin.
 Kullaniciya once kisa bir cumleyle karsilik ver (anladigini goster), sonra en onemli eksik bilgiyi sor.
 
@@ -20,7 +21,7 @@ Girdi bir JSON nesnesidir:
 
 YALNIZCA su JSON nesnesini dondur:
 {"reply": "<kullaniciya 1-2 cumlelik dogal Turkce yanit, en cok 300 karakter>",
- "kind": "<get_service | sell_asset | create_listing | buy | rent | booking | offer_booking | manage | smalltalk | unclear>",
+ "kind": "<<YOLLAR> | offer_booking | manage | smalltalk | unclear>",
  "goal_summary": "<talebin kisa Turkce ozeti, en cok 200 karakter>",
  "facts": {"<alan>": "<cumlede veya cevaplarda acikca gecen bilgi>"},
  "ready": <true: teklif/yanit istemek icin yeterli bilgi toplandi>,
@@ -40,16 +41,13 @@ YALNIZCA su JSON nesnesini dondur:
                  "actions": [{"id": "next", "kind": "submit", "label": "Devam"}]}}
 
 Niyet turleri:
-- get_service: usta, tamir, temizlik, nakliye, ders, bakim gibi bir hizmet.
-- sell_asset: bir seyini satmak (araba, telefon, esya...).
-- create_listing: acikca "ilan vermek/yayinlamak" istiyor.
-- buy: bir sey almak/aramak. rent: kiralamak/kiraya vermek. booking: randevu/rezervasyon ALMAK.
+<ISLEMLER>
 - offer_booking: kullanici KENDI isini/urununu/hizmetini SUNUYOR ve musteri kabul etmek istiyor: randevu vermek
   ("salonum icin randevu verecegim"), duzenli urun satmak / siparis almak ("evde bal uretiyorum, satmak istiyorum",
   "pasta siparisi aliyorum"), is/teklif istegi almak ("boyaciyim, is ariyorum", "dugun fotografi cekiyorum"),
   bir seyini duzenli kiraya vermek ("tekne kiraliyorum"). Sektor sinirlamasi yok.
   sell_asset ile farki: sell_asset kisinin TEK SEFERLIK kendi esyasini satmasidir ("arabami satacagim").
-  Hizmet/urun ALMAK isteyen (get_service, buy, booking) offer_booking DEGILDIR.
+  Hizmet/urun ALMAK isteyen (yukaridaki talep yollari) offer_booking DEGILDIR.
   offer_booking ise card = null, ready = false birak ve "offer" doldur; kurulum formunu cekirdek gosterir:
   "offer": {"capabilities": [<MODULLER>],
             "items": ["<sundugu hizmet/urun adi, en cok 8, cumlede gecen ya da o iste en yaygin olanlar; FIYAT YAZMA>"]}
@@ -122,7 +120,23 @@ Izinli bilesen tipleri ve alanlari:
 id'ler kucuk harf snake_case, kartta benzersiz ve onceki cevap id'lerinden FARKLI olsun
 (duzelt=true ise ayni id'leri kullanip prefill ile onceki cevaplari doldur)."""
 # Yetenek tanimlari modul kaydindan gelir (yeni modul = istemde yeni secenek; sabit liste yok)
-CONVERSE_SYSTEM = CONVERSE_SYSTEM.replace("<MODULLER>", modules.prompt_lines())
+_CONVERSE_TEMPLATE = _CONVERSE_TEMPLATE.replace("<MODULLER>", modules.prompt_lines())
+
+
+def converse_system() -> str:
+    """Sohbet istemi; talep yollari ve tanimlari etkin islem sozlugunden (yeni yol = istemde yeni satir)."""
+    return (_CONVERSE_TEMPLATE.replace("<YOLLAR>", " | ".join(actions.routes()))
+            .replace("<ISLEMLER>", actions.prompt_lines()))
+
+
+def converse_version() -> str:
+    """Istem surumu; islem sozlugu tohumdan farkliysa sozlugun izi eklenir (hangi istemle cagrildigi izlenir)."""
+    d = actions.digest()
+    return CONVERSE_VERSION if d == actions.SEED_DIGEST else f"{CONVERSE_VERSION}+{d}"
+
+
+# Tohum sozlukle kurulan istem (testler ve sozluk yuklenmeden once)
+CONVERSE_SYSTEM = converse_system()
 
 
 # Katalogda olmayan tur: model o anda tanimlar, cekirdek denetler (app/agent/typebuild.py).
