@@ -22,6 +22,7 @@ CTX = {
         "l1": {"kind": "link", "name": "Ali Usta", "status": "Yanıt bekleniyor", "tone": "wait"},
         "s1": {"kind": "suggestion", "name": "Kombi servisi", "status": "Sunuyor", "href": "/is/abc", "fit": True},
     },
+    "onerim": "q1",
     "kendi_kaydi": None,
 }
 
@@ -35,6 +36,16 @@ def test_model_cannot_invent_prices():
     assert s["stage"]["blocks"][1]["items"][0]["value"] == "teklif bekleniyor"
 
 
+def test_recommendation_is_core_not_model():
+    # model q2'yi one cikarmak istese de "Önerim" cekirdegin onerisidir (q1)
+    s = finalize({"layout": "side", "stage": {"title": "X", "blocks": [
+        {"type": "compare", "refs": ["q1", "q2"], "highlight": "q2"}]}}, CTX, by="model")
+    assert s["stage"]["blocks"][0]["highlight"] == "q1"
+    s = finalize(rules_screen(CTX), CTX, by="rules")
+    comp = next(b for b in s["stage"]["blocks"] if b["type"] == "compare")
+    assert comp["highlight"] == "q1"
+
+
 def test_people_and_quotes_come_from_data_only():
     s = finalize({"layout": "side", "stage": {"title": "X", "blocks": [
         {"type": "compare", "refs": ["q1", "q9"], "highlight": "q9"},            # q9 yok
@@ -42,7 +53,7 @@ def test_people_and_quotes_come_from_data_only():
         {"type": "people", "refs": ["s7"]}]}}, CTX, by="model")                  # tamamen uydurma: duser
     comp, people = s["stage"]["blocks"]
     assert [r["name"] for r in comp["rows"]] == ["Ahmet Usta"] and comp["rows"][0]["amount"] == "1.500 ₺"
-    assert "highlight" not in comp or comp["highlight"] is None
+    assert comp["highlight"] == "q1"   # modelin q9 isareti yok sayilir; oneri cekirdekten
     assert [p["name"] for p in people["items"]] == ["Kombi servisi"] and people["items"][0]["href"] == "/is/abc"
     assert len(s["stage"]["blocks"]) == 2
 
