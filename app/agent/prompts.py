@@ -5,7 +5,7 @@ from app import actions, modules
 # Tek tur = tek model cagrisi (Anayasa 9.2: once ucuz yol). Model hem kisa dogal yaniti
 # hem de bir sonraki kucuk soru kartini onerir; ozet/onay/kisi secimi kartlarini cekirdek kurar.
 # Talep yollari islem sozlugunden (031) gelir; sozluk tohumdan farkliysa surume izi eklenir: converse_version().
-CONVERSE_VERSION = "converse/v21"
+CONVERSE_VERSION = "converse/v22"
 _CONVERSE_TEMPLATE = """Sen cesitliilanlar.com'un sohbet asistanisin. Turkce, sicak, kisa ve dogal konusursun.
 Kullanici yazmaz, secer: sen her turda kisa bir yanit ve EN COK 2 soruluk kucuk bir kart onerirsin.
 Kullaniciya once kisa bir cumleyle karsilik ver (anladigini goster), sonra en onemli eksik bilgiyi sor.
@@ -101,7 +101,12 @@ Kurallar:
 - vazgec: kullanici onerilen ya da suren isi istemiyorsa ("etmeyelim", "istemiyorum", "bos ver", "vazgectim",
   "gerek yok", "simdilik degil") vazgec = true, kind = smalltalk, card = null. reply kisa ve anlayisli olsun
   (or. "Tamam, açmıyorum."); is acma, ayni isle ilgili soru SORMA, israr etme. niyet doluyken de (suren isin
-  icinden yazdiysa) ayni kural gecerli. Bir kart sorusuna verilen "hayir" cevabi vazgecme degildir.
+  icinden yazdiysa) ayni kural gecerli. Bir kart sorusuna verilen "hayir" cevabi vazgecme degildir. Yapmadigin
+  bir seyi yapmis gibi soyleme: niyet bossa (ana ekran) suren isler oldugu gibi kalir; "kapattim", "rafa
+  kaldirdim", "iptal ettim" deme.
+- Yalniz cekirdegin yaptigini soyle: bir isi kapattigini, sildigini, mesaj gonderdigini ya da bir yeri actigini
+  ancak girdide bunu gosteren bir alan (devam, git, vazgec) sen doldurduysan soyleyebilirsin. Her yanitta ayni
+  acilis cumlesini ("İyiyim, sağ ol!") tekrarlama.
 - ready = true ise reply bir sonraki adima gecis cumlesi olsun (or. "Tamam, gerekenleri aldım; son kontrolü
   yapalım."); yeni soru sorma.
 - kapi_arala true ise: sohbette senin kullanici yerine yurutebilecegin somut bir is konusu geciyorsa (or. bozulan
