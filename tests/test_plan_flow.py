@@ -231,18 +231,43 @@ async def test_plan_flow_poll_and_finalize_without_quotes(client):  # noqa: F811
 @pytest.mark.skipif(not ADMIN, reason="N3_TEST_ADMIN_URL tanimli degil")
 async def test_greeting_and_chitchat_open_no_job(client):  # noqa: F811
     cl = await _guest(client)
-    r = (await cl.post("/v1/chat", json={"message": "Merhaba"})).json()
-    assert r["intent_id"] is None and r["card"] is None and r["reply"] == intents.GREETING_REPLY
-    r = (await cl.post("/v1/chat", json={"message": "Naber, arabam bozuldu"})).json()
+    # onceki (ekranda artik gorunmeyen) selamlar kapi aralamayi tetiklemez: sayi ekrandaki sohbetten gelir
+    for _ in range(3):
+        r = (await cl.post("/v1/chat", json={"message": "Merhaba"})).json()
+        assert r["intent_id"] is None and r["card"] is None and intents.CHAT_DOOR not in r["reply"]
+    assert "Hoş geldin" in r["reply"] and len(r["suggestions"]) >= 2
+    assert "Plan yapmak" in r["suggestions"]          # oneriler islem sozlugunden, sabit ornek yok
+    r = (await cl.post("/v1/chat", json={"message": "Naber, arabam bozuldu", "talk": 1})).json()
     assert r["intent_id"] is None and r["card"] is None and intents.CHAT_DOOR not in r["reply"]
-    r = (await cl.post("/v1/chat", json={"message": "Sadece sohbet ediyorum"})).json()
+    r = (await cl.post("/v1/chat", json={"message": "Sadece sohbet ediyorum", "talk": 2})).json()
     assert r["intent_id"] is None and intents.CHAT_DOOR in r["reply"] and r["suggestions"] == intents.CHAT_DOOR_SUGGESTIONS
     assert (await cl.get("/v1/jobs")).json()["jobs"] == []
     # 2. kademe: niyet onceki sohbetle dogdu, is arka planda acilir; baslik "Evet..." degil
-    r = (await cl.post("/v1/chat", json={"message": "Evet, bir iş açalım"})).json()
+    r = (await cl.post("/v1/chat", json={"message": "Evet, bir iş açalım", "talk": 3})).json()
     assert r["intent_id"] and r["card"]
     jobs_ = (await cl.get("/v1/jobs")).json()["jobs"]
     assert len(jobs_) == 1 and not jobs_[0]["title"].startswith("Evet")
+    # bekleyen is varken selam ona deginir ve isi oneri olarak sunar
+    r = (await cl.post("/v1/chat", json={"message": "Selam"})).json()
+    assert r["reply"].startswith("Selam!") and "işin seni bekliyor" in r["reply"]
+    assert r["suggestions"][0] == jobs_[0]["title"]
+
+
+def test_greeting_is_built_from_records_not_fixed_text():
+    from datetime import datetime
+
+    from app.agent import chitchat
+
+    morning = datetime(2026, 12, 19, 5, 30, tzinfo=chitchat.TZ).replace(hour=8)
+    assert chitchat.hello("merhaba", morning) == "Günaydın" and chitchat.hello("iyi akşamlar", morning) == "İyi akşamlar"
+    assert chitchat.greeting("merhaba", [], [], now=morning).startswith("Günaydın! Hoş geldin.")
+    jobs = [{"title": "Kombi tamiri", "phase": "confirm", "has_card": True, "quotes": 0}]
+    assert "“Kombi tamiri” işin seni bekliyor" in chitchat.greeting("selam", jobs, [], now=morning)
+    assert "2 teklif" in chitchat.greeting("selam", [{**jobs[0], "quotes": 2}], [], now=morning)
+    c = chitchat.chips(jobs, set(), ["plan_event"])
+    assert c[0] == "Kombi tamiri" and c[1] == "Plan yapmak" and len(c) == 4
+    own = chitchat.chips([], {"booking"}, [])
+    assert "Bekleyen randevularım" in own
 
 
 @pytest.mark.skipif(not ADMIN, reason="N3_TEST_ADMIN_URL tanimli degil")
