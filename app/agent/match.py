@@ -17,7 +17,7 @@ from uuid import UUID
 from psycopg import AsyncConnection, errors
 from psycopg.types.json import Jsonb
 
-from app import seo
+from app import actions, seo
 from app.agent.flow import FlowError
 from app.agent.roles import display
 from app.config import get_settings
@@ -64,14 +64,13 @@ def _topic_of(r: dict) -> str:
     return topic(m.get("object") or "") or topic(_first(r)) or _first(r)
 
 
-_SUPPLY_KINDS = {"sell_asset", "create_listing"}
 _SUPPLY_WORDS = ("sat", "kiraya ver", "kiralık", "sunuyor", "veriyor", "hizmet ver")
 
 
 def side_of(kind: str, action: str | None = None) -> str:
     """Kayit arz mi talep mi: satan/sunan 'supply', arayan/alan 'demand'."""
     a = (action or "").lower()
-    if kind in _SUPPLY_KINDS or any(w in a for w in _SUPPLY_WORDS):
+    if actions.is_listing(kind) or any(w in a for w in _SUPPLY_WORDS):
         return "supply"
     return "demand"
 

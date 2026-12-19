@@ -15,9 +15,9 @@ from urllib.parse import quote
 from uuid import UUID
 
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
-from app.agent.journeys import ROUTES, journey_for
+from app.agent.journeys import journey_for, routes
 from app.cards import core_cards
 from app.cards.schema import CardEnvelope
 from app.config import get_settings
@@ -319,11 +319,21 @@ async def create_quote_request(ctx: ToolContext, a: CreateQuoteRequestIn) -> UUI
                         {"share_fields": [f.model_dump() for f in a.share_fields]})
 
 
+def _route(v: str) -> str:
+    """Yol, etkin islem sozlugunden (031); sabit liste yok."""
+    if v not in routes():
+        raise ValueError("bilinmeyen yol")
+    return v
+
+
+Route = Annotated[str, AfterValidator(_route)]
+
+
 class MagicLinkIn(_In):
     provider_node_id: UUID
     quote_request_id: UUID
     shared_text: Annotated[str, Field(max_length=280)]
-    route: Literal[ROUTES] = "get_service"  # type: ignore[valid-type]
+    route: Route = "get_service"
 
 
 @register("generate_magic_link", Level.L2, MagicLinkIn, "tek kullanimlik, sureli, niyete kapsamli baglanti")
@@ -348,7 +358,7 @@ class WaLinkIn(_In):
     phone_e164: str = Field(pattern=r"^\+905\d{9}$")
     name: Annotated[str, Field(max_length=80)]
     link: str
-    route: Literal[ROUTES] = "get_service"  # type: ignore[valid-type]
+    route: Route = "get_service"
 
 
 @register("build_wa_link", Level.L2, WaLinkIn, "wa.me baglantisi; gonderen kullanicinin kendisidir (L3 kullanici eylemi)")

@@ -58,7 +58,7 @@ def test_bad_rows_are_skipped():
 
 def test_inactive_by_default_and_prompt():
     assert signals.load([]) == () and signals.detect("acil") == {}
-    assert "on_sinyaller" in prompts.CONVERSE_SYSTEM and prompts.CONVERSE_VERSION == "converse/v13"
+    assert "on_sinyaller" in prompts.CONVERSE_SYSTEM and prompts.CONVERSE_VERSION == "converse/v14"
 
 
 # ---------------------------------------------------------------------------

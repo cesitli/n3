@@ -1,0 +1,300 @@
+-- =============================================================================
+-- 031 — İşlem sözlüğü (action_schema v1): çekirdek denklemin "n İşlem" çarpanı veride.
+--
+-- Bugüne kadar hangi işlemlerin olduğu (hizmet almak, satmak, randevu almak ...) koddaki listelerdeydi
+-- (journeys.ROUTES, LOCAL_KINDS, SERVICE_ROUTES, SUPPLY_ROUTES ...). Bu migration onları veriye taşır
+-- (Anayasa 1.2): sahipsiz `action` düğümleri. Kod yalnız üç ilkeli ve var olan akışları bilir; bir işlem
+-- bu ilkeller ve akışlarla anlatılan bir JSON kaydıdır. Yeni işlem kod değişikliği istemez.
+--
+--   attributes = {
+--     label        kullanıcıya görünen ad
+--     side         demand (arayan/alan) | supply (satan/sunan)
+--     entry        ["chat"] | ["page"] | ["chat","page"]  sohbetten mi, işletme sayfasından mı açılır
+--     flow         sohbet akışı (entry chat ise zorunlu): quote | listing | page_setup
+--     local, typed il + ilçe zorunlu mu; işe katalog türü bağlanır mı
+--     counterpart  karşı tarafın adı ("ustalardan"); plan cümlesinde kullanılır
+--     hint         modele giden tek satırlık tanım (flow quote/listing ise zorunlu)
+--     steps        [{id, primitive, dimension?, confirm?, label?}]
+--                  primitive: hold (bir kaynağın kapasitesini tutar; dimension slot | day_range | quantity | usage)
+--                             advance (durum ilerler; confirm self | counterpart | both | none)
+--                             ledger (yalnız eklenen deftere yazar; bu adım varsa risk normal olamaz)
+--     outcomes     030 sonuç sözlüğünden bu işte seçilebilenler (iptal türündeki sonuçlar her işte geçerli)
+--     requirements 029 gereksinim setleri; actors person | business | semi_institution | institution | ai
+--     risk         normal | money | legal | health;  order  sıralama
+--   }
+--
+-- Açılış kuralı (19 Aralık 2026 kararı):
+--   - Para, hukuk ve sağlık (risk <> normal) her zaman katalog yöneticisinin onayıyla açılır.
+--   - Diğerleri kanıt eşiğiyle açılır: model yeni bir işlem önerir (core.action_propose), kayıt
+--     'proposed' + 'private' durur ve uygulama görmez; 5 farklı kullanıcı aynı işleme ihtiyaç duyunca
+--     çekirdek açar. Önerilen işlem yalnız sohbetten açılır ve var olan bir akışı (quote | listing) kullanır.
+--   - Yönetici her işlemi açabilir ya da kapatabilir (core.admin_action_decide); her karar denetim izinde.
+--
+-- Sonuç bekçisi: bir iş, işleminin `outcomes` listesinde olmayan bir sonuçla kapatılamaz (tetikleyici).
+--
+-- Çalıştırma (depo klasöründen, 030'dan sonra; tekrar çalıştırılabilir):
+--   sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/031_actions.sql
+-- =============================================================================
+\set ON_ERROR_STOP on
+\set actions `cat db/seed/actions.json`
+BEGIN;
+SET ROLE n3_admin;
+SET search_path = core, extensions, pg_catalog;
+
+-- İşlem kaydının biçimi (tohum, öneri ve yönetici kararı aynı kurala bakar).
+CREATE OR REPLACE FUNCTION core.action_check(p_key text, p_attrs jsonb) RETURNS void
+LANGUAGE plpgsql IMMUTABLE SET search_path = core, extensions, pg_catalog AS $$
+DECLARE
+  v_bad   text;
+  v_entry jsonb := p_attrs -> 'entry';
+  v_flow  text  := p_attrs ->> 'flow';
+  v_steps jsonb := p_attrs -> 'steps';
+  v_s     jsonb;
+  v_ids   text[] := '{}';
+  v_led   boolean := false;
+BEGIN
+  IF coalesce(p_key, '') !~ '^[a-z][a-z0-9_]{1,39}$' THEN
+    RAISE EXCEPTION 'islem: anahtar a-z0-9_ olmali: %', p_key USING ERRCODE = '22023';
+  END IF;
+  IF jsonb_typeof(p_attrs) IS DISTINCT FROM 'object' OR pg_column_size(p_attrs) > 16384
+     OR core.has_hidden_chars(p_attrs::text) THEN
+    RAISE EXCEPTION 'islem: nitelikler gecersiz' USING ERRCODE = '22023';
+  END IF;
+  SELECT string_agg(k, ', ') INTO v_bad FROM jsonb_object_keys(p_attrs) k
+   WHERE k NOT IN ('label', 'side', 'entry', 'flow', 'local', 'typed', 'counterpart', 'hint', 'steps',
+                   'outcomes', 'requirements', 'actors', 'risk', 'order');
+  IF v_bad IS NOT NULL THEN
+    RAISE EXCEPTION 'islem: bilinmeyen alan: %', v_bad USING ERRCODE = '22023';
+  END IF;
+  v_bad := CASE
+    WHEN length(btrim(coalesce(p_attrs ->> 'label', ''))) NOT BETWEEN 1 AND 60 THEN 'label'
+    WHEN coalesce(p_attrs ->> 'side', '') NOT IN ('demand', 'supply') THEN 'side'
+    WHEN jsonb_typeof(v_entry) IS DISTINCT FROM 'array' OR jsonb_array_length(v_entry) NOT BETWEEN 1 AND 2
+         OR EXISTS (SELECT 1 FROM jsonb_array_elements(v_entry) e WHERE e NOT IN ('"chat"', '"page"'))
+         OR (SELECT count(DISTINCT e) FROM jsonb_array_elements(v_entry) e) <> jsonb_array_length(v_entry) THEN 'entry'
+    WHEN (v_entry ? 'chat') AND coalesce(v_flow, '') NOT IN ('quote', 'listing', 'page_setup') THEN 'flow'
+    WHEN NOT (v_entry ? 'chat') AND p_attrs ? 'flow' THEN 'flow (yalniz sohbetten acilan islemde)'
+    WHEN v_flow IN ('quote', 'listing') AND length(btrim(coalesce(p_attrs ->> 'hint', ''))) NOT BETWEEN 3 AND 300 THEN 'hint'
+    -- hint modelin istemine girer: tek satir, yalniz harf, rakam ve sade noktalama (talimat sokulamasin diye dar)
+    WHEN p_attrs ? 'hint' AND (jsonb_typeof(p_attrs -> 'hint') IS DISTINCT FROM 'string'
+                              OR length(p_attrs ->> 'hint') > 300
+                              OR (p_attrs ->> 'hint') ~ '[^[:alnum:] ,.;:/()''"!?+-]') THEN 'hint'
+    WHEN p_attrs ? 'local' AND jsonb_typeof(p_attrs -> 'local') IS DISTINCT FROM 'boolean' THEN 'local'
+    WHEN p_attrs ? 'typed' AND jsonb_typeof(p_attrs -> 'typed') IS DISTINCT FROM 'boolean' THEN 'typed'
+    WHEN p_attrs ? 'counterpart' AND (jsonb_typeof(p_attrs -> 'counterpart') IS DISTINCT FROM 'string'
+                                     OR length(btrim(p_attrs ->> 'counterpart')) NOT BETWEEN 2 AND 40) THEN 'counterpart'
+    WHEN coalesce(p_attrs ->> 'risk', '') NOT IN ('normal', 'money', 'legal', 'health') THEN 'risk'
+    WHEN p_attrs ? 'order' AND jsonb_typeof(p_attrs -> 'order') IS DISTINCT FROM 'number' THEN 'order'
+    WHEN p_attrs ? 'outcomes' AND (jsonb_typeof(p_attrs -> 'outcomes') IS DISTINCT FROM 'array'
+         OR jsonb_array_length(p_attrs -> 'outcomes') NOT BETWEEN 1 AND 12
+         OR EXISTS (SELECT 1 FROM jsonb_array_elements(p_attrs -> 'outcomes') o
+                     WHERE jsonb_typeof(o) IS DISTINCT FROM 'string' OR (o #>> '{}') !~ '^[a-z][a-z0-9_]{1,39}$')) THEN 'outcomes'
+    WHEN p_attrs ? 'requirements' AND (jsonb_typeof(p_attrs -> 'requirements') IS DISTINCT FROM 'array'
+         OR jsonb_array_length(p_attrs -> 'requirements') NOT BETWEEN 1 AND 12
+         OR EXISTS (SELECT 1 FROM jsonb_array_elements(p_attrs -> 'requirements') o
+                     WHERE jsonb_typeof(o) IS DISTINCT FROM 'string' OR (o #>> '{}') !~ '^[a-z][a-z0-9_]{1,39}$')) THEN 'requirements'
+    WHEN p_attrs ? 'actors' AND (jsonb_typeof(p_attrs -> 'actors') IS DISTINCT FROM 'array'
+         OR jsonb_array_length(p_attrs -> 'actors') NOT BETWEEN 1 AND 5
+         OR EXISTS (SELECT 1 FROM jsonb_array_elements(p_attrs -> 'actors') o
+                     WHERE o NOT IN ('"person"', '"business"', '"semi_institution"', '"institution"', '"ai"'))) THEN 'actors'
+    WHEN jsonb_typeof(v_steps) IS DISTINCT FROM 'array' OR jsonb_array_length(v_steps) NOT BETWEEN 1 AND 12 THEN 'steps'
+    ELSE NULL END;
+  IF v_bad IS NOT NULL THEN
+    RAISE EXCEPTION 'islem: % gecersiz (%)', v_bad, p_key USING ERRCODE = '22023';
+  END IF;
+  FOR v_s IN SELECT s FROM jsonb_array_elements(v_steps) s LOOP
+    -- not: IF kosulunun icinde CASE ... THEN kullanilamaz (plpgsql ilk THEN'de keser); once ayri hesaplanir.
+    IF jsonb_typeof(v_s) IS DISTINCT FROM 'object' THEN
+      RAISE EXCEPTION 'islem: adim nesne olmali (%)', p_key USING ERRCODE = '22023';
+    END IF;
+    v_bad := CASE WHEN v_s ->> 'primitive' = 'hold'
+                       AND (coalesce(v_s ->> 'dimension', '') NOT IN ('slot', 'day_range', 'quantity', 'usage') OR v_s ? 'confirm') THEN 'hold'
+                  WHEN v_s ->> 'primitive' = 'advance'
+                       AND (coalesce(v_s ->> 'confirm', '') NOT IN ('self', 'counterpart', 'both', 'none') OR v_s ? 'dimension') THEN 'advance'
+                  WHEN v_s ->> 'primitive' = 'ledger' AND (v_s ? 'dimension' OR v_s ? 'confirm') THEN 'ledger'
+                  WHEN coalesce(v_s ->> 'primitive', '') NOT IN ('hold', 'advance', 'ledger') THEN 'primitive'
+                  ELSE NULL END;
+    IF v_bad IS NOT NULL
+       OR EXISTS (SELECT 1 FROM jsonb_object_keys(v_s) k WHERE k NOT IN ('id', 'primitive', 'dimension', 'confirm', 'label'))
+       OR coalesce(v_s ->> 'id', '') !~ '^[a-z][a-z0-9_]{1,29}$' OR (v_s ->> 'id') = ANY (v_ids)
+       OR (v_s ? 'label' AND length(btrim(coalesce(v_s ->> 'label', ''))) NOT BETWEEN 1 AND 60) THEN
+      RAISE EXCEPTION 'islem: adim gecersiz (%): %', p_key, v_s USING ERRCODE = '22023';
+    END IF;
+    v_ids := v_ids || (v_s ->> 'id');
+    v_led := v_led OR (v_s ->> 'primitive') = 'ledger';
+  END LOOP;
+  IF v_led AND p_attrs ->> 'risk' = 'normal' THEN
+    RAISE EXCEPTION 'islem: deftere yazan islem normal riskli olamaz (%)', p_key USING ERRCODE = '22023';
+  END IF;
+END $$;
+
+-- Başvurular gerçekten var mı: sonuçlar etkin 030 sözlüğünde, gereksinim setleri 029'da.
+CREATE OR REPLACE FUNCTION core.action_refs_check(p_key text, p_attrs jsonb) RETURNS void
+LANGUAGE plpgsql STABLE SET search_path = core, extensions, pg_catalog AS $$
+DECLARE
+  v_bad text;
+BEGIN
+  SELECT string_agg(o #>> '{}', ', ') INTO v_bad
+    FROM jsonb_array_elements(coalesce(p_attrs -> 'outcomes', '[]')) o
+   WHERE NOT EXISTS (SELECT 1 FROM core.nodes n WHERE n.owner_id IS NULL AND n.kind = 'outcome'
+                        AND n.name = o #>> '{}' AND n.status = 'active');
+  IF v_bad IS NOT NULL THEN
+    RAISE EXCEPTION 'islem: bilinmeyen sonuc (%): %', p_key, v_bad USING ERRCODE = '22023';
+  END IF;
+  SELECT string_agg(o #>> '{}', ', ') INTO v_bad
+    FROM jsonb_array_elements(coalesce(p_attrs -> 'requirements', '[]')) o
+   WHERE NOT EXISTS (SELECT 1 FROM core.nodes n WHERE n.owner_id IS NULL AND n.kind = 'requirement'
+                        AND n.name = o #>> '{}' AND n.status <> 'archived');
+  IF v_bad IS NOT NULL THEN
+    RAISE EXCEPTION 'islem: bilinmeyen gereksinim seti (%): %', p_key, v_bad USING ERRCODE = '22023';
+  END IF;
+END $$;
+
+-- Kanıt: bir işleme hangi kullanıcıların ihtiyaç duyduğu (öneri sayacı). Yalnız fonksiyonlar dokunur.
+CREATE TABLE IF NOT EXISTS core.action_support (
+  action_id  uuid NOT NULL REFERENCES core.nodes(id) ON DELETE CASCADE,
+  owner_id   uuid NOT NULL REFERENCES core.nodes(id) ON DELETE CASCADE,
+  created    boolean NOT NULL DEFAULT false,      -- öneriyi ilk bu kullanıcı açtı
+  at         timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (action_id, owner_id)
+);
+CREATE INDEX IF NOT EXISTS action_support_owner_idx ON core.action_support (owner_id, at);
+ALTER TABLE core.action_support ENABLE ROW LEVEL SECURITY;
+ALTER TABLE core.action_support FORCE ROW LEVEL SECURITY;
+
+-- Uygulama: model yeni bir işlem önerir; çekirdek karar verir. Dönüş: işlemin durumu
+-- ('active' | 'proposed' | 'archived'). Risksiz öneri 5 farklı kullanıcıya ulaşınca kendiliğinden açılır;
+-- para / hukuk / sağlık önerisi hep yöneticiyi bekler. Kullanıcı başına günde en çok 20 öneri.
+CREATE OR REPLACE FUNCTION core.action_propose(p_key text, p_attrs jsonb) RETURNS text
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = core, extensions, pg_catalog AS $$
+DECLARE
+  v_me  uuid := core.current_owner();
+  v_row core.nodes;
+  v_n   integer;
+BEGIN
+  IF v_me IS NULL THEN
+    RAISE EXCEPTION 'islem onermek icin oturum gerekir' USING ERRCODE = '42501';
+  END IF;
+  SELECT * INTO v_row FROM core.nodes WHERE owner_id IS NULL AND kind = 'action' AND name = p_key FOR UPDATE;
+  IF FOUND AND v_row.status <> 'proposed' THEN
+    RETURN v_row.status;               -- zaten açık ya da yönetici kapatmış: öneri bir şey değiştirmez
+  END IF;
+  IF NOT FOUND THEN
+    PERFORM core.action_check(p_key, p_attrs);
+    PERFORM core.action_refs_check(p_key, p_attrs);
+    IF p_attrs -> 'entry' <> '["chat"]'::jsonb OR p_attrs ->> 'flow' NOT IN ('quote', 'listing') THEN
+      RAISE EXCEPTION 'islem: oneri yalniz sohbetten acilan quote/listing akisi olabilir' USING ERRCODE = '22023';
+    END IF;
+    SELECT count(*) INTO v_n FROM core.action_support WHERE owner_id = v_me AND created AND at > now() - interval '1 day';
+    IF v_n >= 20 THEN
+      RAISE EXCEPTION 'islem: gunluk oneri siniri' USING ERRCODE = '54000';
+    END IF;
+    INSERT INTO core.nodes (owner_id, kind, name, visibility, status, source, attributes)
+    VALUES (NULL, 'action', p_key, 'private', 'proposed', 'model', p_attrs)
+    RETURNING * INTO v_row;
+    INSERT INTO core.action_support (action_id, owner_id, created) VALUES (v_row.id, v_me, true);
+  ELSE
+    INSERT INTO core.action_support (action_id, owner_id) VALUES (v_row.id, v_me) ON CONFLICT DO NOTHING;
+  END IF;
+  SELECT count(*) INTO v_n FROM core.action_support WHERE action_id = v_row.id;
+  IF v_n >= 5 AND v_row.attributes ->> 'risk' = 'normal' THEN
+    PERFORM core.action_check(v_row.name, v_row.attributes);
+    PERFORM core.action_refs_check(v_row.name, v_row.attributes);
+    UPDATE core.nodes SET status = 'active', visibility = 'public' WHERE id = v_row.id;
+    RETURN 'active';
+  END IF;
+  RETURN 'proposed';
+END $$;
+
+-- Katalog yöneticisi: işlemler (önerilenler önce), destekleyen kullanıcı sayısıyla.
+CREATE OR REPLACE FUNCTION core.admin_actions()
+RETURNS TABLE (key text, label text, side text, entry jsonb, flow text, risk text, status text, source text,
+               supporters bigint, updated_at timestamptz)
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = core, extensions, pg_catalog AS $$
+BEGIN
+  PERFORM core.admin_need('catalog');
+  RETURN QUERY
+  SELECT n.name, n.attributes ->> 'label', n.attributes ->> 'side', n.attributes -> 'entry', n.attributes ->> 'flow',
+         n.attributes ->> 'risk', n.status, n.source,
+         (SELECT count(*) FROM core.action_support s WHERE s.action_id = n.id), n.updated_at
+    FROM core.nodes n
+   WHERE n.owner_id IS NULL AND n.kind = 'action'
+   ORDER BY n.status = 'proposed' DESC, n.status = 'active' DESC, (n.attributes ->> 'order')::numeric NULLS LAST, n.name;
+END $$;
+
+-- Katalog yöneticisi: aç (etkin, herkese açık) ya da kapat. Kapatılan yeniden açılabilir.
+CREATE OR REPLACE FUNCTION core.admin_action_decide(p_key text, p_action text, p_reason text) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = core, extensions, pg_catalog AS $$
+DECLARE
+  v_me  uuid := core.admin_need('catalog');
+  v_row core.nodes;
+BEGIN
+  SELECT * INTO v_row FROM core.nodes WHERE owner_id IS NULL AND kind = 'action' AND name = p_key FOR UPDATE;
+  IF NOT FOUND OR p_action NOT IN ('activate', 'archive') THEN
+    RAISE EXCEPTION 'islem bulunamadi' USING ERRCODE = 'P0002';
+  END IF;
+  IF p_action = 'activate' THEN
+    PERFORM core.action_check(v_row.name, v_row.attributes);
+    PERFORM core.action_refs_check(v_row.name, v_row.attributes);
+    UPDATE core.nodes SET status = 'active', visibility = 'public' WHERE id = v_row.id;
+  ELSE
+    UPDATE core.nodes SET status = 'archived', visibility = 'private' WHERE id = v_row.id;
+  END IF;
+  PERFORM core.admin_write_log(v_me, 'action.' || p_action, 'action', v_row.id, p_reason,
+                               jsonb_build_object('key', p_key, 'risk', v_row.attributes ->> 'risk'));
+END $$;
+
+-- Sonuç bekçisi: iş, işleminin izin verdiği bir sonuçla kapanır. İptal türündeki sonuç (Vazgeçtim) her
+-- işte geçerlidir. İşlemi sözlükte olmayan (eski) işlerde sınır yoktur.
+CREATE OR REPLACE FUNCTION core.intent_outcome_guard() RETURNS trigger
+LANGUAGE plpgsql SET search_path = core, extensions, pg_catalog AS $$
+DECLARE
+  v_state   text;
+  v_allowed jsonb;
+BEGIN
+  SELECT n.attributes ->> 'state' INTO v_state FROM core.nodes n
+   WHERE n.owner_id IS NULL AND n.kind = 'outcome' AND n.name = NEW.result ->> 'outcome';
+  IF v_state = 'cancelled' THEN
+    RETURN NEW;
+  END IF;
+  SELECT n.attributes -> 'outcomes' INTO v_allowed FROM core.nodes n
+   WHERE n.owner_id IS NULL AND n.kind = 'action' AND n.name = NEW.kind AND n.status = 'active';
+  IF v_allowed IS NOT NULL AND NOT (v_allowed ? (NEW.result ->> 'outcome')) THEN
+    RAISE EXCEPTION 'sonuc: bu islemde secilemez' USING ERRCODE = '22023';
+  END IF;
+  RETURN NEW;
+END $$;
+
+DROP TRIGGER IF EXISTS intents_outcome_guard ON core.intents;
+CREATE TRIGGER intents_outcome_guard BEFORE UPDATE OF result ON core.intents
+  FOR EACH ROW WHEN (NEW.result IS DISTINCT FROM OLD.result AND NEW.result ? 'outcome')
+  EXECUTE FUNCTION core.intent_outcome_guard();
+
+REVOKE ALL ON FUNCTION core.action_check(text, jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION core.action_refs_check(text, jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION core.action_propose(text, jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION core.admin_actions() FROM PUBLIC;
+REVOKE ALL ON FUNCTION core.admin_action_decide(text, text, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION core.intent_outcome_guard() FROM PUBLIC;
+REVOKE ALL ON core.action_support FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION core.action_propose(text, jsonb) TO n3_app;
+GRANT EXECUTE ON FUNCTION core.admin_actions() TO n3_app;
+GRANT EXECUTE ON FUNCTION core.admin_action_decide(text, text, text) TO n3_app;
+GRANT EXECUTE ON FUNCTION core.intent_outcome_guard() TO n3_app, n3_worker;
+
+-- Tohum: bugün kodda olan işlemler, etkin. Değişen tanım güncellenir; yöneticinin kapattığı yeniden açılmaz.
+WITH seed AS (
+  SELECT a ->> 'key' AS key, a - 'key' AS attrs
+    FROM jsonb_array_elements((:'actions'::jsonb) -> 'actions') a
+), checked AS (
+  SELECT key, attrs, core.action_check(key, attrs), core.action_refs_check(key, attrs) FROM seed
+), ins AS (
+  INSERT INTO core.nodes (owner_id, kind, name, visibility, status, source, attributes)
+  SELECT NULL, 'action', key, 'public', 'active', 'seed', attrs FROM checked
+  ON CONFLICT (kind, name) WHERE owner_id IS NULL DO UPDATE
+     SET attributes = EXCLUDED.attributes, source = 'seed'
+   WHERE core.nodes.status <> 'archived' AND core.nodes.attributes IS DISTINCT FROM EXCLUDED.attributes
+  RETURNING 1)
+SELECT count(*) AS islem_yazildi FROM ins;
+
+COMMIT;

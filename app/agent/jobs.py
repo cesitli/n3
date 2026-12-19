@@ -11,8 +11,9 @@ from uuid import UUID
 
 from psycopg import AsyncConnection
 
+from app import actions
 from app.agent.flow import FlowError, load_card
-from app.agent.journeys import journey_for
+from app.agent.journeys import journey_for, routes
 from app.agent.roles import display
 from app.cards.schema import CardEnvelope
 from app.config import get_settings
@@ -62,9 +63,9 @@ _STATUS = {
 }
 
 
-def _who(route: str) -> str:
-    return {"sell_asset": "alıcılardan", "create_listing": "alıcılardan", "buy": "satıcılardan",
-            "rent": "kişilerden", "booking": "işletmelerden"}.get(route, "ustalardan")
+def _route(kind: str | None) -> str:
+    """Isin yolu: etkin bir talep yoluysa kendisi; degilse (eski/kontrol turu) yol metninin anahtari."""
+    return kind if kind and kind in routes() else journey_for(kind).key
 
 
 def booking_plan(phase: str | None, pending: int) -> list[dict]:
@@ -77,9 +78,6 @@ def booking_plan(phase: str | None, pending: int) -> list[dict]:
         (f"{pending} randevu isteği onayını bekliyor" if pending else "Gelen istekleri yanıtla", False, live),
     ]
     return [{"label": label, "status": "done" if done else ("now" if now else "next")} for label, done, now in steps]
-
-
-SUPPLY_ROUTES = {"sell_asset", "create_listing"}
 
 
 def listing_plan(phase: str | None, listed: bool, interests: int, links: int, quotes: int) -> list[dict]:
@@ -102,9 +100,9 @@ def listing_plan(phase: str | None, listed: bool, interests: int, links: int, qu
 def plan_steps(phase: str | None, links: int, quotes: int, route: str, *, listed: bool = False,
                interests: int = 0) -> list[dict]:
     """Vekilin plani. status: done | now | next. Tamamen cekirdek kurali."""
-    if route in SUPPLY_ROUTES:
+    if actions.is_listing(route):
         return listing_plan(phase, listed, interests, links, quotes)
-    who = _who(route)
+    who = actions.counterpart(route)   # islem sozlugunden: "ustalardan", "işletmelerden" ...
     order = ["collect", "confirm", "pick_providers", "awaiting_quotes"]
     at = order.index(phase) if phase in order else 0
     steps = [
@@ -125,7 +123,7 @@ def status_line(phase: str | None, links: int, quotes: int, *, route: str = "", 
                 interests: int = 0) -> str:
     if quotes:
         return f"{quotes} teklif geldi."
-    if route in SUPPLY_ROUTES and phase in ("pick_providers", "awaiting_quotes"):
+    if actions.is_listing(route) and phase in ("pick_providers", "awaiting_quotes"):
         if interests:
             return f"{interests} kişi ilanınla ilgilendi."
         if listed:
@@ -240,7 +238,7 @@ def _summary_row(r: dict) -> dict:
         steps = booking_plan(r["phase"], 0)
         status = status_line(r["phase"], 0, 0) + (f" {n} randevu isteği geldi." if n else "")
     else:
-        key, listed, ints = journey_for(route).key, bool(cons.get("listing_id")), int(r.get("interests") or 0)
+        key, listed, ints = _route(route), bool(cons.get("listing_id")), int(r.get("interests") or 0)
         steps = plan_steps(r["phase"], links, quotes, key, listed=listed, interests=ints)
         status = status_line(r["phase"], links, quotes, route=key, listed=listed, interests=ints)
     return {"intent_id": str(r["id"]), "title": job_title(cons, r["goal_summary"]), "phase": r["phase"],
@@ -248,7 +246,7 @@ def _summary_row(r: dict) -> dict:
             "links": links, "quotes": quotes, "updated_at": r["updated_at"].isoformat(),
             "role": display(r.get("role_name"), r.get("role_label")), "when": cons.get("when"),
             "matrix": cons.get("matrix") or {},
-            "supply": (journey_for(route).key in SUPPLY_ROUTES) if r["kind"] != "offer_booking" else False,
+            "supply": actions.is_listing(_route(route)) if r["kind"] != "offer_booking" else False,
             "listed": bool(cons.get("listing_id")),
             "has_card": bool(cons.get("current_card_id")), "archived": bool(r.get("archived")),
             # Isin urettikleri (teklif, baglanti, ilan, ilgilenen): rozet sayisi; ayrinti /v1/jobs/{id}/outputs
@@ -307,7 +305,7 @@ async def job_detail(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> 
     if not r or r["state"] in CLOSED:
         raise FlowError("iş bulunamadı", 404)
     cons = r["constraints"] or {}
-    route = journey_for(cons.get("route") or r["kind"]).key
+    route = _route(cons.get("route") or r["kind"])
     links, quotes = int(r["links"]), int(r["quotes"])
     steps = plan_steps(r["phase"], links, quotes, route, listed=bool(cons.get("listing_id")),
                        interests=int(r.get("interests") or 0))

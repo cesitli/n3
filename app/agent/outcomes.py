@@ -20,6 +20,7 @@ from uuid import UUID
 from psycopg import AsyncConnection, errors
 from psycopg.types.json import Jsonb
 
+from app import actions
 from app.cards import core_cards
 from app.cards.schema import CardEnvelope
 from app.config import get_settings
@@ -39,15 +40,19 @@ async def available(conn: AsyncConnection) -> bool:
     return bool(row and row["ok"])
 
 
-async def outcome_types(conn: AsyncConnection) -> list[dict]:
-    """Etkin sonuc turleri, sozluk sirasiyla."""
+async def outcome_types(conn: AsyncConnection, kind: str | None = None) -> list[dict]:
+    """Etkin sonuc turleri, sozluk sirasiyla. kind verilirse yalniz o islemin izin verdikleri (031) ve
+    iptal turundekiler (Vazgectim her iste gecerli); veritabanindaki bekci de ayni kurala bakar."""
     cur = await conn.execute(
         """SELECT name AS key, attributes ->> 'label' AS label, attributes ->> 'needs' AS needs,
+                  attributes ->> 'state' AS state,
                   coalesce((attributes ->> 'matched')::boolean, false) AS matched
              FROM core.nodes
             WHERE owner_id IS NULL AND kind = 'outcome' AND status = 'active'
             ORDER BY (attributes ->> 'order')::numeric NULLS LAST, name""")
-    return list(await cur.fetchall())
+    rows = list(await cur.fetchall())
+    allowed = actions.outcomes_for(kind) if kind else None
+    return [r for r in rows if allowed is None or r["key"] in allowed or r["state"] == "cancelled"]
 
 
 _MESSAGES = {
@@ -55,6 +60,7 @@ _MESSAGES = {
     "is bulunamadi": ("İş bulunamadı.", 404),
     "sonuc: teklif secilmeli": ("Bir teklif seç.", 422),
     "sonuc: teklif bu ise ait degil": ("Bu teklif bu işe ait değil.", 422),
+    "sonuc: bu islemde secilemez": ("Bu sonuç bu iş için seçilemez.", 422),
     "sonuc: dogrulanmamis teklif icin uyari onayi gerekli":
         ("Teklif doğrulanmamış: seçmeden önce uyarıyı onayla.", 422),
 }

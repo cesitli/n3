@@ -1,0 +1,207 @@
+"""Islem sozlugu (031, action_schema v1): cekirdek denklemin "n Islem" carpani, kodda degil veride.
+
+Hangi islemler var (hizmet almak, satmak, randevu almak ...), sohbetten mi sayfadan mi acilir, hangi akisla
+yurur, il + ilce ister mi, ise tur baglanir mi, hangi sonuclarla kapanir: hepsi `core.nodes` icinde sahipsiz
+kind='action' dugumleridir. Kod yalniz uc ilkeli (tutma, ilerletme ve onay, deftere yazma) ve var olan
+sohbet akislarini (FLOWS) bilir; yeni islem bu akislardan birini kullanan bir JSON kaydidir.
+
+Okuma: katalogla ayni dongude (app/main.py, REFRESH_SECONDS) etkin islemler bellege yuklenir; senkron kod
+bellekteki kopyayi kullanir. Veritabaninda sozluk yoksa (031 kurulmamis) `db/seed/actions.json` kullanilir.
+Yonetici bir islemi kapatirsa o islem yeni islerde secilemez (model istemine de girmez).
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+from dataclasses import dataclass
+from pathlib import Path
+
+from psycopg import AsyncConnection, errors
+
+log = logging.getLogger("n3.actions")
+
+SEED_PATH = Path(__file__).resolve().parent.parent / "db" / "seed" / "actions.json"
+# Kodun bildigi sohbet akislari. Model yalniz bu akislardan birini kullanan islemi secebilir (talep yolu).
+ROUTE_FLOWS = ("quote", "listing")
+FLOWS = (*ROUTE_FLOWS, "page_setup")
+# Yolu metni (catalog journey) olmayan yeni islem, akisinin varsayilan metnini kullanir.
+FLOW_JOURNEY = {"quote": "get_service", "listing": "create_listing"}
+DEFAULT_COUNTERPART = "kişilerden"
+
+
+@dataclass(frozen=True)
+class Action:
+    key: str
+    label: str
+    side: str                       # demand | supply
+    entry: tuple[str, ...]          # chat | page
+    flow: str | None = None         # quote | listing | page_setup (yalniz sohbetten acilanlar)
+    local: bool = False             # ozetten once il + ilce zorunlu
+    typed: bool = False             # ise katalog turu baglanir
+    counterpart: str | None = None  # "ustalardan"
+    hint: str | None = None         # modele giden tanim
+    steps: tuple[dict, ...] = ()
+    outcomes: tuple[str, ...] | None = None
+    requirements: tuple[str, ...] = ()
+    actors: tuple[str, ...] = ()
+    risk: str = "normal"
+    order: float = 1000
+
+    @property
+    def route(self) -> bool:
+        """Sohbetten talep olarak acilir ve model bu anahtari secebilir."""
+        return "chat" in self.entry and self.flow in ROUTE_FLOWS
+
+
+def make(key: str, a: dict) -> Action | None:
+    """Bozuk kayit atlanir (veritabani kurali zaten denetler; bu yalniz ikinci kilit)."""
+    try:
+        entry = tuple(str(x) for x in a["entry"])
+        flow = a.get("flow")
+        if a["side"] not in ("demand", "supply") or not entry or (flow is not None and flow not in FLOWS):
+            return None
+        outs = a.get("outcomes")
+        return Action(
+            key=key, label=str(a["label"]), side=a["side"], entry=entry, flow=flow,
+            local=bool(a.get("local")), typed=bool(a.get("typed")),
+            counterpart=a.get("counterpart") or None, hint=a.get("hint") or None,
+            steps=tuple(dict(s) for s in a.get("steps") or ()),
+            outcomes=tuple(str(o) for o in outs) if outs else None,
+            requirements=tuple(str(r) for r in a.get("requirements") or ()),
+            actors=tuple(str(r) for r in a.get("actors") or ()),
+            risk=str(a.get("risk") or "normal"), order=float(a.get("order") or 1000),
+        )
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+@dataclass(frozen=True)
+class ActionSet:
+    items: dict[str, Action]
+    source: str                      # seed | db
+
+    def ordered(self) -> list[Action]:
+        return sorted(self.items.values(), key=lambda x: (x.order, x.key))
+
+
+def build(rows: list[tuple[str, dict]], source: str) -> ActionSet:
+    items = {}
+    for key, a in rows:
+        x = make(key, a or {})
+        if x:
+            items[key] = x
+        else:
+            log.warning("islem kaydi atlandi (bicim bozuk): %s", key)
+    return ActionSet(items, source)
+
+
+def load_seed(path: Path = SEED_PATH) -> ActionSet:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    return build([(d["key"], {k: v for k, v in d.items() if k != "key"}) for d in data["actions"]], "seed")
+
+
+_SEED = load_seed()
+_current: ActionSet = _SEED
+# Tohumdaki talep yollari: tip ipuclari ve calisma aninda sozluk okunamazsa son care.
+SEED_ROUTES: tuple[str, ...] = tuple(x.key for x in _SEED.ordered() if x.route)
+
+
+def current() -> ActionSet:
+    return _current
+
+
+def set_current(s: ActionSet | None) -> None:
+    """Testler icin: None tohuma doner."""
+    global _current
+    _current = s or _SEED
+
+
+def get(kind: str | None) -> Action | None:
+    return _current.items.get(kind or "")
+
+
+def routes() -> tuple[str, ...]:
+    """Etkin talep yollari (modelin secebilecegi is turleri), sozluk sirasiyla."""
+    return tuple(x.key for x in _current.ordered() if x.route) or SEED_ROUTES
+
+
+def flow(kind: str | None) -> str | None:
+    x = get(kind)
+    return x.flow if x else None
+
+
+def is_local(kind: str | None) -> bool:
+    x = get(kind)
+    return bool(x and x.local)
+
+
+def is_typed(kind: str | None) -> bool:
+    x = get(kind)
+    return bool(x and x.typed)
+
+
+def is_listing(kind: str | None) -> bool:
+    """Ilan akisi: satan/sunan kisi ilan yayinlar (plan ve eslesme bu akisa gore kurulur)."""
+    return flow(kind) == "listing"
+
+
+def counterpart(kind: str | None) -> str:
+    x = get(kind)
+    return (x.counterpart if x else None) or DEFAULT_COUNTERPART
+
+
+def journey_key(kind: str | None) -> str | None:
+    """Islemin metni yoksa akisinin varsayilan yol metni."""
+    f = flow(kind)
+    return FLOW_JOURNEY.get(f) if f else None
+
+
+def outcomes_for(kind: str | None) -> set[str] | None:
+    """Bu iste secilebilen sonuclar; None = sinir yok (sozlukte olmayan eski is)."""
+    x = get(kind)
+    return set(x.outcomes) if x and x.outcomes else None
+
+
+def labels() -> dict[str, str]:
+    return {x.key: x.label for x in _current.ordered()}
+
+
+def prompt_lines() -> str:
+    """Modelin istemindeki talep yollari: '- get_service: usta, tamir ...' (sozluk sirasiyla)."""
+    return "\n".join(f"- {x.key}: {' '.join(x.hint.split())}" for x in _current.ordered() if x.route and x.hint)
+
+
+def digest() -> str:
+    """Istemi etkileyen kisim (yollar + tanimlar) icin kisa iz; istem surumune eklenir (Anayasa 16.7)."""
+    return hashlib.sha256(prompt_lines().encode()).hexdigest()[:8]
+
+
+SEED_DIGEST = digest()
+
+# ---------------------------------------------------------------------------
+# Veritabani
+# ---------------------------------------------------------------------------
+_SELECT = """SELECT name, attributes FROM core.nodes
+              WHERE owner_id IS NULL AND kind = 'action' AND status = 'active'
+              ORDER BY (attributes ->> 'order')::numeric NULLS LAST, name"""
+
+
+async def refresh(conn: AsyncConnection) -> ActionSet:
+    """Etkin islemleri yukler. Sozluk yoksa ya da hic etkin talep yolu yoksa tohum kalir."""
+    global _current
+    try:
+        async with conn.transaction():
+            cur = await conn.execute(_SELECT)
+            rows = [(r["name"], r["attributes"]) if isinstance(r, dict) else (r[0], r[1]) for r in await cur.fetchall()]
+    except (errors.UndefinedTable, errors.InsufficientPrivilege) as e:
+        log.warning("islem sozlugu okunamadi, tohum kullaniliyor: %s", e)
+        return _current
+    s = build(rows, "db")
+    if not any(x.route for x in s.items.values()):
+        if rows:
+            log.warning("veritabaninda etkin talep yolu yok; tohum kullaniliyor")
+        _current = _SEED
+        return _current
+    _current = s
+    return _current

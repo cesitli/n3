@@ -17,9 +17,9 @@ from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-from app import modules, signals
+from app import actions, modules, signals
 from app.agent import options, prompts
-from app.agent.journeys import CHAT_ONLY, KINDS, LOCAL_KINDS, OFFER_BOOKING, ROUTES, journey_for
+from app.agent.journeys import CHAT_ONLY, OFFER_BOOKING, is_local, journey_for, kinds, routes
 from app.agent.local_cards import LOCAL_REPLY, local_draft
 from app.agent.memory import place_from, recall
 from app.agent.roles import model_safe_role_labels, resolve_role
@@ -41,7 +41,6 @@ from app.cards.validate import (
     fallback_draft,
     parse_model_draft,
 )
-from app.catalog import SERVICE_ROUTES
 from app.config import get_settings
 from app.llm.client import call_json, get_provider
 from app.llm.redact import has_sensitive, redact
@@ -153,8 +152,9 @@ class TurnOut(BaseModel):
     @field_validator("kind")
     @classmethod
     def _kind(cls, v: str) -> str:
-        if v not in KINDS:
-            raise ValueError(f"kind su degerlerden biri olmali: {sorted(KINDS)}")
+        allowed = kinds()
+        if v not in allowed:
+            raise ValueError(f"kind su degerlerden biri olmali: {sorted(allowed)}")
         return v
 
     @field_validator("reply")
@@ -198,7 +198,7 @@ async def _converse(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | Non
         msg = user if attempt == 0 else f"{user}\n\nOnceki cikti gecersizdi, duzelt: {err}"
         data, err = await call_json(
             conn, owner_id=owner_id, intent_id=intent_id, purpose="converse",
-            prompt_version=prompts.CONVERSE_VERSION, system=prompts.CONVERSE_SYSTEM, user=msg,
+            prompt_version=prompts.converse_version(), system=prompts.converse_system(), user=msg,
         )
         if data is None:
             continue
@@ -275,7 +275,7 @@ def place_of(answers: list[dict]) -> dict | None:
 def needs_place(kind: str, answers: list[dict]) -> bool:
     """Yerel hizmette il + ilce olmadan ozete gecilmez (uygun usta aranamaz, usta fiyat veremez)."""
     p = place_of(answers)
-    return kind in LOCAL_KINDS and not (p and p.get("district"))
+    return is_local(kind) and not (p and p.get("district"))
 
 
 # ---------------------------------------------------------------------------
@@ -286,7 +286,7 @@ async def _ensure_type(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, k
     """Isin turu (constraints.type). Katalogda uyan tur varsa o (model cagrilmaz); yoksa modelin adlandirdigi
     nesneden tur o anda kurulur ve bu iste hemen kullanilir (yerel isletme, randevu sayfasi eslesmesi)."""
     m = c.get("matrix") or {}
-    if kind not in SERVICE_ROUTES or c.get("sensitive_flag") or c.get("type"):
+    if not actions.is_typed(kind) or c.get("sensitive_flag") or c.get("type"):
         return
     text = " ".join(str(x) for x in (c.get("first_message"), goal, m.get("object"), m.get("need")) if x)
     t = trade_for(text, kind)
@@ -301,7 +301,7 @@ async def _ensure_type(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, k
 async def _split_off(conn: AsyncConnection, owner_id: UUID, intent: dict, turn: Turn, c: dict) -> str | None:
     """Ilk cumledeki diger bagimsiz isleri ayri is olarak acar (model onerir, cekirdek acar).
     Bu is yalniz kendi konusuyla kalir: basligi modelin verdigi kisa basliktir. Donus: kullaniciya bir cumle."""
-    extra = [a for a in turn.out.also if a.kind in ROUTES][:3]
+    extra = [a for a in turn.out.also if a.kind in routes()][:3]
     if not extra or c.get("source_text") or c.get("split_from"):
         return None
     titles = []
@@ -382,7 +382,7 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
     else:
         if turn is not None and turn.draft is not None:
             draft = _local_place(turn.draft, kind, remembered)
-            prov = Provenance(source="model", model=get_provider().name, prompt_version=prompts.CONVERSE_VERSION)
+            prov = Provenance(source="model", model=get_provider().name, prompt_version=prompts.converse_version())
         else:
             if c.get("sensitive_flag") and rounds == 0:
                 # Riza verilmis hassas is, aktarim dayanagi yok: konu yerelde taninir (Anayasa 8.2)
@@ -415,7 +415,7 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
 
 def _local_place(draft: ModelCardDraft, kind: str, remembered: list[str]) -> ModelCardDraft:
     """Yerel hizmette modelin konum sorusu da il + ilce ister; onayli konum varsa on-dolu gelir."""
-    if kind not in LOCAL_KINDS or not any(c.type == "location" for c in draft.components):
+    if not is_local(kind) or not any(c.type == "location" for c in draft.components):
         return draft
     comps = [c.model_copy(update={"require_district": True, "required": True}) if c.type == "location" else c
              for c in draft.components]
