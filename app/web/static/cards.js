@@ -355,21 +355,46 @@
         answer: (action) => (action.kind === "confirm" ? { value: true, state: "answered" } : undefined) };
     },
 
-    /* Teklifler yan yana; biri seçilebilir (seçim işin sonucu olur, 030). Sıralama ve tavsiye yok. */
+    /* Vekil tek bir öneriyle gelir (çekirdeğin açık kuralı, model değil); son söz kullanıcıda.
+       Öneri seçili gelir; diğerleri "Hepsini göster" altında. Seçim işin sonucu olur (030). */
     comparison(c) {
       const name = "q-" + c.id;
-      let picked = null;
-      const box = el("div", { class: "quotes", role: "radiogroup" }, (c.quotes || []).map((q) => {
+      const qs = c.quotes || [];
+      const rec = qs.find((q) => String(q.id) === String(c.highlight)) || null;
+      let picked = rec ? String(rec.id) : null;
+      const go = (q) => {
+        const btn = box.closest("form") && box.closest("form").querySelector(".actions .btn.primary");
+        if (!btn || !q) return;
+        const t = (q.provider || "Seçtiğin") + " ile devam";
+        btn.textContent = t.length <= 30 ? t : "Seçtiğinle devam";
+      };
+      const row = (q) => {
         const r = el("input", { type: "radio", name, value: String(q.id), "aria-label": q.provider });
-        r.addEventListener("change", () => { picked = r.checked ? String(q.id) : picked; });
-        return el("label", { class: "quote pick" }, [
+        if (picked === String(q.id)) r.checked = true;
+        r.addEventListener("change", () => { if (r.checked) { picked = String(q.id); go(q); } });
+        return el("label", { class: "quote pick" + (rec && q === rec ? " rec" : "") }, [
           el("span", {}, [r, document.createTextNode(" " + q.provider)]),
           el("span", { class: "p", text: q.price != null ? fmt(Number(q.price), "TL") : "-" }),
           el("span", { class: "w", text: "Başlama: " + (q.when || "-") }),
-          el("span", {}, [el("span", { class: "tag" + (q.verified ? "" : " unverified"), text: q.label || "doğrulanmamış" })]),
+          el("span", {}, [el("span", { class: "tag" + (q.verified ? "" : " unverified"), text: q.label || "doğrulanmamış" }),
+            rec && q === rec ? el("span", { class: "tag rec", text: "önerim" }) : null]),
         ]);
-      }));
-      return { nodes: [box], answer: () => (picked ? { value: picked, state: "answered" } : undefined) };
+      };
+      const box = el("div", { class: "quotes", role: "radiogroup" }, qs.map(row));
+      if (!rec) return { nodes: [box], answer: () => (picked ? { value: picked, state: "answered" } : undefined) };
+      const head = el("div", { class: "rec-head" }, [
+        el("b", { text: rec.provider }),
+        el("span", { class: "p", text: rec.price != null ? fmt(Number(rec.price), "TL") : "Tutar yazılmadı" }),
+        el("span", { class: "w", text: "Başlama: " + (rec.when || "-") }),
+        el("span", { class: "tag" + (rec.verified ? "" : " unverified"), text: rec.label || "doğrulanmamış" }),
+      ]);
+      const why = c.reason ? el("p", { class: "rec-why", text: c.reason }) : null;
+      const nodes = [head, why];
+      if (qs.length > 1) {
+        const all = el("details", { class: "rec-all" }, [el("summary", { text: `Hepsini göster (${qs.length} teklif)` }), box]);
+        nodes.push(all);
+      }
+      return { nodes, answer: () => (picked ? { value: picked, state: "answered" } : undefined) };
     },
   };
 

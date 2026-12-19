@@ -2,7 +2,7 @@
 
 Yalniz isletmenin onayladigi ve saati gecmis randevunun ya da teslim edilmis siparisin musterisi, o is icin
 bir kez puan (1-5) ve kisa not birakir. Sayfada yazanin kimligi gorunmez. Isletme yorumu silemez; bir kez
-kisa yanit yazar. Model yorum uretmez, ozetlemez, puan vermez (Sozlesmeler: compare_quotes puan uretmez).
+kisa yanit yazar. Model yorum uretmez, ozetlemez, puan vermez (Sozlesmeler: compare_quotes puan uretmez; onerisi acik cekirdek kurali).
 """
 from __future__ import annotations
 

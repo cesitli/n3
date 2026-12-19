@@ -140,7 +140,71 @@ def provider_quote_card(intent_id: UUID, shared_text: str, ttl: timedelta,
     )
 
 
-def comparison_card(intent_id: UUID, role_scope: str, quotes: list[dict], ttl: timedelta) -> CardEnvelope:
+# Baslama zamani sirasi (submit_quote'un "when" secenekleri); bilinmeyen en sona.
+WHEN_RANK = {"today": 0, "this_week": 1, "next_week": 2, "later": 3}
+
+
+def _num(v: Any) -> float | None:
+    try:
+        n = float(v)
+    except (TypeError, ValueError):
+        return None
+    return n if n >= 0 else None
+
+
+def tl(v: Any) -> str:
+    n = _num(v)
+    if n is None:
+        return "tutar yok"
+    s = f"{n:,.0f}" if n == int(n) else f"{n:,.2f}"
+    return s.replace(",", "X").replace(".", ",").replace("X", ".") + " TL"
+
+
+def recommend_quote(quotes: list[dict], *, urgent: bool) -> tuple[list[dict], str | None, str | None]:
+    """Vekilin onerisi: acik ve sabit bir kural, model yok (Anayasa 1.1, 17.1).
+
+    Acil iste once en erken baslayan, sonra en dusuk tutar; degilse once en dusuk tutar, sonra en erken.
+    Esitlikte dogrulanmis teklif, sonra once gelen. Ucretli one cikarma siralamaya girmez (17.4).
+    Gerekce yalniz tekliflerin kendi tutar ve zamanindan kurulur. Doner: (siralanmis teklifler, oneri id, gerekce).
+    """
+    if not quotes:
+        return [], None, None
+
+    def key(q: dict) -> tuple:
+        p, w = _num(q.get("price")), WHEN_RANK.get(q.get("when_key") or "", 9)
+        price = (p is None, p or 0.0)
+        tail = (not q.get("verified"), q.get("received_at") or "")
+        return (w, *price, *tail) if urgent else (*price, w, *tail)
+
+    ranked = sorted(quotes, key=key)
+    top = ranked[0]
+    if len(ranked) == 1:
+        why = f"Şimdilik tek teklif bu: {tl(top.get('price'))}, başlama {str(top.get('when') or '-').lower()}."
+        return ranked, str(top["id"]), why
+    nxt = ranked[1]
+    bits = []
+    tp, np_ = _num(top.get("price")), _num(nxt.get("price"))
+    tw, nw = WHEN_RANK.get(top.get("when_key") or "", 9), WHEN_RANK.get(nxt.get("when_key") or "", 9)
+    if urgent and tw < nw:
+        bits.append(f"en erken başlayan ({str(top.get('when')).lower()})")
+    if tp is not None and (np_ is None or tp < np_):
+        bits.append(f"en uygun tutar ({tl(tp)})")
+    if not urgent and tw < nw and not bits:
+        bits.append(f"aynı tutarda daha erken başlıyor ({str(top.get('when')).lower()})")
+    if not bits and top.get("verified") and not nxt.get("verified"):
+        bits.append("teklifi doğrulanmış")
+    if not bits:
+        bits.append("teklifler denk; ilk gelen bu")
+    other = f"Sıradaki: {nxt.get('provider') or 'diğer esnaf'}, {tl(np_)}, {str(nxt.get('when') or '-').lower()}."
+    why = " ve ".join(bits)
+    why = f"{why[0].upper()}{why[1:]}. {other}"
+    if urgent:
+        why = "İşin acil olduğu için önce başlama zamanına baktım. " + why
+    return ranked, str(top["id"]), why[:200]
+
+
+def comparison_card(intent_id: UUID, role_scope: str, quotes: list[dict], ttl: timedelta, *,
+                    urgent: bool = False) -> CardEnvelope:
     comps: list[dict] = [
         {"type": "info", "id": "note", "label": "Uyarı",
          "text": "Teklifler doğrulanmamıştır. Kabul etmeden önce esnafın telefonunu doğrulayın. Platform ödeme almaz ve aracılık etmez."},
@@ -150,16 +214,21 @@ def comparison_card(intent_id: UUID, role_scope: str, quotes: list[dict], ttl: t
                       "text": "Gelen teklifler burada yan yana gösterilecek."})
         return _env(intent_id, "requester", role_scope, ttl, title="Teklifleri karşılaştır", components=comps,
                     actions=[{"id": "submit", "kind": "submit", "label": "Seç"}])
+    # Vekil tek bir oneriyle gelir, son soz kullanicida: oneri secili gelir, digerleri "Hepsini goster" altinda.
     # Secim = isin sonucu (030). Dogrulanmamis teklif yalniz uyari acikca onaylanirsa secilir (Anayasa 14.4).
-    comps.append({"type": "comparison", "id": "pick", "label": "Gelen teklifler", "required": True, "quotes": quotes})
+    ranked, rec, why = recommend_quote(quotes, urgent=urgent)
+    comps.append({"type": "comparison", "id": "pick", "label": "Önerim", "required": True, "quotes": ranked,
+                  "highlight": rec, "reason": why})
     if any(not q.get("verified") for q in quotes):
         comps.append({"type": "confirm", "id": "ack", "label": "Doğrulanmamış teklif", "required": True,
                       "summary_fields": [],
                       "consequence": "Seçtiğim teklif doğrulanmamışsa esnafın kimliğini ve telefonunu kendim doğrularım."})
+    who = (ranked[0].get("provider") or "Öneriyle")
+    label = f"{who} ile devam"
     return _env(
         intent_id, "requester", role_scope, ttl,
-        title="Teklifleri karşılaştır",
-        subtitle="Birini seçersen sonuç kaydedilir ve iş kapanır.",
+        title="Teklifler geldi" if len(ranked) > 1 else "Teklif geldi",
+        subtitle="Devam dersen sonuç kaydedilir ve iş kapanır. Başkasını seçmek istersen hepsini görebilirsin.",
         components=comps,
-        actions=[{"id": "confirm", "kind": "confirm", "label": "Bu teklifi seç"}],
+        actions=[{"id": "confirm", "kind": "confirm", "label": label if len(label) <= 30 else "Önerilenle devam"}],
     )

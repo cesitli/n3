@@ -68,4 +68,13 @@ def test_selling_leads_with_listing():
     assert plan_steps("pick_providers", 0, 0, "sell_asset", listed=True, interests=2)[-1]["label"].startswith("2 ilgi")
     assert status_line("pick_providers", 0, 0, route="sell_asset") == "Hazır. İlanını yayınlaman yeterli."
     assert status_line("pick_providers", 0, 0, route="sell_asset", listed=True).startswith("İlanın yayında")
-    assert status_line("pick_providers", 0, 0, route="get_service").startswith("Kimlere")
+    assert status_line("pick_providers", 0, 0, route="get_service").startswith("Özet hazır")
+
+
+def test_published_request_is_visible_progress():
+    """Talep yayinlaninca (rehberden kimse secilmese de) adim tamamlanir ve durum bunu soyler."""
+    assert _st(plan_steps("pick_providers", 0, 0, "get_service", listed=True)) == ["done", "done", "done", "done", "now"]
+    assert "yayınla" in plan_steps("pick_providers", 0, 0, "get_service")[3]["label"]
+    assert status_line("pick_providers", 0, 0, route="get_service", listed=True).startswith("Talebin yayında")
+    assert status_line("pick_providers", 0, 0, route="get_service", listed=True, interests=2) == "2 kişi talebinle ilgilendi."
+    assert "yayınla" in status_line("pick_providers", 0, 0, route="get_service")

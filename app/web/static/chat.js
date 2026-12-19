@@ -146,7 +146,7 @@
   const WAITS_YOU = ["collect", "confirm", "pick_providers", "setup"];
   function jobState(j) {
     if (j.quotes) return { cls: "ready", label: j.quotes + " teklif geldi" };
-    if (j.supply && j.listed && ["pick_providers", "awaiting_quotes"].includes(j.phase)) return { cls: "live", label: "İlan yayında" };
+    if (j.listed && ["pick_providers", "awaiting_quotes"].includes(j.phase)) return { cls: "live", label: j.supply ? "İlan yayında" : "Talep yayında" };
     if (j.planning && j.phase === "gathering") return { cls: "live", label: "Yanıt bekleniyor" };
     if (j.undecided && j.phase === "collect") return { cls: "you", label: "Seçimini bekliyor" };
     if (WAITS_YOU.includes(j.phase)) return { cls: "you", label: "Seni bekliyor" };
@@ -1451,7 +1451,17 @@
       $("add-form").hidden = true;
       now.append(await planGather(d));
     } else if (d.phase === "awaiting_quotes") {
-      now.append(traceLine(d.quotes ? `${d.quotes} teklif geldi, yanda açtım` : "Teklifleri bekliyorum; gelince yanda açarım", true));
+      now.append(traceLine(d.quotes ? (d.quotes > 1 ? `${d.quotes} teklif geldi; birini öneriyorum` : "Bir teklif geldi") : "Teklifleri bekliyorum; gelince burada öneririm", true));
+      if (d.quotes) {
+        // Vekil önerir, kullanıcı onaylar: öneri sohbetin içinde, tablo "Hepsini göster" altında
+        const slot = el("div", {}, [working("Teklifleri tartıyorum…")]);
+        now.append(slot);
+        api("GET", `/v1/intents/${encodeURIComponent(id)}/quotes`).then((r) => {
+          if (id !== current) return;
+          const ok = (r.card.components || []).some((c) => c.type === "comparison");
+          slot.replaceChildren(ok ? render(r.card, { onAction: closeWith, escapes: false }) : el("span"));
+        }).catch((e) => slot.replaceChildren(say(e.message, "err")));
+      }
       if (!$("lv-slot") || !$("lv-slot").dataset.live)
         showStage(d.quotes ? `${d.quotes} teklif geldi` : "Teklifleri bekliyorum", d.quotes ? `${d.quotes} teklif geldi · bakmak için dokun` : "Gerisini ben takip ediyorum", trackPanel(d));
       startPoll(d);
@@ -2032,18 +2042,20 @@
       return;
     }
     if (id !== current) return;
-    // Satan/sunan için ana yol ilan: yayınla (ya da yayındaki ilanı paylaş) ortada en üstte; tanıdıklara
-    // teklif bağlantısı göndermek isteğe bağlı, altta katlanır.
+    // Ana yol yayın: satan için ilan, arayan için talep. "Yayınla" (ya da yayındaki kaydı paylaş) ortada en
+    // üstte durur; rehberden tanıdıklara teklif bağlantısı göndermek isteğe bağlıdır, altta kapalı katlanır.
+    // Böylece özet onayından sonra kişi seçimi zorunlu bir adım gibi görünmez.
     const v = m.visibility || {};
-    const lead = d.supply && !v.blocked && (d.phase === "pick_providers" || d.phase === "awaiting_quotes");
+    // Teklif geldiyse ön planda vekilin önerisi durur; yayın kutusu panoya iner.
+    const lead = !v.blocked && (d.phase === "pick_providers" || (d.phase === "awaiting_quotes" && !d.quotes));
     if (lead) {
       const now = $("now");
       const rest = [...now.childNodes].filter((n) => !n.classList || !n.classList.contains("lv-lead"));
       const side = rest.length ? el("details", { class: "lv-side" }, [
-        el("summary", { text: "İstersen tanıdıklarına da sor (isteğe bağlı)" }), ...rest]) : null;
+        el("summary", { text: d.supply ? "İstersen tanıdıklarına da sor (isteğe bağlı)" : "İstersen rehberindeki tanıdıklarına da sor (isteğe bağlı)" }), ...rest]) : null;
       now.replaceChildren(el("div", { class: "lv-lead" }, [visibilityBox(v, d)]), ...[side].filter(Boolean));
     }
-    slot.replaceChildren(...[interestsBox(m.interests), bookingPagesBox(m.booking_pages, id), suggestBox(m.suggestions, id, m.local, m.booking_pages),
+    slot.replaceChildren(...[interestsBox(m.interests), bookingPagesBox(m.booking_pages, id), suggestBox(m.suggestions, id, m.local, m.booking_pages, !!v.on),
       lead ? null : visibilityBox(m.visibility, d)].filter(Boolean));
   }
 
@@ -2070,7 +2082,7 @@
     ]);
   }
 
-  function suggestBox(list, intentId, local, pages) {
+  function suggestBox(list, intentId, local, pages, live) {
     const head = el("h3", { text: "Platformda uygun kişiler" });
     // Randevu sayfaları üstteki "Hemen randevu alabileceğin işletmeler" bloğunda zaten varsa tekrar gösterilmez
     const shown = new Set((pages || []).map((p) => p.listing_id));
@@ -2091,7 +2103,7 @@
     });
     const near = localBlock(local, intentId);
     if (!rows.length && !near) return el("div", { class: "card group" }, [head,
-      el("p", { class: "muted small", text: "Şu an bu konuda yayında bir kayıt yok. Yayınlarsan ilgilenenler sana ulaşır." })]);
+      el("p", { class: "muted small", text: live ? "Şu an bu konuda başka bir kayıt yok. Seninki yayında; ilgilenenler sana ulaşır." : "Şu an bu konuda yayında bir kayıt yok. Yayınlarsan ilgilenenler sana ulaşır." })]);
     return el("div", { class: "card group" }, [head, ...rows, near].filter(Boolean));
   }
 
@@ -2218,7 +2230,8 @@
     };
     if (v.on) {
       const until = v.until ? new Date(v.until).toLocaleDateString("tr-TR", { day: "numeric", month: "long" }) : "";
-      box.append(el("p", { class: "small", text: `${until ? until + " tarihine kadar yayında" : "Yayında"}. İlgilenenler buraya düşer.` }), shown);
+      box.append(el("p", { class: "small", text: `${until ? until + " tarihine kadar yayında" : "Yayında"}. ` +
+        (supply ? "İlgilenenler buraya düşer." : "İlgilenen ya da teklif veren olunca burada ve İşler listesinde görünür; başka bir şey yapman gerekmiyor.") }), shown);
       const off = el("button", { type: "button", class: "btn", text: "Yayından kaldır", onclick: () => post({ on: false }, off) });
       const acts = el("div", { class: "actions" });
       if (typeof v.url === "string" && /^https?:\/\//.test(v.url)) {
@@ -2407,7 +2420,7 @@
       ]),
     ]);
     const acts = el("div", { class: "actions" });
-    if (d.quotes) acts.append(el("button", { type: "button", class: "btn primary", text: "Teklifleri karşılaştır", onclick: () => showQuotes(d.intent_id) }));
+    if (d.quotes) acts.append(el("button", { type: "button", class: "btn primary", text: "Hepsini yan yana gör", onclick: () => showQuotes(d.intent_id) }));
     else acts.append(el("button", { type: "button", class: "btn", text: "Şimdi kontrol et", onclick: () => refresh() }));
     box.append(acts);
     return box;

@@ -281,10 +281,11 @@ class CompareQuotesIn(_In):
 _WHEN = {"today": "Bugün", "this_week": "Bu hafta", "next_week": "Gelecek hafta", "later": "Daha sonra"}
 
 
-@register("compare_quotes", Level.L1, CompareQuotesIn, "karsilastirma karti; puan/tavsiye uretmez")
+@register("compare_quotes", Level.L1, CompareQuotesIn,
+          "karsilastirma karti; vekilin onerisi acik cekirdek kuralindan (model yok), son soz kullanicida")
 async def compare_quotes(ctx: ToolContext, a: CompareQuotesIn) -> CardEnvelope:
     items = []
-    for q in a.quotes:  # gelis sirasiyla; siralama/tavsiye yok
+    for q in a.quotes:
         ans = (q["payload"] or {}).get("answers", {})
         price = (ans.get("price") or {}).get("value")
         when = (ans.get("when") or {}).get("value")
@@ -292,13 +293,32 @@ async def compare_quotes(ctx: ToolContext, a: CompareQuotesIn) -> CardEnvelope:
             "id": str(q["id"]),
             "provider": q.get("provider_name") or "Bilinmeyen",
             "price": price, "currency": "TRY",
-            "when": _WHEN.get(when, "-"),
+            "when": _WHEN.get(when, "-"), "when_key": when if when in _WHEN else None,
             "verified": bool(q["verified"]),
             "label": "doğrulanmış" if q["verified"] else "doğrulanmamış",
             "received_at": q["created_at"].isoformat(),
         })
     return core_cards.comparison_card(ctx.intent_id, a.role_scope, items,
-                                      timedelta(hours=get_settings().card_ttl_hours))
+                                      timedelta(hours=get_settings().card_ttl_hours),
+                                      urgent=await _urgent(ctx))
+
+
+async def _urgent(ctx: ToolContext) -> bool:
+    """Is acil mi: kullanicinin kendi soyledigi zaman (metinde bugun/yarin ya da kartta "Bugun"/"Acil" secenegi),
+    ya da on suzgecin onayli aciliyet sinyali (anahtar degil, sinyalin kendi degeri; 026)."""
+    if not ctx.intent_id:
+        return False
+    cur = await ctx.conn.execute(
+        """SELECT coalesce((i.constraints ->> 'priority')::int, 9) <= 2
+                  OR EXISTS (SELECT 1 FROM jsonb_array_elements(coalesce(i.constraints -> 'answers', '[]')) a
+                              WHERE a ->> 'raw' IN ('today', 'urgent', 'emergency'))
+                  OR EXISTS (SELECT 1 FROM core.nodes s
+                              WHERE s.owner_id IS NULL AND s.kind = 'signal' AND s.status = 'active'
+                                AND s.name = i.constraints #>> '{signals,urgency}'
+                                AND s.attributes ->> 'value' IN ('high', 'emergency')) AS u
+             FROM core.intents i WHERE i.owner_id = %s AND i.id = %s""", (ctx.owner_id, ctx.intent_id))
+    r = await cur.fetchone()
+    return bool(r and r["u"])
 
 
 # ---------------------------------------------------------------------------
