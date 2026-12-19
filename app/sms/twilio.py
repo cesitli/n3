@@ -61,3 +61,66 @@ class TwilioSms:
                       reason or data.get("message") or "bilinmiyor")
             raise SmsError(f"twilio kod {code or r.status_code}")
         return str(data["sid"])
+
+
+class TwilioVerifySms:
+    """Twilio Verify: kodu Twilio uretir, gonderir ve dogrular (N3_SMS_PROVIDER=twilio_verify).
+
+    POST https://verify.twilio.com/v2/Services/{VA...}/Verifications  (To, Channel=sms, Locale=tr) -> {"sid": "VE..."}
+    POST .../VerificationCheck (VerificationSid, Code) -> {"status": "approved"|"pending"}; 404 = suresi doldu/kullanildi.
+    Cekirdek yine sinirlari, deneme sayisini ve kayitlari tutar; yalniz kodun kendisi Twilio'dadir.
+    Gonderici: Verify'in genel basliklari ya da servise baglanan kayitli alfanumerik baslik.
+    """
+    name = "twilio_verify"
+    remote_code = True
+
+    def __init__(self) -> None:
+        s = get_settings()
+        if not (s.twilio_account_sid and s.twilio_auth_token and s.twilio_verify_service_sid):
+            raise RuntimeError("Twilio Verify icin N3_TWILIO_ACCOUNT_SID, N3_TWILIO_AUTH_TOKEN, "
+                               "N3_TWILIO_VERIFY_SERVICE_SID gerekli")
+        self._base = f"/v2/Services/{s.twilio_verify_service_sid}"
+        self._client = httpx.AsyncClient(base_url=s.twilio_verify_base_url, timeout=10.0,
+                                         auth=(s.twilio_account_sid, s.twilio_auth_token))
+
+    async def _post(self, path: str, data: dict) -> tuple[int, dict]:
+        try:
+            r = await self._client.post(self._base + path, data=data)
+            body = r.json()
+        except (httpx.HTTPError, ValueError) as e:
+            raise SmsError(f"twilio verify baglanti/yanit hatasi: {type(e).__name__}") from e
+        return r.status_code, body if isinstance(body, dict) else {}
+
+    async def send(self, to_e164: str, text: str) -> str:
+        """text kullanilmaz: metni Twilio Verify sablonu belirler."""
+        if not to_e164.startswith("+90"):
+            raise SmsError("yalniz +90")
+        status, data = await self._post("/Verifications", {"To": to_e164, "Channel": "sms", "Locale": "tr"})
+        if status >= 400 or not data.get("sid"):
+            code = data.get("code")
+            reason = (_VERIFY_ERRORS.get(code) or _ERRORS.get(code)) if isinstance(code, int) else None
+            log.error("Twilio Verify gonderim basarisiz: HTTP %s kod %s (%s)", status, code or "-",
+                      reason or data.get("message") or "bilinmiyor")
+            raise SmsError(f"twilio verify kod {code or status}")
+        return str(data["sid"])
+
+    async def check(self, ref: str, code: str) -> bool | None:
+        """True: dogru. False: yanlis. None: dogrulama artik yok (suresi doldu, kullanildi ya da deneme bitti)."""
+        status, data = await self._post("/VerificationCheck", {"VerificationSid": ref, "Code": code})
+        if status == 404:
+            return None
+        if status >= 400:
+            log.error("Twilio Verify kontrol basarisiz: HTTP %s kod %s (%s)", status, data.get("code") or "-",
+                      data.get("message") or "bilinmiyor")
+            raise SmsError(f"twilio verify kontrol {data.get('code') or status}")
+        return data.get("status") == "approved"
+
+
+_VERIFY_ERRORS = {
+    60200: "parametre hatasi (numara bicimi)",
+    60202: "bu dogrulama icin deneme sayisi doldu",
+    60203: "bu numaraya cok fazla kod gonderildi",
+    60205: "numara SMS alamaz (sabit hat)",
+    60410: "Twilio bu numara icin gonderimi engelledi (dolandiricilik korumasi)",
+    60605: "Turkiye Verify icin kapali (Verify > Settings > Geo permissions)",
+}

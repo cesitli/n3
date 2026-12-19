@@ -273,6 +273,7 @@ sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/028_password_login.sql
 # .env: önce deneme  ->  N3_SMS_PROVIDER=console   (kod: journalctl -u n3 -f | grep n3.sms)
 #       sonra canlı   ->  N3_SMS_PROVIDER=netgsm, N3_NETGSM_USERCODE/PASSWORD/MSGHEADER, N3_DEV_ALLOW_UNVERIFIED_L2=false
 #       ya da       ->  N3_SMS_PROVIDER=twilio, N3_TWILIO_ACCOUNT_SID/AUTH_TOKEN, N3_TWILIO_MESSAGING_SERVICE_SID (veya N3_TWILIO_FROM)
+#       Twilio Verify ->  N3_SMS_PROVIDER=twilio_verify, N3_TWILIO_ACCOUNT_SID/AUTH_TOKEN, N3_TWILIO_VERIFY_SERVICE_SID
 sudo systemctl restart n3
 ```
 Sağlayıcı `app/sms/` altında tek arayüzdür (`send(numara, metin)`); kodu çekirdek üretir ve doğrular, yalnız

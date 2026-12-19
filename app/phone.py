@@ -75,6 +75,7 @@ async def start(owner_id: UUID, raw_phone: str, ip: str, login_for: UUID | None 
     ratelimit.check("otp_ip", ip, s.rate_otp_per_min)
     ratelimit.check("otp_phone", ph, s.rate_otp_phone_per_hour, window_s=3600)
 
+    remote = getattr(provider, "remote_code", False)   # kodu saglayici uretir ve dogrular (Twilio Verify)
     code = f"{secrets.randbelow(10 ** 6):06d}"
     async with owner_tx(owner_id) as conn:
         if login_for is None and await _is_verified(conn, owner_id):
@@ -99,7 +100,7 @@ async def start(owner_id: UUID, raw_phone: str, ip: str, login_for: UUID | None 
             """INSERT INTO core.auth_tokens (owner_id, token_hash, token_type, meta, max_attempts, expires_at)
                VALUES (%s, %s, 'otp', %s, %s, now() + %s) RETURNING id""",
             (owner_id, hashlib.sha256(secrets.token_bytes(32)).digest(),
-             Jsonb({"phone": ph, "code": _code_mac(owner_id, ph, code),
+             Jsonb({"phone": ph, **({"remote": True} if remote else {"code": _code_mac(owner_id, ph, code)}),
                     **({"login": str(login_for)} if login_for else {})}),
              s.otp_max_attempts, timedelta(seconds=s.otp_ttl_s)))
         otp_id = (await cur.fetchone())["id"]
@@ -114,11 +115,37 @@ async def start(owner_id: UUID, raw_phone: str, ip: str, login_for: UUID | None 
         raise PhoneError("SMS şu an gönderilemedi. Biraz sonra tekrar dene.", 502) from None
 
     async with owner_tx(owner_id) as conn:
+        if remote:
+            await conn.execute("UPDATE core.auth_tokens SET meta = meta || %s WHERE id = %s",
+                               (Jsonb({"ref": ref}), otp_id))
         await conn.execute(
             """INSERT INTO core.events (owner_id, actor_kind, channel, direction, kind, payload, external_ref_id)
                VALUES (%s, 'system', 'sms', 'outbound', 'otp_sent', %s, %s)""",
             (owner_id, Jsonb({"provider": provider.name}), f"{provider.name}:{ref}" if ref else None))
     return {"ok": True, "masked": _masked(e164), "ttl_s": s.otp_ttl_s, "resend_s": s.otp_resend_s}
+
+
+async def _remote_check(owner_id: UUID, code: str):
+    """Kodu saglayici tutuyorsa (Twilio Verify) kontrolu veritabani islemi DISINDA yapar.
+    Doner: (auth_tokens.id, True/False/None) ya da None (yerel kod)."""
+    provider = get_sms_provider()
+    if not getattr(provider, "remote_code", False):
+        return None
+    async with owner_tx(owner_id) as conn:
+        cur = await conn.execute(
+            """SELECT id, meta, attempts, max_attempts FROM core.auth_tokens
+                WHERE owner_id = %s AND token_type = 'otp' AND used_at IS NULL AND revoked_at IS NULL
+                  AND expires_at > now()
+                ORDER BY created_at DESC LIMIT 1""",
+            (owner_id,))
+        row = await cur.fetchone()
+    if row is None or not row["meta"].get("ref") or row["attempts"] >= row["max_attempts"]:
+        return None
+    try:
+        return row["id"], await provider.check(row["meta"]["ref"], code)
+    except SmsError as e:
+        log.error("OTP kontrolu yapilamadi (%s): %s", provider.name, e)
+        raise PhoneError("Kod şu an kontrol edilemedi. Biraz sonra tekrar dene.", 502) from None
 
 
 async def verify(owner_id: UUID, code: str, session_token: str | None = None, remember: bool = True) -> dict:
@@ -130,6 +157,7 @@ async def verify(owner_id: UUID, code: str, session_token: str | None = None, re
     fail: PhoneError | None = None
     status = None
     token = None
+    remote = await _remote_check(owner_id, code)   # (kod kaydi, sonuc) ya da None
     async with owner_tx(owner_id) as conn:
         cur = await conn.execute(
             """SELECT id, meta, attempts, max_attempts FROM core.auth_tokens
@@ -141,8 +169,18 @@ async def verify(owner_id: UUID, code: str, session_token: str | None = None, re
         if row is None:
             raise PhoneError("Kodun süresi doldu. Yeni kod iste.", 410)
         ph = row["meta"]["phone"]
-        ok = hmac.compare_digest(_code_mac(owner_id, ph, code), row["meta"]["code"])
-        if not ok:
+        if row["meta"].get("remote"):
+            if remote is None or remote[0] != row["id"] or remote[1] is None:
+                await conn.execute("UPDATE core.auth_tokens SET revoked_at = now() WHERE id = %s", (row["id"],))
+                fail = PhoneError("Kodun süresi doldu. Yeni kod iste.", 410)
+                ok = None
+            else:
+                ok = remote[1]
+        else:
+            ok = hmac.compare_digest(_code_mac(owner_id, ph, code), row["meta"]["code"])
+        if ok is None:
+            pass
+        elif not ok:
             left = row["max_attempts"] - row["attempts"] - 1
             await conn.execute(
                 "UPDATE core.auth_tokens SET attempts = attempts + 1, revoked_at = CASE WHEN %s THEN now() END WHERE id = %s",

@@ -182,3 +182,42 @@ async def test_switch_without_merge_leaves_guest_work(client):
     r = await cl.post("/v1/phone/switch", json={"merge": False})
     assert r.status_code == 200 and r.json()["merged"] is None
     assert left not in await _job_ids(cl)
+
+
+class _RemoteSms:
+    """Twilio Verify gibi: kodu saglayici uretir ve dogrular."""
+    name = "fake_verify"
+    remote_code = True
+
+    def __init__(self):
+        self.codes = {}
+
+    async def send(self, to, text):
+        ref = f"VE{len(self.codes)}"
+        self.codes[ref] = "424242"
+        return ref
+
+    async def check(self, ref, code):
+        if ref not in self.codes:
+            return None
+        if code == self.codes[ref]:
+            del self.codes[ref]
+            return True
+        return False
+
+
+async def test_remote_code_provider(client):
+    from app.sms import set_sms_provider
+    cl = client
+    remote = _RemoteSms()
+    set_sms_provider(remote)
+    await _guest(cl)
+    r = await cl.post("/v1/phone/start", json={"phone": _phone()})
+    assert r.status_code == 200, r.text
+    r = await cl.post("/v1/phone/verify", json={"code": "111111"})
+    assert r.status_code == 400 and "deneme" in r.json()["detail"]
+    r = await cl.post("/v1/phone/verify", json={"code": "424242"})
+    assert r.status_code == 200 and r.json()["status"] == "linked", r.text
+    assert (await _me(cl))["verified"] is True
+    r = await cl.post("/v1/phone/verify", json={"code": "424242"})
+    assert r.status_code == 410
