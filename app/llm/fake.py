@@ -146,6 +146,10 @@ class FakeProvider:
                 out = {"reply": "Merhaba! Usta bulmak, bir şey satmak ya da almak için tek cümle yazmanız yeterli.",
                        "kind": "smalltalk", "ready": False, "card": None,
                        "suggestions": ["Klimam soğutmuyor", "Arabamı satmak istiyorum", "Ev taşıyacağım"]}
+                if ctx.get("kapi_arala") and prior:
+                    # sohbet uzadi ve konusulanda bir is var: teklifi model kendi cumlesiyle yapar
+                    from app.agent.chitchat import DOOR, DOOR_CHIPS
+                    out.update(reply=f"Anladım. {DOOR}", suggestions=list(DOOR_CHIPS))
             elif not ctx.get("niyet") and ctx.get("eylemler") and (steps := _manage(low, ctx)):
                 out = {"reply": "Hemen bakıyorum.", "kind": "manage", "ready": False, "card": None, "steps": steps}
             elif not ctx.get("niyet") and low.strip(" .!?") in _UNCLEAR:
