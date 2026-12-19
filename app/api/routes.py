@@ -689,6 +689,20 @@ async def job_close(intent_id: UUID, me: Me) -> dict:
     return {"ok": True}
 
 
+@router.post("/v1/jobs/{intent_id}/erase")
+async def job_erase(intent_id: UUID, me: Me) -> dict:
+    """Isin sohbetini siler (034). Acik is once "Vazgectim" sonucuyla kapanir. Kisisel icerik kalmaz;
+    kimseyle iliskilendirilemeyen anonim ornek veri setine alinabilir (Anayasa 16.3)."""
+    from app import privacy
+
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            r = await privacy.erase_job(conn, me.owner_id, intent_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+    return {"ok": True, "events": r["events"]}
+
+
 @router.post("/v1/jobs/{intent_id}/next")
 async def job_next(intent_id: UUID, me: Me) -> dict:
     """Karti olmayan (coklu mesajdan dogan) ya da karti bayatlamis is icin bekleyen karti (yeniden) kurar."""
@@ -781,6 +795,33 @@ async def me_forget(memory_id: UUID, me: Me) -> dict:
     except FlowError as e:
         raise _flow_error(e) from e
     return {"ok": True}
+
+
+@router.post("/v1/me/chats/erase")
+async def me_chats_erase(me: Me) -> dict:
+    """Tum sohbet gecmisi: ise baglanmamis sohbet ve kapanmis islerin sohbetleri silinir (Anayasa 8.4).
+    Acik islere dokunulmaz; onlar kendi sayfasindan silinir."""
+    from app import privacy
+
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await privacy.erase_all(conn, me.owner_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+class DatasetIn(_In):
+    contribute: bool
+
+
+@router.post("/v1/me/dataset")
+async def me_dataset(body: DatasetIn, me: Me) -> dict:
+    """Silinen sohbetlerin anonim kopyasi veri setine katilsin mi (varsayilan: evet)."""
+    from app import privacy
+
+    async with owner_tx(me.owner_id) as conn:
+        await privacy.set_contribution(conn, me.owner_id, body.contribute)
+    return {"ok": True, "contribute": body.contribute}
 
 
 # --- Randevu sayfasi (isletme) ve randevu istekleri (musteri) -----------------

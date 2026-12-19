@@ -104,7 +104,7 @@ def test_panel_tabs_and_business_tools_inside_business_role():
              {"key": "isletme", "label": "İşletme", "active": False, "page": {"intent_id": "x", "live": True}}]
     s = panel_screen(_panel(roles=roles, hrm={"team": 2, "pending": 0, "off_today": 1}, crm={"count": 3, "due": 0},
                             profile={"name": "A"}, account={"has_password": True}))
-    assert [t["title"] for t in s["tabs"]] == ["Rollerim", "Hatırladıklarım", "Kullanım", "Bilgilerim & Güvenlik"]
+    assert [t["title"] for t in s["tabs"]] == ["Rollerim", "Hatırladıklarım & Sohbetlerim", "Kullanım", "Bilgilerim & Güvenlik"]
     tabs = {t["id"]: t["blocks"] for t in s["tabs"]}
     assert tabs["rollerim"] == ["roles"] and tabs["hatirladiklarim"] == ["memories"] and tabs["kullanim"] == ["usage"]
     assert tabs["bilgilerim"] == ["profile", "account"]
