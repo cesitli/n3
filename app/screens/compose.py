@@ -102,6 +102,9 @@ def panel_screen(p: dict) -> dict:
                        "text": "İş emirleri: " + ", ".join(x for x in (f"{wo['overdue']} geciken" if wo.get("overdue") else "",
                                                                      f"{wo['due_today']} bugün teslim" if wo.get("due_today") else "") if x) + ".",
                        "href": "/is-emirleri", "label": "İşler"})
+    if (pk := p.get("packages")) and pk.get("renew_soon"):
+        alerts.append({"type": "alert", "id": "a_packages",
+                       "text": f"{pk['renew_soon']} aboneliğin yenileme günü yaklaşıyor.", "href": "/paketler", "label": "Paketler"})
     if (cb := p.get("cashbook")) and cb.get("pending"):
         alerts.append({"type": "alert", "id": "a_cashbook",
                        "text": f"{cb['pending']} iş gelir-gider defterine yazılmayı bekliyor.", "href": "/gelir-gider",
@@ -141,6 +144,10 @@ def panel_screen(p: dict) -> dict:
             {"href": "/is-emirleri", "label": f"{p['workorders']['open']} açık iş",
              "sub": (f"{p['workorders']['done']} iş teslim bekliyor · " if p["workorders"].get("done") else "")
              + "Kalemler, tutar, müşteri onayı; teslim edilen iş deftere"}]}] if p.get("workorders") else [],
+        "packages": [{"type": "links", "id": "packages", "title": "Abonelik ve paket", "items": [
+            {"href": "/paketler", "label": f"{p['packages']['active']} geçerli paket",
+             "sub": (f"{p['packages']['low']} müşterinin son hakkı · " if p["packages"].get("low") else "")
+             + "Sat, kullanım düş, yenile; satış deftere"}]}] if p.get("packages") else [],
         "cashbook": [{"type": "links", "id": "cashbook", "title": "Gelir-gider defteri", "items": [
             {"href": "/gelir-gider", "label": f"{p['cashbook']['month_label']}: net {p['cashbook']['net']}",
              "sub": f"Gelir {p['cashbook']['income']} · gider {p['cashbook']['expense']}"}]}] if p.get("cashbook") else [],
@@ -150,8 +157,9 @@ def panel_screen(p: dict) -> dict:
              "sub": ("“" + x["note"] + "”")[:200] if x.get("note") else "Biri ilgilendi"} for x in p["interests"]]}]
         if p.get("interests") else [],
     }
-    order = ("roles", "workorders", "crm", "hrm", "stock", "cashbook", "workspaces", "jobs", "bookings", "orders", "interests") if business else \
-        ("workspaces", "jobs", "bookings", "orders", "roles", "workorders", "crm", "hrm", "stock", "cashbook", "interests")
+    order = ("roles", "workorders", "packages", "crm", "hrm", "stock", "cashbook", "workspaces", "jobs", "bookings", "orders",
+             "interests") if business else \
+        ("workspaces", "jobs", "bookings", "orders", "roles", "workorders", "packages", "crm", "hrm", "stock", "cashbook", "interests")
     raw = [{"type": "header", "id": "head", "text": "Panelim", "subtitle": p.get("level")}, *alerts]
     if p.get("guest_save"):
         raw.append({"type": "guest_save", "id": "guest_save", "emphasis": "primary",

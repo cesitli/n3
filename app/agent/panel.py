@@ -165,6 +165,15 @@ async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
         wo = None
     if wo:
         out["workorders"] = wo
+    # Abonelik ve paket (025): yalniz tanimi ya da satisi olan isletmede; yenilemesi yaklasanlar uyari olur
+    from app import packages
+
+    try:
+        pk = await packages.summary(conn, owner_id)
+    except FlowError:
+        pk = None
+    if pk:
+        out["packages"] = pk
     # Platform yoneticisi: yonetim kisayolu ve bekleyenler (017; yonetici degilse hic gorunmez)
     from app import admin
 

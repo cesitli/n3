@@ -539,6 +539,8 @@
     // Müşterinin iş durumu sayfası: oturum ve kayıt gerekmez (yalnız görür ve tutarı onaylar)
     const ie = /^\/ie\/([A-Za-z0-9_-]{20,64})$/.exec(location.pathname);
     if (ie) { show("panel"); openWorkOrderPublic(ie[1]); return; }
+    const pk = /^\/pk\/([A-Za-z0-9_-]{20,64})$/.exec(location.pathname);
+    if (pk) { show("panel"); openPackagePublic(pk[1]); return; }
     if (read(KEY_NOTICE) !== NOTICE_VERSION) return showNotice();
     loadRail();
     const m = /^\/is\/([0-9a-fA-F-]{36})$/.exec(location.pathname)
@@ -554,6 +556,7 @@
     else if (location.pathname === "/stok") { show("panel"); openStock(); }
     else if (location.pathname === "/gelir-gider") { show("panel"); openCashbook(); }
     else if (location.pathname === "/is-emirleri") { show("panel"); openWorkOrders(); }
+    else if (location.pathname === "/paketler") { show("panel"); openPackages(); }
     else if ((cu = /^\/musteriler\/([0-9a-fA-F-]{36})$/.exec(location.pathname))) { show("panel"); openCustomer(cu[1]); }
     else if (location.pathname === "/panelim") { show("panel"); loadPanel(); }
     else openHome();
@@ -2586,6 +2589,172 @@
     $("panel").replaceChildren(...kids);
   }
 
+  /* ---------- Abonelik ve paket: tanım (kaç kullanım, kaç gün, fiyat) → satış → kullanım (−1) → yenileme ---------- */
+  async function openPackages(opts) {
+    const o = opts || {};
+    let v, b, listingId, canWrite = true, title;
+    try {
+      if (o.memberId) {
+        v = await api("GET", `/v1/memberships/${encodeURIComponent(o.memberId)}/packages`);
+        b = v; listingId = v.listing_id; canWrite = v.can_write; title = v.business;
+      } else {
+        v = await api("GET", "/v1/packages" + (o.listingId ? "?listing_id=" + encodeURIComponent(o.listingId) : ""));
+        b = v.board; listingId = v.listing_id; title = v.name;
+      }
+    } catch (e) { $("panel").replaceChildren(el("div", { class: "card" }, [say(e.message, "err")])); return; }
+    const again = (extra) => openPackages({ ...o, ...(extra || {}) });
+    const parts = [el("div", { class: "phead" }, [el("h1", { text: "Abonelik ve paketler" }),
+      b && b.renew_soon ? el("span", { class: "tag unverified", text: b.renew_soon + " yenileme yaklaştı" }) : (title ? el("span", { class: "tag", text: title }) : null)].filter(Boolean))];
+    if (!b) {
+      parts.push(el("div", { class: "card" }, [el("p", { class: "small", text: "Paketler işletme sayfana bağlıdır. Önce sayfanı kur." }), el("a", { class: "btn", href: "/", text: "Sayfa kur" })]));
+      $("panel").replaceChildren(...parts); return;
+    }
+    parts.push(el("p", { class: "muted small", text: "Müşterine sattığın kullanım hakkının kaydı (ör. 10 seans, aylık abonelik). Ödemeyi müşteri sana yapar; platform para tutmaz. Fiyatı sen yazarsın; satış tutarı gelir-gider defterine yazılmayı bekler. Kullanım silinmez, yanlışı geri alırsın." }));
+    if (!o.memberId && v.pages && v.pages.length > 1) {
+      const pc = chips(v.pages.map((p) => ({ id: p.listing_id, label: p.name })), false, listingId, null,
+        () => { const id = pc.get(); if (id && id !== listingId) again({ listingId: id }); });
+      parts.push(pc.node);
+    }
+    // tanımlar
+    const planBox = el("div");
+    const plans = b.plans.map((p) => {
+      const row = el("div", { class: "lv" }, [el("b", { text: p.name }), el("span", { class: "muted small", text: [p.text, p.price].filter(Boolean).join(" · ") })]);
+      if (canWrite) {
+        const msg = el("div");
+        const sell = el("button", { type: "button", class: "chip", text: "Sat", onclick: () => planBox.replaceChildren(pkgSellForm(b, p, async (body) => { await api("POST", "/v1/packages", body); again(); }, () => planBox.replaceChildren())) });
+        const edit = el("button", { type: "button", class: "chip", text: "Düzenle", onclick: () => planBox.replaceChildren(pkgPlanForm(b, p, async (body) => {
+          await api("PUT", `/v1/packages/plans/${encodeURIComponent(p.id)}`, { listing_id: listingId, ...body }); again(); }, () => planBox.replaceChildren())) });
+        const arc = el("button", { type: "button", class: "chip esc", text: "Satıştan kaldır", onclick: async () => {
+          arc.disabled = true;
+          try { await api("DELETE", `/v1/packages/plans/${encodeURIComponent(p.id)}`); again(); }
+          catch (e) { arc.disabled = false; msg.append(say(e.message, "err")); }
+        } });
+        row.append(el("div", { class: "chips" }, [sell, edit, arc]), msg);
+      }
+      return row;
+    });
+    if (canWrite) plans.push(el("div", { class: "actions" }, [el("button", { type: "button", class: "btn" + (b.plans.length ? "" : " primary"), text: "+ Yeni paket tanımı", onclick: () =>
+      planBox.replaceChildren(pkgPlanForm(b, null, async (body) => { await api("POST", "/v1/packages/plans", { listing_id: listingId, ...body }); again(); }, () => planBox.replaceChildren())) })]));
+    parts.push(section("Sattığın paketler", [...(b.plans.length ? plans : [el("p", { class: "muted small", text: "Henüz paket tanımın yok. Ör. “10 seans pilates”, “Aylık bakım aboneliği”." }), ...plans]), planBox]));
+    // satılanlar
+    parts.push(section("Müşterilerin paketleri", b.items.length ? b.items.map((i) => pkgCard(i, canWrite, () => again()))
+      : [el("p", { class: "muted small", text: "Satılmış paket yok." })]));
+    if (o.memberId) parts.push(el("div", { class: "actions" }, [el("button", { type: "button", class: "btn", text: "İşletmeye dön", onclick: () => openMembership(o.memberId) })]));
+    $("panel").replaceChildren(...parts);
+  }
+
+  const pkgEnds = (i) => !i.ends_on ? "süresiz" : i.days_left > 0 ? `${dmy(i.ends_on)} bitiyor (${i.days_left} gün)` : i.days_left === 0 ? "bugün bitiyor" : dmy(i.ends_on) + " bitti";
+  function pkgCard(i, canWrite, done) {
+    const box = el("div", { class: "lv" + (i.low || i.renew_soon ? " hot" : "") });
+    const left = i.remaining === null ? "Sınırsız kullanım" : `${i.remaining} / ${i.uses} hak kaldı`;
+    box.append(el("b", { text: `${i.customer_name || "Müşteri"} · ${i.name}` }),
+      el("span", { class: "muted small", text: [left, pkgEnds(i), i.price, i.last_used ? "son kullanım " + dmy(i.last_used.slice(0, 10)) : null].filter(Boolean).join(" · ") }),
+      el("div", { class: "chips" }, [el("span", { class: "tag" + (i.state === "active" ? "" : " unverified"), text: i.state_label }),
+        i.renewed ? el("span", { class: "tag shared", text: "Yenilendi" }) : null,
+        i.renew_soon ? el("span", { class: "tag unverified", text: "Yenileme yaklaştı" }) : null].filter(Boolean)));
+    const msg = el("div");
+    const act = (label, cls, fn) => {
+      const btn = el("button", { type: "button", class: "chip" + (cls ? " " + cls : ""), text: label, onclick: async () => {
+        btn.disabled = true; msg.replaceChildren();
+        try { await fn(); } catch (e) { btn.disabled = false; msg.append(say(e.message, "err")); }
+      } });
+      return btn;
+    };
+    const acts = [];
+    if (canWrite && i.state === "active") acts.push(act("Kullandı (−1)", "", async () => { await api("POST", `/v1/packages/${encodeURIComponent(i.id)}/use`, {}); done(); }));
+    if (canWrite && i.renewable) acts.push(act(i.renew_soon || ["expired", "used_up"].includes(i.state) ? "Yenile" : "Şimdiden yenile", "", async () => { await api("POST", `/v1/packages/${encodeURIComponent(i.id)}/renew`); done(); }));
+    if (canWrite && i.state !== "cancelled") {
+      acts.push(act(i.linked ? "Yeni müşteri bağlantısı" : "Müşteriye bağlantı", "", async () => {
+        const r = await api("POST", `/v1/packages/${encodeURIComponent(i.id)}/link`);
+        const copy = el("button", { type: "button", class: "chip", text: "Bağlantıyı kopyala", onclick: async () => {
+          try { await navigator.clipboard.writeText(r.url); copy.textContent = "Kopyalandı"; } catch (_) { copy.textContent = r.url; }
+        } });
+        msg.append(el("div", { class: "chips" }, [r.wa ? el("a", { class: "btn wa", target: "_blank", rel: "noopener noreferrer", href: r.wa, text: "WhatsApp'tan gönder" }) : null, copy].filter(Boolean)),
+          el("p", { class: "muted small", text: "Mesajı sen gönderirsin. Yeni bağlantı eskisini geçersiz kılar." }));
+      }));
+    }
+    acts.push(act("Kullanımlar", "", async () => {
+      const d = await api("GET", `/v1/packages/${encodeURIComponent(i.id)}/uses`);
+      const rows = d.uses.map((u) => {
+        const r = el("div", { class: "chips" }, [el("span", { class: "muted small", text: [new Date(u.at).toLocaleString("tr-TR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }),
+          u.kind === "undo" ? "geri alındı (ters kayıt)" : "kullandı", u.note, u.reversed ? "düzeltildi" : null].filter(Boolean).join(" · ") })]);
+        if (canWrite && u.kind === "use" && !u.reversed) r.append(act("Yanlış, geri al", "esc", async () => { await api("POST", `/v1/packages/uses/${encodeURIComponent(u.id)}/undo`); done(); }));
+        return r;
+      });
+      msg.replaceChildren(...(rows.length ? rows : [el("p", { class: "muted small", text: "Henüz kullanım yok." })]));
+    }));
+    if (canWrite && ["active", "upcoming"].includes(i.state)) acts.push(act("İptal et", "esc", async () => { await api("POST", `/v1/packages/${encodeURIComponent(i.id)}/cancel`); done(); }));
+    box.append(el("div", { class: "chips" }, acts), msg);
+    return box;
+  }
+
+  // Paket tanımı kartı: ad → kaç kullanım (seçenek) → kaç gün (seçenek) → fiyat (sen yazarsın)
+  function pkgPlanForm(b, p, submit, cancel) {
+    const x = p || {};
+    const name = el("input", { type: "text", maxlength: 80, placeholder: "Paketin adı (ör. 10 seans pilates)", "aria-label": "Paket adı", value: x.name || "" });
+    const usesC = chips([{ id: "", label: "Sınırsız" }, ...b.use_choices.map((n) => ({ id: String(n), label: n + " kullanım" }))], false, x.name ? String(x.uses || "") : "10", null);
+    const usesOther = el("input", { type: "number", min: 1, max: 1000, placeholder: "Başka sayı", "aria-label": "Kullanım sayısı" });
+    const daysC = chips([{ id: "", label: "Süresiz" }, ...b.day_choices.map((n) => ({ id: String(n), label: n === 7 ? "1 hafta" : n === 30 ? "1 ay" : n === 90 ? "3 ay" : n === 180 ? "6 ay" : n === 365 ? "1 yıl" : n + " gün" }))],
+      false, x.name ? String(x.days || "") : "30", null);
+    const price = el("input", { type: "text", inputmode: "decimal", maxlength: 16, placeholder: "Fiyat (TL), ör. 2.500", "aria-label": "Fiyat",
+      value: x.price_kurus ? (x.price_kurus / 100).toFixed(2).replace(".", ",") : "" });
+    const msg = el("div");
+    const save = el("button", { type: "button", class: "btn primary", text: p ? "Kaydet" : "Tanımı ekle", onclick: async () => {
+      msg.replaceChildren();
+      if (!name.value.trim()) return msg.append(say("Paketin adını yaz.", "err"));
+      const uses = usesOther.value ? Number(usesOther.value) : (usesC.get() ? Number(usesC.get()) : null);
+      const days = daysC.get() ? Number(daysC.get()) : null;
+      if (!uses && !days) return msg.append(say("Kullanım sayısı ya da süre seç (ikisi birden sınırsız olamaz).", "err"));
+      save.disabled = true;
+      try { await submit({ name: name.value.trim(), uses, days, price: price.value.trim() || null }); }
+      catch (e) { save.disabled = false; msg.append(say(e.message, "err")); }
+    } });
+    return el("div", { class: "card" }, [sec(p ? p.name + " düzenle" : "Yeni paket tanımı", "Fiyatı sen yazarsın; tahmin edilmez. Değişiklik satılmış paketleri etkilemez.", [
+      el("span", { class: "help", text: "Adı" }), name,
+      el("span", { class: "help", text: "Kaç kullanım?" }), usesC.node, usesOther,
+      el("span", { class: "help", text: "Ne kadar geçerli?" }), daysC.node,
+      el("span", { class: "help", text: "Fiyat (isteğe bağlı)" }), price,
+      el("div", { class: "actions" }, [save, el("button", { type: "button", class: "btn", text: "Vazgeç", onclick: cancel })]), msg])]);
+  }
+
+  // Satış kartı: kime (isteğe bağlı) → ne zaman başlıyor
+  function pkgSellForm(b, p, submit, cancel) {
+    const cname = el("input", { type: "text", maxlength: 60, placeholder: "Müşterinin adı", "aria-label": "Müşteri" });
+    const cphone = el("input", { type: "tel", maxlength: 20, placeholder: "Müşterinin cep numarası (isteğe bağlı)", "aria-label": "Numara" });
+    const start = chips([{ id: "0", label: "Bugün başlar" }, { id: "1", label: "Yarın" }, { id: "7", label: "1 hafta sonra" }], false, "0", null);
+    const msg = el("div");
+    const save = el("button", { type: "button", class: "btn primary", text: "Satışı kaydet", onclick: async () => {
+      msg.replaceChildren();
+      const d = new Date(b.today + "T12:00:00"); d.setDate(d.getDate() + Number(start.get() || 0));
+      const iso = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+      save.disabled = true;
+      try { await submit({ plan_id: p.id, customer_name: cname.value.trim() || null, customer_phone: cphone.value.trim() || null, starts_on: iso }); }
+      catch (e) { save.disabled = false; msg.append(say(e.message, "err")); }
+    } });
+    return el("div", { class: "card" }, [sec(p.name + " sat", [p.text, p.price].filter(Boolean).join(" · ") + ". Ödemeyi müşteri sana yapar.", [
+      el("span", { class: "help", text: "Kime?" }), cname, cphone,
+      el("span", { class: "help", text: "Ne zaman başlıyor?" }), start.node,
+      el("div", { class: "actions" }, [save, el("button", { type: "button", class: "btn", text: "Vazgeç", onclick: cancel })]), msg])]);
+  }
+
+  // Müşteri: kalan hak ve bitiş günü (oturum gerekmez; yalnız görür)
+  async function openPackagePublic(token) {
+    let p;
+    try {
+      const r = await fetch("/v1/pk/" + encodeURIComponent(token), { credentials: "omit" });
+      p = await r.json().catch(() => null);
+      if (!r.ok) throw new Error((p && typeof p.detail === "string" && p.detail) || "Bir sorun oldu.");
+    } catch (e) { $("panel").replaceChildren(el("div", { class: "card" }, [say(e.message, "err")])); return; }
+    const left = p.remaining === null ? "Sınırsız kullanım" : `${p.remaining} hakkın kaldı (${p.used} / ${p.uses} kullanıldı)`;
+    $("panel").replaceChildren(
+      el("div", { class: "phead" }, [el("h1", { text: p.business }), el("span", { class: "tag" + (p.state === "active" ? "" : " unverified"), text: p.state_label })]),
+      el("p", { class: "small", text: p.name }),
+      section("Durum", [el("div", { class: "lv" }, [el("b", { text: left }),
+        el("span", { class: "muted small", text: (p.ends_on ? `${dmy(p.starts_on)} – ${dmy(p.ends_on)}` : `${dmy(p.starts_on)} başladı · süresiz`) })])]),
+      section("Kullandığın günler", p.used_on.length ? [el("p", { class: "small", text: p.used_on.map(dmy).join(", ") })] : [el("p", { class: "muted small", text: "Henüz kullanım yok." })]),
+      el("p", { class: "muted small", text: "Bu kaydı işletme tutar. Bir yanlışlık görürsen işletmeye söyle. Ödemeyi işletmeyle konuşursun; platform ödeme almaz." }));
+  }
+
   /* Üyenin işletme ekranı: yalnız izinli bölümler */
   async function openMembership(id) {
     let v;
@@ -2604,6 +2773,8 @@
     if (v.leaves) parts.push(memberLeaves(id, v.leaves));
     if (v.workorders) parts.push(section("İş emirleri", [el("div", { class: "actions" }, [
       el("button", { type: "button", class: "btn", text: "İşleri aç", onclick: () => openWorkOrders({ memberId: id }) })])]));
+    if (v.packages) parts.push(section("Abonelik ve paketler", [el("div", { class: "actions" }, [
+      el("button", { type: "button", class: "btn", text: "Paketleri aç", onclick: () => openPackages({ memberId: id }) })])]));
     if (v.cashbook) parts.push(section("Gelir-gider defteri", [el("div", { class: "actions" }, [
       el("button", { type: "button", class: "btn", text: "Defteri aç", onclick: () => openCashbook({ memberId: id }) })])]));
     parts.push(el("p", { class: "muted small", text: "İzinlerin: " + (m.perm_labels || []).join(", ") + ". " +

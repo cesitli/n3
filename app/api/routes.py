@@ -13,7 +13,20 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Res
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app import a2a, admin, cashbook, crm, directory, hrm, ratelimit, seo, stock, workorders, workspace
+from app import (
+    a2a,
+    admin,
+    cashbook,
+    crm,
+    directory,
+    hrm,
+    ratelimit,
+    seo,
+    stock,
+    workorders,
+    workspace,
+)
+from app import packages as pkgs
 from app import phone as otp
 from app.agent import booking, orders, reviews
 from app.agent.flow import FlowError, answer_card, pick_providers, quotes_card
@@ -1101,6 +1114,139 @@ async def workorder_approve(token: Annotated[str, Path(max_length=64)], body: wo
     try:
         async with anon_tx() as conn:
             return await workorders.approve(conn, token, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+# --- Abonelik ve paket (025) -----------------------------------------------------
+# Sahip ve izinli uye ayni uclari kullanir; erisimi veritabani denetler (core.listing_access).
+@router.get("/v1/packages")
+async def packages_view(me: Me, listing_id: UUID | None = None) -> dict:
+    """Sahip: paket tanimlari ve satilan paketler (gecerliler once)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await pkgs.overview(conn, me.owner_id, listing_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/packages/plans")
+async def package_plan_add(body: pkgs.PlanIn, me: Me) -> dict:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await pkgs.plan_put(conn, await _cash_listing(conn, me.owner_id, body.listing_id), body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.put("/v1/packages/plans/{plan_id}")
+async def package_plan_edit(plan_id: UUID, body: pkgs.PlanIn, me: Me) -> dict:
+    """Tanimi degistirir; satilmis paketler degismez."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await pkgs.plan_put(conn, await _cash_listing(conn, me.owner_id, body.listing_id), body, plan_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.delete("/v1/packages/plans/{plan_id}")
+async def package_plan_archive(plan_id: UUID, me: Me) -> dict:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await pkgs.plan_archive(conn, plan_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/packages")
+async def package_sell(body: pkgs.SellIn, me: Me) -> dict:
+    """Satis: tutar varsa gelir-gider defterine aday olur."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await pkgs.sell(conn, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/packages/{package_id}/use")
+async def package_use(package_id: UUID, body: pkgs.UseIn, me: Me) -> dict:
+    """Bir hak duser (kullanim defteri yalniz eklenir)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await pkgs.use(conn, package_id, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/packages/uses/{use_id}/undo")
+async def package_unuse(use_id: UUID, me: Me) -> dict:
+    """Yanlis kullanimi geri alir (ters kayit, bir kez)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await pkgs.unuse(conn, use_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.get("/v1/packages/{package_id}/uses")
+async def package_uses(package_id: UUID, me: Me) -> dict:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return {"uses": await pkgs.uses(conn, package_id)}
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/packages/{package_id}/renew")
+async def package_renew(package_id: UUID, me: Me) -> dict:
+    """Abonelik yenileme: oncekinin bittigi gunun ertesinden yeni satis."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await pkgs.renew(conn, package_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/packages/{package_id}/cancel")
+async def package_cancel(package_id: UUID, me: Me) -> dict:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await pkgs.cancel(conn, package_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/packages/{package_id}/link")
+async def package_link(package_id: UUID, me: Me) -> dict:
+    """Musteri durum baglantisi (platform gondermez; isletme paylasir)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await pkgs.link(conn, package_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.get("/v1/memberships/{member_id}/packages")
+async def membership_packages(member_id: UUID, me: Me) -> dict:
+    """Uye (package.read / package.write): isletmenin paketleri."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            mine = {m["id"]: m for m in await workspace.memberships(conn, me.owner_id)}
+            m = mine.get(str(member_id))
+            v = await pkgs.member_board(conn, m) if m else None
+            if v is None:
+                raise FlowError("Bu işletmenin paketlerini görme iznin yok.", 403)
+            return {**v, "business": m["business"]}
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.get("/v1/pk/{token}")
+async def package_peek(token: Annotated[str, Path(max_length=64)]) -> dict:
+    """Musteri (oturumsuz): kalan hak, bitis gunu, kullanim gunleri."""
+    try:
+        async with anon_tx() as conn:
+            return await pkgs.peek(conn, token)
     except FlowError as e:
         raise _flow_error(e) from e
 

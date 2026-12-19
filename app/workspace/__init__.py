@@ -29,7 +29,7 @@ Role = Literal["manager", "staff", "accountant"]
 ROLE_LABELS = {"manager": "Yönetici", "staff": "Çalışan", "accountant": "Muhasebeci"}
 ROLE_HELP = {
     "manager": "Randevuları ve siparişleri görür, yanıtlar.",
-    "staff": "Randevuları ve iş emirlerini görür, yürütür (ekipte bir kişiye bağlıysa yalnız kendisininkileri).",
+    "staff": "Randevuları, iş emirlerini ve paket kullanımlarını görür, yürütür (ekipte bir kişiye bağlıysa yalnız kendi randevu ve işlerini).",
     "accountant": "Yalnız görür (randevu, sipariş, gelir-gider defteri); erişimi süreli.",
 }
 ACCOUNTANT_DAYS = (30, 90, 365)
@@ -46,7 +46,7 @@ def preset(role: str) -> list[str]:
     if role == "manager":
         return ps
     if role == "staff":
-        return [p for p in ps if p.startswith(("booking.", "workorder."))]
+        return [p for p in ps if p.startswith(("booking.", "workorder.", "package."))]
     if role == "accountant":
         return [p for p in ps if p.endswith(".read")]
     return []
@@ -282,6 +282,7 @@ async def member_view(conn: AsyncConnection, owner_id: UUID, member_id: UUID) ->
     # Gelir-gider defteri (022): izinli uye ayri uctan okur (/v1/memberships/{id}/cashbook); burada yalniz var mi
     out["cashbook"] = bool({"cashbook.read", "cashbook.write"} & set(m["perms"]))
     out["workorders"] = bool({"workorder.read", "workorder.write"} & set(m["perms"]))
+    out["packages"] = bool({"package.read", "package.write"} & set(m["perms"]))
     return out
 
 
