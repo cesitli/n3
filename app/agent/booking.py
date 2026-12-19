@@ -381,7 +381,7 @@ class Setup(_M):
         if "order" in self.capabilities and not self.delivery:
             self.delivery = [Delivery(kind="pickup")]
         if "rental" in self.capabilities and not self.rentable():
-            raise ValueError("kiralama için en az bir şeyin kiralık adedini yaz")
+            raise ValueError("kiralama açık: en az bir şeyin yanına kiralık adedini yaz ya da kiralamayı kapat")
         if "booking" in self.capabilities:
             items = self.bookable()
             if not items:
@@ -511,7 +511,7 @@ def defaults(text: str, place: dict | None, bt: str | None = None) -> dict:
     svc = t.offerings if t else ()
     said = [(n, m) for n, m in svc if fold(n) in fold(text)]
     caps = suggested_caps(bt, text)
-    picked = [{"name": n, "minutes": m} for n, m in (said or svc)[:1]]
+    picked = [{"name": n, "minutes": m, **({"rent_units": 1} if "rental" in caps else {})} for n, m in (said or svc)[:1]]
     return {"business_name": "", "business_type": bt, "services": picked, "capabilities": caps,
             "days": [1, 2, 3, 4, 5, 6],
             "open": "09:00", "close": "19:00", "break": None, "step": 30, "capacity": 1,

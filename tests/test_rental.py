@@ -57,3 +57,12 @@ def test_offer_draft_rental_starts_with_one_unit():
     d = offer_draft(defaults("Karavan kiralıyorum", None, "diger"), ["rental"], ["Karavan"])
     assert d["capabilities"] == ["rental", "quote"]
     assert all(x.get("rent_units") == 1 for x in d["services"])
+
+
+def test_defaults_rental_starts_with_one_unit():
+    """Model cagrilmadan acilan taslak (ornegin talepten cevirme) da kiralamada 1 adetle baslar:
+    yoksa sayfa kaydedilirken 'kiralik adedini yaz' hatasi cikar."""
+    d = defaults("kuaför koltuğu kiralama", None, "kuafor")
+    assert "rental" in d["capabilities"] and d["services"]
+    assert all(x.get("rent_units") == 1 for x in d["services"])
+    assert all("rent_units" not in x for x in defaults("kuaför", None, "kuafor")["services"])
