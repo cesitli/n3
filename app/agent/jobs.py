@@ -197,7 +197,16 @@ def job_title(constraints: dict, goal_summary: str) -> str:
 
 
 async def close_job(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> None:
-    """Isi kapatir (kullanici eylemi, geri alinamaz ama veri silinmez). Acik baglantilar iptal edilir."""
+    """Isi kapatir (kullanici eylemi, geri alinamaz ama veri silinmez). Acik baglantilar iptal edilir.
+    030 kuruluysa "Vazgectim" sonucuyla kapanir (sonuc kaydi + olay); degilse eski yol."""
+    from app.agent import outcomes  # dongusel ice aktarmayi onler
+
+    if await outcomes.available(conn):
+        try:
+            await outcomes.close_intent(conn, owner_id, intent_id, outcomes.GAVE_UP)
+        except outcomes.OutcomeError as e:
+            raise FlowError("iş bulunamadı", 404) if e.status in (404, 409) else FlowError(str(e), e.status) from e
+        return
     cur = await conn.execute(
         """UPDATE core.intents SET state = 'cancelled'
             WHERE id = %s AND owner_id = %s AND state NOT IN ('closed','failed','expired','cancelled')

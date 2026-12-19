@@ -30,7 +30,7 @@ from app import packages as pkgs
 from app import auth, profile
 from app import phone as otp
 from app.agent import booking, orders, reviews
-from app.agent.flow import FlowError, answer_card, pick_providers, quotes_card
+from app.agent.flow import FlowError, answer_card, outcome_card, pick_providers, quotes_card
 from app.agent.intents import chat_turn, renew_card
 from app.agent.jobs import close_job, job_detail, list_jobs, restore_job
 from app.agent.match import (
@@ -383,7 +383,18 @@ async def answer(body: CardAnswer, me: Me) -> dict:
         raise _flow_error(e) from e
     except BudgetExceeded as e:
         raise HTTPException(429, str(e)) from e
-    return {"card": _card(r.card), "reply": r.reply}
+    return {"card": _card(r.card), "reply": r.reply, "result": r.result}
+
+
+@router.get("/v1/jobs/{intent_id}/outcome")
+async def job_outcome(intent_id: UUID, me: Me) -> dict:
+    """'Bu is ne oldu?' karti (030): cevabi /v1/cards/answer ile gelir, is sonucla kapanir."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            card = await outcome_card(conn, me.owner_id, me.role_edge_id, intent_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+    return {"card": _card(card)}
 
 
 class ProvidersIn(_In):

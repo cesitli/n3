@@ -65,8 +65,9 @@ async def _already_answered(conn: AsyncConnection, owner_id: UUID, card_id: UUID
 
 @dataclass
 class AnswerResult:
-    card: CardEnvelope
+    card: CardEnvelope | None
     reply: str | None = None
+    result: dict | None = None   # is sonucla kapandiysa yazilan sonuc (030)
 
 
 async def answer_card(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None,
@@ -79,7 +80,9 @@ async def answer_card(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID 
         raise FlowError("bu kart zaten cevaplandı", 409)
     constraints = dict(intent["constraints"] or {})
     cur_id = constraints.get("current_card_id")
-    if cur_id and cur_id != str(card.card_id):
+    # Sonuc kartlari (teklif secimi, "ne oldu?") isin asamasindan bagimsizdir; en son kurulan kart gecerlidir.
+    closing = str(card.card_id) in (constraints.get("quotes_card_id"), constraints.get("outcome_card_id"))
+    if cur_id and cur_id != str(card.card_id) and not closing:
         raise FlowError("Bu soru güncelliğini yitirdi; lütfen en son karttan devam edin.", 409)
     if card.expires_at < datetime.now(timezone.utc):
         # Sayfa 410'u gorunce isi yeniler; bayat kart POST /v1/jobs/{id}/next ile yeniden kurulur.
@@ -96,6 +99,9 @@ async def answer_card(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID 
            VALUES (%s,%s,'user','app','inbound','card_answered',%s)""",
         (owner_id, card.intent_id, Jsonb({"card_id": str(card.card_id), "action": ans.action, "answers": clean})),
     )
+
+    if closing:
+        return await _close_from_card(conn, owner_id, card, clean, ans.action)
 
     phase = intent["phase"]
 
@@ -137,6 +143,52 @@ async def answer_card(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID 
         return AnswerResult(card=nxt)
 
     raise FlowError("bu aşamada kart cevabı beklenmiyor", 409)
+
+
+async def _close_from_card(conn: AsyncConnection, owner_id: UUID, card: CardEnvelope, clean: dict,
+                           action: str) -> AnswerResult:
+    """Teklif secimi ya da 'ne oldu?' cevabi isi sonucla kapatir (030). Sonucu cekirdek yazar."""
+    from app.agent import outcomes
+
+    if not await outcomes.available(conn):
+        raise FlowError("Sonuç kaydı henüz kurulmadı.", 409)
+    pick = (clean.get("pick") or {}).get("value")
+    try:
+        if card.component("pick") is not None:
+            if action != "confirm" or not pick:
+                raise FlowError("Bir teklif seç.", 422)
+            result = await outcomes.close_intent(
+                conn, owner_id, card.intent_id, "quote_selected", quote_event_id=pick,
+                ack_unverified=(clean.get("ack") or {}).get("value") is True)
+        else:
+            key = (clean.get("outcome") or {}).get("value")
+            if not key:
+                raise FlowError("Bir sonuç seç.", 422)
+            result = await outcomes.close_intent(conn, owner_id, card.intent_id, key)
+    except outcomes.OutcomeError as e:
+        raise FlowError(str(e), e.status) from e
+    return AnswerResult(card=None, reply=outcomes.done_text(result), result=result)
+
+
+async def outcome_card(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None,
+                       intent_id: UUID) -> CardEnvelope:
+    """'Bu is ne oldu?' karti: sozlukteki sonuclar; isin kendi kart akisini bozmaz."""
+    from app.agent import outcomes
+
+    intent = await load_intent(conn, intent_id)
+    if not await outcomes.available(conn):
+        raise FlowError("Sonuç kaydı henüz kurulmadı.", 409)
+    cur = await conn.execute(
+        "SELECT count(*) AS n FROM core.events WHERE owner_id = %s AND intent_id = %s AND kind = 'quote_submitted'",
+        (owner_id, intent_id))
+    has_quotes = (await cur.fetchone())["n"] > 0
+    card = outcomes.outcome_card(intent_id, "personal", await outcomes.outcome_types(conn), has_quotes=has_quotes)
+    ctx = ToolContext(conn=conn, owner_id=owner_id, role_edge_id=role_edge_id, intent_id=intent_id, actor="user")
+    await run_tool(ctx, "render_card", {"card": card})
+    await conn.execute(
+        "UPDATE core.intents SET constraints = constraints || %s WHERE id = %s",
+        (Jsonb({"outcome_card_id": str(card.card_id)}), intent["id"]))
+    return card
 
 
 async def _set_phase(conn: AsyncConnection, intent_id: UUID, phase: str, constraints: dict, *, state: str) -> None:
@@ -204,4 +256,9 @@ async def quotes_card(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID 
     quotes = await run_tool(ctx, "read_quotes", {})
     card = await run_tool(ctx, "compare_quotes", {"quotes": quotes})
     await run_tool(ctx, "render_card", {"card": card})
+    if quotes:  # secim bu karttan yapilir (030): en son kurulan karsilastirma karti gecerlidir
+        await conn.execute(
+            """UPDATE core.intents SET constraints = constraints || %s
+                WHERE id = %s AND state NOT IN ('closed','failed','expired','cancelled')""",
+            (Jsonb({"quotes_card_id": str(card.card_id)}), intent_id))
     return card

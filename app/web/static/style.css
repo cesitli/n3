@@ -308,6 +308,8 @@ input[type=range] { width: 100%; accent-color: var(--brand); }
 .quote { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; }
 .quote .p { font-weight: 700; font-size: 18px; text-align: right; }
 .quote .w, .quote .t { color: var(--muted); font-size: 14px; }
+.quote.pick { cursor: pointer; }
+.quote.pick:has(input:checked) { border-color: var(--accent, #2a6); box-shadow: 0 0 0 1px var(--accent, #2a6); }
 .contacts { display: flex; flex-direction: column; gap: 8px; }
 .contact { display: grid; grid-template-columns: 1fr 1fr auto; gap: 6px; }
 .links { display: flex; flex-direction: column; gap: 8px; }

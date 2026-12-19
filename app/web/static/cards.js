@@ -347,14 +347,21 @@
         answer: (action) => (action.kind === "confirm" ? { value: true, state: "answered" } : undefined) };
     },
 
+    /* Teklifler yan yana; biri seçilebilir (seçim işin sonucu olur, 030). Sıralama ve tavsiye yok. */
     comparison(c) {
-      const box = el("div", { class: "quotes" }, (c.quotes || []).map((q) => el("div", { class: "quote" }, [
-        el("span", { text: q.provider }),
-        el("span", { class: "p", text: q.price != null ? fmt(Number(q.price), "TL") : "-" }),
-        el("span", { class: "w", text: "Başlama: " + (q.when || "-") }),
-        el("span", {}, [el("span", { class: "tag unverified", text: q.label || "doğrulanmamış" })]),
-      ])));
-      return { nodes: [box], answer: () => undefined };
+      const name = "q-" + c.id;
+      let picked = null;
+      const box = el("div", { class: "quotes", role: "radiogroup" }, (c.quotes || []).map((q) => {
+        const r = el("input", { type: "radio", name, value: String(q.id), "aria-label": q.provider });
+        r.addEventListener("change", () => { picked = r.checked ? String(q.id) : picked; });
+        return el("label", { class: "quote pick" }, [
+          el("span", {}, [r, document.createTextNode(" " + q.provider)]),
+          el("span", { class: "p", text: q.price != null ? fmt(Number(q.price), "TL") : "-" }),
+          el("span", { class: "w", text: "Başlama: " + (q.when || "-") }),
+          el("span", {}, [el("span", { class: "tag" + (q.verified ? "" : " unverified"), text: q.label || "doğrulanmamış" })]),
+        ]);
+      }));
+      return { nodes: [box], answer: () => (picked ? { value: picked, state: "answered" } : undefined) };
     },
   };
 
