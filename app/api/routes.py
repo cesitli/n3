@@ -282,6 +282,26 @@ async def job_outs(intent_id: UUID, me: Me) -> dict:
         raise _flow_error(e) from e
 
 
+class ScreenIn(_In):
+    fresh: bool = False
+
+
+@router.post("/v1/jobs/{intent_id}/screen")
+async def job_screen(intent_id: UUID, body: ScreenIn, me: Me) -> dict:
+    """Isin canli ekrani: model isin durumuna ve gercek kayitlara bakip yerlesimi ve parcalari onerir,
+    cekirdek denetler (app/screens/live.py). Durum degismedikce kayitli ekran doner."""
+    from app.screens.live import compose
+
+    ratelimit.check("screen", str(me.owner_id), get_settings().rate_chat_per_min)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await compose(conn, me.owner_id, intent_id, fresh=body.fresh)
+    except FlowError as e:
+        raise _flow_error(e) from e
+    except BudgetExceeded as e:
+        raise HTTPException(429, str(e)) from e
+
+
 @router.get("/v1/jobs/{intent_id}/match")
 async def job_match(intent_id: UUID, me: Me) -> dict:
     """Kimlere soralim: gorunurluk durumu (ne gorunecek, sartlar), platform onerileri, gelen ilgiler."""

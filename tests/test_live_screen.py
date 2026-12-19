@@ -1,0 +1,150 @@
+"""Canli ekran (app/screens/live.py): model onerir, cekirdek denetler."""
+import json
+import os
+
+import httpx
+import psycopg
+import pytest
+
+from app.llm.base import LLMResult
+from app.screens.live import finalize, rules_screen
+from tests.test_flow_db import _guest, client  # noqa: F401  (ortak fikstur)
+
+CTX = {
+    "is": {"baslik": "Kombi tamiri", "durum": "2 teklif geldi.", "asama": "awaiting_quotes", "rol": None,
+           "yol": "request_quote", "ilerleme": 80,
+           "plan": [{"adim": "Teklifleri topla", "durum": "now"}], "bilinenler": [{"k": "Ne zaman", "v": "Bugün"}],
+           "bekleyen_soru": False},
+    "sohbet": [],
+    "kayitlar": {
+        "q1": {"kind": "quote", "name": "Ahmet Usta", "amount": "1.500 ₺", "source": "doğrulanmamış", "status": "Geldi"},
+        "q2": {"kind": "quote", "name": "Mehmet Usta", "amount": "2.000 ₺", "source": "doğrulanmamış", "status": "Geldi"},
+        "l1": {"kind": "link", "name": "Ali Usta", "status": "Yanıt bekleniyor", "tone": "wait"},
+        "s1": {"kind": "suggestion", "name": "Kombi servisi", "status": "Sunuyor", "href": "/is/abc", "fit": True},
+    },
+    "kendi_kaydi": None,
+}
+
+
+def test_model_cannot_invent_prices():
+    s = finalize({"layout": "side", "say": "Ortalama fiyat 1.750 ₺ civarı; en ucuzu 1.500 ₺.",
+                  "inline": [], "stage": {"title": "Teklifler", "blocks": [
+                      {"type": "compare", "refs": ["q1", "q2"], "highlight": "q1"},
+                      {"type": "stats", "items": [{"value": "3.000 TL", "label": "piyasa"}]}]}}, CTX, by="model")
+    assert "1.750" not in s["say"] and "1.500 ₺" in s["say"]   # yalniz esnafin teklifindeki tutar kalir
+    assert s["stage"]["blocks"][1]["items"][0]["value"] == "teklif bekleniyor"
+
+
+def test_people_and_quotes_come_from_data_only():
+    s = finalize({"layout": "side", "stage": {"title": "X", "blocks": [
+        {"type": "compare", "refs": ["q1", "q9"], "highlight": "q9"},            # q9 yok
+        {"type": "people", "refs": ["s1", "q1", "x1"]},                          # q1 kisi kartina girmez
+        {"type": "people", "refs": ["s7"]}]}}, CTX, by="model")                  # tamamen uydurma: duser
+    comp, people = s["stage"]["blocks"]
+    assert [r["name"] for r in comp["rows"]] == ["Ahmet Usta"] and comp["rows"][0]["amount"] == "1.500 ₺"
+    assert "highlight" not in comp or comp["highlight"] is None
+    assert [p["name"] for p in people["items"]] == ["Kombi servisi"] and people["items"][0]["href"] == "/is/abc"
+    assert len(s["stage"]["blocks"]) == 2
+
+
+def test_buttons_only_say_or_known_internal_links():
+    s = finalize({"layout": "inline", "inline": [{"type": "actions", "buttons": [
+        {"label": "Ödeme yap", "href": "/odeme"},                 # baglamda yok: duser
+        {"label": "Kaydı aç", "href": "/is/abc"},
+        {"label": "Dış site", "href": "https://kotu.example"},  # site disi: blok gecersiz olur
+    ]}, {"type": "actions", "buttons": [{"label": "Bunu seçmek istiyorum", "say": "Ahmet Usta'yı seçmek istiyorum"}]}]},
+        CTX, by="model")
+    assert len(s["inline"]) == 1 and s["inline"][0]["buttons"][0]["say"]
+
+
+def test_unknown_blocks_and_markup_dropped():
+    s = finalize({"layout": "full", "inline": [{"type": "iframe", "src": "x"}, {"type": "note", "text": "<b>x</b>"},
+                                               {"type": "note", "text": "Teklifleri bekliyorum."}]}, CTX, by="model")
+    assert s["inline"] == [{"type": "note", "text": "Teklifleri bekliyorum.", "tone": "info"}]
+    assert s["layout"] == "inline"   # sahne yoksa genis yerlesim olmaz
+    assert finalize({"layout": "side", "inline": [], "stage": None}, CTX, by="model") is None
+
+
+def test_rules_screen_uses_real_records():
+    s = finalize(rules_screen(CTX), CTX, by="rules")
+    types = [b["type"] for b in s["stage"]["blocks"]]
+    assert types[0] == "stats" and "compare" in types and "people" in types
+    assert s["layout"] == "full"
+
+
+# ---------------------------------------------------------------------------
+# Uctan uca: gercek veritabani (N3_TEST_ADMIN_URL)
+# ---------------------------------------------------------------------------
+ADMIN = os.environ.get("N3_TEST_ADMIN_URL")
+db = pytest.mark.skipif(not ADMIN, reason="N3_TEST_ADMIN_URL tanimli degil")
+
+
+class _Stub:
+    """Ekran icin model yaniti; diger amaclar kural tabanli saglayiciya gider."""
+    name, tier = "stub", 2
+
+    def __init__(self):
+        from app.llm.fake import FakeProvider
+        self.fake, self.calls = FakeProvider(), 0
+
+    async def complete_json(self, system, user, *, purpose):
+        if purpose != "screen":
+            return await self.fake.complete_json(system, user, purpose=purpose)
+        self.calls += 1
+        ctx = json.loads(user)
+        assert "0532" not in user and "5324445566" not in user   # iletisim bilgisi modele gitmez
+        qs = [k for k, v in ctx["kayitlar"].items() if v["kind"] == "quote"]
+        out = {"layout": "side", "say": "İki teklif geldi; piyasa 5.000 ₺ civarı.",
+               "inline": [{"type": "choices", "title": "Neye göre seçelim?", "options": ["Fiyat", "Hız"]}],
+               "stage": {"title": "Teklifler", "blocks": [{"type": "compare", "refs": qs, "highlight": qs[0]}]},
+               "next": ["Ucuz olanı seç"]}
+        return LLMResult(text=json.dumps(out, ensure_ascii=False), provider="stub", model="stub")
+
+
+@db
+async def test_screen_endpoint_with_real_quotes(client):
+    cl = client
+    from app.llm import client as llm
+    stub = _Stub()
+    llm.set_provider(stub)
+    await _guest(cl)
+    r = await cl.post("/v1/chat", json={"message": "Kombim arızalı, usta lazım"})
+    intent_id, card = r.json()["intent_id"], r.json()["card"]
+    r = await cl.post("/v1/cards/answer", json={"card_id": card["card_id"], "answers": {
+        "urgency": {"value": "today"}, "area": {"value": {"area_id": "samsun-atakum", "district": "Atakum", "radius": 10}}}})
+    confirm = r.json()["card"]
+    await cl.post("/v1/cards/answer", json={"card_id": confirm["card_id"], "action": "confirm",
+                                             "answers": {"ok": {"value": True}}})
+    r = await cl.post(f"/v1/intents/{intent_id}/providers", json={"contacts": [
+        {"name": "Ahmet Usta", "phone": "0532 444 55 66"}, {"name": "Veli Usta", "phone": "0532 444 55 67"}]})
+    from urllib.parse import unquote
+    for ln, price in zip(r.json()["links"], (1500, 1800)):
+        token = unquote(ln["wa_link"]).split("buradan iletebilirsiniz: ")[1].rsplit("/q/", 1)[1]
+        pc = (await cl.get(f"/q/{token}")).json()["card"]
+        r2 = await cl.post(f"/q/{token}", json={"card_id": pc["card_id"],
+                                                "answers": {"price": {"value": price}, "when": {"value": "today"}}})
+        assert r2.status_code == 200, r2.text
+
+    r = await cl.post(f"/v1/jobs/{intent_id}/screen", json={})
+    assert r.status_code == 200, r.text
+    s = r.json()
+    assert s["by"] == "model" and s["layout"] == "side" and not s["cached"]
+    assert "5.000" not in s["say"]                       # uydurma tutar silindi
+    rows = s["stage"]["blocks"][0]["rows"]
+    assert sorted(x["amount"] for x in rows) == ["1.500 ₺", "1.800 ₺"]
+    assert {x["name"] for x in rows} == {"Ahmet Usta", "Veli Usta"}
+    assert "0532" not in r.text
+
+    # ayni durum: model yeniden cagrilmaz
+    r = await cl.post(f"/v1/jobs/{intent_id}/screen", json={})
+    assert r.json()["cached"] and stub.calls == 1
+
+    # baskasi goremez
+    async with httpx.AsyncClient(transport=cl._transport, base_url="https://test") as b:
+        await _guest(b)
+        assert (await b.post(f"/v1/jobs/{intent_id}/screen", json={})).status_code == 404
+
+    with psycopg.connect(ADMIN) as c:
+        n = c.execute("SELECT count(*) FROM core.llm_calls WHERE intent_id = %s AND purpose = 'screen'",
+                      (intent_id,)).fetchone()[0]
+        assert n == 1
