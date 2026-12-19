@@ -210,15 +210,21 @@ def _business(x: dict, biz: dict, own: bool) -> Screen:
     p = biz.get("place") or {}
     where = " / ".join(v for v in (p.get("district"), p.get("neighborhood")) if v) or p.get("city")
     rv = x.get("reviews") or {}
+    bd = biz.get("badges") or []
+    seal = ("Doğrulanmış kurum" if any(b["official"] for b in bd)
+            else "Doğrulanmış işletme" if any(b["reviewed"] for b in bd) else None)
     head = [
         {"type": "header", "id": "head", "text": x["title"],
-         "subtitle": " · ".join(v for v in (biz.get("type_label"), where) if v) or None},
+         "subtitle": " · ".join(v for v in (biz.get("type_label"), where) if v) or None,
+         **({"meta": "✓ " + seal} if seal else {})},
         *([{"type": "rating", "id": "rating", "avg": rv["avg"], "count": rv["count"]}] if rv.get("count") else []),
         *([{"type": "text", "id": "intro", "text": biz["intro"]}] if biz.get("intro") else []),
         *([{"type": "offerings", "id": "offerings", "items": biz["offerings"]}] if biz.get("offerings") else []),
         {"type": "facts", "id": "facts", "rows": [r for r in (
             {"k": "Çalışma günleri", "v": biz.get("days_text")}, {"k": "Saatler", "v": _hours(biz)},
-            {"k": "Konum", "v": _place(p)}) if r["v"]]},
+            {"k": "Konum", "v": _place(p)},
+            {"k": "Doğrulama", "v": ", ".join(b["label"] + (f" ({b['shown']})" if b.get("shown") else "") for b in bd)})
+            if r["v"]]},
         {"type": "notice", "id": "price_note", "emphasis": "quiet",
          "text": "Fiyatları sayfanın sahibi kendisi yazdı. İstekleri o yanıtlar."},
     ]

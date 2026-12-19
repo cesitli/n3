@@ -1062,6 +1062,46 @@ async def orgs_adopt(org_id: UUID, body: AdoptIn, me: Me) -> dict:
     return r
 
 
+@router.get("/v1/orgs/{org_id}/badges")
+async def orgs_badges(org_id: UUID, me: Me) -> dict:
+    """Kurumun dogrulama rozetleri: turune acik olanlar ve her birinin son istegi (yonetme yetkili uye)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await orgs.badges(conn, org_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/orgs/{org_id}/badges")
+async def orgs_badge_claim(org_id: UUID, body: orgs.BadgeIn, me: Me) -> dict:
+    """Dogrulama istegi: sicil numarasi (yonetici inceler) ya da alan adi (siteye konacak satir doner)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await orgs.badge_claim(conn, org_id, body, verified=me.verified)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/orgs/{org_id}/badges/{badge_id}/check")
+async def orgs_badge_check(org_id: UUID, badge_id: UUID, me: Me) -> dict:
+    """Alan adi: sitedeki dogrulama dosyasina simdi bak (dakikada en cok 5)."""
+    ratelimit.check("badge_check", str(me.owner_id), 5)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await orgs.badge_check(conn, org_id, badge_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.delete("/v1/orgs/{org_id}/badges/{badge_id}")
+async def orgs_badge_withdraw(org_id: UUID, badge_id: UUID, me: Me) -> dict:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await orgs.badge_withdraw(conn, org_id, badge_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
 class OrgJoinIn(_In):
     token: Annotated[str, Field(min_length=20, max_length=64)]
 
@@ -1975,6 +2015,16 @@ async def admin_decide(report_id: UUID, body: admin.DecideIn, me: Me) -> dict:
     try:
         async with owner_tx(me.owner_id) as conn:
             return await admin.decide(conn, report_id, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/admin/badges/{badge_id}")
+async def admin_badge(badge_id: UUID, body: admin.BadgeDecideIn, me: Me) -> dict:
+    """Kurum dogrulamasi (042): guven yoneticisi onaylar, reddeder ya da geri alir; gerekce zorunlu."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await admin.badge_decide(conn, badge_id, body)
     except FlowError as e:
         raise _flow_error(e) from e
 

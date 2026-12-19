@@ -75,6 +75,16 @@ _MESSAGES = {
     "yalniz kurumun sahibi tasiyabilir": ("İşletmeyi yalnız kurumun sahibi taşıyabilir.", 403),
     "rol bulunamadi": ("Bu rol bulunamadı ya da taşınamaz.", 404),
     "kurumda bu adda rol var": ("Kurumda bu adda bir rol zaten var.", 409),
+    "dogrulamayi kisi kendi adina yapar": ("Doğrulamayı kendi hesabından yaparsın; önce kendi hesabına dön.", 409),
+    "bu kurumu dogrulama yetkin yok": ("Bu kurumu doğrulama yetkin yok.", 403),
+    "bu rozet bu kurum turune acik degil": ("Bu doğrulama bu kurum türüne açık değil.", 422),
+    "alan adi gecersiz": ("Alan adı geçersiz ya da bu doğrulamaya uygun değil.", 422),
+    "dogrulama satiri gecersiz": ("Doğrulama satırı geçersiz.", 422),
+    "numara gecersiz": ("Numara geçersiz; biçimini kontrol et.", 422),
+    "bu kayit baska bir kurumda dogrulanmis": ("Bu kayıt başka bir kurumda doğrulanmış.", 409),
+    "cok fazla dogrulama istegi": ("Bugün çok fazla doğrulama isteği açıldı; yarın yeniden dene.", 429),
+    "bu rozet icin acik bir istek var": ("Bu doğrulama için açık bir istek var.", 409),
+    "istek bulunamadi": ("İstek bulunamadı.", 404),
 }
 
 BLOCKED = {
@@ -151,9 +161,12 @@ def _org_row(o: dict) -> dict:
 async def mine(conn: AsyncConnection) -> list[dict]:
     """Kisinin kurumlari (kisi kendi adina; org adina calisirken bos)."""
     try:
-        return [_org_row(o) for o in await _call(conn, "SELECT * FROM core.my_orgs()")]
+        rows = [_org_row(o) for o in await _call(conn, "SELECT * FROM core.my_orgs()")]
     except FlowError:
         return []
+    for r in rows:   # etkin rozetler (042; kurulu degilse bos)
+        r["badges"] = [{"key": b["key"], "label": b["label"]} for b in await public_badges(conn, r["id"])]
+    return rows
 
 
 async def create(conn: AsyncConnection, body: OrgIn, *, verified: bool) -> dict:
@@ -254,3 +267,98 @@ async def adopt(conn: AsyncConnection, org_id: UUID, role: str, *, apply: bool) 
     if r.get("blocked"):
         r["blocked_text"] = BLOCKED.get(r["blocked"], "Şimdilik taşınamaz.")
     return r
+
+
+# ---------------------------------------------------------------------------
+# Dogrulama rozetleri (042): kurumun yonetme yetkili uyesi kendi adina ister; yonetici ya da site dosyasi dogrular
+# ---------------------------------------------------------------------------
+class BadgeIn(BaseModel):
+    badge: Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{1,39}$")]
+    value: Annotated[str, Field(min_length=1, max_length=253)]
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
+BADGE_STATUS = {"draft": "Dosya bekleniyor", "pending": "İncelemede", "active": "Doğrulandı",
+                "rejected": "Reddedildi", "revoked": "Geri alındı"}
+
+
+def clean_domain(v: str) -> str:
+    """Kullanicinin yazdigi adresten alan adi: sema, yol, kapi ve basta www. atilir."""
+    v = v.strip().lower()
+    for pre in ("https://", "http://"):
+        v = v.removeprefix(pre)
+    v = v.split("/", 1)[0].split("?", 1)[0].split("#", 1)[0].split(":", 1)[0].rstrip(".")
+    v = v.removeprefix("www.")
+    try:
+        return v.encode("idna").decode("ascii")
+    except UnicodeError:
+        return v
+
+
+def _badge_row(b: dict) -> dict:
+    from app.orgs.domain import proof_url
+
+    out = {"key": b["key"], "label": b["label"], "help": b["help"], "hint": b["hint"], "method": b["method"],
+           "review": bool(b["review"]), "activates": bool(b["activates"]),
+           "status": b["status"], "status_label": BADGE_STATUS.get(b["status"] or "", None)}
+    if b["id"]:
+        out.update({"id": str(b["id"]), "value": b["value"], "reason": b["reason"] if b["status"] in ("rejected", "revoked") else None})
+        if b["method"] == "domain" and b["status"] == "draft":
+            out.update({"proof": b["proof"], "proof_url": proof_url(b["value"])})
+    return out
+
+
+async def badges(conn: AsyncConnection, org_id: UUID) -> dict:
+    rows = await _call(conn, "SELECT * FROM core.org_badges_list(%s)", (org_id,))
+    return {"org_pending": bool(rows) and rows[0]["org_status"] == "proposed",
+            "items": [_badge_row(b) for b in rows]}
+
+
+async def badge_claim(conn: AsyncConnection, org_id: UUID, body: BadgeIn, *, verified: bool) -> dict:
+    _phone(verified, "Kurumu doğrulamak")
+    from app.orgs.domain import proof_url
+
+    proof = "n3-dogrulama=" + secrets.token_hex(16)
+    rows = await _call(conn, "SELECT method FROM core.org_badges_list(%s) WHERE key = %s", (org_id, body.badge))
+    if not rows:
+        raise FlowError("Bu doğrulama bu kurum türüne açık değil.", 422)
+    value = clean_domain(body.value) if rows[0]["method"] == "domain" else body.value
+    rid = (await _call(conn, "SELECT core.org_badge_claim(%s, %s, %s, %s) AS id",
+                       (org_id, body.badge, value, proof)))[0]["id"]
+    out = {"ok": True, "id": str(rid)}
+    if rows[0]["method"] == "domain":
+        out.update({"proof": proof, "proof_url": proof_url(value)})
+    return out
+
+
+async def badge_check(conn: AsyncConnection, org_id: UUID, badge_id: UUID) -> dict:
+    """Domain: sitedeki dosyaya bakar; satir varsa isaretler (rozet ya da yonetici incelemesi)."""
+    from app.orgs import domain
+
+    rows = await _call(conn, "SELECT * FROM core.org_badges_list(%s) WHERE id = %s AND status = 'draft'",
+                       (org_id, badge_id))
+    if not rows or rows[0]["method"] != "domain":
+        raise FlowError("İstek bulunamadı.", 404)
+    b = rows[0]
+    if not await domain.proof_found(b["value"], b["proof"]):
+        return {"ok": False, "found": False, "proof_url": domain.proof_url(b["value"]),
+                "text": "Dosyayı göremedik. Adresin açıldığını ve satırın aynen yazıldığını kontrol et."}
+    st = (await _call(conn, "SELECT core.org_badge_checked(%s, %s) AS st", (org_id, badge_id)))[0]["st"]
+    return {"ok": True, "found": True, "status": st, "status_label": BADGE_STATUS.get(st)}
+
+
+async def badge_withdraw(conn: AsyncConnection, org_id: UUID, badge_id: UUID) -> dict:
+    await _call(conn, "SELECT core.org_badge_withdraw(%s, %s)", (org_id, badge_id))
+    return {"ok": True}
+
+
+async def public_badges(conn: AsyncConnection, owner_id: UUID | str) -> list[dict]:
+    """Sayfanin sahibi bir kurumsa etkin rozetleri (sicil numarasi yok, alan adi var). Kurulu degilse bos."""
+    try:
+        async with conn.transaction():
+            cur = await conn.execute("SELECT * FROM core.org_badges_public(%s)", (owner_id,))
+            return [{"key": r["key"], "label": r["label"], "shown": r["shown"], "official": bool(r["official"]),
+                     "reviewed": bool(r["reviewed"])}
+                    for r in await cur.fetchall()]
+    except errors.Error:
+        return []
