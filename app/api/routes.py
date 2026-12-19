@@ -1355,6 +1355,16 @@ async def admin_type(key: Annotated[str, Path(pattern=r"^[a-z][a-z0-9_]{1,39}$")
         raise _flow_error(e) from e
 
 
+@router.post("/v1/admin/signals/{key}")
+async def admin_signal(key: Annotated[str, Path(pattern=r"^[a-z][a-z0-9_]{1,39}$")], body: admin.SignalIn, me: Me) -> dict:
+    """On suzgec sinyali (026): katalog yoneticisi acar ya da kapatir."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await admin.signal_decide(conn, key, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
 # --- Dogrulanmis yorum (013) -------------------------------------------------
 class ReviewBody(_In):
     source: Literal["booking", "order"]

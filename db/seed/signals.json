@@ -1,0 +1,44 @@
+{
+  "_note": "Katman 0 on suzgec sinyalleri (026). Kaynak: n3-matrix-system detectors/ (urgency, time, budget, location) anahtar kelime listeleri; belirsiz kelimeler ayiklandi. Hepsi 'proposed' olarak yuklenir: yonetici (catalog) onaylamadan hicbir akista kullanilmaz. Kelime sonunda * : Turkce ek alabilir (or. mahalle* -> mahallemde). Fiyat degildir; butce yalniz kullanicinin kendi ifadesinin kabaca yonudur.",
+  "signals": [
+    {"key": "aciliyet_hayati", "dimension": "urgency", "value": "emergency", "label": "Hayati acil durum", "weight": 0.95,
+     "words": ["yangın*", "ambulans*", "itfaiye*", "kanama*", "nefes alamıyor*", "kalp krizi*", "boğuluyor*", "zehirlen*", "baygın*"]},
+    {"key": "aciliyet_yuksek", "dimension": "urgency", "value": "high", "label": "Acil", "weight": 0.7,
+     "words": ["acil*", "acele*", "hemen", "ivedi*", "derhal", "çabuk", "şimdi"]},
+    {"key": "aciliyet_dusuk", "dimension": "urgency", "value": "low", "label": "Acelesi yok", "weight": 0.25,
+     "words": ["acelem yok", "acele yok", "araştırıyorum", "düşünüyorum", "bakıyorum", "merak ediyorum", "belki"]},
+
+    {"key": "zaman_hemen", "dimension": "time", "value": "immediate", "label": "Hemen", "weight": 0.8,
+     "words": ["hemen", "şimdi", "anında"]},
+    {"key": "zaman_bugun", "dimension": "time", "value": "today", "label": "Bugün", "weight": 0.7,
+     "words": ["bugün*", "gün içinde", "bu akşam"]},
+    {"key": "zaman_yarin", "dimension": "time", "value": "tomorrow", "label": "Yarın", "weight": 0.6,
+     "words": ["yarın*"]},
+    {"key": "zaman_bu_hafta", "dimension": "time", "value": "this_week", "label": "Bu hafta", "weight": 0.5,
+     "words": ["bu hafta*", "hafta sonu*", "haftasonu*"]},
+    {"key": "zaman_gelecek_hafta", "dimension": "time", "value": "next_week", "label": "Gelecek hafta", "weight": 0.45,
+     "words": ["haftaya", "gelecek hafta*", "önümüzdeki hafta*"]},
+    {"key": "zaman_bu_ay", "dimension": "time", "value": "this_month", "label": "Bu ay", "weight": 0.4,
+     "words": ["bu ay*", "ay sonu*", "ay içinde"]},
+
+    {"key": "butce_dusuk", "dimension": "budget", "value": "low", "label": "Uygun fiyat arıyor", "weight": 0.6,
+     "words": ["ucuz*", "ekonomik*"]},
+    {"key": "butce_standart", "dimension": "budget", "value": "standard", "label": "Standart", "weight": 0.5,
+     "words": ["standart"]},
+    {"key": "butce_yuksek", "dimension": "budget", "value": "high", "label": "Üst segment", "weight": 0.7,
+     "words": ["lüks", "premium"]},
+
+    {"key": "konum_adres", "dimension": "location", "value": "home", "label": "Adrese gelsin", "weight": 0.8,
+     "words": ["evde", "eve gelsin", "eve gel*", "mobil hizmet*", "gezici", "kapıma gel*", "adresime", "adrese gel*", "yerinde"]},
+    {"key": "konum_uzaktan", "dimension": "location", "value": "online_only", "label": "Uzaktan / online", "weight": 0.8,
+     "words": ["online", "uzaktan", "internet üzerinden", "video konferans*", "görüntülü görüşme*", "zoom", "skype"]},
+    {"key": "konum_yakin", "dimension": "location", "value": "local", "label": "Yakında olsun", "weight": 0.6,
+     "words": ["yakınımda", "yakınımdaki", "yakınlarda", "yakınlarımda", "yürüme mesafesi*", "semt*", "mahalle*", "civar*"]},
+    {"key": "konum_fark_etmez", "dimension": "location", "value": "anywhere", "label": "Konum fark etmez", "weight": 0.5,
+     "words": ["fark etmez", "her yer*", "tüm türkiye*", "türkiye geneli*"]},
+    {"key": "konum_karma", "dimension": "location", "value": "hybrid", "label": "Hem yerinde hem online", "weight": 0.6,
+     "words": ["hibrit", "hem online hem*", "hem yüz yüze hem*"]},
+    {"key": "konum_isyeri", "dimension": "location", "value": "workplace", "label": "İşyerinde", "weight": 0.6,
+     "words": ["işyeri*", "iş yeri*", "ofis*"]}
+  ]
+}

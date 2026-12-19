@@ -23,7 +23,8 @@ ROLE_LABELS = {"trust": "Güven ve güvenlik", "catalog": "Katalog", "finance": 
 ACTIONS = {"report.remove": "Kaldırıldı", "report.dismiss": "Şikayet yerinde görülmedi", "report.restore": "İtiraz kabul, geri açıldı",
            "request.open": "Dört göz isteği açıldı", "request.execute": "Dört göz: onaylandı ve uygulandı",
            "request.reject": "Dört göz: reddedildi", "type.share": "Tür ortak listeye alındı",
-           "type.archive": "Tür arşivlendi", "admin.grant": "Yönetici eklendi", "admin.revoke": "Yönetici çıkarıldı"}
+           "type.archive": "Tür arşivlendi",
+           "signal.activate": "Ön süzgeç sinyali açıldı", "signal.archive": "Ön süzgeç sinyali kapatıldı", "admin.grant": "Yönetici eklendi", "admin.revoke": "Yönetici çıkarıldı"}
 
 
 class _Reason(BaseModel):
@@ -63,6 +64,11 @@ class ApproveIn(BaseModel):
 
 class TypeIn(_Reason):
     action: Literal["share", "archive"]
+    reason: Annotated[str | None, Field(max_length=300)] = None
+
+
+class SignalIn(_Reason):
+    action: Literal["activate", "archive"]
     reason: Annotated[str | None, Field(max_length=300)] = None
 
 
@@ -157,6 +163,12 @@ async def overview(conn: AsyncConnection) -> dict:
     if "catalog" in rs:
         out["types"] = [{**t, "created_at": t["created_at"].isoformat()}
                         for t in await _q(conn, "SELECT * FROM core.admin_types(50)")]
+        try:
+            out["signals"] = [{**g, "weight": float(g["weight"]), "updated_at": g["updated_at"].isoformat()}
+                              for g in await _q(conn, "SELECT * FROM core.admin_signals()")]
+        except FlowError as e:   # 026 kurulmamis
+            if e.status != 503:
+                raise
     if "owner" in rs:
         out["log"] = [{**x, "label": ACTIONS.get(x["action"], x["action"]), "created_at": x["created_at"].isoformat()}
                       for x in await _q(conn, "SELECT * FROM core.admin_log_tail(30)")]
@@ -180,4 +192,10 @@ async def approve(conn: AsyncConnection, request_id: UUID, accept: bool) -> dict
 
 async def type_decide(conn: AsyncConnection, key: str, body: TypeIn) -> dict:
     await _q(conn, "SELECT core.admin_type_decide(%s, %s, %s)", (key, body.action, body.reason))
+    return {"ok": True}
+
+
+async def signal_decide(conn: AsyncConnection, key: str, body: SignalIn) -> dict:
+    """On suzgec sinyalini ac ya da kapat; uygulama en gec katalog yenilemesinde alir."""
+    await _q(conn, "SELECT core.admin_signal_decide(%s, %s, %s)", (key, body.action, body.reason))
     return {"ok": True}
