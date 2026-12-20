@@ -965,4 +965,13 @@ body.panel-only .panel-ask + .panel { padding-top: 12px; }
 .agent-floor-in { display: inline-flex; align-items: center; white-space: nowrap; }
 .agent-floor-in input { width: 7.5em; text-align: right; }
 .agent-bargain { margin: 4px 0; }
+.agent-ask h3 .tag { margin-left: 6px; font-weight: 400; vertical-align: middle; }
+.agent-ask .rbtns-row { margin: 6px 0; }
+.agent-ask-row { border-top: 1px solid var(--line); padding: 6px 0; }
+.agent-ask-row p { margin: 2px 0; }
+.agent-ask-q { color: var(--muted); }
+.agent-ask-q::before { content: "Siz: "; }
+.agent-ask-a::before { content: "Vekil: "; font-weight: 600; }
+.agent-ask-in { display: flex; gap: 6px; margin-top: 6px; }
+.agent-ask-in input { flex: 1; min-width: 0; }
 .org-agent details ul { padding-left: 18px; margin: 4px 0; }

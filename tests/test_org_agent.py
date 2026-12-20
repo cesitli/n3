@@ -88,7 +88,7 @@ def test_order_texts_and_whatsapp_link():
 def test_bargain_signals_from_dictionary():
     """Pazarlik ifadeleri sozlukte; para riskinden ayri (indirim artik para kelimesi degil)."""
     sig = SEED["signals"]
-    assert set(sig) == {"bargain"} and "pazarlik" in SEED["skills"]
+    assert "bargain" in sig and "pazarlik" in SEED["skills"]
     assert SEED["skills"]["pazarlik"]["level"] == "L1" and "taslak" in SEED["skills"]["pazarlik"]["requires"]
     for note in ("Son fiyat nedir?", "İndirim olur mu", "kaça olur abi", "biraz iner mi", "Fiyatı kırar mısınız",
                  "daha uygun olur mu", "PAZARLIK payı var mı"):

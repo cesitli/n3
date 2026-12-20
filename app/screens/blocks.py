@@ -120,6 +120,20 @@ class Message(_B):
     button: Short = "Mesaj bırak"
 
 
+class Topic(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    key: Annotated[str, Field(pattern=r"^[a-z_]{1,20}$")]
+    label: Short
+
+
+class Ask(_B):
+    """Kurumun AI vekiline sor (048): konu secilir ya da kisa soru yazilir; vekil yalniz sayfadaki bilgiyle cevaplar."""
+    type: Literal["ask"]
+    agent: Short
+    topics: Annotated[list[Topic], Field(max_length=8)] = []
+    help: Short | None = None
+
+
 class Reviews(_B):
     """Dogrulanmis yorumlar listesi (yazanin kimligi yok)."""
     type: Literal["reviews"]
@@ -168,10 +182,10 @@ class Data(_B):
     data: Any = None
 
 
-Block = Annotated[Header | Rating | Text | Facts | Offerings | Notice | Links | Action | Booking | Rental | Order | Message | Reviews
+Block = Annotated[Header | Rating | Text | Facts | Offerings | Notice | Links | Action | Booking | Rental | Order | Message | Ask | Reviews
               | BookingRequests | OrderRequests | OwnerReviews | Plan | Alert | Data, Field(discriminator="type")]
 BLOCK_TYPES = ("header", "rating", "text", "facts", "offerings", "notice", "links", "action", "booking", "rental",
-               "order", "message", "reviews", "booking_requests", "order_requests", "owner_reviews", "plan", "alert", "roles", "guest_save", "account", "profile", "jobs_summary", "my_bookings", "my_orders",
+               "order", "message", "ask", "reviews", "booking_requests", "order_requests", "owner_reviews", "plan", "alert", "roles", "guest_save", "account", "profile", "jobs_summary", "my_bookings", "my_orders",
                "memories", "usage", "privacy")
 
 

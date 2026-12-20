@@ -134,9 +134,16 @@ async def view(conn: AsyncConnection, owner_id: UUID, *, org_name: str) -> dict:
     ag = v.get("agent")
     on = set(ag["skills"]) if ag else {s["key"] for s in sk if s["default"]}
     floors = {(f["listing"], f["item"]): f["min_try"] for f in (ag or {}).get("floors") or []}
+    page = None
     if ag:
         ag = {k: v for k, v in ag.items() if k != "floors"}
+        if "sayfada_cevap" in on:     # sayfada cevaplar (048): son 7 gun, konu ve sonuc basina
+            st = (await _call(conn, "SELECT core.agent_page_stats() AS s"))[0]["s"] or []
+            page = {"answered": sum(x["n"] for x in st if x["outcome"] == "answered"),
+                    "redirect": sum(x["n"] for x in st if x["outcome"] == "redirect"),
+                    "unknown": sum(x["n"] for x in st if x["outcome"] == "unknown")}
     return {
+        "page": page,
         "items": [{**i, "min_try": floors.get((i["listing_id"], i["item"]))} for i in await _priced(conn, owner_id)][:200],
         "agent": ag,
         "default_name": f"{org_name} asistanı"[:40],

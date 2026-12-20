@@ -57,7 +57,8 @@ async def test_org_agent(client):
     v = (await cl.get("/v1/org/agent")).json()
     assert v["agent"] is None and v["manage"] is True and v["default_name"] == "Vekil Ltd asistanı"
     assert {s["key"]: s["on"] for s in v["skills"]} == {"gelenler": True, "karar_onerisi": True, "taslak": True,
-                                                         "model_ile_yaz": False, "pazarlik": False}
+                                                         "model_ile_yaz": False, "pazarlik": False,
+                                                         "sayfada_cevap": False}
     assert (await cl.get("/v1/org/agent/inbox")).json() == {"agent": None, "items": []}
 
     # Gecersiz yetki: bilinmeyen is, on kosulu acik olmayan is, bos liste

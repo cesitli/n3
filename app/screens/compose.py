@@ -241,6 +241,11 @@ def _business(x: dict, biz: dict, own: bool) -> Screen:
         for b in acts:   # ilk yapilabilecek one cikar; mesaj tek basinaysa o
             b["emphasis"] = "primary"
             break
+    ask = []
+    if not own and (ag := biz.get("agent")):
+        ask.append({"type": "ask", "id": "ask", "title": "Sorunuz mu var?", "agent": ag["name"],
+                    "topics": ag.get("topics") or [],
+                    "help": "Yapay zekâ vekili. Yalnız bu sayfada yazılı bilgiyle cevap verir; söz vermez, pazarlık yapmaz."})
     tail = []
     if rv.get("count"):
         tail.append({"type": "reviews", "id": "reviews", "title": "Yorumlar", "data": rv})
@@ -258,7 +263,7 @@ def _business(x: dict, biz: dict, own: bool) -> Screen:
             {"href": "/is/" + li["listing_id"], "label": li["title"],
              "sub": "Sunuyor" if li.get("side") == "supply" else "Arıyor"} for li in biz["listings"]]})
     tail.append({"type": "action", "id": "home", "label": "Ben de bir şey halletmek istiyorum", "href": "/"})
-    return Screen(screen="listing.business", head=_valid(head), blocks=_valid(acts + tail))
+    return Screen(screen="listing.business", head=_valid(head), blocks=_valid(ask + acts + tail))
 
 
 def _single(x: dict, own: bool) -> Screen:
