@@ -1,24 +1,29 @@
 """Odeme kurulusu (PSP) adaptorleri (Anayasa 7.2; 055).
 
-Kural: kredi yalniz odeme kurulusunun IMZALI bildirimi dogrulandiktan sonra olusur. Kullanicinin "basarili"
-sayfasina donmesi hicbir sey yazmaz. Kart bilgisi platforma hic ulasmaz: kurulusun kendi sayfasi (iFrame /
-odeme formu) kullanilir.
+Kural: kredi yalniz odeme kurulusunun DOGRULANMIS bildirimiyle olusur. Kullanicinin "basarili" sayfasina donmesi
+hicbir sey yazmaz. Kart bilgisi platforma hic ulasmaz: kurulusun kendi odeme sayfasi kullanilir.
 
 Her adaptor dort is yapar:
-  start(...)            -> odeme sayfasi (yonlendirme adresi ya da iFrame anahtari)
-  verify_callback(...)  -> imzayi sabit zamanli karsilastirmayla dogrular, sonucu dondurur (imza bozuksa hata)
+  start(...)            -> odeme sayfasinin adresi
+  verify_callback(...)  -> bildirimi dogrular (PayTR: imza; iyzico: belirteci kurulusa sorar), sonucu dondurur.
+                           Dogrulanamazsa InvalidCallback: hicbir sey yazilmaz.
   refund(...)           -> partinin kullanilmamis kismini ayni odemeye iade eder
-  query(...)            -> bildirim gelmeyen odemenin durumunu sorar (mutabakat)
+  query(...)            -> bildirimi gelmeyen odemenin durumunu sorar (mutabakat)
 
-Hangi adaptorun calisacagi ayardir (N3_PSP); anahtarlar ortam degiskenindedir.
+Birden cok kurulus ayni anda kurulu olabilir (Anayasa 7, v1.9: PayTR asil, iyzico yedek). Yeni odemeler N3_PSP ile
+secilen kurulustan baslar; anahtarlari girilmis her kurulusun bildirimi, iadesi ve sorgusu calismaya devam eder.
+Boylece asil kurulus degistirilince yarim kalan odemeler kaybolmaz.
 """
 from __future__ import annotations
 
 import secrets
 from dataclasses import dataclass, field
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Mapping, Protocol
 
 from app.config import get_settings
+
+NAMES = ("paytr", "iyzico", "fake")
 
 
 class PaymentsOff(RuntimeError):
@@ -29,22 +34,41 @@ class InvalidCallback(ValueError):
     """Bildirim imzasi ya da bicimi gecersiz: hicbir sey yazilmaz."""
 
 
+class PspError(RuntimeError):
+    """Kurulusa ulasilamadi ya da beklenmeyen yanit. sent=False: istek kurulusa hic ulasmadi (yinelemek guvenli)."""
+
+    def __init__(self, msg: str, *, sent: bool = True):
+        super().__init__(msg)
+        self.sent = sent
+
+
+def not_sent(e: Exception) -> bool:
+    """Baglanti kurulamadi: istek kurulusa ulasmadi, yinelemek cift islem dogurmaz."""
+    import httpx
+    return isinstance(e, (httpx.ConnectError, httpx.ConnectTimeout))
+
+
 @dataclass(frozen=True)
 class StartRequest:
     merchant_oid: str
     amount_kurus: int
+    buyer_id: str             # hesabin kimligi (kurulus musteri numarasi olarak gorur)
     email: str
     name: str
+    phone: str                # +905XXXXXXXXX (yalniz kuruluşa gider, saklanmaz)
+    address: str
+    city: str
     user_ip: str
     basket_label: str
     ok_url: str
     fail_url: str
+    callback_url: str         # kurulusun sonucu gonderecegi adres (iyzico tarayiciyi buraya yollar)
 
 
 @dataclass(frozen=True)
 class Checkout:
-    kind: str                 # 'redirect' | 'iframe'
-    url: str                  # yonlendirme adresi ya da iFrame kaynagi
+    kind: str                 # 'redirect'
+    url: str
 
 
 @dataclass(frozen=True)
@@ -56,6 +80,7 @@ class CallbackResult:
     failure: str | None = None
     test_mode: bool = False
     ack: str = "OK"           # kurulusun bekledigi yanit govdesi
+    browser: bool = False     # bildirimi kullanicinin tarayicisi getirdi: yanit yerine Kredim'e yonlendirilir
     extra: dict = field(default_factory=dict)
 
 
@@ -64,6 +89,8 @@ class RefundResult:
     ok: bool
     psp_ref: str | None = None
     error: str | None = None
+    final: bool = True        # False: istek kurulusa ulasmadi, yeniden denemek guvenli
+    uncertain: bool = False   # istek gitti ama yanit alinamadi: iade olmus olabilir, elle bakilir (cift iade olmasin)
 
 
 class Adapter(Protocol):
@@ -71,9 +98,9 @@ class Adapter(Protocol):
 
     async def start(self, req: StartRequest) -> Checkout: ...
 
-    def verify_callback(self, form: Mapping[str, str], headers: Mapping[str, str]) -> CallbackResult: ...
+    async def verify_callback(self, form: Mapping[str, str], headers: Mapping[str, str]) -> CallbackResult: ...
 
-    async def refund(self, merchant_oid: str, amount_kurus: int, reference: str) -> RefundResult: ...
+    async def refund(self, merchant_oid: str, psp_ref: str | None, amount_kurus: int, reference: str) -> RefundResult: ...
 
     async def query(self, merchant_oid: str) -> CallbackResult | None: ...
 
@@ -83,16 +110,51 @@ def new_merchant_oid() -> str:
     return "N3" + secrets.token_hex(15).upper()
 
 
+def tl_text(kurus: int) -> str:
+    """Kurus -> kuruluslarin ondalik yazimi: 25000 -> '250.00'."""
+    return f"{kurus // 100}.{kurus % 100:02d}"
+
+
+def to_kurus(v: object) -> int:
+    """Kurulusun ondalik tutari ('250.0', 250, '250.00') -> kurus. Bozuksa PspError."""
+    try:
+        d = Decimal(str(v))
+    except (InvalidOperation, ValueError) as e:
+        raise PspError("tutar okunamadi") from e
+    if not d.is_finite() or d < 0:
+        raise PspError("tutar okunamadi")
+    return int((d * 100).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+
+
 def adapter(name: str | None = None) -> Adapter:
+    """Adi verilen kurulus; verilmezse yeni odemelerin kurulusu (N3_PSP). Ayari eksikse PaymentsOff."""
     s = get_settings()
     name = (name or s.psp or "off").lower()
     if name == "fake":
         from app.payments.fake import FakeAdapter
         return FakeAdapter(s.psp_fake_secret, s.public_base_url)
+    if name == "paytr":
+        from app.payments.paytr import PaytrAdapter
+        return PaytrAdapter(s.paytr_merchant_id, s.paytr_merchant_key, s.paytr_merchant_salt,
+                            test_mode=s.psp_test_mode, base_url=s.paytr_base_url)
+    if name == "iyzico":
+        from app.payments.iyzico import IyzicoAdapter
+        return IyzicoAdapter(s.iyzico_api_key, s.iyzico_secret_key, base_url=s.iyzico_base_url,
+                             identity_number=s.iyzico_identity_number)
     raise PaymentsOff(f"odeme kurulusu kapali ya da bilinmiyor: {name}")
 
 
+def configured(name: str) -> bool:
+    """Bu kurulusun anahtarlari girilmis mi (bildirim, iade ve sorgu icin)."""
+    try:
+        adapter(name)
+    except PaymentsOff:
+        return False
+    return True
+
+
 def enabled() -> bool:
+    """Yeni odeme baslatilabilir mi (N3_PSP secili ve ayarlari tam)."""
     try:
         adapter()
     except PaymentsOff:

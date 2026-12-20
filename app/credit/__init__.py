@@ -31,6 +31,7 @@ from app.cards.schema import _check_text
 from app.cashbook import tl
 from app.config import get_settings
 from app.db.pool import PaymentsDisabled, owner_tx, payments_tx
+from app.tools.dilim1 import normalize_tr_mobile
 from app.tools.registry import PhoneRequired
 
 log = logging.getLogger("n3.credit")
@@ -252,14 +253,15 @@ async def mandate_end(conn: AsyncConnection, price_key: str) -> dict:
 # Yukleme (odeme kurulusu sayfasi) ve karta iade
 # ---------------------------------------------------------------------------
 class Billing(_In):
-    """Fatura bilgisi: bireyde ad (TCKN istenmez), kurumda unvan + 10 haneli VKN + vergi dairesi."""
+    """Fatura bilgisi (e-Arsiv faturasi icin): ad, e-posta, adres, il. Bireyde TCKN istenmez; kurumda unvan +
+    10 haneli VKN + vergi dairesi."""
     kind: Literal["person", "company"] = "person"
     name: str = Field(min_length=2, max_length=200)
-    email: str | None = Field(default=None, max_length=200, pattern=r"^[^@\s]{1,64}@[^@\s]+\.[^@\s]{2,}$")
+    email: str = Field(max_length=100, pattern=r"^[A-Za-z0-9._%+\-]{1,64}@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$")
     tax_id: str | None = Field(default=None, pattern=r"^\d{10}$")
     tax_office: str | None = Field(default=None, min_length=2, max_length=80)
-    address: str | None = Field(default=None, max_length=300)
-    city: str | None = Field(default=None, max_length=60)
+    address: str = Field(min_length=5, max_length=300)
+    city: str = Field(min_length=2, max_length=60)
 
     @field_validator("name", "tax_office", "address", "city")
     @classmethod
@@ -282,7 +284,14 @@ class Billing(_In):
 class TopupIn(_In):
     amount_kurus: int = Field(gt=0, le=100_000_000)
     billing: Billing
+    # Odeme kurulusu cep numarasi ister; yalniz kurulusa iletilir, bizde saklanmaz.
+    phone: str = Field(min_length=10, max_length=20)
     accept_terms: Literal[True]          # on bilgilendirme + mesafeli satis + kredi kosullari okundu
+
+    @field_validator("phone")
+    @classmethod
+    def _phone(cls, v: str) -> str:
+        return normalize_tr_mobile(v)
 
 
 async def topup_start(owner_id: UUID, body: TopupIn, user_ip: str) -> dict:
@@ -299,13 +308,20 @@ async def topup_start(owner_id: UUID, body: TopupIn, user_ip: str) -> dict:
                        (ad.name, oid, body.amount_kurus, json.dumps(billing, ensure_ascii=False)))
         pid = r["id"]
     base = get_settings().public_base_url.rstrip("/")
+    b = body.billing
     try:
         co = await ad.start(payments.StartRequest(
-            merchant_oid=oid, amount_kurus=body.amount_kurus, email=body.billing.email or "", name=body.billing.name,
-            user_ip=user_ip, basket_label=f"Hizmet kredisi {tl(body.amount_kurus)}",
-            ok_url=f"{base}/kredim?odeme={oid}", fail_url=f"{base}/kredim?odeme={oid}"))
+            merchant_oid=oid, amount_kurus=body.amount_kurus, buyer_id=str(owner_id), email=b.email, name=b.name,
+            phone=body.phone, address=b.address, city=b.city, user_ip=user_ip,
+            basket_label=f"Hizmet kredisi {tl(body.amount_kurus)}",
+            ok_url=f"{base}/kredim?odeme={oid}", fail_url=f"{base}/kredim?odeme={oid}",
+            callback_url=f"{base}/v1/payments/callback/{ad.name}"))
     except payments.PaymentsOff as e:
         raise FlowError(ERRORS["N3K07"][0], 503) from e
+    except payments.PspError as e:
+        # Kayit acik kalir ve suresi dolunca kapanir; kullanici yeniden dener.
+        log.error("odeme sayfasi acilamadi psp=%s oid=%s: %s", ad.name, oid, e)
+        raise FlowError("Ödeme sayfası şu an açılamadı. Biraz sonra yeniden dene.", 502) from e
     return {"payment_id": pid, "merchant_oid": oid, "checkout": {"kind": co.kind, "url": co.url}}
 
 
@@ -334,34 +350,56 @@ class CallbackRejected(Exception):
         self.status = status
 
 
-async def handle_callback(psp: str, form: Mapping[str, str], headers: Mapping[str, str]) -> str:
-    """Imzayi dogrular, sonucu cekirdege yazar (core.payment_settle; tekrar gelen bildirim bir sey yazmaz)
-    ve kurulusun bekledigi yaniti dondurur. Imza bozuksa hicbir sey yazilmaz."""
-    s = get_settings()
-    if psp != (s.psp or "off").lower():
+def accepts(psp: str) -> bool:
+    """Bu kurulusun bildirimi kabul edilir mi: anahtarlari girilmis her kurulus (asil degistirilince yarim kalan
+    odemeler de kapanir). Deneme kurulusu yalniz N3_PSP=fake iken."""
+    if psp not in payments.NAMES:
+        return False
+    if psp == "fake":
+        return (get_settings().psp or "").lower() == "fake" and payments.configured("fake")
+    return payments.configured(psp)
+
+
+def browser_callback(psp: str) -> bool:
+    """Sonucu kullanicinin tarayicisi mi getirir (iyzico callbackUrl). O zaman yanit yonlendirmedir."""
+    return psp == "iyzico"
+
+
+async def settle(psp: str, cb: payments.CallbackResult) -> str:
+    """Dogrulanmis sonucu cekirdege yazar (n3_payments). Test bildirimi yalniz test modunda kabul edilir."""
+    if cb.test_mode and psp != "fake" and not get_settings().psp_test_mode:
+        log.error("canli modda test bildirimi geldi psp=%s oid=%s", psp, cb.merchant_oid)
+        raise CallbackRejected(400, "test bildirimi")
+    async with payments_tx() as conn:
+        cur = await conn.execute("SELECT core.payment_settle(%s, %s, %s, %s, %s) AS r",
+                                 (cb.merchant_oid, cb.ok, cb.paid_kurus, cb.psp_ref, cb.failure))
+        res = (await cur.fetchone())["r"]
+    log.info("odeme sonucu psp=%s oid=%s sonuc=%s", psp, cb.merchant_oid, res)
+    if res == "not_found":
+        # Bizde olmayan siparis: kurulus tekrar denemesin diye yine onaylanir, gunlukte alarm olur.
+        log.error("odeme bildirimi: siparis yok psp=%s oid=%s", psp, cb.merchant_oid)
+    return res
+
+
+async def handle_callback(psp: str, form: Mapping[str, str], headers: Mapping[str, str]) -> payments.CallbackResult:
+    """Bildirimi dogrular (PayTR imza, iyzico sunucudan sorgu), sonucu cekirdege yazar (tekrar gelen bildirim bir
+    sey yazmaz) ve sonucu dondurur: ack kurulusun bekledigi yanit, browser ise kullanicinin tarayicisi.
+    Dogrulanamazsa hicbir sey yazilmaz."""
+    if not accepts(psp):
         raise CallbackRejected(404, "bilinmeyen kurulus")
+    ad = payments.adapter(psp)
     try:
-        ad = payments.adapter(psp)
-        cb = ad.verify_callback(form, headers)
-    except payments.PaymentsOff as e:
-        raise CallbackRejected(404, "odeme kapali") from e
+        cb = await ad.verify_callback(form, headers)
     except payments.InvalidCallback as e:
         log.warning("odeme bildirimi reddedildi psp=%s neden=%s", psp, e)
         raise CallbackRejected(400, "gecersiz bildirim") from e
-    if cb.test_mode and ad.name != "fake":
-        log.error("canli kurulustan test bildirimi geldi psp=%s oid=%s", psp, cb.merchant_oid)
-        raise CallbackRejected(400, "test bildirimi")
+    except payments.PspError as e:
+        log.error("odeme bildirimi dogrulanamadi psp=%s: %s", psp, e)
+        raise CallbackRejected(503, "gecici") from e
     try:
-        async with payments_tx() as conn:
-            cur = await conn.execute("SELECT core.payment_settle(%s, %s, %s, %s, %s) AS r",
-                                     (cb.merchant_oid, cb.ok, cb.paid_kurus, cb.psp_ref, cb.failure))
-            res = (await cur.fetchone())["r"]
+        await settle(psp, cb)
     except PaymentsDisabled as e:
-        # Kurulus yeniden dener; kredi kaybolmaz. Ayar eksigi alarm olmali.
+        # Kurulus yeniden dener (iyzico'da mutabakat sorar); kredi kaybolmaz. Ayar eksigi alarm olmali.
         log.error("odeme bildirimi islenemedi: N3_PAYMENTS_DATABASE_URL yok")
         raise CallbackRejected(503, "gecici") from e
-    log.info("odeme bildirimi psp=%s oid=%s sonuc=%s", psp, cb.merchant_oid, res)
-    if res == "not_found":
-        # Bizde olmayan siparis: kurulus tekrar denemesin diye yine onaylanir, mutabakatta gorunur.
-        log.error("odeme bildirimi: siparis yok psp=%s oid=%s", psp, cb.merchant_oid)
-    return cb.ack
+    return cb

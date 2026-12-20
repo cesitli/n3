@@ -96,12 +96,24 @@ class Settings(BaseSettings):
     twilio_verify_service_sid: str = ""       # VA... (twilio_verify: kodu Twilio uretir ve dogrular)
     twilio_from: str = ""                     # kayitli alfanumerik baslik (Turkiye'de numara desteklenmez)
 
-    # Hizmet kredisi ve odeme kurulusu (Anayasa 7; 055). Saglayici: off | fake (yalniz gelistirme) | paytr
+    # Hizmet kredisi ve odeme kurulusu (Anayasa 7; 055). Yeni odemelerin kurulusu: off | paytr | iyzico | fake (yalniz gelistirme)
     # Kart bilgisi platforma hic ulasmaz: odeme kurulusunun kendi sayfasi kullanilir.
     psp: str = "off"
     # Odeme bildirimi baglantisi (n3_payments rolu: yalniz odeme sonucu, iade sonucu, fatura durumu).
     payments_database_url: str = ""
     psp_fake_secret: str = ""                 # fake: bildirimi imzalayan anahtar (en az 32 karakter)
+    # true: kurulusun test modu (gercek para cekilmez). Canlida false; test bildirimi o zaman reddedilir.
+    psp_test_mode: bool = False
+    # PayTR (asil): Magaza paneli > Bilgi. Bildirim URL'si: https://<alan>/v1/payments/callback/paytr
+    paytr_merchant_id: str = ""
+    paytr_merchant_key: str = ""
+    paytr_merchant_salt: str = ""
+    paytr_base_url: str = "https://www.paytr.com"
+    # iyzico (yedek): sandbox icin https://sandbox-api.iyzipay.com
+    iyzico_api_key: str = ""
+    iyzico_secret_key: str = ""
+    iyzico_base_url: str = "https://api.iyzipay.com"
+    iyzico_identity_number: str = "11111111111"   # platform TCKN toplamaz; iyzico ile teyit edilmeli
 
 
 @lru_cache

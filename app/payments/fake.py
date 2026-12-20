@@ -35,7 +35,7 @@ class FakeAdapter:
         return {"merchant_oid": merchant_oid, "status": status, "total_amount": str(amount_kurus),
                 "hash": sign(self.secret, merchant_oid, status, amount_kurus)}
 
-    def verify_callback(self, form: Mapping[str, str], headers: Mapping[str, str]) -> CallbackResult:
+    async def verify_callback(self, form: Mapping[str, str], headers: Mapping[str, str]) -> CallbackResult:
         oid = str(form.get("merchant_oid") or "")
         status = str(form.get("status") or "")
         raw_amount = str(form.get("total_amount") or "")
@@ -49,7 +49,7 @@ class FakeAdapter:
         return CallbackResult(merchant_oid=oid, ok=ok, paid_kurus=amount if ok else None,
                               psp_ref=f"fake-{oid}", failure=None if ok else "deneme: basarisiz", test_mode=True)
 
-    async def refund(self, merchant_oid: str, amount_kurus: int, reference: str) -> RefundResult:
+    async def refund(self, merchant_oid: str, psp_ref: str | None, amount_kurus: int, reference: str) -> RefundResult:
         return RefundResult(ok=True, psp_ref=f"fake-refund-{reference}")
 
     async def query(self, merchant_oid: str) -> CallbackResult | None:
