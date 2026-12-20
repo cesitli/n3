@@ -1,4 +1,4 @@
-"""Odeme iscisi (058): karta iade, mutabakat, zamanlanmis gorevler, denetim.
+"""Odeme iscisi (058, 059): karta iade, fatura kesme, mutabakat, zamanlanmis gorevler, denetim.
 
 Calistirma (birkac dakikada bir; systemd timer ya da cron):
   cd /home/cesitliilanlar.com/n3 && .venv/bin/python -m app.credit.worker
@@ -11,7 +11,7 @@ import asyncio
 import logging
 import socket
 
-from app import payments
+from app import invoices, payments
 from app.credit import CallbackRejected, accepts, settle
 from app.db.pool import close_pool, payments_tx
 
@@ -51,6 +51,53 @@ async def refunds(limit: int = 20) -> dict[str, int]:
                 out["failed"] += 1
             else:
                 await conn.execute("SELECT core.payments_job_finish(%s, 'retry', %s)", (j["job_id"], r.error))
+                out["retry"] += 1
+    return out
+
+
+async def issue_invoices(limit: int = 20) -> dict[str, int]:
+    """Fatura isleri (059). ETTN gonderimden once kayitlidir; yeniden denemede once entegratore sorulur, fatura
+    oradaysa yalniz sonuc yazilir (cift fatura olmaz). Gecici hata: geri cekilerek yeniden (sinirsiz; denetim 6.
+    gunde uyarir). Bilgi hatasi: odeme 'fatura kesilemedi' olur, is kapanir; finans duzeltip
+    core.payments_invoice_requeue ile yeniden kuyruga alir ya da panelden kesip sonucu yazar."""
+    out = {"issued": 0, "retry": 0, "failed": 0}
+    try:
+        inv = invoices.invoicer()
+    except invoices.InvoicingOff:
+        return out                                   # kapali: isler sirada bekler
+    async with payments_tx() as conn:
+        jobs = await (await conn.execute("SELECT * FROM core.payments_claim_invoices(%s, %s)", (WORKER, limit))).fetchall()
+    for j in jobs:
+        if j["invoice_status"] == "issued":
+            async with payments_tx() as conn:
+                await conn.execute("SELECT core.payments_job_finish(%s, 'done', 'zaten kesilmis')", (j["job_id"],))
+            continue
+        b = j["billing"] or {}
+        req = invoices.InvoiceRequest(
+            ettn=j["ettn"], order_no=j["merchant_oid"], paid_at=j["settled_at"], amount_kurus=j["amount_kurus"],
+            net_kurus=j["net_kurus"], vat_kurus=j["vat_kurus"], vat_rate=float(j["vat_rate"]),
+            kind=b.get("kind") or "person", name=b.get("name") or "", email=b.get("email") or "",
+            address=b.get("address") or "", city=b.get("city") or "", tax_id=b.get("tax_id"),
+            tax_office=b.get("tax_office"))
+        try:
+            res = await inv.find(req.ettn) if j["attempts"] > 1 else None
+            if res is None:
+                res = await inv.issue(req)
+        except invoices.InvoiceError as e:
+            res = invoices.InvoiceResult(ok=False, error=str(e))
+        async with payments_tx() as conn:
+            if res.ok:
+                await conn.execute("SELECT core.payment_invoice_record(%s, true, %s, %s)",
+                                   (j["payment_id"], res.invoice_no, res.system))
+                await conn.execute("SELECT core.payments_job_finish(%s, 'done', NULL)", (j["job_id"],))
+                out["issued"] += 1
+            elif res.final:
+                await conn.execute("SELECT core.payment_invoice_record(%s, false, NULL, NULL)", (j["payment_id"],))
+                await conn.execute("SELECT core.payments_job_finish(%s, 'failed', %s)", (j["job_id"], res.error))
+                log.error("fatura kesilemedi (finans bakmali) oid=%s: %s", j["merchant_oid"], res.error)
+                out["failed"] += 1
+            else:
+                await conn.execute("SELECT core.payments_job_finish(%s, 'retry', %s)", (j["job_id"], res.error))
                 out["retry"] += 1
     return out
 
@@ -99,7 +146,8 @@ async def audit() -> list[dict]:
 
 
 async def run_once() -> dict:
-    out = {"refunds": await refunds(), "reconcile": await reconcile(), "timers": await timers()}
+    out = {"refunds": await refunds(), "reconcile": await reconcile(), "invoices": await issue_invoices(),
+           "timers": await timers()}
     out["audit_issues"] = len(await audit())
     log.info("odeme iscisi: %s", out)
     return out

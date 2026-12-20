@@ -25,7 +25,7 @@ from uuid import UUID
 from psycopg import AsyncConnection, errors
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app import payments
+from app import invoices, payments
 from app.agent.flow import FlowError
 from app.cards.schema import _check_text
 from app.cashbook import tl
@@ -171,7 +171,9 @@ async def overview(conn: AsyncConnection) -> dict:
         "payments": [{"id": p["id"], "amount": tl(p["amount_kurus"]), "status": p["status"],
                       "status_label": PAYMENT_LABELS.get(p["status"], p["status"]),
                       "purpose": p["purpose"], "invoice": INVOICE_LABELS.get(p["invoice_status"], ""),
-                      "invoice_no": p["invoice_no"], "refunded": tl(p["refunded_kurus"]) if p["refunded_kurus"] else None,
+                      "invoice_no": p["invoice_no"],
+                      "invoice_url": f"/v1/credit/payments/{p['merchant_oid']}/fatura" if p["invoice_status"] == "issued" else None,
+                      "refunded": tl(p["refunded_kurus"]) if p["refunded_kurus"] else None,
                       "on": _when(p["created_at"])} for p in pays],
         "mandates": [{"price_key": m["price_key"], "label": m["label"] or m["price_key"], "rule_text": rule_text(m["rule"]),
                       "budget": tl(m["monthly_budget_kurus"]), "budget_kurus": m["monthly_budget_kurus"],
@@ -333,6 +335,24 @@ async def payment_status(conn: AsyncConnection, merchant_oid: str) -> dict:
         raise FlowError("Ödeme bulunamadı.", 404)
     return {"status": r["status"], "status_label": PAYMENT_LABELS.get(r["status"], r["status"]),
             "amount": tl(r["amount_kurus"])}
+
+
+async def invoice_link(conn: AsyncConnection, merchant_oid: str) -> str:
+    """Kesilmis faturanin PDF baglantisi (entegratorden; resmilesmeden birkac dakika sonra acilir)."""
+    r = await _one(conn, """SELECT invoice_status, invoice_uuid, invoice_system FROM core.payments
+                             WHERE merchant_oid = %s""", (merchant_oid,))
+    if not r:
+        raise FlowError("Ödeme bulunamadı.", 404)
+    if r["invoice_status"] != "issued" or not r["invoice_uuid"] or not r["invoice_system"]:
+        raise FlowError("Fatura henüz hazır değil.", 409)
+    try:
+        link = await invoices.invoicer().pdf_link(r["invoice_uuid"], r["invoice_system"])
+    except (invoices.InvoicingOff, invoices.InvoiceError) as e:
+        log.warning("fatura baglantisi alinamadi oid=%s: %s", merchant_oid, e)
+        link = None
+    if not link:
+        raise FlowError("Fatura şu an açılamıyor; birkaç dakika sonra yeniden dene. Fatura e-postana da gönderilir.", 503)
+    return link
 
 
 async def refund_request(conn: AsyncConnection, lot_id: UUID) -> dict:

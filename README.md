@@ -50,6 +50,7 @@ Sohbet-öncelikli, dinamik, LLM destekli platform. PostgreSQL 18 + pgvector, Pyt
 - `db/migrations/054_similarity_indexes.sql`: benzerlik aramalarına trigram indeksi. Rızayla görünürlük önerileri (`match.suggestions`) aday kayıtları kısmi GIN indeksinden alır (eskiden her etkin kayıt taranıyordu: 400 bin kayıtta 974 ms → 15 ms); `core.reply_pool_match` `%` işleciyle var olan indeksi kullanır (200 bin çiftte 357 ms → 8 ms). Kayıt tablosu büyükse indeksi önce `CREATE INDEX CONCURRENTLY` ile kurun (dosyadaki not). 053'ten sonra; tekrar çalıştırılabilir.
 - `db/migrations/055_credit.sql`: hizmet kredisi defteri ve ödeme kaydı (Anayasa 7). 1 kredi = 1 TL (KDV dahil), kuruş tam sayı. Defter yalnız eklenir (`core.credit_ledger`: topup, hold, release, spend, refund, card_refund, expire, adjust); her yükleme bir parti, harcama son kullanımı en yakın partiden başlar (FIFO); blokaj tam bir kez kapanır (harca ya da çöz), süresi geçen blokaj harcanmaz. Ödeme kaydı `core.payments` (ödeme kuruluşu, sipariş no, tutar, fatura bilgisi, KDV ayrımı, fatura durumu). Kredi yalnız ödeme kuruluşunun imzalı bildirimiyle yazılır (`core.payment_settle`, yalnız `n3_payments`/`n3_worker`); aynı bildirim ikinci kez bir şey yazmaz, tutar tutmazsa kayıt incelemeye düşer. Fatura yüklemede kesilir (ön ödeme; KDV o anda doğar, KDV K. 10/b): ödeme işlenince `invoice_issue` işi açılır. Fiyatlar ve politika veridir (`db/seed/credit.json`; tutar yok): her kalemin kuralı sabit tutar, işin değerinin yüzdesi (alt/üst sınırlı) ya da işin türüne/kaynağına göre tutar olabilir; iki ayrı finans yöneticisi açar (`admin_price_propose` / `admin_price_decide`, `admin_credit_policy_*`). Harcama kullanıcı onayıyla `core.credit_charge` (gördüğü tutar güncel değilse N3K04); sonuca bağlı ücretlerde hesap bir kez **kalıcı onay** verir (`core.credit_mandate_set`: kural sürümü + aylık bütçe), blokajı çekirdek açar (`core.credit_hold`, `core.credit_settle`; uygulamaya verilmez). Kullanılmamış kredi iade penceresinde karta iade edilir (`core.card_refund_request` → `psp_refund` işi). Mutabakat `core.credit_audit()`; rapor `core.admin_credit_report()` (6493 eşiği için son 12 ay yükleme). 003'teki kullanılmamış taslak defter (boşsa) kaldırılır. Kredi yalnız doğrulanmış kişi ve etkin kurum hesabında yüklenir ve harcanır. Tekrar çalıştırılabilir. Test: `db/tests/055_credit_test.sql`, `tests/test_credit.py`, `tests/test_credit_db.py`.
 - `db/migrations/058_payments_worker.sql`: ödeme işçisinin dar fonksiyonları (`n3_payments`): karta iade işini alma/kapama (`payments_claim_refunds`, `payments_job_finish`; çökmüş işçinin işi 15 dk sonra geri alınır), bildirimi gelmeyen ödemeler (`payments_unsettled`), sonuçlanmamış karta iadeler (`payments_refunds_stuck`). İşçi `app/credit/worker.py`; adaptörler `app/payments/paytr.py` (asıl), `app/payments/iyzico.py` (yedek). 055'ten sonra; tekrar çalıştırılabilir. Test: `tests/test_payments.py`, `tests/test_credit_worker_db.py`.
+- `db/migrations/059_invoices.sql`: fatura kesme (BirFatura e-Arşiv / e-Fatura). Ödeme işçisi `invoice_issue` işlerini alır (`payments_claim_invoices`); faturanın kimliği (ETTN) gönderimden önce ödeme kaydına yazılır ve değişmez, yanıtsız kalan gönderimden sonra önce aynı ETTN entegratöre sorulur (çift fatura olmaz). Sonuç `payment_invoice_record` (fatura no, tür EARSIV/EFATURA); kesilemeyen fatura finans tarafından `payments_invoice_requeue` ile yeniden kuyruğa alınır. Kredim'de "Faturayı aç" (`/v1/credit/payments/<sipariş>/fatura`, entegratörün PDF bağlantısına yönlendirir). Adaptör `app/invoices/birfatura.py`. 058'den sonra; tekrar çalıştırılabilir. Test: `tests/test_invoices.py`, `tests/test_invoice_db.py`.
 - `db/migrations/056_attribution.sql`: kaynak takibi ve iki taraflı sonuç onayı (Anayasa 7.10 v1.10, 17.8, 17.9). Reklam ya da kampanya bağlantısıyla gelen kişiye bir kez çerez izni sorulur (eşit ağırlıklı Kabul et / Reddet); izin verirse hangi bağlantıdan geldiği imzalı çerezle (`n3_ft` ilk, `n3_lt` son dokunuş, 30 gün; tercih `n3_rz`) tutulur, izin yoksa yalnız anonim günlük iniş sayacı (`core.touch_daily`) artar. Kampanya parametreleri: `n3c=<kod>` (platform kampanyası/reklamı), `utm_*`, tıklama türü (`gclid`, `fbclid`, `ttclid`; değeri saklanmaz), `k=p` (işletmenin kendi linki; paylaş düğmesi ekler). Kaynak sınıfı çekirdekte yeniden hesaplanır (`core.touch_resolve`). Her randevu, kiralama ve siparişin genel bir sonuç kaydı (`core.results`) vardır: kaynak, yeni müşteri, işin içeriği (tür, usta/kaynak, kalemler, değer) ve iki tarafın ayrı cevapları (`core.result_attest`, yalnız eklenir, 10 dk içinde geri alınır). Bir taraf cevap verip öteki hatırlatmaya rağmen süresinde itiraz etmezse sonuç kesinleşir; farklı cevaplar `/yonetim`de güven yöneticisine düşer. Panelim'in en üstünde "Gerçekleşti mi?" bölümü; işletmenin randevu/sipariş satırlarında kaynak ve "Yeni müşteri" rozeti. Yönetim: kampanya oluşturma (finans), sponsor onayı (`/v1/campaigns`), huni (`/v1/admin/funnel`, CSV). Sonuç kaydı kuruma taşıma (040) ve misafir birleşmesiyle (008) birlikte taşınır. Gece görevi `python -m app.results.sweep`. Tanıtım ücretinin kredi defterine bağlanması ayrı migration'dadır (057, 055_credit'ten sonra). 052'den sonra; tekrar çalıştırılabilir. Test: `db/tests/056_attribution_test.sql`, `tests/test_attribution.py`, `tests/test_attribution_db.py`.
 - `db/migrations/007_phone_verify.sql`: telefon doğrulaması (SMS kodu) ile numarayı hesaba bağlama. 001'i ister.
 - `db/migrations/008_merge_guest.sql`: kayıtlı numarayla başka cihazdan girilince misafir işlerini hesaba taşıma. 007'yi ister.
@@ -424,6 +425,27 @@ rolünde çalışır, tek tur yapar ve çıkar, aynı anda iki kopya zarar verme
 - Mutabakat: bildirimi 5 dk–3 gün içinde gelmemiş ödemeler kuruluşa sorulur, sonuç bildirimle aynı yoldan bir kez
   yazılır (süresi dolmuş sayılan ödemenin geç gelen parası da krediye yazılır).
 - Zamanlanmış görevler ve denetim (aşağıdaki fonksiyonlar) her turda çalışır; denetim sorunları günlüğe `ERROR`.
+
+**Fatura (059, BirFatura).** Her başarılı yüklemenin faturası ödeme işçisinde kesilir (VUK 231/5: 7 gün içinde).
+```bash
+sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/059_invoices.sql
+# .env: N3_INVOICE=birfatura, N3_BIRFATURA_API_KEY, N3_BIRFATURA_SECRET_KEY, N3_BIRFATURA_INTEGRATION_KEY
+#       (BirFatura paneli > API Bilgileri > Yeni API Bilgisi > "Kendim Kullanacağım", kapsam "EFaturaV2 Belge İşlemleri")
+```
+- Bireysel alıcı: e-Arşiv; TCKN alınmaz, nihai tüketici numarası (`N3_INVOICE_PERSON_TAX_NO`, varsayılan 11111111111)
+  gider. Kurumsal alıcı: VKN e-Fatura mükellefiyse (GİB etiketi sorgulanır) e-Fatura, değilse e-Arşiv.
+- Tek satır: `N3_INVOICE_ITEM_NAME` ("Hizmet kredisi (ön ödeme)"), `N3_INVOICE_ITEM_CODE`, KDV %20; tutar ödenen
+  tutarın aynısı (KDV dahil). Fatura tarihi kesildiği gün (İstanbul saati), sipariş tarihi ödeme günü.
+- `N3_INVOICE=off` iken fatura işleri sırada bekler; açılınca kesilir. 6 günden uzun bekleyen fatura denetimde
+  `invoice_late` olarak görünür.
+- Geçici hata (bağlantı, 5xx, zaman aşımı): 10 dk × deneme arayla (en çok 6 saat) yeniden; yeniden denemede önce aynı
+  ETTN sorulur. Bilgi hatası (ör. hatalı vergi dairesi): ödeme "Fatura bekliyor" olur, iş kapanır, günlüğe `ERROR`.
+  Finans bilgiyi BirFatura panelinde düzeltip faturayı orada keserse sonucu `n3_pay` ile yazar:
+  `SELECT core.payment_invoice_set('<ödeme id>', true, '<fatura no>', NULL)`; ya da yeniden denetir:
+  `SELECT core.payments_invoice_requeue('<ödeme id>')` (aynı ETTN).
+- Canlıdan önce: BirFatura test hesabıyla (entegrasyon@birfatura.com) bir e-Arşiv ve bir e-Fatura kesip yanıt
+  alanlarını (özellikle `GetOutBoxDocumentByUUID` belge numarası) doğrulayın; karta iade edilen kredinin
+  faturadaki karşılığı mali müşavirle netleşene kadar iade faturası otomatik değildir.
 Fiyat ve politika tohumda **tutarsız** ve `proposed` gelir: iki ayrı finans yöneticisi açmadan yükleme kapalıdır.
 Yönetim ekranı gelene kadar psql ile (her biri kendi hesabıyla; `F1`, `F2` finans yöneticilerinin kişi kimliği):
 ```sql
@@ -493,6 +515,7 @@ sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/055_credit.sql        
 sudo -u postgres psql -p 5436 -d n3_test -f db/tests/055_credit_test.sql        # defter kuralları (ROLLBACK, veri bırakmaz)
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/056_attribution.sql    # kaynak takibi ve iki taraflı sonuç onayı
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/058_payments_worker.sql  # ödeme işçisi (karta iade, mutabakat)
+sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/059_invoices.sql       # fatura kesme (BirFatura)
 N3_TEST_ADMIN_URL='postgresql://postgres@/n3_test?host=/var/run/postgresql&port=5436' pytest tests
 ```
 Not: uçtan uca test `postgres` kullanıcısıyla bağlanır; bu yüzden komutu `sudo -u postgres` ile ya da `postgres` rolüne şifre vererek çalıştırın.
@@ -527,7 +550,7 @@ Her 15 dakikada bir çalıştırın: süresi dolan bekleyen istekleri kapatır, 
 - Çok turlu sohbet var (en çok 4 tur); reçeteler (Anayasa 16.2) sonra.
 - Rızayla görünürlük var (Anayasa 13.11, `002_listings.sql`): onaylanmış bir iş, rol şartları bir kez onaylanınca aynı konudaki kullanıcılara önerilir; ilgilenen kendi numarasını yalnız kayıt sahibine bırakır. Konu eşleşmesi şimdilik pg_trgm ile (embedding sonra). Herkese açık ilan akışı yok.
 - Yerel işletmeler yalnız Overture verisi kadar: küçük ilçelerde az kayıt olabilir (o zaman il geneline genişler). İşletmeler platform üyesi değildir; ilk mesajı kullanıcı gönderir.
-- `publish_listing` yok. Hizmet kredisi defteri (055), PayTR ve iyzico adaptörleri ve ödeme işçisi (058) var; fatura kesme (e-Arşiv entegratörü seçilmedi; `invoice_issue` işleri bekler) ve kredi yönetim ekranı henüz yok. `N3_PSP=fake` yalnız geliştirme içindir. Randevu (`create_hold` L2) canlıda telefon doğrulaması
+- `publish_listing` yok. Hizmet kredisi defteri (055), PayTR ve iyzico adaptörleri ve ödeme işçisi (058) var; fatura kesme BirFatura ile (059); kredi yönetim ekranı ve karta iadenin faturadaki karşılığı (mali müşavir kararı) henüz yok. `N3_PSP=fake` yalnız geliştirme içindir. Randevu (`create_hold` L2) canlıda telefon doğrulaması
   ister. Randevu bildirimi
   (SMS/WhatsApp) yok: istekler işletmenin iş sayfasına ve Panelim'e düşer.
 - Yayındaki kayıtlar `/is/<id>` adresinde önizlenir ama `noindex` kalır: görünürlük şartları (g1) "platform kullanıcılarına" gösterim için onaylandı; Google'da listelenmek şartların güncellenmesini ister.
