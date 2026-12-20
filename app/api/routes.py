@@ -28,7 +28,9 @@ from app import (
     workorders,
     workspace,
 )
+from app import attribution
 from app import packages as pkgs
+from app import results
 from app.orgs import agent as org_agent
 from app.orgs import agent_page as org_agent_page
 from app import rooms
@@ -55,7 +57,7 @@ from app.agent.timeline import job_timeline
 from app.cards.schema import CardAnswer, CardEnvelope
 from app.cards.validate import AnswerInvalid, validate_answers
 from app.config import get_settings
-from app.db.pool import anon_tx, owner_tx, set_actor
+from app.db.pool import anon_tx, owner_tx, set_actor, set_touch
 from app.identity import Principal, act_as, resolve, start_guest
 from app.llm.client import BudgetExceeded
 from app.llm.client import offline as llm_offline
@@ -83,6 +85,7 @@ PERSON_ONLY = ("/v1/session/", "/v1/phone/", "/v1/me/devices", "/v1/me/profile",
 
 async def principal(request: Request) -> Principal:
     set_actor(None)
+    set_touch(attribution.read(request))   # kaynak (056): yalniz izin verildiyse; cekirdek kampanyayi yeniden denetler
     p = await resolve(request.cookies.get(get_settings().session_cookie))
     if p is None:
         raise HTTPException(401, "Oturum yok veya süresi doldu.")
@@ -127,6 +130,7 @@ async def guest(body: GuestIn, request: Request, response: Response) -> dict:
     s = get_settings()
     token, owner = await start_guest(body.notice_version)
     await auth.tag_session(owner, token, request.headers.get("user-agent"))
+    await attribution.note(owner, "guest", request)   # kazanim hunisi (056): ilk dokunus, izin varsa
     response.set_cookie(s.session_cookie, token, httponly=True, secure=s.cookie_secure, samesite="lax",
                         max_age=s.guest_ttl_days * 86400, path="/")
     return {"ok": True, "level": 0}
@@ -183,6 +187,7 @@ async def phone_verify(body: PhoneVerifyIn, request: Request, response: Response
         raise _phone_error(e) from e
     if r["status"] == "linked":
         _session_cookie(response, tok)
+        await attribution.note(me.owner_id, "registered", request)   # kayit: telefon dogrulandi (056)
     elif r["status"] == "login":
         _keep_guest(request, response, me)
         tok = r.pop("token")
@@ -2382,6 +2387,108 @@ async def report_content(body: admin.ReportIn, me: Me) -> dict:
         raise _flow_error(e) from e
 
 
+# --- Kaynak izni ve sonuc onayi (056) ---------------------------------------------------------------------
+class AttributionConsentIn(_In):
+    accept: bool
+    query: Annotated[str, Field(max_length=2000)] = ""   # izin verilen sayfanin adres sorgusu (location.search)
+    referrer: Annotated[str, Field(max_length=2000)] = ""   # sayfaya gelinen adres (document.referrer); yalniz etiketi kalir
+
+
+@router.post("/v1/attribution/consent")
+async def attribution_consent(body: AttributionConsentIn, request: Request, response: Response) -> dict:
+    """Izin seridi: "Kabul et" kaynak cerezlerini yazar; "Reddet" yalniz tercihi hatirlar (oturum gerekmez)."""
+    await ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
+    attribution.set_consent(response, body.accept)
+    if body.accept and (t := attribution.touch_from(body.query.lstrip("?"), body.referrer or None,
+                                                    attribution.own_host())):
+        attribution.write(response, t, first_exists=attribution.verify(request.cookies.get(attribution.FIRST)) is not None)
+    return {"ok": True, "consent": body.accept}
+
+
+@router.get("/v1/results/pending")
+async def results_pending(me: Me) -> dict:
+    """Cevabimi bekleyen sonuclar (isletme ya da musteri olarak)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return {"items": await results.pending(conn)}
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/results/{result_id}/attest")
+async def results_attest(result_id: UUID, body: results.AttestIn, me: Me) -> dict:
+    """Oldu / olmadi (L3: kullanicinin kendi dokunusu). Ekip uyesi isletme adina member_id ile cevaplar."""
+    await ratelimit.check("link", str(me.owner_id), get_settings().rate_link_per_min)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await results.attest(conn, result_id, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.get("/v1/campaigns")
+async def campaigns_mine(me: Me) -> dict:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return {"campaigns": await results.my_campaigns(conn)}
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/campaigns/{campaign_id}/accept")
+async def campaigns_accept(campaign_id: UUID, me: Me) -> dict:
+    """Sponsor kampanya sartlarini onaylar (L3). Tanitim ucretinin kredi yetkisi 055 ile buna eklenir."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await results.accept_campaign(conn, campaign_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/admin/results/{result_id}/decide")
+async def admin_result_decide(result_id: UUID, body: results.DisputeDecideIn, me: Me) -> dict:
+    """Celiskili sonuc: guven yoneticisi gerekceli karar verir; iki tarafa bildirilir."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await results.dispute_decide(conn, result_id, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/admin/campaigns")
+async def admin_campaign_create(body: results.CampaignIn, me: Me) -> dict:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await results.campaign_create(conn, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/admin/campaigns/{campaign_id}")
+async def admin_campaign_set(campaign_id: UUID, body: results.CampaignSetIn, me: Me) -> dict:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await results.campaign_set(conn, campaign_id, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.get("/v1/admin/funnel")
+async def admin_funnel(me: Me, date_from: Annotated[date, Query(alias="from")],
+                       date_to: Annotated[date, Query(alias="to")], format: Literal["json", "csv"] = "json"):
+    """Kampanya hunisi (yalniz sayilar). format=csv: tablo programi icin."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            f = await results.funnel(conn, date_from, date_to)
+    except FlowError as e:
+        raise _flow_error(e) from e
+    if format == "csv":
+        return Response(results.funnel_csv(f), media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="huni-{f["from"]}-{f["to"]}.csv"',
+                                 **NO_STORE})
+    return f
+
+
 @router.get("/v1/admin/whoami")
 async def admin_whoami(me: Me) -> dict:
     """Kendi hesap kimligin (ilk yoneticiyi veritabanindan eklerken gerekir); yalniz dogrulanmis hesapta."""
@@ -2394,7 +2501,9 @@ async def admin_whoami(me: Me) -> dict:
 async def admin_overview(me: Me) -> dict:
     try:
         async with owner_tx(me.owner_id) as conn:
-            return await admin.overview(conn)
+            out = await admin.overview(conn)
+            out.update(await results.admin_section(conn, out["roles"]))   # 056: celiskiler, kampanyalar, huni
+            return out
     except FlowError as e:
         raise _flow_error(e) from e
 

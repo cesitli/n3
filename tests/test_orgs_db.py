@@ -210,6 +210,8 @@ async def test_adopt_business_into_org(client):
     assert r.json()["moved"] is True
     assert str(_q("SELECT owner_id FROM core.nodes WHERE id = %s", lid)[0][0]) == oid
     assert str(_q("SELECT owner_id FROM core.bookings WHERE id = %s", bid)[0][0]) == oid
+    if _q("SELECT to_regclass('core.results') IS NOT NULL")[0][0]:   # sonuc kaydi (056) isletmeyle tasinir
+        assert str(_q("SELECT provider_id FROM core.results WHERE ref_id = %s", bid)[0][0]) == oid
     assert str(_q("SELECT owner_id FROM core.intents WHERE id = %s", jid)[0][0]) == oid
     assert str(_q("SELECT owner_id FROM core.intents WHERE id = %s", own_job)[0][0]) == a_person   # kisinin talebi kalir
     assert _q("SELECT count(*) FROM core.events WHERE intent_id = %s AND owner_id <> %s", jid, oid)[0][0] == 0

@@ -37,6 +37,15 @@ def set_actor(actor_id: UUID | None) -> None:
     _ACTOR.set(actor_id)
 
 
+# Kaynak dokunusu (056): ziyaretci izin verdiyse imzali kaynak cerezinden okunan JSON. Istek basinda kurulur ve
+# her islemde `app.touch` olarak verilir; cekirdek yalniz musterinin kendi oturumunda acilan kayitta kullanir.
+_TOUCH: ContextVar[str | None] = ContextVar("n3_touch", default=None)
+
+
+def set_touch(touch_json: str | None) -> None:
+    _TOUCH.set(touch_json)
+
+
 class ConcurrentChange(Exception):
     """Model cagrisi sirasinda (baglanti birakilmisken) kilitli bir satiri baska bir istek degistirdi."""
 
@@ -111,6 +120,9 @@ class ScopedConn:
             await self._conn.execute("SELECT set_config('app.owner_id', %s, true)", (owner,))
             if actor:
                 await self._conn.execute("SELECT set_config('app.actor_id', %s, true)", (actor,))
+            # kaynak dokunusu (056): baglanti model cagrisindan sonra yeniden alininca da kurulur
+            if touch := _TOUCH.get():
+                await self._conn.execute("SELECT set_config('app.touch', %s, true)", (touch,))
         except BaseException:
             await self._release(commit=False)
             raise
