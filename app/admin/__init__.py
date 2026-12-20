@@ -14,6 +14,7 @@ from uuid import UUID
 from psycopg import AsyncConnection, errors
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app import actions
 from app.agent.flow import FlowError
 from app.cards.schema import _check_text
 
@@ -226,6 +227,15 @@ async def overview(conn: AsyncConnection) -> dict:
             out["seeds"] = [{**x, "loaded_at": x["loaded_at"].isoformat() if x["loaded_at"] else None}
                             for x in await _q(conn, "SELECT * FROM core.admin_seed_sources()")]
         except FlowError as e:   # 049 kurulmamis
+            if e.status != 503:
+                raise
+    if "catalog" in rs or "owner" in rs:
+        try:   # 052: anonim ogrenme veri setinin sayilari (Bilge 1. asama); ornek metni gelmez
+            L = (await _q(conn, "SELECT core.admin_learning() AS x"))[0]["x"]
+            for k in L.get("kinds") or []:
+                k["label"] = a.label if (a := actions.get(k["kind"])) else k["kind"]
+            out["learning"] = L
+        except FlowError as e:   # 052 kurulmamis
             if e.status != 503:
                 raise
     if "owner" in rs:

@@ -2122,6 +2122,16 @@
           return row;
         }) : [el("p", { class: "muted small", text: "Yüklü veri tohumu yok." })])]));
     }
+    if (v.learning) {
+      const L = v.learning;
+      const li = (k, n) => el("li", {}, [el("span", { class: "k", text: k }), el("span", { class: "v", text: String(n ?? 0) })]);
+      parts.push(section("Öğrenme veri seti (yerel model için)", [
+        el("p", { class: "muted small", text: "Silinen ya da süresi dolan sohbetlerin anonim örnekleri. Yalnız sayılar gösterilir; örneklerin metni burada açılmaz. Her örnek bir kez eğitim ya da değerlendirme kümesine ayrılır." }),
+        el("ul", { class: "summary" }, [li("Örnek", L.samples), li("Eğitim / değerlendirme", `${L.train ?? 0} / ${L.eval ?? 0}`),
+          li("İş örneği (yolu onaylı)", `${L.jobs ?? 0} (${L.confirmed ?? 0})`), li("Sohbet örneği", L.chats), li("Sırada bekleyen", L.inbox)]),
+        ...(L.kinds && L.kinds.length ? [el("p", { class: "muted small", text: "İş yolları: " + L.kinds.map((x) => `${x.label || x.kind} ${x.n}`).join(" · ") })] : []),
+        ...(L.months && L.months.length ? [el("p", { class: "muted small", text: "Aylar: " + L.months.map((x) => `${x.month} ${x.n}`).join(" · ") })] : [])]));
+    }
     if (v.log) parts.push(section("Denetim izi (değiştirilemez)", v.log.length ? [el("ul", { class: "summary" }, v.log.map((l) => el("li", {}, [
       el("span", { class: "k", text: new Date(l.created_at).toLocaleString("tr-TR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) }),
       el("span", { class: "v", text: l.label + (l.reason ? " · " + l.reason : "") + (l.mine ? " · sen" : "") })])))] : [el("p", { class: "muted small", text: "Kayıt yok." })]));
