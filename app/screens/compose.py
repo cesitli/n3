@@ -78,6 +78,9 @@ def panel_screen(p: dict) -> dict:
         alerts.append({"type": "alert", "id": "a_booking", "emphasis": "primary",
                        "text": f"{p['booking_requests']} randevu / kiralama isteği onayını bekliyor.",
                        "ask": "Bekleyen randevularım", "label": "Göster"})
+    if rp := p.get("results_pending"):
+        alerts.append({"type": "results_pending", "id": "results_pending", "title": "Gerçekleşti mi?",
+                       "emphasis": "primary", "data": rp})
     if p.get("order_requests"):
         alerts.append({"type": "alert", "id": "a_order", "emphasis": "primary",
                        "text": f"{p['order_requests']} sipariş isteği onayını bekliyor.",

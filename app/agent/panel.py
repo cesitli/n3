@@ -115,7 +115,7 @@ async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
     from app.llm.client import daily_limit, user_calls_today
 
     used = await user_calls_today(conn, owner_id)
-    work = {**await _bookings(conn, owner_id), **await _orders(conn, owner_id)}
+    work = {**await _bookings(conn, owner_id), **await _orders(conn, owner_id), **await _results(conn)}
     await _reviewable(conn, owner_id, work)
 
     out = {
@@ -264,6 +264,19 @@ async def _bookings(conn: AsyncConnection, owner_id: UUID) -> dict:
     except (errors.UndefinedTable, errors.UndefinedFunction):
         return {"bookings": [], "booking_requests": 0}
     return {"bookings": mine, "booking_requests": sum(1 for b in biz if b["status"] == "pending")}
+
+
+async def _results(conn: AsyncConnection) -> dict:
+    """Sonucunu bekleyenler (056): gerceklesti mi sorusu iki tarafa ayri sorulur. 056 yuklu degilse bos."""
+    from psycopg import errors
+
+    from app import results
+
+    try:
+        async with conn.transaction():
+            return {"results_pending": await results.pending(conn, 20)}
+    except (errors.UndefinedTable, errors.UndefinedFunction):
+        return {"results_pending": []}
 
 
 async def forget(conn: AsyncConnection, owner_id: UUID, memory_id: UUID) -> None:

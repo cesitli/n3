@@ -804,6 +804,11 @@ def share_url(listing_id: UUID | str) -> str:
     return f"{get_settings().public_base_url.rstrip('/')}/is/{listing_id}"
 
 
+def own_link(url: str) -> str:
+    """Sahibin kendi paylastigi bag: k=p isareti kaynagi "kendi linkin" yapar (056)."""
+    return url + ("&" if "?" in url else "?") + "k=p"
+
+
 def is_role_page(c: dict, role_name: str | None) -> bool:
     """Rolun sayfasi mi (panelden "Sayfanı kur"), isletme sayfasi mi? Eski taslaklarda isaret yoktu:
     "<rol> sayfası" ile acilan ve rolu Isletme olmayan is rol sayfasidir."""
@@ -855,6 +860,9 @@ async def owner_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> 
         "units": list(UNITS),
         "published": live is not None,
         "url": seo.url_for(live["id"], (live["attributes"] or {}).get("title"), live["attributes"]) if live else None,
+        # paylas/kopyala icin: "kendi linkin" isareti (056); bu linkten gelen kisi icin tanitim ucreti dogmaz
+        "share_url": own_link(seo.url_for(live["id"], (live["attributes"] or {}).get("title"), live["attributes"]))
+        if live else None,
         "listing_id": str(live["id"]) if live else None,
         "until": (live["attributes"] or {}).get("expires_at") if live else None,
         "terms_needed": not terms_ok, "terms": TERMS,
@@ -1507,7 +1515,7 @@ async def business_bookings(conn: AsyncConnection, owner_id: UUID, listing_id: U
               AND b.starts_at > now() - interval '1 day'
             ORDER BY (b.status = 'pending' AND b.hold_until > now()) DESC, b.starts_at
             LIMIT %s""", (owner_id, listing_id, listing_id, limit))
-    return [_row(b, owner_id) for b in await cur.fetchall()]
+    return await with_results(conn, [_row(b, owner_id) for b in await cur.fetchall()])
 
 
 async def my_bookings(conn: AsyncConnection, owner_id: UUID, limit: int = 20) -> list[dict]:
@@ -1517,7 +1525,20 @@ async def my_bookings(conn: AsyncConnection, owner_id: UUID, limit: int = 20) ->
              FROM core.bookings b
             WHERE b.customer_id = %s AND b.starts_at > now() - interval '1 day'
             ORDER BY b.starts_at LIMIT %s""", (owner_id, limit))
-    return [_row(b, owner_id) for b in await cur.fetchall()]
+    return await with_results(conn, [_row(b, owner_id) for b in await cur.fetchall()])
+
+
+async def with_results(conn: AsyncConnection, rows: list[dict]) -> list[dict]:
+    """Sonuc kaydi (056): kaynak rozeti, yeni musteri, oldu/olmadi cevabi. Karsi tarafin cevabi gelmez."""
+    from app import results
+
+    for src, kind in (("booking", "slot"), ("rental", "rental")):
+        ids = [r["id"] for r in rows if r.get("kind", "slot") == kind]
+        found = await results.views(conn, src, ids)
+        for r in rows:
+            if (v := found.get(r["id"])) is not None:
+                r["result"] = v
+    return rows
 
 
 async def pages_for_intent(conn: AsyncConnection, owner_id: UUID, r: dict, limit: int = 5) -> list[dict]:

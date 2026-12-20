@@ -918,6 +918,7 @@
           el("span", { text: r.title }), el("span", { class: "muted small", text: r.status })])),
         j.archived ? archiveBox(j.archived) : null].filter(Boolean));
     },
+    results_pending: (b) => resultsPending(b.data, b.title),
     my_bookings: (b) => myBookings(b.data),
     my_orders: (b) => myOrders(b.data),
     memories: (b) => section(b.title || "Hatırladıklarım", memoryList(b.data)),
@@ -3052,8 +3053,10 @@
       const name = (v.setup && v.setup.business_name) || "İşletmem";
       const caps = (v.setup && v.setup.capabilities) || ["booking"];
       const shareText = caps.includes("booking") ? "online randevu al" : "fiyatlar ve teklif";
+      // Paylaşılan bağ "kendi linkin" işaretini taşır (k=p): bu bağdan gelen kişi için tanıtım ücreti doğmaz.
+      const own = (typeof v.share_url === "string" && /^https?:\/\//.test(v.share_url)) ? v.share_url : v.url;
       const copy = el("button", { type: "button", class: "btn", text: "Bağlantıyı kopyala", onclick: async () => {
-        try { await navigator.clipboard.writeText(v.url); copy.textContent = "Kopyalandı"; } catch (_) { copy.textContent = v.url; }
+        try { await navigator.clipboard.writeText(own); copy.textContent = "Kopyalandı"; } catch (_) { copy.textContent = own; }
       } });
       const off = el("button", { type: "button", class: "btn", text: "Yayından kaldır", onclick: async () => {
         off.disabled = true;
@@ -3062,7 +3065,7 @@
       } });
       box.append(el("div", { class: "actions" }, [
         el("a", { class: "btn wa", target: "_blank", rel: "noopener noreferrer",
-          href: "https://wa.me/?text=" + encodeURIComponent(`${name}: ${shareText} ${v.url}`), text: "WhatsApp'ta paylaş" }),
+          href: "https://wa.me/?text=" + encodeURIComponent(`${name}: ${shareText} ${own}`), text: "WhatsApp'ta paylaş" }),
         copy, off]));
     }
     return box;
@@ -3100,6 +3103,7 @@
           href: "https://wa.me/" + phone.slice(1) + "?text=" + encodeURIComponent(msg), text: "WhatsApp'tan yaz" }));
       }
       if (acts.childNodes.length) row.append(acts);
+      if (o.result && !opt.readOnly && (o.status === "accepted" || o.status === "fulfilled")) row.append(resultBox(o.result, afterAct));
       box.append(row);
     }
     box.append(el("p", { class: "muted small", text: "Onayladığın sipariş stoktan düşer. Ödeme ve adresi müşteriyle konuşursun. Onaylamadığın istek 24 saat sonra boşa çıkar." }));
@@ -3137,6 +3141,7 @@
           href: "https://wa.me/" + phone.slice(1) + "?text=" + encodeURIComponent(msg), text: "WhatsApp'tan yaz" }));
       }
       if (acts.childNodes.length) row.append(acts);
+      if (b.result && b.status === "confirmed") row.append(resultBox(b.result, afterAct));
       box.append(row);
     }
     box.append(el("p", { class: "muted small", text: opt.note || "Ad ve numarayı müşteri yalnız sana bıraktı. Onaylamadığın istek 24 saat sonra boşa çıkar." }));
@@ -5268,7 +5273,44 @@
         try { await api("POST", `/v1/orders/${encodeURIComponent(o.id)}`, { action: "cancel" }); loadPanel(); } catch (_) { ev.target.disabled = false; }
       } }) : null,
       o.can_review ? reviewButton("order", o.id) : null,
+      o.result && (o.status === "accepted" || o.status === "fulfilled") ? resultBox(o.result) : null,
     ])));
+  }
+
+  /* Sonuç (056): gerçekleşti mi? Her taraf yalnız kendi cevabını görür. Bir taraf cevap verip öteki hatırlatmaya
+     rağmen itiraz etmezse sonuç o cevapla kapanır; iki taraf farklı derse incelemeye düşer. */
+  function resultBox(r, done) {
+    if (!r) return null;
+    const box = el("div", { class: "rs-box" });
+    const tags = [el("span", { class: "tag" + (r.state === "confirmed" ? " shared" : r.state === "disputed" ? " unverified" : ""), text: r.state_label })];
+    if (r.source_label) tags.push(el("span", { class: "tag", text: "Kaynak: " + r.source_label }));
+    if (r.new_customer) tags.push(el("span", { class: "tag rec", text: "Yeni müşteri" }));
+    box.append(el("span", { class: "rhead" }, tags));
+    if (r.my_answer_label) box.append(el("span", { class: "muted small", text: "Cevabın: " + r.my_answer_label }));
+    const acts = el("div", { class: "actions" });
+    const send = (answer, label, primary) => el("button", { type: "button", class: "btn" + (primary ? " primary" : ""), text: label, onclick: async () => {
+      for (const x of acts.querySelectorAll("button")) x.disabled = true;
+      try { await api("POST", `/v1/results/${encodeURIComponent(r.result_id)}/attest`, { answer }); (done || loadPanel)(); }
+      catch (e) { for (const x of acts.querySelectorAll("button")) x.disabled = false; box.append(say(e.message, "err")); }
+    } });
+    if (r.can_answer) (r.answers || []).forEach((a, i) => acts.append(send(a.id, a.label, i === 0)));
+    if (r.can_withdraw) acts.append(send("withdrawn", "Cevabımı geri al"));
+    if (acts.childNodes.length) box.append(acts);
+    return box;
+  }
+
+  /* Panel: sonucunu bekleyen randevu ve siparişler (en üstte) */
+  function resultsPending(list, title) {
+    if (!(list || []).length) return null;
+    return section(title || "Gerçekleşti mi?", [
+      ...list.map((p) => el("div", { class: "sugg" }, [
+        el("span", { class: "rhead" }, [el("b", { text: `${p.source_label} · ${p.business || "İşletme"}` }),
+          p.opens_at ? el("span", { class: "muted small", text: when(p.opens_at) }) : null]),
+        resultBox({ result_id: p.result_id, state: "open", state_label: p.party === "provider" ? "Müşteri geldi mi?" : "Hizmeti aldın mı?",
+          can_answer: true, answers: p.answers }),
+      ])),
+      el("p", { class: "muted small", text: "Bir taraf cevap verip öteki hatırlatmaya rağmen itiraz etmezse sonuç o cevapla kapanır. İki taraf farklı derse ekibimiz bakar." }),
+    ]);
   }
 
   function myBookings(list) {
@@ -5281,6 +5323,7 @@
         try { await api("POST", `/v1/bookings/${encodeURIComponent(b.id)}/cancel`, {}); loadPanel(); } catch (_) { ev.target.disabled = false; }
       } }) : null,
       b.can_review ? reviewButton("booking", b.id) : null,
+      b.result && b.status === "confirmed" ? resultBox(b.result) : null,
     ])));
   }
 
@@ -5412,5 +5455,33 @@
     if (href === "/" || href === "/panelim" || /^\/is\/[0-9a-fA-F-]{36}(\?talep=[0-9a-fA-F-]{36})?$/.test(href)) { ev.preventDefault(); go(href); }
   });
 
+  /* Kaynak çerezi izni (056, KVKK Çerez Rehberi): reklam ya da kampanya bağlantısıyla gelene bir kez sorulur.
+     "Kabul et" ile hangi bağlantıdan geldiğin 30 gün hatırlanır; "Reddet" yalnız tercihini hatırlar.
+     İki düğme eşit ağırlıktadır; sormadan çerez yazılmaz (sunucu da izin çerezi olmadan yazmaz). */
+  function consentBar() {
+    const q = location.search;
+    if (!/[?&](n3c|utm_[a-z]+|gclid|gbraid|wbraid|fbclid|ttclid)=/.test(q)) return;
+    if (/(^|;\s*)n3_rz=/.test(document.cookie)) return;
+    const bar = el("div", { class: "rz-bar", role: "region", "aria-label": "Çerez tercihi" });
+    const pick = async (accept) => {
+      for (const b of bar.querySelectorAll("button")) b.disabled = true;
+      try {
+        await fetch("/v1/attribution/consent", { method: "POST", credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ accept, query: q.slice(0, 2000), referrer: (document.referrer || "").slice(0, 2000) }) });
+      } catch (_) { /* tercih kaydedilemedi: yine sorulur, iş akışı etkilenmez */ }
+      bar.remove();
+    };
+    bar.append(
+      el("p", { text: "Bu sayfaya bir reklam ya da kampanya bağlantısıyla geldin. İzin verirsen hangi bağlantıdan geldiğini 30 gün hatırlarız; " +
+        "böylece işletme müşterisini nereden bulduğunu, biz de hangi reklamın işe yaradığını görürüz. Kimliğin reklam veren tarafla paylaşılmaz." }),
+      el("div", { class: "actions" }, [
+        el("button", { type: "button", class: "btn", text: "Kabul et", onclick: () => pick(true) }),
+        el("button", { type: "button", class: "btn", text: "Reddet", onclick: () => pick(false) }),
+      ]));
+    document.body.append(bar);
+  }
+
+  consentBar();
   route();
 })();
