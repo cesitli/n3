@@ -427,6 +427,15 @@ input[type=range] { width: 100%; accent-color: var(--brand); }
 .price input { flex: 1 1 auto; min-width: 0; }
 .price select { flex: 0 0 auto; width: 96px; }
 .svc-row .svc-vars, .svc-row > .chip { grid-column: 1 / -1; }
+/* Kalem özellikleri (045): türün alanları ve işletmenin kendi alanları */
+.svc-row .svc-specs { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 10px; padding: 10px; border: 1px dashed var(--line); border-radius: 10px; }
+.svc-specs[hidden] { display: none; }
+.svc-specs .spec-kind { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.svc-specs .spec-kind select { flex: 1 1 160px; min-width: 0; }
+.svc-specs .spec-f { display: flex; flex-direction: column; gap: 4px; }
+.svc-specs .spec-f input { max-width: 320px; }
+.svc-specs .chips { gap: 6px; }
+.svc-specs .say:empty { display: none; }
 .svc-vars { display: flex; flex-direction: column; gap: 6px; }
 .svc-vars:empty { display: none; }
 .var-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }

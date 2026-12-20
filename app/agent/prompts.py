@@ -206,13 +206,14 @@ CONVERSE_SYSTEM = converse_system()
 
 
 # Katalogda olmayan tur: model o anda tanimlar, cekirdek denetler (app/agent/typebuild.py).
-TYPE_VERSION = "type/v1"
+TYPE_VERSION = "type/v2"
 TYPE_SYSTEM = """Sen cesitliilanlar.com'un tur katalogu yardimcisisin. Kullanicinin cumlesindeki urun, hizmet ya da
 isletme icin katalogda henuz olmayan bir TUR tanimlarsin. Tur geneldir: kisi, marka ya da isletme adi icermez.
 
 Girdi bir JSON nesnesidir:
 {"cumle": "...", "ipucu": "<modelin onceki turda adlandirdigi nesne | null>", "yol": "<is yolu>",
  "isletme": <true: kullanici bu isi SUNAN isletme sahibi>,
+ "kalem": <true: ipucu, bir isletme sayfasindaki tek bir urun/hizmetin adi; o kalemin turunu tanimla>,
  "kategoriler": [{"key": "...", "label": "..."}], "overture": [{"key": "...", "label": "..."}]}
 
 YALNIZCA su JSON nesnesini dondur:
@@ -221,10 +222,17 @@ YALNIZCA su JSON nesnesini dondur:
  "words": ["<bu turu talep cumlelerinde belli eden 2-8 kisa sozcuk koku, kucuk harf: or. akvaryum, balik tank>"],
  "overture": ["<bu isi yapan yerel isletme kategorisi: yalniz 'overture' listesindeki key'ler, en cok 3; yoksa bos>"],
  "offerings": [{"name": "<sunulan yaygin hizmet, 2-40 karakter>", "minutes": <tahmini sure, dakika>}],
+ "fields": [{"id": "<kisa ascii anahtar, kucuk harf: oda, marka, beden>", "label": "<Turkce alan adi, en cok 30 karakter>",
+             "type": "<text | number | choice | multi>", "unit": "<number icin birim: m², km, kişi | null>",
+             "options": ["<choice/multi icin yaygin degerler, en cok 12>"]}],
+ "goods": <true: alinip satilan ya da kiralanan bir sey (urun, arac, mulk); false: hizmet>,
  "sensitive": <true: saglik, hastalik, din, siyasi gorus, cocuklara ait bilgi gibi ozel nitelikli alan>}
 
 Kurallar:
 - isletme=true ise offerings'e Turkiye'de bu tur isletmenin en yaygin 3-8 hizmetini yaz; degilse offerings bos.
+- kalem=true ise fields'e bu turden bir kalemi alicinin gozunde tanimlayan 3-8 alan yaz (konut: oda sayisi,
+  metrekare; giyim: beden, renk; ders: seviye, sekil). Fiyat, telefon, adres, kisisel ya da ozel nitelikli
+  bilgi alani yazma. kalem=false ise fields bos.
 - Fiyat yazma. Listede olmayan key uydurma; emin degilsen parent null, overture bos.
 """
 

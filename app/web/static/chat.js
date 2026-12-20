@@ -2863,7 +2863,13 @@
         o.minutes ? `${o.minutes} dk` : null].filter(Boolean).join(" · ") || "Fiyat sorulur" }),
       (o.variants || []).length ? el("span", { class: "muted small", text: o.variants.map((x) => [x.name,
         x.price_try != null ? `${TL.format(x.price_try)} TL` : null, x.minutes ? `${x.minutes} dk` : null].filter(Boolean).join(" ")).join(" · ") }) : null,
+      (o.specs || []).length ? el("span", { class: "muted small specs", text: o.specs.map(specText).join(" · ") }) : null,
     ])));
+  }
+  /* Kalem özelliği tek satır: "Oda sayısı: 3+1", "Beden: S, M", "Brüt alan: 120 m²" (alanlar türün kaydından) */
+  function specText(x) {
+    const v = Array.isArray(x.v) ? x.v.join(", ") : String(x.v ?? "");
+    return `${x.label}: ${v}` + (x.unit ? ` ${x.unit}` : "");
   }
   function sec(title, help, kids) {
     return el("fieldset", { class: "comp bk-sec" }, [el("legend", { class: "label", text: title }),
@@ -4116,6 +4122,10 @@
     const cat = {};
     for (const c of v.catalog || []) cat[c.key] = c;
     const MIN = v.minutes || [15, 30, 45, 60, 90, 120];
+    // Kalem türleri (045): her kalemin kendi türü ve alanları; alanlar türün kaydından (sunucu), kodda şablon yok
+    const IKINDS = Object.assign({}, v.kinds || {});
+    const KIND_CHOICES = v.kind_choices || [];
+    const kindOf = (k) => (k && (IKINDS[k] || KIND_CHOICES.find((c) => c.key === k))) || null;
     let teamReady = false;   // ekip bölümü kurulunca hizmet işaretleri ekip satırlarını tazeler
     // Formun sözleri sayfa türüne göre sunucudan gelir (işletme: müşteri/hizmet; rol: rolün dili ve konuları)
     const P = Object.assign({ audience: "Müşterilerin", name_hint: "Sayfanın adı", booking_label: "Randevu alınsın",
@@ -4169,7 +4179,8 @@
 
     // 3) Sunduklarım: hizmet ya da ürün; birim, isteğe bağlı fiyat, seçenekler (varyant), randevu için süre
     const chosen = new Map((s.services || []).map((x) => [x.name, { minutes: x.minutes ?? null, unit: x.unit || null,
-      price_try: x.price_try ?? null, stock: x.stock ?? null, rent_units: x.rent_units ?? null, variants: (x.variants || []).map((y) => ({ ...y })) }]));
+      price_try: x.price_try ?? null, stock: x.stock ?? null, rent_units: x.rent_units ?? null, variants: (x.variants || []).map((y) => ({ ...y })),
+      kind: x.kind || null, specs: (x.specs || []).map((y) => ({ ...y, v: Array.isArray(y.v) ? [...y.v] : y.v })) }]));
     const stockInput = (label, val) => {
       const i = el("input", { type: "number", min: 0, max: 100000, step: 1, inputmode: "numeric", placeholder: "Stok", "aria-label": label,
         title: "Boş bırakırsan sınırsız" });
@@ -4201,6 +4212,118 @@
       if (st && st.rent_units != null) rent.value = String(st.rent_units);
       const vars = el("div", { class: "svc-vars" });
       const variants = st ? st.variants : [];
+      // Özellikler: kalemin türü (konut, gömlek, otomobil…) ve o türün alanları; işletme kendi alanını da ekler
+      let kindKey = st ? st.kind || null : null;
+      const specs = st ? st.specs || [] : [];
+      let specsOpen = false, guessed = false;
+      const specBox = el("div", { class: "svc-specs" });
+      const specSay = el("div", { class: "say small" });
+      const specBtn = el("button", { type: "button", class: "chip esc small", text: "+ Özellikler (oda, beden, model…)", onclick: () => {
+        specsOpen = !specsOpen;
+        if (specsOpen && !kindKey && kindOf(type)) kindKey = type;   // sayfanın türü alanlıysa kalem de o türden başlar
+        if (specsOpen && !kindKey) guessKind();
+        paintSpecs(); sync();
+      } });
+      async function guessKind() {
+        if (guessed) return;
+        guessed = true;
+        specSay.replaceChildren(say("Bunun ne olduğuna bakıyorum…"));
+        try {
+          const r = await api("POST", `/v1/jobs/${encodeURIComponent(d.intent_id)}/booking/kind`, { name: nameText });
+          specSay.replaceChildren();
+          if (r.kind) { IKINDS[r.kind.key] = r.kind; if (!kindKey) setKind(r.kind.key); }
+          else specSay.append(say("Hazır alan bulamadım. Türünü seçebilir ya da kendi özelliğini ekleyebilirsin."));
+        } catch (e) { specSay.replaceChildren(say(e.message, "err")); }
+      }
+      function setKind(k) {
+        kindKey = k || null;
+        const ids = new Set(((kindOf(kindKey) || {}).fields || []).map((f) => f.id));
+        for (let i = specs.length - 1; i >= 0; i--) if (specs[i].k && !ids.has(specs[i].k)) specs.splice(i, 1);   // başka türün alanı düşer
+        paintSpecs(); sync();
+      }
+      const specOf = (id) => specs.find((y) => y.k === id);
+      function setSpec(f, val) {
+        const empty = val == null || (Array.isArray(val) ? !val.length : !String(val).trim());
+        const i = specs.findIndex((y) => y.k === f.id);
+        if (empty) { if (i >= 0) specs.splice(i, 1); }
+        else {
+          const x = { k: f.id, label: f.label, v: Array.isArray(val) ? val : String(val).trim().replace(/\s+/g, " "), ...(f.unit ? { unit: f.unit } : {}) };
+          if (i >= 0) specs[i] = x; else specs.push(x);
+        }
+        sync();
+      }
+      function fieldNode(f) {
+        const cur = specOf(f.id);
+        const lbl = el("span", { class: "help", text: f.label + (f.unit ? ` (${f.unit})` : "") });
+        if (f.type === "number" || f.type === "text") {
+          const inp = el("input", { type: "text", maxlength: f.type === "number" ? 14 : 60, inputmode: f.type === "number" ? "decimal" : "text",
+            placeholder: f.label, "aria-label": `${nameText}: ${f.label}` });
+          inp.value = cur ? String(cur.v) : "";
+          const known = f.known || [];
+          if (known.length) {
+            const dl = el("datalist", { id: `dl-${Math.random().toString(36).slice(2)}` }, known.map((k) => el("option", { value: k })));
+            inp.setAttribute("list", dl.id);
+            inp.addEventListener("input", () => setSpec(f, inp.value));
+            return el("label", { class: "spec-f" }, [lbl, inp, dl]);
+          }
+          inp.addEventListener("input", () => setSpec(f, inp.value));
+          return el("label", { class: "spec-f" }, [lbl, inp]);
+        }
+        // choice / multi: öneriler seçilir; listede yoksa yazılır (seçenekler öneridir, şablon değil)
+        const multi = f.type === "multi";
+        const vals = () => { const c = specOf(f.id); return c ? (Array.isArray(c.v) ? c.v : [c.v]) : []; };
+        const opts = [...new Set([...(f.options || []), ...(f.known || []), ...vals()])];
+        const box = el("div", { class: "chips" });
+        const paint = () => box.replaceChildren(...opts.map((o) => el("button", { type: "button", class: "chip small" + (vals().includes(o) ? " on" : ""), text: o,
+          "aria-pressed": vals().includes(o) ? "true" : "false", onclick: () => {
+            const now = vals();
+            if (multi) setSpec(f, now.includes(o) ? now.filter((x) => x !== o) : [...now, o]);
+            else setSpec(f, now.includes(o) ? null : o);
+            paint();
+          } })), more);
+        const own = el("input", { type: "text", maxlength: 30, placeholder: "Listede yoksa yaz", "aria-label": `${nameText}: ${f.label} (kendi değerin)`, hidden: true });
+        const more = el("button", { type: "button", class: "chip esc small", text: "+ Başka", onclick: () => { more.hidden = true; own.hidden = false; own.focus(); } });
+        paint();
+        const addOwn = () => {
+          const o = own.value.trim().replace(/\s+/g, " ");
+          if (!o) return;
+          if (!opts.includes(o)) opts.push(o);
+          setSpec(f, multi ? [...new Set([...vals(), o])] : o);
+          own.value = ""; own.hidden = true; more.hidden = false; paint();
+        };
+        own.addEventListener("change", addOwn);
+        own.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); addOwn(); } });
+        return el("div", { class: "spec-f" }, [lbl, box, own]);
+      }
+      function ownNode(x) {
+        const ln = el("input", { type: "text", maxlength: 30, placeholder: "Özellik (örn: Manzara)", "aria-label": "Özellik adı", value: x.label || "" });
+        const vn = el("input", { type: "text", maxlength: 60, placeholder: "Değeri (örn: Deniz)", "aria-label": "Özellik değeri", value: x.v || "" });
+        const upd = () => { x.label = ln.value.trim().replace(/\s+/g, " "); x.v = vn.value.trim().replace(/\s+/g, " "); sync(); };
+        ln.addEventListener("input", upd); vn.addEventListener("input", upd);
+        return el("div", { class: "var-row" }, [ln, vn, el("button", { type: "button", class: "chip esc", text: "×", "aria-label": "Özelliği sil",
+          onclick: () => { specs.splice(specs.indexOf(x), 1); paintSpecs(); sync(); } })]);
+      }
+      function paintSpecs() {
+        specBox.hidden = !specsOpen;
+        if (!specsOpen) return;
+        const info = kindOf(kindKey);
+        const choices = [...KIND_CHOICES];
+        if (info && !choices.some((c) => c.key === info.key)) choices.unshift({ key: info.key, label: info.label });
+        const sel = el("select", { "aria-label": nameText + " türü" }, [el("option", { value: "", text: "Türü yok: yalnız kendi özelliklerim" }),
+          ...choices.map((c) => el("option", { value: c.key, text: c.label }))]);
+        sel.value = kindKey || "";
+        sel.addEventListener("change", () => setKind(sel.value));
+        const find = guessed || kindKey ? null : el("button", { type: "button", class: "chip esc small", text: "Adından bul", onclick: () => guessKind() });
+        specBox.replaceChildren(
+          el("div", { class: "row spec-kind" }, [el("span", { class: "unit", text: "Türü" }), sel, find].filter(Boolean)), specSay,
+          ...((info && info.fields) || []).map(fieldNode),
+          ...specs.filter((y) => !y.k).map(ownNode),
+          el("button", { type: "button", class: "chip small", text: "+ Kendi özelliğin", onclick: () => {
+            if (specs.length >= 16) return;
+            specs.push({ label: "", v: "" }); paintSpecs();
+            const last = specBox.querySelector(".var-row:last-of-type input"); if (last) last.focus();
+          } }));
+      }
       const paintVars = () => vars.replaceChildren(...variants.map((x, k) => {
         const vn = el("input", { type: "text", maxlength: 30, value: x.name, "aria-label": "Seçenek adı" });
         const vp = el("input", { type: "number", min: 0, max: 1000000, step: 10, inputmode: "numeric", placeholder: "Fiyat", "aria-label": "Seçenek fiyatı" });
@@ -4223,7 +4346,7 @@
       } });
       const sync = () => {
         if (cb.checked) chosen.set(nameText, { minutes: hasBooking() ? Number(dur.value) : null, unit: unit.value || null,
-          price_try: num(price.value), stock: num(stock.value), rent_units: num(rent.value) || null, variants });
+          price_try: num(price.value), stock: num(stock.value), rent_units: num(rent.value) || null, variants, kind: kindKey, specs });
         else chosen.delete(nameText);
         row.classList.toggle("on", cb.checked);
         dur.disabled = price.disabled = unit.disabled = addVar.disabled = !cb.checked;
@@ -4233,6 +4356,9 @@
         vars.hidden = addVar.hidden = !cb.checked || !priced;
         priceBox.hidden = !priced;
         showPrice.hidden = priced || !cb.checked;
+        specBtn.hidden = !cb.checked || !!P.role;   // rol sayfasında konular: alan yok
+        specBtn.textContent = specsOpen ? "Özellikleri gizle" : (specs.some((y) => y.label && y.v && String(y.v).length) ? `Özellikler (${specs.length})` : "+ Özellikler (oda, beden, model…)");
+        specBox.hidden = !cb.checked || !specsOpen || !!P.role;
       };
       // Kiralama açıkken yeni işaretlenen şey 1 adetle başlar (boş kalırsa kiralanmaz; işletme değiştirir)
       cb.addEventListener("change", () => { if (cb.checked && hasRental() && !rent.value) rent.value = "1"; sync(); });
@@ -4247,8 +4373,10 @@
       let priced = !P.role || (st && (st.price_try != null || st.unit || (st.variants || []).length));
       const showPrice = el("button", { type: "button", class: "chip esc small", text: "+ Fiyat / seçenek", onclick: () => { priced = true; sync(); } });
       const row = el("div", { class: "svc-row" }, [el("label", { class: "check svc-name" }, [cb, el("span", { text: nameText })]), dur,
-        priceBox, stockBox, rentBox, showPrice, vars, addVar]);
-      paintVars(); sync();
+        priceBox, stockBox, rentBox, showPrice, vars, addVar, specBtn, specBox]);
+      paintVars(); paintSpecs(); sync();
+      // Elle eklenen kalem: türü adından bulunur ve özellikleri açılır (sayfanın türü alanlıysa o)
+      if (st && st.guess && !P.role) { delete st.guess; specsOpen = true; if (kindOf(type)) setKind(type); else { paintSpecs(); sync(); guessKind(); } }
       return row;
     }
     function paintServices(typeChanged) {
@@ -4260,7 +4388,8 @@
     const add = el("button", { type: "button", class: "chip", text: "+ Ekle", onclick: () => {
       const n = newName.value.trim().replace(/\s+/g, " ");
       if (n.length < 2) return;
-      custom.add(n); chosen.set(n, { minutes: hasBooking() ? 30 : null, unit: null, price_try: null, rent_units: hasRental() ? 1 : null, variants: [] }); newName.value = ""; paintServices(false); if (teamReady) paintTeam();
+      custom.add(n); chosen.set(n, { minutes: hasBooking() ? 30 : null, unit: null, price_try: null, rent_units: hasRental() ? 1 : null, variants: [],
+        kind: null, specs: [], guess: true }); newName.value = ""; paintServices(false); if (teamReady) paintTeam();
     } });
     paintServices(false);
     SEC.offer = sec(P.offer_title, P.offer_help, [list, el("div", { class: "row add-svc" }, [newName, add])]);
@@ -4424,6 +4553,9 @@
           ...(x.price_try != null ? { price_try: x.price_try } : {}),
           ...(hasOrder() && x.stock != null && !x.variants.filter((y) => y.name).length ? { stock: x.stock } : {}),
           ...(hasRental() && x.rent_units ? { rent_units: x.rent_units } : {}),
+          ...(x.kind ? { kind: x.kind } : {}),
+          ...((x.specs || []).filter((y) => y.label && (Array.isArray(y.v) ? y.v.length : String(y.v ?? "").trim())).length
+            ? { specs: x.specs.filter((y) => y.label && (Array.isArray(y.v) ? y.v.length : String(y.v ?? "").trim())).map((y) => ({ ...y })) } : {}),
           ...(x.variants.filter((y) => y.name).length ? { variants: x.variants.filter((y) => y.name).map((y) => ({ name: y.name,
             ...(hasBooking() && y.minutes ? { minutes: y.minutes } : {}), ...(y.price_try != null ? { price_try: y.price_try } : {}),
             ...(hasOrder() && y.stock != null ? { stock: y.stock } : {}) })) } : {}) })),

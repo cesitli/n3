@@ -6,7 +6,8 @@ Turler kodda degil, `core.nodes` icinde sahipsiz (owner_id NULL) platform duguml
 
   kind='type'           tur. Ust kategoriler de turdur; bag `parents` ile (birden cok ust olabilir).
                         Talep metni kokleri (words), Overture kategorileri (overture), hazir sunulanlar
-                        (offerings), yetenekler (capabilities: booking, ...), kademe (tier).
+                        (offerings), yetenekler (capabilities: booking, ...), kademe (tier),
+                        kalem alanlari (fields) ve kalem adi kokleri (item_words); bkz. "Kalem alanlari".
   kind='journey'        yol (get_service, booking, ...) metinleri; yollarin kendisi koddadir
   kind='place_category' Overture kategorisinin Turkce adi
 
@@ -16,6 +17,13 @@ Kademe (attributes.tier):
   emerging modelin yeni kurdugu tur              -> kuranin isinde hemen calisir; ayni turu isteyen
                                                     baskasi da kullanir (benzerlikle bulunur), sayac artar
 Ortak listeye gecis kendiliginden olur (core.type_use); yonetici istedigi turu arsivler.
+
+Kalem alanlari (fields, 045): sayfadaki bir urun/hizmetin turune gore sorulan ozellikler. Konutta oda sayisi
+ve metrekare, giyimde beden ve renk, otomobilde yil ve kilometre. Alanlar kodda degil turun kaydindadir
+ve ust turden miras gelir (cocuk ayni id ile ustunu ezer). Bir alan: {id, label, type, unit?, options?};
+type: text | number | choice (tek) | multi (cok). options yalniz oneridir: isletme listede olmayani da
+yazar. Bilinmeyen tur icin alanlari model onerir (typebuild), cekirdek denetler. item_words: sayfadaki
+kalem adindan ("Slim fit gömlek") turu bulan kokler (talep yonlendirmesindeki words'ten ayri).
 
 Okuma: acilista ve her REFRESH_SECONDS saniyede bir seed+shared turler bellege yuklenir; emerging turler
 ihtiyac aninda tek tek okunur (`fetch`) ve sinirli bir onbellekte tutulur. Senkron kod (`trade_for`,
@@ -49,6 +57,26 @@ KEY_RE = re.compile(r"^[a-z][a-z0-9_]{1,39}$")
 _EXTRA_MAX = 2000      # bellekteki emerging tur onbellegi
 # Hizmet sureleri (dk): randevu formu ve modelin onerdigi hazir hizmetler bu degerlere yuvarlanir
 MINUTES = (10, 15, 20, 30, 40, 45, 60, 75, 90, 120, 150, 180, 240)
+# Kalem alanlari (045): veritabanindaki core.type_fields_check ile ayni sinirlar
+FIELD_TYPES = ("text", "number", "choice", "multi")
+FIELD_ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,29}$")
+MAX_FIELDS = 12          # bir turun kendi alanlari
+MAX_ALL_FIELDS = 16      # mirasla birlikte
+MAX_FIELD_OPTIONS = 24
+
+
+@dataclass(frozen=True)
+class FieldDef:
+    """Bir kalem alani: "Oda sayısı" (choice: 1+1, 2+1...), "Metrekare" (number, m²), "Beden" (multi)."""
+    id: str
+    label: str
+    type: str = "text"
+    unit: str | None = None
+    options: tuple[str, ...] = ()
+
+    def to_dict(self) -> dict:
+        return {"id": self.id, "label": self.label, "type": self.type,
+                **({"unit": self.unit} if self.unit else {}), **({"options": list(self.options)} if self.options else {})}
 
 
 @dataclass(frozen=True)
@@ -70,6 +98,8 @@ class Type:
     business_order: int | None = None
     tier: str = "seed"
     audience: str | None = None            # sayfaya gelenlerin adi ("Vatandaslar", "Uyeler"); yoksa genel ad
+    fields: tuple[FieldDef, ...] = ()      # kalem alanlari (yalniz kendi; miras icin fields_for)
+    item_words: tuple[str, ...] = ()       # kalem adindan tur bulma kokleri (katlanmis)
 
     @property
     def services(self) -> tuple[tuple[str, int], ...]:
@@ -146,6 +176,49 @@ def offerings_of(v) -> tuple[tuple[str, int], ...]:
     return tuple(out)
 
 
+def _short(v, n: int) -> str:
+    t = " ".join(str(v or "").split())
+    if not 1 <= len(t) <= n or re.search(r"(https?://|www\.|<|>)", t, re.IGNORECASE):
+        raise ValueError(f"gecersiz metin: {t[:40]}")
+    return t
+
+
+def field_of(f: dict) -> FieldDef:
+    """Tek alan; gecersizse ValueError (veritabanindaki core.type_fields_check ile ayni kural)."""
+    if not isinstance(f, dict) or not FIELD_ID_RE.match(str(f.get("id") or "")):
+        raise ValueError(f"gecersiz alan: {f}")
+    typ = f.get("type") or "text"
+    if typ not in FIELD_TYPES:
+        raise ValueError(f"gecersiz alan turu: {typ}")
+    opts = f.get("options") or []
+    if not isinstance(opts, list) or len(opts) > MAX_FIELD_OPTIONS:
+        raise ValueError("secenekler gecersiz")
+    seen, clean = set(), []
+    for o in opts:
+        o = _short(o, 30)
+        if fold(o) not in seen:
+            seen.add(fold(o))
+            clean.append(o)
+    if typ in ("choice", "multi") and not clean:
+        raise ValueError(f"{f['id']}: secimli alanda en az bir secenek olmali")
+    unit = _short(f["unit"], 10) if f.get("unit") else None
+    return FieldDef(id=f["id"], label=_short(f.get("label"), 30), type=typ, unit=unit,
+                    options=tuple(clean) if typ != "number" else ())
+
+
+def fields_of(v) -> tuple[FieldDef, ...]:
+    """Turun kendi alanlari. Bozuk alan atlanir (veritabani kurali zaten reddeder; bu ikinci kilit)."""
+    out: dict[str, FieldDef] = {}
+    for f in (v if isinstance(v, list) else [])[:MAX_FIELDS]:
+        try:
+            fd = field_of(f)
+        except (ValueError, KeyError, TypeError) as e:
+            log.warning("katalog: alan atlandi (%s)", e)
+            continue
+        out.setdefault(fd.id, fd)
+    return tuple(out.values())
+
+
 def make_type(key: str, a: dict) -> Type:
     if not KEY_RE.match(key) or not str(a.get("label") or "").strip():
         raise ValueError("anahtar ve label zorunlu")
@@ -160,7 +233,8 @@ def make_type(key: str, a: dict) -> Type:
         business_words=_folded(a.get("business_words")), offerings=offerings_of(a.get("offerings")),
         capabilities=frozenset(_strs(a.get("capabilities"))), guess_rank=int(a.get("guess_rank", 1000)),
         business_order=int(bo) if bo is not None else None, tier=str(a.get("tier") or "seed"),
-        audience=str(a["audience"]).strip()[:30] if a.get("audience") else None)
+        audience=str(a["audience"]).strip()[:30] if a.get("audience") else None,
+        fields=fields_of(a.get("fields")), item_words=_folded(a.get("item_words")))
 
 
 def _journey(key: str, a: dict) -> Journey:
@@ -246,6 +320,34 @@ def path(key: str | None) -> list[str]:
         t = get(k)
         queue += list(t.parents) if t else []
     return out
+
+
+def fields_for(key: str | None) -> list[FieldDef]:
+    """Turun kalem alanlari, ustlerden miras: once en genel ustun alanlari, sonra cocugunki. Cocuk ayni
+    id'li alani ezer (sirasi ustteki yerinde kalir). giyim (beden, renk) -> gomlek (+ yaka)."""
+    out: dict[str, FieldDef] = {}
+    for k in reversed(path(key)):
+        t = get(k)
+        for f in t.fields if t else ():
+            out[f.id] = f
+    return list(out.values())[:MAX_ALL_FIELDS]
+
+
+def kind_for(name: str | None) -> Type | None:
+    """Sayfadaki kalemin adindan tur (model cagrilmaz): item_words kokleri ya da turun adi; en uzun kok
+    kazanir. Yalniz alani olan turler aday. "Slim fit gömlek" -> giyim, "3+1 daire" -> konut."""
+    t = f" {fold(name)} "
+    if not t.strip():
+        return None
+    best, best_t = None, None
+    for ty in [*_current.types.values(), *_extra.values()]:
+        stems = list(ty.item_words) + [fold(ty.label)]
+        for stem in stems:
+            if stem and f" {stem}" in t:
+                score = len(stem)
+                if (best is None or score > best) and fields_for(ty.key):
+                    best, best_t = score, ty
+    return best_t
 
 
 def local_trade(key: str | None) -> Type | None:

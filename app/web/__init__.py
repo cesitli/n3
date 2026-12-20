@@ -93,7 +93,16 @@ def _offer_line(o: dict) -> str:
             f"{o['price_try']} TL" + (f" / {o['unit']}" if o.get("unit") else "") if o.get("price_try") is not None else None]
     tail = " · ".join(b for b in bits if b)
     vs = ", ".join(v["name"] for v in o.get("variants") or [] if v.get("name"))
-    return _e(o.get("name", "")) + (f" <small>{_e(tail)}</small>" if tail else "") + (f" <small>({_e(vs)})</small>" if vs else "")
+    sp = " · ".join(spec_text(x) for x in o.get("specs") or [] if isinstance(x, dict) and x.get("label"))
+    return (_e(o.get("name", "")) + (f" <small>{_e(tail)}</small>" if tail else "") + (f" <small>({_e(vs)})</small>" if vs else "")
+            + (f"<br><small>{_e(sp)}</small>" if sp else ""))
+
+
+def spec_text(x: dict) -> str:
+    """Kalem ozelligi tek satir: "Oda sayısı: 3+1", "Beden: S, M", "Brüt alan: 120 m²" (045)."""
+    v = x.get("v")
+    val = ", ".join(str(i) for i in v) if isinstance(v, list) else str(v or "")
+    return f"{x['label']}: {val}" + (f" {x['unit']}" if x.get("unit") else "")
 
 
 def render_ssr(screen: dict) -> str:
