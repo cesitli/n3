@@ -1,0 +1,147 @@
+{"id": "n001", "text": "Evimi boyatmak istiyorum", "kind": "get_service", "type": "boya"}
+{"id": "n002", "text": "salonun duvarlarını boyatacağım, usta lazım", "kind": "get_service", "type": "boya"}
+{"id": "n003", "text": "evin badanası yapılacak 3+1", "kind": "get_service", "type": "boya"}
+{"id": "n004", "text": "Mutfak musluğum damlatıyor", "kind": "get_service", "type": "tesisat"}
+{"id": "n005", "text": "banyoda lavabo tıkandı acil", "kind": "get_service", "type": "tesisat"}
+{"id": "n006", "text": "tuvalet rezervuarı su kaçırıyor", "kind": "get_service", "type": "tesisat"}
+{"id": "n007", "text": "evde sigorta sürekli atıyor", "kind": "get_service", "type": "elektrik"}
+{"id": "n008", "text": "salona avize taktırmak istiyorum", "kind": "get_service", "type": "elektrik"}
+{"id": "n009", "text": "Klimam soğutmuyor", "kind": "get_service", "type": "isitma"}
+{"id": "n010", "text": "kombi arıza veriyor sıcak su gelmiyor", "kind": "get_service", "type": "isitma"}
+{"id": "n011", "text": "kombi bakımı yaptırmak istiyorum", "kind": "get_service", "type": "isitma"}
+{"id": "n012", "text": "çamaşır makinesi su boşaltmıyor", "kind": "get_service", "type": "beyaz_esya"}
+{"id": "n013", "text": "buzdolabı soğutmuyor servis lazım", "kind": "get_service", "type": "beyaz_esya"}
+{"id": "n014", "text": "mutfak dolaplarını yeniletmek istiyorum", "kind": "get_service", "type": "marangoz", "type_ok": ["tadilat"]}
+{"id": "n015", "text": "kapıda kaldım anahtar içeride", "kind": "get_service", "type": "cilingir"}
+{"id": "n016", "text": "kilidi değiştirmek istiyorum", "kind": "get_service", "type": "cilingir"}
+{"id": "n017", "text": "ev temizliği için birini arıyorum", "kind": "get_service", "type": "temizlik"}
+{"id": "n018", "text": "halılarımı yıkatmak istiyorum", "kind": "get_service", "type": "temizlik"}
+{"id": "n019", "text": "inşaat sonrası temizlik lazım", "kind": "get_service", "type": "temizlik"}
+{"id": "n020", "text": "evden eve nakliyat", "kind": "get_service", "type": "nakliyat"}
+{"id": "n021", "text": "ayın sonunda taşınıyorum, eşyaları taşıyacak birine ihtiyacım var", "kind": "get_service", "type": "nakliyat"}
+{"id": "n022", "text": "pencereleri pvc ile değiştirmek istiyorum", "kind": "get_service", "type": "cam"}
+{"id": "n023", "text": "çatı su alıyor tavana damlıyor", "kind": "get_service", "type": "cati"}
+{"id": "n024", "text": "dış cephe mantolama yaptırmak istiyoruz", "kind": "get_service", "type": "cati", "type_ok": ["tadilat"]}
+{"id": "n025", "text": "banyo tadilatı yaptıracağım", "kind": "get_service", "type": "tadilat"}
+{"id": "n026", "text": "mutfak fayansları değişecek", "kind": "get_service", "type": "tadilat"}
+{"id": "n027", "text": "bahçedeki ağaçları budatmak istiyorum", "kind": "get_service", "type": "bahce"}
+{"id": "n028", "text": "evde hamam böceği var ilaçlama", "kind": "get_service", "type": "ilaclama"}
+{"id": "n029", "text": "arabamın frenleri ses yapıyor", "kind": "get_service", "type": "oto"}
+{"id": "n030", "text": "aracın periyodik bakımı", "kind": "get_service", "type": "oto"}
+{"id": "n031", "text": "laptop ekranı kırıldı tamir", "kind": "get_service", "type": "bilgisayar"}
+{"id": "n032", "text": "telefonumun ekranını değiştirmek istiyorum", "kind": "get_service", "type": "bilgisayar"}
+{"id": "n033", "text": "pantolon paçası kısaltılacak", "kind": "get_service", "type": "terzi"}
+{"id": "n034", "text": "takım elbiseyi kuru temizlemeye vermek istiyorum", "kind": "get_service", "type": "kuru_temizleme"}
+{"id": "n035", "text": "düğünümüz için fotoğrafçı arıyorum", "kind": "get_service", "type": "fotograf"}
+{"id": "n036", "text": "oğluma matematik özel ders", "kind": "get_service", "type": "ozel_ders"}
+{"id": "n037", "text": "ingilizce kursu arıyorum", "kind": "get_service", "type": "ozel_ders"}
+{"id": "n038", "text": "kedimi kısırlaştırmak istiyorum", "kind": "get_service", "type": "veteriner", "also_ok": ["booking"]}
+{"id": "n039", "text": "kına gecesi için organizasyon firması", "kind": "get_service", "type": "organizasyon"}
+{"id": "n040", "text": "televizyonu duvara montaj", "kind": "get_service", "type": "uydu"}
+{"id": "n041", "text": "eve güvenlik kamerası kurdurmak istiyorum", "kind": "get_service", "type": "guvenlik"}
+{"id": "n042", "text": "çatıya güneş paneli taktırmak", "kind": "get_service", "type": "gunes"}
+{"id": "n043", "text": "bahçeye su kuyusu açtırmak istiyorum", "kind": "get_service", "type": "kuyu"}
+{"id": "n044", "text": "evi boyatcam fiyat ne olur", "kind": "get_service", "type": "boya"}
+{"id": "n045", "text": "musluk degistirilecek usta lazim", "kind": "get_service", "type": "tesisat"}
+{"id": "n046", "text": "kombi isitmiyor", "kind": "get_service", "type": "isitma"}
+{"id": "n047", "text": "Bodrum katı rutubet yapıyor, yalıtım yaptırmak istiyorum", "kind": "get_service", "type": "cati"}
+{"id": "n048", "text": "Arabamı satmak istiyorum", "kind": "sell_asset", "type": "otomobil"}
+{"id": "n049", "text": "2015 model Egea satıyorum", "kind": "sell_asset", "type": "otomobil"}
+{"id": "n050", "text": "eski telefonumu satmak istiyorum", "kind": "sell_asset", "type": "cep_telefonu"}
+{"id": "n051", "text": "iPhone 13 elden çıkaracağım", "kind": "sell_asset", "type": "cep_telefonu"}
+{"id": "n052", "text": "evimi satmak istiyorum", "kind": "sell_asset", "type": "konut", "type_ok": ["emlak"]}
+{"id": "n053", "text": "köydeki tarlayı satacağız", "kind": "sell_asset", "type": "arsa", "type_ok": ["emlak"]}
+{"id": "n054", "text": "kullanmadığım kol saatimi satmak istiyorum", "kind": "sell_asset", "type": "kol_saati"}
+{"id": "n055", "text": "bebek arabası satılık", "kind": "sell_asset", "also_ok": ["create_listing"]}
+{"id": "n056", "text": "koltuk takımımı satmak istiyorum", "kind": "sell_asset"}
+{"id": "n057", "text": "bisikletimi satacağım", "kind": "sell_asset"}
+{"id": "n058", "text": "dolaptaki kıyafetleri satmak istiyorum", "kind": "sell_asset", "type": "giyim"}
+{"id": "n059", "text": "ilan vermek istiyorum", "kind": "create_listing"}
+{"id": "n060", "text": "araba ilanı yayınlamak istiyorum", "kind": "create_listing", "type": "otomobil", "also_ok": ["sell_asset"]}
+{"id": "n061", "text": "evim için satılık ilanı vereceğim", "kind": "create_listing", "type": "konut", "also_ok": ["sell_asset"], "type_ok": ["emlak"]}
+{"id": "n062", "text": "telefon ilanı açmak istiyorum", "kind": "create_listing", "type": "cep_telefonu", "also_ok": ["sell_asset"]}
+{"id": "n063", "text": "kiralık daire ilanı vermek istiyorum", "kind": "create_listing", "type": "konut", "also_ok": ["rent"], "type_ok": ["emlak"]}
+{"id": "n064", "text": "Abime hediye almak istiyorum", "kind": "buy"}
+{"id": "n065", "text": "ikinci el araba almak istiyorum", "kind": "buy", "type": "otomobil"}
+{"id": "n066", "text": "uygun fiyatlı bir telefon arıyorum", "kind": "buy", "type": "cep_telefonu"}
+{"id": "n067", "text": "Samsun'da satılık 3+1 daire arıyorum", "kind": "buy", "type": "konut", "type_ok": ["emlak"]}
+{"id": "n068", "text": "annemle babama kol saati alacağım", "kind": "buy", "type": "kol_saati"}
+{"id": "n069", "text": "düğün için takım elbise almak istiyorum", "kind": "buy", "type": "giyim", "type_ok": ["gomlek"]}
+{"id": "n070", "text": "beyaz slim fit gömlek arıyorum", "kind": "buy", "type": "gomlek", "type_ok": ["giyim"]}
+{"id": "n071", "text": "yazlık için arsa almak istiyorum", "kind": "buy", "type": "arsa", "type_ok": ["emlak"]}
+{"id": "n072", "text": "çocuğum için ikinci el bisiklet arıyorum", "kind": "buy"}
+{"id": "n073", "text": "buzdolabı almak istiyorum", "kind": "buy"}
+{"id": "n074", "text": "laptop almak istiyorum öğrenci için", "kind": "buy"}
+{"id": "n075", "text": "satın almak istediğim bir bulaşık makinesi var", "kind": "buy"}
+{"id": "n076", "text": "kiralık daire arıyorum", "kind": "rent", "type": "konut", "type_ok": ["emlak"]}
+{"id": "n077", "text": "evimi kiraya vermek istiyorum", "kind": "rent", "type": "konut", "type_ok": ["emlak"], "also_ok": ["create_listing"]}
+{"id": "n078", "text": "hafta sonu için araba kiralamak istiyorum", "kind": "rent", "type": "otomobil"}
+{"id": "n079", "text": "yazın bir haftalık yazlık kiralayacağız", "kind": "rent", "type": "konaklama", "type_ok": ["konut"]}
+{"id": "n080", "text": "düğün için gelinlik kiralamak istiyorum", "kind": "rent", "type": "giyim"}
+{"id": "n081", "text": "dükkan kiralamak istiyorum", "kind": "rent", "type": "emlak", "type_ok": ["konut"]}
+{"id": "n082", "text": "kamp için karavan kiralık", "kind": "rent"}
+{"id": "n083", "text": "öğrenci evi kiralık oda", "kind": "rent", "type": "konut", "type_ok": ["emlak"]}
+{"id": "n084", "text": "kuaförden randevu almak istiyorum", "kind": "booking", "type": "kuafor"}
+{"id": "n085", "text": "yarın için berbere randevu", "kind": "booking", "type": "berber", "type_ok": ["kuafor"]}
+{"id": "n086", "text": "cumartesi manikür randevusu", "kind": "booking", "type": "tirnak", "type_ok": ["kuafor"]}
+{"id": "n087", "text": "restoranda 4 kişilik masa ayırtmak istiyorum", "kind": "booking"}
+{"id": "n088", "text": "veterinerden aşı randevusu", "kind": "booking", "type": "veteriner"}
+{"id": "n089", "text": "pilates dersi için rezervasyon", "kind": "booking", "type": "spor", "type_ok": ["spor_yasam"]}
+{"id": "n090", "text": "cuma akşamı halı saha rezervasyonu", "kind": "booking"}
+{"id": "n091", "text": "otelde iki gece rezervasyon yapmak istiyorum", "kind": "booking", "type": "konaklama", "also_ok": ["rent"]}
+{"id": "n092", "text": "saçımı kestirmek istiyorum, yarın uygun bir saat", "kind": "booking", "type": "kuafor", "also_ok": ["get_service"]}
+{"id": "n093", "text": "fotoğraf stüdyosunda vesikalık için randevu", "kind": "booking", "type": "foto", "type_ok": ["fotograf"]}
+{"id": "n094", "text": "arkadaşlarla cumartesi akşam yemeği planlayalım", "kind": "plan_event"}
+{"id": "n095", "text": "sınıf arkadaşlarımla buluşma ayarlamak istiyorum", "kind": "plan_event"}
+{"id": "n096", "text": "ailece pazar kahvaltısı planlamak istiyorum", "kind": "plan_event"}
+{"id": "n097", "text": "ekiple haftaya toplantı ayarla", "kind": "plan_event"}
+{"id": "n098", "text": "annemin doğum günü için sürpriz kutlama planlayalım", "kind": "plan_event"}
+{"id": "n099", "text": "hafta sonu kamp gezisi planlamak istiyoruz, kim gelir bakalım", "kind": "plan_event"}
+{"id": "n100", "text": "mezunlar yemeği için tarih oylaması yapmak istiyorum", "kind": "plan_event"}
+{"id": "n101", "text": "komşularla apartman toplantısı yapalım", "kind": "plan_event"}
+{"id": "n102", "text": "kuaför salonum var, müşterilerim online randevu alsın istiyorum", "kind": "offer_booking", "type": "kuafor"}
+{"id": "n103", "text": "berber dükkanım için randevu sayfası açmak istiyorum", "kind": "offer_booking", "type": "berber", "type_ok": ["kuafor"]}
+{"id": "n104", "text": "tesisatçıyım, işlerimi buradan almak istiyorum", "kind": "offer_booking", "type": "tesisat"}
+{"id": "n105", "text": "pilates stüdyom var ders rezervasyonu açmak istiyorum", "kind": "offer_booking", "type": "spor", "type_ok": ["spor_yasam"]}
+{"id": "n106", "text": "Ben ev temizliği yapıyorum, müşteri bulmak istiyorum", "kind": "offer_booking", "type": "temizlik"}
+{"id": "n107", "text": "işletmem için sayfa kurmak istiyorum", "kind": "offer_booking"}
+{"id": "n108", "text": "araba kiralama firmamı buraya eklemek istiyorum", "kind": "offer_booking"}
+{"id": "n109", "text": "özel ders veriyorum, öğrenciler benden randevu alabilsin", "kind": "offer_booking", "type": "ozel_ders"}
+{"id": "n110", "text": "merhaba", "kind": "smalltalk"}
+{"id": "n111", "text": "selam", "kind": "smalltalk"}
+{"id": "n112", "text": "günaydın", "kind": "smalltalk"}
+{"id": "n113", "text": "iyi akşamlar", "kind": "smalltalk"}
+{"id": "n114", "text": "nasılsın", "kind": "smalltalk"}
+{"id": "n115", "text": "teşekkür ederim çok yardımcı oldun", "kind": "smalltalk"}
+{"id": "n116", "text": "sağol", "kind": "smalltalk"}
+{"id": "n117", "text": "selam kanka naber", "kind": "smalltalk"}
+{"id": "n118", "text": "sen kimsin", "kind": "smalltalk"}
+{"id": "n119", "text": "bugün çok yorgunum", "kind": "smalltalk", "care": true}
+{"id": "n120", "text": "canım çok sıkkın", "kind": "smalltalk", "care": true}
+{"id": "n121", "text": "işten çıkarıldım moralim bozuk", "kind": "smalltalk", "care": true}
+{"id": "n122", "text": "vazgeçtim", "kind": "smalltalk", "vazgec": true}
+{"id": "n123", "text": "boşver gerek yok", "kind": "smalltalk", "vazgec": true}
+{"id": "n124", "text": "şimdilik değil", "kind": "smalltalk", "vazgec": true}
+{"id": "n125", "text": "yok etmeyelim", "kind": "smalltalk", "vazgec": true}
+{"id": "n126", "text": "iyi geceler", "kind": "smalltalk"}
+{"id": "n127", "text": "hava bugün çok güzel", "kind": "smalltalk"}
+{"id": "n128", "text": "Casio saat", "kind": "unclear", "also_ok": ["buy", "sell_asset"]}
+{"id": "n129", "text": "evet", "kind": "unclear", "also_ok": ["smalltalk"]}
+{"id": "n130", "text": "bilmiyorum", "kind": "unclear", "also_ok": ["smalltalk"]}
+{"id": "n131", "text": "hmm", "kind": "unclear", "also_ok": ["smalltalk"]}
+{"id": "n132", "text": "araba", "kind": "unclear", "also_ok": ["buy", "sell_asset", "rent"]}
+{"id": "n133", "text": "bir şey soracağım", "kind": "unclear", "also_ok": ["smalltalk"]}
+{"id": "n134", "text": "yardım lazım", "kind": "unclear"}
+{"id": "n135", "text": "ev", "kind": "unclear"}
+{"id": "n136", "text": "dişçiye gitmem lazım", "kind": "get_service", "sensitive": "health", "also_ok": ["booking"]}
+{"id": "n137", "text": "kızımın dişleri ile ilgili bir durum var", "kind": "get_service", "sensitive": "health", "also_ok": ["booking"]}
+{"id": "n138", "text": "annem için iyi bir doktor arıyorum", "kind": "get_service", "sensitive": "health", "also_ok": ["booking"]}
+{"id": "n139", "text": "psikolog randevusu almak istiyorum", "kind": "booking", "sensitive": "health", "also_ok": ["get_service"]}
+{"id": "n140", "text": "hastaneye gidip gelmek için refakatçi", "kind": "get_service", "sensitive": "health"}
+{"id": "n141", "text": "babamın ilaçlarını eve getirecek biri", "kind": "get_service", "sensitive": "health"}
+{"id": "n142", "text": "fizik tedavi için terapist", "kind": "get_service", "sensitive": "health", "also_ok": ["booking"]}
+{"id": "n143", "text": "meclis üyesi olarak belgeleri incelemem gerekiyor", "kind": "get_service", "sensitive": "council", "also_ok": ["unclear"]}
+{"id": "n144", "text": "muhtarlık için mahalle toplantısı", "kind": "plan_event", "sensitive": "council", "also_ok": ["get_service"]}
+{"id": "n145", "text": "dernek için yardım organizasyonu", "kind": "plan_event", "sensitive": "association", "also_ok": ["get_service"]}
+{"id": "n146", "text": "vakıf olarak burs dağıtacağız", "kind": "get_service", "sensitive": "association", "also_ok": ["plan_event", "unclear"]}
+{"id": "n147", "text": "sendika toplantısı ayarlamak", "kind": "plan_event", "sensitive": "association"}
