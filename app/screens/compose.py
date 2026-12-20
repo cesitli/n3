@@ -156,6 +156,9 @@ def panel_screen(p: dict) -> dict:
             else p.get("level")},
            # Kurum adina calisirken: kim adina calistigin ve kendi hesabina donus her zaman ustte (039)
            *([{"type": "acting", "id": "acting", "data": acting}] if acting else []), *alerts]
+    if p.get("unavailable"):   # bir bolum okunamadi (agent/panel.py `_part`): panel yine gelir, eksik oldugu soylenir
+        raw.append({"type": "notice", "id": "unavailable", "emphasis": "quiet",
+                    "text": "Panelin bazı bölümleri şu an gösterilemiyor. Biraz sonra sayfayı yenileyip tekrar bak."})
     if p.get("guest_save"):   # misafir: kisa hatirlatma sekmelerin ustunde; kaydetme Bilgilerim & Guvenlik'te
         raw.append({"type": "alert", "id": "a_guest", "emphasis": "primary",
                     "text": f"Misafirsin: işlerin yalnız bu tarayıcıda duruyor ve {p['guest_save'].get('days', 30)} gün "

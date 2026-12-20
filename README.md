@@ -155,6 +155,11 @@ diskten anında yenilenir ama Python uçları ancak yeniden başlatınca gelir; 
 olmayan bir uca gider ve "Bu adım şu an açılamadı" (eskiden "Not Found") görünür. Kontrol:
 `curl -s http://127.0.0.1:8000/health` içindeki `version`, `git rev-parse --short HEAD` ile aynı olmalı.
 
+**Yeni migration'ları pull'dan sonra uygulayın.** Panelim her bölümü ayrı okur: bir bölüm hata verirse (çoğunlukla
+kurulmamış bir migration) o bölüm görünmez, panelin üstünde "Panelin bazı bölümleri şu an gösterilemiyor" yazar ve
+`/v1/me` yanıtındaki `unavailable` listesi bölümün adını verir (`results` → 056, `credit` → 055). Ayrıntı günlükte:
+`journalctl -u n3 | grep "panel bolumu gosterilemedi"`.
+
 ### Yerel işletmeleri doldurma (Overture Maps)
 
 Platformda henüz kayıt yokken "Platformda uygun kişiler" bloğu, talebin il/ilçesindeki gerçek işletmeleri

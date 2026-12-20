@@ -780,7 +780,13 @@
   // Paneli sunucu kurar (yalnız içeriği olan bölümler, seni bekleyenler üstte, role göre sıra); burada çizilir.
   async function loadPanel() {
     let p;
-    try { p = await api("GET", "/v1/me"); } catch (_) { return; }
+    try { p = await api("GET", "/v1/me"); } catch (_) {
+      // Panel hiç gelmediyse boş sayfa yerine ne olduğunu söyle (önceki içerik varsa olduğu gibi kalır)
+      if (!$("panel").children.length) $("panel").replaceChildren(el("div", { class: "phead" }, [el("h1", { text: "Panelim" })]),
+        el("p", { class: "muted", text: "Panelin şu an yüklenemedi." }),
+        el("button", { type: "button", class: "chip", text: "Tekrar dene", onclick: () => { $("panel").replaceChildren(); loadPanel(); } }));
+      return;
+    }
     if (Array.isArray(p.starters) && p.starters.length) paintStarters(p.starters);
     const scr = p.screen || { blocks: [] };
     const head = (scr.blocks || []).find((b) => b.type === "header");
