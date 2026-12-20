@@ -1,0 +1,20 @@
+{
+ "_note": "Kesif ayarlari (app/seeds/kesif.py): yalniz Turkiye'den acilan kaynaklarin sayfa yapisini kaydetmek icin. Her kaynak icin baslangic adresleri, izlenecek baglanti deseni ve en cok sayfa. Kayit verisi degil, yapi alinir; cikti tek bir .tar.gz dosyasidir.",
+ "gap_seconds": 1.5,
+ "sources": {
+  "detsis": {
+   "start": ["https://www.detsis.gov.tr/", "https://detsis.gov.tr/"],
+   "follow": "(?i)(\\.js(\\?|$)|/api/|sorgu|arama|kurum|birim|liste|excel|indir)",
+   "scripts": true,
+   "max_pages": 25
+  },
+  "tuik": {
+   "start": ["https://biruni.tuik.gov.tr/DIESS/SiniflamaTurListeAction.do",
+             "https://biruni.tuik.gov.tr/DIESS/SiniflamaSurumListeAction.do?turId=2&turAdi=null",
+             "https://biruni.tuik.gov.tr/DIESS/SiniflamaSurumDetayAction.do?surumId=118&turId=2"],
+   "follow": "(?i)(SiniflamaSatirListeAction|SiniflamaSurumDetayAction|excel|xls|csv|indir|aktar)",
+   "scripts": false,
+   "max_pages": 20
+  }
+ }
+}

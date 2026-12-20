@@ -216,3 +216,9 @@ def test_qualification_and_product_class_records(db):
     # Ust sinif sozlukte varsa baska paket de baglanabilir
     assert _apply(c, _doc([_pc(23, 4, "Darbeli matkaplar", 12)], key="k3"))[1] == 1
 
+    # Daha derin ikinci bir siniflama, birincinin alt duzeylerini oneriden dusurmez (derinlik siniflama basina)
+    deep = [{"kind": "product_class", "key": f"dpc_{i}", "scheme": "dpc", "code": str(i), "level": i,
+             "label": f"Derin {i}", **({"parent": f"dpc_{i - 1}"} if i > 1 else {})} for i in range(1, 7)]
+    assert _apply(c, _doc(deep, key="k4", official=True))[1] == 6
+    assert "tst_13" in {r[0] for r in c.execute("SELECT key FROM core.product_class_suggest('matkap', 10)")}
+

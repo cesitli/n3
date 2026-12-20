@@ -1,0 +1,18 @@
+{
+ "_note": "TUIK urun siniflamasi (CPA) okunma ayarlari (app/seeds/tuik.py). Kaynak TUIK Siniflama Sunucusu'dur (biruni.tuik.gov.tr, yalniz Turkiye'den acilir). version_url surumun detay sayfasidir (surumId TUIK'in surum numarasi; CPA 2.1 icin 118 arama sonuclarindan). Sayfada Excel/indirme baglantisi varsa o okunur; yoksa satir sayfalari (SiniflamaSatirListeAction) gezilir. sections: bolum harfi -> bolum (iki haneli) araliklari; dosyada bolum satiri yoksa ust bolum bundan bulunur (CPA 2.1 = NACE Rev.2 bolumleri).",
+ "base": "https://biruni.tuik.gov.tr/DIESS/",
+ "version_url": "https://biruni.tuik.gov.tr/DIESS/SiniflamaSurumDetayAction.do?surumId={surum}&turId=2",
+ "surum": 118,
+ "download_hint": "(?i)(excel|xls|csv|indir|download|aktar)",
+ "row_link": "SiniflamaSatirListeAction",
+ "scheme": "cpa",
+ "version_label": "CPA 2.1",
+ "min_records": 1000,
+ "max_pages": 4000,
+ "gap_seconds": 0.7,
+ "sections": {
+  "A": [1, 3], "B": [5, 9], "C": [10, 33], "D": [35, 35], "E": [36, 39], "F": [41, 43], "G": [45, 47],
+  "H": [49, 53], "I": [55, 56], "J": [58, 63], "K": [64, 66], "L": [68, 68], "M": [69, 75], "N": [77, 82],
+  "O": [84, 84], "P": [85, 85], "Q": [86, 88], "R": [90, 93], "S": [94, 96], "T": [97, 98], "U": [99, 99]
+ }
+}

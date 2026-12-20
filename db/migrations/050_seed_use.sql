@@ -132,14 +132,15 @@ RETURNS TABLE (key text, code text, label text, level integer, path text, score 
 LANGUAGE sql STABLE SET search_path = core, extensions, pg_catalog AS $$
   WITH q AS (SELECT DISTINCT w FROM unnest(core.tr_stems(left(p_text, 120))) w WHERE length(w) >= 3),
   n AS (SELECT count(*) AS c FROM q),
-  depth AS (SELECT max((attributes ->> 'level')::integer) AS m FROM core.nodes
-             WHERE owner_id IS NULL AND kind = 'product_class' AND status = 'active'),
+  -- Her sınıflamanın (GPC, CPA ...) kendi derinliği: en alt iki düzeyi.
+  depth AS (SELECT attributes ->> 'scheme' AS scheme, max((attributes ->> 'level')::integer) AS m FROM core.nodes
+             WHERE owner_id IS NULL AND kind = 'product_class' AND status = 'active' GROUP BY 1),
   o AS (SELECT c.name,
                array_to_string(core.tr_stems(c.attributes ->> 'label'), ' ') AS stems,
                array_to_string(core.tr_stems(p.attributes ->> 'label'), ' ') AS up_stems
           FROM core.nodes c
           LEFT JOIN core.nodes p ON p.owner_id IS NULL AND p.kind = 'product_class' AND p.name = c.attributes ->> 'parent'
-          , depth
+          JOIN depth ON depth.scheme = c.attributes ->> 'scheme'
          WHERE c.owner_id IS NULL AND c.kind = 'product_class' AND c.status = 'active'
            AND (c.attributes ->> 'level')::integer >= depth.m - 1),
   s AS (SELECT o.name,

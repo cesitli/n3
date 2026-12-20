@@ -7,7 +7,7 @@ import json
 import re
 
 from app.agent.options import key
-from app.seeds import SOURCES, gpc, label, myk, option, rules, title, tsb, wikidata
+from app.seeds import SOURCES, gpc, kesif, label, myk, option, rules, title, tsb, tuik, wikidata
 
 _SRC_REQ = ("key", "label", "publisher", "version", "license", "use", "retention")
 
@@ -201,3 +201,51 @@ def test_type_gets_product_class_only_from_candidates():
     assert class_from(out.model_copy(update={"urun_sinifi": "99999999"}), classes) is None   # aday disi
     assert class_from(out.model_copy(update={"goods": False}), classes) is None              # hizmet
     assert class_from(out.model_copy(update={"urun_sinifi": None}), classes) is None
+
+
+def test_tuik_cpa_codes_and_tree(tmp_path):
+    assert [tuik.norm_code(c) for c in ("A", "01", "011", "0111", "01.11.1", "011111", "01.1.1", "a", "x1")] == \
+        ["A", "01", "01.1", "01.11", "01.11.1", "01.11.11", None, None, None]
+    assert [tuik.level_of(c) for c in ("A", "01", "01.1", "01.11", "01.11.1", "01.11.11")] == [1, 2, 3, 4, 5, 6]
+    assert tuik.parent_of("01.11.11") == "01.11.1" and tuik.parent_of("01.11.1") == "01.11"
+    assert tuik.parent_of("01.1") == "01" and tuik.parent_of("01") is None
+    cfg = rules("tuik_cpa")
+    long = "Buğday, mısır, çeltik, arpa, çavdar, yulaf hariç diğer tahıllar ile baklagillerin ve yağlı tohumların " \
+           "tohumları ve benzeri ürünler"
+    csv_text = ("Kod;Tanım\nA;Tarım, ormancılık ve balıkçılık ürünleri\n01;Bitkisel ve hayvansal ürünler\n"
+                "01.1;Tek yıllık bitkisel ürünler\n01.11;Tahıllar\n01.11.1;Buğday\n01.11.11;Durum buğdayı\n"
+                f"01.11.12;{long}\n09.99.99;Ustu olmayan\n")
+    f = tmp_path / "cpa.csv"
+    f.write_text(csv_text, encoding="utf-8")
+    recs = tuik.build(tuik.read_file(f), cfg)
+    by = {r["code"]: r for r in recs}
+    assert "09.99.99" not in by                          # ustu bulunamayan atlanir
+    assert by["A"]["level"] == 1 and "parent" not in by["A"]
+    assert by["01"]["parent"] == "cpa_a" and by["01.11.11"]["parent"] == "cpa_01_11_1"
+    assert by["01.11.11"]["key"] == "cpa_01_11_11" and by["01.11.11"]["label"] == "Durum buğdayı"
+    assert len(by["01.11.12"]["label"]) <= 120 and by["01.11.12"]["label"].endswith("…")
+    assert by["01.11.12"]["description"] == long
+
+    # Bolum satiri olmayan HTML tablosu ve noktasiz kodlar: bolum ayarlardaki araliktan
+    page = ("<table><tr><td>A</td><td>Tarım ürünleri</td></tr><tr><td>01</td><td>Bitkisel ürünler</td></tr>"
+            "<tr><td>011</td><td>Tek yıllık</td></tr></table>")
+    h = tmp_path / "cpa.html"
+    h.write_text(page, encoding="utf-8")
+    recs = {r["code"]: r for r in tuik.build(tuik.read_file(h), cfg)}
+    assert recs["01.1"]["parent"] == "cpa_01" and recs["01"]["parent"] == "cpa_a"
+    # Satir baglantilarindan (sunucunun agac sayfalari)
+    links = ('<a href="SiniflamaSatirListeAction.do?kod=01.11&amp;satirId=5">01.11 - Tahıllar</a>'
+             '<a href="SiniflamaSatirListeAction.do?kod=01.12&amp;satirId=6">Pirinç</a>')
+    assert tuik.pairs_from_links(links, "SiniflamaSatirListeAction") == [("01.11", "Tahıllar"), ("01.12", "Pirinç")]
+
+
+def test_kesif_report_lists_forms_links_and_services():
+    page = """<html><title> DETSİS  Sorgu </title><form action="/Ara.do"><input name="kurumAdi"><select name="il">
+    </select></form><a href="/Kurum/Detay?id=5">x</a><script src="/main.js"></script>
+    <script>fetch("/api/kurum/ara?q=" + q); var u = 'KurumBirimSorgulaWs';</script></html>"""
+    lines, links = kesif.describe("https://www.detsis.gov.tr/", page)
+    text = "\n".join(lines)
+    assert "baslik: DETSİS Sorgu" in text and "form: /Ara.do alanlar=['il', 'kurumAdi']" in text
+    assert "https://www.detsis.gov.tr/main.js" in links and "https://www.detsis.gov.tr/Kurum/Detay?id=5" in links
+    assert "servis: /api/kurum/ara?q=" in text and "servis: KurumBirimSorgulaWs" in text
+    assert kesif.decode("Ürün".encode("cp1254"), "text/html; charset=windows-1254") == "Ürün"
