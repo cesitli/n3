@@ -484,5 +484,7 @@ GRANT EXECUTE ON FUNCTION core.admin_seed_sources() TO n3_app;
 GRANT EXECUTE ON FUNCTION core.admin_seed_decide(text, text, text) TO n3_app;
 
 SELECT * FROM core.seed_apply_all(:'seeds'::jsonb);
+-- Binlerce kayıt birden gelince planlayıcı eski istatistikle yavaş plan seçmesin (ürün sınıfı önerisi gibi).
+ANALYZE core.nodes;
 
 COMMIT;

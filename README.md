@@ -165,17 +165,16 @@ python -m app.seeds.tsb --latest             # TSB kasko listesinin son ayı -> 
 python -m app.seeds.wikidata                 # Wikidata telefon markaları -> db/seed/sources/wikidata_telefon.json
 python -m app.seeds.myk                      # MYK ulusal yeterlilikleri -> db/seed/sources/myk_yeterlilik.json
 python -m app.seeds.gpc                      # GS1 GPC son yayını -> db/seed/sources/gpc_urun_agaci.json
-python -m app.seeds.tuik --indir             # TÜİK CPA (yalnız Türkiye'den açılır) -> db/seed/sources/tuik_cpa.json
-python -m app.seeds.tuik cpa.xlsx            # ya da Sınıflama Sunucusu'ndan elle indirilen .xlsx/.csv/.html
-python -m app.seeds.kesif detsis tuik        # site yapısını kaydeder -> kesif/<kaynak>.tar.gz (üretici yazmak için)
+python -m app.seeds.tuik                     # TÜİK CPA 2.2 (siniflama.tuik.gov.tr) -> db/seed/sources/tuik_cpa.json
+python -m app.seeds.kesif detsis             # site yapısını kaydeder -> kesif/detsis.tar.gz (üretici yazmak için)
 sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/049_seeds.sql
 ```
 GPC'nin yeni yayınında Türkçesi olmayan bir ad gelirse üretici durur ve adları listeler: önce
 `db/seed/rules/gpc_tr.tsv`'ye (ingilizce<TAB>türkçe) eklenir. DETSİS (kurum kodları) ve TÜİK (CPA) sunucuları
-yurt dışı bağlantıya cevap vermediği için paketleri sunucuda üretilir: TÜİK CPA için `app.seeds.tuik` (resmî Türkçe,
-açık yüklenir; ürün sınıfı önerisi her sınıflamanın kendi en alt iki düzeyinden aday çıkarır). DETSİS'in herkese
-açık toplu listesi ya da indirme bağlantısı bilinmediği için önce `app.seeds.kesif detsis` ile sitenin yapısı
-kaydedilir; üretici bu kayda göre yazılır.
+yurt dışı bağlantıya cevap vermiyordu; TÜİK'in yeni sınıflama sitesi (siniflama.tuik.gov.tr) açık: `app.seeds.tuik`
+resmî Türkçe CPA 2.2'yi (5.824 sınıf, 6 düzey) tek istekte alır ve paket açık yüklenir. Ürün sınıfı önerisi her
+sınıflamanın kendi en alt iki düzeyinden aday çıkarır. DETSİS'in herkese açık toplu listesi bilinmediği için önce
+`app.seeds.kesif detsis` ile sitenin yapısı kaydedilir; üretici bu kayda göre yazılır.
 Resmî olmayan paketler (TSB'den kuralla çıkarılan model adları, Wikidata, GPC'nin Türkçe adları) önerilen yüklenir ve `/yonetim` ›
 Veri tohumları'nda "… kaydı aç" denene kadar hiçbir yerde görünmez. Kaynak tamamen kapatılabilir; kapatılan
 kaynak sonraki yüklemelerde atlanır. Uygulamayı yeniden başlatmak gerekmez: seçenekler her istekte okunur.
