@@ -184,6 +184,11 @@ def panel_screen(p: dict) -> dict:
         *([{"type": "profile", "id": "profile", "title": "Bilgilerim",
             "emphasis": "primary" if not p["profile"].get("name") else "normal", "data": p["profile"]}]
           if p.get("profile") is not None else []),
+        *([{"type": "links", "id": "credit", "title": "Hizmet kredisi", "items": [
+            {"href": "/kredim", "label": f"Bakiye {p['credit']['available']}" if p["credit"].get("available") else "Kredi yükle",
+             "sub": (f"{p['credit']['held']} ayrıldı · " if p["credit"].get("held") else "")
+             + "İlan, sponsorlu yer ve tanıtım için; yükle, hareketler, fatura, iade"}]}]
+          if p.get("credit") else []),
         *([{"type": "account", "id": "account", "title": "Giriş ve güvenlik",
             "emphasis": "primary" if not p["account"].get("has_password") else "normal", "data": p["account"]}]
           if p.get("account") else []),

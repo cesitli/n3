@@ -637,6 +637,7 @@
     else if (location.pathname === "/izinler") { show("panel"); openLeaves(); }
     else if (location.pathname === "/stok") { show("panel"); openStock(); }
     else if (location.pathname === "/gelir-gider") { show("panel"); openCashbook(); }
+    else if (location.pathname === "/kredim") { show("panel"); openCredit(); }
     else if (location.pathname === "/is-emirleri") { show("panel"); openWorkOrders(); }
     else if (location.pathname === "/paketler") { show("panel"); openPackages(); }
     else if ((cu = /^\/musteriler\/([0-9a-fA-F-]{36})$/.exec(location.pathname))) { show("panel"); openCustomer(cu[1]); }
@@ -3897,6 +3898,137 @@
       el("p", { class: "small", text: `${x.label} · ${x.role_label}. ${x.help}` }),
       el("p", { class: "muted small", text: "Katılınca işletme yalnız verdiği izinlerle sana iş gösterir. İstediğin an ayrılabilirsin." }),
       el("div", { class: "actions" }, [join, el("a", { class: "btn", href: "/", text: "Vazgeç" })]));
+  }
+
+  /* ---------- Kredim: kapalı devre hizmet kredisi (yalnız platform hizmetlerinde; aktarılmaz, nakde çevrilmez) ----------
+     Kredi yalnız ödeme kuruluşunun imzalı bildirimiyle yazılır: ödeme sayfasından dönüş hiçbir şey yazmaz, durumu okur. */
+  async function openCredit() {
+    let v;
+    try { v = await api("GET", "/v1/credit"); }
+    catch (e) { $("panel").replaceChildren(el("div", { class: "card" }, [say(e.message, "err")])); return; }
+    const again = () => openCredit();
+    const parts = [el("div", { class: "phead" }, [el("h1", { text: "Kredim" }), el("span", { class: "tag", text: v.available })])];
+    parts.push(el("p", { class: "muted small", text: "Hizmet kredisi yalnız platformun kendi hizmetlerinde (ilan, sponsorlu yer, sonuç başına tanıtım) kullanılır. 1 kredi = 1 TL, KDV dahil. Başkasına aktarılmaz, nakde çevrilmez. Faturan yüklemede kesilir." }));
+    // Ödeme sayfasından dönüş: durum yalnız bildirimden gelir
+    const oid = new URLSearchParams(location.search).get("odeme");
+    if (oid && /^[A-Za-z0-9]{8,64}$/.test(oid)) {
+      const note = el("div");
+      parts.push(note);
+      api("GET", "/v1/credit/payments/" + encodeURIComponent(oid)).then((s) => {
+        const txt = s.status === "succeeded" ? `Ödeme alındı, ${s.amount} kredin yüklendi.`
+          : s.status === "created" ? "Ödeme kuruluşunun onayı bekleniyor. Onay gelince kredin kendiliğinden yüklenir."
+          : s.status === "review" ? "Ödemen inceleniyor. Sonuçlanınca kredin yüklenir ya da ödemen iade edilir."
+          : "Ödeme tamamlanmadı; kartından para çekilmedi.";
+        note.replaceChildren(say(txt, s.status === "failed" || s.status === "expired" ? "err" : "sys"),
+          s.status === "created" ? el("div", { class: "actions" }, [el("button", { type: "button", class: "btn", text: "Durumu yenile", onclick: again })]) : "");
+        if (s.status !== "created") history.replaceState(null, "", "/kredim");
+      }).catch(() => {});
+    }
+    parts.push(section("Bakiye", [
+      el("div", { class: "lv" }, [el("b", { text: "Kullanılabilir: " + v.available }),
+        v.held_kurus ? el("span", { class: "muted small", text: v.held + " sonuca bağlı ayrıldı (sonuç doğrulanmazsa geri döner)" }) : null].filter(Boolean)),
+      ...v.holds.map((h) => el("div", { class: "lv" }, [el("b", { text: `${h.label} · ${h.amount}` }),
+        el("span", { class: "muted small", text: "Ayrıldı · en geç " + h.until + " kapanır" })]))]));
+    if (v.topup_open) parts.push(creditTopup(v));
+    else parts.push(section("Kredi yükle", [el("p", { class: "muted small", text: "Kredi yükleme henüz açık değil." })]));
+    const mp = v.prices.filter((p) => p.mandate);
+    if (mp.length) parts.push(section("Sormadan alınabilecekler", [
+      el("p", { class: "muted small", text: "Bazı ücretler yalnız sonuç doğrulanınca alınır (ör. reklamdan gelen müşteriyle iş gerçekleşince). Her seferinde sormamak için bir kez onay verirsin; aylık üst sınırı sen koyarsın, istediğin an kaldırırsın. Fiyat kuralı değişirse onay geçersiz olur, yeniden sorulur." }),
+      ...mp.map((p) => creditMandate(p, v.mandates.find((m) => m.price_key === p.key), again))]));
+    if (v.lots.length) parts.push(section("Yüklemelerim", v.lots.map((l) => creditLot(l, again))));
+    parts.push(section("Hareketler", v.statement.length ? v.statement.map((s) => el("div", { class: "lv" }, [
+      el("b", { text: `${s.kind_label} · ${s.amount}` }),
+      el("span", { class: "muted small", text: [s.on, s.label, s.reason].filter(Boolean).join(" · ") })]))
+      : [el("p", { class: "muted small", text: "Henüz hareket yok." })]));
+    if (v.payments.length) parts.push(section("Ödemelerim", v.payments.map((p) => el("div", { class: "lv" }, [
+      el("b", { text: `${p.amount} · ${p.status_label}` }),
+      el("span", { class: "muted small", text: [p.on, p.invoice, p.invoice_no, p.refunded ? p.refunded + " karta iade edildi" : null].filter(Boolean).join(" · ") })]))));
+    if (v.prices.length) parts.push(section("Fiyatlar", v.prices.map((p) => el("div", { class: "lv" }, [
+      el("b", { text: `${p.label} · ${p.rule_text}` }), p.description ? el("span", { class: "muted small", text: p.description }) : null].filter(Boolean)))));
+    $("panel").replaceChildren(...parts);
+  }
+
+  // Yükleme: paket → fatura bilgisi (bireyde ad; kurumda unvan, VKN, vergi dairesi) → koşullar → ödeme kuruluşunun sayfası
+  function creditTopup(v) {
+    const pack = chips(v.packages.map((p) => ({ id: String(p.amount_kurus), label: p.label })), false, v.packages[1] ? String(v.packages[1].amount_kurus) : null, null);
+    const kind = chips([{ id: "person", label: "Bireysel" }, { id: "company", label: "Kurumsal (vergi numaralı)" }], false, "person", null, () => paintKind());
+    const name = el("input", { type: "text", maxlength: 200, placeholder: "Ad soyad", "aria-label": "Fatura adı" });
+    const email = el("input", { type: "text", inputmode: "email", autocomplete: "email", maxlength: 200, placeholder: "E-posta (fatura için)", "aria-label": "E-posta" });
+    const taxId = el("input", { type: "text", inputmode: "numeric", maxlength: 10, placeholder: "Vergi numarası (10 hane)", "aria-label": "Vergi numarası" });
+    const taxOffice = el("input", { type: "text", maxlength: 80, placeholder: "Vergi dairesi", "aria-label": "Vergi dairesi" });
+    const corp = el("div", {}, [taxId, taxOffice]);
+    const paintKind = () => { const c = kind.get() === "company"; corp.hidden = !c; name.placeholder = c ? "Şirket unvanı" : "Ad soyad"; };
+    paintKind();
+    const terms = el("input", { type: "checkbox" });
+    const msg = el("div");
+    const go = el("button", { type: "button", class: "btn primary", text: "Ödemeye geç", onclick: async () => {
+      msg.replaceChildren();
+      const company = kind.get() === "company";
+      if (!pack.get()) return msg.append(say("Bir tutar seç.", "err"));
+      if (name.value.trim().length < 2) return msg.append(say(company ? "Şirket unvanını yaz." : "Adını yaz.", "err"));
+      if (company && (!/^\d{10}$/.test(taxId.value.trim()) || taxOffice.value.trim().length < 2)) return msg.append(say("Vergi numarasını (10 hane) ve vergi dairesini yaz.", "err"));
+      if (!terms.checked) return msg.append(say("Koşulları onayla.", "err"));
+      const billing = { kind: company ? "company" : "person", name: name.value.trim() };
+      if (email.value.trim()) billing.email = email.value.trim();
+      if (company) { billing.tax_id = taxId.value.trim(); billing.tax_office = taxOffice.value.trim(); }
+      go.disabled = true;
+      try {
+        const r = await api("POST", "/v1/credit/topup", { amount_kurus: Number(pack.get()), billing, accept_terms: true });
+        if (r.checkout.kind === "iframe") {
+          box.replaceChildren(el("iframe", { src: r.checkout.url, title: "Ödeme", style: "width:100%;min-height:640px;border:0" }));
+        } else location.assign(r.checkout.url);
+      } catch (e) { go.disabled = false; msg.append(say(e.message, "err")); }
+    } });
+    const box = el("div", { class: "card" }, [sec("Kredi yükle", "Kart bilgin bize gelmez; ödeme kuruluşunun sayfasında girersin.", [
+      el("span", { class: "help", text: "Tutar" }), pack.node,
+      el("span", { class: "help", text: "Fatura" }), kind.node, name, email, corp,
+      el("label", { class: "small" }, [terms, ` Ön bilgilendirmeyi ve kredi koşullarını okudum: kredi yalnız platform hizmetlerinde kullanılır; ` + (v.refund_days ? `kullanılmayan kısmı ${v.refund_days} gün içinde karta iade edilebilir; ` : "") + "kullanılan kısım için cayma hakkı yoktur (hizmet onayınla hemen başlar)."]),
+      el("div", { class: "actions" }, [go]), msg])]);
+    return box;
+  }
+
+  // Kalıcı onay: kural ve aylık bütçe; kaldırmak tek dokunuş
+  function creditMandate(p, m, done) {
+    const msg = el("div");
+    const head = [el("b", { text: `${p.label} · ${p.rule_text}` }), p.description ? el("span", { class: "muted small", text: p.description }) : null];
+    if (m && !m.price_changed) {
+      const end = el("button", { type: "button", class: "chip esc", text: "Onayı kaldır", onclick: async () => {
+        end.disabled = true;
+        try { await api("DELETE", "/v1/credit/mandates/" + encodeURIComponent(p.key)); done(); }
+        catch (e) { end.disabled = false; msg.replaceChildren(say(e.message, "err")); }
+      } });
+      return el("div", { class: "lv" }, [...head.filter(Boolean),
+        el("span", { class: "small", text: `Onaylı · bu ay ${m.used} / ${m.budget}` + (m.until ? ` · ${m.until} tarihine kadar` : "") }),
+        el("div", { class: "chips" }, [end]), msg]);
+    }
+    const budget = chips([10000, 25000, 50000, 100000].map((k) => ({ id: String(k), label: "Ayda en çok " + (k / 100).toLocaleString("tr-TR") + " TL" })), false, "25000", null);
+    const ok = el("button", { type: "button", class: "btn primary", text: m ? "Yeni fiyatla yeniden onayla" : "Onayla", onclick: async () => {
+      if (!budget.get()) return msg.replaceChildren(say("Aylık üst sınır seç.", "err"));
+      ok.disabled = true;
+      try { await api("POST", "/v1/credit/mandates", { price_key: p.key, version: p.version, monthly_budget_kurus: Number(budget.get()) }); done(); }
+      catch (e) { ok.disabled = false; msg.replaceChildren(say(e.message, "err")); }
+    } });
+    return el("div", { class: "lv" + (m ? " hot" : "") }, [...head.filter(Boolean),
+      m ? el("span", { class: "small", text: "Fiyat kuralı değişti; eski onayın geçmez." }) : null,
+      budget.node, el("div", { class: "actions" }, [ok]), msg].filter(Boolean));
+  }
+
+  // Yükleme partisi: kalan, fatura; iade süresi içindeyse kalanı karta iade (iki adımlı dokunuş)
+  function creditLot(l, done) {
+    const msg = el("div");
+    const kids = [el("b", { text: `${l.topup} yüklendi · ${l.remaining} kaldı` }),
+      el("span", { class: "muted small", text: [l.on, l.invoice, l.invoice_no, l.expires ? "son kullanım " + l.expires : null].filter(Boolean).join(" · ") })];
+    if (l.refundable) {
+      let armed = false;
+      const b = el("button", { type: "button", class: "chip", text: `Kalanı karta iade et (${l.refundable_until} tarihine kadar)`, onclick: async () => {
+        if (!armed) { armed = true; b.textContent = `Eminim, ${l.remaining} karta iade edilsin`; return; }
+        b.disabled = true;
+        try { await api("POST", `/v1/credit/lots/${encodeURIComponent(l.id)}/refund`); done(); }
+        catch (e) { b.disabled = false; msg.replaceChildren(say(e.message, "err")); }
+      } });
+      kids.push(el("div", { class: "chips" }, [b]), msg);
+    }
+    return el("div", { class: "lv" }, kids);
   }
 
   /* ---------- Gelir-gider defteri: işletmenin kendi kaydı (para hareketi değil); yalnız eklenir, düzeltme ters kayıtla ---------- */

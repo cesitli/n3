@@ -48,11 +48,13 @@ Sohbet-öncelikli, dinamik, LLM destekli platform. PostgreSQL 18 + pgvector, Pyt
 - `db/migrations/052_learning_split.sql`: yerel model (Bilge) 1. aşama, yeni sunucu gerektirmez (yol haritası 8. adım). 034'ün anonim örnekleri bir kez ve kalıcı olarak eğitim ya da değerlendirme kümesine ayrılır (`learning_samples.split`, örnek kimliğinden hesaplanır, yaklaşık %10 değerlendirme; Anayasa 16.3). `/yonetim` › Öğrenme veri seti: katalog ve denetim yöneticisi yalnız sayıları görür (örnek, küme, iş yolu, ay; metin yok; `core.admin_learning`). Uygulama tarafı `app/learning`: elle yazılmış, sürümlü altın küme `evals/niyet_v1.jsonl` (147 sentetik mesaj: iş yolu, katalog türü, hassas konu, vazgeçme/duygu etiketleri; kişisel veri yok) ve katman ölçümü `python -m app.learning.evaluate` (kural katmanı veritabanısız; `--layer model --database-url … --owner <hesap>` büyük modeli aynı istemle ölçer, her çağrı `llm_calls`'a `eval` amacıyla yazılır, hassas mesaj ve veri seti örneği yurt dışındaki modele gönderilmez). Kapsama, karar verdiğinde doğruluk, tür doğruluğu, hassas yakalama ve yanlış alarm ölçülür; yerel katman (gömme sınıflayıcı, küçük model) aynı arayüzle eklenir ve büyük modelin raporuyla karşılaştırılır (16.5). Dışa aktarım `sudo -u postgres python -m app.learning.export --database-url … --out /var/lib/n3/learning/<ay>`: sınıflama ve sohbet çiftleri, eğitim/değerlendirme ayrı dosyalarda (0600, depo dışında); aynı metin iki kümeye, altın kümedeki metin eğitime yazılmaz; yalnız sonuçla kapanan ya da soruları cevaplanan işin yolu etiket sayılır. 051'den sonra; tekrar çalıştırılabilir. Test: `tests/test_learning.py`, `tests/test_learning_db.py`.
 - `db/migrations/053_rate_limits.sql`: paylaşımlı hız sınırı. `N3_RATE_BACKEND=db` iken sayaç PostgreSQL'de tutulur (UNLOGGED tablo, kayan pencere, anahtar SHA-256 özeti; uygulama yalnız `core.rate_hit` çağırır); süreç içi sayaç ilk süzgeç olarak kalır. Birden çok uvicorn işçisi ya da sunucu çalıştırılacaksa zorunludur, yoksa OTP dahil bütün sınırlar işçi sayısı kadar gevşer. Platform geneli günlük SMS tavanı `N3_SMS_DAILY_MAX` (varsayılan 10000). 052'den sonra; tekrar çalıştırılabilir. Test: `tests/test_ratelimit_db.py`.
 - `db/migrations/054_similarity_indexes.sql`: benzerlik aramalarına trigram indeksi. Rızayla görünürlük önerileri (`match.suggestions`) aday kayıtları kısmi GIN indeksinden alır (eskiden her etkin kayıt taranıyordu: 400 bin kayıtta 974 ms → 15 ms); `core.reply_pool_match` `%` işleciyle var olan indeksi kullanır (200 bin çiftte 357 ms → 8 ms). Kayıt tablosu büyükse indeksi önce `CREATE INDEX CONCURRENTLY` ile kurun (dosyadaki not). 053'ten sonra; tekrar çalıştırılabilir.
+- `db/migrations/055_credit.sql`: hizmet kredisi defteri ve ödeme kaydı (Anayasa 7). 1 kredi = 1 TL (KDV dahil), kuruş tam sayı. Defter yalnız eklenir (`core.credit_ledger`: topup, hold, release, spend, refund, card_refund, expire, adjust); her yükleme bir parti, harcama son kullanımı en yakın partiden başlar (FIFO); blokaj tam bir kez kapanır (harca ya da çöz), süresi geçen blokaj harcanmaz. Ödeme kaydı `core.payments` (ödeme kuruluşu, sipariş no, tutar, fatura bilgisi, KDV ayrımı, fatura durumu). Kredi yalnız ödeme kuruluşunun imzalı bildirimiyle yazılır (`core.payment_settle`, yalnız `n3_payments`/`n3_worker`); aynı bildirim ikinci kez bir şey yazmaz, tutar tutmazsa kayıt incelemeye düşer. Fatura yüklemede kesilir (ön ödeme; KDV o anda doğar, KDV K. 10/b): ödeme işlenince `invoice_issue` işi açılır. Fiyatlar ve politika veridir (`db/seed/credit.json`; tutar yok): her kalemin kuralı sabit tutar, işin değerinin yüzdesi (alt/üst sınırlı) ya da işin türüne/kaynağına göre tutar olabilir; iki ayrı finans yöneticisi açar (`admin_price_propose` / `admin_price_decide`, `admin_credit_policy_*`). Harcama kullanıcı onayıyla `core.credit_charge` (gördüğü tutar güncel değilse N3K04); sonuca bağlı ücretlerde hesap bir kez **kalıcı onay** verir (`core.credit_mandate_set`: kural sürümü + aylık bütçe), blokajı çekirdek açar (`core.credit_hold`, `core.credit_settle`; uygulamaya verilmez). Kullanılmamış kredi iade penceresinde karta iade edilir (`core.card_refund_request` → `psp_refund` işi). Mutabakat `core.credit_audit()`; rapor `core.admin_credit_report()` (6493 eşiği için son 12 ay yükleme). 003'teki kullanılmamış taslak defter (boşsa) kaldırılır. Kredi yalnız doğrulanmış kişi ve etkin kurum hesabında yüklenir ve harcanır. Tekrar çalıştırılabilir. Test: `db/tests/055_credit_test.sql`, `tests/test_credit.py`, `tests/test_credit_db.py`.
 - `db/migrations/056_attribution.sql`: kaynak takibi ve iki taraflı sonuç onayı (Anayasa 7.10 v1.10, 17.8, 17.9). Reklam ya da kampanya bağlantısıyla gelen kişiye bir kez çerez izni sorulur (eşit ağırlıklı Kabul et / Reddet); izin verirse hangi bağlantıdan geldiği imzalı çerezle (`n3_ft` ilk, `n3_lt` son dokunuş, 30 gün; tercih `n3_rz`) tutulur, izin yoksa yalnız anonim günlük iniş sayacı (`core.touch_daily`) artar. Kampanya parametreleri: `n3c=<kod>` (platform kampanyası/reklamı), `utm_*`, tıklama türü (`gclid`, `fbclid`, `ttclid`; değeri saklanmaz), `k=p` (işletmenin kendi linki; paylaş düğmesi ekler). Kaynak sınıfı çekirdekte yeniden hesaplanır (`core.touch_resolve`). Her randevu, kiralama ve siparişin genel bir sonuç kaydı (`core.results`) vardır: kaynak, yeni müşteri, işin içeriği (tür, usta/kaynak, kalemler, değer) ve iki tarafın ayrı cevapları (`core.result_attest`, yalnız eklenir, 10 dk içinde geri alınır). Bir taraf cevap verip öteki hatırlatmaya rağmen süresinde itiraz etmezse sonuç kesinleşir; farklı cevaplar `/yonetim`de güven yöneticisine düşer. Panelim'in en üstünde "Gerçekleşti mi?" bölümü; işletmenin randevu/sipariş satırlarında kaynak ve "Yeni müşteri" rozeti. Yönetim: kampanya oluşturma (finans), sponsor onayı (`/v1/campaigns`), huni (`/v1/admin/funnel`, CSV). Sonuç kaydı kuruma taşıma (040) ve misafir birleşmesiyle (008) birlikte taşınır. Gece görevi `python -m app.results.sweep`. Tanıtım ücretinin kredi defterine bağlanması ayrı migration'dadır (057, 055_credit'ten sonra). 052'den sonra; tekrar çalıştırılabilir. Test: `db/tests/056_attribution_test.sql`, `tests/test_attribution.py`, `tests/test_attribution_db.py`.
 - `db/migrations/007_phone_verify.sql`: telefon doğrulaması (SMS kodu) ile numarayı hesaba bağlama. 001'i ister.
 - `db/migrations/008_merge_guest.sql`: kayıtlı numarayla başka cihazdan girilince misafir işlerini hesaba taşıma. 007'yi ister.
 - `db/places/load_overture.sql`: `python -m app.places.etl` çıktısını yükler (güncelle / arşivle)
 - `db/roles/create_api_login.sql`: uygulamanın bağlanacağı `n3_api` giriş rolü
+- `db/roles/create_payments_login.sql`: ödeme bildirimi için `n3_pay` giriş rolü (yalnız ödeme sonucu, iade sonucu, fatura durumu)
 - `app/` : Dilim 1 API iskeleti (aşağıda)
 - `tests/`: birim ve uçtan uca testler
 
@@ -380,6 +382,36 @@ sudo -u postgres psql -p 5436 -d n3_dev -c "SELECT provider, status, count(*) FR
 ```
 `N3_LLM_PROVIDER=fake` ise uygulama açılışta günlüğe "yapay zeka KAPALI" uyarısı yazar.
 
+### Hizmet kredisi ve ödeme (055)
+
+Kapalı devre hizmet kredisi: yalnız platformun kendi hizmetlerinde (ilan, sponsorlu yer, sonuç başına tanıtım,
+eşleşme ücreti) harcanır; kişiler arası aktarım, nakde çevirme, cüzdan ve emanet yok. Kullanıcı ekranı `/kredim`
+(Panelim › Bilgilerim & Güvenlik › Hizmet kredisi): bakiye, yükleme, kalıcı onaylar, yüklemeler (fatura, karta
+iade), hareketler.
+```bash
+sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/055_credit.sql      # repo dizininden
+sudo -u postgres psql -p 5436 -d n3_dev -v pay_password='GUCLU_SIFRE' -f db/roles/create_payments_login.sql
+# .env: N3_PAYMENTS_DATABASE_URL=postgresql://n3_pay:GUCLU_SIFRE@127.0.0.1:5436/n3_dev
+#       deneme -> N3_PSP=fake, N3_PSP_FAKE_SECRET=$(openssl rand -hex 32)   (gerçek para yok)
+#       canlı  -> ödeme kuruluşu adaptörü (sonraki adım), N3_PSP=off iken yükleme kapalıdır
+sudo systemctl restart n3
+```
+Fiyat ve politika tohumda **tutarsız** ve `proposed` gelir: iki ayrı finans yöneticisi açmadan yükleme kapalıdır.
+Yönetim ekranı gelene kadar psql ile (her biri kendi hesabıyla; `F1`, `F2` finans yöneticilerinin kişi kimliği):
+```sql
+SET ROLE n3_app;
+SELECT set_config('app.owner_id', 'F1', false);
+SELECT core.admin_credit_policy_propose(NULL, 'ilk politika');   -- NULL: tohumdaki kurallar (db/seed/credit.json)
+SELECT core.admin_price_propose('listing_fee', '{"kind":"fixed","amount_kurus":2000}', 'ilan ücreti');
+SELECT set_config('app.owner_id', 'F2', false);
+SELECT core.admin_credit_policy_decide(true, 'onay');
+SELECT core.admin_price_decide('listing_fee', true, 'onay');
+```
+Kural biçimleri: `{"kind":"fixed","amount_kurus":N}` · `{"kind":"percent","bps":500,"min_kurus":a,"max_kurus":b}`
+· `{"kind":"by_key","field":"type_key|source|resource","amounts":{"anahtar":N},"default_kurus":N}`.
+Zamanlanmış görevler (işçi rolüyle, saatte bir): `core.credit_release_expired()`, `core.credit_expire_due()`,
+`core.payment_expire_stale()`; günde bir `core.credit_audit()` boş dönmeli.
+
 ## Testler
 
 ```bash
@@ -429,6 +461,8 @@ sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/051_schema_types.sql  
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/052_learning_split.sql  # veri setinde eğitim/değerlendirme ayrımı
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/053_rate_limits.sql    # paylaşımlı hız sınırı
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/054_similarity_indexes.sql  # benzerlik aramalarına indeks
+sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/055_credit.sql        # hizmet kredisi defteri (repo dizininden; tohum db/seed/credit.json)
+sudo -u postgres psql -p 5436 -d n3_test -f db/tests/055_credit_test.sql        # defter kuralları (ROLLBACK, veri bırakmaz)
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/056_attribution.sql    # kaynak takibi ve iki taraflı sonuç onayı
 N3_TEST_ADMIN_URL='postgresql://postgres@/n3_test?host=/var/run/postgresql&port=5436' pytest tests
 ```
@@ -464,7 +498,7 @@ Her 15 dakikada bir çalıştırın: süresi dolan bekleyen istekleri kapatır, 
 - Çok turlu sohbet var (en çok 4 tur); reçeteler (Anayasa 16.2) sonra.
 - Rızayla görünürlük var (Anayasa 13.11, `002_listings.sql`): onaylanmış bir iş, rol şartları bir kez onaylanınca aynı konudaki kullanıcılara önerilir; ilgilenen kendi numarasını yalnız kayıt sahibine bırakır. Konu eşleşmesi şimdilik pg_trgm ile (embedding sonra). Herkese açık ilan akışı yok.
 - Yerel işletmeler yalnız Overture verisi kadar: küçük ilçelerde az kayıt olabilir (o zaman il geneline genişler). İşletmeler platform üyesi değildir; ilk mesajı kullanıcı gönderir.
-- `publish_listing`, `charge_credit` (defter Dilim 2) yok. Randevu (`create_hold` L2) canlıda telefon doğrulaması
+- `publish_listing` yok. Hizmet kredisi defteri var (055) ama gerçek ödeme kuruluşu adaptörü (PayTR/iyzico), fatura kesme ve karta iade işçisi, kredi yönetim ekranı henüz yok; `N3_PSP=fake` yalnız geliştirme içindir. Randevu (`create_hold` L2) canlıda telefon doğrulaması
   ister. Randevu bildirimi
   (SMS/WhatsApp) yok: istekler işletmenin iş sayfasına ve Panelim'e düşer.
 - Yayındaki kayıtlar `/is/<id>` adresinde önizlenir ama `noindex` kalır: görünürlük şartları (g1) "platform kullanıcılarına" gösterim için onaylandı; Google'da listelenmek şartların güncellenmesini ister.

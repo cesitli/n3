@@ -1,0 +1,367 @@
+"""Hizmet kredisi (Anayasa 7; veritabani: 055_credit.sql; kural testi: db/tests/055_credit_test.sql).
+
+Kapali devre hizmet kredisi: 1 kredi = 1 TL (KDV dahil), kurus tam sayi. Kredi yalniz platformun kendi
+hizmetlerinde (ilan, sponsorlu yer, sonuc basina tanitim, eslesme ucreti) harcanir; kisiler arasi aktarim,
+nakde cevirme, cuzdan ve emanet yoktur. Defter yalniz eklenir; her kural veritabaninda tek yerdedir.
+
+Bu modul ince bir kabuktur:
+  - okuma (bakiye, partiler, acik blokajlar, hareketler, odemeler, tanitim yetkileri) ve ekran icin bicimleme,
+  - yukleme baslatma (cekirdek kaydi acar, sonra odeme kurulusunun sayfasina yonlendirilir),
+  - odeme kurulusunun imzali bildirimi (dogrulama burada, kredi yazma cekirdekte: core.payment_settle),
+  - karta iade istegi ve tanitim yetkisi (kalici onay, L3),
+  - diger modullerin kullanacagi teklif (quote) ve harcama (charge) yardimcilari.
+
+Tutar hicbir zaman istemciden alinmaz: fiyat kuralindan ve isin iceriginden cekirdek hesaplar; istemcinin
+gordugu tutar yalniz "hala ayni mi" denetimi icin geri gelir (N3K04).
+"""
+from __future__ import annotations
+
+import json
+import logging
+from datetime import datetime, timedelta, timezone
+from typing import Literal, Mapping
+from uuid import UUID
+
+from psycopg import AsyncConnection, errors
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from app import payments
+from app.agent.flow import FlowError
+from app.cards.schema import _check_text
+from app.cashbook import tl
+from app.config import get_settings
+from app.db.pool import PaymentsDisabled, owner_tx, payments_tx
+from app.tools.registry import PhoneRequired
+
+log = logging.getLogger("n3.credit")
+TZ = timezone(timedelta(hours=3))
+
+KIND_LABELS = {
+    "topup": "Yükleme", "hold": "Ayrıldı", "release": "Ayrılan geri döndü", "spend": "Harcandı",
+    "refund": "Krediye iade", "card_refund": "Karta iade", "expire": "Süresi doldu", "adjust": "Düzeltme",
+}
+PAYMENT_LABELS = {"created": "Ödeme bekleniyor", "succeeded": "Ödendi", "failed": "Ödenmedi",
+                  "expired": "Süresi geçti", "review": "İnceleniyor"}
+INVOICE_LABELS = {"none": "", "pending": "Fatura hazırlanıyor", "issued": "Fatura kesildi", "failed": "Fatura bekliyor"}
+
+# Cekirdegin hata kodlari (055 basligi) -> kullaniciya gosterilen cumle ve HTTP durumu.
+_K06 = {"iade suresi gecti": "İade süresi geçti.", "aylik iade siniri doldu": "Bu ayki iade hakkın doldu."}
+ERRORS = {
+    "N3K01": ("Kredin yetmiyor. Önce kredi yükle.", 402),
+    "N3K02": ("Bu kalem için geçerli onayın yok ya da aylık bütçen doldu.", 409),
+    "N3K03": ("Bu kalemin fiyatı şu an açık değil.", 409),
+    "N3K04": ("Fiyat değişti. Güncel tutarı görüp yeniden onayla.", 409),
+    "N3K05": ("Kredi için telefonu doğrulanmış bir hesap gerekir.", 403),
+    "N3K06": ("Yükleme üst sınırını aşıyor. Daha küçük bir paket seç.", 409),
+    "N3K07": ("Kredi yükleme şu an kapalı.", 503),
+}
+
+
+def _err(e: errors.Error) -> FlowError:
+    code = getattr(e, "sqlstate", None) or ""
+    primary = (e.diag.message_primary or "") if getattr(e, "diag", None) else ""
+    if code == "N3K06" and primary in _K06:
+        return FlowError(_K06[primary], 409)
+    if code in ERRORS:
+        msg, status = ERRORS[code]
+        return FlowError(msg, status)
+    if code == "P0002":
+        return FlowError("Kayıt bulunamadı.", 404)
+    if code in ("22023", "22P02", "23514"):
+        return FlowError("Geçersiz istek.", 400)
+    if code in ("42501", "28000"):
+        return FlowError("Bu işlem için yetkin yok.", 403)
+    raise e
+
+
+async def _rows(conn: AsyncConnection, sql: str, params: tuple = ()) -> list[dict]:
+    try:
+        async with conn.transaction():          # hata kalan islemi bozmasin (savepoint)
+            cur = await conn.execute(sql, params)
+            return await cur.fetchall()
+    except errors.Error as e:
+        fe = _err(e)
+        # Dogrulanmamis hesap: arayuz telefon dogrulama penceresini acip istegi yineler (X-N3-Need: phone)
+        raise fe from (PhoneRequired(str(fe)) if getattr(e, "sqlstate", None) == "N3K05" else e)
+
+
+async def _one(conn: AsyncConnection, sql: str, params: tuple = ()) -> dict | None:
+    rows = await _rows(conn, sql, params)
+    return rows[0] if rows else None
+
+
+def _when(ts: datetime | str | None) -> str | None:
+    if ts is None:
+        return None
+    if isinstance(ts, str):
+        ts = datetime.fromisoformat(ts)
+    return ts.astimezone(TZ).strftime("%d.%m.%Y %H:%M")
+
+
+# ---------------------------------------------------------------------------
+# Okuma
+# ---------------------------------------------------------------------------
+async def prices(conn: AsyncConnection) -> list[dict]:
+    """Aktif fiyat kalemleri ve kurallarinin okunur ozeti (tutar kuraldan, model tahmin etmez)."""
+    out = []
+    for r in await _rows(conn, "SELECT * FROM core.credit_prices()"):
+        out.append({"key": r["price_key"], "label": r["label"], "description": r["description"],
+                    "version": r["version"], "mandate": r["mandate"], "rule": r["rule"],
+                    "rule_text": rule_text(r["rule"])})
+    return out
+
+
+def rule_text(rule: dict | None) -> str:
+    """Fiyat kuralinin insan okur hali (kart ve Kredim ekrani icin)."""
+    if not rule:
+        return ""
+    k = rule.get("kind")
+    if k == "fixed":
+        return tl(rule["amount_kurus"])
+    if k == "percent":
+        bps = int(rule["bps"])
+        pct = f"%{bps // 100}" + (f",{bps % 100:02d}".rstrip("0") if bps % 100 else "")
+        lim = [f"en az {tl(rule['min_kurus'])}" if rule.get("min_kurus") else "",
+               f"en çok {tl(rule['max_kurus'])}" if rule.get("max_kurus") else ""]
+        lim = [x for x in lim if x]
+        return f"İşin tutarının {pct}'i" + (f" ({', '.join(lim)})" if lim else "")
+    if k == "by_key":
+        amounts = rule.get("amounts") or {}
+        vals = sorted(set(int(v) for v in amounts.values()))
+        dflt = rule.get("default_kurus")
+        if dflt is not None:
+            vals = sorted(set(vals) | {int(dflt)})
+        if not vals:
+            return ""
+        return tl(vals[0]) if len(vals) == 1 else f"İşin türüne göre {tl(vals[0])} – {tl(vals[-1])}"
+    return ""
+
+
+async def overview(conn: AsyncConnection) -> dict:
+    """Kredim ekrani: bakiye, partiler (iade suresi, fatura), acik blokajlar, son hareketler, odemeler,
+    tanitim yetkileri ve aktif fiyatlar."""
+    b = (await _one(conn, "SELECT core.credit_balance() AS b"))["b"]
+    pr = await prices(conn)
+    labels = {p["key"]: p["label"] for p in pr}
+    mandates = await _rows(conn, "SELECT * FROM core.credit_mandates()")
+    stmt = await statement(conn, None, 30, labels)
+    pays = await _rows(conn, """SELECT id, merchant_oid, amount_kurus, purpose, status, invoice_status, invoice_no,
+                                       refunded_kurus, created_at, settled_at
+                                  FROM core.payments ORDER BY created_at DESC LIMIT 10""")
+    now = datetime.now(timezone.utc)
+    lots = []
+    for x in b["lots"]:
+        until = datetime.fromisoformat(x["refundable_until"]) if x.get("refundable_until") else None
+        lots.append({"id": x["lot_id"], "remaining": tl(x["remaining_kurus"]), "remaining_kurus": x["remaining_kurus"],
+                     "topup": tl(x["topup_kurus"]), "on": _when(x["created_at"]), "expires": _when(x.get("expires_at")),
+                     "refundable": bool(until and until > now and x["remaining_kurus"] > 0),
+                     "refundable_until": _when(until),
+                     "invoice": INVOICE_LABELS.get(x.get("invoice_status") or "none", ""),
+                     "invoice_no": x.get("invoice_no")})
+    holds = [{"op_id": h["op_id"], "label": labels.get(h["price_key"], h["price_key"]), "amount": tl(h["amount_kurus"]),
+              "until": _when(h["expires_at"]), "ref_kind": h["ref_kind"]} for h in b["holds"]]
+    return {
+        "available": tl(b["available_kurus"]), "available_kurus": b["available_kurus"],
+        "held": tl(b["held_kurus"]), "held_kurus": b["held_kurus"],
+        "topup_open": bool(b["topup_open"]) and payments.enabled(),
+        "packages": [{"amount_kurus": k, "label": tl(k)} for k in b["packages_kurus"]],
+        "refund_days": b.get("refund_window_days") or 0, "terms_version": b.get("terms_version"),
+        "lots": lots, "holds": holds, "statement": stmt,
+        "payments": [{"id": p["id"], "amount": tl(p["amount_kurus"]), "status": p["status"],
+                      "status_label": PAYMENT_LABELS.get(p["status"], p["status"]),
+                      "purpose": p["purpose"], "invoice": INVOICE_LABELS.get(p["invoice_status"], ""),
+                      "invoice_no": p["invoice_no"], "refunded": tl(p["refunded_kurus"]) if p["refunded_kurus"] else None,
+                      "on": _when(p["created_at"])} for p in pays],
+        "mandates": [{"price_key": m["price_key"], "label": m["label"] or m["price_key"], "rule_text": rule_text(m["rule"]),
+                      "budget": tl(m["monthly_budget_kurus"]), "budget_kurus": m["monthly_budget_kurus"],
+                      "used": tl(m["used_this_month_kurus"]), "until": _when(m["valid_until"]),
+                      "price_changed": m["price_changed"], "approved": _when(m["approved_at"])} for m in mandates],
+        "prices": pr,
+    }
+
+
+async def statement(conn: AsyncConnection, before: datetime | None, limit: int = 50,
+                    labels: dict | None = None) -> list[dict]:
+    if labels is None:
+        labels = {p["key"]: p["label"] for p in await prices(conn)}
+    rows = await _rows(conn, "SELECT * FROM core.credit_statement(%s, %s)", (before, max(1, min(limit, 200))))
+    return [{"op_id": r["op_id"], "kind": r["entry_kind"], "kind_label": KIND_LABELS.get(r["entry_kind"], r["entry_kind"]),
+             "amount": tl(r["amount_kurus"], sign=True), "amount_kurus": r["amount_kurus"],
+             "label": labels.get(r["price_key"], r["price_key"]) if r["price_key"] else None,
+             "reason": r["reason"], "on": _when(r["created_at"]), "at": r["created_at"].isoformat()} for r in rows]
+
+
+async def summary(conn: AsyncConnection) -> dict | None:
+    """Panelim icin kisa ozet: yalniz kredisi ya da odemesi olan hesapta."""
+    b = (await _one(conn, "SELECT core.credit_balance() AS b"))["b"]
+    if not b["lots"] and not b["holds"]:
+        return None
+    return {"available": tl(b["available_kurus"]), "held": tl(b["held_kurus"]) if b["held_kurus"] else None}
+
+
+# ---------------------------------------------------------------------------
+# Diger modullerin harcama yardimcilari (kullanici onayindan sonra; genel bir "harca" ucu yoktur)
+# ---------------------------------------------------------------------------
+async def quote(conn: AsyncConnection, price_key: str, basis: dict | None = None) -> dict:
+    """Onay kartinda gosterilecek tutar (cekirdekten). Kart bu tutari onayda geri gonderir."""
+    r = await _one(conn, "SELECT * FROM core.credit_quote(%s, %s::jsonb)",
+                   (price_key, json.dumps(basis) if basis is not None else None))
+    return {"price_key": r["price_key"], "amount_kurus": r["amount_kurus"], "amount": tl(r["amount_kurus"]),
+            "version": r["version"], "label": r["label"]}
+
+
+async def charge(conn: AsyncConnection, *, price_key: str, expected_kurus: int, ref_kind: str, ref_id: UUID,
+                 key: str, mode: Literal["spend", "hold"] = "spend", intent_id: UUID | None = None,
+                 basis: dict | None = None) -> UUID:
+    """Onayli harcama ya da sonuca bagli ayirma. Ayni key ikinci kez gelirse ilk islem doner."""
+    r = await _one(conn, "SELECT core.credit_charge(%s, %s, %s, %s, %s, %s, %s, %s::jsonb) AS op",
+                   (price_key, expected_kurus, ref_kind, ref_id, key, mode, intent_id,
+                    json.dumps(basis) if basis is not None else None))
+    return r["op"]
+
+
+# ---------------------------------------------------------------------------
+# Tanitim yetkisi (kalici onay): kalemin kurali ve surumu, aylik butce, istege bagli bitis
+# ---------------------------------------------------------------------------
+class _In(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class MandateIn(_In):
+    price_key: str = Field(pattern=r"^[a-z][a-z0-9_]{1,39}$")
+    version: int = Field(ge=1)
+    monthly_budget_kurus: int = Field(ge=100, le=100_000_000)
+    valid_days: int | None = Field(default=None, ge=1, le=365)
+
+
+async def mandate_set(conn: AsyncConnection, body: MandateIn) -> dict:
+    until = datetime.now(timezone.utc) + timedelta(days=body.valid_days) if body.valid_days else None
+    r = await _one(conn, "SELECT core.credit_mandate_set(%s, %s, %s, %s) AS id",
+                   (body.price_key, body.version, body.monthly_budget_kurus, until))
+    return {"id": r["id"]}
+
+
+async def mandate_end(conn: AsyncConnection, price_key: str) -> dict:
+    r = await _one(conn, "SELECT core.credit_mandate_end(%s) AS ok", (price_key,))
+    if not r["ok"]:
+        raise FlowError("Bu kalem için açık onayın yok.", 404)
+    return {"ended": True}
+
+
+# ---------------------------------------------------------------------------
+# Yukleme (odeme kurulusu sayfasi) ve karta iade
+# ---------------------------------------------------------------------------
+class Billing(_In):
+    """Fatura bilgisi: bireyde ad (TCKN istenmez), kurumda unvan + 10 haneli VKN + vergi dairesi."""
+    kind: Literal["person", "company"] = "person"
+    name: str = Field(min_length=2, max_length=200)
+    email: str | None = Field(default=None, max_length=200, pattern=r"^[^@\s]{1,64}@[^@\s]+\.[^@\s]{2,}$")
+    tax_id: str | None = Field(default=None, pattern=r"^\d{10}$")
+    tax_office: str | None = Field(default=None, min_length=2, max_length=80)
+    address: str | None = Field(default=None, max_length=300)
+    city: str | None = Field(default=None, max_length=60)
+
+    @field_validator("name", "tax_office", "address", "city")
+    @classmethod
+    def _text(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        v = " ".join(v.split())
+        _check_text(v)
+        return v or None
+
+    @model_validator(mode="after")
+    def _company(self) -> "Billing":
+        if self.kind == "company" and not (self.tax_id and self.tax_office):
+            raise ValueError("kurumsal faturada vergi numarası ve vergi dairesi gerekir")
+        if self.kind == "person":
+            self.tax_id = self.tax_office = None
+        return self
+
+
+class TopupIn(_In):
+    amount_kurus: int = Field(gt=0, le=100_000_000)
+    billing: Billing
+    accept_terms: Literal[True]          # on bilgilendirme + mesafeli satis + kredi kosullari okundu
+
+
+async def topup_start(owner_id: UUID, body: TopupIn, user_ip: str) -> dict:
+    """1) cekirdek odeme kaydini acar (paket, sinirlar, hesap dogrulamasi orada denetlenir) ve isler;
+    2) odeme kurulusundan odeme sayfasini alir. Kredi burada yazilmaz: yalniz imzali bildirimle."""
+    try:
+        ad = payments.adapter()
+    except payments.PaymentsOff as e:
+        raise FlowError(ERRORS["N3K07"][0], 503) from e
+    oid = payments.new_merchant_oid()
+    billing = body.billing.model_dump(exclude_none=True)
+    async with owner_tx(owner_id) as conn:
+        r = await _one(conn, "SELECT core.payment_start(%s, %s, %s, %s::jsonb, NULL) AS id",
+                       (ad.name, oid, body.amount_kurus, json.dumps(billing, ensure_ascii=False)))
+        pid = r["id"]
+    base = get_settings().public_base_url.rstrip("/")
+    try:
+        co = await ad.start(payments.StartRequest(
+            merchant_oid=oid, amount_kurus=body.amount_kurus, email=body.billing.email or "", name=body.billing.name,
+            user_ip=user_ip, basket_label=f"Hizmet kredisi {tl(body.amount_kurus)}",
+            ok_url=f"{base}/kredim?odeme={oid}", fail_url=f"{base}/kredim?odeme={oid}"))
+    except payments.PaymentsOff as e:
+        raise FlowError(ERRORS["N3K07"][0], 503) from e
+    return {"payment_id": pid, "merchant_oid": oid, "checkout": {"kind": co.kind, "url": co.url}}
+
+
+async def payment_status(conn: AsyncConnection, merchant_oid: str) -> dict:
+    """Kullanici odeme sayfasindan donunce: durum yalniz bildirimden gelir; donus adresi hicbir sey yazmaz."""
+    r = await _one(conn, """SELECT status, amount_kurus, invoice_status FROM core.payments WHERE merchant_oid = %s""",
+                   (merchant_oid,))
+    if not r:
+        raise FlowError("Ödeme bulunamadı.", 404)
+    return {"status": r["status"], "status_label": PAYMENT_LABELS.get(r["status"], r["status"]),
+            "amount": tl(r["amount_kurus"])}
+
+
+async def refund_request(conn: AsyncConnection, lot_id: UUID) -> dict:
+    """Kullanilmamis kredinin karta iadesi (cayma ve iade penceresi). Odeme kurulusuna istek isci isidir."""
+    r = await _one(conn, "SELECT core.card_refund_request(%s) AS op", (lot_id,))
+    return {"op_id": r["op"]}
+
+
+# ---------------------------------------------------------------------------
+# Odeme kurulusunun bildirimi (oturumsuz; yalniz imza dogrulanirsa yazilir)
+# ---------------------------------------------------------------------------
+class CallbackRejected(Exception):
+    def __init__(self, status: int, reason: str):
+        super().__init__(reason)
+        self.status = status
+
+
+async def handle_callback(psp: str, form: Mapping[str, str], headers: Mapping[str, str]) -> str:
+    """Imzayi dogrular, sonucu cekirdege yazar (core.payment_settle; tekrar gelen bildirim bir sey yazmaz)
+    ve kurulusun bekledigi yaniti dondurur. Imza bozuksa hicbir sey yazilmaz."""
+    s = get_settings()
+    if psp != (s.psp or "off").lower():
+        raise CallbackRejected(404, "bilinmeyen kurulus")
+    try:
+        ad = payments.adapter(psp)
+        cb = ad.verify_callback(form, headers)
+    except payments.PaymentsOff as e:
+        raise CallbackRejected(404, "odeme kapali") from e
+    except payments.InvalidCallback as e:
+        log.warning("odeme bildirimi reddedildi psp=%s neden=%s", psp, e)
+        raise CallbackRejected(400, "gecersiz bildirim") from e
+    if cb.test_mode and ad.name != "fake":
+        log.error("canli kurulustan test bildirimi geldi psp=%s oid=%s", psp, cb.merchant_oid)
+        raise CallbackRejected(400, "test bildirimi")
+    try:
+        async with payments_tx() as conn:
+            cur = await conn.execute("SELECT core.payment_settle(%s, %s, %s, %s, %s) AS r",
+                                     (cb.merchant_oid, cb.ok, cb.paid_kurus, cb.psp_ref, cb.failure))
+            res = (await cur.fetchone())["r"]
+    except PaymentsDisabled as e:
+        # Kurulus yeniden dener; kredi kaybolmaz. Ayar eksigi alarm olmali.
+        log.error("odeme bildirimi islenemedi: N3_PAYMENTS_DATABASE_URL yok")
+        raise CallbackRejected(503, "gecici") from e
+    log.info("odeme bildirimi psp=%s oid=%s sonuc=%s", psp, cb.merchant_oid, res)
+    if res == "not_found":
+        # Bizde olmayan siparis: kurulus tekrar denemesin diye yine onaylanir, mutabakatta gorunur.
+        log.error("odeme bildirimi: siparis yok psp=%s oid=%s", psp, cb.merchant_oid)
+    return cb.ack

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import html
 import json
-from datetime import date
+from datetime import date, datetime
 from typing import Annotated, Literal
 from uuid import UUID
 from xml.sax.saxutils import escape as xml_escape
@@ -17,6 +17,7 @@ from app import (
     a2a,
     admin,
     cashbook,
+    credit,
     crm,
     directory,
     hrm,
@@ -1958,6 +1959,138 @@ async def cashbook_export(me: Me, listing_id: UUID | None = None, month: str | N
         raise _flow_error(e) from e
     return Response(body, media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
+
+
+# --- Hizmet kredisi (055; Anayasa 7) ------------------------------------------
+# Genel bir "harca" ucu yoktur: harcama, kullanicinin onayladigi isin kendi ucunda credit.charge ile yapilir.
+@router.get("/v1/credit")
+async def credit_view(me: Me) -> dict:
+    """Kredim: bakiye, partiler, acik blokajlar, hareketler, odemeler, tanitim yetkileri ve fiyatlar."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await credit.overview(conn)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.get("/v1/credit/statement")
+async def credit_statement(me: Me, before: datetime | None = None, limit: int = Query(50, ge=1, le=200)) -> dict:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return {"items": await credit.statement(conn, before, limit)}
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/credit/topup")
+async def credit_topup(body: credit.TopupIn, me: Me, request: Request) -> dict:
+    """Kredi yukle: odeme kaydini acar ve odeme kurulusunun sayfasini dondurur. Kredi yalniz imzali bildirimle yazilir."""
+    await ratelimit.check("topup", str(me.owner_id), 6)
+    try:
+        return await credit.topup_start(me.owner_id, body, ratelimit.client_ip(request))
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.get("/v1/credit/payments/{merchant_oid}")
+async def credit_payment(me: Me, merchant_oid: str = Path(pattern=r"^[A-Za-z0-9]{8,64}$")) -> dict:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await credit.payment_status(conn, merchant_oid)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/credit/lots/{lot_id}/refund")
+async def credit_refund(lot_id: UUID, me: Me) -> dict:
+    """Kullanilmamis kredinin karta iadesi (iade penceresi ve aylik sinir cekirdekte)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await credit.refund_request(conn, lot_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/credit/mandates")
+async def credit_mandate_set(body: credit.MandateIn, me: Me) -> dict:
+    """Kalici onay (L3): kalemin kural surumu ve aylik butce. Kural degisirse yeniden onay gerekir."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await credit.mandate_set(conn, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.delete("/v1/credit/mandates/{price_key}")
+async def credit_mandate_end(me: Me, price_key: str = Path(pattern=r"^[a-z][a-z0-9_]{1,39}$")) -> dict:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await credit.mandate_end(conn, price_key)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/payments/callback/{psp}", include_in_schema=False)
+async def payment_callback(request: Request, psp: str = Path(pattern=r"^[a-z][a-z0-9_]{1,19}$")) -> Response:
+    """Odeme kurulusunun bildirimi (oturumsuz). Imza dogrulanmazsa hicbir sey yazilmaz; yanit duz metin."""
+    form = {k: v for k, v in (await request.form()).items() if isinstance(v, str)}
+    try:
+        ack = await credit.handle_callback(psp, form, request.headers)
+    except credit.CallbackRejected as e:
+        return Response(str(e), status_code=e.status, media_type="text/plain", headers=NO_STORE)
+    return Response(ack, media_type="text/plain", headers=NO_STORE)
+
+
+# Deneme odeme sayfasi (yalniz N3_PSP=fake): gercek kurulus sayfasi yerine. Bildirimi sunucu imzalar ve
+# ayni bildirim ucundan gecirir; kredi yazma yolu gercekle aynidir.
+def _fake_adapter():
+    if (get_settings().psp or "").lower() != "fake":
+        raise HTTPException(404, "Bulunamadı.")
+    from app.payments.fake import FakeAdapter
+    ad = credit.payments.adapter("fake")
+    assert isinstance(ad, FakeAdapter)
+    return ad
+
+
+@router.get("/odeme/deneme/{merchant_oid}", include_in_schema=False)
+async def fake_checkout(me: Me, merchant_oid: str = Path(pattern=r"^[A-Za-z0-9]{8,64}$")) -> Response:
+    _fake_adapter()
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            st = await credit.payment_status(conn, merchant_oid)
+    except FlowError as e:
+        raise _flow_error(e) from e
+    oid = html.escape(merchant_oid)
+    body = (f"<!doctype html><html lang=tr><meta charset=utf-8><meta name=viewport content='width=device-width'>"
+            f"<title>Deneme ödeme</title><body style='font-family:system-ui;max-width:28rem;margin:3rem auto;padding:1rem'>"
+            f"<h1>Deneme ödeme sayfası</h1><p>Bu gerçek bir ödeme değildir (geliştirme ortamı).</p>"
+            f"<p>Tutar: <b>{html.escape(st['amount'])}</b> · Durum: {html.escape(st['status_label'])}</p>"
+            f"<form method=post><button name=status value=success>Ödendi</button> "
+            f"<button name=status value=failed>Ödeme başarısız</button></form>"
+            f"<p><a href='/kredim?odeme={oid}'>Vazgeç</a></p></body></html>")
+    return Response(body, media_type="text/html; charset=utf-8", headers=NO_STORE)
+
+
+@router.post("/odeme/deneme/{merchant_oid}", include_in_schema=False)
+async def fake_checkout_post(me: Me, request: Request,
+                             merchant_oid: str = Path(pattern=r"^[A-Za-z0-9]{8,64}$")) -> Response:
+    ad = _fake_adapter()
+    status = (await request.form()).get("status")
+    if status not in ("success", "failed"):
+        raise HTTPException(400, "Geçersiz istek.")
+    try:
+        async with owner_tx(me.owner_id) as conn:   # yalniz kendi odemesi (RLS)
+            row = await (await conn.execute("SELECT amount_kurus FROM core.payments WHERE merchant_oid = %s",
+                                            (merchant_oid,))).fetchone()
+    except psycopg.Error as e:
+        raise HTTPException(400, "Geçersiz istek.") from e
+    if not row:
+        raise HTTPException(404, "Ödeme bulunamadı.")
+    try:
+        await credit.handle_callback("fake", ad.signed_form(merchant_oid, status, row["amount_kurus"]), {})
+    except credit.CallbackRejected as e:
+        raise HTTPException(e.status, str(e)) from e
+    return RedirectResponse(f"/kredim?odeme={merchant_oid}", status_code=303)
 
 
 @router.get("/v1/memberships/{member_id}/cashbook")

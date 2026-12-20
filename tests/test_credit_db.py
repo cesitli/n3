@@ -1,0 +1,163 @@
+"""Hizmet kredisi uctan uca (055 yuklu PostgreSQL). Ortam: tests/test_flow_db.py ile ayni.
+
+Yukleme -> deneme odeme kurulusu -> imzali bildirim (n3_pay rolu) -> kredi; tekrar gelen bildirim; bozuk imza;
+kalici onay; karta iade; baskasinin odemesi gorunmez. Fiyat ve politika burada n3_admin ile dogrudan acilir
+(uygulamada iki finans yoneticisi acar; o kural 055_credit_test.sql'de sinanir).
+"""
+import re
+import secrets
+
+import psycopg
+import pytest
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
+
+from tests.test_flow_db import ADMIN, PW, client as _client  # noqa: F401  (ayni fikstur)
+
+pytestmark = pytest.mark.skipif(not ADMIN, reason="N3_TEST_ADMIN_URL tanimli degil")
+SECRET = "f" * 48
+
+
+def _open_prices():
+    with psycopg.connect(ADMIN, autocommit=True) as c:
+        c.execute("SET ROLE n3_admin")
+        c.execute("""UPDATE core.nodes SET status = 'active', attributes = attributes || '{"version": 1}'
+                      WHERE owner_id IS NULL AND kind = 'credit_policy' AND name = 'default'""")
+        c.execute("""UPDATE core.nodes SET status = 'active',
+                            attributes = attributes || jsonb_build_object('version', greatest(coalesce((attributes ->> 'version')::int, 0), 1),
+                                                                          'rule', coalesce(attributes -> 'rule', '{"kind":"fixed","amount_kurus":3000}'))
+                      WHERE owner_id IS NULL AND kind = 'price' AND name IN ('promo_result', 'listing_fee')""")
+        c.execute("RESET ROLE")
+        c.execute("""DO $$ BEGIN
+                       IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='n3_pay') THEN
+                         CREATE ROLE n3_pay LOGIN IN ROLE n3_payments; END IF; END $$""")
+        c.execute(psycopg.sql.SQL("ALTER ROLE n3_pay PASSWORD {}").format(psycopg.sql.Literal(PW)))
+    p = conninfo_to_dict(ADMIN)
+    host = p.get("host") or "127.0.0.1"
+    host = "127.0.0.1" if host.startswith("/") else host
+    return make_conninfo(host=host, port=p.get("port") or "5432", dbname=p["dbname"], user="n3_pay", password=PW)
+
+
+@pytest.fixture
+async def client(monkeypatch, _client):  # noqa: F811
+    from app.config import get_settings
+    from app.db import pool
+    from app.sms import set_sms_provider
+    from app.sms.console import ConsoleSms
+    monkeypatch.setenv("N3_PAYMENTS_DATABASE_URL", _open_prices())
+    monkeypatch.setenv("N3_PSP", "fake")
+    monkeypatch.setenv("N3_PSP_FAKE_SECRET", SECRET)
+    monkeypatch.setenv("N3_SMS_PROVIDER", "console")
+    monkeypatch.setenv("N3_DEV_ALLOW_UNVERIFIED_L2", "false")
+    get_settings.cache_clear()
+    sms = ConsoleSms()
+    set_sms_provider(sms)
+    _client.sms = sms
+    yield _client
+    set_sms_provider(None)
+    if pool._pay_pool is not None:
+        await pool._pay_pool.close()
+        pool._pay_pool = None
+
+
+async def _verified(cl):
+    cl.cookies.clear()
+    r = await cl.post("/v1/session/guest", json={"privacy_notice_ack": True, "notice_version": "v1"})
+    assert r.status_code == 200, r.text
+    num = "05" + "".join(str(secrets.randbelow(10)) for _ in range(9))
+    assert (await cl.post("/v1/phone/start", json={"phone": num})).status_code == 200
+    code = re.search(r"kodunuz: (\d{6})", cl.sms.sent[-1][1]).group(1)
+    r = await cl.post("/v1/phone/verify", json={"code": code})
+    assert r.status_code == 200, r.text
+
+
+BILL = {"kind": "person", "name": "Deneme Kişi", "email": "deneme@ornek.com"}
+
+
+async def test_topup_flow(client):
+    cl = client
+    cl.cookies.clear()
+    r = await cl.post("/v1/session/guest", json={"privacy_notice_ack": True, "notice_version": "v1"})
+    assert r.status_code == 200
+    v = (await cl.get("/v1/credit")).json()
+    assert v["available_kurus"] == 0 and v["topup_open"] is True and v["packages"]
+    # misafir yukleyemez: telefon dogrulamasi istenir
+    r = await cl.post("/v1/credit/topup", json={"amount_kurus": 25000, "billing": BILL, "accept_terms": True})
+    assert r.status_code == 403 and r.headers.get("X-N3-Need") == "phone"
+
+    await _verified(cl)
+    r = await cl.post("/v1/credit/topup", json={"amount_kurus": 12345, "billing": BILL, "accept_terms": True})
+    assert r.status_code == 400                        # yalniz paketler
+    r = await cl.post("/v1/credit/topup", json={"amount_kurus": 25000, "billing": BILL, "accept_terms": True})
+    assert r.status_code == 200, r.text
+    oid = r.json()["merchant_oid"]
+    assert r.json()["checkout"] == {"kind": "redirect", "url": f"https://test/odeme/deneme/{oid}"}
+    assert (await cl.get(f"/v1/credit/payments/{oid}")).json()["status"] == "created"
+    # odeme sayfasindan donmek kredi yazmaz
+    assert (await cl.get("/v1/credit")).json()["available_kurus"] == 0
+
+    from app.payments.fake import FakeAdapter
+    form = FakeAdapter(SECRET, "https://test").signed_form(oid, "success", 25000)
+    r = await cl.post("/v1/payments/callback/fake", data={**form, "hash": "0" * 64})
+    assert r.status_code == 400                        # bozuk imza: hicbir sey yazilmaz
+    r = await cl.post("/v1/payments/callback/paytr", data=form)
+    assert r.status_code == 404                        # secili olmayan kurulus
+    assert (await cl.get(f"/v1/credit/payments/{oid}")).json()["status"] == "created"
+
+    r = await cl.post(f"/odeme/deneme/{oid}", data={"status": "success"}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == f"/kredim?odeme={oid}"
+    r = await cl.post("/v1/payments/callback/fake", data=form)       # ayni bildirim tekrar: yazmaz, yine OK
+    assert r.status_code == 200 and r.text == "OK"
+    v = (await cl.get("/v1/credit")).json()
+    assert v["available_kurus"] == 25000 and v["available"] == "250 TL"
+    assert len(v["lots"]) == 1 and v["lots"][0]["refundable"] and v["lots"][0]["invoice"] == "Fatura hazırlanıyor"
+    assert v["payments"][0]["status"] == "succeeded"
+    assert [s["kind"] for s in v["statement"]] == ["topup"]
+
+    # kalici onay: guncel kural surumuyla; eski surum reddedilir
+    pr = next(p for p in v["prices"] if p["key"] == "promo_result")
+    assert pr["mandate"] is True
+    assert next(p for p in v["prices"] if p["key"] == "listing_fee")["mandate"] is False
+    r = await cl.post("/v1/credit/mandates", json={"price_key": "promo_result", "version": pr["version"] + 1,
+                                                   "monthly_budget_kurus": 25000})
+    assert r.status_code == 409
+    r = await cl.post("/v1/credit/mandates", json={"price_key": "listing_fee", "version": 1, "monthly_budget_kurus": 25000})
+    assert r.status_code == 400
+    r = await cl.post("/v1/credit/mandates", json={"price_key": "promo_result", "version": pr["version"],
+                                                   "monthly_budget_kurus": 25000, "valid_days": 90})
+    assert r.status_code == 200, r.text
+    m = (await cl.get("/v1/credit")).json()["mandates"]
+    assert len(m) == 1 and m[0]["budget"] == "250 TL" and m[0]["used"] == "0 TL" and m[0]["until"]
+    assert (await cl.delete("/v1/credit/mandates/promo_result")).status_code == 200
+    assert (await cl.delete("/v1/credit/mandates/promo_result")).status_code == 404
+
+    # baskasi bu odemeyi goremez
+    cookies = dict(cl.cookies)
+    await _verified(cl)
+    assert (await cl.get(f"/v1/credit/payments/{oid}")).status_code == 404
+    assert (await cl.post(f"/odeme/deneme/{oid}", data={"status": "success"})).status_code == 404
+    assert (await cl.get("/v1/credit")).json()["available_kurus"] == 0
+    cl.cookies.clear()
+    cl.cookies.update(cookies)
+
+    # karta iade: kalan kredi iade edilir, ikinci istek bir sey yazmaz
+    lot = v["lots"][0]["id"]
+    r = await cl.post(f"/v1/credit/lots/{lot}/refund")
+    assert r.status_code == 200, r.text
+    assert (await cl.post(f"/v1/credit/lots/{lot}/refund")).status_code == 402
+    v = (await cl.get("/v1/credit")).json()
+    assert v["available_kurus"] == 0 and v["statement"][0]["kind"] == "card_refund"
+    assert v["payments"][0]["refunded"] == "250 TL"
+
+
+async def test_failed_payment_writes_nothing(client):
+    cl = client
+    await _verified(cl)
+    r = await cl.post("/v1/credit/topup", json={"amount_kurus": 10000, "billing": BILL, "accept_terms": True})
+    oid = r.json()["merchant_oid"]
+    r = await cl.post(f"/odeme/deneme/{oid}", data={"status": "failed"}, follow_redirects=False)
+    assert r.status_code == 303
+    assert (await cl.get(f"/v1/credit/payments/{oid}")).json()["status"] == "failed"
+    assert (await cl.get("/v1/credit")).json()["available_kurus"] == 0
+    # panelde kredi baglantisi gorunur
+    me = (await cl.get("/v1/me")).json()
+    assert any(b["id"] == "credit" for b in me["screen"]["blocks"])
