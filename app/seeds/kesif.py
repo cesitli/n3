@@ -1,11 +1,11 @@
-"""Kaynak kesfi: yalniz Turkiye'den acilan sitelerin (DETSIS, TUIK Siniflama Sunucusu) sayfa yapisini kaydeder.
+"""Kaynak kesfi: yalniz Turkiye'den acilan sitelerin (DETSIS gibi) sayfa yapisini kaydeder.
 
 Gelistirme ortami bu sitelere baglanamaz; uretici yazmadan once sayfalarin, formlarin, baglantilarin ve (DETSIS
 gibi tek sayfalik uygulamalarda) betiklerdeki servis adreslerinin gercek hali gerekir. Bu arac sunucuda bir kez
 calisir, birkac sayfayi araliklarla indirir ve hepsini tek dosyada toplar: kesif/<kaynak>.tar.gz (icinde sayfalar
 ve rapor.txt). Kisisel veri istemez, giris yapmaz, form gondermez. Ayarlar db/seed/rules/kesif.json.
 
-  python -m app.seeds.kesif detsis tuik
+  python -m app.seeds.kesif detsis
 """
 from __future__ import annotations
 

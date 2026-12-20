@@ -203,40 +203,38 @@ def test_type_gets_product_class_only_from_candidates():
     assert class_from(out.model_copy(update={"urun_sinifi": None}), classes) is None
 
 
-def test_tuik_cpa_codes_and_tree(tmp_path):
-    assert [tuik.norm_code(c) for c in ("A", "01", "011", "0111", "01.11.1", "011111", "01.1.1", "a", "x1")] == \
-        ["A", "01", "01.1", "01.11", "01.11.1", "01.11.11", None, None, None]
-    assert [tuik.level_of(c) for c in ("A", "01", "01.1", "01.11", "01.11.1", "01.11.11")] == [1, 2, 3, 4, 5, 6]
-    assert tuik.parent_of("01.11.11") == "01.11.1" and tuik.parent_of("01.11.1") == "01.11"
-    assert tuik.parent_of("01.1") == "01" and tuik.parent_of("01") is None
-    cfg = rules("tuik_cpa")
+def test_tuik_cpa_rows():
+    assert tuik.sentence("TARIM, ORMANCILIK VE BALIKÇILIK ÜRÜNLERİ") == "Tarım, ormancılık ve balıkçılık ürünleri"
+    assert tuik.sentence("İMALAT ÜRÜNLERİ") == "İmalat ürünleri" and tuik.sentence("ısıtıcılar") == "Isıtıcılar"
+    assert tuik.sentence("Diğer bilgi teknolojisi (BT) hizmetleri") == "Diğer bilgi teknolojisi (BT) hizmetleri"
     long = "Buğday, mısır, çeltik, arpa, çavdar, yulaf hariç diğer tahıllar ile baklagillerin ve yağlı tohumların " \
            "tohumları ve benzeri ürünler"
-    csv_text = ("Kod;Tanım\nA;Tarım, ormancılık ve balıkçılık ürünleri\n01;Bitkisel ve hayvansal ürünler\n"
-                "01.1;Tek yıllık bitkisel ürünler\n01.11;Tahıllar\n01.11.1;Buğday\n01.11.11;Durum buğdayı\n"
-                f"01.11.12;{long}\n09.99.99;Ustu olmayan\n")
-    f = tmp_path / "cpa.csv"
-    f.write_text(csv_text, encoding="utf-8")
-    recs = tuik.build(tuik.read_file(f), cfg)
-    by = {r["code"]: r for r in recs}
-    assert "09.99.99" not in by                          # ustu bulunamayan atlanir
-    assert by["A"]["level"] == 1 and "parent" not in by["A"]
-    assert by["01"]["parent"] == "cpa_a" and by["01.11.11"]["parent"] == "cpa_01_11_1"
-    assert by["01.11.11"]["key"] == "cpa_01_11_11" and by["01.11.11"]["label"] == "Durum buğdayı"
-    assert len(by["01.11.12"]["label"]) <= 120 and by["01.11.12"]["label"].endswith("…")
-    assert by["01.11.12"]["description"] == long
 
-    # Bolum satiri olmayan HTML tablosu ve noktasiz kodlar: bolum ayarlardaki araliktan
-    page = ("<table><tr><td>A</td><td>Tarım ürünleri</td></tr><tr><td>01</td><td>Bitkisel ürünler</td></tr>"
-            "<tr><td>011</td><td>Tek yıllık</td></tr></table>")
-    h = tmp_path / "cpa.html"
-    h.write_text(page, encoding="utf-8")
-    recs = {r["code"]: r for r in tuik.build(tuik.read_file(h), cfg)}
-    assert recs["01.1"]["parent"] == "cpa_01" and recs["01"]["parent"] == "cpa_a"
-    # Satir baglantilarindan (sunucunun agac sayfalari)
-    links = ('<a href="SiniflamaSatirListeAction.do?kod=01.11&amp;satirId=5">01.11 - Tahıllar</a>'
-             '<a href="SiniflamaSatirListeAction.do?kod=01.12&amp;satirId=6">Pirinç</a>')
-    assert tuik.pairs_from_links(links, "SiniflamaSatirListeAction") == [("01.11", "Tahıllar"), ("01.12", "Pirinç")]
+    def row(kod, up, duzey, tanim, en=""):
+        return {"satirId": 1, "kod": kod, "ust_kod": up, "duzey": duzey, "tanim": tanim, "tanim_en": en}
+
+    rows = [row("A", None, 1, "TARIM ÜRÜNLERİ", "PRODUCTS OF AGRICULTURE"), row("01", "A", 2, "Bitkisel ürünler"),
+            row("01.1", "01", 3, "Tek yıllık ürünler"), row("01.11", "01.1", 4, "Tahıllar"),
+            row("01.11.1", "01.11", 5, "Buğday"), row("01.11.11", "01.11.1", 6, "Durum buğdayı", "Durum wheat"),
+            row("01.11.12", "01.11.1", 6, long), row("01.11.11", "01.11.1", 6, "Tekrar"),
+            row("99.9", "99", 3, "Ustu yok"), row("99.99", "99.9", 4, "Ustunun ustu yok"), row("B", None, 1, "")]
+    recs = {r["code"]: r for r in tuik.build(rows, rules("tuik_cpa"))}
+    assert set(recs) == {"A", "01", "01.1", "01.11", "01.11.1", "01.11.11", "01.11.12"}
+    assert recs["A"] == {"kind": "product_class", "key": "cpa_a", "scheme": "cpa", "code": "A", "level": 1,
+                         "label": "Tarım ürünleri", "label_en": "PRODUCTS OF AGRICULTURE"}
+    assert recs["01.11.11"]["parent"] == "cpa_01_11_1" and recs["01.11.11"]["label"] == "Durum buğdayı"
+    assert len(recs["01.11.12"]["label"]) <= 120 and recs["01.11.12"]["label"].endswith("…")
+    assert recs["01.11.12"]["description"] == long
+
+
+def test_tuik_package_is_official_tree():
+    doc = _packages()["tuik_cpa"]
+    assert doc["source"]["official"] is True
+    recs = doc["records"]
+    assert len(recs) > 5000 and {r["level"] for r in recs} == {1, 2, 3, 4, 5, 6}
+    by = {r["code"]: r for r in recs}
+    assert by["A"]["label"] == "Tarım, ormancılık ve balıkçılık ürünleri"
+    assert by["10.82.2"]["label"] == "Çikolata ve şekerlemeler"
 
 
 def test_kesif_report_lists_forms_links_and_services():
