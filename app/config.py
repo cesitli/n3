@@ -115,6 +115,19 @@ class Settings(BaseSettings):
     iyzico_base_url: str = "https://api.iyzipay.com"
     iyzico_identity_number: str = "11111111111"   # platform TCKN toplamaz; iyzico ile teyit edilmeli
 
+    # Fatura (059): off | birfatura | fake (yalniz gelistirme). off iken fatura isleri sirada bekler (kaybolmaz).
+    invoice: str = "off"
+    # BirFatura (E-Donustur) OutEBelgeV2: panel > API Bilgileri > "Kendim Kullanacagim", kapsam "EFaturaV2 Belge Islemleri"
+    birfatura_api_key: str = ""
+    birfatura_secret_key: str = ""
+    birfatura_integration_key: str = ""
+    birfatura_base_url: str = "https://uygulama.edonustur.com"
+    # Fatura satiri: hizmetin adi ve kodu (muhasebeciyle birlikte belirlenir)
+    invoice_item_name: str = "Hizmet kredisi (ön ödeme)"
+    invoice_item_code: str = "N3-KREDI"
+    # Bireysel alicida TCKN alinmaz: GIB'in nihai tuketici icin kabul ettigi genel numara
+    invoice_person_tax_no: str = "11111111111"
+
 
 @lru_cache
 def get_settings() -> Settings:

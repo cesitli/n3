@@ -3945,7 +3945,8 @@
       : [el("p", { class: "muted small", text: "Henüz hareket yok." })]));
     if (v.payments.length) parts.push(section("Ödemelerim", v.payments.map((p) => el("div", { class: "lv" }, [
       el("b", { text: `${p.amount} · ${p.status_label}` }),
-      el("span", { class: "muted small", text: [p.on, p.invoice, p.invoice_no, p.refunded ? p.refunded + " karta iade edildi" : null].filter(Boolean).join(" · ") })]))));
+      el("span", { class: "muted small", text: [p.on, p.invoice, p.invoice_no, p.refunded ? p.refunded + " karta iade edildi" : null].filter(Boolean).join(" · ") }),
+      p.invoice_url ? el("a", { class: "small", href: p.invoice_url, target: "_blank", rel: "noopener", text: "Faturayı aç" }) : null].filter(Boolean)))));
     if (v.prices.length) parts.push(section("Fiyatlar", v.prices.map((p) => el("div", { class: "lv" }, [
       el("b", { text: `${p.label} · ${p.rule_text}` }), p.description ? el("span", { class: "muted small", text: p.description }) : null].filter(Boolean)))));
     $("panel").replaceChildren(...parts);

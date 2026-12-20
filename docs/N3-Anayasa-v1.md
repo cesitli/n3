@@ -117,7 +117,7 @@ Eski zenginleştirilmiş sözlük **doğrulanmamış** kabul edilir ve yedekte t
 - "Hatırlatmaya rağmen itiraz etmeyen onaylamış sayılır" kuralının kullanıcı şartlarındaki ifadesi ve hatırlatma kanalları (avukat) (v1.10).
 - Sonuç başına tanıtım ücretinin harcandığı anda KDV ve fatura işleyişi (mali müşavir) (v1.10).
 - Başarılı eşleşme için ücretin tam tetikleyicisi ve itiraz süreci.
-- e-Arşiv/e-Fatura entegratörü seçimi (ödeme kuruluşu kararlaştı: PayTR asıl, iyzico yedek; v1.9).
+- Karta iade edilen kullanılmamış kredinin faturadaki karşılığı (e-Arşiv iptali ya da iade belgesi) ve bireysel alıcıda TCKN yerine genel numara kullanımı (mali müşavir). Kararlaşanlar: fatura entegratörü BirFatura (v1.10); ödeme kuruluşu PayTR asıl, iyzico yedek (v1.9).
 - Hizmet kredisinin hukuki sınırı (6493 kapsamı dışında kalma teyidi), iade ve süre dolumu politikası, yükleme ve harcama üst sınırları (fintech avukatı).
 - Kredinin KDV ve muhasebe işleyişi: yüklemede fatura (ön ödeme) yaklaşımının mali müşavir teyidi (v1.9).
 - Sosyal katmanın hukuki çerçevesi (5651 yükümlülükleri, şikayet ve içerik kaldırma süreci, yaş doğrulama).

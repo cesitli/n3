@@ -2001,6 +2001,17 @@ async def credit_payment(me: Me, merchant_oid: str = Path(pattern=r"^[A-Za-z0-9]
         raise _flow_error(e) from e
 
 
+@router.get("/v1/credit/payments/{merchant_oid}/fatura")
+async def credit_invoice(me: Me, merchant_oid: str = Path(pattern=r"^[A-Za-z0-9]{8,64}$")):
+    """Kesilmis faturanin PDF'i: entegratorun baglantisina yonlendirir (yalniz odemenin sahibi)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            link = await credit.invoice_link(conn, merchant_oid)
+    except FlowError as e:
+        raise _flow_error(e) from e
+    return RedirectResponse(link, status_code=303)
+
+
 @router.post("/v1/credit/lots/{lot_id}/refund")
 async def credit_refund(lot_id: UUID, me: Me) -> dict:
     """Kullanilmamis kredinin karta iadesi (iade penceresi ve aylik sinir cekirdekte)."""
