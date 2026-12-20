@@ -1,0 +1,13 @@
+{
+ "_note": "DETSIS okunma ayarlari (app/seeds/detsis.py). Adresler sitenin kendi sayfalarinin kullandigi herkese acik servistir (www.detsis.gov.tr betiklerinden, 2026-12 kesfi). {date} bugunun tarihi (YYYY-AA-GG), {id} birimin ic numarasi. only_main: yalniz ana kurum isaretli alt birimler izlenir (butun teskilat yuz binlercedir). gap_seconds: istekler arasi bekleme.",
+ "api": "https://yetkiliapi.detsis.gov.tr/api",
+ "top": "backoffice/unauthorizedaccessdata/birimler/topmenu/{date}",
+ "children": "backoffice/unauthorizedaccessdata/homepage/birimler/{date}/{id}",
+ "detail": "backoffice/unauthorizedaccessdata/birimler",
+ "only_main": true,
+ "max_depth": 4,
+ "page_size": 50,
+ "gap_seconds": 0.4,
+ "max_requests": 40000,
+ "min_records": 100
+}

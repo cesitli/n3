@@ -129,6 +129,17 @@ async def _q(conn: AsyncConnection, sql: str, args: tuple = ()) -> list[dict]:
         raise _err(e) from e
 
 
+async def _registry_match(conn: AsyncConnection, value: str | None) -> dict | None:
+    """DETSIS numarasinin tohumdaki resmi kaydi (050 core.public_body_lookup); liste yoksa ya da 050 yoksa None."""
+    try:
+        async with conn.transaction():
+            cur = await conn.execute("SELECT core.public_body_lookup(%s) AS m", (value,))
+            row = await cur.fetchone()
+            return row["m"] if row else None
+    except errors.Error:
+        return None
+
+
 async def roles(conn: AsyncConnection) -> list[str]:
     """Oturumdaki kisinin yonetici alanlari (yonetici degilse ya da 017 kurulmamissa bos)."""
     try:
@@ -190,6 +201,9 @@ async def overview(conn: AsyncConnection) -> dict:
                               **({"proof_url": f"https://{b['value']}/.well-known/cesitliilanlar-dogrulama.txt"}
                                  if b["method"] == "domain" else {})}
                              for b in await _q(conn, "SELECT * FROM core.admin_badges(50)")]
+            for b in out["badges"]:   # DETSIS: numaranin resmi kayittaki adi (049 public_body, 050); bilgi icin
+                if b["badge"] == "detsis":
+                    b["registry_match"] = await _registry_match(conn, b["value"])
         except FlowError as e:   # 042 kurulmamis
             if e.status != 503:
                 raise
