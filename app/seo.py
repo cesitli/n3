@@ -23,20 +23,6 @@ BUSINESS = "offer_booking"   # booking.KIND (dongusel import olmasin diye burada
 
 _SLUG_PATH = re.compile(rf"^(?:[a-z0-9]+(?:-[a-z0-9]+)*-)?([0-9a-f]{{{SHORT_ID}}})$")
 
-# Katalog turu -> schema.org alt tipi (yoksa ust turleri, en sonda LocalBusiness)
-SCHEMA_TYPES = {
-    "kuafor": "HairSalon", "berber": "HairSalon", "guzellik": "BeautySalon", "tirnak": "NailSalon",
-    "kisisel_bakim": "HealthAndBeautyBusiness", "spor": "SportsActivityLocation", "spor_yasam": "SportsActivityLocation",
-    "tesisat": "Plumber", "elektrik": "Electrician", "boya": "HousePainter", "cilingir": "Locksmith",
-    "cati": "RoofingContractor", "isitma": "HVACBusiness", "tadilat": "GeneralContractor",
-    "ev_hizmetleri": "HomeAndConstructionBusiness", "temizlik": "HomeAndConstructionBusiness",
-    "nakliyat": "MovingCompany", "oto": "AutoRepair", "arac": "AutomotiveBusiness",
-    "veteriner": "VeterinaryCare", "emlak": "RealEstateAgent", "gayrimenkul": "RealEstateAgent",
-    "fotograf": "ProfessionalService", "foto": "ProfessionalService", "ders": "EducationalOrganization",
-    "ozel_ders": "EducationalOrganization", "egitim": "EducationalOrganization", "terzi": "ProfessionalService",
-    "kuru_temizleme": "DryCleaningOrLaundry", "bilgisayar": "ElectronicsStore",
-}
-
 
 def base() -> str:
     return get_settings().public_base_url.rstrip("/")
@@ -137,9 +123,15 @@ def _hours(biz: dict) -> list[dict]:
 
 
 def schema_type(attrs: dict) -> str:
+    """schema.org alt tipi turun kaydindan (catalog `schema_org`, 051): once tur, sonra ustleri; hicbirinde
+    yoksa LocalBusiness. Sektor -> tip tablosu kodda degil, sozluktedir."""
+    from app import catalog
+
     for k in [attrs.get("type"), *(attrs.get("type_path") or []), attrs.get("trade")]:
-        if isinstance(k, str) and k in SCHEMA_TYPES:
-            return SCHEMA_TYPES[k]
+        for key in catalog.path(k) if isinstance(k, str) else ():
+            t = catalog.get(key)
+            if t and t.schema_org:
+                return t.schema_org
     return "LocalBusiness"
 
 

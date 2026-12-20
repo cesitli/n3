@@ -15,6 +15,8 @@ from app.cards.schema import (
     ModelCardDraft,
     Provenance,
 )
+from app.lexicon import HINTS, lower_tr
+from app.places.trades import trade_for
 
 
 class CardInvalid(Exception):
@@ -59,19 +61,14 @@ def build_envelope(
 
 
 # Model yokken bile yedek kartin ilk secimi mesajdan kuralla tahmin edilir (yalniz on secim; kullanici degistirir).
-_GUESS = [
-    ("rent", ("kirala", "kiraya", "kiralık", "kiralik")),
-    ("booking", ("randevu", "rezervasyon", "masa ayırt", "yer ayırt")),
-    ("sell", ("satmak", "satıyorum", "satacağım", "satılık", "elden çıkar")),
-    ("buy", ("almak", "alacağım", "satın al", "arıyorum", "hediye")),
-    ("get_service", ("yaptır", "boya", "tamir", "usta", "tesisat", "temizlik", "taşın", "nakliye", "montaj",
-                     "kurulum", "bakım", "arıza", "arızalı", "damlat", "bozuk", "tadilat", "döşe")),
-]
-
-
+# Genel fiiller db/seed/chat_hints.json'dadir; sektor adlari (boya, tesisat, nakliye...) koda ya da o dosyaya
+# yazilmaz, katalog turlerinin talep kokleri (words) bulur: yeni tur eklenince tahmin de onu tanir.
 def guess_category(text: str) -> str | None:
-    t = (text or "").replace("I", "ı").replace("İ", "i").lower()
-    return next((cid for cid, words in _GUESS if any(w in t for w in words)), None)
+    t = lower_tr(text)
+    hit = next((cid for cid, words in HINTS.guess if any(w in t for w in words)), None)
+    if hit or not HINTS.guess_catalog or not t.strip():
+        return hit
+    return HINTS.guess_catalog if trade_for(text, route=HINTS.guess_catalog) else None
 
 
 def fallback_draft(text: str = "", more: list[dict] | None = None) -> ModelCardDraft:

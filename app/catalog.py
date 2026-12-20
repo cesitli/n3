@@ -25,6 +25,9 @@ type: text | number | choice (tek) | multi (cok). options yalniz oneridir: islet
 yazar. Bilinmeyen tur icin alanlari model onerir (typebuild), cekirdek denetler. item_words: sayfadaki
 kalem adindan ("Slim fit gömlek") turu bulan kokler (talep yonlendirmesindeki words'ten ayri).
 
+Arama motoru tipi (schema_org, 051): isletme sayfasinin yapilandirilmis verisindeki schema.org alt tipi
+("HairSalon", "Plumber"). Turun kendisinde yoksa ustlerinden gelir, hicbirinde yoksa LocalBusiness (app/seo.py).
+
 Okuma: acilista ve her REFRESH_SECONDS saniyede bir seed+shared turler bellege yuklenir; emerging turler
 ihtiyac aninda tek tek okunur (`fetch`) ve sinirli bir onbellekte tutulur. Senkron kod (`trade_for`,
 `guess_type`) bellekteki kopyayi kullanir. Veritabaninda katalog yoksa `db/seed/catalog.json` kullanilir.
@@ -63,6 +66,7 @@ FIELD_ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,29}$")
 MAX_FIELDS = 12          # bir turun kendi alanlari
 MAX_ALL_FIELDS = 16      # mirasla birlikte
 MAX_FIELD_OPTIONS = 24
+SCHEMA_ORG_RE = re.compile(r"^[A-Z][A-Za-z]{2,40}$")   # schema.org tip adi (051; core.catalog_check ile ayni)
 
 
 @dataclass(frozen=True)
@@ -100,6 +104,7 @@ class Type:
     audience: str | None = None            # sayfaya gelenlerin adi ("Vatandaslar", "Uyeler"); yoksa genel ad
     fields: tuple[FieldDef, ...] = ()      # kalem alanlari (yalniz kendi; miras icin fields_for)
     item_words: tuple[str, ...] = ()       # kalem adindan tur bulma kokleri (katlanmis)
+    schema_org: str | None = None          # arama motoru (schema.org) alt tipi: "HairSalon", "Plumber" (051)
 
     @property
     def services(self) -> tuple[tuple[str, int], ...]:
@@ -234,7 +239,13 @@ def make_type(key: str, a: dict) -> Type:
         capabilities=frozenset(_strs(a.get("capabilities"))), guess_rank=int(a.get("guess_rank", 1000)),
         business_order=int(bo) if bo is not None else None, tier=str(a.get("tier") or "seed"),
         audience=str(a["audience"]).strip()[:30] if a.get("audience") else None,
-        fields=fields_of(a.get("fields")), item_words=_folded(a.get("item_words")))
+        fields=fields_of(a.get("fields")), item_words=_folded(a.get("item_words")),
+        schema_org=_schema_org(a.get("schema_org")))
+
+
+def _schema_org(v) -> str | None:
+    """schema.org yerel isletme alt tipi; bicimi bozuksa yok sayilir (ustten ya da LocalBusiness)."""
+    return v if isinstance(v, str) and SCHEMA_ORG_RE.match(v) else None
 
 
 def _journey(key: str, a: dict) -> Journey:
