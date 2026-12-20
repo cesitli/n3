@@ -11,6 +11,7 @@ from uuid import UUID
 from psycopg import AsyncConnection
 
 from app.config import get_settings
+from app.db.pool import detached
 from app.llm.base import LLMError, LLMProvider
 from app.llm.fake import FakeProvider
 
@@ -124,7 +125,9 @@ async def call_json(
     status = "ok"
     res = None
     try:
-        res = await p.complete_json(system, user, purpose=purpose)
+        # Model cevap verirken veritabani baglantisi havuza doner (app/db/pool.py: detached); butce denetimi
+        # yukarida, ayni islemde yapildi, boylece hak dolunca istek eskisi gibi tamamen geri alinir.
+        res = await detached(conn, lambda: p.complete_json(system, user, purpose=purpose))
         try:
             data = json.loads(res.text)
             if not isinstance(data, dict):

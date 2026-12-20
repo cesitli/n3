@@ -44,6 +44,7 @@ from app.cards.validate import (
     parse_model_draft,
 )
 from app.config import get_settings
+from app.db.pool import watch
 from app.llm.client import call_json, get_provider
 from app.llm.redact import has_sensitive, redact
 from app.llm.transfer import may_send
@@ -553,6 +554,7 @@ def _summary(answers: list[dict]) -> list[dict]:
 # ---------------------------------------------------------------------------
 async def _open_intent(conn: AsyncConnection, intent_id: UUID) -> dict | None:
     cur = await conn.execute("SELECT * FROM core.intents WHERE id = %s FOR UPDATE", (intent_id,))
+    watch(conn, "intents", intent_id)   # model cagrisi sirasinda baglanti birakilir; donuste yeniden denetlenir
     row = await cur.fetchone()  # RLS: baskasinin niyeti gorunmez
     if row and row["phase"] == "collect" and row["state"] == "active":
         return row
@@ -792,6 +794,7 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
             # Bekleyen kart bayatsa (suresi dolmus / model yokken verilmis yedek kart) burada yenilenir
             card = None
             cur = await conn.execute("SELECT * FROM core.intents WHERE id = %s FOR UPDATE", (dup["id"],))
+            watch(conn, "intents", dup["id"])
             row = await cur.fetchone()
             if row is not None:
                 from app.agent.flow import FlowError
