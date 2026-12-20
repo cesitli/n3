@@ -3270,9 +3270,151 @@
     const box = el("div", { class: "card group hot acting-card" }, [
       el("p", { class: "small", text: `Şu an ${a.name} adına çalışıyorsun (${a.role_label || ""}). Açtığın işler, sayfa, randevu, sipariş ve defter kurumun hesabına yazılır; kimin yaptığı ayrıca kaydedilir.` }),
       el("div", { class: "actions" }, [back])]);
+    box.append(orgAgent(!!a.manage));
     box.append(orgBranches(!!a.manage));
     box.append(orgLinks(!!a.manage));
     if (a.manage) box.append(orgMembers());
+    return box;
+  }
+
+  /* Kurumun AI vekili (046): gelenlere öneri ve taslak hazırlar; onaylayan, reddeden ve gönderen üyedir.
+   * Mesajı platform göndermez: "WhatsApp'tan gönder" üyenin kendi WhatsApp'ını açar, metin ve kim gönderdiği kayda geçer. */
+  const AGENT_TIME = new Intl.DateTimeFormat("tr-TR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  function orgAgent(manage) {
+    const box = el("div", { class: "org-branches org-agent" }, [el("p", { class: "muted small", text: "Vekil yükleniyor…" })]);
+    const reload = () => box.replaceWith(orgAgent(manage));
+    // Pencere dokunuşla hemen açılır (engellenmesin), adres cevap gelince verilir.
+    const viaWhatsApp = async (call, out, btn) => {
+      const w = window.open("about:blank", "_blank");
+      btn.disabled = true;
+      try {
+        const r = await call();
+        if (r.wa_url) { if (w) w.location = r.wa_url; else location.href = r.wa_url; } else if (w) w.close();
+        return r;
+      } catch (e) { if (w) w.close(); btn.disabled = false; out.replaceChildren(say(e.message, "err")); return null; }
+    };
+    const use = (it, action, text) => api("POST", `/v1/org/agent/drafts/${encodeURIComponent(it.draft_id)}`,
+      text === undefined ? { action } : { action, text });
+
+    const settings = (v, host) => {
+      const name = el("input", { type: "text", maxlength: "40", placeholder: "Vekilin adı", value: (v.agent && v.agent.name) || v.default_name });
+      const on = el("input", { type: "checkbox" });
+      on.checked = !v.agent || v.agent.active;
+      const boxes = (v.skills || []).map((s) => {
+        const c = el("input", { type: "checkbox", value: s.key });
+        c.checked = !!s.on;
+        return { s, c, row: el("label", { class: "check small agent-skill" }, [c, el("span", {}, [
+          el("b", { text: s.label }), el("span", { class: "muted", text: ` (${s.level})` }),
+          el("span", { class: "muted", text: " · " + (s.help || "") })])]) };
+      });
+      const out = el("div", {});
+      const go = el("button", { type: "button", class: "btn primary", text: v.agent ? "Yetkiyi kaydet" : "Vekili aç", onclick: async () => {
+        out.replaceChildren();
+        const skills = boxes.filter((b) => b.c.checked).map((b) => b.s.key);
+        if (!skills.length) return out.append(say("Vekile en az bir iş ver.", "err"));
+        go.disabled = true;
+        try { await api("PUT", "/v1/org/agent", { name: name.value.trim(), skills, active: on.checked }); reload(); }
+        catch (e) { go.disabled = false; out.append(say(e.message, "err")); }
+      } });
+      host.replaceChildren(
+        el("p", { class: "small", text: "Vekilin adı" }), name,
+        el("p", { class: "small", text: "Ne yapabilsin?" }), ...boxes.map((b) => b.row),
+        el("label", { class: "check small" }, [on, document.createTextNode(" Vekil açık (kapatınca taslak yazmaz, gelenleri toplamaz)")]),
+        el("p", { class: "muted small", text: "Vekil müşteriye kendisi yazmaz, randevu ya da siparişi kendisi onaylamaz; bunları her seferinde sen yaparsın. Para, hukuk ya da sağlık geçen kayıtlarda içerik yazmaz, sana bırakır. Her değişiklik yetki geçmişine yazılır." }),
+        el("div", { class: "actions" }, [go]), out);
+    };
+
+    const itemCard = (it) => {
+      const out = el("div", {});
+      const head = el("div", { class: "org-row" }, [el("div", {}, [
+        el("span", { class: "tag", text: it.kind_label }),
+        el("b", { text: " " + (it.summary || it.page || "") }),
+        el("span", { class: "muted small", text: [it.who && it.kind !== "interest" ? it.who : null, it.page,
+          AGENT_TIME.format(new Date(it.at))].filter(Boolean).map((x) => " · " + x).join("") })])]);
+      const parts = [head];
+      if (it.note) parts.push(el("p", { class: "small agent-note", text: "“" + it.note + "”" }));
+      if (it.risk) parts.push(el("p", { class: "small agent-risk", text: `Hassas konu: ${it.risk.label}. Vekil bu konuda bir şey söylemez; asıl cevabı sen ver.` }));
+      else if (it.suggest) parts.push(el("p", { class: "small agent-suggest" }, [el("b", { text: "Vekil: " }),
+        document.createTextNode(it.suggest.label + (it.suggest.reason ? ". " + it.suggest.reason : ""))]));
+      const draftText = it.texts.reply || it.texts.approve || "";
+      const ta = el("textarea", { rows: 4, maxlength: 600, "aria-label": "Mesaj taslağı" });
+      ta.value = it.texts.reply || "";
+      const by = it.by === "model" ? "Vekilin taslağı (yapay zekâyla yazıldı, sayılar sayfandan)" : "Vekilin taslağı";
+      if (it.kind === "interest") {
+        const send = el("button", { type: "button", class: "btn primary", text: "WhatsApp'tan gönder" });
+        send.onclick = async () => {
+          out.replaceChildren();
+          if (!ta.value.trim()) return out.append(say("Mesajı yaz.", "err"));
+          if (await viaWhatsApp(() => use(it, "send", ta.value.trim()), out, send)) reload();
+        };
+        const close = el("button", { type: "button", class: "chip esc", text: "Cevap gerekmez, kapat" });
+        close.onclick = async () => {
+          close.disabled = true;
+          try { await use(it, "dismiss"); reload(); } catch (e) { close.disabled = false; out.replaceChildren(say(e.message, "err")); }
+        };
+        if (!draftText) ta.placeholder = "Cevabını yaz";
+        parts.push(el("p", { class: "muted small", text: draftText ? by : "Cevap" }), ta,
+          el("div", { class: "actions" }, [send, close]));
+      } else {
+        const decide = (action) => {
+          const b = el("button", { type: "button", class: action === "approve" ? "btn primary" : "btn",
+            text: action === "approve" ? "Onayla" : "Reddet" });
+          b.onclick = async () => {
+            out.replaceChildren();
+            b.disabled = true;
+            let r;
+            try { r = await use(it, action); } catch (e) { b.disabled = false; out.append(say(e.message, "err")); return; }
+            // Karar verildi; müşteriye haber vermek ayrı ve isteğe bağlı bir dokunuş.
+            if (!r.wa_url) { reload(); return; }
+            const msg = el("textarea", { rows: 3, maxlength: 600, "aria-label": "Müşteriye mesaj" });
+            msg.value = r.text || "";
+            const tell = el("button", { type: "button", class: "btn primary", text: "WhatsApp'tan haber ver" });
+            tell.onclick = async () => { if (await viaWhatsApp(() => use(it, "send", msg.value.trim()), out, tell)) reload(); };
+            const skip = el("button", { type: "button", class: "chip esc", text: "Haber vermeden geç", onclick: reload });
+            card.replaceChildren(head, el("p", { class: "small", text: action === "approve" ? "Onaylandı." : "Reddedildi." }),
+              el("p", { class: "muted small", text: "Müşteriye haber ver (taslağı vekil yazdı, istersen değiştir):" }), msg,
+              el("div", { class: "actions" }, [tell, skip]), out);
+          };
+          return b;
+        };
+        if (draftText) parts.push(el("p", { class: "muted small", text: "Onaylarsan müşteriye gidecek taslak: “" + draftText + "”" }));
+        parts.push(el("div", { class: "actions" }, [decide("approve"), decide("decline")]));
+      }
+      const card = el("div", { class: "org-branch agent-item" }, [...parts, out]);
+      return card;
+    };
+
+    (async () => {
+      let v;
+      try { v = await api("GET", "/v1/org/agent"); } catch (e) { box.replaceChildren(say(e.message, "err")); return; }
+      const setBox = el("div", { class: "org-new", hidden: true });
+      if (!v.agent) {
+        const parts = [el("p", { class: "small", text: "AI vekili" }),
+          el("p", { class: "muted small", text: "Kurumun kendi yapay zekâ vekili: mesaj bırakanları, onay bekleyen randevu ve siparişleri toplar, ne yapılacağını önerir ve sayfandaki bilgiden cevap taslağı yazar. Müşteriye gönderen ve onaylayan her zaman sizsiniz." })];
+        if (v.manage) { parts.push(setBox); setBox.hidden = false; settings(v, setBox); }
+        box.replaceChildren(...parts);
+        return;
+      }
+      const ag = v.agent;
+      const head = el("div", { class: "org-row" }, [el("div", {}, [el("b", { text: ag.name }),
+        el("span", { class: "tag" + (ag.active ? " shared" : ""), text: ag.active ? "Yapay zekâ vekili · açık" : "Yapay zekâ vekili · kapalı" })]),
+        v.manage ? el("button", { type: "button", class: "chip", text: "Yetki", onclick: () => {
+          setBox.hidden = !setBox.hidden; if (!setBox.hidden) settings(v, setBox); } }) : null].filter(Boolean));
+      const listBox = el("div", {}, [el("p", { class: "muted small", text: "Gelenler yükleniyor…" })]);
+      const log = (v.log || []).slice(0, 8).map((x) => el("li", { class: "small", text:
+        `${AGENT_TIME.format(new Date(x.at))} · ${x.by} · ${x.kind_label}: ${x.action_label}${x.edited ? " (taslağı değiştirerek)" : ""}` }));
+      const hist = (v.history || []).map((h) => el("li", { class: "small", text:
+        `${AGENT_TIME.format(new Date(h.at))} · ${h.by} · ${h.active ? "açık" : "kapalı"}: ${h.skills.join(", ")}` }));
+      const more = el("details", { class: "small" }, [el("summary", { text: "Kim ne yaptı" }),
+        log.length ? el("ul", {}, log) : el("p", { class: "muted small", text: "Henüz bir şey yapılmadı." }),
+        el("p", { class: "muted small", text: "Yetki geçmişi" }), el("ul", {}, hist)]);
+      box.replaceChildren(el("p", { class: "small", text: "AI vekili" }), head, setBox, listBox, more);
+      let inb;
+      try { inb = await api("GET", "/v1/org/agent/inbox"); } catch (e) { listBox.replaceChildren(say(e.message, "err")); return; }
+      const items = inb.items || [];
+      listBox.replaceChildren(...(items.length ? [el("p", { class: "small", text: `Gelenler (${items.length})` }), ...items.map(itemCard)]
+        : [el("p", { class: "muted small", text: ag.active ? "Bekleyen bir şey yok. Mesaj bırakan, randevu ya da sipariş isteyen olunca burada vekilin önerisiyle görünür." : "Vekil kapalı." })]));
+    })();
     return box;
   }
 
