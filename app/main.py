@@ -57,6 +57,9 @@ async def _catalog_loop() -> None:
 async def lifespan(_: FastAPI):
     get_provider()  # baslangicta hangi saglayicinin calistigini gunluge yazar
     await open_pool()
+    from app.config import get_settings
+    _log.info("hiz siniri sayaci: %s%s", get_settings().rate_backend,
+              "" if get_settings().rate_backend == "db" else " (yalniz tek isci icin; cok iscide N3_RATE_BACKEND=db)")
     await _load_catalog()
     task = asyncio.create_task(_catalog_loop())
     yield

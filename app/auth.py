@@ -89,7 +89,7 @@ async def two_factor_for(phone_hex: str) -> bool:
 
 async def login(guest_owner: UUID, raw_phone: str, password: str, remember: bool, ip: str) -> dict:
     """{status: 'ok', token} ya da iki asamada {status: 'code', masked, ...} (kod bu tarayiciya baglidir)."""
-    ratelimit.check("login_ip", ip, 10)
+    await ratelimit.check("login_ip", ip, 10)
     wrong = AuthError("Numara ya da şifre yanlış.", 401)
     try:
         e164 = normalize_tr_mobile(raw_phone)

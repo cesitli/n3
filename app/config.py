@@ -1,5 +1,6 @@
 """Uygulama ayarlari (ortam degiskenleri, N3_ onekiyle)."""
 from functools import lru_cache
+from typing import Literal
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -62,7 +63,9 @@ class Settings(BaseSettings):
     # Arka plan cagrilari icin amac basina ayri 24 saatlik tavan; dolunca kural tabanli yol kullanilir.
     background_daily_llm_calls: int = 150
 
-    # Hiz siniri (surec ici; cok surecli kurulumda paylasimli sinirlayici gerekir)
+    # Hiz siniri. memory: surec ici (tek isci). db: sayac PostgreSQL'de (053), birden cok isci/sunucu icin ZORUNLU;
+    # yoksa her isci kendi sayacini tutar ve sinirlar isci sayisi kadar gevser.
+    rate_backend: Literal["memory", "db"] = "memory"
     rate_guest_per_min: int = 5
     rate_link_per_min: int = 20
     rate_chat_per_min: int = 20
@@ -78,6 +81,7 @@ class Settings(BaseSettings):
     otp_max_attempts: int = 5                 # bir koda en cok kac deneme
     rate_otp_per_min: int = 3                 # IP basina dakikada kod istegi
     rate_otp_phone_per_hour: int = 3          # numara basina saatte kod (SMS pompalamaya karsi)
+    sms_daily_max: int = 10000                # tum platformda 24 saatte en cok kac kod SMS'i (masraf tavani; 0 = sinirsiz)
     verified_session_days: int = 180          # dogrulanmis oturumun omru
     netgsm_base_url: str = "https://api.netgsm.com.tr"
     netgsm_usercode: str = ""
