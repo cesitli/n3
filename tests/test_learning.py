@@ -38,6 +38,7 @@ async def test_rule_layer_baseline():
     ex = load()
     r = evaluate.score(ex, await evaluate.run(RuleLayer(), ex))
     assert r["sensitive"]["recall"] == 1.0 and r["sensitive"]["missed"] == []   # hassas mesaj modele kacmaz
+    assert r["sensitive"]["false"] == []                                          # is alani hassas sayilmaz
     assert r["kind"]["accuracy_answered"] >= 0.8 and r["type"]["accuracy_answered"] >= 0.85
     assert "Katman" in evaluate.summary({**r, "layer": "kural", "tier": 0, "set": "x", "set_digest": "y"})
 

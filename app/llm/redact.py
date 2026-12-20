@@ -17,9 +17,10 @@ def redact(text: str) -> str:
 
 
 # Ozel nitelikli veri isareti (Anayasa 8.1-8.2). Kaba bir ilk suzgectir, tam degildir:
-# eslesirse metin dis modele GONDERILMEZ, yedek kartla devam edilir.
+# eslesirse metin dis modele GONDERILMEZ, yedek kartla devam edilir. "ilaçlama" (bocek ilaclama) bir is alanidir,
+# ilac degildir; "ilaçları" yine hassastir.
 _SENSITIVE = re.compile(
-    r"\b(sağlık|saglik|hastal|teşhis|teshis|ilaç|ilac|tedavi|ameliyat|psikolo|psikiyat|engelli"
+    r"\b(sağlık|saglik|hastal|teşhis|teshis|ilaç(?!lam|lat|lan)|ilac(?!lam|lat|lan)|tedavi|ameliyat|psikolo|psikiyat|engelli"
     r"|hamile|gebelik|hiv|kanser|siyasi|parti üye|sendika|dini inan|mezhep|cinsel|sabıka|sabika)",
     re.IGNORECASE,
 )
