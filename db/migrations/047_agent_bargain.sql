@@ -1,0 +1,22 @@
+-- =============================================================================
+-- 047 — Vekilin pazarlık sınırı (tüzel kişilik 6. aşamanın devamı).
+--
+-- Kurum, vekilin yetki belgesine her kalem için "en düşük fiyatım"ı yazar (floors: [{listing, item, min_try}]).
+-- Pazarlık isteyen mesajda (ifadeler sözlükte: `agent_signal` 'bargain', tohum db/seed/agent_skills.json) vekil,
+-- "Pazarlıkta karşı teklif yazar" işi açıksa, çekirdek kuralıyla cevap taslağı yazar (app/orgs/agent.py):
+--   * müşterinin söylediği fiyat sınırın üstündeyse o fiyatı kabul eden taslak,
+--   * değilse liste fiyatı ile sınırın ortası (10 TL'ye aşağı yuvarlanmış, sınırdan aşağı değil) karşı teklif,
+--   * sınır liste fiyatına eşitse "bu hizmette indirim yapamıyoruz".
+-- Fiyatı model yazmaz (Anayasa 17.1): sayılar kurumun kendi beyanı ve müşterinin notundandır; pazarlık taslağı
+-- modelle yazılamaz ve teklifin sınırın altında olmadığını çekirdek ayrıca denetler (core.agent_draft_put).
+-- Sınır tanımlı değilse ya da iş kapalıysa vekil "mesajınızı aldık" der ve işi üyeye bırakır. Gönderen yine
+-- üyedir (L3). Sınır yalnız kurum üyelerine görünür.
+--
+-- Değişiklik 046'dadır (tekrar çalıştırılabilir); bu dosya onu yeniden çalıştırır. Yeni kurulumda 046 zaten bu
+-- hâliyle çalışır; 047 yalnız 046'yı önceki hâliyle kurmuş veritabanını günceller.
+--
+-- Çalıştırma (depo klasöründen, 046'dan sonra; tekrar çalıştırılabilir):
+--   sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/047_agent_bargain.sql
+-- =============================================================================
+\set ON_ERROR_STOP on
+\ir 046_org_agent.sql

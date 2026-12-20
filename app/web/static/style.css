@@ -960,4 +960,9 @@ body.panel-only .panel-ask + .panel { padding-top: 12px; }
 .agent-suggest b { font-weight: 600; }
 .agent-skill { align-items: flex-start; }
 .agent-skill input { margin-top: 3px; }
+.agent-floors { margin: 6px 0 6px 24px; padding-left: 8px; border-left: 2px solid var(--line, #ddd); }
+.agent-floor { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 4px 0; flex-wrap: wrap; }
+.agent-floor-in { display: inline-flex; align-items: center; white-space: nowrap; }
+.agent-floor-in input { width: 7.5em; text-align: right; }
+.agent-bargain { margin: 4px 0; }
 .org-agent details ul { padding-left: 18px; margin: 4px 0; }

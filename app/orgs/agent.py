@@ -47,10 +47,19 @@ SUGGEST_LABELS = {"approve": "Onaylamanı öneririm", "decline": "Reddetmeni ön
                   "look": "Buna sen bak"}
 
 
+class FloorIn(BaseModel):
+    """Pazarlik siniri: kurumun sayfasindaki bir kalem icin verebilecegi en dusuk fiyat (kurumun beyani)."""
+    listing_id: UUID
+    item: Annotated[str, Field(min_length=1, max_length=80)]
+    min_try: Annotated[int, Field(ge=0, le=1_000_000)]
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
 class AgentIn(BaseModel):
     name: Annotated[str, Field(min_length=2, max_length=40)]
     skills: Annotated[list[Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{1,39}$")]], Field(max_length=20)]
     active: bool = True
+    floors: Annotated[list[FloorIn], Field(max_length=200)] = []
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     @field_validator("name")
@@ -78,6 +87,8 @@ MESSAGES = {
     "taslak bulunamadi": ("Taslak bulunamadı.", 404),
     "bu taslak zaten kullanildi": ("Bu kayıt zaten yanıtlandı.", 409),
     "mesaj 1-600 karakter olmali": ("Mesaj 1 ile 600 karakter arasında olmalı.", 422),
+    "pazarlik siniri gecersiz": ("Pazarlık sınırı geçersiz.", 422),
+    "pazarlik teklifi sinirin altinda": ("Vekil en düşük fiyatın altına inemez.", 403),
 }
 
 
@@ -102,13 +113,31 @@ def _who(name: str | None) -> str:
     return name or "Bir üye"
 
 
-async def view(conn: AsyncConnection, *, org_name: str) -> dict:
+async def _priced(conn: AsyncConnection, owner_id: UUID) -> list[dict]:
+    """Kurumun sayfalarindaki fiyatli kalemler (pazarlik siniri yalniz bunlara yazilir)."""
+    from app.assistant.actions import owner_pages
+
+    out = []
+    for p in await owner_pages(conn, owner_id):
+        if not p.listing_id:
+            continue
+        for it in page_facts(p.cfg, None)["items"]:
+            if it.get("price_try") is not None:
+                out.append({"listing_id": str(p.listing_id), "page": p.name, "item": it["name"], "price_try": it["price_try"]})
+    return out
+
+
+async def view(conn: AsyncConnection, owner_id: UUID, *, org_name: str) -> dict:
     v = (await _call(conn, "SELECT core.agent_view() AS v"))[0]["v"]
     sk = await skills(conn)
     labels = {s["key"]: s["label"] for s in sk}
     ag = v.get("agent")
     on = set(ag["skills"]) if ag else {s["key"] for s in sk if s["default"]}
+    floors = {(f["listing"], f["item"]): f["min_try"] for f in (ag or {}).get("floors") or []}
+    if ag:
+        ag = {k: v for k, v in ag.items() if k != "floors"}
     return {
+        "items": [{**i, "min_try": floors.get((i["listing_id"], i["item"]))} for i in await _priced(conn, owner_id)][:200],
         "agent": ag,
         "default_name": f"{org_name} asistanı"[:40],
         "skills": [{**s, "on": s["key"] in on} for s in sk],
@@ -121,14 +150,74 @@ async def view(conn: AsyncConnection, *, org_name: str) -> dict:
     }
 
 
-async def save(conn: AsyncConnection, body: AgentIn) -> dict:
-    rows = await _call(conn, "SELECT core.agent_save(%s, %s, %s) AS id", (body.name, body.skills, body.active))
+async def save(conn: AsyncConnection, owner_id: UUID, body: AgentIn) -> dict:
+    """Sinir yalniz kurumun sayfasindaki fiyatli kaleme ve liste fiyatindan yuksek olmamak uzere yazilir."""
+    priced = {(i["listing_id"], i["item"]): i["price_try"] for i in await _priced(conn, owner_id)}
+    floors = []
+    for f in body.floors:
+        price = priced.get((str(f.listing_id), f.item))
+        if price is None:
+            raise FlowError(f"“{f.item}” sayfanda fiyatlı bir kalem değil.", 422)
+        if f.min_try > price:
+            raise FlowError(f"“{f.item}” için en düşük fiyat liste fiyatından ({tl(price)}) yüksek olamaz.", 422)
+        floors.append({"listing": str(f.listing_id), "item": f.item, "min_try": f.min_try})
+    rows = await _call(conn, "SELECT core.agent_save(%s, %s, %s, %s) AS id",
+                       (body.name, body.skills, body.active, Jsonb(floors)))
     return {"ok": True, "id": str(rows[0]["id"])}
 
 
 # ---------------------------------------------------------------------------
 # Kural katmani: hassas konu, sayfa bilgisi, taslak metinleri
 # ---------------------------------------------------------------------------
+def signal_of(text: str, signals: dict, key: str) -> bool:
+    """Notta sozlukteki isaret ifadelerinden biri (ör. pazarlik: "son fiyat", "indirim", "kaca olur") var mi."""
+    t = " " + fold(text) + " "
+    return any(" " + fold(w) in t for w in (signals.get(key) or {}).get("words") or [])
+
+
+_NUM = re.compile(r"(\d{1,3}(?:\.\d{3})+|\d+)(?:\s*(bin)\b)?", re.IGNORECASE)
+
+
+def customer_price(note: str, list_price: int) -> int | None:
+    """Musterinin notunda gecen tek fiyat ("350 olur mu", "1.200 TL", "2 bin"). Birden cok aday varsa ya da makul
+    aralikta degilse (liste fiyatinin %20'si ile 1,5 kati) None: tahmin edilmez."""
+    found = set()
+    for m in _NUM.finditer(note or ""):
+        n = int(m.group(1).replace(".", ""))
+        if m.group(2):
+            n *= 1000
+        if list_price * 0.2 <= n <= list_price * 1.5:
+            found.add(n)
+    return found.pop() if len(found) == 1 else None
+
+
+def bargain_offer(list_price: int, floor: int, asked: int | None) -> tuple[str, int]:
+    """Cekirdek kurali (model degil): ("accept", musterinin fiyati, listeyi asmaz) | ("counter", karsi teklif) | ("hold", liste).
+    Karsi teklif liste ile sinirin ortasi, 10 TL'ye asagi yuvarlanir, sinirin altina inmez."""
+    if floor >= list_price:
+        return "hold", list_price
+    if asked is not None and asked >= list_price:
+        return "accept", list_price       # listeden fazlasini almayiz
+    if asked is not None and asked >= floor:
+        return "accept", asked
+    mid = (list_price + floor) // 2 // 10 * 10
+    return "counter", max(floor, mid)
+
+
+def bargain_texts(facts: dict, item: str, list_price: int, kind: str, offer: int) -> dict:
+    name = facts.get("name") or ""
+    hi = f"Merhaba, {name} olarak mesajınız için teşekkürler." if name else "Merhaba, mesajınız için teşekkürler."
+    if kind == "accept":
+        body = f"{item} için {tl(offer)} olur."
+    elif kind == "counter":
+        body = f"{item} için liste fiyatımız {tl(list_price)}. Sizin için {tl(offer)} yapabiliriz."
+    else:
+        body = f"{item} için fiyatımız {tl(list_price)}; bu hizmette indirim yapamıyoruz."
+    cta = (f" Uygun saati sayfamızdan seçebilirsiniz: {facts['url']}" if facts.get("booking") and facts.get("url")
+           else " Uygunsa size zaman ayarlayalım.")
+    return {"reply": f"{hi} {body}{cta}"}
+
+
 def risk_of(text: str, risks: dict) -> dict | None:
     """Notta para/hukuk/saglik kelimesi (sozlukten) ya da ozel nitelikli veri geciyorsa ilk eslesen."""
     from app.llm.redact import has_sensitive
@@ -178,14 +267,15 @@ def page_facts(cfg: dict, url: str | None) -> dict:
 
 
 def match_item(facts: dict, note: str) -> dict | None:
-    """Notta adi gecen sunulan (en uzun ad once): "sac kesimi fiyati" -> Sac kesimi."""
+    """Notta adi gecen sunulan (en uzun ad once): "sac kesimi fiyati", "sac kesiminde" -> Sac kesimi."""
     t = " " + fold(note) + " "
     best, score = None, 0
     for it in facts.get("items") or []:
         base, _, var = it["name"].partition(" · ")
         b, v = fold(base), fold(var)
-        if not b or " " + b + " " not in t or (v and " " + v + " " not in t):
-            continue          # secenek ancak notta adi geciyorsa (ör. "koltuk yikama tekli")
+        # kelime basindan (Turkce ek alabilir: "sac kesiminde"); secenek ancak notta adi geciyorsa ("koltuk yikama tekli")
+        if not b or " " + b not in t or (v and " " + v not in t):
+            continue
         if len(b) + len(v) > score:
             best, score = it, len(b) + len(v)
     return best
@@ -401,19 +491,41 @@ async def _draft(conn: AsyncConnection, owner_id: UUID, st: dict, it: dict, fact
     skills_on = set(st["skills"] or [])
     risk = risk_of(it["note"], st["risks"] or {})
     payload: dict = {"title": it["title"][:120]}
+    row = it.get("row")
+    # Pazarlik (yalniz mesaj birakmada): sinir tanimliysa cekirdek kuraliyla teklif; degilse isi uyeye birak.
+    bargain = None
+    m = match_item(facts, it["note"]) if it["kind"] == "interest" and not risk else None
+    asked = customer_price(it["note"], m["price_try"]) if m and m.get("price_try") is not None else None
+    # Isaret: sozlukteki pazarlik ifadesi ya da listenin altinda bir fiyat soylemesi ("sac kesimi 400 olur mu")
+    if it["kind"] == "interest" and not risk and (signal_of(it["note"], st.get("signals") or {}, "bargain")
+                                                  or (asked is not None and asked < m["price_try"])):
+        floors = {(f["listing"], f["item"]): f["min_try"] for f in st.get("floors") or []}
+        floor = floors.get((it.get("listing_id"), m["name"])) if m else None
+        if "pazarlik" in skills_on and m and m.get("price_try") is not None and floor is not None:
+            kind, offer = bargain_offer(m["price_try"], floor, asked)
+            bargain = {"listing": it["listing_id"], "item": m["name"], "list": m["price_try"], "floor": floor,
+                       "asked": asked, "kind": kind, "offer": offer}
+            payload["bargain"] = bargain
+        else:
+            sig = (st.get("signals") or {}).get("bargain") or {}
+            risk = {"key": "bargain", "label": sig.get("label") or "Pazarlık"}
     if risk:
         payload["risk"] = risk["key"]
-    row = it.get("row")
     if "karar_onerisi" in skills_on:
         full = False
         if it["kind"] == "booking" and not risk:
             full = await _booking_full(conn, row, int(facts.get("capacity") or 1))
         s, why = _suggest(it["kind"], risk, full)
+        if bargain:
+            why = {"accept": f"Müşterinin dediği {tl(bargain['asked'] or 0)} en düşük fiyatının ({tl(bargain['floor'])}) üstünde.",
+                   "counter": f"Pazarlık istiyor; karşı teklif {tl(bargain['offer'])} (liste {tl(bargain['list'])}, en düşük {tl(bargain['floor'])}).",
+                   "hold": "Pazarlık istiyor; bu kalemde indirim sınırı yok."}[bargain["kind"]]
         payload.update({"suggest": s, "reason": why})
     if "taslak" in skills_on:
         if it["kind"] == "interest":
-            texts = interest_texts(facts, it["note"], risk)
-            if st["model"] and not risk and model_budget[0] > 0 and it["note"].strip():
+            texts = (bargain_texts(facts, bargain["item"], bargain["list"], bargain["kind"], bargain["offer"])
+                     if bargain else interest_texts(facts, it["note"], risk))
+            if st["model"] and not risk and not bargain and model_budget[0] > 0 and it["note"].strip():
                 model_budget[0] -= 1
                 m = await _model_reply(conn, owner_id, facts, it["note"])
                 if m:
@@ -480,8 +592,9 @@ async def inbox(conn: AsyncConnection, owner_id: UUID) -> dict:
             "kind": it["kind"], "kind_label": KIND_LABELS[kind], "id": it["id"], "draft_id": str(d["draft_id"]),
             "page": it["title"], "summary": _summary(it), "who": it.get("who"), "note": it["note"],
             "phone": it.get("phone"), "at": it["at"].isoformat(),
-            "risk": ({"key": p["risk"], "label": ((st["risks"] or {}).get(p["risk"]) or {}).get("label") or p["risk"]}
-                     if p.get("risk") else None),
+            "risk": ({"key": p["risk"], "label": (((st["risks"] or {}) | (st.get("signals") or {})).get(p["risk"]) or {}).get("label")
+                      or p["risk"]} if p.get("risk") else None),
+            "bargain": p.get("bargain"),
             "suggest": ({"action": p["suggest"], "label": SUGGEST_LABELS.get(p["suggest"], ""), "reason": p.get("reason")}
                         if p.get("suggest") else None),
             "texts": texts, "by": p.get("by") or "rules",

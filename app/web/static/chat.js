@@ -3307,20 +3307,45 @@
           el("b", { text: s.label }), el("span", { class: "muted", text: ` (${s.level})` }),
           el("span", { class: "muted", text: " · " + (s.help || "") })])]) };
       });
+      // Pazarlık sınırı: fiyatlı her kalem için "en düşük fiyatım". Vekil bunun altına inen teklif yazamaz (çekirdek reddeder).
+      const floorRows = (v.items || []).map((i) => {
+        const inp = el("input", { type: "text", inputmode: "numeric", maxlength: "9", placeholder: "boş: indirim yok",
+          "aria-label": `${i.item} en düşük fiyat`, value: i.min_try != null ? String(i.min_try) : "" });
+        return { i, inp, row: el("label", { class: "small agent-floor" }, [
+          el("span", {}, [el("b", { text: i.item }), el("span", { class: "muted", text: ` · ${i.page} · liste ${i.price_try} TL` })]),
+          el("span", { class: "agent-floor-in" }, [inp, el("span", { class: "muted", text: " TL" })])]) };
+      });
+      const floorBox = el("div", { class: "agent-floors" }, [
+        el("p", { class: "small", text: "Pazarlıkta en düşük fiyatların" }),
+        el("p", { class: "muted small", text: "Müşteri indirim isterse vekil liste fiyatı ile bu sınır arasında bir karşı teklif yazar; sınırın altına inemez. Boş bıraktığın kalemde pazarlığı sana bırakır. Gönderen yine sensin." }),
+        ...(floorRows.length ? floorRows.map((f) => f.row) : [el("p", { class: "muted small", text: "Sayfalarında fiyatı yazılı bir kalem yok." })])]);
+      const pz = boxes.find((b) => b.s.key === "pazarlik");
+      const syncFloors = () => { floorBox.hidden = !(pz && pz.c.checked); };
+      if (pz) pz.c.addEventListener("change", syncFloors);
+      syncFloors();
       const out = el("div", {});
       const go = el("button", { type: "button", class: "btn primary", text: v.agent ? "Yetkiyi kaydet" : "Vekili aç", onclick: async () => {
         out.replaceChildren();
         const skills = boxes.filter((b) => b.c.checked).map((b) => b.s.key);
         if (!skills.length) return out.append(say("Vekile en az bir iş ver.", "err"));
         go.disabled = true;
-        try { await api("PUT", "/v1/org/agent", { name: name.value.trim(), skills, active: on.checked }); reload(); }
+        const floors = [];
+        for (const f of floorRows) {
+          const raw = f.inp.value.trim();
+          if (!raw) continue;
+          const n = Number(raw.replace(/\./g, ""));
+          if (!Number.isInteger(n) || n < 0) { go.disabled = false; return out.append(say(`“${f.i.item}” için en düşük fiyatı TL olarak tam sayı yaz.`, "err")); }
+          if (n > f.i.price_try) { go.disabled = false; return out.append(say(`“${f.i.item}” için en düşük fiyat liste fiyatından (${f.i.price_try} TL) yüksek olamaz.`, "err")); }
+          floors.push({ listing_id: f.i.listing_id, item: f.i.item, min_try: n });
+        }
+        try { await api("PUT", "/v1/org/agent", { name: name.value.trim(), skills, active: on.checked, floors }); reload(); }
         catch (e) { go.disabled = false; out.append(say(e.message, "err")); }
       } });
       host.replaceChildren(
         el("p", { class: "small", text: "Vekilin adı" }), name,
-        el("p", { class: "small", text: "Ne yapabilsin?" }), ...boxes.map((b) => b.row),
+        el("p", { class: "small", text: "Ne yapabilsin?" }), ...boxes.map((b) => b.row), floorBox,
         el("label", { class: "check small" }, [on, document.createTextNode(" Vekil açık (kapatınca taslak yazmaz, gelenleri toplamaz)")]),
-        el("p", { class: "muted small", text: "Vekil müşteriye kendisi yazmaz, randevu ya da siparişi kendisi onaylamaz; bunları her seferinde sen yaparsın. Para, hukuk ya da sağlık geçen kayıtlarda içerik yazmaz, sana bırakır. Her değişiklik yetki geçmişine yazılır." }),
+        el("p", { class: "muted small", text: "Vekil müşteriye kendisi yazmaz, randevu ya da siparişi kendisi onaylamaz; bunları her seferinde sen yaparsın. Para, hukuk ya da sağlık geçen kayıtlarda içerik yazmaz, sana bırakır; pazarlıkta yalnız senin koyduğun sınır içinde teklif yazar. Her değişiklik yetki geçmişine yazılır." }),
         el("div", { class: "actions" }, [go]), out);
     };
 
@@ -3333,9 +3358,18 @@
           AGENT_TIME.format(new Date(it.at))].filter(Boolean).map((x) => " · " + x).join("") })])]);
       const parts = [head];
       if (it.note) parts.push(el("p", { class: "small agent-note", text: "“" + it.note + "”" }));
-      if (it.risk) parts.push(el("p", { class: "small agent-risk", text: `Hassas konu: ${it.risk.label}. Vekil bu konuda bir şey söylemez; asıl cevabı sen ver.` }));
+      if (it.risk && it.risk.key === "bargain") parts.push(el("p", { class: "small agent-risk", text: "Pazarlık istiyor. Bu kalem için en düşük fiyat koymadığın (ya da vekile pazarlık yetkisi vermediğin) için fiyat söylemez; cevabı sen ver." }));
+      else if (it.risk) parts.push(el("p", { class: "small agent-risk", text: `Hassas konu: ${it.risk.label}. Vekil bu konuda bir şey söylemez; asıl cevabı sen ver.` }));
       else if (it.suggest) parts.push(el("p", { class: "small agent-suggest" }, [el("b", { text: "Vekil: " }),
         document.createTextNode(it.suggest.label + (it.suggest.reason ? ". " + it.suggest.reason : ""))]));
+      if (it.bargain) {
+        const b = it.bargain;
+        parts.push(el("ul", { class: "summary agent-bargain" }, [
+          ["Liste fiyatı", `${b.list} TL`], ["En düşük fiyatın", `${b.floor} TL`],
+          ["Müşterinin dediği", b.asked != null ? `${b.asked} TL` : "fiyat söylemedi"],
+          ["Vekilin teklifi", `${b.offer} TL` + ({ accept: " (kabul)", counter: " (karşı teklif)", hold: " (indirim yok)" }[b.kind] || "")],
+        ].map(([k, x]) => el("li", {}, [el("span", { class: "k", text: k }), el("span", { class: "v", text: x })]))));
+      }
       const draftText = it.texts.reply || it.texts.approve || "";
       const ta = el("textarea", { rows: 4, maxlength: 600, "aria-label": "Mesaj taslağı" });
       ta.value = it.texts.reply || "";
