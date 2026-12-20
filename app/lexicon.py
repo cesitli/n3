@@ -28,9 +28,33 @@ def _words(v, where: str) -> tuple[str, ...]:
     return out
 
 
-def words_rx(words: tuple[str, ...]) -> re.Pattern:
-    """Kelime basindan, buyuk/kucuk harf duyarsiz kok eslesmesi: "diş" -> "dişçi", "Dişleri"."""
-    return re.compile(r"\b(" + "|".join(re.escape(w) for w in words) + ")", re.IGNORECASE)
+def lower_tr(text: str) -> str:
+    """Turkce kucuk harf: I -> ı, İ -> i. (Python'un IGNORECASE'i ı ile i'yi ayni sayar: "dış" "diş" olurdu.)"""
+    return (text or "").replace("I", "ı").replace("İ", "i").lower()
+
+
+@dataclass(frozen=True)
+class Words:
+    """Kelime basindan kok eslesmesi, Turkce buyuk/kucuk harfle: "diş" -> "dişçi", "Dişleri"; "dış" degil.
+    skip: kokle baslayan ama baska anlama gelen sozcukler ("ilaçlama" ilac degil, "dişli" dis degil); eslesme
+    ayni yerde bir skip koku de basliyorsa sayilmaz."""
+    rx: re.Pattern
+    skip: re.Pattern | None = None
+
+    def search(self, text: str) -> str | None:
+        t = lower_tr(text)
+        for m in self.rx.finditer(t):
+            if not (self.skip and self.skip.match(t, m.start())):
+                return m.group(1)
+        return None
+
+
+def _alt(words: tuple[str, ...]) -> str:
+    return "|".join(re.escape(lower_tr(w)) for w in sorted(words, key=len, reverse=True))
+
+
+def words_rx(words: tuple[str, ...], skip: tuple[str, ...] = ()) -> Words:
+    return Words(re.compile(r"\b(" + _alt(words) + ")"), re.compile(r"(?:" + _alt(skip) + ")") if skip else None)
 
 
 def _load(name: str) -> dict:
@@ -46,7 +70,7 @@ def _load(name: str) -> dict:
 @dataclass(frozen=True)
 class Sensitive:
     category: str
-    rx: re.Pattern
+    rx: Words
     role: str | None = None   # model yokken onerilen rol adi
 
 
@@ -80,7 +104,7 @@ def _card(c: dict, shared: dict, where: str) -> dict:
 class LocalCards:
     reply: str
     sensitive: tuple[Sensitive, ...]
-    cards: tuple[tuple[re.Pattern, dict], ...]
+    cards: tuple[tuple[Words, dict], ...]
     fallback: dict
 
 
@@ -92,7 +116,8 @@ def load_local(name: str = "local_cards.json") -> LocalCards:
         cat = str(s.get("category") or "")
         if not re.fullmatch(r"[a-z][a-z_]{1,29}", cat):
             raise ValueError(f"{name}: sensitive[{i}] kategori adi gecersiz")
-        sens.append(Sensitive(cat, words_rx(_words(s.get("words"), f"{name}: {cat}")), s.get("role") or None))
+        skip = _words(s["skip"], f"{name}: {cat} skip") if s.get("skip") else ()
+        sens.append(Sensitive(cat, words_rx(_words(s.get("words"), f"{name}: {cat}"), skip), s.get("role") or None))
     if not sens:
         raise ValueError(f"{name}: hassas konu listesi bos olamaz")
     cards = tuple((words_rx(_words(c.get("words"), f"{name}: cards[{i}]")), _card(c, shared, f"{name}: cards[{i}]"))
@@ -109,12 +134,8 @@ class ChatHints:
     guess: tuple[tuple[str, tuple[str, ...]], ...]   # (yedek kart kategorisi, kucuk harfli kokler), sirayla
     guess_catalog: str | None                        # katalog turu bulunursa bu kategori
     business_role: str
-    business_rx: re.Pattern
+    business_rx: Words
     starters: tuple[str, ...]
-
-
-def lower_tr(text: str) -> str:
-    return (text or "").replace("I", "ı").replace("İ", "i").lower()
 
 
 def load_hints(name: str = "chat_hints.json") -> ChatHints:

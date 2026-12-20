@@ -47,6 +47,12 @@ def test_sensitive_and_roles_from_data():
     assert sensitive_category("Muhtar ile görüşmem lazım") == "council"
     assert sensitive_category("dernek toplantısı") == "association"
     assert sensitive_category("evimi boyatacağım") is None
+    # Is alanlari hassas degil; Turkce harf: dış (disari) diş degildir
+    for t in ("evde hamam böceği var ilaçlama", "bahçeyi ilaçlattım", "dış cephe mantolama", "DIŞ KAPI boyanacak",
+              "dişli kutusu arızalı"):
+        assert sensitive_category(t) is None, t
+    for t in ("babamın ilaçlarını getirecek biri", "İLAÇ lazım", "DİŞLERİM ağrıyor", "Dişçi arıyorum"):
+        assert sensitive_category(t) == "health", t
     assert rule_role("x", "council") == "Meclis üyeliği" and rule_role("x", "association") == "Dernek yönetimi"
     assert rule_role("kargo ve teslimat işleri") == "İşletme"
 

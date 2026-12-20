@@ -1,8 +1,9 @@
 {
- "_note": "Hassas konular (Anayasa 8.2, 16.1 katman 0). sensitive: parcada bu sozcuk kokleri gecerse metin modele gitmez, kaydedilmez, riza sorulur (app/agent/split.py); role model yokken onerilen rol adidir. cards: riza verilmis hassas iste modelsiz kurulan kart (app/agent/local_cards.py); ilk eslesen kart, yoksa fallback. Sozcukler kelime basindan, buyuk/kucuk harf duyarsiz aranir. Bilesenler: \"when\"/\"area\" ortak bilesen, {\"select\": id, ...} tek secim kisaltmasi (allow_other acik), digerleri CardEnvelope bileseni olarak aynen.",
+ "_note": "Hassas konular (Anayasa 8.2, 16.1 katman 0). sensitive: parcada bu sozcuk kokleri gecerse metin modele gitmez, kaydedilmez, riza sorulur (app/agent/split.py); role model yokken onerilen rol adidir. cards: riza verilmis hassas iste modelsiz kurulan kart (app/agent/local_cards.py); ilk eslesen kart, yoksa fallback. Sozcukler kelime basindan, Turkce buyuk/kucuk harfle aranir (dış ile diş ayridir); skip: kokle baslayan ama hassas olmayan sozcukler (ilaçlama, dişli). Bilesenler: \"when\"/\"area\" ortak bilesen, {\"select\": id, ...} tek secim kisaltmasi (allow_other acik), digerleri CardEnvelope bileseni olarak aynen.",
  "reply": "Bu konuyu yapay zekâya göndermeden, birkaç seçenekle ilerliyoruz.",
  "sensitive": [
-  {"category": "health", "words": ["diş", "dişçi", "dişleri", "disci", "doktor", "hastane", "muayene", "tedavi", "ilaç", "ilac", "sağlık", "saglik", "hastal", "ameliyat", "psikolo", "terapi"]},
+  {"category": "health", "words": ["diş", "dişçi", "dişleri", "disci", "doktor", "hastane", "muayene", "tedavi", "ilaç", "ilac", "sağlık", "saglik", "hastal", "ameliyat", "psikolo", "terapi"],
+   "skip": ["ilaçlam", "ilaçlat", "ilaçlan", "ilaclam", "ilaclat", "ilaclan", "dişli", "disli"]},
   {"category": "council", "role": "Meclis üyeliği", "words": ["meclis", "muhtar", "parti üye", "milletvekil", "siyasi"]},
   {"category": "association", "role": "Dernek yönetimi", "words": ["dernek", "vakıf", "vakif", "sendika", "cemaat"]}
  ],
