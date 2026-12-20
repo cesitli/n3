@@ -46,6 +46,8 @@ Sohbet-öncelikli, dinamik, LLM destekli platform. PostgreSQL 18 + pgvector, Pyt
 - `db/migrations/050_seed_use.sql`: tohumların kullanımı. (1) Rolde "Belgelerim (MYK)": `/panelim` rol satırında kullanıcı rolüne sahip olduğu resmî belgeleri seçer (en çok 10; beyandır, belge numarası istenmez); öneriyi model değil kural çıkarır (`core.qualification_suggest`, rol adı ve meslek kolundan), tam liste sektör sektör (`GET/POST /v1/roles/{key}/qualifications`). Hassas role belge bağlanmaz; olay yazılır. (2) Ürün sınıfı: model yeni ürün türü kurarken ürünü GS1 ağacında bir sınıfa bağlar; adayları kural çıkarır (`core.product_class_suggest`, yalnız açık sınıflar), model yalnız bu adaylardan seçer, çekirdek denetler (`core.type_set_product_class`; yalnız modelin kurduğu, henüz sınıfsız tür). Sınıf kapı değil adrestir; sözlük açılmadıysa tür sınıfsız kurulur. 049'dan sonra; tekrar çalıştırılabilir. Test: `tests/test_role_qualification_db.py`, `tests/test_seeds_db.py`.
 - `db/migrations/051_schema_types.sql`: koddaki sektör listeleri sözlüğe (yol haritası 7. adım). İşletme sayfasının arama motoru tipi (schema.org: `HairSalon`, `Plumber` ...) artık `app/seo.py` içindeki tabloda değil, türün kaydında (`attributes.schema_org`); türde yoksa üst türünden, hiçbirinde yoksa `LocalBusiness`. `core.catalog_check` biçimi denetler; tohum değeri yalnız türde henüz yoksa eklenir. Veritabanı dışında iki sözlük dosyası (`app/lexicon.py` açılışta okur ve denetler, bozuksa uygulama açılmaz): `db/seed/local_cards.json` (özel nitelikli konu sözcükleri: sağlık, siyasi görev, dernek; model yokken önerilen rol adı; rızalı hassas işte modelsiz kurulan yerel kartlar) ve `db/seed/chat_hints.json` (model yokken yedek kartın ön seçimi için yalnız genel fiiller, işletme rolü ipucu, ana ekran örnek cümleleri). Sektör adları (boya, tesisat, nakliye ...) koddan çıktı: model yokken iş tahmini katalog türlerinin talep köklerini kullanır, yeni tür eklenince tahmin de onu tanır. 050'den sonra; tekrar çalıştırılabilir. Test: `tests/test_lexicon.py`.
 - `db/migrations/052_learning_split.sql`: yerel model (Bilge) 1. aşama, yeni sunucu gerektirmez (yol haritası 8. adım). 034'ün anonim örnekleri bir kez ve kalıcı olarak eğitim ya da değerlendirme kümesine ayrılır (`learning_samples.split`, örnek kimliğinden hesaplanır, yaklaşık %10 değerlendirme; Anayasa 16.3). `/yonetim` › Öğrenme veri seti: katalog ve denetim yöneticisi yalnız sayıları görür (örnek, küme, iş yolu, ay; metin yok; `core.admin_learning`). Uygulama tarafı `app/learning`: elle yazılmış, sürümlü altın küme `evals/niyet_v1.jsonl` (147 sentetik mesaj: iş yolu, katalog türü, hassas konu, vazgeçme/duygu etiketleri; kişisel veri yok) ve katman ölçümü `python -m app.learning.evaluate` (kural katmanı veritabanısız; `--layer model --database-url … --owner <hesap>` büyük modeli aynı istemle ölçer, her çağrı `llm_calls`'a `eval` amacıyla yazılır, hassas mesaj ve veri seti örneği yurt dışındaki modele gönderilmez). Kapsama, karar verdiğinde doğruluk, tür doğruluğu, hassas yakalama ve yanlış alarm ölçülür; yerel katman (gömme sınıflayıcı, küçük model) aynı arayüzle eklenir ve büyük modelin raporuyla karşılaştırılır (16.5). Dışa aktarım `sudo -u postgres python -m app.learning.export --database-url … --out /var/lib/n3/learning/<ay>`: sınıflama ve sohbet çiftleri, eğitim/değerlendirme ayrı dosyalarda (0600, depo dışında); aynı metin iki kümeye, altın kümedeki metin eğitime yazılmaz; yalnız sonuçla kapanan ya da soruları cevaplanan işin yolu etiket sayılır. 051'den sonra; tekrar çalıştırılabilir. Test: `tests/test_learning.py`, `tests/test_learning_db.py`.
+- `db/migrations/053_rate_limits.sql`: paylaşımlı hız sınırı. `N3_RATE_BACKEND=db` iken sayaç PostgreSQL'de tutulur (UNLOGGED tablo, kayan pencere, anahtar SHA-256 özeti; uygulama yalnız `core.rate_hit` çağırır); süreç içi sayaç ilk süzgeç olarak kalır. Birden çok uvicorn işçisi ya da sunucu çalıştırılacaksa zorunludur, yoksa OTP dahil bütün sınırlar işçi sayısı kadar gevşer. Platform geneli günlük SMS tavanı `N3_SMS_DAILY_MAX` (varsayılan 10000). 052'den sonra; tekrar çalıştırılabilir. Test: `tests/test_ratelimit_db.py`.
+- `db/migrations/054_similarity_indexes.sql`: benzerlik aramalarına trigram indeksi. Rızayla görünürlük önerileri (`match.suggestions`) aday kayıtları kısmi GIN indeksinden alır (eskiden her etkin kayıt taranıyordu: 400 bin kayıtta 974 ms → 15 ms); `core.reply_pool_match` `%` işleciyle var olan indeksi kullanır (200 bin çiftte 357 ms → 8 ms). Kayıt tablosu büyükse indeksi önce `CREATE INDEX CONCURRENTLY` ile kurun (dosyadaki not). 053'ten sonra; tekrar çalıştırılabilir.
 - `db/migrations/007_phone_verify.sql`: telefon doğrulaması (SMS kodu) ile numarayı hesaba bağlama. 001'i ister.
 - `db/migrations/008_merge_guest.sql`: kayıtlı numarayla başka cihazdan girilince misafir işlerini hesaba taşıma. 007'yi ister.
 - `db/places/load_overture.sql`: `python -m app.places.etl` çıktısını yükler (güncelle / arşivle)
@@ -59,7 +61,7 @@ Durum: şema PG18.7 + pgvector üzerinde 8/8 duman testi geçti. Dilim 1 API isk
 
 | Klasör | Ne yapar |
 |---|---|
-| `app/db` | Bağlantı havuzu. Her istek kendi işleminde `set_config('app.owner_id', ..., true)` yapar (RLS, PgBouncer uyumlu). |
+| `app/db` | Bağlantı havuzu. Her istek kendi işleminde `set_config('app.owner_id', ..., true)` yapar (RLS, PgBouncer uyumlu). Model çağrısı sırasında bağlantı havuza döner (`detached`); öncesinde `FOR UPDATE` ile kilitlenen iş satırı (`watch`) dönüşte yeniden kilitlenir, arada değiştiyse HTTP 409. |
 | `app/cards` | CardEnvelope + 15 bileşen şeması, doğrulama, yedek kart, cevap doğrulama, çekirdek kartları (onay, kişi seçimi, esnaf kartı, karşılaştırma). |
 | `app/llm` | Tek LLM katmanı. `fake` (internetsiz, kural tabanlı) ve `deepseek`. Her çağrı `llm_calls`'a yazılır; iletişim bilgisi maskelenir; özel nitelikli veri açık rıza olmadan kaydedilmez; rızalı veri modele yalnız `N3_LLM_TRANSFER_BASIS` aktarım dayanağı varsa gider (Anayasa 8.2). |
 | `app/tools` | Araç kaydı. Her aracın seviyesi (L0-L3) kodda sabit; L2+ telefon doğrulaması, L3 açık onay ister. Her çağrı `events`'e iz bırakır. |
@@ -129,6 +131,19 @@ nano .env     # N3_DATABASE_URL içindeki şifre, N3_HMAC_KEY vb.
 uvicorn app.main:app --host 127.0.0.1 --port 8000
 # Deneme: curl http://127.0.0.1:8000/health   ->  {"ok":true,"llm":"deepseek","version":"60eb962"}
 ```
+
+### Yük artınca: birden çok işçi
+
+Tek uvicorn işçisi yerelde yaklaşık 300 istek/sn veriyor. Daha fazlası için işçi sayısını artırın; önce paylaşımlı
+hız sınırını açın, yoksa OTP dahil bütün sınırlar işçi sayısı kadar gevşer:
+```bash
+sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/053_rate_limits.sql
+# .env:  N3_RATE_BACKEND=db   N3_DB_POOL_MAX=20
+uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 4    # proxy-headers varsayılan açık (127.0.0.1)
+```
+Her işçinin kendi havuzu vardır: işçi sayısı × `N3_DB_POOL_MAX`, PostgreSQL `max_connections` değerinin
+(ya da arada PgBouncer varsa onun havuzunun) altında kalmalı. Model çağrısı sırasında bağlantı havuza döndüğü için
+(`app/db/pool.py`, `detached`) işçi başına 10-20 bağlantı yeter.
 
 **Her `git pull` sonrası süreci yeniden başlatın** (`sudo systemctl restart n3`). Sayfa dosyaları (JS/CSS)
 diskten anında yenilenir ama Python uçları ancak yeniden başlatınca gelir; aksi halde yeni sayfa eski sunucuda
@@ -411,6 +426,8 @@ sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/049_seeds.sql         
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/050_seed_use.sql       # rolde belge, türde ürün sınıfı
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/051_schema_types.sql   # arama motoru tipi türün kaydında
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/052_learning_split.sql  # veri setinde eğitim/değerlendirme ayrımı
+sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/053_rate_limits.sql    # paylaşımlı hız sınırı
+sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/054_similarity_indexes.sql  # benzerlik aramalarına indeks
 N3_TEST_ADMIN_URL='postgresql://postgres@/n3_test?host=/var/run/postgresql&port=5436' pytest tests
 ```
 Not: uçtan uca test `postgres` kullanıcısıyla bağlanır; bu yüzden komutu `sudo -u postgres` ile ya da `postgres` rolüne şifre vererek çalıştırın.
@@ -442,7 +459,7 @@ aydınlatma metnini (`app/web/static/index.html`) de güncelleyin.
   ister. Randevu bildirimi
   (SMS/WhatsApp) yok: istekler işletmenin iş sayfasına ve Panelim'e düşer.
 - Yayındaki kayıtlar `/is/<id>` adresinde önizlenir ama `noindex` kalır: görünürlük şartları (g1) "platform kullanıcılarına" gösterim için onaylandı; Google'da listelenmek şartların güncellenmesini ister.
-- Hız sınırı süreç içi (tek işçi için). Çok işçide paylaşımlı sınırlayıcı gerekir.
+- Hız sınırı varsayılan olarak süreç içi (tek işçi için). Çok işçide `N3_RATE_BACKEND=db` (053) yapın.
 - Sohbet sayfasında fotoğraf yükleme yok (yükleme ucu yok). Konum: il → ilçe → mahalle listesi ve "Konumumu bul"
   (`app/places/data/tr_areas.json.gz`, Overture divisions / OpenStreetMap ODbL; yenilemek için `python -m app.places.areas_etl`).
 - Sonuç kaydı (030) talep sahibinin beyanıdır; karşı tarafın onayı (çift taraflı doğrulama, §7.10), reçeteye dönüşme (16.2) ve süresi dolan işte kendiliğinden "ne oldu?" sorusu henüz yok.
