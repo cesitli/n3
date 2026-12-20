@@ -204,7 +204,7 @@ async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
         out["profile"] = {"name": vals.get("name"), "email": vals.get("email"), "city": vals.get("city"),
                           "district": vals.get("district"), "addresses": len(vals.get("addresses") or []),
                           "billing": (vals.get("billing") or {}).get("type")}
-    # Hizmet kredisi (053): dogrulanmis kisi ve kurum hesabinda; kredisi yoksa yalniz "Kredi yukle" baglantisi
+    # Hizmet kredisi (055): dogrulanmis kisi ve kurum hesabinda; kredisi yoksa yalniz "Kredi yukle" baglantisi
     if verified or org:
         from app import credit
 

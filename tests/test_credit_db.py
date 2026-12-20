@@ -1,8 +1,8 @@
-"""Hizmet kredisi uctan uca (053 yuklu PostgreSQL). Ortam: tests/test_flow_db.py ile ayni.
+"""Hizmet kredisi uctan uca (055 yuklu PostgreSQL). Ortam: tests/test_flow_db.py ile ayni.
 
 Yukleme -> deneme odeme kurulusu -> imzali bildirim (n3_pay rolu) -> kredi; tekrar gelen bildirim; bozuk imza;
 kalici onay; karta iade; baskasinin odemesi gorunmez. Fiyat ve politika burada n3_admin ile dogrudan acilir
-(uygulamada iki finans yoneticisi acar; o kural 053_credit_test.sql'de sinanir).
+(uygulamada iki finans yoneticisi acar; o kural 055_credit_test.sql'de sinanir).
 """
 import re
 import secrets

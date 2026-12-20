@@ -1,4 +1,4 @@
-"""Hizmet kredisi (Anayasa 7; veritabani: 053_credit.sql; kural testi: db/tests/053_credit_test.sql).
+"""Hizmet kredisi (Anayasa 7; veritabani: 055_credit.sql; kural testi: db/tests/055_credit_test.sql).
 
 Kapali devre hizmet kredisi: 1 kredi = 1 TL (KDV dahil), kurus tam sayi. Kredi yalniz platformun kendi
 hizmetlerinde (ilan, sponsorlu yer, sonuc basina tanitim, eslesme ucreti) harcanir; kisiler arasi aktarim,
@@ -44,7 +44,7 @@ PAYMENT_LABELS = {"created": "Ödeme bekleniyor", "succeeded": "Ödendi", "faile
                   "expired": "Süresi geçti", "review": "İnceleniyor"}
 INVOICE_LABELS = {"none": "", "pending": "Fatura hazırlanıyor", "issued": "Fatura kesildi", "failed": "Fatura bekliyor"}
 
-# Cekirdegin hata kodlari (053 basligi) -> kullaniciya gosterilen cumle ve HTTP durumu.
+# Cekirdegin hata kodlari (055 basligi) -> kullaniciya gosterilen cumle ve HTTP durumu.
 _K06 = {"iade suresi gecti": "İade süresi geçti.", "aylik iade siniri doldu": "Bu ayki iade hakkın doldu."}
 ERRORS = {
     "N3K01": ("Kredin yetmiyor. Önce kredi yükle.", 402),

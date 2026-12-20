@@ -257,15 +257,15 @@ BEGIN
   RAISE NOTICE 'OK 9b: iki tarafli onay ve tamamlama, ucuncu kisi goremez';
 END $$;
 
--- 10. Kredi defteri: 053 ile yeniden kuruldu (eski taslak fonksiyonlar kaldirildi). Kurallarin tamami:
---     db/tests/053_credit_test.sql. Burada yalniz uygulamanin deftere dogrudan yazamadigi denetlenir.
+-- 10. Kredi defteri: 055 ile yeniden kuruldu (eski taslak fonksiyonlar kaldirildi). Kurallarin tamami:
+--     db/tests/055_credit_test.sql. Burada yalniz uygulamanin deftere dogrudan yazamadigi denetlenir.
 DO $$
 BEGIN
   PERFORM pg_temp.expect_error(format($q$INSERT INTO core.credit_ledger (owner_id, op_id, lot_id, entry_kind, amount_kurus)
     VALUES (%L, uuidv7(), uuidv7(), 'adjust', 1000)$q$, current_setting('t.a')), 'permission denied', 'dogrudan defter yazimi');
   ASSERT NOT EXISTS (SELECT 1 FROM pg_proc WHERE pronamespace = 'core'::regnamespace
                       AND proname IN ('credit_spend', 'credit_topup', 'credit_release')), 'eski kredi taslagi kaldirilmali';
-  RAISE NOTICE 'OK 10: defter yalniz cekirdek fonksiyonlariyla yazilir (ayrinti 053 testinde)';
+  RAISE NOTICE 'OK 10: defter yalniz cekirdek fonksiyonlariyla yazilir (ayrinti 055 testinde)';
 END $$;
 
 -- 11. Ajan araması: konum, görünürlük

@@ -1,5 +1,5 @@
--- 053 kredi defteri testi: 053 kurulduktan sonra, bos (deneme) veritabaninda:
---   psql -f db/tests/053_credit_test.sql
+-- 055 kredi defteri testi: 055 kurulduktan sonra, bos (deneme) veritabaninda:
+--   psql -f db/tests/055_credit_test.sql
 -- Tamami tek islemde calisir ve ROLLBACK ile biter: veri birakmaz (defter yalniz eklenir, silinemez).
 -- Basarisiz bir denetim 'FAIL' ile durur (ON_ERROR_STOP).
 \set ON_ERROR_STOP on
@@ -317,5 +317,5 @@ SELECT set_config('app.owner_id','00000000-0000-0000-0000-0000000053a1',true) \g
 \echo 'Hesap dokumu (A):'
 SELECT entry_kind, amount_kurus, price_key, ref_kind FROM core.credit_statement() ORDER BY created_at, entry_kind;
 RESET ROLE;
-\echo '053 kredi testi: tum denetimler gecti'
+\echo '055 kredi testi: tum denetimler gecti'
 ROLLBACK;

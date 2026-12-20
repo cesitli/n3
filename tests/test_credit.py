@@ -1,4 +1,4 @@
-"""Hizmet kredisi: veritabani gerektirmeyen kurallar. Defter kurallari: db/tests/053_credit_test.sql;
+"""Hizmet kredisi: veritabani gerektirmeyen kurallar. Defter kurallari: db/tests/055_credit_test.sql;
 uctan uca: tests/test_credit_db.py (N3_TEST_ADMIN_URL ile)."""
 import pytest
 from pydantic import ValidationError

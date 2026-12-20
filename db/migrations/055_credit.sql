@@ -1,5 +1,5 @@
 -- =============================================================================
--- 053 — Hizmet kredisi defteri ve ödeme kaydı (Anayasa 7).
+-- 055 — Hizmet kredisi defteri ve ödeme kaydı (Anayasa 7).
 --
 -- Tasarım: "Kredi defteri ve ödeme altyapısı: tasarım notu". Özet:
 --   * 1 kredi = 1 TL, KDV dahil; tutarlar kuruş (integer). Her ödeme bir kredi yüklemesidir; "kartla öde" de
@@ -28,7 +28,7 @@
 --   doğrulanmamış, N3K06 üst sınır aşıldı, N3K07 kredi yükleme kapalı (politika aktif değil).
 --
 -- Çalıştırma (depo klasöründen, 052'den sonra; tekrar çalıştırılabilir):
---   sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/053_credit.sql
+--   sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/055_credit.sql
 -- =============================================================================
 \set ON_ERROR_STOP on
 \set credit `cat db/seed/credit.json`
@@ -56,7 +56,7 @@ BEGIN
      AND NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'core.credit_ledger'::regclass
                                                   AND attname = 'lot_id' AND NOT attisdropped) THEN
     IF EXISTS (SELECT 1 FROM core.credit_ledger) THEN
-      RAISE EXCEPTION '053: taslak core.credit_ledger bos degil; elle karar gerekir';
+      RAISE EXCEPTION '055: taslak core.credit_ledger bos degil; elle karar gerekir';
     END IF;
     DROP FUNCTION IF EXISTS core.credit_spend(integer, text, text, uuid, boolean);
     DROP FUNCTION IF EXISTS core.credit_release(uuid);

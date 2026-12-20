@@ -1956,7 +1956,7 @@ async def cashbook_export(me: Me, listing_id: UUID | None = None, month: str | N
                     headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
 
 
-# --- Hizmet kredisi (053; Anayasa 7) ------------------------------------------
+# --- Hizmet kredisi (055; Anayasa 7) ------------------------------------------
 # Genel bir "harca" ucu yoktur: harcama, kullanicinin onayladigi isin kendi ucunda credit.charge ile yapilir.
 @router.get("/v1/credit")
 async def credit_view(me: Me) -> dict:

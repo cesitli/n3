@@ -1,4 +1,4 @@
-"""Odeme kurulusu (PSP) adaptorleri (Anayasa 7.2; 053).
+"""Odeme kurulusu (PSP) adaptorleri (Anayasa 7.2; 055).
 
 Kural: kredi yalniz odeme kurulusunun IMZALI bildirimi dogrulandiktan sonra olusur. Kullanicinin "basarili"
 sayfasina donmesi hicbir sey yazmaz. Kart bilgisi platforma hic ulasmaz: kurulusun kendi sayfasi (iFrame /
