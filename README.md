@@ -168,6 +168,7 @@ python -m app.seeds.gpc                      # GS1 GPC son yayını -> db/seed/s
 python -m app.seeds.tuik                     # TÜİK CPA 2.2 (siniflama.tuik.gov.tr) -> db/seed/sources/tuik_cpa.json
 python -m app.seeds.detsis --deneme          # DETSİS (yalnız Türkiye'den açılır): ilk birkaç istek, ham cevaplar kesif/'e
 python -m app.seeds.detsis                   # DETSİS ana kurumları -> db/seed/sources/detsis_kurumlar.json
+python -m app.seeds.detsis --dosya detsis_ham.json   # aynısı, tarayıcıda toplanan cevaplardan (aşağıya bakın)
 python -m app.seeds.kesif detsis             # site yapısını kaydeder -> kesif/detsis.tar.gz
 sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/049_seeds.sql
 ```
@@ -177,7 +178,10 @@ yurt dışı bağlantıya cevap vermiyordu; TÜİK'in yeni sınıflama sitesi (s
 resmî Türkçe CPA 2.2'yi (5.824 sınıf, 6 düzey) tek istekte alır ve paket açık yüklenir. Ürün sınıfı önerisi her
 sınıflamanın kendi en alt iki düzeyinden aday çıkarır. DETSİS'in sitesi yalnız Türkiye'den açılır: `app.seeds.detsis`
 sitenin kendi sayfalarının kullandığı açık servisten ana kurumları (varsayılan 4 düzey) DETSİS numarası, üst birim,
-statü ve hiyerarşiyle alır (`public_body`, resmî). Kurum DETSİS rozeti isteyince güven yöneticisi numaranın resmî
+statü ve hiyerarşiyle alır (`public_body`, resmî). Servis (`yetkiliapi.detsis.gov.tr`) yurt dışı sunucuya da
+bağlantı açmaz; o zaman `app/seeds/detsis_tarayici.js` Türkiye'den www.detsis.gov.tr açıkken tarayıcı konsoluna
+(F12 › Console) yapıştırılır, aynı gezintiyi yapıp `detsis_ham.json` indirir; üretici `--dosya` ile o dosyadan
+aynı paketi yazar (servise gitmez). Kurum DETSİS rozeti isteyince güven yöneticisi numaranın resmî
 kayıttaki adını görür (050 `core.public_body_lookup`); onay yine yöneticinindir.
 Resmî olmayan paketler (TSB'den kuralla çıkarılan model adları, Wikidata, GPC'nin Türkçe adları) önerilen yüklenir ve `/yonetim` ›
 Veri tohumları'nda "… kaydı aç" denene kadar hiçbir yerde görünmez. Kaynak tamamen kapatılabilir; kapatılan

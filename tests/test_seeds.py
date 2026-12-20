@@ -5,9 +5,13 @@ uygulamanin katlama kuralina uyar (kullanicinin sectigi "Fiat" ile tohumdaki ayn
 """
 import json
 import re
+import shutil
+import subprocess
+
+import pytest
 
 from app.agent.options import key
-from app.seeds import SOURCES, detsis, gpc, kesif, label, myk, option, rules, title, tsb, tuik, wikidata
+from app.seeds import ROOT, SOURCES, detsis, gpc, kesif, label, myk, option, rules, title, tsb, tuik, wikidata
 
 _SRC_REQ = ("key", "label", "publisher", "version", "license", "use", "retention")
 
@@ -285,3 +289,57 @@ def test_detsis_names_and_crawl():
                                 "status": "Merkez", "hierarchy": "İçişleri"}
     assert recs["22222222"]["parent"] == "detsis_11111111" and recs["22222222"]["label"] == "Ankara Valiliği"
     assert recs["44444444"]["level"] == 2 and "status" not in recs["44444444"]   # numara satirda: kunye istenmez
+
+
+def test_detsis_browser_script_feeds_builder(tmp_path):
+    """detsis_tarayici.js sahte servisle node'da calisir; indirdigi dosyadan --dosya ayni kayitlari uretir."""
+    js = (ROOT / "app" / "seeds" / "detsis_tarayici.js").read_text(encoding="utf-8")
+    cfg = rules("detsis_kurumlar")
+    for k in ("api", "top", "children", "detail"):
+        assert f'{k}: "{cfg[k]}"' in js
+    for k in ("only_main", "max_depth", "page_size", "gap_seconds", "max_requests"):
+        assert f"{k}: {json.dumps(cfg[k])}," in js
+    if not shutil.which("node"):
+        pytest.skip("node yok")
+    harness = r"""
+const units = {1: [{id: 2, birimAdi: "ANKARA VALİLİĞİ", anaKurumMu: true}, {id: 9, birimAdi: "DESTEK", anaKurumMu: false},
+                   {id: 3, birimAdi: "İZMİR VALİLİĞİ", anaKurumMu: true, detsisNo: "44444444", logoByteArray: "x".repeat(5000)}],
+               2: [{id: 5, birimAdi: "ÇANKAYA KAYMAKAMLIĞI", anaKurumMu: true}, {id: 3, birimAdi: "İZMİR VALİLİĞİ", anaKurumMu: true}],
+               5: [{id: 6, birimAdi: "DÖRDÜNCÜ", anaKurumMu: true}], 6: [{id: 7, birimAdi: "BEŞİNCİ", anaKurumMu: true}]};
+const nos = {1: 11111111, 2: 22222222, 5: 55555555, 6: 66666666};
+globalThis.calls = [];
+globalThis.fetch = async (url) => {
+  const u = new URL(url); calls.push(u.pathname + u.search);
+  if (u.searchParams.get("pageSize") === null && /\/topmenu\//.test(u.pathname))
+    return {ok: true, status: 200, json: async () => ({data: [{id: 1, birimAdi: "İÇİŞLERİ BAKANLIĞI", ingilizceAdi: "Ministry of Interior"}]})};
+  if (u.pathname.endsWith("/unauthorizedaccessdata/birimler")) {
+    const no = nos[u.searchParams.get("birimId")];
+    return {ok: true, status: 200, json: async () => ({data: no ? [{detsisNo: no, statuAdi: "Merkez", kurumHiyerarsisi: "İçişleri"}] : []})};
+  }
+  const id = u.pathname.split("/").pop(), size = +u.searchParams.get("pageSize"), page = +u.searchParams.get("page");
+  const all = units[id] || [];
+  return {ok: true, status: 200, json: async () => ({data: all.slice((page - 1) * size, page * size), totalCount: all.length})};
+};
+globalThis.window = globalThis;
+globalThis.Blob = class { constructor(p) { this.t = p.join(""); } };
+URL.createObjectURL = (b) => b.t;
+globalThis.document = {body: {appendChild() {}}, createElement: () => ({click() { process.stdout.write(this.href); }, remove() {}})};
+console.log = () => {};
+"""
+    page_size = cfg["page_size"]
+    script = tmp_path / "run.js"
+    script.write_text(harness + js.replace(f"gap_seconds: {cfg['gap_seconds']}", "gap_seconds: 0")
+                      .replace(f"page_size: {page_size},", "page_size: 2,"), encoding="utf-8")
+    out = subprocess.run(["node", str(script)], capture_output=True, text=True, timeout=60, check=True).stdout
+    doc = json.loads(out)
+    assert doc["kaynak"] == "detsis" and re.fullmatch(r"\d{4}-\d{2}-\d{2}", doc["tarih"])
+    assert all("logoByteArray" not in json.dumps(v) for v in doc["ham"].values())   # buyuk alan yazilmaz
+    f = tmp_path / "detsis_ham.json"
+    f.write_text(out, encoding="utf-8")
+    replay = detsis.Replay(str(f))
+    recs = {r["code"]: r for r in detsis.crawl(cfg | {"page_size": 2}, replay, day=replay.day)}
+    assert replay.missing == 0                         # betik ve uretici ayni istekleri yapar
+    assert set(recs) == {"11111111", "22222222", "44444444", "55555555", "66666666"}   # 5. duzey ve ana olmayan yok
+    assert recs["11111111"]["label_en"] == "Ministry of Interior" and recs["11111111"]["status"] == "Merkez"
+    assert recs["44444444"]["parent"] == "detsis_11111111" and recs["44444444"]["level"] == 2   # ilk (en ust) yeri
+    assert recs["66666666"]["level"] == 4 and recs["66666666"]["parent"] == "detsis_55555555"
