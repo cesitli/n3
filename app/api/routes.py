@@ -47,7 +47,8 @@ from app.agent.match import (
 from app.agent.memory import decide as decide_memory
 from app.agent.outputs import job_outputs
 from app.agent.panel import forget, panel
-from app.agent.roles import occupation_choices, role_edge, set_occupation, set_role
+from app.agent.roles import (occupation_choices, qualification_choices, role_edge, set_occupation,
+                             set_qualifications, set_role)
 from app.agent.split import consent_and_create
 from app.agent.timeline import job_timeline
 from app.cards.schema import CardAnswer, CardEnvelope
@@ -987,6 +988,35 @@ async def role_occupation(key: str, body: OccupationIn, me: Me) -> dict:
     try:
         async with owner_tx(me.owner_id) as conn:
             return await set_occupation(conn, me.owner_id, key, body.occupation)
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from e
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+
+
+@router.get("/v1/roles/{key}/qualifications")
+async def role_qualifications(key: str, me: Me, sector: str | None = Query(default=None, max_length=80)) -> dict:
+    """Rolun resmi belge (MYK yeterlilikleri gibi) secenekleri: rol adindan oneriler ve sektorler; ?sector= o
+    sektorun belgeleri. Model cagrisi yok; yalniz resmi sozluk (049, 050)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await qualification_choices(conn, me.owner_id, key, sector)
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from e
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+
+
+class QualificationsIn(_In):
+    keys: list[Annotated[str, Field(max_length=40)]] = Field(default_factory=list, max_length=10)
+
+
+@router.post("/v1/roles/{key}/qualifications")
+async def role_set_qualifications(key: str, body: QualificationsIn, me: Me) -> dict:
+    """Rolun belgelerini kullanici secer (beyan); bos liste hepsini kaldirir."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await set_qualifications(conn, me.owner_id, key, body.keys)
     except LookupError as e:
         raise HTTPException(404, str(e)) from e
     except ValueError as e:

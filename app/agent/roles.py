@@ -45,12 +45,20 @@ def display(name: str | None, label: str | None) -> str:
 
 async def user_roles(conn: AsyncConnection, owner_id: UUID) -> list[dict]:
     """Kullanicinin rolleri. Meslek kolu bagi (037) varsa `occupation` {key, label, code, sector_key,
-    sector_label}; sozlukte artik etkin olmayan baglar gorunmez (bag silinmez, liste yenilenince geri gelir)."""
+    sector_label}; beyan edilen resmi belgeler (050) `qualifications` [{key, label, code, level, sector,
+    mandatory}]. Sozlukte artik etkin olmayan baglar gorunmez (bag silinmez, liste yenilenince geri gelir)."""
     cur = await conn.execute(
         """SELECT e.id AS edge_id, e.status, r.name, r.attributes ->> 'label' AS label,
                   coalesce((r.attributes ->> 'sensitive')::boolean, false) AS sensitive,
                   o.name AS occ_key, o.attributes ->> 'label' AS occ_label, o.attributes ->> 'code' AS occ_code,
-                  s.name AS sec_key, s.attributes ->> 'label' AS sec_label
+                  s.name AS sec_key, s.attributes ->> 'label' AS sec_label,
+                  (SELECT coalesce(jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
+                            'key', q.name, 'label', q.attributes ->> 'label', 'code', q.attributes ->> 'code',
+                            'level', q.attributes -> 'level', 'sector', q.attributes ->> 'sector',
+                            'mandatory', q.attributes ->> 'mandatory')) ORDER BY q.attributes ->> 'label'), '[]')
+                     FROM core.nodes q
+                    WHERE q.owner_id IS NULL AND q.kind = 'qualification' AND q.status = 'active'
+                      AND coalesce(r.attributes -> 'qualifications', '[]') ? q.name) AS quals
              FROM core.edges e JOIN core.nodes r ON r.id = e.target_id
              LEFT JOIN core.nodes o ON o.owner_id IS NULL AND o.kind = 'occupation' AND o.status = 'active'
                                    AND o.name = r.attributes ->> 'occupation'
@@ -68,7 +76,8 @@ async def user_roles(conn: AsyncConnection, owner_id: UUID) -> list[dict]:
             occ = {"key": r["occ_key"], "label": r["occ_label"], "code": r["occ_code"],
                    "sector_key": r["sec_key"], "sector_label": r["sec_label"]}
         out.append({"edge_id": r["edge_id"], "status": r["status"], "name": r["name"],
-                    "label": display(r["name"], r["label"]), "sensitive": r["sensitive"], "occupation": occ})
+                    "label": display(r["name"], r["label"]), "sensitive": r["sensitive"], "occupation": occ,
+                    "qualifications": r["quals"] or []})
     return out
 
 
@@ -226,3 +235,67 @@ async def set_role(conn: AsyncConnection, owner_id: UUID, key: str, accept: bool
                      AND state NOT IN ('closed','failed','expired','cancelled')""",
                 (owner_id, r["id"]),
             )
+
+
+QUAL_MAX = 10
+
+
+async def qualification_choices(conn: AsyncConnection, owner_id: UUID, key: str,
+                                sector: str | None = None) -> dict:
+    """Rolun belge secimi icin secenekler (050). Model cagrisi yok: oneriler rol adindan ve meslek kolundan sozluk
+    benzerligiyle (core.qualification_suggest), tam liste sektor sektor (resmi sozluk).
+    Kullanici secer; hicbir sey yazilmaz."""
+    role = await _my_role(conn, owner_id, key)
+    if not occupation_allowed(role):
+        raise ValueError("Bu role belge bağlanmaz.")
+    out: dict = {"key": role["name"], "label": role["label"], "qualifications": role["qualifications"],
+                 "max": QUAL_MAX}
+    cols = "key, label, code, level, sector, mandatory"
+    if sector is not None:
+        sector = " ".join(sector.split())
+        if not 1 <= len(sector) <= 80:
+            raise ValueError("geçersiz sektör")
+        cur = await conn.execute(
+            """SELECT name AS key, attributes ->> 'label' AS label, attributes ->> 'code' AS code,
+                      (attributes ->> 'level')::integer AS level, attributes ->> 'sector' AS sector,
+                      attributes ->> 'mandatory' AS mandatory
+                 FROM core.nodes
+                WHERE owner_id IS NULL AND kind = 'qualification' AND status = 'active' AND attributes ->> 'sector' = %s
+                ORDER BY attributes ->> 'label', (attributes ->> 'level')::integer""",
+            (sector,),
+        )
+        out["sector"] = sector
+        out["items"] = await cur.fetchall()
+        return out
+    seen: dict[str, dict] = {}
+    texts = [role["label"]] + ([role["occupation"]["label"]] if role.get("occupation") else [])
+    for t in texts:
+        cur = await conn.execute(f"SELECT {cols} FROM core.qualification_suggest(%s, 8)", (t,))
+        for r in await cur.fetchall():
+            seen.setdefault(r["key"], r)
+    out["suggestions"] = list(seen.values())[:12]
+    cur = await conn.execute(
+        """SELECT attributes ->> 'sector' AS label, count(*)::integer AS n FROM core.nodes
+            WHERE owner_id IS NULL AND kind = 'qualification' AND status = 'active' AND attributes ? 'sector'
+            GROUP BY 1 ORDER BY 1""")
+    out["sectors"] = await cur.fetchall()
+    return out
+
+
+async def set_qualifications(conn: AsyncConnection, owner_id: UUID, key: str, keys: list[str]) -> dict:
+    """Rolun belgelerini kullanici secer (bos liste: kaldirir). Bu bir beyandir; denetim ve olay cekirdekte (050)."""
+    from psycopg import errors
+
+    role = await _my_role(conn, owner_id, key)
+    if not occupation_allowed(role):
+        raise ValueError("Bu role belge bağlanmaz.")
+    keys = list(dict.fromkeys(keys))
+    if len(keys) > QUAL_MAX or any(not re.fullmatch(r"[a-z][a-z0-9_]{1,39}", k) for k in keys):
+        raise ValueError(f"En çok {QUAL_MAX} belge seçebilirsin.")
+    try:
+        async with conn.transaction():
+            cur = await conn.execute("SELECT core.role_set_qualifications(%s, %s) AS r", (key, keys))
+            row = await cur.fetchone()
+    except errors.NoDataFound as e:
+        raise LookupError("belge bulunamadı") from e
+    return row["r"]

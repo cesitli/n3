@@ -7,9 +7,7 @@ import json
 import re
 
 from app.agent.options import key
-from app.seeds import SOURCES, label, option, title
-from app.seeds import tsb
-from app.seeds import wikidata
+from app.seeds import SOURCES, gpc, label, myk, option, rules, title, tsb, wikidata
 
 _SRC_REQ = ("key", "label", "publisher", "version", "license", "use", "retention")
 
@@ -28,10 +26,18 @@ def test_packages_are_well_formed():
         assert isinstance(src["official"], bool)
         recs = doc["records"]
         assert recs and len({(r["kind"], r["key"]) for r in recs}) == len(recs), name
+        keys = {r["key"] for r in recs}
         for r in recs:
-            assert r["kind"] in ("actor_type", "option")
+            assert r["kind"] in ("actor_type", "option", "qualification", "product_class")
             assert not any(re.search(r"fiyat|price|deger_try|kasko", k) for k in r), r
-            if r["kind"] == "option":
+            if r["kind"] in ("qualification", "product_class"):
+                # 049 core.seed_code_key: scheme_kod
+                assert r["key"] == myk.key_of(r["scheme"], r["code"]) and re.match(r"^[a-z][a-z0-9_]{1,39}$", r["key"])
+                assert 1 <= len(r["label"]) <= 120
+                if r["kind"] == "product_class":
+                    assert (r["level"] == 1) == ("parent" not in r)
+                    assert r.get("parent") is None or r["parent"] in keys, r
+            elif r["kind"] == "option":
                 assert r["k"] == key(r["label"]) and 1 <= len(r["label"]) <= 60
                 assert r["key"] == ".".join((r["type"], r["field"], r.get("under_k", ""), r["k"]))
                 if r.get("under_field"):
@@ -118,3 +124,80 @@ def test_wikidata_brand_counting():
     rows += [b("Q9", mf="Eski"), b("Q10", mf="Eski"), b("Q11", mf="Eski"), b("Q12", mf="Eski")]
     rows += [b("Q200", mf="Yeni"), b("Q201", mf="Yeni")]
     assert [x[0] for x in wikidata.brands(rows, cfg | {"recent_qid": 100})] == ["Yeni", "Eski", "Samsung", "Xiaomi"]
+
+
+def test_myk_list_parsing():
+    page = """<table><tr data-yet-group="12UY0046-4"><td class="myk-uy-ad"> Aşçı </td><td><span class="myk-tag x">4</span></td>
+    <td class="myk-uy-sektor">Turizm, Konaklama, Yiyecek ve İçecek Hizmetleri</td></tr>
+    <tr data-yet-group="12UY0046-4"><td class="myk-uy-ad">Aşçı (eski revizyon)</td></tr>
+    <tr data-yet-group="11UY0011-3"><td class="myk-uy-ad">Çelik Kaynakçısı</td><td><span class="myk-tag">3</span></td>
+    <td class="myk-uy-sektor">Metal</td></tr></table>"""
+    items = myk.parse(page)
+    assert items["12UY0046-4"] == {"label": "Aşçı", "level": 4, "sector": "Turizm, Konaklama, Yiyecek ve İçecek Hizmetleri"}
+    recs = myk.build(items, {"scheme": "myk"}, {"11UY0011-3": "5544 ek-1"}, {"11UY0011-3"})
+    assert [r["key"] for r in recs] == ["myk_11uy0011_3", "myk_12uy0046_4"]
+    assert recs[0]["mandatory"] == "5544 ek-1" and recs[0]["hazardous"] is True
+    assert "mandatory" not in recs[1] and "hazardous" not in recs[1]
+
+
+def test_myk_package_is_official():
+    doc = _packages()["myk_yeterlilik"]
+    assert doc["source"]["official"] is True
+    recs = doc["records"]
+    assert len(recs) > 500 and all(r["kind"] == "qualification" and r["scheme"] == "myk" for r in recs)
+    assert any(r["label"] == "Aşçı" for r in recs)
+    assert sum(1 for r in recs if r.get("mandatory")) > 100
+
+
+def test_gpc_turkish_names():
+    cfg = rules("gpc_urun_agaci")
+    tr = {"Drills": "Matkaplar", "Cooking Utensils": "Pişirme kapları", "Toys/Games -": "Oyuncak ve oyunlar -",
+          "Broccoliplants (Brassica Oleracea var. Italica)": "Brokoli bitkisi"}
+    n = gpc.Namer(cfg, tr)
+    assert n.name("Drills", "Tools/Equipment") == "Matkaplar"
+    assert n.name("Drills (Powered)", "Tools/Equipment") == "Matkaplar (elektrikli/motorlu)"
+    assert n.name("Drills (Powered) Other", "Tools/Equipment") == "Matkaplar (elektrikli/motorlu) (diğer)"
+    assert n.name("Cooking Utensils Variety Packs", "Kitchen") == "Pişirme kapları karma paketleri"
+    assert n.name("Toys/Games - Other", "Toys/Games") == "Oyuncak ve oyunlar (diğer)"
+    # Bitkilerde bilimsel ad korunur; kesme cicek / canli bitki kuralla
+    assert n.name("Broccoliplants (Brassica Oleracea var. Italica)", "Crops") == "Brokoli bitkisi (Brassica oleracea var. italica)"
+    assert n.name("Dianthus Barbatus - Cut Flowers", "Horticulture Plants") == "Dianthus barbatus (kesme çiçek)"
+    assert n.name("Chamelaucium Other - Live Plants", "Horticulture Plants") == "Chamelaucium (diğer, canlı bitki)"
+    assert n.name("Unknown Thing", "Tools/Equipment") is None
+
+    doc = {"DateUtc": "30/11/2026", "Schema": [{"Level": 1, "Code": 80000000, "Title": "Tools/Equipment", "Active": True, "Childs": [
+        {"Level": 2, "Code": 80010000, "Title": "Tools/Equipment", "Active": True, "Childs": [
+            {"Level": 3, "Code": 80011100, "Title": "Drills", "Active": True, "Childs": [
+                {"Level": 4, "Code": 10000001, "Title": "Drills (Powered)", "Active": True, "Childs": [
+                    {"Level": 5, "Code": 20000001, "Title": "Type of Drill", "Active": True, "Childs": []}]},
+                {"Level": 4, "Code": 10000002, "Title": "Old Drills", "Active": False, "Childs": []},
+                {"Level": 4, "Code": 10000003, "Title": "Laser Drills", "Active": True, "Childs": []}]}]}]}]}
+    recs, missing = gpc.build(doc, cfg, tr | {"Tools/Equipment": "Aletler ve ekipmanlar"})
+    assert missing == ["Laser Drills"]                 # cevirisi olmayan ad paketi durdurur (main)
+    assert [(r["key"], r["level"], r.get("parent")) for r in recs] == [
+        ("gpc_80000000", 1, None), ("gpc_80010000", 2, "gpc_80000000"), ("gpc_80011100", 3, "gpc_80010000"),
+        ("gpc_10000001", 4, "gpc_80011100")]           # nitelik duzeyi ve pasif dugum alinmaz
+    assert recs[-1]["label"] == "Matkaplar (elektrikli/motorlu)" and recs[-1]["label_en"] == "Drills (Powered)"
+    assert gpc.version(doc) == "v20261130"
+
+
+def test_gpc_package_is_proposed_tree():
+    doc = _packages()["gpc_urun_agaci"]
+    assert doc["source"]["official"] is False          # Turkce adlar model onerisi: yonetici acar
+    recs = doc["records"]
+    levels = {lv: sum(1 for r in recs if r["level"] == lv) for lv in (1, 2, 3, 4)}
+    assert levels[1] > 30 and levels[4] > 4000 and len(recs) == sum(levels.values())
+    labels = {r["label"] for r in recs}
+    assert {"Giyim", "Matkaplar", "Buzdolapları"} <= labels
+    assert not any(re.search(r"\b(Other|Variety Pack|Powered)\b", r["label"]) for r in recs)
+
+
+def test_type_gets_product_class_only_from_candidates():
+    from app.agent.typebuild import TypeOut, class_from
+
+    classes = [{"key": "gpc_10000001", "code": "10000001", "path": "Aletler › Matkaplar"}]
+    out = TypeOut(label="Matkap", goods=True, urun_sinifi="10000001")
+    assert class_from(out, classes) == "gpc_10000001"
+    assert class_from(out.model_copy(update={"urun_sinifi": "99999999"}), classes) is None   # aday disi
+    assert class_from(out.model_copy(update={"goods": False}), classes) is None              # hizmet
+    assert class_from(out.model_copy(update={"urun_sinifi": None}), classes) is None

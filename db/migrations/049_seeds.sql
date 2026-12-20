@@ -16,6 +16,14 @@
 --     option      Türün seçenek değeri (010): tür · alan · değer, bağlıysa üst değer (otomobil · model ·
 --                 "Egea" ← marka "Fiat"). Kartta ve sayfa kalem formunda kullanımla biriken değerlerin
 --                 yanında görünür; kullanım sayısı yine yalnız gerçek seçimlerden gelir. Fiyat taşımaz (17.1).
+--     qualification  Resmî yeterlilik ya da belge (MYK ulusal yeterlilikleri gibi): scheme (sınıflama), code,
+--                 label, isteğe bağlı level (1..8), sector (sınıflamanın kendi sektör adı), mandatory (belge
+--                 zorunluluğunun dayanağı), hazardous. Anahtar kuraldan gelir: scheme_kod (12UY0046-4 ->
+--                 myk_12uy0046_4). Kişi rolünde "bu belgem var" beyanı buna bağlanır (050).
+--     product_class  Ürün sınıflama ağacının bir düğümü (GS1 GPC gibi): scheme, code, level (1 en üst), label
+--                 (Türkçe ad), isteğe bağlı label_en (kaynağın özgün adı), parent (üst düğümün anahtarı; en üst
+--                 düzeyde yok). Üst düğüm aynı pakette ya da sözlükte olmalı. Model yeni tür kurarken ürünü
+--                 bu ağaçta bir sınıfa bağlar (050); sınıf kapı değil, adres verir.
 --
 -- Durum: resmî liste (official=true) 'active' + 'public' yüklenir; değilse 'proposed' + 'private' (uygulama
 -- görmez), katalog yöneticisi /yonetim › Veri tohumları'ndan kaynağın önerilenlerini açar ya da kaynağı kapatır
@@ -26,7 +34,7 @@
 -- Bir anahtar yalnız kendi kaynağının kaydını değiştirebilir (başka kaynağın ya da çekirdek tohumun kaydına
 -- dokunmaz, hata verir). Bozuk paket hiçbir şey yazmaz.
 --
--- Paketler: db/seed/sources/*.json (README › Veri tohumları; üreticiler db/seed/build_*.py).
+-- Paketler: db/seed/sources/*.json (README › Veri tohumları; üreticiler app/seeds/*.py).
 --
 -- Çalıştırma (depo kökünden, 048'den sonra; tekrar çalıştırılabilir):
 --   sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/049_seeds.sql
@@ -43,7 +51,7 @@ CREATE INDEX IF NOT EXISTS nodes_option_type_idx ON core.nodes ((attributes ->> 
 
 -- Tohumun yazabileceği sözlük türleri (yeni bir tür ancak burada denetim kuralıyla birlikte eklenir).
 CREATE OR REPLACE FUNCTION core.seed_kinds() RETURNS text[]
-LANGUAGE sql IMMUTABLE AS $$ SELECT ARRAY['actor_type', 'option'] $$;
+LANGUAGE sql IMMUTABLE AS $$ SELECT ARRAY['actor_type', 'option', 'qualification', 'product_class'] $$;
 
 -- Kaynak kaydı (Anayasa 14.1): kullanım şartı, saklama ve etiket olmadan kaynak yüklenmez.
 CREATE OR REPLACE FUNCTION core.seed_source_check(p_src jsonb) RETURNS void
@@ -77,6 +85,13 @@ LANGUAGE sql IMMUTABLE AS $$
   SELECT concat_ws('.', p_attrs ->> 'type', p_attrs ->> 'field', coalesce(p_attrs ->> 'under_k', ''), p_attrs ->> 'k')
 $$;
 
+-- Kodlu sınıflama kaydının (yeterlilik, ürün sınıfı) anahtarı: scheme_kod, kod küçük harf ve harf/rakam dışı '_'
+-- (12UY0046-4 -> myk_12uy0046_4, 10001674 -> gpc_10001674).
+CREATE OR REPLACE FUNCTION core.seed_code_key(p_attrs jsonb) RETURNS text
+LANGUAGE sql IMMUTABLE AS $$
+  SELECT (p_attrs ->> 'scheme') || '_' || lower(regexp_replace(p_attrs ->> 'code', '[^A-Za-z0-9]+', '_', 'g'))
+$$;
+
 -- Tek kaydın biçimi (türe göre). Üst bağlar (aktör türünün üstü, seçeneğin üst değeri) seed_apply'da denetlenir.
 CREATE OR REPLACE FUNCTION core.seed_record_check(p_kind text, p_key text, p_attrs jsonb) RETURNS void
 LANGUAGE plpgsql STABLE SET search_path = core, extensions, pg_catalog AS $$
@@ -107,6 +122,36 @@ BEGIN
        OR (p_attrs ? 'authority' AND length(btrim(p_attrs ->> 'authority')) NOT BETWEEN 1 AND 120) THEN
       RAISE EXCEPTION 'tohum: aktor turu % icin anahtar, label ve tek ust tur (parents) gerekir', p_key
         USING ERRCODE = '22023';
+    END IF;
+  ELSIF p_kind = 'qualification' THEN
+    IF coalesce(p_attrs ->> 'scheme', '') !~ '^[a-z][a-z0-9]{1,9}$'
+       OR coalesce(p_attrs ->> 'code', '') !~ '^[0-9A-Za-z][0-9A-Za-z./-]{0,29}$'
+       OR length(btrim(coalesce(p_attrs ->> 'label', ''))) NOT BETWEEN 1 AND 120
+       OR (p_attrs ? 'level' AND (jsonb_typeof(p_attrs -> 'level') IS DISTINCT FROM 'number'
+                                  OR (p_attrs ->> 'level')::numeric NOT IN (1, 2, 3, 4, 5, 6, 7, 8)))
+       OR (p_attrs ? 'sector' AND length(btrim(coalesce(p_attrs ->> 'sector', ''))) NOT BETWEEN 1 AND 80)
+       OR (p_attrs ? 'mandatory' AND length(btrim(coalesce(p_attrs ->> 'mandatory', ''))) NOT BETWEEN 1 AND 160)
+       OR (p_attrs ? 'hazardous' AND jsonb_typeof(p_attrs -> 'hazardous') IS DISTINCT FROM 'boolean')
+       OR (p_attrs ? 'url' AND ((p_attrs ->> 'url') !~ '^https://[^\s]{4,}$' OR length(p_attrs ->> 'url') > 500)) THEN
+      RAISE EXCEPTION 'tohum: yeterlilik % icin scheme, code, label (seviye 1..8) gerekir', p_key USING ERRCODE = '22023';
+    END IF;
+    IF p_key IS DISTINCT FROM core.seed_code_key(p_attrs) OR p_key !~ '^[a-z][a-z0-9_]{1,39}$' THEN
+      RAISE EXCEPTION 'tohum: yeterlilik anahtari % olmali', core.seed_code_key(p_attrs) USING ERRCODE = '22023';
+    END IF;
+  ELSIF p_kind = 'product_class' THEN
+    IF coalesce(p_attrs ->> 'scheme', '') !~ '^[a-z][a-z0-9]{1,9}$'
+       OR coalesce(p_attrs ->> 'code', '') !~ '^[0-9A-Za-z][0-9A-Za-z./-]{0,29}$'
+       OR length(btrim(coalesce(p_attrs ->> 'label', ''))) NOT BETWEEN 1 AND 120
+       OR (p_attrs ? 'label_en' AND length(btrim(coalesce(p_attrs ->> 'label_en', ''))) NOT BETWEEN 1 AND 200)
+       OR jsonb_typeof(p_attrs -> 'level') IS DISTINCT FROM 'number'
+       OR (p_attrs ->> 'level')::numeric NOT IN (1, 2, 3, 4, 5, 6)
+       OR ((p_attrs ->> 'level')::numeric = 1) <> (coalesce(p_attrs ->> 'parent', '') = '')
+       OR (p_attrs ? 'parent' AND (p_attrs ->> 'parent') !~ ('^' || (p_attrs ->> 'scheme') || '_[a-z0-9_]{1,30}$')) THEN
+      RAISE EXCEPTION 'tohum: urun sinifi % icin scheme, code, level, label (ust duzey disinda parent) gerekir', p_key
+        USING ERRCODE = '22023';
+    END IF;
+    IF p_key IS DISTINCT FROM core.seed_code_key(p_attrs) OR p_key !~ '^[a-z][a-z0-9_]{1,39}$' THEN
+      RAISE EXCEPTION 'tohum: urun sinifi anahtari % olmali', core.seed_code_key(p_attrs) USING ERRCODE = '22023';
     END IF;
   ELSE  -- option
     IF coalesce(p_attrs ->> 'type', '') !~ '^[a-z][a-z0-9_]{1,39}$'
@@ -189,6 +234,18 @@ BEGIN
                                    AND o.name = concat_ws('.', r #>> '{attrs,type}', r #>> '{attrs,under_field}',
                                                           '', r #>> '{attrs,under_k}'))) THEN
     RAISE EXCEPTION 'tohum: % icinde ust degeri olmayan bagli secenek var', v_key USING ERRCODE = '22023';
+  END IF;
+  -- Ürün sınıfı: üst düğüm aynı pakette ya da sözlükte (arşivde olmayan) bulunmalı.
+  -- (Ağaç binlerce düğüm olabilir: anahtarlar bir kez çıkarılır, eşleşme hash ile yapılır.)
+  IF EXISTS (WITH pc AS MATERIALIZED (
+               SELECT r ->> 'key' AS k, r #>> '{attrs,parent}' AS p FROM jsonb_array_elements(v_rows) r
+                WHERE r ->> 'kind' = 'product_class')
+             SELECT 1 FROM pc
+              WHERE coalesce(pc.p, '') <> ''
+                AND NOT EXISTS (SELECT 1 FROM pc s WHERE s.k = pc.p)
+                AND NOT EXISTS (SELECT 1 FROM core.nodes n WHERE n.owner_id IS NULL AND n.kind = 'product_class'
+                                   AND n.status <> 'archived' AND n.name = pc.p)) THEN
+    RAISE EXCEPTION 'tohum: % icinde ust sinifi olmayan urun sinifi var', v_key USING ERRCODE = '22023';
   END IF;
   -- Anahtar başka bir kaynağın (ya da çekirdek tohumun) kaydıysa dokunulmaz.
   IF EXISTS (SELECT 1 FROM core.nodes n, jsonb_array_elements(v_rows) r
@@ -348,9 +405,13 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = core, extensions, pg_cata
 $$;
 -- ---------------------------------------------------------------------------
 -- Yönetim: kaynaklar ve kayıt sayıları; önerilenleri açma ve kaynağı kapatma (katalog yöneticisi).
-CREATE OR REPLACE FUNCTION core.admin_seed_sources()
+-- sample: önerilen kayıtlardan sabit bir örneklem (en çok 8; ad ve varsa kaynağın özgün adı) — açmadan önce
+-- çeviri ya da kuralla çıkarılan adların neye benzediği görülsün.
+DROP FUNCTION IF EXISTS core.admin_seed_sources();
+CREATE FUNCTION core.admin_seed_sources()
 RETURNS TABLE (key text, label text, publisher text, version text, license text, official boolean, url text,
-               status text, active integer, proposed integer, archived integer, loaded_at timestamptz)
+               status text, active integer, proposed integer, archived integer, loaded_at timestamptz,
+               sample jsonb)
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = core, extensions, pg_catalog AS $$
 BEGIN
   PERFORM core.admin_need('catalog');
@@ -361,7 +422,13 @@ BEGIN
          count(n.id) FILTER (WHERE n.status = 'active')::integer,
          count(n.id) FILTER (WHERE n.status = 'proposed')::integer,
          count(n.id) FILTER (WHERE n.status = 'archived')::integer,
-         (d.attributes ->> 'loaded_at')::timestamptz
+         (d.attributes ->> 'loaded_at')::timestamptz,
+         (SELECT coalesce(jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
+                    'label', coalesce(x.attributes ->> 'label', x.name), 'en', x.attributes ->> 'label_en'))), '[]')
+            FROM (SELECT s.name, s.attributes FROM core.nodes s
+                   WHERE s.owner_id IS NULL AND s.source = d.name AND s.kind = ANY (core.seed_kinds())
+                     AND s.status = 'proposed'
+                   ORDER BY md5(s.name) LIMIT 8) x)
     FROM core.nodes d
     LEFT JOIN core.nodes n ON n.owner_id IS NULL AND n.source = d.name AND n.kind = ANY (core.seed_kinds())
    WHERE d.owner_id IS NULL AND d.kind = 'data_source' AND d.source = 'seed_pkg'
@@ -407,6 +474,7 @@ END $$;
 REVOKE ALL ON FUNCTION core.seed_kinds() FROM PUBLIC;
 REVOKE ALL ON FUNCTION core.seed_source_check(jsonb) FROM PUBLIC;
 REVOKE ALL ON FUNCTION core.seed_option_key(jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION core.seed_code_key(jsonb) FROM PUBLIC;
 REVOKE ALL ON FUNCTION core.seed_record_check(text, text, jsonb) FROM PUBLIC;
 REVOKE ALL ON FUNCTION core.seed_apply(jsonb) FROM PUBLIC;
 REVOKE ALL ON FUNCTION core.seed_apply_all(jsonb) FROM PUBLIC;
