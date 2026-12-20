@@ -1,0 +1,404 @@
+{
+ "_note": "Kooperatif turleri (049 veri tohumu). Kaynak: T.C. Ticaret Bakanligi, Esnaf, Sanatkarlar ve Kooperatifcilik Genel Mudurlugu, '100 Soruda Kooperatifcilik' (Ocak 2025), 5. soru 'Kooperatifler hangi bakanliklara baglidir?' tablosundan aynen aktarildi; adlar cumle duzenine cevrildi. Her tur 'kooperatif' aktor turunun alt turudur; authority: kurulus ve denetimi yuruten bakanlik. Yeni tur eklenirse yalniz bu dosya degisir, 049 yeniden calistirilir. Not: Kasim 2026 Kooperatif Veri Bulteni toplam 46 tur soyluyor (36 + 5 + 5); kitapcikta adi gecmeyen turler resmi listeyle eklenmeli.",
+ "source": {
+  "key": "koop_turleri",
+  "label": "Kooperatif türleri",
+  "publisher": "T.C. Ticaret Bakanlığı, Esnaf, Sanatkârlar ve Kooperatifçilik Genel Müdürlüğü",
+  "title": "100 Soruda Kooperatifçilik",
+  "version": "2025.01",
+  "url": "https://esnafkoop.ticaret.gov.tr/yayinlar/100-soruda-kooperatifcilik",
+  "license": "Kamu kurumunun herkese açık yayını; yalnız tür adları ve bağlı bakanlık alınır (kişisel ya da kayıt verisi yok).",
+  "attribution": "Kaynak: T.C. Ticaret Bakanlığı",
+  "official": true,
+  "use": "Kurum kurarken kooperatifin türünü seçmek; kurum sayfasında türü göstermek.",
+  "retention": "Liste yenilenince paket yeniden üretilir; listeden düşen tür arşivlenir, onu seçmiş kurumlar etkilenmez.",
+  "stored": "tür adı, bağlı bakanlık"
+ },
+ "records": [
+  {
+   "kind": "actor_type",
+   "key": "koop_bilimsel_arastirma_gelistirme",
+   "label": "Bilimsel araştırma ve geliştirme kooperatifi",
+   "parents": [
+    "kooperatif"
+   ],
+   "org": true,
+   "authority": "Ticaret Bakanlığı",
+   "order": 100
+  },
+  {
+   "kind": "actor_type",
+   "key": "koop_cocuk_bakim_hizmetleri",
+   "label": "Çocuk bakım hizmetleri kooperatifi",
+   "parents": [
+    "kooperatif"
+   ],
+   "org": true,
+   "authority": "Ticaret Bakanlığı",
+   "order": 101
+  },
+  {
+   "kind": "actor_type",
+   "key": "koop_deniz_yuk_tasima",
+   "label": "Deniz yük taşıma kooperatifi",
+   "parents": [
+    "kooperatif"
+   ],
+   "org": true,
+   "authority": "Ticaret Bakanlığı",
+   "order": 102
+  },
+  {
+   "kind": "actor_type",
+   "key": "koop_deniz_yolcu_tasima",
+   "label": "Deniz yolcu taşıma kooperatifi",
+   "parents": [
+    "kooperatif"
+   ],
+   "org": true,
+   "authority": "Ticaret Bakanlığı",
+   "order": 103
+  },
+  {
+   "kind": "actor_type",
+   "key": "koop_egitim",
+   "label": "Eğitim kooperatifi",
+   "parents": [
+    "kooperatif"
+   ],
+   "org": true,
+   "authority": "Ticaret Bakanlığı",
+   "order": 104
+  },
+  {
+   "kind": "actor_type",
+   "key": "koop_esnaf_sanatkarlar_kredi_kefalet",
+   "label": "Esnaf ve sanatkârlar kredi ve kefalet kooperatifi",
+   "parents": [
+    "kooperatif"
+   ],
+   "org": true,
+   "authority": "Ticaret Bakanlığı",
+   "order": 105
+  },
+  {
+   "kind": "actor_type",
+   "key": "koop_fikri_mulkiyet_proje_danismanlik",
+   "label": "Fikri mülkiyet hakları ve proje danışmanlığı kooperatifi",
+   "parents": [
+    "kooperatif"
+   ],
+   "org": true,
+   "authority": "Ticaret Bakanlığı",
+   "order": 106
+  },
+  {
+   "kind": "actor_type",
+   "key": "koop_gayrimenkul_isletme",
+   "label": "Gayrimenkul işletme kooperatifi",
+   "parents": [
+    "kooperatif"
+   ],
+   "org": true,
+   "authority": "Ticaret Bakanlığı",
+   "order": 107
+  },
+  {
+   "kind": "actor_type",
+   "key": "koop_hizmet",
+   "label": "Hizmet kooperatifi",
+   "parents": [
+    "kooperatif"
+   ],
+   "org": true,
+   "authority": "Ticaret Bakanlığı",
+   "order": 108
+  },
+  {
+   "kind": "actor_type",
+   "key": "koop_isletme",
+   "label": "İşletme kooperatifi",
+   "parents": [
+    "kooperatif"
+   ],
+   "org": true,
+   "authority": "Ticaret Bakanlığı",
+   "order": 109
+  },
+  {
+   "kind": "actor_type",
+   "key": "koop_kadin_girisimi_uretim_isletme",
+   "label": "Kadın girişimi üretim ve işletme kooperatifi",
+   "parents": [
+    "kooperatif"
+   ],
+   "org": true,
+   "authority": "Ticaret Bakanlığı",
+   "order": 110
+  },
+  {
+   "kind": "actor_type",
+   "key": "koop_karayolu_yolcu_tasima",
+   "label": "Karayolu yolcu taşıma kooperatifi",
+   "parents": [
+    "kooperatif"
+   ],
+   "org": true,
+   "authority": "Ticaret Bakanlığı",
+   "order": 111
+  },
+  {
+   "kind": "actor_type",
+   "key": "koop_karayolu_yuk_tasima",
+   "label": "Karayolu yük taşıma kooperatifi",
+   "parents": [
+    "kooperatif"
+   ],
+   "org": true,
+   "authority": "Ticaret Bakanlığı",
+   "order": 112
+  },
+  {
+   "kind": "actor_type",
+   "key": "koop_karsilikli_sigorta",
+   "label": "Karşılıklı sigorta kooperatifi",
+   "parents": [
+    "kooperatif"
+   ],
+   "org": true,
+   "authority": "Ticaret Bakanlığı",
+   "order": 113
+  },
+  {
+   "kind": "actor_type",
+   "key": "koop_kucuk_sanat",
+   "label": "Küçük sanat kooperatifi",
+   "parents": [
+    "kooperatif"
+   ],
+   "org": true,
+   "authority": "Ticaret Bakanlığı",
+   "order": 114
+  },
+  {
+   "kind": "actor_type",
+   "key": "koop_pazarcilar_isletme",
+   "label": "Pazarcılar işletme kooperatifi",
+   "parents": [
+    "kooperatif"
+   ],
+   "org": true,
+   "authority": "Ticaret Bakanlığı",
+   "order": 115
+  },
+  {
+   "kind": "actor_type",
+   "key": "koop_saglik_hizmetleri",
+   "label": "Sağlık hizmetleri kooperatifi",
+   "parents": [
+    "kooperatif"
+   ],
+   "org": true,
+   "authority": "Ticaret Bakanlığı",
+   "order": 116
+  },
+  {
+   "kind": "actor_type",
+   "key": "koop_site_isletme",
+   "label": "Site işletme kooperatifi",
+   "parents": [
+    "kooperatif"
+   ],
+   "org": true,
+   "authority": "Ticaret Bakanlığı",
+   "order": 117
+  },
+  {
+   "kind": "actor_type",
+   "key": "koop_tarim_satis",
+   "label": "Tarım satış kooperatifi",
+   "parents": [
+    "kooperatif"
+   ],
+   "org": true,
+   "authority": "Ticaret Bakanlığı",
+   "order": 118
+  },
+  {
+   "kind": "actor_type",
+   "key": "koop_tasima_isletme",
+   "label": "Taşıma ve işletme kooperatifi",
+   "parents": [
+    "kooperatif"
+   ],
+   "org": true,
+   "authority": "Ticaret Bakanlığı",
+   "order": 119
+  },
+  {
+   "kind": "actor_type",
+   "key": "koop_tedarik_dagitim",
+   "label": "Tedarik ve dağıtım kooperatifi",
+   "parents": [
+    "kooperatif"
+   ],
+   "org": true,
+   "authority": "Ticaret Bakanlığı",
+   "order": 120
+  },
+  {
+   "kind": "actor_type",
+   "key": "koop_temin_tevzi",
+   "label": "Temin ve tevzi kooperatifi",
+   "parents": [
+    "kooperatif"
+   ],
+   "org": true,
+   "authority": "Ticaret Bakanlığı",
+   "order": 121
+  },
+  {
+   "kind": "actor_type",
+   "key": "koop_turizm_gelistirme",
+   "label": "Turizm geliştirme kooperatifi",
+   "parents": [
+    "kooperatif"
+   ],
+   "org": true,
+   "authority": "Ticaret Bakanlığı",
+   "order": 122
+  },
+  {
+   "kind": "actor_type",
+   "key": "koop_tuketim",
+   "label": "Tüketim kooperatifi",
+   "parents": [
+    "kooperatif"
+   ],
+   "org": true,
+   "authority": "Ticaret Bakanlığı",
+   "order": 123
+  },
+  {
+   "kind": "actor_type",
+   "key": "koop_uretim_pazarlama",
+   "label": "Üretim ve pazarlama kooperatifi",
+   "parents": [
+    "kooperatif"
+   ],
+   "org": true,
+   "authority": "Ticaret Bakanlığı",
+   "order": 124
+  },
+  {
+   "kind": "actor_type",
+   "key": "koop_yas_sebze_meyve",
+   "label": "Yaş sebze meyve kooperatifi",
+   "parents": [
+    "kooperatif"
+   ],
+   "org": true,
+   "authority": "Ticaret Bakanlığı",
+   "order": 125
+  },
+  {
+   "kind": "actor_type",
+   "key": "koop_yenilenebilir_enerji_uretim",
+   "label": "Yenilenebilir enerji üretim kooperatifi",
+   "parents": [
+    "kooperatif"
+   ],
+   "org": true,
+   "authority": "Ticaret Bakanlığı",
+   "order": 126
+  },
+  {
+   "kind": "actor_type",
+   "key": "koop_pancar_ekicileri",
+   "label": "Pancar ekicileri kooperatifi",
+   "parents": [
+    "kooperatif"
+   ],
+   "org": true,
+   "authority": "Tarım ve Orman Bakanlığı",
+   "order": 127
+  },
+  {
+   "kind": "actor_type",
+   "key": "koop_sulama",
+   "label": "Sulama kooperatifi",
+   "parents": [
+    "kooperatif"
+   ],
+   "org": true,
+   "authority": "Tarım ve Orman Bakanlığı",
+   "order": 128
+  },
+  {
+   "kind": "actor_type",
+   "key": "koop_su_urunleri",
+   "label": "Su ürünleri kooperatifi",
+   "parents": [
+    "kooperatif"
+   ],
+   "org": true,
+   "authority": "Tarım ve Orman Bakanlığı",
+   "order": 129
+  },
+  {
+   "kind": "actor_type",
+   "key": "koop_tarim_kredi",
+   "label": "Tarım kredi kooperatifi",
+   "parents": [
+    "kooperatif"
+   ],
+   "org": true,
+   "authority": "Tarım ve Orman Bakanlığı",
+   "order": 130
+  },
+  {
+   "kind": "actor_type",
+   "key": "koop_tarimsal_kalkinma",
+   "label": "Tarımsal kalkınma kooperatifi",
+   "parents": [
+    "kooperatif"
+   ],
+   "org": true,
+   "authority": "Tarım ve Orman Bakanlığı",
+   "order": 131
+  },
+  {
+   "kind": "actor_type",
+   "key": "koop_konut_yapi",
+   "label": "Konut yapı kooperatifi",
+   "parents": [
+    "kooperatif"
+   ],
+   "org": true,
+   "authority": "Çevre, Şehircilik ve İklim Değişikliği Bakanlığı",
+   "order": 132
+  },
+  {
+   "kind": "actor_type",
+   "key": "koop_kucuk_sanayi_sitesi_yapi",
+   "label": "Küçük sanayi sitesi yapı kooperatifi",
+   "parents": [
+    "kooperatif"
+   ],
+   "org": true,
+   "authority": "Çevre, Şehircilik ve İklim Değişikliği Bakanlığı",
+   "order": 133
+  },
+  {
+   "kind": "actor_type",
+   "key": "koop_toplu_isyeri_yapi",
+   "label": "Toplu işyeri yapı kooperatifi",
+   "parents": [
+    "kooperatif"
+   ],
+   "org": true,
+   "authority": "Çevre, Şehircilik ve İklim Değişikliği Bakanlığı",
+   "order": 134
+  }
+ ]
+}

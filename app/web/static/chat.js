@@ -2030,6 +2030,23 @@
           return row;
         }) : [el("p", { class: "muted small", text: "İşlem yok." })])]));
     }
+    if (v.seeds) {
+      const when = (s) => (s ? new Date(s).toLocaleDateString("tr-TR", { day: "numeric", month: "short", year: "numeric" }) : "");
+      parts.push(section("Veri tohumları (dış kaynaklardan sözlük)", [
+        el("p", { class: "muted small", text: "Her kaynak kullanım şartı ve sürümüyle kayıtlıdır. Resmî listeler açık yüklenir; diğerleri (topluluk verisi, kuralla çıkarılan adlar) önerilen olarak bekler ve burada açılana kadar hiçbir yerde görünmez. Kapatılan kaynak bir daha yüklenmez. Fiyat hiçbir kaynaktan alınmaz." }),
+        ...(v.seeds.length ? v.seeds.map((x) => {
+          const row = el("div", { class: "bk-sum" }, [el("span", { class: "rhead" }, [el("b", { text: x.label || x.key }),
+            el("span", { class: "muted small", text: `${x.publisher || ""} · sürüm ${x.version || "?"}${x.official ? " · resmî" : ""}` +
+              ` · ${x.active} açık${x.proposed ? ` · ${x.proposed} önerilen` : ""}${x.archived ? ` · ${x.archived} kapalı` : ""}` +
+              (x.status === "archived" ? " · kaynak kapalı" : "") + (x.loaded_at ? ` · yüklendi ${when(x.loaded_at)}` : "") }),
+            x.url ? el("a", { class: "small", href: x.url, target: "_blank", rel: "noopener noreferrer", text: "Kaynak sayfası" }) : null].filter(Boolean))]);
+          const b = [];
+          if (x.proposed || x.status === "archived") b.push(el("button", { type: "button", class: "chip", text: x.status === "archived" ? "Yeniden aç" : `Önerilenleri aç (${x.proposed})`, onclick: run(row, `/v1/admin/seeds/${x.key}`, () => ({ action: "activate" })) }));
+          if (x.status !== "archived") b.push(el("button", { type: "button", class: "chip esc", text: "Kaynağı kapat", onclick: run(row, `/v1/admin/seeds/${x.key}`, () => ({ action: "archive" })) }));
+          row.append(el("span", { class: "rbtns" }, b));
+          return row;
+        }) : [el("p", { class: "muted small", text: "Yüklü veri tohumu yok." })])]));
+    }
     if (v.log) parts.push(section("Denetim izi (değiştirilemez)", v.log.length ? [el("ul", { class: "summary" }, v.log.map((l) => el("li", {}, [
       el("span", { class: "k", text: new Date(l.created_at).toLocaleString("tr-TR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) }),
       el("span", { class: "v", text: l.label + (l.reason ? " · " + l.reason : "") + (l.mine ? " · sen" : "") })])))] : [el("p", { class: "muted small", text: "Kayıt yok." })]));
@@ -3183,8 +3200,21 @@
       const tops = pickChips(x.types || [], (t) => {
         kind = t.kinds && t.kinds.length ? null : t;
         note.textContent = t.approval ? APPROVAL : "";
+        // Üçüncü düzey (ör. kooperatif -> konut yapı kooperatifi, 049 veri tohumu): seçim listesi, boş bırakılabilir.
+        const finer = el("div", {});
+        const pickKind = (k) => {
+          kind = k; note.textContent = k.approval ? APPROVAL : "";
+          if (!(k.kinds && k.kinds.length)) return finer.replaceChildren();
+          const sel = el("select", { "aria-label": `${k.label} türü` }, [el("option", { value: "", text: `Hangi ${k.label.toLocaleLowerCase("tr")}? (seçmeden de kurabilirsin)` }),
+            ...k.kinds.map((x) => el("option", { value: x.key, text: x.label + (x.authority ? ` · ${x.authority}` : "") }))]);
+          sel.onchange = () => {
+            const x = k.kinds.find((y) => y.key === sel.value);
+            kind = x || k; note.textContent = kind.approval ? APPROVAL : "";
+          };
+          finer.replaceChildren(sel);
+        };
         subBox.replaceChildren(...(t.kinds && t.kinds.length
-          ? [el("p", { class: "small", text: "Türü:" }), pickChips(t.kinds, (k) => { kind = k; note.textContent = k.approval ? APPROVAL : ""; }).node]
+          ? [el("p", { class: "small", text: "Türü:" }), pickChips(t.kinds, pickKind).node, finer]
           : []));
       });
       const out = el("div", {});

@@ -26,7 +26,7 @@ ACTIONS = {"report.remove": "Kaldırıldı", "report.dismiss": "Şikayet yerinde
            "type.archive": "Tür arşivlendi",
            "signal.activate": "Ön süzgeç sinyali açıldı", "signal.archive": "Ön süzgeç sinyali kapatıldı",
            "action.activate": "İşlem açıldı", "badge.accept": "Kurum doğrulaması onaylandı",
-           "badge.reject": "Kurum doğrulaması reddedildi", "badge.revoke": "Kurum rozeti geri alındı", "action.archive": "İşlem kapatıldı", "admin.grant": "Yönetici eklendi", "admin.revoke": "Yönetici çıkarıldı"}
+           "badge.reject": "Kurum doğrulaması reddedildi", "badge.revoke": "Kurum rozeti geri alındı", "action.archive": "İşlem kapatıldı", "seed.activate": "Veri tohumu açıldı", "seed.archive": "Veri tohumu kapatıldı", "admin.grant": "Yönetici eklendi", "admin.revoke": "Yönetici çıkarıldı"}
 
 
 class _Reason(BaseModel):
@@ -80,6 +80,11 @@ class SignalIn(_Reason):
 
 
 class ActionIn(_Reason):
+    action: Literal["activate", "archive"]
+    reason: Annotated[str | None, Field(max_length=300)] = None
+
+
+class SeedIn(_Reason):
     action: Literal["activate", "archive"]
     reason: Annotated[str | None, Field(max_length=300)] = None
 
@@ -203,6 +208,12 @@ async def overview(conn: AsyncConnection) -> dict:
         except FlowError as e:   # 031 kurulmamis
             if e.status != 503:
                 raise
+        try:
+            out["seeds"] = [{**x, "loaded_at": x["loaded_at"].isoformat() if x["loaded_at"] else None}
+                            for x in await _q(conn, "SELECT * FROM core.admin_seed_sources()")]
+        except FlowError as e:   # 049 kurulmamis
+            if e.status != 503:
+                raise
     if "owner" in rs:
         out["log"] = [{**x, "label": ACTIONS.get(x["action"], x["action"]), "created_at": x["created_at"].isoformat()}
                       for x in await _q(conn, "SELECT * FROM core.admin_log_tail(30)")]
@@ -245,3 +256,9 @@ async def signal_decide(conn: AsyncConnection, key: str, body: SignalIn) -> dict
     """On suzgec sinyalini ac ya da kapat; uygulama en gec katalog yenilemesinde alir."""
     await _q(conn, "SELECT core.admin_signal_decide(%s, %s, %s)", (key, body.action, body.reason))
     return {"ok": True}
+
+
+async def seed_decide(conn: AsyncConnection, key: str, body: SeedIn) -> dict:
+    """Veri tohumu (049): kaynagin onerilen kayitlarini ac ya da kaynagi butun kayitlariyla kapat."""
+    rows = await _q(conn, "SELECT core.admin_seed_decide(%s, %s, %s) AS n", (key, body.action, body.reason))
+    return {"ok": True, "records": rows[0]["n"]}

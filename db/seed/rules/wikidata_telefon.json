@@ -1,0 +1,24 @@
+{
+ "_note": "Wikidata'dan cep telefonu markalari (app/seeds/wikidata.py) icin ayarlar. Kod degil veri. query: SPARQL (akilli telefon modelleri, marka P1716 ya da uretici P176); alias: Wikidata'daki marka/uretici adi -> platformdaki marka adi; drop: marka sayilmayan (fason uretici, holding); min_models: bir markanin listeye girmesi icin en az model sayisi; recent_qid: bu kimlikten buyuk (yakin zamanda eklenmis) modeller siralamada once sayilir.",
+ "type": "cep_telefonu",
+ "brand_field": ["marka", "Marka"],
+ "query": "SELECT ?m ?brLabel ?mfLabel WHERE { ?m wdt:P31 wd:Q19723451 . OPTIONAL { ?m wdt:P1716 ?br } OPTIONAL { ?m wdt:P176 ?mf } SERVICE wikibase:label { bd:serviceParam wikibase:language \"tr,en,mul\". } }",
+ "alias": {
+   "Samsung Electronics": "Samsung", "Samsung Group": "Samsung", "Samsung Galaxy": "Samsung",
+   "Apple Inc.": "Apple", "İPhone": "Apple", "iPhone": "Apple",
+   "Sony Mobile": "Sony", "Xperia": "Sony", "Sony Ericsson": "Sony Ericsson",
+   "Motorola Mobility": "Motorola", "Motorola Moto": "Motorola", "Droid Razr": "Motorola",
+   "LG Electronics": "LG", "LG Grup": "LG", "LG G serisi": "LG",
+   "Google Pixel": "Google",
+   "Redmi": "Xiaomi", "POCO": "Xiaomi",
+   "Nothing (şirket)": "Nothing", "Nothing Phone": "Nothing",
+   "HMD Global": "Nokia", "Microsoft Mobile": "Microsoft",
+   "Fujitsu Mobile Communications": "Fujitsu", "Panasonic Mobile Communications": "Panasonic",
+   "NEC Mobile Communications": "NEC", "Sharp Corporation": "Sharp",
+   "TCL Technology": "TCL", "Tecno Mobile": "Tecno", "OPPO": "Oppo", "vivo": "Vivo",
+   "Huawei Technologies": "Huawei", "Asus": "ASUS", "Lenovo Group": "Lenovo"
+ },
+ "drop": ["Foxconn", "FCNT", "Kyocera", "Kyocera Communications", "Compal Electronics", "Wistron", "Pegatron", "Flex", "Quanta Computer", "Garmin-ASUS"],
+ "min_models": 3,
+ "recent_qid": 100000000
+}

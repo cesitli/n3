@@ -1,0 +1,500 @@
+{
+ "_note": "Cep telefonu markalari (049 veri tohumu). app/seeds/wikidata.py ile uretilir, elle duzenlemeyin; ayarlar db/seed/rules/wikidata_telefon.json. Topluluk verisi: onerilen yuklenir, yonetici acar.",
+ "source": {
+  "key": "wikidata_telefon",
+  "label": "Cep telefonu markaları",
+  "publisher": "Wikidata (Wikimedia Vakfı)",
+  "title": "Akıllı telefon modellerinin markası ve üreticisi (P1716, P176)",
+  "version": "2026.12.20",
+  "url": "https://query.wikidata.org/",
+  "terms_url": "https://www.wikidata.org/wiki/Wikidata:Licensing",
+  "license": "CC0 1.0 (Wikidata yapısal verisi); atıf gerekmez, yine de kaynak gösterilir.",
+  "attribution": "Kaynak: Wikidata",
+  "official": false,
+  "use": "Cep telefonu işlerinde kartta ve işletme sayfası kalem formunda marka seçeneği önermek.",
+  "retention": "Sorgu yeniden çalıştırılınca paket yenilenir; listeden düşen marka arşivlenir.",
+  "stored": "marka adı, Wikidata'daki yeni model sayısına göre sıra"
+ },
+ "records": [
+  {
+   "kind": "option",
+   "key": "cep_telefonu.marka..samsung",
+   "type": "cep_telefonu",
+   "field": "marka",
+   "field_label": "Marka",
+   "k": "samsung",
+   "label": "Samsung",
+   "rank": 1
+  },
+  {
+   "kind": "option",
+   "key": "cep_telefonu.marka..xiaomi",
+   "type": "cep_telefonu",
+   "field": "marka",
+   "field_label": "Marka",
+   "k": "xiaomi",
+   "label": "Xiaomi",
+   "rank": 2
+  },
+  {
+   "kind": "option",
+   "key": "cep_telefonu.marka..huawei",
+   "type": "cep_telefonu",
+   "field": "marka",
+   "field_label": "Marka",
+   "k": "huawei",
+   "label": "Huawei",
+   "rank": 3
+  },
+  {
+   "kind": "option",
+   "key": "cep_telefonu.marka..oppo",
+   "type": "cep_telefonu",
+   "field": "marka",
+   "field_label": "Marka",
+   "k": "oppo",
+   "label": "Oppo",
+   "rank": 4
+  },
+  {
+   "kind": "option",
+   "key": "cep_telefonu.marka..google",
+   "type": "cep_telefonu",
+   "field": "marka",
+   "field_label": "Marka",
+   "k": "google",
+   "label": "Google",
+   "rank": 5
+  },
+  {
+   "kind": "option",
+   "key": "cep_telefonu.marka..apple",
+   "type": "cep_telefonu",
+   "field": "marka",
+   "field_label": "Marka",
+   "k": "apple",
+   "label": "Apple",
+   "rank": 6
+  },
+  {
+   "kind": "option",
+   "key": "cep_telefonu.marka..sony",
+   "type": "cep_telefonu",
+   "field": "marka",
+   "field_label": "Marka",
+   "k": "sony",
+   "label": "Sony",
+   "rank": 7
+  },
+  {
+   "kind": "option",
+   "key": "cep_telefonu.marka..vivo",
+   "type": "cep_telefonu",
+   "field": "marka",
+   "field_label": "Marka",
+   "k": "vivo",
+   "label": "Vivo",
+   "rank": 8
+  },
+  {
+   "kind": "option",
+   "key": "cep_telefonu.marka..motorola",
+   "type": "cep_telefonu",
+   "field": "marka",
+   "field_label": "Marka",
+   "k": "motorola",
+   "label": "Motorola",
+   "rank": 9
+  },
+  {
+   "kind": "option",
+   "key": "cep_telefonu.marka..meizu",
+   "type": "cep_telefonu",
+   "field": "marka",
+   "field_label": "Marka",
+   "k": "meizu",
+   "label": "Meizu",
+   "rank": 10
+  },
+  {
+   "kind": "option",
+   "key": "cep_telefonu.marka..honor",
+   "type": "cep_telefonu",
+   "field": "marka",
+   "field_label": "Marka",
+   "k": "honor",
+   "label": "Honor",
+   "rank": 11
+  },
+  {
+   "kind": "option",
+   "key": "cep_telefonu.marka..nokia",
+   "type": "cep_telefonu",
+   "field": "marka",
+   "field_label": "Marka",
+   "k": "nokia",
+   "label": "Nokia",
+   "rank": 12
+  },
+  {
+   "kind": "option",
+   "key": "cep_telefonu.marka..oneplus",
+   "type": "cep_telefonu",
+   "field": "marka",
+   "field_label": "Marka",
+   "k": "oneplus",
+   "label": "OnePlus",
+   "rank": 13
+  },
+  {
+   "kind": "option",
+   "key": "cep_telefonu.marka..realme",
+   "type": "cep_telefonu",
+   "field": "marka",
+   "field_label": "Marka",
+   "k": "realme",
+   "label": "Realme",
+   "rank": 14
+  },
+  {
+   "kind": "option",
+   "key": "cep_telefonu.marka..nothing",
+   "type": "cep_telefonu",
+   "field": "marka",
+   "field_label": "Marka",
+   "k": "nothing",
+   "label": "Nothing",
+   "rank": 15
+  },
+  {
+   "kind": "option",
+   "key": "cep_telefonu.marka..asus",
+   "type": "cep_telefonu",
+   "field": "marka",
+   "field_label": "Marka",
+   "k": "asus",
+   "label": "ASUS",
+   "rank": 16
+  },
+  {
+   "kind": "option",
+   "key": "cep_telefonu.marka..wiko",
+   "type": "cep_telefonu",
+   "field": "marka",
+   "field_label": "Marka",
+   "k": "wiko",
+   "label": "Wiko",
+   "rank": 17
+  },
+  {
+   "kind": "option",
+   "key": "cep_telefonu.marka..sharp",
+   "type": "cep_telefonu",
+   "field": "marka",
+   "field_label": "Marka",
+   "k": "sharp",
+   "label": "Sharp",
+   "rank": 18
+  },
+  {
+   "kind": "option",
+   "key": "cep_telefonu.marka..tecno",
+   "type": "cep_telefonu",
+   "field": "marka",
+   "field_label": "Marka",
+   "k": "tecno",
+   "label": "Tecno",
+   "rank": 19
+  },
+  {
+   "kind": "option",
+   "key": "cep_telefonu.marka..jolla",
+   "type": "cep_telefonu",
+   "field": "marka",
+   "field_label": "Marka",
+   "k": "jolla",
+   "label": "Jolla",
+   "rank": 20
+  },
+  {
+   "kind": "option",
+   "key": "cep_telefonu.marka..cherrymobile",
+   "type": "cep_telefonu",
+   "field": "marka",
+   "field_label": "Marka",
+   "k": "cherrymobile",
+   "label": "Cherry Mobile",
+   "rank": 21
+  },
+  {
+   "kind": "option",
+   "key": "cep_telefonu.marka..lg",
+   "type": "cep_telefonu",
+   "field": "marka",
+   "field_label": "Marka",
+   "k": "lg",
+   "label": "LG",
+   "rank": 22
+  },
+  {
+   "kind": "option",
+   "key": "cep_telefonu.marka..fujitsu",
+   "type": "cep_telefonu",
+   "field": "marka",
+   "field_label": "Marka",
+   "k": "fujitsu",
+   "label": "Fujitsu",
+   "rank": 23
+  },
+  {
+   "kind": "option",
+   "key": "cep_telefonu.marka..alcatel",
+   "type": "cep_telefonu",
+   "field": "marka",
+   "field_label": "Marka",
+   "k": "alcatel",
+   "label": "Alcatel",
+   "rank": 24
+  },
+  {
+   "kind": "option",
+   "key": "cep_telefonu.marka..fairphone",
+   "type": "cep_telefonu",
+   "field": "marka",
+   "field_label": "Marka",
+   "k": "fairphone",
+   "label": "Fairphone",
+   "rank": 25
+  },
+  {
+   "kind": "option",
+   "key": "cep_telefonu.marka..htc",
+   "type": "cep_telefonu",
+   "field": "marka",
+   "field_label": "Marka",
+   "k": "htc",
+   "label": "HTC",
+   "rank": 26
+  },
+  {
+   "kind": "option",
+   "key": "cep_telefonu.marka..blackberry",
+   "type": "cep_telefonu",
+   "field": "marka",
+   "field_label": "Marka",
+   "k": "blackberry",
+   "label": "BlackBerry",
+   "rank": 27
+  },
+  {
+   "kind": "option",
+   "key": "cep_telefonu.marka..zte",
+   "type": "cep_telefonu",
+   "field": "marka",
+   "field_label": "Marka",
+   "k": "zte",
+   "label": "ZTE",
+   "rank": 28
+  },
+  {
+   "kind": "option",
+   "key": "cep_telefonu.marka..shiftphone",
+   "type": "cep_telefonu",
+   "field": "marka",
+   "field_label": "Marka",
+   "k": "shiftphone",
+   "label": "Shiftphone",
+   "rank": 29
+  },
+  {
+   "kind": "option",
+   "key": "cep_telefonu.marka..vinsmart",
+   "type": "cep_telefonu",
+   "field": "marka",
+   "field_label": "Marka",
+   "k": "vinsmart",
+   "label": "VinSmart",
+   "rank": 30
+  },
+  {
+   "kind": "option",
+   "key": "cep_telefonu.marka..infinixmobile",
+   "type": "cep_telefonu",
+   "field": "marka",
+   "field_label": "Marka",
+   "k": "infinixmobile",
+   "label": "Infinix Mobile",
+   "rank": 31
+  },
+  {
+   "kind": "option",
+   "key": "cep_telefonu.marka..acer",
+   "type": "cep_telefonu",
+   "field": "marka",
+   "field_label": "Marka",
+   "k": "acer",
+   "label": "Acer",
+   "rank": 32
+  },
+  {
+   "kind": "option",
+   "key": "cep_telefonu.marka..nec",
+   "type": "cep_telefonu",
+   "field": "marka",
+   "field_label": "Marka",
+   "k": "nec",
+   "label": "NEC",
+   "rank": 33
+  },
+  {
+   "kind": "option",
+   "key": "cep_telefonu.marka..panasonic",
+   "type": "cep_telefonu",
+   "field": "marka",
+   "field_label": "Marka",
+   "k": "panasonic",
+   "label": "Panasonic",
+   "rank": 34
+  },
+  {
+   "kind": "option",
+   "key": "cep_telefonu.marka..toshiba",
+   "type": "cep_telefonu",
+   "field": "marka",
+   "field_label": "Marka",
+   "k": "toshiba",
+   "label": "Toshiba",
+   "rank": 35
+  },
+  {
+   "kind": "option",
+   "key": "cep_telefonu.marka..palm",
+   "type": "cep_telefonu",
+   "field": "marka",
+   "field_label": "Marka",
+   "k": "palm",
+   "label": "Palm",
+   "rank": 36
+  },
+  {
+   "kind": "option",
+   "key": "cep_telefonu.marka..lenovo",
+   "type": "cep_telefonu",
+   "field": "marka",
+   "field_label": "Marka",
+   "k": "lenovo",
+   "label": "Lenovo",
+   "rank": 37
+  },
+  {
+   "kind": "option",
+   "key": "cep_telefonu.marka..microsoft",
+   "type": "cep_telefonu",
+   "field": "marka",
+   "field_label": "Marka",
+   "k": "microsoft",
+   "label": "Microsoft",
+   "rank": 38
+  },
+  {
+   "kind": "option",
+   "key": "cep_telefonu.marka..bq",
+   "type": "cep_telefonu",
+   "field": "marka",
+   "field_label": "Marka",
+   "k": "bq",
+   "label": "BQ",
+   "rank": 39
+  },
+  {
+   "kind": "option",
+   "key": "cep_telefonu.marka..generalmobile",
+   "type": "cep_telefonu",
+   "field": "marka",
+   "field_label": "Marka",
+   "k": "generalmobile",
+   "label": "General Mobile",
+   "rank": 40
+  },
+  {
+   "kind": "option",
+   "key": "cep_telefonu.marka..dell",
+   "type": "cep_telefonu",
+   "field": "marka",
+   "field_label": "Marka",
+   "k": "dell",
+   "label": "Dell",
+   "rank": 41
+  },
+  {
+   "kind": "option",
+   "key": "cep_telefonu.marka..geeksphone",
+   "type": "cep_telefonu",
+   "field": "marka",
+   "field_label": "Marka",
+   "k": "geeksphone",
+   "label": "GeeksPhone",
+   "rank": 42
+  },
+  {
+   "kind": "option",
+   "key": "cep_telefonu.marka..handspring",
+   "type": "cep_telefonu",
+   "field": "marka",
+   "field_label": "Marka",
+   "k": "handspring",
+   "label": "Handspring",
+   "rank": 43
+  },
+  {
+   "kind": "option",
+   "key": "cep_telefonu.marka..medion",
+   "type": "cep_telefonu",
+   "field": "marka",
+   "field_label": "Marka",
+   "k": "medion",
+   "label": "Medion",
+   "rank": 44
+  },
+  {
+   "kind": "option",
+   "key": "cep_telefonu.marka..micromax",
+   "type": "cep_telefonu",
+   "field": "marka",
+   "field_label": "Marka",
+   "k": "micromax",
+   "label": "Micromax",
+   "rank": 45
+  },
+  {
+   "kind": "option",
+   "key": "cep_telefonu.marka..pantech",
+   "type": "cep_telefonu",
+   "field": "marka",
+   "field_label": "Marka",
+   "k": "pantech",
+   "label": "Pantech",
+   "rank": 46
+  },
+  {
+   "kind": "option",
+   "key": "cep_telefonu.marka..sky",
+   "type": "cep_telefonu",
+   "field": "marka",
+   "field_label": "Marka",
+   "k": "sky",
+   "label": "Sky",
+   "rank": 47
+  },
+  {
+   "kind": "option",
+   "key": "cep_telefonu.marka..yotatechnologies",
+   "type": "cep_telefonu",
+   "field": "marka",
+   "field_label": "Marka",
+   "k": "yotatechnologies",
+   "label": "Yota Technologies",
+   "rank": 48
+  }
+ ]
+}

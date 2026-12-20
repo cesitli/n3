@@ -42,6 +42,7 @@ Sohbet-öncelikli, dinamik, LLM destekli platform. PostgreSQL 18 + pgvector, Pyt
 - `db/migrations/046_org_agent.sql`: aktör türü ve tüzel kişilik, 6. aşama: kurumun AI vekili (çekirdek denklemin "Aktör: AI" kısmı). Vekil kurumun kendi aktörüdür: türü `ai` olan bir `agent` düğümü (owner_id = kurum); yaptığı iş olaylara kendi kimliğiyle düşer (`actor_kind` = `agent`), üyenin dokunuşu kişinin kimliğiyle. Ne yapabileceğini yetki belgesi (`mandate`, 003; değişmez, her değişiklik yeni sürüm) sınırlar; işler ve hassas konular (para, hukuk, sağlık) sözlüktedir (`db/seed/agent_skills.json`, sahipsiz `agent_skill` / `agent_risk` düğümleri). Kurum adına çalışırken Panelim'de "AI vekili": vekil mesaj bırakanları, onay bekleyen randevu/kiralama ve siparişleri toplar, kuralla onay/ret önerir, sayfadaki bilgiden (hizmetler, işletmenin yazdığı fiyat, saatler) WhatsApp cevap taslağı yazar; izin verilirse model daha doğal yazar ama çıktıdaki her sayı kaynakta geçmeli. Para/hukuk/sağlık geçen kayıtta içerik yazmaz. Vekil L0-L2 içinde kalır: onaylayan, reddeden ve kendi WhatsApp'ından gönderen üyedir (L3); gönderilen metin ve kim gönderdiği kayda geçer. İş başına tek taslak. 045'ten sonra.
 - `db/migrations/047_agent_bargain.sql`: vekile pazarlık sınırı. Yönetme yetkili üye Yetki bölümünde sayfadaki her fiyatlı kalem için "en düşük fiyatım"ı yazar (yetki belgesinde `floors`; liste fiyatını aşamaz, yalnız kurumun kendi kalemi). Pazarlık ifadeleri sözlüktedir (`signals.bargain`: "son fiyat", "indirim", "kaça olur", "iner mi"…; sahipsiz `agent_signal` düğümleri); müşteri listenin altında bir fiyat söylerse de pazarlık sayılır. "Pazarlıkta karşı teklif yazar" işi açıksa vekil kuralla teklif yazar: müşterinin fiyatı sınırın üstündeyse kabul, değilse liste ile sınırın ortası (10 TL'ye yuvarlanır, sınırın altına inmez). Teklifi model yazmaz; çekirdek (`agent_draft_put`) sınırın altındaki, yetkisiz ya da modelle yazılmış teklifi reddeder. Sınır yoksa vekil fiyat söylemez, kaydı "Pazarlık" diye işaretleyip üyeye bırakır. Gönderen yine üyedir. 047 046'yı son hâliyle yeniden çalıştırır; ikisi de tekrar çalıştırılabilir. 046'dan sonra.
 - `db/migrations/048_agent_page.sql`: kurumun vekili sayfada kendisi cevaplar (Anayasa 13.14(e) istisnası, v1.7). Yönetme yetkili üye vekile "Sayfada soruları kendisi cevaplar" işini (`sayfada_cevap`, L2, varsayılan kapalı) verirse kurumun herkese açık işletme sayfasında "Sorunuz mu var?" kutusu çıkar: ziyaretçi konu seçer (fiyatlar, saatler, yer, randevu, sipariş; yalnız sayfada cevabı olanlar) ya da kısa soru yazar. Cevabı kural yazar, model çağrılmaz; yalnız sayfada yayımlı bilgi söylenir (işletmenin yazdığı fiyat, saatler, sayfadaki konum, randevu/sipariş yolu). Para, hukuk, sağlık ya da pazarlıkta vekil konuşmaz, mesaj bırakmaya yönlendirir; söz vermez, onaylamaz. Soru saklanmaz; her cevap konu ve sonuçla vekilin kimliğiyle kayda geçer (`agent_page_answer`), kurum başına günlük 2000 cevap sınırı vardır. Panelim'de son 7 günün özeti. Konu kelimeleri sözlükte (`signals`: price, hours, where, booking, order). Uç: `POST /v1/listings/{id}/ask` (oturum gerekmez, IP başına hız sınırı). 046'yı yeniden çalıştırır; 047'den sonra, tekrar çalıştırılabilir.
+- `db/migrations/049_seeds.sql`: veri tohumları (yol haritası 6. adım): dış kaynaklardan sözlük doldurmanın tek yolu. Her kaynak bir paket dosyasıdır (`db/seed/sources/<kaynak>.json`): kaynak kaydı (Anayasa 14.1: yayıncı, sürüm, kullanım şartı, ne için, ne kadar, resmî mi) ve kayıtlar. Kaynak sahipsiz bir `data_source` düğümü olur; kayıtlar yalnız izinli sözlük türlerine yazılır: aktör alt türü (`actor_type`; tohum ana aktör türü açamaz, üstün onay şartı alt türe geçer) ve türün seçenek değeri (`option`; tür · alan · değer, bağlıysa üst değer: otomobil · model "Egea" ← marka "Fiat"). Resmî liste açık yüklenir; diğerleri önerilen bekler, katalog yöneticisi `/yonetim` › Veri tohumları'ndan kaynağın önerilenlerini açar ya da kaynağı kapatır (denetim izi; kapatılan kaynak yeniden yüklenmez). Yenilemede değişen güncellenir, düşen arşivlenir, geri gelen açılır; bir anahtar başka kaynağın kaydına dokunamaz. Tohum değerleri kartın seçeneklerine (010 `core.type_options`) ve işletme sayfası kalem formuna katılır; sayaç yalnız gerçek seçimdir, eşitlikte kaynak sırası. Fiyat hiçbir kaynaktan alınmaz (17.1). İlk paketler: kooperatif türleri (Ticaret Bakanlığı, resmî, 35 tür; "Kurum kur"da kooperatifin türü seçilir), otomobil marka/model (TSB kasko listesi, yalnız adlar; önerilen), cep telefonu markaları (Wikidata, CC0; önerilen). Üreticiler `python -m app.seeds.tsb --latest`, `python -m app.seeds.wikidata`; kaynağa özgü ayarlar `db/seed/rules/*.json`. 048'den sonra; tekrar çalıştırılabilir. Test: `tests/test_seeds.py`, `tests/test_seeds_db.py`.
 - `db/migrations/007_phone_verify.sql`: telefon doğrulaması (SMS kodu) ile numarayı hesaba bağlama. 001'i ister.
 - `db/migrations/008_merge_guest.sql`: kayıtlı numarayla başka cihazdan girilince misafir işlerini hesaba taşıma. 007'yi ister.
 - `db/places/load_overture.sql`: `python -m app.places.etl` çıktısını yükler (güncelle / arşivle)
@@ -147,6 +148,23 @@ sudo systemctl restart n3
 ```
 Aylık yenileme için aynı iki komut yeter (Overture her ay yeni sürüm çıkarır): değişen güncellenir, artık
 olmayan arşivlenir. Uygulama il/ilçe listesini 10 dakika önbellekte tutar.
+
+### Veri tohumları (049)
+
+Dış kaynaklardan gelen sözlükler (kooperatif türleri, otomobil marka/model, telefon markaları) paket dosyalarıdır:
+`db/seed/sources/*.json`. Hepsi tek migration'la yüklenir; yeni bir kaynak yalnız yeni bir paket dosyasıdır.
+```bash
+cd /home/cesitliilanlar.com/n3 && . .venv/bin/activate
+sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/049_seeds.sql     # bütün paketler (tekrar çalıştırılabilir)
+# Paketleri yenilemek (internet gerekir):
+pip install -e '.[etl]'                      # openpyxl (TSB Excel'i için)
+python -m app.seeds.tsb --latest             # TSB kasko listesinin son ayı -> db/seed/sources/tsb_otomobil.json
+python -m app.seeds.wikidata                 # Wikidata telefon markaları -> db/seed/sources/wikidata_telefon.json
+sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/049_seeds.sql
+```
+Resmî olmayan paketler (TSB'den kuralla çıkarılan model adları, Wikidata) önerilen yüklenir ve `/yonetim` ›
+Veri tohumları'nda "… kaydı aç" denene kadar hiçbir yerde görünmez. Kaynak tamamen kapatılabilir; kapatılan
+kaynak sonraki yüklemelerde atlanır. Uygulamayı yeniden başlatmak gerekmez: seçenekler her istekte okunur.
 
 ### Randevu sayfası (işletmeler)
 
@@ -370,6 +388,7 @@ sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/045_item_fields.sql  #
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/046_org_agent.sql    # kurumun AI vekili
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/047_agent_bargain.sql # vekile pazarlık sınırı
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/048_agent_page.sql     # vekil sayfada cevaplar
+sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/049_seeds.sql          # veri tohumları
 N3_TEST_ADMIN_URL='postgresql://postgres@/n3_test?host=/var/run/postgresql&port=5436' pytest tests
 ```
 Not: uçtan uca test `postgres` kullanıcısıyla bağlanır; bu yüzden komutu `sudo -u postgres` ile ya da `postgres` rolüne şifre vererek çalıştırın.

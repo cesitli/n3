@@ -1,0 +1,182 @@
+"""Veri tohumlari (049), gercek PostgreSQL 18 uzerinde (bkz. test_flow_db.py).
+
+Ortak yukleyici: kaynak kaydi olmadan paket yuklenmez; resmi liste acik, digeri onerilen gelir; tohum ana aktor
+turu acamaz, katalogda olmayan ture deger yazamaz, baska kaynagin kaydina dokunamaz; listeden dusen arsivlenir
+ve geri gelince acilir; kapatilan kaynak yeniden yuklenmez. Tohum degerleri kartin secenekleriyle birlesir.
+"""
+import psycopg
+import pytest
+from psycopg.types.json import Jsonb
+
+from tests.test_auth_db import _account
+from tests.test_flow_db import client as _client  # noqa: F401  (fikstur)
+from tests.test_orgs_db import _person
+from tests.test_phone_db import ADMIN
+from tests.test_phone_db import client  # noqa: F401,F811
+from tests.test_phone_db import pytestmark  # noqa: F401
+
+SRC = {"key": "deneme_kaynak", "label": "Deneme", "publisher": "Test", "version": "1", "license": "CC0",
+       "use": "test", "retention": "test", "official": False}
+
+
+def _opt(t, f, k, label, under=None, rank=None):
+    r = {"kind": "option", "key": ".".join((t, f, under[1] if under else "", k)), "type": t, "field": f,
+         "field_label": f.title(), "k": k, "label": label}
+    if under:
+        r |= {"under_field": under[0], "under_k": under[1]}
+    if rank:
+        r["rank"] = rank
+    return r
+
+
+def _doc(records, **src):
+    return {"source": SRC | src, "records": records}
+
+
+@pytest.fixture
+def db():
+    """Yonetici baglantisi; her test sonunda geri alinir (sozluk kirlenmez)."""
+    with psycopg.connect(ADMIN) as c:
+        if not c.execute("SELECT to_regprocedure('core.seed_apply(jsonb)')").fetchone()[0]:
+            pytest.skip("049_seeds.sql yuklu degil")
+        c.execute("SET ROLE n3_admin")
+        yield c
+        c.rollback()
+
+
+def _apply(c, doc):
+    return c.execute("SELECT source, added, updated, archived, skipped FROM core.seed_apply(%s)", (Jsonb(doc),)).fetchone()
+
+
+def _err(c, doc) -> str:
+    c.execute("SAVEPOINT s")
+    try:
+        _apply(c, doc)
+    except psycopg.Error as e:
+        c.execute("ROLLBACK TO SAVEPOINT s")
+        return str(e)
+    raise AssertionError("hata bekleniyordu")
+
+
+def _st(c, kind, name):
+    return c.execute("SELECT status, visibility, source FROM core.nodes WHERE owner_id IS NULL AND kind = %s AND name = %s",
+                     (kind, name)).fetchone()
+
+
+def test_loader_rules(db):
+    c = db
+    brand = _opt("otomobil", "marka", "deneme", "Deneme Marka", rank=1)
+    model = _opt("otomobil", "model", "dmodel", "D Model", under=("marka", "deneme"))
+    sub = {"kind": "actor_type", "key": "koop_deneme", "label": "Deneme kooperatifi", "parents": ["kooperatif"]}
+    assert _apply(c, _doc([brand, model, sub])) == ("deneme_kaynak", 3, 0, 0, False)
+    # Resmi degil: onerilen + ozel (uygulama gormez); kaynak 14.1 kaydiyla
+    assert _st(c, "option", "otomobil.marka..deneme") == ("proposed", "private", "deneme_kaynak")
+    ds = c.execute("SELECT status, attributes FROM core.nodes WHERE owner_id IS NULL AND kind = 'data_source'"
+                   " AND name = 'deneme_kaynak'").fetchone()
+    assert ds[0] == "active" and ds[1]["license"] == "CC0" and ds[1]["records"] == 3
+    # Alt tur ustunden kurum olmayi alir
+    org = c.execute("SELECT attributes ->> 'org' FROM core.nodes WHERE owner_id IS NULL AND kind = 'actor_type'"
+                    " AND name = 'koop_deneme'").fetchone()[0]
+    assert org == "true"
+
+    # Tekrar: degisiklik yok; model listeden duserse arsiv, geri gelince yeniden onerilen
+    assert _apply(c, _doc([brand, model, sub])) == ("deneme_kaynak", 0, 0, 0, False)
+    assert _apply(c, _doc([brand, sub], version="2")) == ("deneme_kaynak", 0, 2, 1, False)
+    assert _st(c, "option", "otomobil.model.deneme.dmodel")[0] == "archived"
+    assert _apply(c, _doc([brand, model, sub], version="3"))[1:4] == (0, 3, 0)
+    assert _st(c, "option", "otomobil.model.deneme.dmodel")[0] == "proposed"
+
+    # Kurallar: bozuk paket hicbir sey yazmaz
+    assert "license" in _err(c, {"source": {k: v for k, v in SRC.items() if k != "license"}, "records": [brand]})
+    top = {"kind": "actor_type", "key": "yeni_ana", "label": "Yeni ana tur", "parents": []}
+    assert "ust tur" in _err(c, _doc([top]))
+    assert "ust aktor turu" in _err(c, _doc([sub | {"key": "koop_x", "parents": ["yok_boyle"]}]))
+    assert "katalogda olmayan" in _err(c, _doc([_opt("yok_tur", "marka", "a", "A")]))
+    assert "ust degeri" in _err(c, _doc([_opt("otomobil", "model", "m", "M", under=("marka", "yokmarka"))]))
+    assert "anahtari" in _err(c, _doc([brand | {"key": "otomobil.marka..baska"}]))
+    assert "turunde kayit yazilamaz" in _err(c, _doc([{"kind": "type", "key": "x", "label": "X"}]))
+    # Baska kaynagin (ya da cekirdek tohumun) kaydina dokunulmaz
+    assert "baska bir kayitta" in _err(c, _doc([{"kind": "actor_type", "key": "dernek", "label": "Dernek",
+                                                 "parents": ["yari_kurum"]}]))
+    assert "baska bir kayitta" in _err(c, _doc([brand], key="baska_kaynak"))
+
+    # Resmi kaynak acik yuklenir; ust turu onay isteyen alt tur de onay ister
+    off = _doc([{"kind": "actor_type", "key": "belediye_deneme", "label": "Deneme belediyesi", "parents": ["belediye"]}],
+               key="resmi_deneme", official=True)
+    assert _apply(c, off)[1] == 1
+    row = c.execute("SELECT status, visibility, attributes ->> 'approval' FROM core.nodes WHERE owner_id IS NULL"
+                    " AND kind = 'actor_type' AND name = 'belediye_deneme'").fetchone()
+    assert row == ("active", "public", "true")
+
+    # Kapatilan kaynak yeniden yuklenmez
+    c.execute("UPDATE core.nodes SET status = 'archived' WHERE owner_id IS NULL AND kind = 'data_source' AND name = 'resmi_deneme'")
+    assert _apply(c, off)[4] is True
+
+
+def test_seed_values_join_card_options(db):
+    c = db
+    brand = _opt("cep_telefonu", "marka", "denemefon", "Denemefon", rank=1)
+    brand2 = _opt("cep_telefonu", "marka", "ikincifon", "İkincifon", rank=2)
+    model = _opt("cep_telefonu", "model", "x1", "X1", under=("marka", "denemefon"))
+    _apply(c, _doc([brand, brand2, model], official=True, key="deneme_fon"))
+    rows = c.execute("SELECT field, k, label, under_k, n FROM core.type_options('cep_telefonu')").fetchall()
+    assert ("marka", "denemefon", "Denemefon", "", 0) in rows and ("model", "x1", "X1", "denemefon", 0) in rows
+    marka = [r[1] for r in rows if r[0] == "marka"]
+    assert marka.index("denemefon") < marka.index("ikincifon")          # kaynak sirasi
+    # Gercek secim sayaci: iki kisi "İkincifon" secince one gecer, tohum etiketi korunur
+    tid = c.execute("SELECT id FROM core.nodes WHERE owner_id IS NULL AND kind = 'type' AND name = 'cep_telefonu'").fetchone()[0]
+    people = [r[0] for r in c.execute("SELECT id FROM core.nodes WHERE kind = 'person' LIMIT 2").fetchall()]
+    if len(people) == 2:
+        for p in people:
+            c.execute("INSERT INTO core.type_values (type_id, field, k, owner_id, field_label, label)"
+                      " VALUES (%s, 'marka', 'ikincifon', %s, 'Marka', 'ikincifon')", (tid, p))
+        rows = c.execute("SELECT field, k, label, n FROM core.type_options('cep_telefonu')").fetchall()
+        top = [r for r in rows if r[0] == "marka"][0]
+        assert top[1:] == ("ikincifon", "İkincifon", 2)
+
+
+async def test_org_subtype_and_admin_review(client):
+    cl = client
+    with psycopg.connect(ADMIN, autocommit=True) as c:
+        if not c.execute("SELECT to_regprocedure('core.seed_apply(jsonb)')").fetchone()[0]:
+            pytest.skip("049_seeds.sql yuklu degil")
+        have_tsb = c.execute("SELECT count(*) FROM core.nodes WHERE owner_id IS NULL AND source = 'tsb_otomobil'").fetchone()[0]
+    await _account(cl)
+    me = await _person(cl)
+    # Kurum kur: kooperatifin turleri ucuncu duzeyde
+    x = (await cl.get("/v1/orgs")).json()
+    koop = next(k for t in x["types"] for k in t["kinds"] if k["key"] == "kooperatif")
+    kinds = {k["key"]: k for k in koop["kinds"]}
+    assert "koop_konut_yapi" in kinds and kinds["koop_konut_yapi"]["authority"].startswith("Çevre")
+    r = await cl.post("/v1/orgs", json={"type": "koop_konut_yapi", "name": "Deneme Konut Kooperatifi"})
+    assert r.status_code == 200, r.text
+    assert r.json()["org"]["type_label"] == "Konut yapı kooperatifi"
+
+    # Katalog yoneticisi: kaynak listesi, onerilenleri ac / kaynagi kapat (denetim izi)
+    assert (await cl.post("/v1/admin/seeds/tsb_otomobil", json={"action": "activate"})).status_code == 403
+    with psycopg.connect(ADMIN, autocommit=True) as c:
+        c.execute("SELECT core.admin_grant(%s, '{catalog}')", (me,))
+        prev = c.execute("SELECT id, status, visibility, attributes FROM core.nodes WHERE owner_id IS NULL"
+                         " AND (source = 'tsb_otomobil' OR (kind = 'data_source' AND name = 'tsb_otomobil'))").fetchall()
+    try:
+        v = (await cl.get("/v1/admin")).json()
+        seeds = {s["key"]: s for s in v["seeds"]}
+        assert seeds["koop_turleri"]["official"] is True and seeds["koop_turleri"]["active"] == 35
+        if have_tsb:
+            assert seeds["tsb_otomobil"]["proposed"] == have_tsb
+            r = await cl.post("/v1/admin/seeds/tsb_otomobil", json={"action": "activate", "reason": "kontrol edildi"})
+            assert r.status_code == 200 and r.json()["records"] == have_tsb
+            with psycopg.connect(ADMIN, autocommit=True) as c:
+                marka = [row[0] for row in c.execute("SELECT label FROM core.type_options('otomobil') WHERE field = 'marka'")]
+            assert "Fiat" in marka and "Renault" in marka
+            assert (await cl.post("/v1/admin/seeds/tsb_otomobil", json={"action": "archive"})).status_code == 200
+            v = (await cl.get("/v1/admin")).json()
+            s = next(s for s in v["seeds"] if s["key"] == "tsb_otomobil")
+            assert s["status"] == "archived" and s["active"] == 0
+        assert (await cl.post("/v1/admin/seeds/yok_boyle", json={"action": "activate"})).status_code == 404
+        assert (await cl.post("/v1/admin/seeds/koop_turleri", json={"action": "sil"})).status_code == 422
+    finally:
+        with psycopg.connect(ADMIN, autocommit=True) as c:
+            for nid, st, vis, attrs in prev:
+                c.execute("UPDATE core.nodes SET status = %s, visibility = %s, attributes = %s WHERE id = %s",
+                          (st, vis, Jsonb(attrs), nid))

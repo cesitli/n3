@@ -122,7 +122,7 @@ def assemble(rows: list[dict], answers: list[dict], *, per_field: int = 8) -> li
         pick = e["dep"] or e["free"]
         if not pick:
             continue
-        pick = sorted(pick, key=lambda r: (-r["n"], r["k"]))[:per_field]
+        pick = sorted(pick, key=lambda r: -r["n"])[:per_field]   # esitlikte veritabani sirasi (tohum sirasi, ad)
         item = {"id": f, "soru": e["label"], "degerler": [r["label"] for r in pick]}
         if e["dep"]:
             item["bagli"] = e["under"]
