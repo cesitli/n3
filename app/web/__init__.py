@@ -239,6 +239,12 @@ async def cashbook_page() -> HTMLResponse:
     return page("index.html", NO_STORE_PAGE, meta={})
 
 
+@router.get("/kredim", include_in_schema=False)
+async def credit_page() -> HTMLResponse:
+    """Hizmet kredisi: bakiye, yukleme, hareketler, fatura ve iade (yalniz sahibi; veri JSON ile gelir)."""
+    return page("index.html", NO_STORE_PAGE, meta={})
+
+
 @router.get("/izinler", include_in_schema=False)
 async def leaves_page() -> HTMLResponse:
     """Izin ve calisma plani (yalniz sahibi gorur; veri JSON ile gelir)."""

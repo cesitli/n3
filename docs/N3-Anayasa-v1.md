@@ -1,4 +1,4 @@
-# N3 Sistem Anayasası (Taslak v1.8)
+# N3 Sistem Anayasası (Taslak v1.9)
 
 Bu belge sistemin değişmez kurallarını tanımlar. Şema, kod ve prompt'lar bu belgeye uymak zorundadır. Çelişki olursa belge kazanır. Değişiklik yalnızca yazılı gerekçe ve sürüm artırımı ile yapılır.
 
@@ -69,14 +69,16 @@ Kurumun vekili (v1.7): Kurumun AI vekili (türü `ai` olan `agent` düğümü) b
 1. **Platform kullanıcı veya sağlayıcı parasını tutmaz; yalnızca hizmet kredisi vardır.** Hizmet kredisi (a) yalnızca platformun kendi hizmetlerinde (ilan ücreti, ücretli görünürlük ve tanıtım, eşleşme ücreti, model kullanımı) harcanır, (b) nakde çevrilemez, (c) kullanıcılar veya sağlayıcılar arasında devredilemez, (d) esnafa, nakliyeciye veya herhangi bir üçüncü kişiye ödeme için kullanılamaz. Bunlardan biri istenirse Kademe 2/3 kapsamındadır ve lisanslı ortak ile ayrı karar ve hukuki görüş olmadan yapılmaz.
 2. Gelir kalemleri: ilan kayıt ücreti, ücretli görünürlük (17.4), sonuç başına tanıtım (17.8), başarılı eşleşme ücreti, model kullanım ücreti; abonelik ikinci aşamada eklenir (v1.8). Bunlar kredi veya doğrudan kart ödemesi ile alınabilir. Tahsilat yalnızca lisanslı ödeme kuruluşu (PSP) üzerinden, platformun kendi alacağı için yapılır; kart bilgisi platforma hiç ulaşmaz.
 3. Ajan hiçbir zaman ödeme başlatmaz veya krediyi kendi kararıyla düşmez. Ajan yalnızca "bu işlem X kredi tutar" önerir; düşümü çekirdek yapar ve kullanıcı onaylar (L3).
-4. Sistem bir **defter (ledger)** tutar: yalnızca eklenir, silinmez, düzeltme ters kayıtla yapılır. Bakiye defterden türetilir, ayrı bir değişebilir alanda saklanmaz. Kayıt türleri en az: `topup` (yükleme), `spend` (harcama), `hold` (blokaj), `release` (blokaj çözülmesi), `refund` (iade), `expire` (süre dolumu), `adjust` (ters kayıtlı düzeltme). Her kayıt kullanıcı, tutar, tür, ilgili niyet/olay ve dış ödeme referansı taşır; yükleme kayıtları PSP referansı ile tekilleştirilir (aynı ödeme iki kez kredi üretmez).
-5. Yüklenen kredi gelir değil yükümlülüktür; gelir, kredinin harcandığı anda doğar. Muhasebe ve KDV işlemesi mali müşavirle netleştirilir.
+4. Sistem bir **defter (ledger)** tutar: yalnızca eklenir, silinmez, düzeltme ters kayıtla yapılır. Bakiye defterden türetilir, ayrı bir değişebilir alanda saklanmaz. Kayıt türleri en az: `topup` (yükleme), `spend` (harcama), `hold` (blokaj), `release` (blokaj çözülmesi), `refund` (krediye iade), `card_refund` (kullanılmamış kredinin karta iadesi, v1.9), `expire` (süre dolumu), `adjust` (ters kayıtlı düzeltme). Her kayıt kullanıcı, tutar, tür, ilgili niyet/olay ve dış ödeme referansı taşır; yükleme kayıtları PSP referansı ile tekilleştirilir (aynı ödeme iki kez kredi üretmez). Kredi yalnız PSP'nin imzası doğrulanmış bildirimiyle yazılır; kullanıcının ödeme sayfasından dönmesi hiçbir şey yazmaz (v1.9). Birim (v1.9): 1 kredi = 1 TL, KDV dahil; tutarlar kuruş olarak tam sayı tutulur. Her yükleme bir partidir; harcama son kullanımı en yakın partiden başlar.
+5. Yüklenen kredi gelir değil yükümlülüktür; gelir, kredinin harcandığı anda doğar. Fatura yüklemede kesilir (ön ödeme; KDV o anda doğar), doğrudan kart ödemesi de "yükle ve hemen harca" olarak işlenir (v1.9). Muhasebe ve KDV işleyişinin kesin hâli mali müşavirle netleştirilir.
 6. **Blokaj:** Eşleşme ücreti gibi kalemler için kredi talep açılırken `hold` ile ayrılabilir; eşleşme doğrulanırsa `spend`, doğrulanmazsa `release` olur. Blokaj kullanıcının kendi platform ücretinin ön ödemesidir, sağlayıcı lehine emanet değildir.
 7. İade ve süre dolumu politikası (kullanılmamış kredinin iadesi, geçerlilik süresi, cayma) tüketici mevzuatına uygun, yükleme anında açıkça gösterilir ve avukat onayından geçer.
 8. Kullanıcı başına yükleme ve harcama üst sınırları, anormal hareket tespiti ve kimlik doğrulama gereksinimleri tanımlıdır (dolandırıcılık ve kara para riskine karşı).
 9. Fiyat ve oranlar veridir (`proposed → active`), kodda sabit değildir. Model oran önerebilir, yayınlayamaz.
 10. **Başarılı eşleşme tanımı çekirdekte, açık ve çift taraflı doğrulamalıdır** (her iki taraf onayı veya sağlayıcı beyanı + kullanıcı onayı). Aksi halde ücret doğmaz. Platform dışına kaçma riski bilinen bir ticari risktir; ücret tasarımı buna göre yapılır.
 11. Vergi, e-fatura ve fatura uyumu muhasebe/hukuk danışmanıyla ayrıca netleştirilir.
+12. **Kalıcı onay (v1.9).** Sonuca bağlı ücretlerde (sonuç başına tanıtım, eşleşme ücreti) her blokaj için ayrıca onay istenmez; hesap sahibi kalem başına bir kez onay verir. Onay kalemin fiyat kuralını ve sürümünü, aylık üst sınırı ve isteğe bağlı bitiş tarihini kapsar; kural değişince onay geçmez ve yeniden sorulur, hesap sahibi onayı her an kaldırır. Hangi kalemin kalıcı onayla alınabileceği veridir. Bu 7.3'ün (L3) bir kez verilmiş hâlidir; ajan kalıcı onay veremez.
+13. **Fiyat kuralı içeriğe bağlanabilir (v1.9).** Kalemin tutarı sabit, işin değerinin yüzdesi (alt/üst sınırlı) ya da işin türüne, kaynağına veya seçilen kaynağa (usta, uzman) göre olabilir. Tutarı çekirdek kuraldan ve işin kaydından hesaplar; model ve istemci tutar vermez. Kural iki ayrı yetkili onayıyla açılır (7.9).
 
 ## 8. Kişisel veri ve hukuk (KVKK)
 
@@ -112,13 +114,15 @@ Eski zenginleştirilmiş sözlük **doğrulanmamış** kabul edilir ve yedekte t
 ## 12. Açık kararlar
 
 - Başarılı eşleşme için ücretin tam tetikleyicisi ve itiraz süreci.
-- PSP seçimi ve fatura akışı.
+- PSP seçimi (PayTR önerildi, v1.9) ve e-Arşiv/e-Fatura entegratörü.
 - Hizmet kredisinin hukuki sınırı (6493 kapsamı dışında kalma teyidi), iade ve süre dolumu politikası, yükleme ve harcama üst sınırları (fintech avukatı).
-- Kredinin KDV ve muhasebe işleyişi (mali müşavir).
-- Kredi birimi: TL karşılığı mı, soyut puan mı (soyut puan tüketici mevzuatı açısından ayrıca değerlendirilmelidir).
+- Kredinin KDV ve muhasebe işleyişi: yüklemede fatura (ön ödeme) yaklaşımının mali müşavir teyidi (v1.9).
 - Sosyal katmanın hukuki çerçevesi (5651 yükümlülükleri, şikayet ve içerik kaldırma süreci, yaş doğrulama).
 - Ücretli görünürlük ve sonuç başına tanıtımın hukuki çerçevesi: ticari reklam ve gizli reklam kuralları, e-ticaret aracı hizmet sağlayıcı yükümlülükleri (sıralama ölçütlerinin açıklanması), aktör adına reklam verme (avukat).
 - Sonuç başına tanıtım ücretinin tutarı ve "gelmedi" itiraz süreci (v1.8).
+- LLM/embedding sağlayıcısı ve KVKK aktarım dayanağı.
+- `proposed → active` eşik değerleri (N, süre, risk sınıfları).
+- Kademe 2'ye (ödeme ortağı üzerinden komisyon) geçiş kriteri.
 
 ## 13. Sosyal katman (güven ve işbirliği)
 
@@ -178,6 +182,3 @@ Kapsam: sağlayıcı profilleri, doğrulanmış yorum ve puan, engelleme, şikay
 6. **Yüksek değerli işlemlerde güvenlik kartı.** Alım-satım, kiralama ve benzeri işlemlerde ödeme ve teslim öncesi doğrulama adımları gösterilir. Platform bu işlemlerde parayı tutmaz (Bölüm 7); ödeme bilgisi yönlendirmeleri ve platform dışı bağlantılar uyarıyla ele alınır.
 7. **Yanlış değer riski ölçülür.** Gösterilen değer ile gerçekleşen teklif/işlem arasındaki sapma kaydedilir; sapma eşiği aşan kaynak veya kategori için değer gösterimi kapatılır (`proposed → active` mantığıyla geri alınabilir).
 8. **Sonuç başına tanıtım (v1.8).** Öne çıkarmanın platform dışı biçimidir: platform, aktörün (kişi, işletme, kurum) isteği ve önceden yüklediği krediyle onun yayındaki randevu veya ilan bağlantısına dış kanallarda (örn. Instagram, Google, YouTube) reklam verir. Ücret gösterim ya da tıklama için değil, yalnız reklamdan gelen yeni kişiyle sonuç iki taraflı doğrulanınca alınır: kredi `hold` ile ayrılır, sonuç doğrulanınca `spend`, iptal ya da gelmeme doğrulanınca `release` olur (7.6, 7.10). Aktörün kendi bağlantısından gelen ve daha önce sonuç yaşamış kişi için ücret alınmaz. Reklam "reklam" etiketi taşır, reklam veren olarak aktör görünür. Teklif karşılaştırması, değer gösterimi ve arama sıralaması bundan etkilenmez (17.4). Ücret tutarı veridir (7.9).
-- LLM/embedding sağlayıcısı ve KVKK aktarım dayanağı.
-- `proposed → active` eşik değerleri (N, süre, risk sınıfları).
-- Kademe 2'ye (ödeme ortağı üzerinden komisyon) geçiş kriteri.

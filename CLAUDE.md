@@ -22,4 +22,3 @@ Sıradaki iş (Dilim 1)
 misafir oturumu → sohbet mesajı → niyet çıkarımı → dinamik kart → rehberden esnaf seç → magic link → teklif → karşılaştırma kartı.
 İskelet: app/db, app/cards, app/llm, app/tools, app/agent, app/api (ilk PR). Eksikler README "Bilinçli eksikler" bölümünde.
 
-Bekleyen: Anayasa §17 sonundaki üç açık madde §12'ye taşınacak.

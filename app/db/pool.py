@@ -18,6 +18,7 @@ from psycopg_pool import AsyncConnectionPool
 from app.config import get_settings
 
 _pool: AsyncConnectionPool | None = None
+_pay_pool: AsyncConnectionPool | None = None
 
 # Kurum adina calisirken isi yapan kisi (039). Istek basinda oturumdan kurulur; kisinin kendi kapsamindaki
 # islemlerde (owner_id == kisi) yazilmaz, boylece kisi kendi adina calisir.
@@ -45,10 +46,36 @@ async def open_pool() -> AsyncConnectionPool:
 
 
 async def close_pool() -> None:
-    global _pool
+    global _pool, _pay_pool
     if _pool is not None:
         await _pool.close()
         _pool = None
+    if _pay_pool is not None:
+        await _pay_pool.close()
+        _pay_pool = None
+
+
+class PaymentsDisabled(RuntimeError):
+    """N3_PAYMENTS_DATABASE_URL yok: odeme bildirimi islenemez."""
+
+
+@asynccontextmanager
+async def payments_tx() -> AsyncIterator[AsyncConnection]:
+    """Odeme bildirimi islemi (n3_payments rolu, sahip baglami yok). Yalniz imzasi dogrulanmis bildirimden sonra:
+    core.payment_settle, core.card_refund_settle, core.payment_invoice_set."""
+    global _pay_pool
+    s = get_settings()
+    if not s.payments_database_url:
+        raise PaymentsDisabled("odeme bildirimi baglantisi yok")
+    if _pay_pool is None:
+        _pay_pool = AsyncConnectionPool(
+            s.payments_database_url, min_size=0, max_size=4,
+            kwargs={"row_factory": dict_row, "prepare_threshold": None, "autocommit": False}, open=False)
+        await _pay_pool.open(wait=False)
+    async with _pay_pool.connection() as conn:
+        async with conn.transaction():
+            await conn.execute("SELECT set_config('app.owner_id', '', true)")
+            yield conn
 
 
 @asynccontextmanager

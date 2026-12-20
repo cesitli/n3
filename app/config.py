@@ -88,6 +88,13 @@ class Settings(BaseSettings):
     twilio_verify_service_sid: str = ""       # VA... (twilio_verify: kodu Twilio uretir ve dogrular)
     twilio_from: str = ""                     # kayitli alfanumerik baslik (Turkiye'de numara desteklenmez)
 
+    # Hizmet kredisi ve odeme kurulusu (Anayasa 7; 053). Saglayici: off | fake (yalniz gelistirme) | paytr
+    # Kart bilgisi platforma hic ulasmaz: odeme kurulusunun kendi sayfasi kullanilir.
+    psp: str = "off"
+    # Odeme bildirimi baglantisi (n3_payments rolu: yalniz odeme sonucu, iade sonucu, fatura durumu).
+    payments_database_url: str = ""
+    psp_fake_secret: str = ""                 # fake: bildirimi imzalayan anahtar (en az 32 karakter)
+
 
 @lru_cache
 def get_settings() -> Settings:
