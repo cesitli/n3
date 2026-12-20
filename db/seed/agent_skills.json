@@ -1,0 +1,19 @@
+{
+  "_note": "Vekilin (AI aktor) yapabilecegi isler ve hassas konular (046). Kodda degil burada: yeni bir is ya da hassas kelime yalniz bu dosyaya eklenir ve 046 yeniden calistirilir. skills: label, help, level (L0 oku | L1 oner | L2 geri alinabilir eylem; L3 ve L4 vekile verilemez), requires (once acik olmasi gereken isler), model (modeli cagirir: yalniz bu is aciksa ve saglayici varsa), default (yeni vekilde acik), order. Vekil hicbir zaman karsi tarafa kendisi yazmaz, randevu ya da siparisi kendisi onaylamaz: her dis adim kurum uyesinin dokunusudur (Anayasa 3, L3). risks: para, hukuk, saglik; gelen notta bu kelimelerden biri gecerse vekil icerik yazmaz, yalniz 'mesajinizi aldik' der ve isi uyeye birakir (Anayasa 6.2). Kelimeler kucuk harf, Turkce; eslesme harf katlamali (fold) ve kelime basindan.",
+  "source": {"version": "2026.12"},
+  "skills": {
+    "gelenler":      {"label": "Gelenleri toplar", "level": "L0", "default": true, "order": 10,
+                      "help": "Mesaj bırakanları, onay bekleyen randevu, kiralama ve siparişleri tek listede toplar; para, hukuk ve sağlık geçenleri işaretler."},
+    "karar_onerisi": {"label": "Onay ya da ret önerir", "level": "L1", "default": true, "order": 20, "requires": ["gelenler"],
+                      "help": "Bekleyen randevu ve siparişte saat ve adet kuralına bakıp ne yapılacağını önerir. Onaylayan ya da reddeden sizsiniz."},
+    "taslak":        {"label": "Cevap taslağı yazar", "level": "L2", "default": true, "order": 30, "requires": ["gelenler"],
+                      "help": "Kurumun sayfasındaki bilgiden (hizmetler, liste fiyatı, saatler, yer) WhatsApp cevabı hazırlar. Değiştirip kendi WhatsApp'ınızdan siz gönderirsiniz."},
+    "model_ile_yaz": {"label": "Taslağı yapay zekâyla yazar", "level": "L1", "default": false, "order": 40, "requires": ["taslak"], "model": true,
+                      "help": "Mesaj bırakanlara cevap daha doğal yazılır. Yalnız sayfadaki sayılar kullanılır; uymayan taslak atılır, kalıp cümle kullanılır."}
+  },
+  "risks": {
+    "money":  {"label": "Para", "words": ["kapora", "peşinat", "pesinat", "depozito", "iade", "borç", "borc", "taksit", "indirim", "pazarlık", "pazarlik", "fatura", "havale", "eft", "iban", "kredi kart", "ödeme", "odeme", "geri öde", "para iade"]},
+    "legal":  {"label": "Hukuk", "words": ["avukat", "dava", "mahkeme", "icra", "noter", "sözleşme", "sozlesme", "tazminat", "hakem heyeti", "tüketici hakem", "savcı", "şikayet", "sikayet", "ihtarname", "kvkk"]},
+    "health": {"label": "Sağlık", "words": ["ilaç", "ilac", "hastalık", "hastalik", "hasta", "ağrı", "agri", "alerji", "hamile", "gebe", "tedavi", "teşhis", "teshis", "reçete", "recete", "ameliyat", "doktor", "kanser", "tansiyon", "şeker hasta", "diyabet"]}
+  }
+}

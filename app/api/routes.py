@@ -28,6 +28,7 @@ from app import (
     workspace,
 )
 from app import packages as pkgs
+from app.orgs import agent as org_agent
 from app import rooms
 from app import auth, profile
 from app import phone as otp
@@ -1310,6 +1311,52 @@ async def org_dealer_catalog(body: orgs.CatalogIn, me: Me) -> dict:
     try:
         async with owner_tx(me.owner_id) as conn:
             return await orgs.catalog_set(conn, body.listing_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+# --- Kurumun AI vekili (046): taslak ve oneri hazirlar; gonderen ve onaylayan uyedir --------------
+@router.get("/v1/org/agent")
+async def org_agent_view(me: Me) -> dict:
+    """Kurum adina: vekil, acik isleri, yetki gecmisi ve son kullanimlar."""
+    _acting(me)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return {**await org_agent.view(conn, org_name=me.org.get("name") or "Kurum"),
+                    "manage": bool(me.org.get("manage"))}
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.put("/v1/org/agent")
+async def org_agent_save(body: org_agent.AgentIn, me: Me) -> dict:
+    """Vekili kur ya da yetkisini degistir (yeni yetki belgesi surumu). Yalniz yonetme yetkili uye."""
+    _acting(me)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await org_agent.save(conn, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.get("/v1/org/agent/inbox")
+async def org_agent_inbox(me: Me) -> dict:
+    """Gelenler: vekilin her kayit icin onerisi ve taslagi."""
+    _acting(me)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await org_agent.inbox(conn, me.owner_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/org/agent/drafts/{draft_id}")
+async def org_agent_use(draft_id: UUID, body: org_agent.DraftUseIn, me: Me) -> dict:
+    """Uyenin dokunusu: onayla / reddet (L3) / WhatsApp'tan gonder / kapat. Kim yaptigi kayda gecer."""
+    _acting(me)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await org_agent.use(conn, me.owner_id, draft_id, body, verified=me.verified)
     except FlowError as e:
         raise _flow_error(e) from e
 

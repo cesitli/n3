@@ -952,3 +952,12 @@ body.panel-only .panel-ask + .panel { padding-top: 12px; }
 .org-branch:first-of-type { border-top: 0; }
 .org-place { display: flex; gap: 6px; margin-top: 6px; }
 .org-place input { flex: 1; min-width: 0; }
+/* Kurumun AI vekili (046) */
+.org-agent textarea { width: 100%; box-sizing: border-box; }
+.agent-item p { margin: 4px 0; }
+.agent-note { font-style: italic; }
+.agent-risk { background: var(--warn-bg); color: var(--warn); border-radius: 8px; padding: 4px 8px; }
+.agent-suggest b { font-weight: 600; }
+.agent-skill { align-items: flex-start; }
+.agent-skill input { margin-top: 3px; }
+.org-agent details ul { padding-left: 18px; margin: 4px 0; }
