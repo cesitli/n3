@@ -72,8 +72,8 @@ async def start(owner_id: UUID, raw_phone: str, ip: str, login_for: UUID | None 
     except ValueError:
         raise PhoneError("Geçerli bir cep numarası yaz (05xx xxx xx xx).", 422) from None
     ph = phone_hmac(e164).hex()
-    ratelimit.check("otp_ip", ip, s.rate_otp_per_min)
-    ratelimit.check("otp_phone", ph, s.rate_otp_phone_per_hour, window_s=3600)
+    await ratelimit.check("otp_ip", ip, s.rate_otp_per_min)
+    await ratelimit.check("otp_phone", ph, s.rate_otp_phone_per_hour, window_s=3600)
 
     remote = getattr(provider, "remote_code", False)   # kodu saglayici uretir ve dogrular (Twilio Verify)
     code = f"{secrets.randbelow(10 ** 6):06d}"
@@ -104,6 +104,13 @@ async def start(owner_id: UUID, raw_phone: str, ip: str, login_for: UUID | None 
                     **({"login": str(login_for)} if login_for else {})}),
              s.otp_max_attempts, timedelta(seconds=s.otp_ttl_s)))
         otp_id = (await cur.fetchone())["id"]
+
+    # Platform geneli gunluk SMS tavani (masraf ve kotuye kullanim; N3_SMS_DAILY_MAX). Dolunca kod gitmez.
+    if not await ratelimit.allow("sms_day", "all", s.sms_daily_max, window_s=86400):
+        log.error("gunluk SMS tavani (%s) doldu; kod gonderilmedi", s.sms_daily_max)
+        async with owner_tx(owner_id) as conn:
+            await conn.execute("UPDATE core.auth_tokens SET revoked_at = now() WHERE id = %s", (otp_id,))
+        raise PhoneError("SMS şu an gönderilemedi. Biraz sonra tekrar dene.", 503)
 
     # SMS islem disinda gider: saglayici yavaslarsa veritabani baglantisi tutulmaz.
     try:
