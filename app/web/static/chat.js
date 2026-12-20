@@ -142,6 +142,7 @@
   }
 
   let railJobs = [];
+  let railDone = [];   // son sonuçlananlar (denklemin "= Sonuç" tarafı)
   /* İşin durumu tek bakışta: seni bekliyor / çalışıyor / teklif geldi / yayında */
   const WAITS_YOU = ["collect", "confirm", "pick_providers", "setup"];
   function jobState(j) {
@@ -210,13 +211,57 @@
     };
     $("rail-roles").replaceChildren(...[...counts.entries()].map(([k, n]) => btn(k, roleName(k), n)),
       btn(ALL, "Tümü", railJobs.length));
-    const recent = railJobs.filter(inRole).sort((a, b) => String(b.updated_at || "").localeCompare(String(a.updated_at || ""))).slice(0, 6);
-    $("rail-list").replaceChildren(...(recent.length ? recent.map((j) => el("a", { class: "rjob" + (j.intent_id === current ? " on" : ""),
-      href: "/is/" + j.intent_id, "aria-current": j.intent_id === current ? "page" : null, text: j.title }))
-      : [el("p", { class: "rail-empty", text: roleFilter !== ALL && railJobs.length ? "Bu rolde süren iş yok." : "Henüz işin yok." })]));
+    $("rail-list").replaceChildren(...railGroups());
     paintJobsPanel();
     paintHomeFeed();
   }
+  /* Sol kenarda işler üç grupta: Sende bekleyen (onayın, seçimin) · Sürüyor (karşı taraf ya da vekil çalışıyor) ·
+     Sonuçlandı (iş bir sonuçla kapandı). Her iş bir sonuçla kapanır; açık uçlu liste yoktur. */
+  function railGroups() {
+    const mine = railJobs.filter(inRole).sort((a, b) => String(b.updated_at || "").localeCompare(String(a.updated_at || "")));
+    const wait = [], run = [];
+    for (const j of mine) (["you", "ready"].includes(jobState(j).cls) ? wait : run).push(j);
+    const row = (j) => {
+      const st = jobState(j);
+      return el("a", { class: "rjob" + (j.intent_id === current ? " on" : ""), href: "/is/" + j.intent_id,
+        "aria-current": j.intent_id === current ? "page" : null }, [
+        el("span", { class: "t" }, [stateDot(st), el("span", { text: j.title })]),
+        el("span", { class: "s " + st.cls, text: st.label })]);
+    };
+    const doneRow = (d) => el("div", { class: "rjob done", title: d.label }, [
+      el("span", { class: "t" }, [el("span", { class: "sdot " + (d.matched ? "ok" : "no"), "aria-hidden": "true" }), el("span", { text: d.title })]),
+      el("span", { class: "s", text: d.label + (d.at ? " · " + ago(d.at) : "") })]);
+    const group = (title, items, paint, more) => items.length ? el("section", { class: "rgrp" }, [
+      el("h3", { class: "rsec" }, [el("span", { text: title }), el("span", { class: "n", text: String(items.length) })]),
+      ...items.slice(0, more).map(paint)]) : null;
+    const out = [group("Sende bekleyen", wait, row, 8), group("Sürüyor", run, row, 6), group("Sonuçlandı", railDone, doneRow, 5)].filter(Boolean);
+    return out.length ? out : [el("p", { class: "rail-empty", text: roleFilter !== ALL && railJobs.length ? "Bu rolde süren iş yok." : "Henüz işin yok." })];
+  }
+
+  /* Misafir: giriş ve kayıt her ekranda görünür (sağ üst ve sol alt). Üye: sol altta kimlik ve Panelim. */
+  let viewerPainted = null;
+  function paintViewer(v) {
+    const guest = !!v && v.verified === false;
+    $("authbar").hidden = !guest;
+    document.body.classList.toggle("guest", guest);
+    if (viewerPainted === guest) return;
+    viewerPainted = guest;
+    if (!guest) return;   // üyenin sol altı sayfayla gelir (paintActing kurum adını yazar)
+    $("rail-foot").replaceChildren(el("div", { class: "guestcard" }, [
+      el("span", { class: "gc-h" }, [el("span", { class: "ava guest", "aria-hidden": "true", text: "?" }),
+        el("span", {}, [el("b", { text: "Misafirsin" }), el("span", { class: "s", text: "İşlerin yalnız bu cihazda" })])]),
+      el("button", { type: "button", class: "btn dark", text: "Kayıt ol", onclick: signup }),
+      el("button", { type: "button", class: "btn", text: "Giriş yap", onclick: loginDialog }),
+      el("span", { class: "s", text: "Kayıt olunca buradaki işlerin hesabına taşınır." }),
+    ]));
+  }
+  async function signup() { if (await verifyPhone("Telefonunla kayıt ol")) location.reload(); }
+  function addBusiness() {
+    // İşletme sayfası kurmak da sözlükteki bir işlem: sohbetten açılır, ekran kodda sabit değil.
+    if (location.pathname !== "/") go("/");
+    ask({ text: "İşletmem için sayfa kurmak istiyorum" });
+  }
+
   /* Bir işi açınca etkin rol o işin rolü olur (Tümü seçiliyse dokunulmaz): listeler işle uyumlu kalır */
   function followJobRole(d) {
     if (roleFilter === ALL || !d) return;
@@ -472,6 +517,8 @@
     try {
       const [r, a] = await Promise.all([api("GET", "/v1/jobs"), api("GET", "/v1/jobs?archived=true").catch(() => null)]);
       railJobs = (r && r.jobs) || [];
+      railDone = (r && r.done) || [];
+      paintViewer(r && r.viewer);
       paintActing(r && r.acting);
       archivedCount = ((a && a.jobs) || []).length;
       railLoaded = true;
@@ -2505,7 +2552,7 @@
           : k.shared ? el("span", { class: "tag shared", text: "karşı tarafa gider" }) : null]),
     ]));
     // İşin bilinenleri panonun parçası; plan sohbette tek satırlık kartta (planCard).
-    $("board-info").replaceChildren(el("div", { class: "jobinfo" }, [
+    $("board-info").replaceChildren(...[equationBox(d), el("div", { class: "jobinfo" }, [
       el("h3", { class: "ji-h", text: "Bu iş" }),
       el("span", { class: "jc-status", text: d.status }),
       bar(d.progress),
@@ -2513,7 +2560,31 @@
         : d.route === "offer_booking" ? null : el("p", { class: "muted", text: "Söylediklerin burada birikecek." }),
       closeButton(d.intent_id),
       eraseButton(d.intent_id),
-    ].filter(Boolean)));   // null düğüm "null" yazısı olur
+    ].filter(Boolean))].filter(Boolean));   // null düğüm "null" yazısı olur
+  }
+
+  /* İşin denklemi: Aktör × Rol × Tür × İşlem = Sonuç. Adlar sözlüklerden gelir (sunucu: equation);
+     sonuca giden yol çekirdeğin plan adımlarıdır, olası sonuçlar işlemin sözlükteki sonuçları. */
+  function equationBox(d) {
+    const e = d.equation;
+    if (!e) return null;
+    const unknown = "henüz belli değil";
+    const terms = [["aktor", "Aktör", actingName || "Sen"], ["rol", "Rol", e.role || "Kişisel"], ["tur", "Tür", e.type || unknown],
+      ["islem", "İşlem", e.action || unknown], ["sonuc", "Sonuç", "?"]];
+    const steps = d.plan || [];
+    return el("section", { class: "eqbox", "aria-label": "Bu işin denklemi" }, [
+      el("h3", { class: "eq-h", text: "Bu işin denklemi" }),
+      el("dl", { class: "eq" }, terms.flatMap(([k, label, v]) => [
+        el("dt", { class: "eq-" + k }, [el("span", { class: "eqdot", "aria-hidden": "true" }), el("span", { text: label })]),
+        el("dd", { class: "eq-" + k + (v === unknown ? " muted" : ""), text: v })])),
+      steps.length ? el("h3", { class: "eq-h", text: "Sonuca giden yol" }) : null,
+      steps.length ? el("ol", { class: "eqpath" }, steps.map((x) => el("li", { class: "s-" + x.status }, [
+        el("span", { class: "dot", "aria-hidden": "true" }), el("span", { text: x.label }),
+        el("span", { class: "sr", text: " (" + ({ done: "tamamlandı", now: "şimdi", next: "sırada" }[x.status] || x.status) + ")" })]))) : null,
+      (e.outcomes || []).length ? el("h3", { class: "eq-h", text: "Bu iş nasıl kapanabilir" }) : null,
+      (e.outcomes || []).length ? el("ul", { class: "eqouts" }, e.outcomes.map((o) => el("li", { text: o }))) : null,
+      (e.outcomes || []).length ? el("p", { class: "muted small", text: "İş açık kalmaz: bunlardan biriyle kapanır." }) : null,
+    ].filter(Boolean));
   }
 
   /* Vekilin planı sohbette tek satır: "Plan · 3/5 · Şimdi: …"; dokununca adımlar açılır */
@@ -3243,7 +3314,9 @@
   }
 
   // Üstte şerit: kimin adına çalıştığın her ekranda görünür (yalnız kurum adına çalışırken)
+  let actingName = null;
   function paintActing(a) {
+    actingName = a ? a.name : null;
     let strip = $("acting-strip");
     if (!a) { if (strip) strip.remove(); return; }
     if (!strip) {
@@ -5567,6 +5640,9 @@
   $("rail-toggle").addEventListener("click", () => railOpen(!document.body.classList.contains("rail-open")));
   $("rail-scrim").addEventListener("click", () => railOpen(false));
   $("rail-hide").addEventListener("click", () => railHide(true));
+  $("ab-login").addEventListener("click", () => loginDialog());
+  $("ab-signup").addEventListener("click", () => signup());
+  $("ab-biz").addEventListener("click", () => addBusiness());
   $("rail-show").addEventListener("click", () => railHide(false));
   $("board-close").addEventListener("click", () => {
     // Telefonda sayfa şeride iner; masaüstünde panel kapanır (sağ üstteki düğmeyle geri gelir)

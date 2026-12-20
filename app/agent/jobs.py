@@ -393,6 +393,47 @@ async def list_jobs(conn: AsyncConnection, owner_id: UUID, limit: int = 10, *, a
     return [_summary_row(r) for r in await cur.fetchall()]
 
 
+async def list_done(conn: AsyncConnection, owner_id: UUID, limit: int = 8, days: int = 60) -> list[dict]:
+    """Son sonuclanan isler (denklemin "= Sonuc" tarafi): baslik ve sonucun sozlukteki adi.
+    Sonuc yalniz core.close_intent ile yazilir (030); sonucsuz kapananlar (eski yol) listede yoktur."""
+    cur = await conn.execute(
+        """SELECT i.id, i.goal_summary, i.constraints, i.result, i.updated_at
+             FROM core.intents i
+            WHERE i.owner_id = %(me)s AND i.state = ANY(%(closed)s) AND i.result ? 'outcome'
+              AND NOT coalesce((i.constraints ->> 'erased')::boolean, false)   -- silinen sohbet listede yok
+              AND i.updated_at > now() - make_interval(days => %(days)s)
+            ORDER BY i.updated_at DESC
+            LIMIT %(lim)s""",
+        {"me": owner_id, "closed": list(CLOSED), "days": days, "lim": limit},
+    )
+    out = []
+    for r in await cur.fetchall():
+        res = r["result"] or {}
+        out.append({"intent_id": str(r["id"]), "title": job_title(r["constraints"] or {}, r["goal_summary"]),
+                    "outcome": res.get("outcome"), "label": res.get("label") or "Sonuçlandı",
+                    "matched": bool(res.get("matched")), "at": r["updated_at"].isoformat()})
+    return out
+
+
+async def equation(conn: AsyncConnection, r: dict, route: str) -> dict:
+    """Isin denklemi (Rol x Tur x Islem = Sonuc): adlar sozluklerden gelir (islem sozlugu, katalog, sonuc
+    sozlugu); kodda sektor ya da islem adi yoktur. Aktor istemcide bilinir (kim olarak calisildigi)."""
+    from app import catalog
+    from app.agent.outcomes import outcome_types
+
+    cons = r["constraints"] or {}
+    t = catalog.get(cons.get("type"))
+    known = route != "unknown"
+    try:
+        outs = [o["label"] for o in await outcome_types(conn, route if known else None) if o["label"]] if known else []
+    except Exception:  # noqa: BLE001  sozluk yoksa denklem yine cizilir, yalniz sonuc listesi bos kalir
+        outs = []
+    return {"role": display(r.get("role_name"), r.get("role_label")),
+            "type": t.label if t else None,
+            "action": actions.labels().get(route) if known else None,
+            "outcomes": outs}
+
+
 async def count_archived(conn: AsyncConnection, owner_id: UUID) -> int:
     cur = await conn.execute(
         f"""SELECT count(*) AS n FROM core.intents i
@@ -507,4 +548,5 @@ async def job_detail(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> 
 
     known = _known(cons) if r["kind"] != "offer_booking" else []
     return {**_summary_row(r), "route": route, "known": known, "plan": steps, "progress": _progress(steps),
-            "card": card, "card_stale": stale, "suggest_offer_booking": suggests_offer(r)}
+            "card": card, "card_stale": stale, "suggest_offer_booking": suggests_offer(r),
+            "equation": await equation(conn, r, route)}

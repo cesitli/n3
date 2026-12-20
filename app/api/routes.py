@@ -39,7 +39,7 @@ from app import phone as otp
 from app.agent import booking, orders, outcomes, plan, reviews
 from app.agent.flow import FlowError, answer_card, outcome_card, pick_providers, quotes_card
 from app.agent.intents import chat_turn, renew_card
-from app.agent.jobs import close_job, job_detail, list_jobs, restore_job
+from app.agent.jobs import close_job, job_detail, list_done, list_jobs, restore_job
 from app.agent.match import (
     express_interest,
     match_view,
@@ -502,6 +502,10 @@ async def jobs(me: Me, archived: bool = False) -> dict:
     archived=true: uzun suredir dokunulmayan taslaklar (Arsiv)."""
     async with owner_tx(me.owner_id) as conn:
         out = {"jobs": await list_jobs(conn, me.owner_id, limit=50 if archived else 30, archived=archived)}
+        if not archived:  # sol kenarda "Sonuclandi": son kapanan isler ve sonuclari
+            out["done"] = await list_done(conn, me.owner_id)
+    # Misafir mi: arayuz giris / kayit dugmelerini her ekranda gosterir
+    out["viewer"] = {"verified": me.verified}
     if me.org:   # kurum adina calisiliyor (039): arayuz ustte kimin adina calisildigini gosterir
         out["acting"] = {"id": me.org["id"], "name": me.org["name"], "role_label": me.org.get("role_label")}
     return out
