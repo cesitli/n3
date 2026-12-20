@@ -109,6 +109,7 @@ Durum: şema PG18.7 + pgvector üzerinde 8/8 duman testi geçti. Dilim 1 API isk
 | `GET /v1/jobs?archived=true` | Arşiv: 48 saattir (`N3_DRAFT_TTL_HOURS`) dokunulmayan, özeti onaylanmamış taslaklar. Silinmez. |
 | `POST /v1/jobs/{id}/restore` | Arşivdeki taslağı süren işlere geri alır |
 | `POST /v1/me/memories/{id}` | Hafıza önerisine karar: `{"accept": true}` hatırla, `false` bir daha önerme |
+| `GET /v1/me/tools` | Sol kenardaki Araçlar: rolün sayfası ("Sayfam") ve verisi olan işletme araçları (müşteri defteri, stok, defter …), adres, tek satır durum ve bekleyen sayısıyla (`badge`). Panelle aynı kural; bozuk bir araç özeti listeyi düşürmez |
 | `GET /is/{id}` | İş sayfası (yol tabanlı adres). Yayındaki bir kayıtsa başlık ve özet Open Graph etiketi olarak sunucuda yazılır (WhatsApp önizlemesi). Eski `#is-<id>` adresleri kendiliğinden çevrilir. |
 | `GET /v1/listings/{id}` | Yayındaki kaydın herkese açık yüzü (oturum gerekmez; kimlik ve iletişim yok) |
 

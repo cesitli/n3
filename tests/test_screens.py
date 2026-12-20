@@ -128,3 +128,13 @@ def test_starters_follow_open_modules():
     assert starters(set()) == list(DEFAULT_STARTERS)
     own = starters({"order", "quote"})
     assert own[0] == "Sayfam nasıl gidiyor?" and "Siparişler geldi mi?" in own and "Bekleyen randevularım" not in own
+
+
+def test_tools_of_lists_only_tools_with_data_and_counts_waiting():
+    """Sol kenardaki Araclar panelle ayni kurala uyar: yalniz verisi olan arac; bekleyen varsa sayisi."""
+    from app.screens.compose import tools_of
+
+    t = tools_of({"stock": {"tracked": 3, "low": 1, "low_items": ["Bal · 1 kg", "Tarhana"]},
+                  "hrm": {"team": 2, "pending": 1, "off_today": 0}, "crm": None})
+    assert [(x["id"], x["href"], x["badge"]) for x in t] == [("hrm", "/izinler", 1), ("stock", "/stok", 2)]
+    assert tools_of({}) == []

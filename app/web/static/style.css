@@ -1055,3 +1055,29 @@ dd.eq-sonuc { color: var(--t-sonuc); font-weight: 600; }
   .authbar .btn { min-height: 38px; padding: 6px 12px; }
 }
 #board-info:not(:empty) { display: flex; flex-direction: column; gap: 12px; }
+
+/* Sol kenar: Araçlar (yalnız verisi olan işletme araçları) */
+.rtool { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 10px; border-radius: 10px;
+  color: var(--ink); text-decoration: none; font-size: 14px; }
+.rtool:hover { background: #ECE9E2; }
+.rtool.on { background: #E6E2DA; font-weight: 600; }
+.rbadge { font-size: 11.5px; font-weight: 600; color: #7A4C00; background: #FFF2D6; border-radius: 6px; padding: 1px 6px; }
+
+/* Sol alt: kimlik menüsü */
+.idbox { position: relative; border-top: 1px solid var(--line); padding-top: 10px; }
+.idbtn { width: 100%; display: flex; align-items: center; gap: 10px; background: none; border: 0; border-radius: 12px; padding: 8px 6px;
+  font: inherit; color: var(--ink); cursor: pointer; text-align: left; min-height: 48px; }
+.idbtn:hover { background: #ECE9E2; }
+.idname { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.idname b { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.idname .s, .iditem .s { font-size: 12px; color: var(--muted); }
+.idmore { color: var(--muted); font-size: 12px; }
+.idmenu { position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); background: var(--card); border: 1px solid var(--line);
+  border-radius: 14px; box-shadow: 0 16px 40px rgba(31, 30, 27, .16); padding: 8px; display: flex; flex-direction: column; gap: 2px; z-index: 40; }
+.idmenu hr { border: 0; border-top: 1px solid var(--line); margin: 6px 0; width: 100%; }
+.idsec { font-size: 11.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); padding: 4px 8px; }
+.iditem { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; background: none; border: 0;
+  border-radius: 9px; padding: 8px; font: inherit; font-size: 14px; color: var(--ink); text-align: left; text-decoration: none; cursor: pointer; min-height: 40px; }
+.iditem > span:first-child { display: flex; flex-direction: column; }
+.iditem:hover, .iditem.on { background: var(--soft); }
+.idok { color: var(--t-sonuc); font-weight: 700; }
