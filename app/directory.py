@@ -2,7 +2,7 @@
 
 Yalniz sahibinin arama onayi verdigi, yayindaki, ozel nitelikli olmayan isletme sayfalarindan kurulur.
 En az MIN_INDEX canli isletme yoksa sayfa acilir ama dizine girmez (bos sablon sayfa uretilmez); hic yoksa 404.
-Siralama ucretli one cikarmadan bagimsizdir (17.4): once dogrulanmis yorumu olanlar, sonra en son guncellenen.
+Organik siralama ucretli gorunurlukten bagimsizdir (17.4): once dogrulanmis yorumu olanlar, sonra en son guncellenen.
 Rehberdeki uye olmayan isletmeler burada yer almaz. Model cagrilmaz.
 """
 from __future__ import annotations
