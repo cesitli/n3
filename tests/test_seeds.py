@@ -7,7 +7,7 @@ import json
 import re
 
 from app.agent.options import key
-from app.seeds import SOURCES, gpc, kesif, label, myk, option, rules, title, tsb, tuik, wikidata
+from app.seeds import SOURCES, detsis, gpc, kesif, label, myk, option, rules, title, tsb, tuik, wikidata
 
 _SRC_REQ = ("key", "label", "publisher", "version", "license", "use", "retention")
 
@@ -28,9 +28,9 @@ def test_packages_are_well_formed():
         assert recs and len({(r["kind"], r["key"]) for r in recs}) == len(recs), name
         keys = {r["key"] for r in recs}
         for r in recs:
-            assert r["kind"] in ("actor_type", "option", "qualification", "product_class")
+            assert r["kind"] in ("actor_type", "option", "qualification", "product_class", "public_body")
             assert not any(re.search(r"fiyat|price|deger_try|kasko", k) for k in r), r
-            if r["kind"] in ("qualification", "product_class"):
+            if r["kind"] in ("qualification", "product_class", "public_body"):
                 # 049 core.seed_code_key: scheme_kod
                 assert r["key"] == myk.key_of(r["scheme"], r["code"]) and re.match(r"^[a-z][a-z0-9_]{1,39}$", r["key"])
                 assert 1 <= len(r["label"]) <= 120
@@ -247,3 +247,41 @@ def test_kesif_report_lists_forms_links_and_services():
     assert "https://www.detsis.gov.tr/main.js" in links and "https://www.detsis.gov.tr/Kurum/Detay?id=5" in links
     assert "servis: /api/kurum/ara?q=" in text and "servis: KurumBirimSorgulaWs" in text
     assert kesif.decode("Ürün".encode("cp1254"), "text/html; charset=windows-1254") == "Ürün"
+
+
+def test_detsis_names_and_crawl():
+    assert detsis.tr_title("ANKARA BÜYÜKŞEHİR BELEDİYESİ BAŞKANLIĞI") == "Ankara Büyükşehir Belediyesi Başkanlığı"
+    assert detsis.tr_title("T.C. SAĞLIK BAKANLIĞI VE BAĞLI KURULUŞLARI") == "T.C. Sağlık Bakanlığı ve Bağlı Kuruluşları"
+    assert detsis.tr_title("İÇİŞLERİ BAKANLIĞI") == "İçişleri Bakanlığı" and detsis.tr_title("TBMM BAŞKANLIĞI") == "TBMM Başkanlığı"
+    assert detsis.tr_title("Milli Eğitim Bakanlığı") == "Milli Eğitim Bakanlığı"
+    assert detsis.items({"data": [{"id": 1}], "totalCount": 3}) == ([{"id": 1}], 3)
+    assert detsis.items({"data": {"data": [{"id": 1}], "totalCount": 1}}) == ([{"id": 1}], 1)
+    assert detsis.code_of({"detsisNo": 12345678}) == "12345678" and detsis.code_of({"detsisNo": "x"}) is None
+
+    cfg = rules("detsis_kurumlar") | {"max_depth": 3, "page_size": 2, "gap_seconds": 0}
+
+    class Fake:
+        n = 0
+
+        def get(self, path, params=None, kind=""):
+            self.n += 1
+            if "topmenu" in path:
+                return {"data": [{"id": 1, "birimAdi": "İÇİŞLERİ BAKANLIĞI", "ingilizceAdi": "Ministry of Interior"}]}
+            if path == cfg["detail"]:
+                no = {1: 11111111, 2: 22222222, 3: 33333333}.get(params["birimId"])
+                return {"data": [{"detsisNo": no, "statuAdi": "Merkez", "kurumHiyerarsisi": "İçişleri"}] if no else []}
+            uid = int(path.rsplit("/", 1)[1])
+            if uid == 1:
+                page = {1: [{"id": 2, "birimAdi": "ANKARA VALİLİĞİ", "anaKurumMu": True},
+                            {"id": 9, "birimAdi": "DESTEK BİRİMİ", "anaKurumMu": False}],
+                        2: [{"id": 3, "birimAdi": "İZMİR VALİLİĞİ", "anaKurumMu": True, "detsisNo": "44444444"}]}
+                return {"data": page.get(params["page"], []), "totalCount": 3}
+            return {"data": [{"id": 99, "birimAdi": "DÖRDÜNCÜ DÜZEY", "anaKurumMu": True}], "totalCount": 1}
+
+    recs = {r["code"]: r for r in detsis.crawl(cfg, Fake())}
+    assert set(recs) == {"11111111", "22222222", "44444444"}       # ana kurum olmayan ve max_depth alti alinmaz
+    assert recs["11111111"] == {"kind": "public_body", "key": "detsis_11111111", "scheme": "detsis", "code": "11111111",
+                                "label": "İçişleri Bakanlığı", "level": 1, "label_en": "Ministry of Interior",
+                                "status": "Merkez", "hierarchy": "İçişleri"}
+    assert recs["22222222"]["parent"] == "detsis_11111111" and recs["22222222"]["label"] == "Ankara Valiliği"
+    assert recs["44444444"]["level"] == 2 and "status" not in recs["44444444"]   # numara satirda: kunye istenmez

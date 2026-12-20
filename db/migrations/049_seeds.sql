@@ -24,6 +24,10 @@
 --                 (Türkçe ad), isteğe bağlı label_en (kaynağın özgün adı), parent (üst düğümün anahtarı; en üst
 --                 düzeyde yok). Üst düğüm aynı pakette ya da sözlükte olmalı. Model yeni tür kurarken ürünü
 --                 bu ağaçta bir sınıfa bağlar (050); sınıf kapı değil, adres verir.
+--     public_body Devlet teşkilatındaki bir birim (DETSİS): scheme, code (DETSİS no), label (resmî ad), isteğe
+--                 bağlı label_en, level (1 en üst), parent (üst birimin anahtarı), status (statü adı), hierarchy
+--                 (kurum hiyerarşisi metni). Kurum doğrulamasında güven yöneticisine "DETSİS'te kayıtlı adı" olarak
+--                 gösterilir (050); kendiliğinden onay vermez.
 --
 -- Durum: resmî liste (official=true) 'active' + 'public' yüklenir; değilse 'proposed' + 'private' (uygulama
 -- görmez), katalog yöneticisi /yonetim › Veri tohumları'ndan kaynağın önerilenlerini açar ya da kaynağı kapatır
@@ -51,7 +55,7 @@ CREATE INDEX IF NOT EXISTS nodes_option_type_idx ON core.nodes ((attributes ->> 
 
 -- Tohumun yazabileceği sözlük türleri (yeni bir tür ancak burada denetim kuralıyla birlikte eklenir).
 CREATE OR REPLACE FUNCTION core.seed_kinds() RETURNS text[]
-LANGUAGE sql IMMUTABLE AS $$ SELECT ARRAY['actor_type', 'option', 'qualification', 'product_class'] $$;
+LANGUAGE sql IMMUTABLE AS $$ SELECT ARRAY['actor_type', 'option', 'qualification', 'product_class', 'public_body'] $$;
 
 -- Kaynak kaydı (Anayasa 14.1): kullanım şartı, saklama ve etiket olmadan kaynak yüklenmez.
 CREATE OR REPLACE FUNCTION core.seed_source_check(p_src jsonb) RETURNS void
@@ -152,6 +156,21 @@ BEGIN
     END IF;
     IF p_key IS DISTINCT FROM core.seed_code_key(p_attrs) OR p_key !~ '^[a-z][a-z0-9_]{1,39}$' THEN
       RAISE EXCEPTION 'tohum: urun sinifi anahtari % olmali', core.seed_code_key(p_attrs) USING ERRCODE = '22023';
+    END IF;
+  ELSIF p_kind = 'public_body' THEN
+    IF coalesce(p_attrs ->> 'scheme', '') !~ '^[a-z][a-z0-9]{1,9}$'
+       OR coalesce(p_attrs ->> 'code', '') !~ '^[0-9]{4,12}$'
+       OR length(btrim(coalesce(p_attrs ->> 'label', ''))) NOT BETWEEN 1 AND 200
+       OR (p_attrs ? 'label_en' AND length(btrim(coalesce(p_attrs ->> 'label_en', ''))) NOT BETWEEN 1 AND 200)
+       OR jsonb_typeof(p_attrs -> 'level') IS DISTINCT FROM 'number'
+       OR (p_attrs ->> 'level')::numeric NOT IN (1, 2, 3, 4, 5, 6, 7, 8)
+       OR (p_attrs ? 'parent' AND (p_attrs ->> 'parent') !~ ('^' || (p_attrs ->> 'scheme') || '_[0-9]{4,12}$'))
+       OR (p_attrs ? 'status' AND length(btrim(coalesce(p_attrs ->> 'status', ''))) NOT BETWEEN 1 AND 80)
+       OR (p_attrs ? 'hierarchy' AND length(btrim(coalesce(p_attrs ->> 'hierarchy', ''))) NOT BETWEEN 1 AND 600) THEN
+      RAISE EXCEPTION 'tohum: kamu birimi % icin scheme, code (numara), level, label gerekir', p_key USING ERRCODE = '22023';
+    END IF;
+    IF p_key IS DISTINCT FROM core.seed_code_key(p_attrs) THEN
+      RAISE EXCEPTION 'tohum: kamu birimi anahtari % olmali', core.seed_code_key(p_attrs) USING ERRCODE = '22023';
     END IF;
   ELSE  -- option
     IF coalesce(p_attrs ->> 'type', '') !~ '^[a-z][a-z0-9_]{1,39}$'

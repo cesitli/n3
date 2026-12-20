@@ -222,3 +222,17 @@ def test_qualification_and_product_class_records(db):
     assert _apply(c, _doc(deep, key="k4", official=True))[1] == 6
     assert "tst_13" in {r[0] for r in c.execute("SELECT key FROM core.product_class_suggest('matkap', 10)")}
 
+
+
+def test_public_body_records_and_lookup(db):
+    c = db
+    top = {"kind": "public_body", "key": "detsis_90000001", "scheme": "detsis", "code": "90000001", "level": 1,
+           "label": "Deneme Bakanlığı", "status": "Merkez"}
+    sub = {"kind": "public_body", "key": "detsis_90000002", "scheme": "detsis", "code": "90000002", "level": 2,
+           "label": "Deneme Valiliği", "parent": "detsis_90000001", "hierarchy": "Deneme Bakanlığı > Deneme Valiliği"}
+    assert _apply(c, _doc([top, sub], key="k5", official=True))[1] == 2
+    m = c.execute("SELECT core.public_body_lookup('9000-0002')").fetchone()[0]
+    assert m["label"] == "Deneme Valiliği" and m["path"] == "Deneme Bakanlığı › Deneme Valiliği"
+    assert c.execute("SELECT core.public_body_lookup('12')").fetchone()[0] is None
+    assert "kamu birimi" in _err(c, _doc([top | {"code": "abc", "key": "detsis_abc"}], key="k6"))
+    assert "anahtari" in _err(c, _doc([top | {"key": "detsis_1"}], key="k6"))

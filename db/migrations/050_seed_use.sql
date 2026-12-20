@@ -1,5 +1,6 @@
 -- =============================================================================
--- 050 — Veri tohumlarının kullanımı: rolde resmî belge (MYK) ve yeni türün ürün sınıfı (GS1 GPC).
+-- 050 — Veri tohumlarının kullanımı: rolde resmî belge (MYK), yeni türün ürün sınıfı (GS1 GPC, TÜİK CPA),
+--       kurum doğrulamasında DETSİS kaydı.
 --
 -- 049 iki yeni sözlük türü yükler; bu migration onları uygulamaya bağlar. Hiçbir belge, sektör ya da ürün
 -- sınıfı koda yazılmaz: aday listeleri yalnız core.nodes içindeki etkin sözlükten gelir (Anayasa 1.2).
@@ -15,6 +16,9 @@
 --    çekirdek seçimin aday listesinde olduğunu ve sınıfın etkin olduğunu denetler (model önerir, çekirdek karar
 --    verir). Sınıf kapı değildir: türsüz ya da sınıfsız akış eskisi gibi çalışır.
 --      tür düğümü attributes.product_class = 'gpc_10001674'
+--
+-- 3) Kamu birimi (kind='public_body', DETSİS): kurum DETSİS rozeti isteyince güven yöneticisi numaranın resmî
+--    kayıttaki adını ve yolunu görür (core.public_body_lookup). Karar yine yöneticinindir.
 --
 -- Çalıştırma (depo kökünden, 049'dan sonra; tekrar çalıştırılabilir):
 --   sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/050_seed_use.sql
@@ -179,6 +183,33 @@ BEGIN
   RETURN v_n > 0;
 END $$;
 
+-- ---------------------------------------------------------------------------
+-- 3) Kamu birimi (DETSİS): kurum doğrulamasında güven yöneticisine numaranın resmî kayıttaki adı ve yolu
+-- gösterilir. Yalnız bilgi verir; onay yine yöneticinindir. Kayıt yoksa (liste yüklenmemiş ya da numara
+-- listede değil) NULL.
+CREATE OR REPLACE FUNCTION core.public_body_lookup(p_code text) RETURNS jsonb
+LANGUAGE sql STABLE SET search_path = core, pg_catalog AS $$
+  WITH RECURSIVE b AS (
+    SELECT n.name, n.attributes AS a FROM core.nodes n
+     WHERE n.owner_id IS NULL AND n.kind = 'public_body' AND n.status = 'active'
+       AND n.attributes ->> 'code' = regexp_replace(coalesce(p_code, ''), '[^0-9]', '', 'g')
+     LIMIT 1
+  ), up AS (
+    SELECT b.a ->> 'parent' AS parent, b.a ->> 'label' AS label, 0 AS d FROM b
+    UNION ALL
+    SELECT p.attributes ->> 'parent', p.attributes ->> 'label', up.d + 1
+      FROM up JOIN core.nodes p ON p.owner_id IS NULL AND p.kind = 'public_body' AND p.name = up.parent
+     WHERE up.d < 8
+  )
+  SELECT jsonb_strip_nulls(jsonb_build_object(
+           'key', b.name, 'code', b.a ->> 'code', 'label', b.a ->> 'label', 'status', b.a ->> 'status',
+           'hierarchy', b.a ->> 'hierarchy',
+           'path', (SELECT string_agg(label, ' › ' ORDER BY d DESC) FROM up)))
+    FROM b
+$$;
+CREATE INDEX IF NOT EXISTS nodes_public_body_code_idx ON core.nodes ((attributes ->> 'code'))
+  WHERE owner_id IS NULL AND kind = 'public_body';
+
 REVOKE ALL ON FUNCTION core.qualification_suggest(text, integer) FROM PUBLIC;
 REVOKE ALL ON FUNCTION core.role_set_qualifications(text, text[]) FROM PUBLIC;
 REVOKE ALL ON FUNCTION core.product_class_path(text) FROM PUBLIC;
@@ -189,5 +220,7 @@ GRANT EXECUTE ON FUNCTION core.role_set_qualifications(text, text[]) TO n3_app;
 GRANT EXECUTE ON FUNCTION core.product_class_path(text) TO n3_app, n3_worker;
 GRANT EXECUTE ON FUNCTION core.product_class_suggest(text, integer) TO n3_app, n3_worker;
 GRANT EXECUTE ON FUNCTION core.type_set_product_class(text, text) TO n3_app;
+REVOKE ALL ON FUNCTION core.public_body_lookup(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION core.public_body_lookup(text) TO n3_app;
 
 COMMIT;

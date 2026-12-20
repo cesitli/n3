@@ -2032,6 +2032,9 @@
           el("span", { class: "tag" + (b.status === "active" ? " shared" : ""), text: `${b.org_type || "Kurum"}${b.org_pending ? " · onay bekliyor" : ""}` })]),
         el("span", { class: "small", text: `${b.label}: ${b.value}` + (b.method === "domain" ? (b.checked ? " · dosya görüldü" : "") : "") }),
         b.activates && b.org_pending ? el("span", { class: "muted small", text: "Onaylarsan kurum açılır ve adına çalışılabilir." }) : null,
+        b.badge === "detsis" ? (b.registry_match
+          ? el("span", { class: "small", text: `DETSİS listesinde: ${b.registry_match.path || b.registry_match.label}` + (b.registry_match.status ? ` · ${b.registry_match.status}` : "") })
+          : el("span", { class: "muted small", text: "Bu numara yüklü DETSİS listesinde yok (liste eksik olabilir); resmî kayda bak." })) : null,
         b.method === "domain" ? el("a", { class: "small", href: b.proof_url, target: "_blank", rel: "noopener noreferrer", text: "Doğrulama dosyasını aç" })
           : reg.url ? el("a", { class: "small", href: reg.url, target: "_blank", rel: "noopener noreferrer", text: `Resmî kayıtta bak: ${reg.label || reg.url}` })
           : reg.label ? el("span", { class: "muted small", text: `Bakılacak kayıt: ${reg.label}` }) : null,
