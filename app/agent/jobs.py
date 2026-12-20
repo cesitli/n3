@@ -434,6 +434,24 @@ async def equation(conn: AsyncConnection, r: dict, route: str) -> dict:
             "outcomes": outs}
 
 
+async def closed_detail(conn: AsyncConnection, r: dict) -> dict:
+    """Sonuclanmis is: salt okunur ozet (baslik, sonuc, denklem). Kart, plan ve yazma yoktur. Sonucsuz kapanan
+    (eski yol) ya da sohbeti silinen is bulunmaz sayilir."""
+    cons, res = r["constraints"] or {}, r.get("result") or {}
+    if "outcome" not in res or cons.get("erased"):
+        raise FlowError("iş bulunamadı", 404)
+    kind = cons.get("route") or r["kind"]
+    route = "offer_booking" if r["kind"] == "offer_booking" else "unknown" if undecided(kind) else _route(kind)
+    label = res.get("label") or "Sonuçlandı"
+    eq = await equation(conn, r, route)
+    return {"intent_id": str(r["id"]), "title": job_title(cons, r["goal_summary"]), "closed": True,
+            "phase": r["phase"], "route": route, "role": eq["role"], "role_key": r.get("role_name") or "personal",
+            "updated_at": r["updated_at"].isoformat(), "plan": [], "card": None, "known": [],
+            "result": {"outcome": res.get("outcome"), "label": label, "matched": bool(res.get("matched")),
+                       "at": r["updated_at"].isoformat()},
+            "equation": {**eq, "result": label}}
+
+
 async def count_archived(conn: AsyncConnection, owner_id: UUID) -> int:
     cur = await conn.execute(
         f"""SELECT count(*) AS n FROM core.intents i
@@ -503,17 +521,22 @@ async def restore_job(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) ->
         raise FlowError("iş bulunamadı", 404)
 
 
-async def job_detail(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict:
+async def job_detail(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, *, closed_ok: bool = False) -> dict:
+    """closed_ok: sonuclanmis is salt okunur ozetiyle doner (is sayfasi); yoksa kapali is bulunmaz sayilir."""
     cur = await conn.execute(
-        f"""SELECT i.id, i.kind, i.phase, i.state, i.goal_summary, i.constraints, i.updated_at,
+        f"""SELECT i.id, i.kind, i.phase, i.state, i.goal_summary, i.constraints, i.result, i.updated_at,
                    {_ARCHIVED} AS archived, {_ROLE}, {_COUNTS}
               FROM core.intents i
              WHERE i.id = %(id)s AND i.owner_id = %(me)s""",
         {"id": intent_id, "me": owner_id, **_draft_params()},
     )
     r = await cur.fetchone()  # RLS: baskasinin niyeti hic gorunmez
-    if not r or r["state"] in CLOSED:
+    if not r:
         raise FlowError("iş bulunamadı", 404)
+    if r["state"] in CLOSED:
+        if not closed_ok:
+            raise FlowError("iş bulunamadı", 404)
+        return await closed_detail(conn, r)
     cons = r["constraints"] or {}
     open_kind = cons.get("route") or r["kind"]
     unsure = r["kind"] != "offer_booking" and undecided(open_kind)

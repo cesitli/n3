@@ -173,7 +173,7 @@ async def test_full_dilim1_flow(client):
     assert r.json()["intent_id"] is None and r.json()["reply"]
     r = await cl.post(f"/v1/jobs/{intent_id}/close", json={})
     assert r.status_code == 200, r.text
-    assert (await cl.get(f"/v1/jobs/{intent_id}")).status_code == 404
+    assert (await cl.get(f"/v1/jobs/{intent_id}")).json()["result"]["label"] == "Vazgeçtim"   # salt okunur
     assert all(j["intent_id"] != intent_id for j in (await cl.get("/v1/jobs")).json()["jobs"])
     assert (await cl.post(f"/v1/jobs/{intent_id}/close", json={})).status_code == 404
 

@@ -201,6 +201,12 @@ def labels() -> dict[str, str]:
     return {x.key: x.label for x in _current.ordered()}
 
 
+def starts() -> list[dict]:
+    """Ana ekrandaki "Ne yapalim?" fiilleri: sohbetten acilan talep yollari, sozluk sirasiyla. Yeni bir islem
+    sozluge eklenince burada kendiliginden gorunur (kodda islem adi yok)."""
+    return [{"key": x.key, "label": x.label} for x in _current.ordered() if x.route]
+
+
 def prompt_lines() -> str:
     """Modelin istemindeki talep yollari: '- get_service: usta, tamir ...' (sozluk sirasiyla)."""
     return "\n".join(f"- {x.key}: {' '.join(x.hint.split())}" for x in _current.ordered() if x.route and x.hint)
