@@ -80,6 +80,9 @@ def test_new_action_is_data_only():
     steps = jobs.plan_steps("pick_providers", 0, 0, "cilingir")
     assert "çilingirlerden teklif iste" in steps[3]["label"]
     assert actions.outcomes_for("cilingir") == {"agreed_offline", "gave_up"}
+    # ana ekrandaki "Ne yapalim?" fiillerine de kendiliginden girer (sozluk sirasiyla); sayfadan acilan girmez
+    starts = [x["key"] for x in actions.starts()]
+    assert starts[:2] == ["get_service", "cilingir"] and "order" not in starts and "offer_booking" not in starts
 
 
 def test_archived_action_leaves_routes_and_prompt():

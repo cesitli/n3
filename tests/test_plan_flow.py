@@ -219,7 +219,8 @@ async def test_plan_flow_poll_and_finalize_without_quotes(client):  # noqa: F811
                                                    AND e.kind IN ('quote_request_created', 'magic_link_created'))
                                    FROM core.intents i WHERE id = %s""", (iid,)).fetchone()
         assert st == "closed" and n == 0
-        assert (await cl.get(f"/v1/jobs/{iid}")).status_code == 404
+        d = (await cl.get(f"/v1/jobs/{iid}")).json()
+        assert d["closed"] is True and d["result"]["outcome"] == "plan_made"
         # kesinlesen plana yanit degismez
         client.cookies.clear()
         assert (await client.post(f"/v1/oy/{token}", json={"voter": "voter-dddd4", "attend": True,

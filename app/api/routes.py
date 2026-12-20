@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app import (
     a2a,
+    actions,
     admin,
     cashbook,
     credit,
@@ -59,6 +60,7 @@ from app.cards.validate import AnswerInvalid, validate_answers
 from app.config import get_settings
 from app.db.pool import anon_tx, owner_tx, set_actor, set_touch
 from app.identity import Principal, act_as, resolve, start_guest
+from app.lexicon import HINTS
 from app.llm.client import BudgetExceeded
 from app.llm.client import offline as llm_offline
 from app.places import areas as tr_areas
@@ -504,6 +506,9 @@ async def jobs(me: Me, archived: bool = False) -> dict:
         out = {"jobs": await list_jobs(conn, me.owner_id, limit=50 if archived else 30, archived=archived)}
         if not archived:  # sol kenarda "Sonuclandi": son kapanan isler ve sonuclari
             out["done"] = await list_done(conn, me.owner_id)
+    if not archived:
+        # Ana ekran: "Ne yapalim?" fiilleri islem sozlugunden, ornek cumleler veriden (chat_hints.json)
+        out["starts"] = {"actions": actions.starts(), "examples": list(HINTS.starters)}
     # Misafir mi: arayuz giris / kayit dugmelerini her ekranda gosterir
     out["viewer"] = {"verified": me.verified}
     if me.org:   # kurum adina calisiliyor (039): arayuz ustte kimin adina calisildigini gosterir
@@ -654,10 +659,11 @@ async def job_room_summary(intent_id: UUID, room: UUID, me: Me) -> dict:
 
 @router.get("/v1/jobs/{intent_id}")
 async def job(intent_id: UUID, me: Me) -> dict:
-    """Is karti: bilinenler, cekirdegin kurdugu plan adimlari ve (varsa) bekleyen kart."""
+    """Is karti: bilinenler, cekirdegin kurdugu plan adimlari ve (varsa) bekleyen kart. Sonuclanmis is
+    salt okunur doner (closed: true, result, denklem); sonucsuz kapanan ya da sohbeti silinen 404."""
     try:
         async with owner_tx(me.owner_id) as conn:
-            return await job_detail(conn, me.owner_id, intent_id)
+            return await job_detail(conn, me.owner_id, intent_id, closed_ok=True)
     except FlowError as e:
         raise _flow_error(e) from e
 

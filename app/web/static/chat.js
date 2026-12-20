@@ -11,7 +11,6 @@
   const $ = (id) => document.getElementById(id);
 
   const BLOCKS_EXTRA = {};   // panel blokları (aşağıda doldurulur)
-  const STARTERS = ["Evimi boyatmak istiyorum", "Mutfak musluğum damlatıyor", "Klimam soğutmuyor", "Arabamı satmak istiyorum"];
 
   let current = null; // açık işin kimliği
   let poll = null;
@@ -146,6 +145,7 @@
   /* İşin durumu tek bakışta: seni bekliyor / çalışıyor / teklif geldi / yayında */
   const WAITS_YOU = ["collect", "confirm", "pick_providers", "setup"];
   function jobState(j) {
+    if (j.closed) return { cls: j.result && j.result.matched ? "ok" : "no", label: (j.result && j.result.label) || "Sonuçlandı" };
     if (j.phase === "fulfil") return { cls: "live", label: "Devam ediyor" };
     if (j.quotes) return { cls: "ready", label: j.quotes + " teklif geldi" };
     if (j.listed && ["pick_providers", "awaiting_quotes"].includes(j.phase)) return { cls: "live", label: j.supply ? "İlan yayında" : "Talep yayında" };
@@ -229,7 +229,8 @@
         el("span", { class: "t" }, [stateDot(st), el("span", { text: j.title })]),
         el("span", { class: "s " + st.cls, text: st.label })]);
     };
-    const doneRow = (d) => el("div", { class: "rjob done", title: d.label }, [
+    const doneRow = (d) => el("a", { class: "rjob done" + (d.intent_id === current ? " on" : ""), href: "/is/" + d.intent_id,
+      title: d.label, "aria-current": d.intent_id === current ? "page" : null }, [
       el("span", { class: "t" }, [el("span", { class: "sdot " + (d.matched ? "ok" : "no"), "aria-hidden": "true" }), el("span", { text: d.title })]),
       el("span", { class: "s", text: d.label + (d.at ? " · " + ago(d.at) : "") })]);
     const group = (title, items, paint, more) => items.length ? el("section", { class: "rgrp" }, [
@@ -575,6 +576,7 @@
       const [r, a] = await Promise.all([api("GET", "/v1/jobs"), api("GET", "/v1/jobs?archived=true").catch(() => null)]);
       railJobs = (r && r.jobs) || [];
       railDone = (r && r.done) || [];
+      takeStarts(r);
       paintViewer(r && r.viewer);
       if (r && r.viewer && r.viewer.verified && !toolsAsked) { toolsAsked = true; api("GET", "/v1/me/tools").then(paintTools, () => paintTools(null)); }
       paintActing(r && r.acting);
@@ -1384,9 +1386,35 @@
   }
 
   /* ---------- Ana ekran ---------- */
+  /* "Ne yapalım?": üstte işlem sözlüğünün fiilleri (sunucu: /v1/jobs starts.actions; yeni işlem sözlüğe eklenince
+     kendiliğinden görünür), altta örnek cümleler (veriden; işletmesi olana kendi modüllerinin eylemleri). Fiile
+     dokununca cümlenin başı yazılır, gerisini kullanıcı tamamlar; örneğe dokununca doğrudan gönderilir. */
+  let homeStarts = null, ownStarters = null;
   function paintStarters(list) {
-    $("starters").replaceChildren(...(list || STARTERS).map((s) =>
-      el("button", { type: "button", class: "chip", text: s, onclick: () => { $("ask-input").value = s; ask(); } })));
+    if (list) ownStarters = list;
+    const s = homeStarts || {};
+    const verbs = (s.actions || []).map((a) => el("button", { type: "button", class: "chip verb", text: a.label,
+      onclick: () => {
+        const inp = $("ask-input");
+        inp.value = a.label + " istiyorum: ";
+        inp.focus();
+        inp.setSelectionRange(inp.value.length, inp.value.length);
+      } }));
+    // işletmesi olana kendi modüllerinin eylemleri gelir; misafire ve kişiye aynı örnekler (başlık "Örnek")
+    const own = !!ownStarters && !!s.examples && JSON.stringify(ownStarters) !== JSON.stringify(s.examples);
+    const examples = (ownStarters || s.examples || []).map((t) =>
+      el("button", { type: "button", class: "chip", text: t, onclick: () => { $("ask-input").value = t; ask(); } }));
+    $("starters").replaceChildren(...[
+      verbs.length ? el("div", { class: "verbs", role: "group", "aria-label": "Ne yapmak istiyorsun" }, verbs) : null,
+      examples.length ? el("div", { class: "examples", role: "group", "aria-label": "Örnekler" },
+        [el("span", { class: "ex-h", text: own ? "Hızlı işler" : "Örnek" }), ...examples]) : null,
+    ].filter(Boolean));
+  }
+  function takeStarts(r) {
+    if (!r || !r.starts) return;
+    const same = JSON.stringify(r.starts) === JSON.stringify(homeStarts);
+    homeStarts = r.starts;
+    if (!same) paintStarters();
   }
 
   async function openHome() {
@@ -1405,6 +1433,7 @@
     try {
       const r = await api("GET", "/v1/jobs");
       const jobs = (r && r.jobs) || [];
+      takeStarts(r);
       $("jobs-box").hidden = !jobs.length;
       $("jobs").replaceChildren(...jobs.map(jobRow));
       loadPanel();
@@ -1661,6 +1690,11 @@
     if (boardTab === "jobs") { setTab("info"); boardSync(); }
     const card = (turn && turn.card) || d.card;
     paintThread((tl && tl.items) || [], d, card, turn);
+    if (d.closed) {   // sonuçlanmış iş: salt okunur; yazma, kart ve canlı ekran yok
+      $("add-form").hidden = true;
+      $("now").replaceChildren(closedCard(d));
+      return;
+    }
     if (d.route !== "offer_booking") liveScreen(d);
     $("add-form").hidden = false;
     $("add-input").placeholder = d.phase === "collect" ? "Vekiline yaz: bir şey ekle ya da düzelt…" : "Vekiline yaz…";
@@ -2610,6 +2644,15 @@
           : k.shared ? el("span", { class: "tag shared", text: "karşı tarafa gider" }) : null]),
     ]));
     // İşin bilinenleri panonun parçası; plan sohbette tek satırlık kartta (planCard).
+    if (d.closed) {
+      $("board-info").replaceChildren(...[equationBox(d), el("div", { class: "jobinfo" }, [
+        el("h3", { class: "ji-h", text: "Bu iş" }),
+        el("span", { class: "jc-status", text: "Sonuçlandı: " + d.result.label + " · " + longDate(d.result.at) }),
+        el("p", { class: "muted small", text: "Sonuçlanan iş salt okunurdur; değiştirmek için yeni bir iş başlat." }),
+        eraseButton(d.intent_id),
+      ])].filter(Boolean));
+      return;
+    }
     $("board-info").replaceChildren(...[equationBox(d), el("div", { class: "jobinfo" }, [
       el("h3", { class: "ji-h", text: "Bu iş" }),
       el("span", { class: "jc-status", text: d.status }),
@@ -2626,9 +2669,10 @@
   function equationBox(d) {
     const e = d.equation;
     if (!e) return null;
-    const unknown = "henüz belli değil";
+    const unknown = d.closed ? "belirtilmedi" : "henüz belli değil";
     const terms = [["aktor", "Aktör", actingName || "Sen"], ["rol", "Rol", e.role || "Kişisel"], ["tur", "Tür", e.type || unknown],
-      ["islem", "İşlem", e.action || unknown], ["sonuc", "Sonuç", "?"]];
+      ["islem", "İşlem", e.action || unknown], ["sonuc", "Sonuç", e.result || "?"]];
+    const outs = d.closed ? [] : (e.outcomes || []);   // sonuçlanmış işte olası sonuçlar değil, sonucun kendisi
     const steps = d.plan || [];
     return el("section", { class: "eqbox", "aria-label": "Bu işin denklemi" }, [
       el("h3", { class: "eq-h", text: "Bu işin denklemi" }),
@@ -2639,10 +2683,29 @@
       steps.length ? el("ol", { class: "eqpath" }, steps.map((x) => el("li", { class: "s-" + x.status }, [
         el("span", { class: "dot", "aria-hidden": "true" }), el("span", { text: x.label }),
         el("span", { class: "sr", text: " (" + ({ done: "tamamlandı", now: "şimdi", next: "sırada" }[x.status] || x.status) + ")" })]))) : null,
-      (e.outcomes || []).length ? el("h3", { class: "eq-h", text: "Bu iş nasıl kapanabilir" }) : null,
-      (e.outcomes || []).length ? el("ul", { class: "eqouts" }, e.outcomes.map((o) => el("li", { text: o }))) : null,
-      (e.outcomes || []).length ? el("p", { class: "muted small", text: "İş açık kalmaz: bunlardan biriyle kapanır." }) : null,
+      outs.length ? el("h3", { class: "eq-h", text: "Bu iş nasıl kapanabilir" }) : null,
+      outs.length ? el("ul", { class: "eqouts" }, outs.map((o) => el("li", { text: o }))) : null,
+      outs.length ? el("p", { class: "muted small", text: "İş açık kalmaz: bunlardan biriyle kapanır." }) : null,
     ].filter(Boolean));
+  }
+
+  const longDate = (iso) => { try { return new Date(iso).toLocaleDateString("tr-TR", { day: "numeric", month: "long", year: "numeric" }); } catch (_) { return ""; } };
+  /* Sonuçlanmış işin özeti (salt okunur): sonucun sözlükteki adı ve tarihi; aynı türden yeni iş tek dokunuş. */
+  function closedCard(d) {
+    const r = d.result || {};
+    return el("section", { class: "donecard " + (r.matched ? "ok" : "no"), "aria-label": "Bu işin sonucu" }, [
+      el("span", { class: "dc-k", text: "Sonuç" }),
+      el("b", { class: "dc-v", text: r.label || "Sonuçlandı" }),
+      el("span", { class: "dc-s", text: longDate(r.at) + " · Bu iş kapandı; sohbet salt okunur." }),
+      el("div", { class: "actions" }, [
+        el("button", { type: "button", class: "btn", text: "Benzer bir iş başlat", onclick: () => {
+          go("/");
+          const inp = $("ask-input");
+          inp.value = d.title || "";
+          inp.focus();
+        } }),
+      ]),
+    ]);
   }
 
   /* Vekilin planı sohbette tek satır: "Plan · 3/5 · Şimdi: …"; dokununca adımlar açılır */

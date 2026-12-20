@@ -102,7 +102,11 @@ async def test_pick_quote_starts_match_and_both_sides_close_it(client):
         assert r.status_code == 200, r.text and "iş kapandı" in r.json()["message"]
         assert (await esnaf.get(f"/q/{mtoken}")).json()["match"]["closed"] is True
 
-    assert (await cl.get(f"/v1/jobs/{intent_id}")).status_code == 404
+    # sonuclanan is salt okunur acilir: sonuc, denklem; kart ve plan yok
+    d = (await cl.get(f"/v1/jobs/{intent_id}")).json()
+    assert d["closed"] is True and d["card"] is None and d["plan"] == []
+    assert d["result"]["outcome"] == "quote_selected" and d["result"]["matched"] is True
+    assert d["equation"]["result"] == d["result"]["label"]
     with psycopg.connect(ADMIN) as c:
         state, result = c.execute("SELECT state, result FROM core.intents WHERE id = %s", (intent_id,)).fetchone()
         assert state == "closed" and result["outcome"] == "quote_selected" and result["declared_by"] == "both"
@@ -154,6 +158,10 @@ async def test_outcome_card_and_close_write_result(client):
     assert eq["action"] == "Hizmet almak" and "Vazgeçtim" in eq["outcomes"] and "Platform dışında hallettim" in eq["outcomes"]
     r = (await cl.get("/v1/jobs")).json()
     assert r["viewer"] == {"verified": False} and r["done"] == []
+    # "Ne yapalim?" fiilleri islem sozlugunden (yalniz sohbetten acilan talep yollari), ornekler veriden
+    verbs = [x["label"] for x in r["starts"]["actions"]]
+    assert "Hizmet almak" in verbs and "Plan yapmak" in verbs and "İşletme sayfası kurmak" not in verbs
+    assert r["starts"]["examples"]
 
     r = await cl.get(f"/v1/jobs/{a}/outcome")
     assert r.status_code == 200, r.text
@@ -181,6 +189,15 @@ async def test_outcome_card_and_close_write_result(client):
     assert [(d["intent_id"], d["label"]) for d in r["done"]] == [(b, "Vazgeçtim"), (a, "Platform dışında hallettim")]
     assert {j["intent_id"] for j in r["jobs"]}.isdisjoint({a, b})
     assert "done" not in (await cl.get("/v1/jobs?archived=true")).json()
+
+    # sonuclanan is salt okunur acilir; sohbeti silinen is bulunmaz
+    d = (await cl.get(f"/v1/jobs/{a}")).json()
+    assert d["closed"] is True and d["result"]["label"] == "Platform dışında hallettim"
+    assert d["equation"]["action"] == "Hizmet almak" and d["equation"]["result"] == "Platform dışında hallettim"
+    r = await cl.post(f"/v1/jobs/{b}/erase", json={})
+    assert r.status_code == 200, r.text
+    assert (await cl.get(f"/v1/jobs/{b}")).status_code == 404
+    assert [d["intent_id"] for d in (await cl.get("/v1/jobs")).json()["done"]] == [a]
 
     with psycopg.connect(ADMIN) as c:
         rows = dict(c.execute("SELECT id::text, state || ':' || (result ->> 'outcome') FROM core.intents WHERE id IN (%s, %s)",

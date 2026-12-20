@@ -104,8 +104,8 @@ Durum: şema PG18.7 + pgvector üzerinde 8/8 duman testi geçti. Dilim 1 API isk
 | `GET /v1/listings/{id}/slots?services=A\|B&day=` | Müsaitlik (oturumsuz): seçilen hizmetlerin süresine göre günler ve saatler; kim aldığı görünmez |
 | `POST /v1/listings/{id}/book` | Randevu isteği (`create_hold`, L2): ad + numara yalnız işletmeye; saat en çok 24 saat tutulur |
 | `POST /v1/bookings/{id}/decide` · `/cancel`, `GET /v1/bookings` | İşletme onaylar (`confirm_booking`, L3) / reddeder; iki taraf iptal eder; randevularım |
-| `GET /v1/jobs` | Süren işler (vekil görünümü): başlık, durum cümlesi, ilerleme, bağlantı ve teklif sayıları; `done`: son 60 günde sonuçlananlar (sonucun sözlükteki adıyla, silinen sohbetler hariç); `viewer.verified`: misafir mi (arayüz giriş / kayıt düğmelerini her ekranda gösterir) |
-| `GET /v1/jobs/{id}` | İş kartı: bilinenler, çekirdeğin kurduğu plan adımları, bekleyen kart; `equation`: işin denklemi (rol, tür, işlem ve olası sonuçlar; adlar sözlüklerden gelir) |
+| `GET /v1/jobs` | Süren işler (vekil görünümü): başlık, durum cümlesi, ilerleme, bağlantı ve teklif sayıları; `done`: son 60 günde sonuçlananlar (sonucun sözlükteki adıyla, silinen sohbetler hariç); `viewer.verified`: misafir mi (arayüz giriş / kayıt düğmelerini her ekranda gösterir); `starts`: ana ekrandaki "Ne yapalım?" fiilleri (işlem sözlüğünden, sohbetten açılan talep yolları) ve örnek cümleler (`chat_hints.json`) |
+| `GET /v1/jobs/{id}` | İş kartı: bilinenler, çekirdeğin kurduğu plan adımları, bekleyen kart; `equation`: işin denklemi (rol, tür, işlem ve olası sonuçlar; adlar sözlüklerden gelir). Sonuçlanmış iş salt okunur döner: `closed: true`, `result` (sonucun sözlükteki adı, tarih), `equation.result`; kart ve plan yok. Sonuçsuz kapanan ya da sohbeti silinen iş 404 |
 | `GET /v1/jobs?archived=true` | Arşiv: 48 saattir (`N3_DRAFT_TTL_HOURS`) dokunulmayan, özeti onaylanmamış taslaklar. Silinmez. |
 | `POST /v1/jobs/{id}/restore` | Arşivdeki taslağı süren işlere geri alır |
 | `POST /v1/me/memories/{id}` | Hafıza önerisine karar: `{"accept": true}` hatırla, `false` bir daha önerme |
