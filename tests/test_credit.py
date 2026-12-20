@@ -20,33 +20,42 @@ def test_rule_text():
     assert credit.rule_text(None) == "" and credit.rule_text({"kind": "x"}) == ""
 
 
+ADR = {"email": "a@ornek.com", "address": "Atatürk Cad. No 1", "city": "Samsun"}
+
+
 def test_billing():
-    b = credit.Billing(name="  Ayşe   Yılmaz ", email="a@ornek.com", tax_id="1234567890", tax_office="Kadıköy")
+    b = credit.Billing(name="  Ayşe   Yılmaz ", tax_id="1234567890", tax_office="Kadıköy", **ADR)
     assert b.name == "Ayşe Yılmaz" and b.tax_id is None and b.tax_office is None   # bireyde vergi bilgisi tutulmaz
-    c = credit.Billing(kind="company", name="Örnek Ltd. Şti.", tax_id="1234567890", tax_office="Kadıköy")
+    c = credit.Billing(kind="company", name="Örnek Ltd. Şti.", tax_id="1234567890", tax_office="Kadıköy", **ADR)
     assert c.tax_id == "1234567890"
     for bad in ({"kind": "company", "name": "Örnek Ltd"},                                   # VKN yok
                 {"kind": "company", "name": "Örnek", "tax_id": "123", "tax_office": "X Y"},  # VKN 10 hane
                 {"name": "x"}, {"name": "<b>Ayşe</b>"}, {"name": "Ayşe", "email": "yok"},
+                {"name": "Ayşe", "email": "ayşe@ornek.com"},                                 # kurulus Turkce harf almaz
+                {"name": "Ayşe", "address": None}, {"name": "Ayşe", "city": ""},
                 {"name": "Ayşe", "tckn": "11111111111"}):                                    # TCKN istenmez
         with pytest.raises(ValidationError):
-            credit.Billing(**bad)
+            credit.Billing(**{**ADR, **bad})
+    t = credit.TopupIn(amount_kurus=25000, billing={"name": "Ayşe", **ADR}, phone="0532 111 22 33", accept_terms=True)
+    assert t.phone == "+905321112233"
     with pytest.raises(ValidationError):   # kosullar onaylanmadan odeme baslamaz
-        credit.TopupIn(amount_kurus=25000, billing={"name": "Ayşe"}, accept_terms=False)
+        credit.TopupIn(amount_kurus=25000, billing={"name": "Ayşe", **ADR}, phone="05321112233", accept_terms=False)
+    with pytest.raises(ValidationError):   # kurulus cep numarasi ister
+        credit.TopupIn(amount_kurus=25000, billing={"name": "Ayşe", **ADR}, phone="0212 111 22 33", accept_terms=True)
 
 
-def test_fake_adapter_signature():
+async def test_fake_adapter_signature():
     ad = FakeAdapter(SECRET, "https://test/")
     form = ad.signed_form("N3ABCDEF12", "success", 25000)
-    r = ad.verify_callback(form, {})
+    r = await ad.verify_callback(form, {})
     assert r.ok and r.paid_kurus == 25000 and r.merchant_oid == "N3ABCDEF12" and r.ack == "OK" and r.test_mode
     for k, v in (("total_amount", "26000"), ("status", "failed"), ("hash", "0" * 64), ("merchant_oid", "N3ABCDEF13")):
         with pytest.raises(payments.InvalidCallback):
-            ad.verify_callback({**form, k: v}, {})
+            await ad.verify_callback({**form, k: v}, {})
     with pytest.raises(payments.InvalidCallback):
-        ad.verify_callback({**form, "merchant_oid": "N3-1;x"}, {})
+        await ad.verify_callback({**form, "merchant_oid": "N3-1;x"}, {})
     f = ad.signed_form("N3ABCDEF12", "failed", 25000)
-    assert not ad.verify_callback(f, {}).ok
+    assert not (await ad.verify_callback(f, {})).ok
     assert sign("baska" * 8, "N3ABCDEF12", "success", 25000) != form["hash"]
     with pytest.raises(payments.PaymentsOff):     # kisa anahtarla deneme kurulusu acilmaz
         FakeAdapter("kisa", "https://test")
@@ -71,10 +80,14 @@ async def test_callback_rejected_without_writing(monkeypatch):
     monkeypatch.setenv("N3_PSP", "fake")
     monkeypatch.setenv("N3_PSP_FAKE_SECRET", SECRET)
     monkeypatch.setenv("N3_PAYMENTS_DATABASE_URL", "")
+    monkeypatch.setenv("N3_PAYTR_MERCHANT_ID", "")
     get_settings.cache_clear()
     good = FakeAdapter(SECRET, "https://test").signed_form("N3ABCDEF12", "success", 100)
-    with pytest.raises(credit.CallbackRejected) as e:          # secili olmayan kurulus
+    with pytest.raises(credit.CallbackRejected) as e:          # anahtari girilmemis kurulus
         await credit.handle_callback("paytr", good, {})
+    assert e.value.status == 404
+    with pytest.raises(credit.CallbackRejected) as e:          # bilinmeyen kurulus
+        await credit.handle_callback("baska", good, {})
     assert e.value.status == 404
     with pytest.raises(credit.CallbackRejected) as e:          # bozuk imza: veritabanina hic gidilmez
         await credit.handle_callback("fake", {**good, "hash": "0" * 64}, {})

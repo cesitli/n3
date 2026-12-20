@@ -49,6 +49,7 @@ Sohbet-öncelikli, dinamik, LLM destekli platform. PostgreSQL 18 + pgvector, Pyt
 - `db/migrations/053_rate_limits.sql`: paylaşımlı hız sınırı. `N3_RATE_BACKEND=db` iken sayaç PostgreSQL'de tutulur (UNLOGGED tablo, kayan pencere, anahtar SHA-256 özeti; uygulama yalnız `core.rate_hit` çağırır); süreç içi sayaç ilk süzgeç olarak kalır. Birden çok uvicorn işçisi ya da sunucu çalıştırılacaksa zorunludur, yoksa OTP dahil bütün sınırlar işçi sayısı kadar gevşer. Platform geneli günlük SMS tavanı `N3_SMS_DAILY_MAX` (varsayılan 10000). 052'den sonra; tekrar çalıştırılabilir. Test: `tests/test_ratelimit_db.py`.
 - `db/migrations/054_similarity_indexes.sql`: benzerlik aramalarına trigram indeksi. Rızayla görünürlük önerileri (`match.suggestions`) aday kayıtları kısmi GIN indeksinden alır (eskiden her etkin kayıt taranıyordu: 400 bin kayıtta 974 ms → 15 ms); `core.reply_pool_match` `%` işleciyle var olan indeksi kullanır (200 bin çiftte 357 ms → 8 ms). Kayıt tablosu büyükse indeksi önce `CREATE INDEX CONCURRENTLY` ile kurun (dosyadaki not). 053'ten sonra; tekrar çalıştırılabilir.
 - `db/migrations/055_credit.sql`: hizmet kredisi defteri ve ödeme kaydı (Anayasa 7). 1 kredi = 1 TL (KDV dahil), kuruş tam sayı. Defter yalnız eklenir (`core.credit_ledger`: topup, hold, release, spend, refund, card_refund, expire, adjust); her yükleme bir parti, harcama son kullanımı en yakın partiden başlar (FIFO); blokaj tam bir kez kapanır (harca ya da çöz), süresi geçen blokaj harcanmaz. Ödeme kaydı `core.payments` (ödeme kuruluşu, sipariş no, tutar, fatura bilgisi, KDV ayrımı, fatura durumu). Kredi yalnız ödeme kuruluşunun imzalı bildirimiyle yazılır (`core.payment_settle`, yalnız `n3_payments`/`n3_worker`); aynı bildirim ikinci kez bir şey yazmaz, tutar tutmazsa kayıt incelemeye düşer. Fatura yüklemede kesilir (ön ödeme; KDV o anda doğar, KDV K. 10/b): ödeme işlenince `invoice_issue` işi açılır. Fiyatlar ve politika veridir (`db/seed/credit.json`; tutar yok): her kalemin kuralı sabit tutar, işin değerinin yüzdesi (alt/üst sınırlı) ya da işin türüne/kaynağına göre tutar olabilir; iki ayrı finans yöneticisi açar (`admin_price_propose` / `admin_price_decide`, `admin_credit_policy_*`). Harcama kullanıcı onayıyla `core.credit_charge` (gördüğü tutar güncel değilse N3K04); sonuca bağlı ücretlerde hesap bir kez **kalıcı onay** verir (`core.credit_mandate_set`: kural sürümü + aylık bütçe), blokajı çekirdek açar (`core.credit_hold`, `core.credit_settle`; uygulamaya verilmez). Kullanılmamış kredi iade penceresinde karta iade edilir (`core.card_refund_request` → `psp_refund` işi). Mutabakat `core.credit_audit()`; rapor `core.admin_credit_report()` (6493 eşiği için son 12 ay yükleme). 003'teki kullanılmamış taslak defter (boşsa) kaldırılır. Kredi yalnız doğrulanmış kişi ve etkin kurum hesabında yüklenir ve harcanır. Tekrar çalıştırılabilir. Test: `db/tests/055_credit_test.sql`, `tests/test_credit.py`, `tests/test_credit_db.py`.
+- `db/migrations/058_payments_worker.sql`: ödeme işçisinin dar fonksiyonları (`n3_payments`): karta iade işini alma/kapama (`payments_claim_refunds`, `payments_job_finish`; çökmüş işçinin işi 15 dk sonra geri alınır), bildirimi gelmeyen ödemeler (`payments_unsettled`), sonuçlanmamış karta iadeler (`payments_refunds_stuck`). İşçi `app/credit/worker.py`; adaptörler `app/payments/paytr.py` (asıl), `app/payments/iyzico.py` (yedek). 055'ten sonra; tekrar çalıştırılabilir. Test: `tests/test_payments.py`, `tests/test_credit_worker_db.py`.
 - `db/migrations/056_attribution.sql`: kaynak takibi ve iki taraflı sonuç onayı (Anayasa 7.10 v1.10, 17.8, 17.9). Reklam ya da kampanya bağlantısıyla gelen kişiye bir kez çerez izni sorulur (eşit ağırlıklı Kabul et / Reddet); izin verirse hangi bağlantıdan geldiği imzalı çerezle (`n3_ft` ilk, `n3_lt` son dokunuş, 30 gün; tercih `n3_rz`) tutulur, izin yoksa yalnız anonim günlük iniş sayacı (`core.touch_daily`) artar. Kampanya parametreleri: `n3c=<kod>` (platform kampanyası/reklamı), `utm_*`, tıklama türü (`gclid`, `fbclid`, `ttclid`; değeri saklanmaz), `k=p` (işletmenin kendi linki; paylaş düğmesi ekler). Kaynak sınıfı çekirdekte yeniden hesaplanır (`core.touch_resolve`). Her randevu, kiralama ve siparişin genel bir sonuç kaydı (`core.results`) vardır: kaynak, yeni müşteri, işin içeriği (tür, usta/kaynak, kalemler, değer) ve iki tarafın ayrı cevapları (`core.result_attest`, yalnız eklenir, 10 dk içinde geri alınır). Bir taraf cevap verip öteki hatırlatmaya rağmen süresinde itiraz etmezse sonuç kesinleşir; farklı cevaplar `/yonetim`de güven yöneticisine düşer. Panelim'in en üstünde "Gerçekleşti mi?" bölümü; işletmenin randevu/sipariş satırlarında kaynak ve "Yeni müşteri" rozeti. Yönetim: kampanya oluşturma (finans), sponsor onayı (`/v1/campaigns`), huni (`/v1/admin/funnel`, CSV). Sonuç kaydı kuruma taşıma (040) ve misafir birleşmesiyle (008) birlikte taşınır. Gece görevi `python -m app.results.sweep`. Tanıtım ücretinin kredi defterine bağlanması ayrı migration'dadır (057, 055_credit'ten sonra). 052'den sonra; tekrar çalıştırılabilir. Test: `db/tests/056_attribution_test.sql`, `tests/test_attribution.py`, `tests/test_attribution_db.py`.
 - `db/migrations/007_phone_verify.sql`: telefon doğrulaması (SMS kodu) ile numarayı hesaba bağlama. 001'i ister.
 - `db/migrations/008_merge_guest.sql`: kayıtlı numarayla başka cihazdan girilince misafir işlerini hesaba taşıma. 007'yi ister.
@@ -393,9 +394,36 @@ sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/055_credit.sql      # r
 sudo -u postgres psql -p 5436 -d n3_dev -v pay_password='GUCLU_SIFRE' -f db/roles/create_payments_login.sql
 # .env: N3_PAYMENTS_DATABASE_URL=postgresql://n3_pay:GUCLU_SIFRE@127.0.0.1:5436/n3_dev
 #       deneme -> N3_PSP=fake, N3_PSP_FAKE_SECRET=$(openssl rand -hex 32)   (gerçek para yok)
-#       canlı  -> ödeme kuruluşu adaptörü (sonraki adım), N3_PSP=off iken yükleme kapalıdır
+#       canlı  -> N3_PSP=paytr (asıl) ya da iyzico (yedek); N3_PSP=off iken yükleme kapalıdır
+sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/058_payments_worker.sql   # ödeme işçisi
 sudo systemctl restart n3
 ```
+**Ödeme kuruluşları (058).** PayTR asıl, iyzico yedek; ikisinin anahtarı da girilebilir. `N3_PSP` yalnız
+*yeni* yüklemelerin kuruluşunu seçer; anahtarı girilmiş her kuruluşun bildirimi, iadesi ve sorgusu çalışmaya
+devam eder (asıl değiştirilince yarım kalan ödeme de kapanır). Kart bilgisi platforma hiç gelmez: kullanıcı
+kuruluşun kendi ödeme sayfasına yönlenir (CSP iframe'e izin vermez).
+- PayTR: Mağaza paneli › Bilgi'den `N3_PAYTR_MERCHANT_ID`, `N3_PAYTR_MERCHANT_KEY`, `N3_PAYTR_MERCHANT_SALT`.
+  Panelde Bildirim URL'si: `https://<alan>/v1/payments/callback/paytr` (imzalı, sunucudan sunucuya; yanıt `OK`).
+- iyzico: `N3_IYZICO_API_KEY`, `N3_IYZICO_SECRET_KEY` (sandbox: `N3_IYZICO_BASE_URL=https://sandbox-api.iyzipay.com`).
+  Sonucu kullanıcının tarayıcısı `.../callback/iyzico` adresine getirir; bu imzasızdır, sonuç her zaman
+  iyzico'ya sunucudan sorularak (`checkoutform/auth/ecom/detail`) yazılır. iyzico alıcı için TCKN alanı ister;
+  platform TCKN toplamaz, `N3_IYZICO_IDENTITY_NUMBER` yer tutucudur (canlıdan önce iyzico ile teyit edilmeli).
+- Deneme ortamı: `N3_PSP_TEST_MODE=true` (kuruluşun test modu). Canlıda `false`: test bildirimi reddedilir.
+
+**Ödeme işçisi** (`python -m app.credit.worker`, 5 dakikada bir; `N3_PAYMENTS_DATABASE_URL` ile `n3_payments`
+rolünde çalışır, tek tur yapar ve çıkar, aynı anda iki kopya zarar vermez):
+```bash
+# crontab: */5 * * * * cd /home/cesitliilanlar.com/n3 && .venv/bin/python -m app.credit.worker >> /var/log/n3-payments.log 2>&1
+```
+- Karta iade (`psp_refund` işleri): kuruluş iade ederse sonuç yazılır; kesin hatada ya da son denemede kredi aynı
+  partiye geri yazılır; geçici hatada 10, 20, 30 dk arayla yeniden denenir. İstek gitti ama yanıt gelmediyse
+  (zaman aşımı) **tekrar denenmez** (çift iade riski): iş kapanır, iade açık kalır, denetim
+  `card_refund_open` yazar. Finans kuruluş panelinden bakar ve `n3_pay` rolüyle sonucu yazar:
+  iade görünüyorsa `SELECT core.card_refund_settle('<op>', true, '<kuruluş ref>')`, görünmüyorsa
+  `SELECT core.card_refund_settle('<op>', false, NULL)` (kredi geri yazılır). İkisi de bir kez yazar.
+- Mutabakat: bildirimi 5 dk–3 gün içinde gelmemiş ödemeler kuruluşa sorulur, sonuç bildirimle aynı yoldan bir kez
+  yazılır (süresi dolmuş sayılan ödemenin geç gelen parası da krediye yazılır).
+- Zamanlanmış görevler ve denetim (aşağıdaki fonksiyonlar) her turda çalışır; denetim sorunları günlüğe `ERROR`.
 Fiyat ve politika tohumda **tutarsız** ve `proposed` gelir: iki ayrı finans yöneticisi açmadan yükleme kapalıdır.
 Yönetim ekranı gelene kadar psql ile (her biri kendi hesabıyla; `F1`, `F2` finans yöneticilerinin kişi kimliği):
 ```sql
@@ -409,7 +437,7 @@ SELECT core.admin_price_decide('listing_fee', true, 'onay');
 ```
 Kural biçimleri: `{"kind":"fixed","amount_kurus":N}` · `{"kind":"percent","bps":500,"min_kurus":a,"max_kurus":b}`
 · `{"kind":"by_key","field":"type_key|source|resource","amounts":{"anahtar":N},"default_kurus":N}`.
-Zamanlanmış görevler (işçi rolüyle, saatte bir): `core.credit_release_expired()`, `core.credit_expire_due()`,
+Zamanlanmış görevler (ödeme işçisi her turda çalıştırır; işçi rolüyle elle de çağrılabilir): `core.credit_release_expired()`, `core.credit_expire_due()`,
 `core.payment_expire_stale()`; günde bir `core.credit_audit()` boş dönmeli.
 
 ## Testler
@@ -464,6 +492,7 @@ sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/054_similarity_indexes
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/055_credit.sql        # hizmet kredisi defteri (repo dizininden; tohum db/seed/credit.json)
 sudo -u postgres psql -p 5436 -d n3_test -f db/tests/055_credit_test.sql        # defter kuralları (ROLLBACK, veri bırakmaz)
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/056_attribution.sql    # kaynak takibi ve iki taraflı sonuç onayı
+sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/058_payments_worker.sql  # ödeme işçisi (karta iade, mutabakat)
 N3_TEST_ADMIN_URL='postgresql://postgres@/n3_test?host=/var/run/postgresql&port=5436' pytest tests
 ```
 Not: uçtan uca test `postgres` kullanıcısıyla bağlanır; bu yüzden komutu `sudo -u postgres` ile ya da `postgres` rolüne şifre vererek çalıştırın.
@@ -498,7 +527,7 @@ Her 15 dakikada bir çalıştırın: süresi dolan bekleyen istekleri kapatır, 
 - Çok turlu sohbet var (en çok 4 tur); reçeteler (Anayasa 16.2) sonra.
 - Rızayla görünürlük var (Anayasa 13.11, `002_listings.sql`): onaylanmış bir iş, rol şartları bir kez onaylanınca aynı konudaki kullanıcılara önerilir; ilgilenen kendi numarasını yalnız kayıt sahibine bırakır. Konu eşleşmesi şimdilik pg_trgm ile (embedding sonra). Herkese açık ilan akışı yok.
 - Yerel işletmeler yalnız Overture verisi kadar: küçük ilçelerde az kayıt olabilir (o zaman il geneline genişler). İşletmeler platform üyesi değildir; ilk mesajı kullanıcı gönderir.
-- `publish_listing` yok. Hizmet kredisi defteri var (055) ama gerçek ödeme kuruluşu adaptörü (PayTR/iyzico), fatura kesme ve karta iade işçisi, kredi yönetim ekranı henüz yok; `N3_PSP=fake` yalnız geliştirme içindir. Randevu (`create_hold` L2) canlıda telefon doğrulaması
+- `publish_listing` yok. Hizmet kredisi defteri (055), PayTR ve iyzico adaptörleri ve ödeme işçisi (058) var; fatura kesme (e-Arşiv entegratörü seçilmedi; `invoice_issue` işleri bekler) ve kredi yönetim ekranı henüz yok. `N3_PSP=fake` yalnız geliştirme içindir. Randevu (`create_hold` L2) canlıda telefon doğrulaması
   ister. Randevu bildirimi
   (SMS/WhatsApp) yok: istekler işletmenin iş sayfasına ve Panelim'e düşer.
 - Yayındaki kayıtlar `/is/<id>` adresinde önizlenir ama `noindex` kalır: görünürlük şartları (g1) "platform kullanıcılarına" gösterim için onaylandı; Google'da listelenmek şartların güncellenmesini ister.

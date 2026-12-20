@@ -70,7 +70,8 @@ async def _verified(cl):
     assert r.status_code == 200, r.text
 
 
-BILL = {"kind": "person", "name": "Deneme Kişi", "email": "deneme@ornek.com"}
+BILL = {"kind": "person", "name": "Deneme Kişi", "email": "deneme@ornek.com", "address": "Deneme Sk. No 1", "city": "Samsun"}
+PH = "0532 000 00 00"
 
 
 async def test_topup_flow(client):
@@ -81,13 +82,13 @@ async def test_topup_flow(client):
     v = (await cl.get("/v1/credit")).json()
     assert v["available_kurus"] == 0 and v["topup_open"] is True and v["packages"]
     # misafir yukleyemez: telefon dogrulamasi istenir
-    r = await cl.post("/v1/credit/topup", json={"amount_kurus": 25000, "billing": BILL, "accept_terms": True})
+    r = await cl.post("/v1/credit/topup", json={"amount_kurus": 25000, "billing": BILL, "phone": PH, "accept_terms": True})
     assert r.status_code == 403 and r.headers.get("X-N3-Need") == "phone"
 
     await _verified(cl)
-    r = await cl.post("/v1/credit/topup", json={"amount_kurus": 12345, "billing": BILL, "accept_terms": True})
+    r = await cl.post("/v1/credit/topup", json={"amount_kurus": 12345, "billing": BILL, "phone": PH, "accept_terms": True})
     assert r.status_code == 400                        # yalniz paketler
-    r = await cl.post("/v1/credit/topup", json={"amount_kurus": 25000, "billing": BILL, "accept_terms": True})
+    r = await cl.post("/v1/credit/topup", json={"amount_kurus": 25000, "billing": BILL, "phone": PH, "accept_terms": True})
     assert r.status_code == 200, r.text
     oid = r.json()["merchant_oid"]
     assert r.json()["checkout"] == {"kind": "redirect", "url": f"https://test/odeme/deneme/{oid}"}
@@ -100,7 +101,7 @@ async def test_topup_flow(client):
     r = await cl.post("/v1/payments/callback/fake", data={**form, "hash": "0" * 64})
     assert r.status_code == 400                        # bozuk imza: hicbir sey yazilmaz
     r = await cl.post("/v1/payments/callback/paytr", data=form)
-    assert r.status_code == 404                        # secili olmayan kurulus
+    assert r.status_code == 404                        # anahtari girilmemis kurulus
     assert (await cl.get(f"/v1/credit/payments/{oid}")).json()["status"] == "created"
 
     r = await cl.post(f"/odeme/deneme/{oid}", data={"status": "success"}, follow_redirects=False)
@@ -152,7 +153,7 @@ async def test_topup_flow(client):
 async def test_failed_payment_writes_nothing(client):
     cl = client
     await _verified(cl)
-    r = await cl.post("/v1/credit/topup", json={"amount_kurus": 10000, "billing": BILL, "accept_terms": True})
+    r = await cl.post("/v1/credit/topup", json={"amount_kurus": 10000, "billing": BILL, "phone": PH, "accept_terms": True})
     oid = r.json()["merchant_oid"]
     r = await cl.post(f"/odeme/deneme/{oid}", data={"status": "failed"}, follow_redirects=False)
     assert r.status_code == 303

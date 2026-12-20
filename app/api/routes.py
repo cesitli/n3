@@ -2032,13 +2032,19 @@ async def credit_mandate_end(me: Me, price_key: str = Path(pattern=r"^[a-z][a-z0
 
 @router.post("/v1/payments/callback/{psp}", include_in_schema=False)
 async def payment_callback(request: Request, psp: str = Path(pattern=r"^[a-z][a-z0-9_]{1,19}$")) -> Response:
-    """Odeme kurulusunun bildirimi (oturumsuz). Imza dogrulanmazsa hicbir sey yazilmaz; yanit duz metin."""
+    """Odeme kurulusunun bildirimi (oturumsuz). Dogrulanamazsa hicbir sey yazilmaz. Sunucudan gelen bildirime duz
+    metin yanit; kullanicinin tarayicisiyla gelen sonuca (iyzico) Kredim'e yonlendirme."""
     form = {k: v for k, v in (await request.form()).items() if isinstance(v, str)}
+    browser = credit.browser_callback(psp)
     try:
-        ack = await credit.handle_callback(psp, form, request.headers)
+        cb = await credit.handle_callback(psp, form, request.headers)
     except credit.CallbackRejected as e:
+        if browser:
+            return RedirectResponse("/kredim?odeme=dogrulanamadi", status_code=303, headers=NO_STORE)
         return Response(str(e), status_code=e.status, media_type="text/plain", headers=NO_STORE)
-    return Response(ack, media_type="text/plain", headers=NO_STORE)
+    if browser:
+        return RedirectResponse(f"/kredim?odeme={cb.merchant_oid}", status_code=303, headers=NO_STORE)
+    return Response(cb.ack, media_type="text/plain", headers=NO_STORE)
 
 
 # Deneme odeme sayfasi (yalniz N3_PSP=fake): gercek kurulus sayfasi yerine. Bildirimi sunucu imzalar ve

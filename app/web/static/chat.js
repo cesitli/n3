@@ -3911,7 +3911,10 @@
     parts.push(el("p", { class: "muted small", text: "Hizmet kredisi yalnız platformun kendi hizmetlerinde (ilan, sponsorlu yer, sonuç başına tanıtım) kullanılır. 1 kredi = 1 TL, KDV dahil. Başkasına aktarılmaz, nakde çevrilmez. Faturan yüklemede kesilir." }));
     // Ödeme sayfasından dönüş: durum yalnız bildirimden gelir
     const oid = new URLSearchParams(location.search).get("odeme");
-    if (oid && /^[A-Za-z0-9]{8,64}$/.test(oid)) {
+    if (oid === "dogrulanamadi") {
+      parts.push(say("Ödeme sonucu henüz doğrulanamadı. Ödeme alındıysa kredin birkaç dakika içinde kendiliğinden yüklenir; alınmadıysa kartından para çekilmez.", "sys"));
+      history.replaceState(null, "", "/kredim");
+    } else if (oid && /^[A-Za-z0-9]{8,64}$/.test(oid)) {
       const note = el("div");
       parts.push(note);
       api("GET", "/v1/credit/payments/" + encodeURIComponent(oid)).then((s) => {
@@ -3953,7 +3956,10 @@
     const pack = chips(v.packages.map((p) => ({ id: String(p.amount_kurus), label: p.label })), false, v.packages[1] ? String(v.packages[1].amount_kurus) : null, null);
     const kind = chips([{ id: "person", label: "Bireysel" }, { id: "company", label: "Kurumsal (vergi numaralı)" }], false, "person", null, () => paintKind());
     const name = el("input", { type: "text", maxlength: 200, placeholder: "Ad soyad", "aria-label": "Fatura adı" });
-    const email = el("input", { type: "text", inputmode: "email", autocomplete: "email", maxlength: 200, placeholder: "E-posta (fatura için)", "aria-label": "E-posta" });
+    const email = el("input", { type: "text", inputmode: "email", autocomplete: "email", maxlength: 100, placeholder: "E-posta (fatura buraya gelir)", "aria-label": "E-posta" });
+    const phone = el("input", { type: "text", inputmode: "tel", autocomplete: "tel", maxlength: 20, placeholder: "Cep telefonu (ödeme kuruluşu ister)", "aria-label": "Cep telefonu" });
+    const address = el("input", { type: "text", autocomplete: "street-address", maxlength: 300, placeholder: "Fatura adresi", "aria-label": "Fatura adresi" });
+    const city = el("input", { type: "text", autocomplete: "address-level1", maxlength: 60, placeholder: "İl", "aria-label": "İl" });
     const taxId = el("input", { type: "text", inputmode: "numeric", maxlength: 10, placeholder: "Vergi numarası (10 hane)", "aria-label": "Vergi numarası" });
     const taxOffice = el("input", { type: "text", maxlength: 80, placeholder: "Vergi dairesi", "aria-label": "Vergi dairesi" });
     const corp = el("div", {}, [taxId, taxOffice]);
@@ -3967,21 +3973,23 @@
       if (!pack.get()) return msg.append(say("Bir tutar seç.", "err"));
       if (name.value.trim().length < 2) return msg.append(say(company ? "Şirket unvanını yaz." : "Adını yaz.", "err"));
       if (company && (!/^\d{10}$/.test(taxId.value.trim()) || taxOffice.value.trim().length < 2)) return msg.append(say("Vergi numarasını (10 hane) ve vergi dairesini yaz.", "err"));
+      if (!/^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$/.test(email.value.trim())) return msg.append(say("E-posta adresini yaz; fatura buraya gelir.", "err"));
+      if (phone.value.replace(/\D/g, "").length < 10) return msg.append(say("Cep telefonunu yaz.", "err"));
+      if (address.value.trim().length < 5 || city.value.trim().length < 2) return msg.append(say("Fatura adresini ve ili yaz.", "err"));
       if (!terms.checked) return msg.append(say("Koşulları onayla.", "err"));
-      const billing = { kind: company ? "company" : "person", name: name.value.trim() };
-      if (email.value.trim()) billing.email = email.value.trim();
+      const billing = { kind: company ? "company" : "person", name: name.value.trim(), email: email.value.trim(),
+        address: address.value.trim(), city: city.value.trim() };
       if (company) { billing.tax_id = taxId.value.trim(); billing.tax_office = taxOffice.value.trim(); }
       go.disabled = true;
       try {
-        const r = await api("POST", "/v1/credit/topup", { amount_kurus: Number(pack.get()), billing, accept_terms: true });
-        if (r.checkout.kind === "iframe") {
-          box.replaceChildren(el("iframe", { src: r.checkout.url, title: "Ödeme", style: "width:100%;min-height:640px;border:0" }));
-        } else location.assign(r.checkout.url);
+        const r = await api("POST", "/v1/credit/topup", { amount_kurus: Number(pack.get()), billing, phone: phone.value.trim(), accept_terms: true });
+        location.assign(r.checkout.url);   // ödeme kuruluşunun sayfası; dönüşte durum Kredim'de okunur
       } catch (e) { go.disabled = false; msg.append(say(e.message, "err")); }
     } });
     const box = el("div", { class: "card" }, [sec("Kredi yükle", "Kart bilgin bize gelmez; ödeme kuruluşunun sayfasında girersin.", [
       el("span", { class: "help", text: "Tutar" }), pack.node,
-      el("span", { class: "help", text: "Fatura" }), kind.node, name, email, corp,
+      el("span", { class: "help", text: "Fatura" }), kind.node, name, email, address, city, corp,
+      el("span", { class: "help", text: "Ödeme için" }), phone,
       el("label", { class: "small" }, [terms, ` Ön bilgilendirmeyi ve kredi koşullarını okudum: kredi yalnız platform hizmetlerinde kullanılır; ` + (v.refund_days ? `kullanılmayan kısmı ${v.refund_days} gün içinde karta iade edilebilir; ` : "") + "kullanılan kısım için cayma hakkı yoktur (hizmet onayınla hemen başlar)."]),
       el("div", { class: "actions" }, [go]), msg])]);
     return box;
