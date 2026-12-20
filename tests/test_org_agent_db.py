@@ -57,7 +57,7 @@ async def test_org_agent(client):
     v = (await cl.get("/v1/org/agent")).json()
     assert v["agent"] is None and v["manage"] is True and v["default_name"] == "Vekil Ltd asistanı"
     assert {s["key"]: s["on"] for s in v["skills"]} == {"gelenler": True, "karar_onerisi": True, "taslak": True,
-                                                         "model_ile_yaz": False}
+                                                         "model_ile_yaz": False, "pazarlik": False}
     assert (await cl.get("/v1/org/agent/inbox")).json() == {"agent": None, "items": []}
 
     # Gecersiz yetki: bilinmeyen is, on kosulu acik olmayan is, bos liste
@@ -195,3 +195,86 @@ async def test_agent_skill_paths(client):
     # Onay hala uyenin elinde (vekil onerisi olmasa da)
     r = await cl.post(f"/v1/org/agent/drafts/{it['draft_id']}", json={"action": "approve"})
     assert r.status_code == 200 and r.json()["status"] == "confirmed" and "wa_url" not in r.json()
+
+
+async def test_agent_bargain_floor(client):
+    """Pazarlik: sinir yalniz fiyatli kaleme ve liste fiyatinin altinda yazilir; vekil siniri asamaz (cekirdek reddeder),
+    sinir yoksa fiyat yazmaz, isi uyeye birakir."""
+    cl = client
+    await _account(cl)
+    org = (await cl.post("/v1/orgs", json={"type": "limited", "name": "Pazarlık Ltd"})).json()["org"]["id"]
+    assert (await cl.post(f"/v1/orgs/{org}/act")).status_code == 200
+    _, lid = await _page(cl, SHOP)
+    owner = _jar(cl)
+    v = (await cl.get("/v1/org/agent")).json()
+    items = {i["item"]: i for i in v["items"]}
+    assert items["Saç kesimi"]["price_try"] == 450 and items["Saç kesimi"]["min_try"] is None
+
+    base = ["gelenler", "karar_onerisi", "taslak"]
+    # Gecersiz: pazarlik taslaksiz, sayfada olmayan kalem, liste fiyatindan yuksek sinir
+    r = await cl.put("/v1/org/agent", json={"name": "Pazar", "skills": ["gelenler", "pazarlik"]})
+    assert r.status_code == 422 and "detail" in r.text and "string_too_short" not in r.text
+    r = await cl.put("/v1/org/agent", json={"name": "Pazar", "skills": base + ["pazarlik"],
+                                             "floors": [{"listing_id": lid, "item": "Boya", "min_try": 100}]})
+    assert r.status_code == 422 and "fiyatlı bir kalem değil" in r.text
+    r = await cl.put("/v1/org/agent", json={"name": "Pazar", "skills": base + ["pazarlik"],
+                                             "floors": [{"listing_id": lid, "item": "Saç kesimi", "min_try": 500}]})
+    assert r.status_code == 422 and "liste fiyatından" in r.text
+    # Gecerli: sac kesimi en az 380; sampuana sinir yok
+    r = await cl.put("/v1/org/agent", json={"name": "Pazar", "skills": base + ["pazarlik"],
+                                             "floors": [{"listing_id": lid, "item": "Saç kesimi", "min_try": 380}]})
+    assert r.status_code == 200, r.text
+    v = (await cl.get("/v1/org/agent")).json()
+    assert {i["item"]: i["min_try"] for i in v["items"]} == {"Saç kesimi": 380, "Şampuan": None}
+    assert "floors" not in v["agent"]
+
+    notes = {"Saç kesimi 400 olur mu?": ("accept", 400),
+             "Saç kesimi için son fiyat ne, indirim olur mu": ("counter", 410),
+             "Saç kesiminde 300 TL'ye iner mi": ("counter", 410),
+             "Şampuan biraz ucuzlar mı, daha uygun olur mu": None,
+             "Saç kesimi kaça olur? Fatura kesiyor musunuz": "money"}
+    _use(cl, {})
+    phones = iter(["0532 500 00 01", "0532 500 00 02", "0532 500 00 03", "0532 500 00 04", "0532 500 00 05"])
+    for note in notes:
+        await _customer(cl)
+        r = await cl.post(f"/v1/listings/{lid}/interest", json={"phone": next(phones), "consent": True, "note": note})
+        assert r.status_code == 200, r.text
+    _use(cl, owner)
+    got = {i["note"]: i for i in (await cl.get("/v1/org/agent/inbox")).json()["items"]}
+    for note, want in notes.items():
+        it = got[note]
+        if isinstance(want, tuple):
+            b = it["bargain"]
+            assert (b["kind"], b["offer"]) == want and b["list"] == 450 and b["floor"] == 380, (note, b)
+            assert it["risk"] is None and f"{want[1]} TL" in it["texts"]["reply"] and it["by"] == "rules"
+            assert it["suggest"]["action"] == "reply"
+        elif want is None:     # sinir yok: pazarlik isareti, fiyat/indirim yazilmaz
+            assert it["bargain"] is None and it["risk"] == {"key": "bargain", "label": "Pazarlık"}
+            assert "TL" not in it["texts"]["reply"] and "dönecek" in it["texts"]["reply"]
+        else:                  # para kelimesi once gelir
+            assert it["risk"]["key"] == want and it["bargain"] is None
+
+    # Cekirdek: kurala uymayan pazarlik taslagi yazilamaz (sinirin alti, model yazmis, siniri olmayan kalem)
+    with psycopg.connect(ADMIN) as c:
+        person = c.execute("SELECT person_id FROM core.org_members WHERE org_id = %s AND status = 'active'",
+                           (org,)).fetchone()[0]
+        item = c.execute("SELECT id FROM core.events WHERE owner_id = %s AND kind = 'interest_received' LIMIT 1",
+                         (org,)).fetchone()[0]
+    bad = {"listing": lid, "item": "Saç kesimi", "list": 450, "floor": 380, "asked": 200, "kind": "accept", "offer": 200}
+    for payload in ({"bargain": bad, "by": "rules"},
+                    {"bargain": {**bad, "offer": 400}, "by": "model"},
+                    {"bargain": {**bad, "item": "Şampuan", "offer": 100}, "by": "rules"}):
+        with psycopg.connect(ADMIN) as c:
+            c.execute("SET ROLE n3_app")
+            c.execute("SELECT set_config('app.owner_id', %s, false), set_config('app.actor_id', %s, false)",
+                      (org, str(person)))
+            try:
+                c.execute("SELECT core.agent_draft_put('interest', %s, %s)", (item, psycopg.types.json.Jsonb(payload)))
+                raise AssertionError(f"kabul edilmemeli: {payload}")
+            except psycopg.errors.InsufficientPrivilege as e:
+                assert "pazarlik" in str(e)
+
+    # Pazarlik yetkisi kapaninca: sinir saklanir ama vekil fiyat yazmaz
+    r = await cl.put("/v1/org/agent", json={"name": "Pazar", "skills": base,
+                                             "floors": [{"listing_id": lid, "item": "Saç kesimi", "min_try": 380}]})
+    assert r.status_code == 200, r.text

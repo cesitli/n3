@@ -1,5 +1,5 @@
 {
-  "_note": "Vekilin (AI aktor) yapabilecegi isler ve hassas konular (046). Kodda degil burada: yeni bir is ya da hassas kelime yalniz bu dosyaya eklenir ve 046 yeniden calistirilir. skills: label, help, level (L0 oku | L1 oner | L2 geri alinabilir eylem; L3 ve L4 vekile verilemez), requires (once acik olmasi gereken isler), model (modeli cagirir: yalniz bu is aciksa ve saglayici varsa), default (yeni vekilde acik), order. Vekil hicbir zaman karsi tarafa kendisi yazmaz, randevu ya da siparisi kendisi onaylamaz: her dis adim kurum uyesinin dokunusudur (Anayasa 3, L3). risks: para, hukuk, saglik; gelen notta bu kelimelerden biri gecerse vekil icerik yazmaz, yalniz 'mesajinizi aldik' der ve isi uyeye birakir (Anayasa 6.2). Kelimeler kucuk harf, Turkce; eslesme harf katlamali (fold) ve kelime basindan.",
+  "_note": "Vekilin (AI aktor) yapabilecegi isler ve hassas konular (046). Kodda degil burada: yeni bir is ya da hassas kelime yalniz bu dosyaya eklenir ve 046 yeniden calistirilir. skills: label, help, level (L0 oku | L1 oner | L2 geri alinabilir eylem; L3 ve L4 vekile verilemez), requires (once acik olmasi gereken isler), model (modeli cagirir: yalniz bu is aciksa ve saglayici varsa), default (yeni vekilde acik), order. Vekil hicbir zaman karsi tarafa kendisi yazmaz, randevu ya da siparisi kendisi onaylamaz: her dis adim kurum uyesinin dokunusudur (Anayasa 3, L3). signals: hassas olmayan isaretler (bargain: pazarlik; vekil yalniz isletmenin yetki belgesine yazdigi en dusuk fiyatin altina inmeden, cekirdek kuraliyla karsi teklif yazar, model fiyat yazmaz). risks: para, hukuk, saglik; gelen notta bu kelimelerden biri gecerse vekil icerik yazmaz, yalniz 'mesajinizi aldik' der ve isi uyeye birakir (Anayasa 6.2). Kelimeler kucuk harf, Turkce; eslesme harf katlamali (fold) ve kelime basindan.",
   "source": {"version": "2026.12"},
   "skills": {
     "gelenler":      {"label": "Gelenleri toplar", "level": "L0", "default": true, "order": 10,
@@ -8,11 +8,16 @@
                       "help": "Bekleyen randevu ve siparişte saat ve adet kuralına bakıp ne yapılacağını önerir. Onaylayan ya da reddeden sizsiniz."},
     "taslak":        {"label": "Cevap taslağı yazar", "level": "L2", "default": true, "order": 30, "requires": ["gelenler"],
                       "help": "Kurumun sayfasındaki bilgiden (hizmetler, liste fiyatı, saatler, yer) WhatsApp cevabı hazırlar. Değiştirip kendi WhatsApp'ınızdan siz gönderirsiniz."},
+    "pazarlik":      {"label": "Pazarlıkta karşı teklif yazar", "level": "L1", "default": false, "order": 35, "requires": ["taslak"],
+                      "help": "Fiyat pazarlığı yapana, her hizmet için belirlediğiniz en düşük fiyatın altına inmeden cevap taslağı yazar. Sınır tanımlı değilse size bırakır. Gönderen sizsiniz."},
     "model_ile_yaz": {"label": "Taslağı yapay zekâyla yazar", "level": "L1", "default": false, "order": 40, "requires": ["taslak"], "model": true,
                       "help": "Mesaj bırakanlara cevap daha doğal yazılır. Yalnız sayfadaki sayılar kullanılır; uymayan taslak atılır, kalıp cümle kullanılır."}
   },
+  "signals": {
+    "bargain": {"label": "Pazarlık", "words": ["pazarlık", "pazarlik", "indirim", "iskonto", "son fiyat", "son rakam", "en son kaç", "en son kac", "ucuzlat", "ucuz olur", "daha ucuz", "daha uygun", "uygun olur", "uygun yap", "aşağı in", "asagi in", "iner mi", "inebilir", "inersiniz", "düşer mi", "duser mi", "düşebilir", "dusebilir", "kırar mısın", "kirar misin", "kırabilir", "kirabilir", "fiyatı kır", "fiyati kir", "kaça olur", "kaca olur", "kaça yapar", "kaca yapar", "esneklik", "pahalı", "pahali"]}
+  },
   "risks": {
-    "money":  {"label": "Para", "words": ["kapora", "peşinat", "pesinat", "depozito", "iade", "borç", "borc", "taksit", "indirim", "pazarlık", "pazarlik", "fatura", "havale", "eft", "iban", "kredi kart", "ödeme", "odeme", "geri öde", "para iade"]},
+    "money":  {"label": "Para", "words": ["kapora", "peşinat", "pesinat", "depozito", "iade", "borç", "borc", "taksit", "fatura", "havale", "eft", "iban", "kredi kart", "ödeme", "odeme", "geri öde", "para iade"]},
     "legal":  {"label": "Hukuk", "words": ["avukat", "dava", "mahkeme", "icra", "noter", "sözleşme", "sozlesme", "tazminat", "hakem heyeti", "tüketici hakem", "savcı", "şikayet", "sikayet", "ihtarname", "kvkk"]},
     "health": {"label": "Sağlık", "words": ["ilaç", "ilac", "hastalık", "hastalik", "hasta", "ağrı", "agri", "alerji", "hamile", "gebe", "tedavi", "teşhis", "teshis", "reçete", "recete", "ameliyat", "doktor", "kanser", "tansiyon", "şeker hasta", "diyabet"]}
   }

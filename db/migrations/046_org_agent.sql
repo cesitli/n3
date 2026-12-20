@@ -15,6 +15,9 @@
 --   * Vekil L0-L2 içinde kalır: okur, önerir, taslak yazar. Karşı tarafa giden her mesaj ve her onay/ret
 --     (L3) kurum üyesinin dokunuşudur (Anayasa 3, 14e). Mesajı platform göndermez; üye kendi WhatsApp'ından
 --     iletir. Gönderilen metin ve kimin gönderdiği kayda geçer (Anayasa 4.4).
+--   * Pazarlık (047): kurum yetki belgesine her kalem için en düşük fiyatını yazar (floors). Pazarlık isteyen
+--     mesajda (ifadeler sözlükte: `agent_signal` 'bargain') vekil çekirdek kuralıyla, sınırın altına inmeden cevap
+--     taslağı yazar; fiyatı model yazmaz. Sınır yoksa işi üyeye bırakır.
 --   * Taslak bir kez yazılır (iş başına tek taslak, `events` tekilleştirme anahtarıyla); model bir işe en
 --     çok bir kez çağrılır.
 --
@@ -44,7 +47,10 @@ BEGIN
       FROM jsonb_each(coalesce(p_doc -> 'skills', '{}')) t
     UNION ALL
     SELECT jsonb_build_object('kind', 'agent_risk', 'key', t.key, 'attrs', t.value || jsonb_build_object('source_version', v_ver))
-      FROM jsonb_each(coalesce(p_doc -> 'risks', '{}')) t) q;
+      FROM jsonb_each(coalesce(p_doc -> 'risks', '{}')) t
+    UNION ALL
+    SELECT jsonb_build_object('kind', 'agent_signal', 'key', t.key, 'attrs', t.value || jsonb_build_object('source_version', v_ver))
+      FROM jsonb_each(coalesce(p_doc -> 'signals', '{}')) t) q;
   IF v_rows IS NULL OR NOT EXISTS (SELECT 1 FROM jsonb_array_elements(v_rows) r WHERE r ->> 'kind' = 'agent_skill') THEN
     RAISE EXCEPTION 'vekil sozlugu: is listesi bos' USING ERRCODE = '22023';
   END IF;
@@ -68,7 +74,7 @@ BEGIN
     RAISE EXCEPTION 'vekil sozlugu: on kosul is belgede yok' USING ERRCODE = '22023';
   END IF;
   IF EXISTS (SELECT 1 FROM jsonb_array_elements(v_rows) r
-              WHERE r ->> 'kind' = 'agent_risk'
+              WHERE r ->> 'kind' IN ('agent_risk', 'agent_signal')
                 AND (jsonb_typeof(r #> '{attrs,words}') IS DISTINCT FROM 'array'
                      OR jsonb_array_length(r #> '{attrs,words}') NOT BETWEEN 1 AND 200
                      OR EXISTS (SELECT 1 FROM jsonb_array_elements(r #> '{attrs,words}') w
@@ -102,7 +108,7 @@ BEGIN
   WITH arc AS (
     UPDATE core.nodes n
        SET status = 'archived', attributes = n.attributes || jsonb_build_object('dropped_in', v_ver)
-     WHERE n.owner_id IS NULL AND n.kind IN ('agent_skill', 'agent_risk') AND n.source = 'seed'
+     WHERE n.owner_id IS NULL AND n.kind IN ('agent_skill', 'agent_risk', 'agent_signal') AND n.source = 'seed'
        AND NOT n.attributes ? 'dropped_in'
        AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(v_rows) r
                         WHERE r ->> 'kind' = n.kind AND r ->> 'key' = n.name)
@@ -159,7 +165,7 @@ BEGIN
     SELECT array_agg(k) INTO v_keys FROM jsonb_object_keys(NEW.attributes) k;
     IF NOT coalesce(v_keys, '{}') <@ ARRAY['price_min_try','price_max_try','max_rounds',
                                          'valid_until','share_fields','region','note',
-                                         'skills','agent_id'] THEN
+                                         'skills','agent_id','floors'] THEN
       RAISE EXCEPTION 'yetki belgesinde bilinmeyen alan' USING ERRCODE = '22023';
     END IF;
     IF (NEW.attributes ? 'max_rounds' AND (jsonb_typeof(NEW.attributes -> 'max_rounds') <> 'number'
@@ -171,6 +177,16 @@ BEGIN
              OR jsonb_array_length(NEW.attributes -> 'skills') > 20
              OR EXISTS (SELECT 1 FROM jsonb_array_elements(NEW.attributes -> 'skills') s
                          WHERE jsonb_typeof(s) <> 'string' OR (s #>> '{}') !~ '^[a-z][a-z0-9_]{1,39}$')))
+       OR (NEW.attributes ? 'floors' AND (jsonb_typeof(NEW.attributes -> 'floors') <> 'array'
+             OR jsonb_array_length(NEW.attributes -> 'floors') > 200
+             OR EXISTS (SELECT 1 FROM jsonb_array_elements(NEW.attributes -> 'floors') f
+                         WHERE jsonb_typeof(f) <> 'object'
+                            OR NOT (SELECT array_agg(k) FROM jsonb_object_keys(f) k) <@ ARRAY['listing', 'item', 'min_try']
+                            OR coalesce(f ->> 'listing', '') !~ '^[0-9a-f-]{36}$'
+                            OR length(coalesce(f ->> 'item', '')) NOT BETWEEN 1 AND 80
+                            OR jsonb_typeof(f -> 'min_try') IS DISTINCT FROM 'number'
+                            OR (f ->> 'min_try')::numeric NOT BETWEEN 0 AND 1000000
+                            OR (f ->> 'min_try')::numeric <> trunc((f ->> 'min_try')::numeric))))
        OR (NEW.attributes ? 'agent_id' AND (jsonb_typeof(NEW.attributes -> 'agent_id') <> 'string'
              OR (NEW.attributes ->> 'agent_id') !~ '^[0-9a-f-]{36}$')) THEN
       RAISE EXCEPTION 'gecersiz yetki belgesi' USING ERRCODE = '22023';
@@ -221,10 +237,21 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = core, extensions, pg_cata
                                               AND k.name = s AND k.status = 'active')
 $$;
 
+-- Vekilin geçerli yetki belgesindeki pazarlık sınırları ([{listing, item, min_try}]).
+CREATE OR REPLACE FUNCTION core.agent_floors_of(p_agent core.nodes) RETURNS jsonb
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = core, extensions, pg_catalog AS $$
+  SELECT coalesce((SELECT m.attributes -> 'floors' FROM core.nodes m
+                    WHERE m.id = (p_agent.attributes ->> 'mandate_id')::uuid AND m.owner_id = p_agent.owner_id
+                      AND m.kind = 'mandate' AND m.status = 'active' AND m.attributes ->> 'agent_id' = p_agent.id::text),
+                  '[]'::jsonb)
+$$;
+
 -- ---------------------------------------------------------------------------
 -- 4. Vekili kur, değiştir, durdur (yalnız yönetme yetkili üyenin dokunuşu)
 -- ---------------------------------------------------------------------------
-CREATE OR REPLACE FUNCTION core.agent_save(p_name text, p_skills text[], p_active boolean) RETURNS uuid
+DROP FUNCTION IF EXISTS core.agent_save(text, text[], boolean);   -- 047 öncesi imza
+CREATE OR REPLACE FUNCTION core.agent_save(p_name text, p_skills text[], p_active boolean,
+                                           p_floors jsonb DEFAULT '[]'::jsonb) RETURNS uuid
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = core, extensions, pg_catalog AS $$
 DECLARE
   v_org    uuid := core.agent_org(true);
@@ -235,6 +262,7 @@ DECLARE
   v_man    uuid;
   v_card   jsonb;
   v_org_nm text;
+  v_floors jsonb;
 BEGIN
   IF length(v_name) NOT BETWEEN 2 AND 40 OR core.has_hidden_chars(v_name) THEN
     RAISE EXCEPTION 'vekil adi 2-40 karakter olmali' USING ERRCODE = '22023';
@@ -253,6 +281,25 @@ BEGIN
               WHERE k.owner_id IS NULL AND k.kind = 'agent_skill' AND k.name = ANY (v_skills) AND NOT r = ANY (v_skills)) THEN
     RAISE EXCEPTION 'vekil isinin on kosulu acik degil' USING ERRCODE = '22023';
   END IF;
+
+  -- Pazarlık sınırları: kurumun kendi sayfalarındaki kalemler; aynı kalem bir kez (sonuncusu). Kalemin adı ve
+  -- sınırın liste fiyatını aşmaması uygulamada sayfanın kaydına karşı denetlenir.
+  IF jsonb_typeof(coalesce(p_floors, '[]'::jsonb)) <> 'array' OR jsonb_array_length(coalesce(p_floors, '[]'::jsonb)) > 200
+     OR core.has_hidden_chars(coalesce(p_floors, '[]'::jsonb)::text) THEN
+    RAISE EXCEPTION 'pazarlik siniri gecersiz' USING ERRCODE = '22023';
+  END IF;
+  IF EXISTS (SELECT 1 FROM jsonb_array_elements(coalesce(p_floors, '[]'::jsonb)) f
+              WHERE coalesce(f ->> 'listing', '') !~ '^[0-9a-f-]{36}$'
+                 OR NOT EXISTS (SELECT 1 FROM core.nodes l WHERE l.id = (f ->> 'listing')::uuid AND l.owner_id = v_org
+                                                             AND l.kind = 'listing')) THEN
+    RAISE EXCEPTION 'pazarlik siniri gecersiz' USING ERRCODE = '22023';
+  END IF;
+  SELECT coalesce(jsonb_agg(jsonb_build_object('listing', x.listing, 'item', x.item, 'min_try', x.min_try)
+                            ORDER BY x.listing, x.item), '[]'::jsonb)
+    INTO v_floors
+    FROM (SELECT DISTINCT ON (f ->> 'listing', f ->> 'item') f ->> 'listing' AS listing, f ->> 'item' AS item, f -> 'min_try' AS min_try
+            FROM jsonb_array_elements(coalesce(p_floors, '[]'::jsonb)) WITH ORDINALITY AS a(f, n)
+           ORDER BY f ->> 'listing', f ->> 'item', n DESC) x;
 
   SELECT name INTO v_org_nm FROM core.nodes WHERE id = v_org FOR UPDATE;   -- aynı anda iki kayıt: tek vekil
   v_ag := core.agent_get(v_org);
@@ -275,7 +322,7 @@ BEGIN
 
   INSERT INTO core.nodes (owner_id, kind, name, visibility, status, source, supersedes_id, attributes)
   VALUES (v_org, 'mandate', 'Vekil yetkisi', 'private', 'active', 'user', v_old,
-          jsonb_build_object('skills', to_jsonb(v_skills), 'agent_id', v_ag.id::text))
+          jsonb_build_object('skills', to_jsonb(v_skills), 'agent_id', v_ag.id::text, 'floors', v_floors))
   RETURNING id INTO v_man;
   IF v_old IS NOT NULL THEN
     UPDATE core.nodes SET status = 'archived' WHERE id = v_old AND owner_id = v_org AND kind = 'mandate';
@@ -289,7 +336,7 @@ BEGIN
   INSERT INTO core.events (owner_id, actor_kind, channel, direction, kind, payload)
   VALUES (v_org, 'user', 'app', 'inbound', 'agent_mandate_set',
           jsonb_build_object('agent', v_ag.id, 'mandate', v_man, 'skills', to_jsonb(v_skills),
-                             'active', coalesce(p_active, true)));
+                             'active', coalesce(p_active, true), 'floors', jsonb_array_length(v_floors)));
   RETURN v_ag.id;
 END $$;
 
@@ -304,7 +351,8 @@ BEGIN
     'agent', CASE WHEN v_ag.id IS NOT NULL THEN jsonb_build_object(
                'id', v_ag.id, 'name', v_ag.name, 'type', core.actor_type_of(v_ag.kind, v_ag.attributes),
                'active', NOT coalesce((v_ag.attributes ->> 'paused')::boolean, false),
-               'skills', to_jsonb(core.agent_skills_of(v_ag)), 'since', v_ag.created_at) END,
+               'skills', to_jsonb(core.agent_skills_of(v_ag)), 'since', v_ag.created_at,
+               'floors', core.agent_floors_of(v_ag)) END,
     'history', coalesce((
        SELECT jsonb_agg(jsonb_build_object('at', e.created_at, 'skills', e.payload -> 'skills',
                                            'active', e.payload -> 'active', 'by', core.agent_person_name(e.actor_node_id))
@@ -327,8 +375,10 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = core, extensions, pg_cata
 $$;
 
 -- Sahibin vekilinin durumu (gelenler ekranı için; kurum adına çalışan her üye).
+DROP FUNCTION IF EXISTS core.agent_status();   -- dönüş sütunları değişti (047)
 CREATE OR REPLACE FUNCTION core.agent_status()
-RETURNS TABLE (agent_id uuid, name text, active boolean, skills text[], model boolean, risks jsonb)
+RETURNS TABLE (agent_id uuid, name text, active boolean, skills text[], model boolean, risks jsonb, signals jsonb,
+               floors jsonb)
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = core, extensions, pg_catalog AS $$
 DECLARE
   v_org uuid := core.agent_org(false);
@@ -343,7 +393,10 @@ BEGIN
     EXISTS (SELECT 1 FROM core.nodes k WHERE k.owner_id IS NULL AND k.kind = 'agent_skill' AND k.status = 'active'
                                          AND k.name = ANY (v_sk) AND coalesce((k.attributes ->> 'model')::boolean, false)),
     coalesce((SELECT jsonb_object_agg(r.name, jsonb_build_object('label', r.attributes ->> 'label', 'words', r.attributes -> 'words'))
-                FROM core.nodes r WHERE r.owner_id IS NULL AND r.kind = 'agent_risk' AND r.status = 'active'), '{}'::jsonb);
+                FROM core.nodes r WHERE r.owner_id IS NULL AND r.kind = 'agent_risk' AND r.status = 'active'), '{}'::jsonb),
+    coalesce((SELECT jsonb_object_agg(r.name, jsonb_build_object('label', r.attributes ->> 'label', 'words', r.attributes -> 'words'))
+                FROM core.nodes r WHERE r.owner_id IS NULL AND r.kind = 'agent_signal' AND r.status = 'active'), '{}'::jsonb),
+    core.agent_floors_of(v_ag);
 END $$;
 
 -- ---------------------------------------------------------------------------
@@ -371,7 +424,7 @@ BEGIN
     RAISE EXCEPTION 'taslak gecersiz' USING ERRCODE = '22023';
   END IF;
   SELECT array_agg(k) INTO v_keys FROM jsonb_object_keys(p_payload) k;
-  IF NOT coalesce(v_keys, '{}') <@ ARRAY['suggest', 'reason', 'texts', 'risk', 'by', 'title'] THEN
+  IF NOT coalesce(v_keys, '{}') <@ ARRAY['suggest', 'reason', 'texts', 'risk', 'by', 'title', 'bargain'] THEN
     RAISE EXCEPTION 'taslak gecersiz' USING ERRCODE = '22023';
   END IF;
   IF p_payload ? 'suggest' AND (NOT 'karar_onerisi' = ANY (v_sk)
@@ -384,6 +437,16 @@ BEGIN
                    WHERE t.key NOT IN ('reply', 'approve', 'decline') OR jsonb_typeof(t.value) <> 'string'
                       OR length(t.value #>> '{}') NOT BETWEEN 1 AND 600)) THEN
     RAISE EXCEPTION 'vekilin bu ise yetkisi yok' USING ERRCODE = '42501';
+  END IF;
+  -- Pazarlık: yalnız pazarlık işi açıksa, kural taslağıyla ve teklif kurumun yazdığı en düşük fiyatın altında değilse.
+  IF p_payload ? 'bargain' AND (NOT 'pazarlik' = ANY (v_sk)
+       OR coalesce(p_payload ->> 'by', 'rules') <> 'rules'
+       OR jsonb_typeof(p_payload -> 'bargain') <> 'object'
+       OR jsonb_typeof(p_payload #> '{bargain,offer}') IS DISTINCT FROM 'number'
+       OR NOT EXISTS (SELECT 1 FROM jsonb_array_elements(core.agent_floors_of(v_ag)) f
+                       WHERE f ->> 'listing' = p_payload #>> '{bargain,listing}' AND f ->> 'item' = p_payload #>> '{bargain,item}'
+                         AND (p_payload #>> '{bargain,offer}')::numeric >= (f ->> 'min_try')::numeric)) THEN
+    RAISE EXCEPTION 'pazarlik teklifi sinirin altinda' USING ERRCODE = '42501';
   END IF;
   -- Modelle yazılan taslak yalnız model işi açıksa.
   IF coalesce(p_payload ->> 'by', 'rules') NOT IN ('rules', 'model')
@@ -480,14 +543,15 @@ REVOKE ALL ON FUNCTION core.agent_seed(jsonb) FROM PUBLIC;
 REVOKE ALL ON FUNCTION core.agent_org(boolean) FROM PUBLIC;
 REVOKE ALL ON FUNCTION core.agent_get(uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION core.agent_skills_of(core.nodes) FROM PUBLIC;
-REVOKE ALL ON FUNCTION core.agent_save(text, text[], boolean) FROM PUBLIC;
+REVOKE ALL ON FUNCTION core.agent_floors_of(core.nodes) FROM PUBLIC;
+REVOKE ALL ON FUNCTION core.agent_save(text, text[], boolean, jsonb) FROM PUBLIC;
 REVOKE ALL ON FUNCTION core.agent_view() FROM PUBLIC;
 REVOKE ALL ON FUNCTION core.agent_person_name(uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION core.agent_status() FROM PUBLIC;
 REVOKE ALL ON FUNCTION core.agent_draft_put(text, uuid, jsonb) FROM PUBLIC;
 REVOKE ALL ON FUNCTION core.agent_draft_use(uuid, text, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION core.agent_drafts(text[]) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION core.agent_save(text, text[], boolean) TO n3_app;
+GRANT EXECUTE ON FUNCTION core.agent_save(text, text[], boolean, jsonb) TO n3_app;
 GRANT EXECUTE ON FUNCTION core.agent_view() TO n3_app;
 GRANT EXECUTE ON FUNCTION core.agent_status() TO n3_app;
 GRANT EXECUTE ON FUNCTION core.agent_draft_put(text, uuid, jsonb) TO n3_app;

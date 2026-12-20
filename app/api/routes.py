@@ -1322,7 +1322,7 @@ async def org_agent_view(me: Me) -> dict:
     _acting(me)
     try:
         async with owner_tx(me.owner_id) as conn:
-            return {**await org_agent.view(conn, org_name=me.org.get("name") or "Kurum"),
+            return {**await org_agent.view(conn, me.owner_id, org_name=me.org.get("name") or "Kurum"),
                     "manage": bool(me.org.get("manage"))}
     except FlowError as e:
         raise _flow_error(e) from e
@@ -1334,7 +1334,7 @@ async def org_agent_save(body: org_agent.AgentIn, me: Me) -> dict:
     _acting(me)
     try:
         async with owner_tx(me.owner_id) as conn:
-            return await org_agent.save(conn, body)
+            return await org_agent.save(conn, me.owner_id, body)
     except FlowError as e:
         raise _flow_error(e) from e
 
