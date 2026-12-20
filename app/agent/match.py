@@ -341,6 +341,10 @@ async def public_listing(conn: AsyncConnection, listing_id: UUID, viewer: UUID |
 
         if dl := await public_dealers(conn, n["id"]):   # yetkili bayisi oldugu markalar / bayileri (044)
             biz["dealers"] = dl
+        from app.orgs.agent_page import page_agent
+
+        if ag := await page_agent(conn, n["id"]):   # kurumun vekili sayfada cevapliyor (048); konular asagida
+            biz["agent"] = {"name": ag["name"]}
     b = public_booking(a)
     if b is not None:
         out["booking"] = b
@@ -361,6 +365,10 @@ async def public_listing(conn: AsyncConnection, listing_id: UUID, viewer: UUID |
             (viewer, str(n["id"])))
         r = await cur.fetchone()
         out["own_intent_id"] = str(r["id"]) if r else None
+    if (biz := out.get("business")) and biz.get("agent"):
+        from app.orgs.agent_page import public_facts, topics_of
+
+        biz["agent"]["topics"] = topics_of(public_facts(out))
     from app.screens.compose import listing_screen
 
     # Sayfayi sunucu kurar (bloklar + sira); tarayici yalniz cizer.

@@ -2067,6 +2067,43 @@
       q.append(open);
       return q;
     },
+    ask: (b, c) => {
+      const box = el("div", { class: "card group agent-ask" }, [
+        el("h3", {}, [document.createTextNode(b.title || "Sorunuz mu var?"), el("span", { class: "tag", text: "Yapay zekâ · " + b.agent })]),
+        b.help ? el("p", { class: "muted small", text: b.help }) : null].filter(Boolean));
+      const log = el("div", { class: "agent-ask-log" });
+      const q = el("input", { type: "text", maxlength: 200, placeholder: "Ya da kısaca sorun (ör. saç kesimi ne kadar?)", "aria-label": "Sorunuz" });
+      const goTo = (key) => {
+        const t = document.querySelector(`[data-block="${key}"]`);
+        if (!t) return;
+        t.scrollIntoView({ behavior: "smooth", block: "start" });
+        if (key === "message") { const o = t.querySelector("button"); if (o && !t.querySelector(".iform")) o.click(); }
+      };
+      const NEXT = { booking: "Randevu al", rental: "Kirala", order: "Sipariş ver", message: "Mesaj bırak" };
+      const ask = async (body, label, btn) => {
+        if (btn) btn.disabled = true;
+        const row = el("div", { class: "agent-ask-row" }, [el("p", { class: "small agent-ask-q", text: label })]);
+        log.append(row);
+        try {
+          const r = await api("POST", `/v1/listings/${encodeURIComponent(c.x.listing_id)}/ask`, body);
+          row.append(el("p", { class: "small agent-ask-a", text: r.text }));
+          if (r.next && NEXT[r.next] && document.querySelector(`[data-block="${r.next}"]`))
+            row.append(el("button", { type: "button", class: "chip", text: NEXT[r.next], onclick: () => goTo(r.next) }));
+        } catch (e) { row.append(say(e.message, "err")); }
+        finally { if (btn) btn.disabled = false; }
+      };
+      const chips = el("div", { class: "rbtns-row" }, (b.topics || []).map((t) => {
+        const x = el("button", { type: "button", class: "chip", text: t.label });
+        x.onclick = () => ask({ topic: t.key }, t.label, x);
+        return x;
+      }));
+      const send = el("button", { type: "button", class: "btn", text: "Sor" });
+      const fire = () => { const v = q.value.trim(); if (!v) return; q.value = ""; ask({ question: v }, v, send); };
+      send.onclick = fire;
+      q.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); fire(); } });
+      box.append(chips, log, el("div", { class: "agent-ask-in" }, [q, send]));
+      return box;
+    },
     reviews: (b) => reviewsBox(b.data),
     booking_requests: (b) => bookingRequests(b.data || [], b.slots !== false),
     order_requests: (b) => orderRequests(b.data || []),
@@ -3345,7 +3382,7 @@
         el("p", { class: "small", text: "Vekilin adı" }), name,
         el("p", { class: "small", text: "Ne yapabilsin?" }), ...boxes.map((b) => b.row), floorBox,
         el("label", { class: "check small" }, [on, document.createTextNode(" Vekil açık (kapatınca taslak yazmaz, gelenleri toplamaz)")]),
-        el("p", { class: "muted small", text: "Vekil müşteriye kendisi yazmaz, randevu ya da siparişi kendisi onaylamaz; bunları her seferinde sen yaparsın. Para, hukuk ya da sağlık geçen kayıtlarda içerik yazmaz, sana bırakır; pazarlıkta yalnız senin koyduğun sınır içinde teklif yazar. Her değişiklik yetki geçmişine yazılır." }),
+        el("p", { class: "muted small", text: "Vekil müşteriye kendisi yazmaz, randevu ya da siparişi kendisi onaylamaz; bunları her seferinde sen yaparsın. Para, hukuk ya da sağlık geçen kayıtlarda içerik yazmaz, sana bırakır; pazarlıkta yalnız senin koyduğun sınır içinde teklif yazar. Sayfada cevap işini açarsan ziyaretçiye yalnız sayfanda yazılı bilgiyi söyler (yapay zekâ olduğu görünür). Her değişiklik yetki geçmişine yazılır." }),
         el("div", { class: "actions" }, [go]), out);
     };
 
@@ -3442,7 +3479,11 @@
       const more = el("details", { class: "small" }, [el("summary", { text: "Kim ne yaptı" }),
         log.length ? el("ul", {}, log) : el("p", { class: "muted small", text: "Henüz bir şey yapılmadı." }),
         el("p", { class: "muted small", text: "Yetki geçmişi" }), el("ul", {}, hist)]);
-      box.replaceChildren(el("p", { class: "small", text: "AI vekili" }), head, setBox, listBox, more);
+      const pg = v.page ? el("p", { class: "muted small agent-page", text: (v.page.answered + v.page.redirect + v.page.unknown)
+        ? `Sayfada son 7 günde ${v.page.answered} soruya cevap verdi` + (v.page.redirect ? `, ${v.page.redirect} kişiyi para, hukuk, sağlık ya da pazarlık için mesaj bırakmaya yönlendirdi` : "")
+          + (v.page.unknown ? `, ${v.page.unknown} sorunun cevabı sayfada yoktu` : "") + "."
+        : "Sayfanda ziyaretçilerin sorularını cevaplıyor; henüz soru gelmedi." }) : null;
+      box.replaceChildren(...[el("p", { class: "small", text: "AI vekili" }), head, pg, setBox, listBox, more].filter(Boolean));
       let inb;
       try { inb = await api("GET", "/v1/org/agent/inbox"); } catch (e) { listBox.replaceChildren(say(e.message, "err")); return; }
       const items = inb.items || [];

@@ -29,6 +29,7 @@ from app import (
 )
 from app import packages as pkgs
 from app.orgs import agent as org_agent
+from app.orgs import agent_page as org_agent_page
 from app import rooms
 from app import auth, profile
 from app import phone as otp
@@ -855,6 +856,25 @@ async def interest(listing_id: UUID, body: InterestIn, me: Me) -> dict:
                                           intent_id=body.intent_id)
     except FlowError as e:
         raise _flow_error(e) from e
+
+
+@router.post("/v1/listings/{listing_id}/ask")
+async def listing_ask(listing_id: UUID, body: org_agent_page.AskIn, request: Request) -> dict:
+    """Kurumun vekiline sor (048, Anayasa 13.14e): oturum gerekmez. Vekil yalniz sayfada yayimli bilgiyle,
+    kuralla cevaplar (model yok); soru saklanmaz, kayda konu ve sonuc gecer."""
+    ratelimit.check("ask", ratelimit.client_ip(request), get_settings().rate_link_per_min)   # sayfa gorme sayacindan ayri
+    async with anon_tx() as conn:
+        x = await public_listing(conn, listing_id)
+        ag = await org_agent_page.page_agent(conn, listing_id) if x and x.get("business") else None
+        if ag is None:
+            raise HTTPException(404, "Bu sayfada vekil yok.")
+        a = org_agent_page.answer(org_agent_page.public_facts(x), topic=body.topic, question=body.question,
+                                  risks=ag["risks"] or {}, signals=ag["signals"] or {})
+        cur = await conn.execute("SELECT core.agent_page_log(%s, %s, %s, %s) AS ok",
+                                 (listing_id, a["topic"], a["outcome"], org_agent_page.DAILY_CAP))
+        if not (await cur.fetchone())["ok"]:
+            raise HTTPException(429, "Vekil bugün çok soru cevapladı. Sayfadaki yollarla işletmeye ulaşabilirsiniz.")
+    return {"agent": ag["name"], "text": a["text"], "next": a["next"], "outcome": a["outcome"]}
 
 
 @router.post("/v1/jobs/{intent_id}/close")
