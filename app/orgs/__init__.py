@@ -138,19 +138,38 @@ def _phone(verified: bool, what: str) -> None:
 # Kisi tarafi (kendi adina)
 # ---------------------------------------------------------------------------
 async def types(conn: AsyncConnection) -> list[dict]:
-    """Kurulabilecek kurum turleri (sozlukten): ust turler ve alt turleri."""
+    """Kurulabilecek kurum turleri (sozlukten): ust turler, alt turleri ve onlarin alt turleri (or. kooperatif ->
+    konut yapi kooperatifi; 049 veri tohumu). Ucuncu duzey yalniz secim inceltmesidir: onay ust turden gelir."""
     cur = await conn.execute(
         """SELECT name AS key, attributes ->> 'label' AS label, attributes -> 'parents' ->> 0 AS parent,
-                  coalesce((attributes ->> 'approval')::boolean, false) AS approval
+                  coalesce((attributes ->> 'approval')::boolean, false) AS approval, attributes ->> 'authority' AS authority
              FROM core.nodes
             WHERE owner_id IS NULL AND kind = 'actor_type' AND status = 'active'
               AND coalesce((attributes ->> 'org')::boolean, false)
-            ORDER BY coalesce((attributes ->> 'order')::int, 99), name""")
+            ORDER BY coalesce((attributes ->> 'order')::int, 99), attributes ->> 'label', name""")
     rows = await cur.fetchall()
-    tops = [r for r in rows if not r["parent"]]
-    return [{"key": t["key"], "label": t["label"], "approval": t["approval"],
-             "kinds": [{"key": r["key"], "label": r["label"], "approval": r["approval"] or t["approval"]}
-                       for r in rows if r["parent"] == t["key"]]} for t in tops]
+    kids: dict[str, list[dict]] = {}
+    for r in rows:
+        if r["parent"]:
+            kids.setdefault(r["parent"], []).append(r)
+
+    def sub(k: dict, appr: bool) -> dict:
+        d = {"key": k["key"], "label": k["label"], "approval": k["approval"] or appr}
+        if k["authority"]:
+            d["authority"] = k["authority"]
+        return d
+
+    out = []
+    for t in (r for r in rows if not r["parent"]):
+        kinds = []
+        for k in kids.get(t["key"], []):
+            appr = k["approval"] or t["approval"]
+            d = sub(k, t["approval"])
+            if kids.get(k["key"]):
+                d["kinds"] = [sub(x, appr) for x in kids[k["key"]]]
+            kinds.append(d)
+        out.append({"key": t["key"], "label": t["label"], "approval": t["approval"], "kinds": kinds})
+    return out
 
 
 async def roles(conn: AsyncConnection) -> list[dict]:
