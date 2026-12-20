@@ -6,6 +6,9 @@ Hafiza silme kullanicinin hakkidir (Anayasa 6.5, 8.4).
 
 from __future__ import annotations
 
+import logging
+from collections.abc import Awaitable, Callable
+from typing import Any
 from uuid import UUID
 
 from psycopg import AsyncConnection
@@ -19,6 +22,8 @@ from app.config import get_settings
 from app.sms import sms_enabled
 from app.workspace import memberships
 
+log = logging.getLogger(__name__)
+
 MEMORY_LABELS = {
     "preference": "Tercih",
     "feedback": "Geri bildirim",
@@ -28,39 +33,34 @@ MEMORY_LABELS = {
 }
 
 
+async def _part(conn: AsyncConnection, name: str, fn: Callable[[], Awaitable[Any]], default: Any,
+                failed: list[str]) -> Any:
+    """Panelin bir bolumu: kendi savepoint'inde calisir. Bolum hata verirse (kurulmamis migration, bozuk satir,
+    yeni bir hata) panelin geri kalani yine gelir; bolum bos doner, hata gunluge, adi `failed`e yazilir."""
+    try:
+        async with conn.transaction():
+            return await fn()
+    except Exception:
+        log.warning("panel bolumu gosterilemedi: %s", name, exc_info=True)
+        failed.append(name)
+        return default
+
+
 async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None, verified: bool,
                 org: dict | None = None) -> dict:
     """org: kurum adina calisirken (039) kurumun bilgisi; o zaman panel kurumun panelidir ve kisinin kendi
-    bolumleri (Bilgilerim, giris ve guvenlik, sohbet silme, misafir kaydi, ekip uyelikleri) gosterilmez."""
-    role_rows = await user_roles(conn, owner_id)  # dinamik roller (roles.py)
+    bolumleri (Bilgilerim, giris ve guvenlik, sohbet silme, misafir kaydi, ekip uyelikleri) gosterilmez.
 
-    # Her rolde yapilanlar: SABIT is turune gore toplam ve acik sayisi (rol izolasyonu: rol kenarina gore).
-    # Etiket modelin serbest eylem metninden degil, sabit listeden gelir: "Satış"/"Satmak" gibi ikilik olmaz.
-    cur = await conn.execute(
-        """SELECT role_edge_id, kind, count(*) AS n,
-                  count(*) FILTER (WHERE state NOT IN ('closed','failed','expired','cancelled')
-                                     AND ttl_expires_at > now()) AS open
-             FROM core.intents WHERE owner_id = %s
-            GROUP BY 1, 2 ORDER BY n DESC""",
-        (owner_id,),
-    )
-    sensitive_edges = {r["edge_id"] for r in role_rows if r["sensitive"]}
-    acts: dict = {}
-    for a in await cur.fetchall():
-        # Hassas rolde tur adi yerine "Görev"
-        label = "Görev" if a["role_edge_id"] in sensitive_edges else kind_label(a["kind"])
-        bucket = acts.setdefault(a["role_edge_id"], {})
-        cur_ = bucket.setdefault(label, {"label": label, "count": 0, "open": 0})  # ayni etiket birlesir
-        cur_["count"] += int(a["n"])
-        cur_["open"] += int(a["open"])
-    # Her rolun sayfasi ("Sayfam"): varsa acik sayfa isi ve yayinda olup olmadigi
-    cur = await conn.execute(
-        """SELECT DISTINCT ON (role_edge_id) role_edge_id, id, phase FROM core.intents
-            WHERE owner_id = %s AND kind = 'offer_booking' AND role_edge_id IS NOT NULL
-              AND state NOT IN ('closed','failed','expired','cancelled') AND ttl_expires_at > now()
-            ORDER BY role_edge_id, (phase = 'booking_live') DESC, updated_at DESC""", (owner_id,))
-    pages = {x["role_edge_id"]: {"intent_id": str(x["id"]), "live": x["phase"] == "booking_live"}
-             for x in await cur.fetchall()}
+    Her bolum ayri okunur (`_part`): biri hata verirse (ornegin sunucuda henuz kurulmamis bir migration) o bolum
+    gorunmez, panelin geri kalani gelir. Gosterilemeyen bolumler `unavailable` listesindedir."""
+    failed: list[str] = []
+
+    async def part(name: str, fn: Callable[[], Awaitable[Any]], default: Any = None) -> Any:
+        return await _part(conn, name, fn, default, failed)
+
+    role_rows = await part("roles", lambda: user_roles(conn, owner_id), [])  # dinamik roller (roles.py)
+    acts = await part("role_actions", lambda: _role_actions(conn, owner_id, role_rows), {})
+    pages = await part("role_pages", lambda: _role_pages(conn, owner_id), {})
     roles = [
         {
             "name": r["name"],
@@ -80,7 +80,7 @@ async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
         for r in role_rows
     ]
 
-    jobs = await list_jobs(conn, owner_id, limit=50)
+    jobs = await part("jobs", lambda: list_jobs(conn, owner_id, limit=50), [])
     counts = {
         "open": len(jobs),
         # Seni bekleyen: cevaplanacak bir sorusu olan isler. Sirada: henuz baslanmamis (coklu mesajdan doganlar).
@@ -90,33 +90,21 @@ async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
         "waiting": sum(1 for j in jobs if j["phase"] == "awaiting_quotes" and not j["quotes"]),
         "quotes": sum(j["quotes"] for j in jobs),
         # 48 saat dokunulmayan taslaklar (ozet onaylanmamis): silinmez, Arsiv'den geri alinir
-        "archived": await count_archived(conn, owner_id),
+        "archived": await part("archived", lambda: count_archived(conn, owner_id), 0),
     }
 
     memories = []
     if role_edge_id is not None:  # rol izolasyonu: yalniz etkin rolun hafizasi (Anayasa 2.3)
-        cur = await conn.execute(
-            """SELECT id, memory_type, status, content FROM core.memories
-                WHERE owner_id = %s AND role_edge_id = %s AND status <> 'archived'
-                  AND (expires_at IS NULL OR expires_at > now())
-                ORDER BY importance DESC, created_at DESC LIMIT 20""",
-            (owner_id, role_edge_id),
-        )
-        memories = [
-            {
-                "id": str(m["id"]),
-                "type": MEMORY_LABELS.get(m["memory_type"], m["memory_type"]),
-                "proposed": m["status"] == "proposed",
-                "content": m["content"][:300],
-            }
-            for m in await cur.fetchall()
-        ]
+        memories = await part("memories", lambda: _memories(conn, owner_id, role_edge_id), [])
 
     from app.llm.client import daily_limit, user_calls_today
 
-    used = await user_calls_today(conn, owner_id)
-    work = {**await _bookings(conn, owner_id), **await _orders(conn, owner_id), **await _results(conn)}
-    await _reviewable(conn, owner_id, work)
+    used = await part("usage", lambda: user_calls_today(conn, owner_id), 0)
+    work = {**await part("bookings", lambda: _bookings(conn, owner_id), {"bookings": [], "booking_requests": 0}),
+            **await part("orders", lambda: _orders(conn, owner_id), {"orders": [], "order_requests": 0}),
+            # "Gerceklesti mi?" (056): sunucuda 056 yoksa bolum bos, panel yine gelir
+            **await part("results", lambda: _results(conn), {"results_pending": []})}
+    await part("reviewable", lambda: _reviewable(conn, owner_id, work))
 
     out = {
         "level": "Doğrulanmış" if verified else "Misafir",
@@ -130,116 +118,177 @@ async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
             "days": get_settings().guest_ttl_days,
             "available": sms_enabled(),  # N3_SMS_PROVIDER=none iken "yakinda" gorunur
         },
-        "interests": await received(conn, owner_id, limit=10),  # kayitlarina gelen "ilgileniyorum"lar
+        # kayitlarina gelen "ilgileniyorum"lar
+        "interests": await part("interests", lambda: received(conn, owner_id, limit=10), []),
         **work,
-        "workspaces": [] if org else await memberships(conn, owner_id),   # uyesi oldugum isletmeler (016)
-        "usage": {"used": used, "limit": await daily_limit(conn, owner_id)},   # 0 = sinirsiz
+        # uyesi oldugum isletmeler (016)
+        "workspaces": [] if org else await part("workspaces", lambda: memberships(conn, owner_id), []),
+        # 0 = sinirsiz
+        "usage": {"used": used, "limit": await part("usage_limit", lambda: daily_limit(conn, owner_id), 0)},
     }
     # Sohbetlerim ve veri (034): silme, veri seti tercihi, saklama sureleri. 034 kurulmamissa gorunmez.
     from app import privacy
 
-    pv = {"available": False} if org else await privacy.summary(conn, owner_id)
+    pv = {"available": False} if org else await part("privacy", lambda: privacy.summary(conn, owner_id),
+                                                     {"available": False})
     if pv["available"]:
         out["privacy"] = pv
     # Musteri defteri (018): yalniz musterisi olan isletmede; takip tarihi gelenler uyari olur
     from app import crm
 
-    if (cs := await crm.summary(conn, owner_id))["count"]:
+    if (cs := await part("crm", lambda: crm.summary(conn, owner_id))) and cs["count"]:
         out["crm"] = cs
     # Izin ve calisma plani (019): yalniz ekipli ya da izni olan isletmede; bekleyen izin istegi uyari olur
     from app import hrm
 
-    hs = await hrm.summary(conn, owner_id)
-    if hs["team"] or hs["pending"]:
+    if (hs := await part("hrm", lambda: hrm.summary(conn, owner_id))) and (hs["team"] or hs["pending"]):
         out["hrm"] = hs
     # Stok ve tedarik (020): yalniz stok tutan isletmede; az kalanlar uyari olur
     from app import stock
 
-    try:
-        ss = await stock.summary(conn, owner_id)
-    except FlowError:
-        ss = {"tracked": 0}
-    if ss["tracked"]:
+    if (ss := await part("stock", lambda: _quiet(stock.summary(conn, owner_id)))) and ss["tracked"]:
         out["stock"] = ss
     # Gelir-gider defteri (022): yalniz defterinde kayit ya da yazilmayi bekleyen isi olan isletmede
     from app import cashbook
 
-    try:
-        cb = await cashbook.summary(conn, owner_id)
-    except FlowError:
-        cb = None
-    if cb:
+    if cb := await part("cashbook", lambda: _quiet(cashbook.summary(conn, owner_id))):
         out["cashbook"] = cb
     # Is emirleri (024): yalniz acik isi olan isletmede; geciken ve bugun teslim edilecekler uyari olur
     from app import workorders
 
-    try:
-        wo = await workorders.summary(conn, owner_id)
-    except FlowError:
-        wo = None
-    if wo:
+    if wo := await part("workorders", lambda: _quiet(workorders.summary(conn, owner_id))):
         out["workorders"] = wo
     # Abonelik ve paket (025): yalniz tanimi ya da satisi olan isletmede; yenilemesi yaklasanlar uyari olur
     from app import packages
 
-    try:
-        pk = await packages.summary(conn, owner_id)
-    except FlowError:
-        pk = None
-    if pk:
+    if pk := await part("packages", lambda: _quiet(packages.summary(conn, owner_id))):
         out["packages"] = pk
-    # Giris ve guvenlik (028): sifre, iki asamali giris, cikis. 028 kurulmamissa bolum gorunmez.
     if verified and not org:
-        from psycopg import errors as pg_errors
-
+        # Giris ve guvenlik (028): sifre, iki asamali giris, cikis. 028 kurulmamissa bolum gorunmez.
         from app import auth
-        try:
-            async with conn.transaction():
-                out["account"] = await auth.account(conn, owner_id)
-        except pg_errors.UndefinedTable:
-            pass
+
+        if (ac := await part("account", lambda: auth.account(conn, owner_id))) is not None:
+            out["account"] = ac
         # Bilgilerim (029): ad soyad, e-posta, il/ilce, adres ve fatura ozeti; kayitta istenen eksikler
         from app import profile
-        vals = await profile.values(conn, owner_id)
-        out["profile"] = {"name": vals.get("name"), "email": vals.get("email"), "city": vals.get("city"),
-                          "district": vals.get("district"), "addresses": len(vals.get("addresses") or []),
-                          "billing": (vals.get("billing") or {}).get("type")}
-    # Hizmet kredisi (055): dogrulanmis kisi ve kurum hesabinda; kredisi yoksa yalniz "Kredi yukle" baglantisi
+
+        if (vals := await part("profile", lambda: profile.values(conn, owner_id))) is not None:
+            out["profile"] = {"name": vals.get("name"), "email": vals.get("email"), "city": vals.get("city"),
+                              "district": vals.get("district"), "addresses": len(vals.get("addresses") or []),
+                              "billing": (vals.get("billing") or {}).get("type")}
+    # Hizmet kredisi (055): dogrulanmis kisi ve kurum hesabinda; kredisi yoksa yalniz "Kredi yukle" baglantisi.
+    # 055 kurulmamissa bolum gorunmez.
     if verified or org:
         from app import credit
 
-        try:
-            out["credit"] = await credit.summary(conn) or {"available": None}
-        except FlowError:
-            pass
+        async def _credit() -> dict:
+            return await credit.summary(conn) or {"available": None}
+
+        if cr := await part("credit", _credit):
+            out["credit"] = cr
     # Platform yoneticisi: yonetim kisayolu ve bekleyenler (017; yonetici degilse hic gorunmez)
-    from app import admin
-
-    if rs := await admin.roles(conn):
-        try:
-            st = (await admin._q(conn, "SELECT core.admin_stats() AS s"))[0]["s"]
-        except FlowError:
-            st = {}
-        out["admin"] = {"roles": rs, "reports_open": st.get("reports_open", 0),
-                        "requests_pending": st.get("requests_pending", 0)}
-    # Paneli ve ana ekran onerilerini sunucu kurar (yalniz icerigi olan bolumler, role gore sira)
-    from app.assistant.actions import owner_pages
-    from app.screens.compose import panel_screen, starters
-
+    if ad := await part("admin", lambda: _admin(conn)):
+        out["admin"] = ad
     # Kurumlarim (039): kurum adina calisirken baslik ve uyeler; kendi adina iken uyesi oldugum kurumlar
     from app import orgs
 
     if org:
-        out["acting"] = {**org, "members": await orgs.members(conn) if org.get("manage") else []}
+        members = await part("org_members", lambda: orgs.members(conn), []) if org.get("manage") else []
+        out["acting"] = {**org, "members": members}
     else:
         # Kuruma tasinabilecek isletmeler (040): sayfasi olan, hassas olmayan roller (onerilmis rol de; tasimak kabul etmektir) (Kisisel dahil:
         # o zaman yalniz sayfa ve ona bagli kayitlar tasinir)
         movable = [{"key": r["name"], "label": r["label"] + " · sayfam" if r["name"] == "personal" else r["label"]}
                    for r in role_rows if not r["sensitive"] and pages.get(r["edge_id"])]
-        out["orgs"] = {"list": await orgs.mine(conn), "verified": verified, "movable": movable}
+        out["orgs"] = {"list": await part("orgs", lambda: orgs.mine(conn), []), "verified": verified,
+                       "movable": movable}
+    # Paneli ve ana ekran onerilerini sunucu kurar (yalniz icerigi olan bolumler, role gore sira)
+    from app.screens.compose import panel_screen, starters
+
+    caps = await part("starters", lambda: _caps(conn, owner_id), set())
+    out["unavailable"] = failed
     out["screen"] = panel_screen(out)
-    out["starters"] = starters({c for pg in await owner_pages(conn, owner_id) for c in pg.caps})
+    out["starters"] = starters(caps)
     return out
+
+
+async def _quiet(aw: Awaitable[Any]) -> Any:
+    """Modulun "bu isletmede yok" cevabi (FlowError) hata degil, bos bolumdur."""
+    try:
+        return await aw
+    except FlowError:
+        return None
+
+
+async def _role_actions(conn: AsyncConnection, owner_id: UUID, role_rows: list[dict]) -> dict:
+    """Her rolde yapilanlar: SABIT is turune gore toplam ve acik sayisi (rol izolasyonu: rol kenarina gore).
+    Etiket modelin serbest eylem metninden degil, sabit listeden gelir: "Satış"/"Satmak" gibi ikilik olmaz."""
+    cur = await conn.execute(
+        """SELECT role_edge_id, kind, count(*) AS n,
+                  count(*) FILTER (WHERE state NOT IN ('closed','failed','expired','cancelled')
+                                     AND ttl_expires_at > now()) AS open
+             FROM core.intents WHERE owner_id = %s
+            GROUP BY 1, 2 ORDER BY n DESC""",
+        (owner_id,),
+    )
+    sensitive_edges = {r["edge_id"] for r in role_rows if r["sensitive"]}
+    acts: dict = {}
+    for a in await cur.fetchall():
+        # Hassas rolde tur adi yerine "Görev"
+        label = "Görev" if a["role_edge_id"] in sensitive_edges else kind_label(a["kind"])
+        bucket = acts.setdefault(a["role_edge_id"], {})
+        cur_ = bucket.setdefault(label, {"label": label, "count": 0, "open": 0})  # ayni etiket birlesir
+        cur_["count"] += int(a["n"])
+        cur_["open"] += int(a["open"])
+    return acts
+
+
+async def _role_pages(conn: AsyncConnection, owner_id: UUID) -> dict:
+    """Her rolun sayfasi ("Sayfam"): varsa acik sayfa isi ve yayinda olup olmadigi."""
+    cur = await conn.execute(
+        """SELECT DISTINCT ON (role_edge_id) role_edge_id, id, phase FROM core.intents
+            WHERE owner_id = %s AND kind = 'offer_booking' AND role_edge_id IS NOT NULL
+              AND state NOT IN ('closed','failed','expired','cancelled') AND ttl_expires_at > now()
+            ORDER BY role_edge_id, (phase = 'booking_live') DESC, updated_at DESC""", (owner_id,))
+    return {x["role_edge_id"]: {"intent_id": str(x["id"]), "live": x["phase"] == "booking_live"}
+            for x in await cur.fetchall()}
+
+
+async def _memories(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID) -> list[dict]:
+    cur = await conn.execute(
+        """SELECT id, memory_type, status, content FROM core.memories
+            WHERE owner_id = %s AND role_edge_id = %s AND status <> 'archived'
+              AND (expires_at IS NULL OR expires_at > now())
+            ORDER BY importance DESC, created_at DESC LIMIT 20""",
+        (owner_id, role_edge_id),
+    )
+    return [
+        {
+            "id": str(m["id"]),
+            "type": MEMORY_LABELS.get(m["memory_type"], m["memory_type"]),
+            "proposed": m["status"] == "proposed",
+            "content": m["content"][:300],
+        }
+        for m in await cur.fetchall()
+    ]
+
+
+async def _admin(conn: AsyncConnection) -> dict | None:
+    from app import admin
+
+    if not (rs := await admin.roles(conn)):
+        return None
+    try:
+        st = (await admin._q(conn, "SELECT core.admin_stats() AS s"))[0]["s"]
+    except FlowError:
+        st = {}
+    return {"roles": rs, "reports_open": st.get("reports_open", 0), "requests_pending": st.get("requests_pending", 0)}
+
+
+async def _caps(conn: AsyncConnection, owner_id: UUID) -> set[str]:
+    from app.assistant.actions import owner_pages
+
+    return {c for pg in await owner_pages(conn, owner_id) for c in pg.caps}
 
 
 async def _reviewable(conn: AsyncConnection, owner_id: UUID, work: dict) -> None:
@@ -275,16 +324,11 @@ async def _bookings(conn: AsyncConnection, owner_id: UUID) -> dict:
 
 
 async def _results(conn: AsyncConnection) -> dict:
-    """Sonucunu bekleyenler (056): gerceklesti mi sorusu iki tarafa ayri sorulur. 056 yuklu degilse bos."""
-    from psycopg import errors
-
+    """Sonucunu bekleyenler (056): gerceklesti mi sorusu iki tarafa ayri sorulur. 056 kurulmamissa results
+    FlowError(503) verir; panel bolumu gostermez ve eksik oldugunu soyler (`_part`)."""
     from app import results
 
-    try:
-        async with conn.transaction():
-            return {"results_pending": await results.pending(conn, 20)}
-    except (errors.UndefinedTable, errors.UndefinedFunction):
-        return {"results_pending": []}
+    return {"results_pending": await results.pending(conn, 20)}
 
 
 async def forget(conn: AsyncConnection, owner_id: UUID, memory_id: UUID) -> None:
