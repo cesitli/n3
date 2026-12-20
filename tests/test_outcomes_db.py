@@ -149,6 +149,12 @@ async def test_outcome_card_and_close_write_result(client):
     b = r.json()["intent_id"]
     assert a and b and a != b
 
+    # denklem: islem ve sonuc adlari sozluklerden gelir; misafir giris/kayit dugmelerini gorur
+    eq = (await cl.get(f"/v1/jobs/{a}")).json()["equation"]
+    assert eq["action"] == "Hizmet almak" and "Vazgeçtim" in eq["outcomes"] and "Platform dışında hallettim" in eq["outcomes"]
+    r = (await cl.get("/v1/jobs")).json()
+    assert r["viewer"] == {"verified": False} and r["done"] == []
+
     r = await cl.get(f"/v1/jobs/{a}/outcome")
     assert r.status_code == 200, r.text
     card = r.json()["card"]
@@ -169,6 +175,12 @@ async def test_outcome_card_and_close_write_result(client):
     r = await cl.post(f"/v1/jobs/{b}/close", json={})
     assert r.status_code == 200, r.text
     assert (await cl.post(f"/v1/jobs/{b}/close", json={})).status_code == 404
+
+    # sol kenardaki "Sonuçlandı": kapanan isler sonucun sozlukteki adiyla, en yenisi ustte
+    r = (await cl.get("/v1/jobs")).json()
+    assert [(d["intent_id"], d["label"]) for d in r["done"]] == [(b, "Vazgeçtim"), (a, "Platform dışında hallettim")]
+    assert {j["intent_id"] for j in r["jobs"]}.isdisjoint({a, b})
+    assert "done" not in (await cl.get("/v1/jobs?archived=true")).json()
 
     with psycopg.connect(ADMIN) as c:
         rows = dict(c.execute("SELECT id::text, state || ':' || (result ->> 'outcome') FROM core.intents WHERE id IN (%s, %s)",

@@ -52,9 +52,10 @@
   </div>
   <div class="rsec">Rollerim</div>
   <div id="rail-roles" class="rail-roles"></div>
-  <div class="rsec">Son işler</div>
   <div id="rail-list" class="rail-list"></div>
-  <a class="rail-foot" href="/panelim"><span class="ava" aria-hidden="true">S</span><span>Sen · Panelim</span></a>
+  <div id="rail-foot" class="rail-foot-box">
+    <a class="rail-foot" href="/panelim"><span class="ava" aria-hidden="true">S</span><span>Sen · Panelim</span></a>
+  </div>
 </nav>
 <div id="rail-scrim" class="scrim" hidden></div>
 
@@ -63,10 +64,17 @@
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg>
   </button>
 
+<div id="authbar" class="authbar" hidden>
+  <button type="button" id="ab-biz" class="link-btn">İşletmeni ekle</button>
+  <span class="ab-sep" aria-hidden="true"></span>
+  <button type="button" id="ab-login" class="btn">Giriş yap</button>
+  <button type="button" id="ab-signup" class="btn dark">Kayıt ol</button>
+</div>
+
 <main id="home" class="view home" hidden>
   <div id="home-feed" class="home-feed thread" aria-live="polite"></div>
-  <h1 class="hero">Ne halletmemi istersin?</h1>
-  <p class="lead">Bir cümle yeter. Gerisini ben yürütürüm, yalnız onay gereken yerde sana sorarım.</p>
+  <h1 class="hero">Ne yapalım?</h1>
+  <p class="lead">Bir cümle yeter: sat, bul, planla, sor, teklif topla. Gerisini ben yürütürüm; yalnız onay gereken yerde sana sorarım.</p>
   <div id="starters" class="chips starters"></div>
   <div id="home-say" class="say" aria-live="polite"></div>
   <section id="jobs-box" class="jobs" hidden>
