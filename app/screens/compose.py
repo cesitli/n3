@@ -69,6 +69,38 @@ def starters(caps: set[str]) -> list[str]:
     return (own + list(DEFAULT_STARTERS))[:4]
 
 
+def tools_of(p: dict) -> list[dict]:
+    """Isletme araclari (panel ozetinden): yalniz verisi olan arac. badge: bekleyen sayisi (az kalan, izin istegi,
+    geciken is, deftere yazilmayi bekleyen, yenilemesi yaklasan); yoksa 0."""
+    tools = {
+        "workorders": ("İş emirleri", "/is-emirleri", f"{p['workorders']['open']} açık iş",
+                       (f"{p['workorders']['done']} iş teslim bekliyor · " if p["workorders"].get("done") else "")
+                       + "Kalemler, tutar, müşteri onayı; teslim edilen iş deftere") if p.get("workorders") else None,
+        "packages": ("Abonelik ve paket", "/paketler", f"{p['packages']['active']} geçerli paket",
+                     (f"{p['packages']['low']} müşterinin son hakkı · " if p["packages"].get("low") else "")
+                     + "Sat, kullanım düş, yenile; satış deftere") if p.get("packages") else None,
+        "crm": ("Müşteri defteri", "/musteriler", f"{p['crm']['count']} müşteri",
+                "Randevu ve siparişlerden kendiliğinden oluşur; not ve takip ekle") if p.get("crm") else None,
+        "hrm": ("İzin ve çalışma planı", "/izinler", "Bu hafta kim çalışıyor",
+                (f"Bugün {p['hrm']['off_today']} kişi izinli · " if p["hrm"].get("off_today") else "")
+                + "İzin ekle, kapalı gün koy; o günler müşteriye kapanır") if p.get("hrm") else None,
+        "stock": ("Stok ve tedarik", "/stok", f"{p['stock']['tracked']} kalemin stoğu tutuluyor",
+                  "Mal geldi, fire, sayım; az kalanlar ve tedarikçilerin") if p.get("stock") else None,
+        "cashbook": ("Gelir-gider defteri", "/gelir-gider",
+                     f"{p['cashbook']['month_label']}: net {p['cashbook']['net']}",
+                     f"Gelir {p['cashbook']['income']} · gider {p['cashbook']['expense']}") if p.get("cashbook") else None,
+    }
+    badge = {
+        "workorders": (p.get("workorders") or {}).get("overdue", 0) + (p.get("workorders") or {}).get("due_today", 0),
+        "packages": (p.get("packages") or {}).get("renew_soon", 0),
+        "hrm": (p.get("hrm") or {}).get("pending", 0),
+        "stock": len((p.get("stock") or {}).get("low_items") or []) if (p.get("stock") or {}).get("low") else 0,
+        "cashbook": (p.get("cashbook") or {}).get("pending", 0),
+    }
+    return [{"id": k, "title": t, "href": h, "label": lb, "sub": sb, "badge": int(badge.get(k) or 0)}
+            for k, v in tools.items() if v for (t, h, lb, sb) in (v,)]
+
+
 def panel_screen(p: dict) -> dict:
     """Panelim: yalniz icerigi olan bolumler; seni bekleyenler en ustte; etkin rol isletmeyse isletme
     bolumleri, degilse kendi islerin once gelir. p: panel.panel ciktisi."""
@@ -123,25 +155,7 @@ def panel_screen(p: dict) -> dict:
     roles = [dict(r) for r in p.get("roles") or []]
     # Isletme araclari (izin ve calisma plani, musteri defteri, stok ...) yalniz isletme rolunun akordeonunda
     # durur: sayfasi olan rol (etkinse o, degilse ilki). Sayfali rol yoksa Rollerim sekmesinde ayri bloklardir.
-    tools = {
-        "workorders": ("İş emirleri", "/is-emirleri", f"{p['workorders']['open']} açık iş",
-                       (f"{p['workorders']['done']} iş teslim bekliyor · " if p["workorders"].get("done") else "")
-                       + "Kalemler, tutar, müşteri onayı; teslim edilen iş deftere") if p.get("workorders") else None,
-        "packages": ("Abonelik ve paket", "/paketler", f"{p['packages']['active']} geçerli paket",
-                     (f"{p['packages']['low']} müşterinin son hakkı · " if p["packages"].get("low") else "")
-                     + "Sat, kullanım düş, yenile; satış deftere") if p.get("packages") else None,
-        "crm": ("Müşteri defteri", "/musteriler", f"{p['crm']['count']} müşteri",
-                "Randevu ve siparişlerden kendiliğinden oluşur; not ve takip ekle") if p.get("crm") else None,
-        "hrm": ("İzin ve çalışma planı", "/izinler", "Bu hafta kim çalışıyor",
-                (f"Bugün {p['hrm']['off_today']} kişi izinli · " if p["hrm"].get("off_today") else "")
-                + "İzin ekle, kapalı gün koy; o günler müşteriye kapanır") if p.get("hrm") else None,
-        "stock": ("Stok ve tedarik", "/stok", f"{p['stock']['tracked']} kalemin stoğu tutuluyor",
-                  "Mal geldi, fire, sayım; az kalanlar ve tedarikçilerin") if p.get("stock") else None,
-        "cashbook": ("Gelir-gider defteri", "/gelir-gider",
-                     f"{p['cashbook']['month_label']}: net {p['cashbook']['net']}",
-                     f"Gelir {p['cashbook']['income']} · gider {p['cashbook']['expense']}") if p.get("cashbook") else None,
-    }
-    tools = {k: v for k, v in tools.items() if v}
+    tools = {t["id"]: (t["title"], t["href"], t["label"], t["sub"]) for t in tools_of(p)}
     biz = next((r for r in roles if r.get("page") and r.get("active")), None) or \
         next((r for r in roles if r.get("page")), None)
     business = any(r.get("active") and r.get("page") for r in roles)

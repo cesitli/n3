@@ -1429,6 +1429,16 @@ async def me_panel(me: Me) -> dict:
         return await panel(conn, me.owner_id, me.role_edge_id, me.verified, org=me.org)
 
 
+@router.get("/v1/me/tools")
+async def me_tools(me: Me) -> dict:
+    """Sol kenardaki Araclar: yalniz verisi olan isletme araclari, adres ve bekleyen sayisiyla (L0).
+    Kurum adina calisirken kurumun araclari (owner_id kurumdur)."""
+    from app.agent.panel import tools
+
+    async with owner_tx(me.owner_id) as conn:
+        return {"tools": await tools(conn, me.owner_id)}
+
+
 class MemoryIn(_In):
     accept: bool
 

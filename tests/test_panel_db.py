@@ -72,3 +72,20 @@ async def test_panel_survives_broken_sections(client, monkeypatch):  # noqa: F81
         assert "results_pending" not in ids and "credit" not in ids
         assert {"head", "unavailable", "roles", "usage", "profile", "account"} <= set(ids)
         assert me["level"] == "Doğrulanmış" and me["roles"]
+
+
+async def test_tools_for_rail(client, monkeypatch):  # noqa: F811
+    """Sol kenardaki Araclar (/v1/me/tools): verisi olmayan hesapta bos; bozuk bir arac ozeti listeyi dusurmez."""
+    from app import stock
+
+    await _guest(client)
+    r = await client.get("/v1/me/tools")
+    assert r.status_code == 200, r.text
+    assert r.json() == {"tools": []}
+
+    async def broken(conn, owner_id):
+        raise RuntimeError("beklenmeyen")
+
+    monkeypatch.setattr(stock, "summary", broken)
+    r = await client.get("/v1/me/tools")
+    assert r.status_code == 200 and r.json() == {"tools": []}

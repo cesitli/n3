@@ -212,6 +212,7 @@
     $("rail-roles").replaceChildren(...[...counts.entries()].map(([k, n]) => btn(k, roleName(k), n)),
       btn(ALL, "Tümü", railJobs.length));
     $("rail-list").replaceChildren(...railGroups());
+    if (lastTools) paintTools(lastTools);   // açık aracın işareti adresle güncel kalır
     paintJobsPanel();
     paintHomeFeed();
   }
@@ -246,7 +247,7 @@
     document.body.classList.toggle("guest", guest);
     if (viewerPainted === guest) return;
     viewerPainted = guest;
-    if (!guest) return;   // üyenin sol altı sayfayla gelir (paintActing kurum adını yazar)
+    if (!guest) return paintIdentity();
     $("rail-foot").replaceChildren(el("div", { class: "guestcard" }, [
       el("span", { class: "gc-h" }, [el("span", { class: "ava guest", "aria-hidden": "true", text: "?" }),
         el("span", {}, [el("b", { text: "Misafirsin" }), el("span", { class: "s", text: "İşlerin yalnız bu cihazda" })])]),
@@ -255,6 +256,62 @@
       el("span", { class: "s", text: "Kayıt olunca buradaki işlerin hesabına taşınır." }),
     ]));
   }
+  /* Araçlar: yalnız verisi olan işletme araçları (sunucu: /v1/me/tools); bekleyen varsa sayısı. Yeni bir araç
+     modül olarak eklenince burada kendiliğinden görünür. */
+  let toolsAsked = false;   // sayfa başına bir kez (araç listesi seyrek değişir)
+  let lastTools = null;
+  function paintTools(r) {
+    lastTools = r;
+    const list = (r && r.tools) || [];
+    const box = $("rail-tools");
+    box.hidden = !list.length;
+    box.replaceChildren(...(list.length ? [el("h3", { class: "rsec" }, [el("span", { text: "Araçlar" })]),
+      ...list.map((t) => el("a", { class: "rtool" + (location.pathname === t.href ? " on" : ""), href: t.href, title: t.label },
+        [el("span", { text: t.title }), t.badge ? el("span", { class: "rbadge", text: String(t.badge), "aria-label": t.badge + " bekleyen" }) : null]))] : []));
+  }
+
+  /* Kimlik menüsü (sol alt): kim olarak çalıştığın (kendin ya da adına çalışabildiğin kurumlar) ve hesabın. */
+  function paintIdentity() {
+    const name = actingName || "Sen";
+    const btn = el("button", { type: "button", class: "idbtn", "aria-haspopup": "menu", "aria-expanded": "false" }, [
+      el("span", { class: "ava", "aria-hidden": "true", text: name.charAt(0).toLocaleUpperCase("tr") }),
+      el("span", { class: "idname" }, [el("b", { text: name }), el("span", { class: "s", text: actingName ? "kurum adına" : "kişisel" })]),
+      el("span", { class: "idmore", "aria-hidden": "true", text: "▾" })]);
+    const menu = el("div", { class: "idmenu", role: "menu", hidden: true });
+    btn.onclick = async () => {
+      const open = menu.hidden;
+      menu.hidden = !open;
+      btn.setAttribute("aria-expanded", String(open));
+      if (!open) return;
+      let o = null;
+      try { o = await api("GET", "/v1/orgs"); } catch (_) {}
+      const orgsList = ((o && o.orgs) || []).filter((x) => x.act_as);
+      const who = (label, sub, on, click) => el("button", { type: "button", role: "menuitemradio", "aria-checked": String(on),
+        class: "iditem" + (on ? " on" : ""), onclick: click }, [el("span", {}, [el("b", { text: label }), el("span", { class: "s", text: sub })]),
+        on ? el("span", { class: "idok", "aria-hidden": "true", text: "✓" }) : null]);
+      const link = (label, href) => el("a", { role: "menuitem", class: "iditem link", href, text: label });
+      menu.replaceChildren(
+        el("span", { class: "idsec", text: "Kim olarak?" }),
+        who("Sen", "kişisel", !actingName, (e) => (actingName ? orgSelf(e.currentTarget) : (menu.hidden = true))),
+        ...orgsList.map((x) => who(x.name, [x.type_label, x.role_label].filter(Boolean).join(" · ") || "kurum",
+          o && o.acting === x.id, (e) => (o.acting === x.id ? (menu.hidden = true) : orgAct(x.id, e.currentTarget)))),
+        el("hr", {}),
+        link("Panelim", "/panelim"), link("Kredim", "/kredim"),
+        el("button", { type: "button", role: "menuitem", class: "iditem link", text: "Çıkış yap", onclick: logout }));
+    };
+    $("rail-foot").replaceChildren(el("div", { class: "idbox" }, [menu, btn]));
+  }
+  // Kimlik menüsü dışına dokununca ya da Esc ile kapanır (dinleyiciler bir kez kurulur)
+  function idClose(focus) {
+    const menu = document.querySelector(".idmenu"), btn = document.querySelector(".idbtn");
+    if (!menu || menu.hidden) return;
+    menu.hidden = true;
+    btn.setAttribute("aria-expanded", "false");
+    if (focus) btn.focus();
+  }
+  document.addEventListener("click", (e) => { if (!e.target.closest(".idbox")) idClose(false); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") idClose(true); });
+
   async function signup() { if (await verifyPhone("Telefonunla kayıt ol")) location.reload(); }
   function addBusiness() {
     // İşletme sayfası kurmak da sözlükteki bir işlem: sohbetten açılır, ekran kodda sabit değil.
@@ -519,6 +576,7 @@
       railJobs = (r && r.jobs) || [];
       railDone = (r && r.done) || [];
       paintViewer(r && r.viewer);
+      if (r && r.viewer && r.viewer.verified && !toolsAsked) { toolsAsked = true; api("GET", "/v1/me/tools").then(paintTools, () => paintTools(null)); }
       paintActing(r && r.acting);
       archivedCount = ((a && a.jobs) || []).length;
       railLoaded = true;
@@ -3327,6 +3385,7 @@
     strip.replaceChildren(el("span", { text: `${a.name} adına çalışıyorsun` + (a.role_label ? ` · ${a.role_label}` : "") }), back);
     const foot = document.querySelector(".rail-foot span:last-child");
     if (foot) foot.textContent = `${a.name} · Panelim`;
+    if (viewerPainted === false) paintIdentity();
   }
 
   function orgsBlock(b) {

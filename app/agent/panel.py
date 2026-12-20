@@ -133,36 +133,7 @@ async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
                                                      {"available": False})
     if pv["available"]:
         out["privacy"] = pv
-    # Musteri defteri (018): yalniz musterisi olan isletmede; takip tarihi gelenler uyari olur
-    from app import crm
-
-    if (cs := await part("crm", lambda: crm.summary(conn, owner_id))) and cs["count"]:
-        out["crm"] = cs
-    # Izin ve calisma plani (019): yalniz ekipli ya da izni olan isletmede; bekleyen izin istegi uyari olur
-    from app import hrm
-
-    if (hs := await part("hrm", lambda: hrm.summary(conn, owner_id))) and (hs["team"] or hs["pending"]):
-        out["hrm"] = hs
-    # Stok ve tedarik (020): yalniz stok tutan isletmede; az kalanlar uyari olur
-    from app import stock
-
-    if (ss := await part("stock", lambda: _quiet(stock.summary(conn, owner_id)))) and ss["tracked"]:
-        out["stock"] = ss
-    # Gelir-gider defteri (022): yalniz defterinde kayit ya da yazilmayi bekleyen isi olan isletmede
-    from app import cashbook
-
-    if cb := await part("cashbook", lambda: _quiet(cashbook.summary(conn, owner_id))):
-        out["cashbook"] = cb
-    # Is emirleri (024): yalniz acik isi olan isletmede; geciken ve bugun teslim edilecekler uyari olur
-    from app import workorders
-
-    if wo := await part("workorders", lambda: _quiet(workorders.summary(conn, owner_id))):
-        out["workorders"] = wo
-    # Abonelik ve paket (025): yalniz tanimi ya da satisi olan isletmede; yenilemesi yaklasanlar uyari olur
-    from app import packages
-
-    if pk := await part("packages", lambda: _quiet(packages.summary(conn, owner_id))):
-        out["packages"] = pk
+    out.update(await _tool_parts(part, conn, owner_id))
     if verified and not org:
         # Giris ve guvenlik (028): sifre, iki asamali giris, cikis. 028 kurulmamissa bolum gorunmez.
         from app import auth
@@ -342,3 +313,58 @@ async def forget(conn: AsyncConnection, owner_id: UUID, memory_id: UUID) -> None
            VALUES (%s,'user','app','inbound','memory_deleted','{}'::jsonb)""",
         (owner_id,),
     )
+
+
+async def _tool_parts(part: Callable[..., Awaitable[Any]], conn: AsyncConnection, owner_id: UUID) -> dict:
+    """Isletme araclarinin ozetleri: yalniz verisi olan arac gorunur (musterisi, stogu, defteri ...)."""
+    out: dict = {}
+    # Musteri defteri (018): yalniz musterisi olan isletmede; takip tarihi gelenler uyari olur
+    from app import crm
+
+    if (cs := await part("crm", lambda: crm.summary(conn, owner_id))) and cs["count"]:
+        out["crm"] = cs
+    # Izin ve calisma plani (019): yalniz ekipli ya da izni olan isletmede; bekleyen izin istegi uyari olur
+    from app import hrm
+
+    if (hs := await part("hrm", lambda: hrm.summary(conn, owner_id))) and (hs["team"] or hs["pending"]):
+        out["hrm"] = hs
+    # Stok ve tedarik (020): yalniz stok tutan isletmede; az kalanlar uyari olur
+    from app import stock
+
+    if (ss := await part("stock", lambda: _quiet(stock.summary(conn, owner_id)))) and ss["tracked"]:
+        out["stock"] = ss
+    # Gelir-gider defteri (022): yalniz defterinde kayit ya da yazilmayi bekleyen isi olan isletmede
+    from app import cashbook
+
+    if cb := await part("cashbook", lambda: _quiet(cashbook.summary(conn, owner_id))):
+        out["cashbook"] = cb
+    # Is emirleri (024): yalniz acik isi olan isletmede; geciken ve bugun teslim edilecekler uyari olur
+    from app import workorders
+
+    if wo := await part("workorders", lambda: _quiet(workorders.summary(conn, owner_id))):
+        out["workorders"] = wo
+    # Abonelik ve paket (025): yalniz tanimi ya da satisi olan isletmede; yenilemesi yaklasanlar uyari olur
+    from app import packages
+
+    if pk := await part("packages", lambda: _quiet(packages.summary(conn, owner_id))):
+        out["packages"] = pk
+    return out
+
+
+async def tools(conn: AsyncConnection, owner_id: UUID) -> list[dict]:
+    """Sol kenardaki "Araclar": panelle ayni kural (yalniz verisi olan arac), ama panelin geri kalani okunmaz.
+    Her arac adresi, adi, tek satir durumu ve (varsa) bekleyen sayisiyla gelir."""
+    from app.screens.compose import tools_of
+
+    failed: list[str] = []
+
+    async def part(name: str, fn: Callable[[], Awaitable[Any]], default: Any = None) -> Any:
+        return await _part(conn, name, fn, default, failed)
+
+    # Rolun sayfasi ("Sayfam"): isletme sayfasi da bir aractir; sayfa bir istir, adresi o isin adresi
+    pages = await part("role_pages", lambda: _role_pages(conn, owner_id), {})
+    names = {r["edge_id"]: r["label"] for r in await part("roles", lambda: user_roles(conn, owner_id), [])} if pages else {}
+    mine = [{"id": "page", "title": "Sayfam" + (f" · {names[e]}" if len(pages) > 1 and names.get(e) else ""),
+             "href": "/is/" + pg["intent_id"], "label": "yayında" if pg["live"] else "taslak", "sub": "", "badge": 0}
+            for e, pg in pages.items()]
+    return mine + tools_of(await _tool_parts(part, conn, owner_id))
