@@ -28,6 +28,15 @@ def set_actor(actor_id: UUID | None) -> None:
     _ACTOR.set(actor_id)
 
 
+# Kaynak dokunusu (056): ziyaretci izin verdiyse imzali kaynak cerezinden okunan JSON. Istek basinda kurulur ve
+# her islemde `app.touch` olarak verilir; cekirdek yalniz musterinin kendi oturumunda acilan kayitta kullanir.
+_TOUCH: ContextVar[str | None] = ContextVar("n3_touch", default=None)
+
+
+def set_touch(touch_json: str | None) -> None:
+    _TOUCH.set(touch_json)
+
+
 async def open_pool() -> AsyncConnectionPool:
     global _pool
     if _pool is None:
@@ -61,6 +70,9 @@ async def owner_tx(owner_id: UUID | str) -> AsyncIterator[AsyncConnection]:
             actor = _ACTOR.get()
             if actor is not None and str(actor) != str(owner_id):
                 await conn.execute("SELECT set_config('app.actor_id', %s, true)", (str(actor),))
+            touch = _TOUCH.get()
+            if touch:
+                await conn.execute("SELECT set_config('app.touch', %s, true)", (touch,))
             yield conn
 
 

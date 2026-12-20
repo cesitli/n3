@@ -9,6 +9,7 @@ import app.tools.booking  # noqa: F401  (randevu araclari)
 import app.tools.dilim1  # noqa: F401  (araclari kayda alir)
 from app import actions, catalog, signals
 from app.api.routes import router
+from app.attribution import LandingMiddleware
 from app.db.pool import anon_tx, close_pool, open_pool
 from app.llm.client import get_provider
 from app.web import router as web_router
@@ -64,6 +65,7 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="N3 API", version="0.1.0", lifespan=lifespan)
+app.add_middleware(LandingMiddleware)   # kampanya inisleri: anonim sayac + izinliyse kaynak cerezi (056)
 app.include_router(router)
 app.include_router(web_router)
 app.mount("/static", static, name="static")

@@ -121,9 +121,10 @@ async def business_orders(conn: AsyncConnection, owner_id: UUID, listing_id: UUI
                       AND o.created_at > now() - interval '30 days'
                     ORDER BY (o.status = 'pending' AND o.hold_until > now()) DESC, (o.status = 'accepted') DESC,
                              o.created_at DESC LIMIT %s""", (owner_id, listing_id, listing_id, limit))
-            return [_row(o, owner_id) for o in await cur.fetchall()]
+            rows = [_row(o, owner_id) for o in await cur.fetchall()]
     except errors.UndefinedTable:   # 012 kurulmamis
         return []
+    return await _with_results(conn, rows)
 
 
 async def my_orders(conn: AsyncConnection, owner_id: UUID, limit: int = 20) -> list[dict]:
@@ -135,9 +136,21 @@ async def my_orders(conn: AsyncConnection, owner_id: UUID, limit: int = 20) -> l
                      FROM core.shop_orders o
                     WHERE o.customer_id = %s AND o.created_at > now() - interval '30 days'
                     ORDER BY o.created_at DESC LIMIT %s""", (owner_id, limit))
-            return [_row(o, owner_id) for o in await cur.fetchall()]
+            rows = [_row(o, owner_id) for o in await cur.fetchall()]
     except errors.UndefinedTable:
         return []
+    return await _with_results(conn, rows)
+
+
+async def _with_results(conn: AsyncConnection, rows: list[dict]) -> list[dict]:
+    """Sonuc kaydi (056): kaynak rozeti, yeni musteri, teslim cevabi."""
+    from app import results
+
+    found = await results.views(conn, "order", [r["id"] for r in rows])
+    for r in rows:
+        if (v := found.get(r["id"])) is not None:
+            r["result"] = v
+    return rows
 
 
 def overlay_stock(setup: dict, live_attrs: dict | None) -> dict:

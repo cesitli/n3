@@ -975,3 +975,15 @@ body.panel-only .panel-ask + .panel { padding-top: 12px; }
 .agent-ask-in { display: flex; gap: 6px; margin-top: 6px; }
 .agent-ask-in input { flex: 1; min-width: 0; }
 .org-agent details ul { padding-left: 18px; margin: 4px 0; }
+
+/* Kaynak çerezi izni (056): altta sabit şerit; iki düğme eşit ağırlıkta */
+.rz-bar { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 60; width: calc(100% - 32px); max-width: 608px;
+  background: var(--card); border: 1px solid var(--line2); border-radius: 18px; padding: 14px 16px; box-shadow: 0 6px 24px rgba(0,0,0,.12);
+  display: flex; flex-direction: column; gap: 10px; }
+.rz-bar p { margin: 0; font-size: 14px; color: var(--ink); }
+.rz-bar .actions { display: flex; gap: 8px; }
+.rz-bar .actions .btn { flex: 1; }
+/* Sonuç kutusu (056): gerçekleşti mi? */
+.rs-box { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--line); }
+.rs-box .rhead { display: flex; flex-wrap: wrap; gap: 6px; }
+.rs-box .rhead .tag { margin-left: 0; }
