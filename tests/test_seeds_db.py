@@ -180,3 +180,39 @@ async def test_org_subtype_and_admin_review(client):
             for nid, st, vis, attrs in prev:
                 c.execute("UPDATE core.nodes SET status = %s, visibility = %s, attributes = %s WHERE id = %s",
                           (st, vis, Jsonb(attrs), nid))
+
+
+def _pc(code, level, label, parent=None, **kw):
+    r = {"kind": "product_class", "key": f"tst_{code}", "scheme": "tst", "code": str(code), "level": level,
+         "label": label} | kw
+    if parent:
+        r["parent"] = f"tst_{parent}"
+    return r
+
+
+def test_qualification_and_product_class_records(db):
+    c = db
+    q = {"kind": "qualification", "key": "tst_99uy0001_4", "scheme": "tst", "code": "99UY0001-4", "label": "Deneme ustası",
+         "level": 4, "sector": "Deneme", "mandatory": "5544 ek-1", "hazardous": True}
+    tree = [_pc(10, 1, "Aletler"), _pc(11, 2, "Aletler", 10), _pc(12, 3, "Matkaplar", 11),
+            _pc(13, 4, "Matkap uçları", 12, label_en="Drill Bits"), _pc(14, 4, "Pişirme kapları", 11)]
+    assert _apply(c, _doc([q, *tree], official=True))[1] == 6
+    assert _st(c, "qualification", "tst_99uy0001_4")[:2] == ("active", "public")
+    # Yol: ayni adli art arda duzeyler bir kez
+    assert c.execute("SELECT core.product_class_path('tst_13')").fetchone()[0] == "Aletler › Matkaplar › Matkap uçları"
+    # Oneri: yalniz en alt iki duzey; ad kok benzerligiyle
+    got = c.execute("SELECT key, path FROM core.product_class_suggest('matkap', 5) WHERE key LIKE 'tst_%'").fetchall()
+    assert [g[0] for g in got] == ["tst_12", "tst_13"] or [g[0] for g in got] == ["tst_13", "tst_12"]
+    assert c.execute("SELECT count(*) FROM core.product_class_suggest('aletler', 20) WHERE key IN ('tst_10', 'tst_11')"
+                     ).fetchone()[0] == 0
+    assert [r[0] for r in c.execute("SELECT key FROM core.qualification_suggest('Deneme ustası', 3)")][0] == "tst_99uy0001_4"
+
+    # Kurallar
+    assert "anahtari" in _err(c, _doc([q | {"key": "tst_baska"}], key="k2"))
+    assert "seviye" in _err(c, _doc([q | {"level": 9}], key="k2"))
+    assert "ust sinifi olmayan" in _err(c, _doc([_pc(20, 4, "Yetim", 99)], key="k2"))
+    assert "parent" in _err(c, _doc([_pc(21, 1, "Ust", 10)], key="k2"))           # en ust duzeyde parent olmaz
+    assert "parent" in _err(c, _doc([_pc(22, 3, "Ustsuz")], key="k2"))
+    # Ust sinif sozlukte varsa baska paket de baglanabilir
+    assert _apply(c, _doc([_pc(23, 4, "Darbeli matkaplar", 12)], key="k3"))[1] == 1
+

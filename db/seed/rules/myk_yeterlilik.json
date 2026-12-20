@@ -1,0 +1,12 @@
+{
+ "_note": "MYK ulusal yeterlilik listesinin okunma ayarlari (app/seeds/myk.py). Liste MYK portalindaki yeterlilik arama sayfasidir; belge zorunlulugu ve tehlikeli is isaretleri ayni sayfanin kendi suzgecleriyle (form alanlari) alinir, platform siniflandirma yapmaz. mandatory: suzgec alani -> dayanak metni (kayitta oldugu gibi gosterilir).",
+ "url": "https://portal.myk.gov.tr/index.php?option=com_yeterlilik&view=arama",
+ "form": {"tehlikeli": "2", "meslekiyeterlik": "2", "dijital": "2", "yesil": "2"},
+ "hazardous": {"tehlikeli": "1"},
+ "mandatory": {
+  "yeterlilik_belge_zorunluluk_durum": "5544 sayılı Kanun ek madde 1 (tehlikeli ve çok tehlikeli işler)",
+  "yeterlilik_belge_zorunluluk_durum_diger": "Diğer mevzuat"
+ },
+ "scheme": "myk",
+ "gap_seconds": 3
+}

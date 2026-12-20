@@ -1,0 +1,32 @@
+{
+ "_note": "GS1 GPC (Global Product Classification) urun agacinin okunma ayarlari (app/seeds/gpc.py). Yayin listesi ve indirme GS1'in herkese acik GPC Browser API'sidir; en guncel Ingilizce yayin alinir. Duzey 1-4 (segment, aile, sinif, brick) yuklenir; 5-6 (nitelikler) alinmaz. Turkce adlar gpc_tr.tsv'deki model cevirisinden ve asagidaki ek kurallarindan gelir; kaynak resmi Turkce liste olmadigi icin kayitlar 'onerilen' yuklenir, yonetici acar.",
+ "publications_url": "https://gpc-api.gs1.org/api/browser/publication?languageId={language}",
+ "download_url": "https://gpc-api.gs1.org/api/blob/download/publication/{publication}/json",
+ "referer": "https://gpc-browser.gs1.org/",
+ "language": 1,
+ "scheme": "gpc",
+ "max_level": 4,
+ "translations": "gpc_tr.tsv",
+ "suffix": [
+  ["^(.*?) Variety Packs$", "{b} karma paketleri"],
+  ["^(.*?) Other$", "{b} (diğer)"],
+  ["^(.*?) - Replacement Parts/Accessories$", "{b} yedek parça ve aksesuarları"],
+  ["^(.*?) - Replacement Parts$", "{b} yedek parçaları"],
+  ["^(.*?) Replacement Parts/Accessories$", "{b} yedek parça ve aksesuarları"],
+  ["^(.*?) \\(Powered\\)$", "{b} (elektrikli/motorlu)"],
+  ["^(.*?) \\(Non[ -]Powered\\)$", "{b} (elektriksiz)"],
+  ["^(.*?) \\(Frozen\\)$", "{b} (dondurulmuş)"],
+  ["^(.*?) \\([Pp]erishable\\)$", "{b} (taze)"],
+  ["^(.*?) \\([Ss]helf [Ss]table\\)$", "{b} (raf ömrü uzun)"],
+  ["^(.*?) \\(Fresh Cut\\)$", "{b} (kesme)"],
+  ["^(.*?) \\(Disposable\\)$", "{b} (tek kullanımlık)"],
+  ["^(.*?) \\(Non[ -]Disposable\\)$", "{b} (tekrar kullanılabilir)"],
+  ["^(.*?) \\(Automotive\\)$", "{b} (otomotiv)"],
+  ["^(.*?) \\(Empty\\)$", "{b} (boş)"],
+  ["^(.*?) \\(DIY\\)$", "{b} (yapı market)"]
+ ],
+ "plant_forms": {"Cut Flowers": "kesme çiçek", "Cut Greens": "kesme yeşillik", "Live Plants": "canlı bitki"},
+ "latin_segments": ["Crops", "Horticulture Plants"],
+ "latin_skip": "\\b(Type|Powered|Frozen|Perishable|Shelf|Fresh|Disposable|Automotive|Empty|DIY|Non|Other)\\b",
+ "gap_seconds": 2
+}

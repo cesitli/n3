@@ -74,6 +74,8 @@ async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
             # Meslek kolu (037): kullanici secer; Kisisel ve hassas rolde yok
             "occupation": r["occupation"],
             "can_occupation": occupation_allowed(r),
+            # Resmi belgeler (050): kullanicinin beyani; ayni kosulla
+            "qualifications": r.get("qualifications") or [],
         }
         for r in role_rows
     ]

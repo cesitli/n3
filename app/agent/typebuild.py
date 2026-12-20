@@ -4,7 +4,8 @@ Akis:
   1. Ipucu (modelin adlandirdigi nesne) varsa: ayni ya da cok benzer tur zaten var mi? Varsa o kullanilir
      (ikinci kopya acilmaz) ve kullanim sayaci artar.
   2. Yoksa tek model cagrisi: ad, ust kategori, sozcuk kokleri, Overture kategorileri, (isletme ise) hazir
-     hizmetler. Ust kategori ve Overture kategorisi YALNIZ var olan listeden secilebilir; digerleri atilir.
+     hizmetler, (urunse) urun agacindaki sinifi. Ust kategori, Overture kategorisi ve urun sinifi YALNIZ verilen
+     listeden secilebilir; digerleri atilir. Urun sinifi adaylarini kural cikarir (core.product_class_suggest, 050).
   3. Cekirdek turu `core.type_create` ile acar (emerging). Tur kuranin isinde hemen calisir; farkli
      kullanicilar kullandikca ortak listeye kendiliginden gecer (core.type_use).
 
@@ -33,6 +34,7 @@ from app.places.tr import fold
 log = logging.getLogger("n3.types")
 SIMILAR = 0.6          # anahtar benzerligi (pg_trgm): bunun ustu ayni tur sayilir
 MAX_CONTEXT_TYPES = 150
+MAX_CLASSES = 8        # modele verilen urun sinifi adayi
 
 
 class _Offer(BaseModel):
@@ -59,6 +61,7 @@ class TypeOut(BaseModel):
     offerings: Annotated[list[_Offer], Field(max_length=12)] = []
     fields: Annotated[list[_FieldOut], Field(max_length=20)] = []   # kalem alanlari (yalniz kalem=true, 045)
     goods: bool = False          # alinip satilan / kiralanan bir sey (hizmet degil)
+    urun_sinifi: str | None = None   # urun agacindaki sinif kodu (yalniz verilen adaylardan; 050)
     sensitive: bool = False
 
 
@@ -92,15 +95,39 @@ async def use(conn: AsyncConnection, key: str) -> None:
         log.info("tur kullanimi kaydedilmedi (%s): %s", key, e)
 
 
-def _context(text: str, hint: str | None, route: str | None, business: bool, item: bool = False) -> dict:
+def _context(text: str, hint: str | None, route: str | None, business: bool, item: bool = False,
+             classes: list[dict] | None = None) -> dict:
     cur = catalog.current()
     types = sorted(cur.types.values(), key=lambda t: (len(t.parents) > 0, t.key))[:MAX_CONTEXT_TYPES]
-    return {
+    ctx = {
         "cumle": redact(text)[:300], "ipucu": hint, "yol": route, "isletme": business, "kalem": item,
         "kategoriler": [{"key": t.key, "label": t.label} for t in types],
         "overture": [{"key": c, "label": cur.cat_labels.get(c, c.replace("_", " "))}
                      for c in sorted(cur.all_categories)],
     }
+    if classes:
+        ctx["urun_siniflari"] = [{"kod": c["code"], "yol": c["path"]} for c in classes]
+    return ctx
+
+
+async def product_classes(conn: AsyncConnection, text: str, hint: str | None) -> list[dict]:
+    """Urun agacindan (049 product_class, 050) adaylar: kural cikarir, model yalniz bunlardan secer.
+    Sozluk yuklu degilse ya da aday yoksa bos liste (tur yine kurulur, sinifsiz)."""
+    try:
+        async with conn.transaction():
+            cur = await conn.execute("SELECT key, code, path FROM core.product_class_suggest(%s, %s)",
+                                     ((hint or redact(text))[:120], MAX_CLASSES))
+            return [r for r in await cur.fetchall() if r["path"]]
+    except psycopg.Error as e:  # 050 yuklu degil
+        log.info("urun sinifi adaylari alinamadi: %s", e)
+        return []
+
+
+def class_from(out: TypeOut, classes: list[dict]) -> str | None:
+    """Modelin sectigi sinif yalniz adaylardan biriyse ve urunse kabul edilir (model onerir, cekirdek karar verir)."""
+    if not out.goods or not out.urun_sinifi:
+        return None
+    return next((c["key"] for c in classes if c["code"] == str(out.urun_sinifi).strip()), None)
 
 
 def routes_for(route: str | None) -> list[str] | None:
@@ -193,10 +220,13 @@ async def build_type(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | No
     if hint and (key := catalog.slug(hint)) and (t := await similar(conn, key)) and fits(t):
         await use(conn, t.key)
         return t
+    # Urun ağacı adaylari yalniz urun olabilecek islerde (kalem ya da alim/satim/kiralama yolu)
+    classes = await product_classes(conn, text, hint) if item or routes_for(route) else []
     try:
         data, err = await call_json(conn, owner_id=owner_id, intent_id=intent_id, purpose="type_build",
                                     prompt_version=prompts.TYPE_VERSION, system=prompts.TYPE_SYSTEM,
-                                    user=json.dumps(_context(text, hint, route, business, item), ensure_ascii=False))
+                                    user=json.dumps(_context(text, hint, route, business, item, classes),
+                                                    ensure_ascii=False))
     except BudgetExceeded:
         return None
     if not data:
@@ -224,4 +254,10 @@ async def build_type(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | No
     except psycopg.Error as e:  # 009 yuklu degil ya da cekirdek reddetti
         log.info("tur acilamadi (%s): %s", key, e)
         return None
+    if key and (cls := class_from(out, classes)):
+        try:
+            async with conn.transaction():
+                await conn.execute("SELECT core.type_set_product_class(%s, %s)", (key, cls))
+        except psycopg.Error as e:  # sinif o arada kapandi: tur sinifsiz kalir
+            log.info("urun sinifi yazilmadi (%s): %s", key, e)
     return await catalog.fetch(conn, key) if key else None

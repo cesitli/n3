@@ -702,6 +702,75 @@
     return box;
   }
 
+  /* Rolün resmî belgeleri (MYK ulusal yeterlilikleri gibi): öneriler rol adından ve meslek kolundan gelir,
+     kullanıcı işaretler; listede yoksa sektörden seçer. Bu bir beyandır, doğrulama değildir. Belgenin zorunlu
+     olduğu iş kaynağın kendi işaretiyle gösterilir. */
+  function qualificationRow(r) {
+    const cur = r.qualifications || [];
+    const sel = new Map(cur.map((q) => [q.key, q]));
+    const box = el("div", { class: "occ" });
+    const pick = el("div", { class: "occ-pick", hidden: true });
+    const base = `/v1/roles/${encodeURIComponent(r.key)}/qualifications`;
+    const name = (q) => q.label + (q.level ? ` · Seviye ${q.level}` : "");
+    const picked = el("p", { class: "small" });
+    const paint = () => picked.replaceChildren(sel.size
+      ? `Seçtiklerin (${sel.size}/10): ${[...sel.values()].map(name).join(", ")}` : "Henüz belge seçmedin.");
+    const chips = [];
+    const chip = (q) => {
+      const b = el("button", { type: "button", class: "chip" + (sel.has(q.key) ? " on" : ""), "aria-pressed": sel.has(q.key) ? "true" : "false",
+        title: [q.code, q.sector, q.mandatory ? "Belge zorunlu: " + q.mandatory : ""].filter(Boolean).join(" · "),
+        onclick: () => {
+          if (sel.has(q.key)) sel.delete(q.key);
+          else if (sel.size < 10) sel.set(q.key, q);
+          for (const c of chips) if (c.dataset.k === q.key) { c.classList.toggle("on", sel.has(q.key)); c.setAttribute("aria-pressed", sel.has(q.key) ? "true" : "false"); }
+          paint();
+        } }, [el("span", { text: name(q) }), q.mandatory ? el("span", { class: "tag", text: "zorunlu" }) : null].filter(Boolean));
+      b.dataset.k = q.key;
+      chips.push(b);
+      return b;
+    };
+    const save = async (btn) => {
+      btn.disabled = true;
+      try { await api("POST", base, { keys: [...sel.keys()] }); loadPanel(); }
+      catch (e) { btn.disabled = false; pick.append(say(e.message, "err")); }
+    };
+    const open = async () => {
+      if (!pick.hidden) { pick.hidden = true; return; }
+      pick.hidden = false;
+      pick.replaceChildren(el("p", { class: "muted small", text: "Yükleniyor…" }));
+      let c;
+      try { c = await api("GET", base); } catch (e) { pick.replaceChildren(say(e.message, "err")); return; }
+      chips.length = 0;
+      const list = el("div", { class: "occ-list" });
+      const sectors = el("div", { class: "chips" }, (c.sectors || []).map((s) => el("button", { type: "button", class: "chip",
+        text: s.label, onclick: async (ev) => {
+          sectors.querySelectorAll(".chip").forEach((x) => x.classList.toggle("on", x === ev.target));
+          list.replaceChildren(el("p", { class: "muted small", text: "Yükleniyor…" }));
+          try {
+            const x = await api("GET", base + "?sector=" + encodeURIComponent(s.label));
+            list.replaceChildren(el("p", { class: "muted small", text: `${s.label} içindeki belgeler:` }),
+              el("div", { class: "chips" }, (x.items || []).map(chip)));
+          } catch (e) { list.replaceChildren(say(e.message, "err")); }
+        } })));
+      const sug = c.suggestions || [];
+      paint();
+      pick.replaceChildren(
+        el("p", { class: "muted small", text: "Sahip olduğun belgeleri işaretle. Bu senin beyanındır; belge numarası istenmez." }),
+        sug.length ? el("p", { class: "small", text: `“${r.label}” için uygun görünenler:` }) : el("p", { class: "muted small", text: `“${r.label}” adından bir belge çıkaramadım; aşağıdan seçebilirsin.` }),
+        sug.length ? el("div", { class: "chips" }, sug.map(chip)) : null,
+        el("details", { class: "occ-all", open: !sug.length }, [el("summary", { text: "Resmî listeden seç (sektör → belge)" }), sectors, list]),
+        picked,
+        el("div", { class: "chips" }, [
+          el("button", { type: "button", class: "chip on", text: "Kaydet", onclick: (ev) => save(ev.target) }),
+          el("button", { type: "button", class: "chip esc", text: "Vazgeç", onclick: () => { pick.hidden = true; } })]));
+    };
+    box.append(el("div", { class: "occ-head" }, [
+      el("span", { class: "muted small", text: "Belgelerim (MYK):" }),
+      cur.length ? el("b", { class: "small", text: cur.map(name).join(", "), title: "Beyan" }) : el("span", { class: "small", text: "seçilmedi" }),
+      el("button", { type: "button", class: "chip", text: cur.length ? "Değiştir" : "Ekle", onclick: open })]), pick);
+    return box;
+  }
+
   /* ---------- Panelim: kullanıcının kendi verisi (yalnız kendisi görür) ---------- */
   function section(title, kids) {
     return el("section", { class: "psec" }, [el("h2", { text: title }), ...kids]);
@@ -823,6 +892,7 @@
             el("div", { class: "rbtns-row" }, [r.proposed ? roleButtons(r.key, () => loadPanel()) : rolePageButton(r),
               el("button", { type: "button", class: "chip", text: "Bu roldeki işler", onclick: () => { setRole(r.key); go("/"); } })]),
             r.can_occupation && !r.proposed ? occupationRow(r) : null,
+            r.can_occupation && !r.proposed ? qualificationRow(r) : null,
             (r.actions || []).length
               ? el("ul", { class: "acts" }, r.actions.map((a) => el("li", {}, [
                   el("span", { text: a.label }),
@@ -2040,6 +2110,8 @@
               ` · ${x.active} açık${x.proposed ? ` · ${x.proposed} önerilen` : ""}${x.archived ? ` · ${x.archived} kapalı` : ""}` +
               (x.status === "archived" ? " · kaynak kapalı" : "") + (x.loaded_at ? ` · yüklendi ${when(x.loaded_at)}` : "") }),
             x.url ? el("a", { class: "small", href: x.url, target: "_blank", rel: "noopener noreferrer", text: "Kaynak sayfası" }) : null].filter(Boolean))]);
+          if (x.proposed && x.sample && x.sample.length) row.append(el("p", { class: "muted small", text: "Örnek önerilenler: " +
+            x.sample.map((s) => (s.en ? `${s.label} (${s.en})` : s.label)).join(" · ") }));
           const b = [];
           if (x.proposed || x.status === "archived") b.push(el("button", { type: "button", class: "chip", text: x.status === "archived" ? "Yeniden aç" : `Önerilenleri aç (${x.proposed})`, onclick: run(row, `/v1/admin/seeds/${x.key}`, () => ({ action: "activate" })) }));
           if (x.status !== "archived") b.push(el("button", { type: "button", class: "chip esc", text: "Kaynağı kapat", onclick: run(row, `/v1/admin/seeds/${x.key}`, () => ({ action: "archive" })) }));
