@@ -36,9 +36,13 @@ class Settings(BaseSettings):
     # LLM (Anayasa 16.7: saglayici degisimi yapilandirmadir)
     llm_provider: str = "fake"  # fake | deepseek
     llm_timeout_s: float = 30.0
+    # Isci basina saglayiciya en cok kac eszamanli baglanti (httpx varsayilani 100)
+    llm_max_connections: int = 500
     deepseek_api_key: str = ""
     deepseek_base_url: str = "https://api.deepseek.com"
-    deepseek_model: str = "deepseek-chat"
+    deepseek_model: str = "deepseek-flash"
+    # Cikti siniri; dusunme tokenleri de buna sayilir. 1500'de uzun cevaplar yarida kesiliyordu (JSON bozuk).
+    deepseek_max_tokens: int = 8000
     deepseek_price_in_per_m: float = 0.0
     deepseek_price_out_per_m: float = 0.0
     # Ozel nitelikli veri icin yurt disi aktarim dayanagi (Anayasa 8.2, KVKK md.9):
