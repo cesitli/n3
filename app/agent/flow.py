@@ -21,6 +21,7 @@ from app.cards import core_cards
 from app.cards.schema import CardAnswer, CardEnvelope
 from app.cards.validate import AnswerInvalid, validate_answers
 from app.config import get_settings
+from app.db.pool import watch
 from app.tools.registry import ToolContext, ToolDenied, run_tool
 
 NOT_SHARED = {"text", "photo_upload"}  # serbest metin ve fotograf saglayiciya gitmez (veri minimizasyonu)
@@ -47,6 +48,7 @@ async def load_card(conn: AsyncConnection, owner_id: UUID, card_id: UUID) -> Car
 
 async def load_intent(conn: AsyncConnection, intent_id: UUID) -> dict:
     cur = await conn.execute("SELECT * FROM core.intents WHERE id = %s FOR UPDATE", (intent_id,))
+    watch(conn, "intents", intent_id)   # model cagrisi sirasinda baglanti birakilir; donuste yeniden denetlenir
     row = await cur.fetchone()  # RLS: baskasinin niyeti hic gorunmez
     if not row:
         raise FlowError("niyet bulunamadı", 404)

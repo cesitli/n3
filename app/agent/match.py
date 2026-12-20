@@ -236,12 +236,20 @@ async def _event(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | None, 
         (owner_id, intent_id, kind, Jsonb(payload)))
 
 
+_TOPIC_MIN = 0.5   # konu benzerligi esigi (pg_trgm word_similarity, iki yonun buyugu)
+
+
 async def suggestions(conn: AsyncConnection, owner_id: UUID, r: dict, limit: int = 6) -> list[dict]:
     """Diger kullanicilarin gorunur kayitlari: konu benzerligi (pg_trgm) + once karsi taraf."""
     c = r["constraints"] or {}
     m = c.get("matrix") or {}
     q = _topic_of(r)
     mine = side_of(r["kind"], m.get("action"))
+    # Aday satirlar trigram indeksinden gelir (054: nodes_listing_topic_trgm); eskiden her etkin kayit icin benzerlik
+    # hesaplaniyordu (200 bin kayitta 2 sn). `konu %> terim` = word_similarity(terim, konu) >= esik: konunun icinde
+    # aranan metne (ya da onun bir kelimesine) benzeyen bir parca var. Skor ve esik eskisiyle ayni.
+    terms = [w for w in q.split() if len(w) >= 3][:8] + [q]
+    await conn.execute("SELECT set_config('pg_trgm.word_similarity_threshold', %s, true)", (str(_TOPIC_MIN),))
     cur = await conn.execute(
         """WITH cand AS (
              SELECT n.id, n.name, n.attributes, n.created_at,
@@ -250,12 +258,13 @@ async def suggestions(conn: AsyncConnection, owner_id: UUID, r: dict, limit: int
                       AS score
                FROM core.nodes n
               WHERE n.kind = 'listing' AND n.visibility = 'public' AND n.status = 'active'
+                AND coalesce(n.attributes ->> 'topic', n.name) OPERATOR(extensions.%%>) ANY (%(terms)s::text[])
                 AND n.owner_id <> %(me)s AND NOT n.attributes ? 'unlisted'
                 AND (n.attributes ->> 'expires_at')::timestamptz > now())
-           SELECT * FROM cand WHERE score >= 0.5
+           SELECT * FROM cand WHERE score >= %(min)s
             ORDER BY (attributes ->> 'side' <> %(side)s) DESC, score DESC, created_at DESC
             LIMIT %(lim)s""",
-        {"q": q, "me": owner_id, "side": mine, "lim": limit},
+        {"q": q, "terms": terms, "min": _TOPIC_MIN, "me": owner_id, "side": mine, "lim": limit},
     )
     rows = await cur.fetchall()
     cur = await conn.execute(

@@ -125,7 +125,7 @@ class GuestIn(_In):
 
 @router.post("/v1/session/guest")
 async def guest(body: GuestIn, request: Request, response: Response) -> dict:
-    ratelimit.check("guest", ratelimit.client_ip(request), get_settings().rate_guest_per_min)
+    await ratelimit.check("guest", ratelimit.client_ip(request), get_settings().rate_guest_per_min)
     s = get_settings()
     token, owner = await start_guest(body.notice_version)
     await auth.tag_session(owner, token, request.headers.get("user-agent"))
@@ -178,7 +178,7 @@ async def phone_start(body: PhoneStartIn, request: Request, me: Me) -> dict:
 async def phone_verify(body: PhoneVerifyIn, request: Request, response: Response, me: Me) -> dict:
     """status: linked (bu hesap dogrulandi) | exists (numara baska hesapta; /v1/phone/switch ile gecilir)
     | login (iki asamali giris tamamlandi)."""
-    ratelimit.check("otp_verify", str(me.owner_id), 10)
+    await ratelimit.check("otp_verify", str(me.owner_id), 10)
     tok = request.cookies.get(get_settings().session_cookie, "")
     try:
         r = await otp.verify(me.owner_id, body.code, session_token=tok, remember=body.remember)
@@ -307,7 +307,7 @@ async def me_profile_save(body: dict, me: Me) -> dict:
         raise HTTPException(403, "Önce numaranı doğrula.", headers={"X-N3-Need": "phone"})
     if not isinstance(body, dict) or len(json.dumps(body)) > 8000:
         raise HTTPException(422, "Gönderilen bilgi kabul edilmedi.")
-    ratelimit.check("profile", str(me.owner_id), 20)
+    await ratelimit.check("profile", str(me.owner_id), 20)
     try:
         async with owner_tx(me.owner_id) as conn:
             return {"ok": True, "values": await profile.save(conn, me.owner_id, body)}
@@ -336,7 +336,7 @@ async def me_password(body: PasswordIn, request: Request, me: Me) -> dict:
     """Sifre belirle / degistir. Degistirirken mevcut sifre ya da son 15 dk icinde SMS koduyla giris gerekir."""
     if not me.verified:
         raise HTTPException(403, "Önce numaranı doğrula.", headers={"X-N3-Need": "phone"})
-    ratelimit.check("password", str(me.owner_id), 10)
+    await ratelimit.check("password", str(me.owner_id), 10)
     try:
         await auth.set_password(me.owner_id, request.cookies.get(get_settings().session_cookie), body.password,
                                 body.current)
@@ -355,7 +355,7 @@ async def me_two_factor(body: TwoFactorIn, me: Me) -> dict:
     """Iki asamali giris (sifre + SMS kodu) ac/kapat; sifre ister."""
     if not me.verified:
         raise HTTPException(403, "Önce numaranı doğrula.", headers={"X-N3-Need": "phone"})
-    ratelimit.check("password", str(me.owner_id), 10)
+    await ratelimit.check("password", str(me.owner_id), 10)
     try:
         await auth.set_two_factor(me.owner_id, body.on, body.password)
     except otp.PhoneError as e:
@@ -393,7 +393,7 @@ def _card(c) -> dict | None:
 
 @router.post("/v1/chat")
 async def chat(body: ChatIn, me: Me) -> dict:
-    ratelimit.check("chat", str(me.owner_id), get_settings().rate_chat_per_min)
+    await ratelimit.check("chat", str(me.owner_id), get_settings().rate_chat_per_min)
     async def turn():
         async with owner_tx(me.owner_id) as conn:
             edge = await role_edge(conn, me.owner_id, body.role, me.role_edge_id) if body.role else None
@@ -585,7 +585,7 @@ async def job_room(intent_id: UUID, room: UUID, me: Me) -> dict:
 @router.post("/v1/jobs/{intent_id}/rooms/{room}/messages")
 async def job_room_post(intent_id: UUID, room: UUID, body: rooms.MessageIn, me: Me, request: Request) -> dict:
     """Mesaj yaz. Iletisim bilgisi varsa once 409 + uyari doner; `confirm_contact: true` ile gonderilir."""
-    ratelimit.check("room", str(me.owner_id), get_settings().rate_chat_per_min)
+    await ratelimit.check("room", str(me.owner_id), get_settings().rate_chat_per_min)
     try:
         async with owner_tx(me.owner_id) as conn:
             return await rooms.post(conn, intent_id, room, body)
@@ -671,7 +671,7 @@ async def plan_view(intent_id: UUID, me: Me) -> dict:
 @router.post("/v1/jobs/{intent_id}/plan/link")
 async def plan_relink(intent_id: UUID, me: Me) -> dict:
     """Yeni katilim baglantisi (eskisi gecersiz olur). Token yalniz bu yanitta doner."""
-    ratelimit.check("plan_link", str(me.owner_id), 10)
+    await ratelimit.check("plan_link", str(me.owner_id), 10)
     try:
         async with owner_tx(me.owner_id) as conn:
             return {"poll": await plan.relink(conn, me.owner_id, intent_id)}
@@ -692,7 +692,7 @@ async def plan_finalize(intent_id: UUID, body: plan.FinalIn, me: Me) -> dict:
 @router.get("/v1/oy/{token}")
 async def plan_peek(token: Annotated[str, Path(max_length=64)], request: Request) -> dict:
     """Katilimci (oturumsuz): plan basligi, paylasilan satirlar, secenekler ve oy sayilari."""
-    ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
+    await ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
     try:
         async with anon_tx() as conn:
             return await plan.peek(conn, token)
@@ -703,7 +703,7 @@ async def plan_peek(token: Annotated[str, Path(max_length=64)], request: Request
 @router.post("/v1/oy/{token}")
 async def plan_vote(token: Annotated[str, Path(max_length=64)], body: plan.VoteIn, request: Request) -> dict:
     """Katilimci yaniti: katiliyorum / katilamiyorum ve (varsa) secenegi. Ayni tarayicinin son yaniti gecerli."""
-    ratelimit.check("poll", ratelimit.client_ip(request), get_settings().rate_link_per_min)
+    await ratelimit.check("poll", ratelimit.client_ip(request), get_settings().rate_link_per_min)
     try:
         async with anon_tx() as conn:
             return await plan.vote(conn, token, body)
@@ -741,7 +741,7 @@ async def job_screen(intent_id: UUID, body: ScreenIn, me: Me) -> dict:
     cekirdek denetler (app/screens/live.py). Durum degismedikce kayitli ekran doner."""
     from app.screens.live import compose
 
-    ratelimit.check("screen", str(me.owner_id), get_settings().rate_chat_per_min)
+    await ratelimit.check("screen", str(me.owner_id), get_settings().rate_chat_per_min)
     try:
         async with owner_tx(me.owner_id) as conn:
             return await compose(conn, me.owner_id, intent_id, fresh=body.fresh)
@@ -819,7 +819,7 @@ class LocateIn(_In):
 @router.post("/v1/places/locate")
 async def place_locate(body: LocateIn, me: Me) -> dict:
     """Konumumu bul: tarayicinin verdigi nokta -> il / ilce / mahalle. Koordinat saklanmaz, kaydedilmez."""
-    ratelimit.check("link", str(me.owner_id), get_settings().rate_link_per_min)
+    await ratelimit.check("link", str(me.owner_id), get_settings().rate_link_per_min)
     hit = tr_areas.locate(body.lat, body.lon)
     if hit is None:
         raise HTTPException(404, "Bu konuma yakın bir mahalle bulamadım. Listeden seçebilirsin.")
@@ -851,7 +851,7 @@ class InterestIn(_In):
 @router.post("/v1/listings/{listing_id}/interest")
 async def interest(listing_id: UUID, body: InterestIn, me: Me) -> dict:
     """Ilgileniyorum: kullanici kendi numarasini yalniz kayit sahibine birakir (karsilikli iletisim)."""
-    ratelimit.check("link", str(me.owner_id), get_settings().rate_link_per_min)
+    await ratelimit.check("link", str(me.owner_id), get_settings().rate_link_per_min)
     try:
         phone = normalize_tr_mobile(body.phone)
     except ValueError as e:
@@ -868,7 +868,7 @@ async def interest(listing_id: UUID, body: InterestIn, me: Me) -> dict:
 async def listing_ask(listing_id: UUID, body: org_agent_page.AskIn, request: Request) -> dict:
     """Kurumun vekiline sor (048, Anayasa 13.14e): oturum gerekmez. Vekil yalniz sayfada yayimli bilgiyle,
     kuralla cevaplar (model yok); soru saklanmaz, kayda konu ve sonuc gecer."""
-    ratelimit.check("ask", ratelimit.client_ip(request), get_settings().rate_link_per_min)   # sayfa gorme sayacindan ayri
+    await ratelimit.check("ask", ratelimit.client_ip(request), get_settings().rate_link_per_min)   # sayfa gorme sayacindan ayri
     async with anon_tx() as conn:
         x = await public_listing(conn, listing_id)
         ag = await org_agent_page.page_agent(conn, listing_id) if x and x.get("business") else None
@@ -1141,7 +1141,7 @@ async def orgs_badge_claim(org_id: UUID, body: orgs.BadgeIn, me: Me) -> dict:
 @router.post("/v1/orgs/{org_id}/badges/{badge_id}/check")
 async def orgs_badge_check(org_id: UUID, badge_id: UUID, me: Me) -> dict:
     """Alan adi: sitedeki dogrulama dosyasina simdi bak (dakikada en cok 5)."""
-    ratelimit.check("badge_check", str(me.owner_id), 5)
+    await ratelimit.check("badge_check", str(me.owner_id), 5)
     try:
         async with owner_tx(me.owner_id) as conn:
             return await orgs.badge_check(conn, org_id, badge_id)
@@ -1564,7 +1564,7 @@ async def booking_convert(intent_id: UUID, me: Me) -> dict:
 async def booking_slots(listing_id: UUID, request: Request, services: str, day: str | None = None,
                         resource: str | None = None) -> dict:
     """Musaitlik (oturum gerekmez): secilen hizmet(ler)in suresine gore gunler ve saatler. Kim aldi gorunmez."""
-    ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
+    await ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
     names = [x for x in (n.strip() for n in services.split("|")) if x][:5]
     try:
         d = date.fromisoformat(day) if day else None
@@ -1592,7 +1592,7 @@ class BookIn(_In):
 @router.post("/v1/listings/{listing_id}/book")
 async def booking_request(listing_id: UUID, body: BookIn, me: Me) -> dict:
     """Randevu istegi: ad ve numara yalniz isletmeye gider; isletme onaylayana kadar saat tutulur."""
-    ratelimit.check("link", str(me.owner_id), get_settings().rate_link_per_min)
+    await ratelimit.check("link", str(me.owner_id), get_settings().rate_link_per_min)
     try:
         phone = normalize_tr_mobile(body.phone)
     except ValueError as e:
@@ -1610,7 +1610,7 @@ async def booking_request(listing_id: UUID, body: BookIn, me: Me) -> dict:
 @router.get("/v1/listings/{listing_id}/rental")
 async def rental_days(listing_id: UUID, request: Request, item: str) -> dict:
     """Kiralik bir sey icin bos gunler (oturum gerekmez). Kim kiraladi gorunmez."""
-    ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
+    await ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
     try:
         async with anon_tx() as conn:
             return await booking.rental_days(conn, listing_id, item.strip()[:40])
@@ -1632,7 +1632,7 @@ class RentIn(_In):
 @router.post("/v1/listings/{listing_id}/rent")
 async def rental_request(listing_id: UUID, body: RentIn, me: Me) -> dict:
     """Kiralama istegi: ad ve numara yalniz isletmeye gider; isletme onaylayana kadar gunler tutulur."""
-    ratelimit.check("link", str(me.owner_id), get_settings().rate_link_per_min)
+    await ratelimit.check("link", str(me.owner_id), get_settings().rate_link_per_min)
     try:
         phone = normalize_tr_mobile(body.phone)
     except ValueError as e:
@@ -2218,7 +2218,7 @@ async def a2a_platform_card() -> dict:
 @router.get("/a2a/is/{listing_id}/.well-known/agent-card.json")
 async def a2a_card(listing_id: UUID, request: Request) -> dict:
     """Isletme sayfasinin ajan karti (yetenekler sayfada acik modullerden). Oturum gerekmez."""
-    ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
+    await ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
     try:
         async with anon_tx() as conn:
             return a2a.card(await a2a._listing(conn, listing_id))
@@ -2229,7 +2229,7 @@ async def a2a_card(listing_id: UUID, request: Request) -> dict:
 @router.post("/a2a/is/{listing_id}")
 async def a2a_rpc(listing_id: UUID, request: Request) -> dict:
     """JSON-RPC 2.0 message/send. Yalniz veri parcasi; baglayici is yapilmaz, insanin baglantisi doner."""
-    ratelimit.check("a2a", ratelimit.client_ip(request), get_settings().rate_link_per_min)
+    await ratelimit.check("a2a", ratelimit.client_ip(request), get_settings().rate_link_per_min)
     raw = await request.body()
     if len(raw) > A2A_MAX_BODY:
         return a2a._err(None, a2a.INVALID_REQUEST, "İstek çok büyük")
@@ -2264,7 +2264,7 @@ class AttributionConsentIn(_In):
 @router.post("/v1/attribution/consent")
 async def attribution_consent(body: AttributionConsentIn, request: Request, response: Response) -> dict:
     """Izin seridi: "Kabul et" kaynak cerezlerini yazar; "Reddet" yalniz tercihi hatirlar (oturum gerekmez)."""
-    ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
+    await ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
     attribution.set_consent(response, body.accept)
     if body.accept and (t := attribution.touch_from(body.query.lstrip("?"), body.referrer or None,
                                                     attribution.own_host())):
@@ -2285,7 +2285,7 @@ async def results_pending(me: Me) -> dict:
 @router.post("/v1/results/{result_id}/attest")
 async def results_attest(result_id: UUID, body: results.AttestIn, me: Me) -> dict:
     """Oldu / olmadi (L3: kullanicinin kendi dokunusu). Ekip uyesi isletme adina member_id ile cevaplar."""
-    ratelimit.check("link", str(me.owner_id), get_settings().rate_link_per_min)
+    await ratelimit.check("link", str(me.owner_id), get_settings().rate_link_per_min)
     try:
         async with owner_tx(me.owner_id) as conn:
             return await results.attest(conn, result_id, body)
@@ -2463,7 +2463,7 @@ class ReviewBody(_In):
 @router.post("/v1/reviews")
 async def review_leave(body: ReviewBody, me: Me) -> dict:
     """Yalniz tamamlanmis randevu/teslim edilmis siparis icin, bir kez."""
-    ratelimit.check("link", str(me.owner_id), get_settings().rate_link_per_min)
+    await ratelimit.check("link", str(me.owner_id), get_settings().rate_link_per_min)
     try:
         async with owner_tx(me.owner_id) as conn:
             return await reviews.leave(conn, me.owner_id, body.source, body.source_id, body.rating, body.note)
@@ -2503,7 +2503,7 @@ class OrderBody(_In):
 @router.post("/v1/listings/{listing_id}/order")
 async def order_request(listing_id: UUID, body: OrderBody, me: Me) -> dict:
     """Siparis istegi: ad ve numara yalniz isletmeye gider; isletme onaylayana kadar adet tutulur."""
-    ratelimit.check("link", str(me.owner_id), get_settings().rate_link_per_min)
+    await ratelimit.check("link", str(me.owner_id), get_settings().rate_link_per_min)
     try:
         phone = normalize_tr_mobile(body.phone)
     except ValueError as e:
@@ -2558,7 +2558,7 @@ async def modules_list() -> dict:
 @router.get("/v1/listings/{listing_id}")
 async def listing_public(listing_id: UUID, request: Request) -> dict:
     """Yayindaki kayit (oturum gerekmez). Kimlik/iletisim yok; yalniz sahibinin onayladigi alanlar."""
-    ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
+    await ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
     item = await _listing(listing_id, await _viewer(request))
     if item is None:
         raise HTTPException(404, "Bu kayıt artık yayında değil.")
@@ -2706,7 +2706,7 @@ async def link_view(token: str, request: Request, response: Response):
     Donus: `room` (is sohbeti, 038), teklif verilebiliyorsa `card`, eslesme baglantisiysa `match` (035)."""
     if wants_html(request.headers.get("accept")):
         return page("esnaf.html", NO_STORE_PAGE)
-    ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
+    await ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
     out: dict = {}
     try:
         out["card"] = (await _peek(token)).model_dump(mode="json", by_alias=True)
@@ -2746,7 +2746,7 @@ _STEP_MSG = {
 async def link_step(token: str, body: StepIn, request: Request, response: Response) -> dict:
     """Esnaf: sirasi gelen adimi onaylar ya da (ilk adim onaylanmadan) eslesmeyi reddeder.
     Adim baglantisi (035) ya da ayni kisinin oda baglantisi (038) olabilir."""
-    ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
+    await ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
     if len(token) > 200:
         raise _BAD_LINK
     try:
@@ -2777,7 +2777,7 @@ class QuoteIn(_In):
 
 @router.post("/q/{token}")
 async def link_submit(token: str, body: QuoteIn, request: Request, response: Response) -> dict:
-    ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
+    await ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
     via_room = False
     try:
         card = await _peek(token)
@@ -2815,7 +2815,7 @@ async def link_submit(token: str, body: QuoteIn, request: Request, response: Res
 
 # --- Is sohbeti: karsi tarafin baglantisi (038) ----------------------------------
 async def _link_room_call(token: str, request: Request, fn, *args) -> dict:
-    ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
+    await ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
     if len(token) > 200:
         raise _BAD_LINK
     try:
@@ -2834,7 +2834,7 @@ async def _link_room_call(token: str, request: Request, fn, *args) -> dict:
 @router.post("/q/{token}/messages")
 async def link_room_post(token: str, body: rooms.MessageIn, request: Request, response: Response) -> dict:
     """Karsi taraf mesaj yazar (hesapsiz, baglantiyla). Iletisim bilgisi varsa once 409 + uyari."""
-    ratelimit.check("room", ratelimit.client_ip(request), get_settings().rate_chat_per_min)
+    await ratelimit.check("room", ratelimit.client_ip(request), get_settings().rate_chat_per_min)
     response.headers.update(NO_STORE)
     return await _link_room_call(token, request, rooms.link_post, body)
 
