@@ -28,6 +28,7 @@ from app.agent.roles import (
     slugify,
 )
 from app.config import get_settings
+from app.lexicon import HINTS, LOCAL
 from app.llm.client import BudgetExceeded, call_json
 from app.llm.redact import has_sensitive, redact
 from app.llm.transfer import special_data_allowed, transfer_basis
@@ -44,16 +45,8 @@ _SENT_RX = re.compile(
 )
 _STRIP = " ,.-\t"
 
-# Parca bazli hassas kategori (kaba ilk suzgec; eslesirse modele gitmez)
-_HEALTH = re.compile(r"\b(diş|dişçi|dişleri|disci|doktor|hastane|muayene|tedavi|ilaç|ilac|sağlık|saglik|hastal|"
-                     r"ameliyat|psikolo|terapi)", re.IGNORECASE)
-_COUNCIL = re.compile(r"\b(meclis|muhtar|parti üye|milletvekil|siyasi)", re.IGNORECASE)
-_ASSOC = re.compile(r"\b(dernek|vakıf|vakif|sendika|cemaat)", re.IGNORECASE)
-
-# Model yokken rol ve zaman tahmini (yalniz oneri; kullanici duzeltir)
-_BUSINESS = re.compile(r"\b(personel|işe alım|ise alim|eleman|kargo|teslimat|tedarik|hammadde|üretim|uretim|"
-                       r"pazarlama|reklam|müşteri|musteri|mutabakat|fatura|iş yemeği|is yemegi|şirket|sirket|"
-                       r"tedarikçi|tedarikci|bayi|stok)", re.IGNORECASE)
+# Parca bazli hassas kategori (kaba ilk suzgec; eslesirse modele gitmez) ve model yokken isletme rolu
+# ipucu: sozcukler kodda degil db/seed/local_cards.json ve chat_hints.json icinde (app/lexicon.py).
 # Model yokken (veya hassas parcada) rol ADI onerisi icin kaba ipuclari; liste degil, yedek yoldur.
 _PARENT = re.compile(r"\b(kız[ıi]m|kızım[ıi]n|kızıma|kızımı|oğlum|oğlumun|oğluma|oğlumu|çocu[ğg]um|çocuklar[ıi]m|"
                      r"çocu[ğg]umun|çocuklar[ıi]m[ıi]n)", re.IGNORECASE)
@@ -70,12 +63,11 @@ def family_role(seg: str) -> str | None:
 
 def rule_role(seg: str, category: str | None = None) -> str:
     """Model kullanilamadiginda rol adi onerisi (yalniz yedek)."""
-    if category == "council":
-        return "Meclis üyeliği"
-    if category == "association":
-        return "Dernek yönetimi"
-    if _BUSINESS.search(seg):
-        return "İşletme"
+    role = next((s.role for s in LOCAL.sensitive if s.category == category and s.role), None)
+    if role:
+        return role
+    if HINTS.business_rx.search(seg):
+        return HINTS.business_role
     return family_role(seg) or PERSONAL_LABEL
 
 
@@ -109,13 +101,9 @@ def is_multi(text: str) -> bool:
 
 
 def sensitive_category(seg: str) -> str | None:
-    if _HEALTH.search(seg) or has_sensitive(seg):
+    if has_sensitive(seg):
         return "health"
-    if _COUNCIL.search(seg):
-        return "council"
-    if _ASSOC.search(seg):
-        return "association"
-    return None
+    return next((s.category for s in LOCAL.sensitive if s.rx.search(seg)), None)
 
 
 def when_of(seg: str) -> tuple[str | None, int]:

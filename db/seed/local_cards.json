@@ -1,0 +1,40 @@
+{
+ "_note": "Hassas konular (Anayasa 8.2, 16.1 katman 0). sensitive: parcada bu sozcuk kokleri gecerse metin modele gitmez, kaydedilmez, riza sorulur (app/agent/split.py); role model yokken onerilen rol adidir. cards: riza verilmis hassas iste modelsiz kurulan kart (app/agent/local_cards.py); ilk eslesen kart, yoksa fallback. Sozcukler kelime basindan, buyuk/kucuk harf duyarsiz aranir. Bilesenler: \"when\"/\"area\" ortak bilesen, {\"select\": id, ...} tek secim kisaltmasi (allow_other acik), digerleri CardEnvelope bileseni olarak aynen.",
+ "reply": "Bu konuyu yapay zekâya göndermeden, birkaç seçenekle ilerliyoruz.",
+ "sensitive": [
+  {"category": "health", "words": ["diş", "dişçi", "dişleri", "disci", "doktor", "hastane", "muayene", "tedavi", "ilaç", "ilac", "sağlık", "saglik", "hastal", "ameliyat", "psikolo", "terapi"]},
+  {"category": "council", "role": "Meclis üyeliği", "words": ["meclis", "muhtar", "parti üye", "milletvekil", "siyasi"]},
+  {"category": "association", "role": "Dernek yönetimi", "words": ["dernek", "vakıf", "vakif", "sendika", "cemaat"]}
+ ],
+ "shared": {
+  "when": {"type": "single_select", "id": "when", "label": "Ne zaman?", "required": true, "allow_other": false,
+           "options": [{"id": "today", "label": "Bugün"}, {"id": "this_week", "label": "Bu hafta"}, {"id": "flexible", "label": "Acelem yok"}]},
+  "area": {"type": "location", "id": "area", "label": "Nerede?", "required": true, "radius_options": [5, 10, 25]}
+ },
+ "cards": [
+  {"words": ["diş", "dişçi", "disci", "ortodont"], "title": "Diş kliniği için birkaç soru",
+   "components": [
+    {"select": "who", "label": "Kimin için?", "options": ["Kendim", "Çocuğum", "Eşim", "Başka biri"]},
+    {"select": "need", "label": "Ne gerekiyor?", "options": ["Kontrol ve temizlik", "Ağrı / acil", "Dolgu", "Tel (ortodonti)", "Diş çekimi", "Kanal tedavisi"]},
+    "when", "area"]},
+  {"words": ["göz", "goz", "gözlük", "gozluk"], "title": "Göz muayenesi için birkaç soru",
+   "components": [
+    {"select": "who", "label": "Kimin için?", "options": ["Kendim", "Çocuğum", "Eşim", "Başka biri"]},
+    {"select": "need", "label": "Ne gerekiyor?", "options": ["Kontrol", "Gözlük / lens", "Ağrı / kızarıklık"]},
+    "when", "area"]},
+  {"words": ["meclis", "muhtar", "milletvekil", "siyasi", "etüd", "etüt", "etud"], "title": "Bu iş için birkaç soru",
+   "components": [
+    {"select": "need", "label": "Ne lazım?", "options": ["Belge inceleme desteği", "Yol etüdü / mühendislik", "Hukuki görüş", "Toplantı organizasyonu"]},
+    "when", "area"]},
+  {"words": ["dernek", "vakıf", "vakif", "yardım", "yardim", "kermes"], "title": "Organizasyon için birkaç soru",
+   "components": [
+    {"select": "need", "label": "Ne tür bir organizasyon?", "options": ["Gıda yardımı", "Giyim yardımı", "Eğitim bursu", "Kermes / etkinlik"]},
+    {"type": "range", "id": "people", "label": "Kaç kişiye ulaşılacak?", "required": false, "min": 10, "max": 1000, "step": 10, "unit": "kişi"},
+    "when", "area"]}
+ ],
+ "fallback": {"title": "Doğru yere yönlendirmem için birkaç soru",
+  "components": [
+   {"select": "who", "label": "Kimin için?", "options": ["Kendim", "Çocuğum", "Eşim", "Başka biri"]},
+   {"select": "field", "label": "Hangi alanda?", "options": ["Diş", "Göz", "Çocuk doktoru", "Fizik tedavi", "Psikolog", "Genel muayene"]},
+   "when", "area"]}
+}

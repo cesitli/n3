@@ -13,6 +13,7 @@ import logging
 from pydantic import TypeAdapter, ValidationError
 
 from app import modules
+from app.lexicon import HINTS
 from app.screens.blocks import Block, Screen
 
 log = logging.getLogger(__name__)
@@ -52,8 +53,8 @@ def listing_screen(x: dict, *, own: bool = False) -> dict:
     return (_business(x, biz, own) if biz is not None else _single(x, own)).model_dump(exclude_none=True)
 
 
-DEFAULT_STARTERS = ("Evimi boyatmak istiyorum", "Mutfak musluğum damlatıyor", "Klimam soğutmuyor",
-                    "Arabamı satmak istiyorum")
+# Isletmesi olmayanin ornek cumleleri veride (db/seed/chat_hints.json), kodda sektor adi yok.
+DEFAULT_STARTERS = HINTS.starters
 
 
 def starters(caps: set[str]) -> list[str]:
