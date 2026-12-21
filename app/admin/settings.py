@@ -4,6 +4,7 @@
   arama ve kullanici listesi yoktur; kimse kendi yetkisini degistiremez.
 - Fiyatlar ve kredi politikasi (finance): oner, baska bir finans yoneticisi olarak onayla ya da reddet, fiyati kapat.
   Kalemler sozlukten gelir (sahipsiz `price` dugumleri); burada kalem adi gecmez.
+- Odeme kuruluslari (finance) app/admin/psp.py'dedir; ekrana buradan eklenir.
 - Her islem cekirdekte denetlenir ve denetim izine yazilir. Model bu modulde cagrilmaz.
 """
 from __future__ import annotations
@@ -16,6 +17,7 @@ from psycopg import AsyncConnection
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app import catalog
+from app.admin import psp
 from app.admin import ROLE_HELP, ROLE_LABELS, _q, _Reason, roles as my_roles
 from app.agent.flow import FlowError
 from app.cashbook import tl
@@ -270,6 +272,8 @@ async def overview(conn: AsyncConnection) -> dict:
             out["policy"] = {"active": pol["active"], "version": pol["version"], "rules": pol["rules"],
                              "rows": policy_rows(pol["rules"]), "fields": list(POLICY_FIELDS),
                              "pending": _pending(pol["pending"], "rules", rows=policy_rows((pol["pending"] or {}).get("rules"), base))}
+        if pay := await psp.view(conn):
+            out["payments"] = pay
     return out
 
 

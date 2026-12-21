@@ -17,13 +17,13 @@ KEY = "sponsored_slot_day"
 
 @pytest.fixture
 def restore():
-    q = "SELECT id, status, attributes FROM core.nodes WHERE owner_id IS NULL AND kind IN ('price', 'credit_policy')"
+    q = "SELECT id, status, attributes FROM core.nodes WHERE owner_id IS NULL AND kind IN ('price', 'credit_policy', 'payment_policy')"
     with psycopg.connect(ADMIN, autocommit=True) as c:
         if not c.execute("SELECT to_regprocedure('core.admin_settings()')").fetchone()[0]:
             pytest.skip("069_admin_settings.sql yuklu degil")
         c.execute("SET ROLE n3_admin")
         prev = c.execute(q).fetchall()
-        c.execute("UPDATE core.nodes SET attributes = attributes - 'pending' WHERE owner_id IS NULL AND kind IN ('price', 'credit_policy')")
+        c.execute("UPDATE core.nodes SET attributes = attributes - 'pending' WHERE owner_id IS NULL AND kind IN ('price', 'credit_policy', 'payment_policy')")
         c.execute("UPDATE core.nodes SET status = 'proposed' WHERE owner_id IS NULL AND kind = 'price' AND name = %s", (KEY,))
     ids: list[str] = []
     yield ids
@@ -137,3 +137,52 @@ async def test_owner_adds_admin_and_two_people_open_a_price(client, restore):  #
     assert (await cl.post(f"/v1/admin/people/{mate[1]}/roles", json={"roles": [], "reason": "ayrıldı"})).json()["status"] == "revoke"
     _as(cl, mate)
     assert (await cl.get("/v1/admin/settings")).status_code == 403
+
+
+async def test_two_people_set_payment_providers(client, restore):  # noqa: F811
+    """Odeme kuruluslari (073): oneri, ikinci onay, okuma, tek kisiyle kapatma; gizli deger ekrana gelmez."""
+    cl = client
+    with psycopg.connect(ADMIN, autocommit=True) as c:
+        if not c.execute("SELECT to_regprocedure('core.payment_settings()')").fetchone()[0]:
+            pytest.skip("073_payment_settings.sql yuklu degil")
+        c.execute("SET ROLE n3_admin")
+        c.execute("""UPDATE core.nodes SET status = 'proposed', attributes = (attributes - 'rules' - 'pending') || '{"version": 0}'
+                      WHERE owner_id IS NULL AND kind = 'payment_policy'""")
+    boss, mate = await _person(cl, "Finans Bir"), await _person(cl, "Finans İki")
+    restore += [boss[1], mate[1]]
+    _as(cl, boss)
+    assert (await cl.post("/v1/admin/payments/paytr/check", json={})).status_code == 403
+    with psycopg.connect(ADMIN, autocommit=True) as c:
+        for p in (boss, mate):
+            c.execute("SELECT core.admin_grant(%s, '{finance}')", (p[1],))
+
+    async def pay():
+        r = await cl.get("/v1/admin/settings")
+        assert r.status_code == 200, r.text
+        return r.json()["payments"]
+
+    v = await pay()
+    assert not v["active"] and v["pending"] is None and [p["key"] for p in v["providers"]] == ["paytr", "iyzico"]
+    assert all(set(k) == {"name", "set"} for p in v["providers"] for k in p["keys"])
+    assert (await cl.post("/v1/admin/payments/paytr/check", json={})).json()["ok"] is False     # anahtar yok
+    rules = {"primary": "iyzico", "backup": "paytr", "providers": {
+        "paytr": {"enabled": True, "test_mode": False, "methods": ["card"]}, "iyzico": {"enabled": True, "test_mode": False, "methods": ["card"]}}}
+    r = await cl.post("/v1/admin/payments/propose", json={"rules": {**rules, "backup": "iyzico"}, "reason": "deneme"})
+    assert r.status_code == 422 and "aynı olamaz" in r.json()["detail"]
+    r = await cl.post("/v1/admin/payments/propose", json={"rules": rules, "reason": "asıl iyzico olsun"})
+    assert r.status_code == 200, r.text
+    pend = (await pay())["pending"]
+    assert pend["mine"] and next(x for x in pend["rows"] if x["label"] == "Asıl kuruluş") == {"label": "Asıl kuruluş", "value": "iyzico", "before": "PayTR"}
+    r = await cl.post("/v1/admin/payments/decide", json={"accept": True, "seen": pend["seen"]})
+    assert r.status_code == 403
+    _as(cl, mate)
+    assert (await cl.get("/v1/admin")).json()["settings_waiting"] == 1
+    r = await cl.post("/v1/admin/payments/decide", json={"accept": True, "seen": pend["seen"]})
+    assert r.status_code == 200 and r.json()["status"] == "active", r.text
+    v = await pay()
+    assert v["active"] and v["rules"] == rules and [p["role"] for p in v["providers"]] == ["primary", "backup"]
+    r = await cl.post("/v1/admin/payments/iyzico/close", json={"reason": "kuruluşta kesinti"})
+    assert r.status_code == 200, r.text
+    v = await pay()
+    assert not v["rules"]["providers"]["iyzico"]["enabled"] and v["providers"][0]["state"]["level"] == "off"
+    assert (await cl.post("/v1/admin/payments/iyzico/close", json={"reason": "yeniden"})).status_code == 404
