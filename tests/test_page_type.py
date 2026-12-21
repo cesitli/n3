@@ -119,3 +119,28 @@ async def test_unknown_page_and_icons():
             assert (await c.get(p)).status_code == 404, p
         home = (await c.get("/", headers={"accept": "text/html"})).text
         assert 'property="og:image"' in home and 'rel="icon"' in home
+
+
+@pytest.mark.parametrize("name,service", [
+    ("Sosyal Medya Yönetimi", True), ("Kombi Bakım Montaj", True), ("İngilizce dersi", True), ("Slim fit gömlek", False),
+    ("Karışık bir şey", None)])
+def test_item_is_service_or_goods(name, service):
+    assert booking.item_nature(name, kind_for(name)) is service
+
+
+def test_personal_page_speaks_to_a_person():
+    from app.agent.jobs import _STATUS, booking_plan
+
+    p = booking.page_profile(True, "Kişisel", None, personal=True, find_type=True)
+    assert p["find_type"] and not p["team"] and p["place_label"] == "Bulunduğun yer"
+    assert "İşletme" not in str({k: v for k, v in p.items() if k != "modules"})
+    assert "İşletme" not in str(booking_plan("setup", 0, ["quote"])) + str(_STATUS)
+    assert "saat" not in str(booking_plan("setup", 0, ["quote"])) and "saat" in str(booking_plan("setup", 0, ["booking"]))
+    # turu belli rol (meclis uyesi) kendi turuyle kalir, tur aranmaz
+    assert not booking.page_profile(True, "Meclis üyesi", "meclis_uyesi")["find_type"]
+
+
+def test_users_own_mark_is_kept():
+    s = booking.Service.model_validate({"name": "El örgüsü atkı", "service": False})
+    assert s.model_dump(exclude_none=True)["service"] is False
+    assert "service" not in booking.Service.model_validate({"name": "Atkı"}).model_dump(exclude_none=True)

@@ -64,9 +64,17 @@ _STATUS = {
     "confirm": "Hazır. Özete bir bakıp onaylaman yeterli.",
     "pick_providers": "Özet hazır. Talebini yayınla; istersen tanıdıklarına da sor.",
     "awaiting_quotes": "Bağlantılar hazır. Teklifleri bekliyorum.",
-    "setup": "İşletme sayfanı kurmamız gerekiyor.",
-    "booking_live": "İşletme sayfan yayında.",
+    "setup": "Sayfanı kurmamız gerekiyor.",
+    "booking_live": "Sayfan yayında.",
 }
+
+
+PAGE_LIVE = "booking_live"
+PAGE_RESULT = "Sayfan yayında"
+
+
+def _page_caps(cons: dict) -> list[str]:
+    return (cons.get("booking") or cons.get("booking_draft") or {}).get("capabilities") or []
 
 
 UNDECIDED_STATUS = "Ne yapmak istediğini netleştirelim."
@@ -93,12 +101,13 @@ def _route(kind: str | None) -> str:
     return kind if kind and (kind in routes() or actions.is_proposed(kind)) else journey_for(kind).key
 
 
-def booking_plan(phase: str | None, pending: int) -> list[dict]:
-    """Isletme sayfasi plani."""
-    live = phase == "booking_live"
+def booking_plan(phase: str | None, pending: int, caps: list[str] | None = None) -> list[dict]:
+    """Sayfa plani (isletme, kisi ya da rol). caps: sayfada acik yetenekler; saatler yalniz randevu varsa anilir."""
+    live = phase == PAGE_LIVE
+    what = "sundukların, çalışma saatleri, konum" if "booking" in (caps or []) else "sundukların, konum"
     steps = [
-        ("İsteğini anladım: müşterilerin sana ulaşabilsin", True, False),
-        ("İşletme sayfanı kur: sundukların, fiyatlar, çalışma saatleri, konum", live, not live),
+        ("İsteğini anladım: sana buradan ulaşılsın", True, False),
+        (f"Sayfanı kur: {what}", live, not live),
         ("Yayınla ve bağlantını paylaş", live, False),
         (f"{pending} randevu isteği onayını bekliyor" if pending else "Gelen istekleri yanıtla", False, live),
     ]
@@ -343,7 +352,7 @@ def _summary_row(r: dict) -> dict:
     links, quotes = int(r["links"]), int(r["quotes"])
     if r["kind"] == "offer_booking":
         n = int(r.get("booking_requests") or 0)
-        steps = booking_plan(r["phase"], 0)
+        steps = booking_plan(r["phase"], 0, _page_caps(cons))
         status = status_line(r["phase"], 0, 0) + (f" {n} randevu isteği geldi." if n else "")
     elif undecided(route):
         steps, status = [], UNDECIDED_STATUS
@@ -434,11 +443,16 @@ async def equation(conn: AsyncConnection, r: dict, route: str) -> dict:
         outs = [o["label"] for o in await outcome_types(conn, route if known else None) if o["label"]] if known else []
     except Exception:  # noqa: BLE001  sozluk yoksa denklem yine cizilir, yalniz sonuc listesi bos kalir
         outs = []
+    # Sayfa kurulumu yayinla sonuclanir; is acik kalir (istekler buraya duser) ama sonucu bellidir
+    a, page = actions.get(route), {}
+    if a and a.flow == "page_setup":
+        live = r.get("phase") == PAGE_LIVE
+        outs, page = ([] if live else [PAGE_RESULT, *outs]), ({"result": PAGE_RESULT} if live else {})
     return {"role": display(r.get("role_name"), r.get("role_label")),
             "type": t.label if t else None,
             # onerilen islem (061) de adiyla gorunur (sozluk listesinde yok, isin kendisinde var)
-            "action": (actions.labels().get(route) or (a.label if (a := actions.get(route)) else None)) if known else None,
-            "outcomes": outs}
+            "action": (actions.labels().get(route) or (a.label if a else None)) if known else None,
+            "outcomes": outs, **page}
 
 
 async def closed_detail(conn: AsyncConnection, r: dict) -> dict:
@@ -560,7 +574,7 @@ async def job_detail(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, *, 
         route = KIND
         lid = cons.get("listing_id")
         pending = [b for b in await business_bookings(conn, owner_id, UUID(lid)) if b["status"] == "pending"] if lid else []
-        steps = booking_plan(r["phase"], len(pending))
+        steps = booking_plan(r["phase"], len(pending), _page_caps(cons))
 
     card, stale = None, False
     cid = cons.get("current_card_id")

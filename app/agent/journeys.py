@@ -27,7 +27,7 @@ OFFER_BOOKING = "offer_booking"
 NEW_ACTION = "new_action"
 _CONTROL = CHAT_ONLY | {"unclear", OFFER_BOOKING, "manage", NEW_ACTION}
 # Yolu olmayan isler icin sabit adlar; yollarin adlari katalogdadir (journey.label).
-_OTHER_LABELS = {OFFER_BOOKING: "İşletme sayfası", "unknown": "Genel"}
+_OTHER_LABELS = {OFFER_BOOKING: "Sayfa", "unknown": "Genel"}
 
 
 def routes() -> tuple[str, ...]:

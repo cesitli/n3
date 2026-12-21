@@ -65,7 +65,7 @@
              {"id": "invite", "primitive": "advance", "confirm": "both", "label": "Katılımcılara sor / oylama bağlantısı hazırla"},
              {"id": "close", "primitive": "advance", "confirm": "self", "label": "Sonucu kesinleştir"}],
    "outcomes": ["plan_made", "gave_up"], "risk": "normal", "order": 65},
-  {"key": "offer_booking", "label": "İşletme sayfası kurmak", "side": "supply", "entry": ["chat"], "flow": "page_setup",
+  {"key": "offer_booking", "label": "Sayfa kurmak", "side": "supply", "entry": ["chat"], "flow": "page_setup",
    "steps": [{"id": "setup", "primitive": "advance", "confirm": "self"},
              {"id": "publish", "primitive": "advance", "confirm": "self"}],
    "outcomes": ["gave_up"],
