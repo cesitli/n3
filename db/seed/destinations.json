@@ -23,6 +23,7 @@
      "source": "page", "href": "/kredim"},
     {"key": "panel", "label": "Panelim", "words": ["panelim", "panel", "ayarlarım", "ayarlar"], "source": "page", "href": "/panelim"},
     {"key": "stok", "label": "Stok ve depolar", "words": ["stok", "stoğum", "stoklarım", "depolarım", "depom", "transferler", "tedarikçilerim"], "source": "page", "href": "/stok", "needs": "stock"},
+    {"key": "kampanya", "label": "Kampanyalar", "words": ["kampanyalarım", "kampanyalar", "kampanyam", "indirimlerim", "indirim kampanyam"], "source": "page", "href": "/kampanyalar", "needs": "promos"},
     {"key": "musteriler", "label": "Müşteri defteri", "words": ["müşterilerim", "müşteri defteri", "müşteriler"], "source": "page", "href": "/musteriler", "needs": "crm"},
     {"key": "izinler", "label": "İzin ve çalışma planı", "words": ["izinler", "izinlerim", "çalışma planı", "vardiyalar"], "source": "page", "href": "/izinler", "needs": "hrm"},
     {"key": "defter", "label": "Gelir-gider defteri", "words": ["gelir gider", "defterim", "kasam", "gelir-gider"], "source": "page", "href": "/gelir-gider", "needs": "cashbook"},

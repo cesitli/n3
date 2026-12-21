@@ -25,6 +25,7 @@ from app import (
     orgs,
     ratelimit,
     seo,
+    promos,
     stock,
     workorders,
     workspace,
@@ -1906,6 +1907,36 @@ async def membership_leave_decide(member_id: UUID, leave_id: UUID, body: DecideI
 
 
 # --- Stok ve tedarik (020) ---------------------------------------------------
+@router.get("/v1/promos")
+async def promos_view(me: Me) -> dict:
+    """Sahip: kampanyalar (getirisiyle), fiyatli sayfalar ve kalemleri (063)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await promos.overview(conn, me.owner_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/promos")
+async def promos_create(body: promos.PromoIn, me: Me) -> dict:
+    """Kampanya ac: sayfa, yuzde ya da tutar, kalemler (bos: hepsi), sure."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await promos.create(conn, me.owner_id, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/promos/{promo_id}")
+async def promos_set(promo_id: UUID, body: promos.PromoSetIn, me: Me) -> dict:
+    """Kampanyayi duraklat, surdur ya da bitir (bitmis kampanya degismez)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await promos.set_state(conn, me.owner_id, promo_id, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
 @router.get("/v1/stock")
 async def stock_view(me: Me) -> dict:
     """Sahip: kalemler, az kalanlar, son hareketler, tedarikciler."""

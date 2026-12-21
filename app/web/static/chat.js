@@ -751,6 +751,7 @@
     else if (location.pathname === "/musteriler") { show("panel"); openCustomers(); }
     else if (location.pathname === "/izinler") { show("panel"); openLeaves(); }
     else if (location.pathname === "/stok") { show("panel"); openStock(); }
+    else if (location.pathname === "/kampanyalar") { show("panel"); openPromos(); }
     else if (location.pathname === "/gelir-gider") { show("panel"); openCashbook(); }
     else if (location.pathname === "/kredim") { show("panel"); openCredit(); }
     else if (location.pathname === "/is-emirleri") { show("panel"); openWorkOrders(); }
@@ -2079,6 +2080,115 @@
     parts.push(suppliersCard(sups));
     $("panel").replaceChildren(...parts);
   }
+  /* ---------- Kampanyalar (063): sayfadaki fiyatlara süreli indirim. Fiyat işletmenin beyanı; model önermez.
+     Müşteri istek bıraktığında kampanya fiyatı veride uygulanır; sonra değişen kampanya verilen fiyatı değiştirmez. */
+  async function openPromos(focus) {
+    let v;
+    try { v = await api("GET", "/v1/promos"); }
+    catch (e) { $("panel").replaceChildren(el("div", { class: "card" }, [say(e.message, "err")])); return; }
+    const parts = [el("div", { class: "phead" }, [el("h1", { text: "Kampanyalar" }),
+      v.live ? el("span", { class: "tag", text: v.live + " kampanya yayında" }) : null].filter(Boolean)),
+      el("p", { class: "muted small", text: "Sayfandaki fiyatlara süreli indirim koy. Müşteri sayfanda eski ve yeni fiyatı birlikte görür; sipariş ve randevular kampanya fiyatıyla gelir, gelir-gider defterine de öyle yazılır." })];
+    if (!v.pages.length) {
+      parts.push(el("div", { class: "card" }, [el("p", { class: "small", text: "Kampanya için fiyatlı kalemi olan bir sayfan yayında olmalı." }), el("a", { class: "btn", href: "/", text: "Sayfa kur" })]));
+      $("panel").replaceChildren(...parts); return;
+    }
+    parts.push(promoForm(v));
+    const groups = [["live", "Yayında"], ["soon", "Başlayacak"], ["paused", "Duraklatılan"], ["ended", "Bitenler"]];
+    for (const [st, title] of groups) {
+      const xs = v.promos.filter((p) => p.state === st);
+      if (xs.length) parts.push(section(title, xs.map((p) => promoCard(p, v.pages.length > 1))));
+    }
+    $("panel").replaceChildren(...parts);
+    if (focus) { const n = document.getElementById("promo-" + focus); n && n.scrollIntoView({ block: "center" }); }
+  }
+  function promoCard(p, showPage) {
+    const out = el("div", { class: "msg" });
+    const act = (action, label, cls) => el("button", { type: "button", class: "btn " + (cls || ""), text: label, onclick: async (ev) => {
+      ev.target.disabled = true;
+      try { await api("POST", `/v1/promos/${encodeURIComponent(p.id)}`, { action }); openPromos(p.id); }
+      catch (e) { ev.target.disabled = false; out.replaceChildren(say(e.message, "err")); }
+    } });
+    const btns = p.state === "ended" ? [] : [
+      p.state === "paused" ? act("resume", "Sürdür", "primary") : act("pause", "Duraklat"),
+      act("end", "Bitir")];
+    return el("div", { class: "card promo" + (p.state === "live" ? " live" : ""), id: "promo-" + p.id }, [
+      el("div", { class: "promo-head" }, [el("b", { text: p.title }), el("span", { class: "tag" + (p.state === "live" ? "" : " unverified"), text: p.state_label })]),
+      el("p", { class: "small", text: [p.text, showPage ? p.page : null, p.when].filter(Boolean).join(" · ") }),
+      (p.preview || []).length ? el("ul", { class: "summary promo-prev" }, p.preview.slice(0, 6).map((x) => el("li", {}, [
+        el("span", { class: "k", text: x.name }),
+        el("span", { class: "v" }, [el("s", { class: "muted", text: `${TL.format(x.list_price_try)} TL` }), ` ${TL.format(x.price_try)} TL`])]))) : null,
+      el("p", { class: "muted small", text: p.uses ? `${p.uses} sipariş / randevu getirdi · müşteriye toplam ${TL.format(p.discount_try)} TL indirim` : "Henüz bu kampanyayla gelen sipariş ya da randevu yok." }),
+      btns.length ? el("div", { class: "actions" }, btns) : null, out].filter(Boolean));
+  }
+  /* Yeni kampanya: sayfa → indirim (yüzde / tutar) → kalemler (hepsi ya da seçilenler) → süre. Önizleme anında. */
+  function promoForm(v) {
+    const box = el("div", { class: "card promo-new" });
+    let page = v.pages[0];
+    const pagePick = v.pages.length > 1 ? chips(v.pages.map((p) => ({ id: p.listing_id, label: p.name })), false, page.listing_id, null, () => {
+      page = v.pages.find((p) => p.listing_id === pagePick.get()) || v.pages[0]; paintItems(); }) : null;
+    const title = el("input", { type: "text", maxlength: 60, placeholder: "Kampanyanın adı (ör. Yılbaşı indirimi)", "aria-label": "Kampanyanın adı" });
+    const kind = chips([{ id: "percent", label: "Yüzde (%)" }, { id: "amount", label: "Tutar (TL)" }], false, "percent", null, () => paintPrev());
+    const value = el("input", { type: "text", inputmode: "numeric", maxlength: 7, placeholder: "10", "aria-label": "İndirim", oninput: () => paintPrev() });
+    value.value = "10";
+    const quick = el("div", { class: "chips" }, [10, 15, 20, 25].map((n) => el("button", { type: "button", class: "chip", text: "%" + n, onclick: () => {
+      value.value = String(n); if (kind.get() !== "percent") { kind.clear(); kind.node.firstChild.click(); } paintPrev(); } })));
+    const days = chips([{ id: 1, label: "Bugün" }, { id: 3, label: "3 gün" }, { id: 7, label: "1 hafta" }, { id: 14, label: "2 hafta" }, { id: 30, label: "1 ay" }],
+      false, 7, null, () => paintPrev());
+    const itemsBox = el("div");
+    const prev = el("ul", { class: "summary promo-prev" });
+    const out = el("div");
+    let all, pick;
+    function priced() { return page.items.filter((i) => i.price_try != null); }
+    function paintItems() {
+      all = chips([{ id: "all", label: "Tüm kalemler" }], false, "all", null, () => { pick.node.hidden = all.get() === "all"; paintPrev(); });
+      pick = chips(priced().map((i) => ({ id: i.name, label: `${i.name} · ${TL.format(i.price_try)} TL` })), true, [], 50, () => paintPrev());
+      pick.node.hidden = true;
+      itemsBox.replaceChildren(all.node, pick.node);
+      paintPrev();
+    }
+    function chosen() { return all && all.get() === "all" ? priced() : priced().filter((i) => pick.get().includes(i.name)); }
+    function cut(price) {
+      const n = Number(value.value.replace(/\D/g, "")) || 0;
+      if (!n) return price;
+      return Math.max(0, price - (kind.get() === "percent" ? Math.round(price * Math.min(n, 90) / 100) : n));
+    }
+    function paintPrev() {
+      const xs = chosen().slice(0, 8);
+      prev.replaceChildren(...xs.map((i) => el("li", {}, [el("span", { class: "k", text: i.name }),
+        el("span", { class: "v" }, cut(i.price_try) < i.price_try
+          ? [el("s", { class: "muted", text: `${TL.format(i.price_try)} TL` }), ` ${TL.format(cut(i.price_try))} TL`]
+          : [`${TL.format(i.price_try)} TL`])])));
+      const d = days.get();
+      if (d) { const end = new Date(); end.setDate(end.getDate() + Number(d)); hint.textContent = `${end.toLocaleDateString("tr-TR", { day: "numeric", month: "long" })} gece yarısına kadar sürer.`; }
+    }
+    const hint = el("p", { class: "muted small" });
+    const go = el("button", { type: "button", class: "btn primary", text: "Kampanyayı başlat", onclick: async () => {
+      const n = Number(value.value.replace(/\D/g, ""));
+      out.replaceChildren();
+      if (title.value.trim().length < 2) return out.append(say("Kampanyaya kısa bir ad ver.", "err"));
+      if (!n) return out.append(say("İndirimi yaz.", "err"));
+      if (kind.get() === "percent" && n > 90) return out.append(say("Yüzde indirim en çok %90 olabilir.", "err"));
+      if (all.get() !== "all" && !pick.get().length) return out.append(say("En az bir kalem seç ya da “Tüm kalemler”i işaretle.", "err"));
+      go.disabled = true;
+      try {
+        const r = await api("POST", "/v1/promos", { listing_id: page.listing_id, title: title.value.trim(), kind: kind.get() || "percent", value: n,
+          items: all.get() === "all" ? null : pick.get(), days: Number(days.get() || 7) });
+        openPromos(r.id);
+      } catch (e) { go.disabled = false; out.append(say(e.message, "err")); }
+    } });
+    box.append(...[el("h3", { text: "Yeni kampanya" }),
+      pagePick ? el("div", {}, [el("b", { class: "small", text: "Hangi sayfada?" }), pagePick.node]) : null,
+      title,
+      el("div", {}, [el("b", { class: "small", text: "İndirim" }), kind.node, el("div", { class: "promo-val" }, [value, quick])]),
+      el("div", {}, [el("b", { class: "small", text: "Hangi kalemlerde?" }), itemsBox]),
+      el("div", {}, [el("b", { class: "small", text: "Ne kadar sürsün?" }), days.node, hint]),
+      el("div", {}, [el("b", { class: "small", text: "Müşteri böyle görecek" }), prev]),
+      el("div", { class: "actions" }, [go]), out].filter(Boolean));
+    paintItems();
+    return box;
+  }
+
   const moveRow = (m) => el("div", { class: "lv" }, [
     el("b", { text: `${m.item} · ${m.delta > 0 ? "+" : ""}${m.delta}` }),
     el("span", { class: "muted small", text: [new Date(m.at).toLocaleString("tr-TR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }),
@@ -3475,17 +3585,25 @@
   }
   function svcText(s) {
     return [s.name, s.minutes ? `${s.minutes} dk` : null,
-      s.price_try != null ? `${TL.format(s.price_try)} TL` + (s.unit ? ` / ${s.unit}` : "") : null].filter(Boolean).join(" · ");
+      s.price_try != null ? `${TL.format(s.price_try)} TL` + (s.unit ? ` / ${s.unit}` : "") + wasText(s) : null].filter(Boolean).join(" · ");
+  }
+  /* Kampanya (063): fiyat zaten kampanyalı gelir; liste fiyatı yanında yazılır. */
+  function wasText(o) { return o && o.list_price_try != null ? ` (${TL.format(o.list_price_try)} TL yerine)` : ""; }
+  function priceNode(o, tail) {
+    if (o.price_try == null) return null;
+    return el("span", { class: o.list_price_try != null ? "promo-price" : "" }, [
+      o.list_price_try != null ? el("s", { class: "muted", text: `${TL.format(o.list_price_try)} TL` }) : null,
+      o.list_price_try != null ? " " : null, `${TL.format(o.price_try)} TL` + (tail || "")].filter(Boolean));
   }
   /* İşletme sayfasında sunulanlar: ad, fiyat/birim, süre, seçenekler (her seçenek kendi fiyatıyla) */
   function offeringList(list) {
     if (!(list || []).length) return null;
     return el("ul", { class: "summary offerings" }, list.map((o) => el("li", {}, [
       el("span", { class: "k", text: o.name }),
-      el("span", { class: "v", text: [o.price_try != null ? `${TL.format(o.price_try)} TL` + (o.unit ? ` / ${o.unit}` : "") : null,
-        o.minutes ? `${o.minutes} dk` : null].filter(Boolean).join(" · ") || "Fiyat sorulur" }),
+      el("span", { class: "v" }, o.price_try == null && !o.minutes ? ["Fiyat sorulur"] : [
+        priceNode(o, o.unit ? ` / ${o.unit}` : ""), o.price_try != null && o.minutes ? " · " : null, o.minutes ? `${o.minutes} dk` : null].filter(Boolean)),
       (o.variants || []).length ? el("span", { class: "muted small", text: o.variants.map((x) => [x.name,
-        x.price_try != null ? `${TL.format(x.price_try)} TL` : null, x.minutes ? `${x.minutes} dk` : null].filter(Boolean).join(" ")).join(" · ") }) : null,
+        x.price_try != null ? `${TL.format(x.price_try)} TL` + wasText(x) : null, x.minutes ? `${x.minutes} dk` : null].filter(Boolean).join(" ")).join(" · ") }) : null,
       (o.specs || []).length ? el("span", { class: "muted small specs", text: o.specs.map(specText).join(" · ") }) : null,
     ])));
   }
@@ -5838,7 +5956,7 @@
       } catch (e) { daysBox.replaceChildren(say(e.message, "err")); }
     }
     if (R.items.length === 1) item = R.items[0].name;   // tek şey varsa seçili gelir
-    const items = chips(R.items.map((i) => ({ id: i.name, label: i.name + (i.price_try != null ? ` · ${TL.format(i.price_try)} TL / gün` : "") })), false,
+    const items = chips(R.items.map((i) => ({ id: i.name, label: i.name + (i.price_try != null ? ` · ${TL.format(i.price_try)} TL / gün` + wasText(i) : "") })), false,
       item, null, () => { item = items.get(); if (item) load(); else { days = []; daysBox.replaceChildren(); help.textContent = ""; formBox.hidden = true; } });
     const nm = el("input", { type: "text", maxlength: 60, placeholder: "Adın", "aria-label": "Adın", autocomplete: "given-name" });
     myName().then((n) => { if (n && !nm.value) nm.value = n; });   // Bilgilerim'den hazır gelir
@@ -5888,7 +6006,7 @@
       const max = i.available != null ? Math.min(999, i.available) : 999;
       const val = el("b", { class: "cap-val", text: "0" });
       const set = (n) => { n = Math.max(0, Math.min(max, n)); if (n) qty.set(i.name, n); else qty.delete(i.name); val.textContent = String(n); paintTotal(); };
-      const price = i.price_try != null ? `${TL.format(i.price_try)} TL` + (i.unit ? ` / ${i.unit}` : "") : "";
+      const price = i.price_try != null ? `${TL.format(i.price_try)} TL` + (i.unit ? ` / ${i.unit}` : "") + wasText(i) : "";
       const left = i.available != null ? (i.available ? `${i.available} kaldı` : "Tükendi") : "";
       return el("div", { class: "ord-row" + (max ? "" : " off") }, [
         el("span", { class: "ord-name" }, [el("span", { text: i.name }), el("span", { class: "muted small", text: [price, left].filter(Boolean).join(" · ") })]),

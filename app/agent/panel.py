@@ -333,6 +333,11 @@ async def _tool_parts(part: Callable[..., Awaitable[Any]], conn: AsyncConnection
 
     if (ss := await part("stock", lambda: _quiet(stock.summary(conn, owner_id)))) and ss["tracked"]:
         out["stock"] = ss
+    # Kampanyalar (063): yalniz fiyatli sayfasi olan isletmede; bitmesine 3 gunden az kalan uyari olur
+    from app import promos
+
+    if pr := await part("promos", lambda: _quiet(promos.summary(conn, owner_id))):
+        out["promos"] = pr
     # Gelir-gider defteri (022): yalniz defterinde kayit ya da yazilmayi bekleyen isi olan isletmede
     from app import cashbook
 

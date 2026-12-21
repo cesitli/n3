@@ -1164,3 +1164,11 @@ dd.eq-sonuc { color: var(--t-sonuc); font-weight: 600; }
   .docsheet { position: absolute; left: 0; top: 0; width: 100%; border: 0; margin: 0; color: #000; background: #fff; }
   .noprint { display: none !important; }
 }
+/* Kampanyalar (063) */
+.promo-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.card.promo.live { border-color: var(--accent, #0b7a5a); }
+.promo-prev .v s, .promo-price s { margin-right: 4px; }
+.promo-val { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
+.promo-val input { width: 7em; }
+.promo-new > div { margin: 10px 0; }
+.promo-new > input { width: 100%; }

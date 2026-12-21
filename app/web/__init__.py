@@ -90,7 +90,9 @@ def _e(v: object) -> str:
 
 def _offer_line(o: dict) -> str:
     bits = [f"{o['minutes']} dk" if o.get("minutes") else None,
-            f"{o['price_try']} TL" + (f" / {o['unit']}" if o.get("unit") else "") if o.get("price_try") is not None else None]
+            f"{o['price_try']} TL" + (f" / {o['unit']}" if o.get("unit") else "")
+            + (f" ({o['list_price_try']} TL yerine)" if o.get("list_price_try") is not None else "")   # kampanya (063)
+            if o.get("price_try") is not None else None]
     tail = " · ".join(b for b in bits if b)
     vs = ", ".join(v["name"] for v in o.get("variants") or [] if v.get("name"))
     sp = " · ".join(spec_text(x) for x in o.get("specs") or [] if isinstance(x, dict) and x.get("label"))
@@ -171,6 +173,7 @@ Disallow: /ekip/
 Disallow: /panelim
 Disallow: /musteriler
 Disallow: /stok
+Disallow: /kampanyalar
 Disallow: /gelir-gider
 Disallow: /is-emirleri
 Disallow: /ie/
@@ -202,6 +205,12 @@ async def customers_page(customer_id: str | None = None) -> HTMLResponse:
 @router.get("/stok", include_in_schema=False)
 async def stock_page() -> HTMLResponse:
     """Stok ve tedarik (yalniz sahibi gorur; veri JSON ile gelir)."""
+    return page("index.html", NO_STORE_PAGE, meta={})
+
+
+@router.get("/kampanyalar", include_in_schema=False)
+async def promos_page() -> HTMLResponse:
+    """Kampanyalar (yalniz sahibi gorur; veri JSON ile gelir)."""
     return page("index.html", NO_STORE_PAGE, meta={})
 
 
