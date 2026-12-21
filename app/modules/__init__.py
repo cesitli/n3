@@ -65,12 +65,14 @@ class Module:
     setup: tuple[str, ...] = ()    # kurulumda actigi adimlar (SETUP_STEPS anahtarlari)
     perms: tuple[tuple[str, str], ...] = ()   # isletme uyelerine verilebilen izinler: (izin, kisa sozu)
     fits: tuple[str, ...] = ()     # oneri: tur adinda/kokunde ya da cumlede gecerse bu modul onerilir (katlanmis)
+    goods: bool = False            # yalniz urunle anlamli (siparis, kiralama): sunulanlarin hepsi hizmetse formda sorulmaz
     faces: tuple[Face, ...] = ()   # baska ajanlara acik yuzler (A2A; sayfada modul aciksa)
 
 
 # Kurulum adimlari: ortak adimlar her sayfada; modul adimi yalniz o modul acikken (Module.setup).
-# Sira burada; basliklar sayfa turunun diliyle (booking.page_profile) doldurulur.
-SETUP_STEPS: tuple[str, ...] = ("page", "caps", "offer", "hours", "booking", "team", "delivery", "place", "publish")
+# Sira burada; basliklar sayfa turunun diliyle (booking.page_profile) doldurulur. Once ne sunuldugu sorulur: neler
+# yapilabilecegi (siparis, kiralama...) ona gore gelir. Kalemin sure, stok ve kiralik adedi, onu isteyen modulun adiminda sorulur.
+SETUP_STEPS: tuple[str, ...] = ("page", "offer", "caps", "hours", "rental", "delivery", "place", "publish")
 BASE_STEPS = frozenset({"page", "caps", "offer", "place", "publish"})
 
 
@@ -94,7 +96,8 @@ def page_keys() -> tuple[str, ...]:
 
 def form_options(*, role: bool) -> list[dict]:
     """Kurulum formunun "ne yapabilsin?" secenekleri (tarayici bu listeyi cizer)."""
-    return [{"id": m.key, "label": m.role_form_label if role else m.form_label, **({"help": m.help} if m.help else {})}
+    return [{"id": m.key, "label": m.role_form_label if role else m.form_label, **({"help": m.help} if m.help else {}),
+             **({"goods": True} if m.goods else {})}
             for m in page_modules()]
 
 

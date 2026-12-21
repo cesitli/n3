@@ -1611,6 +1611,7 @@ class PageTypeIn(_In):
     name: Annotated[str, Field(max_length=80)] = ""
     intro: Annotated[str, Field(max_length=300)] = ""
     own: Annotated[str, Field(max_length=40)] = ""     # isletmenin kendi yazdigi tur adi
+    items: Annotated[list[Annotated[str, Field(max_length=40)]], Field(max_length=30)] = []   # sayfada sunulanlar
 
 
 @router.post("/v1/jobs/{intent_id}/booking/types")
@@ -1619,7 +1620,8 @@ async def booking_types(intent_id: UUID, body: PageTypeIn, me: Me) -> dict:
     await ratelimit.check("page_type", str(me.owner_id), get_settings().rate_chat_per_min)
     try:
         async with owner_tx(me.owner_id) as conn:
-            return await booking.type_suggest(conn, me.owner_id, intent_id, body.name, body.intro, body.own)
+            return await booking.type_suggest(conn, me.owner_id, intent_id, body.name, body.intro, body.own,
+                                              body.items)
     except FlowError as e:
         raise _flow_error(e) from e
 

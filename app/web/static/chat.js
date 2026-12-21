@@ -94,7 +94,12 @@
   }
 
   /* ---------- Görünümler ---------- */
+  // Sekme başlığı: sunucunun yazdığı başlık yalnız ilk açılan adresindir; gezinince ekranınki yazılır
+  const SITE = "Çeşitli İlanlar", FIRST = { path: location.pathname, title: document.title };
+  const setTitle = (t) => { document.title = t ? `${t} · ${SITE}` : location.pathname === FIRST.path ? FIRST.title : SITE; };
+
   function show(view) {
+    setTitle(null);
     $("home").hidden = view !== "home";
     document.body.classList.toggle("on-home", view === "home");
     $("job").hidden = view !== "job";
@@ -1737,6 +1742,7 @@
       return;
     }
     if (id !== current) return;
+    setTitle(d.title);
     setAccent(d.role);
     followJobRole(d);
     paintRail();
@@ -1761,7 +1767,7 @@
     now.replaceChildren();
     if (d.route === "offer_booking") {
       $("add-form").hidden = true;
-      now.append(working("İşletme sayfanı hazırlıyorum…"));
+      now.append(working("Sayfanı hazırlıyorum…"));
       const keep = [...now.childNodes].slice(0, -1);
       await bookingOwner(d);
       if (id === current && keep.length) now.prepend(...keep);
@@ -4194,7 +4200,7 @@
   }
 
   function bookingLive(d, v) {
-    const box = el("div", { class: "card group hot" }, [el("h3", { text: "İşletme sayfan yayında" })]);
+    const box = el("div", { class: "card group hot" }, [el("h3", { text: "Sayfan yayında" })]);
     const until = v.until ? new Date(v.until).toLocaleDateString("tr-TR", { day: "numeric", month: "long" }) : "";
     box.append(el("p", { class: "small", text: (until ? until + " tarihine kadar yayında. " : "") +
       "Bağlantıyı müşterilerine, WhatsApp durumuna veya Instagram profiline koy; randevu ve teklif istekleri buraya düşer." }));
@@ -5804,16 +5810,14 @@
     const intro = el("textarea", { maxlength: 300, rows: 2, placeholder: "Kısa tanıtım (isteğe bağlı)", "aria-label": "Kısa tanıtım" });
     intro.value = s.intro || "";
     let type = cat[s.business_type] ? s.business_type : "diger";
-    const typeChips = chips((v.catalog || []).map((c) => ({ id: c.key, label: c.label })), false, type, null, () => {
-      type = typeChips.get() || "diger"; paintServices(true); paintSuggest();
-    });
-    // Tür sorusu yalnız gerçekten seçenek varsa (rol sayfasında yalnız rolün türü ve alt türleri gelir)
+    // Rolün türü belliyse yalnız o tür ve alt türleri gelir; belli değilse (kişisel sayfa) tür yazılanlardan bulunur
     const realTypes = (v.catalog || []).filter((c) => c.key !== "diger");
     const SEC = {};   // adım → bölüm (adımlar sunucudan: v.steps, modül kaydına göre)
-    /* İşletme türü: hazır liste yok. Ad ya da tanıtım yazılınca sunucu katalogdan yakın türleri, uyan yoksa modelin
-       tanımladığı yeni türü getirir; işletme bir dokunuşla seçer ya da kendisi yazar. Rol sayfası rolün türüyle gelir. */
+    /* Tür: hazır liste yok. Ad, tanıtım ya da sunulanlar yazılınca sunucu katalogdan yakın türleri, uyan yoksa modelin
+       tanımladığı yeni türü getirir; kullanıcı bir dokunuşla seçer ya da kendisi yazar. Kişisel sayfada ad tür aramaya
+       girmez (bir insanın adıdır). Türü belli rolün sayfası o türle gelir. */
     let typeMine = !!v.saved && type !== "diger";   // işletmenin kendi seçimi: öneri bunu değiştirmez
-    let typeShown = realTypes.map((c) => c.key), typeSeq = 0, ownOpen = false;
+    let typeShown = realTypes.map((c) => c.key), typeSeq = 0, ownOpen = P.role && P.find_type && !realTypes.length;
     const firstPicks = new Set((s.services || []).map((x) => x.name));
     const typeRow = el("div", { class: "chips" });
     const typeSay = el("div", { class: "say small", role: "status" });
@@ -5823,23 +5827,32 @@
     ownType.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); askTypes(ownType.value); } });
     function paintTypes() {
       ownRow.hidden = !ownOpen;
-      typeRow.replaceChildren(...typeShown.map((k) => el("button", { type: "button", class: "chip" + (k === type ? " on" : ""),
+      typeRow.replaceChildren(...[...typeShown.map((k) => el("button", { type: "button", class: "chip" + (k === type ? " on" : ""),
         "aria-pressed": k === type ? "true" : "false", text: cat[k].label,
         onclick: () => { typeMine = true; setType(k === type ? "diger" : k); } })),
-      el("button", { type: "button", class: "chip esc", text: typeShown.length ? "Başka bir iş" : "Kendim yazayım", "aria-expanded": ownOpen ? "true" : "false",
-        onclick: () => { ownOpen = !ownOpen; paintTypes(); if (ownOpen) ownType.focus(); } }));
+      !P.find_type || (ownOpen && !typeShown.length) ? null : el("button", { type: "button", class: "chip esc", text: typeShown.length ? "Başka bir iş" : "Kendim yazayım", "aria-expanded": ownOpen ? "true" : "false",
+        onclick: () => { ownOpen = !ownOpen; paintTypes(); if (ownOpen) ownType.focus(); } })].filter(Boolean));
     }
     function setType(k) {
       if (k !== type) { type = k; paintServices(true); }
-      // Yeni kurulumda türün önerdikleri açılanlara eklenir; işletme kendi seçtiyse dokunulmaz
-      const sg = v.saved || capsMine ? [] : suggestedFor().filter((c) => !capChips.get().includes(c));
-      if (sg.length) setCaps([...capChips.get(), ...sg]); else paintSuggest();
-      paintTypes();
+      // Yeni işletme sayfasında türün önerdikleri açılanlara eklenir; kendi seçtiyse ve rol sayfasında yalnız öneri olarak kalır
+      const sg = v.saved || capsMine || P.role ? [] : suggestedFor().filter((c) => !capChips.get().includes(c));
+      if (sg.length) setCaps([...capChips.get(), ...sg]); else itemsChanged();
+      paintTypes(); showType();
       if (teamReady) paintTeam();
     }
+    // Bulunan tür, işin denkleminde (sağ panel) hemen görünür; kaydedince sunucudan gelir
+    function showType() {
+      const dd = document.querySelector(".eqbox dd.eq-tur");
+      if (!dd) return;
+      const t = type !== "diger" && cat[type];
+      dd.textContent = t ? t.label : "henüz belli değil"; dd.classList.toggle("muted", !t);
+    }
     async function askTypes(own) {
-      const q = { name: name.value.trim().replace(/\s+/g, " "), intro: intro.value.trim().replace(/\s+/g, " "), own: (own || "").trim().replace(/\s+/g, " ") };
-      if (P.role || Math.max(q.name.length, q.own.length) < 2) return;
+      const q = { name: P.role ? "" : name.value.trim().replace(/\s+/g, " "), intro: intro.value.trim().replace(/\s+/g, " "), own: (own || "").trim().replace(/\s+/g, " "),
+        // sunulanlar yalnız tür bilinmiyorken sorulur (her işaret yeni soru olmasın)
+        items: type === "diger" ? [...chosen.keys()].slice(0, 8) : [] };
+      if (!P.find_type || Math.max(q.name.length, q.own.length, q.intro.length, ...q.items.map((x) => x.length)) < 2) return;
       const key = d.intent_id + JSON.stringify(q);
       if (key === askTypes.last) return;
       askTypes.last = key;
@@ -5854,12 +5867,13 @@
       if (seq !== typeSeq) return;   // bu arada ad değişti: yeni soru yolda
       for (const c of r.types) cat[c.key] = c;
       typeShown = [...new Set([...(typeMine && type !== "diger" ? [type] : []), ...r.types.map((c) => c.key)])];
-      const untouched = ![...chosen.keys()].some((n) => !firstPicks.has(n));   // seçtiği hizmet varsa tür kendiliğinden değişmez
+      // seçtiği hizmet varsa bilinen tür kendiliğinden değişmez; tür hiç yoksa yazdığı kalemler zaten yerinde kalır
+      const untouched = type === "diger" || ![...chosen.keys()].some((n) => !firstPicks.has(n));
       typeSay.replaceChildren();
       if (q.own && r.pick) { typeMine = true; ownOpen = false; ownType.value = ""; setType(r.pick); }
       else if (r.pick && !typeMine && untouched) setType(r.pick);
       else { if (type !== "diger" && !typeShown.includes(type)) typeShown.unshift(type); if (r.types.some((c) => c.key === type)) paintServices(false); paintTypes(); }
-      if (!r.types.length) typeSay.append(say("Türünü adından çıkaramadım. Yaptığın işi kendin yazabilir ya da böyle devam edebilirsin."));
+      if (!r.types.length) typeSay.append(say(P.role ? "Türünü çıkaramadım. Ne yaptığını kendin yazabilir ya da böyle devam edebilirsin." : "Türünü adından çıkaramadım. Yaptığın işi kendin yazabilir ya da böyle devam edebilirsin."));
     }
     let typeTimer = null;
     const typeSoon = () => { clearTimeout(typeTimer); typeTimer = setTimeout(() => askTypes(), 1500); };
@@ -5867,77 +5881,101 @@
       i.addEventListener("input", typeSoon);
       i.addEventListener("change", () => { clearTimeout(typeTimer); askTypes(); });
     }
-    SEC.page = sec("Sayfa", null, [name, intro, ...(P.role
-      ? (realTypes.length > 1 ? [el("span", { class: "help", text: "Tür (isteğe bağlı)" }), typeChips.node] : [])
-      : [el("span", { class: "help", text: "Yaptığın iş: adından ve tanıtımından bulunur, istersen değiştir" }), typeRow, ownRow, typeSay])]);
+    SEC.page = sec("Sayfa", null, [name, intro, ...(P.find_type || realTypes.length > 1
+      ? [el("span", { class: "help", text: !P.find_type ? "Tür (isteğe bağlı)" : P.role
+        ? "Ne yapıyorsun? Yazarsan sana uyan hizmetleri getiririm (isteğe bağlı)"
+        : "Yaptığın iş: adından ve tanıtımından bulunur, istersen değiştir" }), typeRow, ownRow, typeSay] : [])]);
 
     // 2) Sayfada neler olsun: randevu ve/veya teklif isteği
     const UNITS = v.units || ["dk", "saat", "gün", "adet", "kişi", "m²", "kg", "sefer", "paket"];
     // Seçenekler sunucunun modül kaydından gelir (yeni modül = yeni seçenek; burada sabit liste yok)
     const capOpts = P.modules || [{ id: "booking", label: P.booking_label }, { id: "quote", label: P.quote_label }];
     let capsMine = false;   // işletme bir yeteneğe dokundu mu
-    let capChips = chips(capOpts, true, s.capabilities || ["booking"], null, () => { capsMine = true; paintCaps(); });
-    function setCaps(keys) {
-      const fresh = chips(capOpts, true, keys, null, () => { capsMine = true; paintCaps(); });
-      capChips.node.replaceWith(fresh.node); capChips = fresh; paintCaps();
+    let goodsAsked = false; // hepsi hizmetken de sipariş/kiralama isteyen kendisi açar
+    const capTouch = () => { capsMine = true; paintCaps(); };
+    /* Seçenekler sunulanlara göre gelir: hepsi hizmetse ürün modülleri (sipariş, kiralama) sorulmaz. Türü bunu öneren,
+       yayında zaten açık olan ya da kullanıcının kendi istediği seçenek kalır. */
+    const allServices = () => chosen.size > 0 && [...chosen.keys()].every((n) => nature(n) === true);
+    const capAllowed = (o) => !o.goods || goodsAsked || !allServices() || suggestedAll().includes(o.id)
+      || (v.published && (s.capabilities || []).includes(o.id));
+    const capList = () => capOpts.filter(capAllowed);
+    const suggestedAll = () => ((cat[type] || {}).suggested || v.suggested || []);
+    const suggestedFor = () => suggestedAll().filter((k) => capOpts.some((o) => o.id === k));
+    let capShown = "";      // çizili seçenekler (değişmediyse yeniden çizilmez)
+    let capChips = { node: el("div"), get: () => s.capabilities || ["booking"] };
+    const caps = () => { const ok = capList().map((o) => o.id); const on = capChips.get(); return ok.filter((k) => on.includes(k)); };
+    function drawCaps(keys) {
+      const opts = capList();
+      const fresh = chips(opts, true, keys, null, capTouch);
+      capChips.node.replaceWith(fresh.node); capChips = fresh; capShown = opts.map((o) => o.id).join();
     }
-    const hasBooking = () => capChips.get().includes("booking");
-    const hasOrder = () => capChips.get().includes("order");
-    const hasRental = () => capChips.get().includes("rental");
+    function setCaps(keys) { drawCaps(keys); paintCaps(); }
+    const hasBooking = () => caps().includes("booking");
+    const hasOrder = () => caps().includes("order");
+    const hasRental = () => caps().includes("rental");
     // Modül önerisi: türün ve cümlenin önerdiği yetenekler (sunucu, modül kaydından); kullanıcı seçer
     const sugBox = el("div", { class: "sugg-caps" });
-    const suggestedFor = () => ((cat[type] || {}).suggested || v.suggested || []).filter((k) => capOpts.some((o) => o.id === k));
     function paintSuggest() {
-      const sg = suggestedFor();
-      const cur = capChips.get();
+      const sg = suggestedFor(), cur = caps();
       const same = sg.length === cur.length && sg.every((k) => cur.includes(k));
       const lbl = sg.map((k) => (capOpts.find((o) => o.id === k) || {}).label).filter(Boolean).join(", ");
-      sugBox.replaceChildren(...(sg.length ? [el("span", { class: "help", text: "Bu tür için önerilen: " + lbl }),
-        same ? null : el("button", { type: "button", class: "chip esc small", text: "Öneriyi uygula", onclick: () => { capsMine = true; setCaps(sg); } })].filter(Boolean) : []));
+      const hidden = capOpts.filter((o) => !capAllowed(o));
+      sugBox.replaceChildren(...(sg.length && !same ? [el("span", { class: "help", text: (type !== "diger" ? "Bu tür için önerilen: " : "Önerilen: ") + lbl }),
+        el("button", { type: "button", class: "chip esc small", text: "Öneriyi uygula", onclick: () => { capsMine = true; setCaps(sg); } })] : []),
+      ...(hidden.length ? [el("span", { class: "help", text: "Sundukların hizmet olduğu için ürüne özel seçenekleri sormadım." }),
+        el("button", { type: "button", class: "chip esc small", text: "Onları da göster", onclick: () => { goodsAsked = true; itemsChanged(); } })] : []));
     }
-    SEC.caps = sec(`${P.audience} ne yapabilsin?`, "Birden fazlasını açabilirsin.", [capChips.node, sugBox]);
-
+    // Sunulanlar ya da tür değişti: seçenekler ve adımlar yeniden hesaplanır (yazılan alan odağını kaybetmez)
+    function itemsChanged() {
+      if (capList().map((o) => o.id).join() !== capShown) drawCaps(capChips.get());
+      paintSuggest();
+      if (ready) paintRail();
+    }
+    let ready = false;      // adımlar kurulunca
     // 3) Sunduklarım: hizmet ya da ürün; birim, isteğe bağlı fiyat, seçenekler (varyant), randevu için süre
     const chosen = new Map((s.services || []).map((x) => [x.name, { minutes: x.minutes ?? null, unit: x.unit || null,
       price_try: x.price_try ?? null, stock: x.stock ?? null, rent_units: x.rent_units ?? null, variants: (x.variants || []).map((y) => ({ ...y })),
-      kind: x.kind || null, specs: (x.specs || []).map((y) => ({ ...y, v: Array.isArray(y.v) ? [...y.v] : y.v })) }]));
+      kind: x.kind || null, service: x.service ?? null, specs: (x.specs || []).map((y) => ({ ...y, v: Array.isArray(y.v) ? [...y.v] : y.v })) }]));
     const stockInput = (label, val) => {
       const i = el("input", { type: "number", min: 0, max: 100000, step: 1, inputmode: "numeric", placeholder: "Stok", "aria-label": label,
         title: "Boş bırakırsan sınırsız" });
       if (val != null) i.value = String(val);
       return i;
     };
+    /* Kalem hizmet mi, ürün mü? Kullanıcının işareti; yoksa sunucunun adından ve türünden bildiği. Kişi ve rol
+       sayfasında söylenmedikçe hizmettir (konu). null: belli değil, ürün alanları da sorulabilir. */
+    const NATURES = Object.assign({}, v.natures || {});
+    const natureKnown = (n) => {
+      const st = chosen.get(n);
+      if (st && st.service != null) return st.service;
+      if (NATURES[n] != null) return NATURES[n];
+      for (const c of Object.values(cat)) for (const y of c.services || []) if (y.name === n && y.service != null) return y.service;
+      return null;
+    };
+    const nature = (n) => natureKnown(n) ?? (P.role ? true : null);
+    drawCaps(s.capabilities || ["booking"]);
+    SEC.caps = sec(`${P.audience} ne yapabilsin?`, "Birden fazlasını açabilirsin.", [capChips.node, sugBox]);
+    // Süre (dk) hizmette türün hazır süresi ya da 30; ürün randevusuz başlar. Konularda ortak süre neyse yenisi de odur
+    const startMin = (n, def) => (nature(n) === false ? null : (sameDur() || def || 30));
     const list = el("div", { class: "svc-list" });
     const custom = new Set((s.services || []).map((x) => x.name).filter((n) => !((cat[type] || {}).services || []).some((c) => c.name === n)));
-    const minSelect = (label, val, allowNone) => {
-      const sel = el("select", { "aria-label": label }, [allowNone ? el("option", { value: "", text: "süre yok" }) : null,
-        ...MIN.map((m) => el("option", { value: String(m), text: m + " dk" }))].filter(Boolean));
-      sel.value = val ? String(val) : (allowNone ? "" : "30");
-      return sel;
-    };
-    const isService = (n) => (v.service_items || []).includes(n) || Object.values(cat).some((c) => (c.services || []).some((y) => y.service && y.name === n));
     const num = (x) => (x === "" ? null : Math.max(0, Math.round(Number(x))));
     function svcRow(nameText, defMin) {
       const st = chosen.get(nameText);
       const cb = el("input", { type: "checkbox", "aria-label": nameText });
       cb.checked = !!st;
-      const dur = minSelect(nameText + " süresi", (st && st.minutes) || defMin || 30, false);
+      let minutes = st ? st.minutes : null;   // süresi, stoğu ve kiralık adedi kendi modülünün adımında sorulur
       const price = el("input", { type: "number", min: 0, max: 1000000, step: 10, inputmode: "numeric", placeholder: "Fiyat (isteğe bağlı)", "aria-label": nameText + " fiyatı" });
       if (st && st.price_try != null) price.value = String(st.price_try);
       const unit = el("select", { "aria-label": nameText + " fiyat birimi" }, [el("option", { value: "", text: "toplam" }),
         ...UNITS.map((u) => el("option", { value: u, text: "/ " + u }))]);
       unit.value = (st && st.unit) || "";
-      const stock = stockInput(nameText + " stoğu", st ? st.stock : null);
-      const rent = el("input", { type: "number", min: 0, max: 50, step: 1, inputmode: "numeric", placeholder: "Adet", "aria-label": nameText + " kiralık adedi",
-        title: "Boş bırakırsan kiralanmaz" });
-      if (st && st.rent_units != null) rent.value = String(st.rent_units);
       const vars = el("div", { class: "svc-vars" });
       const variants = st ? st.variants : [];
       // Özellikler: kalemin türü (konut, gömlek, otomobil…) ve o türün alanları; işletme kendi alanını da ekler
       let kindKey = st ? st.kind || null : null;
       const specs = st ? st.specs || [] : [];
       let specsOpen = false, guessed = false;
-      let service = !!(st && st.service) || isService(nameText);   // bir şeye yapılan iş (bakım, montaj): stok ve kiralık sorulmaz
       const specBox = el("div", { class: "svc-specs" });
       const specSay = el("div", { class: "say small" });
       const specBtn = el("button", { type: "button", class: "chip esc small", text: "+ Özellikler (oda, beden, model…)", onclick: () => {
@@ -5953,7 +5991,7 @@
         try {
           const r = await api("POST", `/v1/jobs/${encodeURIComponent(d.intent_id)}/booking/kind`, { name: nameText });
           specSay.replaceChildren();
-          if (r.service && !service) { service = true; stock.value = ""; rent.value = ""; sync(); }
+          if (r.service != null) { NATURES[nameText] = r.service; paintNature(); itemsChanged(); }
           if (r.kind) { IKINDS[r.kind.key] = r.kind; if (!kindKey) setKind(r.kind.key); }
           else specSay.append(say("Hazır alan bulamadım. Türünü seçebilir ya da kendi özelliğini ekleyebilirsin."));
         } catch (e) { specSay.replaceChildren(say(e.message, "err")); }
@@ -6031,7 +6069,7 @@
         if (!specsOpen) return;
         const info = kindOf(kindKey);
         // Hizmette ürün türleri (giyim, konut…) seçenek değildir; yalnız kendi türü ya da kendi özellikleri
-        const choices = service ? [] : [...KIND_CHOICES];
+        const choices = nature(nameText) ? [] : [...KIND_CHOICES];
         if (info && !choices.some((c) => c.key === info.key)) choices.unshift({ key: info.key, label: info.label });
         const sel = el("select", { "aria-label": nameText + " türü" }, [el("option", { value: "", text: "Türü yok: yalnız kendi özelliklerim" }),
           ...choices.map((c) => el("option", { value: c.key, text: c.label }))]);
@@ -6052,53 +6090,60 @@
         const vn = el("input", { type: "text", maxlength: 30, value: x.name, "aria-label": "Seçenek adı" });
         const vp = el("input", { type: "number", min: 0, max: 1000000, step: 10, inputmode: "numeric", placeholder: "Fiyat", "aria-label": "Seçenek fiyatı" });
         if (x.price_try != null) vp.value = String(x.price_try);
-        const vm = minSelect("Seçenek süresi", x.minutes, true);
-        vm.hidden = !hasBooking();
-        const vs = stockInput("Seçenek stoğu", x.stock);
-        vs.hidden = !hasOrder();
-        const upd = () => { x.name = vn.value.trim().replace(/\s+/g, " "); x.price_try = num(vp.value); x.minutes = vm.value ? Number(vm.value) : null;
-          x.stock = num(vs.value); sync(); };
-        vn.addEventListener("input", upd); vp.addEventListener("input", upd); vm.addEventListener("change", upd); vs.addEventListener("input", upd);
+        const upd = () => { x.name = vn.value.trim().replace(/\s+/g, " "); x.price_try = num(vp.value); sync(); };
+        vn.addEventListener("input", upd); vp.addEventListener("input", upd);
         vp.placeholder = "Fiyat TL";
-        return el("div", { class: "var-row" }, [el("span", { class: "unit", text: "↳" }), vn, vp, vm, vs,
+        return el("div", { class: "var-row" }, [el("span", { class: "unit", text: "↳" }), vn, vp,
           el("button", { type: "button", class: "chip esc", text: "×", "aria-label": "Seçeneği sil", onclick: () => { variants.splice(k, 1); paintVars(); sync(); } })]);
       }));
-      const addVar = el("button", { type: "button", class: "chip", text: "+ Seçenek (boy, renk, süre…)", onclick: () => {
+      const addVar = el("button", { type: "button", class: "chip", text: "+ Seçenek", onclick: () => {
         if (variants.length >= 10) return;
         variants.push({ name: "", price_try: null, minutes: null }); paintVars(); sync();
         const last = vars.querySelector(".var-row:last-child input"); if (last) last.focus();
       } });
+      // Kendi yazdığı kalemde tek dokunuş: hizmet mi, ürün mü? Stok, teslim ve kiralama yalnız üründe sorulur
+      const natureBox = el("div", { class: "chips svc-nature" });
+      const paintNature = () => {
+        const now = nature(nameText);
+        natureBox.replaceChildren(...[[true, P.role ? "Hizmet / konu" : "Hizmet"], [false, "Ürün"]].map(([val, label]) =>
+          el("button", { type: "button", class: "chip small" + (now === val ? " on" : ""), "aria-pressed": now === val ? "true" : "false", text: label, onclick: () => {
+            const x = chosen.get(nameText); if (!x) return;
+            x.service = val;
+            if (val) { x.stock = null; x.rent_units = null; for (const y of variants) y.stock = null; if (!x.minutes) x.minutes = startMin(nameText, defMin); }
+            else { x.minutes = null; for (const y of variants) y.minutes = null; }   // ürün randevusuz başlar; süresi istenirse saat adımında seçilir
+            minutes = x.minutes;
+            paintNature(); paintSpecs(); sync(); itemsChanged();
+          } })));
+      };
       const sync = () => {
-        if (cb.checked) chosen.set(nameText, { minutes: hasBooking() ? Number(dur.value) : null, unit: unit.value || null,
-          price_try: num(price.value), stock: num(stock.value), rent_units: num(rent.value) || null, variants, kind: kindKey, specs, service });
+        const old = chosen.get(nameText);
+        if (cb.checked) chosen.set(nameText, { minutes: old ? old.minutes : minutes, unit: unit.value || null,
+          price_try: num(price.value), stock: old ? old.stock : null, rent_units: old ? old.rent_units : null, variants, kind: kindKey, specs,
+          service: old ? old.service ?? null : null });
         else chosen.delete(nameText);
         row.classList.toggle("on", cb.checked);
-        dur.disabled = price.disabled = unit.disabled = addVar.disabled = !cb.checked;
-        dur.hidden = !hasBooking();
-        stockBox.hidden = service || !hasOrder() || !cb.checked || variants.length > 0;   // seçenekli kalemde stok seçenekte
-        rentBox.hidden = service || !hasRental() || !cb.checked;
+        price.disabled = unit.disabled = addVar.disabled = !cb.checked;
+        natureBox.hidden = !cb.checked || !custom.has(nameText);
         vars.hidden = addVar.hidden = !cb.checked || !priced;
         priceBox.hidden = !priced;
         showPrice.hidden = priced || !cb.checked;
         specBtn.hidden = !cb.checked || !!P.role;   // rol sayfasında konular: alan yok
-        specBtn.textContent = specsOpen ? "Özellikleri gizle" : (specs.some((y) => y.label && y.v && String(y.v).length) ? `Özellikler (${specs.length})` : service ? "+ Özellikler" : "+ Özellikler (oda, beden, model…)");
+        specBtn.textContent = specsOpen ? "Özellikleri gizle" : (specs.some((y) => y.label && y.v && String(y.v).length) ? `Özellikler (${specs.length})` : nature(nameText) ? "+ Özellikler" : "+ Özellikler (oda, beden, model…)");
         specBox.hidden = !cb.checked || !specsOpen || !!P.role;
       };
-      // Kiralama açıkken yeni işaretlenen şey 1 adetle başlar (boş kalırsa kiralanmaz; işletme değiştirir)
-      cb.addEventListener("change", () => { if (cb.checked && hasRental() && !service && !rent.value) rent.value = "1"; sync(); });
-      cb.addEventListener("change", () => { if (teamReady) paintTeam(); }); dur.addEventListener("change", sync); price.addEventListener("input", sync); unit.addEventListener("change", sync);
-      stock.addEventListener("input", sync); rent.addEventListener("input", sync);
+      cb.addEventListener("change", () => {
+        if (cb.checked) minutes = startMin(nameText, defMin);
+        sync(); paintNature(); itemsChanged(); typeFromItems();
+        if (teamReady) paintTeam();
+      });
+      price.addEventListener("input", sync); unit.addEventListener("change", sync);
       // Rol sayfasında konular çoğunlukla ücretsizdir: fiyat ve seçenek ancak istenirse açılır
       const priceBox = el("span", { class: "price" }, [price, el("span", { class: "unit", text: "TL" }), unit]);
-      const stockBox = el("label", { class: "stock-box" }, [el("span", { class: "unit", text: "Stok" }), stock,
-        el("span", { class: "muted small", text: "boşsa sınırsız" })]);
-      const rentBox = el("label", { class: "stock-box" }, [el("span", { class: "unit", text: "Kiralık" }), rent,
-        el("span", { class: "muted small", text: "adet; fiyat günlük" })]);
       let priced = !P.role || (st && (st.price_try != null || st.unit || (st.variants || []).length));
       const showPrice = el("button", { type: "button", class: "chip esc small", text: "+ Fiyat / seçenek", onclick: () => { priced = true; sync(); } });
-      const row = el("div", { class: "svc-row" }, [el("label", { class: "check svc-name" }, [cb, el("span", { text: nameText })]), dur,
-        priceBox, stockBox, rentBox, showPrice, vars, addVar, specBtn, specBox]);
-      paintVars(); paintSpecs(); sync();
+      const row = el("div", { class: "svc-row" }, [el("label", { class: "check svc-name" }, [cb, el("span", { text: nameText })]),
+        priceBox, natureBox, vars, el("div", { class: "chips svc-more" }, [showPrice, addVar, specBtn]), specBox]);
+      paintVars(); paintSpecs(); sync(); paintNature();
       // Elle eklenen kalem: türü adından bulunur ve özellikleri açılır (sayfanın türü alanlıysa o)
       if (st && st.guess && !P.role) { delete st.guess; specsOpen = true; if (kindOf(type)) setKind(type); else { paintSpecs(); sync(); guessKind(); } }
       return row;
@@ -6106,19 +6151,92 @@
     function paintServices(typeChanged) {
       if (typeChanged) for (const n of [...chosen.keys()]) if (!custom.has(n)) chosen.delete(n);
       const base = (cat[type] || {}).services || [];
-      list.replaceChildren(...base.map((c) => svcRow(c.name, c.minutes)), ...[...custom].map((n) => svcRow(n, (chosen.get(n) || {}).minutes || 30)));
+      // kendi yazdıkları üstte: tür bulununca gelen önerilerin altında kaybolmaz
+      list.replaceChildren(...[...custom].map((n) => svcRow(n, (chosen.get(n) || {}).minutes || 30)), ...base.filter((c) => !custom.has(c.name)).map((c) => svcRow(c.name, c.minutes)));
     }
+    // Tür hâlâ belli değilse sunduklarından bulunur (yazma bitince, tek soru)
+    const typeFromItems = () => { if (P.find_type && type === "diger" && chosen.size) typeSoon(); };
     const newName = el("input", { type: "text", maxlength: 40, placeholder: P.add_hint, "aria-label": P.add_hint });
     const add = el("button", { type: "button", class: "chip", text: "+ Ekle", onclick: () => {
       const n = newName.value.trim().replace(/\s+/g, " ");
       if (n.length < 2) return;
-      custom.add(n); chosen.set(n, { minutes: hasBooking() ? 30 : null, unit: null, price_try: null, rent_units: hasRental() ? 1 : null, variants: [],
-        kind: null, specs: [], guess: true }); newName.value = ""; paintServices(false); if (teamReady) paintTeam();
+      custom.add(n); chosen.set(n, { minutes: startMin(n), unit: null, price_try: null, stock: null, rent_units: null, variants: [],
+        kind: null, specs: [], service: null, guess: true }); newName.value = ""; paintServices(false);
+      const row = [...list.children][[...custom].indexOf(n)]; if (row) row.scrollIntoView({ block: "nearest" }); itemsChanged(); typeFromItems(); if (teamReady) paintTeam();
     } });
+    newName.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); add.click(); } });
     paintServices(false);
     SEC.offer = sec(P.offer_title, P.offer_help, [list, el("div", { class: "row add-svc" }, [newName, add])]);
 
-    // 4) Çalışma günleri ve saatleri
+    /* Kalemin süresi, stoğu ve kiralık adedi: yalnız o modül açıkken ve onun adımında. Seçenekli kalemde satır seçenektir. */
+    const lines = () => [...chosen.entries()].flatMap(([n, x]) => {
+      const vs = (x.variants || []).filter((y) => y.name);
+      return vs.length ? vs.map((y) => ({ name: n, label: `${n} · ${y.name}`, x, y })) : [{ name: n, label: n, x, y: null }];
+    });
+    const minOf = (l) => (l.y && l.y.minutes) || l.x.minutes || null;
+    const lineRow = (label, input, note) => el("label", { class: "row line-row" }, [el("span", { class: "line-n", text: label }), input,
+      note ? el("span", { class: "muted small", text: note }) : null].filter(Boolean));
+    // Konularda (rol ve kişi sayfası) süre tek sorudur; hizmetlerin süreleri farklıysa ya da istenirse kalem kalem
+    let durEach = false;
+    function sameDur() {
+      if (!P.role || durEach) return null;
+      const ms = [...new Set(lines().map(minOf))];
+      return ms.length === 1 && ms[0] ? ms[0] : null;
+    }
+    const setMin = (l, m) => {
+      if (l.y) { for (const y of l.x.variants) y.minutes = y.minutes || l.x.minutes || null; l.x.minutes = null; l.y.minutes = m; }
+      else l.x.minutes = m;
+    };
+    const durBox = el("div", { class: "line-list" });
+    function paintDur() {
+      const ls = lines(), one = sameDur();
+      if (!ls.length) return durBox.replaceChildren();
+      if (one) {
+        const pick = chips([...new Set([15, 30, 45, 60, 90, one])].sort((a, b) => a - b).map((m) => ({ id: String(m), label: m + " dk" })), false, String(one), null,
+          () => { const m = Number(pick.get()) || one; for (const l of lines()) { if (l.y) l.y.minutes = null; l.x.minutes = m; } });
+        durBox.replaceChildren(el("span", { class: "help", text: "Bir görüşme ne kadar sürsün?" }), pick.node,
+          ls.length > 1 ? el("button", { type: "button", class: "chip esc small", text: "Her biri için ayrı seç", onclick: () => { durEach = true; paintDur(); } }) : "");
+        return;
+      }
+      durBox.replaceChildren(el("span", { class: "help", text: "Her biri ne kadar sürer? Randevuyla verilmeyeni “randevusuz” bırak." }), ...ls.map((l) => {
+        const sel = el("select", { "aria-label": l.label + " süresi" }, [el("option", { value: "", text: "randevusuz" }),
+          ...MIN.map((m) => el("option", { value: String(m), text: m + " dk" }))]);
+        sel.value = minOf(l) ? String(minOf(l)) : "";
+        sel.addEventListener("change", () => setMin(l, sel.value ? Number(sel.value) : null));
+        return lineRow(l.label, sel);
+      }));
+    }
+    const stockBox = el("div", { class: "line-list" });
+    function paintStock() {
+      const ls = lines().filter((l) => nature(l.name) !== true || (l.y || l.x).stock != null);
+      stockBox.replaceChildren(...(ls.length ? [el("span", { class: "help", text: "Elinde kaç tane var? Boş bırakırsan sınırsız; onayladığın sipariş stoktan düşer." }),
+        ...ls.map((l) => {
+          const i = stockInput(l.label + " stoğu", (l.y || l.x).stock);
+          i.addEventListener("input", () => { (l.y || l.x).stock = num(i.value); });
+          return lineRow(l.label, i);
+        })] : []));
+    }
+    const rentBox = el("div", { class: "line-list" });
+    const rentable = () => [...chosen.entries()].filter(([n, x]) => nature(n) !== true || x.rent_units || goodsAsked);
+    function paintRent() {
+      rentBox.replaceChildren(...rentable().map(([n, x]) => {
+        const i = el("input", { type: "number", min: 0, max: 50, step: 1, inputmode: "numeric", placeholder: "Adet", "aria-label": n + " kiralık adedi" });
+        if (x.rent_units != null) i.value = String(x.rent_units);
+        i.addEventListener("input", () => { x.rent_units = num(i.value) || null; });
+        return lineRow(n, i, "adet");
+      }));
+    }
+    // Modül yeni açıldıysa makul başlangıç: her şey 1 adet kiralık, hizmetler 30 dk (işletme değiştirir)
+    function startValues() {
+      if (hasRental() && ![...chosen.values()].some((x) => x.rent_units)) for (const [, x] of rentable()) x.rent_units = 1;
+      if (hasBooking() && !lines().some(minOf)) {
+        const some = lines().filter((l) => nature(l.name) !== false);
+        for (const l of some.length ? some : lines()) l.x.minutes = 30;
+      }
+    }
+    SEC.rental = sec("Kiralık adetleri", "Kaç tanesi kiralık? Boş bıraktığın kiralanmaz. Yazdığın fiyat günlük sayılır.", [rentBox]);
+
+    // 4) Çalışma günleri ve saatleri; randevunun ayarları ve ekip aynı adımda, kapalı gelir
     const dayChips = chips(DAY_LABELS.map((l, i) => ({ id: String(i + 1), label: l })), true, (s.days || [1, 2, 3, 4, 5, 6]).map(String), null);
     const quick = (label, ds) => el("button", { type: "button", class: "chip esc", text: label, onclick: () => {
       dayChips.clear(); for (const b of dayChips.node.querySelectorAll("button")) if (ds.includes(DAY_LABELS.indexOf(b.textContent) + 1)) b.click();
@@ -6131,12 +6249,11 @@
     const breakRow = el("div", { class: "row" }, [b0, el("span", { class: "unit", text: "–" }), b1]);
     const syncBreak = () => { breakRow.hidden = !hasBreak.checked; };
     hasBreak.addEventListener("change", syncBreak); syncBreak();
-    const hoursSec = sec(P.hours_title, null, [
-      dayChips.node, el("div", { class: "chips" }, [quick("Hafta içi", [1, 2, 3, 4, 5]), quick("Pzt–Cmt", [1, 2, 3, 4, 5, 6]), quick("Her gün", [1, 2, 3, 4, 5, 6, 7])]),
+    const hoursKids = [
+      durBox, el("span", { class: "help", text: "Hangi günler, hangi saatler?" }), dayChips.node, el("div", { class: "chips" }, [quick("Hafta içi", [1, 2, 3, 4, 5]), quick("Pzt–Cmt", [1, 2, 3, 4, 5, 6]), quick("Her gün", [1, 2, 3, 4, 5, 6, 7])]),
       el("div", { class: "row" }, [el("span", { class: "unit", text: "Açılış" }), open, el("span", { class: "unit", text: "Kapanış" }), close]),
       el("label", { class: "check small" }, [hasBreak, document.createTextNode(" Öğle arası var")]), breakRow,
-    ]);
-    SEC.hours = hoursSec;
+    ];
 
     // 5) Randevu ayarları (yalnız randevu açıkken)
     const step = chips([15, 30, 60].map((m) => ({ id: String(m), label: m + " dk" })), false, String(s.step || 30), null);
@@ -6148,14 +6265,13 @@
     const horizon = chips([7, 14, 30, 60].map((n) => ({ id: String(n), label: n + " gün" })), false, String(s.horizon_days || 14), null);
     const notice = chips([{ id: "0", label: "Hemen" }, { id: "60", label: "1 saat önce" }, { id: "120", label: "2 saat önce" }, { id: "1440", label: "1 gün önce" }],
       false, String(s.min_notice ?? 60), null);
-    const bookingSec = sec("Randevu ayarları", null, [
+    const bookingSec = el("details", { class: "bk-more" }, [el("summary", { text: "Randevu ayarları" }),
       el("span", { class: "help", text: "Saatler kaç dakikada bir başlasın?" }), step.node,
       el("span", { class: "help", text: P.role ? "Aynı saatte kaç kişiyle görüşebilirsin?" : "Aynı saatte kaç müşteriye bakabilirsin? (çalışan / koltuk sayısı)" }),
       el("div", { class: "stepper" }, [capBtn("−", -1), capVal, capBtn("+", 1)]),
       el("span", { class: "help", text: "Kaç gün ilerisine randevu alınabilsin?" }), horizon.node,
       el("span", { class: "help", text: "En geç ne kadar önce randevu alınsın?" }), notice.node,
     ]);
-    SEC.booking = bookingSec;
 
     // 5b) Ekip ve kaynaklar (yalnız randevu açıkken): randevuda seçilebilir; her biri aynı saatte tek randevu
     const team = (s.resources || []).map((r) => ({ ...r, skills: [...(r.skills || [])], days: [...(r.days || [])] }));
@@ -6197,17 +6313,14 @@
       team.push({ name: "", title: null, skills: [], days: [] }); paintTeam();
       const last = teamList.querySelector(".team-row:last-child input"); if (last) last.focus();
     } });
-    const teamSec = sec("Ekip ve kaynaklar",
-      "Randevuda seçilebilsin: usta, uzman, saha, oda, araç… Her biri aynı saatte tek randevu alır. Eklemezsen yukarıdaki kapasite geçerli.",
-      [teamList, addTeam]);
-    SEC.team = teamSec;
+    // Kişinin kendi sayfasında ekip sorulmaz (daha önce eklediyse durur)
+    const teamSec = P.team === false && !team.length ? null : el("details", { class: "bk-more", open: team.length > 0 }, [el("summary", { text: "Ekip ve kaynaklar (isteğe bağlı)" }),
+      el("span", { class: "help", text: "Randevuda seçilebilsin: usta, uzman, saha, oda, araç… Her biri aynı saatte tek randevu alır. Eklemezsen randevu ayarlarındaki kişi sayısı geçerli." }),
+      teamList, addTeam]);
+    SEC.hours = sec(P.hours_title, null, [...hoursKids, bookingSec, teamSec].filter(Boolean));
     paintTeam();
     // Saatler yalnız randevu açıkken sorulur; mesaj/istek sayfasında çalışma saati gerekmez
-    function paintCaps() {
-      // Kiralama yeni açıldıysa seçili her şey 1 adetle başlar (işletme değiştirir)
-      if (hasRental() && ![...chosen.values()].some((x) => x.rent_units)) for (const x of chosen.values()) x.rent_units = 1;
-      paintServices(false); paintSuggest(); layout();
-    }
+    function paintCaps() { startValues(); paintSuggest(); layout(); }
 
     // 5c) Teslim şekli (yalnız sipariş açıkken): ücretini işletme yazar; adres platformda toplanmaz
     const KINDS = v.delivery_kinds || [{ kind: "pickup", label: "Gelip alma" }, { kind: "delivery", label: "Adrese teslim" }, { kind: "cargo", label: "Kargo" }];
@@ -6222,7 +6335,7 @@
       cb.addEventListener("change", sync); fee.addEventListener("input", sync); sync();
       return el("div", { class: "row dlv-row" }, [el("label", { class: "check" }, [cb, document.createTextNode(" " + k.label)]), fee]);
     });
-    const orderSec = sec("Sipariş ve teslim", "Stok yazdığın kalemde onayladığın sipariş stoktan düşer; boş bırakırsan sınırsız. Ödeme ve adresi müşteriyle sen konuşursun.", dlvRows);
+    const orderSec = sec("Sipariş ve teslim", "Ödeme ve adresi müşteriyle sen konuşursun.", [stockBox, el("span", { class: "help", text: "Nasıl teslim edersin?" }), ...dlvRows]);
     SEC.delivery = orderSec;
 
     // 6) Konum
@@ -6258,7 +6371,7 @@
     searchOk.addEventListener("change", seoShow);
     seoShow();
     const review = el("ul", { class: "bk-review small" });
-    SEC.publish = sec("Yayınla", "Sayfan böyle görünecek. Bir adımı değiştirmek için üstteki adıma dokun.", [review,
+    SEC.publish = sec("Yayınla", "Sayfan böyle görünecek. Değiştirmek istediğin satıra dokun.", [review,
       v.link_only ? null : el("label", { class: "check small" }, [searchOk,
         document.createTextNode(" Google ve diğer arama motorlarında görünsün. Telefonun ve açık adresin görünmez; istediğin zaman kapatırsın.")]),
       v.link_only ? null : seoBox,
@@ -6270,13 +6383,13 @@
     const collect = () => {
       const p = pf.get();
       return {
-        business_name: name.value.trim(), business_type: type, capabilities: capChips.get(),
+        business_name: name.value.trim(), business_type: type, capabilities: caps(),
         ...(intro.value.trim() ? { intro: intro.value.trim().replace(/\s+/g, " ") } : {}),
         services: [...chosen.entries()].map(([n, x]) => ({ name: n,
           ...(hasBooking() && x.minutes ? { minutes: x.minutes } : {}), ...(x.unit ? { unit: x.unit } : {}),
           ...(x.price_try != null ? { price_try: x.price_try } : {}),
           ...(hasOrder() && x.stock != null && !x.variants.filter((y) => y.name).length ? { stock: x.stock } : {}),
-          ...(hasRental() && x.rent_units ? { rent_units: x.rent_units } : {}),
+          ...(hasRental() && x.rent_units ? { rent_units: x.rent_units } : {}), ...(x.service != null ? { service: x.service } : {}),
           ...(x.kind ? { kind: x.kind } : {}),
           ...((x.specs || []).filter((y) => y.label && (Array.isArray(y.v) ? y.v.length : String(y.v ?? "").trim())).length
             ? { specs: x.specs.filter((y) => y.label && (Array.isArray(y.v) ? y.v.length : String(y.v ?? "").trim())).map((y) => ({ ...y })) } : {}),
@@ -6300,12 +6413,10 @@
     const CHECK = {
       page: (x) => (x.business_name.length < 2 ? "Sayfanın adını yaz." : null),
       caps: (x) => (!x.capabilities.length ? "Sayfada ne yapılabilsin? En az birini seç." : null),
-      offer: (x) => (!x.services.length ? "En az bir hizmet, ürün ya da konu seç."
-        : x.capabilities.includes("booking") && !x.services.some((y) => y.minutes || (y.variants || []).some((z) => z.minutes))
-          ? "Randevu için en az bir hizmetin süresini seç."
-          : x.capabilities.includes("rental") && !x.services.some((y) => y.rent_units)
-            ? "Kiralama açık: en az bir şeyin yanına kiralık adedini yaz ya da kiralamayı kapat." : null),
-      hours: (x) => (!x.days.length ? "En az bir gün seç." : x.close <= x.open ? "Kapanış saati açılıştan sonra olmalı." : null),
+      offer: (x) => (!x.services.length ? "En az bir hizmet, ürün ya da konu ekle." : null),
+      hours: (x) => (!x.services.some((y) => y.minutes || (y.variants || []).some((z) => z.minutes)) ? "Randevu için en az birinin süresini seç."
+        : !x.days.length ? "En az bir gün seç." : x.close <= x.open ? "Kapanış saati açılıştan sonra olmalı." : null),
+      rental: (x) => (!x.services.some((y) => y.rent_units) ? "En az birinin kiralık adedini yaz ya da kiralamayı kapat." : null),
       delivery: (x) => (!x.delivery.length ? "Sipariş için en az bir teslim şekli seç." : null),
       place: (x) => (!x.place.city || !x.place.district ? "İl ve ilçe seç." : null),
     };
@@ -6327,18 +6438,28 @@
     const draft = el("button", { type: "button", class: "btn", text: "Taslak olarak kaydet", onclick: () => save(false, draft) });
 
     /* Kısa kart adımları. Adımlar ve koşulları sunucudan (modül kaydı): ortak adımlar her zaman, modül adımı
-       (saatler, randevu, ekip, teslim) yalnız o yetenek açıkken. Yeni sayfa: adım adım ilerler. Yayındaki sayfa:
+       (saatler ve randevu, kiralık, teslim) yalnız o yetenek açıkken. Yeni sayfa: adım adım ilerler. Yayındaki sayfa:
        adımların tek satır özeti; yalnız değiştirilecek adım açılır. */
     const STEPS = (v.steps && v.steps.length ? v.steps : Object.keys(SEC).map((id) => ({ id, title: id, needs: [] })))
       .filter((st) => SEC[st.id]);
-    const visible = () => STEPS.filter((st) => !st.needs.length || st.needs.some((k) => capChips.get().includes(k)));
+    const visible = () => STEPS.filter((st) => !st.needs.length || st.needs.some((k) => caps().includes(k)));
     let cur = v.published ? null : (STEPS.find((st) => !st.done && st.id !== "publish") || STEPS[0]).id;
-    const rail = el("div", { class: "chips bk-rail", role: "tablist" });
+    const rail = el("div", { class: "bk-rail" });
     const body = el("div", { class: "bk-step" });
     const nav = el("div", { class: "actions" });
     const summaryOf = (st) => (st.summary ? st.summary : "");
     function go(id) { cur = id; layout(); const f = body.querySelector("input, select, button"); if (f && id !== "publish") try { f.focus({ preventScroll: true }); } catch (_) {} }
+    /* Neredeyim: "3/6 · Ne yapabilsin?" ve dokunulabilir ince çubuklar. Ad listesi yok; dar ekranda da taşmaz. */
+    function paintRail() {
+      if (!cur) return rail.replaceChildren();
+      const vis = visible(), i = Math.max(0, vis.findIndex((st) => st.id === cur));
+      rail.replaceChildren(el("div", { class: "bk-where small" }, [el("b", { text: `Adım ${i + 1} / ${vis.length}` }),
+        i + 1 < vis.length ? el("span", { class: "muted", text: "Sırada: " + vis[i + 1].title }) : null].filter(Boolean)),
+      el("div", { class: "bk-bars" }, vis.map((st, k) => el("button", { type: "button", class: "bk-bar" + (k < i ? " done" : k === i ? " on" : ""),
+        "aria-current": k === i ? "step" : "false", "aria-label": `${k + 1}. adım: ${st.title}`, title: st.title, onclick: () => go(st.id) }))));
+    }
     function layout() {
+      if (!ready) return;
       const vis = visible();
       if (cur && !vis.some((st) => st.id === cur)) cur = vis[0].id;
       for (const k of Object.keys(SEC)) SEC[k].hidden = k !== cur;
@@ -6351,12 +6472,12 @@
         nav.replaceChildren(); return;
       }
       const i = vis.findIndex((st) => st.id === cur);
-      rail.replaceChildren(...vis.map((st, k) => el("button", { type: "button", role: "tab", class: "chip" + (st.id === cur ? " on" : ""),
-        "aria-selected": st.id === cur ? "true" : "false", text: `${k + 1}. ${st.title}`, onclick: () => go(st.id) })));
+      paintRail();
+      if (cur === "hours") paintDur(); else if (cur === "delivery") paintStock(); else if (cur === "rental") paintRent();
       body.replaceChildren(SEC[cur]);
-      const on = rail.querySelector(".chip.on"); if (on) requestAnimationFrame(() => { rail.scrollLeft = on.offsetLeft - rail.offsetLeft - 8; });
       if (cur === "publish") review.replaceChildren(...vis.filter((st) => st.id !== "publish").map((st) => el("li", {}, [
-        el("b", { text: st.title + ": " }), document.createTextNode(liveSummary(st.id))])));
+        el("button", { type: "button", class: "rv-go", onclick: () => go(st.id) }, [el("b", { text: st.title }), el("span", { text: liveSummary(st.id) }),
+          el("span", { class: "linkish", text: "Değiştir" })])])));
       const back = i > 0 ? el("button", { type: "button", class: "btn", text: "Geri", onclick: () => go(vis[i - 1].id) }) : null;
       // Yayındaki sayfa: değişiklik önce taslağa gider; müşteri "Yayına al"a kadar bugünkü sayfayı görür
       const next = cur !== "publish" ? el("button", { type: "button", class: "btn primary", text: v.published ? "Taslağa ekle" : "İleri", onclick: () => {
@@ -6373,20 +6494,20 @@
     function liveSummary(id) {
       const x = collect();
       const lbl = (k) => (capOpts.find((o) => o.id === k) || {}).label || k;
-      if (id === "page") return [x.business_name || "ad yok", (cat[type] || {}).label].filter(Boolean).join(" · ");
+      if (id === "page") return [x.business_name || "ad yok", type !== "diger" && (cat[type] || {}).label].filter(Boolean).join(" · ");
       if (id === "caps") return x.capabilities.map(lbl).join(", ") || "seçilmedi";
       if (id === "offer") return x.services.map((y) => y.name + (y.price_try != null ? ` (${TL.format(y.price_try)} TL)` : "")).join(", ") || "yok";
-      if (id === "hours") return `${x.days.map((d) => DAY_LABELS[d - 1]).join(", ")} ${x.open}–${x.close}`;
-      if (id === "booking") return `${x.step} dk aralık · ${x.horizon_days} gün ileri`;
-      if (id === "team") return x.resources.map((r) => r.name).join(", ") || "eklenmedi";
+      if (id === "hours") return [`${x.days.map((d) => DAY_LABELS[d - 1]).join(", ")} ${x.open}–${x.close}`, x.resources.map((r) => r.name).join(", ")].filter(Boolean).join(" · ");
+      if (id === "rental") return x.services.filter((y) => y.rent_units).map((y) => `${y.name} (${y.rent_units})`).join(", ") || "yok";
       if (id === "delivery") return x.delivery.map((dl) => (KINDS.find((k) => k.kind === dl.kind) || {}).label || dl.kind).join(", ");
       if (id === "place") return [x.place.district, x.place.city].filter(Boolean).join(" / ") || "seçilmedi";
       return "";
     }
     form.append(rail, body, nav, msg);
-    paintSuggest(); paintTypes(); layout();
+    ready = true;
+    startValues(); paintSuggest(); paintTypes(); layout();
     // Yarım kalan kurulum: adı var ama türü ya da türünün hizmetleri yoksa yeniden bakılır
-    if (!v.published && s.business_name && !((cat[type] || {}).services || []).length) askTypes();
+    if (!v.published && (P.role ? type === "diger" && chosen.size : s.business_name) && !((cat[type] || {}).services || []).length) askTypes();
     form.collect = collect;   // taslak çubuğu ("Yayına al") ve önizleme formun o anki halini kullanır
     form.check = check;
     return form;

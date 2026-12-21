@@ -53,3 +53,41 @@ async def test_place_said_in_the_sentence_is_prefilled(client):  # noqa: F811
     card = (await cl.post("/v1/chat", json={"message": "Samsun İlkadım'da evimi boyatmak istiyorum"})).json()["card"]
     pre = card["prefill"]
     assert any(isinstance(x, dict) and x.get("area_id") == "Samsun" and x.get("district") == "İlkadım" for x in pre.values()), pre
+
+
+async def test_personal_page_finds_its_type_and_ends_live(client, monkeypatch):  # noqa: F811
+    from app.agent import booking
+
+    cl = await _guest(client)
+    jid = (await cl.post("/v1/roles/personal/page", json={})).json()["intent_id"]
+    d = (await cl.get(f"/v1/jobs/{jid}")).json()
+    eq = d["equation"]
+    assert eq["action"] == "Sayfa kurmak" and eq["role"] == "Kişisel" and eq["type"] is None
+    assert eq["outcomes"][0] == "Sayfan yayında" and "Vazgeçtim" in eq["outcomes"] and "result" not in eq
+    assert "İşletme" not in str(d["plan"]) + d["title"]
+    v = (await cl.get(f"/v1/jobs/{jid}/booking")).json()
+    assert v["profile"]["find_type"] and not v["profile"]["team"] and v["suggested"] == ["quote"]
+    assert v["setup"]["capabilities"] == ["quote"]
+
+    seen = []
+    real = booking.build_type
+
+    async def spy(conn, owner, intent, text, **kw):
+        seen.append(text)
+        return await real(conn, owner, intent, text, **kw)
+
+    monkeypatch.setattr(booking, "build_type", spy)
+    body = {"name": "Ayşe Yılmaz", "items": ["Kombi bakımı"]}
+    t = (await cl.post(f"/v1/jobs/{jid}/booking/types", json=body)).json()
+    assert t["pick"] == "isitma"
+    assert seen and all("Ayşe" not in x for x in seen)      # kisinin adi modele gitmez
+    assert (await cl.post(f"/v1/jobs/{jid}/booking/types", json={"name": "Ayşe Yılmaz"})).status_code == 422
+
+    setup = {**v["setup"], "business_name": "Ayşe Yılmaz", "business_type": "isitma",
+             "services": [{"name": "Kombi bakımı", "service": True}], "place": {"city": "Samsun", "district": "İlkadım"}}
+    r = await cl.post(f"/v1/jobs/{jid}/booking", json={"setup": setup, "publish": False})
+    assert r.status_code == 200, r.text
+    v = (await cl.get(f"/v1/jobs/{jid}/booking")).json()
+    assert v["setup"]["services"][0]["service"] is True and v["natures"] == {"Kombi bakımı": True}
+    assert v["setup"]["business_type"] == "isitma" and "isitma" in [x["key"] for x in v["catalog"]]
+    assert (await cl.get(f"/v1/jobs/{jid}")).json()["equation"]["type"]

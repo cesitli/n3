@@ -1,7 +1,7 @@
 """Isletme/rol sayfasinin kurulumu: tek buyuk form yerine kisa kart adimlari.
 
 Adimlar modul kaydindan gelir (app/modules: SETUP_STEPS + Module.setup). Ortak adimlar her sayfada; modul adimi
-(calisma saatleri, randevu ayarlari, ekip, teslim) yalniz o yetenek acikken gorunur. Her adimin tek satirlik
+(calisma saatleri ve randevu, kiralik adetleri, teslim) yalniz o yetenek acikken gorunur. Her adimin tek satirlik
 ozeti vardir: yayindaki sayfayi duzenlerken kullanici ozetleri gorur, yalniz degistirmek istedigi adimi acar.
 
 Bu dosya saf veridir (veritabani yok): booking.owner_view verir, tarayici adim kartlarini cizer.
@@ -31,7 +31,7 @@ def _titles(p: dict) -> dict[str, str]:
     return {
         "page": "Sayfa", "caps": f"{p.get('audience') or 'Müşterilerin'} ne yapabilsin?",
         "offer": p.get("offer_title") or "Sundukların", "hours": p.get("hours_title") or "Çalışma günleri ve saatleri",
-        "booking": "Randevu ayarları", "team": "Ekip ve kaynaklar", "delivery": "Sipariş ve teslim",
+        "rental": "Kiralık adetleri", "delivery": "Sipariş ve teslim",
         "place": "Konum", "publish": "Yayınla",
     }
 
@@ -54,17 +54,16 @@ def _summary(step: str, s: dict, p: dict, type_label: str | None, delivery_label
         return ((f"{len(names)}: {_names(names)}{extra}") if names else "Henüz yok", bool(names))
     if step == "hours":
         br = s.get("break") or None
-        t = f"{days_short(s.get('days') or [])} {s.get('open', '09:00')}–{s.get('close', '19:00')}"
-        return (t + (f" · ara {br['from']}–{br['to']}" if br else ""), bool(s.get("days")))
-    if step == "booking":
-        team = s.get("resources") or []
-        cap = "" if team else f" · aynı anda {s.get('capacity') or 1}"
-        txt = (f"{s.get('step') or 30} dk aralık · {s.get('horizon_days') or 14} gün ileri · "
-               f"{NOTICE.get(s.get('min_notice', 60), '')}{cap}")
-        return (txt, True)
-    if step == "team":
         team = [r.get("name", "") for r in (s.get("resources") or [])]
-        return ((f"{len(team)}: {_names(team)}") if team else "Ekip eklenmedi (isteğe bağlı)", True)
+        parts = [f"{days_short(s.get('days') or [])} {s.get('open', '09:00')}–{s.get('close', '19:00')}",
+                 f"ara {br['from']}–{br['to']}" if br else "",
+                 f"{s.get('step') or 30} dk aralık", f"{s.get('horizon_days') or 14} gün ileri",
+                 NOTICE.get(s.get("min_notice", 60), ""),
+                 f"ekip: {_names(team)}" if team else f"aynı anda {s.get('capacity') or 1}"]
+        return (" · ".join(x for x in parts if x), bool(s.get("days")))
+    if step == "rental":
+        rs = [f"{x.get('name', '')} ({x['rent_units']})" for x in svcs if x.get("rent_units")]
+        return (_names(rs) or "Henüz yok", bool(rs))
     if step == "delivery":
         ds = [delivery_labels.get(d.get("kind"), d.get("kind")) for d in (s.get("delivery") or [{"kind": "pickup"}])]
         return (_names(ds), True)

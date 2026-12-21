@@ -12,10 +12,12 @@ from app.screens.setup import days_short, setup_steps
 
 
 def test_steps_come_from_modules():
-    assert modules.step_needs() == {"hours": ["booking"], "booking": ["booking"], "team": ["booking"], "delivery": ["order"]}
-    assert modules.setup_steps(["quote"]) == ["page", "caps", "offer", "place", "publish"]
-    assert modules.setup_steps(["order", "quote"]) == ["page", "caps", "offer", "delivery", "place", "publish"]
-    assert "hours" in modules.setup_steps(["booking"])
+    assert modules.step_needs() == {"hours": ["booking"], "delivery": ["order"], "rental": ["rental"]}
+    assert modules.setup_steps(["quote"]) == ["page", "offer", "caps", "place", "publish"]
+    assert modules.setup_steps(["order", "quote"]) == ["page", "offer", "caps", "delivery", "place", "publish"]
+    assert "hours" in modules.setup_steps(["booking"]) and "rental" in modules.setup_steps(["rental"])
+    assert len(modules.setup_steps(["booking", "quote"])) == 6   # randevu ayarlari ve ekip saat adiminda
+    assert [o["id"] for o in modules.form_options(role=True) if o.get("goods")] == ["order", "rental"]
     assert modules.setup_steps(None) == list(modules.SETUP_STEPS)
 
 
@@ -40,8 +42,8 @@ def test_step_summaries_and_conditions():
     assert list(st) == list(modules.SETUP_STEPS)
     assert st["page"]["summary"] == "Selin Kuaför · Kuaför" and st["page"]["done"]
     assert st["offer"]["summary"] == "2: Saç kesimi, Fön · 1 fiyatlı"
-    assert st["hours"]["summary"] == "Pzt–Cmt 09:00–19:00 · ara 12:30–13:30" and st["hours"]["on"]
-    assert st["booking"]["summary"].endswith("aynı anda 2")
+    assert st["hours"]["summary"].startswith("Pzt–Cmt 09:00–19:00 · ara 12:30–13:30 · 30 dk aralık") and st["hours"]["on"]
+    assert st["hours"]["summary"].endswith("aynı anda 2")
     assert st["delivery"]["needs"] == ["order"] and not st["delivery"]["on"]
     assert st["place"]["summary"] == "Terme / Samsun"
     assert not st["publish"]["done"]

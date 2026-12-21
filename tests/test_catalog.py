@@ -72,7 +72,7 @@ def test_bad_rows_are_skipped_and_journeys_fall_back():
     catalog.set_current(catalog.build(rows, "db", fallback=catalog.load_seed()))
     assert by_key("bos") is None
     assert journey_for("rent").confirm_label.startswith("Bu bilgilerle kiralama")
-    assert kind_label("sell_asset") == "Satış" and kind_label("offer_booking") == "İşletme sayfası"
+    assert kind_label("sell_asset") == "Satış" and kind_label("offer_booking") == "Sayfa"
     assert kind_label("yok") == "Genel"
 
 
