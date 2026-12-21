@@ -3231,8 +3231,11 @@
     if (orv) parts.push(orv);
     const inq = interestsBox(v.inquiries || []);
     if (inq) parts.push(inq);
-    parts.push(bookingForm(d, v));
+    const form = bookingForm(d, v);
+    if (v.published) parts.unshift(draftBar(d, v, form));
+    parts.push(form);
     now.replaceChildren(...parts);
+    if (v.saved) pagePreview(d, v.setup);
     if (v.published) {
       const tc = await teamCard(d);
       if (d.intent_id !== current) return;
@@ -5265,7 +5268,7 @@
       place: (x) => (!x.place.city || !x.place.district ? "İl ve ilçe seç." : null),
     };
     const check = (x) => { for (const st of visible()) { const e = CHECK[st.id] && CHECK[st.id](x); if (e) return [st.id, e]; } return null; };
-    const save = async (publish, btn) => {
+    const save = async (publish, btn, asDraft) => {
       const x = collect();
       const bad = check(x);
       msg.replaceChildren();
@@ -5273,7 +5276,8 @@
       if (publish && v.terms_needed && !ok.checked) return msg.append(say("Yayınlamak için şartları onaylaman gerekiyor.", "err"));
       btn.disabled = true;
       try {
-        await api("POST", `/v1/jobs/${encodeURIComponent(d.intent_id)}/booking`, { setup: x, publish, accept_terms: publish && ok.checked });
+        await api("POST", `/v1/jobs/${encodeURIComponent(d.intent_id)}/booking`, { setup: x, publish,
+          accept_terms: publish && ok.checked, ...(asDraft ? { draft: true } : {}) });
         refresh();
       } catch (e) { btn.disabled = false; msg.append(say(e.message, "err")); }
     };
@@ -5312,11 +5316,12 @@
       if (cur === "publish") review.replaceChildren(...vis.filter((st) => st.id !== "publish").map((st) => el("li", {}, [
         el("b", { text: st.title + ": " }), document.createTextNode(liveSummary(st.id))])));
       const back = i > 0 ? el("button", { type: "button", class: "btn", text: "Geri", onclick: () => go(vis[i - 1].id) }) : null;
-      const next = cur !== "publish" ? el("button", { type: "button", class: "btn primary", text: v.published ? "Kaydet ve yayınla" : "İleri", onclick: () => {
+      // Yayındaki sayfa: değişiklik önce taslağa gider; müşteri "Yayına al"a kadar bugünkü sayfayı görür
+      const next = cur !== "publish" ? el("button", { type: "button", class: "btn primary", text: v.published ? "Taslağa ekle" : "İleri", onclick: () => {
         const e = CHECK[cur] && CHECK[cur](collect());
         msg.replaceChildren();
         if (e) return msg.append(say(e, "err"));
-        if (v.published) return save(true, next);
+        if (v.published) return save(false, next, true);
         go(vis[i + 1].id);
       } }) : null;
       const close = v.published ? el("button", { type: "button", class: "btn", text: "Vazgeç", onclick: () => { cur = null; msg.replaceChildren(); layout(); } }) : null;
@@ -5338,7 +5343,61 @@
     }
     form.append(rail, body, nav, msg);
     paintSuggest(); layout();
+    form.collect = collect;   // taslak çubuğu ("Yayına al") ve önizleme formun o anki halini kullanır
+    form.check = check;
     return form;
+  }
+
+  /* Yayındaki sayfanın taslağı: değişenler kalem kalem, Vazgeç ve Yayına al. Taslak yokken kısa bilgi. */
+  function draftBar(d, v, form) {
+    const ch = (v.draft && v.draft.changes) || [];
+    const msg = el("div", { class: "say" });
+    if (!v.draft) {
+      return el("div", { class: "draftbar idle" }, [el("span", { class: "db-dot", "aria-hidden": "true" }),
+        el("span", { class: "small", text: "Yayında. Değişikliklerin önce taslağa gider; sen yayına alana kadar müşterilerin bugünkü sayfayı görür." })]);
+    }
+    const id = encodeURIComponent(d.intent_id);
+    const drop = el("button", { type: "button", class: "btn", text: "Vazgeç", onclick: async () => {
+      drop.disabled = true;
+      try { await api("POST", `/v1/jobs/${id}/booking/discard`, {}); refresh(); }
+      catch (e) { drop.disabled = false; msg.replaceChildren(say(e.message, "err")); }
+    } });
+    const pub = el("button", { type: "button", class: "btn primary", text: "Yayına al", onclick: async () => {
+      const x = form.collect();
+      const bad = form.check(x);
+      if (bad) return msg.replaceChildren(say(bad[1], "err"));
+      pub.disabled = true;
+      try { await api("POST", `/v1/jobs/${id}/booking`, { setup: x, publish: true }); refresh(); }
+      catch (e) { pub.disabled = false; msg.replaceChildren(say(e.message, "err")); }
+    } });
+    const OPS = { "~": "değişti", "+": "yeni", "-": "kalkıyor" };
+    return el("section", { class: "draftbar", "aria-label": "Taslak" }, [
+      el("div", { class: "db-head" }, [
+        el("span", { class: "db-dot on", "aria-hidden": "true" }),
+        el("b", { text: `Taslak · ${ch.length} değişiklik` }),
+        el("span", { class: "db-act" }, [drop, pub])]),
+      ch.length ? el("ul", { class: "db-list" }, ch.map((c) => el("li", { class: "op-" + ({ "~": "ch", "+": "add", "-": "del" }[c.op] || "ch") }, [
+        el("span", { class: "db-op", "aria-hidden": "true", text: c.op === "-" ? "−" : c.op }),
+        el("b", { text: c.label }), el("span", { class: "muted", text: c.detail }),
+        el("span", { class: "sr", text: " (" + (OPS[c.op] || "değişti") + ")" })]))) : null,
+      el("p", { class: "muted small", text: "Yayına alana kadar müşterilerin eski hali görür. Fiyatları yalnız sen belirlersin." }),
+      msg,
+    ].filter(Boolean));
+  }
+
+  /* Müşterinin gördüğü sayfa (sağ panelde): kayıtlı hali (yayındaysa taslak dahil), yayındaki sayfayla aynı
+     bloklarla çizilir. Taslağa her eklemede yenilenir. Dokunulmaz (inert): önizlemeden istek gönderilmez. */
+  async function pagePreview(d, setup) {
+    let r;
+    try { r = await api("POST", `/v1/jobs/${encodeURIComponent(d.intent_id)}/booking/preview`, { setup }); }
+    catch (_) { return; }   // kurulum henüz eksik (ad, konum...): önizleme yok
+    if (d.intent_id !== current) return;
+    const x = r.listing, scr = x.screen || { head: [], blocks: [] };
+    const page = el("div", { class: "pvw-page", inert: "" }, [...renderBlocks(scr.head, { x, preview: true }), ...renderBlocks(scr.blocks, { x, preview: true })]);
+    const box = el("section", { class: "pvw" }, [
+      el("div", { class: "pvw-h" }, [el("span", { class: "pvw-k", text: "Müşterinin gördüğü" }),
+        el("span", { class: "muted small", text: r.published ? "taslak dahil" : "yayınlayınca" })]), page]);
+    boardShow("Önizleme", "Önizleme", [box]);
   }
 
   /* Eski yol: "randevu vereceğim" talep olarak açılmış. Tek dokunuşla randevu sayfasına çevrilir. */

@@ -422,7 +422,8 @@ async def equation(conn: AsyncConnection, r: dict, route: str) -> dict:
     from app.agent.outcomes import outcome_types
 
     cons = r["constraints"] or {}
-    t = catalog.get(cons.get("type"))
+    # isletme sayfasinda tur, sayfanin kendi turudur (kurulumdan)
+    t = catalog.get(cons.get("type") or (cons.get("booking") or cons.get("booking_draft") or {}).get("business_type"))
     known = route != "unknown"
     try:
         outs = [o["label"] for o in await outcome_types(conn, route if known else None) if o["label"]] if known else []

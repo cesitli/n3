@@ -311,3 +311,48 @@ async def test_directory_page_lists_only_consented_pages(client):  # noqa: F811
         # isletme sayfasindan dizine baglanti
         one = await bot.get(made[-1].removeprefix("https://test"))
         assert 'href="/samsun/atakum/kuafor"' in one.text
+
+
+async def test_live_page_edits_go_to_draft_until_published(client):  # noqa: F811
+    """Yayindaki sayfada degisiklik once taslaga yazilir: musteri yayina alinana kadar eski sayfayi gorur."""
+    cl = client
+    await _new_guest(cl)
+    jid = (await cl.post("/v1/chat", json={"message": "Kuaför salonum için randevu vereceğim"})).json()["intent_id"]
+    setup = {**SETUP, "business_name": "Taslak Kuaför"}
+    r = await cl.post(f"/v1/jobs/{jid}/booking", json={"setup": setup, "publish": True, "accept_terms": True})
+    assert r.status_code == 200, r.text
+    lid = r.json()["listing_id"]
+    assert (await cl.get(f"/v1/jobs/{jid}/booking")).json()["draft"] is None
+
+    edit = {**setup, "services": [{"name": "Saç kesimi", "minutes": 30, "price_try": 450}, {"name": "Fön", "minutes": 30},
+                                  {"name": "Boya", "minutes": 60, "price_try": 900}]}
+    r = await cl.post(f"/v1/jobs/{jid}/booking", json={"setup": edit, "draft": True})
+    assert r.status_code == 200, r.text
+    ch = r.json()["draft"]["changes"]
+    assert {"op": "~", "label": "Saç kesimi", "detail": "400 TL → 450 TL"} in ch
+    assert {"op": "+", "label": "Boya", "detail": "60 dk · 900 TL"} in ch
+    # canli sayfa degismedi; sahibin formu taslakla dolar
+    live = (await cl.get(f"/v1/listings/{lid}")).json()["listing"]["business"]["offerings"]
+    assert [(o["name"], o.get("price_try")) for o in live] == [("Saç kesimi", 400), ("Fön", None)]
+    v = (await cl.get(f"/v1/jobs/{jid}/booking")).json()
+    assert [s["name"] for s in v["setup"]["services"]] == ["Saç kesimi", "Fön", "Boya"] and len(v["draft"]["changes"]) == 2
+
+    # onizleme: formdaki hal, yayindaki yoldan kurulur; hicbir sey yazilmaz
+    r = await cl.post(f"/v1/jobs/{jid}/booking/preview", json={"setup": edit})
+    assert r.status_code == 200, r.text
+    x = r.json()["listing"]
+    assert x["preview"] is True and x["screen"]["blocks"]
+    assert [(o["name"], o.get("price_try")) for o in x["business"]["offerings"]][2] == ("Boya", 900)
+
+    # vazgec: taslak atilir
+    assert (await cl.post(f"/v1/jobs/{jid}/booking/discard", json={})).status_code == 200
+    v = (await cl.get(f"/v1/jobs/{jid}/booking")).json()
+    assert v["draft"] is None and len(v["setup"]["services"]) == 2
+
+    # yayina al: taslak canliya gecer, taslak kapanir
+    await cl.post(f"/v1/jobs/{jid}/booking", json={"setup": edit, "draft": True})
+    r = await cl.post(f"/v1/jobs/{jid}/booking", json={"setup": edit, "publish": True})
+    assert r.status_code == 200, r.text
+    live = (await cl.get(f"/v1/listings/{lid}")).json()["listing"]["business"]["offerings"]
+    assert [o["name"] for o in live] == ["Saç kesimi", "Fön", "Boya"]
+    assert (await cl.get(f"/v1/jobs/{jid}/booking")).json()["draft"] is None

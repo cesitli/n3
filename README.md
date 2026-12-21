@@ -100,6 +100,7 @@ Durum: şema PG18.7 + pgvector üzerinde 8/8 duman testi geçti. Dilim 1 API isk
 | `GET /v1/places` | Konum seçici: 81 il; `?city=Samsun` ile tüm ilçeler (işletme sayısıyla); `&district=İlkadım` ile mahalle/köyler |
 | `POST /v1/places/locate` | "Konumumu bul": `{"lat", "lon"}` → en yakın il/ilçe/mahalle. Koordinat saklanmaz. |
 | `GET/POST /v1/jobs/{id}/booking` | İşletmenin randevu sayfası: kurulum (hizmetler + süre/fiyat, günler, saatler, ara, kapasite, konum), `publish` + `accept_terms` ile yayın |
+| `POST /v1/jobs/{id}/booking` + `draft: true` · `/booking/discard` · `/booking/preview` | Yayındaki sayfada değişiklik önce taslağa yazılır (`constraints.booking_edit`); `GET .../booking` → `draft.changes` (canlıya göre değişenler, kalem kalem). `publish: true` taslağı canlıya geçirir, `discard` atar. `preview`: verilen kurulumdan müşterinin göreceği sayfa (yayındaki yoldan, hiçbir şey yazılmaz). Taslakta elle yazılmayan stok siparişlerle güncel kalır |
 | `POST /v1/jobs/{id}/booking/off` · `/convert` | Sayfayı yayından kaldırır · talep olarak açılmış "randevu vereceğim" işini randevu sayfasına çevirir |
 | `GET /v1/listings/{id}/slots?services=A\|B&day=` | Müsaitlik (oturumsuz): seçilen hizmetlerin süresine göre günler ve saatler; kim aldığı görünmez |
 | `POST /v1/listings/{id}/book` | Randevu isteği (`create_hold`, L2): ad + numara yalnız işletmeye; saat en çok 24 saat tutulur |
