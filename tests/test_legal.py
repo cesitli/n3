@@ -93,16 +93,24 @@ async def test_terms_follow_active_policy(cl, monkeypatch):
 
 
 async def test_placeholders_marked_and_escaped(cl, monkeypatch):
+    # Doldurulmamis deger isaretli, dis deger kacisli gorunur; bos istege bagli alan (KEP) satiri hic gorunmez
+    c = {**legal.company(), "unvan": "[ŞİRKET UNVANI]", "adres": "A <b>& B", "kep": ""}
+    monkeypatch.setattr(legal, "company", lambda: c)
     _stub(monkeypatch, ACTIVE, [])
     t = (await cl.get("/iletisim")).text
     assert '<mark class="ph">[ŞİRKET UNVANI]</mark>' in t
-    # Bos istege bagli alan (KEP) satiri hic gorunmez
-    assert ("KEP adresi" in t) == bool(legal.company()["kep"])
+    assert "A &lt;b&gt;&amp; B" in t
+    assert "KEP adresi" not in t
+    assert legal.missing() == ["unvan"]
 
 
-def test_missing_lists_placeholders():
-    m = legal.missing()
-    assert all(k in legal.REQUIRED for k in m)
+@pytest.mark.parametrize("slug", list(legal.PAGES))
+async def test_company_file_is_filled(cl, monkeypatch, slug):
+    """Depodaki sirket.json tam: hicbir sayfada yer tutucu kalmaz."""
+    _stub(monkeypatch, ACTIVE, [])
+    assert legal.missing() == []
+    t = (await cl.get(f"/{slug}")).text
+    assert 'class="ph"' not in t and legal.company()["yururluk"] in t
 
 
 async def test_footer_on_home_and_links_resolve(cl, monkeypatch):

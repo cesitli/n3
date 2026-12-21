@@ -1,16 +1,16 @@
 {
   "_not": "Site sahibinin resmi bilgileri. Yasal sayfalar (mesafeli satis, on bilgilendirme, iade, gizlilik/KVKK, iletisim) ve alt bilgi buradan okur. Koseli parantezli degerler doldurulmamis yer tutucudur; sayfada oldugu gibi gorunur. Bos birakilan istege bagli alan (kep, ticaret_sicil_no) sayfada hic gosterilmez.",
   "marka": "Çeşitli İlanlar",
-  "unvan": "[ŞİRKET UNVANI]",
-  "adres": "[AÇIK ADRES: mahalle, cadde/sokak, no, ilçe/il]",
-  "il": "[İL]",
-  "telefon": "[TELEFON]",
-  "eposta": "[E-POSTA]",
-  "kvkk_eposta": "[KVKK BAŞVURU E-POSTASI]",
-  "vergi_dairesi": "[VERGİ DAİRESİ]",
-  "vergi_no": "[VERGİ NUMARASI]",
-  "mersis_no": "[MERSİS NUMARASI]",
-  "ticaret_sicil_no": "",
-  "kep": "",
-  "yururluk": "[YÜRÜRLÜK TARİHİ, ör. 22.12.2026]"
+  "unvan": "İG ÇEŞİTLİ AJANS BİLGİ TEKNOLOJİLERİ EĞİTİM VE DANIŞMANLIK HİZMETLERİ TİCARET LİMİTED ŞİRKETİ",
+  "adres": "19 MAYIS MAH. HÜRRİYET SK. AYAZOĞLU IŞHANI Kapı No:1 Daire No:1 İLKADIM/SAMSUN",
+  "il": "SAMSUN",
+  "telefon": "0362 4355655",
+  "eposta": "ibrahimgunal@cesitli.com.tr",
+  "kvkk_eposta": "ilan@cesitliilanlar.com",
+  "vergi_dairesi": "19 MAYIS",
+  "vergi_no": "4701442368",
+  "mersis_no": "0470144236800001",
+  "ticaret_sicil_no": "36352",
+  "kep": "igcesitlidan@hs01.kep.tr",
+  "yururluk": "22.12.2026"
 }
