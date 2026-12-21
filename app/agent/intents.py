@@ -15,12 +15,13 @@ from uuid import UUID, uuid4
 
 from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from app import actions, modules, signals
 from app.agent import options, prompts
 from app.agent import chitchat
-from app.agent.journeys import CHAT_ONLY, OFFER_BOOKING, is_local, journey_for, kinds, routes
+from app.agent import actionbuild
+from app.agent.journeys import CHAT_ONLY, NEW_ACTION, OFFER_BOOKING, is_local, journey_for, kinds, routes
 from app.agent.local_cards import LOCAL_REPLY, local_draft
 from app.agent.memory import place_from, recall
 from app.agent.roles import model_safe_role_labels, resolve_role
@@ -85,6 +86,8 @@ def is_greeting(text: str) -> bool:
 MAX_ROUNDS = 4  # Sozlesmeler 1.5: bir niyette en cok 4 tur
 FALLBACK_REPLY = "Tam anlayamadım, birkaç seçenekle ilerleyelim."
 DONE_REPLY = "Teşekkürler, gereken bilgileri topladık. Bir göz atın:"
+NEW_ACTION_WAIT_REPLY = ("Bu işlemi platforma eklenmek üzere kaydettim; para ya da hukukla ilgili olduğu için önce "
+                         "bir yönetici bakacak. Şimdilik aşağıdakilerden biriyle ilerleyebiliriz.")
 UNROUTED_REPLY = ("Bunu yürütebileceğim işlerden birine bağlayamadım. Aşağıdakilerden biri mi? "
                   "Hiçbiri değilse bu işi kapatabilirsin; burada yapamadığım bir şey için kimseye teklif göndermem.")
 PLACE_REPLY = "Son bir şey: iş nerede? İl ve ilçe yeter, açık adres sormam."
@@ -166,6 +169,18 @@ class TurnOut(BaseModel):
     vazgec: bool = False
     # Kullanici bir yerini gormek istiyor ("islerim", "hesabim"): girdideki "gidilecekler" anahtari
     git: Annotated[str, Field(max_length=40)] | None = None
+    # kind = new_action: sozlukte olmayan islemin tanimi (ad, akis, sorular, risk); cekirdek denetler (061)
+    yeni_islem: dict | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _nulls(cls, d):
+        """Model bos alani null yazabilir ("vazgec": null): varsayilani olan alanda null, alanin yoklugu sayilir.
+        Yoksa butun tur gecersiz olur ve kullanici modelin yerine yedek karti gorur."""
+        if isinstance(d, dict):
+            return {k: v for k, v in d.items() if v is not None or cls.model_fields.get(k) is None
+                    or cls.model_fields[k].default is None}
+        return d
 
     @field_validator("role", "object", "action", "need")
     @classmethod
@@ -177,7 +192,7 @@ class TurnOut(BaseModel):
     @classmethod
     def _kind(cls, v: str) -> str:
         allowed = kinds()
-        if v not in allowed:
+        if v not in allowed and not actions.is_proposed(v):   # onerilen islem: isin kendi turu (advance denetler)
             raise ValueError(f"kind su degerlerden biri olmali: {sorted(allowed)}")
         return v
 
@@ -427,6 +442,20 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
     kind = intent["kind"]
     goal = intent["goal_summary"]
 
+    if turn is not None and actions.is_proposed(turn.out.kind) and turn.out.kind != kind:
+        turn.out.kind = "unclear"   # onerilen islem yalniz o islemde olan iste kullanilir (061)
+    if turn is not None and turn.out.kind == NEW_ACTION:
+        # Sozlukte olmayan islem: model tanimladi, cekirdek denetler; bu is tanimla hemen yurur (actionbuild.py)
+        got = await actionbuild.need(conn, owner_id, intent_id, turn.out.yeni_islem,
+                                     sensitive=bool(c.get("sensitive_flag")))
+        turn.out.kind = got.key or "unclear"
+        if got.key is None:
+            turn.draft = None   # modelin karti yeni islemin sorusuydu; yol secimi cekirdek kartiyla
+            turn.out.reply = NEW_ACTION_WAIT_REPLY if got.waiting else UNROUTED_REPLY
+        else:
+            c["new_action"] = {"key": got.key, "status": got.status}
+    if kind == NEW_ACTION:
+        kind = "unknown"
     if turn is not None:
         if turn.out.kind not in ("unclear", OFFER_BOOKING) and turn.out.kind not in CHAT_ONLY:
             kind = turn.out.kind
@@ -489,7 +518,7 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
         reply = UNROUTED_REPLY
     elif go_confirm:
         j = journey_for(kind)
-        c["route"] = j.key
+        c["route"] = kind if actions.is_proposed(kind) else j.key   # onerilen islem: akisi islemin kendisinden
         card = core_cards.confirm_card(intent_id, "personal", _summary(answers), ttl, j)
         phase, state = "confirm", "awaiting_user"
         if turn is None or not turn.out.ready:

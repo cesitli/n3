@@ -154,6 +154,7 @@ WITH seed(key, attrs) AS (VALUES
   ('agreed_platform','{"label":"Platformdan biriyle anlaştım","state":"closed","matched":true,"on_platform":true,"order":20}'::jsonb),
   ('agreed_offline', '{"label":"Platform dışında hallettim","state":"closed","matched":true,"on_platform":false,"order":30}'::jsonb),
   ('plan_made',      '{"label":"Plan yapıldı","state":"closed","matched":false,"on_platform":true,"order":35}'::jsonb),
+  ('prepared',       '{"label":"Hazırlandı","state":"closed","matched":false,"on_platform":true,"order":36}'::jsonb),
   ('not_found',      '{"label":"Uygun kimse çıkmadı","state":"closed","matched":false,"on_platform":false,"order":40}'::jsonb),
   ('gave_up',        '{"label":"Vazgeçtim","state":"cancelled","matched":false,"on_platform":false,"order":90}'::jsonb)
 ), checked AS (

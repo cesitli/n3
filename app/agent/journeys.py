@@ -23,7 +23,9 @@ CHAT_ONLY = {"smalltalk"}
 # offer_booking: isletme sahibi randevu VERIR (arz). Talep yolu yoktur; cekirdek randevu sayfasi kurar (booking.py).
 OFFER_BOOKING = "offer_booking"
 # Yol olmayan kontrol turleri: model bunlari da secebilir.
-_CONTROL = CHAT_ONLY | {"unclear", OFFER_BOOKING, "manage"}
+# new_action: istek sozlukteki hicbir isleme uymuyor; model islemi kendisi tanimlar (061, actionbuild.py).
+NEW_ACTION = "new_action"
+_CONTROL = CHAT_ONLY | {"unclear", OFFER_BOOKING, "manage", NEW_ACTION}
 # Yolu olmayan isler icin sabit adlar; yollarin adlari katalogdadir (journey.label).
 _OTHER_LABELS = {OFFER_BOOKING: "İşletme sayfası", "unknown": "Genel"}
 
@@ -57,4 +59,5 @@ def kind_labels() -> dict[str, str]:
 
 
 def kind_label(kind: str | None) -> str:
-    return kind_labels().get(kind or "", _OTHER_LABELS["unknown"])
+    x = actions.get(kind) if kind not in routes() else None   # onerilen islem (061): sozlukteki adi
+    return kind_labels().get(kind or "") or (x.label if x else _OTHER_LABELS["unknown"])

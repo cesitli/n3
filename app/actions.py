@@ -14,7 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from psycopg import AsyncConnection, errors
@@ -25,10 +25,11 @@ SEED_PATH = Path(__file__).resolve().parent.parent / "db" / "seed" / "actions.js
 # Kodun bildigi sohbet akislari. Model yalniz bu akislardan birini kullanan islemi secebilir (talep yolu).
 #   quote: kisilerden teklif/yanit toplanir · listing: ilan yayinlanir
 #   plan:  kimlerle / ne zaman / nerede toplanir; onayla is sonucla kapanir (teklif ve ilan yok, 032)
-ROUTE_FLOWS = ("quote", "listing", "plan")
+#   record: islemin sorulariyla bilgi toplanir, ozet belge hazirlanir, is 'Hazirlandi' ile kapanir (061)
+ROUTE_FLOWS = ("quote", "listing", "plan", "record")
 FLOWS = (*ROUTE_FLOWS, "page_setup")
 # Yolu metni (catalog journey) olmayan yeni islem, akisinin varsayilan metnini kullanir.
-FLOW_JOURNEY = {"quote": "get_service", "listing": "create_listing", "plan": "plan_event"}
+FLOW_JOURNEY = {"quote": "get_service", "listing": "create_listing", "plan": "plan_event", "record": "record"}
 DEFAULT_COUNTERPART = "kişilerden"
 
 
@@ -84,6 +85,9 @@ def make(key: str, a: dict) -> Action | None:
 class ActionSet:
     items: dict[str, Action]
     source: str                      # seed | db
+    # Onerilen (henuz acilmamis) islemler (061): yol listesine, model istemine ve "Ne yapalim?"a girmez;
+    # yalniz isi zaten bu islemde olanlar (oneren kullanici) kullanir.
+    proposed: dict[str, Action] = field(default_factory=dict)
 
     def ordered(self) -> list[Action]:
         return sorted(self.items.values(), key=lambda x: (x.order, x.key))
@@ -122,7 +126,20 @@ def set_current(s: ActionSet | None) -> None:
 
 
 def get(kind: str | None) -> Action | None:
-    return _current.items.get(kind or "")
+    return _current.items.get(kind or "") or _current.proposed.get(kind or "")
+
+
+def is_proposed(kind: str | None) -> bool:
+    """Onerilmis ama herkese acilmamis islem (061)."""
+    return bool(kind) and kind not in _current.items and kind in _current.proposed
+
+
+def adopt(key: str, attrs: dict) -> Action | None:
+    """Bu islemde onaylanan oneri bellege alinir (bir sonraki yenilemeye kadar; yenileme veritabanindan okur)."""
+    x = make(key, attrs)
+    if x is not None and key not in _current.items:
+        _current.proposed[key] = x
+    return x
 
 
 def routes() -> tuple[str, ...]:
@@ -153,6 +170,16 @@ def is_listing(kind: str | None) -> bool:
 def is_plan(kind: str | None) -> bool:
     """Planlama akisi: teklif istenmez, ilan acilmaz; sorular islemin adimlarindan gelir."""
     return flow(kind) == "plan"
+
+
+def is_record(kind: str | None) -> bool:
+    """Belge akisi (061): bilgiler toplanir, onayla ozet belge hazirlanir ve is kapanir; karsi taraf yok."""
+    return flow(kind) == "record"
+
+
+def solo(kind: str | None) -> bool:
+    """Karsi tarafsiz akis (plan, belge): teklif ve ilan adimi, eslesme gorunumu yok."""
+    return flow(kind) in ("plan", "record")
 
 
 def questions(kind: str | None) -> list[dict]:
@@ -238,6 +265,7 @@ async def refresh(conn: AsyncConnection) -> ActionSet:
         log.warning("islem sozlugu okunamadi, tohum kullaniliyor: %s", e)
         return _current
     s = build(rows, "db")
+    s.proposed.update(await _proposals(conn))
     if not any(x.route for x in s.items.values()):
         if rows:
             log.warning("veritabaninda etkin talep yolu yok; tohum kullaniliyor")
@@ -245,3 +273,14 @@ async def refresh(conn: AsyncConnection) -> ActionSet:
         return _current
     _current = s
     return _current
+
+
+async def _proposals(conn: AsyncConnection) -> dict[str, Action]:
+    """Onerilen islemlerin tanimi (061). Fonksiyon yoksa (061 kurulmamis) bos."""
+    try:
+        async with conn.transaction():
+            cur = await conn.execute("SELECT name, attributes FROM core.action_proposals()")
+            rows = [(r["name"], r["attributes"]) if isinstance(r, dict) else (r[0], r[1]) for r in await cur.fetchall()]
+    except (errors.UndefinedFunction, errors.InsufficientPrivilege):
+        return {}
+    return {k: x for k, a in rows if (x := make(k, a or {}))}

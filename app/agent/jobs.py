@@ -90,7 +90,7 @@ def undecided(kind: str | None) -> bool:
 
 def _route(kind: str | None) -> str:
     """Isin yolu: etkin bir talep yoluysa kendisi; degilse (eski/kontrol turu) yol metninin anahtari."""
-    return kind if kind and kind in routes() else journey_for(kind).key
+    return kind if kind and (kind in routes() or actions.is_proposed(kind)) else journey_for(kind).key
 
 
 def booking_plan(phase: str | None, pending: int) -> list[dict]:
@@ -152,7 +152,7 @@ def steps_plan(route: str, phase: str | None, answered: set[str], *, linked: boo
 def plan_steps(phase: str | None, links: int, quotes: int, route: str, *, listed: bool = False,
                interests: int = 0, answered: set[str] | None = None, linked: bool = False) -> list[dict]:
     """Vekilin plani. status: done | now | next. Tamamen cekirdek kurali."""
-    if actions.is_plan(route):
+    if actions.solo(route):
         return steps_plan(route, phase, answered or set(), linked=linked)
     if actions.is_listing(route):
         return listing_plan(phase, listed, interests, links, quotes)
@@ -220,6 +220,9 @@ def status_line(phase: str | None, links: int, quotes: int, *, route: str = "", 
         return {"collect": "Planı birlikte kuruyoruz.", "confirm": "Plan hazır. Bir bakıp onaylaman yeterli.",
                 "gathering": "Katılımcıların yanıtı bekleniyor; sonucu sen kesinleştirirsin."}.get(
             phase or "", "Plan üzerinde çalışıyorum.")
+    if actions.is_record(route):
+        return {"collect": "Bilgileri birlikte topluyoruz.", "confirm": "Belge hazır. Bir bakıp onaylaman yeterli."}.get(
+            phase or "", "Belge üzerinde çalışıyorum.")
     if actions.is_listing(route) and phase in ("pick_providers", "awaiting_quotes"):
         if interests:
             return f"{interests} kişi ilanınla ilgilendi."
@@ -358,7 +361,7 @@ def _summary_row(r: dict) -> dict:
             "role_key": r.get("role_name") or "personal",
             "matrix": cons.get("matrix") or {},
             "supply": actions.is_listing(_route(route)) if r["kind"] != "offer_booking" else False,
-            "planning": actions.is_plan(_route(route)) if r["kind"] != "offer_booking" else False,
+            "planning": actions.solo(_route(route)) if r["kind"] != "offer_booking" else False,
             "undecided": r["kind"] != "offer_booking" and undecided(route),
             "listed": bool(cons.get("listing_id")),
             "has_card": bool(cons.get("current_card_id")), "archived": bool(r.get("archived")),

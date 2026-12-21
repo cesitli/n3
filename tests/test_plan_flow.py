@@ -144,7 +144,7 @@ def test_multi_reply_mentions_reused_jobs():
 
 def test_migrations_know_plan_flow():
     m31 = (ROOT / "db/migrations/031_actions.sql").read_text(encoding="utf-8")
-    assert "NOT IN ('quote', 'listing', 'plan', 'page_setup')" in m31
+    assert "NOT IN ('quote', 'listing', 'plan', 'record', 'page_setup')" in m31
     assert "plan_made" in (ROOT / "db/migrations/030_outcomes.sql").read_text(encoding="utf-8")
     m32 = (ROOT / "db/migrations/032_plan_flow.sql").read_text(encoding="utf-8")
     assert "\\ir 030_outcomes.sql" in m32 and "\\ir 031_actions.sql" in m32
