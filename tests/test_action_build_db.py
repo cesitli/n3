@@ -79,6 +79,10 @@ async def test_unknown_action_is_built_and_closes_with_a_document(client):  # no
         r = await cl.post("/v1/cards/answer", json={"card_id": confirm["card_id"], "action": "confirm",
                                                     "answers": {"ok": {"value": True}}})
         assert r.status_code == 200, r.text
+        # belge parcalari (064): once taslak (duzenleyen, alici); bos birakilinca cevaplardan kesilir
+        assert r.json()["result"]["draft"]["parts"] == ["issuer", "recipient"]
+        r = await cl.post(f"/v1/jobs/{iid}/document", json={"save_issuer": False})
+        assert r.status_code == 200, r.text
         res = r.json()["result"]
         assert res["outcome"] == "prepared" and res["label"] == "Hazırlandı"
         assert any("Deniz Market" in f["value"] for f in res["doc"]["fields"])
