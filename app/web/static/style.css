@@ -1126,3 +1126,23 @@ dd.eq-sonuc { color: var(--t-sonuc); font-weight: 600; }
 .pvw-page { border: 1px solid var(--line2); border-radius: 14px; padding: 14px; background: var(--bg); display: flex; flex-direction: column;
   gap: 10px; max-height: 70vh; overflow: auto; }
 .pvw-page[inert] { user-select: none; }
+
+/* Stok ve depolar: kalem × yer tablosu, transfer formu */
+.stk-grid-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.stk-grid { border-collapse: collapse; width: 100%; font-size: 14px; }
+.stk-grid th, .stk-grid td { padding: 8px 10px; border-bottom: 1px solid var(--line2); text-align: right; white-space: nowrap; }
+.stk-grid thead th { font-weight: 600; vertical-align: bottom; }
+.stk-grid thead th span { display: block; }
+.stk-grid th[scope=row], .stk-grid thead th:first-child { text-align: left; font-weight: 500; }
+.stk-grid td.na { color: #B5B1A6; }
+.stk-grid td.low { color: var(--you); font-weight: 600; }
+.stk-grid td .inc { color: var(--run); font-weight: 500; font-size: 12.5px; }
+.stk-tr { display: flex; flex-direction: column; gap: 8px; }
+.stk-lines { display: flex; flex-direction: column; gap: 6px; }
+.stk-line { display: grid; grid-template-columns: 1fr auto 90px; gap: 10px; align-items: center; padding: 6px 10px;
+  border: 1px solid var(--line2); border-radius: 10px; background: var(--card); }
+.stk-line.off { opacity: .55; }
+.stk-line input { width: 90px; }
+.stk-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.stk-row input[type=text] { flex: 1 1 180px; }
+.stk-row input[type=number] { width: 130px; }

@@ -1925,6 +1925,67 @@ async def stock_move(body: stock.MoveIn, me: Me) -> dict:
         raise _flow_error(e) from e
 
 
+@router.post("/v1/stock/transfers")
+async def stock_transfer(body: stock.TransferIn, me: Me) -> dict:
+    """Yerler arasi transfer: kaynagin stogu hemen duser; hedef teslim alinca artar (060)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await stock.transfer(conn, me.owner_id, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/stock/depots")
+async def stock_depot_add(body: stock.DepotIn, me: Me) -> dict:
+    """Depo ekle: musteriye gorunmeyen stok yeri (060)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await stock.add_depot(conn, me.owner_id, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/stock/depots/{depot_id}/archive")
+async def stock_depot_archive(depot_id: UUID, me: Me) -> dict:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await stock.archive_depot(conn, me.owner_id, depot_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/stock/depots/{depot_id}/moves")
+async def stock_depot_move(depot_id: UUID, body: stock.DepotMoveIn, me: Me) -> dict:
+    """Depoda mal geldi, fire ya da sayim. Hareket yalniz eklenir."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await stock.depot_move(conn, me.owner_id, depot_id, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.put("/v1/stock/depots/{depot_id}/items")
+async def stock_depot_item(depot_id: UUID, body: stock.DepotItemIn, me: Me) -> dict:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await stock.set_depot_item(conn, me.owner_id, depot_id, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+class TransferCloseIn(_In):
+    receive: bool   # true: teslim alindi; false: geri al (mal kaynaga doner)
+
+
+@router.post("/v1/stock/transfers/{transfer_id}/close")
+async def stock_transfer_close(transfer_id: UUID, body: TransferCloseIn, me: Me) -> dict:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await stock.close_transfer(conn, me.owner_id, transfer_id, receive=body.receive)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
 @router.put("/v1/stock/items")
 async def stock_item(body: stock.ItemIn, me: Me) -> dict:
     """Kalem ayari: az kalan siniri ve tedarikcisi."""

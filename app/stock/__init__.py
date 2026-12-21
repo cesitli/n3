@@ -18,7 +18,10 @@ from app.cards.schema import _check_text
 from app.places.tr import fold
 
 KINDS = {"order": "Sipariş", "order_cancel": "Sipariş iptali", "restock": "Mal geldi", "waste": "Fire",
-         "count": "Sayım", "edit": "Sayfadan değişti"}
+         "count": "Sayım", "edit": "Sayfadan değişti", "transfer_out": "Transfer gönderildi",
+         "transfer_in": "Transfer teslim alındı", "transfer_back": "Transfer geri alındı"}
+# Transfer bir istir: yoldayken acik, iki sonuctan biriyle kapanir (060)
+TRANSFER_STATES = {"sent": "Yolda · teslim bekleniyor", "received": "Teslim alındı", "cancelled": "Geri alındı"}
 MOVE_KINDS = ("restock", "waste", "count")
 
 
@@ -36,6 +39,70 @@ class MoveIn(BaseModel):
 class ItemIn(BaseModel):
     """Kalem ayari: az kalan siniri (None: uyari yok) ve tedarikcisi."""
     listing_id: UUID | None = None
+    item: Annotated[str, Field(min_length=1, max_length=120)]
+    min_stock: Annotated[int | None, Field(ge=0, le=100_000)] = None
+    supplier_id: UUID | None = None
+    model_config = ConfigDict(extra="forbid")
+
+
+class TransferLine(BaseModel):
+    item: Annotated[str, Field(min_length=1, max_length=120)]
+    qty: Annotated[int, Field(ge=1, le=100_000)]
+    model_config = ConfigDict(extra="forbid")
+
+
+class TransferIn(BaseModel):
+    """Yerler arasi transfer: kaynak ve hedef yer (sayfa: merkez, sube; depo), kalemler ve adetleri."""
+    from_place: UUID
+    from_depot: bool = False
+    to_place: UUID
+    to_depot: bool = False
+    items: Annotated[list[TransferLine], Field(min_length=1, max_length=30)]
+    note: Annotated[str | None, Field(max_length=200)] = None
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    @field_validator("note")
+    @classmethod
+    def _note(cls, v: str | None) -> str | None:
+        v = " ".join((v or "").split()) or None
+        if v:
+            _check_text(v)
+        return v
+
+
+class DepotIn(BaseModel):
+    """Depo: musteriye gorunmeyen stok yeri (ana depo, arka oda, arac)."""
+    name: Annotated[str, Field(min_length=1, max_length=60)]
+    note: Annotated[str | None, Field(max_length=200)] = None
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    @field_validator("name", "note")
+    @classmethod
+    def _text(cls, v: str | None) -> str | None:
+        v = " ".join((v or "").split()) or None
+        if v:
+            _check_text(v)
+        return v
+
+
+class DepotMoveIn(BaseModel):
+    """Depoda hareket: mal geldi, fire, sayim. Depoda kalem serbesttir (sayim ya da gelis yeni kalem acar)."""
+    item: Annotated[str, Field(min_length=1, max_length=120)]
+    kind: Literal["restock", "waste", "count"]
+    qty: Annotated[int, Field(ge=0, le=100_000)]
+    supplier_id: UUID | None = None
+    unit_cost_try: Annotated[int | None, Field(ge=0, le=10_000_000)] = None
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    @field_validator("item")
+    @classmethod
+    def _item(cls, v: str) -> str:
+        v = " ".join(v.split())
+        _check_text(v)
+        return v
+
+
+class DepotItemIn(BaseModel):
     item: Annotated[str, Field(min_length=1, max_length=120)]
     min_stock: Annotated[int | None, Field(ge=0, le=100_000)] = None
     supplier_id: UUID | None = None
@@ -68,6 +135,19 @@ class SupplierIn(BaseModel):
 
 def _err(e: Exception) -> FlowError:
     msg = str(getattr(getattr(e, "diag", None), "message_primary", "") or "")
+    item = msg.split(": ", 1)[1] if ": " in msg else None
+    if isinstance(e, errors.NoDataFound) and msg.startswith("kalem hedefte yok"):
+        return FlowError(f"“{item}” gideceği yerin sayfasında yok. Önce o sayfaya ekle.", 409)
+    if isinstance(e, errors.NoDataFound) and msg.startswith("transfer"):
+        return FlowError("Transfer bulunamadı.", 404)
+    if isinstance(e, errors.NoDataFound) and msg.startswith(("yer", "depo")):
+        return FlowError("Stok yeri bulunamadı.", 404)
+    if isinstance(e, errors.UniqueViolation):
+        return FlowError("Bu adla bir depon zaten var.", 409)
+    if isinstance(e, errors.ObjectNotInPrerequisiteState) and msg.startswith("transfer"):
+        return FlowError("Bu transfer zaten kapandı.", 409)
+    if isinstance(e, errors.ExclusionViolation) and item:
+        return FlowError(f"“{item}” için stok yetersiz.", 409)
     if isinstance(e, errors.NoDataFound):
         return FlowError({"kalem": "Bu kalem sayfanda yok.", "tedarikci": "Tedarikçi bulunamadı."}.get(msg.split(" ")[0], "Bulunamadı."), 404)
     if isinstance(e, errors.ExclusionViolation):
@@ -170,10 +250,145 @@ async def overview(conn: AsyncConnection, owner_id: UUID) -> dict:
             items.append(row)
         out["low"] += sum(1 for i in items if i["low"])
         out["pages"].append({"listing_id": str(p["id"]), "name": p["name"], "items": items,
+                             "low": sum(1 for i in items if i["low"]),
                              "moves": [{"item": m["item"], "kind": m["kind"], "kind_label": KINDS.get(m["kind"], m["kind"]),
                                         "delta": m["delta"], "stock_after": m["stock_after"], "at": m["created_at"].isoformat(),
                                         "supplier": m["supplier"], "unit_cost_try": m["unit_cost_try"]} for m in moves]})
+    # Depolar (060): musteriye gorunmeyen stok yerleri
+    out["depots"] = await depots(conn, owner_id, by_id)
+    out["low"] += sum(d["low"] for d in out["depots"])
+    # Yerler arasi transfer (060); yoldaki mal hedefte "yolda" diye gorunur
+    names = {p["listing_id"]: p["name"] for p in out["pages"]} | {d["id"]: d["name"] for d in out["depots"]}
+    out["transfers"] = await transfers(conn, owner_id, names)
+    out["in_transit"] = sum(1 for t in out["transfers"] if t["state"] == "sent")
+    coming: dict[tuple[str, str], int] = {}
+    for t in out["transfers"]:
+        if t["state"] == "sent":
+            for x in t["items"]:
+                coming[(t["to_place"], x["item"])] = coming.get((t["to_place"], x["item"]), 0) + int(x["qty"])
+    for p in out["pages"]:
+        for i in p["items"]:
+            i["incoming"] = coming.get((p["listing_id"], i["name"]), 0)
+    for d in out["depots"]:
+        for i in d["items"]:
+            i["incoming"] = coming.get((d["id"], i["name"]), 0)
     return out
+
+
+async def depots(conn: AsyncConnection, owner_id: UUID, sups: dict[str, dict] | None = None) -> list[dict]:
+    """Sahibin depolari: kalemler (stok, sinir, tedarikci, az kaldi) ve son hareketler."""
+    sups = sups or {}
+    try:
+        async with conn.transaction():
+            cur = await conn.execute("""SELECT id, name, note FROM core.stock_depots WHERE owner_id = %s AND NOT archived
+                                         ORDER BY created_at LIMIT 20""", (owner_id,))
+            rows = list(await cur.fetchall())
+            out = []
+            for d in rows:
+                cur = await conn.execute("""SELECT item, stock, min_stock, supplier_id FROM core.depot_stock
+                                             WHERE depot_id = %s ORDER BY item LIMIT 300""", (d["id"],))
+                items = []
+                for r in await cur.fetchall():
+                    sid = str(r["supplier_id"]) if r["supplier_id"] else None
+                    items.append({"name": r["item"], "stock": r["stock"], "available": r["stock"],
+                                  "min_stock": r["min_stock"], "supplier_id": sid,
+                                  "supplier": sups.get(sid, {}).get("name") if sid else None,
+                                  "low": low(r["stock"], None, r["min_stock"])})
+                cur = await conn.execute(
+                    """SELECT m.*, s.name AS supplier FROM core.stock_moves m
+                         LEFT JOIN core.suppliers s ON s.id = m.supplier_id
+                        WHERE m.depot_id = %s ORDER BY m.created_at DESC LIMIT 30""", (d["id"],))
+                moves = [{"item": m["item"], "kind": m["kind"], "kind_label": KINDS.get(m["kind"], m["kind"]),
+                          "delta": m["delta"], "stock_after": m["stock_after"], "at": m["created_at"].isoformat(),
+                          "supplier": m["supplier"], "unit_cost_try": m["unit_cost_try"]}
+                         for m in await cur.fetchall()]
+                out.append({"id": str(d["id"]), "name": d["name"], "note": d["note"], "items": items, "moves": moves,
+                            "low": sum(1 for i in items if i["low"])})
+            return out
+    except errors.UndefinedTable:   # 060 kurulmamis
+        return []
+
+
+async def add_depot(conn: AsyncConnection, owner_id: UUID, body: DepotIn) -> dict:
+    if len(await depots(conn, owner_id)) >= 20:
+        raise FlowError("En çok 20 depo.", 429)
+    pages = await _pages(conn, owner_id)   # depoya gelen malin gideri bu sayfanin defterine yazilir (023)
+    rows = await _call(conn, """INSERT INTO core.stock_depots (owner_id, name, note, book_listing)
+                                VALUES (%s, %s, %s, %s) RETURNING id""",
+                       (owner_id, body.name, body.note, pages[-1]["id"] if pages else None))
+    return {"ok": True, "id": str(rows[0]["id"])}
+
+
+async def archive_depot(conn: AsyncConnection, owner_id: UUID, depot_id: UUID) -> dict:
+    """Depo kapatilir (hareketleri kalir). Icinde mal ya da yolda transfer varsa kapanmaz."""
+    rows = await _call(conn, """SELECT (SELECT coalesce(sum(stock), 0) FROM core.depot_stock WHERE depot_id = d.id) AS left,
+                                       (SELECT count(*) FROM core.stock_transfers t WHERE t.owner_id = d.owner_id
+                                           AND t.state = 'sent' AND d.id IN (t.from_place, t.to_place)) AS moving
+                                  FROM core.stock_depots d WHERE d.id = %s AND d.owner_id = %s AND NOT d.archived""",
+                       (depot_id, owner_id))
+    if not rows:
+        raise FlowError("Depo bulunamadı.", 404)
+    if rows[0]["left"] or rows[0]["moving"]:
+        raise FlowError("Depoda mal ya da yolda transfer var. Önce başka yere gönder ya da sayımla sıfırla.", 409)
+    await _call(conn, "UPDATE core.stock_depots SET archived = true WHERE id = %s AND owner_id = %s", (depot_id, owner_id))
+    return {"ok": True}
+
+
+async def depot_move(conn: AsyncConnection, owner_id: UUID, depot_id: UUID, body: DepotMoveIn) -> dict:
+    if body.kind != "count" and body.qty == 0:
+        raise FlowError("Adet geçersiz.", 422)
+    rows = await _call(conn, "SELECT * FROM core.depot_move(%s, %s, %s, %s, %s, %s)",
+                       (depot_id, body.item, body.kind, body.qty, body.supplier_id,
+                        body.unit_cost_try if body.kind == "restock" else None))
+    return {"ok": True, "item": body.item, "stock": rows[0]["stock"]}
+
+
+async def set_depot_item(conn: AsyncConnection, owner_id: UUID, depot_id: UUID, body: DepotItemIn) -> dict:
+    rows = await _call(conn, """UPDATE core.depot_stock SET min_stock = %s, supplier_id = %s, updated_at = now()
+                                 WHERE depot_id = %s AND owner_id = %s AND item = %s RETURNING item""",
+                       (body.min_stock, body.supplier_id, depot_id, owner_id, body.item))
+    if not rows:
+        raise FlowError("Bu kalem depoda yok.", 404)
+    return {"ok": True}
+
+
+async def transfers(conn: AsyncConnection, owner_id: UUID, names: dict[str, str], limit: int = 20) -> list[dict]:
+    """Son transferler (once yoldakiler): nereden, nereye, kalemler, durum. names: yer kimligi -> ad."""
+    try:
+        async with conn.transaction():
+            cur = await conn.execute(
+                """SELECT * FROM core.stock_transfers WHERE owner_id = %s
+                    ORDER BY (state = 'sent') DESC, created_at DESC LIMIT %s""", (owner_id, limit))
+            rows = list(await cur.fetchall())
+    except errors.UndefinedTable:   # 060 kurulmamis
+        return []
+    return [{"id": str(t["id"]), "from_place": str(t["from_place"]), "from_depot": t["from_depot"],
+             "to_place": str(t["to_place"]), "to_depot": t["to_depot"],
+             "from": names.get(str(t["from_place"]), "Kapalı yer"), "to": names.get(str(t["to_place"]), "Kapalı yer"),
+             "items": t["items"], "state": t["state"], "state_label": TRANSFER_STATES[t["state"]], "note": t["note"],
+             "at": t["created_at"].isoformat(), "closed_at": t["closed_at"].isoformat() if t["closed_at"] else None}
+            for t in rows]
+
+
+async def transfer(conn: AsyncConnection, owner_id: UUID, body: TransferIn) -> dict:
+    """Gonder: kaynagin stogu hemen duser (mal yolda); hedef "teslim aldim" deyince artar."""
+    if body.from_place == body.to_place:
+        raise FlowError("Gönderen ve alan yer aynı olamaz.", 422)
+    if len({fold(x.item) for x in body.items}) != len(body.items):
+        raise FlowError("Aynı kalem iki kez yazılmış.", 422)
+    from psycopg.types.json import Jsonb
+
+    rows = await _call(conn, "SELECT core.stock_transfer_send(%s, %s, %s, %s, %s, %s) AS id",
+                       (body.from_place, body.from_depot, body.to_place, body.to_depot,
+                        Jsonb([x.model_dump() for x in body.items]), body.note))
+    return {"ok": True, "id": str(rows[0]["id"]), "state": "sent", "state_label": TRANSFER_STATES["sent"]}
+
+
+async def close_transfer(conn: AsyncConnection, owner_id: UUID, transfer_id: UUID, *, receive: bool) -> dict:
+    """Teslim al (hedefin stogu artar) ya da geri al (mal kaynaga doner). Transfer bir sonucla kapanir."""
+    rows = await _call(conn, "SELECT core.stock_transfer_close(%s, %s) AS state", (transfer_id, receive))
+    st = rows[0]["state"]
+    return {"ok": True, "state": st, "state_label": TRANSFER_STATES[st]}
 
 
 async def move(conn: AsyncConnection, owner_id: UUID, body: MoveIn) -> dict:
@@ -217,7 +432,7 @@ async def archive_supplier(conn: AsyncConnection, owner_id: UUID, supplier_id: U
 async def summary(conn: AsyncConnection, owner_id: UUID) -> dict:
     """Panel icin: stoklu kalem sayisi ve az kalanlar."""
     v = await overview(conn, owner_id)
-    items = [i for p in v["pages"] for i in p["items"]]
+    items = [i for p in v["pages"] + v.get("depots", []) for i in p["items"]]
     return {"tracked": sum(1 for i in items if i["stock"] is not None), "low": v["low"],
             "low_items": [i["name"] for i in items if i["low"]][:5]}
 

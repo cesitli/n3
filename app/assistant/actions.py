@@ -358,7 +358,7 @@ async def _stock_levels(conn, owner_id, pages, args) -> Outcome:
     if lows:
         head += " Az kalan: " + ", ".join(lows[:5]) + "."
     return Outcome(head, [{"type": "stock_levels", "id": "stock_levels", "title": f"{p['name']} · stok", "data": p["items"][:30]},
-                          {"type": "action", "id": "stock_open", "label": "Stok ve tedarik", "href": "/stok"}])
+                          {"type": "action", "id": "stock_open", "label": "Stok ve depolar", "href": "/stok"}])
 
 
 def _check_stock_move(pages, args) -> tuple[str, dict]:
