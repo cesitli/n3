@@ -88,6 +88,9 @@ def tools_of(p: dict) -> list[dict]:
                   "Mal geldi, fire, sayım, transfer; depolar ve tedarikçilerin") if p.get("stock") else None,
         "documents": ("Belgelerim", "/belgeler", f"{p['documents']['count']} belge",
                       "Kesilen belgeler; yazdır, bağlantıyla paylaş, iptal et") if p.get("documents") else None,
+        "promos": ("Kampanyalar", "/kampanyalar",
+                   f"{p['promos']['live']} kampanya yayında" if (p.get("promos") or {}).get("live") else "Yayında kampanya yok",
+                   "Sayfandaki fiyatlara süreli indirim; kaç sipariş getirdiğini gör") if p.get("promos") else None,
         "cashbook": ("Gelir-gider defteri", "/gelir-gider",
                      f"{p['cashbook']['month_label']}: net {p['cashbook']['net']}",
                      f"Gelir {p['cashbook']['income']} · gider {p['cashbook']['expense']}") if p.get("cashbook") else None,
@@ -98,6 +101,7 @@ def tools_of(p: dict) -> list[dict]:
         "hrm": (p.get("hrm") or {}).get("pending", 0),
         "stock": len((p.get("stock") or {}).get("low_items") or []) if (p.get("stock") or {}).get("low") else 0,
         "cashbook": (p.get("cashbook") or {}).get("pending", 0),
+        "promos": (p.get("promos") or {}).get("ending", 0),
     }
     return [{"id": k, "title": t, "href": h, "label": lb, "sub": sb, "badge": int(badge.get(k) or 0)}
             for k, v in tools.items() if v for (t, h, lb, sb) in (v,)]
@@ -250,6 +254,10 @@ def _business(x: dict, biz: dict, own: bool) -> Screen:
          **({"meta": "✓ " + seal} if seal else {})},
         *([{"type": "rating", "id": "rating", "avg": rv["avg"], "count": rv["count"]}] if rv.get("count") else []),
         *([{"type": "text", "id": "intro", "text": biz["intro"]}] if biz.get("intro") else []),
+        # Kampanya (063): isletmenin kendi indirimi; fiyatlar zaten kampanyali yazilir, liste fiyati yaninda
+        *([{"type": "notice", "id": "promo", "emphasis": "primary",
+            "text": "Kampanya · " + " | ".join(f"{p['title']}: {p['text']}, {p['until']} tarihine kadar"
+                                               for p in x["promos"][:3])}] if x.get("promos") else []),
         *([{"type": "offerings", "id": "offerings", "items": biz["offerings"]}] if biz.get("offerings") else []),
         {"type": "facts", "id": "facts", "rows": [r for r in (
             {"k": "Çalışma günleri", "v": biz.get("days_text")}, {"k": "Saatler", "v": _hours(biz)},

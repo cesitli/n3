@@ -369,6 +369,9 @@ async def listing_face(conn: AsyncConnection, n: dict, viewer: UUID | None = Non
 
     if (o := await public_order(conn, n["id"], a)) is not None:
         out["order"] = o
+    from app import promos
+
+    promos.annotate(out, await promos.live(conn, n["id"]))   # kampanya fiyati (063); liste fiyati yaninda
     if out.get("business") is not None:
         from app.agent.reviews import public as public_reviews
 
