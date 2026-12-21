@@ -19,6 +19,8 @@
     {"key": "randevularim", "label": "Randevularım", "words": ["randevularım", "randevum"], "source": "panel", "blocks": ["my_bookings"]},
     {"key": "siparislerim", "label": "Siparişlerim", "words": ["siparişlerim", "siparişim"], "source": "panel", "blocks": ["my_orders"]},
     {"key": "isletmeler", "label": "Çalıştığın işletmeler", "words": ["işletmelerim", "çalıştığım işletmeler", "ekibim"], "source": "panel", "blocks": ["workspaces"]},
+    {"key": "kredi", "label": "Kredim ve faturalarım", "words": ["faturalarım", "faturalar", "faturam", "kredim", "kredilerim", "kredi bakiyem", "bakiyem", "ödemelerim"],
+     "source": "page", "href": "/kredim"},
     {"key": "panel", "label": "Panelim", "words": ["panelim", "panel", "ayarlarım", "ayarlar"], "source": "page", "href": "/panelim"},
     {"key": "stok", "label": "Stok ve tedarik", "words": ["stok", "stoğum", "stoklarım", "tedarikçilerim"], "source": "page", "href": "/stok", "needs": "stock"},
     {"key": "musteriler", "label": "Müşteri defteri", "words": ["müşterilerim", "müşteri defteri", "müşteriler"], "source": "page", "href": "/musteriler", "needs": "crm"},
