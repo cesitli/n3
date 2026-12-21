@@ -343,6 +343,11 @@ async def _tool_parts(part: Callable[..., Awaitable[Any]], conn: AsyncConnection
 
     if wo := await part("workorders", lambda: _quiet(workorders.summary(conn, owner_id))):
         out["workorders"] = wo
+    # Belgeler (062): belge akisinda kesilmis belgesi olan herkes (kisi ya da isletme)
+    from app import documents
+
+    if dc := await part("documents", lambda: _quiet(documents.summary(conn, owner_id))):
+        out["documents"] = dc
     # Abonelik ve paket (025): yalniz tanimi ya da satisi olan isletmede; yenilemesi yaklasanlar uyari olur
     from app import packages
 

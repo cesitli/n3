@@ -15,7 +15,11 @@
 --     local, typed il + ilçe zorunlu mu; işe katalog türü bağlanır mı
 --     counterpart  karşı tarafın adı ("ustalardan"); plan cümlesinde kullanılır
 --     hint         modele giden tek satırlık tanım (flow quote/listing/plan ise zorunlu)
---     steps        [{id, primitive, dimension?, confirm?, label?}]
+--     steps        [{id, primitive, dimension?, confirm?, label?, measure?}]
+--                  measure (062, belge akisi): cevabin belgede kullanimi: text | money (tutar) | qty (adet) |
+--                  rate_add (eklenen oran, or. KDV) | rate_sub (dusulen oran, or. stopaj) | included (oranlar tutarin
+--                  icinde mi: evet/hayir) | date. Hesabi cekirdek yapar (core.doc_calc).
+--     doc          belge akisinda belgenin adi (062; or. 'Fatura', 'Dilekce')
 --                  primitive: hold (bir kaynağın kapasitesini tutar; dimension slot | day_range | quantity | usage)
 --                             advance (durum ilerler; confirm self | counterpart | both | none)
 --                             ledger (yalnız eklenen deftere yazar; bu adım varsa risk normal olamaz)
@@ -70,7 +74,7 @@ BEGIN
   END IF;
   SELECT string_agg(k, ', ') INTO v_bad FROM jsonb_object_keys(p_attrs) k
    WHERE k NOT IN ('label', 'side', 'entry', 'flow', 'local', 'typed', 'counterpart', 'hint', 'steps',
-                   'outcomes', 'requirements', 'actors', 'risk', 'order', 'after');
+                   'outcomes', 'requirements', 'actors', 'risk', 'order', 'after', 'doc');
   IF v_bad IS NOT NULL THEN
     RAISE EXCEPTION 'islem: bilinmeyen alan: %', v_bad USING ERRCODE = '22023';
   END IF;
@@ -87,6 +91,10 @@ BEGIN
     WHEN p_attrs ? 'hint' AND (jsonb_typeof(p_attrs -> 'hint') IS DISTINCT FROM 'string'
                               OR length(p_attrs ->> 'hint') > 300
                               OR (p_attrs ->> 'hint') ~ '[^[:alnum:] ,.;:/()''"!?+-]') THEN 'hint'
+    -- 062: belge akisinda belgenin adi (isim, or. 'Fatura'); kullanici belgenin basliginda gorur
+    WHEN p_attrs ? 'doc' AND (coalesce(v_flow, '') <> 'record' OR jsonb_typeof(p_attrs -> 'doc') IS DISTINCT FROM 'string'
+                              OR length(btrim(p_attrs ->> 'doc')) NOT BETWEEN 2 AND 40
+                              OR core.has_hidden_chars(p_attrs ->> 'doc')) THEN 'doc'
     WHEN p_attrs ? 'local' AND jsonb_typeof(p_attrs -> 'local') IS DISTINCT FROM 'boolean' THEN 'local'
     WHEN p_attrs ? 'typed' AND jsonb_typeof(p_attrs -> 'typed') IS DISTINCT FROM 'boolean' THEN 'typed'
     WHEN p_attrs ? 'counterpart' AND (jsonb_typeof(p_attrs -> 'counterpart') IS DISTINCT FROM 'string'
@@ -134,7 +142,10 @@ BEGIN
                   WHEN coalesce(v_s ->> 'primitive', '') NOT IN ('hold', 'advance', 'ledger') THEN 'primitive'
                   ELSE NULL END;
     IF v_bad IS NOT NULL
-       OR EXISTS (SELECT 1 FROM jsonb_object_keys(v_s) k WHERE k NOT IN ('id', 'primitive', 'dimension', 'confirm', 'label'))
+       OR EXISTS (SELECT 1 FROM jsonb_object_keys(v_s) k WHERE k NOT IN ('id', 'primitive', 'dimension', 'confirm', 'label', 'measure'))
+       -- 062: sorunun cevabi belgede nasil kullanilir (tutar, adet, oran ...); hesabi cekirdek yapar
+       OR (v_s ? 'measure' AND coalesce(v_s ->> 'measure', '') NOT IN
+           ('text', 'money', 'qty', 'rate_add', 'rate_sub', 'included', 'date'))
        OR coalesce(v_s ->> 'id', '') !~ '^[a-z][a-z0-9_]{1,29}$' OR (v_s ->> 'id') = ANY (v_ids)
        OR (v_s ? 'label' AND length(btrim(coalesce(v_s ->> 'label', ''))) NOT BETWEEN 1 AND 60) THEN
       RAISE EXCEPTION 'islem: adim gecersiz (%): %', p_key, v_s USING ERRCODE = '22023';
@@ -233,6 +244,16 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path = core, extensions, pg_catalog
 DECLARE
   v_st text;
 BEGIN
+  -- 062: olcusuz eski belge tanimi (062'den once onerilmis), yalniz onerenin kendisi kullaniyorsa ve henuz
+  -- herkese acilmadiysa yeni (olculu) oneriyle yenilenir; baskasinin destekledigi tanim degismez.
+  IF p_attrs ->> 'flow' = 'record' AND jsonb_path_exists(p_attrs, '$.steps[*].measure') THEN
+    PERFORM core.action_check(p_key, p_attrs);
+    UPDATE core.nodes n SET attributes = p_attrs
+     WHERE n.owner_id IS NULL AND n.kind = 'action' AND n.name = p_key AND n.status = 'proposed'
+       AND n.attributes ->> 'flow' = 'record' AND NOT jsonb_path_exists(n.attributes, '$.steps[*].measure')
+       AND NOT EXISTS (SELECT 1 FROM core.action_support s WHERE s.action_id = n.id AND s.owner_id <> core.current_owner())
+       AND EXISTS (SELECT 1 FROM core.action_support s WHERE s.action_id = n.id AND s.owner_id = core.current_owner());
+  END IF;
   v_st := core.action_propose(p_key, p_attrs);
   RETURN QUERY SELECT v_st, n.attributes FROM core.nodes n
                 WHERE n.owner_id IS NULL AND n.kind = 'action' AND n.name = p_key;

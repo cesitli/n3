@@ -1146,3 +1146,21 @@ dd.eq-sonuc { color: var(--t-sonuc); font-weight: 600; }
 .stk-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .stk-row input[type=text] { flex: 1 1 180px; }
 .stk-row input[type=number] { width: 130px; }
+
+/* Belge (062): kâğıt görünümü; yazdırırken yalnız belge basılır */
+.docsheet { background: var(--card, #fff); color: var(--ink, #111); border: 1px solid var(--line); border-radius: 12px;
+  padding: 18px 20px; display: flex; flex-direction: column; gap: 12px; margin: 10px 0; }
+.docsheet header { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap;
+  border-bottom: 2px solid var(--ink, #111); padding-bottom: 8px; }
+.docsheet h2 { margin: 0; font-size: 1.25rem; }
+.docsheet .summary li.sum { border-bottom: 0; font-weight: 600; }
+.docsheet .summary li.sum:last-child { border-top: 2px solid var(--ink, #111); padding-top: 6px; font-size: 1.05rem; }
+.docsheet.voided { opacity: .75; }
+.docsheet.voided header h2 { text-decoration: line-through; }
+.btn.danger { background: #b42318; border-color: #b42318; color: #fff; }
+@media print {
+  body * { visibility: hidden; }
+  .docsheet, .docsheet * { visibility: visible; }
+  .docsheet { position: absolute; left: 0; top: 0; width: 100%; border: 0; margin: 0; color: #000; background: #fff; }
+  .noprint { display: none !important; }
+}

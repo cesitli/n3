@@ -297,7 +297,12 @@ def _model_context(intent: dict | None, first: str, new_msg: str | None, *, duze
 def _model_steps(kind: str | None, first: bool) -> dict:
     """Islem sozlugundeki sorular: ilk turda tum yollar icin, sonra yalniz isin kendi turu icin."""
     keys = routes() if first else ((kind,) if kind else ())
-    return {k: [{"id": q["id"], "soru": q["label"]} for q in qs] for k in keys if (qs := actions.questions(k))}
+    return {k: [{"id": q["id"], "soru": q["label"], **({"tur": _TUR[q["measure"]]} if q.get("measure") in _TUR else {})}
+                for q in qs] for k in keys if (qs := actions.questions(k))}
+
+
+# Adimin olcusu modele "tur" olarak gider (belge akisi, 062): kart bileseni buna gore kurulur
+_TUR = {"money": "tutar", "qty": "adet", "rate_add": "oran", "rate_sub": "oran", "included": "dahil", "date": "tarih"}
 
 
 def _steps_draft(kind: str, answers: list[dict]) -> ModelCardDraft | None:
@@ -459,6 +464,8 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
             # Degilse modelin karti (cogu zaman "ne yapmak istiyorsun?") kalir: is netlesince model yeniden onerir
         else:
             c["new_action"] = {"key": got.key, "status": got.status}
+            if got.doc:   # belge akisi: belgenin adi ve hangi cevabin tutar / adet / oran oldugu (062)
+                c["doc_spec"] = got.doc
     if kind == NEW_ACTION:
         kind = "unknown"
     if turn is not None:
@@ -467,7 +474,7 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
         if turn.out.goal_summary.strip():
             goal = turn.out.goal_summary.strip()[:2000]
         c["facts"] = {**c.get("facts", {}), **turn.out.facts}
-    if kind not in routes() and kind != OFFER_BOOKING:
+    if kind not in routes() and kind != OFFER_BOOKING and not actions.is_proposed(kind):
         # Yol kartinda kullanicinin acikca sectigi yol (category = sozlukteki yol anahtari) isin turu olur;
         # model yokken de, model yolu bulamadiginda da (secim kullanicinindir, cekirdek dogrular)
         pick = next((a.get("raw") for a in reversed(answers) if a.get("id") == "category"), None)

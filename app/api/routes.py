@@ -30,6 +30,7 @@ from app import (
     workspace,
 )
 from app import attribution
+from app import documents
 from app import packages as pkgs
 from app import results
 from app.orgs import agent as org_agent
@@ -2329,6 +2330,63 @@ async def workorder_approve(token: Annotated[str, Path(max_length=64)], body: wo
     try:
         async with anon_tx() as conn:
             return await workorders.approve(conn, token, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+# --- Belgeler (062) -------------------------------------------------------------
+# Belge akisindaki islerin sonucu. Kesilen belge degismez; yalniz iptal edilir.
+class VoidIn(BaseModel):
+    reason: Annotated[str | None, Field(max_length=120)] = None
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
+@router.get("/v1/documents")
+async def documents_view(me: Me) -> dict:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await documents.overview(conn, me.owner_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+    except psycopg.errors.UndefinedTable:
+        return {"documents": []}
+
+
+@router.get("/v1/documents/{doc_id}")
+async def document_view(doc_id: UUID, me: Me) -> dict:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await documents.get(conn, doc_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/documents/{doc_id}/void")
+async def document_void(doc_id: UUID, body: VoidIn, me: Me) -> dict:
+    """Iptal: belge silinmez, 'iptal' olarak gorunur; geri alinamaz."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await documents.void(conn, doc_id, body.reason or None)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/documents/{doc_id}/link")
+async def document_link(doc_id: UUID, me: Me) -> dict:
+    """Yeni okuma baglantisi (eskisi gecersiz olur). Platform gondermez; sahibi paylasir."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await documents.relink(conn, doc_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.get("/v1/b/{token}")
+async def document_peek(token: Annotated[str, Path(max_length=64)]) -> dict:
+    """Baglantiyla okuma (oturumsuz). Sahibin kimligi donmez."""
+    try:
+        async with anon_tx() as conn:
+            return await documents.peek(conn, token)
     except FlowError as e:
         raise _flow_error(e) from e
 

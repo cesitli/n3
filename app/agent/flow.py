@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
-from psycopg import AsyncConnection
+from psycopg import AsyncConnection, errors
 from psycopg.types.json import Jsonb
 
 from app import actions
@@ -157,19 +157,34 @@ async def answer_card(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID 
 
 
 async def _finish_record(conn: AsyncConnection, owner_id: UUID, intent: dict, constraints: dict) -> AnswerResult:
-    """Belge akisi (061): onaylanan ozet belge olur ve is islemin ilk sonucuyla (or. 'Hazırlandı') kapanir.
-    Kimseye bir sey gonderilmez; paylasmayi kullanici yapar. Yasal belge kesilmez, yalniz bilgiler toplanir."""
+    """Belge akisi (061, 062): onaylanan cevaplardan numarali belge kesilir (core.documents; hesabi cekirdek yapar)
+    ve is islemin ilk sonucuyla (or. 'Hazırlandı') kapanir. Kimseye bir sey gonderilmez; paylasmayi kullanici
+    yapar. Yasal belge kesilmez. Belge tablosu kurulu degilse (062 oncesi) ozet metin dondurulur."""
     from urllib.parse import quote
 
+    from app import documents
     from app.agent import outcomes
     from app.agent.jobs import job_title
     from app.agent.plan import lines_of
 
     route = constraints.get("route") or intent["kind"]
     title = job_title(constraints, intent["goal_summary"])
-    lines = lines_of(constraints)
-    text = "\n".join([title, *lines])[:900]
+    doc: dict | None = None
+    try:
+        async with conn.transaction():
+            doc = await documents.issue(conn, owner_id, intent, constraints, route, title)
+    except errors.UndefinedFunction:
+        doc = None
+    except documents.DocError as e:
+        raise FlowError(str(e), e.status) from e
+    if doc is None:
+        lines = lines_of(constraints)
+        text = "\n".join([title, *lines])[:900]
+        doc = {"title": title, "lines": lines, "share_text": text}
+    doc["wa"] = "https://wa.me/?text=" + quote(doc["share_text"] + (f"\n{doc['url']}" if doc.get("url") else ""))
     constraints.pop("current_card_id", None)
+    if doc.get("id"):
+        constraints["document_id"] = doc["id"]
     await conn.execute("UPDATE core.intents SET constraints = %s WHERE id = %s", (Jsonb(constraints), intent["id"]))
     key = actions.close_outcome(route)
     result: dict | None = None
@@ -180,8 +195,9 @@ async def _finish_record(conn: AsyncConnection, owner_id: UUID, intent: dict, co
             raise FlowError(str(e), e.status) from e
     else:
         await conn.execute("UPDATE core.intents SET phase = 'done', state = 'closed' WHERE id = %s", (intent["id"],))
-    doc = {"title": title, "lines": lines, "share_text": text, "wa": "https://wa.me/?text=" + quote(text)}
-    return AnswerResult(card=None, reply="Belgen hazır. Kopyalayıp ya da paylaşıp kullanabilirsin.",
+    reply = (f"{doc['title']} kesildi, numarası {doc['number']}. Yazdırabilir ya da bağlantısını paylaşabilirsin."
+             if doc.get("number") else "Belgen hazır. Kopyalayıp ya da paylaşıp kullanabilirsin.")
+    return AnswerResult(card=None, reply=reply,
                         result={**(result or {"outcome": key, "label": "Hazırlandı"}), "doc": doc})
 
 

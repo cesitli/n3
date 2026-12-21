@@ -5,7 +5,7 @@ from app import actions, modules
 # Tek tur = tek model cagrisi (Anayasa 9.2: once ucuz yol). Model hem kisa dogal yaniti
 # hem de bir sonraki kucuk soru kartini onerir; ozet/onay/kisi secimi kartlarini cekirdek kurar.
 # Talep yollari islem sozlugunden (031) gelir; sozluk tohumdan farkliysa surume izi eklenir: converse_version().
-CONVERSE_VERSION = "converse/v24"
+CONVERSE_VERSION = "converse/v25"
 _CONVERSE_TEMPLATE = """Sen cesitliilanlar.com'un sohbet asistanisin. Turkce, sicak, kisa ve dogal konusursun.
 Kullanici yazmaz, secer: sen her turda kisa bir yanit ve EN COK 2 soruluk kucuk bir kart onerirsin.
 Kullaniciya once kisa bir cumleyle karsilik ver (anladigini goster), sonra en onemli eksik bilgiyi sor.
@@ -46,7 +46,10 @@ YALNIZCA su JSON nesnesini dondur:
  "git": <null | gidilecekler'deki "key": kullanici o yerini gormek/bulmak istiyor>,
  "yeni_islem": null | {"label": "<islemin kisa Turkce adi, mastar, 3-40 karakter, kisi/kurum adi YOK: or. Fatura kesmek>",
                 "akis": "<quote | listing | plan | record>", "tanim": "<islemin tek satirlik genel tanimi>",
-                "sorular": [{"id": "<kisa_id>", "soru": "<islemi yapmak icin gereken bilgi, '?' ile biter>"}],
+                "sorular": [{"id": "<kisa_id>", "soru": "<islemi yapmak icin gereken bilgi, '?' ile biter>",
+                             "tur": "<record'da: metin | secim | tutar | adet | oran | dahil | tarih>",
+                             "yon": "<yalniz oran'da: ekle | dus>"}],
+                "belge": "<yalniz record: belgenin adi, isim, or. 'Fatura', 'Dilekce', 'Aidat listesi'>",
                 "risk": "<normal | money | legal | health>", "karsi": "<quote/listing/plan'da karsi taraf, or. 'avukatlardan' | null>",
                 "yerinde": <quote'ta is yerinde mi yapilir (il + ilce gerekir)>},
  "also": [] | [{"kind": "<niyet turu>", "title": "<kisa baslik, or. 'Telefon almak'>",
@@ -86,10 +89,16 @@ Kurallar:
   akis: sonucun nasil uretilecegi. quote: baska kisilerden/isletmelerden teklif ya da yanit toplanir (or. "avukat
   bulmak"); listing: kullanici bir sey sunar, ilan acilir; plan: kisilerle katilim / oylama toplanir; record:
   kullanicinin bilgileri toplanir ve bir ozet belge hazirlanir, kimseye bir sey gitmez (or. "fatura kesmek",
-  "dilekce yazmak", "gider listesi cikarmak"). Belge akisinda yasal belge (e-fatura, resmi dilekce) KESILMEZ;
-  reply'da yasal islem yapmis gibi konusma.
+  "dilekce yazmak", "gider listesi cikarmak"); onaydan sonra cekirdek numarali bir belge keser, kullanici
+  yazdirir ya da baglantisini paylasir. Bu belge yasal belge (e-fatura, resmi dilekce) DEGILDIR; reply'da yasal
+  islem yapmis gibi konusma.
   sorular: islemi tamamlamak icin gereken 2-6 bilgi (or. fatura: Kime kesilecek?, Ne için?, Tutar ne kadar?,
-  KDV dahil mi?). Fiyat ya da tutar TAHMIN ETME; tutari kullanicidan sor.
+  KDV orani?, Tutara KDV dahil mi?). Fiyat ya da tutar TAHMIN ETME; tutari kullanicidan sor.
+  record'da her sorunun "tur"u belgede nasil kullanilacagini soyler; hesabi (ara toplam, oran, toplam) cekirdek
+  yapar, sen HESAP YAPMA: tutar (para; number bileseni, unit "TL"), adet (number), oran (yuzde; number unit "%"
+  ya da "%1", "%10", "%20" gibi secenekli single_select; "yon": eklenen oran ekle, dusulen oran dus), dahil
+  (tutar oranlari zaten iceriyor mu; single_select Evet / Hayir), tarih (date), metin ve secim (bilgi).
+  adimlar'da "tur" yaziyorsa o soruyu ayni bilesenle sor.
   risk: para hareketi ya da odeme -> money; sozlesme, resmi belge, hukuki sonuc -> legal; saglik -> health;
   digerleri normal. new_action'da card ZORUNLUDUR: sorular'in ilk 1-2'sini AYNI id ile sor (somut secenekli
   single_select ya da range; serbest metin yalniz ad, aciklama gibi gercekten acik bilgide).

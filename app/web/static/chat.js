@@ -379,6 +379,7 @@
     if (links.length) parts.push(`${links.length} bağlantı` + (links.some((x) => x.tone === "wait") ? ` · ${links.filter((x) => x.tone === "wait").length} bekliyor` : ""));
     if (n("listing")) parts.push("ilan yayında");
     if (n("interest")) parts.push(n("interest") + " ilgilenen");
+    if (n("document")) parts.push("belge kesildi");
     return parts.slice(0, 2).join(" · ") + (parts.length > 2 ? ` +${parts.length - 2}` : "");
   }
   async function fillMore(box, j) {
@@ -413,6 +414,10 @@
     if (listing) out.push(el("a", { class: "thumb", href: listing.href }, [
       el("span", { class: "th-h", text: "İlan" }), el("span", { class: "th-big", text: listing.title.replace(/^İlan · /, "") }),
       el("span", { class: "opill " + listing.tone, text: listing.status })]));
+    const doc = items.find((x) => x.kind === "document");
+    if (doc) out.push(el("a", { class: "thumb", href: doc.href }, [
+      el("span", { class: "th-h", text: "Belge" }), el("span", { class: "th-big", text: doc.title }),
+      doc.sub ? el("b", { text: doc.sub }) : null, el("span", { class: "opill " + doc.tone, text: doc.status })].filter(Boolean)));
     return out.length ? el("div", { class: "thumbs" }, out) : el("span");
   }
   /* "+N" rozeti: işin ürettikleri (teklif, bağlantı, ilan, ilgilenen). Dokununca simgeli liste açılır. */
@@ -421,6 +426,7 @@
     link: '<path d="M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1-1"/>',
     listing: '<path d="M4 10v4h3l6 4V6L7 10z"/><path d="M17 9a4 4 0 010 6"/>',
     interest: '<circle cx="12" cy="8" r="3.5"/><path d="M5 20a7 7 0 0114 0"/>',
+    document: '<path d="M6 3h9l3 3v15H6z"/><path d="M9 10h6M9 14h6M9 18h4"/>',
   };
   function outIcon(kind) {
     const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -728,6 +734,8 @@
     if (pk) { show("panel"); openPackagePublic(pk[1]); return; }
     const oy = /^\/oy\/([A-Za-z0-9_-]{20,64})$/.exec(location.pathname);
     if (oy) { show("panel"); openPollPublic(oy[1]); return; }
+    const bt = /^\/b\/([A-Za-z0-9_-]{20,64})$/.exec(location.pathname);
+    if (bt) { show("panel"); openDocumentPublic(bt[1]); return; }
     if (read(KEY_NOTICE) !== NOTICE_VERSION) return showNotice();
     loadRail();
     const m = /^\/is\/([0-9a-fA-F-]{36})$/.exec(location.pathname)
@@ -747,6 +755,8 @@
     else if (location.pathname === "/kredim") { show("panel"); openCredit(); }
     else if (location.pathname === "/is-emirleri") { show("panel"); openWorkOrders(); }
     else if (location.pathname === "/paketler") { show("panel"); openPackages(); }
+    else if (location.pathname === "/belgeler") { show("panel"); openDocuments(); }
+    else if ((cu = /^\/belgeler\/([0-9a-fA-F-]{36})$/.exec(location.pathname))) { show("panel"); openDocument(cu[1]); }
     else if ((cu = /^\/musteriler\/([0-9a-fA-F-]{36})$/.exec(location.pathname))) { show("panel"); openCustomer(cu[1]); }
     else if (location.pathname === "/panelim") { show("panel"); loadPanel(); }
     else openHome();
@@ -3225,6 +3235,7 @@
   function planDone(r) {
     const doc = !r.result.plan;
     const p = r.result.plan || r.result.doc;
+    if (doc && p.number) return docDone(r, p);
     const done = r.result.label || (doc ? "Hazırlandı" : "Plan yapıldı");
     const text = p.share_text || p.title;
     const copy = el("button", { type: "button", class: "btn", text: "Metni kopyala", onclick: async () => {
@@ -3248,6 +3259,119 @@
     boardShow(done, done, [el("div", { class: "card" }, [
       el("h3", { text: p.title }), el("p", { class: "sub", text: "İş kapandı. Kimseden teklif istenmedi, ilan açılmadı." })])]);
     loadRail();
+  }
+
+  /* ---------- Belge (062): belge akışındaki işin sonucu; numaralı, değişmez, yalnız iptal edilir ---------- */
+  // Belgenin kâğıdı: sahip, bağlantıyla bakan ve yazdırma aynı görünümü kullanır (hesabı çekirdek yaptı)
+  function docSheet(d) {
+    const rows = (xs) => el("ul", { class: "summary" }, xs.map((x) => el("li", { class: x.sum ? "sum" : "" }, [
+      el("span", { class: "k", text: x.label }), el("b", { class: "v", text: x.value })])));
+    const calc = (d.calc || []).map((c) => ({ label: c.label, value: c.amount || (c.qty != null ? String(c.qty).replace(".", ",") : ""), sum: !!c.sum }));
+    return el("article", { class: "docsheet" + (d.voided ? " voided" : "") }, [
+      el("header", {}, [el("h2", { text: d.title }), el("span", { class: "muted small", text: `No ${d.number} · ${d.date}` })]),
+      d.voided ? el("p", { class: "tag unverified", text: "İptal edildi" + (d.void_reason ? ": " + d.void_reason : "") }) : null,
+      (d.fields || []).length ? rows(d.fields) : null,
+      calc.length ? rows(calc) : null,
+      d.note ? el("p", { class: "muted small", text: d.note }) : null,
+    ].filter(Boolean));
+  }
+
+  // Paylaşma düğmeleri: bağlantı (varsa), WhatsApp, metni kopyala. Platform kimseye göndermez.
+  function docShare(d, url) {
+    const text = d.share_text + (url ? "\n" + url : "");
+    const copy = (label, value) => {
+      const b = el("button", { type: "button", class: "btn", text: label, onclick: async () => {
+        try { await navigator.clipboard.writeText(value); b.textContent = "Kopyalandı"; }
+        catch (_) { b.replaceWith(el("input", { type: "text", value, readonly: "readonly", "aria-label": label })); }
+      } });
+      return b;
+    };
+    return [el("a", { class: "btn wa", href: "https://wa.me/?text=" + encodeURIComponent(text), target: "_blank", rel: "noopener noreferrer", text: "WhatsApp'ta paylaş" }),
+      url ? copy("Bağlantıyı kopyala", url) : copy("Metni kopyala", text)];
+  }
+
+  function docDone(r, d) {
+    const done = r.result.label || "Hazırlandı";
+    liveSeq++;   // yolda olan canlı ekran (onaydan önceki özet) artık çizilmez
+    document.querySelectorAll("#thread .lv-inline").forEach((x) => x.remove());
+    $("add-form").hidden = true;
+    $("jb-live-t").textContent = done;
+    $("jb-live").className = "jb-live live";
+    $("now").replaceChildren(el("div", { class: "card" }, [
+      el("p", { class: "sub", text: r.reply || "Belgen kesildi." }),
+      docSheet(d),
+      el("div", { class: "actions noprint" }, [
+        el("a", { class: "btn primary", href: "/belgeler/" + encodeURIComponent(d.id), text: "Aç ve yazdır" }),
+        ...docShare(d, d.url),
+        el("a", { class: "btn", href: "/belgeler", text: "Belgelerim" }),
+      ]),
+    ]));
+    document.querySelectorAll("#thread .plancard").forEach((x) => x.remove());
+    boardShow(done, done, [el("div", { class: "card" }, [
+      el("h3", { text: `${d.title} · No ${d.number}` }), el("p", { class: "sub", text: "İş kapandı. Belge Belgelerim'de durur; kimseye bir şey gönderilmedi." })])]);
+    loadRail();
+  }
+
+  async function openDocuments() {
+    let v;
+    try { v = await api("GET", "/v1/documents"); }
+    catch (e) { $("panel").replaceChildren(el("div", { class: "card" }, [say(e.message, "err")])); return; }
+    const docs = v.documents || [];
+    const parts = [el("div", { class: "phead" }, [el("h1", { text: "Belgelerim" })]),
+      el("p", { class: "muted small", text: "Sohbette hazırladığın belgeler. Kesilen belge değişmez; yanlışsa iptal edip yenisini hazırlarsın. Bunlar resmî belge yerine geçmez." })];
+    if (!docs.length) parts.push(el("div", { class: "card" }, [el("p", { class: "small", text: "Henüz belgen yok. Sohbette \"fatura kesmek\", \"makbuz hazırlamak\" gibi yazman yeter." }), el("a", { class: "btn", href: "/", text: "Sohbete dön" })]));
+    else parts.push(section("Belgeler", docs.map((d) => el("a", { class: "lv", href: "/belgeler/" + encodeURIComponent(d.id) }, [
+      el("b", { text: `${d.title} · No ${d.number}` + (d.voided ? " · iptal" : "") }),
+      el("span", { class: "muted small", text: [d.date, d.total, (d.fields[0] || {}).value].filter(Boolean).join(" · ") })]))));
+    $("panel").replaceChildren(...parts);
+  }
+
+  async function openDocument(id) {
+    let d;
+    try { d = await api("GET", "/v1/documents/" + encodeURIComponent(id)); }
+    catch (e) { $("panel").replaceChildren(el("div", { class: "card" }, [say(e.message, "err")])); return; }
+    const share = el("div", { class: "actions" });
+    const msg = el("div");
+    const link = el("button", { type: "button", class: "btn", text: d.linked ? "Yeni paylaşım bağlantısı" : "Paylaşım bağlantısı al", onclick: async () => {
+      link.disabled = true; msg.replaceChildren();
+      try { const x = await api("POST", `/v1/documents/${encodeURIComponent(id)}/link`, {}); share.replaceChildren(...docShare(x, x.url));
+        msg.append(el("p", { class: "muted small", text: "Bağlantıyı sen paylaşırsın. Yeni bağlantı alırsan eskisi çalışmaz." })); }
+      catch (e) { link.disabled = false; msg.append(say(e.message, "err")); }
+    } });
+    // İptal iki adımlı: önce sorulur, sonra yapılır (geri alınamaz)
+    const voidBox = el("div", { class: "actions" });
+    const askVoid = () => {
+      const reason = el("input", { type: "text", maxlength: "120", placeholder: "Neden? (isteğe bağlı)", "aria-label": "İptal nedeni" });
+      const yes = el("button", { type: "button", class: "btn danger", text: "Evet, iptal et", onclick: async () => {
+        yes.disabled = true;
+        try { await api("POST", `/v1/documents/${encodeURIComponent(id)}/void`, { reason: reason.value.trim() || null }); openDocument(id); }
+        catch (e) { yes.disabled = false; msg.append(say(e.message, "err")); }
+      } });
+      voidBox.replaceChildren(el("span", { class: "small", text: "İptal geri alınmaz; belge silinmez, iptal olarak görünür." }), reason, yes,
+        el("button", { type: "button", class: "btn", text: "Vazgeç", onclick: () => voidBox.replaceChildren(voidBtn) }));
+    };
+    const voidBtn = el("button", { type: "button", class: "btn", text: "İptal et", onclick: askVoid });
+    if (!d.voided) voidBox.append(voidBtn);
+    $("panel").replaceChildren(
+      el("div", { class: "phead noprint" }, [el("h1", { text: d.title }), el("a", { class: "chip", href: "/belgeler", text: "Belgelerim" })]),
+      docSheet(d),
+      el("div", { class: "actions noprint" }, [
+        el("button", { type: "button", class: "btn primary", text: "Yazdır / PDF", onclick: () => window.print() }),
+        link, d.intent_id ? el("a", { class: "btn", href: "/is/" + encodeURIComponent(d.intent_id), text: "İşe git" }) : null].filter(Boolean)),
+      el("div", { class: "noprint" }, [share, voidBox, msg]));
+  }
+
+  // Bağlantıyla bakan (oturum gerekmez): yalnız belge ve yazdırma
+  async function openDocumentPublic(token) {
+    let d;
+    try {
+      const r = await fetch("/v1/b/" + encodeURIComponent(token), { credentials: "omit" });
+      d = await r.json().catch(() => null);
+      if (!r.ok) throw new Error((d && typeof d.detail === "string" && d.detail) || "Bir sorun oldu.");
+    } catch (e) { $("panel").replaceChildren(el("div", { class: "card" }, [say(e.message, "err")])); return; }
+    $("panel").replaceChildren(docSheet(d),
+      el("div", { class: "actions noprint" }, [el("button", { type: "button", class: "btn primary", text: "Yazdır / PDF", onclick: () => window.print() })]),
+      el("p", { class: "muted small noprint", text: "Bu belgeyi hazırlayan kişi paylaştı. Bilgileri o yazdı; platform doğrulamaz." }));
   }
 
   async function pickProviders(intentId, body) {

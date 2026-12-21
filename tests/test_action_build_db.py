@@ -48,6 +48,10 @@ async def test_unknown_action_is_built_and_closes_with_a_document(client):  # no
     from app import actions
     from app.llm import client as llm
 
+    with psycopg.connect(ADMIN, autocommit=True) as c:   # onceki calismalarin onerisi (baska sorularla) kalmasin
+        c.execute("""DELETE FROM core.nodes WHERE owner_id IS NULL AND kind = 'action' AND name = 'fatura_kesmek'
+                      AND status = 'proposed'""")
+    actions.current().proposed.pop("fatura_kesmek", None)
     prov = Scripted(FATURA)
     llm.set_provider(prov)
     try:
@@ -77,7 +81,8 @@ async def test_unknown_action_is_built_and_closes_with_a_document(client):  # no
         assert r.status_code == 200, r.text
         res = r.json()["result"]
         assert res["outcome"] == "prepared" and res["label"] == "Hazırlandı"
-        assert any("Deniz Market" in x for x in res["doc"]["lines"])
+        assert any("Deniz Market" in f["value"] for f in res["doc"]["fields"])
+        assert res["doc"]["number"] and res["doc"]["url"]
         with psycopg.connect(ADMIN) as c:
             st, flow = c.execute("""SELECT n.status, n.attributes ->> 'flow' FROM core.nodes n
                                      WHERE n.owner_id IS NULL AND n.kind = 'action' AND n.name = 'fatura_kesmek'""").fetchone()
