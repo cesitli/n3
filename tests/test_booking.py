@@ -132,7 +132,7 @@ def test_role_page_form_follows_role():
     assert d["capabilities"] == ["quote"] and d["services"] and d["services"][0]["name"] == "İmar ve ruhsat"
     types = page_types("meclis_uyesi", role=True)
     assert [t["key"] for t in types] == ["meclis_uyesi", "diger"]           # kuafor listesi yok
-    assert "kuafor" in [t["key"] for t in page_types("kuafor", role=False)]
+    assert [t["key"] for t in page_types("kuafor", role=False)] == ["kuafor", "diger"]
     assert page_types("diger", role=True) == []
     p = page_profile(True, "Meclis üyeliği", "meclis_uyesi")
     assert p["audience"] == "Vatandaşlar" and "Meclis üyeliği" in p["name_hint"] and "Kuaför" not in p["name_hint"]

@@ -10,6 +10,7 @@ dependencies = [
   "pydantic>=2.8",
   "pydantic-settings>=2.4",
   "httpx>=0.27",
+  "python-multipart>=0.0.9",   # odeme bildirimi (PayTR) form olarak gelir: request.form()
 ]
 
 [project.optional-dependencies]

@@ -10,7 +10,7 @@ import re
 from pathlib import Path
 
 from fastapi import APIRouter
-from fastapi.responses import HTMLResponse, PlainTextResponse
+from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
 from app import legal, seo
@@ -53,7 +53,9 @@ def _meta_tags(meta: dict) -> str:
             f'<meta property="og:title" content="{e(meta["title"])}">',
             f'<meta property="og:description" content="{e(meta["description"])}">',
             f'<meta name="description" content="{e(meta["description"])}">',
-            '<meta name="twitter:card" content="summary">']
+            f'<meta property="og:image" content="{e(seo.base())}/static/paylasim.png">',
+            '<meta property="og:image:width" content="1200">', '<meta property="og:image:height" content="630">',
+            '<meta name="twitter:card" content="summary_large_image">']
     if meta.get("url"):
         tags.append(f'<meta property="og:url" content="{e(meta["url"])}">')
         tags.append(f'<link rel="canonical" href="{e(meta["url"])}">')
@@ -144,6 +146,19 @@ def render_ssr(screen: dict) -> str:
     if not out:
         return ""
     return '<article id="ssr" class="ssr">' + "".join(out) + "</article>"
+
+
+def not_found() -> HTMLResponse:
+    """Olmayan adres: site kabugunda kisa aciklama ve cikis yollari."""
+    return page("legal.html", meta={"title": "Sayfa bulunamadı"}, status=404, body=(
+        '<article id="legal" class="legal-doc"><h1>Sayfa bulunamadı</h1>'
+        "<p>Bu adreste bir sayfa yok. Adres yanlış yazılmış ya da sayfa kaldırılmış olabilir.</p>"
+        '<p><a class="btn dark" href="/">Ana sayfaya dön</a></p></article>'))
+
+
+@router.get("/favicon.ico", include_in_schema=False)
+async def favicon() -> FileResponse:
+    return FileResponse(STATIC_DIR / "favicon.ico", headers={"Cache-Control": "public, max-age=86400"})
 
 
 def wants_html(accept: str | None) -> bool:

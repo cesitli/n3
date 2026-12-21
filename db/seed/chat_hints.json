@@ -1,5 +1,5 @@
 {
- "_note": "Model yokken kural katmani ipuclari (yalniz on secim; kullanici degistirir). guess: yedek kartta on secili gelecek is yolu; yalniz genel fiiller burada durur, sektor adlari (boya, tesisat, nakliye...) katalog turlerinin words koklerinden bulunur (app/cards/validate.py). Sira onemlidir: ilk eslesen kazanir. business_role: model yokken parcanin rolu isletme mi. starters: isletmesi olmayan kullanicinin ana ekranindaki ornek cumleler.",
+ "_note": "Model yokken kural katmani ipuclari (yalniz on secim; kullanici degistirir). guess: yedek kartta on secili gelecek is yolu; yalniz genel fiiller burada durur, sektor adlari (boya, tesisat, nakliye...) katalog turlerinin words koklerinden bulunur (app/cards/validate.py). Sira onemlidir: ilk eslesen kazanir. business_role: model yokken parcanin rolu isletme mi. starters: isletmesi olmayan kullanicinin ana ekranindaki ornek cumleler. service_words: isletme sayfasindaki kalemin urun degil bir seye yapilan is oldugunu gosteren, sektorden bagimsiz sozcukler (yalniz cekim ekiyle uzar).",
  "guess": [
   {"category": "rent", "words": ["kirala", "kiraya", "kiralık", "kiralik"]},
   {"category": "booking", "words": ["randevu", "rezervasyon", "masa ayırt", "yer ayırt"]},
@@ -9,5 +9,6 @@
  ],
  "guess_catalog": "get_service",
  "business_role": {"label": "İşletme", "words": ["personel", "işe alım", "ise alim", "eleman", "kargo", "teslimat", "tedarik", "hammadde", "üretim", "uretim", "pazarlama", "reklam", "müşteri", "musteri", "mutabakat", "fatura", "iş yemeği", "is yemegi", "şirket", "sirket", "tedarikçi", "tedarikci", "bayi", "stok"]},
- "starters": ["Evimi boyatmak istiyorum", "Mutfak musluğum damlatıyor", "Klimam soğutmuyor", "Arabamı satmak istiyorum"]
+ "starters": ["Evimi boyatmak istiyorum", "Mutfak musluğum damlatıyor", "Klimam soğutmuyor", "Arabamı satmak istiyorum"],
+  "service_words": ["bakım", "montaj", "demontaj", "kurulum", "tamir", "tamirat", "onarım", "servis", "değişim", "temizlik", "temizliği", "yıkama", "ütüleme", "boyama", "kaplama", "kesim", "dikim", "tadilat", "taşıma", "nakliye", "söküm", "dolum", "ayar", "kontrol", "ekspertiz", "restorasyon", "tasarım", "danışmanlık", "danışmanlığı"]
 }

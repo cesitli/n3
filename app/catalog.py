@@ -344,17 +344,59 @@ def fields_for(key: str | None) -> list[FieldDef]:
     return list(out.values())[:MAX_ALL_FIELDS]
 
 
+# Kisa kokten sonra gelebilen cekim ekleri (katlanmis): cogul, iyelik, hal. "montlar", "odasi", "bagin" evet;
+# "montaj", "odak", "baglanti" hayir.
+_INFLECT = re.compile(r"(?:l[ae]r)?(?:[iu]?m(?:[iu]z)?|[iu]?n(?:[iu]z)?|s?[iu])?(?:n?[iu]n|[nysd]?[aeiu]|n?[dt][ae]n?|y?l[ae])?")
+SHORT_STEM = 4      # bu uzunluga kadar olan kokte yalniz cekim eki kabul edilir
+
+
+def _stem_in(stem: str, t: str, *, strict: bool = False) -> bool:
+    """Katlanmis metinde (basi sonu bosluklu) kok bir sozcugun basinda mi? Kisa kok (ya da strict) yalniz cekim
+    ekiyle uzayabilir: "mont" -> "montlar" evet, "montaj" hayir."""
+    i = t.find(f" {stem}")
+    while i >= 0:
+        rest = t[i + 1 + len(stem):].split(" ", 1)[0]
+        if not rest or (len(stem) > SHORT_STEM and not strict) or _INFLECT.fullmatch(rest):
+            return True
+        i = t.find(f" {stem}", i + 1)
+    return False
+
+
+def matches(text: str | None) -> list[Type]:
+    """Metne uyan turler (model cagrilmaz): talep kokleri, isletme kokleri ya da turun adi; en uzun kok once."""
+    t = f" {fold(text)} "
+    out = []
+    for ty in {**_extra, **_current.types}.values():
+        stems = [s for s in {*ty.words, *ty.business_words, fold(ty.label)} if s and _stem_in(s, t)]
+        if stems:
+            out.append((-max(map(len, stems)), ty.guess_rank, ty.key, ty))
+    return [x[3] for x in sorted(out, key=lambda x: x[:3])]
+
+
+def is_service(name: str | None) -> bool:
+    """Kalem bir seye yapilan is mi ("Kombi bakım montaj", "Araba yıkama")? Sozcukler sektorden bagimsizdir ve
+    veridedir (db/seed/chat_hints.json, service_words). Hizmette stok, kiralik adet ve urunun alanlari sorulmaz."""
+    from app.lexicon import HINTS
+
+    t = f" {fold(name)} "
+    return any(_stem_in(fold(w), t, strict=True) for w in HINTS.service_words)
+
+
 def kind_for(name: str | None) -> Type | None:
     """Sayfadaki kalemin adindan tur (model cagrilmaz): item_words kokleri ya da turun adi; en uzun kok
-    kazanir. Yalniz alani olan turler aday. "Slim fit gömlek" -> giyim, "3+1 daire" -> konut."""
+    kazanir. Yalniz alani olan turler aday. "Slim fit gömlek" -> giyim, "3+1 daire" -> konut. Hizmet adinda
+    satilabilen turler aday degildir: "Araba yıkama" bir otomobil degildir."""
     t = f" {fold(name)} "
     if not t.strip():
         return None
+    service = is_service(name)
     best, best_t = None, None
     for ty in [*_current.types.values(), *_extra.values()]:
+        if service and "sell_asset" in ty.routes:
+            continue
         stems = list(ty.item_words) + [fold(ty.label)]
         for stem in stems:
-            if stem and f" {stem}" in t:
+            if stem and _stem_in(stem, t):
                 score = len(stem)
                 if (best is None or score > best) and fields_for(ty.key):
                     best, best_t = score, ty

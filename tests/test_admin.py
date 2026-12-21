@@ -50,7 +50,7 @@ def test_routes_exist():
 
     from app.main import app
     c = TestClient(app)
-    paths = set(c.get("/openapi.json").json()["paths"])
+    paths = set(c.app.openapi()["paths"])
     page = c.get("/yonetim")
     assert page.status_code == 200 and page.headers["cache-control"] == "no-store"
     for p in ("/v1/reports", "/v1/admin", "/v1/admin/reports/{report_id}/decide", "/v1/admin/requests",

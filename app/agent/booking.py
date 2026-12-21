@@ -34,10 +34,10 @@ from app import modules, seo
 from app.agent.flow import FlowError
 from app.agent.orders import DELIVERY_LABELS, overlay_stock
 from app.agent.roles import display, resolve_role
-from app.agent.typebuild import build_type
+from app.agent.typebuild import build_type, is_generic, offers_for
 from app.agent.typebuild import use as use_type
 from app.cards.schema import _check_text
-from app.catalog import KEY_RE, MINUTES, OTHER_TYPE, fields_for, kind_for, local_trade
+from app.catalog import KEY_RE, MINUTES, OTHER_TYPE, Type, fields_for, is_service, kind_for, local_trade, matches
 from app.catalog import current as current_catalog
 from app.catalog import fetch as fetch_type
 from app.catalog import get as get_type
@@ -100,6 +100,29 @@ def is_offer_booking(text: str) -> bool:
     return bool(_GIVE.search(t) or (_MINE.search(t) and ("randevu ver" in t or _SYSTEM.search(t)
                                                           or re.search(r"\brandevu (al|alsin|alabilsin)", t)))
                 or _SYSTEM.search(t) and _MINE.search(t))
+
+
+# "işletmem için sayfa kurmak istiyorum", "dükkanıma sayfa aç", "işletme sayfası kurmak", "işletmemi ekle"
+_DO = (r"(?:kur|ac|olustur|hazirla|ekle|yap)"
+       r"(?:mak|mek|y?[ae]y?im|[ae]l[iu]m|[ae]b[iu]l\w*|[ae]c[ae][gk]\w*|[iu]yor\w*|[ae]?r (?:mi|mu)s[iu]n\w*|[iu]?r?)?\b")
+_BIZ = r"\b(?:isletme|isyeri|is yeri|dukkan|magaza|salon|ofis|atolye|studyo|firma|sirket|kurum|dernek|kooperatif)\w*"
+_PAGE = re.compile(rf"{_BIZ}(?: (?:icin|adina|bir))* sayfa\w*(?: \w+)? {_DO}|\bisletme(?:m|mi|yi)(?: \w+)? ekle(?:mek|y[ei]\w*)?\b")
+
+
+def asks_page(text: str) -> bool:
+    """Kullanici acikca isletmesine sayfa kurmak mi istiyor? Kesin istektir: model baska bir islem (or. "işletme
+    sayfası" adli bir belge) onerse de cekirdek sayfa kurulumunu acar (Anayasa 1.1)."""
+    return bool(_PAGE.search(fold(text)))
+
+
+_FILLER = re.compile(r"(?:ist(?:iyor|er|e)\w*|lutfen|bir|bi|icin|benim|kendi|bana|online|yeni|merhaba|selam|hadi|ve|da|de|hemen|m[iu]s[iu]n\w*)")
+
+
+def says_trade(text: str) -> bool:
+    """Sayfa istegi, istegin kendisi disinda bir sey soyluyor mu? "İşletmem için sayfa kurmak istiyorum" hayir;
+    "akvaryum dükkanım için sayfa aç" evet. Bir sey soylemiyorsa tur cumleden uydurulmaz, addan bulunur."""
+    rest = _PAGE.sub(" ", fold(text)).split()
+    return any(len(w) > 2 and not _FILLER.fullmatch(w) for w in rest)
 
 
 def guess_type(text: str) -> str:
@@ -533,9 +556,50 @@ async def resolve_type(conn: AsyncConnection, owner_id: UUID, text: str, hint: s
     bt = guess_type(text)
     if bt == OTHER_TYPE and hint:
         bt = guess_type(hint)
-    if bt == OTHER_TYPE and (t := await build_type(conn, owner_id, None, text, route=KIND, business=True)):
+    if bt == OTHER_TYPE and says_trade(text) and (
+            t := await build_type(conn, owner_id, None, text, route=KIND, business=True, candidates=type_candidates(text))):
         bt = t.key
     return bt
+
+
+MAX_SUGGEST = 6
+
+
+def type_candidates(text: str) -> list[Type]:
+    """Isletmenin adindan ve tanitimindan yakin turler (katalogdan, model cagrilmaz), en iyi uyan once. Urun
+    turleri (konut, gömlek) ve yalniz ust kategori olanlar ("Teknik servis") isletme turu degildir."""
+    out = [t for t in matches(text) if (t.words or t.business_words) and not (t.fields and "sell_asset" in t.routes)
+           and not is_generic(t.label)]
+    return out[:MAX_SUGGEST]
+
+
+async def type_suggest(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, name: str, intro: str = "",
+                       own: str = "") -> dict:
+    """Sayfanin adina ve tanitimina gore isletme turu onerileri. Kural katalogdan yakin turleri bulur; model
+    bunlardan birini secer ya da uymuyorsa yeni turu tanimlar (L1; cekirdek denetler). own: isletmenin kendi
+    yazdigi tur adi. Ozel nitelikli rolde ya da model yokken yalniz kuralin buldugu turler gelir, secimi kullanici
+    yapar. Hicbir sey yazilmaz."""
+    r = await _intent(conn, owner_id, intent_id)
+    if r["kind"] != KIND:
+        raise FlowError("bu iş bir işletme sayfası değil", 409)
+    name, intro, own = (" ".join((x or "").split()) for x in (name, intro, own))
+    text = ". ".join(x for x in (own, name, intro) if x)
+    if len(text) < 2:
+        raise FlowError("önce sayfanın adını yaz", 422)
+    found = type_candidates(own) or type_candidates(text) if own else type_candidates(text)
+    pick = None
+    if not r["role_sensitive"]:
+        pick = await build_type(conn, owner_id, intent_id, text, hint=own or None, route=KIND, business=True,
+                                candidates=found)
+    if pick is not None:
+        found = [pick, *[t for t in found if t.key != pick.key]][:MAX_SUGGEST]
+    return {"types": [type_choice(t, text) for t in found], "pick": pick.key if pick else None}
+
+
+def type_choice(t: Type, text: str = "") -> dict:
+    return {"key": t.key, "label": ({"i": "İ", "ı": "I"}.get(t.label[:1]) or t.label[:1].upper()) + t.label[1:],
+            "services": [{"name": n, "minutes": m, **({"service": True} if is_service(n) else {})} for n, m in offers_for(t)],
+            "suggested": suggested_caps(t.key, text)}
 
 
 def suggested_caps(bt: str | None, text: str = "") -> list[str]:
@@ -566,14 +630,13 @@ def defaults(text: str, place: dict | None, bt: str | None = None) -> dict:
             "place": {k: v for k, v in (place or {}).items() if k in ("city", "district", "neighborhood") and v}}
 
 
-def catalog(current_type: str | None = None) -> list[dict]:
-    """Formdaki isletme turleri: ortak liste + (listede yoksa) bu isletmenin turu + Diger."""
-    ts = list(current_catalog().business)
-    if (t := get_type(current_type)) and t not in ts:
-        ts.insert(0, t)
-    return [{"key": t.key, "label": t.label, "services": [{"name": n, "minutes": m} for n, m in t.offerings],
-             "suggested": suggested_caps(t.key)}
-            for t in ts] + [{"key": OTHER_TYPE, "label": OTHER_LABEL, "services": []}]
+def catalog(current_type: str | None = None, text: str = "") -> list[dict]:
+    """Formdaki isletme turleri: bu isletmenin turu + sayfanin adina ve tanitimina uyanlar + Diger. Sabit liste
+    yoktur; form ad ya da tanitim degistikce type_suggest ile yeniden sorar."""
+    t = get_type(current_type)
+    ts = [t] if t and not is_generic(t.label) else []
+    ts += [x for x in type_candidates(text) if x not in ts]
+    return [type_choice(x) for x in ts] + [{"key": OTHER_TYPE, "label": OTHER_LABEL, "services": []}]
 
 
 def role_type_guess(label: str) -> str:
@@ -597,7 +660,7 @@ async def role_type(conn: AsyncConnection, owner_id: UUID, role: dict) -> str:
 
     bt = role_type_guess(role.get("label") or "")
     if bt == OTHER_TYPE and role.get("key") != PERSONAL and not role.get("sensitive"):
-        t = await build_type(conn, owner_id, None, f"{role.get('label')} sayfası", route=KIND, business=True)
+        t = await build_type(conn, owner_id, None, str(role.get("label") or ""), route=KIND, business=True)
         bt = t.key if t else OTHER_TYPE
     return bt
 
@@ -610,11 +673,11 @@ def role_draft(place: dict | None, bt: str) -> dict:
     return {**d, "business_name": "", "capabilities": caps}
 
 
-def page_types(current_type: str | None, *, role: bool) -> list[dict]:
-    """Formdaki tur onerileri. Isletme sayfasi: isletme listesi. Rol sayfasi: yalniz rolun turu ve alt turleri
+def page_types(current_type: str | None, *, role: bool, text: str = "") -> list[dict]:
+    """Formdaki tur onerileri. Isletme sayfasi: addan ve tanitimdan bulunanlar. Rol sayfasi: yalniz rolun turu ve alt turleri
     (kuafor listesi rol sayfasinda cikmaz); tek tur varsa form tur sorusunu hic gostermez."""
     if not role:
-        return catalog(current_type)
+        return catalog(current_type, text)
     t = get_type(current_type)
     if not t:
         return []
@@ -688,7 +751,10 @@ async def start(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
     s = get_settings()
     r = role or await resolve_role(conn, owner_id, "İşletme", personal_edge=role_edge_id)
     if role is None:
-        draft = offer_draft(defaults(text, place, await resolve_type(conn, owner_id, text, hint)), caps, items)
+        bt = await resolve_type(conn, owner_id, text, hint)
+        if bt == OTHER_TYPE and not says_trade(text):
+            caps = items = None   # cumle ne yapildigini soylemiyor: modelin yazdigi hizmetler tahmindir, forma girmez
+        draft = offer_draft(defaults(text, place, bt), caps, items)
     else:
         draft = role_draft(place, await role_type(conn, owner_id, role))
     cons = {"first_message": text, "route": KIND, "facts": {}, "answers": [], "round": 0,
@@ -854,13 +920,16 @@ async def owner_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> 
         "setup": setup,
         # kalem turleri (045): bu sayfadaki turlerin alanlari ve secilebilecek turler (katalogdan)
         "kinds": kinds, "kind_choices": kind_choices(),
+        # bir seye yapilan isler (bakim, montaj): formda stok ve kiralik adet sorulmaz
+        "service_items": [x["name"] for x in setup.get("services") or [] if is_service(x.get("name"))],
         "saved": bool(c.get("booking")),
         "profile": profile,
         # kurulum kisa kart adimlari (modul kaydindan) ve bu tur icin onerilen yetenekler
         "steps": setup_steps(setup, profile, type_label=t.label if t else None, delivery_labels=DELIVERY_LABELS,
                              published=live is not None),
         "suggested": suggested_caps(bt, "" if c.get("booking") else c.get("first_message", "")),
-        "catalog": page_types(bt, role=is_role), "days": DAY_NAMES, "minutes": list(MINUTES),
+        "catalog": page_types(bt, role=is_role, text=f"{setup.get('business_name') or ''}. {setup.get('intro') or ''}"),
+        "days": DAY_NAMES, "minutes": list(MINUTES),
         "units": list(UNITS),
         "published": live is not None,
         # bekleyen taslak: canli sayfaya gore degisenler (kalem kalem); yayina alinana kadar musteri eskisini gorur
@@ -1241,7 +1310,8 @@ async def item_kind(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, name
     t = kind_for(name)
     if t is None and not r["role_sensitive"]:
         t = await build_type(conn, owner_id, intent_id, name, hint=name, item=True)
-    return {"kind": await kind_info(conn, t.key) if t else None}
+    # service: bir seye yapilan is; form stok ve kiralik adet sormaz
+    return {"kind": await kind_info(conn, t.key) if t else None, "service": is_service(name)}
 
 
 async def seo_suggest(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, setup: Setup) -> dict:
