@@ -519,6 +519,15 @@ async def jobs(me: Me, archived: bool = False) -> dict:
     return out
 
 
+@router.get("/v1/home/suggestions")
+async def home_suggestions(me: Me) -> dict:
+    """Ana ekran: suren islere uyan yayindaki kayitlar (kampanyasi olan isaretli). Sponsorlu yer henuz yok."""
+    from app.agent import suggest
+
+    async with owner_tx(me.owner_id) as conn:
+        return {"items": await suggest.home(conn, me.owner_id)}
+
+
 @router.post("/v1/jobs/{intent_id}/restore")
 async def job_restore(intent_id: UUID, me: Me) -> dict:
     """Arsivdeki taslagi suren islere geri alir."""
