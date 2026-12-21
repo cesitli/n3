@@ -1,0 +1,169 @@
+"""Sponsorlu yer (066; Anayasa 7.4 ucretli gorunurluk; fiyat kalemi `sponsored_slot_day`).
+
+Isletme yayindaki kendi kaydi (ilan / isletme sayfasi) icin gun satin alir; her gun icin fiyat kuralindaki tutar
+hizmet kredisinden harcanir. Tutari finans yoneticileri acar; kod ve model tutar bilmez, istemcinin gordugu gun
+fiyati yalniz "hala ayni mi" denetimi icin geri gelir (N3K04).
+
+Gosterim (app.agent.suggest): kullanicinin suren isine konu olarak uyan en cok bir sponsorlu kayit, oneri alaninin
+basinda "Sponsorlu" etiketiyle ve nedeniyle. Organik oneriler ayni kalir (yalniz ayni kayit iki kez yazilmaz);
+konu uymayan kayit parayla gosterilmez; sahibine kendi kaydi gosterilmez. Gosterim ve tiklama sayilir, kisiye
+baglanmaz.
+"""
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta, timezone
+from uuid import UUID
+
+from psycopg import AsyncConnection, errors
+from pydantic import BaseModel, ConfigDict, Field
+
+from app import credit
+from app.agent.flow import FlowError
+from app.cashbook import tl
+
+PRICE_KEY = "sponsored_slot_day"
+DAY_CHOICES = (1, 3, 7, 14, 30)
+TOPIC_MIN = 0.5            # organik oneriyle ayni esik (match._TOPIC_MIN)
+TZ = timezone(timedelta(hours=3))
+STATE_LABELS = {"live": "Yayında", "soon": "Başlayacak", "ended": "Bitti"}
+REASON = ("Bu işletme bu yer için ödeme yaptı; işine konu olarak uyduğu için gösteriliyor. "
+          "Diğer öneriler yalnız işine benzerliğe göre sıralanır, ödeme sıralarını değiştirmez.")
+RULES = ("Ücret gün başınadır; gösterim ya da tıklama sayısına bağlı değildir. Kayıt yalnız konusu kullanıcının "
+         "işine uyduğunda, önerilerin başında “Sponsorlu” etiketiyle görünür; diğer önerilerin yerini almaz. "
+         "Satın alınan günler iade edilmez; kayıt yayından kalkarsa gösterim durur.")
+
+
+class BuyIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    listing_id: UUID
+    days: int = Field(ge=1, le=30)
+    expected_day_kurus: int = Field(gt=0, le=10_000_000)
+    key: str = Field(min_length=8, max_length=100, pattern=r"^[A-Za-z0-9_-]+$")
+
+
+def _today() -> date:
+    return datetime.now(TZ).date()
+
+
+def _state(s: date, e: date) -> str:
+    t = _today()
+    return "soon" if s > t else ("ended" if e < t else "live")
+
+
+def _date(d: date) -> str:
+    return d.strftime("%d.%m.%Y")
+
+
+async def installed(conn: AsyncConnection) -> bool:
+    cur = await conn.execute("SELECT to_regclass('core.sponsorships') IS NOT NULL AS ok")
+    return bool((await cur.fetchone())["ok"])
+
+
+async def _price(conn: AsyncConnection) -> dict | None:
+    try:
+        q = await credit.quote(conn, PRICE_KEY)
+    except FlowError:            # fiyat kurali acik degil (N3K03): satis kapali
+        return None
+    return {"day_kurus": q["amount_kurus"], "day": q["amount"], "version": q["version"], "label": q["label"]}
+
+
+async def overview(conn: AsyncConnection, owner_id: UUID) -> dict:
+    """Sahibin ekrani: gun fiyati (aciksa), yayindaki kayitlari, kredisi ve sponsorluklari (sayilariyla)."""
+    if not await installed(conn):
+        return {"open": False, "installed": False, "pages": [], "items": [], "days": list(DAY_CHOICES), "rules": RULES}
+    price = await _price(conn)
+    cur = await conn.execute(
+        """SELECT id, name FROM core.nodes
+            WHERE owner_id = %s AND kind = 'listing' AND visibility = 'public' AND status = 'active'
+              AND NOT attributes ? 'unlisted' AND (attributes ->> 'expires_at')::timestamptz > now()
+            ORDER BY created_at DESC LIMIT 20""", (owner_id,))
+    rows = await cur.fetchall()
+    cur = await conn.execute(
+        """SELECT listing_id, max(ends_on) AS last FROM core.sponsorships
+            WHERE owner_id = %s AND ends_on >= %s GROUP BY listing_id""", (owner_id, _today()))
+    nxt = {str(r["listing_id"]): r["last"] + timedelta(days=1) for r in await cur.fetchall()}
+    # yeni gunler suren sponsorlugun bitisinden baslar (core.sponsor_buy ile ayni kural)
+    pages = [{"listing_id": str(r["id"]), "name": r["name"],
+              "starts_on": _date(nxt.get(str(r["id"]), _today()))} for r in rows]
+    cur = await conn.execute(
+        """SELECT s.*, n.name FROM core.sponsorships s JOIN core.nodes n ON n.id = s.listing_id
+            WHERE s.owner_id = %s ORDER BY s.ends_on DESC, s.created_at DESC LIMIT 50""", (owner_id,))
+    items = []
+    for r in await cur.fetchall():
+        st = _state(r["starts_on"], r["ends_on"])
+        items.append({"id": str(r["id"]), "listing_id": str(r["listing_id"]), "name": r["name"],
+                      "starts_on": _date(r["starts_on"]), "ends_on": _date(r["ends_on"]), "days": r["days"],
+                      "paid": tl(r["days"] * r["day_kurus"]), "impressions": r["impressions"], "clicks": r["clicks"],
+                      "state": st, "state_label": STATE_LABELS[st]})
+    bal = await credit._one(conn, "SELECT core.credit_balance() AS b")
+    avail = int((bal or {}).get("b", {}).get("available_kurus") or 0)
+    return {"open": price is not None, "installed": True, "price": price, "pages": pages, "items": items,
+            "available_kurus": avail, "available": tl(avail), "days": list(DAY_CHOICES), "rules": RULES}
+
+
+async def buy(conn: AsyncConnection, owner_id: UUID, body: BuyIn) -> dict:
+    if not await installed(conn):
+        raise FlowError("Sponsorlu yer henüz kurulmadı.", 503)
+    try:
+        r = await credit._one(conn, "SELECT core.sponsor_buy(%s::uuid, %s::int, %s::int, %s::text) AS id",
+                              (body.listing_id, body.days, body.expected_day_kurus, body.key))
+    except FlowError as e:
+        if e.status == 400:
+            raise FlowError("Yalnız yayındaki kendi kaydın için, en çok iki ay ilerisine kadar alınır.", 422) from e
+        raise
+    view = await overview(conn, owner_id)
+    view["bought"] = str(r["id"])
+    return view
+
+
+async def for_job(conn: AsyncConnection, q: str, terms: list[str], side: str, limit: int = 3) -> list[dict]:
+    """Bu ise konu olarak uyan, bugun suren sponsorluklar (bakanin kendisininki haric). Kurulu degilse bos."""
+    if not q:
+        return []
+    try:
+        async with conn.transaction():
+            cur = await conn.execute("SELECT * FROM core.sponsored_for(%s::text, %s::text[], %s::text, %s::real, %s::int)",
+                                     (q, terms, side, TOPIC_MIN, limit))
+            return list(await cur.fetchall())
+    except (errors.UndefinedFunction, errors.UndefinedTable):
+        return []
+
+
+async def seen(conn: AsyncConnection, ids: list[str]) -> None:
+    if not ids:
+        return
+    try:
+        async with conn.transaction():
+            await conn.execute("SELECT core.sponsor_seen(%s::uuid[])", (ids,))
+    except (errors.UndefinedFunction, errors.UndefinedTable):
+        pass
+
+
+async def click(conn: AsyncConnection, sponsorship_id: UUID) -> dict:
+    """Tiklama sayilir (sahibininki haric); kaydin adresi doner."""
+    try:
+        async with conn.transaction():
+            cur = await conn.execute("SELECT core.sponsor_click(%s::uuid) AS lid", (sponsorship_id,))
+            r = await cur.fetchone()
+    except (errors.UndefinedFunction, errors.UndefinedTable) as e:
+        raise FlowError("Kayıt bulunamadı.", 404) from e
+    if not r or not r["lid"]:
+        raise FlowError("Kayıt bulunamadı.", 404)
+    return {"listing_id": str(r["lid"])}
+
+
+async def summary(conn: AsyncConnection, owner_id: UUID) -> dict | None:
+    """Panel ve Araclar: yalniz yayinda kaydi olan hesapta (kaydi yoksa one cikaracak bir sey yok)."""
+    cur = await conn.execute(
+        """SELECT count(*) AS n FROM core.nodes
+            WHERE owner_id = %s AND kind = 'listing' AND visibility = 'public' AND status = 'active'
+              AND NOT attributes ? 'unlisted' AND (attributes ->> 'expires_at')::timestamptz > now()""", (owner_id,))
+    pages = (await cur.fetchone())["n"]
+    if not pages or not await installed(conn):
+        return None
+    cur = await conn.execute(
+        """SELECT count(*) FILTER (WHERE %s BETWEEN starts_on AND ends_on) AS live,
+                  count(*) FILTER (WHERE ends_on BETWEEN %s AND %s + 1) AS ending
+             FROM core.sponsorships WHERE owner_id = %s""", (_today(), _today(), _today(), owner_id))
+    r = await cur.fetchone()
+    return {"pages": pages, "live": r["live"], "ending": r["ending"]}
