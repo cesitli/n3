@@ -32,6 +32,7 @@ from app import (
 )
 from app import attribution
 from app import documents
+from app import legal
 from app import packages as pkgs
 from app import results
 from app.orgs import agent as org_agent
@@ -3032,6 +3033,7 @@ async def sitemap() -> Response:
     except psycopg.Error:
         rows, dirs = [], []
     urls = [f"<url><loc>{xml_escape(seo.base() + '/')}</loc></url>"]
+    urls += [f"<url><loc>{xml_escape(seo.base() + '/' + slug)}</loc></url>" for slug in legal.PAGES]
     urls += [f"<url><loc>{xml_escape(seo.base() + p)}</loc></url>" for p in dirs]
     for r in rows:
         if not seo.indexable(r["attributes"]):

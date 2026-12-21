@@ -13,7 +13,7 @@ from fastapi import APIRouter
 from fastapi.responses import HTMLResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
-from app import seo
+from app import legal, seo
 from app.version import RUNNING_COMMIT
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -75,6 +75,7 @@ def page(name: str, extra: dict | None = None, meta: dict | None = None, *, robo
                           f"<title>{html.escape(title)}</title>\n{_meta_tags(m)}" + (f"\n{head}" if head else ""), 1)
     if body:
         doc = doc.replace(_SSR_MARK, body, 1)
+    doc = doc.replace(_FOOT_MARK, legal.footer_html(), 1)   # kurumsal ve yasal sayfa baglantilari, unvan
     hdr = {**PAGE_HEADERS, **(extra or {})}
     if robots.startswith("noindex"):
         hdr.setdefault("X-Robots-Tag", "noindex")
@@ -82,6 +83,7 @@ def page(name: str, extra: dict | None = None, meta: dict | None = None, *, robo
 
 
 _SSR_MARK = "<!--ssr-->"
+_FOOT_MARK = "<!--site-foot-->"
 
 
 def _e(v: object) -> str:
@@ -153,6 +155,25 @@ def wants_html(accept: str | None) -> bool:
 @router.get("/", include_in_schema=False)
 async def index() -> HTMLResponse:
     return page("index.html", meta={"url": seo.base() + "/"}, robots="index, follow")
+
+
+# Kurumsal ve yasal sayfalar (oturum gerekmez, dizine acik): odeme kuruluslarinin incelemesi bunlari gorur.
+# Sunucuda kurulur, betik yok; satis kosullari yururlukteki kredi politikasindan (066), sirket bilgisi sirket.json.
+def _legal_route(slug: str):
+    async def handler() -> HTMLResponse:
+        o = await legal.offer()
+        p = legal.PAGES[slug]
+        return page("legal.html", meta={"title": p["title"], "description": p["description"],
+                                        "url": f"{seo.base()}/{slug}"},
+                    robots="index, follow", body=legal.render(slug, o),
+                    head=legal.offers_json_ld(o) if slug == "fiyatlar" else "")
+    handler.__name__ = "legal_" + slug.replace("-", "_")
+    return handler
+
+
+for _slug in legal.PAGES:
+    router.add_api_route(f"/{_slug}", _legal_route(_slug), methods=["GET"], include_in_schema=False,
+                         response_class=HTMLResponse)
 
 
 @router.get("/panelim", include_in_schema=False)

@@ -4730,6 +4730,9 @@
         el("span", { class: "muted small", text: "Ayrıldı · en geç " + h.until + " kapanır" })]))]));
     if (v.topup_open) parts.push(creditTopup(v));
     else parts.push(section("Kredi yükle", [el("p", { class: "muted small", text: "Kredi yükleme henüz açık değil." })]));
+    parts.push(el("p", { class: "muted small" }, [el("a", { href: "/fiyatlar", text: "Paketler ve fiyatlar" }), " · ",
+      el("a", { href: "/teslimat-iade-ve-iptal", text: "Teslimat, iade ve iptal" }), " · ",
+      el("a", { href: "/mesafeli-satis-sozlesmesi", text: "Mesafeli satış sözleşmesi" })]));
     const mp = v.prices.filter((p) => p.mandate);
     if (mp.length) parts.push(section("Sormadan alınabilecekler", [
       el("p", { class: "muted small", text: "Bazı ücretler yalnız sonuç doğrulanınca alınır (ör. reklamdan gelen müşteriyle iş gerçekleşince). Her seferinde sormamak için bir kez onay verirsin; aylık üst sınırı sen koyarsın, istediğin an kaldırırsın. Fiyat kuralı değişirse onay geçersiz olur, yeniden sorulur." }),
@@ -4750,7 +4753,10 @@
 
   // Yükleme: paket → fatura bilgisi (bireyde ad; kurumda unvan, VKN, vergi dairesi) → koşullar → ödeme kuruluşunun sayfası
   function creditTopup(v) {
-    const pack = chips(v.packages.map((p) => ({ id: String(p.amount_kurus), label: p.label })), false, v.packages[1] ? String(v.packages[1].amount_kurus) : null, null);
+    // Fiyatlar sayfasından gelen paket (/kredim?paket=<kuruş>) seçili açılır; tutarı yine çekirdek denetler
+    const want = new URLSearchParams(location.search).get("paket");
+    const pre = want && v.packages.some((p) => String(p.amount_kurus) === want) ? want : (v.packages[1] ? String(v.packages[1].amount_kurus) : null);
+    const pack = chips(v.packages.map((p) => ({ id: String(p.amount_kurus), label: p.label })), false, pre, null);
     const kind = chips([{ id: "person", label: "Bireysel" }, { id: "company", label: "Kurumsal (vergi numaralı)" }], false, "person", null, () => paintKind());
     const name = el("input", { type: "text", maxlength: 200, placeholder: "Ad soyad", "aria-label": "Fatura adı" });
     const email = el("input", { type: "text", inputmode: "email", autocomplete: "email", maxlength: 100, placeholder: "E-posta (fatura buraya gelir)", "aria-label": "E-posta" });
@@ -4787,8 +4793,12 @@
       el("span", { class: "help", text: "Tutar" }), pack.node,
       el("span", { class: "help", text: "Fatura" }), kind.node, name, email, address, city, corp,
       el("span", { class: "help", text: "Ödeme için" }), phone,
-      el("label", { class: "small" }, [terms, ` Ön bilgilendirmeyi ve kredi koşullarını okudum: kredi yalnız platform hizmetlerinde kullanılır; ` + (v.refund_days ? `kullanılmayan kısmı ${v.refund_days} gün içinde karta iade edilebilir; ` : "") + "kullanılan kısım için cayma hakkı yoktur (hizmet onayınla hemen başlar)."]),
+      el("label", { class: "small" }, [terms, " ",
+        el("a", { href: "/on-bilgilendirme-formu", target: "_blank", rel: "noopener", text: "Ön bilgilendirme formunu" }), " ve ",
+        el("a", { href: "/mesafeli-satis-sozlesmesi", target: "_blank", rel: "noopener", text: "mesafeli satış sözleşmesini" }),
+        ` okudum, onaylıyorum: kredi yalnız platform hizmetlerinde kullanılır; ` + (v.refund_days ? `kullanılmayan kısmı ${v.refund_days} gün içinde karta iade edilebilir; ` : "") + "kullanılan kısım için cayma hakkı yoktur (hizmet onayınla hemen başlar)."]),
       el("div", { class: "actions" }, [go]), msg])]);
+    if (want) requestAnimationFrame(() => box.scrollIntoView({ block: "start" }));
     return box;
   }
 
@@ -6386,6 +6396,7 @@
 
   /* ---------- Aydınlatma metni ---------- */
   function showNotice() {
+    document.body.classList.add("on-notice");   // alt bilgi (yasal sayfalar) aydınlatma ekranında da görünür
     $("notice").hidden = false;
     $("home").hidden = true;
     $("job").hidden = true;
@@ -6398,6 +6409,7 @@
     try {
       await startGuest();
       store(KEY_NOTICE, NOTICE_VERSION);
+      document.body.classList.remove("on-notice");
       $("notice").hidden = true;
       route();
     } catch (e) {

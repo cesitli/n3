@@ -1,0 +1,119 @@
+"""Kurumsal ve yasal sayfalar (veritabani gerekmez): fiyatlar, iletisim, mesafeli satis, on bilgilendirme,
+teslimat/iade/iptal, gizlilik ve KVKK. Odeme kuruluslarinin incelemesi bunlari oturum acmadan gorur."""
+import re
+
+import httpx
+import pytest
+
+from app import legal
+from app.main import app
+
+ACTIVE = {"topup_open": True, "packages_kurus": [10000, 25000], "max_topup_kurus": 500000,
+          "max_balance_kurus": 2500000, "refund_window_days": 14, "refunds_per_month": 3, "lot_valid_days": None,
+          "vat_rate": 0.2, "payment_ttl_minutes": 30, "terms_version": "deneme-066"}
+PRICES = [{"key": "sponsored_slot_day", "label": "Sponsorlu yer (gün)", "description": "Arama ve listelerde.",
+           "version": 1, "mandate": False, "rule": {"kind": "fixed", "amount_kurus": 5000}, "rule_text": "50 TL"}]
+
+
+def _stub(monkeypatch, pol, prices, psp_on=True):
+    async def load():
+        if isinstance(pol, Exception):
+            raise pol
+        return pol, prices
+    monkeypatch.setattr(legal, "_load_offer", load)
+    monkeypatch.setattr(legal.payments, "enabled", lambda: psp_on)
+    legal._CACHE.update(at=0.0, val=None)
+
+
+@pytest.fixture
+async def cl():
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://test") as c:
+        yield c
+    legal._CACHE.update(at=0.0, val=None)
+
+
+@pytest.mark.parametrize("slug", list(legal.PAGES))
+async def test_pages_open_without_session(cl, monkeypatch, slug):
+    _stub(monkeypatch, ACTIVE, PRICES)
+    r = await cl.get(f"/{slug}")
+    assert r.status_code == 200
+    assert "script-src 'self'" in r.headers["content-security-policy"]
+    assert '<meta name="robots" content="index, follow">' in r.text
+    assert f'data-page="{slug}"' in r.text
+    assert 'class="site-foot"' in r.text and "{{" not in r.text
+    assert "<script src" not in r.text           # sunucuda kurulur; betik yok
+
+
+def test_texts_have_only_known_fields():
+    o = {"policy_open": False, "open": False, "packages": [], "terms": legal.seed_policy(), "prices": []}
+    for slug in legal.PAGES:
+        legal.render(slug, o)                     # bilinmeyen {{alan}} KeyError verir
+
+
+async def test_prices_page_buyable(cl, monkeypatch):
+    _stub(monkeypatch, ACTIVE, PRICES)
+    r = await cl.get("/fiyatlar")
+    t = r.text
+    assert 'href="/kredim?paket=10000"' in t and 'href="/kredim?paket=25000"' in t
+    assert "100 kredi" in t and "100 TL" in t and "KDV dahil" in t
+    assert "83,33 TL + KDV 16,67 TL" in t         # 100 TL = 83,33 + 16,67 (%20)
+    assert "Sponsorlu yer (gün)" in t and "50 TL" in t
+    assert "anında" in t and "Fiziksel ürün ya da kargo yoktur" in t
+    assert 'application/ld+json' in t and '"priceCurrency": "TRY"' in t
+
+
+async def test_prices_page_policy_closed_shows_no_price(cl, monkeypatch):
+    # Onaylanmamis fiyat yayimlanmaz (Anayasa 7.9)
+    _stub(monkeypatch, {**ACTIVE, "topup_open": False, "packages_kurus": []}, [])
+    t = (await cl.get("/fiyatlar")).text
+    assert "/kredim?paket=" not in t and "ld+json" not in t
+    assert "kısa süre içinde burada yayımlanacak" in t
+
+
+async def test_prices_page_psp_off_not_buyable(cl, monkeypatch):
+    _stub(monkeypatch, ACTIVE, PRICES, psp_on=False)
+    t = (await cl.get("/fiyatlar")).text
+    assert "100 TL" in t and "/kredim?paket=" not in t and "Satış kısa süre içinde açılacak" in t
+
+
+async def test_pages_survive_database_error(cl, monkeypatch):
+    _stub(monkeypatch, RuntimeError("veritabani yok"), [])
+    r = await cl.get("/teslimat-iade-ve-iptal")
+    assert r.status_code == 200
+    assert f"<b>{legal.seed_policy()['refund_window_days']} gün</b>" in r.text   # kosullar tohumdan
+    assert (await cl.get("/fiyatlar")).status_code == 200
+
+
+async def test_terms_follow_active_policy(cl, monkeypatch):
+    _stub(monkeypatch, {**ACTIVE, "refund_window_days": 7, "lot_valid_days": 365}, [])
+    t = (await cl.get("/mesafeli-satis-sozlesmesi")).text
+    assert "sonraki 7 gün içinde" in t and "yüklemeden itibaren 365 gündür" in t
+    assert "deneme-066" in t
+    assert "100 kredi" in t                       # paket tablosu
+
+
+async def test_placeholders_marked_and_escaped(cl, monkeypatch):
+    _stub(monkeypatch, ACTIVE, [])
+    t = (await cl.get("/iletisim")).text
+    assert '<mark class="ph">[ŞİRKET UNVANI]</mark>' in t
+    # Bos istege bagli alan (KEP) satiri hic gorunmez
+    assert ("KEP adresi" in t) == bool(legal.company()["kep"])
+
+
+def test_missing_lists_placeholders():
+    m = legal.missing()
+    assert all(k in legal.REQUIRED for k in m)
+
+
+async def test_footer_on_home_and_links_resolve(cl, monkeypatch):
+    _stub(monkeypatch, ACTIVE, [])
+    r = await cl.get("/")
+    assert 'class="site-foot"' in r.text and 'href="/fiyatlar"' in r.text
+    assert 'href="/gizlilik-ve-kvkk"' in r.text
+    for href in set(re.findall(r'href="(/[a-z-]+)"', r.text.split('class="site-foot"', 1)[1])):
+        assert (await cl.get(href)).status_code == 200, href
+
+
+def test_vat_split():
+    assert legal.vat_split(10000, 0.2) == (8333, 1667)
+    assert sum(legal.vat_split(25000, 0.2)) == 25000

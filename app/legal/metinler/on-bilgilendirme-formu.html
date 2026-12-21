@@ -1,0 +1,66 @@
+<h1>Ön bilgilendirme formu</h1>
+<p class="lead">Bu form, 6502 sayılı Tüketicinin Korunması Hakkında Kanun ve Mesafeli Sözleşmeler Yönetmeliği
+uyarınca, hizmet kredisi satın almadan önce bilmeniz gerekenleri içerir. Ödeme ekranındaki onay kutusunu
+işaretlediğinizde bu formu okuduğunuzu kabul etmiş olursunuz. Metin sürümü: {{metin_surumu}}.</p>
+
+<h2>1. Satıcı</h2>
+{{html_satici}}
+
+<h2>2. Hizmetin temel nitelikleri</h2>
+<ul>
+<li>Satılan, {{marka}} platformunda geçerli <b>hizmet kredisidir</b>. 1 kredi = 1 TL'dir ve KDV dahildir.</li>
+<li>Kredi yalnız platformun kendi ücretli hizmetlerinde kullanılır:
+{{html_hizmetler}}</li>
+<li>Kredi nakde çevrilmez, başka bir hesaba aktarılmaz, esnafa, işletmeye ya da başka bir kişiye ödeme için
+kullanılamaz. Kredi elektronik para, ön ödemeli kart ya da cüzdan değildir; platform kullanıcıların parasını
+tutmaz.</li>
+<li>Kredinin geçerlilik süresi {{gecerlilik}}.</li>
+<li>Kredi yalnız internet tarayıcısıyla, platforma giriş yapılmış hesapta kullanılır; başka bir donanım ya da
+yazılım gerekmez.</li>
+</ul>
+
+<h2>3. Fiyat ve ödeme</h2>
+{{html_paketler}}
+<ul>
+<li>Fiyatlara KDV ({{kdv}}) dahildir. Kargo, teslimat ya da başka bir ek ücret yoktur. Bankanızın kendi
+uyguladığı ücretler bizim kontrolümüzde değildir.</li>
+<li>Ödeme, lisanslı ödeme kuruluşları {{psp}} güvenli ödeme sayfasında kredi kartı ya da banka kartıyla, tek
+çekim olarak alınır. Kart bilgileriniz bize ulaşmaz ve saklanmaz.</li>
+<li>Tek seferde en çok {{tek_yukleme}} yüklenebilir; hesaptaki kredi en çok {{en_cok_bakiye}} olabilir.</li>
+<li>Ödeme sayfası {{odeme_sure}} dakika geçerlidir; süresinde tamamlanmayan ödeme iptal olur ve kartınızdan
+çekim yapılmaz.</li>
+</ul>
+
+<h2>4. İfa (teslim)</h2>
+<p>Fiziksel teslimat yoktur. Kredi, ödeme kuruluşunun ödemeyi onaylayan bildirimiyle <b>anında</b> hesabınıza
+tanımlanır ve <b>Kredim</b> sayfasında görünür. Onay bildirimi gecikirse ödeme kuruluşuna sistemimiz sorar ve
+sonuç geldiğinde kredi kendiliğinden yüklenir. Tutar tutmazsa ödeme incelemeye alınır; inceleme sonunda ya kredi
+tanımlanır ya da ödemeniz kartınıza iade edilir.</p>
+<p>Faturanız (e-Arşiv ya da e-Fatura) ödeme anında kesilir ve fatura bilgisinde yazdığınız e-posta adresine
+gönderilir; Kredim sayfasından da indirebilirsiniz.</p>
+
+<h2>5. Cayma hakkı ve iade</h2>
+<ul>
+<li><b>Hiç kullanılmamış kredi:</b> Yüklemeden sonraki {{iade_gun}} gün içinde, gerekçe göstermeden ve ceza
+ödemeden, o yüklemeden kalan kullanılmamış kredinin aynı karta iadesini isteyebilirsiniz. Ayda en çok
+{{iade_ay}} iade isteği verilebilir.</li>
+<li><b>Nasıl:</b> Kredim › Yüklemelerim › “Kalanı karta iade et”. Dilerseniz cayma bildiriminizi {{eposta}}
+adresine ya da {{adres}} adresine yazılı olarak da iletebilirsiniz.</li>
+<li><b>Ne zaman:</b> İade talebiniz ödeme kuruluşuna en geç 14 gün içinde iletilir; tutarın kartınıza yansıma
+süresi bankanıza göre değişir.</li>
+<li><b>Cayma hakkının kullanılamadığı durum:</b> Kullandığınız (bir hizmet için harcadığınız) kredi, onayınızla
+elektronik ortamda anında ifa edilmiş hizmettir; Mesafeli Sözleşmeler Yönetmeliği md. 15/1-ğ uyarınca harcanan
+kısım için cayma hakkı yoktur. Hizmeti onayladığınızda ifanın hemen başladığını kabul edersiniz.</li>
+<li>Sonuca bağlı ücretlerde (ör. eşleşme, sonuç başına tanıtım) kredi önce ayrılır; sonuç doğrulanmazsa ayrılan
+kredi hesabınıza geri döner.</li>
+</ul>
+<p>Ayrıntılar: <a href="/teslimat-iade-ve-iptal">Teslimat, iade ve iptal koşulları</a>.</p>
+
+<h2>6. Şikâyet ve uyuşmazlık</h2>
+<p>Şikâyetlerinizi {{eposta}} adresine iletebilirsiniz. Uyuşmazlıklarda, Ticaret Bakanlığınca ilan edilen
+parasal sınırlar içinde Tüketici Hakem Heyetlerine, bu sınırları aşan durumlarda Tüketici Mahkemelerine
+başvurabilirsiniz.</p>
+
+<h2>7. Sözleşmenin dili ve saklanması</h2>
+<p>Sözleşme Türkçe kurulur. <a href="/mesafeli-satis-sozlesmesi">Mesafeli satış sözleşmesinin</a> onayladığınız
+sürümü ödeme kaydınızla birlikte saklanır; istediğinizde {{eposta}} adresinden bir kopyasını isteyebilirsiniz.</p>

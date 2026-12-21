@@ -1256,3 +1256,58 @@ body.has-jobs #home .starters .examples.generic { display: none; }
   #home:not(.talking) .ask { flex-direction: column; align-items: stretch; }
   #home:not(.talking) .ask-row { justify-content: flex-end; }
 }
+
+/* Kurumsal ve yasal sayfalar (/fiyatlar, /iletisim, /mesafeli-satis-sozlesmesi ...): sunucuda kurulur, betik yok */
+a.link-btn { display: inline-flex; align-items: center; }
+@media (max-width: 899px) { .authbar #ab-prices { display: inline-flex; } }
+.legal-top { display: flex; align-items: center; gap: 16px; max-width: 880px; margin: 0 auto; padding: 16px 20px; }
+.legal-nav { margin-left: auto; display: flex; align-items: center; gap: 16px; font-size: 14px; }
+.legal-nav a:not(.btn) { color: var(--ink); text-decoration: none; font-weight: 500; }
+.legal-nav a.btn { text-decoration: none; display: inline-flex; align-items: center; }
+.legal { max-width: 880px; margin: 0 auto; padding: 0 20px 24px; }
+.legal-doc { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 24px 28px; box-shadow: var(--shadow); }
+.legal-doc h1 { font-size: 26px; margin: 0 0 8px; }
+.legal-doc h2 { font-size: 17px; margin: 24px 0 8px; }
+.legal-doc p, .legal-doc li { font-size: 15px; line-height: 1.6; }
+.legal-doc .lead { font-size: 16px; }
+.legal-doc ol, .legal-doc ul { padding-left: 22px; }
+.legal-doc li + li { margin-top: 4px; }
+.legal-doc .muted { margin: 8px 0; }
+.legal-doc .note { background: var(--warn-bg); color: var(--warn); border-radius: 12px; padding: 12px 14px; }
+.legal-meta { margin-top: 28px; font-size: 13px; color: var(--muted); }
+mark.ph { background: #FFF1B8; color: var(--ink); border-radius: 4px; padding: 0 3px; }
+dl.seller { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 8px 0 12px; font-size: 15px; }
+dl.seller dt { font-weight: 600; }
+dl.seller dd { margin: 0; color: var(--muted); }
+table.ptab { border-collapse: collapse; width: 100%; margin: 8px 0 12px; font-size: 14px; }
+table.ptab th, table.ptab td { border-bottom: 1px solid var(--line); padding: 8px 6px; text-align: left; }
+table.ptab th { font-weight: 600; }
+ul.svc { padding-left: 22px; }
+.packs { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 14px; margin: 18px 0 8px; }
+.pack { border: 1px solid var(--line2); border-radius: 16px; padding: 16px; display: flex; flex-direction: column; gap: 6px; background: var(--bg); }
+.pack h2 { margin: 0; font-size: 18px; }
+.pack .price { margin: 0; font-size: 22px; font-weight: 700; }
+.pack .price { white-space: nowrap; }
+.pack .price small { display: block; font-size: 12px; font-weight: 500; color: var(--muted); }
+.pack ul { margin: 4px 0 8px; padding-left: 18px; font-size: 13px; color: var(--muted); }
+.pack ul li { font-size: 13px; }
+.pack .buy { margin-top: auto; justify-content: center; text-align: center; text-decoration: none; display: inline-flex; align-items: center; }
+.pack .buy.off { opacity: .6; cursor: default; font-size: 13px; }
+.site-foot { max-width: 880px; width: 100%; margin: 24px auto 0; padding: 16px 20px 28px; border-top: 1px solid var(--line);
+  display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--muted); }
+.site-foot .sf-links { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.site-foot .sf-links a { color: var(--ink); text-decoration: none; }
+.site-foot .sf-links a:hover { text-decoration: underline; }
+.site-foot .sf-note { margin: 0; }
+/* Uygulama kabuğunda alt bilgi: ana ekran, aydınlatma ve panel ekranlarında; iş sohbetinde gizli */
+.center > .site-foot { display: none; }
+body.on-home .center > .site-foot, body.on-notice .center > .site-foot, body.panel-only .center > .site-foot { display: flex; }
+@media (max-width: 640px) {
+  .legal-top { flex-wrap: wrap; gap: 8px; }
+  .legal-nav { gap: 12px; }
+  .legal-doc { padding: 18px 16px; border-radius: 14px; }
+  .legal-doc h1 { font-size: 22px; }
+  dl.seller { grid-template-columns: 1fr; gap: 0; }
+  dl.seller dd { margin-bottom: 6px; }
+  table.ptab { font-size: 13px; }
+}

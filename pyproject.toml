@@ -30,4 +30,5 @@ include = ["app*"]
 
 [tool.setuptools.package-data]
 "app.web" = ["static/*"]
+"app.legal" = ["sirket.json", "metinler/*.html"]
 "app.places" = ["data/*.json.gz"]
