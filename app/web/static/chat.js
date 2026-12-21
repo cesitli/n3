@@ -2028,30 +2028,29 @@
   }
   BLOCKS_EXTRA.stock_levels = (b) => section(b.title || "Stok", [...b.data.map((i) => el("div", { class: "lv" + (i.low ? " hot" : "") }, [
     el("b", { text: i.name }), el("span", { class: "muted small", text: stockLine(i) })])),
-    el("a", { class: "btn", href: "/stok", text: "Stok ve tedarik" })]);
+    el("a", { class: "btn", href: "/stok", text: "Stok ve depolar" })]);
 
   async function openStock() {
     let v;
     try { v = await api("GET", "/v1/stock"); }
     catch (e) { $("panel").replaceChildren(el("div", { class: "card" }, [say(e.message, "err")])); return; }
     const sups = v.suppliers || [];
-    const parts = [el("div", { class: "phead" }, [el("h1", { text: "Stok ve tedarik" }),
-      v.low ? el("span", { class: "tag unverified", text: v.low + " kalem az kaldı" }) : null].filter(Boolean)),
-      el("p", { class: "muted small", text: "Müşteri, buradaki adede göre sipariş bırakır. Onaylanan sipariş stoktan düşer; her değişiklik aşağıdaki deftere yazılır, silinmez." })];
-    if (!v.pages.length) parts.push(el("div", { class: "card" }, [el("p", { class: "small", text: "Stok için sipariş alan bir sayfan yayında olmalı." }), el("a", { class: "btn", href: "/", text: "Sayfa kur" })]));
+    const depots = v.depots || [];
+    const parts = [el("div", { class: "phead" }, [el("h1", { text: "Stok ve depolar" }),
+      v.low ? el("span", { class: "tag unverified", text: v.low + " kalem az kaldı" }) : null,
+      v.in_transit ? el("span", { class: "tag", text: v.in_transit + " transfer yolda" }) : null].filter(Boolean)),
+      el("p", { class: "muted small", text: "Müşteri, sayfandaki adede göre sipariş bırakır; depolar müşteriye görünmez. Onaylanan sipariş stoktan düşer; her değişiklik aşağıdaki deftere yazılır, silinmez." })];
+    if (!v.pages.length && !depots.length) parts.push(el("div", { class: "card" }, [el("p", { class: "small", text: "Stok için sipariş alan bir sayfan yayında olmalı ya da bir depo ekle." }), el("a", { class: "btn", href: "/", text: "Sayfa kur" })]));
+    // Yerler: sayfalar (merkez, şube) ve depolar. Kalem × yer tablosu, transferler, transfer başlat.
+    const places = [...v.pages.slice().reverse().map((p) => ({ id: p.listing_id, depot: false, name: p.name, items: p.items, moves: p.moves })),
+      ...depots.map((d) => ({ id: d.id, depot: true, name: d.name, items: d.items, moves: d.moves }))];
+    if (places.length > 1) parts.push(placesGrid(places));
+    const tr = transfersCard(v.transfers || []);
+    if (tr) parts.push(tr);
+    if (places.length > 1) parts.push(transferForm(places));
     for (const p of v.pages) {
-      // az kalanlar: tedarikçi başına hazır mesaj (sen gönderirsin)
-      const lows = p.items.filter((i) => i.low);
-      const bySup = {};
-      for (const i of lows) (bySup[i.supplier_id || ""] = bySup[i.supplier_id || ""] || []).push(i);
-      const lowKids = Object.entries(bySup).map(([sid, its]) => {
-        const s = sups.find((x) => x.id === sid);
-        return el("div", { class: "lv hot" }, [el("b", { text: its.map((i) => i.name).join(", ") }),
-          el("span", { class: "muted small", text: s ? "Tedarikçi: " + s.name : "Tedarikçi seçilmemiş" }),
-          s && s.phone ? el("div", { class: "chips" }, [el("a", { class: "btn wa", target: "_blank", rel: "noopener noreferrer",
-            href: "https://wa.me/" + s.phone.slice(1) + "?text=" + encodeURIComponent(supplierMsg(p.name, its)), text: "Tedarikçiye yaz" })]) : null].filter(Boolean));
-      });
-      if (lowKids.length) parts.push(section("Az kalanlar", [...lowKids, el("p", { class: "muted small", text: "Mesajı sen gönderirsin; adetleri yazıp yolla. Platform tedarikçiye bir şey göndermez." })]));
+      const lc = lowCard(p.name, p.items, sups);
+      if (lc) parts.push(lc);
       parts.push(section(v.pages.length > 1 ? p.name : "Kalemler", p.items.map((i) => stockItem(p, i, sups))));
       if (p.moves.length) parts.push(section("Hareketler", p.moves.map((m) => el("div", { class: "lv" }, [
         el("b", { text: `${m.item} · ${m.delta > 0 ? "+" : ""}${m.delta}` }),
@@ -2059,8 +2058,164 @@
           m.kind_label, m.supplier, m.unit_cost_try != null ? "birim " + TL.format(m.unit_cost_try) + " TL" : null,
           m.stock_after != null ? "kalan " + m.stock_after : null].filter(Boolean).join(" · ") })]))));
     }
+    for (const d of depots) {
+      const place = { id: d.id, depot: true, name: d.name };
+      const lc = lowCard(d.name, d.items, sups);
+      if (lc) parts.push(lc);
+      parts.push(section("Depo · " + d.name, [...d.items.map((i) => stockItem(place, i, sups)), depotAdd(place, d)]));
+      if (d.moves.length) parts.push(section("Hareketler · " + d.name, d.moves.map(moveRow)));
+    }
+    parts.push(depotNew(depots.length));
     parts.push(suppliersCard(sups));
     $("panel").replaceChildren(...parts);
+  }
+  const moveRow = (m) => el("div", { class: "lv" }, [
+    el("b", { text: `${m.item} · ${m.delta > 0 ? "+" : ""}${m.delta}` }),
+    el("span", { class: "muted small", text: [new Date(m.at).toLocaleString("tr-TR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }),
+      m.kind_label, m.supplier, m.unit_cost_try != null ? "birim " + TL.format(m.unit_cost_try) + " TL" : null,
+      m.stock_after != null ? "kalan " + m.stock_after : null].filter(Boolean).join(" · ") })]);
+
+  /* Az kalanlar: tedarikçi başına hazır mesaj (sen gönderirsin; platform tedarikçiye bir şey göndermez). */
+  function lowCard(name, items, sups) {
+    const lows = items.filter((i) => i.low);
+    const bySup = {};
+    for (const i of lows) (bySup[i.supplier_id || ""] = bySup[i.supplier_id || ""] || []).push(i);
+    const lowKids = Object.entries(bySup).map(([sid, its]) => {
+      const s = sups.find((x) => x.id === sid);
+      return el("div", { class: "lv hot" }, [el("b", { text: its.map((i) => i.name).join(", ") }),
+        el("span", { class: "muted small", text: s ? "Tedarikçi: " + s.name : "Tedarikçi seçilmemiş" }),
+        s && s.phone ? el("div", { class: "chips" }, [el("a", { class: "btn wa", target: "_blank", rel: "noopener noreferrer",
+          href: "https://wa.me/" + s.phone.slice(1) + "?text=" + encodeURIComponent(supplierMsg(name, its)), text: "Tedarikçiye yaz" })]) : null].filter(Boolean));
+    });
+    return lowKids.length ? section("Az kalanlar · " + name, [...lowKids, el("p", { class: "muted small", text: "Mesajı sen gönderirsin; adetleri yazıp yolla. Platform tedarikçiye bir şey göndermez." })]) : null;
+  }
+  /* Kalem × yer tablosu: her yerde kaç tane var; az kalan işaretli, yoldaki mal "+N yolda". */
+  function placesGrid(places) {
+    const names = [...new Set(places.flatMap((p) => p.items.map((i) => i.name)))];
+    const cell = (p, n) => {
+      const i = p.items.find((x) => x.name === n);
+      if (!i) return el("td", { class: "na", text: "—", title: "Bu yerde yok" });
+      const v = i.stock == null ? "sınırsız" : String(i.stock);
+      return el("td", { class: i.low ? "low" : "" }, [el("span", { text: v }), i.low ? el("span", { class: "dn", "aria-label": "az kaldı", text: " ↓" }) : null,
+        i.incoming ? el("span", { class: "inc", text: ` +${i.incoming} yolda` }) : null].filter(Boolean));
+    };
+    return section("Yerler", [el("div", { class: "stk-grid-wrap" }, [el("table", { class: "stk-grid" }, [
+      el("thead", {}, [el("tr", {}, [el("th", { text: "Kalem" }), ...places.map((p) => el("th", {}, [el("span", { text: p.name }),
+        el("span", { class: "muted small", text: p.depot ? "depo" : "sayfa" })]))])]),
+      el("tbody", {}, names.map((n) => el("tr", {}, [el("th", { scope: "row", text: n }), ...places.map((p) => cell(p, n))])))])]),
+      el("p", { class: "muted small", text: "“—”: kalem o yerde yok. Sayfadaki kalemi o sayfanın düzenleme ekranından eklersin; depoya her kalem girer." })]);
+  }
+
+  /* Transferler: yoldakiler (teslim al / geri al) ve son kapananlar. Transfer bir iştir, bir sonuçla kapanır. */
+  function transfersCard(list) {
+    if (!list.length) return null;
+    const row = (t) => {
+      const msg = el("div");
+      const act = (receive, label, cls) => {
+        const b = el("button", { type: "button", class: cls, text: label, onclick: async () => {
+          b.disabled = true;
+          try { await api("POST", `/v1/stock/transfers/${encodeURIComponent(t.id)}/close`, { receive }); openStock(); }
+          catch (e) { b.disabled = false; msg.replaceChildren(say(e.message, "err")); }
+        } });
+        return b;
+      };
+      return el("div", { class: "lv" + (t.state === "sent" ? " hot" : "") }, [
+        el("b", { text: `${t.from} → ${t.to}` }),
+        el("span", { class: "small", text: t.items.map((x) => `${x.qty} × ${x.item}`).join(" · ") }),
+        el("span", { class: "muted small", text: [t.state_label, ago(t.closed_at || t.at), t.note].filter(Boolean).join(" · ") }),
+        t.state === "sent" ? el("div", { class: "chips" }, [act(true, "Teslim alındı", "btn primary"), act(false, "Geri al", "btn")]) : null,
+        msg].filter(Boolean));
+    };
+    const open = list.filter((t) => t.state === "sent"), done = list.filter((t) => t.state !== "sent").slice(0, 5);
+    return section("Transferler", [...open.map(row), ...done.map(row),
+      el("p", { class: "muted small", text: "Gönderince çıkan yerin stoğu hemen düşer (mal yolda). Alan yer teslim alınca orada artar; geri alırsan mal geri döner." })]);
+  }
+
+  /* Transfer başlat: nereden, nereye, hangi kalemden kaç tane. */
+  function transferForm(places) {
+    const box = el("div", { class: "stk-tr" });
+    const ref = (p) => (p.depot ? "d:" : "p:") + p.id;
+    let from = places.find((p) => p.items.some((i) => (i.stock || 0) > 0)) || places[0];
+    let to = places.find((p) => p !== from);
+    const msg = el("div");
+    const lines = el("div", { class: "stk-lines" });
+    const note = el("input", { type: "text", maxlength: 200, placeholder: "Not (teslim alan kişi, araç…)", "aria-label": "Not" });
+    const qtys = new Map();
+    const paint = () => {
+      qtys.clear();
+      const its = from.items.filter((i) => (i.available ?? i.stock ?? 0) > 0);
+      lines.replaceChildren(...(its.length ? its.map((i) => {
+        const q = el("input", { type: "number", min: 0, max: i.available ?? i.stock, inputmode: "numeric", placeholder: "0", "aria-label": i.name + " adet" });
+        qtys.set(i.name, q);
+        const there = to.items.some((x) => x.name === i.name);
+        return el("label", { class: "stk-line" + (!to.depot && !there ? " off" : "") }, [el("span", { text: i.name }),
+          el("span", { class: "muted small", text: `elde ${i.available ?? i.stock}` + (!to.depot && !there ? " · gideceği sayfada yok" : "") }), q]);
+      }) : [el("p", { class: "muted small", text: "Bu yerde gönderilecek stok yok." })]));
+    };
+    // Seçimler kalıcı: aynı çipe yeniden dokunmak seçimi kaldırmaz; gönderen değişince alan, başka bir yere geçer
+    const fromBox = el("div"), toBox = el("div");
+    const paintPlaces = () => {
+      const fromC = chips(places.map((p) => ({ id: ref(p), label: p.name })), false, ref(from), null, () => {
+        from = places.find((p) => ref(p) === fromC.get()) || from;
+        if (to === from) to = places.find((p) => p !== from);
+        paintPlaces(); paint();
+      });
+      const toC = chips(places.filter((p) => p !== from).map((p) => ({ id: ref(p), label: p.name })), false, ref(to), null, () => {
+        to = places.find((p) => ref(p) === toC.get()) || to; paintPlaces(); paint();
+      });
+      fromBox.replaceChildren(fromC.node); toBox.replaceChildren(toC.node);
+    };
+    paintPlaces();
+    const go = el("button", { type: "button", class: "btn primary", text: "Transferi başlat", onclick: async () => {
+      msg.replaceChildren();
+      if (from === to) return msg.append(say("Gönderen ve alan yer aynı olamaz.", "err"));
+      const items = [...qtys.entries()].filter(([, q]) => Number(q.value) > 0).map(([item, q]) => ({ item, qty: Number(q.value) }));
+      if (!items.length) return msg.append(say("En az bir kalemin adedini yaz.", "err"));
+      go.disabled = true;
+      try {
+        await api("POST", "/v1/stock/transfers", { from_place: from.id, from_depot: from.depot, to_place: to.id, to_depot: to.depot,
+          items, ...(note.value.trim() ? { note: note.value.trim() } : {}) });
+        openStock();
+      } catch (e) { go.disabled = false; msg.append(say(e.message, "err")); }
+    } });
+    paint();
+    box.append(el("span", { class: "help", text: "Nereden?" }), fromBox, el("span", { class: "help", text: "Nereye?" }), toBox,
+      el("span", { class: "help", text: "Ne gidiyor?" }), lines, note, el("div", { class: "actions" }, [go]), msg);
+    return section("Transfer başlat", [box]);
+  }
+
+  /* Depoya kalem ekle: adı ve elindeki adet (sayım). Depoda kalem serbesttir. */
+  function depotAdd(place, d) {
+    const name = el("input", { type: "text", maxlength: 120, placeholder: "Kalem adı", "aria-label": "Kalem adı", list: "stk-names" });
+    const qty = el("input", { type: "number", min: 0, max: 100000, inputmode: "numeric", placeholder: "Elindeki adet", "aria-label": "Adet" });
+    const msg = el("div");
+    const add = el("button", { type: "button", class: "btn", text: "Depoya kalem ekle", onclick: async () => {
+      msg.replaceChildren();
+      if (!name.value.trim() || qty.value === "") return msg.append(say("Kalemin adını ve elindeki adedi yaz.", "err"));
+      add.disabled = true;
+      try { await api("POST", `/v1/stock/depots/${encodeURIComponent(place.id)}/moves`, { item: name.value.trim(), kind: "count", qty: Number(qty.value) }); openStock(); }
+      catch (e) { add.disabled = false; msg.append(say(e.message, "err")); }
+    } });
+    const off = el("button", { type: "button", class: "link-btn", text: "Depoyu kapat", onclick: async () => {
+      off.disabled = true;
+      try { await api("POST", `/v1/stock/depots/${encodeURIComponent(place.id)}/archive`, {}); openStock(); }
+      catch (e) { off.disabled = false; msg.replaceChildren(say(e.message, "err")); }
+    } });
+    return el("div", { class: "stk-ed" }, [el("div", { class: "stk-row" }, [name, qty, add]), d.items.length ? null : off, msg].filter(Boolean));
+  }
+
+  function depotNew(n) {
+    const name = el("input", { type: "text", maxlength: 60, placeholder: "Depo adı (ör. Ana depo, Arka oda, Araç)", "aria-label": "Depo adı" });
+    const msg = el("div");
+    const add = el("button", { type: "button", class: "btn", text: "Depo ekle", onclick: async () => {
+      msg.replaceChildren();
+      if (!name.value.trim()) return msg.append(say("Deponun adını yaz.", "err"));
+      add.disabled = true;
+      try { await api("POST", "/v1/stock/depots", { name: name.value.trim() }); openStock(); }
+      catch (e) { add.disabled = false; msg.append(say(e.message, "err")); }
+    } });
+    return section(n ? "Yeni depo" : "Depo", [el("p", { class: "muted small", text: "Depo müşteriye görünmez: ana depo, arka oda, araç. Mal sayfana transferle geçer; depoya gelen malın maliyeti ilk sayfanın gelir-gider defterine yazılır." }),
+      el("div", { class: "stk-row" }, [name, add]), msg]);
   }
 
   function stockItem(p, i, sups) {
@@ -2070,7 +2225,7 @@
     box.append(...head, el("div", { class: "chips" }, [open]));
     function editor() {
       const ed = el("div", { class: "stk-ed" });
-      const kinds = (i.stock == null ? [{ id: "count", label: "Sayım (stoğu tutmaya başla)" }]
+      const kinds = (i.stock == null && !p.depot ? [{ id: "count", label: "Sayım (stoğu tutmaya başla)" }]
         : [{ id: "restock", label: "Mal geldi" }, { id: "waste", label: "Fire" }, { id: "count", label: "Sayım" }]);
       const supBox = el("div");
       let supC = null;
@@ -2092,14 +2247,16 @@
         msg.replaceChildren(); save.disabled = true;
         try {
           if (qty.value !== "") {
-            await api("POST", "/v1/stock/moves", { listing_id: p.listing_id, item: i.name, kind: kind.get(), qty: Number(qty.value),
+            await api("POST", p.depot ? `/v1/stock/depots/${encodeURIComponent(p.id)}/moves` : "/v1/stock/moves", {
+              ...(p.depot ? {} : { listing_id: p.listing_id }), item: i.name, kind: kind.get(), qty: Number(qty.value),
               ...(supC && supC.get() ? { supplier_id: supC.get() } : {}), ...(kind.get() === "restock" && cost.value !== "" ? { unit_cost_try: Number(cost.value) } : {}) });
           }
           const m = minC.get();
           const newMin = m === "none" || m === null ? null : Number(m);
           const newSup = defSup ? defSup.get() : null;
           if (newMin !== (i.min_stock ?? null) || (newSup || null) !== (i.supplier_id || null)) {
-            await api("PUT", "/v1/stock/items", { listing_id: p.listing_id, item: i.name, min_stock: newMin, supplier_id: newSup || null });
+            await api("PUT", p.depot ? `/v1/stock/depots/${encodeURIComponent(p.id)}/items` : "/v1/stock/items",
+              { ...(p.depot ? {} : { listing_id: p.listing_id }), item: i.name, min_stock: newMin, supplier_id: newSup || null });
           }
           openStock();
         } catch (e) { save.disabled = false; msg.append(say(e.message, "err")); }

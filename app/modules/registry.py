@@ -102,7 +102,7 @@ MODULES = (
                               ("start", "ilk gun, YYYY-MM-DD (bugun/yarin tarihe cevrilmis)"),
                               ("days", "kac gun, 1-61; yoksa 1"),
                               ("kind", "annual (yillik), excuse (mazeret) ya da other; kapali gun icin bos"))))),
-    Module(key="stock", label="Stok ve tedarik", kind="business", order=96,
+    Module(key="stock", label="Stok ve depolar", kind="business", order=96,
            summary="stok hareketleri (siparis, mal gelisi, fire, sayim), az kalan uyarisi, tedarikci defteri",
            form_label="Stok ve tedarik", role_form_label="Stok ve tedarik", interactive=False,
            migrations=("020_stock.sql",),

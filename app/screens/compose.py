@@ -84,8 +84,8 @@ def tools_of(p: dict) -> list[dict]:
         "hrm": ("İzin ve çalışma planı", "/izinler", "Bu hafta kim çalışıyor",
                 (f"Bugün {p['hrm']['off_today']} kişi izinli · " if p["hrm"].get("off_today") else "")
                 + "İzin ekle, kapalı gün koy; o günler müşteriye kapanır") if p.get("hrm") else None,
-        "stock": ("Stok ve tedarik", "/stok", f"{p['stock']['tracked']} kalemin stoğu tutuluyor",
-                  "Mal geldi, fire, sayım; az kalanlar ve tedarikçilerin") if p.get("stock") else None,
+        "stock": ("Stok ve depolar", "/stok", f"{p['stock']['tracked']} kalemin stoğu tutuluyor",
+                  "Mal geldi, fire, sayım, transfer; depolar ve tedarikçilerin") if p.get("stock") else None,
         "cashbook": ("Gelir-gider defteri", "/gelir-gider",
                      f"{p['cashbook']['month_label']}: net {p['cashbook']['net']}",
                      f"Gelir {p['cashbook']['income']} · gider {p['cashbook']['expense']}") if p.get("cashbook") else None,
