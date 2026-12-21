@@ -1309,6 +1309,11 @@ ul.svc { padding-left: 22px; }
 .site-foot .sf-links a { color: var(--ink); text-decoration: none; }
 .site-foot .sf-links a:hover { text-decoration: underline; }
 .site-foot .sf-note { margin: 0; }
+/* Aydınlatma ekranı: uygulama kabuğu (menü, yan panel, giriş düğmeleri) henüz boştur; yalnız metin ve alt bilgi */
+body.on-notice :is(.rail, .board, .topline, .rail-show, #rail-toggle) { display: none !important; }
+body.on-notice .top { display: flex; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+body.on-notice .shell { min-height: 0; }
+body.on-notice .center { padding-bottom: 0; }
 /* Uygulama kabuğunda alt bilgi: ana ekran, aydınlatma ve panel ekranlarında; iş sohbetinde gizli */
 .center > .site-foot { display: none; }
 body.on-home .center > .site-foot, body.on-notice .center > .site-foot, body.panel-only .center > .site-foot { display: flex; }

@@ -5500,6 +5500,8 @@
     $("panel").replaceChildren(...parts);
   }
 
+  const TYPE_ASKED = new Map();   // iş + ad + tanıtım → tür önerileri (form yeniden çizilince modele tekrar sorulmaz)
+
   function bookingForm(d, v) {
     const s = v.setup || {};
     const cat = {};
@@ -5533,14 +5535,77 @@
     // Tür sorusu yalnız gerçekten seçenek varsa (rol sayfasında yalnız rolün türü ve alt türleri gelir)
     const realTypes = (v.catalog || []).filter((c) => c.key !== "diger");
     const SEC = {};   // adım → bölüm (adımlar sunucudan: v.steps, modül kaydına göre)
-    SEC.page = sec("Sayfa", null, [name, intro,
-      ...(realTypes.length > 1 ? [el("span", { class: "help", text: "Tür (isteğe bağlı)" }), typeChips.node] : [])]);
+    /* İşletme türü: hazır liste yok. Ad ya da tanıtım yazılınca sunucu katalogdan yakın türleri, uyan yoksa modelin
+       tanımladığı yeni türü getirir; işletme bir dokunuşla seçer ya da kendisi yazar. Rol sayfası rolün türüyle gelir. */
+    let typeMine = !!v.saved && type !== "diger";   // işletmenin kendi seçimi: öneri bunu değiştirmez
+    let typeShown = realTypes.map((c) => c.key), typeSeq = 0, ownOpen = false;
+    const firstPicks = new Set((s.services || []).map((x) => x.name));
+    const typeRow = el("div", { class: "chips" });
+    const typeSay = el("div", { class: "say small", role: "status" });
+    const ownType = el("input", { type: "text", maxlength: 40, placeholder: "Ne iş yapıyorsun? (örn: kombi servisi)", "aria-label": "İşletme türünü kendin yaz" });
+    const ownGo = el("button", { type: "button", class: "chip", text: "Bul", onclick: () => askTypes(ownType.value) });
+    const ownRow = el("div", { class: "row add-svc", hidden: true }, [ownType, ownGo]);
+    ownType.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); askTypes(ownType.value); } });
+    function paintTypes() {
+      ownRow.hidden = !ownOpen;
+      typeRow.replaceChildren(...typeShown.map((k) => el("button", { type: "button", class: "chip" + (k === type ? " on" : ""),
+        "aria-pressed": k === type ? "true" : "false", text: cat[k].label,
+        onclick: () => { typeMine = true; setType(k === type ? "diger" : k); } })),
+      el("button", { type: "button", class: "chip esc", text: typeShown.length ? "Başka bir iş" : "Kendim yazayım", "aria-expanded": ownOpen ? "true" : "false",
+        onclick: () => { ownOpen = !ownOpen; paintTypes(); if (ownOpen) ownType.focus(); } }));
+    }
+    function setType(k) {
+      if (k !== type) { type = k; paintServices(true); }
+      // Yeni kurulumda türün önerdikleri açılanlara eklenir; işletme kendi seçtiyse dokunulmaz
+      const sg = v.saved || capsMine ? [] : suggestedFor().filter((c) => !capChips.get().includes(c));
+      if (sg.length) setCaps([...capChips.get(), ...sg]); else paintSuggest();
+      paintTypes();
+      if (teamReady) paintTeam();
+    }
+    async function askTypes(own) {
+      const q = { name: name.value.trim().replace(/\s+/g, " "), intro: intro.value.trim().replace(/\s+/g, " "), own: (own || "").trim().replace(/\s+/g, " ") };
+      if (P.role || Math.max(q.name.length, q.own.length) < 2) return;
+      const key = d.intent_id + JSON.stringify(q);
+      if (key === askTypes.last) return;
+      askTypes.last = key;
+      const seq = ++typeSeq;
+      typeSay.replaceChildren(say("Ne iş yaptığına bakıyorum…"));
+      let r = TYPE_ASKED.get(key);
+      if (!r) {
+        try { r = await api("POST", `/v1/jobs/${encodeURIComponent(d.intent_id)}/booking/types`, q); }
+        catch (e) { if (seq === typeSeq) { askTypes.last = null; typeSay.replaceChildren(say(e.message, "err")); } return; }
+        TYPE_ASKED.set(key, r);
+      }
+      if (seq !== typeSeq) return;   // bu arada ad değişti: yeni soru yolda
+      for (const c of r.types) cat[c.key] = c;
+      typeShown = [...new Set([...(typeMine && type !== "diger" ? [type] : []), ...r.types.map((c) => c.key)])];
+      const untouched = ![...chosen.keys()].some((n) => !firstPicks.has(n));   // seçtiği hizmet varsa tür kendiliğinden değişmez
+      typeSay.replaceChildren();
+      if (q.own && r.pick) { typeMine = true; ownOpen = false; ownType.value = ""; setType(r.pick); }
+      else if (r.pick && !typeMine && untouched) setType(r.pick);
+      else { if (type !== "diger" && !typeShown.includes(type)) typeShown.unshift(type); if (r.types.some((c) => c.key === type)) paintServices(false); paintTypes(); }
+      if (!r.types.length) typeSay.append(say("Türünü adından çıkaramadım. Yaptığın işi kendin yazabilir ya da böyle devam edebilirsin."));
+    }
+    let typeTimer = null;
+    const typeSoon = () => { clearTimeout(typeTimer); typeTimer = setTimeout(() => askTypes(), 1500); };
+    for (const i of [name, intro]) {
+      i.addEventListener("input", typeSoon);
+      i.addEventListener("change", () => { clearTimeout(typeTimer); askTypes(); });
+    }
+    SEC.page = sec("Sayfa", null, [name, intro, ...(P.role
+      ? (realTypes.length > 1 ? [el("span", { class: "help", text: "Tür (isteğe bağlı)" }), typeChips.node] : [])
+      : [el("span", { class: "help", text: "Yaptığın iş: adından ve tanıtımından bulunur, istersen değiştir" }), typeRow, ownRow, typeSay])]);
 
     // 2) Sayfada neler olsun: randevu ve/veya teklif isteği
     const UNITS = v.units || ["dk", "saat", "gün", "adet", "kişi", "m²", "kg", "sefer", "paket"];
     // Seçenekler sunucunun modül kaydından gelir (yeni modül = yeni seçenek; burada sabit liste yok)
     const capOpts = P.modules || [{ id: "booking", label: P.booking_label }, { id: "quote", label: P.quote_label }];
-    let capChips = chips(capOpts, true, s.capabilities || ["booking"], null, () => paintCaps());
+    let capsMine = false;   // işletme bir yeteneğe dokundu mu
+    let capChips = chips(capOpts, true, s.capabilities || ["booking"], null, () => { capsMine = true; paintCaps(); });
+    function setCaps(keys) {
+      const fresh = chips(capOpts, true, keys, null, () => { capsMine = true; paintCaps(); });
+      capChips.node.replaceWith(fresh.node); capChips = fresh; paintCaps();
+    }
     const hasBooking = () => capChips.get().includes("booking");
     const hasOrder = () => capChips.get().includes("order");
     const hasRental = () => capChips.get().includes("rental");
@@ -5553,10 +5618,7 @@
       const same = sg.length === cur.length && sg.every((k) => cur.includes(k));
       const lbl = sg.map((k) => (capOpts.find((o) => o.id === k) || {}).label).filter(Boolean).join(", ");
       sugBox.replaceChildren(...(sg.length ? [el("span", { class: "help", text: "Bu tür için önerilen: " + lbl }),
-        same ? null : el("button", { type: "button", class: "chip esc small", text: "Öneriyi uygula", onclick: () => {
-          const fresh = chips(capOpts, true, sg, null, () => paintCaps());
-          capChips.node.replaceWith(fresh.node); capChips = fresh; paintCaps();
-        } })].filter(Boolean) : []));
+        same ? null : el("button", { type: "button", class: "chip esc small", text: "Öneriyi uygula", onclick: () => { capsMine = true; setCaps(sg); } })].filter(Boolean) : []));
     }
     SEC.caps = sec(`${P.audience} ne yapabilsin?`, "Birden fazlasını açabilirsin.", [capChips.node, sugBox]);
 
@@ -5578,6 +5640,7 @@
       sel.value = val ? String(val) : (allowNone ? "" : "30");
       return sel;
     };
+    const isService = (n) => (v.service_items || []).includes(n) || Object.values(cat).some((c) => (c.services || []).some((y) => y.service && y.name === n));
     const num = (x) => (x === "" ? null : Math.max(0, Math.round(Number(x))));
     function svcRow(nameText, defMin) {
       const st = chosen.get(nameText);
@@ -5599,6 +5662,7 @@
       let kindKey = st ? st.kind || null : null;
       const specs = st ? st.specs || [] : [];
       let specsOpen = false, guessed = false;
+      let service = !!(st && st.service) || isService(nameText);   // bir şeye yapılan iş (bakım, montaj): stok ve kiralık sorulmaz
       const specBox = el("div", { class: "svc-specs" });
       const specSay = el("div", { class: "say small" });
       const specBtn = el("button", { type: "button", class: "chip esc small", text: "+ Özellikler (oda, beden, model…)", onclick: () => {
@@ -5614,6 +5678,7 @@
         try {
           const r = await api("POST", `/v1/jobs/${encodeURIComponent(d.intent_id)}/booking/kind`, { name: nameText });
           specSay.replaceChildren();
+          if (r.service && !service) { service = true; stock.value = ""; rent.value = ""; sync(); }
           if (r.kind) { IKINDS[r.kind.key] = r.kind; if (!kindKey) setKind(r.kind.key); }
           else specSay.append(say("Hazır alan bulamadım. Türünü seçebilir ya da kendi özelliğini ekleyebilirsin."));
         } catch (e) { specSay.replaceChildren(say(e.message, "err")); }
@@ -5690,7 +5755,8 @@
         specBox.hidden = !specsOpen;
         if (!specsOpen) return;
         const info = kindOf(kindKey);
-        const choices = [...KIND_CHOICES];
+        // Hizmette ürün türleri (giyim, konut…) seçenek değildir; yalnız kendi türü ya da kendi özellikleri
+        const choices = service ? [] : [...KIND_CHOICES];
         if (info && !choices.some((c) => c.key === info.key)) choices.unshift({ key: info.key, label: info.label });
         const sel = el("select", { "aria-label": nameText + " türü" }, [el("option", { value: "", text: "Türü yok: yalnız kendi özelliklerim" }),
           ...choices.map((c) => el("option", { value: c.key, text: c.label }))]);
@@ -5729,22 +5795,22 @@
       } });
       const sync = () => {
         if (cb.checked) chosen.set(nameText, { minutes: hasBooking() ? Number(dur.value) : null, unit: unit.value || null,
-          price_try: num(price.value), stock: num(stock.value), rent_units: num(rent.value) || null, variants, kind: kindKey, specs });
+          price_try: num(price.value), stock: num(stock.value), rent_units: num(rent.value) || null, variants, kind: kindKey, specs, service });
         else chosen.delete(nameText);
         row.classList.toggle("on", cb.checked);
         dur.disabled = price.disabled = unit.disabled = addVar.disabled = !cb.checked;
         dur.hidden = !hasBooking();
-        stockBox.hidden = !hasOrder() || !cb.checked || variants.length > 0;   // seçenekli kalemde stok seçenekte
-        rentBox.hidden = !hasRental() || !cb.checked;
+        stockBox.hidden = service || !hasOrder() || !cb.checked || variants.length > 0;   // seçenekli kalemde stok seçenekte
+        rentBox.hidden = service || !hasRental() || !cb.checked;
         vars.hidden = addVar.hidden = !cb.checked || !priced;
         priceBox.hidden = !priced;
         showPrice.hidden = priced || !cb.checked;
         specBtn.hidden = !cb.checked || !!P.role;   // rol sayfasında konular: alan yok
-        specBtn.textContent = specsOpen ? "Özellikleri gizle" : (specs.some((y) => y.label && y.v && String(y.v).length) ? `Özellikler (${specs.length})` : "+ Özellikler (oda, beden, model…)");
+        specBtn.textContent = specsOpen ? "Özellikleri gizle" : (specs.some((y) => y.label && y.v && String(y.v).length) ? `Özellikler (${specs.length})` : service ? "+ Özellikler" : "+ Özellikler (oda, beden, model…)");
         specBox.hidden = !cb.checked || !specsOpen || !!P.role;
       };
       // Kiralama açıkken yeni işaretlenen şey 1 adetle başlar (boş kalırsa kiralanmaz; işletme değiştirir)
-      cb.addEventListener("change", () => { if (cb.checked && hasRental() && !rent.value) rent.value = "1"; sync(); });
+      cb.addEventListener("change", () => { if (cb.checked && hasRental() && !service && !rent.value) rent.value = "1"; sync(); });
       cb.addEventListener("change", () => { if (teamReady) paintTeam(); }); dur.addEventListener("change", sync); price.addEventListener("input", sync); unit.addEventListener("change", sync);
       stock.addEventListener("input", sync); rent.addEventListener("input", sync);
       // Rol sayfasında konular çoğunlukla ücretsizdir: fiyat ve seçenek ancak istenirse açılır
@@ -6043,7 +6109,9 @@
       return "";
     }
     form.append(rail, body, nav, msg);
-    paintSuggest(); layout();
+    paintSuggest(); paintTypes(); layout();
+    // Yarım kalan kurulum: adı var ama türü ya da türünün hizmetleri yoksa yeniden bakılır
+    if (!v.published && s.business_name && !((cat[type] || {}).services || []).length) askTypes();
     form.collect = collect;   // taslak çubuğu ("Yayına al") ve önizleme formun o anki halini kullanır
     form.check = check;
     return form;

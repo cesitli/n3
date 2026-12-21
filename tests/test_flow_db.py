@@ -600,10 +600,10 @@ def test_location_gate_rules():
     assert needs_place("get_service", []) and needs_place("booking", [{"raw": {"area_id": "Samsun", "radius": 5}}])
     assert not needs_place("get_service", [{"raw": {"area_id": "Samsun", "district": "Terme", "radius": 5}}])
     assert not needs_place("sell_asset", [])
-    d = _local_place(parse_model_draft(_card()), "get_service", ["Konum: Samsun / Terme"])
+    d = _local_place(parse_model_draft(_card()), "get_service", {"area_id": "Samsun", "district": "Terme"})
     loc = next(c for c in d.components if c.type == "location")
     assert loc.require_district and d.prefill["area"] == {"area_id": "Samsun", "district": "Terme"}
-    assert not next(c for c in _local_place(parse_model_draft(_card()), "rent", []).components
+    assert not next(c for c in _local_place(parse_model_draft(_card()), "rent", None).components
                     if c.type == "location").require_district
 
 

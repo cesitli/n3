@@ -48,8 +48,10 @@ def test_db_catalog_adds_new_types_without_code():
     catalog.set_current(catalog.build(rows, "db"))
     assert trade_for("Akvaryumum için bakım lazım", "get_service").key == "akvaryum"
     assert guess_type("Yoga stüdyom için randevu vereceğim") == "yoga"
-    keys = [t["key"] for t in booking_catalog()]
-    assert keys[0] == "yoga" and keys[-1] == "diger"
+    # formda sabit tur listesi yok: yalniz sayfanin adina uyanlar ve Diger
+    assert [t["key"] for t in booking_catalog()] == ["diger"]
+    keys = [t["key"] for t in booking_catalog(None, "Selin Yoga Stüdyo")]
+    assert keys[0] == "yoga" and keys[-1] == "diger" and "kuafor" not in keys
     assert defaults("Yoga dersleri için randevu", None, "yoga")["services"] == [{"name": "Grup dersi", "minutes": 60}]
 
 

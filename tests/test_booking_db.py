@@ -53,7 +53,8 @@ async def test_salon_offers_bookable_appointments(client):  # noqa: F811
     assert d["route"] == "offer_booking" and d["phase"] == "setup" and d["suggest_offer_booking"] is False
     v = (await cl.get(f"/v1/jobs/{jid}/booking")).json()
     assert v["setup"]["business_type"] == "kuafor" and not v["published"] and v["terms_needed"]
-    assert any(c["key"] == "berber" for c in v["catalog"])
+    # sabit liste yok: yalniz bu isletmenin turu, addan bulunanlar ve Diger
+    assert [c["key"] for c in v["catalog"]] == ["kuafor", "diger"]
     # Ayni cumle tekrar yazilirsa ayni is acilir
     assert (await cl.post("/v1/chat", json={"message": "Kuaför salonum için randevu vereceğim"})).json()["intent_id"] == jid
 

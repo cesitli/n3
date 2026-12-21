@@ -246,7 +246,7 @@ CONVERSE_SYSTEM = converse_system()
 
 
 # Katalogda olmayan tur: model o anda tanimlar, cekirdek denetler (app/agent/typebuild.py).
-TYPE_VERSION = "type/v3"
+TYPE_VERSION = "type/v4"
 TYPE_SYSTEM = """Sen cesitliilanlar.com'un tur katalogu yardimcisisin. Kullanicinin cumlesindeki urun, hizmet ya da
 isletme icin katalogda henuz olmayan bir TUR tanimlarsin. Tur geneldir: kisi, marka ya da isletme adi icermez.
 
@@ -255,10 +255,12 @@ Girdi bir JSON nesnesidir:
  "isletme": <true: kullanici bu isi SUNAN isletme sahibi>,
  "kalem": <true: ipucu, bir isletme sayfasindaki tek bir urun/hizmetin adi; o kalemin turunu tanimla>,
  "kategoriler": [{"key": "...", "label": "..."}], "overture": [{"key": "...", "label": "..."}],
- "urun_siniflari": [{"kod": "...", "yol": "<urun agacinda ustten alta yol>"}]  (yalniz urunlerde, bos olabilir)}
+ "urun_siniflari": [{"kod": "...", "yol": "<urun agacinda ustten alta yol>"}],  (yalniz urunlerde, bos olabilir)
+ "adaylar": [{"key": "...", "label": "..."}]  (yalniz isletme sayfasinda: katalogdaki yakin turler)}
 
 YALNIZCA su JSON nesnesini dondur:
-{"label": "<turun kisa Turkce adi, 2-40 karakter: or. Akvaryum bakımı, Tekne turu, Pastane>",
+{"existing": "<isletmenin asil isi bu adaylardan biriyse onun key'i | null>",
+ "label": "<turun kisa Turkce adi, 2-40 karakter: or. Akvaryum bakımı, Tekne turu, Pastane>",
  "parent": "<en uygun ust kategori: yalniz 'kategoriler' listesindeki bir key | null>",
  "words": ["<bu turu talep cumlelerinde belli eden 2-8 kisa sozcuk koku, kucuk harf: or. akvaryum, balik tank>"],
  "overture": ["<bu isi yapan yerel isletme kategorisi: yalniz 'overture' listesindeki key'ler, en cok 3; yoksa bos>"],
@@ -276,6 +278,10 @@ Kurallar:
   metrekare; giyim: beden, renk; ders: seviye, sekil). Fiyat, telefon, adres, kisisel ya da ozel nitelikli
   bilgi alani yazma. kalem=false ise fields bos.
 - urun_sinifi yalniz listede gercekten bu urunu kapsayan bir sinif varsa yazilir; hizmette ve emin degilsen null.
+- adaylar verildiyse once onlara bak: isletmenin asil isini gercekten karsilayan aday varsa existing'e yaz (label'a
+  onun adini yaz); yalniz bir sozcugu tutuyorsa secme, existing null birak ve turu kendin tanimla.
+- Tur, isletmenin NE YAPTIGIDIR. "İşletme", "Şirket", "Hizmet", "Sayfa kurulumu", "İşletme sayfası" tur degildir.
+  Cumleden ne yapildigi anlasilmiyorsa label'i "" yaz.
 - Fiyat yazma. Listede olmayan key ya da kod uydurma; emin degilsen parent null, overture bos.
 """
 

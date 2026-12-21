@@ -522,8 +522,8 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
     remembered = await recall(conn, owner_id, intent.get("role_edge_id"))
 
     if go_confirm and needs_place(kind, answers):
-        # Cekirdek karti: il + ilce. On-dolgu: yarim cevap (yalniz il) ya da onayli hafizadaki konum.
-        pre = place_of(answers) or place_from(remembered)
+        # Cekirdek karti: il + ilce. On-dolgu: yarim cevap (yalniz il), ilk cumlede yazdigi yer ya da onayli hafiza.
+        pre = place_of(answers) or _stated_place(c, remembered)
         pre = {k: v for k, v in (pre or {}).items() if k in ("area_id", "district", "radius")}
         if pre.get("radius") not in (5, 10, 20, 50):
             pre.pop("radius", None)
@@ -551,7 +551,7 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
             reply = DONE_REPLY
     else:
         if turn is not None and turn.draft is not None:
-            draft = _local_place(turn.draft, kind, remembered)
+            draft = _local_place(turn.draft, kind, _stated_place(c, remembered))
             if turn.out.kind == "unclear" and kind not in routes():
                 draft = _decisive(draft)
             prov = Provenance(source="model", model=get_provider().name, prompt_version=prompts.converse_version())
@@ -622,14 +622,19 @@ def _decisive(draft: ModelCardDraft) -> ModelCardDraft:
     return draft.model_copy(update={"components": comps}) if done else draft
 
 
-def _local_place(draft: ModelCardDraft, kind: str, remembered: list[str]) -> ModelCardDraft:
-    """Yerel hizmette modelin konum sorusu da il + ilce ister; onayli konum varsa on-dolu gelir."""
+def _stated_place(c: dict, remembered: list[str]) -> dict | None:
+    """Konum kartinin on-dolgusu: isi acan cumlede gecen il/ilce ("Samsun İlkadım"), yoksa onayli hafizadaki konum."""
+    p = place_from_text(c.get("first_message") or "", remembered)
+    return {"area_id": p["city"], **({"district": p["district"]} if p.get("district") else {})} if p else None
+
+
+def _local_place(draft: ModelCardDraft, kind: str, place: dict | None) -> ModelCardDraft:
+    """Yerel hizmette modelin konum sorusu da il + ilce ister; bilinen konum varsa on-dolu gelir."""
     if not is_local(kind) or not any(c.type == "location" for c in draft.components):
         return draft
     comps = [c.model_copy(update={"require_district": True, "required": True}) if c.type == "location" else c
              for c in draft.components]
     prefill = dict(draft.prefill)
-    place = place_from(remembered)
     if place:
         for c in comps:
             if c.type == "location" and c.id not in prefill:
@@ -791,7 +796,8 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
             return await _shown(conn, owner_id, text, None, scr, dest)
 
     # Isletme sahibi mi (randevu/siparis/teklif almak isteyen)? Karar modelindir; kural yalniz model yokken yedek.
-    offer = booking.is_offer_booking(text)
+    page = booking.asks_page(text)
+    offer = page or booking.is_offer_booking(text)
 
     remembered = await recall(conn, owner_id, role_edge_id)
     mctx = _model_context(None, text, None, remembered=remembered)
@@ -823,6 +829,10 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
         mctx["sunulanlar"] = sorted({i for p in pages for i in p.items})[:60]
         mctx.update(assistant.model_calendar(pages))   # izin eylemi icin: bugunun tarihi ve ekipteki kisiler
     turn = await _converse(conn, owner_id, None, mctx, need_card=True)
+    if turn is not None and turn.out.kind != OFFER_BOOKING and not turn.out.vazgec and (
+            page or turn.out.kind == NEW_ACTION and booking.asks_page(str((turn.out.yeni_islem or {}).get("label") or ""))):
+        # Acik sayfa kurma istegi: model onu yeni bir islem (belge) ya da belirsiz sansa da sayfa kurulumu acilir
+        turn.out.kind, turn.out.git, turn.out.reply = OFFER_BOOKING, None, OFFER_BOOKING_REPLY
 
     if turn is not None and turn.out.kind == MANAGE and pages and turn.out.steps:
         await _log_message(conn, owner_id, None, text)
@@ -885,7 +895,14 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
         )
         dup = await cur.fetchone()
         if dup:
-            await _log_message(conn, owner_id, dup["id"], text)
+            # Ayni cumle ust uste gonderildiyse (cift dokunma, geri donup yeniden) sohbete ikinci kez yazilmaz
+            cur = await conn.execute(
+                """SELECT payload ->> 'text' AS t FROM core.events
+                    WHERE owner_id = %s AND intent_id = %s AND kind IN ('chat_message', 'card_answered')
+                    ORDER BY created_at DESC, id DESC LIMIT 1""", (owner_id, dup["id"]))
+            last = await cur.fetchone()
+            if last is None or (last["t"] or "").strip().lower() != text.strip().lower():
+                await _log_message(conn, owner_id, dup["id"], text)
             # Bekleyen kart bayatsa (suresi dolmus / model yokken verilmis yedek kart) burada yenilenir
             card = None
             cur = await conn.execute("SELECT * FROM core.intents WHERE id = %s FOR UPDATE", (dup["id"],))

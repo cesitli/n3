@@ -26,7 +26,7 @@ def test_suggest_by_type_and_words():
     assert suggested_caps(None, "") == ["booking", "quote"]          # ipucu yok: eski varsayilan
     assert modules.suggest(frozenset(), "") == ["quote"]              # mesaj hep son ve hep onerilir
     assert defaults("Karavan kiralıyorum", None, "diger")["capabilities"] == ["rental", "quote"]
-    assert all("suggested" in t for t in page_types(None, role=False) if t["key"] != "diger")
+    assert all("suggested" in t for t in page_types(None, role=False, text="Selin Kuaför") if t["key"] != "diger")
 
 
 def test_step_summaries_and_conditions():

@@ -3,7 +3,8 @@
   db/seed/local_cards.json  ozel nitelikli konu sozcukleri (saglik, siyasi gorev, dernek) ve riza verilmis
                             hassas iste modelsiz kurulan yerel kartlar (app/agent/split.py, local_cards.py)
   db/seed/chat_hints.json   model yokken is yolu tahmini (yalniz genel fiiller; sektor adlari katalog
-                            turlerinden gelir), isletme rolu ipucu, ana ekran ornek cumleleri
+                            turlerinden gelir), isletme rolu ipucu, ana ekran ornek cumleleri, sayfa kaleminin hizmet
+                            oldugunu gosteren genel sozcukler
 
 Dosyalar acilista bir kez okunur ve denetlenir. Bozuksa uygulama acilmaz: sessizce bos kalan bir hassas konu
 listesi saglik metnini modele kacirabilir. Yeni konu, kart ya da ipucu icin kod degismez; dosya degisir.
@@ -136,6 +137,7 @@ class ChatHints:
     business_role: str
     business_rx: Words
     starters: tuple[str, ...]
+    service_words: tuple[str, ...]                   # bir seye yapilan is ("bakım", "montaj"): kalem urun degil hizmettir
 
 
 def load_hints(name: str = "chat_hints.json") -> ChatHints:
@@ -147,7 +149,8 @@ def load_hints(name: str = "chat_hints.json") -> ChatHints:
     if not starters or not str(br.get("label") or "").strip():
         raise ValueError(f"{name}: starters ve business_role.label zorunlu")
     return ChatHints(guess=guess, guess_catalog=d.get("guess_catalog") or None, business_role=str(br["label"]),
-                     business_rx=words_rx(_words(br.get("words"), f"{name}: business_role")), starters=starters)
+                     business_rx=words_rx(_words(br.get("words"), f"{name}: business_role")), starters=starters,
+                     service_words=_words(d.get("service_words"), f"{name}: service_words"))
 
 
 LOCAL = load_local()

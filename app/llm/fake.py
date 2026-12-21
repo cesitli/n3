@@ -113,7 +113,10 @@ def _type_build(ctx: dict) -> dict:
              for i, w in enumerate((ctx.get("ipucu") or ctx.get("cumle") or "").split())]
     words = [w for w in words if w.lower() not in _STOP][:2]
     label = " ".join(words).capitalize() or "Yeni tür"
-    return {"label": label, "parent": None, "words": [label.lower()], "overture": [],
+    near = ctx.get("adaylar") or []   # isletme sayfasi: katalogdaki en yakin aday (yoksa yeni tur)
+    if near:
+        label = near[0]["label"]
+    return {"existing": near[0]["key"] if near else None, "label": label, "parent": None, "words": [label.lower()], "overture": [],
             "offerings": [{"name": f"{label} hizmeti", "minutes": 60}] if ctx.get("isletme") else [],
             "fields": [{"id": "marka", "label": "Marka", "type": "text"},
                        {"id": "durum", "label": "Durumu", "type": "choice", "options": ["Sıfır", "İkinci el"]}]
