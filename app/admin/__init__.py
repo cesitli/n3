@@ -1,8 +1,8 @@
 """Platform yonetimi (plan adimi G; veritabani: 017_admin.sql).
 
 Yonetici ayri bir roldur ve kullanici verisini varsayilan olarak gormez: yalniz core.admin_* fonksiyonlariyla,
-kendi yetki alaninda (trust: sikayet/kaldirma/itiraz, catalog: turler, finance: maliyet, owner: denetim izi)
-calisir. Her eylem degistirilemez denetim izine yazilir; her kararin gerekcesi zorunludur ve icerik sahibine
+kendi yetki alaninda (trust: sikayet/kaldirma/itiraz, catalog: turler, finance: maliyet, fiyat ve kredi politikasi,
+owner: yoneticiler ve denetim izi) calisir. Yoneticiler, fiyatlar ve politika: app/admin/settings.py (069). Her eylem degistirilemez denetim izine yazilir; her kararin gerekcesi zorunludur ve icerik sahibine
 bildirilir. Toplu isler (bir kullanicinin tum sayfalarini kaldirma) iki ayri yoneticinin onayiyla calisir.
 Model yonetici karari veremez; bu modulde model cagrilmaz.
 """
@@ -20,14 +20,22 @@ from app.cards.schema import _check_text
 
 REASONS = {"misleading": "Yanıltıcı bilgi", "fake": "Sahte / gerçek değil", "inappropriate": "Uygunsuz içerik",
            "fraud": "Dolandırıcılık şüphesi", "other": "Diğer", "appeal": "İtiraz"}
-ROLE_LABELS = {"trust": "Güven ve güvenlik", "catalog": "Katalog", "finance": "Maliyet", "owner": "Denetim"}
+ROLE_LABELS = {"trust": "Güven ve güvenlik", "catalog": "Katalog", "finance": "Finans", "owner": "Sahip"}
+ROLE_HELP = {"trust": "Şikayet, itiraz, kurum doğrulama", "catalog": "Türler, işlemler, veri tohumları",
+             "finance": "Fiyat ve kredi politikası önerir, başkasının önerisini onaylar; maliyeti görür",
+             "owner": "Yönetici ekler ve çıkarır, denetim izini görür"}
 ACTIONS = {"report.remove": "Kaldırıldı", "report.dismiss": "Şikayet yerinde görülmedi", "report.restore": "İtiraz kabul, geri açıldı",
            "request.open": "Dört göz isteği açıldı", "request.execute": "Dört göz: onaylandı ve uygulandı",
            "request.reject": "Dört göz: reddedildi", "type.share": "Tür ortak listeye alındı",
            "type.archive": "Tür arşivlendi",
            "signal.activate": "Ön süzgeç sinyali açıldı", "signal.archive": "Ön süzgeç sinyali kapatıldı",
            "action.activate": "İşlem açıldı", "badge.accept": "Kurum doğrulaması onaylandı",
-           "badge.reject": "Kurum doğrulaması reddedildi", "badge.revoke": "Kurum rozeti geri alındı", "action.archive": "İşlem kapatıldı", "seed.activate": "Veri tohumu açıldı", "seed.archive": "Veri tohumu kapatıldı", "admin.grant": "Yönetici eklendi", "admin.revoke": "Yönetici çıkarıldı"}
+           "badge.reject": "Kurum doğrulaması reddedildi", "badge.revoke": "Kurum rozeti geri alındı", "action.archive": "İşlem kapatıldı", "seed.activate": "Veri tohumu açıldı", "seed.archive": "Veri tohumu kapatıldı", "admin.grant": "Yönetici eklendi", "admin.revoke": "Yönetici çıkarıldı",
+           "admin.update": "Yönetici yetkisi değişti", "admin.lookup": "Yönetici eklemek için kişi arandı",
+           "price.propose": "Fiyat önerildi", "price.activate": "Fiyat onaylandı ve açıldı",
+           "price.reject": "Fiyat önerisi reddedildi", "price.close": "Fiyat kapatıldı",
+           "credit_policy.propose": "Kredi politikası önerildi", "credit_policy.activate": "Kredi politikası onaylandı ve açıldı",
+           "credit_policy.reject": "Kredi politikası önerisi reddedildi", "credit.refund": "Harcama krediye iade edildi"}
 
 
 class _Reason(BaseModel):
@@ -92,9 +100,15 @@ class SeedIn(_Reason):
 
 def _err(e: Exception) -> FlowError:
     msg = str(getattr(getattr(e, "diag", None), "message_primary", "") or "")
+    if getattr(e, "sqlstate", None) == "N3A01":
+        return FlowError("Öneri bu arada değişti. Güncel hâlini görüp yeniden karar ver.", 409)
+    if getattr(e, "sqlstate", None) == "N3A02":
+        return FlowError("Bu kişi önce telefonunu doğrulamalı; sonra yönetici yapabilirsin.", 422)
     if isinstance(e, errors.InsufficientPrivilege):
         if "itirazi kaldiran" in msg:
             return FlowError("Bu sayfayı sen kaldırdın; itirazı başka bir yönetici incelemeli.", 403)
+        if "kendi yetkini" in msg:
+            return FlowError("Kendi yetkini değiştiremezsin; bunu başka bir sahip yetkili yapmalı.", 403)
         if "ikinci onay" in msg:
             return FlowError("İkinci onay başka bir yöneticiden gelmeli.", 403)
         if "kendi" in msg:
@@ -239,8 +253,14 @@ async def overview(conn: AsyncConnection) -> dict:
             if e.status != 503:
                 raise
     if "owner" in rs:
-        out["log"] = [{**x, "label": ACTIONS.get(x["action"], x["action"]), "created_at": x["created_at"].isoformat()}
-                      for x in await _q(conn, "SELECT * FROM core.admin_log_tail(30)")]
+        try:
+            log = await _q(conn, "SELECT * FROM core.admin_log_view(30)")
+        except FlowError as e:   # 069 kurulmamis
+            if e.status != 503:
+                raise
+            log = await _q(conn, "SELECT * FROM core.admin_log_tail(30)")
+        out["log"] = [{**x, "label": ACTIONS.get(x["action"], x["action"]), "created_at": x["created_at"].isoformat(),
+                       "roles": [ROLE_LABELS.get(r, r) for r in x.get("roles") or []]} for x in log]
     return out
 
 

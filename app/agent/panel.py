@@ -253,7 +253,10 @@ async def _admin(conn: AsyncConnection) -> dict | None:
         st = (await admin._q(conn, "SELECT core.admin_stats() AS s"))[0]["s"]
     except FlowError:
         st = {}
-    return {"roles": rs, "reports_open": st.get("reports_open", 0), "requests_pending": st.get("requests_pending", 0)}
+    from app.admin import settings
+
+    return {"roles": rs, "reports_open": st.get("reports_open", 0), "requests_pending": st.get("requests_pending", 0),
+            "settings_waiting": await settings.waiting(conn)}
 
 
 async def _caps(conn: AsyncConnection, owner_id: UUID) -> set[str]:

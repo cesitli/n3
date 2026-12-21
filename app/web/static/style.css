@@ -1326,3 +1326,12 @@ body.on-home .center > .site-foot, body.on-notice .center > .site-foot, body.pan
   dl.seller dd { margin-bottom: 6px; }
   table.ptab { font-size: 13px; }
 }
+/* Yönetim › Kullanıcılar ve ayarlar */
+.agrid { display: grid; gap: 10px; }
+.afield { display: grid; gap: 4px; }
+.arow { display: flex; gap: 8px; align-items: center; }
+.arow > input, .arow > select { flex: 1 1 0; min-width: 0; }
+.panel .lv .rhead { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: 8px; }
+.panel .lv > .chip { align-self: flex-start; }
+nav.chips .chip { text-decoration: none; }
+.aout:empty { display: none; }

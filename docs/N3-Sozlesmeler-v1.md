@@ -133,12 +133,13 @@ Bu kayıttan üretilir, başka yerde sabit liste tutulmaz: sayfa yetenekleri (`S
 
 Yönetici ayrı bir roldür; kullanıcı verisini varsayılan olarak görmez (`db/migrations/017_admin.sql`, `app/admin`, `/yonetim`).
 
-1. Yetki alanları: `trust` (şikayet, kaldırma, itiraz, dört göz), `catalog` (yeni türler), `finance` (model maliyeti), `owner` (denetim izi). Ekran yalnız yöneticinin alanlarındaki bölümleri gösterir; denetimi veritabanı yapar (`core.admin_need`). Yönetici yalnız veritabanından eklenir.
+1. Yetki alanları: `trust` (şikayet, kaldırma, itiraz, dört göz), `catalog` (yeni türler), `finance` (model maliyeti, fiyat ve kredi politikası), `owner` (yöneticiler, denetim izi). Ekran yalnız yöneticinin alanlarındaki bölümleri gösterir; denetimi veritabanı yapar (`core.admin_need`). İlk yönetici yalnız veritabanından eklenir; sonrakileri `owner` ekrandan ekler (madde 7).
 2. Şikayet: numarası doğrulanmış kullanıcı herkese açık sayfayı ya da yorumu nedeniyle şikayet eder (günde en çok 10; kendi içeriğini değil). Şikayet edenin kimliği içerik sahibine gösterilmez.
 3. Karar: kaldır / yerinde değil / (itirazda) geri aç. Gerekçe zorunlu, içerik sahibine bildirilir. Kaldırılan sayfa yeniden yayınlanamaz; sahibi itiraz eder. İtirazı, kaldıran yönetici inceleyemez. Kendi içeriğinde ya da kendi şikayetinde karar verilemez.
 4. Dört göz: toplu ve geri dönüşü zor işler (bir kişinin tüm sayfalarını kaldırma) biri isteyip başka bir yönetici onaylayınca çalışır.
 5. Denetim izi (`core.admin_log`) yalnız eklenir; süper kullanıcı dışında kimse (n3_admin ve SECURITY DEFINER fonksiyonlar dahil) değiştiremez.
 6. Model yönetici kararı vermez; bu modülde model çağrılmaz.
+7. Kullanıcılar ve ayarlar (069, `/yonetim/ayarlar`): `owner` yönetici ekler, yetkisini değiştirir, çıkarır; kendi yetkisine dokunamaz, gerekçe zorunludur, yeni yetki yalnız telefonu doğrulanmış kişiye verilir. Kişi yalnız tam numara ya da hesap kimliğiyle bulunur; ada göre arama ve kullanıcı listesi yoktur, her arama kayda geçer. Fiyat ve kredi politikasını bir `finance` önerir, başka bir `finance` onaylar ya da gerekçeyle reddeder; onay yalnız ekranda görülen öneriye geçerlidir (öneri değiştiyse 409). Fiyat kalemleri sözlükten gelir.
 
 ## 3h. Müşteri defteri (CRM)
 
