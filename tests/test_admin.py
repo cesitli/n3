@@ -56,3 +56,43 @@ def test_routes_exist():
     for p in ("/v1/reports", "/v1/admin", "/v1/admin/reports/{report_id}/decide", "/v1/admin/requests",
               "/v1/admin/requests/{request_id}", "/v1/admin/types/{key}"):
         assert p in paths
+
+
+def test_settings_rules_and_policy():
+    from pydantic import TypeAdapter
+
+    from app.admin import settings as S
+    from app.agent.flow import FlowError
+
+    rule = TypeAdapter(S.PriceProposeIn)
+    ok = {"kind": "by_key", "field": "source", "amounts": {"booking": 1000, "order": 2500}, "default_kurus": None}
+    assert rule.validate_python({"rule": ok, "reason": "deneme"}).rule.model_dump() == ok
+    for bad in ({"kind": "fixed", "amount_kurus": 10.5}, {"kind": "fixed", "amount_kurus": "50"}, {"kind": "free"},
+                {"kind": "percent", "bps": 500, "min_kurus": 200, "max_kurus": 100}, {**ok, "amounts": {}}, {**ok, "field": "ad"}):
+        with pytest.raises(ValidationError):
+            rule.validate_python({"rule": bad, "reason": "deneme"})
+    # onaylayan her tutari gorur (aralik degil)
+    assert S.rule_view(ok)["rows"] == [{"label": "Randevu", "value": "10 TL"}, {"label": "Sipariş", "value": "25 TL"},
+                                       {"label": "Listede olmayanlar", "value": "ücret alınmaz"}]
+
+    import json
+    from pathlib import Path
+    seed = json.loads((Path(__file__).parents[1] / "db/seed/credit.json").read_text())["policy"]
+    assert set(seed) == {f["key"] for f in S.POLICY_FIELDS} == set(S.PolicyRules.model_fields)
+    assert S.check_policy(S.PolicyRules(**seed)) == seed
+    shown = {r["label"]: r["value"] for r in S.policy_rows(seed)}
+    assert shown["KDV oranı"] == "%20" and shown["Kredinin geçerlilik süresi"] == "süresiz"
+    with pytest.raises(FlowError):
+        S.check_policy(S.PolicyRules(**{**seed, "daily_topup_kurus": 100}))
+
+
+def test_settings_roles_and_alert():
+    from app.admin.settings import RolesIn
+
+    assert set(admin.ROLE_LABELS) == set(admin.ROLE_HELP)
+    assert RolesIn(roles=[], reason="ayrıldı").roles == []
+    with pytest.raises(ValidationError):
+        RolesIn(roles=["root"], reason="deneme")
+    scr = panel_screen({"jobs": {}, "roles": [], "admin": {"roles": ["finance"], "settings_waiting": 2}})
+    a = next(b for b in scr["blocks"] if b["id"] == "a_admin")
+    assert a["href"] == "/yonetim/ayarlar" and "2 fiyat önerisi" in a["text"]

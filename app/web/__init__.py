@@ -319,6 +319,7 @@ async def leaves_page() -> HTMLResponse:
 
 
 @router.get("/yonetim", include_in_schema=False)
+@router.get("/yonetim/ayarlar", include_in_schema=False)
 async def admin_page() -> HTMLResponse:
     """Platform yonetimi (yetkiyi sunucu denetler; sayfa yalniz kabuk)."""
     return page("index.html", NO_STORE_PAGE, meta={})

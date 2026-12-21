@@ -799,6 +799,7 @@
     else if ((cu = /^\/bayi-davet\/([A-Za-z0-9_-]{20,64})$/.exec(location.pathname))) { show("panel"); openDealerInvite(cu[1]); }
     else if (mem) { show("panel"); openMembership(mem[1]); }
     else if (location.pathname === "/yonetim") { show("panel"); openAdmin(); }
+    else if (location.pathname === "/yonetim/ayarlar") { show("panel"); openAdminSettings(); }
     else if (location.pathname === "/musteriler") { show("panel"); openCustomers(); }
     else if (location.pathname === "/izinler") { show("panel"); openLeaves(); }
     else if (location.pathname === "/stok") { show("panel"); openStock(); }
@@ -2554,6 +2555,7 @@
     afterAct = () => openAdmin();
     const st = v.stats || {};
     const parts = [el("div", { class: "phead" }, [el("h1", { text: "Yönetim" }), el("span", { class: "tag shared", text: (v.role_labels || []).join(" · ") })]),
+      adminTabs("/yonetim", v.roles, v.settings_waiting),
       section("Bugün", [el("ul", { class: "summary" }, [["Kişi", st.people], ["Yayındaki sayfa", st.pages_live], ["Kaldırılan sayfa", st.pages_removed],
         ["Son 24 saatte iş", st.intents_24h], ["Son 24 saatte randevu", st.bookings_24h], ["Açık şikayet", st.reports_open],
         ["Onay bekleyen toplu iş", st.requests_pending]].map(([k, n]) => el("li", {}, [el("span", { class: "k", text: k }), el("span", { class: "v", text: String(n ?? 0) })])))])];
@@ -2683,8 +2685,256 @@
     }
     if (v.log) parts.push(section("Denetim izi (değiştirilemez)", v.log.length ? [el("ul", { class: "summary" }, v.log.map((l) => el("li", {}, [
       el("span", { class: "k", text: new Date(l.created_at).toLocaleString("tr-TR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) }),
-      el("span", { class: "v", text: l.label + (l.reason ? " · " + l.reason : "") + (l.mine ? " · sen" : "") })])))] : [el("p", { class: "muted small", text: "Kayıt yok." })]));
+      el("span", { class: "v", text: [l.label, l.target_label, (l.roles || []).join(", "), l.reason,
+        l.mine ? "sen" : l.from_server ? "sunucudan" : l.actor_name].filter(Boolean).join(" · ") })])))] : [el("p", { class: "muted small", text: "Kayıt yok." })]));
     $("panel").replaceChildren(...parts);
+  }
+
+  /* ---------- Yönetim › Kullanıcılar ve ayarlar: yöneticiler (owner), fiyatlar ve kredi politikası (finance) ----------
+   * Fiyat kalemleri, roller ve politika alanları sunucudan gelir; burada kalem adı yoktur. Öneren onaylayamaz. */
+  function adminTabs(at, roles, waiting) {
+    if (!(roles || []).some((r) => r === "owner" || r === "finance")) return "";
+    return el("nav", { class: "chips", "aria-label": "Yönetim bölümleri" }, [["/yonetim", "Genel"],
+      ["/yonetim/ayarlar", "Kullanıcılar ve ayarlar" + (waiting ? ` (${waiting})` : "")]].map(([href, text]) =>
+      el("a", { class: "chip" + (href === at ? " on" : ""), href, text, "aria-current": href === at ? "page" : null })));
+  }
+  // "1.250,50" → 125050 kuruş; okunamazsa NaN ("49.90" da kabul, "1.250" binliktir)
+  function kurusOf(raw) {
+    const t = String(raw || "").replace(/\s|TL|₺/gi, "");
+    if (!/^(\d{1,3}(\.\d{3})+(,\d{1,2})?|\d+([.,]\d{1,2})?)$/.test(t)) return NaN;
+    const n = /^\d{1,3}(\.\d{3})+/.test(t) ? t.replace(/\./g, "").replace(",", ".") : t.replace(",", ".");
+    return Math.round(Number(n) * 100);
+  }
+  const kurusText = (k) => (k == null ? "" : tlk(k).replace(" TL", ""));
+  const numOf = (raw) => (/^\d+([.,]\d+)?$/.test(String(raw).trim()) ? Number(String(raw).trim().replace(",", ".")) : NaN);
+
+  async function openAdminSettings(note) {
+    let v;
+    try { v = await api("GET", "/v1/admin/settings"); }
+    catch (e) {
+      $("panel").replaceChildren(el("div", { class: "phead" }, [el("h1", { text: "Kullanıcılar ve ayarlar" })]),
+        el("div", { class: "card" }, [say(e.message, "err"), el("a", { class: "small", href: "/yonetim", text: "Yönetime dön" })]));
+      return;
+    }
+    const field = (label, input, help) => el("label", { class: "afield" }, [el("span", { class: "small", text: label }), input,
+      help ? el("span", { class: "muted small", text: help }) : null].filter(Boolean));
+    const input = (label, attrs) => el("input", { type: "text", maxlength: 300, autocomplete: "off", "aria-label": label, ...attrs });
+    const rows = (list) => el("ul", { class: "summary" }, list.map((r) => el("li", {}, [el("span", { class: "k", text: r.label }),
+      el("span", { class: "v" }, [r.before ? el("s", { class: "muted", text: r.before }) : null, r.before ? " " : null,
+        r.before ? el("b", { text: r.value }) : r.value].filter(Boolean))])));
+    // Gönder: düğmeler kilitlenir, hata kartın içinde kalır (yazılanlar kaybolmaz), başarıda ekran yenilenir
+    const send = async (box, path, body, done) => {
+      const btns = [...box.querySelectorAll("button")];
+      const out = box.querySelector(".aout");
+      out.replaceChildren();
+      btns.forEach((b) => { b.disabled = true; });
+      try { await api("POST", path, body); openAdminSettings(done); }
+      catch (e) { btns.forEach((b) => { b.disabled = false; }); out.replaceChildren(say(e.message, "err")); }
+    };
+    const fail = (box, text) => box.querySelector(".aout").replaceChildren(say(text, "err"));
+    const whyOk = (box, why) => (why.value.trim().length >= 3 ? true : (fail(box, "Gerekçe yazmalısın (en az 3 harf); denetim izine geçer."), why.focus(), false));
+    const btn = (text, cls, onclick) => el("button", { type: "button", class: cls, text, onclick });
+    const fold = (label, build) => {      // düğmeye basınca açılan form
+      const slot = el("div");
+      const b = btn(label, "chip", () => { if (slot.firstChild) slot.replaceChildren(); else slot.replaceChildren(build()); b.setAttribute("aria-expanded", String(!!slot.firstChild)); });
+      b.setAttribute("aria-expanded", "false");
+      return [b, slot];
+    };
+
+    const finance = !!v.prices;
+    const pend = finance ? [...v.prices.filter((p) => p.pending).map((p) => ({ title: p.label, path: `/v1/admin/prices/${p.key}/decide`, p: p.pending,
+      body: [el("p", { class: "small" }, [p.now ? el("span", { class: "muted", text: `Şimdi ${p.now.text} → ` }) : el("span", { class: "muted", text: "Şimdi kapalı → " }), el("b", { text: p.pending.view.text })]),
+        p.pending.view.rows.length ? rows(p.pending.view.rows) : null] })),
+      ...(v.policy && v.policy.pending ? [{ title: "Kredi politikası", path: "/v1/admin/credit-policy/decide", p: v.policy.pending, body: [rows(v.policy.pending.rows)] }] : [])] : [];
+    const waiting = pend.filter((x) => !x.p.mine).length;
+
+    const parts = [el("div", { class: "phead" }, [el("h1", { text: "Kullanıcılar ve ayarlar" })]), adminTabs("/yonetim/ayarlar", v.roles, waiting)];
+    if (note) parts.push(say(note, "sys"));
+
+    /* Onay bekleyenler */
+    if (finance) parts.push(section("Onay bekleyen öneriler", pend.length ? pend.map((x) => {
+      const why = input("Gerekçe", { placeholder: "Gerekçe (reddederken zorunlu)" });
+      const box = el("div", { class: "card group" + (x.p.mine ? "" : " hot") }, [el("span", { class: "rhead" }, [el("b", { text: x.title })]),
+        ...x.body.filter(Boolean),
+        el("span", { class: "muted small", text: `${x.p.mine ? "Sen önerdin" : x.p.by + " önerdi"} · ${new Date(x.p.at).toLocaleString("tr-TR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} · ${x.p.reason || ""}` })]);
+      const decide = (accept) => () => {
+        if (!accept && !whyOk(box, why)) return;
+        send(box, x.path, { accept, seen: x.p.seen, reason: why.value.trim() || null }, accept ? `${x.title} onaylandı ve açıldı.` : `${x.title} önerisi reddedildi.`);
+      };
+      box.append(...(x.p.mine ? [el("p", { class: "muted small", text: "Kendi önerini onaylayamazsın; başka bir finans yöneticisi karar verir." })]
+        : [why, el("div", { class: "actions" }, [btn("Onayla ve aç", "btn primary", decide(true)), btn("Reddet", "btn", decide(false))])]), el("div", { class: "aout" }));
+      return box;
+    }) : [el("p", { class: "muted small", text: "Bekleyen öneri yok." })]));
+    if (finance && v.finance_admins < 2) parts.push(el("p", { class: "small", text: "Şu an tek finans yöneticisi var. Önerini onaylayacak ikinci bir finans yöneticisi gerekir." }));
+
+    /* Yöneticiler */
+    if (v.admins) {
+      const roleForm = (p, isNew) => {
+        const pick = chips(v.role_options.map((r) => ({ id: r.id, label: r.label })), true, p.roles);
+        const why = input("Gerekçe", { placeholder: "Gerekçe (denetim izine geçer)" });
+        const box = el("div", { class: "card group" }, [isNew ? null : el("span", { class: "small", text: "Yetkileri" }), pick.node,
+          el("p", { class: "muted small", text: v.role_options.map((r) => `${r.label}: ${r.help}.`).join(" ") }), why]
+          .filter(Boolean));
+        const who = p.name || "Kişi";
+        box.append(el("div", { class: "actions" }, [btn(isNew ? "Yönetici yap" : "Kaydet", "btn primary", () => {
+          if (!pick.get().length) return fail(box, isNew ? "En az bir yetki seç." : "En az bir yetki seç; tamamen çıkarmak için “Yöneticilikten çıkar”ı kullan.");
+          if (whyOk(box, why)) send(box, `/v1/admin/people/${p.id}/roles`, { roles: pick.get(), reason: why.value.trim() }, isNew ? `${who} yönetici oldu.` : `${who} için yetkiler güncellendi.`);
+        }), isNew ? null : btn("Yöneticilikten çıkar", "chip esc", () => {
+          if (whyOk(box, why)) send(box, `/v1/admin/people/${p.id}/roles`, { roles: [], reason: why.value.trim() }, `${who} artık yönetici değil.`);
+        })].filter(Boolean)), el("div", { class: "aout" }));
+        return box;
+      };
+      const person = (p) => {
+        const row = el("div", { class: "lv" }, [el("b", { text: (p.name || "Adı yazılmamış hesap") + (p.mine ? " (sen)" : "") }),
+          el("span", { class: "small", text: p.role_labels.join(" · ") }), el("span", { class: "muted small", text: "Hesap: " + p.id })]);
+        if (p.mine) row.append(el("span", { class: "muted small", text: "Kendi yetkini değiştiremezsin." }));
+        else row.append(...fold("Düzenle", () => roleForm(p, false)));
+        return row;
+      };
+      const q = input("Telefon ya da hesap kimliği", { placeholder: "Cep numarası (05…) ya da hesap kimliği", maxlength: 60 });
+      const found = el("div");
+      const find = btn("Bul", "btn", async () => {
+        found.replaceChildren();
+        if (q.value.trim().length < 3) return found.append(say("Cep numarasını ya da hesap kimliğini yaz.", "err"));
+        find.disabled = true;
+        try {
+          const { person: p } = await api("POST", "/v1/admin/people/lookup", { query: q.value.trim() });
+          if (!p) found.append(el("p", { class: "small", text: "Bu bilgiyle kayıtlı kişi yok. Numara tam mı, kişi siteye bu numarayla giriş yaptı mı?" }));
+          else if (p.mine) found.append(el("p", { class: "small", text: "Bu sensin. Kendi yetkini değiştiremezsin." }));
+          else if (p.roles.length) found.append(el("p", { class: "small", text: `${p.name || "Bu kişi"} zaten yönetici (${p.role_labels.join(", ")}). Yukarıdaki listeden düzenle.` }));
+          else if (!p.eligible) found.append(el("p", { class: "small", text: "Bu hesabın telefonu doğrulanmamış. Kişi önce siteye numarasıyla giriş yapmalı." }));
+          else found.append(el("p", { class: "small" }, ["Bulundu: ", el("b", { text: p.name || "Adı yazılmamış hesap" })]), roleForm(p, true));
+        } catch (e) { found.append(say(e.message, "err")); }
+        find.disabled = false;
+      });
+      q.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); find.click(); } });
+      parts.push(section("Yöneticiler", [...v.admins.map(person),
+        el("b", { class: "small", text: "Yönetici ekle" }),
+        el("p", { class: "muted small", text: "Kişi siteye telefonuyla giriş yapmış olmalı. Gizlilik için ada göre arama yoktur; her arama denetim izine yazılır." }),
+        el("div", { class: "arow" }, [q, find]), found]));
+    }
+
+    /* Fiyatlar */
+    if (finance) {
+      const priceForm = (p) => {
+        const r0 = (p.pending && p.pending.mine && p.pending.rule) || p.rule || {};
+        const kind = chips([{ id: "fixed", label: "Sabit tutar" }, { id: "percent", label: "Yüzde" }, { id: "by_key", label: "Türe / işleme göre" }], false, r0.kind || "fixed", null, () => paint());
+        const amount = input("Tutar", { inputmode: "decimal", placeholder: "ör. 50", value: kurusText(r0.amount_kurus) });
+        const pct = input("Yüzde", { inputmode: "decimal", placeholder: "ör. 5", value: r0.bps ? String(r0.bps / 100).replace(".", ",") : "" });
+        const min = input("En az", { inputmode: "decimal", placeholder: "ör. 10", value: kurusText(r0.min_kurus) });
+        const max = input("En çok", { inputmode: "decimal", placeholder: "ör. 200", value: kurusText(r0.max_kurus) });
+        const fld = chips(v.rule_fields.map((f) => ({ id: f.id, label: f.label })), false, r0.field || "type_key", null, () => { list.replaceChildren(); addRow(); });
+        const dflt = input("Listede olmayanlar", { inputmode: "decimal", placeholder: "boş: ücret alınmaz", value: kurusText(r0.default_kurus) });
+        const list = el("div", { class: "agrid" });
+        const addRow = (k, val) => {
+          const opts = (v.rule_fields.find((f) => f.id === fld.get()) || { options: [] }).options;
+          const known = !k || opts.some((o) => o.key === k);
+          const key = opts.length ? el("select", { "aria-label": "Hangisi" }, [el("option", { value: "", text: "Seç…" }),
+            ...(known ? opts : [...opts, { key: k, label: k }]).map((o) => el("option", { value: o.key, text: o.label, selected: o.key === k }))])
+            : input("Anahtar", { placeholder: "anahtar (ör. ayse)", value: k || "", maxlength: 80 });
+          const row = el("div", { class: "arow" }, [key, input("Tutar", { inputmode: "decimal", placeholder: "Tutar (TL)", value: kurusText(val) }),
+            btn("Sil", "chip esc", () => row.remove())]);
+          list.append(row);
+        };
+        for (const [k, a] of Object.entries(r0.amounts || {})) addRow(k, a);
+        if (!list.firstChild) addRow();
+        const why = input("Gerekçe", { placeholder: "Neden bu fiyat? (onaylayan görür)" });
+        const slot = el("div", { class: "agrid" });
+        const paint = () => {
+          const k = kind.get();
+          slot.replaceChildren(...(k === "fixed" ? [field("Tutar (TL, KDV dahil)", amount)]
+            : k === "percent" ? [field("İşin tutarının yüzdesi (%)", pct), field("En az (TL)", min, "İşin tutarı bilinmiyorsa bu alınır."), field("En çok (TL)", max)]
+            : k === "by_key" ? [fld.node, list, btn("Satır ekle", "chip", () => addRow()), field("Listede olmayanlar (TL)", dflt)]
+            : [el("p", { class: "muted small", text: "Fiyatın nasıl hesaplanacağını seç." })]));
+        };
+        const rule = () => {
+          const need = (x, name) => { const n = kurusOf(x.value); if (!(n >= 1 && n <= 10000000)) throw new Error(`${name}: 0,01 ile 100.000 TL arasında bir tutar yaz.`); return n; };
+          const k = kind.get();
+          if (k === "fixed") return { kind: k, amount_kurus: need(amount, "Tutar") };
+          if (k === "percent") {
+            const b = Math.round(numOf(pct.value) * 100);
+            if (!(b >= 1 && b <= 10000)) throw new Error("Yüzde 0,01 ile 100 arasında olmalı.");
+            const r = { kind: k, bps: b, min_kurus: need(min, "En az"), max_kurus: need(max, "En çok") };
+            if (r.min_kurus > r.max_kurus) throw new Error("“En az”, “en çok”tan büyük olamaz.");
+            return r;
+          }
+          if (k !== "by_key") throw new Error("Fiyatın nasıl hesaplanacağını seç.");
+          const amounts = {};
+          for (const row of list.children) {
+            const [a, b] = row.querySelectorAll("select, input");
+            const id = a.value.trim();
+            if (!id && !b.value.trim()) continue;
+            if (!/^[a-z0-9][a-z0-9_.:-]{0,79}$/.test(id)) throw new Error("Her satırda bir seçim yap.");
+            if (id in amounts) throw new Error("Aynı satır iki kez yazılmış.");
+            amounts[id] = need(b, "Tutar");
+          }
+          if (!Object.keys(amounts).length) throw new Error("En az bir satır ekle.");
+          if (!fld.get()) throw new Error("Neye göre değişeceğini seç.");
+          return { kind: k, field: fld.get(), amounts, default_kurus: dflt.value.trim() ? need(dflt, "Listede olmayanlar") : null };
+        };
+        const box = el("div", { class: "card group" }, [el("span", { class: "small", text: "Fiyat nasıl hesaplansın?" }), kind.node, slot, why,
+          p.pending ? el("p", { class: "small", text: "Bu kalemde bekleyen bir öneri var; yeni öneri onun yerine geçer." }) : null,
+          el("div", { class: "actions" }, [btn("Öneriyi gönder", "btn primary", () => {
+            let r; try { r = rule(); } catch (e) { return fail(box, e.message); }
+            if (whyOk(box, why)) send(box, `/v1/admin/prices/${p.key}/propose`, { rule: r, reason: why.value.trim() }, `${p.label}: önerin onaya gönderildi.`);
+          })]), el("div", { class: "aout" })].filter(Boolean));
+        paint();
+        return box;
+      };
+      const closeForm = (p) => {
+        const why = input("Gerekçe", { placeholder: "Neden kapatılıyor?" });
+        const box = el("div", { class: "card group" }, [el("p", { class: "small", text: "Kapatınca bu kalemden yeni ücret alınmaz. Yeniden açmak iki finans yöneticisi ister." }), why,
+          el("div", { class: "actions" }, [btn("Fiyatı kapat", "btn", () => { if (whyOk(box, why)) send(box, `/v1/admin/prices/${p.key}/close`, { reason: why.value.trim() }, `${p.label} kapatıldı.`); })]),
+          el("div", { class: "aout" })]);
+        return box;
+      };
+      parts.push(section("Fiyatlar", [
+        el("p", { class: "muted small", text: "Kalemler sözlükten gelir. Bir finans yöneticisi önerir, başka bir finans yöneticisi onaylayınca fiyat açılır." }),
+        ...v.prices.map((p) => {
+          const [b1, s1] = fold(p.now ? "Yeni fiyat öner" : "Fiyat öner", () => priceForm(p));
+          const [b2, s2] = p.now ? fold("Kapat", () => closeForm(p)) : [null, null];
+          return el("div", { class: "lv" }, [el("span", { class: "rhead" }, [el("b", { text: p.label }),
+            el("span", { class: "tag" + (p.now ? " shared" : ""), text: p.now ? p.now.text : "Kapalı" }), p.pending ? el("span", { class: "tag unverified", text: "Öneri bekliyor" }) : null].filter(Boolean)),
+            p.description ? el("span", { class: "muted small", text: p.description }) : null,
+            p.now && p.now.rows.length ? el("details", {}, [el("summary", { class: "small", text: "Tutarlar" }), rows(p.now.rows)]) : null,
+            el("div", { class: "chips" }, [b1, b2].filter(Boolean)), s1, s2].filter(Boolean));
+        })]));
+    }
+
+    /* Kredi politikası */
+    if (finance && v.policy) {
+      const P = v.policy;
+      const policyForm = () => {
+        const base = (P.pending && P.pending.mine && P.pending.rules) || P.rules || {};
+        const show = (f) => { const x = base[f.key]; return x == null ? "" : f.unit === "tl" ? kurusText(x) : f.unit === "tl_list" ? x.map(kurusText).join("; ")
+          : f.unit === "%" ? String(Math.round(x * 10000) / 100).replace(".", ",") : String(x); };
+        const ins = P.fields.map((f) => [f, input(f.label, { value: show(f), inputmode: f.unit === "text" || f.unit === "tl_list" ? null : "decimal", maxlength: 200 })]);
+        const unit = { tl: " (TL)", tl_list: " (TL)", text: "", "%": " (%)" };
+        const why = input("Gerekçe", { placeholder: "Neden bu değişiklik? (onaylayan görür)" });
+        const read = ([f, i]) => {
+          const t = i.value.trim();
+          if (!t && f.empty) return null;
+          const n = f.unit === "text" ? t : f.unit === "tl" ? kurusOf(t) : f.unit === "tl_list" ? t.split(";").filter((x) => x.trim()).map(kurusOf)
+            : f.unit === "%" ? Math.round(numOf(t) * 100) / 10000 : numOf(t);
+          const bad = Array.isArray(n) ? !n.length || n.some(Number.isNaN) : f.unit === "text" ? !n : Number.isNaN(n) || (f.unit !== "%" && !Number.isInteger(n));
+          if (bad) { i.focus(); throw new Error(`${f.label}: değeri kontrol et.`); }
+          return n;
+        };
+        const box = el("div", { class: "card group" }, [el("div", { class: "agrid" }, ins.map(([f, i]) => field(f.label + (unit[f.unit] ?? ` (${f.unit})`), i, f.help))), why,
+          P.pending ? el("p", { class: "small", text: "Bekleyen bir politika önerisi var; yeni öneri onun yerine geçer." }) : null,
+          el("div", { class: "actions" }, [btn("Öneriyi gönder", "btn primary", () => {
+            let rules; try { rules = Object.fromEntries(ins.map((x) => [x[0].key, read(x)])); } catch (e) { return fail(box, e.message); }
+            if (whyOk(box, why)) send(box, "/v1/admin/credit-policy/propose", { rules, reason: why.value.trim() }, "Kredi politikası önerin onaya gönderildi.");
+          })]), el("div", { class: "aout" })].filter(Boolean));
+        return box;
+      };
+      const [b, slot] = fold(P.active ? "Değişiklik öner" : "Politikayı öner", policyForm);
+      parts.push(section("Kredi politikası", [el("span", { class: "rhead" }, [el("span", { class: "tag" + (P.active ? " shared" : ""), text: P.active ? "Açık" : "Kapalı: kredi yüklenemez" })]),
+        P.active ? null : el("p", { class: "muted small", text: "Aşağıdaki değerler taslaktır; ikinci finans yöneticisi onaylayınca açılır." }),
+        rows(P.rows), el("div", { class: "chips" }, [b]), slot].filter(Boolean)));
+    }
+    $("panel").replaceChildren(...parts.filter(Boolean));
+    if (note) window.scrollTo({ top: 0 });
   }
 
   // İşletme işlemi (onayla, reddet, yanıtla) sonrası: iş sayfasında sayfa yenilenir; sohbette aynı soru

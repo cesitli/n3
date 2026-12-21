@@ -31,6 +31,7 @@ from app import (
     workspace,
 )
 from app import attribution
+from app.admin import settings as admin_settings
 from app import documents
 from app import legal
 from app import packages as pkgs
@@ -2801,6 +2802,7 @@ async def admin_overview(me: Me) -> dict:
         async with owner_tx(me.owner_id) as conn:
             out = await admin.overview(conn)
             out.update(await results.admin_section(conn, out["roles"]))   # 056: celiskiler, kampanyalar, huni
+            out["settings_waiting"] = await admin_settings.waiting(conn)   # 069: onayimi bekleyen fiyat/politika
             return out
     except FlowError as e:
         raise _flow_error(e) from e
@@ -2879,6 +2881,91 @@ async def admin_signal(key: Annotated[str, Path(pattern=r"^[a-z][a-z0-9_]{1,39}$
     try:
         async with owner_tx(me.owner_id) as conn:
             return await admin.signal_decide(conn, key, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+# --- Yonetim: kullanicilar ve ayarlar (069) -----------------------------------
+@router.get("/v1/admin/settings")
+async def admin_settings_view(me: Me) -> dict:
+    """Yoneticiler (owner), fiyatlar ve kredi politikasi (finance), bekleyen oneriler."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await admin_settings.overview(conn)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/admin/people/lookup")
+async def admin_people_lookup(body: admin_settings.LookupIn, me: Me) -> dict:
+    """Tam numara ya da hesap kimligiyle tek kisi (owner). Her arama denetim izine yazilir."""
+    await ratelimit.check("admin_lookup", str(me.owner_id), 10)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await admin_settings.lookup(conn, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/admin/people/{node_id}/roles")
+async def admin_people_roles(node_id: UUID, body: admin_settings.RolesIn, me: Me) -> dict:
+    """Yonetici ekle, rollerini degistir; bos liste yoneticiligi kaldirir (owner; kendine uygulanmaz)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await admin_settings.set_roles(conn, node_id, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/admin/prices/{key}/propose")
+async def admin_price_propose(key: Annotated[str, Path(pattern=r"^[a-z][a-z0-9_]{1,39}$")],
+                              body: admin_settings.PriceProposeIn, me: Me) -> dict:
+    """Fiyat onerisi (055): baska bir finans yoneticisi onaylayinca acilir."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await admin_settings.price_propose(conn, key, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/admin/prices/{key}/decide")
+async def admin_price_decide(key: Annotated[str, Path(pattern=r"^[a-z][a-z0-9_]{1,39}$")],
+                             body: admin_settings.SettingDecideIn, me: Me) -> dict:
+    """Bekleyen fiyat onerisini onayla ya da reddet; oneren kendi onerisine karar veremez."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await admin_settings.decide(conn, "price", key, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/admin/prices/{key}/close")
+async def admin_price_close(key: Annotated[str, Path(pattern=r"^[a-z][a-z0-9_]{1,39}$")],
+                            body: admin_settings.CloseIn, me: Me) -> dict:
+    """Acik fiyati kapat: yeni ucret alinmaz (tek finans yoneticisi yeter)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await admin_settings.price_close(conn, key, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/admin/credit-policy/propose")
+async def admin_policy_propose(body: admin_settings.PolicyProposeIn, me: Me) -> dict:
+    """Kredi politikasi onerisi."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await admin_settings.policy_propose(conn, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/admin/credit-policy/decide")
+async def admin_policy_decide(body: admin_settings.SettingDecideIn, me: Me) -> dict:
+    """Bekleyen politika onerisini onayla ya da reddet."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await admin_settings.decide(conn, "credit_policy", "default", body)
     except FlowError as e:
         raise _flow_error(e) from e
 
