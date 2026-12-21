@@ -1,5 +1,5 @@
 -- =============================================================================
--- 066 — Hizmet kredisinin herkese açık teklifi (055'in devamı).
+-- 067 — Hizmet kredisinin herkese açık teklifi (055'in devamı).
 --
 -- Ödeme kuruluşları (PayTR, iyzico) ve ziyaretçi, oturum açmadan hangi paketlerin hangi fiyatla satıldığını
 -- görebilmeli: /fiyatlar sayfası ve yasal metinler (mesafeli satış, ön bilgilendirme, iade) buradan okur.
@@ -8,7 +8,7 @@
 -- (onaylanmamış fiyat gösterilmez, Anayasa 7.9). Fiyat kalemleri zaten core.credit_prices() ile okunur.
 --
 -- Çalıştırma (depo klasöründen, 055'ten sonra; tekrar çalıştırılabilir):
---   sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/066_credit_offer.sql
+--   sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/067_credit_offer.sql
 -- =============================================================================
 \set ON_ERROR_STOP on
 BEGIN;

@@ -158,7 +158,7 @@ async def index() -> HTMLResponse:
 
 
 # Kurumsal ve yasal sayfalar (oturum gerekmez, dizine acik): odeme kuruluslarinin incelemesi bunlari gorur.
-# Sunucuda kurulur, betik yok; satis kosullari yururlukteki kredi politikasindan (066), sirket bilgisi sirket.json.
+# Sunucuda kurulur, betik yok; satis kosullari yururlukteki kredi politikasindan (067), sirket bilgisi sirket.json.
 def _legal_route(slug: str):
     async def handler() -> HTMLResponse:
         o = await legal.offer()

@@ -10,7 +10,7 @@ from app.main import app
 
 ACTIVE = {"topup_open": True, "packages_kurus": [10000, 25000], "max_topup_kurus": 500000,
           "max_balance_kurus": 2500000, "refund_window_days": 14, "refunds_per_month": 3, "lot_valid_days": None,
-          "vat_rate": 0.2, "payment_ttl_minutes": 30, "terms_version": "deneme-066"}
+          "vat_rate": 0.2, "payment_ttl_minutes": 30, "terms_version": "deneme-067"}
 PRICES = [{"key": "sponsored_slot_day", "label": "Sponsorlu yer (gün)", "description": "Arama ve listelerde.",
            "version": 1, "mandate": False, "rule": {"kind": "fixed", "amount_kurus": 5000}, "rule_text": "50 TL"}]
 
@@ -88,7 +88,7 @@ async def test_terms_follow_active_policy(cl, monkeypatch):
     _stub(monkeypatch, {**ACTIVE, "refund_window_days": 7, "lot_valid_days": 365}, [])
     t = (await cl.get("/mesafeli-satis-sozlesmesi")).text
     assert "sonraki 7 gün içinde" in t and "yüklemeden itibaren 365 gündür" in t
-    assert "deneme-066" in t
+    assert "deneme-067" in t
     assert "100 kredi" in t                       # paket tablosu
 
 

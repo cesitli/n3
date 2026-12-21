@@ -7,7 +7,7 @@ kredi odeme onaylaninca aninda hesaba tanimlanir, fiziksel urun ve kargo yoktur 
 
 Kaynaklar:
   - Sirket bilgisi `sirket.json` (koseli parantezli deger = doldurulmamis yer tutucu; sayfada isaretli gorunur).
-  - Satis kosullari yururlukteki kredi politikasindan (066 `core.credit_offer()`); politika acik degilse paket ve
+  - Satis kosullari yururlukteki kredi politikasindan (067 `core.credit_offer()`); politika acik degilse paket ve
     fiyat gosterilmez (onaylanmamis fiyat yayimlanmaz, 7.9), metinlerdeki iade suresi gibi kosullar tohumdan
     (`db/seed/credit.json`) okunur. Fiyat kalemleri (ilan, sponsorlu yer ...) `core.credit_prices()`'tan.
   - Metinler `metinler/*.html`: duz HTML parcasi, `{{alan}}` yerine kacislanmis deger, `{{html_alan}}` yerine
@@ -130,7 +130,7 @@ async def _load_offer() -> tuple[dict | None, list[dict]]:
 
 
 async def offer() -> dict:
-    """Sayfalarin okudugu satis kosullari. Veritabanina ulasilamazsa (ya da 066 kurulu degilse) satis kapali
+    """Sayfalarin okudugu satis kosullari. Veritabanina ulasilamazsa (ya da 067 kurulu degilse) satis kapali
     gorunur ve metinler tohum kosullariyla kurulur; sayfa yine acilir."""
     now = time.monotonic()
     if _CACHE["val"] is not None and now - _CACHE["at"] < CACHE_SECONDS:

@@ -1,5 +1,5 @@
--- 066 herkese acik kredi teklifi testi: 055 ve 066 kurulduktan sonra, bos (deneme) veritabaninda:
---   psql -f db/tests/066_credit_offer_test.sql
+-- 067 herkese acik kredi teklifi testi: 055 ve 067 kurulduktan sonra, bos (deneme) veritabaninda:
+--   psql -f db/tests/067_credit_offer_test.sql
 -- Tek islemde calisir ve ROLLBACK ile biter: veri birakmaz. Basarisiz denetim 'FAIL' ile durur.
 \set ON_ERROR_STOP on
 \set QUIET on
@@ -24,7 +24,7 @@ SET ROLE n3_admin;
 UPDATE core.nodes SET status = 'active',
        attributes = attributes || jsonb_build_object('rules', '{"packages_kurus":[10000,25000],"max_topup_kurus":500000,
          "daily_topup_kurus":1000000,"monthly_topup_kurus":2500000,"max_balance_kurus":2500000,"refund_window_days":14,
-         "refunds_per_month":3,"lot_valid_days":null,"vat_rate":0.20,"terms_version":"deneme-066","payment_ttl_minutes":30,
+         "refunds_per_month":3,"lot_valid_days":null,"vat_rate":0.20,"terms_version":"deneme-067","payment_ttl_minutes":30,
          "hold_default_hours":720}'::jsonb)
  WHERE owner_id IS NULL AND kind = 'credit_policy' AND name = 'default';
 RESET ROLE;
@@ -33,10 +33,10 @@ SELECT set_config('app.owner_id', '', true) \g /dev/null
 DO $$ DECLARE o jsonb := core.credit_offer(); BEGIN
   IF NOT (o ->> 'topup_open')::boolean THEN RAISE EXCEPTION 'FAIL: acik politika kapali gorundu'; END IF;
   IF o -> 'packages_kurus' <> '[10000,25000]'::jsonb THEN RAISE EXCEPTION 'FAIL: paketler %', o -> 'packages_kurus'; END IF;
-  IF (o ->> 'refund_window_days')::int <> 14 OR o ->> 'terms_version' <> 'deneme-066' THEN RAISE EXCEPTION 'FAIL: kosullar'; END IF;
+  IF (o ->> 'refund_window_days')::int <> 14 OR o ->> 'terms_version' <> 'deneme-067' THEN RAISE EXCEPTION 'FAIL: kosullar'; END IF;
   IF o ? 'daily_topup_kurus' OR o ? 'available_kurus' THEN RAISE EXCEPTION 'FAIL: gereksiz alan'; END IF;
   RAISE NOTICE 'ok: acik politikada paketler ve kosullar gorunur';
 END $$;
 RESET ROLE;
-\echo '066 kredi teklifi testi: tum denetimler gecti'
+\echo '067 kredi teklifi testi: tum denetimler gecti'
 ROLLBACK;
