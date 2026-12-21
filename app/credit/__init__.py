@@ -22,7 +22,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Literal, Mapping
 from uuid import UUID
 
-from psycopg import AsyncConnection, errors
+from psycopg import AsyncConnection, Rollback, errors
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app import invoices, payments
@@ -164,7 +164,8 @@ async def overview(conn: AsyncConnection) -> dict:
     return {
         "available": tl(b["available_kurus"]), "available_kurus": b["available_kurus"],
         "held": tl(b["held_kurus"]), "held_kurus": b["held_kurus"],
-        "topup_open": bool(b["topup_open"]) and payments.enabled(),
+        # Politika acik ama odeme kurulusu bagli degilse (basvuru incelemede) adimlar yurunur, odeme alinmaz
+        "topup_open": bool(b["topup_open"]), "payment_ready": payments.enabled(),
         "packages": [{"amount_kurus": k, "label": tl(k)} for k in b["packages_kurus"]],
         "refund_days": b.get("refund_window_days") or 0, "terms_version": b.get("terms_version"),
         "lots": lots, "holds": holds, "statement": stmt,
@@ -296,13 +297,29 @@ class TopupIn(_In):
         return normalize_tr_mobile(v)
 
 
+async def topup_preview(owner_id: UUID, body: TopupIn) -> dict:
+    """Odeme kurulusu bagli degilken son adim: cekirdek ayni denetimleri yapar (hesap, paket, fatura bilgisi, ust
+    sinir) ama kayit geri alinir. Siparis, kredi ya da fatura bilgisi saklanmaz; odenecek tutarin ozeti doner."""
+    from app.legal import vat_split
+
+    async with owner_tx(owner_id) as conn:
+        async with conn.transaction() as tx:
+            await _one(conn, "SELECT core.payment_start('onizleme', %s, %s, %s::jsonb, NULL)",
+                       (payments.new_merchant_oid(), body.amount_kurus,
+                        json.dumps(body.billing.model_dump(exclude_none=True), ensure_ascii=False)))
+            raise Rollback(tx)
+        rate = float((await _one(conn, "SELECT core.credit_offer() AS o"))["o"].get("vat_rate") or 0)
+    net, vat = vat_split(body.amount_kurus, rate)
+    return {"checkout": None, "summary": {"total": tl(body.amount_kurus), "net": tl(net), "vat": tl(vat)}}
+
+
 async def topup_start(owner_id: UUID, body: TopupIn, user_ip: str) -> dict:
     """1) cekirdek odeme kaydini acar (paket, sinirlar, hesap dogrulamasi orada denetlenir) ve isler;
     2) odeme kurulusundan odeme sayfasini alir. Kredi burada yazilmaz: yalniz imzali bildirimle."""
     try:
         ad = payments.adapter()
-    except payments.PaymentsOff as e:
-        raise FlowError(ERRORS["N3K07"][0], 503) from e
+    except payments.PaymentsOff:
+        return await topup_preview(owner_id, body)
     oid = payments.new_merchant_oid()
     billing = body.billing.model_dump(exclude_none=True)
     async with owner_tx(owner_id) as conn:

@@ -162,3 +162,29 @@ async def test_failed_payment_writes_nothing(client):
     # panelde kredi baglantisi gorunur
     me = (await cl.get("/v1/me")).json()
     assert any(b["id"] == "credit" for b in me["screen"]["blocks"])
+
+
+async def test_steps_without_payment_provider(client, monkeypatch):
+    """Odeme kurulusu bagli degilken adimlar sonuna kadar yurunur; siparis, kredi ya da fatura bilgisi yazilmaz."""
+    from app.config import get_settings
+    monkeypatch.setenv("N3_PSP", "off")
+    get_settings.cache_clear()
+    cl = client
+    cl.cookies.clear()
+    await cl.post("/v1/session/guest", json={"privacy_notice_ack": True, "notice_version": "v1"})
+    v = (await cl.get("/v1/credit")).json()
+    assert v["topup_open"] is True and v["payment_ready"] is False
+    ask = {"amount_kurus": 25000, "billing": BILL, "phone": PH, "accept_terms": True}
+    r = await cl.post("/v1/credit/topup", json=ask)              # denetimler gercekle ayni: once giris
+    assert r.status_code == 403 and r.headers.get("X-N3-Need") == "phone"
+
+    await _verified(cl)
+    assert (await cl.post("/v1/credit/topup", json={**ask, "amount_kurus": 12345})).status_code == 400
+    assert (await cl.post("/v1/credit/topup", json={**ask, "accept_terms": False})).status_code == 422
+    r = await cl.post("/v1/credit/topup", json=ask)
+    assert r.status_code == 200, r.text
+    assert r.json() == {"checkout": None, "summary": {"total": "250 TL", "net": "208,33 TL", "vat": "41,67 TL"}}
+    v = (await cl.get("/v1/credit")).json()
+    assert v["payments"] == [] and v["available_kurus"] == 0 and v["statement"] == []
+    with psycopg.connect(ADMIN) as c:
+        assert c.execute("SELECT count(*) FROM core.payments WHERE psp = 'onizleme'").fetchone()[0] == 0

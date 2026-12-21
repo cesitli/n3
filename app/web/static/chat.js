@@ -4869,7 +4869,7 @@
     paintKind();
     const terms = el("input", { type: "checkbox" });
     const msg = el("div");
-    const go = el("button", { type: "button", class: "btn primary", text: "Ödemeye geç", onclick: async () => {
+    const go = el("button", { type: "button", class: "btn primary", text: v.payment_ready ? "Ödemeye geç" : "Devam et", onclick: async () => {
       msg.replaceChildren();
       const company = kind.get() === "company";
       if (!pack.get()) return msg.append(say("Bir tutar seç.", "err"));
@@ -4885,10 +4885,27 @@
       go.disabled = true;
       try {
         const r = await api("POST", "/v1/credit/topup", { amount_kurus: Number(pack.get()), billing, phone: phone.value.trim(), accept_terms: true });
+        if (!r.checkout) { go.disabled = false; return showPending(r.summary, billing); }
         location.assign(r.checkout.url);   // ödeme kuruluşunun sayfası; dönüşte durum Kredim'de okunur
       } catch (e) { go.disabled = false; msg.append(say(e.message, "err")); }
     } });
-    const box = el("div", { class: "card" }, [sec("Kredi yükle", "Kart bilgin bize gelmez; ödeme kuruluşunun sayfasında girersin.", [
+    // Ödeme kuruluşu henüz bağlı değil: son adımda ödeme sayfası yerine sipariş özeti ve açık bilgi (hiçbir şey kaydedilmez)
+    function showPending(s, b) {
+      const row = (k, t) => el("div", { class: "row" }, [el("span", { class: "unit", text: k }), el("b", { text: t })]);
+      const step = el("div", { class: "card pay-step", tabindex: "-1" }, [sec("Ödeme", null, [
+        row("Paket", s.total.replace(" TL", "") + " kredi"), row("KDV hariç", s.net), row("KDV", s.vat), row("Ödenecek toplam", s.total),
+        el("span", { class: "help", text: "Fatura" }),
+        el("span", { class: "small", text: [b.name, b.tax_id ? `VKN ${b.tax_id}, ${b.tax_office} V.D.` : null, b.address, b.city, b.email].filter(Boolean).join(" · ") }),
+        say("Ödeme altyapısı onay sürecinde.", "sys"),
+        el("p", { class: "small", text: "Onay tamamlanınca bu adımda ödeme kuruluşunun güvenli ödeme sayfası açılacak ve kartını orada gireceksin. Şu an ödeme alınmadı, sipariş oluşmadı, kredi yüklenmedi; yazdığın fatura bilgileri de kaydedilmedi." }),
+        el("div", { class: "actions" }, [
+          el("button", { type: "button", class: "btn", text: "Bilgileri düzelt", onclick: () => { step.replaceWith(box); box.scrollIntoView({ block: "start" }); } }),
+          el("a", { class: "btn", href: "/fiyatlar", text: "Paketlere dön" })])])]);
+      box.replaceWith(step);
+      step.scrollIntoView({ block: "start" }); step.focus({ preventScroll: true });
+    }
+    const box = el("div", { class: "card pay-step" }, [sec("Kredi yükle", "Kart bilgin bize gelmez; ödeme kuruluşunun sayfasında girersin.", [
+      v.payment_ready ? "" : say("Ödeme altyapısı onay sürecinde. Adımları görebilirsin; şimdilik ödeme alınmaz.", "sys"),
       el("span", { class: "help", text: "Tutar" }), pack.node,
       el("span", { class: "help", text: "Fatura" }), kind.node, name, email, address, city, corp,
       el("span", { class: "help", text: "Ödeme için" }), phone,
