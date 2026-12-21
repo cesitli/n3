@@ -1105,3 +1105,24 @@ dd.eq-sonuc { color: var(--t-sonuc); font-weight: 600; }
 .starters .ex-h { flex: 0 0 auto; font-size: 12.5px; color: var(--muted); margin-right: 2px; }
 .starters .examples .chip { font-size: 13.5px; min-height: 32px; padding: 4px 12px; }
 @media (max-width: 720px) { .starters .verbs { flex-wrap: nowrap; } .starters .verbs .chip { flex: 0 0 auto; white-space: nowrap; } }
+
+/* Araç ekranı: yayındaki sayfanın taslağı ve müşterinin gördüğü önizleme */
+.draftbar { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid var(--line2); border-radius: 12px;
+  background: var(--card); }
+.draftbar.idle { flex-direction: row; align-items: center; gap: 10px; background: var(--soft); border-color: transparent; }
+.draftbar .db-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.draftbar .db-act { margin-left: auto; display: flex; gap: 8px; }
+.db-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--t-sonuc); flex: 0 0 auto; }
+.db-dot.on { background: var(--you); }
+.db-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
+.db-list li { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.db-op { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 5px; font-weight: 700; font-size: 12px;
+  background: #FBF0E0; color: var(--you); flex: 0 0 auto; }
+.op-add .db-op { background: var(--ok-bg); color: var(--ok); }
+.op-del .db-op { background: #FDECEA; color: var(--err); }
+.pvw { display: flex; flex-direction: column; gap: 8px; }
+.pvw-h { display: flex; align-items: baseline; gap: 8px; }
+.pvw-k { font-size: 11.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.pvw-page { border: 1px solid var(--line2); border-radius: 14px; padding: 14px; background: var(--bg); display: flex; flex-direction: column;
+  gap: 10px; max-height: 70vh; overflow: auto; }
+.pvw-page[inert] { user-select: none; }

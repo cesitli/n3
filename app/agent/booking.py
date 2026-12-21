@@ -32,7 +32,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from app import modules, seo
 from app.agent.flow import FlowError
-from app.agent.orders import DELIVERY_LABELS
+from app.agent.orders import DELIVERY_LABELS, overlay_stock
 from app.agent.roles import display, resolve_role
 from app.agent.typebuild import build_type
 from app.agent.typebuild import use as use_type
@@ -830,16 +830,20 @@ async def owner_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> 
     terms_ok = ((r["role_attrs"] or {}).get("booking_terms") or {}).get("v") == TERMS_VERSION
     role_label = display(r["role_name"] or "personal", r["role_label"])
     is_role = is_role_page(c, r["role_name"])
-    setup = c.get("booking") or c.get("booking_draft") or defaults(c.get("first_message", ""), None)
+    # yayindaki sayfanin bekleyen taslagi varsa form onu doldurur (canli sayfa yayina alinana kadar degismez)
+    edit = draft_stock(c["booking_edit"], c.get("booking") or {}, live["attributes"]) \
+        if live and c.get("booking_edit") else None
+    setup = edit or c.get("booking") or c.get("booking_draft") or defaults(c.get("first_message", ""), None)
     if is_role and not c.get("booking") and setup.get("business_type") == OTHER_TYPE and not setup.get("services"):
         # eski rol taslagi (kuafor formuyla acilmisti): rolun turu katalogdan (model cagrilmaz)
         setup = role_draft(setup.get("place"), role_type_guess(role_label))
     bt = setup.get("business_type")
-    from app.agent.orders import business_orders, overlay_stock
+    from app.agent.orders import business_orders
     from app.agent.reviews import for_business
     from app.screens.setup import setup_steps
 
-    setup = overlay_stock(setup, live["attributes"] if live else None)
+    if not edit:   # taslakta stok draft_stock ile geldi
+        setup = overlay_stock(setup, live["attributes"] if live else None)
     profile = page_profile(is_role, role_label, bt)
     t = get_type(bt)
     kinds = {}
@@ -859,6 +863,8 @@ async def owner_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> 
         "catalog": page_types(bt, role=is_role), "days": DAY_NAMES, "minutes": list(MINUTES),
         "units": list(UNITS),
         "published": live is not None,
+        # bekleyen taslak: canli sayfaya gore degisenler (kalem kalem); yayina alinana kadar musteri eskisini gorur
+        "draft": {"changes": changes(overlay_stock(c.get("booking") or {}, live["attributes"]), edit)} if edit else None,
         "url": seo.url_for(live["id"], (live["attributes"] or {}).get("title"), live["attributes"]) if live else None,
         # paylas/kopyala icin: "kendi linkin" isareti (056); bu linkten gelen kisi icin tanitim ucreti dogmaz
         "share_url": own_link(seo.url_for(live["id"], (live["attributes"] or {}).get("title"), live["attributes"]))
@@ -889,7 +895,9 @@ async def _moderation(conn: AsyncConnection, listing_id: str | None) -> dict | N
 
 
 async def save(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, setup: Setup, *, publish: bool,
-               accept_terms: bool) -> dict:
+               accept_terms: bool, draft: bool = False) -> dict:
+    """draft: yayindaki sayfada degisiklik taslaga yazilir (constraints.booking_edit), canli sayfa degismez;
+    "Yayina al" (publish) taslagi canliya gecirir. Yayinda olmayan sayfa zaten taslaktir: draft fark etmez."""
     r = await _intent(conn, owner_id, intent_id)
     if r["kind"] != KIND:
         raise FlowError("bu iş bir işletme sayfası değil", 409)
@@ -900,8 +908,15 @@ async def save(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, setup: Se
     await check_specs(conn, setup)
     c = dict(r["constraints"] or {})
     cfg = {**setup.config(), "business_name": setup.business_name, "place": setup.place.model_dump(exclude_none=True)}
+    if draft and not publish and (live := await _live_listing(conn, owner_id, c)) is not None:
+        c["booking_edit"] = cfg
+        await conn.execute("UPDATE core.intents SET constraints = %s WHERE id = %s", (Jsonb(c), intent_id))
+        await _event(conn, owner_id, intent_id, "booking_draft_saved", {"services": len(setup.services)})
+        return {"saved": True, "published": True, "draft": {"changes": changes(
+            overlay_stock(c.get("booking") or {}, live["attributes"]), cfg)}}
     c["booking"] = cfg
     c.pop("booking_draft", None)
+    c.pop("booking_edit", None)   # canliya yazilan kayit bekleyen taslagi da kapatir
     c["place"] = {**setup.place.model_dump(exclude_none=True), "by": "user"}
     live = await _live_listing(conn, owner_id, c)
     out = {"saved": True, "published": live is not None}
@@ -957,6 +972,148 @@ async def save(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, setup: Se
         "UPDATE core.intents SET constraints = %s, phase = %s, state = %s WHERE id = %s",
         (Jsonb(c), PHASE_LIVE if out["published"] else PHASE_SETUP,
          "awaiting_external" if out["published"] else "awaiting_user", intent_id))
+    return out
+
+
+async def discard(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict:
+    """Bekleyen taslagi atar: form yeniden canli sayfanin kaydiyla dolar."""
+    r = await _intent(conn, owner_id, intent_id)
+    if r["kind"] != KIND:
+        raise FlowError("bu iş bir işletme sayfası değil", 409)
+    c = dict(r["constraints"] or {})
+    if c.pop("booking_edit", None) is not None:
+        await conn.execute("UPDATE core.intents SET constraints = %s WHERE id = %s", (Jsonb(c), intent_id))
+        await _event(conn, owner_id, intent_id, "booking_draft_discarded", {})
+    return {"discarded": True}
+
+
+async def preview(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, setup: Setup) -> dict:
+    """Musterinin gorecegi sayfa (kaydedilmemis formdan): yayindaki sayfayla ayni yoldan kurulur, hicbir sey
+    yazilmaz. Yayinda degilse kayit kimligi yerine isin kimligi kullanilir (istek gonderilemez, yalniz gorunum)."""
+    from app.agent.match import listing_face
+
+    r = await _intent(conn, owner_id, intent_id)
+    if r["kind"] != KIND:
+        raise FlowError("bu iş bir işletme sayfası değil", 409)
+    c = r["constraints"] or {}
+    live = await _live_listing(conn, owner_id, c)
+    attrs = _listing_attrs(setup, r, live)
+    n = {"id": live["id"] if live else intent_id, "owner_id": owner_id, "name": setup.business_name,
+         "attributes": attrs, "created_at": r["created_at"]}
+    x = await listing_face(conn, n)
+    x["preview"] = True
+    return {"listing": x, "published": live is not None}
+
+
+def _stocks(cfg: dict) -> dict[str, int | None]:
+    out = {}
+    for x in cfg.get("services") or []:
+        out[x["name"]] = x.get("stock")
+        for v in x.get("variants") or []:
+            out[f"{x['name']} · {v['name']}"] = v.get("stock")
+    return out
+
+
+def draft_stock(edit: dict, base: dict, live_attrs: dict | None) -> dict:
+    """Taslaga yayindaki guncel stok (siparisler dustu); yalniz sahibinin taslakta degistirmedigi kalemlerde.
+    Taslakta elle yazilan stok korunur, yayina alininca harekete yazilir (020)."""
+    ov, was, mine = _stocks(overlay_stock(edit, live_attrs)), _stocks(base), _stocks(edit)
+    keep = {k for k, v in mine.items() if k in was and was[k] != v or k not in was}
+    out = []
+    for x in edit.get("services") or []:
+        x = dict(x)
+        if x.get("variants"):
+            x["variants"] = [{**v, **({"stock": ov[f"{x['name']} · {v['name']}"]}
+                                     if f"{x['name']} · {v['name']}" not in keep
+                                     and ov.get(f"{x['name']} · {v['name']}") is not None else {})}
+                             for v in x["variants"]]
+        elif x["name"] not in keep and ov.get(x["name"]) is not None:
+            x["stock"] = ov[x["name"]]
+        out.append(x)
+    return {**edit, "services": out}
+
+
+def _money(v) -> str:
+    return f"{int(v):,}".replace(",", ".") + " TL" if isinstance(v, (int, float)) else "fiyat yok"
+
+
+def _item_line(d: dict) -> str:
+    parts = [f"{d['minutes']} dk" if d.get("minutes") else None,
+             _money(d["price_try"]) + (f" / {d['unit']}" if d.get("unit") else "") if d.get("price_try") is not None else None,
+             f"stok {d['stock']}" if d.get("stock") is not None else None]
+    return " · ".join(p for p in parts if p) or "ayrıntı yok"
+
+
+def changes(old: dict, new: dict) -> list[dict]:
+    """Taslakla canli sayfa arasindaki farklar, musterinin gordugu dilde: [{op: "~"|"+"|"-", label, detail}].
+    Kalemler adiyla eslesir; alan adlari kodda sabit, sektor adi yok (kalemler isletmenin kendi yazdigi)."""
+    out: list[dict] = []
+
+    def ch(label: str, detail: str, op: str = "~") -> None:
+        out.append({"op": op, "label": label, "detail": detail})
+
+    if old.get("business_name") != new.get("business_name"):
+        ch("İşletme adı", f"{old.get('business_name') or '-'} → {new.get('business_name') or '-'}")
+    if (old.get("intro") or "") != (new.get("intro") or ""):
+        ch("Tanıtım yazısı", "eklendi" if not old.get("intro") else "kaldırıldı" if not new.get("intro") else "değişti")
+    if old.get("business_type") != new.get("business_type"):
+        to = get_type(new.get("business_type"))
+        ch("İşletme türü", to.label if to else OTHER_LABEL)
+    o_caps, n_caps = set(old.get("capabilities") or []), set(new.get("capabilities") or [])
+    for k in [k for k in CAPABILITIES if k in n_caps - o_caps]:
+        ch("Ne sunuyorsun", f"{(modules.get(k).label if modules.get(k) else k)} açıldı", "+")
+    for k in [k for k in CAPABILITIES if k in o_caps - n_caps]:
+        ch("Ne sunuyorsun", f"{(modules.get(k).label if modules.get(k) else k)} kapandı", "-")
+    hours = lambda x: (x.get("open"), x.get("close"), json.dumps(x.get("break"), sort_keys=True))
+    if sorted(old.get("days") or []) != sorted(new.get("days") or []) or hours(old) != hours(new):
+        br = new.get("break")
+        ch("Çalışma saatleri", f"{days_text(new.get('days') or [])} · {new.get('open')}-{new.get('close')}"
+           + (f" (ara {br['from']}-{br['to']})" if isinstance(br, dict) else ""))
+    po, pn = old.get("place") or {}, new.get("place") or {}
+    if po != pn:
+        ch("Konum", " / ".join(x for x in (pn.get("city"), pn.get("district"), pn.get("neighborhood")) if x))
+    olds = {fold(x["name"]): x for x in old.get("services") or []}
+    news = {fold(x["name"]): x for x in new.get("services") or []}
+    for k, x in news.items():
+        if k not in olds:
+            ch(x["name"], _item_line(x), "+")
+            continue
+        y = olds[k]
+        diffs = []
+        if y.get("price_try") != x.get("price_try"):
+            diffs.append(f"{_money(y.get('price_try'))} → {_money(x.get('price_try'))}")
+        if y.get("minutes") != x.get("minutes"):
+            diffs.append(f"{y.get('minutes') or '-'} dk → {x.get('minutes') or '-'} dk")
+        if y.get("stock") != x.get("stock"):
+            diffs.append(f"stok {y.get('stock') if y.get('stock') is not None else 'sınırsız'} → "
+                         f"{x.get('stock') if x.get('stock') is not None else 'sınırsız'}")
+        if y.get("unit") != x.get("unit"):
+            diffs.append(f"birim {x.get('unit') or '-'}")
+        if (y.get("variants") or []) != (x.get("variants") or []):
+            diffs.append("seçenekler değişti")
+        if (y.get("specs") or []) != (x.get("specs") or []) or y.get("kind") != x.get("kind") \
+                or y.get("rent_units") != x.get("rent_units"):
+            diffs.append("özellikler değişti")
+        if diffs:
+            ch(x["name"], " · ".join(diffs))
+    for k, y in olds.items():
+        if k not in news:
+            ch(y["name"], "sayfadan kalkacak", "-")
+    if [fold(x["name"]) for x in old.get("services") or [] if fold(x["name"]) in news] != \
+            [k for k in news if k in olds]:
+        ch("Sunulanların sırası", "değişti")
+    if (old.get("delivery") or []) != (new.get("delivery") or []):
+        ch("Teslim şekilleri", ", ".join(DELIVERY_LABELS.get(d["kind"], d["kind"]) for d in new.get("delivery") or []) or "yok")
+    team = lambda x: [(r.get("name"), r.get("title"), tuple(r.get("skills") or ()), tuple(r.get("days") or ()),
+                       r.get("open"), r.get("close")) for r in x.get("resources") or []]
+    if team(old) != team(new):
+        ch("Ekip", ", ".join(r["name"] for r in new.get("resources") or []) or "kimse yok")
+    keys = ("step", "capacity", "horizon_days", "min_notice")
+    if any(old.get(k) != new.get(k) for k in keys):
+        ch("Randevu ayarları", "değişti")
+    if bool(old.get("search", True)) != bool(new.get("search", True)) or \
+            (old.get("seo_title"), old.get("seo_description")) != (new.get("seo_title"), new.get("seo_description")):
+        ch("Aramada görünme", "açık" if new.get("search", True) else "kapalı")
     return out
 
 

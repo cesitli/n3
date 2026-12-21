@@ -1511,20 +1511,51 @@ class BookingSetupIn(_In):
     setup: dict
     publish: bool = False
     accept_terms: bool = False
+    # yayindaki sayfada: degisiklik taslaga yazilir, canli sayfa "Yayina al"a kadar degismez
+    draft: bool = False
 
 
-@router.post("/v1/jobs/{intent_id}/booking")
-async def booking_save(intent_id: UUID, body: BookingSetupIn, me: Me) -> dict:
+def _setup_or_422(raw: dict) -> booking.Setup:
     try:
-        setup = booking.Setup.model_validate(body.setup)
+        return booking.Setup.model_validate(raw)
     except ValueError as e:
         errs = getattr(e, "errors", list)()
         msg = "; ".join(str(x.get("msg", "")).removeprefix("Value error, ") for x in errs[:3]) or str(e)
         raise HTTPException(422, msg) from e
+
+
+@router.post("/v1/jobs/{intent_id}/booking")
+async def booking_save(intent_id: UUID, body: BookingSetupIn, me: Me) -> dict:
+    setup = _setup_or_422(body.setup)
     try:
         async with owner_tx(me.owner_id) as conn:
             return await booking.save(conn, me.owner_id, intent_id, setup, publish=body.publish,
-                                      accept_terms=body.accept_terms)
+                                      accept_terms=body.accept_terms, draft=body.draft)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/jobs/{intent_id}/booking/discard")
+async def booking_discard(intent_id: UUID, me: Me) -> dict:
+    """Yayindaki sayfanin bekleyen taslagini atar (canli sayfa zaten degismemisti)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await booking.discard(conn, me.owner_id, intent_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+class BookingPreviewIn(_In):
+    setup: dict
+
+
+@router.post("/v1/jobs/{intent_id}/booking/preview")
+async def booking_preview(intent_id: UUID, body: BookingPreviewIn, me: Me) -> dict:
+    """Musterinin gorecegi sayfa, formdaki (kaydedilmemis) haliyle. Hicbir sey yazilmaz."""
+    setup = _setup_or_422(body.setup)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await booking.preview(conn, me.owner_id, intent_id, setup)
     except FlowError as e:
         raise _flow_error(e) from e
 

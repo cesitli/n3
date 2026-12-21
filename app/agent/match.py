@@ -320,6 +320,12 @@ async def public_listing(conn: AsyncConnection, listing_id: UUID, viewer: UUID |
     n = await cur.fetchone()
     if not n:
         return None
+    return await listing_face(conn, n, viewer)
+
+
+async def listing_face(conn: AsyncConnection, n: dict, viewer: UUID | None = None) -> dict:
+    """Kaydin herkese acik yuzu (n: id, owner_id, name, attributes, created_at). Sahibin onizlemesi de bunu
+    kullanir: taslak nitelikler yayindaki kayitla ayni yoldan cizilir (booking.preview)."""
     a = n["attributes"] or {}
     out = {
         "listing_id": str(n["id"]), "title": n["name"], "role_label": a.get("role_label"),
