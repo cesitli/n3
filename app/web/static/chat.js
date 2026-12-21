@@ -2753,7 +2753,9 @@
     const pend = finance ? [...v.prices.filter((p) => p.pending).map((p) => ({ title: p.label, path: `/v1/admin/prices/${p.key}/decide`, p: p.pending,
       body: [el("p", { class: "small" }, [p.now ? el("span", { class: "muted", text: `Şimdi ${p.now.text} → ` }) : el("span", { class: "muted", text: "Şimdi kapalı → " }), el("b", { text: p.pending.view.text })]),
         p.pending.view.rows.length ? rows(p.pending.view.rows) : null] })),
-      ...(v.policy && v.policy.pending ? [{ title: "Kredi politikası", path: "/v1/admin/credit-policy/decide", p: v.policy.pending, body: [rows(v.policy.pending.rows)] }] : [])] : [];
+      ...(v.policy && v.policy.pending ? [{ title: "Kredi politikası", path: "/v1/admin/credit-policy/decide", p: v.policy.pending, body: [rows(v.policy.pending.rows)] }] : []),
+      ...(v.payments && v.payments.pending ? [{ title: "Ödeme kuruluşları", path: "/v1/admin/payments/decide", p: v.payments.pending,
+        body: [rows(v.payments.pending.rows), ...v.payments.pending.warnings.map((w) => el("span", { class: "small", text: "Dikkat: " + w }))] }] : [])] : [];
     const waiting = pend.filter((x) => !x.p.mine).length;
 
     const parts = [el("div", { class: "phead" }, [el("h1", { text: "Kullanıcılar ve ayarlar" })]), adminTabs("/yonetim/ayarlar", v.roles, waiting)];
@@ -2820,6 +2822,87 @@
         el("b", { class: "small", text: "Yönetici ekle" }),
         el("p", { class: "muted small", text: "Kişi siteye telefonuyla giriş yapmış olmalı. Gizlilik için ada göre arama yoktur; her arama denetim izine yazılır." }),
         el("div", { class: "arow" }, [q, find]), found]));
+    }
+
+    /* Ödeme kuruluşları (073): kuruluşlar ve ödeme şekilleri sözlükten gelir, anahtarlar hiç gelmez */
+    if (finance && v.payments) {
+      const Y = v.payments;
+      const yn = (label, a, b, on, cb) => { const c = chips([{ id: "1", label: a }, { id: "0", label: b }], false, on ? "1" : "0", null, cb); return { get: () => c.get() === "1", none: () => !c.get(), node: el("div", { class: "afield" }, [el("span", { class: "small", text: label }), c.node]) }; };
+      const payForm = () => {
+        const base = (Y.pending && Y.pending.mine && Y.pending.rules) || Y.rules;
+        const opts = Y.providers.map((p) => ({ id: p.key, label: p.label }));
+        const first = chips(opts, false, base.primary, null, () => paint());
+        const second = chips([...opts, { id: "-", label: "Yedek yok" }], false, base.backup || "-", null, () => paint());
+        const cards = Y.providers.map((p) => {
+          const b = base.providers[p.key] || { enabled: false, test_mode: false, methods: [] };
+          const can = p.methods.filter((m) => m.ready), wait = p.methods.filter((m) => !m.ready);
+          const on = yn("Durum", "Açık", "Kapalı", b.enabled, () => paint());
+          const mode = yn("Ortam", "Canlı", "Test", !b.test_mode, () => paint());
+          const ways = chips(can.map((m) => ({ id: m.id, label: m.label })), true, b.methods.filter((m) => can.some((x) => x.id === m)));
+          const more = el("div", { class: "agrid" }, [mode.node, el("div", { class: "afield" }, [el("span", { class: "small", text: "Ödeme şekilleri" }), ways.node,
+            wait.length ? el("span", { class: "muted small", text: `${wait.map((m) => m.label).join(", ")}: bu kuruluşta henüz hazır değil.` }) : null].filter(Boolean))]);
+          const note = el("p", { class: "small" });
+          return { p, on, mode, ways, more, note, node: el("div", { class: "card group" }, [el("b", { text: p.label }), on.node, more, note]) };
+        });
+        const used = (c) => c.p.key === first.get() || c.p.key === second.get();
+        const paint = () => cards.forEach((c) => {
+          c.node.hidden = !used(c); c.more.hidden = !c.on.get();
+          c.note.textContent = c.on.get() && !c.mode.get() && !c.mode.none() ? "Test modunda para çekilmez ama kredi yüklenir; bu yüzden yalnız yöneticiler ödeme yapabilir." : "";
+          c.note.hidden = !c.note.textContent;
+        });
+        const why = input("Gerekçe", { placeholder: "Neden bu değişiklik? (onaylayan görür)" });
+        const box = el("div", { class: "card group" }, [
+          el("div", { class: "afield" }, [el("span", { class: "small", text: "Asıl kuruluş" }), first.node, el("span", { class: "muted small", text: "Yeni ödemeler buradan alınır." })]),
+          el("div", { class: "afield" }, [el("span", { class: "small", text: "Yedek kuruluş" }), second.node, el("span", { class: "muted small", text: "Asıl kuruluş kapalıysa ya da hazır değilse kullanılır." })]),
+          ...cards.map((c) => c.node), why,
+          Y.pending ? el("p", { class: "small", text: "Bekleyen bir öneri var; yeni öneri onun yerine geçer." }) : null,
+          el("div", { class: "actions" }, [btn("Öneriyi gönder", "btn primary", () => {
+            if (!first.get()) return fail(box, "Asıl kuruluşu seç.");
+            if (first.get() === second.get()) return fail(box, "Asıl ve yedek kuruluş aynı olamaz.");
+            const open = cards.find((c) => used(c) && (c.on.none() || (c.on.get() && c.mode.none())));
+            if (open) return fail(box, `${open.p.label}: durumu ve ortamı seç.`);
+            const bad = cards.find((c) => used(c) && c.on.get() && !c.ways.get().length);
+            if (bad) return fail(box, `${bad.p.label}: en az bir ödeme şekli seç.`);
+            const rules = { primary: first.get(), backup: !second.get() || second.get() === "-" ? null : second.get(),
+              providers: Object.fromEntries(cards.map((c) => [c.p.key, { enabled: used(c) && c.on.get(), test_mode: !c.mode.get(), methods: c.ways.get() }])) };
+            if (whyOk(box, why)) send(box, "/v1/admin/payments/propose", { rules, reason: why.value.trim() }, "Ödeme kuruluşu önerin onaya gönderildi.");
+          })]), el("div", { class: "aout" })].filter(Boolean));
+        paint();
+        return box;
+      };
+      const closeForm = (p) => {
+        const why = input("Gerekçe", { placeholder: "Neden kapatılıyor?" });
+        const box = el("div", { class: "card group" }, [el("p", { class: "small", text: "Hemen kapanır ve yeni ödeme almaz. Başlamış ödemelerin sonucu ve iadeler işlenmeye devam eder. Yeniden açmak iki finans yöneticisi ister." }), why,
+          el("div", { class: "actions" }, [btn("Kuruluşu kapat", "btn", () => { if (whyOk(box, why)) send(box, `/v1/admin/payments/${p.key}/close`, { reason: why.value.trim() }, `${p.label} kapatıldı.`); })]),
+          el("div", { class: "aout" })]);
+        return box;
+      };
+      const provider = (p) => {
+        const out = el("div");
+        const probe = btn("Bağlantıyı sına", "chip", async () => {
+          probe.disabled = true; out.replaceChildren(el("p", { class: "muted small", text: "Kuruluşa soruluyor…" }));
+          try { const r = await api("POST", `/v1/admin/payments/${p.key}/check`, {}); out.replaceChildren(say(r.text, r.ok ? "sys" : "err")); }
+          catch (e) { out.replaceChildren(say(e.message, "err")); }
+          probe.disabled = false;
+        });
+        const [cb, cs] = Y.active && p.state.level !== "off" ? fold("Kapat", () => closeForm(p)) : [null, null];
+        const last = p.last_paid_at ? new Date(p.last_paid_at).toLocaleString("tr-TR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "yok";
+        return el("div", { class: "lv" }, [
+          el("span", { class: "rhead" }, [el("b", { text: p.label }), p.role ? el("span", { class: "tag", text: p.role === "primary" ? "Asıl" : "Yedek" }) : null,
+            el("span", { class: "tag" + ({ ok: " shared", bad: " unverified", test: " unverified" }[p.state.level] || ""), text: p.state.label })].filter(Boolean)),
+          rows([{ label: "Anahtarlar", value: p.keys.length && p.keys.every((k) => k.set) ? "tanımlı" : "eksik" },
+            { label: "Son başarılı ödeme", value: last }, { label: "Son 7 gün", value: `${p.paid} ödendi, ${p.failed} tamamlanmadı` }]),
+          ...p.problems.map((x) => el("span", { class: "small", text: x })),
+          el("details", {}, [el("summary", { class: "small", text: "Bildirim adresi" }), el("p", { class: "muted small wrap", text: p.callback_url })]),
+          el("div", { class: "chips" }, [probe, cb].filter(Boolean)), out, cs].filter(Boolean));
+      };
+      const [b, slot] = fold(Y.active ? "Değişiklik öner" : "Ayarı öner", payForm);
+      parts.push(section("Ödeme kuruluşları", [
+        el("p", { class: "muted small", text: "Kredi yüklemesinin hangi kuruluştan ve hangi ödeme şekilleriyle alınacağı. Bir finans yöneticisi önerir, başka biri onaylar. Gizli anahtarlar sunucudaki .env dosyasında kalır, burada görünmez." }),
+        Y.active ? null : el("span", { class: "small", text: "Henüz onaylı ayar yok; sunucudaki .env seçimi (N3_PSP) geçerli." }),
+        Y.fake ? el("p", { class: "small", text: "Sunucu deneme kuruluşuyla çalışıyor (N3_PSP=fake); bu sürede buradaki ayar kullanılmaz." }) : null,
+        Y.note ? el("span", { class: "small", text: "Dikkat: " + Y.note }) : null,
+        rows(Y.rows), ...Y.providers.map(provider), el("div", { class: "chips" }, [b]), slot].filter(Boolean)));
     }
 
     /* Fiyatlar */

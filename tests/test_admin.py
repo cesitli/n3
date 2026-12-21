@@ -118,3 +118,73 @@ def test_settings_roles_and_alert():
     scr = panel_screen({"jobs": {}, "roles": [], "admin": {"roles": ["finance"], "settings_waiting": 2}})
     a = next(b for b in scr["blocks"] if b["id"] == "a_admin")
     assert a["href"] == "/yonetim/ayarlar" and "2 fiyat önerisi" in a["text"]
+
+
+def _cat():
+    import json
+    from pathlib import Path
+    return json.loads((Path(__file__).parents[1] / "db/seed/payments.json").read_text())
+
+
+def _psp_settings(monkeypatch, **kw):
+    from app.admin import psp
+    from app.config import Settings
+    s = Settings(_env_file=None, **{"psp": "off", "paytr_merchant_id": "", "paytr_merchant_key": "", "paytr_merchant_salt": "",
+                                    "iyzico_api_key": "", "iyzico_secret_key": "", "iyzico_base_url": "https://api.iyzipay.com",
+                                    "payments_database_url": "", "psp_test_mode": False, **kw})
+    monkeypatch.setattr(psp, "get_settings", lambda: s)
+    monkeypatch.setattr("app.payments.get_settings", lambda: s)
+    return psp
+
+
+def test_payment_settings_rules_and_state(monkeypatch):
+    from app.agent.flow import FlowError
+    psp, cat = _psp_settings(monkeypatch), _cat()
+    # .env secimi ayni bicimde: kapaliyken PayTR asil, iyzico yedek, ikisi de kapali
+    r = psp.env_rules(cat)
+    assert (r["primary"], r["backup"]) == ("paytr", "iyzico") and not any(p["enabled"] for p in r["providers"].values())
+    on = {"primary": "paytr", "backup": "iyzico", "providers": {
+        "paytr": {"enabled": True, "test_mode": False, "methods": ["card"]},
+        "iyzico": {"enabled": True, "test_mode": True, "methods": ["card"]}}}
+    assert psp.check_rules(psp.PaymentRules(**on)) == on
+    # eksik anahtar adiyla soylenir, degeri soylenmez; test modu uyarisi
+    assert "N3_PAYTR_MERCHANT_KEY" in psp.problems("paytr", "PayTR", on["providers"]["paytr"])[0]
+    assert psp._state("paytr", on, ["x"])["level"] == "bad" and psp._state("paytr", on, [])["level"] == "ok"
+    assert any("yalnız yöneticiler" in w for w in psp.warnings(on, cat))
+    changed = {x["label"]: x.get("before") for x in psp.rows(on, cat, r)}
+    assert changed == {"Asıl kuruluş": None, "Yedek kuruluş": None, "PayTR": "kapalı", "iyzico": "kapalı"}
+    for bad in ({**on, "backup": "paytr"}, {**on, "backup": None},
+                {**on, "providers": {**on["providers"], "paytr": {"enabled": True, "test_mode": False, "methods": []}}},
+                {**on, "providers": {**on["providers"], "iyzico": {"enabled": True, "test_mode": False, "methods": ["eft"]}}}):
+        with pytest.raises(FlowError):
+            psp.check_rules(psp.PaymentRules(**bad))
+    with pytest.raises(ValidationError):
+        psp.PaymentRules(**{**on, "secret": "x"})
+    # iyzico'da ortami adres belirler: ayarla uyusmazsa hazir degil
+    psp = _psp_settings(monkeypatch, iyzico_api_key="k", iyzico_secret_key="s", payments_database_url="x")
+    assert "canlı ortamı" in psp.problems("iyzico", "iyzico", on["providers"]["iyzico"])[0]
+    psp = _psp_settings(monkeypatch, iyzico_api_key="k", iyzico_secret_key="s", payments_database_url="x",
+                        iyzico_base_url="https://sandbox-api.iyzipay.com")
+    assert psp.problems("iyzico", "iyzico", on["providers"]["iyzico"]) == []
+
+
+async def test_payment_connection_check(monkeypatch):
+    import httpx
+    psp = _psp_settings(monkeypatch)
+    assert not (await psp.check("paytr"))["ok"]            # anahtar yok: disariya istek gitmez
+    psp = _psp_settings(monkeypatch, paytr_merchant_id="1", paytr_merchant_key="GIZLI", paytr_merchant_salt="TUZ",
+                        iyzico_api_key="k", iyzico_secret_key="GIZLI")
+
+    async def ask(key, reply, status=200):
+        def h(req):
+            assert b"GIZLI" not in req.content and b"TUZ" not in req.content
+            return httpx.Response(status, **reply)
+        async with httpx.AsyncClient(transport=httpx.MockTransport(h)) as c:
+            return await psp.check(key, c)
+
+    assert (await ask("paytr", {"json": {"status": "error", "err_no": "004", "err_msg": "basarili odeme bulunamadi"}}))["ok"]
+    r = await ask("paytr", {"json": {"status": "error", "err_no": "002", "err_msg": "paytr_token gecersiz"}})
+    assert not r["ok"] and "paytr_token gecersiz" in r["text"]
+    assert not (await ask("paytr", {"text": "<html>"}))["ok"]
+    assert (await ask("iyzico", {"json": {"status": "failure", "errorCode": "5087", "errorMessage": "yok"}}))["ok"]
+    assert not (await ask("iyzico", {"json": {"status": "failure", "errorCode": "1001", "errorMessage": "api bilgileri bulunamadı"}}))["ok"]

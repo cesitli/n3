@@ -1,0 +1,30 @@
+{
+  "source": {
+    "version": "2026-12-22",
+    "note": "Ödeme kuruluşları ve ödeme şekilleri sözlüğü. Seçim (asıl, yedek, açık, test) burada değil: iki finans yöneticisi ekrandan açar (073). Gizli anahtar buraya yazılmaz, .env'dedir. Yeni kuruluş için buraya bir kayıt ve app/payments altında bir adaptör gerekir."
+  },
+  "label": "Ödeme kuruluşları",
+  "methods": {
+    "card": {
+      "label": "Kredi / banka kartı"
+    },
+    "eft": {
+      "label": "Havale / EFT"
+    }
+  },
+  "providers": {
+    "paytr": {
+      "label": "PayTR",
+      "methods": [
+        "card",
+        "eft"
+      ]
+    },
+    "iyzico": {
+      "label": "iyzico",
+      "methods": [
+        "card"
+      ]
+    }
+  }
+}
