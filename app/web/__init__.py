@@ -177,6 +177,8 @@ Disallow: /ie/
 Disallow: /oy/
 Disallow: /paketler
 Disallow: /pk/
+Disallow: /b/
+Disallow: /belgeler
 Disallow: /izinler
 Disallow: /yonetim
 Disallow: /a2a
@@ -218,6 +220,19 @@ async def workorder_public_page(token: str) -> HTMLResponse:
 @router.get("/oy/{token}", include_in_schema=False)
 async def plan_poll_page(token: str) -> HTMLResponse:
     """Plan katilim / oylama sayfasi (oturumsuz; veri /v1/oy/{token} ile gelir, dizine eklenmez)."""
+    return page("index.html", NO_STORE_PAGE, meta={})
+
+
+@router.get("/belgeler", include_in_schema=False)
+@router.get("/belgeler/{doc_id}", include_in_schema=False)
+async def documents_page(doc_id: str | None = None) -> HTMLResponse:
+    """Belgelerim (yalniz sahibi gorur; veri JSON ile gelir)."""
+    return page("index.html", NO_STORE_PAGE, meta={})
+
+
+@router.get("/b/{token}", include_in_schema=False)
+async def document_public_page(token: str) -> HTMLResponse:
+    """Belgenin okuma sayfasi (oturumsuz; veri /v1/b/{token} ile gelir, dizine eklenmez)."""
     return page("index.html", NO_STORE_PAGE, meta={})
 
 

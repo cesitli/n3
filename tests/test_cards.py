@@ -54,7 +54,15 @@ def test_two_text_fields_rejected():
 
 
 def test_required_text_rejected():
-    _bad(lambda d: d["components"][3].update(required=True))
+    from pydantic import ValidationError
+
+    from app.cards.schema import ModelCardDraft
+
+    d = copy.deepcopy(GOOD)
+    d["components"][3].update(required=True)
+    with pytest.raises(ValidationError):
+        ModelCardDraft.model_validate(d)          # sozlesme: serbest metin zorunlu olamaz
+    assert parse_model_draft(d).components[3].required is False   # modelin karti duzeltilir, yedege dusmez
 
 
 def test_too_many_questions_rejected():

@@ -369,7 +369,8 @@ def _summary_row(r: dict) -> dict:
             "match": ({"quote": cons["match"].get("quote"), **(r.get("match_state") or {})}
                       if r["phase"] == "fulfil" and cons.get("match") else None),
             # Isin urettikleri (teklif, baglanti, ilan, ilgilenen): rozet sayisi; ayrinti /v1/jobs/{id}/outputs
-            "outputs": quotes + links + int(r.get("interests") or 0) + (1 if cons.get("listing_id") else 0)}
+            "outputs": quotes + links + int(r.get("interests") or 0) + (1 if cons.get("listing_id") else 0)
+                       + (1 if cons.get("document_id") else 0)}
 
 
 def _answered(cons: dict) -> set[str]:

@@ -51,6 +51,7 @@ class Action:
     actors: tuple[str, ...] = ()
     risk: str = "normal"
     order: float = 1000
+    doc: str | None = None          # belge akisinda belgenin adi (062; or. "Fatura")
 
     @property
     def route(self) -> bool:
@@ -76,6 +77,7 @@ def make(key: str, a: dict) -> Action | None:
             requirements=tuple(str(r) for r in a.get("requirements") or ()),
             actors=tuple(str(r) for r in a.get("actors") or ()),
             risk=str(a.get("risk") or "normal"), order=float(a.get("order") or 1000),
+            doc=str(a["doc"]) if flow == "record" and a.get("doc") else None,
         )
     except (KeyError, TypeError, ValueError):
         return None
@@ -186,8 +188,8 @@ def questions(kind: str | None) -> list[dict]:
     """Islemin kullaniciya sorulan adimlari: etiketi '?' ile bitenler ({"id", "label"}, sozluk sirasiyla).
     Model bu sorulari ayni id ile sorar; model yokken yedek kart bunlardan kurulur."""
     x = get(kind)
-    return [{"id": str(s["id"]), "label": str(s["label"])} for s in (x.steps if x else ())
-            if str(s.get("label") or "").rstrip().endswith("?") and s.get("id")]
+    return [{"id": str(s["id"]), "label": str(s["label"]), **({"measure": s["measure"]} if s.get("measure") else {})}
+            for s in (x.steps if x else ()) if str(s.get("label") or "").rstrip().endswith("?") and s.get("id")]
 
 
 def typed_routes() -> tuple[str, ...]:
