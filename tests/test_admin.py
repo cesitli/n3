@@ -73,7 +73,7 @@ def test_settings_rules_and_policy():
             rule.validate_python({"rule": bad, "reason": "deneme"})
     # onaylayan her tutari gorur (aralik degil)
     assert S.rule_view(ok)["rows"] == [{"label": "Randevu", "value": "10 TL"}, {"label": "Sipariş", "value": "25 TL"},
-                                       {"label": "Listede olmayanlar", "value": "ücret alınmaz"}]
+                                       {"label": "Listede olmayanlar", "value": "satışa kapalı"}]
 
     import json
     from pathlib import Path
@@ -84,6 +84,28 @@ def test_settings_rules_and_policy():
     assert shown["KDV oranı"] == "%20" and shown["Kredinin geçerlilik süresi"] == "süresiz"
     with pytest.raises(FlowError):
         S.check_policy(S.PolicyRules(**{**seed, "daily_topup_kurus": 100}))
+
+
+def test_settings_type_options():
+    from app.admin import settings as S
+    from app.catalog import current
+
+    opts = S.type_options()
+    by = {o["key"]: o for o in opts}
+    assert by["boya"]["group"] == by["ev_hizmetleri"]["group"] == "Ev hizmetleri"
+    assert "alt türleriyle" in by["ev_hizmetleri"]["label"] and by["ilaclama"]["label"] == "İlaçlama"
+    assert by["ozel_ders"]["label"] == "Özel ders / kurs"
+    # ust turuyle ayni adi tasiyan alt tur tekrarlanmaz; onun fiyati ustten gelir
+    assert "ozel_ders" in by and "ders" not in by and "ders" in current().types
+    # grup bitisik, ust tur grubunun basinda
+    groups = [o["group"] for o in opts]
+    assert len(set(groups)) == sum(1 for i, g in enumerate(groups) if i == 0 or groups[i - 1] != g)
+    # onaylayan, listede olmayan anahtari da adiyla gorur
+    view = S.rule_view({"kind": "by_key", "field": "type_key", "amounts": {"ders": 1000, "boya": 2000}, "default_kurus": 500})
+    assert {r["label"]: r["value"] for r in view["rows"]} == {"Boyacı": "20 TL", "Özel ders / kurs": "10 TL", "Listede olmayanlar": "5 TL"}
+    # kalem neye gore fiyatlanabiliyorsa yalniz o secenekler
+    assert S._bases(["type_key"]) == (["fixed", "by_key"], ["type_key"])
+    assert S._bases(None)[0] == ["fixed", "percent", "by_key"]
 
 
 def test_settings_roles_and_alert():

@@ -2185,9 +2185,10 @@
     const key = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random()).replace(/[^A-Za-z0-9]/g, "").slice(0, 40);
     let page = v.pages[0];
     const pagePick = v.pages.length > 1 ? chips(v.pages.map((p) => ({ id: p.listing_id, label: p.name })), false, page.listing_id, null, () => {
-      page = v.pages.find((p) => p.listing_id === pagePick.get()) || v.pages[0]; paint(); }) : null;
+      page = v.pages.find((p) => p.listing_id === pagePick.get()) || v.pages[0]; armed = false; paint(); }) : null;
     const names = { 1: "Bugün", 3: "3 gün", 7: "1 hafta", 14: "2 hafta", 30: "1 ay" };
-    const fits = v.days.filter((d) => d * v.price.day_kurus <= v.available_kurus && d <= 7);
+    const dayK = () => (page.price ? page.price.day_kurus : 0);   // gün fiyatı kaydın türüne göre değişebilir
+    const fits = v.days.filter((d) => d * dayK() <= v.available_kurus && d <= 7);
     const days = chips(v.days.map((d) => ({ id: d, label: names[d] || d + " gün" })), false, fits.length ? fits[fits.length - 1] : 7, null, () => paint());
     const sum = el("ul", { class: "summary" });
     const out = el("div");
@@ -2198,7 +2199,7 @@
       if (!armed) { armed = true; return paint(); }
       buy.disabled = true; out.replaceChildren();
       try {
-        await api("POST", "/v1/sponsored", { listing_id: page.listing_id, days: d, expected_day_kurus: v.price.day_kurus, key });
+        await api("POST", "/v1/sponsored", { listing_id: page.listing_id, days: d, expected_day_kurus: dayK(), key });
         openSponsor();
       } catch (e) {
         buy.disabled = false; armed = false; paint();
@@ -2207,12 +2208,13 @@
     } });
     function paint() {
       const d = Number(days.get()) || 0;
-      const total = d * v.price.day_kurus;
+      const total = d * dayK();
+      buy.hidden = !page.price;
       sum.replaceChildren(
         el("li", {}, [el("span", { class: "k", text: "Kayıt" }), el("span", { class: "v", text: page.name })]),
         el("li", {}, [el("span", { class: "k", text: "Başlangıç" }), el("span", { class: "v", text: page.starts_on + (d > 1 ? " · " + d + " gün" : "") })]),
-        el("li", {}, [el("span", { class: "k", text: "Gün fiyatı" }), el("span", { class: "v", text: v.price.day })]),
-        el("li", {}, [el("span", { class: "k", text: "Toplam" }), el("span", { class: "v", text: d ? tlk(total) : "—" })]),
+        el("li", {}, [el("span", { class: "k", text: "Gün fiyatı" }), el("span", { class: "v", text: page.price ? page.price.day : "bu tür için satışta değil" })]),
+        el("li", {}, [el("span", { class: "k", text: "Toplam" }), el("span", { class: "v", text: d && page.price ? tlk(total) : "—" })]),
         el("li", {}, [el("span", { class: "k", text: "Kredin" }), el("span", { class: "v", text: v.available })]));
       buy.textContent = armed ? `Onayla: ${d} gün · ${tlk(total)} krediden düşülür` : "Satın al";
       const short = d && total > v.available_kurus;
@@ -2817,20 +2819,26 @@
     /* Fiyatlar */
     if (finance) {
       const priceForm = (p) => {
-        const r0 = (p.pending && p.pending.mine && p.pending.rule) || p.rule || {};
-        const kind = chips([{ id: "fixed", label: "Sabit tutar" }, { id: "percent", label: "Yüzde" }, { id: "by_key", label: "Türe / işleme göre" }], false, r0.kind || "fixed", null, () => paint());
+        const fields = v.rule_fields.filter((f) => p.rule_fields.includes(f.id));     // kalemin neye göre fiyatlanabileceği sözlükten
+        const saved = (p.pending && p.pending.mine && p.pending.rule) || p.rule || {};
+        const r0 = p.kinds.includes(saved.kind) && (saved.kind !== "by_key" || p.rule_fields.includes(saved.field)) ? saved : {};
+        const kind = chips([{ id: "fixed", label: "Sabit tutar" }, { id: "percent", label: "Yüzde" },
+          { id: "by_key", label: fields.length === 1 ? fields[0].label : "Türe / işleme göre" }].filter((k) => p.kinds.includes(k.id)), false, r0.kind || "fixed", null, () => paint());
         const amount = input("Tutar", { inputmode: "decimal", placeholder: "ör. 50", value: kurusText(r0.amount_kurus) });
         const pct = input("Yüzde", { inputmode: "decimal", placeholder: "ör. 5", value: r0.bps ? String(r0.bps / 100).replace(".", ",") : "" });
         const min = input("En az", { inputmode: "decimal", placeholder: "ör. 10", value: kurusText(r0.min_kurus) });
         const max = input("En çok", { inputmode: "decimal", placeholder: "ör. 200", value: kurusText(r0.max_kurus) });
-        const fld = chips(v.rule_fields.map((f) => ({ id: f.id, label: f.label })), false, r0.field || "type_key", null, () => { list.replaceChildren(); addRow(); });
-        const dflt = input("Listede olmayanlar", { inputmode: "decimal", placeholder: "boş: ücret alınmaz", value: kurusText(r0.default_kurus) });
+        const fld = chips(fields.map((f) => ({ id: f.id, label: f.label })), false, r0.field || (fields[0] || {}).id, null, () => { list.replaceChildren(); addRow(); paint(); });
+        const dflt = input("Listede olmayanlar", { inputmode: "decimal", placeholder: "boş: satışa kapalı", value: kurusText(r0.default_kurus) });
         const list = el("div", { class: "agrid" });
         const addRow = (k, val) => {
-          const opts = (v.rule_fields.find((f) => f.id === fld.get()) || { options: [] }).options;
+          const opts = (fields.find((f) => f.id === fld.get()) || { options: [] }).options;
           const known = !k || opts.some((o) => o.key === k);
+          const option = (o) => el("option", { value: o.key, text: o.label, selected: o.key === k });
+          const groups = [...new Set(opts.map((o) => o.group || ""))];
           const key = opts.length ? el("select", { "aria-label": "Hangisi" }, [el("option", { value: "", text: "Seç…" }),
-            ...(known ? opts : [...opts, { key: k, label: k }]).map((o) => el("option", { value: o.key, text: o.label, selected: o.key === k }))])
+            ...(known ? [] : [option({ key: k, label: k })]),
+            ...groups.flatMap((g) => { const own = opts.filter((o) => (o.group || "") === g).map(option); return g && own.length > 1 ? [el("optgroup", { label: g }, own)] : own; })])
             : input("Anahtar", { placeholder: "anahtar (ör. ayse)", value: k || "", maxlength: 80 });
           const row = el("div", { class: "arow" }, [key, input("Tutar", { inputmode: "decimal", placeholder: "Tutar (TL)", value: kurusText(val) }),
             btn("Sil", "chip esc", () => row.remove())]);
@@ -2844,7 +2852,7 @@
           const k = kind.get();
           slot.replaceChildren(...(k === "fixed" ? [field("Tutar (TL, KDV dahil)", amount)]
             : k === "percent" ? [field("İşin tutarının yüzdesi (%)", pct), field("En az (TL)", min, "İşin tutarı bilinmiyorsa bu alınır."), field("En çok (TL)", max)]
-            : k === "by_key" ? [fld.node, list, btn("Satır ekle", "chip", () => addRow()), field("Listede olmayanlar (TL)", dflt)]
+            : k === "by_key" ? [fields.length > 1 ? fld.node : null, fld.get() === "type_key" ? el("p", { class: "muted small", text: "Üst türe yazdığın tutar altındaki bütün türlere geçer. Yalnız farklı olmasını istediğin alt türü ayrıca ekle." }) : null, list, btn("Satır ekle", "chip", () => addRow()), field("Listede olmayanlar (TL)", dflt, "Boş bırakırsan bu hizmet listede olmayan türlere satılmaz.")].filter(Boolean)
             : [el("p", { class: "muted small", text: "Fiyatın nasıl hesaplanacağını seç." })]));
         };
         const rule = () => {
@@ -2863,7 +2871,7 @@
           for (const row of list.children) {
             const [a, b] = row.querySelectorAll("select, input");
             const id = a.value.trim();
-            if (!id && !b.value.trim()) continue;
+            if (!b.value.trim()) continue;      // tutarı yazılmamış satır öneriye girmez
             if (!/^[a-z0-9][a-z0-9_.:-]{0,79}$/.test(id)) throw new Error("Her satırda bir seçim yap.");
             if (id in amounts) throw new Error("Aynı satır iki kez yazılmış.");
             amounts[id] = need(b, "Tutar");

@@ -59,19 +59,29 @@ async def installed(conn: AsyncConnection) -> bool:
     return bool((await cur.fetchone())["ok"])
 
 
-async def _price(conn: AsyncConnection) -> dict | None:
+def _view(kurus: int, version: int, label: str) -> dict:
+    return {"day_kurus": kurus, "day": tl(kurus), "version": version, "label": label}
+
+
+async def _prices(conn: AsyncConnection, ids: list) -> dict[str, dict]:
+    """Kayit basina gun fiyati (kaydin turune gore, cekirdekten); fiyati olmayan kayit donmez."""
     try:
-        q = await credit.quote(conn, PRICE_KEY)
-    except FlowError:            # fiyat kurali acik degil (N3K03): satis kapali
-        return None
-    return {"day_kurus": q["amount_kurus"], "day": q["amount"], "version": q["version"], "label": q["label"]}
+        async with conn.transaction():
+            cur = await conn.execute("""SELECT i.id, q.* FROM unnest(%s::uuid[]) i(id)
+                                         CROSS JOIN LATERAL core.sponsor_quote(i.id) q""", (ids,))
+            return {str(r["id"]): _view(r["amount_kurus"], r["version"], r["label"]) for r in await cur.fetchall()}
+    except errors.UndefinedFunction:      # 070 kurulmamis: tek fiyat, ture bakilmaz
+        try:
+            q = await credit.quote(conn, PRICE_KEY)
+        except FlowError:
+            return {}
+        return {str(i): _view(q["amount_kurus"], q["version"], q["label"]) for i in ids}
 
 
 async def overview(conn: AsyncConnection, owner_id: UUID) -> dict:
     """Sahibin ekrani: gun fiyati (aciksa), yayindaki kayitlari, kredisi ve sponsorluklari (sayilariyla)."""
     if not await installed(conn):
         return {"open": False, "installed": False, "pages": [], "items": [], "days": list(DAY_CHOICES), "rules": RULES}
-    price = await _price(conn)
     cur = await conn.execute(
         """SELECT id, name FROM core.nodes
             WHERE owner_id = %s AND kind = 'listing' AND visibility = 'public' AND status = 'active'
@@ -82,8 +92,10 @@ async def overview(conn: AsyncConnection, owner_id: UUID) -> dict:
         """SELECT listing_id, max(ends_on) AS last FROM core.sponsorships
             WHERE owner_id = %s AND ends_on >= %s GROUP BY listing_id""", (owner_id, _today()))
     nxt = {str(r["listing_id"]): r["last"] + timedelta(days=1) for r in await cur.fetchall()}
+    prices = await _prices(conn, [r["id"] for r in rows])
+    selling = any(p["key"] == PRICE_KEY for p in await credit.prices(conn))
     # yeni gunler suren sponsorlugun bitisinden baslar (core.sponsor_buy ile ayni kural)
-    pages = [{"listing_id": str(r["id"]), "name": r["name"],
+    pages = [{"listing_id": str(r["id"]), "name": r["name"], "price": prices.get(str(r["id"])),
               "starts_on": _date(nxt.get(str(r["id"]), _today()))} for r in rows]
     cur = await conn.execute(
         """SELECT s.*, n.name FROM core.sponsorships s JOIN core.nodes n ON n.id = s.listing_id
@@ -97,7 +109,7 @@ async def overview(conn: AsyncConnection, owner_id: UUID) -> dict:
                       "state": st, "state_label": STATE_LABELS[st]})
     bal = await credit._one(conn, "SELECT core.credit_balance() AS b")
     avail = int((bal or {}).get("b", {}).get("available_kurus") or 0)
-    return {"open": price is not None, "installed": True, "price": price, "pages": pages, "items": items,
+    return {"open": selling, "installed": True, "pages": pages, "items": items,
             "available_kurus": avail, "available": tl(avail), "days": list(DAY_CHOICES), "rules": RULES}
 
 

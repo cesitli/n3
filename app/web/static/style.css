@@ -1332,6 +1332,7 @@ body.on-home .center > .site-foot, body.on-notice .center > .site-foot, body.pan
 .afield { display: grid; gap: 4px; }
 .arow { display: flex; gap: 8px; align-items: center; }
 .arow > input, .arow > select { flex: 1 1 0; min-width: 0; }
+@media (max-width: 560px) { .arow > select { flex: 1 0 100%; } .arow:has(> select) { flex-wrap: wrap; display: flex; } }
 .panel .lv .rhead { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: 8px; }
 .panel .lv > .chip { align-self: flex-start; }
 nav.chips .chip { text-decoration: none; }
