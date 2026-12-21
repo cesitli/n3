@@ -1706,7 +1706,8 @@
       $("now").replaceChildren(closedCard(d));
       return;
     }
-    if (d.route !== "offer_booking") liveScreen(d);
+    // Belge formu (065): modelin canlı ekranı ("hazırladım, onaylıyor musun?") formla yarışmasın
+    if (d.route !== "offer_booking" && d.phase !== "doc_draft") liveScreen(d);
     $("add-form").hidden = false;
     $("add-input").placeholder = d.phase === "collect" ? "Vekiline yaz: bir şey ekle ya da düzelt…" : "Vekiline yaz…";
     const now = $("now");
@@ -3382,20 +3383,27 @@
     const rows = (xs) => el("ul", { class: "summary" }, xs.map((x) => el("li", { class: x.sum ? "sum" : "" }, [
       el("span", { class: "k", text: x.label }), el("b", { class: "v", text: x.value })])));
     const calc = (d.calc || []).map((c) => ({ label: c.label, value: c.amount || (c.qty != null ? String(c.qty).replace(".", ",") : ""), sum: !!c.sum }));
+    const disc = (d.items || []).some((i) => i.discount);
     return el("article", { class: "docsheet" + (d.voided ? " voided" : "") }, [
       el("header", {}, [el("h2", { text: d.title }), el("span", { class: "muted small", text: `No ${d.number} · ${d.date}` })]),
       d.voided ? el("p", { class: "tag unverified", text: "İptal edildi" + (d.void_reason ? ": " + d.void_reason : "") }) : null,
       d.issuer || d.recipient ? el("div", { class: "docparties" }, [["issuer", "Düzenleyen"], ["recipient", "Alıcı"]].filter(([k]) => d[k]).map(([k, t]) =>
         el("div", { class: "docp" }, [el("span", { class: "muted small", text: t }), el("b", { text: d[k].name }),
-          ...[d[k].tax_office && d[k].tax_id ? `${d[k].tax_office} · ${d[k].tax_id}` : (d[k].tax_office || (d[k].tax_id ? "No " + d[k].tax_id : "")), d[k].address, d[k].phone]
+          ...[d[k].tax_office && d[k].tax_id ? `${d[k].tax_office} · ${d[k].tax_id}` : (d[k].tax_office || (d[k].tax_id ? "No " + d[k].tax_id : "")), d[k].address, d[k].phone, d[k].email]
             .filter(Boolean).map((x) => el("span", { class: "small", text: x }))]))) : null,
       (d.fields || []).length ? rows(d.fields) : null,
+      d.due || (d.currency && d.currency !== "TRY") ? el("p", { class: "small docmeta-v", text: [d.due ? "Vade: " + d.due : "",
+        d.currency && d.currency !== "TRY" ? "Para birimi: " + d.currency + (d.fx ? ` · Kur: ${d.fx.rate} TL` : "") : ""].filter(Boolean).join(" · ") }) : null,
       (d.items || []).length ? el("table", { class: "docitems-t" }, [
-        el("thead", {}, [el("tr", {}, ["Ürün / hizmet", "Miktar", "Birim fiyat", "Oran", "Tutar"].map((t) => el("th", { text: t })))]),
+        el("thead", {}, [el("tr", {}, ["Ürün / hizmet", "Miktar", "Birim fiyat", ...(disc ? ["İskonto"] : []), "Oran", "Tutar"].map((t) => el("th", { text: t })))]),
         el("tbody", {}, d.items.map((i) => el("tr", {}, [el("td", { text: i.name }),
           el("td", { text: String(i.qty).replace(".", ",") + (i.unit ? " " + i.unit : "") }), el("td", { text: i.price }),
+          ...(disc ? [el("td", { text: i.discount ? "%" + String(i.discount).replace(".", ",") : "-" })] : []),
           el("td", { text: i.rate ? "%" + i.rate : "-" }), el("td", { text: i.amount })])))]) : null,
       calc.length ? rows(calc) : null,
+      d.words && (d.items || []).length ? el("p", { class: "small docwords", text: d.words }) : null,
+      d.fx && d.fx.total ? el("p", { class: "muted small", text: `TL karşılığı: ${d.fx.total}` }) : null,
+      d.remarks ? el("p", { class: "small docremarks", text: d.remarks }) : null,
       d.note ? el("p", { class: "muted small", text: d.note }) : null,
     ].filter(Boolean));
   }
@@ -3439,11 +3447,11 @@
   /* Belge taslağı (064): düzenleyen, alıcı, kalemler. Kullanıcı yazar ya da sayfasındaki kalemlerden seçer;
      önizleme yalnız gösterir, hesabı kesince çekirdek yapar. */
   const PARTY_FIELDS = [["name", "Ad / unvan", 120], ["tax_office", "Vergi dairesi", 60], ["tax_id", "Vergi no (10) / TC kimlik no (11)", 11],
-    ["address", "Adres", 300], ["phone", "Telefon", 20]];
+    ["address", "Adres", 300], ["phone", "Telefon", 20], ["email", "E-posta", 120]];
   function partyForm(title, v, extra) {
     const inputs = {};
     const rows = PARTY_FIELDS.map(([k, label, max]) => {
-      inputs[k] = el("input", { type: k === "tax_id" ? "text" : "text", inputmode: k === "tax_id" || k === "phone" ? "numeric" : null,
+      inputs[k] = el("input", { type: k === "tax_id" ? "text" : "text", inputmode: k === "tax_id" || k === "phone" ? "numeric" : k === "email" ? "email" : null,
         maxlength: String(max), value: (v || {})[k] || "", placeholder: label, "aria-label": `${title}: ${label}` });
       return inputs[k];
     });
@@ -3453,66 +3461,125 @@
   function docDraft(d, reply) {
     const box = el("div", { class: "card docdraft" });
     const msg = el("div");
-    const kids = [el("h3", { text: `${d.title} · son adım` }),
-      el("p", { class: "sub", text: reply || "Bilgileri kontrol et, eksikleri yaz ve belgeyi kes. Kesilen belge değişmez." })];
+    const kids = [el("h3", { text: d.title }),
+      el("p", { class: "sub", text: reply || "Bilgileri doldur ve belgeyi kes. Hesabı ben yaparım; kesilen belge numaralanır ve değişmez." })];
     if ((d.fields || []).length) kids.push(el("ul", { class: "summary" }, d.fields.map((f) =>
       el("li", {}, [el("span", { class: "k", text: f.label }), el("b", { class: "v", text: f.value })]))));
     const parts = d.parts || [];
+    const lab = (text, input) => el("label", { class: "docf" }, [el("span", { class: "muted small", text }), input]);
+    // Belgenin künyesi: tarih, vade, para birimi ve kur (kuru kullanıcı yazar)
+    const issued = el("input", { type: "date", value: d.today || "", "aria-label": "Belge tarihi" });
+    const due = el("input", { type: "date", "aria-label": "Vade tarihi" });
+    const cur = el("select", { "aria-label": "Para birimi" }, (d.currencies || ["TRY"]).map((c) => el("option", { value: c, text: c === "TRY" ? "TL" : c })));
+    const fx = el("input", { type: "text", inputmode: "decimal", placeholder: "ör. 35,20", "aria-label": "Kur (1 birim kaç TL)" });
+    const fxBox = lab("Kur (1 birim = ? TL, isteğe bağlı)", fx); fxBox.hidden = true;
+    const meta = el("div", { class: "docmeta" }, [lab("Belge tarihi", issued), lab("Vade (isteğe bağlı)", due), lab("Para birimi", cur), fxBox]);
+    kids.push(meta);
+    // İşlemin formda sorduğu diğer sorular (tarih, metin, düşülen oran): model tanımladı, kullanıcı yazar
+    const asks = (d.asks || []).map((a) => {
+      const i = el("input", { type: a.kind === "date" ? "date" : "text", inputmode: a.kind === "rate" ? "decimal" : null, maxlength: "300",
+        value: a.value || "", placeholder: a.kind === "rate" ? "%" : "", "aria-label": a.label });
+      return { id: a.id, i, node: lab(a.label + (a.kind === "rate" ? " (%)" : ""), i) };
+    });
+    if (asks.length) kids.push(el("div", { class: "docmeta" }, asks.map((a) => a.node)));
     const remember = el("input", { type: "checkbox", checked: "checked" });
     const iss = parts.includes("issuer") ? partyForm("Düzenleyen (sen)", d.issuer,
       el("label", { class: "check small" }, [remember, d.issuer_saved ? " Değişiklikleri hatırla" : " Sonraki belgeler için hatırla"])) : null;
     const rec = parts.includes("recipient") ? partyForm("Alıcı", d.recipient) : null;
     if (iss || rec) kids.push(el("div", { class: "docparties" }, [iss && iss.node, rec && rec.node].filter(Boolean)));
-    let itemsBox = null, rows = [], included = null, preview = null;
+    let itemsBox = null, rows = [], included = null, preview = null, rlIn = null, withhold = null, exempt = null;
+    const num = (x) => { const s = String(x).trim(); if (!s) return NaN; const n = parseFloat(s.replace(/\./g, "").replace(",", ".")); return Number.isFinite(n) ? n : NaN; };
     if (parts.includes("items")) {
-      const rl = d.rate_label || "Vergi";
+      rlIn = el("input", { type: "text", maxlength: "30", value: d.rate_label || "Vergi", "aria-label": "Oranın adı", class: "rl" });
+      const rl = () => rlIn.value.trim() || "Vergi";
       itemsBox = el("div", { class: "docitems" });
       preview = el("div", { class: "docprev muted small" });
       included = el("input", { type: "checkbox" }); if (d.included) included.checked = true;
-      const num = (x) => { const n = parseFloat(String(x).replace(/\./g, "").replace(",", ".")); return Number.isFinite(n) ? n : NaN; };
-      const fmt = (k) => TL.format(Math.round(k) / 100) + " TL";
+      withhold = el("select", { "aria-label": "Oran kesintisi" }, [el("option", { value: "", text: "Kesinti yok" }),
+        ...[1, 2, 3, 4, 5, 7, 9, 10].map((k) => el("option", { value: String(k * 10), text: `${k}/10 kesilir` }))]);
+      exempt = el("input", { type: "text", maxlength: "200", placeholder: "Oran sıfırsa sebebi (isteğe bağlı)", "aria-label": "Oran uygulanmama sebebi" });
+      const unit = () => (cur.value === "TRY" ? "TL" : cur.value);
+      const fmt = (k) => TL.format(Math.round(k) / 100) + " " + unit();
       const calc = () => {
-        let net = 0; const tax = {};
+        let gross = 0, disc = 0, net = 0, taxSum = 0; const tax = {};
         for (const r of rows) {
-          const q = num(r.q.value), p = num(r.p.value), t = r.r.value === "" ? 0 : num(r.r.value);
-          if (!(q > 0) || !(p >= 0) || !(t >= 0)) continue;
-          const g = Math.round(q * p * 100); const n = included.checked && t > 0 ? Math.round(g * 100 / (100 + t)) : g;
-          net += n; tax[t] = (tax[t] || 0) + (included.checked && t > 0 ? g - n : Math.round(n * t / 100));
+          const q = num(r.q.value), p = num(r.p.value), t = r.r.value.trim() === "" ? 0 : num(r.r.value), dc = r.d.value.trim() === "" ? 0 : num(r.d.value);
+          if (!(q > 0) || !(p >= 0) || !(t >= 0) || !(dc >= 0 && dc <= 100)) continue;
+          let g = Math.round(q * p * 100), ds = Math.round(g * dc / 100), n, x;
+          if (included.checked && t > 0) { n = Math.round((g - ds) * 100 / (100 + t)); x = g - ds - n; ds = Math.round(ds * 100 / (100 + t)); g = n + ds; }
+          else { n = g - ds; x = Math.round(n * t / 100); }
+          gross += g; disc += ds; net += n; taxSum += x; tax[t] = (tax[t] || 0) + x;
         }
         const taxes = Object.entries(tax).filter(([t]) => +t > 0);
-        const total = net + taxes.reduce((a, [, v]) => a + v, 0);
-        preview.textContent = rows.length ? [`Ara toplam ${fmt(net)}`, ...taxes.map(([t, v]) => `${rl} %${t} ${fmt(v)}`), `Toplam ${fmt(total)}`].join(" · ") + " (kesince çekirdek hesaplar)" : "";
+        let total = net + taxSum;
+        const out = [];
+        if (disc > 0) out.push(`Brüt ${fmt(gross)}`, `İskonto -${fmt(disc)}`);
+        out.push(`Ara toplam ${fmt(net)}`, ...taxes.map(([t, v]) => `${rl()} %${t} ${fmt(v)}`));
+        const w = Number(withhold.value || 0);
+        if (w > 0 && taxSum > 0) { const k = Math.round(taxSum * w / 100); out.push(`${rl()} kesintisi -${fmt(k)}`); total -= k; out.push(`Ödenecek ${fmt(total)}`); }
+        else out.push(`Toplam ${fmt(total)}`);
+        preview.textContent = rows.length ? out.join(" · ") + " (kesince çekirdek hesaplar)" : "";
+        hd.r.textContent = rl() + " %";
+        for (const r of rows) r.r.placeholder = rl() + " %";
       };
       const addRow = (v) => {
         const r = { q: el("input", { type: "text", inputmode: "decimal", value: v.qty != null ? String(v.qty).replace(".", ",") : "1", "aria-label": "Miktar", class: "q" }),
-          u: el("input", { type: "text", maxlength: "12", value: v.unit || "", placeholder: "birim", "aria-label": "Birim", class: "u" }),
+          u: el("input", { type: "text", maxlength: "12", value: v.unit || "", placeholder: "adet, saat…", "aria-label": "Birim", class: "u" }),
           n: el("input", { type: "text", maxlength: "120", value: v.name || "", placeholder: "Ürün ya da hizmet", "aria-label": "Kalem adı", class: "n" }),
-          p: el("input", { type: "text", inputmode: "decimal", value: v.price != null && v.price !== "" ? String(v.price).replace(".", ",") : "", placeholder: "Birim fiyat (TL)", "aria-label": "Birim fiyat", class: "p" }),
-          r: el("input", { type: "text", inputmode: "decimal", value: String(v.rate != null ? v.rate : (d.rate != null ? d.rate : "")).replace(".", ","), placeholder: rl + " %", "aria-label": rl + " oranı", class: "r" }) };
-        r.node = el("div", { class: "docrow" }, [r.n, r.q, r.u, r.p, r.r,
+          p: el("input", { type: "text", inputmode: "decimal", value: v.price != null && v.price !== "" ? String(v.price).replace(".", ",") : "", placeholder: "Birim fiyat", "aria-label": "Birim fiyat", class: "p" }),
+          r: el("input", { type: "text", inputmode: "decimal", value: String(v.rate != null ? v.rate : (d.rate != null ? d.rate : "")).replace(".", ","), placeholder: rl() + " %", "aria-label": "Oran", class: "r" }),
+          d: el("input", { type: "text", inputmode: "decimal", value: v.discount ? String(v.discount).replace(".", ",") : "", placeholder: "İsk. %", "aria-label": "İskonto", class: "d" }) };
+        r.node = el("div", { class: "docrow" }, [r.n, r.q, r.u, r.p, r.r, r.d,
           el("button", { type: "button", class: "icon-btn", "aria-label": "Kalemi çıkar", text: "×", onclick: () => { rows = rows.filter((x) => x !== r); r.node.remove(); calc(); } })]);
-        for (const i of [r.q, r.p, r.r]) i.addEventListener("input", calc);
+        for (const i of [r.q, r.p, r.r, r.d]) i.addEventListener("input", calc);
         rows.push(r); itemsBox.append(r.node); calc();
       };
+      const hd = { r: el("span", { text: "%" }) };
+      const head = el("div", { class: "docrow head muted small" }, [el("span", { text: "Ürün / hizmet" }), el("span", { text: "Miktar" }), el("span", { text: "Birim" }),
+        el("span", { text: "Birim fiyat" }), hd.r, el("span", { text: "İsk. %" }), el("span")]);
       (d.items && d.items.length ? d.items : [{}]).forEach(addRow);
-      included.addEventListener("change", calc);
+      for (const x of [included, withhold, cur]) x.addEventListener("change", calc);
+      rlIn.addEventListener("input", calc);
       const offers = (d.offerings || []).length ? el("div", { class: "chips" }, [el("span", { class: "muted small", text: "Sayfandan ekle:" }),
         ...d.offerings.map((o) => el("button", { type: "button", class: "chip", text: `${o.name} · ${TL.format(o.price)} TL`,
           onclick: () => { const empty = rows.find((x) => !x.n.value.trim() && !x.p.value.trim()); if (empty) { empty.n.value = o.name; empty.p.value = String(o.price); calc(); } else addRow({ name: o.name, price: o.price, qty: 1 }); } }))]) : null;
-      kids.push(el("fieldset", { class: "docparty" }, [el("legend", { text: "Kalemler" }),
-        el("div", { class: "docrow head muted small" }, ["Ürün / hizmet", "Miktar", "Birim", "Birim fiyat", rl + " %", ""].map((t) => el("span", { text: t }))),
+      kids.push(el("fieldset", { class: "docparty" }, [el("legend", { text: "Kalemler" }), head,
         itemsBox, el("div", { class: "actions" }, [el("button", { type: "button", class: "btn", text: "+ Kalem ekle", onclick: () => addRow({}) })]),
-        offers, el("label", { class: "check small" }, [included, ` Fiyatlara ${rl} dahil`]), preview].filter(Boolean)));
+        offers,
+        el("div", { class: "docmeta" }, [lab("Oranın adı", rlIn), lab("Kesinti (tevkifat)", withhold), lab("Oran sıfırsa sebebi", exempt)]),
+        el("label", { class: "check small" }, [included, " Fiyatlara oran dahil"]), preview].filter(Boolean)));
     }
+    cur.addEventListener("change", () => { fxBox.hidden = cur.value === "TRY"; });
+    // Kullanıcının eklediği alanlar (ör. sipariş no) ve açıklama
+    const extras = el("div", { class: "docextras" });
+    let extraRows = [];
+    const addExtra = () => {
+      if (extraRows.length >= 6) return;
+      const x = { l: el("input", { type: "text", maxlength: "80", placeholder: "Alan adı (ör. Sipariş no)", "aria-label": "Alan adı" }),
+        v: el("input", { type: "text", maxlength: "300", placeholder: "Değeri", "aria-label": "Alan değeri" }) };
+      x.node = el("div", { class: "docextra" }, [x.l, x.v, el("button", { type: "button", class: "icon-btn", "aria-label": "Alanı çıkar", text: "×",
+        onclick: () => { extraRows = extraRows.filter((y) => y !== x); x.node.remove(); } })]);
+      extraRows.push(x); extras.append(x.node); x.l.focus();
+    };
+    const remarks = el("textarea", { maxlength: "500", rows: "2", placeholder: "Açıklama / not (isteğe bağlı)", "aria-label": "Açıklama" });
+    kids.push(el("fieldset", { class: "docparty" }, [el("legend", { text: "Ek bilgiler" }), extras,
+      el("div", { class: "actions" }, [el("button", { type: "button", class: "btn", text: "+ Alan ekle", onclick: addExtra })]), remarks]));
     if (d.note) kids.push(el("p", { class: "muted small", text: d.note }));
     const go = el("button", { type: "button", class: "btn primary", text: "Belgeyi kes", onclick: async () => {
       msg.replaceChildren();
-      const num = (x) => parseFloat(String(x).replace(/\./g, "").replace(",", "."));
       const items = rows.filter((r) => r.n.value.trim() || r.p.value.trim()).map((r) => ({ name: r.n.value.trim(), qty: num(r.q.value),
-        unit: r.u.value.trim(), price: num(r.p.value), rate: r.r.value.trim() === "" ? null : num(r.r.value) }));
-      const bad = items.find((i) => !i.name || !(i.qty > 0) || !(i.price >= 0) || (i.rate != null && !(i.rate >= 0 && i.rate <= 100)));
-      if (bad) { msg.append(say("Her kalemde ad, miktar ve birim fiyat olmalı; oran 0-100 arası.", "err")); return; }
-      const body = { items, save_issuer: remember.checked, ...(included ? { included: included.checked } : {}) };
+        unit: r.u.value.trim(), price: num(r.p.value), rate: r.r.value.trim() === "" ? null : num(r.r.value), discount: r.d.value.trim() === "" ? 0 : num(r.d.value) }));
+      const bad = items.find((i) => !i.name || !(i.qty > 0) || !(i.price >= 0) || (i.rate != null && !(i.rate >= 0 && i.rate <= 100)) || !(i.discount >= 0 && i.discount <= 100));
+      if (bad) { msg.append(say("Her kalemde ad, miktar ve birim fiyat olmalı; oran ve iskonto 0-100 arası.", "err")); return; }
+      if (parts.includes("items") && !items.length) { msg.append(say("En az bir kalem yaz: ad, miktar ve birim fiyat.", "err")); return; }
+      const fields = extraRows.map((x) => ({ label: x.l.value.trim(), value: x.v.value.trim() })).filter((f) => f.label && f.value);
+      if (exempt && exempt.value.trim()) fields.push({ label: `${rlIn.value.trim() || "Vergi"} uygulanmama sebebi`, value: exempt.value.trim() });
+      const body = { items, fields, save_issuer: remember.checked, ...(included ? { included: included.checked } : {}),
+        answers: Object.fromEntries(asks.map((a) => [a.id, a.i.value.trim()])), currency: cur.value,
+        ...(issued.value ? { issued_on: issued.value } : {}), ...(due.value ? { due_on: due.value } : {}),
+        ...(remarks.value.trim() ? { remarks: remarks.value.trim() } : {}) };
+      if (cur.value !== "TRY" && fx.value.trim()) { const f = num(fx.value); if (!(f > 0)) { msg.append(say("Kur bir sayı olmalı.", "err")); return; } body.fx_rate = f; }
+      if (rlIn) { body.rate_label = rlIn.value.trim() || null; if (withhold.value) body.withhold = Number(withhold.value); }
       if (iss) body.issuer = iss.get();
       if (rec) body.recipient = rec.get();
       go.disabled = true;

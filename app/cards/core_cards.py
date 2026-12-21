@@ -63,6 +63,10 @@ def describe_answer(component, ans: dict) -> str:
     return str(v)
 
 
+SOLO_CONSEQUENCE = ("Onaylarsan belgeyi hazırlarım; kontrol edip kesersin, kesilen belge numaralanır. "
+                    "Kimseye bir şey gönderilmez; paylaşmak istersen sen paylaşırsın.")
+
+
 def confirm_card(intent_id: UUID, role_scope: str, summary: list[dict], ttl: timedelta,
                  journey: Journey | None = None, *, solo: bool = False) -> CardEnvelope:
     """summary: [{"label":..., "value":..., "shared": bool}]. Metinler cekirdekten (Anayasa 5.3).
@@ -74,8 +78,10 @@ def confirm_card(intent_id: UUID, role_scope: str, summary: list[dict], ttl: tim
     if j.note:
         comps.append({"type": "info", "id": "note", "label": "Bilgi", "text": j.note})
     comps.append({
-        "type": "confirm", "id": "ok", "label": j.confirm_label,
-        "required": True, "summary_fields": summary, "consequence": j.consequence,
+        "type": "confirm", "id": "ok", "label": "Bu bilgilerle hazırlayalım mı?" if solo else j.confirm_label,
+        "required": True, "summary_fields": summary,
+        # belge isi: katalogdaki eski metin ("ozet belge ... teklif istenmez, ilan acilmaz") yerine cekirdekten
+        "consequence": SOLO_CONSEQUENCE if solo else j.consequence,
     })
     return _env(
         intent_id, "requester", role_scope, ttl,

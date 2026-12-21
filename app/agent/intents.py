@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Annotated
 from uuid import UUID, uuid4
 
-from psycopg import AsyncConnection
+from psycopg import AsyncConnection, errors
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
@@ -92,6 +92,7 @@ UNROUTED_REPLY = ("Bunu yürütebileceğim işlerden birine bağlayamadım. Aşa
                   "Hiçbiri değilse bu işi kapatabilirsin; burada yapamadığım bir şey için kimseye teklif göndermem.")
 PLACE_REPLY = "Son bir şey: iş nerede? İl ve ilçe yeter, açık adres sormam."
 PLAN_REPLY = "Planı birlikte kuralım."
+DOC_FORM_REPLY = "Belgenin bilgilerini aşağıdaki formda doldur; hesabı ben yaparım, kesince numaralanır."
 SIMILAR_REPLY = "Devam eden “{title}” işin var, oradan devam edelim mi?"
 ROLE_SIMILAR_REPLY = "Bu rolde devam eden “{title}” işin var, oradan devam edelim mi?"
 
@@ -501,6 +502,18 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
                 await conn.execute("UPDATE core.intents SET role_edge_id = %s WHERE id = %s",
                                    (r["edge_id"], intent_id))
 
+    if await _doc_form(conn, intent_id, kind, c):
+        # Belgesi taraflar / kalemler tasiyan islem (065): soru-cevap ve ozet karti yok; ayrintili form ilk ekran.
+        # Modelin kurdugu kart da, "hazirladim, onayliyor musun?" cumlesi de gosterilmez; cumle cekirdekten.
+        await conn.execute(
+            "UPDATE core.intents SET kind = %s, goal_summary = %s, phase = 'doc_draft', state = 'awaiting_user', "
+            "constraints = %s WHERE id = %s", (kind, goal, Jsonb(c), intent_id))
+        await conn.execute(
+            """INSERT INTO core.events (owner_id, intent_id, actor_kind, channel, direction, kind, payload)
+               VALUES (%s,%s,'agent','chat','outbound','chat_reply',%s)""",
+            (owner_id, intent_id, Jsonb({"text": DOC_FORM_REPLY})))
+        return ChatResult(intent_id=intent_id, card=None, reply=DOC_FORM_REPLY)
+
     # Model yokken sozlukteki sorular (or. plan: Kimlerle? Saat kacta?) bitmeden ozete gecilmez
     asking = turn is None and rounds < MAX_ROUNDS and _steps_draft(kind, answers) is not None
     go_confirm = allow_confirm and bool(answers) and not asking and (
@@ -578,6 +591,23 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
     ctx = ToolContext(conn=conn, owner_id=owner_id, role_edge_id=role_edge_id, intent_id=intent_id, actor="agent")
     await run_tool(ctx, "render_card", {"card": card})
     return ChatResult(intent_id=intent_id, card=card, reply=reply)
+
+
+async def _doc_form(conn: AsyncConnection, intent_id: UUID, kind: str, c: dict) -> bool:
+    """Is dogrudan belge formuna gecer mi (065). Belge tablolari kurulu degilse (064 oncesi) eski yol: sorular,
+    ozet, onay. c yerinde guncellenir (yol, bekleyen kart)."""
+    from app import documents
+
+    if not documents.direct(kind, c):
+        return False
+    try:
+        async with conn.transaction():
+            await conn.execute("SELECT 1 FROM core.doc_issuers LIMIT 0")
+    except (errors.UndefinedTable, errors.InsufficientPrivilege):
+        return False
+    c["route"] = kind
+    c.pop("current_card_id", None)
+    return True
 
 
 def _decisive(draft: ModelCardDraft) -> ModelCardDraft:

@@ -436,7 +436,8 @@ async def equation(conn: AsyncConnection, r: dict, route: str) -> dict:
         outs = []
     return {"role": display(r.get("role_name"), r.get("role_label")),
             "type": t.label if t else None,
-            "action": actions.labels().get(route) if known else None,
+            # onerilen islem (061) de adiyla gorunur (sozluk listesinde yok, isin kendisinde var)
+            "action": (actions.labels().get(route) or (a.label if (a := actions.get(route)) else None)) if known else None,
             "outcomes": outs}
 
 

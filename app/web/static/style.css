@@ -1178,7 +1178,15 @@ dd.eq-sonuc { color: var(--t-sonuc); font-weight: 600; }
   display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .docdraft legend { font-weight: 600; padding: 0 4px; }
 .docparties { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; }
-.docrow { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.5fr) minmax(0, 1fr) 32px; gap: 6px; align-items: center; }
+.docrow { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1fr) 32px; gap: 6px; align-items: center; }
+/* Belgenin ayrıntıları (065): künye, işlemin soruları, ek alanlar */
+.docmeta { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin: 8px 0; }
+.docf { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.docf input, .docf select { width: 100%; min-width: 0; }
+.docextra { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) 32px; gap: 6px; margin-bottom: 6px; }
+.docdraft textarea { width: 100%; }
+.docsheet .docwords { font-style: italic; }
+.docsheet .docremarks { white-space: pre-wrap; border-top: 1px dashed var(--line); padding-top: 6px; }
 .docrow input { min-width: 0; width: 100%; }
 @media (max-width: 640px) {
   .docrow { grid-template-columns: 1fr 1fr 1fr; }

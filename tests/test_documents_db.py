@@ -98,35 +98,27 @@ async def test_record_job_issues_a_numbered_immutable_document(client):  # noqa:
     try:
         cl = await _guest(client)
         r = (await cl.post("/v1/chat", json={"message": "makbuz kesmem lazım"})).json()
-        iid, card = r["intent_id"], r["card"]
-        r = await cl.post("/v1/cards/answer", json={"card_id": card["card_id"], "answers": {
-            "alici": {"value": "Deniz Market"}, "birim": {"value": 1500}, "adet": {"value": 2}}})
-        assert r.status_code == 200, r.text
-        card = r.json()["card"]
-        assert {c["id"] for c in card["components"]} == {"kdv", "dahil"}
-        r = await cl.post("/v1/cards/answer", json={"card_id": card["card_id"], "answers": {
-            "kdv": {"value": "k20"}, "dahil": {"value": "hayir"}}})
-        confirm = r.json()["card"]
-        assert confirm["title"] == "Özet: doğru mu?"
-        r = await cl.post("/v1/cards/answer", json={"card_id": confirm["card_id"], "action": "confirm",
-                                                    "answers": {"ok": {"value": True}}})
-        assert r.status_code == 200, r.text
-        # tutarli belge: once taslak (duzenleyen, alici, kalemler); taslagi bos birakinca cevaplardan kesilir
-        dr = r.json()["result"]["draft"]
-        assert dr["parts"] == ["issuer", "recipient", "items"] and dr["rate_label"] == "KDV" and dr["rate"] == 20
-        assert dr["items"] == [{"name": "", "qty": 2.0, "unit": "", "price": 1500.0}]
+        # tutarli belge (065): soru-cevap ve ozet karti yok; ilk ekran ayrintili form
+        iid = r["intent_id"]
+        assert r["card"] is None and "formda" in r["reply"]
         assert (await cl.get(f"/v1/jobs/{iid}")).json()["phase"] == "doc_draft"
-        assert (await cl.get(f"/v1/jobs/{iid}/document-draft")).json()["title"] == "Makbuz"
-        r = await cl.post(f"/v1/jobs/{iid}/document", json={"save_issuer": False})
+        dr = (await cl.get(f"/v1/jobs/{iid}/document-draft")).json()
+        assert dr["title"] == "Makbuz" and dr["parts"] == ["issuer", "recipient", "items"]
+        assert dr["rate_label"] == "KDV" and dr["items"] == [] and dr["currencies"][0] == "TRY"
+        # kalem / oran / dahil sorulari formun parcalarinda; geri kalan soru formda alan olarak sorulur
+        assert [(a["id"], a["label"], a["kind"]) for a in dr["asks"]] == [("alici", "Kime kesilecek", "text")]
+        r = await cl.post(f"/v1/jobs/{iid}/document", json={
+            "save_issuer": False, "answers": {"alici": "Deniz Market", "uydurma": "x"},
+            "items": [{"name": "Boya işi", "qty": 2, "price": 1500, "rate": 20}]})
         assert r.status_code == 200, r.text
         res = r.json()["result"]
         doc = res["doc"]
         assert res["outcome"] == "prepared" and doc["title"] == "Makbuz"
         # 1500 x 2 = 3000; KDV %20 = 600; toplam 3600 (cekirdek hesaplar)
         assert doc["total"] == "3.600 TL" and doc["total_kurus"] == 360000
-        assert [c["label"] for c in doc["calc"]] == ["Birim fiyat", "Adet", "Ara toplam", "KDV oranı %20", "Toplam"]
-        assert doc["fields"][0] == {"label": "Kime kesilecek", "value": "Deniz Market"}
-        assert not any("dahil" in f["label"] for f in doc["fields"])   # kalem taslaginda "dahil" kutusu var
+        assert [c["label"] for c in doc["calc"]] == ["Ara toplam", "KDV %20", "Toplam"]
+        assert doc["fields"] == [{"label": "Kime kesilecek", "value": "Deniz Market"}]   # formda sorulmayan id atilir
+        assert doc["words"] == "Yalnız üç bin altı yüz Türk lirası"
         assert doc["note"] and "resmî" in doc["note"]            # para riskli islem: yasal belge degildir notu
         assert "Makbuz kesildi" in r.json()["reply"] and doc["number"] in r.json()["reply"]
         token = doc["url"].rsplit("/b/", 1)[1]
@@ -219,45 +211,69 @@ async def test_document_with_parties_and_items(client):  # noqa: F811
 
         async def to_draft():
             r = (await cl.post("/v1/chat", json={"message": "satış faturası kesmem lazım"})).json()
-            iid, card = r["intent_id"], r["card"]
-            r = await cl.post("/v1/cards/answer", json={"card_id": card["card_id"], "answers": {
-                "alici": {"value": "Deniz Market"}, "birim": {"value": 1500}, "adet": {"value": 2}}})
-            card = r.json()["card"]
-            r = await cl.post("/v1/cards/answer", json={"card_id": card["card_id"], "answers": {
-                "kdv": {"value": "k20"}, "dahil": {"value": "hayir"}}})
-            confirm = r.json()["card"]
-            r = await cl.post("/v1/cards/answer", json={"card_id": confirm["card_id"], "action": "confirm",
-                                                        "answers": {"ok": {"value": True}}})
-            return iid, r.json()["result"]["draft"]
+            iid = r["intent_id"]
+            assert r["card"] is None
+            return iid, (await cl.get(f"/v1/jobs/{iid}/document-draft")).json()
 
         iid, dr = await to_draft()
-        assert dr["recipient"] == {"name": "Deniz Market"} and dr["issuer"] == {} and not dr["issuer_saved"]
-        assert not any(f["label"].startswith("Kime") for f in dr["fields"])        # alici parcaya tasindi
+        assert dr["recipient"] == {} and dr["issuer"] == {} and not dr["issuer_saved"] and dr["asks"] == []
         bad = await cl.post(f"/v1/jobs/{iid}/document", json={"issuer": {"name": "Ece Boya", "tax_id": "123"},
                                                               "items": [{"name": "Boya", "price": 10}]})
         assert bad.status_code == 422 and "10" in bad.json()["detail"]
         body = {"issuer": {"name": "Ece Boya Ltd", "tax_office": "Kadıköy", "tax_id": "1234567890",
-                           "address": "Moda Cad. 1, Kadıköy"},
+                           "address": "Moda Cad. 1, Kadıköy", "email": "muhasebe@eceboya.example"},
                 "recipient": {"name": "Deniz Market", "tax_id": "12345678901"},
                 "items": [{"name": "İç cephe boyası", "qty": 2, "unit": "kova", "price": 1000},
                           {"name": "İşçilik", "qty": 1, "price": 500, "rate": 10}],
-                "save_issuer": True}
+                "rate_label": "KDV", "save_issuer": True}
         r = await cl.post(f"/v1/jobs/{iid}/document", json=body)
         assert r.status_code == 200, r.text
         doc = r.json()["result"]["doc"]
-        # 2 x 1000 (+%20: 400) + 500 (+%10: 50) = 2950
-        assert doc["total"] == "2.950 TL"
-        assert [c["label"] for c in doc["calc"]] == ["Ara toplam", "KDV %10", "KDV %20", "Toplam"]
-        assert doc["issuer"]["tax_id"] == "1234567890" and doc["recipient"]["name"] == "Deniz Market"
+        # kalem orani yazilmadiysa 0 (model oran tahmin etmez): 2 x 1000 + 500 (+%10: 50) = 2550
+        assert doc["total"] == "2.550 TL"
+        assert [c["label"] for c in doc["calc"]] == ["Ara toplam", "KDV %10", "Toplam"]
+        assert doc["issuer"]["email"] == "muhasebe@eceboya.example" and doc["recipient"]["name"] == "Deniz Market"
         assert [(i["name"], i["amount"]) for i in doc["items"]] == [("İç cephe boyası", "2.000 TL"), ("İşçilik", "500 TL")]
         token = doc["url"].rsplit("/b/", 1)[1]
         assert (await client.get(f"/v1/b/{token}")).json()["items"][1]["rate"] == 10
         assert (await cl.post(f"/v1/jobs/{iid}/document", json=body)).status_code == 409   # is kapandi
 
-        # ikinci belge: duzenleyen bilgisi hatirlandi; numara siradaki
-        _, dr2 = await to_draft()
+        # ikinci belge: duzenleyen bilgisi hatirlandi; ayrintilar (065): iskonto, kesinti, doviz, vade, ek alan
+        iid2, dr2 = await to_draft()
         assert dr2["issuer_saved"] and dr2["issuer"]["name"] == "Ece Boya Ltd"
+        body2 = {"issuer": dr2["issuer"], "recipient": {"name": "Deniz Market"}, "rate_label": "KDV",
+                 "items": [{"name": "Danışmanlık", "qty": 10, "unit": "saat", "price": 100, "rate": 20, "discount": 10}],
+                 "withhold": 50, "currency": "USD", "fx_rate": 35.5, "due_on": "2099-01-01",
+                 "fields": [{"label": "Sipariş no", "value": "S-42"}], "remarks": "Havale ile ödenecek."}
+        bad = await cl.post(f"/v1/jobs/{iid2}/document", json=body2)
+        assert bad.status_code == 422 and "vade" in bad.json()["detail"]      # vade en fazla ~3 yil
+        body2["due_on"] = None
+        assert (await cl.post(f"/v1/jobs/{iid2}/document", json={**body2, "currency": "XYZ"})).status_code == 422
+        r = await cl.post(f"/v1/jobs/{iid2}/document", json=body2)
+        assert r.status_code == 200, r.text
+        d2 = r.json()["result"]["doc"]
+        # 10 x 100 = 1000, iskonto %10 = 100, ara 900, KDV %20 = 180, toplam 1080, kesinti 5/10 = 90 -> 990
+        assert [(c["label"], c.get("amount")) for c in d2["calc"]] == [
+            ("Brüt toplam", "1.000 USD"), ("İskonto", "-100 USD"), ("Ara toplam", "900 USD"), ("KDV %20", "180 USD"),
+            ("Vergiler dahil toplam", "1.080 USD"), ("KDV kesintisi (5/10)", "-90 USD"), ("Ödenecek tutar", "990 USD")]
+        assert d2["words"] == "Yalnız dokuz yüz doksan ABD doları"
+        assert d2["fx"] == {"rate": "35,5", "total": "35.145 TL"} and d2["items"][0]["discount"] == 10
+        assert {"label": "Sipariş no", "value": "S-42"} in d2["fields"] and d2["remarks"] == "Havale ile ödenecek."
+        assert "Yalnız dokuz yüz" in d2["share_text"] and "iskonto %10" in d2["share_text"]
     finally:
         MAKBUZ.clear()
         MAKBUZ.update(MAKBUZ_BAK)
         llm.set_provider(None)
+
+
+def test_old_definition_questions_and_amount_in_words():
+    """065: olcusu yazilmamis eski tanimin sorulari kendi sozcuklerinden olcu alir (belge formu dogrudan acilir);
+    oran adi "dahil mi" ekinden arinir; yaziyla tutar."""
+    g = documents._guess_measure
+    assert [g("Tutar ne kadar?"), g("KDV dahil mi?"), g("KDV oranı?"), g("Kime kesilecek?"), g("Not?")] == \
+        ["money", "included", "rate_add", "recipient", None]
+    assert documents._rate_name("KDV dahil mi?") == "KDV" and documents._rate_name("Stopaj oranı?") == "Stopaj"
+    w = documents.in_words
+    assert w(1140050) == "Yalnız on bir bin dört yüz Türk lirası elli kuruş"
+    assert w(100000) == "Yalnız bin Türk lirası" and w(125000000) == "Yalnız bir milyon iki yüz elli bin Türk lirası"
+    assert w(99, "EUR") == "Yalnız sıfır avro doksan dokuz sent"
