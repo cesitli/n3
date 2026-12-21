@@ -58,12 +58,12 @@ Ortak alanlar: `id` (kartta benzersiz), `type`, `label` (<= 80), `required` (boo
 | `single_select` | Tek seçim (çip) | `options[{id,label}]` (<= 8), `allow_other` | option id |
 | `multi_select` | Çoklu seçim | `options` (<= 10), `max_select` | option id listesi |
 | `range` | Aralık seçimi (kaydırıcı veya basamaklı aralıklar) | `min`, `max`, `step`, `unit`, `buckets` (opsiyonel) | `{from,to}` |
-| `number` | Kesin sayı (yalnızca gerekince) | `min`, `max`, `unit` | sayı |
+| `number` | Kesin sayı (yalnızca gerekince; satan tarafta tek tutar) | `min`, `max`, `unit`, `later_label` (opsiyonel tek kaçış, ör. "Fiyatı sonra konuşalım") | sayı |
 | `date` | Tek gün | `min`, `max` | tarih |
 | `date_range` | Gün aralığı | `min`, `max` | `{from,to}` |
 | `slot_picker` | Saat/zaman dilimi seçimi | `slots` (çekirdekten gelir), `multi` | slot id listesi |
 | `capacity_picker` | Kişi/adet kapasitesi (rezervasyon) | `min`, `max` | sayı |
-| `location` | Konum/semt (harita veya liste) | `radius_options` | `{area_id, radius}` |
+| `location` | Konum/semt (harita veya liste) | `radius_options` (boş liste: yarıçap sorulmaz; satan / sunan taraf) | `{area_id, radius}` |
 | `photo_upload` | Kamera veya galeri | `max_files` (<= 8), `hint` | dosya referansları |
 | `text` | Serbest metin (kartta en çok 1, opsiyonel) | `max_len` (<= 280) | metin |
 | `contact_pick` | Rehberden tek tek kişi seçimi | `max_contacts` (<= 5), `purpose` | kişi referansları |

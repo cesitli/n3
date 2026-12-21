@@ -3256,9 +3256,12 @@
       el("span", { class: "muted small", text: pv.role_label }),
       fieldList(pv.fields),
     ]);
+    // Ücretli adım (işlem sözlüğü): tutar çekirdekten gelir, onayda yalnız "hâlâ aynı mı" denetimi için geri gider
+    const fee = v.fee || null, due = !!fee && fee.state === "due";
     const post = async (body, btn) => {
       btn.disabled = true;
-      try { await api("POST", `/v1/jobs/${encodeURIComponent(d.intent_id)}/visibility`, body); refresh(); }
+      if (body.on && due) body = { ...body, expected_kurus: fee.amount_kurus };
+      try { await api("POST", `/v1/jobs/${encodeURIComponent(d.intent_id)}/visibility`, body); refresh(); loadRail(); }
       catch (e) { btn.disabled = false; box.append(say(e.message, "err")); }
     };
     if (v.on) {
@@ -3283,9 +3286,12 @@
       return box;
     }
     box.append(el("p", { class: "small", text: "Aynı konuyla ilgilenen kullanıcılar şunu görür:" }), shown);
+    if (fee) box.append(feeStep(fee));
+    const blocked = due && !fee.enough;                       // kredi yetmiyor: önce yükleme
+    const goText = due ? `${fee.amount} öde ve yayınla` : "Yayınla";
     if (v.terms_needed) {
       const ok = el("input", { type: "checkbox" });
-      const go = el("button", { type: "button", class: "btn primary", text: "Yayınla", onclick: () => {
+      const go = el("button", { type: "button", class: "btn primary", text: goText, disabled: blocked, onclick: () => {
         if (!ok.checked) return box.append(say("Önce şartları onaylaman gerekiyor.", "err"));
         post({ on: true, accept_terms: true }, go);
       } });
@@ -3295,9 +3301,29 @@
         el("label", { class: "check small" }, [ok, document.createTextNode(" Şartları okudum, onaylıyorum.")]),
         el("div", { class: "actions" }, [go]));
     } else {
-      const go = el("button", { type: "button", class: "btn primary", text: "Yayınla", onclick: () => post({ on: true }, go) });
+      const go = el("button", { type: "button", class: "btn primary", text: goText, disabled: blocked, onclick: () => post({ on: true }, go) });
       box.append(el("p", { class: "muted small", text: `“${v.role_label}” rolün için şartları daha önce onayladın.` }),
         el("div", { class: "actions" }, [go]));
+    }
+    return box;
+  }
+
+  // Yayından önceki ücret adımı: tutar, kredin, eksikse yükleme. Fiyat açılmadıysa adım yine görünür (ücretsiz).
+  function feeStep(f) {
+    const row = (k, t) => el("div", { class: "row" }, [el("span", { class: "unit", text: k }), el("b", { text: t })]);
+    const box = el("div", { class: "fee-step" + (f.state === "due" ? "" : " ok") }, [el("b", { text: f.state === "due" ? f.label : f.short })]);
+    if (f.state === "free") box.append(el("span", { class: "small", text: f.note }));
+    else if (f.state === "paid") box.append(el("span", { class: "small", text: `Ödendi. ${longDate(f.paid_until)} tarihine kadar yeniden yayınlamak ücretsiz.` }));
+    else {
+      box.append(row("Tutar", f.amount), row("Kredin", f.available));
+      if (f.enough) box.append(el("span", { class: "muted small", text: `Onaylayınca kredinden düşülür ve ilanın hemen yayına girer; ${f.days} gün yayında kalır.` }));
+      else {
+        box.append(el("span", { class: "small", text: "Kredin yetmiyor. Kredi yükleyip buraya dönünce ilanını yayınlayabilirsin; bilgilerin kaybolmaz." }));
+        if (!f.payment_ready) box.append(say("Ödeme altyapısı onay sürecinde. Adımları görebilirsin; şimdilik ödeme alınmaz.", "sys"));
+        if (f.topup_open) box.append(el("div", { class: "actions" }, [el("a", { class: "btn primary", text: "Kredi yükle",
+          href: "/kredim" + (f.package_kurus ? "?paket=" + encodeURIComponent(f.package_kurus) : "") })]));
+        else box.append(say("Kredi yükleme şu an kapalı.", "sys"));
+      }
     }
     return box;
   }

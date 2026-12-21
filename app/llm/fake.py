@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 
+from app import actions
 from app.llm.base import LLMResult
 
 _RULES = [
@@ -189,8 +190,11 @@ class FakeProvider:
                 card = _card()
                 # Sorulari islem sozlugunde olan is (or. plan): siradaki cevaplanmamis soru, ayni id ile
                 said = {c.get("id") for c in ctx.get("cevaplar") or []}
-                ask = [q for q in (ctx.get("adimlar") or {}).get(kind) or [] if q["id"] not in said]
-                if (ctx.get("adimlar") or {}).get(kind):
+                steps = (ctx.get("adimlar") or {}).get(kind) or []
+                if actions.is_listing(kind):
+                    steps = []   # satan taraf: tutari ve kalan alanlari ozetten once cekirdek sorar (listing_card)
+                ask = [q for q in steps if q["id"] not in said]
+                if steps:
                     done = not ask and not ctx.get("duzelt")
                     # Mekan / secenekler: birden cok secilebilir (katilimcilar oylar)
                     comp = {"type": "multi_select", "id": ask[0]["id"], "label": ask[0]["soru"], "required": True,

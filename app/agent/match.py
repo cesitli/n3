@@ -17,7 +17,7 @@ from uuid import UUID
 from psycopg import AsyncConnection, errors
 from psycopg.types.json import Jsonb
 
-from app import actions, seo
+from app import actions, fees, seo
 from app.agent.flow import FlowError
 from app.agent.roles import display
 from app.config import get_settings
@@ -30,7 +30,7 @@ log = logging.getLogger("n3.match")
 
 TERMS_VERSION = "g1"
 VISIBLE_DAYS = 14
-MAX_FIELDS = 8
+MAX_FIELDS = 12    # turun alanlari + yer + tutar (kart en cok 4 tur ve bir ayrinti kartidir)
 OPEN_PHASES = ("pick_providers", "awaiting_quotes")
 _CLOSED = ("closed", "failed", "expired", "cancelled")
 
@@ -132,8 +132,9 @@ def preview(r: dict) -> dict:
     m = c.get("matrix") or {}
     from app.agent.jobs import nice_value
 
+    money = (actions.money_question(r["kind"]) or {}).get("id")   # tutar en basta: alan siniri onu kesmesin
     fields = [{"label": a["label"][:80], "value": nice_value(redact(str(a["value"])))[:200]}
-              for a in c.get("answers", []) if a.get("shared")][:MAX_FIELDS]
+              for a in sorted(c.get("answers", []), key=lambda a: a.get("id") != money) if a.get("shared")][:MAX_FIELDS]
     return {
         "title": _title(r),
         "role_label": display(r["role_name"] or "personal", r["role_label"]),
@@ -170,7 +171,8 @@ async def _listing(conn: AsyncConnection, owner_id: UUID, r: dict) -> dict | Non
 
 
 async def set_visibility(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, *, on: bool,
-                         accept_terms: bool = False) -> dict:
+                         accept_terms: bool = False, expected_kurus: int | None = None) -> dict:
+    """expected_kurus: kullanicinin ekranda gordugu ucret (ucretli adim varsa); tutar guncel degilse 409."""
     r = await _intent(conn, owner_id, intent_id)
     c = dict(r["constraints"] or {})
     cur_listing = await _listing(conn, owner_id, r)
@@ -198,10 +200,20 @@ async def set_visibility(conn: AsyncConnection, owner_id: UUID, intent_id: UUID,
                      {"version": TERMS_VERSION, "role": r["role_name"]})
 
     pv = preview(r)
-    until = min(r["ttl_expires_at"], datetime.now(timezone.utc) + timedelta(days=VISIBLE_DAYS))
+    # Ucretli adim (072) yayindan once, ayni islemde. Yayindaki kaydin guncellenmesi yeni ucret istemez.
+    paid_until = None if cur_listing else await fees.settle(conn, r["kind"], intent_id, c, VISIBLE_DAYS, expected_kurus)
+    if paid_until and paid_until > r["ttl_expires_at"]:
+        # Odenen sure isin kendi omruyle kisalmaz
+        await conn.execute("UPDATE core.intents SET ttl_expires_at = %s WHERE id = %s AND owner_id = %s",
+                           (paid_until, intent_id, owner_id))
+        r = {**r, "ttl_expires_at": paid_until}
+    until = min(r["ttl_expires_at"], paid_until or datetime.now(timezone.utc) + timedelta(days=VISIBLE_DAYS))
+    if cur_listing and actions.paid_step(r["kind"]):
+        until = min(until, datetime.fromisoformat(cur_listing["expires_at"]))
     from app.agent.booking import role_ref
 
-    attrs = {**pv, "expires_at": until.isoformat(), "v": 1, "role_ref": role_ref(r["role_edge_id"])}
+    attrs = {**pv, "expires_at": until.isoformat(), "v": 1, "role_ref": role_ref(r["role_edge_id"]),
+             **({"type": c["type"]} if c.get("type") else {})}   # turune gore fiyat (070)
     if cur_listing:
         await conn.execute(
             "UPDATE core.nodes SET name = %s, attributes = %s WHERE id = %s AND owner_id = %s",
@@ -409,6 +421,8 @@ async def match_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> 
             "terms": TERMS,
             "role_label": display(r["role_name"] or "personal", r["role_label"]),
             "preview": preview(r),
+            # Yayindan onceki ucret adimi (yoksa None): free | paid | due
+            "fee": None if listing else await fees.view(conn, r["kind"], intent_id, r["constraints"], VISIBLE_DAYS),
         },
         "suggestions": await suggestions(conn, owner_id, r),
         "booking_pages": await _booking_pages(conn, owner_id, r),

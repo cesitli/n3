@@ -36,7 +36,7 @@ def describe_answer(component, ans: dict) -> str:
     if state == "unknown":
         return "Bilmiyorum"
     if state == "skipped":
-        return "Geçildi"
+        return getattr(component, "later_label", None) or "Geçildi"
     if state == "other":
         return f"Diğer: {ans.get('other_text') or '-'}"
     v = ans.get("value")
@@ -52,12 +52,13 @@ def describe_answer(component, ans: dict) -> str:
             return f"{v['from']}{unit}"
         return f"{v['from']} - {v['to']}{unit}"
     if t == "number":
-        return f"{v}{' ' + component.unit if component.unit else ''}"
+        n = int(v) if isinstance(v, float) and v.is_integer() else v
+        return f"{n}{' ' + component.unit if component.unit else ''}"
     if t == "location":
         place = f"{v['area_id']} / {v['district']}" if v.get("district") else v["area_id"]
         if v.get("neighborhood"):
             place += f" / {v['neighborhood']}"
-        return f"{place} ({v['radius']} km)"
+        return f"{place} ({v['radius']} km)" if v.get("radius") else place
     if t == "photo_upload":
         return f"{len(v)} fotoğraf"
     return str(v)

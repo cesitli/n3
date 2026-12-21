@@ -53,6 +53,9 @@ async def client(monkeypatch, _client):  # noqa: F811
     set_sms_provider(sms)
     _client.sms = sms
     yield _client
+    with psycopg.connect(ADMIN, autocommit=True) as c:   # acik ilan ucreti baska testlerin ilanini ucretli yapmasin
+        c.execute("SET ROLE n3_admin")
+        c.execute("UPDATE core.nodes SET status = 'proposed' WHERE owner_id IS NULL AND kind = 'price' AND name = 'listing_fee'")
     set_sms_provider(None)
     if pool._pay_pool is not None:
         await pool._pay_pool.close()

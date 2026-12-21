@@ -14,7 +14,8 @@ def test_plan_follows_phase():
 
 
 def test_plan_wording_by_route_and_quotes():
-    assert "İlanını yayınla" in plan_steps("collect", 0, 0, "sell_asset")[3]["label"]   # satista ana yol ilan
+    sell = [s["label"] for s in plan_steps("collect", 0, 0, "sell_asset")]
+    assert sell[3] == "İlan ücretini öde" and "İlanını yayınla" in sell[4]   # ucret yayindan once (sozlukten, 072)
     assert "kişilerden" in plan_steps("collect", 0, 0, "rent")[3]["label"]
     assert "ustalardan" in plan_steps("collect", 0, 0, "get_service")[3]["label"]
     assert plan_steps("awaiting_quotes", 2, 2, "get_service")[-1]["label"].startswith("2 teklif")
@@ -63,8 +64,12 @@ def test_greeting_prefilter():
 
 def test_selling_leads_with_listing():
     st = lambda xs: [x["status"] for x in xs]  # noqa: E731
-    assert st(plan_steps("pick_providers", 0, 0, "sell_asset")) == ["done", "done", "done", "now", "next"]
-    assert st(plan_steps("pick_providers", 0, 0, "sell_asset", listed=True)) == ["done", "done", "done", "done", "now"]
+    assert st(plan_steps("pick_providers", 0, 0, "sell_asset")) == ["done", "done", "done", "now", "next", "next"]
+    free = plan_steps("pick_providers", 0, 0, "sell_asset", free=True)   # fiyat acik degil: adim gorunur, beklemez
+    assert st(free) == ["done", "done", "done", "done", "now", "next"] and "ücretsiz" in free[3]["label"]
+    assert st(plan_steps("pick_providers", 0, 0, "sell_asset", listed=True)) == ["done"] * 5 + ["now"]
+    # Yalniz tanidiklara gonderildiyse ilan yok, ucret adimi da yok
+    assert st(plan_steps("awaiting_quotes", 1, 0, "sell_asset")) == ["done", "done", "done", "done", "now"]
     assert plan_steps("pick_providers", 0, 0, "sell_asset", listed=True, interests=2)[-1]["label"].startswith("2 ilgi")
     assert status_line("pick_providers", 0, 0, route="sell_asset") == "Hazır. İlanını yayınlaman yeterli."
     assert status_line("pick_providers", 0, 0, route="sell_asset", listed=True).startswith("İlanın yayında")

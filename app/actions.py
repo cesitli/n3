@@ -190,8 +190,25 @@ def questions(kind: str | None) -> list[dict]:
     """Islemin kullaniciya sorulan adimlari: etiketi '?' ile bitenler ({"id", "label"}, sozluk sirasiyla).
     Model bu sorulari ayni id ile sorar; model yokken yedek kart bunlardan kurulur."""
     x = get(kind)
-    return [{"id": str(s["id"]), "label": str(s["label"]), **({"measure": s["measure"]} if s.get("measure") else {})}
+    return [{"id": str(s["id"]), "label": str(s["label"]), **{k: s[k] for k in ("measure", "short", "later") if s.get(k)}}
             for s in (x.steps if x else ()) if str(s.get("label") or "").rstrip().endswith("?") and s.get("id")]
+
+
+def supply(kind: str | None) -> bool:
+    """Satan / sunan taraf mi (sozlukteki `side`)."""
+    x = get(kind)
+    return bool(x and x.side == "supply")
+
+
+def money_question(kind: str | None) -> dict | None:
+    """Islemin tutar sorusu (measure = money); yoksa None. Tutari yalniz kullanici yazar."""
+    return next((q for q in questions(kind) if q.get("measure") == "money"), None)
+
+
+def paid_step(kind: str | None) -> dict | None:
+    """Ucretli adim (072): {"id", "label", "price": fiyat sozlugundeki kalem}. Ucret kodda degil, tutar da burada degil."""
+    x = get(kind)
+    return next((s for s in (x.steps if x else ()) if s.get("price")), None)
 
 
 def typed_routes() -> tuple[str, ...]:

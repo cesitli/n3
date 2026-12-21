@@ -11,7 +11,7 @@ CARD = {
 
 def test_answer_text_uses_labels():
     t = answer_text(CARD, {"renk": {"state": "answered", "value": "k"}, "km": {"state": "answered", "value": 220000}}, "submit")
-    assert t == "Renk: Kırmızı · Kilometre: 220000"
+    assert t == "Renk: Kırmızı · Kilometre: 220.000"
 
 
 def test_answer_text_states_and_confirm():

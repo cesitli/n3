@@ -855,6 +855,7 @@ async def place_locate(body: LocateIn, me: Me) -> dict:
 class VisibilityIn(_In):
     on: bool
     accept_terms: bool = False
+    expected_kurus: int | None = Field(default=None, gt=0, le=100_000_000)   # ekranda gorulen ucret (varsa)
 
 
 @router.post("/v1/jobs/{intent_id}/visibility")
@@ -862,7 +863,8 @@ async def job_visibility(intent_id: UUID, body: VisibilityIn, me: Me) -> dict:
     """Rizayla gorunurluk (Anayasa 13.11): sartlar rol basina bir kez onaylanir; her an kapatilir."""
     try:
         async with owner_tx(me.owner_id) as conn:
-            return await set_visibility(conn, me.owner_id, intent_id, on=body.on, accept_terms=body.accept_terms)
+            return await set_visibility(conn, me.owner_id, intent_id, on=body.on, accept_terms=body.accept_terms,
+                                        expected_kurus=body.expected_kurus)
     except FlowError as e:
         raise _flow_error(e) from e
 

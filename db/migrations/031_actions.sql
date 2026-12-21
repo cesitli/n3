@@ -149,7 +149,14 @@ BEGIN
                   WHEN coalesce(v_s ->> 'primitive', '') NOT IN ('hold', 'advance', 'ledger') THEN 'primitive'
                   ELSE NULL END;
     IF v_bad IS NOT NULL
-       OR EXISTS (SELECT 1 FROM jsonb_object_keys(v_s) k WHERE k NOT IN ('id', 'primitive', 'dimension', 'confirm', 'label', 'measure'))
+       OR EXISTS (SELECT 1 FROM jsonb_object_keys(v_s) k WHERE k NOT IN ('id', 'primitive', 'dimension', 'confirm', 'label', 'measure',
+                                                                              'price', 'short', 'later'))
+       -- 072: adimin ucreti fiyat sozlugundeki kalemdir (or. ilan ucreti); yalniz deftere yazan adimda
+       OR (v_s ? 'price' AND (v_s ->> 'primitive' IS DISTINCT FROM 'ledger' OR jsonb_typeof(v_s -> 'price') IS DISTINCT FROM 'string'
+                              OR (v_s ->> 'price') !~ '^[a-z][a-z0-9_]{1,39}$'))
+       -- 072: sorunun ozetteki kisa adi ve "sonra konusalim" kacisi
+       OR (v_s ? 'short' AND (length(btrim(coalesce(v_s ->> 'short', ''))) NOT BETWEEN 1 AND 40 OR core.has_hidden_chars(v_s ->> 'short')))
+       OR (v_s ? 'later' AND (length(btrim(coalesce(v_s ->> 'later', ''))) NOT BETWEEN 1 AND 40 OR core.has_hidden_chars(v_s ->> 'later')))
        -- 062: sorunun cevabi belgede nasil kullanilir (tutar, adet, oran ...); hesabi cekirdek yapar
        OR (v_s ? 'measure' AND coalesce(v_s ->> 'measure', '') NOT IN
            ('text', 'money', 'qty', 'rate_add', 'rate_sub', 'included', 'date', 'recipient', 'item'))
@@ -158,7 +165,8 @@ BEGIN
       RAISE EXCEPTION 'islem: adim gecersiz (%): %', p_key, v_s USING ERRCODE = '22023';
     END IF;
     v_ids := v_ids || (v_s ->> 'id');
-    v_led := v_led OR (v_s ->> 'primitive') = 'ledger';
+    -- fiyat kalemine bagli adim serbest defter yazimi degildir: tutari ve onayi 055 denetler
+    v_led := v_led OR ((v_s ->> 'primitive') = 'ledger' AND NOT v_s ? 'price');
   END LOOP;
   IF v_led AND p_attrs ->> 'risk' = 'normal' THEN
     RAISE EXCEPTION 'islem: deftere yazan islem normal riskli olamaz (%)', p_key USING ERRCODE = '22023';

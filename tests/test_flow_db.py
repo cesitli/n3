@@ -253,6 +253,11 @@ async def test_conversation_turns(client):
     r = await cl.post("/v1/cards/answer", json={"card_id": card2["card_id"], "answers": {
         "urgency": {"state": "unknown"}, "area": {"value": {"area_id": "Samsun", "district": "Atakum", "radius": 10}}}})
     assert r.status_code == 200, r.text
+    # kalan ayrintilar (turun alanlari ve fiyat, 072) bir kez sorulur, sonra ozet
+    det = r.json()["card"]
+    assert det["components"][-1]["id"] == "fiyat"
+    r = await cl.post("/v1/cards/answer", json={"card_id": det["card_id"], "answers": {"fiyat": {"value": 900000}}})
+    assert r.status_code == 200, r.text
     b = r.json()
     ok = next(c for c in b["card"]["components"] if c["type"] == "confirm")
     assert "ilan" in ok["label"] and b["reply"]   # satista ana yol ilan (021)
@@ -266,9 +271,13 @@ async def test_conversation_turns(client):
     # tekrar cevap -> ozet -> onay -> kisi secimi basligi satis yoluna gore
     r = await cl.post("/v1/cards/answer", json={"card_id": again["card_id"], "answers": {
         "urgency": {"value": "this_week"}, "area": {"value": {"area_id": "Samsun", "district": "Atakum", "radius": 25}}}})
+    det = r.json()["card"]
+    assert det["prefill"]["fiyat"] == 900000   # Duzelt: onceki ayrintilar on-dolu gelir
+    r = await cl.post("/v1/cards/answer", json={"card_id": det["card_id"], "answers": {"fiyat": {"value": 850000}}})
     conf = r.json()["card"]
     summary = next(c for c in conf["components"] if c["type"] == "confirm")["summary_fields"]
     assert {f["id"]: f["value"] for f in summary}["urgency"] == "Bu hafta"
+    assert next(f["value"] for f in summary if f["label"] == "Fiyat") == "850.000 TL"
     r = await cl.post("/v1/cards/answer", json={"card_id": conf["card_id"], "action": "confirm",
                                                  "answers": {"ok": {"value": True}}})
     assert r.status_code == 200, r.text
@@ -365,11 +374,20 @@ async def _to_pick(cl, message):
     iid, card = b["intent_id"], b["card"]
     r = await cl.post("/v1/cards/answer", json={"card_id": card["card_id"], "answers": {
         "urgency": {"value": "this_week"}, "area": {"value": {"area_id": "Samsun", "district": "Atakum", "radius": 25}}}})
-    conf = r.json()["card"]
+    conf = await _past_details(cl, r.json()["card"])
     r = await cl.post("/v1/cards/answer", json={"card_id": conf["card_id"], "action": "confirm",
                                                  "answers": {"ok": {"value": True}}})
     assert r.status_code == 200, r.text
     return iid
+
+
+async def _past_details(cl, card, answers=None):
+    """Satan tarafta ozetten once kalan ayrintilar karti (listing_card.details_draft): bos birakilabilir."""
+    if any(c["type"] == "confirm" for c in card["components"]):
+        return card
+    r = await cl.post("/v1/cards/answer", json={"card_id": card["card_id"], "answers": answers or {}})
+    assert r.status_code == 200, r.text
+    return r.json()["card"]
 
 
 async def test_visibility_suggestions_and_interest(client):

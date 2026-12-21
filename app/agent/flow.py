@@ -116,15 +116,19 @@ async def answer_card(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID 
             if c.id in clean:
                 a = clean[c.id]
                 merged[c.id] = {
-                    "id": c.id, "label": c.label,
+                    "id": c.id, "label": c.short or c.label,
                     "value": core_cards.describe_answer(c, a),
-                    "shared": c.type not in NOT_SHARED and a["state"] == "answered",
+                    # "Fiyatı sonra konuşalım" da karsi tarafa gorunur; "Geç" gorunmez
+                    "shared": c.type not in NOT_SHARED and (a["state"] == "answered" or (
+                        a["state"] == "skipped" and bool(getattr(c, "later_label", None)))),
                     "free_text": c.type == "text" or a["state"] == "other",
                     "raw": a["value"],
                     "type": c.type,
                     **({"decides": True} if getattr(c, "decides", False) else {}),
                 }
         constraints["answers"] = list(merged.values())
+        # Gosterilip bos birakilan soru yeniden sorulmaz (listing_card)
+        constraints["asked"] = sorted(set(constraints.get("asked") or []) | {c.id for c in card.components})[:60]
         intent = {**intent, "constraints": constraints}
         # Secilen secenekler isin turune yazilir; sonraki kullanicilarin kartlarinda one cikar (options.py)
         await options.observe(conn, constraints, card.components, clean, prior)
