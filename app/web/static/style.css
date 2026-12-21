@@ -1314,6 +1314,10 @@ table.ptab { border-collapse: collapse; width: 100%; margin: 8px 0 12px; font-si
 table.ptab th, table.ptab td { border-bottom: 1px solid var(--line); padding: 8px 6px; text-align: left; }
 table.ptab th { font-weight: 600; }
 ul.svc { padding-left: 22px; }
+/* Yayından önceki ücret adımı ve tutar girişi */
+.fee-step { border: 1px solid var(--line2); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
+.fee-step .row { display: flex; justify-content: space-between; gap: 12px; }
+input.money { max-width: 220px; font-variant-numeric: tabular-nums; }
 .pay-step { scroll-margin-top: 72px; }   /* üst şerit başlığı örtmesin */
 .packs { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 14px; margin: 18px 0 8px; }
 .pack { border: 1px solid var(--line2); border-radius: 16px; padding: 16px; display: flex; flex-direction: column; gap: 6px; background: var(--bg); }

@@ -12,6 +12,7 @@ from uuid import UUID
 from psycopg import AsyncConnection
 
 from app.agent.flow import FlowError
+from app.agent.jobs import nice_value
 
 # Arac/olay -> iz metni. Listede olmayan ic olaylar sohbete girmez.
 TRACE = {
@@ -40,7 +41,7 @@ def _labels(card: dict) -> dict:
     out = {}
     for c in card.get("components") or []:
         opts = {o.get("id"): o.get("label") for o in (c.get("options") or c.get("slots") or []) if isinstance(o, dict)}
-        out[c.get("id")] = (c.get("label") or "", opts, c.get("type"))
+        out[c.get("id")] = (c.get("short") or c.get("label") or "", opts, c.get("type"), c.get("unit"), c.get("later_label"))
     return out
 
 
@@ -52,7 +53,7 @@ def _value(v: object, opts: dict, ctype: str | None) -> str:
     if isinstance(v, list):
         return ", ".join(_value(x, opts, None) for x in v if x is not None)
     if isinstance(v, dict):
-        parts = [v.get(k) for k in ("il", "ilce", "district", "city", "label", "name", "min", "max") if v.get(k)]
+        parts = [v.get(k) for k in ("il", "ilce", "area_id", "district", "city", "label", "name", "min", "max") if v.get(k)]
         return " ".join(str(p) for p in parts)[:80]
     if isinstance(v, bool):
         return "Evet" if v else "Hayır"
@@ -65,11 +66,13 @@ def answer_text(card: dict | None, answers: dict, action: str | None) -> str:
     for cid, a in (answers or {}).items():
         if not isinstance(a, dict):
             continue
-        label, opts, ctype = labels.get(cid, ("", {}, None))
+        label, opts, ctype, unit, later = labels.get(cid, ("", {}, None, None, None))
         if a.get("state") == "other":
             val = a.get("other_text") or ""
         elif a.get("state") in _STATE:
-            val = _STATE[a["state"]]
+            val = later if later and a["state"] == "skipped" else _STATE[a["state"]]
+        elif ctype == "number" and a.get("value") is not None:
+            val = nice_value(f"{a['value']} {unit or ''}".strip())
         else:
             val = _value(a.get("value"), opts, ctype)
         if val:

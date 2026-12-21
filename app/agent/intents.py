@@ -18,7 +18,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from app import actions, modules, signals
-from app.agent import options, prompts
+from app.agent import listing_card, options, prompts
 from app.agent import chitchat
 from app.agent import actionbuild
 from app.agent.journeys import CHAT_ONLY, NEW_ACTION, OFFER_BOOKING, is_local, journey_for, kinds, routes
@@ -44,6 +44,7 @@ from app.cards.validate import (
     guess_category,
     parse_model_draft,
 )
+from app.catalog import get as catalog_type
 from app.config import get_settings
 from app.db.pool import watch
 from app.llm.client import call_json, get_provider
@@ -292,7 +293,19 @@ def _model_context(intent: dict | None, first: str, new_msg: str | None, *, duze
         **({"secenekler": known} if known else {}),
         # Sorulari islem sozlugunde olan isler (or. plan: Kimlerle? Saat kacta?); bos ise anahtar gitmez
         **({"adimlar": steps} if (steps := _model_steps((intent or {}).get("kind"), intent is None)) else {}),
+        # Satilan / sunulan seyin turune ait sorular (tur katalogu); bos ise anahtar gitmez
+        **({"alanlar": fields} if (fields := _model_fields(intent, c, first)) else {}),
     }
+
+
+def _model_fields(intent: dict | None, c: dict, first: str) -> dict:
+    """Turun alanlari modele: isin turu belliyse onun, ilk turda cumledeki nesneden (islem henuz secilmedi)."""
+    if intent is None or intent.get("kind") not in routes():
+        t = next((x for k in routes() if (x := listing_card.item_type(k, first)) is not None), None)
+    else:
+        t = catalog_type(c.get("type")) if listing_card.applies(intent["kind"]) else None
+    fields = listing_card.model_fields(t.key, c.get("answers", [])) if t else []
+    return {"tur": t.label, "sorular": fields} if fields else {}
 
 
 def _model_steps(kind: str | None, first: bool) -> dict:
@@ -310,6 +323,8 @@ _TUR = {"money": "tutar", "qty": "adet", "rate_add": "oran", "rate_sub": "oran",
 def _steps_draft(kind: str, answers: list[dict]) -> ModelCardDraft | None:
     """Model yokken sorulari sozlukte olan isin yedek karti: siradaki cevaplanmamis soru (tek soru, kisa metin).
     Ticari kategori karti ("Usta / hizmet bulmak ...") bu islerde gosterilmez."""
+    if listing_card.applies(kind):
+        return None   # satan / sunan taraf: sorular tek kartta (listing_card.details_draft)
     done = {a["id"] for a in answers}
     q = next((x for x in actions.questions(kind) if x["id"] not in done), None)
     if q is None:
@@ -398,7 +413,7 @@ async def _ensure_type(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, k
     if not actions.is_typed(kind) or c.get("sensitive_flag") or c.get("type"):
         return
     text = " ".join(str(x) for x in (c.get("first_message"), goal, m.get("object"), m.get("need")) if x)
-    t = trade_for(text, kind)
+    t = listing_card.item_type(kind, m.get("object"), c.get("first_message"), goal) or trade_for(text, kind)
     if t:
         await use_type(conn, t.key)
     elif m.get("object"):
@@ -514,10 +529,21 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
             (owner_id, intent_id, Jsonb({"text": DOC_FORM_REPLY})))
         return ChatResult(intent_id=intent_id, card=None, reply=DOC_FORM_REPLY)
 
+    if not c.get("type") and not c.get("sensitive_flag") and (
+            t := listing_card.item_type(kind, (c.get("matrix") or {}).get("object"), c.get("first_message"), goal)):
+        await use_type(conn, t.key)   # model nesneyi adlandirmasa da satilan seyin turu katalogdan
+        c["type"] = t.key
+    # Satan / sunan taraf: modelin sormadigi alanlar ve tutar ozetten once bir kez, tek kartta
+    redo = set(c.get("details_ids") or []) if c.get("details_redo") else set()
+    details = None if c.get("details_asked") or not allow_confirm else listing_card.details_draft(
+        kind, c.get("type"), [a for a in answers if a["id"] not in redo],
+        {**(c.get("facts") or {}), **{a["id"]: a.get("raw") for a in answers if a["id"] in redo}},
+        set(c.get("asked") or []) - redo)
     # Model yokken sozlukteki sorular (or. plan: Kimlerle? Saat kacta?) bitmeden ozete gecilmez
     asking = turn is None and rounds < MAX_ROUNDS and _steps_draft(kind, answers) is not None
     go_confirm = allow_confirm and bool(answers) and not asking and (
-        rounds >= MAX_ROUNDS or (turn is not None and turn.out.ready) or (turn is None and rounds >= 1))
+        rounds >= MAX_ROUNDS or (turn is not None and turn.out.ready) or (turn is None and rounds >= 1)
+        or bool(c.get("details_asked")))
     reply = turn.out.reply if turn else None
     remembered = await recall(conn, owner_id, intent.get("role_edge_id"))
 
@@ -542,16 +568,27 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
                               provenance=Provenance(source="core"), ttl=ttl)
         phase, state = "collect", "active"
         reply = UNROUTED_REPLY
+    elif go_confirm and details is not None:
+        card = build_envelope(details, intent_id=intent_id, audience="requester", role_scope="personal",
+                              provenance=Provenance(source="core"), ttl=ttl)
+        _details_shown(c, details)
+        phase, state = "collect", "active"
+        reply = listing_card.DETAILS_REPLY
     elif go_confirm:
         j = journey_for(kind)
         c["route"] = kind if actions.is_proposed(kind) else j.key   # onerilen islem: akisi islemin kendisinden
-        card = core_cards.confirm_card(intent_id, "personal", _summary(answers), ttl, j, solo=actions.is_record(kind))
+        from app import fees   # fees, sohbet akisini (flow) yukler; flow bu modulu
+
+        # Ucretli adim varsa tutari onaydan once ozette gorunur (072)
+        fee = fees.summary_row(await fees.quote(conn, kind, c))
+        card = core_cards.confirm_card(intent_id, "personal", _summary(answers) + ([fee] if fee else []), ttl, j,
+                                       solo=actions.is_record(kind))
         phase, state = "confirm", "awaiting_user"
         if turn is None or not turn.out.ready:
             reply = DONE_REPLY
     else:
         if turn is not None and turn.draft is not None:
-            draft = _local_place(turn.draft, kind, _stated_place(c, remembered))
+            draft = listing_card.fit(_local_place(turn.draft, kind, _stated_place(c, remembered)), kind, c.get("type"))
             if turn.out.kind == "unclear" and kind not in routes():
                 draft = _decisive(draft)
             prov = Provenance(source="model", model=get_provider().name, prompt_version=prompts.converse_version())
@@ -560,6 +597,10 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
                 # Riza verilmis hassas is, aktarim dayanagi yok: konu yerelde taninir (Anayasa 8.2)
                 draft, prov = local_draft(c.get("first_message") or goal), Provenance(source="core")
                 reply = reply or LOCAL_REPLY
+            elif details is not None:
+                draft, prov = details, Provenance(source="fallback")
+                _details_shown(c, details)
+                reply = reply or f"{actions.get(kind).label} için birkaç seçenekle ilerleyelim."
             elif (sd := _steps_draft(kind, answers)) is not None:
                 draft, prov = sd, Provenance(source="fallback")
                 reply = reply or PLAN_REPLY
@@ -591,6 +632,11 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
     ctx = ToolContext(conn=conn, owner_id=owner_id, role_edge_id=role_edge_id, intent_id=intent_id, actor="agent")
     await run_tool(ctx, "render_card", {"card": card})
     return ChatResult(intent_id=intent_id, card=card, reply=reply)
+
+
+def _details_shown(c: dict, draft: ModelCardDraft) -> None:
+    c["details_asked"], c["details_ids"] = True, [x.id for x in draft.components]
+    c.pop("details_redo", None)
 
 
 async def _doc_form(conn: AsyncConnection, intent_id: UUID, kind: str, c: dict) -> bool:
@@ -645,8 +691,10 @@ def _local_place(draft: ModelCardDraft, kind: str, place: dict | None) -> ModelC
 def _summary(answers: list[dict]) -> list[dict]:
     """Ozet satirlari. Isin yolunu belirleyen cevap ("ne yapmak istiyorsun: Fatura kesmek") baska cevap varsa
     yazilmaz: is zaten o yolda, baslik onu soyler."""
+    from app.agent.jobs import nice_value
+
     rest = [a for a in answers if not a.get("decides")] or answers
-    return [{"id": a["id"], "label": a["label"], "value": a["value"], "shared": a["shared"]} for a in rest]
+    return [{"id": a["id"], "label": a["label"], "value": nice_value(a["value"]), "shared": a["shared"]} for a in rest]
 
 
 # ---------------------------------------------------------------------------
@@ -961,10 +1009,14 @@ async def next_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
                     duzelt: bool = False) -> ChatResult:
     """Kart cevabindan sonra: model sonraki kucuk karti veya 'hazir' onerir."""
     c = intent["constraints"] or {}
+    if duzelt and c.get("details_asked"):
+        # Ozetten once sorulan ayrintilar (fiyat, turun alanlari) on-dolu olarak bir kez daha gosterilir
+        c = {**c, "details_asked": False, "details_redo": True}
+        intent = {**intent, "constraints": c}
     turn = None
     # Tur siniri cevaplanan sorular icindir; hic cevap yoksa (or. yedek kart tekrar tekrar verildiyse)
     # model yine cagrilir, yoksa is sonsuza dek yedek kartta kalir.
-    if int(c.get("round", 0)) < MAX_ROUNDS or duzelt or not c.get("answers"):
+    if (int(c.get("round", 0)) < MAX_ROUNDS and not c.get("details_asked")) or duzelt or not c.get("answers"):
         if may_send(c):
             ctx = _model_context(intent, c.get("first_message", ""), None, duzelt=duzelt,
                                  remembered=await recall(conn, owner_id, intent.get("role_edge_id")),
@@ -975,7 +1027,7 @@ async def next_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
                 turn.out.ready = False
     if duzelt and turn is None:
         # model yoksa duzeltme: cevaplari sifirla, bastan (yedek kartla) sor
-        intent = {**intent, "constraints": {**c, "answers": [], "round": 0}}
+        intent = {**intent, "constraints": {**c, "answers": [], "round": 0, "details_asked": False}}
     return await advance(conn, owner_id, role_edge_id, intent, turn, allow_confirm=not duzelt)
 
 

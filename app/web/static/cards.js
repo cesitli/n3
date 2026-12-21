@@ -32,7 +32,7 @@
    * state: null (cevap bileşenin kendisinden) | "other" | "unknown" | "skipped" */
   function escapes(c, opts, onChange) {
     const box = el("div", { class: "chips" });
-    const st = { state: null, otherText: "" };
+    const st = { state: null, otherText: "" };   // later: tek kaçış ("Fiyatı sonra konuşalım")
     const other = el("input", { type: "text", maxlength: 280, placeholder: "Kısaca yazın", hidden: true,
       "aria-label": c.label + " (diğer)", oninput: () => { st.otherText = other.value; } });
     const btns = {};
@@ -48,7 +48,8 @@
     };
     if (opts.other) make("other", "Diğer");
     // Akışı belirleyen soruda (decides) "Bilmiyorum" ve "Geç" yok: bir seçenek seçilir
-    if (!opts.decides) { make("unknown", "Bilmiyorum"); make("skipped", "Geç"); }
+    if (opts.later) make("skipped", opts.later);
+    else if (!opts.decides) { make("unknown", "Bilmiyorum"); make("skipped", "Geç"); }
     if (!Object.keys(btns).length) return null;
     return {
       nodes: [box, other], st,
@@ -267,15 +268,23 @@
     },
 
     number(c, pre, ctx) {
-      const inp = el("input", { type: "number", inputmode: "decimal", min: c.min, max: c.max, "aria-label": c.label,
-        oninput: () => esc && esc.clear() });
-      if (pre !== undefined && pre !== null) inp.value = pre;
+      // Tutar: yazarken binlik ayrılır (3.500.000); tek kutu, tahmini değer önerilmez
+      const money = /^(tl|₺)$/i.test(c.unit || "");
+      const group = () => {
+        const d = inp.value.replace(/\D/g, "").replace(/^0+(?=\d)/, "").slice(0, 12);
+        inp.value = d ? TL.format(Number(d)) : "";
+      };
+      const inp = el("input", money
+        ? { type: "text", inputmode: "numeric", autocomplete: "off", class: "money", placeholder: "Tutarı yazın", "aria-label": c.label + " (" + c.unit + ")",
+          oninput: () => { group(); esc && esc.clear(); } }
+        : { type: "number", inputmode: "decimal", min: c.min, max: c.max, "aria-label": c.label, oninput: () => esc && esc.clear() });
+      if (pre !== undefined && pre !== null) { inp.value = money ? Math.round(Number(pre)) : pre; if (money) group(); }
       const row = el("div", { class: "row" }, [inp, c.unit ? el("span", { class: "unit", text: c.unit }) : null]);
-      const esc = ctx.escapes ? escapes(c, { other: false }, () => { inp.value = ""; }) : null;
+      const esc = ctx.escapes ? escapes(c, { other: false, later: c.later_label }, () => { inp.value = ""; }) : null;
       return { nodes: [row, ...(esc ? esc.nodes : [])], answer: () => {
         const e = esc?.answer(); if (e) return e;
         if (inp.value === "") return undefined;
-        const v = Number(inp.value);
+        const v = Number(money ? inp.value.replace(/\D/g, "") : inp.value);
         if (!Number.isFinite(v)) return { error: "Geçerli bir sayı girin" };
         if (c.min != null && v < c.min || c.max != null && v > c.max) return { error: "Değer sınır dışında" };
         return { value: v, state: "answered" };
@@ -317,18 +326,19 @@
     location(c, pre, ctx) {
       // İl → ilçe → mahalle. İlçe yerel hizmette zorunlu (require_district); açık adres sorulmaz.
       const pf = placeFields(pre, { label: c.label, requireDistrict: c.require_district, onChange: () => esc && esc.clear() });
+      // Satan / sunan tarafta yarıçap sorulmaz (boş liste): kaydın yeri bellidir
       const radii = (c.radius_options || [5, 10, 25]).map((r) => ({ id: String(r), label: r + " km" }));
-      const ch = chips(radii, false, pre && pre.radius != null ? String(pre.radius) : radii[1]?.id ?? radii[0].id, null);
+      const ch = !radii.length ? null : chips(radii, false, pre && pre.radius != null ? String(pre.radius) : radii[1]?.id ?? radii[0].id, null);
       // İl/ilçe zorunluysa "Bilmiyorum / Geç" gösterilmez
       const esc = ctx.escapes && !c.require_district ? escapes(c, { other: false }, () => pf.clear()) : null;
-      return { nodes: [...pf.nodes, el("span", { class: "help", text: "Çevresinde ne kadar mesafe olsun?" }), ch.node, ...(esc ? esc.nodes : [])],
+      return { nodes: [...pf.nodes, ...(ch ? [el("span", { class: "help", text: "Çevresinde ne kadar mesafe olsun?" }), ch.node] : []), ...(esc ? esc.nodes : [])],
         answer: () => {
           const e = esc?.answer(); if (e) return e;
           const p = pf.get();
           if (!p.city) return c.require_district ? { error: "İl seçin" } : undefined;
           if (c.require_district && !p.district) return { error: "İlçe seçin" };
-          if (!ch.get()) return { error: "Mesafe seçin" };
-          return { value: { area_id: p.city, radius: Number(ch.get()), ...(p.district ? { district: p.district } : {}),
+          if (ch && !ch.get()) return { error: "Mesafe seçin" };
+          return { value: { area_id: p.city, ...(ch ? { radius: Number(ch.get()) } : {}), ...(p.district ? { district: p.district } : {}),
             ...(p.district && p.neighborhood ? { neighborhood: p.neighborhood } : {}) }, state: "answered" };
         } };
     },

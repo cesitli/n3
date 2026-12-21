@@ -253,7 +253,9 @@ def validate_answers(card: CardEnvelope, ans: CardAnswer) -> dict[str, dict]:
         elif t == "location":
             if not isinstance(v, dict) or not isinstance(v.get("area_id"), str) or len(v["area_id"]) > 64:
                 raise AnswerInvalid(f"{c.id}: {{area_id, radius}} bekleniyor")
-            if v.get("radius") not in c.radius_options:
+            if not c.radius_options:
+                v.pop("radius", None)   # yaricap sorulmadi
+            elif v.get("radius") not in c.radius_options:
                 raise AnswerInvalid(f"{c.id}: geçersiz yarıçap")
             d = v.get("district")
             if d is not None and (not isinstance(d, str) or len(d) > 80):

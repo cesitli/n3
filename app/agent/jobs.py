@@ -114,17 +114,25 @@ def booking_plan(phase: str | None, pending: int, caps: list[str] | None = None)
     return [{"label": label, "status": "done" if done else ("now" if now else "next")} for label, done, now in steps]
 
 
-def listing_plan(phase: str | None, listed: bool, interests: int, links: int, quotes: int) -> list[dict]:
-    """Satan/sunan icin plan: ana yol ilan. Tanidiklara teklif baglantisi isteğe bağlı bir yan yol."""
+def listing_plan(phase: str | None, listed: bool, interests: int, links: int, quotes: int,
+                 paid: dict | None = None, free: bool = False) -> list[dict]:
+    """Satan/sunan icin plan: ana yol ilan. Tanidiklara teklif baglantisi isteğe bağlı bir yan yol.
+    paid: islemin ucretli adimi (actions.paid_step), yayindan once; free: kalemin fiyati acik degil."""
     order = ["collect", "confirm", "pick_providers", "awaiting_quotes"]
     at = order.index(phase) if phase in order else 0
     out_ = listed or links > 0
     got = interests + quotes
+    due = bool(paid) and not free
+    fee = [] if not paid else [(f"{paid.get('short') or paid['label']}: şu an ücretsiz" if free else paid["label"],
+                                listed or (free and at >= 2), due and at >= 2 and not out_)]
+    if fee and links > 0 and not listed:
+        fee = []   # yalniz tanidiklara gonderildi: ilan yok, ucret de yok
     steps = [
         ("İsteğini anladım", True, False),
         ("Eksik bilgileri tamamlayalım", at > 0, at == 0),
         ("Özeti onayla", at > 1, at == 1),
-        ("İlanını yayınla (istersen tanıdıklarına da gönder)", out_, at >= 2 and not out_),
+        *fee,
+        ("İlanını yayınla (istersen tanıdıklarına da gönder)", out_, at >= 2 and not out_ and not due),
         (f"{got} ilgi ve teklif geldi, değerlendir" if got else "İlgilenenleri ve teklifleri değerlendir",
          False, out_),
     ]
@@ -159,12 +167,13 @@ def steps_plan(route: str, phase: str | None, answered: set[str], *, linked: boo
 
 
 def plan_steps(phase: str | None, links: int, quotes: int, route: str, *, listed: bool = False,
-               interests: int = 0, answered: set[str] | None = None, linked: bool = False) -> list[dict]:
-    """Vekilin plani. status: done | now | next. Tamamen cekirdek kurali."""
+               interests: int = 0, answered: set[str] | None = None, linked: bool = False,
+               free: bool = False) -> list[dict]:
+    """Vekilin plani. status: done | now | next. Tamamen cekirdek kurali. free: ucretli adimin fiyati acik degil."""
     if actions.solo(route):
         return steps_plan(route, phase, answered or set(), linked=linked)
     if actions.is_listing(route):
-        return listing_plan(phase, listed, interests, links, quotes)
+        return listing_plan(phase, listed, interests, links, quotes, actions.paid_step(route), free)
     who = actions.counterpart(route)   # islem sozlugunden: "ustalardan", "işletmelerden" ...
     order = ["collect", "confirm", "pick_providers", "awaiting_quotes"]
     at = order.index(phase) if phase in order else 0
@@ -362,7 +371,7 @@ def _summary_row(r: dict) -> dict:
     else:
         key, listed, ints = _route(route), bool(cons.get("listing_id")), int(r.get("interests") or 0)
         steps = plan_steps(r["phase"], links, quotes, key, listed=listed, interests=ints, answered=_answered(cons),
-                           linked=bool(cons.get("poll")))
+                           linked=bool(cons.get("poll")), free=bool(r.get("step_free")))
         status = status_line(r["phase"], links, quotes, route=key, listed=listed, interests=ints)
     return {"intent_id": str(r["id"]), "title": job_title(cons, r["goal_summary"]), "phase": r["phase"],
             "status": status, "progress": _progress(steps),
@@ -404,7 +413,21 @@ async def list_jobs(conn: AsyncConnection, owner_id: UUID, limit: int = 10, *, a
              LIMIT %(lim)s""",
         {"me": owner_id, "closed": list(CLOSED), "archived": archived, "lim": limit, **_draft_params()},
     )
-    return [_summary_row(r) for r in await cur.fetchall()]
+    return [_summary_row(r) for r in await _mark_free(conn, await cur.fetchall())]
+
+
+async def _mark_free(conn: AsyncConnection, rows: list[dict]) -> list[dict]:
+    """Ucretli adimi olan islerde kalemin fiyati acik degilse adim planda "şu an ücretsiz" gorunur (072)."""
+    from app import fees
+
+    out, seen = [], {}                      # ayni islem ve tur icin fiyat bir kez okunur
+    for r in rows:
+        c = r["constraints"] or {}
+        k = (c.get("route") or r["kind"], c.get("type"))
+        if actions.paid_step(k[0]) and k not in seen:
+            seen[k] = (await fees.quote(conn, k[0], c))["amount_kurus"] is None
+        out.append({**r, "step_free": seen.get(k, False)})
+    return out
 
 
 async def list_done(conn: AsyncConnection, owner_id: UUID, limit: int = 8, days: int = 60) -> list[dict]:
@@ -558,6 +581,7 @@ async def job_detail(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, *, 
         if not closed_ok:
             raise FlowError("iş bulunamadı", 404)
         return await closed_detail(conn, r)
+    r = (await _mark_free(conn, [r]))[0]
     cons = r["constraints"] or {}
     open_kind = cons.get("route") or r["kind"]
     unsure = r["kind"] != "offer_booking" and undecided(open_kind)
@@ -565,7 +589,8 @@ async def job_detail(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, *, 
     links, quotes = int(r["links"]), int(r["quotes"])
     steps = [] if unsure else plan_steps(
         r["phase"], links, quotes, route, listed=bool(cons.get("listing_id")),
-        interests=int(r.get("interests") or 0), answered=_answered(cons), linked=bool(cons.get("poll")))
+        interests=int(r.get("interests") or 0), answered=_answered(cons), linked=bool(cons.get("poll")),
+        free=bool(r.get("step_free")))
     if r["phase"] == "fulfil" and cons.get("match"):
         steps = match_plan(r.get("match_state"), cons["match"].get("quote"))
     if r["kind"] == "offer_booking":
