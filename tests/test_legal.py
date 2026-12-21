@@ -55,7 +55,7 @@ async def test_prices_page_buyable(cl, monkeypatch):
     r = await cl.get("/fiyatlar")
     t = r.text
     assert 'href="/kredim?paket=10000"' in t and 'href="/kredim?paket=25000"' in t
-    assert "100 kredi" in t and "100 TL" in t and "KDV dahil" in t
+    assert "100 kredi" in t and "100 TL" in t and "KDV dahil" in t and "onay sürecinde" not in t
     assert "83,33 TL + KDV 16,67 TL" in t         # 100 TL = 83,33 + 16,67 (%20)
     assert "Sponsorlu yer (gün)" in t and "50 TL" in t
     assert "anında" in t and "Fiziksel ürün ya da kargo yoktur" in t
@@ -70,10 +70,12 @@ async def test_prices_page_policy_closed_shows_no_price(cl, monkeypatch):
     assert "kısa süre içinde burada yayımlanacak" in t
 
 
-async def test_prices_page_psp_off_not_buyable(cl, monkeypatch):
+async def test_prices_page_psp_off_steps_open_no_sale(cl, monkeypatch):
     _stub(monkeypatch, ACTIVE, PRICES, psp_on=False)
     t = (await cl.get("/fiyatlar")).text
-    assert "100 TL" in t and "/kredim?paket=" not in t and "Satış kısa süre içinde açılacak" in t
+    # odeme kurulusu incelemede: adimlar yurunur, odeme alinmadigi acikca yazar; arama motoruna "satista" denmez
+    assert "100 TL" in t and 'href="/kredim?paket=10000"' in t
+    assert "onay sürecinde" in t and "ödeme alınmaz" in t and "ld+json" not in t
 
 
 async def test_pages_survive_database_error(cl, monkeypatch):

@@ -266,7 +266,7 @@ def prices_page(o: dict) -> str:
             if days:
                 perks.append(f"Kullanılmayan kısmı {days} gün içinde karta iade")
             perks.append("Süresiz geçerli" if not t.get("lot_valid_days") else f"{int(t['lot_valid_days'])} gün geçerli")
-            buy = (f'<a class="btn primary buy" href="/kredim?paket={k}" rel="nofollow">Satın al</a>' if o["open"]
+            buy = (f'<a class="btn primary buy" href="/kredim?paket={k}" rel="nofollow">Satın al</a>' if o["policy_open"]
                    else '<span class="btn buy off" aria-disabled="true">Satış kısa süre içinde açılacak</span>')
             cards.append(
                 f'<div class="pack" data-kurus="{k}"><h2>{credits(k)} kredi</h2>'
@@ -274,6 +274,9 @@ def prices_page(o: dict) -> str:
                 f'<p class="muted small">{tl(net)} + KDV {tl(vat)}</p>'
                 "<ul>" + "".join(f"<li>{p}</li>" for p in perks) + "</ul>" + buy + "</div>")
         out.append('<section class="packs" aria-label="Kredi paketleri">' + "".join(cards) + "</section>")
+        if not o["open"]:
+            out.append('<p class="note">Ödeme altyapımız onay sürecinde. Paket seçip satın alma adımlarını '
+                       "görebilirsiniz; onay tamamlanana kadar ödeme alınmaz.</p>")
     else:
         out.append('<p class="note">Kredi paketleri ve fiyatları kısa süre içinde burada yayımlanacak.</p>')
     out += ["<h2>Kredinin kullanıldığı hizmetler</h2>", services_html(o),

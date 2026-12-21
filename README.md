@@ -434,7 +434,10 @@ açılır), `/hakkimizda`, `/iletisim`, `/mesafeli-satis-sozlesmesi`, `/on-bilgi
 yasal sayfalar); kredi yükleme formundaki onay kutusu ön bilgilendirme formuna ve sözleşmeye bağlanır. Kod `app/legal`,
 metinler `app/legal/metinler/*.html` (`{{alan}}` yer tutucuları; avukat metni burada düzeltir). Satış koşulları (paketler, iade
 süresi, KDV, üst sınırlar, metin sürümü) yürürlükteki politikadan (067) okunur; politika kapalıyken paket ve fiyat
-gösterilmez, metinler tohum koşullarıyla kurulur. "Satın al" yalnız politika açık **ve** `N3_PSP` ayarlıyken görünür.
+gösterilmez, metinler tohum koşullarıyla kurulur. "Satın al" politika açıkken görünür. `N3_PSP`
+ayarlı değilse (başvuru incelemede) satın alma adımları (paket, telefon doğrulama, fatura bilgisi, sözleşme onayı) sonuna kadar
+yürünür; son adımda ödeme sayfası yerine sipariş özeti ve "Ödeme altyapısı onay sürecinde" yazar, sipariş, kredi ya da fatura
+bilgisi kaydedilmez (`credit.topup_preview`).
 **Canlıdan önce:** `app/legal/sirket.json` içindeki köşeli parantezli değerleri (unvan, adres, il, telefon, e-posta, KVKK
 e-postası, vergi dairesi/no, MERSİS, yürürlük tarihi) doldurun; doldurulmayan alan sayfada sarı işaretli görünür
 (`python -c "from app import legal; print(legal.missing())"`). Metinler taslaktır, avukat onayından geçmelidir (Anayasa 7.7, 8.5).
