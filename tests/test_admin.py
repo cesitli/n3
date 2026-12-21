@@ -168,6 +168,28 @@ def test_payment_settings_rules_and_state(monkeypatch):
     assert psp.problems("iyzico", "iyzico", on["providers"]["iyzico"]) == []
 
 
+IBAN = "TR330006100519786457841326"         # ornek: saglamasi dogru, gercek hesap degil
+
+
+def test_transfer_account_rules(monkeypatch):
+    """Dogrudan havale hesabi (074): IBAN bankadaki gibi yazilir, saglamasi denetlenir; degisen satir onaylayana gorunur."""
+    from app.agent.flow import FlowError
+    psp, cat = _psp_settings(monkeypatch), _cat()
+    base = {"primary": "paytr", "backup": None, "providers": {"paytr": {"enabled": False, "test_mode": False, "methods": ["card"]}}}
+    t = {"enabled": True, "iban": "tr33 0006 1005 1978 6457 8413 26", "holder": "Deneme A.Ş.", "bank": "Deneme Bankası", "wait_days": 3, "qr": None}
+    ok = psp.check_rules(psp.PaymentRules(**base, transfer=t))
+    assert ok == {**base, "transfer": {**t, "iban": IBAN}} and "transfer" not in psp.check_rules(psp.PaymentRules(**base))
+    for bad, word in (({"iban": IBAN[:-1] + "7"}, "IBAN"), ({"iban": "DE89370400440532013000"}, "IBAN"), ({"holder": " "}, "Alıcı"),
+                      ({"wait_days": 0}, "gün"), ({"qr": "data:image/svg+xml;base64,PHN2Zz4="}, "Karekod"), ({"qr": "data:image/png;base64,AAAA"}, "Karekod")):
+        with pytest.raises(FlowError, match=word):
+            psp.check_rules(psp.PaymentRules(**base, transfer={**t, **bad}))
+    new = {**ok, "transfer": {**ok["transfer"], "iban": "TR320010009999901234567890"}}
+    assert [x for x in psp.rows(new, cat, ok) if "before" in x] == [
+        {"label": "IBAN", "value": "TR32 0010 0099 9990 1234 5678 90", "before": "TR33 0006 1005 1978 6457 8413 26"}]
+    w = " ".join(psp.warnings(ok, cat))
+    assert "bankadan denetle" in w and "kimse kredi yükleyemez" not in w
+
+
 async def test_payment_connection_check(monkeypatch):
     import httpx
     psp = _psp_settings(monkeypatch)

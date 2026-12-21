@@ -37,7 +37,9 @@ ACTIONS = {"report.remove": "Kaldırıldı", "report.dismiss": "Şikayet yerinde
            "credit_policy.propose": "Kredi politikası önerildi", "credit_policy.activate": "Kredi politikası onaylandı ve açıldı",
            "credit_policy.reject": "Kredi politikası önerisi reddedildi", "credit.refund": "Harcama krediye iade edildi",
            "payment_policy.propose": "Ödeme kuruluşu ayarı önerildi", "payment_policy.activate": "Ödeme kuruluşu ayarı onaylandı ve açıldı",
-           "payment_policy.reject": "Ödeme kuruluşu önerisi reddedildi", "payment_policy.close": "Ödeme kuruluşu kapatıldı"}
+           "payment_policy.reject": "Ödeme kuruluşu önerisi reddedildi", "payment_policy.close": "Ödeme kuruluşu kapatıldı",
+           "transfer.confirm": "Havale onaylandı, kredi yüklendi", "transfer.reject": "Havale hesaba geçmedi, sipariş kapatıldı",
+           "transfer.refund_sent": "Havale iadesi gönderildi", "transfer.refund_failed": "Havale iadesi yapılamadı, kredi geri yazıldı"}
 
 
 class _Reason(BaseModel):
@@ -125,6 +127,8 @@ def _err(e: Exception) -> FlowError:
             return FlowError("Bu kayıt başka bir kurumda doğrulanmış; önce oradaki rozeti incele.", 409)
         return FlowError("Bu iş için bekleyen bir istek zaten var.", 409)
     if isinstance(e, (errors.InvalidParameterValue, errors.CheckViolation)):
+        if "havale tutari" in msg:
+            return FlowError("Bankada gördüğün tutar siparişin tutarıyla aynı değil. Farklı tutar geldiyse onaylama; parayı gönderene bankadan iade et ve siparişi “Gelmedi” ile kapat.", 422)
         if "kendi icerigini" in msg:
             return FlowError("Kendi içeriğini şikayet edemezsin.", 422)
         if "itiraz" in msg:

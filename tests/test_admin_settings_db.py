@@ -186,3 +186,71 @@ async def test_two_people_set_payment_providers(client, restore):  # noqa: F811
     v = await pay()
     assert not v["rules"]["providers"]["iyzico"]["enabled"] and v["providers"][0]["state"]["level"] == "off"
     assert (await cl.post("/v1/admin/payments/iyzico/close", json={"reason": "yeniden"})).status_code == 404
+
+
+async def test_bank_transfer_order_to_credit(client, restore):  # noqa: F811
+    """Dogrudan havale (074): hesap iki kisiyle acilir; siparis kodla bekler; kredi yalniz finans onayiyla yazilir; iade elle."""
+    from tests.test_credit_db import BILL, PH
+    cl = client
+    with psycopg.connect(ADMIN, autocommit=True) as c:
+        if not c.execute("SELECT to_regprocedure('core.admin_transfers()')").fetchone()[0]:
+            pytest.skip("074_bank_transfer.sql yuklu degil")
+        c.execute("SET ROLE n3_admin")
+        c.execute("""UPDATE core.nodes SET status = 'proposed', attributes = (attributes - 'rules' - 'pending') || '{"version": 0}'
+                      WHERE owner_id IS NULL AND kind = 'payment_policy'""")
+    boss, mate, buyer = await _person(cl, "Finans Bir"), await _person(cl, "Finans İki"), await _person(cl, "Müşteri")
+    restore += [boss[1], mate[1]]
+    with psycopg.connect(ADMIN, autocommit=True) as c:
+        for p in (boss, mate):
+            c.execute("SELECT core.admin_grant(%s, '{finance}')", (p[1],))
+
+    async def ok(method, path, body=None):
+        r = await cl.request(method, path, json=body)
+        assert r.status_code == 200, r.text
+        return r.json()
+    acc = {"enabled": True, "iban": "TR33 0006 1005 1978 6457 8413 26", "holder": "Deneme A.Ş.", "bank": "Deneme Bankası", "wait_days": 3,
+           "qr": "data:image/png;base64,iVBORw0KGgo="}
+    rules = {"primary": "paytr", "backup": None, "providers": {"paytr": {"enabled": False, "test_mode": False, "methods": ["card"]}}, "transfer": acc}
+    _as(cl, boss)
+    r = await cl.post("/v1/admin/payments/propose", json={"rules": {**rules, "transfer": {**acc, "iban": "TR00"}}, "reason": "havale"})
+    assert r.status_code == 422 and "IBAN" in r.json()["detail"]
+    await ok("POST", "/v1/admin/payments/propose", {"rules": rules, "reason": "havale"})
+    _as(cl, mate)
+    pend = (await ok("GET", "/v1/admin/settings"))["payments"]["pending"]
+    assert pend["rules"]["transfer"]["qr"] == acc["qr"]
+    await ok("POST", "/v1/admin/payments/decide", {"accept": True, "seen": pend["seen"]})
+
+    _as(cl, buyer)
+    ask = {"amount_kurus": 25000, "billing": BILL, "phone": PH, "accept_terms": True}
+    m = next(x for x in (await ok("POST", "/v1/credit/topup", ask))["methods"] if x["id"] == "eft")
+    assert m["ready"] and m["direct"]
+    x = await ok("POST", "/v1/credit/topup", {**ask, "method": "eft", "payer": "Ali Veli"})
+    t, oid = x["transfer"], x["merchant_oid"]
+    assert x["checkout"] == {"kind": "transfer"} and re.fullmatch(r"N3[2-9A-HJ-NP-Z]{6}", t["code"])
+    assert (t["iban"], t["holder"], t["amount_plain"], t["qr"]) == (acc["iban"], acc["holder"], "250,00", acc["qr"])
+    assert (await ok("POST", "/v1/credit/topup", {**ask, "method": "eft", "payer": "Ali Veli"}))["merchant_oid"] == oid   # yinelenmez
+    await ok("POST", f"/v1/credit/payments/{oid}/havale", {"sent": True})
+    v = await ok("GET", "/v1/credit")
+    assert v["available_kurus"] == 0 and v["payments"][0]["status_label"] == "Havale bekleniyor" and v["payments"][0]["transfer"] == oid
+    assert (await ok("GET", f"/v1/credit/payments/{oid}"))["transfer"]["sent"]
+    _as(cl, boss)                                # baskasinin siparisi: gorulmez, isaretlenmez
+    assert (await cl.post(f"/v1/credit/payments/{oid}/havale", json={"sent": True})).status_code == 404
+
+    w = next(x for x in (await ok("GET", "/v1/admin/settings"))["payments"]["transfer"]["waiting"] if x["code"] == t["code"])
+    assert w["payer"] == "Ali Veli" and not w["mine"] and w["sent_at"]
+    r = await cl.post(f"/v1/admin/transfers/{w['id']}/decide", json={"received": True, "amount_kurus": 24000})
+    assert r.status_code == 422 and "aynı değil" in r.json()["detail"]
+    await ok("POST", f"/v1/admin/transfers/{w['id']}/decide", {"received": True, "amount_kurus": 25000})
+    assert (await cl.post(f"/v1/admin/transfers/{w['id']}/decide", json={"received": True, "amount_kurus": 25000})).status_code == 404
+    _as(cl, buyer)
+    assert (await cl.post(f"/v1/admin/transfers/{w['id']}/decide", json={"received": True, "amount_kurus": 25000})).status_code == 403
+    v = await ok("GET", "/v1/credit")
+    assert v["available_kurus"] == 25000 and v["lots"][0]["transfer"] and "transfer" not in await ok("GET", f"/v1/credit/payments/{oid}")
+    await ok("POST", f"/v1/credit/lots/{v['lots'][0]['id']}/refund")
+    _as(cl, mate)
+    ref = next(x for x in (await ok("GET", "/v1/admin/settings"))["payments"]["transfer"]["refunds"] if x["code"] == t["code"])
+    await ok("POST", f"/v1/admin/transfers/refunds/{ref['op_id']}", {"sent": True, "reason": "banka işlem 123"})
+    await ok("POST", "/v1/admin/payments/transfer/close", {"reason": "hesap değişiyor"})
+    _as(cl, buyer)
+    p = (await ok("GET", "/v1/credit"))["payments"][0]
+    assert p["refunded"] and p["by_transfer"]

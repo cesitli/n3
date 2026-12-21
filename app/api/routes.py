@@ -32,6 +32,7 @@ from app import (
 )
 from app import attribution
 from app.admin import psp as admin_psp
+from app.credit import transfer as credit_transfer
 from app.admin import settings as admin_settings
 from app import documents
 from app import legal
@@ -2211,6 +2212,16 @@ async def credit_payment(me: Me, merchant_oid: str = Path(pattern=r"^[A-Za-z0-9]
         raise _flow_error(e) from e
 
 
+@router.post("/v1/credit/payments/{merchant_oid}/havale")
+async def credit_transfer_mark(body: credit_transfer.MarkIn, me: Me, merchant_oid: str = Path(pattern=r"^[A-Za-z0-9]{8,64}$")) -> dict:
+    """Bekleyen havale siparisi: "gonderdim" ya da "vazgectim". Kredi yazmaz; onu finans yoneticisinin onayi yazar."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await credit_transfer.mark(conn, merchant_oid, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
 @router.get("/v1/credit/payments/{merchant_oid}/fatura")
 async def credit_invoice(me: Me, merchant_oid: str = Path(pattern=r"^[A-Za-z0-9]{8,64}$")):
     """Kesilmis faturanin PDF'i: entegratorun baglantisina yonlendirir (yalniz odemenin sahibi)."""
@@ -3015,6 +3026,26 @@ async def admin_payments_check(key: Annotated[str, Path(pattern=r"^[a-z][a-z0-9_
         async with owner_tx(me.owner_id) as conn:
             await admin_psp.need_finance(conn)
         return await admin_psp.check(key)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/admin/transfers/{payment_id}/decide")
+async def admin_transfer_decide(payment_id: UUID, body: credit_transfer.DecideIn, me: Me) -> dict:
+    """Bekleyen havale (074): para hesaba gecti (kredi yuklenir) ya da gelmedi (siparis kapanir). Kendi siparisi olmaz."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await credit_transfer.decide(conn, payment_id, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/admin/transfers/refunds/{op_id}")
+async def admin_transfer_refund(op_id: UUID, body: credit_transfer.RefundIn, me: Me) -> dict:
+    """Havaleyle yuklenen kredinin iadesi: bankadan gonderildi ya da yapilamadi (kredi geri yazilir)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await credit_transfer.refund(conn, op_id, body)
     except FlowError as e:
         raise _flow_error(e) from e
 
