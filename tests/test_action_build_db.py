@@ -57,35 +57,24 @@ async def test_unknown_action_is_built_and_closes_with_a_document(client):  # no
     try:
         cl = await _guest(client)
         r = (await cl.post("/v1/chat", json={"message": "faturalarımı kesmek istiyorum"})).json()
-        iid, card = r["intent_id"], r["card"]
-        assert card["provenance"]["source"] == "model"
-        assert {c["id"] for c in card["components"]} == {"alici", "kdv"}
+        # tutar sorusu olan belge (065): soru karti ve ozet yok, dogrudan belge formu
+        iid = r["intent_id"]
+        assert r["card"] is None and "formda" in r["reply"]
         d = (await cl.get(f"/v1/jobs/{iid}")).json()
-        assert d["route"] == "fatura_kesmek" and actions.is_proposed("fatura_kesmek")
+        assert d["route"] == "fatura_kesmek" and d["phase"] == "doc_draft" and actions.is_proposed("fatura_kesmek")
         with psycopg.connect(ADMIN) as c:
             assert c.execute("SELECT kind FROM core.intents WHERE id = %s", (iid,)).fetchone() == ("fatura_kesmek",)
-        # model sonraki turda isin sorularini (adimlar) gorur
-        r = await cl.post("/v1/cards/answer", json={"card_id": card["card_id"], "answers": {
-            "alici": {"value": "Deniz Market"}, "kdv": {"value": "dahil"}}})
-        assert r.status_code == 200, r.text
-        assert [q["id"] for q in prov.calls[-1]["adimlar"]["fatura_kesmek"]] == ["alici", "kdv", "tutar"]
-        confirm = r.json()["card"]
-        assert confirm["title"] == "Özet: doğru mu?"
-        # belge akisinda kimseye bir sey gitmez: "paylasilir" isareti yok
-        assert confirm["subtitle"].startswith("Bu bilgiler yalnız sende kalır")
-        assert not any(f["shared"] for f in confirm["components"][-1]["summary_fields"])
-        text = json.dumps(confirm, ensure_ascii=False)
-        assert "hazırlayalım" in text and "teklif" not in text.lower().replace("teklif istenmez", "")
-        r = await cl.post("/v1/cards/answer", json={"card_id": confirm["card_id"], "action": "confirm",
-                                                    "answers": {"ok": {"value": True}}})
-        assert r.status_code == 200, r.text
-        # belge parcalari (064): once taslak (duzenleyen, alici); bos birakilinca cevaplardan kesilir
-        assert r.json()["result"]["draft"]["parts"] == ["issuer", "recipient"]
-        r = await cl.post(f"/v1/jobs/{iid}/document", json={"save_issuer": False})
+        dr = (await cl.get(f"/v1/jobs/{iid}/document-draft")).json()
+        # olcusuz sorular kendi sozcuklerinden: tutar -> kalem, "KDV dahil mi?" -> dahil kutusu, kime -> alici
+        assert dr["parts"] == ["issuer", "recipient", "items"] and dr["asks"] == [] and dr["rate_label"] == "Vergi"
+        r = await cl.post(f"/v1/jobs/{iid}/document", json={
+            "save_issuer": False, "recipient": {"name": "Deniz Market"}, "rate_label": "KDV", "included": True,
+            "items": [{"name": "Danışmanlık", "qty": 1, "price": 1200, "rate": 20}]})
         assert r.status_code == 200, r.text
         res = r.json()["result"]
         assert res["outcome"] == "prepared" and res["label"] == "Hazırlandı"
-        assert any("Deniz Market" in f["value"] for f in res["doc"]["fields"])
+        assert res["doc"]["recipient"]["name"] == "Deniz Market" and res["doc"]["total"] == "1.200 TL"
+        assert [c["label"] for c in res["doc"]["calc"]] == ["Ara toplam", "KDV %20", "Toplam"]
         assert res["doc"]["number"] and res["doc"]["url"]
         with psycopg.connect(ADMIN) as c:
             st, flow = c.execute("""SELECT n.status, n.attributes ->> 'flow' FROM core.nodes n
@@ -134,3 +123,18 @@ async def test_refused_proposal_keeps_the_models_question(client):  # noqa: F811
         assert ev == ("soru yok",)
     finally:
         llm.set_provider(None)
+
+
+def test_record_confirm_card_speaks_of_the_document_not_quotes():
+    """Belge isinin ozet karti (tutarsiz belge): katalogdaki eski "ozet belge / teklif istenmez" metni yerine
+    belgenin hazirlanip kesilecegi soylenir; hicbir bilgi "paylasilir" degildir."""
+    from datetime import timedelta
+    from uuid import uuid4
+
+    from app.cards import core_cards
+
+    card = core_cards.confirm_card(uuid4(), "personal", [{"label": "Konu", "value": "Kira", "shared": True}],
+                                   timedelta(hours=1), solo=True)
+    text = json.dumps(card.model_dump(mode="json"), ensure_ascii=False)
+    assert "kesersin" in text and "teklif" not in text and "ilan" not in text
+    assert not card.components[-1].summary_fields[0]["shared"]
