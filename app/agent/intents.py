@@ -85,6 +85,8 @@ def is_greeting(text: str) -> bool:
 MAX_ROUNDS = 4  # Sozlesmeler 1.5: bir niyette en cok 4 tur
 FALLBACK_REPLY = "Tam anlayamadım, birkaç seçenekle ilerleyelim."
 DONE_REPLY = "Teşekkürler, gereken bilgileri topladık. Bir göz atın:"
+UNROUTED_REPLY = ("Bunu yürütebileceğim işlerden birine bağlayamadım. Aşağıdakilerden biri mi? "
+                  "Hiçbiri değilse bu işi kapatabilirsin; burada yapamadığım bir şey için kimseye teklif göndermem.")
 PLACE_REPLY = "Son bir şey: iş nerede? İl ve ilçe yeter, açık adres sormam."
 PLAN_REPLY = "Planı birlikte kuralım."
 SIMILAR_REPLY = "Devam eden “{title}” işin var, oradan devam edelim mi?"
@@ -324,6 +326,12 @@ def _route_draft(kind: str) -> ModelCardDraft:
     })
 
 
+def _undecided(kind: str | None) -> bool:
+    from app.agent.jobs import undecided
+
+    return kind != OFFER_BOOKING and undecided(kind)
+
+
 def _fallback_options() -> list[dict]:
     """Yedek kategori kartina sozlukteki ticari olmayan yollar da eklenir (or. Plan yapmak)."""
     return [{"id": k, "label": actions.get(k).label} for k in routes() if actions.is_plan(k)]
@@ -425,9 +433,10 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
         if turn.out.goal_summary.strip():
             goal = turn.out.goal_summary.strip()[:2000]
         c["facts"] = {**c.get("facts", {}), **turn.out.facts}
-    elif kind not in routes():
-        # Model yokken yedek kartta secilen yol (category = sozlukteki yol anahtari) isin turu olur
-        pick = next((a.get("raw") for a in answers if a.get("id") == "category"), None)
+    if kind not in routes() and kind != OFFER_BOOKING:
+        # Yol kartinda kullanicinin acikca sectigi yol (category = sozlukteki yol anahtari) isin turu olur;
+        # model yokken de, model yolu bulamadiginda da (secim kullanicinindir, cekirdek dogrular)
+        pick = next((a.get("raw") for a in reversed(answers) if a.get("id") == "category"), None)
         if isinstance(pick, str) and pick in routes():
             kind = pick
 
@@ -467,6 +476,17 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
         phase, state = "collect", "active"
         if turn is None or not turn.out.ready:   # model hazir dediyse gecis cumlesi onundur
             reply = PLACE_REPLY
+    elif go_confirm and _undecided(kind):
+        # Is sozlukteki hicbir yola baglanmadi (or. "fatura kesmek"): varsayilan ticari yol ("ustalardan teklif
+        # iste") ozete konmaz. Kullanici yolu secer; hicbiri degilse isi kapatir (is acik kalmaz).
+        draft = _decisive(fallback_draft("", more=_fallback_options()))
+        draft = draft.model_copy(update={"components": [
+            type(x).model_validate({**x.model_dump(), "allow_other": False}) if x.id == "category" else x
+            for x in draft.components if x.id == "category"]})
+        card = build_envelope(draft, intent_id=intent_id, audience="requester", role_scope="personal",
+                              provenance=Provenance(source="core"), ttl=ttl)
+        phase, state = "collect", "active"
+        reply = UNROUTED_REPLY
     elif go_confirm:
         j = journey_for(kind)
         c["route"] = j.key
