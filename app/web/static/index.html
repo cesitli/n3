@@ -33,6 +33,8 @@
      olarak tutulur. Bu kopya kimseyle eşleştirilemediği için sonradan silinemez; özel nitelikli bilgi içeren
      sohbetler veri setine hiç girmez. İstemezseniz Panelim'den kapatabilirsiniz. Saklama süreleri: işe dönüşmeyen
      sohbet 30 gün, kapanmış işin sohbeti 12 ay, sona eren misafir oturumunun verisi 7 gün sonra silinir.</p>
+  <p class="small">Ayrıntılı bilgi: <a href="/gizlilik-ve-kvkk">Gizlilik politikası ve KVKK aydınlatma metni</a> ·
+     <a href="/fiyatlar">Fiyatlar</a> · <a href="/iletisim">İletişim</a></p>
   <label class="check"><input type="checkbox" id="notice-ok"> Aydınlatma metnini okudum.</label>
   <button type="button" id="notice-go" class="btn primary" disabled>Başla</button>
 </section>
@@ -69,6 +71,7 @@
   <!-- Ana ekranda süren işler: tek satırlık şerit (rol özeti + işler); dokununca işe gidilir -->
   <nav id="home-feed" class="topstrip" aria-label="Süren işler"></nav>
   <div id="authbar" class="authbar" hidden>
+    <a id="ab-prices" class="link-btn" href="/fiyatlar">Fiyatlar</a>
     <button type="button" id="ab-biz" class="link-btn">İşletmeni ekle</button>
     <span class="ab-sep" aria-hidden="true"></span>
     <button type="button" id="ab-login" class="btn">Giriş yap</button>
@@ -93,7 +96,6 @@
   <!-- Süren işlere uyan öneriler (yayındaki kayıtlar); iş yokken örnek cümleler -->
   <section id="home-sugg" class="home-sugg" aria-label="Öneriler" hidden></section>
   <div id="starters" class="chips starters"></div>
-
 </main>
 
 <main id="job" class="view job" hidden>
@@ -124,6 +126,7 @@
 
 <div id="panel-ask" class="home panel-ask" hidden aria-label="Panelde sohbet"></div>
 <section id="panel" class="panel view" hidden aria-label="Panelim"></section>
+<!--site-foot-->
 </div>
 
 <aside id="board" class="board" aria-label="Yan panel">

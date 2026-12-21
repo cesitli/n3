@@ -1,0 +1,16 @@
+{
+  "_not": "Site sahibinin resmi bilgileri. Yasal sayfalar (mesafeli satis, on bilgilendirme, iade, gizlilik/KVKK, iletisim) ve alt bilgi buradan okur. Koseli parantezli degerler doldurulmamis yer tutucudur; sayfada oldugu gibi gorunur. Bos birakilan istege bagli alan (kep, ticaret_sicil_no) sayfada hic gosterilmez.",
+  "marka": "Çeşitli İlanlar",
+  "unvan": "[ŞİRKET UNVANI]",
+  "adres": "[AÇIK ADRES: mahalle, cadde/sokak, no, ilçe/il]",
+  "il": "[İL]",
+  "telefon": "[TELEFON]",
+  "eposta": "[E-POSTA]",
+  "kvkk_eposta": "[KVKK BAŞVURU E-POSTASI]",
+  "vergi_dairesi": "[VERGİ DAİRESİ]",
+  "vergi_no": "[VERGİ NUMARASI]",
+  "mersis_no": "[MERSİS NUMARASI]",
+  "ticaret_sicil_no": "",
+  "kep": "",
+  "yururluk": "[YÜRÜRLÜK TARİHİ, ör. 22.12.2026]"
+}
