@@ -684,3 +684,43 @@ async def test_published_listing_has_path_url_and_preview(client):
         await seller.post(f"/v1/jobs/{sid}/visibility", json={"on": False})
         assert (await bot.get(f"/v1/listings/{lid}")).status_code == 404
         assert "Arabamı" not in (await bot.get(f"/is/{lid}")).text
+
+
+async def test_unrouted_job_never_becomes_a_quote_request(client):
+    """Sozlukteki hicbir yola baglanmayan is ("fatura kesmek") ozete ve "ustalardan teklif"e gitmez:
+    yol yeniden sorulur, "Diger" yoktur; kullanici yol secince is o yolla surer."""
+    from app.llm import client as llm
+    from app.llm.base import LLMError
+
+    class Broken:
+        name, tier = "broken", 3
+
+        async def complete_json(self, system, user, *, purpose):
+            raise LLMError("broken: HTTP 503")
+
+    llm.set_provider(Broken())
+    try:
+        await _unrouted(client)
+    finally:
+        llm.set_provider(None)
+
+
+async def _unrouted(client):
+    cl = await _guest(client)
+    r = (await cl.post("/v1/chat", json={"message": "Bir şey lazım"})).json()
+    iid, card = r["intent_id"], r["card"]
+    assert any(c["id"] == "category" for c in card["components"])
+    r = await cl.post("/v1/cards/answer", json={"card_id": card["card_id"], "answers": {
+        "category": {"state": "other", "other_text": "Fatura kesmek"}}})
+    assert r.status_code == 200, r.text
+    out = r.json()
+    cat = next(c for c in out["card"]["components"] if c["id"] == "category")
+    assert out["card"]["title"] != "Özet: doğru mu?" and cat.get("allow_other") is False
+    assert "bağlayamadım" in out["reply"]
+    d = (await cl.get(f"/v1/jobs/{iid}")).json()
+    assert d["phase"] == "collect" and d["route"] == "unknown"
+    # kullanici yolu secer: is o yolla ilerler
+    r = await cl.post("/v1/cards/answer", json={"card_id": out["card"]["card_id"], "answers": {
+        "category": {"value": "get_service"}}})
+    assert r.status_code == 200, r.text
+    assert (await cl.get(f"/v1/jobs/{iid}")).json()["route"] == "get_service"
