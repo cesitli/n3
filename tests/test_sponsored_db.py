@@ -83,7 +83,8 @@ async def test_sponsored_slot_bought_shown_and_counted(client, price):  # noqa: 
     lid = r.json()["listing_id"]
 
     v = (await cl.get("/v1/sponsored")).json()
-    assert v["open"] and v["price"]["day_kurus"] == DAY and v["price"]["day"] == "50 TL"
+    own = next(p for p in v["pages"] if p["listing_id"] == lid)
+    assert v["open"] and own["price"]["day_kurus"] == DAY and own["price"]["day"] == "50 TL"
     assert lid in {p["listing_id"] for p in v["pages"]} and v["available_kurus"] == 25000
     key = secrets.token_hex(8)
     # gosterilen fiyat guncel degil: hicbir sey yazilmaz
@@ -144,3 +145,38 @@ async def test_sponsored_slot_bought_shown_and_counted(client, price):  # noqa: 
     await _as(cl, biz)
     x = (await cl.get("/v1/sponsored")).json()["items"][0]
     assert (x["impressions"], x["clicks"]) == (1, 1)
+
+
+async def test_sponsored_price_follows_listing_type(client, price):  # noqa: F811
+    """Ust ture yazilan gun fiyati (070) alt turdeki kayda gecer ve satin almada islenir; fiyatsiz tur satilmaz."""
+    def rule(amounts: dict) -> None:
+        with psycopg.connect(ADMIN, autocommit=True) as c:
+            if not c.execute("SELECT to_regprocedure('core.sponsor_quote(uuid)')").fetchone()[0]:
+                pytest.skip("070_price_by_type.sql yuklu degil")
+            c.execute("SET ROLE n3_admin")
+            c.execute("""UPDATE core.nodes SET attributes = attributes || jsonb_build_object('rule', %s::jsonb)
+                          WHERE owner_id IS NULL AND kind = 'price' AND name = 'sponsored_slot_day'""",
+                      (json.dumps({"kind": "by_key", "field": "type_key", "amounts": amounts, "default_kurus": None}),))
+
+    cl = client
+    rule({"kisisel_bakim": 2000})
+    cl.cookies.clear()
+    await _verified(cl)
+    await _topup(cl, 25000)
+    jid = (await cl.post("/v1/chat", json={"message": "Kuaför salonum için randevu vereceğim"})).json()["intent_id"]
+    r = await cl.post(f"/v1/jobs/{jid}/booking", json={"setup": {**SETUP, "business_name": f"Tür {secrets.token_hex(3)}"},
+                                                         "publish": True, "accept_terms": True})
+    lid = r.json()["listing_id"]
+    v = (await cl.get("/v1/sponsored")).json()
+    assert v["open"] and next(p for p in v["pages"] if p["listing_id"] == lid)["price"]["day"] == "20 TL"
+    body = {"listing_id": lid, "days": 3, "expected_day_kurus": 2000}
+    r = await cl.post("/v1/sponsored", json={**body, "key": secrets.token_hex(8)})
+    assert r.status_code == 200, r.text
+    assert r.json()["available_kurus"] == 25000 - 3 * 2000
+    # baska ture fiyat var, bu ture yok: ekranda fiyat gelmez, satin alma reddedilir, kredi dusmez
+    rule({"arac": 2000})
+    v = (await cl.get("/v1/sponsored")).json()
+    assert v["open"] and next(p for p in v["pages"] if p["listing_id"] == lid)["price"] is None
+    r = await cl.post("/v1/sponsored", json={**body, "key": secrets.token_hex(8)})
+    assert r.status_code in (409, 422), r.text
+    assert (await cl.get("/v1/sponsored")).json()["available_kurus"] == 25000 - 3 * 2000

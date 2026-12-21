@@ -139,7 +139,7 @@ Yönetici ayrı bir roldür; kullanıcı verisini varsayılan olarak görmez (`d
 4. Dört göz: toplu ve geri dönüşü zor işler (bir kişinin tüm sayfalarını kaldırma) biri isteyip başka bir yönetici onaylayınca çalışır.
 5. Denetim izi (`core.admin_log`) yalnız eklenir; süper kullanıcı dışında kimse (n3_admin ve SECURITY DEFINER fonksiyonlar dahil) değiştiremez.
 6. Model yönetici kararı vermez; bu modülde model çağrılmaz.
-7. Kullanıcılar ve ayarlar (069, `/yonetim/ayarlar`): `owner` yönetici ekler, yetkisini değiştirir, çıkarır; kendi yetkisine dokunamaz, gerekçe zorunludur, yeni yetki yalnız telefonu doğrulanmış kişiye verilir. Kişi yalnız tam numara ya da hesap kimliğiyle bulunur; ada göre arama ve kullanıcı listesi yoktur, her arama kayda geçer. Fiyat ve kredi politikasını bir `finance` önerir, başka bir `finance` onaylar ya da gerekçeyle reddeder; onay yalnız ekranda görülen öneriye geçerlidir (öneri değiştiyse 409). Fiyat kalemleri sözlükten gelir.
+7. Kullanıcılar ve ayarlar (069, `/yonetim/ayarlar`): `owner` yönetici ekler, yetkisini değiştirir, çıkarır; kendi yetkisine dokunamaz, gerekçe zorunludur, yeni yetki yalnız telefonu doğrulanmış kişiye verilir. Kişi yalnız tam numara ya da hesap kimliğiyle bulunur; ada göre arama ve kullanıcı listesi yoktur, her arama kayda geçer. Fiyat ve kredi politikasını bir `finance` önerir, başka bir `finance` onaylar ya da gerekçeyle reddeder; onay yalnız ekranda görülen öneriye geçerlidir (öneri değiştiyse 409). Fiyat kalemleri sözlükten gelir. Türe göre fiyatta üst türün tutarı alt türlere geçer, en yakın tür kazanır; hiçbirine uymayan ve "listede olmayanlar" tutarı da yazılmamış tür için kalem satışa kapalıdır (070). Kalemin neye göre fiyatlanabileceği de sözlüktedir (`basis`).
 
 ## 3h. Müşteri defteri (CRM)
 

@@ -127,6 +127,8 @@ def _err(e: Exception) -> FlowError:
             return FlowError("Kendi içeriğini şikayet edemezsin.", 422)
         if "itiraz" in msg:
             return FlowError("İtiraz yalnız kaldırılan kendi sayfan için.", 422)
+        if "bu temele gore" in msg:
+            return FlowError("Bu kalem böyle fiyatlanamaz; ekrandaki seçeneklerden birini kullan.", 422)
         if "gerekce" in msg:
             return FlowError("Gerekçe yazmalısın.", 422)
         return FlowError("Bilgiler kabul edilmedi.", 422)

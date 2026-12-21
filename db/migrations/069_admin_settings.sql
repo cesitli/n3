@@ -147,6 +147,7 @@ BEGIN
                  'key', n.name, 'label', coalesce(n.attributes ->> 'label', n.name), 'description', n.attributes ->> 'description',
                  'active', n.status = 'active', 'version', coalesce((n.attributes ->> 'version')::int, 0),
                  'mandate', coalesce((n.attributes ->> 'mandate')::boolean, false), 'rule', n.attributes -> 'rule',
+                 'basis', n.attributes -> 'basis',
                  'pending', core.admin_pending(n.attributes, v_me)) ORDER BY n.attributes ->> 'label', n.name), '[]')
                  FROM core.nodes n WHERE n.owner_id IS NULL AND n.kind = 'price' AND n.status IN ('proposed', 'active')),
     'policy', (SELECT jsonb_build_object('active', n.status = 'active', 'version', coalesce((n.attributes ->> 'version')::int, 0),

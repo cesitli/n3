@@ -170,11 +170,48 @@ def check_policy(r: PolicyRules) -> dict:
 
 
 # --- Okuma -------------------------------------------------------------------
+_TR = {c: i for i, c in enumerate("0123456789abcçdefgğhıijklmnoöpqrsştuüvwxyz")}
+
+
+def _cap(label: str) -> str:
+    """Ilk harf buyuk (Turkce): "ilaçlama" -> "İlaçlama"."""
+    return {"i": "İ", "ı": "I"}.get(label[:1], label[:1].upper()) + label[1:]
+
+
+def _low(label: str) -> str:
+    return label.replace("İ", "i").replace("I", "ı").lower()
+
+
+def _order(label: str) -> list[int]:
+    return [_TR.get(c, -1) for c in _low(label)]
+
+
+def type_options() -> list[dict]:
+    """Turler en ust turune gore gruplu, Turkce sirali. Ust ture yazilan tutar altindakilere de gecer (070); ustuyle
+    ayni adi tasiyan alt tur ayrica listelenmez."""
+    types = catalog.current().types
+    up = {k: [u for u in catalog.path(k)[1:] if u in types] for k in types}
+    shown = {k for k, t in types.items() if all(_low(types[u].label) != _low(t.label) for u in up[k])}
+    parents = {u for k in shown for u in up[k]}
+    out = []
+    for k in shown:
+        root = types[next((u for u in up[k] if not types[u].parents), k)]
+        out.append({"key": k, "label": _cap(types[k].label) + (" (alt türleriyle)" if k in parents else ""),
+                    "group": _cap(root.label), "root": root.key == k})
+    out.sort(key=lambda o: (_order(o["group"]), not o["root"], _order(o["label"]), o["key"]))
+    return out[:500]
+
+
 def _key_options(field: str) -> list[dict]:
     if field == "type_key":
-        return sorted(({"key": t.key, "label": t.label} for t in catalog.current().types.values()),
-                      key=lambda x: x["label"])[:500]
+        return type_options()
     return [{"key": k, "label": v} for k, v in SOURCE_NOUN.items()] if field == "source" else []
+
+
+def _bases(basis: list[str] | None) -> tuple[list[str], list[str]]:
+    """Kalemin sozlukteki temeline gore: secilebilen kural bicimleri ve anahtar alanlari (temel yazilmamissa hepsi)."""
+    fields = [f for f in ("type_key", "source", "resource") if basis is None or f in basis]
+    return ["fixed", *(["percent"] if basis is None or "value" in basis else []), *(["by_key"] if fields else [])], fields
 
 
 def rule_view(rule: dict | None) -> dict | None:
@@ -183,10 +220,13 @@ def rule_view(rule: dict | None) -> dict | None:
         return None
     out: dict = {"text": rule_text(rule), "rows": []}
     if rule.get("kind") == "by_key":
-        names = {o["key"]: o["label"] for o in _key_options(rule["field"])}
-        out["rows"] = [{"label": names.get(k, k), "value": tl(int(v))} for k, v in sorted(rule["amounts"].items())]
+        opts = [o for o in _key_options(rule["field"]) if o["key"] in rule["amounts"]]
+        rest = sorted(set(rule["amounts"]) - {o["key"] for o in opts})
+        types = catalog.current().types if rule["field"] == "type_key" else {}
+        opts += [{"key": k, "label": _cap(types[k].label) if k in types else k} for k in rest]
+        out["rows"] = [{"label": o["label"], "value": tl(int(rule["amounts"][o["key"]]))} for o in opts]
         d = rule.get("default_kurus")
-        out["rows"].append({"label": "Listede olmayanlar", "value": tl(int(d)) if d is not None else "ücret alınmaz"})
+        out["rows"].append({"label": "Listede olmayanlar", "value": tl(int(d)) if d is not None else "satışa kapalı"})
     return out
 
 
@@ -218,6 +258,7 @@ async def overview(conn: AsyncConnection) -> dict:
         s = (await _q(conn, "SELECT core.admin_settings() AS s"))[0]["s"]
         out["finance_admins"] = s["finance_admins"]
         out["prices"] = [{**{k: p[k] for k in ("key", "label", "description", "active", "version", "mandate", "rule")},
+                          **dict(zip(("kinds", "rule_fields"), _bases(p.get("basis")))),
                           "now": rule_view(p["rule"]) if p["active"] else None,
                           "pending": _pending(p["pending"], "rule", view=rule_view((p["pending"] or {}).get("rule")))}
                          for p in s["prices"]]

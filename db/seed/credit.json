@@ -27,25 +27,29 @@
       "label": "Sonuç başına tanıtım",
       "description": "Reklamdan gelen yeni kişiyle iş iki taraflı doğrulanınca alınır; gelmezse ayrılan kredi geri döner.",
       "hold_ttl_hours": 720,
-      "mandate": true
+      "mandate": true,
+      "basis": ["value", "type_key", "source", "resource"]
     },
     "listing_fee": {
       "label": "İlan kayıt ücreti",
       "description": "İlanın yayına alınması.",
       "hold_ttl_hours": 72,
-      "mandate": false
+      "mandate": false,
+      "basis": ["type_key"]
     },
     "sponsored_slot_day": {
       "label": "Sponsorlu yer (gün)",
       "description": "Arama ve listelerde “Sponsorlu” etiketli yer, gün başına. Organik sonucu yerinden çıkarmaz.",
       "hold_ttl_hours": 72,
-      "mandate": false
+      "mandate": false,
+      "basis": ["type_key"]
     },
     "match_fee": {
       "label": "Başarılı eşleşme ücreti",
       "description": "Eşleşme iki taraflı doğrulanınca alınır; doğrulanmazsa ayrılan kredi geri döner.",
       "hold_ttl_hours": 720,
-      "mandate": true
+      "mandate": true,
+      "basis": ["value", "type_key", "source", "resource"]
     }
   }
 }
