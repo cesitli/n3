@@ -64,9 +64,12 @@ def describe_answer(component, ans: dict) -> str:
 
 
 def confirm_card(intent_id: UUID, role_scope: str, summary: list[dict], ttl: timedelta,
-                 journey: Journey | None = None) -> CardEnvelope:
-    """summary: [{"label":..., "value":..., "shared": bool}]. Metinler cekirdekten (Anayasa 5.3)."""
+                 journey: Journey | None = None, *, solo: bool = False) -> CardEnvelope:
+    """summary: [{"label":..., "value":..., "shared": bool}]. Metinler cekirdekten (Anayasa 5.3).
+    solo: karsi tarafi olmayan is (belge, 061): hicbir bilgi kimseye gitmez, "paylasilir" isareti yok."""
     j = journey or journey_for(None)
+    if solo:
+        summary = [{**x, "shared": False} for x in summary]
     comps: list[dict] = []
     if j.note:
         comps.append({"type": "info", "id": "note", "label": "Bilgi", "text": j.note})
@@ -77,7 +80,8 @@ def confirm_card(intent_id: UUID, role_scope: str, summary: list[dict], ttl: tim
     return _env(
         intent_id, "requester", role_scope, ttl,
         title="Özet: doğru mu?",
-        subtitle="Yalnızca 'paylaşılır' işaretli bilgiler karşı tarafa gider.",
+        subtitle="Bu bilgiler yalnız sende kalır; kimseye gönderilmez." if solo
+        else "Yalnızca 'paylaşılır' işaretli bilgiler karşı tarafa gider.",
         components=comps,
         actions=[
             {"id": "confirm", "kind": "confirm", "label": "Onayla"},

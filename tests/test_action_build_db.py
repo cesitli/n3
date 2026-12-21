@@ -67,6 +67,9 @@ async def test_unknown_action_is_built_and_closes_with_a_document(client):  # no
         assert [q["id"] for q in prov.calls[-1]["adimlar"]["fatura_kesmek"]] == ["alici", "kdv", "tutar"]
         confirm = r.json()["card"]
         assert confirm["title"] == "Özet: doğru mu?"
+        # belge akisinda kimseye bir sey gitmez: "paylasilir" isareti yok
+        assert confirm["subtitle"].startswith("Bu bilgiler yalnız sende kalır")
+        assert not any(f["shared"] for f in confirm["components"][-1]["summary_fields"])
         text = json.dumps(confirm, ensure_ascii=False)
         assert "hazırlayalım" in text and "teklif" not in text.lower().replace("teklif istenmez", "")
         r = await cl.post("/v1/cards/answer", json={"card_id": confirm["card_id"], "action": "confirm",
@@ -103,5 +106,22 @@ async def test_risky_quote_action_waits_for_admin(client):  # noqa: F811
             st = c.execute("""SELECT status FROM core.nodes WHERE owner_id IS NULL AND kind = 'action'
                                AND name = 'borc_tahsil_ettirmek'""").fetchone()
         assert st == ("proposed",)
+    finally:
+        llm.set_provider(None)
+
+
+async def test_refused_proposal_keeps_the_models_question(client):  # noqa: F811
+    """Eksik oneri (sorusuz) islem kurmaz; modelin sorusu kalir, neden kayda yazilir."""
+    from app.llm import client as llm
+
+    llm.set_provider(Scripted({"label": "Fatura", "akis": "record", "sorular": [], "risk": "normal"}))
+    try:
+        cl = await _guest(client)
+        r = (await cl.post("/v1/chat", json={"message": "fatura"})).json()
+        assert r["card"]["provenance"]["source"] == "model" and "bağlayamadım" not in r["reply"]
+        with psycopg.connect(ADMIN) as c:
+            ev = c.execute("""SELECT payload ->> 'reason' FROM core.events WHERE intent_id = %s
+                               AND kind = 'action_need_refused'""", (r["intent_id"],)).fetchone()
+        assert ev == ("soru yok",)
     finally:
         llm.set_provider(None)

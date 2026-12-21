@@ -450,8 +450,13 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
                                      sensitive=bool(c.get("sensitive_flag")))
         turn.out.kind = got.key or "unclear"
         if got.key is None:
-            turn.draft = None   # modelin karti yeni islemin sorusuydu; yol secimi cekirdek kartiyla
-            turn.out.reply = NEW_ACTION_WAIT_REPLY if got.waiting else UNROUTED_REPLY
+            await conn.execute(
+                """INSERT INTO core.events (owner_id, intent_id, actor_kind, channel, direction, kind, payload)
+                   VALUES (%s,%s,'system','app','internal','action_need_refused',%s)""",
+                (owner_id, intent_id, Jsonb({"reason": got.reason, "status": got.status})))
+            if got.waiting:   # oneri kaydedildi, yonetici onayi bekleniyor: yol secimi cekirdek kartiyla
+                turn.draft, turn.out.reply = None, NEW_ACTION_WAIT_REPLY
+            # Degilse modelin karti (cogu zaman "ne yapmak istiyorsun?") kalir: is netlesince model yeniden onerir
         else:
             c["new_action"] = {"key": got.key, "status": got.status}
     if kind == NEW_ACTION:
@@ -519,7 +524,7 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
     elif go_confirm:
         j = journey_for(kind)
         c["route"] = kind if actions.is_proposed(kind) else j.key   # onerilen islem: akisi islemin kendisinden
-        card = core_cards.confirm_card(intent_id, "personal", _summary(answers), ttl, j)
+        card = core_cards.confirm_card(intent_id, "personal", _summary(answers), ttl, j, solo=actions.is_record(kind))
         phase, state = "confirm", "awaiting_user"
         if turn is None or not turn.out.ready:
             reply = DONE_REPLY
@@ -595,7 +600,10 @@ def _local_place(draft: ModelCardDraft, kind: str, remembered: list[str]) -> Mod
 
 
 def _summary(answers: list[dict]) -> list[dict]:
-    return [{"id": a["id"], "label": a["label"], "value": a["value"], "shared": a["shared"]} for a in answers]
+    """Ozet satirlari. Isin yolunu belirleyen cevap ("ne yapmak istiyorsun: Fatura kesmek") baska cevap varsa
+    yazilmaz: is zaten o yolda, baslik onu soyler."""
+    rest = [a for a in answers if not a.get("decides")] or answers
+    return [{"id": a["id"], "label": a["label"], "value": a["value"], "shared": a["shared"]} for a in rest]
 
 
 # ---------------------------------------------------------------------------

@@ -5,7 +5,7 @@ from app import actions, modules
 # Tek tur = tek model cagrisi (Anayasa 9.2: once ucuz yol). Model hem kisa dogal yaniti
 # hem de bir sonraki kucuk soru kartini onerir; ozet/onay/kisi secimi kartlarini cekirdek kurar.
 # Talep yollari islem sozlugunden (031) gelir; sozluk tohumdan farkliysa surume izi eklenir: converse_version().
-CONVERSE_VERSION = "converse/v23"
+CONVERSE_VERSION = "converse/v24"
 _CONVERSE_TEMPLATE = """Sen cesitliilanlar.com'un sohbet asistanisin. Turkce, sicak, kisa ve dogal konusursun.
 Kullanici yazmaz, secer: sen her turda kisa bir yanit ve EN COK 2 soruluk kucuk bir kart onerirsin.
 Kullaniciya once kisa bir cumleyle karsilik ver (anladigini goster), sonra en onemli eksik bilgiyi sor.
@@ -93,6 +93,10 @@ Kurallar:
   risk: para hareketi ya da odeme -> money; sozlesme, resmi belge, hukuki sonuc -> legal; saglik -> health;
   digerleri normal. new_action'da card ZORUNLUDUR: sorular'in ilk 1-2'sini AYNI id ile sor (somut secenekli
   single_select ya da range; serbest metin yalniz ad, aciklama gibi gercekten acik bilgide).
+  new_action YALNIZ eylem belliyken: yalniz konu varsa ("fatura", "aidat") ve ne yapilacagi belli degilse
+  (kesmek mi, odemek mi, gormek mi?) unclear de ve once bunu sor; kullanici secince new_action'i o zaman kur.
+  Sorular toplaninca ready = true ve card = null; kendi ozet ya da onay kartini YAPMA ("Belgeyi onayliyorum"
+  gibi secenekler sunma): ozeti ve onayi cekirdek gosterir.
   niyet daha once new_action ile kurulmus bir islemse (adimlar'da o niyetin sorulari var) kind = niyet'i AYNEN
   yaz ve kalan sorulari sor; yeni_islem'i tekrar doldurma. Emin degilsen unclear.
 - hatirlananlar: kullanicinin daha once onayladigi bilgilerdir. Ise uyuyorsa TEKRAR SORMA; facts'e yaz ve

@@ -122,6 +122,7 @@ async def answer_card(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID 
                     "free_text": c.type == "text" or a["state"] == "other",
                     "raw": a["value"],
                     "type": c.type,
+                    **({"decides": True} if getattr(c, "decides", False) else {}),
                 }
         constraints["answers"] = list(merged.values())
         intent = {**intent, "constraints": constraints}

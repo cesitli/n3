@@ -49,7 +49,9 @@ def poll_url(token: str) -> str:
 
 def lines_of(constraints: dict) -> list[str]:
     """Plan ozeti: kullanicinin cevaplari ("Kimlerle: İş arkadaşları"). Metni kullanici gorur ve kendisi paylasir."""
-    return [f"{str(a['label']).rstrip('?').strip()}: {a['value']}"[:200] for a in constraints.get("answers", [])
+    ans = constraints.get("answers", [])
+    rest = [a for a in ans if not a.get("decides")] or ans   # yolu belirleyen cevap baslikta zaten var
+    return [f"{str(a['label']).rstrip('?').strip()}: {a['value']}"[:200] for a in rest
             if a.get("value") not in _SKIP][:8]
 
 
