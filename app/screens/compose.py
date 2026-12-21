@@ -91,6 +91,10 @@ def tools_of(p: dict) -> list[dict]:
         "promos": ("Kampanyalar", "/kampanyalar",
                    f"{p['promos']['live']} kampanya yayında" if (p.get("promos") or {}).get("live") else "Yayında kampanya yok",
                    "Sayfandaki fiyatlara süreli indirim; kaç sipariş getirdiğini gör") if p.get("promos") else None,
+        "sponsor": ("Öne çıkar", "/one-cikar",
+                    f"{p['sponsor']['live']} sponsorlu yer yayında" if (p.get("sponsor") or {}).get("live")
+                    else "Sponsorlu yer yok",
+                    "Kaydın, işine uyan kişilere “Sponsorlu” etiketiyle görünür; gün başına kredi") if p.get("sponsor") else None,
         "cashbook": ("Gelir-gider defteri", "/gelir-gider",
                      f"{p['cashbook']['month_label']}: net {p['cashbook']['net']}",
                      f"Gelir {p['cashbook']['income']} · gider {p['cashbook']['expense']}") if p.get("cashbook") else None,
@@ -102,6 +106,7 @@ def tools_of(p: dict) -> list[dict]:
         "stock": len((p.get("stock") or {}).get("low_items") or []) if (p.get("stock") or {}).get("low") else 0,
         "cashbook": (p.get("cashbook") or {}).get("pending", 0),
         "promos": (p.get("promos") or {}).get("ending", 0),
+        "sponsor": (p.get("sponsor") or {}).get("ending", 0),
     }
     return [{"id": k, "title": t, "href": h, "label": lb, "sub": sb, "badge": int(badge.get(k) or 0)}
             for k, v in tools.items() if v for (t, h, lb, sb) in (v,)]

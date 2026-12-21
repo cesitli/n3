@@ -195,6 +195,7 @@ Disallow: /panelim
 Disallow: /musteriler
 Disallow: /stok
 Disallow: /kampanyalar
+Disallow: /one-cikar
 Disallow: /gelir-gider
 Disallow: /is-emirleri
 Disallow: /ie/
@@ -232,6 +233,12 @@ async def stock_page() -> HTMLResponse:
 @router.get("/kampanyalar", include_in_schema=False)
 async def promos_page() -> HTMLResponse:
     """Kampanyalar (yalniz sahibi gorur; veri JSON ile gelir)."""
+    return page("index.html", NO_STORE_PAGE, meta={})
+
+
+@router.get("/one-cikar", include_in_schema=False)
+async def sponsor_page() -> HTMLResponse:
+    """Sponsorlu yer (yalniz sahibi gorur; veri JSON ile gelir)."""
     return page("index.html", NO_STORE_PAGE, meta={})
 
 

@@ -35,6 +35,7 @@ from app import documents
 from app import legal
 from app import packages as pkgs
 from app import results
+from app import sponsor
 from app.orgs import agent as org_agent
 from app.orgs import agent_page as org_agent_page
 from app import rooms
@@ -522,7 +523,7 @@ async def jobs(me: Me, archived: bool = False) -> dict:
 
 @router.get("/v1/home/suggestions")
 async def home_suggestions(me: Me) -> dict:
-    """Ana ekran: suren islere uyan yayindaki kayitlar (kampanyasi olan isaretli). Sponsorlu yer henuz yok."""
+    """Ana ekran: suren islere uyan yayindaki kayitlar (kampanyasi olan isaretli; en cok bir "Sponsorlu", 066)."""
     from app.agent import suggest
 
     async with owner_tx(me.owner_id) as conn:
@@ -1918,6 +1919,36 @@ async def membership_leave_decide(member_id: UUID, leave_id: UUID, body: DecideI
 
 
 # --- Stok ve tedarik (020) ---------------------------------------------------
+@router.get("/v1/sponsored")
+async def sponsored_view(me: Me) -> dict:
+    """Sahip: sponsorlu yer gun fiyati (aciksa), yayindaki kayitlari, kredisi, sponsorluklari ve sayilari (066)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await sponsor.overview(conn, me.owner_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/sponsored")
+async def sponsored_buy(body: sponsor.BuyIn, me: Me) -> dict:
+    """Gun satin al (onayli harcama; gun fiyati ekranda gosterilenle ayni olmali, degistiyse 409)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await sponsor.buy(conn, me.owner_id, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/sponsored/{sponsorship_id}/click")
+async def sponsored_click(sponsorship_id: UUID, me: Me) -> dict:
+    """Sponsorlu oneriye tiklama sayilir (kisiye baglanmaz); kaydin adresi doner."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await sponsor.click(conn, sponsorship_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
 @router.get("/v1/promos")
 async def promos_view(me: Me) -> dict:
     """Sahip: kampanyalar (getirisiyle), fiyatli sayfalar ve kalemleri (063)."""

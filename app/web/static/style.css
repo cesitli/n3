@@ -1245,6 +1245,16 @@ body.has-jobs #home .starters .examples.generic { display: none; }
 .hs-t { font-size: 14.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hs-promo { font-size: 12.5px; font-weight: 600; color: var(--ok, #1F7A4D); }
 .hs-for { font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hs-card.sponsored { background: var(--bg); border-style: dashed; }
+.hs-adrow { display: flex; align-items: center; gap: 8px; }
+.hs-ad { font-size: 11px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--muted);
+  border: 1px solid var(--line2); border-radius: 6px; padding: 1px 6px; }
+.hs-why { border: 0; background: none; padding: 0; font: inherit; font-size: 12px; color: var(--muted); text-decoration: underline;
+  cursor: pointer; }
+.hs-link { color: var(--ink); text-decoration: none; }
+.hs-link:hover, .hs-link:focus-visible { text-decoration: underline; }
+.hs-whytext { margin: 4px 0 0; font-size: 12.5px; line-height: 1.45; color: var(--muted); }
+.hs-whytext[hidden] { display: none; }
 
 @media (max-width: 899px) {
   .topline { position: static; min-height: 0; padding: 8px 12px 0; background: none; }

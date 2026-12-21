@@ -338,6 +338,11 @@ async def _tool_parts(part: Callable[..., Awaitable[Any]], conn: AsyncConnection
 
     if pr := await part("promos", lambda: _quiet(promos.summary(conn, owner_id))):
         out["promos"] = pr
+    # Sponsorlu yer (066): yalniz yayinda kaydi olan hesapta
+    from app import sponsor
+
+    if sp := await part("sponsor", lambda: _quiet(sponsor.summary(conn, owner_id))):
+        out["sponsor"] = sp
     # Gelir-gider defteri (022): yalniz defterinde kayit ya da yazilmayi bekleyen isi olan isletmede
     from app import cashbook
 
