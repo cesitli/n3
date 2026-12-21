@@ -31,6 +31,7 @@ from app import (
     workspace,
 )
 from app import attribution
+from app.admin import psp as admin_psp
 from app.admin import settings as admin_settings
 from app import documents
 from app import legal
@@ -2807,7 +2808,7 @@ async def admin_overview(me: Me) -> dict:
         async with owner_tx(me.owner_id) as conn:
             out = await admin.overview(conn)
             out.update(await results.admin_section(conn, out["roles"]))   # 056: celiskiler, kampanyalar, huni
-            out["settings_waiting"] = await admin_settings.waiting(conn)   # 069: onayimi bekleyen fiyat/politika
+            out["settings_waiting"] = await admin_settings.waiting(conn)   # 069: onayimi bekleyen fiyat/politika/odeme ayari
             return out
     except FlowError as e:
         raise _flow_error(e) from e
@@ -2971,6 +2972,49 @@ async def admin_policy_decide(body: admin_settings.SettingDecideIn, me: Me) -> d
     try:
         async with owner_tx(me.owner_id) as conn:
             return await admin_settings.decide(conn, "credit_policy", "default", body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/admin/payments/propose")
+async def admin_payments_propose(body: admin_psp.PaymentProposeIn, me: Me) -> dict:
+    """Odeme kurulusu ayari onerisi (073): asil, yedek, acik/kapali, test modu, odeme sekilleri."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await admin_psp.propose(conn, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/admin/payments/decide")
+async def admin_payments_decide(body: admin_settings.SettingDecideIn, me: Me) -> dict:
+    """Bekleyen odeme ayari onerisini onayla ya da reddet; oneren kendi onerisine karar veremez."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await admin_psp.decide(conn, body.seen, body.accept, body.reason)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/admin/payments/{key}/close")
+async def admin_payments_close(key: Annotated[str, Path(pattern=r"^[a-z][a-z0-9_]{1,19}$")],
+                               body: admin_settings.CloseIn, me: Me) -> dict:
+    """Acik kurulusu hemen kapat (tek finans yoneticisi yeter); baslamis odemelerin sonucu ve iadesi surer."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await admin_psp.close(conn, key, body.reason)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/admin/payments/{key}/check")
+async def admin_payments_check(key: Annotated[str, Path(pattern=r"^[a-z][a-z0-9_]{1,19}$")], me: Me) -> dict:
+    """Kurulusun anahtarlarini sina (finance). Odeme ve siparis olusmaz; veritabani islemi disaridaki cagridan once biter."""
+    await ratelimit.check("admin_psp_check", str(me.owner_id), 10)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            await admin_psp.need_finance(conn)
+        return await admin_psp.check(key)
     except FlowError as e:
         raise _flow_error(e) from e
 

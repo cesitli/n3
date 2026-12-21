@@ -4,6 +4,7 @@ Yukleme -> deneme odeme kurulusu -> imzali bildirim (n3_pay rolu) -> kredi; tekr
 kalici onay; karta iade; baskasinin odemesi gorunmez. Fiyat ve politika burada n3_admin ile dogrudan acilir
 (uygulamada iki finans yoneticisi acar; o kural 055_credit_test.sql'de sinanir).
 """
+import json
 import re
 import secrets
 
@@ -201,3 +202,55 @@ async def test_steps_without_payment_provider(client, monkeypatch):
     assert v["payments"] == [] and v["available_kurus"] == 0 and v["statement"] == []
     with psycopg.connect(ADMIN) as c:
         assert c.execute("SELECT count(*) FROM core.payments WHERE psp = 'onizleme'").fetchone()[0] == 0
+
+
+async def test_approved_settings_open_methods(client, monkeypatch):
+    """Yonetim ekraninda onaylanan ayar (073) odeme adimini belirler; .env'deki N3_PSP=off onu kapatmaz."""
+    from app.config import get_settings
+    rules = {"primary": "paytr", "backup": None, "providers": {
+        "paytr": {"enabled": True, "test_mode": False, "methods": ["card", "eft"]}}}
+    row = "owner_id IS NULL AND kind = 'payment_policy' AND name = 'default'"
+
+    def put(status, attrs):
+        with psycopg.connect(ADMIN, autocommit=True) as c:
+            c.execute("SET ROLE n3_admin")
+            c.execute(f"UPDATE core.nodes SET status = %s, attributes = %s::jsonb WHERE {row}", (status, json.dumps(attrs)))
+
+    with psycopg.connect(ADMIN) as c:
+        prev = c.execute(f"SELECT status, attributes FROM core.nodes WHERE {row}").fetchone()
+    if prev is None:
+        pytest.skip("073_payment_settings.sql yuklu degil")
+    monkeypatch.setenv("N3_PSP", "off")
+    for k in ("ID", "KEY", "SALT"):
+        monkeypatch.setenv("N3_PAYTR_MERCHANT_" + k, "deneme")
+    get_settings.cache_clear()
+    cl = client
+    await _verified(cl)
+    ask = {"amount_kurus": 25000, "billing": BILL, "phone": PH, "accept_terms": True}
+
+    async def methods():
+        return {m["id"]: m["ready"] for m in (await cl.post("/v1/credit/topup", json=ask)).json()["methods"]}
+    try:
+        put("active", {**prev[1], "rules": rules})
+        assert await methods() == {"card": True, "eft": True}
+        assert (await cl.get("/v1/credit")).json()["payment_ready"] is True
+        rules["providers"]["paytr"] |= {"test_mode": True, "methods": ["card"]}      # test modu: musteriye acilmaz
+        put("active", {**prev[1], "rules": rules})
+        assert await methods() == {"card": False}
+        rules["providers"]["paytr"]["enabled"] = False                                # ekrandan kapatildi
+        put("active", {**prev[1], "rules": rules})
+        assert await methods() == {}
+        assert (await cl.post("/v1/credit/topup", json={**ask, "method": "card"})).status_code == 409
+        # bildirim baglantisi (n3_payments) ayni ayari okur: canli moddaki kurulusun test bildirimi reddedilir
+        from app import credit
+        from app.payments import CallbackResult
+        rules["providers"]["paytr"] |= {"enabled": True, "test_mode": False}
+        put("active", {**prev[1], "rules": rules})
+        cb = CallbackResult(merchant_oid="N3YOKYOKYOK", ok=True, paid_kurus=1, psp_ref="x", test_mode=True)
+        with pytest.raises(credit.CallbackRejected):
+            await credit.settle("paytr", cb)
+        rules["providers"]["paytr"]["test_mode"] = True
+        put("active", {**prev[1], "rules": rules})
+        assert await credit.settle("paytr", cb) == "not_found"
+    finally:
+        put(*prev)

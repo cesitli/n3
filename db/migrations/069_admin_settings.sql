@@ -159,7 +159,7 @@ END $$;
 CREATE OR REPLACE FUNCTION core.admin_settings_waiting() RETURNS integer
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = core, extensions, pg_catalog AS $$
   SELECT CASE WHEN 'finance' = ANY (core.admin_me()) THEN
-    (SELECT count(*)::int FROM core.nodes WHERE owner_id IS NULL AND kind IN ('price', 'credit_policy')
+    (SELECT count(*)::int FROM core.nodes WHERE owner_id IS NULL AND kind IN ('price', 'credit_policy', 'payment_policy')
         AND attributes ? 'pending' AND (attributes #>> '{pending,by}')::uuid <> core.current_owner()) ELSE 0 END
 $$;
 
