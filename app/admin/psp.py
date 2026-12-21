@@ -4,21 +4,26 @@
   Acik kurulusu kapatmak tek kisiyle olur.
 - Gizli anahtarlar .env'de kalir. Ekrana degerleri hic gitmez; yalniz hangi ayarin tanimli ya da eksik oldugu.
 - Baglanti denemesi kurulusa olmayan bir siparisi sorar: para ve siparis olusmaz, yalniz anahtarlar sinanir.
+- Dogrudan havale (074): "transfer" bolumu sirketin banka hesabidir; ayni oneri ve onay kurali gecerlidir.
 - Odeme adimi ayari core.payment_settings() ile okur; onayli ayar yoksa .env (N3_PSP) gecerlidir.
 """
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 import logging
+import re
 from typing import Annotated
 
 import httpx
 from psycopg import AsyncConnection
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app import payments
 from app.admin import _q, _Reason, roles as my_roles
 from app.agent.flow import FlowError
+from app.cards.schema import _check_text
 from app.config import get_settings
 
 log = logging.getLogger("n3.admin.psp")
@@ -35,11 +40,36 @@ class ProviderIn(BaseModel):
     methods: Annotated[list[Key], Field(max_length=10)]
 
 
+class TransferIn(BaseModel):
+    """Sirketin havale hesabi. qr: hesabin bankasinin verdigi karekodun goruntusu (tarayicida kucuk PNG'ye cevrilir)."""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    enabled: Annotated[bool, Field(strict=True)]
+    iban: Annotated[str, Field(max_length=60)]
+    holder: Annotated[str, Field(max_length=140)]
+    bank: Annotated[str, Field(max_length=80)]
+    wait_days: Annotated[int, Field(strict=True)]
+    qr: Annotated[str | None, Field(max_length=90_000)] = None
+
+    @field_validator("iban")
+    @classmethod
+    def _iban(cls, v: str) -> str:
+        return re.sub(r"[\s.\-]", "", v).upper()
+
+    @field_validator("holder", "bank")
+    @classmethod
+    def _txt(cls, v: str) -> str:
+        v = " ".join(v.split())
+        if v:
+            _check_text(v)
+        return v
+
+
 class PaymentRules(BaseModel):
     model_config = ConfigDict(extra="forbid")
     primary: Key
     backup: Key | None
     providers: Annotated[dict[Key, ProviderIn], Field(min_length=1, max_length=20)]
+    transfer: TransferIn | None = None
 
 
 class PaymentProposeIn(_Reason):
@@ -104,6 +134,11 @@ def _state(key: str, rules: dict, bad: list[str]) -> dict:
     return {"level": "ok", "label": "Açık" if role == "primary" else "Yedekte hazır"}
 
 
+def iban_ok(iban: str) -> bool:
+    """TR IBAN bicimi ve saglamasi (ISO 13616)."""
+    return bool(re.fullmatch(r"TR[0-9]{24}", iban)) and int(iban[4:] + "2927" + iban[2:4]) % 97 == 1
+
+
 def rows(rules: dict, cat: dict, base: dict | None = None) -> list[dict]:
     """Kuralin okunur satirlari; base verilirse degisen satirda eski deger de gelir."""
     name = lambda k: cat["providers"].get(k, {}).get("label", k) if k else "yok"      # noqa: E731
@@ -114,17 +149,29 @@ def rows(rules: dict, cat: dict, base: dict | None = None) -> list[dict]:
             p = r["providers"].get(k)
             out[name(k)] = "kapalı" if not p or not p["enabled"] else " · ".join(
                 ["açık", "test modu" if p["test_mode"] else "canlı", *(cat["methods"].get(m, {}).get("label", m) for m in p["methods"])])
+        if t := r.get("transfer"):
+            from app.credit.transfer import iban_text
+            out |= {"Doğrudan havale": "açık" if t["enabled"] else "kapalı", "Alıcı": t["holder"], "IBAN": iban_text(t["iban"]), "Banka": t["bank"],
+                    "Havale bekleme süresi": f"{t['wait_days']} gün",
+                    "Banka karekodu": "var" if t.get("qr") else "yok"}
         return out
 
     now, old = one(rules), one(base) if base else {}
-    return [{"label": k, "value": v, **({"before": old[k]} if base and old.get(k) != v else {})} for k, v in now.items()]
+    if base and (rules.get("transfer") or {}).get("qr") and (base.get("transfer") or {}).get("qr") not in (None, rules["transfer"]["qr"]):
+        now["Banka karekodu"] = "değişti"
+    return [{"label": k, "value": v, **({"before": old.get(k, "yok")} if base and old.get(k) != v else {})} for k, v in now.items()]
 
 
 def warnings(rules: dict, cat: dict) -> list[str]:
     """Onerene ve onaylayana gosterilen uyarilar (kural gecerlidir ama sonucu bilinmeli)."""
     on = {k: p for k, p in rules["providers"].items() if p["enabled"]}
     label = {k: v["label"] for k, v in cat["providers"].items()}
-    out = [] if on else ["Bütün kuruluşlar kapalı: kimse kredi yükleyemez."]
+    transfer = bool((rules.get("transfer") or {}).get("enabled"))
+    out = [] if on or transfer else ["Bütün kuruluşlar ve havale kapalı: kimse kredi yükleyemez."]
+    if transfer:
+        out.append("Havaleler bu hesaba gelir. IBAN'ın ve alıcı adının şirketin banka hesabıyla aynı olduğunu bankadan denetle.")
+        if not any("card" in p["methods"] for p in on.values()):
+            out.append("Hiçbir kuruluşta kart açık değil: müşteriye yalnız havale görünür.")
     if on and (note := server_note()):
         out.append(note)
     for k, p in on.items():
@@ -156,9 +203,36 @@ async def view(conn: AsyncConnection) -> dict | None:
     pend = s["pending"]
     return {"active": s["active"], "version": s["version"], "fake": (cfg.psp or "").lower() == "fake", "rules": rules,
             "rows": rows(rules, cat), "providers": providers, "note": server_note(),
+            "transfer": await _transfer(conn, rules),
             "pending": pend and {"seen": pend["at"], "at": pend["at"], "by": pend.get("by_name") or "Adı yazılmamış yönetici",
                                  "mine": bool(pend["mine"]), "reason": pend.get("reason"), "rules": pend["rules"],
                                  "rows": rows(pend["rules"], cat, rules), "warnings": warnings(pend["rules"], cat)}}
+
+
+async def _transfer(conn: AsyncConnection, rules: dict) -> dict | None:
+    """Dogrudan havale bolumu: bekleyen havaleler ve iadeler, form icin onerilen alici adi. 074 kurulmamissa None."""
+    if not (await _q(conn, "SELECT to_regprocedure('core.admin_transfers()') IS NOT NULL AS ok"))[0]["ok"]:
+        return None
+    from app.credit.transfer import waiting
+    from app.legal import company
+    return {"open": bool((rules.get("transfer") or {}).get("enabled")), "holder": company().get("unvan") or "", **await waiting(conn)}
+
+
+def _check_transfer(t: TransferIn) -> None:
+    if not iban_ok(t.iban):
+        raise FlowError("IBAN hatalı: TR ile başlayan 26 haneyi bankadaki gibi yaz.", 422)
+    if len(t.holder) < 2 or len(t.bank) < 2:
+        raise FlowError("Alıcı adını (şirket unvanı) ve banka adını yaz.", 422)
+    if not 1 <= t.wait_days <= 14:
+        raise FlowError("Havale bekleme süresi 1 ile 14 gün arasında olmalı.", 422)
+    if t.qr is not None:
+        head, _, data = t.qr.partition(",")
+        try:
+            ok = head == "data:image/png;base64" and base64.b64decode(data, validate=True).startswith(b"\x89PNG\r\n\x1a\n")
+        except (binascii.Error, ValueError):
+            ok = False
+        if not ok:
+            raise FlowError("Karekod görüntüsü okunamadı; PNG ya da JPG bir görsel seç.", 422)
 
 
 def check_rules(r: PaymentRules) -> dict:
@@ -174,7 +248,12 @@ def check_rules(r: PaymentRules) -> dict:
             raise FlowError("Açık kuruluşta en az bir ödeme şekli seç.", 422)
         if set(p.methods) - set(supported(k)):
             raise FlowError("Seçtiğin ödeme şekli bu kuruluşta henüz çalışmıyor.", 422)
-    return r.model_dump()
+    if r.transfer:
+        _check_transfer(r.transfer)
+    out = r.model_dump()
+    if r.transfer is None:
+        del out["transfer"]
+    return out
 
 
 async def propose(conn: AsyncConnection, body: PaymentProposeIn) -> dict:

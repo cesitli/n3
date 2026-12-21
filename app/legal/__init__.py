@@ -47,7 +47,7 @@ PAGES: dict[str, dict] = {
     "on-bilgilendirme-formu": {"title": "Ön bilgilendirme formu", "short": "Ön bilgilendirme formu",
                                "description": "Hizmet kredisi satın almadan önce bilmeniz gerekenler."},
     "teslimat-iade-ve-iptal": {"title": "Teslimat, iade ve iptal koşulları", "short": "Teslimat, iade ve iptal",
-                               "description": "Kredi anında tanımlanır. Kullanılmayan kredinin karta iadesi ve iptal koşulları."},
+                               "description": "Kredi anında tanımlanır. Kullanılmayan kredinin iadesi ve iptal koşulları."},
     "gizlilik-ve-kvkk": {"title": "Gizlilik politikası ve KVKK aydınlatma metni", "short": "Gizlilik ve KVKK",
                          "description": "Kişisel verilerin hangi amaçla işlendiği, kimlere aktarıldığı, saklama süreleri ve haklarınız."},
 }
@@ -265,7 +265,7 @@ def prices_page(o: dict) -> str:
             net, vat = vat_split(k, rate)
             perks = ["Ödeme onayıyla anında tanımlanır", "e-Arşiv / e-Fatura e-postanıza"]
             if days:
-                perks.append(f"Kullanılmayan kısmı {days} gün içinde karta iade")
+                perks.append(f"Kullanılmayan kısmı {days} gün içinde iade")
             perks.append("Süresiz geçerli" if not t.get("lot_valid_days") else f"{int(t['lot_valid_days'])} gün geçerli")
             buy = (f'<a class="btn primary buy" href="/kredim?paket={k}" rel="nofollow">Satın al</a>' if o["policy_open"]
                    else '<span class="btn buy off" aria-disabled="true">Satış kısa süre içinde açılacak</span>')
@@ -294,7 +294,7 @@ def prices_page(o: dict) -> str:
             "<ul><li>Kredi yalnız bu platformun kendi hizmetlerinde kullanılır; nakde çevrilmez, başka bir hesaba "
             "aktarılmaz, esnafa ya da başka bir kişiye ödeme için kullanılamaz.</li>"
             + (f"<li>Hiç kullanılmamış kredinin kalanını yüklemeden sonraki {days} gün içinde, gerekçe göstermeden "
-               "aynı karta iade alabilirsiniz.</li>" if days else "")
+               "ödediğiniz karta (havaleyle ödediyseniz gönderdiğiniz hesaba) iade alabilirsiniz.</li>" if days else "")
             + "<li>Sonuca bağlı ücretlerde (ör. eşleşme) kredi önce ayrılır; sonuç doğrulanmazsa geri döner.</li>"
             "<li>Ayrıntılar: <a href=\"/teslimat-iade-ve-iptal\">Teslimat, iade ve iptal</a> · "
             "<a href=\"/mesafeli-satis-sozlesmesi\">Mesafeli satış sözleşmesi</a> · "

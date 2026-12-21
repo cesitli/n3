@@ -40,10 +40,11 @@ TZ = timezone(timedelta(hours=3))
 
 KIND_LABELS = {
     "topup": "Yükleme", "hold": "Ayrıldı", "release": "Ayrılan geri döndü", "spend": "Harcandı",
-    "refund": "Krediye iade", "card_refund": "Karta iade", "expire": "Süresi doldu", "adjust": "Düzeltme",
+    "refund": "Krediye iade", "card_refund": "Ödeme iadesi", "expire": "Süresi doldu", "adjust": "Düzeltme",
 }
 PAYMENT_LABELS = {"created": "Ödeme bekleniyor", "succeeded": "Ödendi", "failed": "Ödenmedi",
                   "expired": "Süresi geçti", "review": "İnceleniyor"}
+TRANSFER_LABELS = {"created": "Havale bekleniyor", "failed": "Havale hesaba geçmedi"}      # psp = havale (074)
 INVOICE_LABELS = {"none": "", "pending": "Fatura hazırlanıyor", "issued": "Fatura kesildi", "failed": "Fatura bekliyor"}
 
 # Cekirdegin hata kodlari (055 basligi) -> kullaniciya gosterilen cumle ve HTTP durumu.
@@ -139,6 +140,19 @@ def rule_text(rule: dict | None) -> str:
     return ""
 
 
+def _waiting(p: dict) -> bool:
+    return p["status"] == "created" and p["expires_at"] > datetime.now(timezone.utc)
+
+
+def _status_label(p: dict) -> str:
+    if p["psp"] == "havale":
+        if p["status"] == "created" and not _waiting(p):       # sure doldu ya da vazgecildi; isci sonra kapatir
+            return PAYMENT_LABELS["expired"]
+        if p["status"] in TRANSFER_LABELS:
+            return TRANSFER_LABELS[p["status"]]
+    return PAYMENT_LABELS.get(p["status"], p["status"])
+
+
 async def overview(conn: AsyncConnection) -> dict:
     """Kredim ekrani: bakiye, partiler (iade suresi, fatura), acik blokajlar, son hareketler, odemeler,
     tanitim yetkileri ve aktif fiyatlar."""
@@ -148,8 +162,10 @@ async def overview(conn: AsyncConnection) -> dict:
     mandates = await _rows(conn, "SELECT * FROM core.credit_mandates()")
     stmt = await statement(conn, None, 30, labels)
     pays = await _rows(conn, """SELECT id, merchant_oid, amount_kurus, purpose, status, invoice_status, invoice_no,
-                                       refunded_kurus, created_at, settled_at
+                                       refunded_kurus, created_at, settled_at, psp, expires_at
                                   FROM core.payments ORDER BY created_at DESC LIMIT 10""")
+    by_transfer = {r["lot_id"] for r in await _rows(conn, """SELECT lot_id FROM core.payments
+                                                              WHERE psp = 'havale' AND lot_id IS NOT NULL""")}
     now = datetime.now(timezone.utc)
     lots = []
     for x in b["lots"]:
@@ -158,6 +174,7 @@ async def overview(conn: AsyncConnection) -> dict:
                      "topup": tl(x["topup_kurus"]), "on": _when(x["created_at"]), "expires": _when(x.get("expires_at")),
                      "refundable": bool(until and until > now and x["remaining_kurus"] > 0),
                      "refundable_until": _when(until),
+                     "transfer": UUID(str(x["lot_id"])) in by_transfer,      # iade karta degil, gonderen hesaba
                      "invoice": INVOICE_LABELS.get(x.get("invoice_status") or "none", ""),
                      "invoice_no": x.get("invoice_no")})
     holds = [{"op_id": h["op_id"], "label": labels.get(h["price_key"], h["price_key"]), "amount": tl(h["amount_kurus"]),
@@ -171,7 +188,9 @@ async def overview(conn: AsyncConnection) -> dict:
         "refund_days": b.get("refund_window_days") or 0, "terms_version": b.get("terms_version"),
         "lots": lots, "holds": holds, "statement": stmt,
         "payments": [{"id": p["id"], "amount": tl(p["amount_kurus"]), "status": p["status"],
-                      "status_label": PAYMENT_LABELS.get(p["status"], p["status"]),
+                      "status_label": _status_label(p),
+                      "transfer": p["merchant_oid"] if p["psp"] == "havale" and _waiting(p) else None,
+                      "by_transfer": p["psp"] == "havale",
                       "purpose": p["purpose"], "invoice": INVOICE_LABELS.get(p["invoice_status"], ""),
                       "invoice_no": p["invoice_no"],
                       "invoice_url": f"/v1/credit/payments/{p['merchant_oid']}/fatura" if p["invoice_status"] == "issued" else None,
@@ -293,6 +312,19 @@ class TopupIn(_In):
     accept_terms: Literal[True]          # on bilgilendirme + mesafeli satis + kredi kosullari okundu
     # Odeme sekli (app/payments/settings.py METHODS). Bos: yalniz ozet ve acik sekiller doner, odeme baslamaz.
     method: str | None = Field(default=None, pattern=r"^[a-z]{2,20}$")
+    # Dogrudan havalede gonderen hesabin sahibi (yonetici gelen parayi bununla ve kodla eslestirir). Bos: fatura adi.
+    payer: str | None = Field(default=None, min_length=2, max_length=140)
+
+    @field_validator("payer")
+    @classmethod
+    def _payer(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        v = " ".join(v.split())
+        _check_text(v)
+        if len(v) < 2:
+            raise ValueError("gonderen adi kisa")
+        return v
 
     @field_validator("phone")
     @classmethod
@@ -302,6 +334,8 @@ class TopupIn(_In):
 
 PENDING_MSG = ("Ödeme altyapısı onay sürecinde. Ödeme alınmadı, sipariş oluşmadı, kredi yüklenmedi; yazdığın fatura "
                "bilgileri de kaydedilmedi. Onay tamamlanınca bu adımdan ödeyebileceksin.")
+TRANSFER_PENDING_MSG = ("Havale / EFT henüz açılmadı: alıcı hesap tanımlanınca IBAN ve açıklama kodun burada görünecek. "
+                        "Sipariş oluşmadı, kredi yüklenmedi; şimdilik havale gönderme.")
 
 
 async def topup_preview(owner_id: UUID, body: TopupIn) -> dict:
@@ -335,7 +369,12 @@ async def topup_start(owner_id: UUID, body: TopupIn, user_ip: str) -> dict:
         raise FlowError("Bu ödeme şekli şu an açık değil. Başka bir şekil seç.", 409)
     pv = ps.provider(body.method)
     if pv is None:
-        return {**await topup_preview(owner_id, body), "message": PENDING_MSG}
+        x = await topup_preview(owner_id, body)
+        direct = next(m["direct"] for m in ps.methods() if m["id"] == body.method)
+        return {**x, "message": TRANSFER_PENDING_MSG if direct else PENDING_MSG}
+    if pv.name == "havale":
+        from app.credit import transfer
+        return await transfer.start(owner_id, body)
     ad = payments.adapter(pv.name, test_mode=pv.test_mode)
     oid = payments.new_merchant_oid()
     billing = body.billing.model_dump(exclude_none=True)
@@ -361,12 +400,15 @@ async def topup_start(owner_id: UUID, body: TopupIn, user_ip: str) -> dict:
 
 async def payment_status(conn: AsyncConnection, merchant_oid: str) -> dict:
     """Kullanici odeme sayfasindan donunce: durum yalniz bildirimden gelir; donus adresi hicbir sey yazmaz."""
-    r = await _one(conn, """SELECT status, amount_kurus, invoice_status FROM core.payments WHERE merchant_oid = %s""",
-                   (merchant_oid,))
+    r = await _one(conn, """SELECT status, amount_kurus, invoice_status, psp, expires_at FROM core.payments
+                             WHERE merchant_oid = %s""", (merchant_oid,))
     if not r:
         raise FlowError("Ödeme bulunamadı.", 404)
-    return {"status": r["status"], "status_label": PAYMENT_LABELS.get(r["status"], r["status"]),
-            "amount": tl(r["amount_kurus"])}
+    out = {"status": r["status"], "status_label": _status_label(r), "amount": tl(r["amount_kurus"])}
+    if r["psp"] == "havale" and _waiting(r):
+        from app.credit import transfer
+        out["transfer"] = await transfer.details(conn, merchant_oid)
+    return out
 
 
 async def invoice_link(conn: AsyncConnection, merchant_oid: str) -> str:
@@ -388,7 +430,8 @@ async def invoice_link(conn: AsyncConnection, merchant_oid: str) -> str:
 
 
 async def refund_request(conn: AsyncConnection, lot_id: UUID) -> dict:
-    """Kullanilmamis kredinin karta iadesi (cayma ve iade penceresi). Odeme kurulusuna istek isci isidir."""
+    """Kullanilmamis kredinin iadesi (cayma ve iade penceresi). Odeme kurulusuna istek isci isidir; havaleyle
+    yuklenende finans yoneticisi parayi gonderen hesaba geri yollar (074)."""
     r = await _one(conn, "SELECT core.card_refund_request(%s) AS op", (lot_id,))
     return {"op_id": r["op"]}
 

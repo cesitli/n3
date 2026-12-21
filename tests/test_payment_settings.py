@@ -89,6 +89,24 @@ def test_primary_then_backup(env):
     assert off.methods() == [] and not off.ready
 
 
+async def test_direct_transfer_needs_no_provider(env):
+    """Dogrudan havale (074): kurulus kapali ya da anahtarsizken de odenir; acikken kurulusun EFT'sinin yerine gecer."""
+    t = {"transfer": {"enabled": True, "iban": "TR330006100519786457841326"}}
+    env()
+    st = settings.from_json(_v({"enabled": False}, {"enabled": False}, **t))
+    assert _state(st) == {"eft": True} and st.ready and st.provider("eft").name == "havale" and st.methods()[0]["direct"]
+    env(**PAYTR)
+    st = settings.from_json(_v({"methods": ["card", "eft"]}, **t))
+    assert st.provider("card").name == "paytr" and st.provider("eft").name == "havale"
+    off = settings.from_json(_v({"methods": ["card", "eft"]}, transfer={"enabled": False}))
+    assert off.provider("eft").name == "paytr" and not off.methods()[1]["direct"]
+    env()                                        # hesap yok, kurulus hazir degil: kurulus formu degil havale onizlemesi
+    assert [(m["direct"], m["ready"]) for m in settings.from_env().methods()] == [(False, False), (True, False)]
+    env(PSP="fake", PSP_FAKE_SECRET="f" * 48)
+    st = await settings.load(Conn(True, _v(**t)))
+    assert st.provider("card").name == "fake" and st.provider("eft").name == "havale"
+
+
 def test_test_mode_only_for_admin(env):
     env(**PAYTR, **IYZI)
     t = _v({"test_mode": True}, {"enabled": False})

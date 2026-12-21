@@ -33,7 +33,7 @@ istediği an kaldırır) bu ücret sonuç doğrulandığında ayrıca sorulmadan
 <ol>
 <li>Fiyatlara KDV ({{kdv}}) dahildir; kargo ya da teslimat ücreti yoktur.</li>
 <li>Ödeme, lisanslı ödeme kuruluşları {{psp}} ödeme sayfasında kart ile tek çekim olarak ya da ödeme
-adımında sunuluyorsa havale/EFT ile yapılır. Kart bilgileri
+adımında sunuluyorsa havale/EFT ile (ödeme kuruluşu ya da doğrudan Satıcı'nın banka hesabı üzerinden) yapılır. Kart bilgileri
 Satıcı'ya ulaşmaz.</li>
 <li>Tek seferde en çok {{tek_yukleme}} yüklenebilir; hesaptaki kredi en çok {{en_cok_bakiye}} olabilir. Bu
 sınırlar dolandırıcılığa ve kötüye kullanıma karşı konmuştur.</li>
@@ -43,7 +43,8 @@ sınırlar dolandırıcılığa ve kötüye kullanıma karşı konmuştur.</li>
 <ol>
 <li>Fiziksel teslimat yoktur. Kredi, ödeme kuruluşunun ödemeyi onaylayan bildirimiyle anında Alıcı'nın hesabına
 tanımlanır. Ödeme sayfasından dönülmesi tek başına kredi tanımlamaz; tanımlama yalnız ödeme kuruluşunun doğrulanmış
-bildirimiyle yapılır.</li>
+bildirimiyle yapılır. Satıcı'nın banka hesabına doğrudan yapılan havale/EFT'de kredi, ödeme hesaba geçip siparişin
+açıklama koduyla eşleştirilince tanımlanır.</li>
 <li>Bildirim gecikirse Satıcı ödeme kuruluşuna sorar ve sonuca göre krediyi tanımlar. Ödenen tutar paketle
 tutmazsa ödeme incelemeye alınır; inceleme sonunda ya kredi tanımlanır ya da tutar Alıcı'nın kartına iade
 edilir.</li>
@@ -54,11 +55,11 @@ gönderilir.</li>
 <h2>Madde 6. Cayma hakkı ve iade</h2>
 <ol>
 <li>Alıcı, yüklemeden sonraki {{iade_gun}} gün içinde, gerekçe göstermeden ve cezai şart ödemeden, o yüklemeden
-kalan hiç kullanılmamış kredinin aynı karta iadesini isteyebilir (Kredim › Yüklemelerim › “Kalanı karta iade
-et”). Cayma bildirimi {{eposta}} adresine ya da Satıcı'nın adresine yazılı olarak da yapılabilir. Ayda en çok
+kalan hiç kullanılmamış kredinin ödediği karta (havaleyle ödediyse gönderdiği hesaba) iadesini isteyebilir (Kredim › Yüklemelerim › “Kalanı
+karta iade et” ya da “Kalanı hesabıma iade et”). Cayma bildirimi {{eposta}} adresine ya da Satıcı'nın adresine yazılı olarak da yapılabilir. Ayda en çok
 {{iade_ay}} iade isteği verilebilir.</li>
 <li>Satıcı, cayma bildiriminin kendisine ulaşmasından itibaren en geç 14 gün içinde iadeyi ödemenin yapıldığı
-ödeme aracına başlatır. Tutarın karta yansıma süresi bankaya göre değişir. İade edilen tutar kadar kredi
+ödeme aracına başlatır. Tutarın karta ya da hesaba yansıma süresi bankaya göre değişir. İade edilen tutar kadar kredi
 hesaptan düşülür.</li>
 <li>Kullanılan (bir hizmet için harcanan) kredi, Alıcı'nın onayıyla elektronik ortamda anında ifa edilen
 hizmettir; Mesafeli Sözleşmeler Yönetmeliği md. 15/1-ğ uyarınca harcanan kısım için cayma hakkı kullanılamaz.
