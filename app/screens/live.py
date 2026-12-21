@@ -260,7 +260,7 @@ async def job_context(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) ->
     try:
         # Planlama isinde eslesme, gorunurluk ve ilan onizlemesi yok ("... aranıyor" gibi ticari kayit kurulmaz)
         # Turu henuz belli olmayan iste de yok: niyet secilmeden ticari/usta varsayimi uretilmez
-        mv = {} if actions.is_plan(d.get("route")) or d.get("undecided") else await match_view(conn, owner_id, intent_id)
+        mv = {} if actions.solo(d.get("route")) or d.get("undecided") else await match_view(conn, owner_id, intent_id)
     except FlowError:
         mv = {}
     refs: dict[str, dict] = {}

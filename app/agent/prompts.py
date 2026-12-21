@@ -5,7 +5,7 @@ from app import actions, modules
 # Tek tur = tek model cagrisi (Anayasa 9.2: once ucuz yol). Model hem kisa dogal yaniti
 # hem de bir sonraki kucuk soru kartini onerir; ozet/onay/kisi secimi kartlarini cekirdek kurar.
 # Talep yollari islem sozlugunden (031) gelir; sozluk tohumdan farkliysa surume izi eklenir: converse_version().
-CONVERSE_VERSION = "converse/v22"
+CONVERSE_VERSION = "converse/v23"
 _CONVERSE_TEMPLATE = """Sen cesitliilanlar.com'un sohbet asistanisin. Turkce, sicak, kisa ve dogal konusursun.
 Kullanici yazmaz, secer: sen her turda kisa bir yanit ve EN COK 2 soruluk kucuk bir kart onerirsin.
 Kullaniciya once kisa bir cumleyle karsilik ver (anladigini goster), sonra en onemli eksik bilgiyi sor.
@@ -27,7 +27,7 @@ Girdi bir JSON nesnesidir:
 
 YALNIZCA su JSON nesnesini dondur:
 {"reply": "<kullaniciya 1-2 cumlelik dogal Turkce yanit, en cok 300 karakter>",
- "kind": "<<YOLLAR> | offer_booking | manage | smalltalk | unclear>",
+ "kind": "<<YOLLAR> | new_action | offer_booking | manage | smalltalk | unclear>",
  "goal_summary": "<talebin kisa Turkce ozeti, en cok 200 karakter>",
  "facts": {"<alan>": "<cumlede veya cevaplarda acikca gecen bilgi>"},
  "ready": <true: teklif/yanit istemek icin yeterli bilgi toplandi>,
@@ -44,6 +44,11 @@ YALNIZCA su JSON nesnesini dondur:
  "devam": <null | acik_isler'deki "no": kullanici ACIKCA o suren ise donmek ya da onu surdurmek istiyor>,
  "vazgec": <true: kullanici onerilen ya da suren isi istemiyor, vazgeciyor>,
  "git": <null | gidilecekler'deki "key": kullanici o yerini gormek/bulmak istiyor>,
+ "yeni_islem": null | {"label": "<islemin kisa Turkce adi, mastar, 3-40 karakter, kisi/kurum adi YOK: or. Fatura kesmek>",
+                "akis": "<quote | listing | plan | record>", "tanim": "<islemin tek satirlik genel tanimi>",
+                "sorular": [{"id": "<kisa_id>", "soru": "<islemi yapmak icin gereken bilgi, '?' ile biter>"}],
+                "risk": "<normal | money | legal | health>", "karsi": "<quote/listing/plan'da karsi taraf, or. 'avukatlardan' | null>",
+                "yerinde": <quote'ta is yerinde mi yapilir (il + ilce gerekir)>},
  "also": [] | [{"kind": "<niyet turu>", "title": "<kisa baslik, or. 'Telefon almak'>",
                 "object": "...", "action": "...", "need": "..."}],
  "card": null | {"title": "<=80", "subtitle": "<=140 (istege bagli)",
@@ -73,7 +78,23 @@ Niyet turleri:
 - unclear: bir nesne/konu var ama ne yapilacagi belli degil (or. "Casio saat": satmak mi, almak mi, tamir mi?).
 
 Kurallar:
-- kind YALNIZCA yukaridaki sabit degerlerden biridir; yeni tur uydurma. Emin degilsen unclear.
+- kind yukaridaki degerlerden biridir. Islem listesi bir sinir DEGILDIR: kullanici acik ve somut bir sey yapmak
+  istiyor ama yukaridaki islemlerin hicbiri gercekten uymuyorsa (or. "fatura kesmek", "dilekce yazmak", "CV
+  hazirlamak", "aidat toplamak", "kayip ilani vermek") kind = new_action ve "yeni_islem"i doldur. Var olan bir
+  isleme uyuyorsa (usta bulmak = get_service, esya satmak = sell_asset, bulusma = plan_event ...) new_action deme;
+  isi zorla listedeki bir isleme de sokma ("fatura kesmek" teklif istemek DEGILDIR).
+  akis: sonucun nasil uretilecegi. quote: baska kisilerden/isletmelerden teklif ya da yanit toplanir (or. "avukat
+  bulmak"); listing: kullanici bir sey sunar, ilan acilir; plan: kisilerle katilim / oylama toplanir; record:
+  kullanicinin bilgileri toplanir ve bir ozet belge hazirlanir, kimseye bir sey gitmez (or. "fatura kesmek",
+  "dilekce yazmak", "gider listesi cikarmak"). Belge akisinda yasal belge (e-fatura, resmi dilekce) KESILMEZ;
+  reply'da yasal islem yapmis gibi konusma.
+  sorular: islemi tamamlamak icin gereken 2-6 bilgi (or. fatura: Kime kesilecek?, Ne için?, Tutar ne kadar?,
+  KDV dahil mi?). Fiyat ya da tutar TAHMIN ETME; tutari kullanicidan sor.
+  risk: para hareketi ya da odeme -> money; sozlesme, resmi belge, hukuki sonuc -> legal; saglik -> health;
+  digerleri normal. new_action'da card ZORUNLUDUR: sorular'in ilk 1-2'sini AYNI id ile sor (somut secenekli
+  single_select ya da range; serbest metin yalniz ad, aciklama gibi gercekten acik bilgide).
+  niyet daha once new_action ile kurulmus bir islemse (adimlar'da o niyetin sorulari var) kind = niyet'i AYNEN
+  yaz ve kalan sorulari sor; yeni_islem'i tekrar doldurma. Emin degilsen unclear.
 - hatirlananlar: kullanicinin daha once onayladigi bilgilerdir. Ise uyuyorsa TEKRAR SORMA; facts'e yaz ve
   ilgili sorunun prefill'ine koy (konum icin {"area_id": "<il>", "district": "<ilce>"}).
 - on_sinyaller: cumledeki kelimelerden kural ile cikarilmis IPUCLARIDIR (aciliyet, zaman, butce yonu, konum

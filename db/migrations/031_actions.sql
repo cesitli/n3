@@ -10,7 +10,8 @@
 --     label        kullanıcıya görünen ad
 --     side         demand (arayan/alan) | supply (satan/sunan)
 --     entry        ["chat"] | ["page"] | ["chat","page"]  sohbetten mi, işletme sayfasından mı açılır
---     flow         sohbet akışı (entry chat ise zorunlu): quote | listing | plan | page_setup (plan: 032)
+--     flow         sohbet akışı (entry chat ise zorunlu): quote | listing | plan | record | page_setup
+--                  (plan: 032; record: 061, bilgiler toplanır, özet belge hazırlanır, iş kapanır)
 --     local, typed il + ilçe zorunlu mu; işe katalog türü bağlanır mı
 --     counterpart  karşı tarafın adı ("ustalardan"); plan cümlesinde kullanılır
 --     hint         modele giden tek satırlık tanım (flow quote/listing/plan ise zorunlu)
@@ -31,7 +32,9 @@
 --   - Para, hukuk ve sağlık (risk <> normal) her zaman katalog yöneticisinin onayıyla açılır.
 --   - Diğerleri kanıt eşiğiyle açılır: model yeni bir işlem önerir (core.action_propose), kayıt
 --     'proposed' + 'private' durur ve uygulama görmez; 5 farklı kullanıcı aynı işleme ihtiyaç duyunca
---     çekirdek açar. Önerilen işlem yalnız sohbetten açılır ve var olan bir akışı (quote | listing) kullanır.
+--     çekirdek açar. Önerilen işlem yalnız sohbetten açılır ve var olan bir akışı (quote | listing | plan |
+--     record) kullanır. Öneren kullanıcının kendi işi öneriyle hemen yürür (061, core.action_need); başkalarına
+--     açılması yine bu kurala bağlıdır.
 --   - Yönetici her işlemi açabilir ya da kapatabilir (core.admin_action_decide); her karar denetim izinde.
 --
 -- Sonuç bekçisi: bir iş, işleminin `outcomes` listesinde olmayan bir sonuçla kapatılamaz (tetikleyici).
@@ -77,9 +80,9 @@ BEGIN
     WHEN jsonb_typeof(v_entry) IS DISTINCT FROM 'array' OR jsonb_array_length(v_entry) NOT BETWEEN 1 AND 2
          OR EXISTS (SELECT 1 FROM jsonb_array_elements(v_entry) e WHERE e NOT IN ('"chat"', '"page"'))
          OR (SELECT count(DISTINCT e) FROM jsonb_array_elements(v_entry) e) <> jsonb_array_length(v_entry) THEN 'entry'
-    WHEN (v_entry ? 'chat') AND coalesce(v_flow, '') NOT IN ('quote', 'listing', 'plan', 'page_setup') THEN 'flow'
+    WHEN (v_entry ? 'chat') AND coalesce(v_flow, '') NOT IN ('quote', 'listing', 'plan', 'record', 'page_setup') THEN 'flow'
     WHEN NOT (v_entry ? 'chat') AND p_attrs ? 'flow' THEN 'flow (yalniz sohbetten acilan islemde)'
-    WHEN v_flow IN ('quote', 'listing', 'plan') AND length(btrim(coalesce(p_attrs ->> 'hint', ''))) NOT BETWEEN 3 AND 300 THEN 'hint'
+    WHEN v_flow IN ('quote', 'listing', 'plan', 'record') AND length(btrim(coalesce(p_attrs ->> 'hint', ''))) NOT BETWEEN 3 AND 300 THEN 'hint'
     -- hint modelin istemine girer: tek satir, yalniz harf, rakam ve sade noktalama (talimat sokulamasin diye dar)
     WHEN p_attrs ? 'hint' AND (jsonb_typeof(p_attrs -> 'hint') IS DISTINCT FROM 'string'
                               OR length(p_attrs ->> 'hint') > 300
@@ -198,8 +201,8 @@ BEGIN
   IF NOT FOUND THEN
     PERFORM core.action_check(p_key, p_attrs);
     PERFORM core.action_refs_check(p_key, p_attrs);
-    IF p_attrs -> 'entry' <> '["chat"]'::jsonb OR p_attrs ->> 'flow' NOT IN ('quote', 'listing') THEN
-      RAISE EXCEPTION 'islem: oneri yalniz sohbetten acilan quote/listing akisi olabilir' USING ERRCODE = '22023';
+    IF p_attrs -> 'entry' <> '["chat"]'::jsonb OR p_attrs ->> 'flow' NOT IN ('quote', 'listing', 'plan', 'record') THEN
+      RAISE EXCEPTION 'islem: oneri yalniz sohbetten acilan quote/listing/plan/record akisi olabilir' USING ERRCODE = '22023';
     END IF;
     SELECT count(*) INTO v_n FROM core.action_support WHERE owner_id = v_me AND created AND at > now() - interval '1 day';
     IF v_n >= 20 THEN
@@ -221,6 +224,29 @@ BEGIN
   END IF;
   RETURN 'proposed';
 END $$;
+
+-- 061: öneren kullanıcının işi öneriyle hemen yürür. Öneri kaydedilir (ya da desteklenir) ve işin kullanacağı
+-- kayıtlı tanım döner: aynı anahtarı daha önce başka biri önerdiyse onun tanımı (iki farklı tanım oluşmaz).
+CREATE OR REPLACE FUNCTION core.action_need(p_key text, p_attrs jsonb)
+RETURNS TABLE (status text, attributes jsonb)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = core, extensions, pg_catalog AS $$
+DECLARE
+  v_st text;
+BEGIN
+  v_st := core.action_propose(p_key, p_attrs);
+  RETURN QUERY SELECT v_st, n.attributes FROM core.nodes n
+                WHERE n.owner_id IS NULL AND n.kind = 'action' AND n.name = p_key;
+END $$;
+
+-- 061: uygulama belleği için önerilen (henüz açılmamış) işlemlerin tanımı. Destekleyenler dönmez. Bu tanımlar
+-- modelin istemine ve "Ne yapalım?" listesine girmez; yalnız işi zaten o işlemde olanlar kullanır.
+CREATE OR REPLACE FUNCTION core.action_proposals()
+RETURNS TABLE (name text, attributes jsonb)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = core, extensions, pg_catalog AS $$
+  SELECT n.name, n.attributes FROM core.nodes n
+   WHERE n.owner_id IS NULL AND n.kind = 'action' AND n.status = 'proposed'
+   ORDER BY n.created_at DESC LIMIT 500
+$$;
 
 -- Katalog yöneticisi: işlemler (önerilenler önce), destekleyen kullanıcı sayısıyla.
 CREATE OR REPLACE FUNCTION core.admin_actions()
@@ -289,11 +315,15 @@ CREATE TRIGGER intents_outcome_guard BEFORE UPDATE OF result ON core.intents
 REVOKE ALL ON FUNCTION core.action_check(text, jsonb) FROM PUBLIC;
 REVOKE ALL ON FUNCTION core.action_refs_check(text, jsonb) FROM PUBLIC;
 REVOKE ALL ON FUNCTION core.action_propose(text, jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION core.action_need(text, jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION core.action_proposals() FROM PUBLIC;
 REVOKE ALL ON FUNCTION core.admin_actions() FROM PUBLIC;
 REVOKE ALL ON FUNCTION core.admin_action_decide(text, text, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION core.intent_outcome_guard() FROM PUBLIC;
 REVOKE ALL ON core.action_support FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION core.action_propose(text, jsonb) TO n3_app;
+GRANT EXECUTE ON FUNCTION core.action_need(text, jsonb) TO n3_app;
+GRANT EXECUTE ON FUNCTION core.action_proposals() TO n3_app;
 GRANT EXECUTE ON FUNCTION core.admin_actions() TO n3_app;
 GRANT EXECUTE ON FUNCTION core.admin_action_decide(text, text, text) TO n3_app;
 GRANT EXECUTE ON FUNCTION core.intent_outcome_guard() TO n3_app, n3_worker;

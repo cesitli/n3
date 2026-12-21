@@ -3165,7 +3165,7 @@
     now.append(working());
     try {
       const r = await api("POST", "/v1/cards/answer", { card_id: card.card_id, answers, action: action.kind });
-      if (r.result && r.result.plan) { now.lastChild && now.lastChild.remove(); return planDone(r); }
+      if (r.result && (r.result.plan || r.result.doc)) { now.lastChild && now.lastChild.remove(); return planDone(r); }
       await refresh(r);
     } catch (e) {
       now.lastChild && now.lastChild.remove();
@@ -3220,20 +3220,23 @@
     return box;
   }
 
-  /* Plan onaylandı: iş sonuçla kapandı (teklif ya da ilan yok). Özet ortada; paylaşmayı kullanıcı kendisi yapar. */
+  /* Plan onaylandı ya da belge hazırlandı: iş sonuçla kapandı (teklif ya da ilan yok). Özet ortada; paylaşmayı
+     kullanıcı kendisi yapar. */
   function planDone(r) {
-    const p = r.result.plan;
+    const doc = !r.result.plan;
+    const p = r.result.plan || r.result.doc;
+    const done = r.result.label || (doc ? "Hazırlandı" : "Plan yapıldı");
     const text = p.share_text || p.title;
     const copy = el("button", { type: "button", class: "btn", text: "Metni kopyala", onclick: async () => {
       try { await navigator.clipboard.writeText(text); copy.textContent = "Kopyalandı"; } catch (_) { /* pano yok */ }
     } });
     $("add-form").hidden = true;
-    $("jb-live-t").textContent = r.result.label || "Plan yapıldı";
+    $("jb-live-t").textContent = done;
     $("jb-live").className = "jb-live live";
     $("now").replaceChildren(el("div", { class: "card approve" }, [
       el("h3", { text: p.title }),
       (p.lines || []).length ? el("ul", { class: "summary" }, p.lines.map((x) => el("li", { text: x }))) : null,
-      el("p", { class: "sub", text: r.reply || "Planın hazır." }),
+      el("p", { class: "sub", text: r.reply || (doc ? "Belgen hazır." : "Planın hazır.") }),
       el("div", { class: "actions" }, [
         el("a", { class: "btn wa primary", href: "https://wa.me/?text=" + encodeURIComponent(text), target: "_blank", rel: "noopener noreferrer", text: "WhatsApp'ta paylaş" }),
         copy,
@@ -3242,7 +3245,7 @@
     ].filter(Boolean)));
     // Plan kartı ve pano artık bekleyen adım göstermez: iş sonuçla kapandı
     document.querySelectorAll("#thread .plancard").forEach((x) => x.remove());
-    boardShow(r.result.label || "Plan yapıldı", r.result.label || "Plan yapıldı", [el("div", { class: "card" }, [
+    boardShow(done, done, [el("div", { class: "card" }, [
       el("h3", { text: p.title }), el("p", { class: "sub", text: "İş kapandı. Kimseden teklif istenmedi, ilan açılmadı." })])]);
     loadRail();
   }

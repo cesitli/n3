@@ -140,6 +140,8 @@ async def answer_card(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID 
             return AnswerResult(card=r.card, reply=r.reply or "Peki, neyi değiştirmek istersiniz?")
         if actions.is_plan(constraints.get("route") or intent["kind"]):
             return await _start_plan(conn, owner_id, intent, constraints)
+        if actions.is_record(constraints.get("route") or intent["kind"]):
+            return await _finish_record(conn, owner_id, intent, constraints)
         j = journey_for(constraints.get("route") or intent["kind"])
         nxt = core_cards.contact_pick_card(card.intent_id, card.role_scope, ttl, j)
         constraints["current_card_id"] = str(nxt.card_id)
@@ -151,6 +153,35 @@ async def answer_card(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID 
                                              "teklif veren olunca burada görürsün. İstersen rehberindeki tanıdıklarına da sorarız.")
 
     raise FlowError("bu aşamada kart cevabı beklenmiyor", 409)
+
+
+async def _finish_record(conn: AsyncConnection, owner_id: UUID, intent: dict, constraints: dict) -> AnswerResult:
+    """Belge akisi (061): onaylanan ozet belge olur ve is islemin ilk sonucuyla (or. 'Hazırlandı') kapanir.
+    Kimseye bir sey gonderilmez; paylasmayi kullanici yapar. Yasal belge kesilmez, yalniz bilgiler toplanir."""
+    from urllib.parse import quote
+
+    from app.agent import outcomes
+    from app.agent.jobs import job_title
+    from app.agent.plan import lines_of
+
+    route = constraints.get("route") or intent["kind"]
+    title = job_title(constraints, intent["goal_summary"])
+    lines = lines_of(constraints)
+    text = "\n".join([title, *lines])[:900]
+    constraints.pop("current_card_id", None)
+    await conn.execute("UPDATE core.intents SET constraints = %s WHERE id = %s", (Jsonb(constraints), intent["id"]))
+    key = actions.close_outcome(route)
+    result: dict | None = None
+    if key and await outcomes.available(conn):
+        try:
+            result = await outcomes.close_intent(conn, owner_id, intent["id"], key)
+        except outcomes.OutcomeError as e:
+            raise FlowError(str(e), e.status) from e
+    else:
+        await conn.execute("UPDATE core.intents SET phase = 'done', state = 'closed' WHERE id = %s", (intent["id"],))
+    doc = {"title": title, "lines": lines, "share_text": text, "wa": "https://wa.me/?text=" + quote(text)}
+    return AnswerResult(card=None, reply="Belgen hazır. Kopyalayıp ya da paylaşıp kullanabilirsin.",
+                        result={**(result or {"outcome": key, "label": "Hazırlandı"}), "doc": doc})
 
 
 async def _start_plan(conn: AsyncConnection, owner_id: UUID, intent: dict, constraints: dict) -> AnswerResult:
