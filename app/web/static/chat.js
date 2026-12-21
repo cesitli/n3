@@ -96,6 +96,7 @@
   /* ---------- Görünümler ---------- */
   function show(view) {
     $("home").hidden = view !== "home";
+    document.body.classList.toggle("on-home", view === "home");
     $("job").hidden = view !== "job";
     document.body.classList.toggle("panel-only", view === "panel");
     $("panel").hidden = view !== "panel";
@@ -513,33 +514,59 @@
     }).filter(Boolean), ...(arch ? [arch] : []));
   }
 
-  /* Ana ekran: vekilin akışı. Her iş bir satır; üstüne gelince ince durum kartı açılır. */
+  /* Ana ekranın üst şeridi: rol özeti ve süren işler tek satırda (yatay kayar). Önce seni bekleyenler;
+     üstüne gelince ince durum kartı açılır. Ortadaki alan yalnız sohbete kalır. */
   function paintHomeFeed() {
     const box = $("home-feed");
     if (!box) return;
     if (!railJobs.length) { box.replaceChildren(); document.body.classList.remove("has-jobs"); return; }
     document.body.classList.add("has-jobs");
-    // Sol şeritte rol seçiliyse akış yalnız o rolün işleridir
+    // Sol şeritte rol seçiliyse şerit yalnız o rolün işleridir
     const mine = railJobs.filter(inRole);
     const waiting = mine.filter((j) => jobState(j).cls === "you").length;
     const ready = mine.filter((j) => jobState(j).cls === "ready").length;
-    // Sohbet cümlesi değil, durum özeti: selamlaşma ve yönlendirme modelin işi (Sözleşmeler 1.8)
-    const rl = roleFilter === ALL ? "" : `${roleName(roleFilter)} · `;
-    const parts = [mine.length ? `${rl}${mine.length} süren iş` : `${rl}süren iş yok`];
+    const rl = roleFilter === ALL ? "Tümü" : roleName(roleFilter);
+    const parts = [mine.length ? `${mine.length} süren iş` : "süren iş yok"];
     if (waiting) parts.push(`${waiting} seni bekliyor`);
     if (ready) parts.push(`${ready} teklif geldi`);
     const order = { you: 0, ready: 1, run: 2, live: 3 };
-    const list = mine.sort((a, b) => order[jobState(a).cls] - order[jobState(b).cls]).slice(0, 8);
-    const clear = roleChipBar();
-    box.replaceChildren(
-      el("div", { class: "feedsum" }, [el("span", { text: parts.join(" · ") }), clear].filter(Boolean)),
-      ...list.map((j) => {
-        const st = jobState(j);
-        const a = el("a", { class: "jref", href: "/is/" + j.intent_id }, [
-          el("span", { class: "jr-ic", "aria-hidden": "true", text: "↳" }), el("span", { class: "jr-t", text: j.title }), outBadge(j), statePill(st)]);
-        hoverable(a, j);
-        return a;
-      }));
+    const list = mine.sort((a, b) => order[jobState(a).cls] - order[jobState(b).cls]).slice(0, 12);
+    // Rol adına dokununca rol süzgeci değişir (tümü <-> seçili rol)
+    const head = el("button", { type: "button", class: "ts-sum", title: roleFilter === ALL ? "Kişisel işlere dön" : "Tüm rollerdeki işleri göster",
+      onclick: () => setRole(roleFilter === ALL ? "personal" : ALL) }, [
+      el("span", { class: "ts-role", text: rl }), el("span", { class: "ts-n", text: parts.join(" · ") })]);
+    box.replaceChildren(head, el("div", { class: "ts-jobs" }, list.map((j) => {
+      const st = jobState(j);
+      const a = el("a", { class: "ts-job " + st.cls, href: "/is/" + j.intent_id, "aria-label": `${j.title}: ${st.label}` }, [
+        stateDot(st), el("span", { class: "ts-t", text: j.title }),
+        // "Seni bekliyor" noktanın renginden ve özetten okunur; teklif sayısı yazılır
+        st.cls === "ready" ? el("span", { class: "ts-s", text: st.label }) : null, outBadge(j)].filter(Boolean));
+      hoverable(a, j);
+      return a;
+    })));
+    loadSuggestions();
+  }
+
+  /* Süren işlere uyan öneriler (ana ekranda, sohbet kutusunun altında): yayındaki ilan ve işletme sayfaları.
+     Kampanyası olan işaretlenir. Sponsorlu yer henüz yok; hiçbir öneri sponsorlu diye gösterilmez. */
+  let suggAt = 0, suggKey = "";
+  async function loadSuggestions(force) {
+    const box = $("home-sugg");
+    if (!box) return;
+    const key = railJobs.map((j) => j.intent_id + j.phase).join(",");
+    if (!railJobs.length) { box.hidden = true; box.replaceChildren(); return; }
+    if (!force && key === suggKey && Date.now() - suggAt < 120000) return;
+    suggKey = key; suggAt = Date.now();
+    let r = null;
+    try { r = await api("GET", "/v1/home/suggestions"); } catch (_) { return; }
+    const items = (r && r.items) || [];
+    box.hidden = !items.length;
+    box.replaceChildren(...(items.length ? [el("h2", { class: "hs-h", text: "İşlerine uygun" }), el("div", { class: "hs-list" }, items.map((x) =>
+      el("a", { class: "hs-card", href: "/is/" + encodeURIComponent(x.listing_id) }, [
+        el("b", { class: "hs-t", text: x.title }),
+        x.promo ? el("span", { class: "hs-promo", text: "Kampanya · " + x.promo }) : null,
+        el("span", { class: "hs-for", text: "↳ " + x.for }),
+      ].filter(Boolean))))] : []));
   }
 
   /* İnce durum kartı (üstüne gelince / odaklanınca) */
@@ -1397,27 +1424,20 @@
   }
 
   /* ---------- Ana ekran ---------- */
-  /* "Ne yapalım?": üstte işlem sözlüğünün fiilleri (sunucu: /v1/jobs starts.actions; yeni işlem sözlüğe eklenince
-     kendiliğinden görünür), altta örnek cümleler (veriden; işletmesi olana kendi modüllerinin eylemleri). Fiile
-     dokununca cümlenin başı yazılır, gerisini kullanıcı tamamlar; örneğe dokununca doğrudan gönderilir. */
+  /* "Birlikte yapacağımız işi söyle": sohbet kutusunun altında örnek cümleler (veriden; işletmesi olana kendi
+     modüllerinin hızlı işleri). Örneğe dokununca doğrudan gönderilir. */
   let homeStarts = null, ownStarters = null;
   function paintStarters(list) {
     if (list) ownStarters = list;
     const s = homeStarts || {};
-    const verbs = (s.actions || []).map((a) => el("button", { type: "button", class: "chip verb", text: a.label,
-      onclick: () => {
-        const inp = $("ask-input");
-        inp.value = a.label + " istiyorum: ";
-        inp.focus();
-        inp.setSelectionRange(inp.value.length, inp.value.length);
-      } }));
     // işletmesi olana kendi modüllerinin eylemleri gelir; misafire ve kişiye aynı örnekler (başlık "Örnek")
     const own = !!ownStarters && !!s.examples && JSON.stringify(ownStarters) !== JSON.stringify(s.examples);
     const examples = (ownStarters || s.examples || []).map((t) =>
       el("button", { type: "button", class: "chip", text: t, onclick: () => { $("ask-input").value = t; ask(); } }));
+    // İşlem fiilleri (Hizmet almak, Fatura kesmek ...) ana ekranda gösterilmez: iş tek cümleyle anlatılır,
+    // işlemi model bulur. Yalnız örnek cümleler (işletmeye kendi hızlı işleri) kalır.
     $("starters").replaceChildren(...[
-      verbs.length ? el("div", { class: "verbs", role: "group", "aria-label": "Ne yapmak istiyorsun" }, verbs) : null,
-      examples.length ? el("div", { class: "examples", role: "group", "aria-label": "Örnekler" },
+      examples.length ? el("div", { class: "examples" + (own ? "" : " generic"), role: "group", "aria-label": "Örnekler" },
         [el("span", { class: "ex-h", text: own ? "Hızlı işler" : "Örnek" }), ...examples]) : null,
     ].filter(Boolean));
   }
@@ -1438,6 +1458,7 @@
     delete $("home-say").dataset.turns;
     paintStarters();
     await openHomeLists();
+    loadSuggestions();
   }
 
   async function openHomeLists() {
@@ -6384,11 +6405,33 @@
       $("notice-go").disabled = false;
     }
   });
-  $("ask-form").addEventListener("submit", (e) => { e.preventDefault(); ask(); });
+  $("ask-form").addEventListener("submit", (e) => { e.preventDefault(); followNow(); ask(); });
+
+  /* Sohbet kendiliğinden en alta kayar: yeni mesaj, kart ya da yanıt gelince fareyle kaydırmak gerekmez.
+     Kullanıcı yukarı kaydırıp eski mesajları okuyorsa yerinde bırakılır; yazınca yeniden en alta bağlanır. */
+  let pinned = true, followRaf = 0;
+  const atBottom = () => innerHeight + scrollY >= document.documentElement.scrollHeight - 160;
+  addEventListener("scroll", () => { if (!followRaf) pinned = atBottom(); }, { passive: true });
+  const chatting = () => !$("job").hidden || ($("home").classList.contains("talking") && !$("home").hidden);
+  function follow() {
+    if (!pinned || !chatting() || followRaf) return;
+    followRaf = requestAnimationFrame(() => {
+      const behavior = matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+      // Uzun blok (belge formu, teklif tablosu) başından gösterilir; kısa yanıtta sayfanın sonuna inilir
+      const box = !$("job").hidden ? ($("now").lastElementChild ? $("now") : $("thread")) : $("home-say");
+      const last = box.lastElementChild;
+      if (last && last.offsetHeight > innerHeight * 0.6) last.scrollIntoView({ block: "start", behavior });
+      else scrollTo({ top: document.documentElement.scrollHeight, behavior });
+      setTimeout(() => { followRaf = 0; }, 400);
+    });
+  }
+  function followNow() { pinned = true; follow(); }
+  // Yalnız yeni blok eklenince (kartın içinde yazarken değil)
+  for (const id of ["thread", "now", "home-say"]) new MutationObserver(follow).observe($(id), { childList: true });
   $("ask-input").addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); ask(); }
   });
-  $("add-form").addEventListener("submit", (e) => { e.preventDefault(); addInfo(); });
+  $("add-form").addEventListener("submit", (e) => { e.preventDefault(); followNow(); addInfo(); });
   $("rail-toggle").addEventListener("click", () => railOpen(!document.body.classList.contains("rail-open")));
   $("rail-scrim").addEventListener("click", () => railOpen(false));
   $("rail-hide").addEventListener("click", () => railHide(true));

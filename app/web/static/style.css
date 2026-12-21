@@ -654,13 +654,8 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: #BDB7AB
 
 /* Ana ekran: vekil akışı + altta yuvarlak yazma kutusu */
 .view.home { min-height: 100dvh; padding-bottom: 0; }
-body.has-jobs .home .hero, body.has-jobs .home .lead { display: none; }
 /* İşler ana ekranda tek yerde: vekil akışı. Eski "Süren işlerin" listesi (telefon) akış varken gizli. */
 body.has-jobs #jobs-box { display: none !important; }
-.home-feed .msg.ai .bfilter { margin-left: 8px; vertical-align: middle; }
-.home-feed:empty { display: none; }
-.home-feed { padding-top: 24px; gap: 10px; }
-.home-feed .msg.ai { margin-bottom: 6px; }
 .jref { display: flex; align-items: center; gap: 10px; padding: 8px 10px; margin-left: -10px; border-radius: 10px; color: var(--ink);
   text-decoration: none; font-size: 15px; }
 .jref:hover, .jref:focus-visible { background: var(--soft); }
@@ -1203,4 +1198,61 @@ dd.eq-sonuc { color: var(--t-sonuc); font-weight: 600; }
   .docitems-t { font-size: .82rem; }
   .docitems-t th, .docitems-t td { padding: 4px 3px; }
   .docitems-t td:first-child { min-width: 7.5em; }
+}
+
+/* Ana ekran (v2): üstte süren işler şeridi, ortada yalnız sohbet, altında işlere uygun öneriler */
+.topline { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 12px; min-height: 64px;
+  padding: 10px 64px 10px 20px; background: linear-gradient(var(--bg) 75%, transparent); }
+body.rail-off .topline { padding-left: 64px; }
+.topline .authbar { position: static; padding: 0; background: none; margin-left: auto; flex: none; }
+.topstrip { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; }
+.topstrip:empty, body:not(.on-home) .topstrip { display: none; }
+.ts-sum { flex: none; display: inline-flex; align-items: baseline; gap: 8px; padding: 6px 12px; border-radius: 999px;
+  border: 1px solid var(--line2); background: var(--card); color: var(--ink); font: 500 13.5px Inter, system-ui, sans-serif; cursor: pointer; }
+.ts-sum:hover { border-color: #BDB7AB; }
+.ts-role { font-weight: 600; }
+.ts-n { color: var(--muted); }
+.ts-jobs { flex: 1; min-width: 0; display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(90deg, #000 88%, transparent); mask-image: linear-gradient(90deg, #000 88%, transparent); }
+.ts-jobs::-webkit-scrollbar { display: none; }
+.ts-job { flex: none; display: inline-flex; align-items: center; gap: 7px; max-width: 280px; padding: 6px 12px; border-radius: 999px;
+  border: 1px solid var(--line); color: var(--ink); text-decoration: none; font-size: 13.5px; white-space: nowrap; }
+.ts-job:hover, .ts-job:focus-visible { background: var(--soft); border-color: var(--line2); }
+.ts-job.you { border-color: #EBD3AE; background: #FDF6EC; }
+.ts-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ts-s { color: var(--you); font-size: 12px; font-weight: 600; }
+.ts-job.ready .ts-s { color: var(--ready); }
+.ts-job .obadge { font-size: 11.5px; padding: 1px 6px; }
+
+#home:not(.talking) { justify-content: center; padding-top: 0; min-height: calc(100dvh - 64px); }
+#home:not(.talking) .hero { text-align: center; margin: 0 0 6px; font-size: clamp(28px, 5vw, 40px); }
+#home:not(.talking) .ask { position: static; margin: 0; }
+#home.talking .hero, #home.talking #home-sugg { display: none; }
+/* Konuşmada mesajlar yazma kutusunun hemen üstünde toplanır (üstte boşluk kalır, aşağı kaydırmak gerekmez) */
+#home.talking #home-say { margin-top: auto; }
+#home.talking .ask { margin-top: 0; }
+#home .starters .examples { justify-content: center; flex-wrap: wrap; }
+/* Süren işi olana genel örnekler gösterilmez (öneriler ve kendi hızlı işleri kalır) */
+body.has-jobs #home .starters .examples.generic { display: none; }
+
+.home-sugg { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; }
+.home-sugg[hidden] { display: none; }
+.hs-h { margin: 0; font-size: 12.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.hs-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+.hs-card { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border-radius: 14px; background: var(--card);
+  border: 1px solid var(--line); color: var(--ink); text-decoration: none; min-width: 0; }
+.hs-card:hover, .hs-card:focus-visible { border-color: var(--line2); box-shadow: 0 2px 12px rgba(31, 30, 27, .06); }
+.hs-t { font-size: 14.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hs-promo { font-size: 12.5px; font-weight: 600; color: var(--ok, #1F7A4D); }
+.hs-for { font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+@media (max-width: 899px) {
+  .topline { position: static; min-height: 0; padding: 8px 12px 0; background: none; }
+  .topline .authbar { position: fixed; top: 0; right: 0; z-index: 30; padding: 10px 12px; }
+  .topstrip { overflow: hidden; }
+  .ts-sum { padding: 5px 10px; font-size: 13px; }
+  .ts-sum .ts-n { display: none; }
+  #home:not(.talking) { min-height: calc(100dvh - 120px); }
+  #home:not(.talking) .ask { flex-direction: column; align-items: stretch; }
+  #home:not(.talking) .ask-row { justify-content: flex-end; }
 }
