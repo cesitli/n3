@@ -562,11 +562,35 @@
     const items = (r && r.items) || [];
     box.hidden = !items.length;
     box.replaceChildren(...(items.length ? [el("h2", { class: "hs-h", text: "İşlerine uygun" }), el("div", { class: "hs-list" }, items.map((x) =>
-      el("a", { class: "hs-card", href: "/is/" + encodeURIComponent(x.listing_id) }, [
+      x.sponsored ? sponsoredCard(x) : el("a", { class: "hs-card", href: "/is/" + encodeURIComponent(x.listing_id) }, [
         el("b", { class: "hs-t", text: x.title }),
         x.promo ? el("span", { class: "hs-promo", text: "Kampanya · " + x.promo }) : null,
         el("span", { class: "hs-for", text: "↳ " + x.for }),
       ].filter(Boolean))))] : []));
+  }
+
+  /* Sponsorlu öneri (Anayasa 7.4): etiket her zaman görünür, "Neden?" ödeme ve sıralama ölçüsünü açıklar;
+     vekil bunu kendi tavsiyesi gibi sunmaz. Tıklama sayılır (kişiye bağlanmaz), sonra kayıt açılır. */
+  function sponsoredCard(x) {
+    const href = "/is/" + encodeURIComponent(x.listing_id);
+    const why = el("p", { class: "hs-whytext", text: x.why || "", hidden: true });
+    const go = async (ev) => {
+      if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.button) return;
+      ev.preventDefault();
+      try { await api("POST", "/v1/sponsored/" + encodeURIComponent(x.sponsorship_id) + "/click"); } catch (_) { /* sayım isteğe bağlı */ }
+      location.href = href;
+    };
+    return el("div", { class: "hs-card sponsored" }, [
+      el("div", { class: "hs-adrow" }, [
+        el("span", { class: "hs-ad", text: "Sponsorlu" }),
+        el("button", { type: "button", class: "hs-why", "aria-expanded": "false", text: "Neden?",
+          onclick: (ev) => { why.hidden = !why.hidden; ev.currentTarget.setAttribute("aria-expanded", String(!why.hidden)); } }),
+      ]),
+      el("a", { class: "hs-t hs-link", href, onclick: go, text: x.title }),
+      x.promo ? el("span", { class: "hs-promo", text: "Kampanya · " + x.promo }) : null,
+      el("span", { class: "hs-for", text: "↳ " + x.for }),
+      why,
+    ]);
   }
 
   /* İnce durum kartı (üstüne gelince / odaklanınca) */
@@ -779,6 +803,7 @@
     else if (location.pathname === "/izinler") { show("panel"); openLeaves(); }
     else if (location.pathname === "/stok") { show("panel"); openStock(); }
     else if (location.pathname === "/kampanyalar") { show("panel"); openPromos(); }
+    else if (location.pathname === "/one-cikar") { show("panel"); openSponsor(); }
     else if (location.pathname === "/gelir-gider") { show("panel"); openCashbook(); }
     else if (location.pathname === "/kredim") { show("panel"); openCredit(); }
     else if (location.pathname === "/is-emirleri") { show("panel"); openWorkOrders(); }
@@ -2114,7 +2139,8 @@
     catch (e) { $("panel").replaceChildren(el("div", { class: "card" }, [say(e.message, "err")])); return; }
     const parts = [el("div", { class: "phead" }, [el("h1", { text: "Kampanyalar" }),
       v.live ? el("span", { class: "tag", text: v.live + " kampanya yayında" }) : null].filter(Boolean)),
-      el("p", { class: "muted small", text: "Sayfandaki fiyatlara süreli indirim koy. Müşteri sayfanda eski ve yeni fiyatı birlikte görür; sipariş ve randevular kampanya fiyatıyla gelir, gelir-gider defterine de öyle yazılır." })];
+      el("p", { class: "muted small", text: "Sayfandaki fiyatlara süreli indirim koy. Müşteri sayfanda eski ve yeni fiyatı birlikte görür; sipariş ve randevular kampanya fiyatıyla gelir, gelir-gider defterine de öyle yazılır." }),
+      el("p", { class: "muted small" }, ["Sayfanı işine uyan kişilere göstermek için: ", el("a", { href: "/one-cikar", text: "Öne çıkar (Sponsorlu yer)" })])];
     if (!v.pages.length) {
       parts.push(el("div", { class: "card" }, [el("p", { class: "small", text: "Kampanya için fiyatlı kalemi olan bir sayfan yayında olmalı." }), el("a", { class: "btn", href: "/", text: "Sayfa kur" })]));
       $("panel").replaceChildren(...parts); return;
@@ -2128,6 +2154,79 @@
     $("panel").replaceChildren(...parts);
     if (focus) { const n = document.getElementById("promo-" + focus); n && n.scrollIntoView({ block: "center" }); }
   }
+  /* ---------- Öne çıkar (066, Anayasa 7.4): yayındaki kaydın için gün başına sponsorlu yer. Gün fiyatı finans
+     yöneticilerinin açtığı kuraldan gelir (model ve kod tutar bilmez); kayıt yalnız konusu uyan kişilere, önerilerin
+     başında "Sponsorlu" etiketiyle görünür, diğer önerilerin yerini almaz. ---------- */
+  const tlk = (k) => new Intl.NumberFormat("tr-TR", { minimumFractionDigits: k % 100 ? 2 : 0, maximumFractionDigits: 2 }).format(k / 100) + " TL";
+  async function openSponsor() {
+    let v;
+    try { v = await api("GET", "/v1/sponsored"); }
+    catch (e) { $("panel").replaceChildren(el("div", { class: "card" }, [say(e.message, "err")])); return; }
+    const live = (v.items || []).filter((x) => x.state === "live").length;
+    const parts = [el("div", { class: "phead" }, [el("h1", { text: "Öne çıkar" }),
+      live ? el("span", { class: "tag", text: live + " sponsorlu yer yayında" }) : null].filter(Boolean)),
+      el("p", { class: "muted small", text: "Yayındaki kaydın, işine konu olarak uyan kişilerin öneri alanında “Sponsorlu” etiketiyle görünür. Diğer önerilerin yerini almaz; kişi etiketi ve nedenini görür. Kendi kaydın sana gösterilmez." })];
+    // Süren ve başlayacak sponsorluklar formun üstünde (sonuç önce), bitenler altta
+    const card = (x) => el("div", { class: "card promo" + (x.state === "live" ? " live" : "") }, [
+      el("div", { class: "promo-head" }, [el("b", { text: x.name }), el("span", { class: "tag" + (x.state === "live" ? "" : " unverified"), text: x.state_label })]),
+      el("p", { class: "small", text: `${x.starts_on} – ${x.ends_on} · ${x.days} gün · ${x.paid}` }),
+      el("p", { class: "muted small", text: `${TL.format(x.impressions)} gösterim · ${TL.format(x.clicks)} tıklama` })]);
+    const now = (v.items || []).filter((x) => x.state !== "ended"), old = (v.items || []).filter((x) => x.state === "ended");
+    if (now.length) parts.push(section("Sponsorluklarım", now.map(card)));
+    if (!v.installed) parts.push(el("div", { class: "card" }, [el("p", { class: "small", text: "Sponsorlu yer henüz kurulmadı." })]));
+    else if (!v.pages.length) parts.push(el("div", { class: "card" }, [el("p", { class: "small", text: "Öne çıkarmak için yayında bir kaydın (sayfa ya da ilan) olmalı." }), el("a", { class: "btn", href: "/", text: "Sayfa kur" })]));
+    else if (!v.open) parts.push(el("div", { class: "card" }, [el("p", { class: "small", text: "Sponsorlu yer şu an satışta değil. Fiyatı açılınca buradan gün satın alabilirsin." })]));
+    else parts.push(sponsorForm(v));
+    if (old.length) parts.push(section("Bitenler", old.map(card)));
+    $("panel").replaceChildren(...parts);
+  }
+  function sponsorForm(v) {
+    const key = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random()).replace(/[^A-Za-z0-9]/g, "").slice(0, 40);
+    let page = v.pages[0];
+    const pagePick = v.pages.length > 1 ? chips(v.pages.map((p) => ({ id: p.listing_id, label: p.name })), false, page.listing_id, null, () => {
+      page = v.pages.find((p) => p.listing_id === pagePick.get()) || v.pages[0]; paint(); }) : null;
+    const names = { 1: "Bugün", 3: "3 gün", 7: "1 hafta", 14: "2 hafta", 30: "1 ay" };
+    const fits = v.days.filter((d) => d * v.price.day_kurus <= v.available_kurus && d <= 7);
+    const days = chips(v.days.map((d) => ({ id: d, label: names[d] || d + " gün" })), false, fits.length ? fits[fits.length - 1] : 7, null, () => paint());
+    const sum = el("ul", { class: "summary" });
+    const out = el("div");
+    let armed = false;
+    const buy = el("button", { type: "button", class: "btn primary", onclick: async () => {
+      const d = Number(days.get()) || 0;
+      if (!d) return out.replaceChildren(say("Kaç gün öne çıkacağını seç.", "err"));
+      if (!armed) { armed = true; return paint(); }
+      buy.disabled = true; out.replaceChildren();
+      try {
+        await api("POST", "/v1/sponsored", { listing_id: page.listing_id, days: d, expected_day_kurus: v.price.day_kurus, key });
+        openSponsor();
+      } catch (e) {
+        buy.disabled = false; armed = false; paint();
+        out.replaceChildren(say(e.message, "err"), e.status === 402 ? el("p", { class: "small" }, [el("a", { href: "/kredim", text: "Kredi yükle" })]) : "");
+      }
+    } });
+    function paint() {
+      const d = Number(days.get()) || 0;
+      const total = d * v.price.day_kurus;
+      sum.replaceChildren(
+        el("li", {}, [el("span", { class: "k", text: "Kayıt" }), el("span", { class: "v", text: page.name })]),
+        el("li", {}, [el("span", { class: "k", text: "Başlangıç" }), el("span", { class: "v", text: page.starts_on + (d > 1 ? " · " + d + " gün" : "") })]),
+        el("li", {}, [el("span", { class: "k", text: "Gün fiyatı" }), el("span", { class: "v", text: v.price.day })]),
+        el("li", {}, [el("span", { class: "k", text: "Toplam" }), el("span", { class: "v", text: d ? tlk(total) : "—" })]),
+        el("li", {}, [el("span", { class: "k", text: "Kredin" }), el("span", { class: "v", text: v.available })]));
+      buy.textContent = armed ? `Onayla: ${d} gün · ${tlk(total)} krediden düşülür` : "Satın al";
+      const short = d && total > v.available_kurus;
+      if (short && !armed) out.replaceChildren(el("p", { class: "muted small" }, ["Kredin bu süreye yetmiyor. ", el("a", { href: "/kredim", text: "Kredi yükle" })]));
+      else if (!armed) out.replaceChildren();
+    }
+    paint();
+    return el("div", { class: "card promo-new" }, [
+      el("h2", { text: "Gün satın al" }),
+      pagePick ? el("p", { class: "muted small", text: "Hangi kaydın?" }) : null, pagePick ? pagePick.node : null,
+      el("p", { class: "muted small", text: "Kaç gün?" }), days.node, sum,
+      el("p", { class: "muted small", text: v.rules }),
+      el("div", { class: "actions" }, [buy]), out].filter(Boolean));
+  }
+
   function promoCard(p, showPage) {
     const out = el("div", { class: "msg" });
     const act = (action, label, cls) => el("button", { type: "button", class: "btn " + (cls || ""), text: label, onclick: async (ev) => {
