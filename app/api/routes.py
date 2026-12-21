@@ -2193,8 +2193,9 @@ async def credit_statement(me: Me, before: datetime | None = None, limit: int = 
 
 @router.post("/v1/credit/topup")
 async def credit_topup(body: credit.TopupIn, me: Me, request: Request) -> dict:
-    """Kredi yukle: odeme kaydini acar ve odeme kurulusunun sayfasini dondurur. Kredi yalniz imzali bildirimle yazilir."""
-    await ratelimit.check("topup", str(me.owner_id), 6)
+    """Kredi yukle. `method` yoksa ozet ve acik odeme sekilleri; varsa odeme kaydini acar ve kurulusun formunun adresini
+    dondurur. Kredi yalniz imzali bildirimle yazilir."""
+    await ratelimit.check("topup" if body.method else "topup_preview", str(me.owner_id), 6 if body.method else 12)
     try:
         return await credit.topup_start(me.owner_id, body, ratelimit.client_ip(request))
     except FlowError as e:
@@ -2253,17 +2254,17 @@ async def credit_mandate_end(me: Me, price_key: str = Path(pattern=r"^[a-z][a-z0
 @router.post("/v1/payments/callback/{psp}", include_in_schema=False)
 async def payment_callback(request: Request, psp: str = Path(pattern=r"^[a-z][a-z0-9_]{1,19}$")) -> Response:
     """Odeme kurulusunun bildirimi (oturumsuz). Dogrulanamazsa hicbir sey yazilmaz. Sunucudan gelen bildirime duz
-    metin yanit; kullanicinin tarayicisiyla gelen sonuca (iyzico) Kredim'e yonlendirme."""
+    metin yanit; kullanicinin tarayicisiyla gelen sonuca (iyzico) donus sayfasina yonlendirme."""
     form = {k: v for k, v in (await request.form()).items() if isinstance(v, str)}
     browser = credit.browser_callback(psp)
     try:
         cb = await credit.handle_callback(psp, form, request.headers)
     except credit.CallbackRejected as e:
         if browser:
-            return RedirectResponse("/kredim?odeme=dogrulanamadi", status_code=303, headers=NO_STORE)
+            return RedirectResponse("/odeme-sonuc/dogrulanamadi", status_code=303, headers=NO_STORE)
         return Response(str(e), status_code=e.status, media_type="text/plain", headers=NO_STORE)
     if browser:
-        return RedirectResponse(f"/kredim?odeme={cb.merchant_oid}", status_code=303, headers=NO_STORE)
+        return RedirectResponse(f"/odeme-sonuc/{cb.merchant_oid}", status_code=303, headers=NO_STORE)
     return Response(cb.ack, media_type="text/plain", headers=NO_STORE)
 
 
@@ -2293,7 +2294,7 @@ async def fake_checkout(me: Me, merchant_oid: str = Path(pattern=r"^[A-Za-z0-9]{
             f"<p>Tutar: <b>{html.escape(st['amount'])}</b> · Durum: {html.escape(st['status_label'])}</p>"
             f"<form method=post><button name=status value=success>Ödendi</button> "
             f"<button name=status value=failed>Ödeme başarısız</button></form>"
-            f"<p><a href='/kredim?odeme={oid}'>Vazgeç</a></p></body></html>")
+            f"<p><a href='/odeme-sonuc/{oid}'>Vazgeç</a></p></body></html>")
     return Response(body, media_type="text/html; charset=utf-8", headers=NO_STORE)
 
 
@@ -2316,7 +2317,7 @@ async def fake_checkout_post(me: Me, request: Request,
         await credit.handle_callback("fake", ad.signed_form(merchant_oid, status, row["amount_kurus"]), {})
     except credit.CallbackRejected as e:
         raise HTTPException(e.status, str(e)) from e
-    return RedirectResponse(f"/kredim?odeme={merchant_oid}", status_code=303)
+    return RedirectResponse(f"/odeme-sonuc/{merchant_oid}", status_code=303)
 
 
 @router.get("/v1/memberships/{member_id}/cashbook")

@@ -1,6 +1,6 @@
 """Deneme odeme kurulusu (yalniz gelistirme ve test; N3_PSP=fake).
 
-Gercek kurulus gibi davranir: odeme sayfasi bizim disimizdaymis gibi ayri bir adreste acilir, sonucu imzali
+Gercek kurulus gibi davranir: formu ayri bir adrestedir ve odeme adiminin icinde (iframe) acilir, sonucu imzali
 bildirimle (HMAC-SHA256) geri yollar. Boylece kredi yazma yolu (imza -> payment_settle) gercekle ayni sinanir.
 Canlida acilmaz: anahtar en az 32 karakter olmali ve N3_PSP=fake ayrica secilmeli.
 """
@@ -28,7 +28,7 @@ class FakeAdapter:
         self.base_url = base_url.rstrip("/")
 
     async def start(self, req: StartRequest) -> Checkout:
-        return Checkout(kind="redirect", url=f"{self.base_url}/odeme/deneme/{req.merchant_oid}")
+        return Checkout(kind="embed", url=f"{self.base_url}/odeme/deneme/{req.merchant_oid}")
 
     def signed_form(self, merchant_oid: str, status: str, amount_kurus: int) -> dict[str, str]:
         """Deneme odeme sayfasinin gonderecegi alanlar (kurulusun bildirimi yerine)."""

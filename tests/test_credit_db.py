@@ -4,6 +4,7 @@ Yukleme -> deneme odeme kurulusu -> imzali bildirim (n3_pay rolu) -> kredi; tekr
 kalici onay; karta iade; baskasinin odemesi gorunmez. Fiyat ve politika burada n3_admin ile dogrudan acilir
 (uygulamada iki finans yoneticisi acar; o kural 055_credit_test.sql'de sinanir).
 """
+import json
 import re
 import secrets
 
@@ -91,10 +92,16 @@ async def test_topup_flow(client):
     await _verified(cl)
     r = await cl.post("/v1/credit/topup", json={"amount_kurus": 12345, "billing": BILL, "phone": PH, "accept_terms": True})
     assert r.status_code == 400                        # yalniz paketler
-    r = await cl.post("/v1/credit/topup", json={"amount_kurus": 25000, "billing": BILL, "phone": PH, "accept_terms": True})
+    # ozet: odeme baslamaz, acik odeme sekilleri gelir
+    ask = {"amount_kurus": 25000, "billing": BILL, "phone": PH, "accept_terms": True}
+    r = await cl.post("/v1/credit/topup", json=ask)
+    assert r.json()["checkout"] is None and [(m["id"], m["ready"]) for m in r.json()["methods"]] == [("card", True), ("eft", True)]
+    assert (await cl.get("/v1/credit")).json()["payments"] == []
+    assert (await cl.post("/v1/credit/topup", json={**ask, "method": "kripto"})).status_code == 409
+    r = await cl.post("/v1/credit/topup", json={**ask, "method": "card"})
     assert r.status_code == 200, r.text
     oid = r.json()["merchant_oid"]
-    assert r.json()["checkout"] == {"kind": "redirect", "url": f"https://test/odeme/deneme/{oid}"}
+    assert r.json()["checkout"] == {"kind": "embed", "url": f"https://test/odeme/deneme/{oid}"}
     assert (await cl.get(f"/v1/credit/payments/{oid}")).json()["status"] == "created"
     # odeme sayfasindan donmek kredi yazmaz
     assert (await cl.get("/v1/credit")).json()["available_kurus"] == 0
@@ -108,7 +115,7 @@ async def test_topup_flow(client):
     assert (await cl.get(f"/v1/credit/payments/{oid}")).json()["status"] == "created"
 
     r = await cl.post(f"/odeme/deneme/{oid}", data={"status": "success"}, follow_redirects=False)
-    assert r.status_code == 303 and r.headers["location"] == f"/kredim?odeme={oid}"
+    assert r.status_code == 303 and r.headers["location"] == f"/odeme-sonuc/{oid}"
     r = await cl.post("/v1/payments/callback/fake", data=form)       # ayni bildirim tekrar: yazmaz, yine OK
     assert r.status_code == 200 and r.text == "OK"
     v = (await cl.get("/v1/credit")).json()
@@ -156,7 +163,7 @@ async def test_topup_flow(client):
 async def test_failed_payment_writes_nothing(client):
     cl = client
     await _verified(cl)
-    r = await cl.post("/v1/credit/topup", json={"amount_kurus": 10000, "billing": BILL, "phone": PH, "accept_terms": True})
+    r = await cl.post("/v1/credit/topup", json={"amount_kurus": 10000, "billing": BILL, "phone": PH, "accept_terms": True, "method": "eft"})
     oid = r.json()["merchant_oid"]
     r = await cl.post(f"/odeme/deneme/{oid}", data={"status": "failed"}, follow_redirects=False)
     assert r.status_code == 303
@@ -186,8 +193,64 @@ async def test_steps_without_payment_provider(client, monkeypatch):
     assert (await cl.post("/v1/credit/topup", json={**ask, "accept_terms": False})).status_code == 422
     r = await cl.post("/v1/credit/topup", json=ask)
     assert r.status_code == 200, r.text
-    assert r.json() == {"checkout": None, "summary": {"total": "250 TL", "net": "208,33 TL", "vat": "41,67 TL"}}
+    x = r.json()
+    assert x["checkout"] is None and x["summary"] == {"total": "250 TL", "net": "208,33 TL", "vat": "41,67 TL"}
+    assert [(m["id"], m["ready"]) for m in x["methods"]] == [("card", False), ("eft", False)] and "message" not in x
+    r = await cl.post("/v1/credit/topup", json={**ask, "method": "card"})      # "Öde": yalniz acik mesaj
+    assert r.status_code == 200 and r.json()["checkout"] is None and "onay sürecinde" in r.json()["message"]
     v = (await cl.get("/v1/credit")).json()
     assert v["payments"] == [] and v["available_kurus"] == 0 and v["statement"] == []
     with psycopg.connect(ADMIN) as c:
         assert c.execute("SELECT count(*) FROM core.payments WHERE psp = 'onizleme'").fetchone()[0] == 0
+
+
+async def test_approved_settings_open_methods(client, monkeypatch):
+    """Yonetim ekraninda onaylanan ayar (073) odeme adimini belirler; .env'deki N3_PSP=off onu kapatmaz."""
+    from app.config import get_settings
+    rules = {"primary": "paytr", "backup": None, "providers": {
+        "paytr": {"enabled": True, "test_mode": False, "methods": ["card", "eft"]}}}
+    row = "owner_id IS NULL AND kind = 'payment_policy' AND name = 'default'"
+
+    def put(status, attrs):
+        with psycopg.connect(ADMIN, autocommit=True) as c:
+            c.execute("SET ROLE n3_admin")
+            c.execute(f"UPDATE core.nodes SET status = %s, attributes = %s::jsonb WHERE {row}", (status, json.dumps(attrs)))
+
+    with psycopg.connect(ADMIN) as c:
+        prev = c.execute(f"SELECT status, attributes FROM core.nodes WHERE {row}").fetchone()
+    if prev is None:
+        pytest.skip("073_payment_settings.sql yuklu degil")
+    monkeypatch.setenv("N3_PSP", "off")
+    for k in ("ID", "KEY", "SALT"):
+        monkeypatch.setenv("N3_PAYTR_MERCHANT_" + k, "deneme")
+    get_settings.cache_clear()
+    cl = client
+    await _verified(cl)
+    ask = {"amount_kurus": 25000, "billing": BILL, "phone": PH, "accept_terms": True}
+
+    async def methods():
+        return {m["id"]: m["ready"] for m in (await cl.post("/v1/credit/topup", json=ask)).json()["methods"]}
+    try:
+        put("active", {**prev[1], "rules": rules})
+        assert await methods() == {"card": True, "eft": True}
+        assert (await cl.get("/v1/credit")).json()["payment_ready"] is True
+        rules["providers"]["paytr"] |= {"test_mode": True, "methods": ["card"]}      # test modu: musteriye acilmaz
+        put("active", {**prev[1], "rules": rules})
+        assert await methods() == {"card": False}
+        rules["providers"]["paytr"]["enabled"] = False                                # ekrandan kapatildi
+        put("active", {**prev[1], "rules": rules})
+        assert await methods() == {}
+        assert (await cl.post("/v1/credit/topup", json={**ask, "method": "card"})).status_code == 409
+        # bildirim baglantisi (n3_payments) ayni ayari okur: canli moddaki kurulusun test bildirimi reddedilir
+        from app import credit
+        from app.payments import CallbackResult
+        rules["providers"]["paytr"] |= {"enabled": True, "test_mode": False}
+        put("active", {**prev[1], "rules": rules})
+        cb = CallbackResult(merchant_oid="N3YOKYOKYOK", ok=True, paid_kurus=1, psp_ref="x", test_mode=True)
+        with pytest.raises(credit.CallbackRejected):
+            await credit.settle("paytr", cb)
+        rules["providers"]["paytr"]["test_mode"] = True
+        put("active", {**prev[1], "rules": rules})
+        assert await credit.settle("paytr", cb) == "not_found"
+    finally:
+        put(*prev)

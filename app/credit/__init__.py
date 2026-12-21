@@ -31,6 +31,7 @@ from app.cards.schema import _check_text
 from app.cashbook import tl
 from app.config import get_settings
 from app.db.pool import PaymentsDisabled, owner_tx, payments_tx
+from app.payments import settings as pay_settings
 from app.tools.dilim1 import normalize_tr_mobile
 from app.tools.registry import PhoneRequired
 
@@ -165,7 +166,7 @@ async def overview(conn: AsyncConnection) -> dict:
         "available": tl(b["available_kurus"]), "available_kurus": b["available_kurus"],
         "held": tl(b["held_kurus"]), "held_kurus": b["held_kurus"],
         # Politika acik ama odeme kurulusu bagli degilse (basvuru incelemede) adimlar yurunur, odeme alinmaz
-        "topup_open": bool(b["topup_open"]), "payment_ready": payments.enabled(),
+        "topup_open": bool(b["topup_open"]), "payment_ready": (await pay_settings.load(conn)).ready,
         "packages": [{"amount_kurus": k, "label": tl(k)} for k in b["packages_kurus"]],
         "refund_days": b.get("refund_window_days") or 0, "terms_version": b.get("terms_version"),
         "lots": lots, "holds": holds, "statement": stmt,
@@ -290,6 +291,8 @@ class TopupIn(_In):
     # Odeme kurulusu cep numarasi ister; yalniz kurulusa iletilir, bizde saklanmaz.
     phone: str = Field(min_length=10, max_length=20)
     accept_terms: Literal[True]          # on bilgilendirme + mesafeli satis + kredi kosullari okundu
+    # Odeme sekli (app/payments/settings.py METHODS). Bos: yalniz ozet ve acik sekiller doner, odeme baslamaz.
+    method: str | None = Field(default=None, pattern=r"^[a-z]{2,20}$")
 
     @field_validator("phone")
     @classmethod
@@ -297,9 +300,13 @@ class TopupIn(_In):
         return normalize_tr_mobile(v)
 
 
+PENDING_MSG = ("Ödeme altyapısı onay sürecinde. Ödeme alınmadı, sipariş oluşmadı, kredi yüklenmedi; yazdığın fatura "
+               "bilgileri de kaydedilmedi. Onay tamamlanınca bu adımdan ödeyebileceksin.")
+
+
 async def topup_preview(owner_id: UUID, body: TopupIn) -> dict:
-    """Odeme kurulusu bagli degilken son adim: cekirdek ayni denetimleri yapar (hesap, paket, fatura bilgisi, ust
-    sinir) ama kayit geri alinir. Siparis, kredi ya da fatura bilgisi saklanmaz; odenecek tutarin ozeti doner."""
+    """Odeme adiminin ozeti ve acik odeme sekilleri. Cekirdek gercekle ayni denetimleri yapar (hesap, paket, fatura
+    bilgisi, ust sinir) ama kayit geri alinir: siparis, kredi ya da fatura bilgisi saklanmaz."""
     from app.legal import vat_split
 
     async with owner_tx(owner_id) as conn:
@@ -309,17 +316,27 @@ async def topup_preview(owner_id: UUID, body: TopupIn) -> dict:
                         json.dumps(body.billing.model_dump(exclude_none=True), ensure_ascii=False)))
             raise Rollback(tx)
         rate = float((await _one(conn, "SELECT core.credit_offer() AS o"))["o"].get("vat_rate") or 0)
+        ps = await pay_settings.load(conn)
     net, vat = vat_split(body.amount_kurus, rate)
-    return {"checkout": None, "summary": {"total": tl(body.amount_kurus), "net": tl(net), "vat": tl(vat)}}
+    return {"checkout": None, "summary": {"total": tl(body.amount_kurus), "net": tl(net), "vat": tl(vat)},
+            "methods": ps.methods()}
 
 
 async def topup_start(owner_id: UUID, body: TopupIn, user_ip: str) -> dict:
-    """1) cekirdek odeme kaydini acar (paket, sinirlar, hesap dogrulamasi orada denetlenir) ve isler;
-    2) odeme kurulusundan odeme sayfasini alir. Kredi burada yazilmaz: yalniz imzali bildirimle."""
-    try:
-        ad = payments.adapter()
-    except payments.PaymentsOff:
+    """Odeme sekli secilmemisse ozet (topup_preview). Secilmisse:
+    1) cekirdek odeme kaydini acar (paket, sinirlar, hesap dogrulamasi orada denetlenir) ve isler;
+    2) sekli alabilecek kurulustan formun adresini alir. Kredi burada yazilmaz: yalniz imzali bildirimle.
+    Kurulus henuz hazir degilse hicbir sey yazilmaz, acik mesaj doner."""
+    if body.method is None:
         return await topup_preview(owner_id, body)
+    async with owner_tx(owner_id) as conn:
+        ps = await pay_settings.load(conn)
+    if body.method not in {m["id"] for m in ps.methods()}:
+        raise FlowError("Bu ödeme şekli şu an açık değil. Başka bir şekil seç.", 409)
+    pv = ps.provider(body.method)
+    if pv is None:
+        return {**await topup_preview(owner_id, body), "message": PENDING_MSG}
+    ad = payments.adapter(pv.name, test_mode=pv.test_mode)
     oid = payments.new_merchant_oid()
     billing = body.billing.model_dump(exclude_none=True)
     async with owner_tx(owner_id) as conn:
@@ -327,20 +344,18 @@ async def topup_start(owner_id: UUID, body: TopupIn, user_ip: str) -> dict:
                        (ad.name, oid, body.amount_kurus, json.dumps(billing, ensure_ascii=False)))
         pid = r["id"]
     base = get_settings().public_base_url.rstrip("/")
+    back = f"{base}/odeme-sonuc/{oid}"
     b = body.billing
     try:
         co = await ad.start(payments.StartRequest(
             merchant_oid=oid, amount_kurus=body.amount_kurus, buyer_id=str(owner_id), email=b.email, name=b.name,
             phone=body.phone, address=b.address, city=b.city, user_ip=user_ip,
-            basket_label=f"Hizmet kredisi {tl(body.amount_kurus)}",
-            ok_url=f"{base}/kredim?odeme={oid}", fail_url=f"{base}/kredim?odeme={oid}",
-            callback_url=f"{base}/v1/payments/callback/{ad.name}"))
-    except payments.PaymentsOff as e:
-        raise FlowError(ERRORS["N3K07"][0], 503) from e
+            basket_label=f"Hizmet kredisi {tl(body.amount_kurus)}", ok_url=back, fail_url=back,
+            callback_url=f"{base}/v1/payments/callback/{ad.name}", method=body.method))
     except payments.PspError as e:
         # Kayit acik kalir ve suresi dolunca kapanir; kullanici yeniden dener.
-        log.error("odeme sayfasi acilamadi psp=%s oid=%s: %s", ad.name, oid, e)
-        raise FlowError("Ödeme sayfası şu an açılamadı. Biraz sonra yeniden dene.", 502) from e
+        log.error("odeme formu acilamadi psp=%s sekil=%s oid=%s: %s", ad.name, body.method, oid, e)
+        raise FlowError("Ödeme formu şu an açılamadı. Biraz sonra yeniden dene.", 502) from e
     return {"payment_id": pid, "merchant_oid": oid, "checkout": {"kind": co.kind, "url": co.url}}
 
 
@@ -403,11 +418,12 @@ def browser_callback(psp: str) -> bool:
 
 
 async def settle(psp: str, cb: payments.CallbackResult) -> str:
-    """Dogrulanmis sonucu cekirdege yazar (n3_payments). Test bildirimi yalniz test modunda kabul edilir."""
-    if cb.test_mode and psp != "fake" and not get_settings().psp_test_mode:
-        log.error("canli modda test bildirimi geldi psp=%s oid=%s", psp, cb.merchant_oid)
-        raise CallbackRejected(400, "test bildirimi")
+    """Dogrulanmis sonucu cekirdege yazar (n3_payments). Test bildirimi yalniz o kurulus test modundayken
+    kabul edilir."""
     async with payments_tx() as conn:
+        if cb.test_mode and psp != "fake" and not (await pay_settings.load(conn)).test_mode(psp):
+            log.error("canli modda test bildirimi geldi psp=%s oid=%s", psp, cb.merchant_oid)
+            raise CallbackRejected(400, "test bildirimi")
         cur = await conn.execute("SELECT core.payment_settle(%s, %s, %s, %s, %s) AS r",
                                  (cb.merchant_oid, cb.ok, cb.paid_kurus, cb.psp_ref, cb.failure))
         res = (await cur.fetchone())["r"]

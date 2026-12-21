@@ -51,7 +51,7 @@ def price():
 
 async def _topup(cl, kurus: int) -> None:
     from app.payments.fake import FakeAdapter
-    r = await cl.post("/v1/credit/topup", json={"amount_kurus": kurus, "billing": BILL, "phone": PH, "accept_terms": True})
+    r = await cl.post("/v1/credit/topup", json={"amount_kurus": kurus, "billing": BILL, "phone": PH, "accept_terms": True, "method": "card"})
     assert r.status_code == 200, r.text
     form = FakeAdapter(SECRET, "https://test").signed_form(r.json()["merchant_oid"], "success", kurus)
     assert (await cl.post("/v1/payments/callback/fake", data=form)).status_code == 200

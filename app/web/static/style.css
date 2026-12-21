@@ -1319,6 +1319,15 @@ ul.svc { padding-left: 22px; }
 .fee-step .row { display: flex; justify-content: space-between; gap: 12px; }
 input.money { max-width: 220px; font-variant-numeric: tabular-nums; }
 .pay-step { scroll-margin-top: 72px; }   /* üst şerit başlığı örtmesin */
+.pay-area, .pay-area > div:not(.pay-ph):not(.actions) { display: flex; flex-direction: column; align-items: stretch; gap: 10px; }
+.pay-area { margin: 10px 0; }
+.pay-area > div:empty { display: none; }
+/* Kuruluş hazır değilken formun yerindeki önizleme: kesik çizgi, giriş alanına benzemez */
+.pay-ph { border: 1px dashed var(--line2); border-radius: 12px; padding: 16px; display: flex; flex-direction: column; gap: 6px; background: var(--bg); }
+.pay-ph ul { margin: 2px 0; padding-left: 20px; font-size: 14px; }
+/* Ödeme kuruluşunun formu: yüksekliğini bilemeyiz, uzun içerik çerçevenin içinde kayar */
+.pay-frame { display: block; width: 100%; height: 720px; max-height: 90vh; border: 1px solid var(--line2); border-radius: 12px; background: #fff; }
+.pay-return { padding: 20px; text-align: center; }
 .packs { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 14px; margin: 18px 0 8px; }
 .pack { border: 1px solid var(--line2); border-radius: 16px; padding: 16px; display: flex; flex-direction: column; gap: 6px; background: var(--bg); }
 .pack h2 { margin: 0; font-size: 18px; }

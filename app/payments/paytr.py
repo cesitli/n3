@@ -1,11 +1,15 @@
-"""PayTR (asil odeme kurulusu; Anayasa 7, v1.9). Kaynak: dev.paytr.com iFrame API 1. ve 2. adim, Iade API,
-Durum Sorgu API.
+"""PayTR (asil odeme kurulusu; Anayasa 7, v1.9). Kaynak: dev.paytr.com iFrame API 1. ve 2. adim, Havale/EFT iFrame
+API 1. ve 2. adim, Iade API, Durum Sorgu API.
 
 Akis:
   1) get-token: sunucudan sunucuya; imza = base64(HMAC-SHA256(merchant_key, merchant_id + user_ip + merchant_oid +
      email + payment_amount + user_basket + no_installment + max_installment + currency + test_mode + merchant_salt)).
-     Donen belirtecle kullanici https://www.paytr.com/odeme/guvenli/<token> sayfasina yonlendirilir (kart bilgisi
+     Donen belirtecle https://www.paytr.com/odeme/guvenli/<token> odeme adiminin icinde (iframe) acilir (kart bilgisi
      orada girilir; bize hic ulasmaz).
+     Havale/EFT ayni uca payment_type=eft ile gider; imzada sepet, taksit ve para birimi yoktur (merchant_id + user_ip
+     + merchant_oid + email + payment_amount + payment_type + test_mode + merchant_salt) ve form
+     https://www.paytr.com/odeme/api/<token> adresindedir. Musteri IBAN'i orada gorur, havalesini orada bildirir;
+     sonuc bildirimi kartla ayni bicimdedir. Magazada ayrica yetki ister.
   2) Bildirim URL'si (magaza panelinde: https://<alan>/v1/payments/callback/paytr): PayTR sonucu POST eder,
      imza = base64(HMAC-SHA256(merchant_key, merchant_oid + merchant_salt + status + total_amount)). Yanit duz "OK";
      "OK" gelmezse PayTR dakikada bir yeniden dener. Ayni bildirim birden cok gelebilir (cekirdek ikinciyi yazmaz).
@@ -70,11 +74,23 @@ class PaytrAdapter:
             "currency": currency, "test_mode": test, "lang": "tr",
         }
 
+    def eft_fields(self, req: StartRequest) -> dict[str, str]:
+        amount, kind, test = str(req.amount_kurus), "eft", "1" if self.test_mode else "0"
+        hash_str = self.merchant_id + req.user_ip + req.merchant_oid + req.email + amount + kind + test
+        return {
+            "merchant_id": self.merchant_id, "user_ip": req.user_ip, "merchant_oid": req.merchant_oid,
+            "email": req.email, "payment_amount": amount, "payment_type": kind,
+            "paytr_token": _sign(self.key, hash_str + self.salt), "user_name": req.name[:30],
+            "user_phone": req.phone.replace("+90", "0", 1)[:11],     # belgede 11 hane
+            "debug_on": "0", "timeout_limit": "30", "test_mode": test,
+        }
+
     async def start(self, req: StartRequest) -> Checkout:
+        eft = req.method == "eft"
         if not req.email.isascii():
             raise PspError("PayTR e-postada Turkce karakter kabul etmez")
         try:
-            r = await self._client.post("/odeme/api/get-token", data=self.token_fields(req))
+            r = await self._client.post("/odeme/api/get-token", data=self.eft_fields(req) if eft else self.token_fields(req))
             data = r.json()
         except (httpx.HTTPError, ValueError) as e:
             raise PspError(f"paytr baglanti/yanit hatasi: {type(e).__name__}") from e
@@ -82,7 +98,7 @@ class PaytrAdapter:
             reason = data.get("reason") if isinstance(data, dict) else None
             log.error("PayTR get-token basarisiz: HTTP %s %s", r.status_code, reason or "-")
             raise PspError("paytr odeme sayfasi acilamadi")
-        return Checkout(kind="redirect", url=f"{self.base_url}/odeme/guvenli/{data['token']}")
+        return Checkout(kind="embed", url=f"{self.base_url}/odeme/{'api' if eft else 'guvenli'}/{data['token']}")
 
     # --- 2. adim: bildirim -------------------------------------------------------------------------------
     async def verify_callback(self, form: Mapping[str, str], headers: Mapping[str, str]) -> CallbackResult:

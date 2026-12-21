@@ -19,9 +19,8 @@ def _stub(monkeypatch, pol, prices, psp_on=True):
     async def load():
         if isinstance(pol, Exception):
             raise pol
-        return pol, prices
+        return pol, prices, psp_on
     monkeypatch.setattr(legal, "_load_offer", load)
-    monkeypatch.setattr(legal.payments, "enabled", lambda: psp_on)
     legal._CACHE.update(at=0.0, val=None)
 
 
