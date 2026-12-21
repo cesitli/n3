@@ -280,7 +280,8 @@ async def test_greeting_refusal_and_resume_are_answered_by_the_model(client):  #
 def test_navigation_words_match_only_short_clear_requests():
     from app.agent import navigate
     for t, key in (("işlerim", "isler"), ("İşlerimi göster", "isler"), ("ilanlarıma bak", "ilanlar"),
-                   ("Hesabım", "hesap"), ("rollerim neler", "roller"), ("şifrem", "hesap")):
+                   ("Hesabım", "hesap"), ("rollerim neler", "roller"), ("şifrem", "hesap"),
+                   ("faturalarım", "kredi"), ("Faturalarımı göster", "kredi"), ("kredim", "kredi")):
         assert (navigate.match(t) or {}).get("key") == key, t
     for t in ("bal stoğum bitti", "Bekleyen randevularım", "Arabamı satmak istiyorum", "merhaba"):
         assert navigate.match(t) is None, t
@@ -308,6 +309,10 @@ async def test_chat_works_as_navigation(client):  # noqa: F811
         r = (await cl.post("/v1/chat", json={"message": "Hesabım", "talk": 2})).json()
         assert r["screen"]["place"] == "chat" and any(b["type"] in ("profile", "account", "guest_save")
                                                       for b in r["screen"]["blocks"])
+        # faturalar: is acilmaz, Kredim'e gidilir (fatura orada)
+        r = (await cl.post("/v1/chat", json={"message": "faturalarım", "talk": 3})).json()
+        assert r["intent_id"] is None and r["card"] is None
+        assert any(b.get("href") == "/kredim" for b in r["screen"]["blocks"])
         assert calls() == before
     # belirsiz istek: model listeden secer
     r = (await cl.post("/v1/chat", json={"message": "Rollerimi görmek istiyorum"})).json()
