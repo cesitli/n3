@@ -16,7 +16,7 @@ pytestmark = pytest.mark.skipif(not ADMIN, reason="N3_TEST_ADMIN_URL tanimli deg
 
 
 async def _paid_lot(cl, amount=25000):
-    r = await cl.post("/v1/credit/topup", json={"amount_kurus": amount, "billing": BILL, "phone": PH, "accept_terms": True})
+    r = await cl.post("/v1/credit/topup", json={"amount_kurus": amount, "billing": BILL, "phone": PH, "accept_terms": True, "method": "card"})
     assert r.status_code == 200, r.text
     oid = r.json()["merchant_oid"]
     r = await cl.post(f"/odeme/deneme/{oid}", data={"status": "success"}, follow_redirects=False)
@@ -99,7 +99,7 @@ async def test_worker_reconcile_and_timers(client, monkeypatch):
     from app.credit import worker
     cl = client
     await _verified(cl)
-    r = await cl.post("/v1/credit/topup", json={"amount_kurus": 10000, "billing": BILL, "phone": PH, "accept_terms": True})
+    r = await cl.post("/v1/credit/topup", json={"amount_kurus": 10000, "billing": BILL, "phone": PH, "accept_terms": True, "method": "card"})
     oid = r.json()["merchant_oid"]
     # bildirim hic gelmedi; odeme 10 dakika once acilmis
     with psycopg.connect(ADMIN, autocommit=True) as c:

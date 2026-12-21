@@ -415,14 +415,23 @@ sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/055_credit.sql      # r
 sudo -u postgres psql -p 5436 -d n3_dev -v pay_password='GUCLU_SIFRE' -f db/roles/create_payments_login.sql
 # .env: N3_PAYMENTS_DATABASE_URL=postgresql://n3_pay:GUCLU_SIFRE@127.0.0.1:5436/n3_dev
 #       deneme -> N3_PSP=fake, N3_PSP_FAKE_SECRET=$(openssl rand -hex 32)   (gerçek para yok)
-#       canlı  -> N3_PSP=paytr (asıl) ya da iyzico (yedek); N3_PSP=off iken yükleme kapalıdır
+#       canlı  -> kuruluş ve ödeme şekilleri Yönetim › Kullanıcılar ve ayarlar ekranından; onaylı ayar yoksa N3_PSP=paytr | iyzico
 sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/058_payments_worker.sql   # ödeme işçisi
 sudo systemctl restart n3
 ```
-**Ödeme kuruluşları (058).** PayTR asıl, iyzico yedek; ikisinin anahtarı da girilebilir. `N3_PSP` yalnız
-*yeni* yüklemelerin kuruluşunu seçer; anahtarı girilmiş her kuruluşun bildirimi, iadesi ve sorgusu çalışmaya
-devam eder (asıl değiştirilince yarım kalan ödeme de kapanır). Kart bilgisi platforma hiç gelmez: kullanıcı
-kuruluşun kendi ödeme sayfasına yönlenir (CSP iframe'e izin vermez).
+**Ödeme kuruluşları (058).** PayTR asıl, iyzico yedek; ikisinin anahtarı da girilebilir. Anahtarı
+girilmiş her kuruluşun bildirimi, iadesi ve sorgusu çalışır (asıl değiştirilince yarım kalan ödeme de kapanır).
+*Yeni* yüklemenin kuruluşu ve müşteriye açık ödeme şekilleri tek yerden okunur (`app/payments/settings.py`): önce
+yönetim ekranında onaylanmış ayar (`core.payment_settings()`), yoksa `N3_PSP` (yalnız kart). Şekil, asıl kuruluş
+hazır değilse yedekten açılır. Test modundaki kuruluş onaylı ayarda yalnız yöneticiye açıktır (para çekilmeden kredi
+yazılır). Yeni adaptörün alabildiği şekiller `payments.CAPABILITIES`, ekran bilgisi `settings.METHODS` içindedir.
+
+Kart bilgisi platforma hiç gelmez: kuruluşun formu `/kredim` ödeme adımının içinde çerçevede (iframe) açılır, bizim
+kart alanımız yoktur. `frame-src` izni yalnız `/kredim` sayfasındadır ve bütün https adreslerine açıktır, çünkü 3D
+Secure çerçeveyi kartın bankasına götürür. Dönüş adresi `/odeme-sonuc/<sipariş>` hiçbir şey yazmaz, üstteki adıma haber
+verir. Bu yanıta vekil sunucuda (nginx, CDN) `X-Frame-Options: DENY` eklemeyin.
+- Havale/EFT (PayTR ayrı iFrame belirteci, `payment_type=eft`) mağazada ayrıca yetki ister. Ekrandan açmadan önce
+  PayTR'ye iade API'sinin havale ödemesini de iade edip etmediğini sorun; "karta iade" bu ödemelerde aynı uca gider.
 - PayTR: Mağaza paneli › Bilgi'den `N3_PAYTR_MERCHANT_ID`, `N3_PAYTR_MERCHANT_KEY`, `N3_PAYTR_MERCHANT_SALT`.
   Panelde Bildirim URL'si: `https://<alan>/v1/payments/callback/paytr` (imzalı, sunucudan sunucuya; yanıt `OK`).
 - iyzico: `N3_IYZICO_API_KEY`, `N3_IYZICO_SECRET_KEY` (sandbox: `N3_IYZICO_BASE_URL=https://sandbox-api.iyzipay.com`).
@@ -440,8 +449,8 @@ metinler `app/legal/metinler/*.html` (`{{alan}}` yer tutucuları; avukat metni b
 süresi, KDV, üst sınırlar, metin sürümü) yürürlükteki politikadan (067) okunur; politika kapalıyken paket ve fiyat
 gösterilmez, metinler tohum koşullarıyla kurulur. "Satın al" politika açıkken görünür. `N3_PSP`
 ayarlı değilse (başvuru incelemede) satın alma adımları (paket, telefon doğrulama, fatura bilgisi, sözleşme onayı) sonuna kadar
-yürünür; son adımda ödeme sayfası yerine sipariş özeti ve "Ödeme altyapısı onay sürecinde" yazar, sipariş, kredi ya da fatura
-bilgisi kaydedilmez (`credit.topup_preview`).
+yürünür; son adımda sipariş özeti, ödeme şekli seçimi ve formun yerinde bir önizleme durur. "Öde" denince "Ödeme altyapısı
+onay sürecinde" yazar; sipariş, kredi ya da fatura bilgisi kaydedilmez (`credit.topup_preview`).
 **Canlıdan önce:** `app/legal/sirket.json` içindeki köşeli parantezli değerleri (unvan, adres, il, telefon, e-posta, KVKK
 e-postası, vergi dairesi/no, MERSİS, yürürlük tarihi) doldurun; doldurulmayan alan sayfada sarı işaretli görünür
 (`python -c "from app import legal; print(legal.missing())"`). Metinler taslaktır, avukat onayından geçmelidir (Anayasa 7.7, 8.5).

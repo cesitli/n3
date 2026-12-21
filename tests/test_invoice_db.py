@@ -23,7 +23,7 @@ def _fresh_settings():
 
 
 async def _paid(cl, amount=25000, billing=BILL):
-    r = await cl.post("/v1/credit/topup", json={"amount_kurus": amount, "billing": billing, "phone": PH, "accept_terms": True})
+    r = await cl.post("/v1/credit/topup", json={"amount_kurus": amount, "billing": billing, "phone": PH, "accept_terms": True, "method": "card"})
     assert r.status_code == 200, r.text
     oid = r.json()["merchant_oid"]
     r = await cl.post(f"/odeme/deneme/{oid}", data={"status": "success"}, follow_redirects=False)

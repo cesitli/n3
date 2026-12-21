@@ -43,7 +43,7 @@ async def test_paytr_token_request():
         return httpx.Response(200, json={"status": "success", "token": "tok123"})
 
     co = await paytr(handler).start(REQ)
-    assert co == payments.Checkout(kind="redirect", url="https://www.paytr.com/odeme/guvenli/tok123")
+    assert co == payments.Checkout(kind="embed", url="https://www.paytr.com/odeme/guvenli/tok123")
     f = seen["form"]
     assert seen["path"] == "/odeme/api/get-token"
     assert f["payment_amount"] == "25000" and f["currency"] == "TL" and f["no_installment"] == "1"
@@ -52,6 +52,21 @@ async def test_paytr_token_request():
     hash_str = (MID + "85.1.2.3" + REQ.merchant_oid + REQ.email + "25000" + f["user_basket"] + "1" + "0" + "TL" + "0")
     assert f["paytr_token"] == b64hmac(hash_str + SALT)          # belgedeki formul (1. adim)
     assert "merchant_key" not in f and "merchant_salt" not in f   # gizli anahtar istekte gitmez
+
+
+async def test_paytr_eft_request():
+    seen = {}
+
+    def handler(req):
+        seen["form"] = _form(req)
+        return httpx.Response(200, json={"status": "success", "token": "tok9"})
+
+    co = await paytr(handler, test_mode=True).start(payments.StartRequest(**{**REQ.__dict__, "method": "eft"}))
+    assert co == payments.Checkout(kind="embed", url="https://www.paytr.com/odeme/api/tok9")
+    f = seen["form"]
+    assert f["payment_type"] == "eft" and f["user_phone"] == "05321112233" and "user_basket" not in f
+    # belgedeki formul (Havale/EFT iFrame API 1. adim)
+    assert f["paytr_token"] == b64hmac(MID + "85.1.2.3" + REQ.merchant_oid + REQ.email + "25000" + "eft" + "1" + SALT)
 
 
 async def test_paytr_token_failure():
@@ -145,7 +160,7 @@ async def test_iyzico_start_and_callback():
 
     ad = iyz(handler)
     co = await ad.start(REQ)
-    assert co.url == "https://pay.iyzico/x"
+    assert co.url == "https://pay.iyzico/x?iframe=true"
     body = seen[-1][1]
     assert body["price"] == body["paidPrice"] == "250.00" and body["basketId"] == REQ.merchant_oid
     assert body["buyer"]["name"] == "Ayşe Nur" and body["buyer"]["surname"] == "Yılmaz"

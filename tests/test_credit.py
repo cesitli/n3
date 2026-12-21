@@ -4,6 +4,7 @@ import pytest
 from pydantic import ValidationError
 
 from app import credit, payments
+from app.payments import settings
 from app.payments.fake import FakeAdapter, sign
 
 SECRET = "s" * 40
@@ -65,11 +66,13 @@ def test_adapter_selection(monkeypatch):
     from app.config import get_settings
     monkeypatch.setenv("N3_PSP", "off")
     get_settings.cache_clear()
-    assert not payments.enabled()
+    st = settings.from_env()
+    assert not st.ready and [m["id"] for m in st.methods()] == ["card", "eft"]
     monkeypatch.setenv("N3_PSP", "fake")
     monkeypatch.setenv("N3_PSP_FAKE_SECRET", SECRET)
     get_settings.cache_clear()
-    assert payments.enabled() and payments.adapter().name == "fake"
+    st = settings.from_env()
+    assert st.ready and st.provider("card").name == "fake" and payments.adapter("fake").name == "fake"
     o = payments.new_merchant_oid()
     assert o.isalnum() and len(o) == 32 and o != payments.new_merchant_oid()
     get_settings.cache_clear()

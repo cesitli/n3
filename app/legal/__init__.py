@@ -24,7 +24,6 @@ from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
 
-from app import payments
 from app.cashbook import tl
 from app.config import get_settings
 
@@ -119,14 +118,16 @@ _CACHE: dict = {"at": 0.0, "val": None}
 CACHE_SECONDS = 60
 
 
-async def _load_offer() -> tuple[dict | None, list[dict]]:
-    """Veritabanindan (oturumsuz): yururlukteki politika ve aktif fiyat kalemleri."""
+async def _load_offer() -> tuple[dict | None, list[dict], bool]:
+    """Veritabanindan (oturumsuz): yururlukteki politika, aktif fiyat kalemleri ve odeme alinip alinamadigi."""
     from app import credit
     from app.db.pool import anon_tx
+    from app.payments import settings as pay_settings
     async with anon_tx() as conn:
         pol = (await (await conn.execute("SELECT core.credit_offer() AS o")).fetchone())["o"]
         prices = await credit.prices(conn)
-    return pol, prices
+        ready = (await pay_settings.load(conn)).ready
+    return pol, prices, ready
 
 
 async def offer() -> dict:
@@ -135,14 +136,14 @@ async def offer() -> dict:
     now = time.monotonic()
     if _CACHE["val"] is not None and now - _CACHE["at"] < CACHE_SECONDS:
         return _CACHE["val"]
-    pol, prices = None, []
+    pol, prices, ready = None, [], False
     try:
-        pol, prices = await _load_offer()
+        pol, prices, ready = await _load_offer()
     except Exception as e:   # noqa: BLE001  sayfa her durumda acilmali
         log.warning("kredi teklifi okunamadi: %s", e)
     active = bool(pol and pol.get("topup_open"))
     terms = {**seed_policy(), **({k: v for k, v in pol.items() if v is not None} if active else {})}
-    val = {"policy_open": active, "open": active and payments.enabled(),
+    val = {"policy_open": active, "open": active and ready,
            "packages": [int(k) for k in (pol or {}).get("packages_kurus") or []] if active else [],
            "terms": terms, "prices": prices}
     _CACHE.update(at=now, val=val)

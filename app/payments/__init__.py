@@ -1,17 +1,17 @@
 """Odeme kurulusu (PSP) adaptorleri (Anayasa 7.2; 055).
 
 Kural: kredi yalniz odeme kurulusunun DOGRULANMIS bildirimiyle olusur. Kullanicinin "basarili" sayfasina donmesi
-hicbir sey yazmaz. Kart bilgisi platforma hic ulasmaz: kurulusun kendi odeme sayfasi kullanilir.
+hicbir sey yazmaz. Kart bilgisi platforma hic ulasmaz: kurulusun kendi formu odeme adiminin icinde (iframe) acilir.
 
 Her adaptor dort is yapar:
-  start(...)            -> odeme sayfasinin adresi
+  start(...)            -> secilen odeme sekli icin kurulusun formunun adresi
   verify_callback(...)  -> bildirimi dogrular (PayTR: imza; iyzico: belirteci kurulusa sorar), sonucu dondurur.
                            Dogrulanamazsa InvalidCallback: hicbir sey yazilmaz.
   refund(...)           -> partinin kullanilmamis kismini ayni odemeye iade eder
   query(...)            -> bildirimi gelmeyen odemenin durumunu sorar (mutabakat)
 
-Birden cok kurulus ayni anda kurulu olabilir (Anayasa 7, v1.9: PayTR asil, iyzico yedek). Yeni odemeler N3_PSP ile
-secilen kurulustan baslar; anahtarlari girilmis her kurulusun bildirimi, iadesi ve sorgusu calismaya devam eder.
+Birden cok kurulus ayni anda kurulu olabilir (Anayasa 7, v1.9: PayTR asil, iyzico yedek). Yeni odemenin kurulusu ve
+musteriye acik sekiller app/payments/settings.py ile okunur; anahtarlari girilmis her kurulusun bildirimi, iadesi ve sorgusu calismaya devam eder.
 Boylece asil kurulus degistirilince yarim kalan odemeler kaybolmaz.
 """
 from __future__ import annotations
@@ -24,6 +24,11 @@ from typing import Mapping, Protocol
 from app.config import get_settings
 
 NAMES = ("paytr", "iyzico", "fake")
+
+# Adaptorlerin alabildigi odeme sekilleri. Hangisinin acik oldugu ayardan gelir (app/payments/settings.py).
+# "off": kurulus henuz secilmemis; asil kurulusun sekilleri gosterilir, odeme alinmaz.
+CAPABILITIES: dict[str, tuple[str, ...]] = {
+    "paytr": ("card", "eft"), "iyzico": ("card",), "fake": ("card", "eft"), "off": ("card", "eft")}
 
 
 class PaymentsOff(RuntimeError):
@@ -63,11 +68,12 @@ class StartRequest:
     ok_url: str
     fail_url: str
     callback_url: str         # kurulusun sonucu gonderecegi adres (iyzico tarayiciyi buraya yollar)
+    method: str = "card"      # CAPABILITIES anahtari
 
 
 @dataclass(frozen=True)
 class Checkout:
-    kind: str                 # 'redirect'
+    kind: str                 # 'embed': odeme adiminin icinde iframe ile acilir
     url: str
 
 
@@ -126,17 +132,17 @@ def to_kurus(v: object) -> int:
     return int((d * 100).quantize(Decimal(1), rounding=ROUND_HALF_UP))
 
 
-def adapter(name: str | None = None) -> Adapter:
-    """Adi verilen kurulus; verilmezse yeni odemelerin kurulusu (N3_PSP). Ayari eksikse PaymentsOff."""
+def adapter(name: str, *, test_mode: bool | None = None) -> Adapter:
+    """Adi verilen kurulus. test_mode verilmezse .env'deki (N3_PSP_TEST_MODE). Anahtari eksikse PaymentsOff."""
     s = get_settings()
-    name = (name or s.psp or "off").lower()
     if name == "fake":
         from app.payments.fake import FakeAdapter
         return FakeAdapter(s.psp_fake_secret, s.public_base_url)
     if name == "paytr":
         from app.payments.paytr import PaytrAdapter
         return PaytrAdapter(s.paytr_merchant_id, s.paytr_merchant_key, s.paytr_merchant_salt,
-                            test_mode=s.psp_test_mode, base_url=s.paytr_base_url)
+                            test_mode=s.psp_test_mode if test_mode is None else test_mode,
+                            base_url=s.paytr_base_url)
     if name == "iyzico":
         from app.payments.iyzico import IyzicoAdapter
         return IyzicoAdapter(s.iyzico_api_key, s.iyzico_secret_key, base_url=s.iyzico_base_url,
@@ -148,15 +154,6 @@ def configured(name: str) -> bool:
     """Bu kurulusun anahtarlari girilmis mi (bildirim, iade ve sorgu icin)."""
     try:
         adapter(name)
-    except PaymentsOff:
-        return False
-    return True
-
-
-def enabled() -> bool:
-    """Yeni odeme baslatilabilir mi (N3_PSP secili ve ayarlari tam)."""
-    try:
-        adapter()
     except PaymentsOff:
         return False
     return True

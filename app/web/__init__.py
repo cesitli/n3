@@ -10,6 +10,7 @@ import re
 from pathlib import Path
 
 from fastapi import APIRouter
+from fastapi import Path as PathParam
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -308,8 +309,18 @@ async def cashbook_page() -> HTMLResponse:
 
 @router.get("/kredim", include_in_schema=False)
 async def credit_page() -> HTMLResponse:
-    """Hizmet kredisi: bakiye, yukleme, hareketler, fatura ve iade (yalniz sahibi; veri JSON ile gelir)."""
-    return page("index.html", NO_STORE_PAGE, meta={})
+    """Hizmet kredisi: bakiye, yukleme, hareketler, fatura ve iade (yalniz sahibi; veri JSON ile gelir).
+    Odeme kurulusunun formu bu sayfada cerceve (iframe) icinde acilir. Kart dogrulamasinda (3D Secure) cerceve
+    kartin bankasinin adresine gider; bankalar onceden bilinemez, bu yuzden yalniz bu sayfada her https adresi acik."""
+    return page("index.html", {**NO_STORE_PAGE, "Content-Security-Policy": CSP + "; frame-src 'self' https:"}, meta={})
+
+
+@router.get("/odeme-sonuc/{ref}", include_in_schema=False)
+async def payment_return(ref: str = PathParam(pattern=r"^[A-Za-z0-9]{8,64}$")) -> HTMLResponse:
+    """Odeme formundan donus: cercevenin icindeyse ustteki odeme adimina haber verir, degilse Kredim'e gider
+    (static/odeme.js). Oturum istemez ve hicbir sey yazmaz: cercevede oturum cerezi gelmeyebilir; durum Kredim'de okunur."""
+    return page("odeme.html", {**NO_STORE_PAGE, "Content-Security-Policy": CSP.replace("frame-ancestors 'none'", "frame-ancestors 'self'")},
+                body=f'<a class="btn" id="don" target="_top" href="/kredim?odeme={ref}">Kredim\'e dön</a>')
 
 
 @router.get("/izinler", include_in_schema=False)

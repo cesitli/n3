@@ -5,11 +5,11 @@ Kimlik: Authorization: "IYZWSv2 " + base64("apiKey:<k>&randomKey:<r>&signature:<
 randomKey + uri.path + govde)>"), x-iyzi-rnd: <r>.
 
 Akis:
-  1) checkoutform/initialize: conversationId = basketId = bizim siparis numaramiz. Donen paymentPageUrl'e
-     yonlendirilir (kart bilgisi iyzico sayfasinda girilir).
+  1) checkoutform/initialize: conversationId = basketId = bizim siparis numaramiz. Donen paymentPageUrl,
+     sonuna iframe=true eklenerek odeme adiminin icinde acilir (kart bilgisi iyzico'nun formunda girilir).
   2) iyzico kullanicinin tarayicisini callbackUrl'e (POST, token ile) gonderir. Bu istek IMZASIZDIR; bu yuzden
      sonuca guvenilmez: token ile sunucudan sunucuya checkoutform/auth/ecom/detail sorulur ve yalniz o yanit
-     yazilir (paymentStatus SUCCESS ve fraudStatus 1). Sonra kullanici Kredim'e yonlendirilir.
+     yazilir (paymentStatus SUCCESS ve fraudStatus 1). Sonra cerceve donus sayfasina gider.
   Kullanici sayfayi kapatirsa bildirim gelmez: mutabakat isi /payment/detail (paymentConversationId) ile sorar.
 
 Iade: /v2/payment/refund, paymentId ve ondalik tutar ile (kismi iade olur).
@@ -91,7 +91,8 @@ class IyzicoAdapter:
         if data.get("status") != "success" or not data.get("paymentPageUrl"):
             log.error("iyzico initialize basarisiz: %s %s", data.get("errorCode"), data.get("errorMessage"))
             raise PspError("iyzico odeme sayfasi acilamadi")
-        return Checkout(kind="redirect", url=str(data["paymentPageUrl"]))
+        url = str(data["paymentPageUrl"])
+        return Checkout(kind="embed", url=url + ("&" if "?" in url else "?") + "iframe=true")
 
     def _result(self, data: dict, oid_hint: str | None = None) -> CallbackResult | None:
         """Kurulusun odeme yaniti -> sonuc. Sonuclanmamissa (dolandiricilik incelemesi vb.) None."""

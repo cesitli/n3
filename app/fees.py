@@ -13,9 +13,10 @@ from uuid import UUID
 
 from psycopg import AsyncConnection
 
-from app import actions, credit, payments
+from app import actions, credit
 from app.agent.flow import FlowError
 from app.cashbook import tl
+from app.payments import settings as pay_settings
 
 FREE_NOTE = "Şu an ücretsiz; bu adımda ödeme alınmaz."
 
@@ -83,7 +84,7 @@ async def view(conn: AsyncConnection, kind: str | None, intent_id: UUID, constra
     short = max(0, q["amount_kurus"] - have)
     packs = sorted(int(k) for k in b["packages_kurus"])
     return {**q, "state": "due", "days": days, "available": tl(have), "enough": short == 0,
-            "topup_open": bool(b["topup_open"]), "payment_ready": payments.enabled(),
+            "topup_open": bool(b["topup_open"]), "payment_ready": (await pay_settings.load(conn)).ready,
             # eksigi karsilayan en kucuk paket (yoksa en buyugu)
             "package_kurus": next((k for k in packs if k >= short), packs[-1] if packs else None) if short else None}
 

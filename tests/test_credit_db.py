@@ -91,10 +91,16 @@ async def test_topup_flow(client):
     await _verified(cl)
     r = await cl.post("/v1/credit/topup", json={"amount_kurus": 12345, "billing": BILL, "phone": PH, "accept_terms": True})
     assert r.status_code == 400                        # yalniz paketler
-    r = await cl.post("/v1/credit/topup", json={"amount_kurus": 25000, "billing": BILL, "phone": PH, "accept_terms": True})
+    # ozet: odeme baslamaz, acik odeme sekilleri gelir
+    ask = {"amount_kurus": 25000, "billing": BILL, "phone": PH, "accept_terms": True}
+    r = await cl.post("/v1/credit/topup", json=ask)
+    assert r.json()["checkout"] is None and [(m["id"], m["ready"]) for m in r.json()["methods"]] == [("card", True), ("eft", True)]
+    assert (await cl.get("/v1/credit")).json()["payments"] == []
+    assert (await cl.post("/v1/credit/topup", json={**ask, "method": "kripto"})).status_code == 409
+    r = await cl.post("/v1/credit/topup", json={**ask, "method": "card"})
     assert r.status_code == 200, r.text
     oid = r.json()["merchant_oid"]
-    assert r.json()["checkout"] == {"kind": "redirect", "url": f"https://test/odeme/deneme/{oid}"}
+    assert r.json()["checkout"] == {"kind": "embed", "url": f"https://test/odeme/deneme/{oid}"}
     assert (await cl.get(f"/v1/credit/payments/{oid}")).json()["status"] == "created"
     # odeme sayfasindan donmek kredi yazmaz
     assert (await cl.get("/v1/credit")).json()["available_kurus"] == 0
@@ -108,7 +114,7 @@ async def test_topup_flow(client):
     assert (await cl.get(f"/v1/credit/payments/{oid}")).json()["status"] == "created"
 
     r = await cl.post(f"/odeme/deneme/{oid}", data={"status": "success"}, follow_redirects=False)
-    assert r.status_code == 303 and r.headers["location"] == f"/kredim?odeme={oid}"
+    assert r.status_code == 303 and r.headers["location"] == f"/odeme-sonuc/{oid}"
     r = await cl.post("/v1/payments/callback/fake", data=form)       # ayni bildirim tekrar: yazmaz, yine OK
     assert r.status_code == 200 and r.text == "OK"
     v = (await cl.get("/v1/credit")).json()
@@ -156,7 +162,7 @@ async def test_topup_flow(client):
 async def test_failed_payment_writes_nothing(client):
     cl = client
     await _verified(cl)
-    r = await cl.post("/v1/credit/topup", json={"amount_kurus": 10000, "billing": BILL, "phone": PH, "accept_terms": True})
+    r = await cl.post("/v1/credit/topup", json={"amount_kurus": 10000, "billing": BILL, "phone": PH, "accept_terms": True, "method": "eft"})
     oid = r.json()["merchant_oid"]
     r = await cl.post(f"/odeme/deneme/{oid}", data={"status": "failed"}, follow_redirects=False)
     assert r.status_code == 303
@@ -186,7 +192,11 @@ async def test_steps_without_payment_provider(client, monkeypatch):
     assert (await cl.post("/v1/credit/topup", json={**ask, "accept_terms": False})).status_code == 422
     r = await cl.post("/v1/credit/topup", json=ask)
     assert r.status_code == 200, r.text
-    assert r.json() == {"checkout": None, "summary": {"total": "250 TL", "net": "208,33 TL", "vat": "41,67 TL"}}
+    x = r.json()
+    assert x["checkout"] is None and x["summary"] == {"total": "250 TL", "net": "208,33 TL", "vat": "41,67 TL"}
+    assert [(m["id"], m["ready"]) for m in x["methods"]] == [("card", False), ("eft", False)] and "message" not in x
+    r = await cl.post("/v1/credit/topup", json={**ask, "method": "card"})      # "Öde": yalniz acik mesaj
+    assert r.status_code == 200 and r.json()["checkout"] is None and "onay sürecinde" in r.json()["message"]
     v = (await cl.get("/v1/credit")).json()
     assert v["payments"] == [] and v["available_kurus"] == 0 and v["statement"] == []
     with psycopg.connect(ADMIN) as c:
