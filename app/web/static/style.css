@@ -1161,7 +1161,7 @@ dd.eq-sonuc { color: var(--t-sonuc); font-weight: 600; }
 @media print {
   body * { visibility: hidden; }
   .docsheet, .docsheet * { visibility: visible; }
-  .docsheet { position: absolute; left: 0; top: 0; width: 100%; border: 0; margin: 0; color: #000; background: #fff; }
+  .docsheet { position: fixed; left: 0; top: 0; width: 100%; border: 0; margin: 0; color: #000; background: #fff; }
   .noprint { display: none !important; }
 }
 /* Kampanyalar (063) */
@@ -1172,3 +1172,27 @@ dd.eq-sonuc { color: var(--t-sonuc); font-weight: 600; }
 .promo-val input { width: 7em; }
 .promo-new > div { margin: 10px 0; }
 .promo-new > input { width: 100%; }
+
+/* Belge taslağı ve parçaları (064) */
+.docdraft fieldset.docparty { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 10px 0;
+  display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.docdraft legend { font-weight: 600; padding: 0 4px; }
+.docparties { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; }
+.docrow { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.5fr) minmax(0, 1fr) 32px; gap: 6px; align-items: center; }
+.docrow input { min-width: 0; width: 100%; }
+@media (max-width: 640px) {
+  .docrow { grid-template-columns: 1fr 1fr 1fr; }
+  .docrow .n { grid-column: 1 / -1; }
+  .docrow.head { display: none; }
+}
+.docsheet .docparties { gap: 14px; }
+.docsheet .docp { display: flex; flex-direction: column; gap: 2px; }
+.docitems-t { width: 100%; border-collapse: collapse; font-size: .95rem; }
+.docitems-t th { text-align: left; font-weight: 600; color: var(--muted); border-bottom: 1px solid var(--line); padding: 4px 6px; }
+.docitems-t td { border-bottom: 1px dashed var(--line); padding: 5px 6px; }
+.docitems-t th:nth-child(n+2), .docitems-t td:nth-child(n+2) { text-align: right; }
+@media (max-width: 640px) {
+  .docitems-t { font-size: .82rem; }
+  .docitems-t th, .docitems-t td { padding: 4px 3px; }
+  .docitems-t td:first-child { min-width: 7.5em; }
+}

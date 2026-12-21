@@ -52,6 +52,7 @@ class Action:
     risk: str = "normal"
     order: float = 1000
     doc: str | None = None          # belge akisinda belgenin adi (062; or. "Fatura")
+    doc_parts: tuple[str, ...] = ()  # belgenin parcalari (064): issuer | recipient | items
 
     @property
     def route(self) -> bool:
@@ -78,6 +79,7 @@ def make(key: str, a: dict) -> Action | None:
             actors=tuple(str(r) for r in a.get("actors") or ()),
             risk=str(a.get("risk") or "normal"), order=float(a.get("order") or 1000),
             doc=str(a["doc"]) if flow == "record" and a.get("doc") else None,
+            doc_parts=tuple(str(x) for x in a.get("doc_parts") or ()) if flow == "record" else (),
         )
     except (KeyError, TypeError, ValueError):
         return None

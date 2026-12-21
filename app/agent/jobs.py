@@ -221,7 +221,8 @@ def status_line(phase: str | None, links: int, quotes: int, *, route: str = "", 
                 "gathering": "Katılımcıların yanıtı bekleniyor; sonucu sen kesinleştirirsin."}.get(
             phase or "", "Plan üzerinde çalışıyorum.")
     if actions.is_record(route):
-        return {"collect": "Bilgileri birlikte topluyoruz.", "confirm": "Belge hazır. Bir bakıp onaylaman yeterli."}.get(
+        return {"collect": "Bilgileri birlikte topluyoruz.", "confirm": "Belge hazır. Bir bakıp onaylaman yeterli.",
+                "doc_draft": "Taslak hazır. Eksik bilgileri yazıp belgeyi kesmen yeterli."}.get(
             phase or "", "Belge üzerinde çalışıyorum.")
     if actions.is_listing(route) and phase in ("pick_providers", "awaiting_quotes"):
         if interests:

@@ -40,7 +40,8 @@ from app import rooms
 from app import auth, profile
 from app import phone as otp
 from app.agent import booking, orders, outcomes, plan, reviews
-from app.agent.flow import FlowError, answer_card, outcome_card, pick_providers, quotes_card
+from app.agent.flow import (FlowError, answer_card, document_draft, document_from_draft, outcome_card,
+                            pick_providers, quotes_card)
 from app.agent.intents import chat_turn, renew_card
 from app.agent.jobs import close_job, job_detail, list_done, list_jobs, restore_job
 from app.agent.match import (
@@ -2410,6 +2411,27 @@ async def document_link(doc_id: UUID, me: Me) -> dict:
             return await documents.relink(conn, doc_id)
     except FlowError as e:
         raise _flow_error(e) from e
+
+
+@router.get("/v1/jobs/{intent_id}/document-draft")
+async def document_draft_view(intent_id: UUID, me: Me) -> dict:
+    """Belge taslagi (064): taraflar, kalemler, sayfadaki fiyatli kalemler. Hesap kesilirken cekirdekte."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await document_draft(conn, me.owner_id, intent_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/jobs/{intent_id}/document")
+async def document_issue(intent_id: UUID, body: documents.DraftIn, me: Me) -> dict:
+    """Taslaktan belge kes; is sonucla kapanir."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            r = await document_from_draft(conn, me.owner_id, intent_id, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+    return {"card": None, "reply": r.reply, "result": r.result}
 
 
 @router.get("/v1/b/{token}")

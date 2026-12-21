@@ -42,7 +42,9 @@ _HINT_BAD = re.compile(r"[^0-9A-Za-z ,.;:/()'\"!?+-]")
 # Belge akisinda sorunun cevabi belgede nasil kullanilir (062; hesabi cekirdek yapar, core.doc_calc).
 # Modelin yazdigi "tur" -> adimin measure'u. Oranin yonu: "ekle" (KDV gibi) ya da "dus" (stopaj, indirim gibi).
 MEASURES = {"metin": "text", "secim": "text", "tutar": "money", "adet": "qty", "oran": "rate_add",
-            "dahil": "included", "tarih": "date"}
+            "dahil": "included", "tarih": "date", "alici": "recipient", "kalem": "item"}
+# Belgenin parcalari (064): modelin yazdigi -> kayit
+PARTS = {"duzenleyen": "issuer", "alici": "recipient", "kalemler": "items"}
 
 
 @dataclass(frozen=True)
@@ -138,6 +140,10 @@ def build(proposal: dict | None) -> tuple[str, dict] | str:
                 attrs["doc"] = _check_text(name)
         except ValueError:
             pass
+        raw = proposal.get("belge_bolumleri")
+        parts = [PARTS[k] for k in (fold(str(x)).strip() for x in (raw if isinstance(raw, list) else [])) if k in PARTS]
+        if parts:
+            attrs["doc_parts"] = list(dict.fromkeys(parts))
     if flow == "quote" and proposal.get("yerinde") is True:
         attrs["local"] = True
     who = " ".join(str(proposal.get("karsi") or "").split())[:40]
@@ -171,7 +177,8 @@ def doc_spec(stored: dict, built: dict | None) -> dict | None:
         return None
     measures = {s["id"]: s["measure"] for s in (built or {}).get("steps", []) if s.get("measure")}
     measures.update({s["id"]: s["measure"] for s in stored.get("steps", []) if s.get("measure")})
-    return {"name": stored.get("doc") or (built or {}).get("doc"), "measures": measures}
+    return {"name": stored.get("doc") or (built or {}).get("doc"), "measures": measures,
+            "parts": list(stored.get("doc_parts") or (built or {}).get("doc_parts") or [])}
 
 
 async def need(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, proposal: dict | None, *,
@@ -185,7 +192,7 @@ async def need(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, proposal:
     key, attrs = b
     if key in actions.current().items:   # zaten acik (model listedeki islemi yeniden tanimladi)
         a = actions.get(key)
-        known = {"flow": a.flow, "doc": a.doc, "steps": list(a.steps)} if a else {}
+        known = {"flow": a.flow, "doc": a.doc, "doc_parts": list(a.doc_parts), "steps": list(a.steps)} if a else {}
         return Need(key, status="active", doc=doc_spec(known, attrs))
     try:
         async with conn.transaction():

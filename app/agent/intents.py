@@ -302,7 +302,8 @@ def _model_steps(kind: str | None, first: bool) -> dict:
 
 
 # Adimin olcusu modele "tur" olarak gider (belge akisi, 062): kart bileseni buna gore kurulur
-_TUR = {"money": "tutar", "qty": "adet", "rate_add": "oran", "rate_sub": "oran", "included": "dahil", "date": "tarih"}
+_TUR = {"money": "tutar", "qty": "adet", "rate_add": "oran", "rate_sub": "oran", "included": "dahil", "date": "tarih",
+        "recipient": "alici", "item": "kalem"}
 
 
 def _steps_draft(kind: str, answers: list[dict]) -> ModelCardDraft | None:

@@ -157,9 +157,31 @@ async def answer_card(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID 
 
 
 async def _finish_record(conn: AsyncConnection, owner_id: UUID, intent: dict, constraints: dict) -> AnswerResult:
-    """Belge akisi (061, 062): onaylanan cevaplardan numarali belge kesilir (core.documents; hesabi cekirdek yapar)
-    ve is islemin ilk sonucuyla (or. 'Hazırlandı') kapanir. Kimseye bir sey gonderilmez; paylasmayi kullanici
-    yapar. Yasal belge kesilmez. Belge tablosu kurulu degilse (062 oncesi) ozet metin dondurulur."""
+    """Belge akisi (061, 062, 064): ozet onaylaninca belgenin parcalari varsa (duzenleyen, alici, kalemler)
+    once taslak gosterilir; kullanici doldurur ve keser (document_from_draft). Parcasiz belge hemen kesilir."""
+    from app import documents
+    from app.agent.jobs import job_title
+
+    route = constraints.get("route") or intent["kind"]
+    title = job_title(constraints, intent["goal_summary"])
+    d: dict | None = None
+    try:
+        async with conn.transaction():
+            d = await documents.draft(conn, owner_id, constraints, route, title)
+    except (errors.UndefinedTable, errors.UndefinedFunction):
+        d = None   # 064 kurulu degil: tarafsiz belge
+    if d and d["parts"]:
+        constraints.pop("current_card_id", None)
+        await _set_phase(conn, intent["id"], "doc_draft", constraints, state="awaiting_user")
+        return AnswerResult(card=None, reply="Son adım: bilgileri kontrol et, eksikleri yaz ve belgeyi kes.",
+                            result={"draft": {**d, "intent_id": str(intent["id"])}})
+    return await issue_record(conn, owner_id, intent, constraints)
+
+
+async def issue_record(conn: AsyncConnection, owner_id: UUID, intent: dict, constraints: dict,
+                       body=None) -> AnswerResult:
+    """Belgeyi keser ve isi islemin ilk sonucuyla (or. 'Hazırlandı') kapatir. Kimseye bir sey gonderilmez;
+    paylasmayi kullanici yapar. Yasal belge kesilmez. Belge tablosu kurulu degilse (062 oncesi) ozet metin."""
     from urllib.parse import quote
 
     from app import documents
@@ -172,7 +194,7 @@ async def _finish_record(conn: AsyncConnection, owner_id: UUID, intent: dict, co
     doc: dict | None = None
     try:
         async with conn.transaction():
-            doc = await documents.issue(conn, owner_id, intent, constraints, route, title)
+            doc = await documents.issue(conn, owner_id, intent, constraints, route, title, body)
     except errors.UndefinedFunction:
         doc = None
     except documents.DocError as e:
@@ -199,6 +221,35 @@ async def _finish_record(conn: AsyncConnection, owner_id: UUID, intent: dict, co
              if doc.get("number") else "Belgen hazır. Kopyalayıp ya da paylaşıp kullanabilirsin.")
     return AnswerResult(card=None, reply=reply,
                         result={**(result or {"outcome": key, "label": "Hazırlandı"}), "doc": doc})
+
+
+async def _record_intent(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict:
+    cur = await conn.execute("SELECT * FROM core.intents WHERE id = %s AND owner_id = %s FOR UPDATE",
+                             (intent_id, owner_id))
+    intent = await cur.fetchone()
+    if not intent:
+        raise FlowError("iş bulunamadı", 404)
+    if intent["phase"] != "doc_draft" or intent["state"] in ("closed", "cancelled", "failed", "expired"):
+        raise FlowError("Bu işte kesilecek bir belge taslağı yok.", 409)
+    return intent
+
+
+async def document_draft(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict:
+    """Taslak asamasindaki isin belge taslagi (sayfa yenilenince yeniden gosterilir)."""
+    from app import documents
+    from app.agent.jobs import job_title
+
+    intent = await _record_intent(conn, owner_id, intent_id)
+    c = dict(intent["constraints"] or {})
+    d = await documents.draft(conn, owner_id, c, c.get("route") or intent["kind"],
+                              job_title(c, intent["goal_summary"]))
+    return {**d, "intent_id": str(intent_id)}
+
+
+async def document_from_draft(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, body) -> AnswerResult:
+    """Taslaktan belge kes: taraflar ve kalemler kullanicinin; hesap cekirdekte."""
+    intent = await _record_intent(conn, owner_id, intent_id)
+    return await issue_record(conn, owner_id, intent, dict(intent["constraints"] or {}), body)
 
 
 async def _start_plan(conn: AsyncConnection, owner_id: UUID, intent: dict, constraints: dict) -> AnswerResult:
