@@ -211,7 +211,7 @@ async def test_home_has_intro_title_and_site_data(cl):
     from app import equation
     r = await cl.get("/")
     assert f"<title>{equation.title()} · Çeşitli İlanlar</title>" in r.text and "Teklif topla" in equation.title()
-    assert 'class="eq-ssr"' in r.text and "Kim × Rol × Ne × İşlem = Sonuç" in r.text and 'href="/samsun"' in r.text
+    assert 'class="eq-ssr"' in r.text and "<summary>Bütün türler, işlemler ve iller</summary>" in r.text and 'href="/samsun"' in r.text
     assert "nasıl çalışır" not in r.text.lower() and 'class="home-intro"' not in r.text
     assert '"@type": "WebSite"' in r.text and '"@type": "Organization"' in r.text
     other = await cl.get("/panelim")
