@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import html
 import json
+import time
 from datetime import date, datetime
 from typing import Annotated, Literal
 from uuid import UUID
@@ -3540,8 +3541,7 @@ async def item_page(item_id: str, request: Request):
     return page("index.html", IN_WINDOW, meta=meta, robots=robots, head=head, body=body)
 
 
-@router.get("/sitemap.xml", include_in_schema=False)
-async def sitemap() -> Response:
+async def _sitemap_urls() -> list[str]:
     """Site haritasi (13.13): ana sayfa, giris sayfalari, arama onayli isletme sayfalari ve aramaya acik
     yayindaki ilan/talepler; resimleri image:image ile."""
     rows: list = []
@@ -3570,10 +3570,52 @@ async def sitemap() -> Response:
                     f"<lastmod>{r['updated_at'].date().isoformat()}</lastmod>"
                     + "".join(f"<image:image><image:loc>{xml_escape(u)}</image:loc></image:image>" for u in pics)
                     + "</url>")
+    return urls
+
+
+SITEMAP_CHUNK = 40000   # Google: bir haritada en cok 50.000 adres
+_SITEMAP: tuple[float, list[str]] | None = None
+
+
+async def _sitemap_cached() -> list[str]:
+    global _SITEMAP
+    if _SITEMAP and time.monotonic() - _SITEMAP[0] < 900:
+        return _SITEMAP[1]
+    urls = await _sitemap_urls()
+    _SITEMAP = (time.monotonic(), urls)
+    return urls
+
+
+def _urlset(urls: list[str]) -> Response:
     body = ('<?xml version="1.0" encoding="UTF-8"?>\n'
             '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" '
             'xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">' + "".join(urls) + "</urlset>")
     return Response(body, media_type="application/xml", headers={"Cache-Control": "public, max-age=900"})
+
+
+@router.get("/sitemap.xml", include_in_schema=False)
+async def sitemap() -> Response:
+    """Site haritasi (13.13). 40.000 adresi asarsa harita dizini olur: /sitemap/1.xml, /sitemap/2.xml ...
+    Harita her istekte yeniden kurulur; parcalar ayni kurulumu 15 dk kullanir."""
+    global _SITEMAP
+    urls = await _sitemap_urls()
+    _SITEMAP = (time.monotonic(), urls)
+    if len(urls) <= SITEMAP_CHUNK:
+        return _urlset(urls)
+    n = (len(urls) + SITEMAP_CHUNK - 1) // SITEMAP_CHUNK
+    body = ('<?xml version="1.0" encoding="UTF-8"?>\n<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+            + "".join(f"<sitemap><loc>{xml_escape(seo.base())}/sitemap/{k}.xml</loc></sitemap>" for k in range(1, n + 1))
+            + "</sitemapindex>")
+    return Response(body, media_type="application/xml", headers={"Cache-Control": "public, max-age=900"})
+
+
+@router.get("/sitemap/{n}.xml", include_in_schema=False)
+async def sitemap_part(n: int) -> Response:
+    urls = await _sitemap_cached()
+    part = urls[(n - 1) * SITEMAP_CHUNK: n * SITEMAP_CHUNK] if n >= 1 else []
+    if not part:
+        raise HTTPException(404)
+    return _urlset(part)
 
 
 # --- Magic link (saglayici yuzu) ---------------------------------------------
@@ -3807,7 +3849,7 @@ async def _landing(il: str, ilce: str | None, tur: str):
     meta = {"title": directory.title(d), "description": directory.description(d), "url": seo.base() + d["path"]}
     head = f'<script type="application/ld+json">{directory.json_ld(d)}</script>'
     return page("index.html", meta=meta, robots="index, follow" if directory.indexable(d) else "noindex, follow",
-                head=head, body=directory.render(d))
+                head=head, marks={HOME_SLOT: directory.render(d)})
 
 
 @router.get("/{il}/{ilce}/{tur}", include_in_schema=False)
@@ -3818,6 +3860,8 @@ async def directory_page(il: str, ilce: str, tur: str):
 
 # Iki parcali adres (/samsun/elektrik) baska sayfalarin adresleriyle cakismasin diye en son eklenir (main.py).
 tail_router = APIRouter()
+# Giris sayfalarinin icerigi ana ekranin icinde, denklemin altinda durur (uygulamanin ustune tasmaz).
+HOME_SLOT = "<!--home-intro-->"
 
 
 @tail_router.get("/turkiye/{tur}", include_in_schema=False)
@@ -3829,7 +3873,7 @@ async def country_hub(tur: str):
     return page("index.html", meta={"title": directory.country_title(t), "url": seo.base() + directory.country_path(t.key),
                                     "description": seo._cut(f"{t.label}: Türkiye'nin 81 ilinde iş başlat; tür ve konum "
                                                             "hazır gelir, işlemi sen seçersin.", seo.DESC_MAX)},
-                robots="index, follow", body=directory.render_country(t))
+                robots="index, follow", marks={HOME_SLOT: directory.render_country(t)})
 
 
 @tail_router.get("/{il}/{tur}", include_in_schema=False)
@@ -3848,4 +3892,4 @@ async def city_hub(il: str):
         raise HTTPException(404)
     return page("index.html", meta={"title": f"{city}: " + equation.title(), "url": f"{seo.base()}/{il}",
                                     "description": f"{city} ve ilçelerinde iş başlat: tür ve konum hazır gelir."},
-                robots="noindex, follow", body=directory.render_city(city))   # gecis sayfasi: 81 benzer sayfa dizine girmez
+                robots="noindex, follow", marks={HOME_SLOT: directory.render_city(city)})   # gecis sayfasi: 81 benzer sayfa dizine girmez

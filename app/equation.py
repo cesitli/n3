@@ -140,7 +140,11 @@ async def rows(conn: AsyncConnection | None, *, cache: bool = True) -> dict:
     actors_, outs, roles_ = [], {}, []
     if conn is not None:
         actors_, outs, roles_ = await _actors(conn), await _outcomes(conn), await _roles(conn)
-    d = {"actors": actors_, "journeys": journeys(outs), "types": type_tree(), "roles": roles_}
+    from app import directory
+    d = {"actors": actors_, "journeys": journeys(outs), "types": type_tree(), "roles": roles_,
+         # giris sayfasi olan butun turler (alt turun alti dahil): sayfadan gelen tur denklemde bulunur
+         "all_types": [{"key": t.key, "label": t.label, "journeys": list(directory.sentences(t))}
+                       for t in directory.page_types()]}
     if cache and conn is not None:
         _cache["rows"] = (time.monotonic(), d)
     return d

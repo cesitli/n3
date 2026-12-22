@@ -794,14 +794,80 @@ async def test_equation_life_roles_and_shared_roles(client):
                 c.execute("""INSERT INTO core.edges (owner_id, source_id, target_id, role, status)
                              VALUES (%s, %s, %s, 'holds_role', 'active')""", (o, o, r))
 
-    add("Ev arkadaşı", "ev_arkadasi", 5)
-    add("Dernek üyesi", "dernek_uyesi", 6)
-    add("Tekne sahibi", "tekne_sahibi", 4)
+    n = uuid4().hex[:6]   # ayni veritabaninda tekrar calisabilsin: her calismada yeni rol adlari
+    ev, tekne = f"Ev arkadaşı {n}", f"Tekne sahibi {n}"
+    add(ev, f"ev_arkadasi_{n}", 5)
+    add(f"Dernek üyesi {n}", f"dernek_uyesi_{n}", 6)
+    add(tekne, f"tekne_sahibi_{n}", 4)
     equation._cache.clear()
     d = (await client.get("/v1/equation")).json()
     groups = {g["label"]: [k["label"] for k in g["kids"]] for g in d["roles"]}
     assert "Ev sahibi" in groups["Ev ve aile"] and "Öğrenci" in groups["Eğitim"]
     shared = groups.get("Kullanıcıların rolleri", [])
-    assert "Ev arkadaşı" in shared and "Dernek üyesi" not in shared and "Tekne sahibi" not in shared
+    assert ev in shared and f"Dernek üyesi {n}" not in shared and tekne not in shared
     assert list(groups)[-1] != "Kullanıcıların rolleri"   # meslek sektorleri sonda
     equation._cache.clear()
+
+
+async def test_landing_content_sits_inside_home_under_equation(client):
+    """Giris sayfasinin icerigi uygulamanin ustune tasmaz: ana ekranin icinde, denklemin altinda; tur ve konum
+    denkleme data-* ile gelir."""
+    t = (await client.get("/samsun/elektrik")).text
+    assert t.index('id="eq"') < t.index('<article id="ssr"') < t.index('<main id="job"')
+    assert 'data-type="elektrik" data-city="Samsun"' in t
+
+
+async def test_landing_lists_guide_businesses_without_contact(client):
+    """Rehberdeki (acik veri) uye olmayan isletmeler giris sayfasinda: ad, tur, isletmenin yayimladigi telefon ve
+    adres; kaynak ve lisans yazilir, sahibi sayfasini acabilir ya da kaldirilmasini ister."""
+    from uuid import uuid4
+    n = uuid4().hex[:6]
+    with psycopg.connect(ADMIN, autocommit=True) as c:
+        c.execute("SET ROLE n3_admin")
+        src = c.execute("""SELECT id FROM core.nodes WHERE owner_id IS NULL AND kind = 'data_source'
+                            AND name = 'overture_places'""").fetchone()[0]
+        c.execute("""INSERT INTO core.nodes (owner_id, kind, name, visibility, status, source, source_ref,
+                                             source_confidence, city, district, attributes)
+                     VALUES (%s, 'provider', %s, 'public', 'active', 'overture', %s, 0.9, 'Sinop', 'Boyabat', %s)""",
+                  (src, f"Işık Elektrik {n}", f"ov-{n}",
+                   psycopg.types.json.Jsonb({"category": "electrician", "categories": ["electrician"],
+                                             "phone": f"+90555{int(n, 16) % 10**7:07d}", "phone_mobile": True,
+                                             "address": "Cumhuriyet Cad. 12"})))
+    t = (await client.get("/sinop/boyabat/elektrik")).text
+    assert f"Işık Elektrik {n}" in t and "rehberdeki işletmeler" in t and "Overture Maps Foundation" in t
+    assert f'href="tel:+90555{int(n, 16) % 10**7:07d}"' in t and "Cumhuriyet Cad. 12" in t
+    assert 'href="/iletisim"' in t and "Sayfanı aç" in t
+
+
+async def test_guide_district_page_is_indexed_and_in_sitemap(client):
+    """Rehberde isletmesi olan ilce sayfasi gercek icerik sayilir: dizine girer ve site haritasindadir (v1.26)."""
+    from uuid import uuid4
+
+    from app import directory
+    n = uuid4().hex[:6]
+    with psycopg.connect(ADMIN, autocommit=True) as c:
+        c.execute("SET ROLE n3_admin")
+        src = c.execute("""SELECT id FROM core.nodes WHERE owner_id IS NULL AND kind = 'data_source'
+                            AND name = 'overture_places'""").fetchone()[0]
+        c.execute("""INSERT INTO core.nodes (owner_id, kind, name, visibility, status, source, source_ref,
+                                             source_confidence, city, district, attributes)
+                     VALUES (%s, 'provider', %s, 'public', 'active', 'overture', %s, 0.9, 'Kars', 'Sarıkamış', %s)""",
+                  (src, f"Sarıkamış Elektrik {n}", f"ov-{n}",
+                   psycopg.types.json.Jsonb({"category": "electrician", "categories": ["electrician"]})))
+    directory._GUIDE_PATHS = None
+    t = (await client.get("/kars/sarikamis/elektrik")).text
+    assert '<meta name="robots" content="index, follow">' in t
+    sm = (await client.get("/sitemap.xml")).text
+    assert "/kars/sarikamis/elektrik</loc>" in sm
+    directory._GUIDE_PATHS = None
+
+
+async def test_sitemap_splits_into_index_when_large(client, monkeypatch):
+    """Google bir haritada en cok 50.000 adres alir: sinir asilinca /sitemap.xml harita dizini olur."""
+    from app.api import routes
+    monkeypatch.setattr(routes, "SITEMAP_CHUNK", 1000)
+    idx = (await client.get("/sitemap.xml")).text
+    assert "<sitemapindex" in idx and "/sitemap/1.xml</loc>" in idx
+    one = await client.get("/sitemap/1.xml")
+    assert one.status_code == 200 and one.text.count("<url>") == 1000
+    assert (await client.get("/sitemap/999.xml")).status_code == 404

@@ -286,3 +286,4 @@ async def test_country_type_page_links_all_cities(cl):
     assert (await cl.get("/turkiye/meclis")).status_code == 404   # ozel nitelikli tur sayfasi yok
     home = await cl.get("/")
     assert 'href="/turkiye/elektrik"' in home.text
+
