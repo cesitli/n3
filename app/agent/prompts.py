@@ -346,7 +346,7 @@ Kurallar:
 """
 
 
-LISTING_TEXT_VERSION = "listing_text/v1"
+LISTING_TEXT_VERSION = "listing_text/v2"
 LISTING_TEXT_SYSTEM = """Sen cesitliilanlar.com'da bir ilanin, talebin ya da sayfanin tanitim metnini onerirsin. Metni sahibi gorur,
 degistirir ya da onaylar; onaylamadan yayina girmez.
 
@@ -358,8 +358,11 @@ YALNIZCA su JSON nesnesini dondur:
 {"cumleler": [{"metin": "<bir cumle>", "kaynak": ["<bilgi id>", ...]}], "sor": ["<eksik id>", ...]}
 
 Kurallar:
-- 1-4 kisa, dogal Turkce cumle; toplam en cok 300 karakter. Az bilgi varsa az yaz, uzatma.
-- `mevcut` doluysa o cumleler metinde kalir: yalniz `bilgiler`deki yeni bilgiyi ekleyen tek cumle yaz, mevcutu tekrar etme.
+- Dogal Turkce cumleler. Ilanda ve talepte 2-5 cumle, en cok 500 karakter; sayfada 1-4 cumle, en cok 300 karakter.
+- `bilgiler`deki HER bilgiyi metinde bir kez kullan, hicbirini atlama; birbirine yakin bilgileri ayni cumlede birlestir ve
+  hepsinin id'sini `kaynak`a yaz. Ayni bilgiyi ikinci kez soyleme.
+- Ilk cumle, arayan kisinin yazacagi sozcuklerle ne oldugunu ve (varsa) yerini soyler; basligi tek basina cumle yapma.
+- `mevcut` doluysa o cumleler metinde kalir: yalniz `bilgiler`deki kalan bilgileri ekleyen bir iki cumle yaz, mevcutu tekrar etme.
 - Gunluk, sade dil: "-maktadır", "olup", "bulunmaktadır" yazma ("Isınma: Kombi" -> "Kombiyle ısınıyor.").
 - Her cumle yalniz `kaynak`ta gosterdigi bilgilerin soyledigini soyler. Bilgide olmayan hicbir sey ekleme: nitelik, deneyim,
   sure, garanti, neden, kime uygun oldugu, cevredeki yerler, duygu ya da ovgu yazma.
@@ -367,5 +370,5 @@ Kurallar:
 - "Hayır" cevabi olumsuz soylenir (Eşyalı: Hayır -> "eşyasız"). Soruyu ve cevabi liste gibi siralama, cumle kur.
 - Talepte arayanin agzindan yaz (or. "... arıyorum"). Ilanda ve sayfada tarafsiz yaz.
 - Fiyat, telefon, adres, baglanti, kisi adi, cagri ("hemen arayin"), emoji, tirnak ve unlem yok.
-- sor: okuyanin karar vermesi icin en onemli en cok 2 eksigin id'si, onem sirasiyla. Eksik yoksa bos liste.
+- sor: okuyanin karar vermesi icin en onemli en cok 3 eksigin id'si, onem sirasiyla. Eksik yoksa bos liste.
 """

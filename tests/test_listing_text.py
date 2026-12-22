@@ -63,7 +63,7 @@ def test_broken_model_output_gives_no_text():
     for bad in (None, {}, {"cumleler": "x"}, {"cumleler": [1, {"metin": 5, "kaynak": ["oda"]}, {"metin": "3+1 daire satılık.", "kaynak": "oda"}]}):
         assert lt.clean(bad, HOME) == []
     many = {"cumleler": [{"metin": f"{a} 3+1 daire.", "kaynak": ["oda"]} for a in
-                         ("Satılık", "Atakum", "Samsun", "Satılık", "Bir", "Toplam")]}
+                         ("Satılık", "Atakum", "Samsun", "Satılık", "Bir", "Toplam", "Ayrıca", "Burada")]}
     got = lt.clean(many, HOME)
     assert len(got) == lt.MAX_LINES and len({x["t"] for x in got}) == lt.MAX_LINES
 

@@ -89,11 +89,24 @@ def test_structured_data_needs_a_real_price():
     assert d["@type"] == "Product" and d["offers"]["price"] == 450 and d["offers"]["itemCondition"].endswith("/UsedCondition")
     assert seo.listing_title(x) == "Kadın mont – Satılık giyim, Samsun"
     assert seo.listing_title({**x, "title": "Satılık gömlek"}) == "Satılık gömlek – Samsun"
-    assert seo.listing_description({**x, "text": "Kadın mont."}) == "450 TL · Kadın mont."
+    assert seo.listing_description({**x, "text": "Kadın mont."}) == "450 TL · Kadın mont. Durumu: İkinci el"      # kisa metin tamamlanir
     x["product"] = {**pv["product"], "price": {"value": "Fiyatı sonra konuşalım"}}
-    assert json.loads(seo.listing_json_ld(x))["@type"] == "Offer" and seo.listing_description({**x, "text": "Kadın mont."}) == "Kadın mont."
+    assert json.loads(seo.listing_json_ld(x))["@type"] == "Offer" and seo.listing_description({**x, "text": "Kadın mont."}).startswith("Kadın mont.")
     home = {**preview(_job([PRICE], type_key="konut", obj="daire")), "text": "Satılık daire."}
     assert seo.listing_description(home) == "450 TL · Satılık daire."
+
+
+def test_thin_text_is_completed_in_search():
+    j = _job([WOMAN, SIZES, PRICE, _a("kumas", "Kumaş", "Pamuk"), _a("kalip", "Kalıp", "Regular")], product={"noun": "Tişört"})
+    d = seo.listing_description({**preview(j), "text": "Regular kalıptır."})
+    assert d == "450 TL · Regular kalıptır. Kimin için: Kadın · Beden: S, M · Kumaş: Pamuk"
+    long = "Kadın tişört, pamuk kumaştan ve regular kalıpta. S ve M bedenleri var."
+    assert seo.listing_description({**preview(j), "text": long}) == "450 TL · " + long
+
+
+def test_listing_questions_add_up_along_the_parents():
+    ids = [f.id for f in catalog.listing_fields("gomlek")]
+    assert {"durum", "teslimat", "mevsim", "kullanim", "desen", "yaka"} <= set(ids) and len(ids) == len(set(ids))
 
 
 def test_terms_name_price_and_photos():

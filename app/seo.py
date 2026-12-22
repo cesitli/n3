@@ -199,7 +199,17 @@ def _price(x: dict) -> str | None:
 def listing_description(x: dict) -> str:
     """Sahibinin onayladigi metin varsa o; yoksa "karsi tarafa gider" isaretledigi bilgiler. Kimlik ve iletisim zaten yok."""
     if own := x.get("text"):
-        return _cut(" · ".join(v for v in (_price(x), own) if v), DESC_MAX)     # metin tutari yazmaz, aramada one gecer
+        out = " · ".join(v for v in (_price(x), own) if v)     # metin tutari yazmaz, aramada one gecer
+        # Kisa metin tek basina ilani anlatmaz: metinde gecmeyen bilgiler sigdigi kadar eklenir
+        rest: list[str] = []
+        for f in x.get("fields") or []:
+            row, said = f"{f['label']}: {f['value']}", fold(out)
+            if str(f["value"]) not in out and not all(w in said for w in fold(str(f["value"])).split()) \
+                    and len(" · ".join([out, *rest, row])) <= DESC_MAX:
+                rest.append(row)
+        if rest:
+            out = f"{out.rstrip('.')}. {' · '.join(rest)}"
+        return _cut(out, DESC_MAX)
     facts = " · ".join(f"{f['label']}: {f['value']}" for f in (x.get("fields") or [])[:5])
     where = _where(x.get("area") or {})
     head = f"{_upper_first(x['title'])}{' (' + where + ')' if where else ''}"

@@ -4249,7 +4249,7 @@
 
   /* İlan / talep metni: vekil verilen cevaplardan yazar, eksik bilgi metnin içinde boşluk olarak durur; dokununca
      tamamlanır. "Bunu kullan" denmeden yayına girmez. t: sunucudaki hali (listing_text.view); onFields: cevap eklenince. */
-  function listingText(t, id, what, onFields, own) {
+  function listingText(t, id, what, onFields, own, onSearch) {
     const box = el("div", { class: "anl" });
     let open = null, before = null;            // seçili boşluk · yanıttan önceki cümleler (yenisi işaretlenir)
     // own: metin sunucuda değil formda durur (sayfa tanıtımı): { send, max, bare }
@@ -4262,6 +4262,7 @@
       try {
         t = await send(body);
         if (t.preview) onFields(t.preview);
+        if (t.search && onSearch) onSearch(t.search);
         paint();
       } catch (e) {
         if (body.op === "suggest") t.want = false;   // öneri isteğe bağlı: alınamazsa yayın adımı aynen sürer
@@ -4270,7 +4271,7 @@
       }
       box.classList.remove("busy");
       box.removeAttribute("aria-busy");
-      if (t.want) run({ op: "suggest" }, t.text ? "Metni yeni bilgiyle tamamlıyorum…" : "Cevaplarından bir metin yazıyorum…");
+      if (t.want) run({ op: "suggest" }, t.text ? "Metni yeni bilgiyle yeniden yazıyorum…" : "Cevaplarından bir metin yazıyorum…");
     }
     const answer = (g, value) => { before = t.lines || []; open = null; run({ op: "answer", field: g.id, value }); };
     function gapForm(g) {
@@ -4321,7 +4322,7 @@
       const chip = (g) => el("button", { type: "button", class: "gap" + (g.id === open ? " on" : ""), text: g.label.replace(/\s*\?$/, "") + "?",
         "aria-pressed": g.id === open ? "true" : "false", onclick: () => { open = g.id; paint(); } });
       const say1 = t.by !== "user" && t.lines ? t.lines.flatMap((x, i) => [i ? " " : "",
-        before && !before.includes(x) ? el("mark", { text: x }) : x]) : [t.text || (gaps.length ? "Şunları da eklersen karşı taraf daha kolay karar verir:" : "")];
+        before && t.lines.some((y) => before.includes(y)) && !before.includes(x) ? el("mark", { text: x }) : x]) : [t.text || (gaps.length ? "Şunları da eklersen karşı taraf daha kolay karar verir:" : "")];
       const p = el("p", {}, [...say1, ...gaps.flatMap((g) => [" ", chip(g)])].map((x) => (typeof x === "string" ? document.createTextNode(x) : x)));
       const now = gaps.find((g) => g.id === open);
       box.replaceChildren(...[head(on ? (t.by === "user" ? "Sen yazdın" : "Onayladın") : "Vekilinin önerisi", on), p,
@@ -4393,6 +4394,31 @@
     return el("div", { class: "pr-head" }, [el("span", { class: "tag", text: p.tag }), nameRow, nouns, priceRow].filter(Boolean));
   }
 
+  /* Kaydın Google'da ve paylaşım önizlemesinde görüneceği hal. Metin, ad, fiyat ya da yer değiştikçe yenilenir.
+     Yeri olmayan kayda il eklenir: arayan "Samsun kadın tişört" yazar. */
+  function searchPreview(id, onSet) {
+    const box = el("div", { class: "gg" });
+    const paint = (s) => {
+      const link = el("button", { type: "button", class: "link-btn small", text: s.place ? "Yeri değiştir" : "İl ekle", onclick: () => {
+        const pf = window.N3Cards.placeFields(s.place, { label: "İlanın yeri" }), msg = el("div", { "aria-live": "polite" });
+        const go = el("button", { type: "button", class: "btn", text: "Kaydet", onclick: async () => {
+          const p = pf.get();
+          if (!p || !p.city) return msg.replaceChildren(say("Önce ili seç.", "err"));
+          go.disabled = true;
+          try { onSet(await api("POST", `/v1/jobs/${encodeURIComponent(id)}/text`, { op: "place", city: p.city, district: p.district || null })); }
+          catch (e) { go.disabled = false; msg.replaceChildren(say(e.message, "err")); }
+        } });
+        foot.replaceChildren(...pf.nodes, el("div", { class: "actions" }, [go, el("button", { type: "button", class: "link-btn", text: "Vazgeç", onclick: () => paint(s) })]), msg);
+      } });
+      const foot = el("div", { class: "gg-f" }, [el("span", { class: "muted small", text: s.place ? [s.place.district, s.place.city].filter(Boolean).join(", ")
+        : "Yer yazmıyor. İl eklersen o ilde arayanlar da bulur." }), link]);
+      box.replaceChildren(el("span", { class: "gg-k", text: "Google'da böyle görünür" }), el("div", { class: "gg-s" }, [
+        el("span", { class: "gg-u", text: location.host }), el("b", { class: "gg-t", text: s.title }), el("span", { class: "gg-d", text: s.description })]), foot);
+    };
+    box.paint = paint;
+    return box;
+  }
+
   function visibilityBox(v, d) {
     const supply = (v.preview || {}).side === "supply";
     // Yayındaysa "yayınla" çağrısı gösterilmez; başlık durumu söyler.
@@ -4408,6 +4434,10 @@
     const pv = v.preview || {};
     let fields = fieldList(pv.fields);
     // Resimler ilandaki yerinde, en üstte durur: metnin ve bilgilerin altında kalınca görülmüyordu
+    const search = v.text && v.text.search ? searchPreview(d.intent_id, (t) => { v.text = t; onPlace(t); }) : null;
+    if (search) search.paint(v.text.search);
+    const onSearch = (s) => search && search.paint(s);
+    let onPlace = () => refresh();
     const photosNode = photoField(d.intent_id, pv.photos, (l) => { pv.photos = l; });
     const productShown = () => {
       const box = el("div", { class: "sugg preview pr" });
@@ -4415,14 +4445,15 @@
       const parts = (p, own) => {
         head = productHead(p, own, async (body) => {
           const r = await api("POST", `/v1/jobs/${encodeURIComponent(d.intent_id)}/product`, body);
-          Object.assign(pv, r.preview); v.product = r.product; v.text = r.text;
+          Object.assign(pv, r.preview); v.product = r.product; v.text = r.text; onSearch(r.text.search);
           text = textBox(); parts(pv, v.product); lay();
         });
         opts = (p.product.options || []).length ? productOptions(p.product.options) : null;
         facts = fieldList(p.product.facts);
       };
-      const textBox = () => (v.text ? listingText(v.text, d.intent_id, "İlan", (p) => { Object.assign(pv, p); parts(pv, v.product); lay(); }) : null);
-      const lay = () => box.replaceChildren(...[photosNode, head, opts, text, facts,
+      const textBox = () => (v.text ? listingText(v.text, d.intent_id, "İlan", (p) => { Object.assign(pv, p); parts(pv, v.product); lay(); }, null, onSearch) : null);
+      onPlace = (t) => { Object.assign(pv, t.preview); onSearch(t.search); text = textBox(); parts(pv, v.product); lay(); };
+      const lay = () => box.replaceChildren(...[photosNode, head, opts, text, facts, search,
         el("span", { class: "muted small", text: "Satıcı: " + pv.role_label + " (adın görünmez)" })].filter(Boolean));
       text = textBox(); parts(pv, v.product); lay();
       return box;
@@ -4436,8 +4467,8 @@
         const now = fieldList(l.fields);
         if (fields && now) fields.replaceWith(now);
         fields = now;
-      }) : null,
-      fields,
+      }, null, onSearch) : null,
+      fields, search,
     ].filter(Boolean));
     // Ücretli adım (işlem sözlüğü): tutar çekirdekten gelir, onayda yalnız "hâlâ aynı mı" denetimi için geri gider
     const fee = v.fee || null, due = !!fee && fee.state === "due";

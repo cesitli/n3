@@ -444,7 +444,8 @@ def listing_for(key: str | None) -> dict:
     out: dict = {}
     for k in reversed(path(key)):
         if t := get(k):
-            out |= t.listing
+            out |= {**t.listing, **({"fields": tuple({f.id: f for f in (*out.get("fields", ()), *t.listing["fields"])}.values())}
+                                    if t.listing.get("fields") else {})}
             if t.listing.get("face"):
                 out["face_label"] = t.label
     return out

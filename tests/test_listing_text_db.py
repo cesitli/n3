@@ -4,6 +4,7 @@ import json
 import psycopg
 import pytest
 
+from app.agent import listing_text as lt
 from app.llm import client as llm
 from tests.test_booking_db import SETUP, _new_guest
 from tests.test_edit_db import _cons, _job, _node, _open, _send
@@ -50,7 +51,7 @@ async def test_suggestion_gap_approval_and_live_listing(client):  # noqa: F811
     assert v["text"]["state"] == "none" and v["text"]["want"] and "text" not in v["preview"]
 
     t = await _t(client, iid, op="suggest")
-    assert t["state"] == "draft" and "3+1" in t["text"] and not t["want"] and len(t["gaps"]) == 2
+    assert t["state"] == "draft" and "3+1" in t["text"] and not t["want"] and len(t["gaps"]) == lt.MAX_GAPS
     assert all(g["type"] in ("single_select", "multi_select", "number") for g in t["gaps"])
     await _t(client, iid, op="suggest")
     assert _calls(iid) == 1                                            # ayni bilgi: model bir kez
@@ -65,12 +66,16 @@ async def test_suggestion_gap_approval_and_live_listing(client):  # noqa: F811
     await _t(client, iid, 409, op="answer", field="uydurma_alan", value="x")
     pick = gap["options"][0]
     t2 = await _t(client, iid, op="answer", field=gap["id"], value=pick["id"])
-    assert {"label": gap["label"], "value": pick["label"]} in t2["preview"]["fields"] and t2["want"] and len(t2["gaps"]) == 1
+    assert {"label": gap["label"], "value": pick["label"]} in t2["preview"]["fields"] and t2["want"]
+    assert gap["id"] not in [g["id"] for g in t2["gaps"]] and t2["gaps"]
     assert pick["label"] in [f["value"] for f in _node(lid)["fields"]]    # yayindaki ilan da guncel
     t3 = await _t(client, iid, op="suggest")
-    assert t3["lines"][0] == t["lines"][0] and pick["label"] in t3["text"]   # eski cumle kalir, yenisi eklenir
-    t4 = await _t(client, iid, op="answer", field=t3["gaps"][0]["id"])       # gecildi: yeni soru gelmez
-    assert t4["gaps"] == [] and not t4["want"]
+    assert all(x in t3["text"] for x in ("3+1", "135 m²", "Atakum", pick["label"]))      # metin butun bilgileri kullanir
+    assert t3["search"]["description"].startswith("Satılık daire") and "Atakum" in t3["search"]["title"]
+    skipped = t3["gaps"][0]["id"]
+    t4 = await _t(client, iid, op="answer", field=skipped)
+    assert skipped not in [g["id"] for g in t4["gaps"]] and not t4["want"]                # gecilen soru geri gelmez
+    await _t(client, iid, 409, op="answer", field=skipped, value=1)
 
     await _t(client, iid, 409, op="use", text="Garantili, denize sıfır daire.")   # gorulmeyen metin onaylanamaz
     assert "text" not in _node(lid)
@@ -112,7 +117,7 @@ async def test_invented_sentence_never_reaches_the_owner(client, monkeypatch):  
                              {"metin": "Satılık 3+1 daire.", "kaynak": ["oda"]}], "sor": ["uydurma"]}, None
     monkeypatch.setattr("app.agent.listing_text.call_json", lie)
     t = await _t(client, iid, op="suggest")
-    assert t["text"] == "Satılık 3+1 daire." and len(t["gaps"]) == 2
+    assert t["text"] == "Satılık 3+1 daire." and len(t["gaps"]) == lt.MAX_GAPS
 
 
 async def test_no_model_no_text_but_questions_stay(client, monkeypatch):  # noqa: F811
@@ -122,7 +127,7 @@ async def test_no_model_no_text_but_questions_stay(client, monkeypatch):  # noqa
         raise llm.BudgetExceeded("doldu")
     monkeypatch.setattr("app.agent.listing_text.call_json", full)
     t = await _t(client, iid, op="suggest")
-    assert t["state"] == "none" and t["text"] is None and len(t["gaps"]) == 2 and not t["want"]
+    assert t["state"] == "none" and t["text"] is None and len(t["gaps"]) == lt.MAX_GAPS and not t["want"]
 
 
 async def test_sensitive_job_and_other_owner(client):  # noqa: F811
