@@ -3,7 +3,7 @@
   python -m app.scenes.worker     # 10 dakikada bir (systemd timer / cron); ayni anda iki kopya zarar vermez
 
 Siradaki tur x islem icin: model duran sahneyi cizer, sonra hareketini tarif eder; cekirdek ikisini denetler
-(schema.py) ve boyar; model resme basligini bilmeden bakip turler listesinden secer. Tur iki denemede de taninmazsa
+(schema.py) ve boyar; model resme bakip ilani anlatiyor mu diye puanlar (iki bagimsiz bakis). Iki cizim de gecmezse
 sahne siraya doner ve 30 dakika sonra bastan cizilir; ucuncu calismada da olmazsa kapanir ve ilanda duz tabela kalir
 (islemi tabeladaki baslik zaten soyler). Model kapaliyken hicbir sey yapmaz.
 """
@@ -12,7 +12,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import random
 import sys
 from uuid import UUID
 
@@ -32,7 +31,7 @@ log = logging.getLogger("n3.scenes")
 # Dusunme uzun surer; bekleyen kullanici yok
 LONG = {"max_tokens": 24000, "timeout_s": 280.0}
 SIDE = {"supply": "sunan", "demand": "arayan"}
-OTHERS = 15     # bakanin listesindeki yaniltici turler
+LOOKS, PASS = 2, 4     # cizime kac kez bakilir, her bakisin en dusuk puani (tek bakis oynak)
 
 
 class Unusable(Exception):
@@ -45,16 +44,6 @@ def subject(t: catalog.Type, a: actions.Action, side: str) -> str:
     return (f"İlan: {t.label}" + (f" (üst tür: {', '.join(up[:2])})" if up else "")
             + (f" (ilgili sözcükler: {', '.join(t.words[:6])})" if t.words else "") + f". İşlem: {a.label}"
             + (f" ({a.hint.rstrip('.')})" if a.hint else "") + f". İlanı veren: {SIDE[side]}.")
-
-
-def choices(t: catalog.Type, seed: str) -> list[catalog.Type]:
-    """Bakana verilen karisik tur listesi: dogrusu `t`. Ustu ve alti listede yoktur (onlar da dogru sayilirdi)."""
-    rnd, near = random.Random(seed), set(catalog.path(t.key))
-    others = [x for x in catalog.current().types.values()
-              if x.key not in near and t.key not in catalog.path(x.key) and x.label != t.label]
-    out = [t, *rnd.sample(others, min(OTHERS, len(others)))]
-    rnd.shuffle(out)
-    return out
 
 
 async def _ask(conn: AsyncConnection, owner: UUID, system: str, user: str, **options) -> dict:
@@ -77,21 +66,28 @@ async def _draw(conn: AsyncConnection, owner: UUID, said: str, note: str) -> Sah
         raise Unusable(f"sema: {e.errors()[:1]}") from e
 
 
-async def make(conn: AsyncConnection, owner: UUID, t: catalog.Type, a: actions.Action, side: str,
-               seed: str) -> Sahne | None:
-    """Denetimden gecen sahne; iki denemede de taninmadiysa None. Model hatasinda Unusable."""
+def fits(saw: dict) -> bool:
+    """Bakan modelin cevabi: is belli, adamin eli ise degiyor, uygunsuz degil. Eksik cevap gecmez."""
+    n = saw.get("puan")
+    return saw.get("uygunsuz") is False and saw.get("alet") is True and saw.get("nesne") is True \
+        and type(n) in (int, float) and n >= PASS
+
+
+async def make(conn: AsyncConnection, owner: UUID, t: catalog.Type, a: actions.Action, side: str) -> Sahne | None:
+    """Denetimden gecen sahne; iki cizim de gecmediyse None. Model hatasinda Unusable."""
     from app.scenes.picture import png     # Pillow yalniz burada gerekir
 
-    said, options, note = subject(t, a, side), choices(t, seed), ""
-    ask = "\n".join(f"{i}. {x.label}" for i, x in enumerate(options, 1))
+    said, note = subject(t, a, side), ""
     for attempt in (1, 2):
         s = await _draw(conn, owner, said, note)
         image = await asyncio.to_thread(png, s)
-        saw = await _ask(conn, owner, prompts.LOOK, ask, image=image, timeout_s=120.0)
-        pick = saw.get("secim")
-        good = saw.get("uygunsuz") is not True and type(pick) is int and 0 < pick <= len(options) and options[pick - 1] is t
-        log.info("sahne %s / %s deneme %d: %s (%s)", t.key, a.key, attempt, "oldu" if good else "olmadi",
-                 str(saw.get("gordugum"))[:120])
+        for _ in range(LOOKS):
+            saw = await _ask(conn, owner, prompts.LOOK, said, image=image, timeout_s=120.0)
+            if not (good := fits(saw)):
+                break
+        log.info("sahne %s / %s deneme %d: %s, puan %s (%s; %s)", t.key, a.key, attempt,
+                 "oldu" if good else "olmadi", saw.get("puan"), str(saw.get("gordugum"))[:120],
+                 str(saw.get("kusur"))[:120])
         if good:
             return s
         note = prompts.retry(str(saw.get("gordugum"))[:200], str(saw.get("kusur"))[:200])
@@ -111,7 +107,7 @@ async def one() -> str | None:
             try:
                 if t is None or a is None:
                     raise Unusable("tur ya da islem okunamadi")
-                s = await make(conn, job["owner_id"], t, a, job["side"], str(job["id"]))
+                s = await make(conn, job["owner_id"], t, a, job["side"])
                 body = s and s.model_dump(mode="json", exclude_none=True)
             except (Unusable, BudgetExceeded) as e:   # icerde: basarisiz cagrinin llm_calls kaydi da kalir
                 log.warning("sahne uretilemedi (%s, %s): %s", job["type_key"], job["action_key"], e)

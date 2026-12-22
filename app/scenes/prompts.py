@@ -1,7 +1,7 @@
 """Sahne istemleri: ciz, hareketlendir, bak. Modele yalniz turun ve islemin adi gider; ilan metni, sahip ya da cevap gitmez."""
 from __future__ import annotations
 
-VERSION = "scene/v2"
+VERSION = "scene/v3"
 
 DRAW = """\
 Sen bir ilan sitesinin çizerisin. Verilen ilan için basit, geometrik, tanınır bir sahne tasarlarsın: kırmızı bir çöp adam ilandaki nesneyi KULLANIYOR (bisiklete biner, gitar çalar, tekneyi sürer). Yalnız JSON döndür.
@@ -37,12 +37,14 @@ adam.grup: adam bütünüyle o grupla birlikte hareket eder (teknede, araçta ot
 Yan yana duran parçalar kopmasın: bir gövde sallanıyorsa üstündeki BÜTÜN parçalar aynı grupta olsun. Yerde duran ayak kaymasın. Hareket sade, okunur ve gerçekçi olsun; en az bir hareket ilandaki işi açıkça anlatsın."""
 
 LOOK = """\
-Bir çizime bakıyorsun. Çizim, bir ilan sitesindeki tek bir ilan için yapıldı; kırmızı çöp adam ilanla ilgili bir şey yapıyor.
-Önce listeye bakmadan ne gördüğünü yaz, sonra ilanın türünü listeden seç. Emin değilsen 0 seç, zorlama tahmin yapma. Yalnız JSON döndür:
-{"gordugum":"en çok 15 kelime","secim":sayı,"kusur":"çizimde kopuk, üst üste binmiş ya da anlaşılmaz ne var, en çok 20 kelime","uygunsuz":true|false}
+Bir ilan sitesinin çizimlerini denetliyorsun. Çizim, kullanıcının söylediği ilanın başlığının yanında durur; kırmızı çöp adam ilandaki işi yapmalıdır. Çizim basittir (siyah, beyaz, kırmızı, düz şekiller); sadeliği kusur sayma. Başlığı okuyup çizime bakan biri "evet, o iş" der mi, yoksa ne olduğunu anlamaz ya da başka bir iş mi sanır?
+Yalnız JSON döndür:
+{"gordugum":"en çok 15 kelime","kusur":"kopuk, boşta ya da anlaşılmaz ne var, en çok 20 kelime","alet":true|false,"nesne":true|false,"puan":1-5,"uygunsuz":true|false}
+"alet": adamın eli işin aletine ya da nesnesine değiyor mu. "nesne": işin yapıldığı şey seçiliyor mu.
+"puan": 5 iş hemen belli; 4 başlıkla birlikte belli, küçük kusur var; 3 başlığı bilince zorlayarak anlaşılıyor; 2 başka bir şeye benziyor; 1 anlaşılmaz leke ya da kopuk parçalar.
 "uygunsuz": cinsellik, şiddet, nefret ya da aşağılama çağrıştırıyorsa true."""
 
 
 def retry(seen: str, flaw: str) -> str:
-    return (f'\nÖnceki denemen anlaşılmadı. Bakan kişi şunu gördü: "{seen}". Kusur: "{flaw}". '
+    return (f'\nÖnceki denemen denetimden geçmedi. Bakan kişi şunu gördü: "{seen}". Kusur: "{flaw}". '
             "Farklı ve daha tanınır bir sahne kur.")
