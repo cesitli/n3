@@ -3,7 +3,8 @@
 Islem sohbetten bagimsizdir (085): sohbeti silmek isi kapatmaz, ilanini, tekliflerini, randevusunu silmez.
 - erase_talk: "Bu sohbeti sil". Yalniz konusma gider, is acik ya da kapali nasil duruyorsa oyle kalir.
   Henuz is dogmamis taslak yalniz sohbettir: o tamamen silinir (once "Vazgectim" ile kapanir).
-- erase_job: isin KAYDINI siler. Kullanici icin yalniz kapanmis iste ve ayri istekle; bir de saklama suresi dolunca.
+  Saklama suresi dolunca da bu yol calisir (089, system): uyenin is kaydini gece gorevi silmez.
+- erase_job: isin KAYDINI siler. Kullanici icin yalniz kapanmis iste ve ayri istekle; bir de oturumu bitmis misafirde.
 - erase_all: ise baglanmamis sohbetin tamami ve islerin sohbetleri. Hicbir isi kapatmaz; taslaklara dokunmaz.
 - Her silmeden hemen once anonim ornek veri seti kutusuna eklenir (anonymize.harvest); kullanici
   "katilmayayim" dediyse eklenmez. Ornek kullaniciyla iliskilendirilemez, bu yuzden sonradan silinemez.
@@ -51,18 +52,19 @@ async def has_work(conn: AsyncConnection, intent_id: UUID) -> bool:
         return True
 
 
-async def _talk(conn: AsyncConnection, owner_id: UUID, intent: dict) -> dict:
+async def _talk(conn: AsyncConnection, owner_id: UUID, intent: dict, system: bool = False) -> dict:
     sample = await harvest(conn, owner_id, intent)
     try:
         async with conn.transaction():
-            cur = await conn.execute("SELECT core.erase_talk(%s) AS n", (intent["id"],))
+            cur = await conn.execute("SELECT core.erase_talk(%s, true) AS n" if system else "SELECT core.erase_talk(%s) AS n",
+                                     (intent["id"],))
             n = int((await cur.fetchone())["n"])
     except errors.UndefinedFunction as e:      # eski yola (isi silen) dusulmez
         raise FlowError("sohbet silme henüz kurulmadı", 503) from e
     return {"ok": True, "events": n, "sample": sample, "kept": True}
 
 
-async def erase_talk(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict:
+async def erase_talk(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, *, system: bool = False) -> dict:
     """Isin sohbetini siler; is ve kayitlari durur (kept). Is dogmamis taslak sohbetiyle birlikte gider."""
     cur = await conn.execute("SELECT * FROM core.intents WHERE id = %s AND owner_id = %s FOR UPDATE",
                              (intent_id, owner_id))
@@ -72,8 +74,8 @@ async def erase_talk(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> 
     if (intent["constraints"] or {}).get("erased"):
         return {"ok": True, "events": 0, "sample": False, "kept": False}
     if await has_work(conn, intent_id):
-        return await _talk(conn, owner_id, intent)
-    return {**await erase_job(conn, owner_id, intent_id), "kept": False}
+        return await _talk(conn, owner_id, intent, system)
+    return {**await erase_job(conn, owner_id, intent_id, system=system), "kept": False}
 
 
 async def erase_record(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict:

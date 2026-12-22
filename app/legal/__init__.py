@@ -191,7 +191,7 @@ def _fields(o: dict) -> dict[str, str]:
         "metin_surumu": _v(t.get("terms_version") or ""),
         "oturum_cerezi": html.escape(s.session_cookie),
         "sohbet_gun": str(s.loose_chat_retention_days),
-        "is_ay": str(max(1, round(s.closed_job_retention_days / 30))),
+        "is_ay": str(max(1, round(s.closed_job_retention_days * 12 / 365))),
         "misafir_gun": str(s.guest_grace_days),
         "html_satici": seller_html(),
         "html_paketler": packages_list_html(o),
