@@ -514,7 +514,7 @@ async def test_fallback_card_is_replaced_when_model_returns(client):
     assert old["provenance"]["source"] == "fallback"
 
     # model yokken bile acik istegin yolu ucuz katmanda bulunur: kategori sorulmaz
-    assert [c["id"] for c in old["components"]] == ["when", "detail"]
+    assert [c["id"] for c in old["components"]] == ["detail"]
 
     llm.set_provider(Back())
     d = (await cl.get(f"/v1/jobs/{intent_id}")).json()

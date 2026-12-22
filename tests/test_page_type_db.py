@@ -48,11 +48,24 @@ async def test_same_sentence_is_written_once(client):  # noqa: F811
     assert n == 1
 
 
-async def test_place_said_in_the_sentence_is_prefilled(client):  # noqa: F811
+async def test_place_said_in_the_sentence_is_not_asked_again(client):  # noqa: F811
     cl = await _guest(client)
-    card = (await cl.post("/v1/chat", json={"message": "Samsun İlkadım'da evimi boyatmak istiyorum"})).json()["card"]
-    pre = card["prefill"]
-    assert any(isinstance(x, dict) and x.get("area_id") == "Samsun" and x.get("district") == "İlkadım" for x in pre.values()), pre
+    r = (await cl.post("/v1/chat", json={"message": "Samsun İlkadım'da evimi boyatmak istiyorum"})).json()
+    for _ in range(4):
+        card = r["card"]
+        if card["title"] == "Özet: doğru mu?":
+            break
+        assert all(c["type"] != "location" for c in card["components"]), card
+        a = {c["id"]: {"value": c["options"][0]["id"]} for c in card["components"] if c["type"] == "single_select"}
+        r = (await cl.post("/v1/cards/answer", json={"card_id": card["card_id"], "answers": a})).json()
+    rows = next(c for c in r["card"]["components"] if c["type"] == "confirm")["summary_fields"]
+    assert any(x["value"] == "Samsun / İlkadım" for x in rows), rows   # ozette gorunur, oradan duzeltilir
+
+
+async def test_place_with_only_a_district_is_still_asked(client):  # noqa: F811
+    cl = await _guest(client)
+    card = (await cl.post("/v1/chat", json={"message": "Kadıköy'de evimi boyatmak istiyorum"})).json()["card"]
+    assert any(x.get("area_id") == "İstanbul" for x in card["prefill"].values() if isinstance(x, dict)), card
 
 
 async def test_personal_page_finds_its_type_and_ends_live(client, monkeypatch):  # noqa: F811

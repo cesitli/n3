@@ -9,7 +9,7 @@ Kullanıcı "BMW'mi satmak istiyorum" gibi **tek cümle** söyler (yazarak veya 
 1. **Ön doldurma.** Kullanıcının cümlesinden ve hafızadan çıkarılan her bilgi karta hazır gelir; yalnızca eksik olan sorulur ("BMW" söylendiyse marka sorulmaz).
 2. **Dokunuşla cevap.** Her soru seçenek, aralık, kaydırıcı, takvim, harita veya fotoğraf bileşeni ile cevaplanır. Sayısal değerler (kilometre, fiyat, yıl) tam sayı yazdırmak yerine aralık/kaydırıcı ile alınır; kesin değer gerekirse sonraki adımda ve isteğe bağlı sorulur.
 3. **Yazım bütçesi.** Bir kartta en çok **1** serbest metin alanı olabilir ve her zaman isteğe bağlıdır. Bir niyet boyunca zorunlu serbest metin istenmez. İstisna: iş sohbetinde (§3l) taraflar arası mesaj serbest yazıdır; yine de yazı kutusunun üstünde hazır cevaplar durur.
-4. **Kaçış seçenekleri.** Her seçim bileşeninde `Diğer`, `Bilmiyorum` ve `Geç` bulunur (bilinmeyen/atlanan cevaplar kabul edilir; sonraki adımda ya da sağlayıcı tarafında netleşir). İki istisna: (a) Seçeneklerde zaten `Diğer` / `Başka bir şey` varsa kartın kendi `Diğer` kaçışı eklenmez (`allow_other` kendiliğinden kapanır). (b) İşin yolunu belirleyen niyet ayrımı sorusu (`single_select`, `decides: true`; ör. satmak mı, almak mı, tamir mi?) zorunludur ve `Bilmiyorum` / `Geç` içermez; bu alanı çekirdek işaretler (yedek kategori kartı ve tür belli değilken modelin ilk tek seçimi).
+4. **Kaçış seçenekleri.** Her seçim bileşeninde `Diğer`, `Bilmiyorum` ve `Geç` bulunur (bilinmeyen/atlanan cevaplar kabul edilir; sonraki adımda ya da sağlayıcı tarafında netleşir). İki istisna: (a) Seçeneklerde zaten `Diğer` / `Başka bir şey` varsa kartın kendi `Diğer` kaçışı eklenmez (`allow_other` kendiliğinden kapanır). (b) İşin yolunu belirleyen niyet ayrımı sorusu (`single_select`, `decides: true`; ör. satmak mı, almak mı, tamir mi?) zorunludur ve `Bilmiyorum` / `Geç` içermez; bu alanı çekirdek işaretler (kayıtlardan kurulan yol kartı ve tür belli değilken modelin ilk tek seçimi).
 5. **Küçük turlar.** Bir kartta en çok 5 soru, bir niyette en çok 4 tur. Daha fazlası gerekiyorsa model önceliklendirir, kalanını işlem sürerken sorar.
 6. **Her tur sonunda özet.** Son adım, toplanan bilgiyi gösteren `confirm` kartıdır; onay (L3) bu kartla verilir.
 7. **Aynı niyet, aynı kart.** Başarıyla tamamlanan kart yapısı reçete olur (Anayasa 16.2); benzer niyette tutarlı soru sırası korunur.
@@ -215,9 +215,15 @@ Her niyetin bir **talep eden** ve bir **sağlayıcı** yüzü olabilir.
 
 1. Çekirdek zarfı şemaya karşı doğrular: sürüm, tip, uzunluk, benzersiz `id`, katalog içi tip, seçenek sayısı, serbest metin bütçesi, URL/HTML yasağı.
 2. Geçersizse **bir kez** model hata mesajıyla yeniden dener.
-3. Yine geçersizse sabit **yedek kart** gösterilir: tek `single_select` (niyet kategorisi) + isteğe bağlı bir `text`. Kullanıcı hiçbir zaman boş ekranla karşılaşmaz.
+3. Yine geçersizse kart **kayıtlardan** kurulur (`app/agent/stored.py`); kodda seçenek, soru ya da tür listesi yoktur. Kullanıcı hiçbir zaman boş ekranla karşılaşmaz:
+   - Yol belli değilse tek `single_select` (`category`, `decides`): seçenekler etkin işlemlerdir (`kind='action'`; görünen metin `choice`, yoksa `label`). Ön seçim işlemin kendi köklerinden (`words`, `weak_words`), yoksa cümledeki türden bulunur.
+   - Yol belliyse işin türünün kayıtlı seçim alanları ve aynı türde başka kullanıcıların en çok verdiği cevaplar sorulur (en çok 2). Kayıt yoksa soru uydurulmaz: tek, isteğe bağlı bir ayrıntı kutusu gösterilir.
 4. Cevaplar sunucuda, gönderilen kartın şemasına göre yeniden doğrulanır (istemciye güvenilmez).
 5. Bir niyette tur sayısı ve model maliyeti Anayasa 9'daki bütçeyle sınırlıdır.
+
+6. **Dayanak.** Modelin "bunu biliyorum" dediği değer (`facts`, `prefill`) yalnız kullanıcının yazdığı metinde, verdiği cevapta ya da onayladığı hafızada geçiyorsa bilgi sayılır (`app/agent/settle.py`). Geçmiyorsa soru yine sorulur; değer en çok ön dolgu olur ve modele "bilinen" diye geri gitmez. Tutar yalnız para birimiyle yazıldıysa cümleden alınır.
+7. **Tekrar soru yok.** Cevaplanan, gösterilip geçilen ya da kullanıcının cümlede açıkça söylediği soru ikinci kez gösterilmez; aynı seçeneklerle başka sözcüklerle sorulan soru da aynı sorudur. Cümleden alınan cevap (`stated`) özette görünür ve "Düzelt" ile değişir. Kartta yeni soru kalmadıysa model bir kez uyarılır, yine yoksa özete geçilir. Konum yalnız il ve ilçe birlikte yazıldıysa cümleden alınır; yalnız ilçe yazıldıysa ön dolu sorulur.
+8. **Yol değişimi.** Yolu belli olmayan işte kullanıcı kendi işini sunduğunu söylerse (kartta seçerek ya da yazarak) aynı iş sayfa kurulumuna geçer; yol sorusu başa dönmez. Yolu belli işte kart cevabı yolu değiştirmez, yalnız kullanıcının yeni mesajı değiştirebilir.
 
 ## 6. Seçenekler nereden gelir
 

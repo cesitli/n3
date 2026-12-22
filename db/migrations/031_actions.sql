@@ -30,6 +30,9 @@
 --                  ilerler (self: talep eden, counterpart: karşı taraf, both: ikisi; Anayasa 7.10).
 --                  Son adım tamamlanınca iş 'quote_selected' sonucuyla kapanır.
 --     outcomes     030 sonuç sözlüğünden bu işte seçilebilenler (iptal türündeki sonuçlar her işte geçerli)
+--     choice       (078) "Ne yapmak istiyorsun?" kartında görünen metin; yoksa label
+--     words, weak_words (078) model yokken cümleden bu işlemi bulan kökler; zayıf kök yalnız güçlü kök yoksa
+--                  sayılır. Yoksa işlemin adından bulunur (app/actions.py: guess).
 --     requirements 029 gereksinim setleri; actors person | business | semi_institution | institution | ai
 --     risk         normal | money | legal | health;  order  sıralama
 --   }
@@ -54,6 +57,16 @@ BEGIN;
 SET ROLE n3_admin;
 SET search_path = core, extensions, pg_catalog;
 
+-- 078: sözcük listesi (yoksa geçerli): en çok 40 kök, her biri 2-40 karakter.
+CREATE OR REPLACE FUNCTION core.action_words_ok(p jsonb) RETURNS boolean
+LANGUAGE sql IMMUTABLE SET search_path = core, extensions, pg_catalog AS $$
+  SELECT CASE WHEN p IS NULL THEN true
+              WHEN jsonb_typeof(p) <> 'array' THEN false
+              WHEN jsonb_array_length(p) NOT BETWEEN 1 AND 40 THEN false
+              ELSE NOT EXISTS (SELECT 1 FROM jsonb_array_elements(p) w
+                                WHERE jsonb_typeof(w) <> 'string' OR length(btrim(w #>> '{}')) NOT BETWEEN 2 AND 40) END
+$$;
+
 -- İşlem kaydının biçimi (tohum, öneri ve yönetici kararı aynı kurala bakar).
 CREATE OR REPLACE FUNCTION core.action_check(p_key text, p_attrs jsonb) RETURNS void
 LANGUAGE plpgsql IMMUTABLE SET search_path = core, extensions, pg_catalog AS $$
@@ -76,7 +89,8 @@ BEGIN
   END IF;
   SELECT string_agg(k, ', ') INTO v_bad FROM jsonb_object_keys(p_attrs) k
    WHERE k NOT IN ('label', 'side', 'entry', 'flow', 'local', 'typed', 'counterpart', 'hint', 'steps',
-                   'outcomes', 'requirements', 'actors', 'risk', 'order', 'after', 'doc', 'doc_parts');
+                   'outcomes', 'requirements', 'actors', 'risk', 'order', 'after', 'doc', 'doc_parts',
+                   'choice', 'words', 'weak_words');
   IF v_bad IS NOT NULL THEN
     RAISE EXCEPTION 'islem: bilinmeyen alan: %', v_bad USING ERRCODE = '22023';
   END IF;
@@ -102,6 +116,11 @@ BEGIN
          OR jsonb_array_length(p_attrs -> 'doc_parts') > 3
          OR EXISTS (SELECT 1 FROM jsonb_array_elements(p_attrs -> 'doc_parts') o
                      WHERE o NOT IN ('"issuer"', '"recipient"', '"items"'))) THEN 'doc_parts'
+    -- 078: yol kartindaki metin ve modelsiz tahminin kokleri
+    WHEN p_attrs ? 'choice' AND (jsonb_typeof(p_attrs -> 'choice') IS DISTINCT FROM 'string'
+                                OR length(btrim(p_attrs ->> 'choice')) NOT BETWEEN 1 AND 60) THEN 'choice'
+    WHEN NOT core.action_words_ok(p_attrs -> 'words') THEN 'words'
+    WHEN NOT core.action_words_ok(p_attrs -> 'weak_words') THEN 'weak_words'
     WHEN p_attrs ? 'local' AND jsonb_typeof(p_attrs -> 'local') IS DISTINCT FROM 'boolean' THEN 'local'
     WHEN p_attrs ? 'typed' AND jsonb_typeof(p_attrs -> 'typed') IS DISTINCT FROM 'boolean' THEN 'typed'
     WHEN p_attrs ? 'counterpart' AND (jsonb_typeof(p_attrs -> 'counterpart') IS DISTINCT FROM 'string'
@@ -350,6 +369,7 @@ CREATE TRIGGER intents_outcome_guard BEFORE UPDATE OF result ON core.intents
   FOR EACH ROW WHEN (NEW.result IS DISTINCT FROM OLD.result AND NEW.result ? 'outcome')
   EXECUTE FUNCTION core.intent_outcome_guard();
 
+REVOKE ALL ON FUNCTION core.action_words_ok(jsonb) FROM PUBLIC;
 REVOKE ALL ON FUNCTION core.action_check(text, jsonb) FROM PUBLIC;
 REVOKE ALL ON FUNCTION core.action_refs_check(text, jsonb) FROM PUBLIC;
 REVOKE ALL ON FUNCTION core.action_propose(text, jsonb) FROM PUBLIC;

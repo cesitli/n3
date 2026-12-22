@@ -10,9 +10,8 @@ import psycopg
 import pytest
 
 from app import actions
-from app.agent import intents, jobs, journeys, prompts, split
+from app.agent import intents, jobs, journeys, prompts, split, stored
 from app.agent.jobs import similar_titles
-from app.cards.validate import fallback_draft
 from app.llm.fake import FakeProvider
 from tests.test_flow_db import ADMIN, _guest, client  # noqa: F401  (fixture)
 
@@ -114,9 +113,10 @@ def test_fallback_for_plan_never_offers_commercial_categories():
     assert d is not None and d.components[0].id == "when" and d.title == "Tarih / saat?"
     assert intents._steps_draft("plan_event", [{"id": q["id"]} for q in actions.questions("plan_event")]) is None
     assert intents._steps_draft("get_service", []) is None
-    # genel yedek kartta da plan secilebilir (sozlukten)
-    opts = [o.id for o in fallback_draft("x", more=intents._fallback_options()).components[0].options]
-    assert "plan_event" in opts
+    # gorulup bos birakilan soru yeniden sorulmaz
+    assert intents._steps_draft("plan_event", [], ["who"]).components[0].id == "when"
+    # yol kartinda da plan secilebilir (sozlukten)
+    assert "plan_event" in [o.id for o in stored.route_draft("x").components[0].options]
 
 
 async def test_fake_model_asks_plan_questions_by_id():
@@ -333,11 +333,12 @@ async def test_daily_model_limit_degrades_instead_of_blocking(client, monkeypatc
         assert r.status_code == 200 and "hakkın doldu" in r.json()["notice"] and r.json()["reply"]
         r = (await cl.post("/v1/chat", json={"message": "Evimi boyatmak istiyorum"})).json()
         assert r["intent_id"] and "hakkın doldu" in r["reply"] and "Tam anlayamadım" not in r["reply"]
-        # acik istek modelsiz de dogru yola gider: kategori yeniden sorulmaz, zaman sorulur, sonra yer
-        assert [c["id"] for c in r["card"]["components"]] == ["when", "detail"]
+        # acik istek modelsiz de dogru yola gider: yol yeniden sorulmaz; kayitli soru yoksa uydurulmaz, tek ayrinti
+        # kutusu gelir. Bos birakilinca ayni kart yinelenmez, yere gecilir.
+        assert [c["id"] for c in r["card"]["components"]] == ["detail"]
         assert (await cl.get(f"/v1/jobs/{r['intent_id']}")).json()["route"] == "get_service"
         nxt = await cl.post("/v1/cards/answer", json={"card_id": r["card"]["card_id"], "action": "submit",
-                                                      "answers": {"when": {"value": "this_week"}}})
+                                                      "answers": {}})
         assert nxt.status_code == 200 and nxt.json()["card"]["components"][0]["type"] == "location"
         # gercekten belirsizse kategori sorulur
         r = (await cl.post("/v1/chat", json={"message": "Casio saat"})).json()

@@ -48,7 +48,7 @@ def _key(label: str) -> str:
     return k if k[0].isalpha() else ("s_" + k)[:40]
 
 
-def _options(labels: tuple[str, ...], limit: int) -> list[dict]:
+def option_list(labels: tuple[str, ...], limit: int) -> list[dict]:
     out, seen = [], set()
     for x in labels:
         k = re.sub(r"[^a-z0-9_]", "", _key(x)) or "secenek"
@@ -64,9 +64,9 @@ def field_component(f: FieldDef):
     """Katalog alanindan kart bileseni (istege bagli)."""
     base = {"id": f.id, "label": f.label, "required": False}
     if f.type == "choice" and f.options:
-        return SingleSelect(type="single_select", options=_options(f.options, MAX_SINGLE), **base)
+        return SingleSelect(type="single_select", options=option_list(f.options, MAX_SINGLE), **base)
     if f.type == "multi" and f.options:
-        return MultiSelect(type="multi_select", options=_options(f.options, MAX_MULTI), **base)
+        return MultiSelect(type="multi_select", options=option_list(f.options, MAX_MULTI), **base)
     if f.type == "number":
         return Number(type="number", min=0, unit=f.unit, **base)
     return Text(type="text", max_len=80, **base)
@@ -84,7 +84,7 @@ def _is_money(c: Any, q: dict) -> bool:
     return c.type == "range" and bool(set(fold(c.unit or "").split()) & MONEY_UNITS or (c.unit or "").strip() == "₺")
 
 
-def _prefill(comp: Any, v: Any) -> Any:
+def prefill_value(comp: Any, v: Any) -> Any:
     """Modelin on-dolgusu bilesene uyuyorsa (secenek id'si ya da adi, sayi) korunur; uymuyorsa atilir."""
     if comp.type == "number":
         if isinstance(v, str) and v.strip().isdigit():
@@ -127,7 +127,7 @@ def fit(draft: ModelCardDraft, kind: str | None, type_key: str | None) -> ModelC
             continue
         comps.append(new)
         if c.id in draft.prefill:
-            v = draft.prefill[c.id] if new is c or c.type == "location" else _prefill(new, draft.prefill[c.id])
+            v = draft.prefill[c.id] if new is c or c.type == "location" else prefill_value(new, draft.prefill[c.id])
             if v is not None:
                 prefill[new.id] = v
     return _build(comps, prefill, draft.title, draft.subtitle, [a.model_dump() for a in draft.actions])
@@ -180,5 +180,5 @@ def details_draft(kind: str | None, type_key: str | None, answers: list[dict], f
     comps = left[:room] + ([money_component(q)] if q else [])
     if not comps:
         return None
-    prefill = {c.id: v for c in comps if c.id in facts and (v := _prefill(c, facts[c.id])) is not None}
+    prefill = {c.id: v for c in comps if c.id in facts and (v := prefill_value(c, facts[c.id])) is not None}
     return _build(comps, prefill, DETAILS_TITLE, DETAILS_SUB, [{"id": "next", "kind": "submit", "label": "Devam"}])
