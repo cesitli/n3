@@ -32,7 +32,7 @@ def _titles(p: dict) -> dict[str, str]:
         "page": "Sayfa", "caps": f"{p.get('audience') or 'Müşterilerin'} ne yapabilsin?",
         "offer": p.get("offer_title") or "Sundukların", "hours": p.get("hours_title") or "Çalışma günleri ve saatleri",
         "rental": "Kiralık adetleri", "delivery": "Sipariş ve teslim",
-        "place": "Konum", "publish": "Yayınla",
+        "place": "Konum ve iletişim", "publish": "Yayınla",
     }
 
 
@@ -71,7 +71,9 @@ def _summary(step: str, s: dict, p: dict, type_label: str | None, delivery_label
     if step == "place":
         pl = s.get("place") or {}
         txt = " / ".join(x for x in (pl.get("neighborhood"), pl.get("district"), pl.get("city")) if x)
-        return (txt or "Seçilmedi", bool(pl.get("city") and pl.get("district")))
+        ct = s.get("contact") or {}
+        shown = [w for k, w in (("phone", "telefon"), ("address", "açık adres")) if ct.get(k) and ct.get(f"show_{k}", True)]
+        return ((f"{txt} · {' ve '.join(shown)} görünür" if shown and txt else txt) or "Seçilmedi", bool(pl.get("city") and pl.get("district")))
     if step == "publish":
         return ("Yayında" if published else "Henüz yayında değil", published)
     return ("", True)

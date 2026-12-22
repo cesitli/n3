@@ -341,6 +341,11 @@ input[type=range] { width: 100%; accent-color: var(--brand); }
 
 .bk-seo { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
 .bk-seo .btn { align-self: flex-start; }
+.bk-contact { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.bk-c-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.bk-c-row > input { flex: 1 1 220px; min-width: 0; }
+.biz-contact { display: flex; flex-flow: row wrap; align-items: center; justify-content: flex-start; text-align: left; gap: 8px 12px; }
+.biz-contact > h3 { flex: 1 0 100%; margin: 0; }
 
 /* Kayıt sayfasının sunucuda kurulan düz hali (arama motorları, betik açılmadan önce) */
 .ssr { width: calc(100% - 32px); max-width: 608px; margin: 24px auto; padding: 16px; background: var(--card); border: 1px solid var(--line); border-radius: 18px; }

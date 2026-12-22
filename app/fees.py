@@ -135,14 +135,14 @@ async def order(conn: AsyncConnection, q: dict, intent_id: UUID, constraints: di
 
 
 async def view(conn: AsyncConnection, kind: str | None, intent_id: UUID, constraints: dict | None,
-               days: int, step: dict | None = None) -> dict | None:
-    """Yayin kartindaki ucret adimi. state: free | paid | due."""
+               days: int, step: dict | None = None, *, renew: bool = False) -> dict | None:
+    """Yayin kartindaki ucret adimi. state: free | paid | due. renew: sure uzatma, odenmis sure yeni sureyi karsilamaz."""
     q = await quote(conn, kind, constraints, step)
     if q is None:
         return None
     if q["amount_kurus"] is None:
         return {**q, "state": "free", "note": FREE_NOTE}
-    paid = await _payments(conn, intent_id, q["price_key"])
+    paid = [] if renew else await _payments(conn, intent_id, q["price_key"])
     if paid and (until := paid[0] + timedelta(days=days)) > datetime.now(timezone.utc):
         return {**q, "state": "paid", "paid_until": until.isoformat()}
     b = (await credit._one(conn, "SELECT core.credit_balance() AS b"))["b"]
@@ -154,10 +154,10 @@ async def view(conn: AsyncConnection, kind: str | None, intent_id: UUID, constra
 
 
 async def settle(conn: AsyncConnection, kind: str | None, intent_id: UUID, constraints: dict | None, days: int,
-                 expected_kurus: int | None, step: dict | None = None) -> datetime | None:
+                 expected_kurus: int | None, step: dict | None = None, *, renew: bool = False) -> datetime | None:
     """Yayindan hemen once: gerekiyorsa ucreti alir. Donus: odenen surenin sonu (ucretsizse None).
     Kullanici tutari gormeden (expected_kurus) ucret alinmaz."""
-    v = await view(conn, kind, intent_id, constraints, days, step)
+    v = await view(conn, kind, intent_id, constraints, days, step, renew=renew)
     if v is None or v["state"] == "free":
         return None
     if v["state"] == "paid":

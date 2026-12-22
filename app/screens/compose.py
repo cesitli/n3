@@ -120,6 +120,11 @@ def panel_screen(p: dict) -> dict:
     if rp := p.get("results_pending"):
         alerts.append({"type": "results_pending", "id": "results_pending", "title": "Gerçekleşti mi?",
                        "emphasis": "primary", "data": rp})
+    for i, pg in enumerate(p.get("page_renew") or []):
+        alerts.append({"type": "alert", "id": f"a_page_{i}", "emphasis": "primary",
+                       "text": f"“{(pg.get('name') or pg['title'])[:60]}” sayfanın " + ("süresi doldu: iletişim bilgilerin ve formların kapalı." if pg["ended"]
+                               else f"süresi {pg['days_left']} gün sonra bitiyor." if pg["days_left"] else "süresi bugün bitiyor."),
+                       "href": f"/is/{pg['intent_id']}", "label": "Yenile"})
     if p.get("order_requests"):
         alerts.append({"type": "alert", "id": "a_order", "emphasis": "primary",
                        "text": f"{p['order_requests']} sipariş isteği onayını bekliyor.",
@@ -268,7 +273,7 @@ def _business(x: dict, biz: dict, own: bool) -> Screen:
             {"k": "Yetkili bayisi", "v": ", ".join(dl.get("brands") or [])})
             if r["v"]]},
         {"type": "notice", "id": "price_note", "emphasis": "quiet",
-         "text": "Fiyatları sayfanın sahibi kendisi yazdı. İstekleri o yanıtlar."},
+         "text": "Fiyatları sayfanın sahibi kendisi yazdı." + ("" if x.get("ended") else " İstekleri o yanıtlar.")},
     ]
     mods = [m for c in biz.get("capabilities", []) if (m := modules.get(c)) and m.public]
     mods = [m for m in mods if not m.last] + [m for m in mods if m.last]   # mesaj her zaman sona yakin
@@ -284,6 +289,11 @@ def _business(x: dict, biz: dict, own: bool) -> Screen:
         ask.append({"type": "ask", "id": "ask", "title": "Sorunuz mu var?", "agent": ag["name"],
                     "topics": ag.get("topics") or [],
                     "help": "Yapay zekâ vekili. Yalnız bu sayfada yazılı bilgiyle cevap verir; söz vermez, pazarlık yapmaz."})
+    # Musteri isletmeye ulassin: iletisim, yapilabileceklerin ustunde; sure bitince yerinde nedeni yazar
+    reach = [{"type": "contact", "id": "contact", **biz["contact"]}] if biz.get("contact") else []
+    if x.get("ended"):
+        reach = [{"type": "notice", "id": "ended", "emphasis": "primary",
+                  "text": "Bu sayfanın yayın süresi doldu. İletişim bilgileri ve istek formları şu an kapalı."}]
     tail = []
     if rv.get("count"):
         tail.append({"type": "reviews", "id": "reviews", "title": "Yorumlar", "data": rv})
@@ -301,7 +311,7 @@ def _business(x: dict, biz: dict, own: bool) -> Screen:
             {"href": "/is/" + li["listing_id"], "label": li["title"],
              "sub": "Sunuyor" if li.get("side") == "supply" else "Arıyor"} for li in biz["listings"]]})
     tail.append({"type": "action", "id": "home", "label": "Ben de bir şey halletmek istiyorum", "href": "/"})
-    return Screen(screen="listing.business", head=_valid(head), blocks=_valid(ask + acts + tail))
+    return Screen(screen="listing.business", head=_valid(head), blocks=_valid(reach + ask + acts + tail))
 
 
 def _single(x: dict, own: bool) -> Screen:

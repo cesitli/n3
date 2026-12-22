@@ -1570,7 +1570,7 @@ def _setup_or_422(raw: dict) -> booking.Setup:
         return booking.Setup.model_validate(raw)
     except ValueError as e:
         errs = getattr(e, "errors", list)()
-        msg = "; ".join(str(x.get("msg", "")).removeprefix("Value error, ") for x in errs[:3]) or str(e)
+        msg = "; ".join(dict.fromkeys(booking.setup_error(x, raw) for x in errs[:3])) or str(e)
         raise HTTPException(422, msg) from e
 
 
@@ -1605,6 +1605,16 @@ async def booking_open_form(intent_id: UUID, body: OpenFormIn, me: Me) -> dict:
     try:
         async with owner_tx(me.owner_id) as conn:
             return await booking.open_form(conn, me.owner_id, intent_id, body.expected_kurus)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/jobs/{intent_id}/booking/renew")
+async def booking_renew(intent_id: UUID, body: OpenFormIn, me: Me) -> dict:
+    """Sayfanin yayin suresini uzatir; suresi bittiyse ayni adreste yeniden acar (084)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await booking.renew(conn, me.owner_id, intent_id, body.expected_kurus)
     except FlowError as e:
         raise _flow_error(e) from e
 
@@ -3260,9 +3270,9 @@ async def _viewer(request: Request) -> Principal | None:
 async def _listing(listing_id: UUID, viewer: Principal | None) -> dict | None:
     if viewer is not None:
         async with owner_tx(viewer.owner_id) as conn:
-            return await public_listing(conn, listing_id, viewer.owner_id)
+            return await public_listing(conn, listing_id, viewer.owner_id, ended=True)
     async with anon_tx() as conn:  # RLS: yalniz visibility='public' dugumler gorunur
-        return await public_listing(conn, listing_id)
+        return await public_listing(conn, listing_id, ended=True)
 
 
 @router.get("/v1/modules")
@@ -3332,6 +3342,8 @@ async def item_page(item_id: str, request: Request):
     tail = ". İlgileniyorsan aç, sahibine haber ver."
     if item.get("booking"):
         what, tail = "Randevu", ". Hizmetini ve saatini seç, randevu iste."
+    if item.get("ended"):
+        what, tail = "İşletme sayfası", ". Bu sayfanın yayın süresi doldu."
     meta = {"title": item["title"], "url": item["url"],
             "description": " · ".join(x for x in (what, facts) if x) + tail}
     head = f'<meta name="n3-listing" content="{item["listing_id"]}">'

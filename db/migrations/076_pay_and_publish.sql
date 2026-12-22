@@ -57,22 +57,30 @@ BEGIN
      WHERE i.id = p_intent AND i.owner_id = p_owner AND n.id::text = i.constraints ->> 'listing_id' AND n.owner_id = p_owner
     RETURNING n.id INTO STRICT v_id;
     UPDATE core.intents SET constraints = constraints - 'on_payment',
-           ttl_expires_at = greatest(ttl_expires_at, (SELECT (attributes ->> 'expires_at')::timestamptz FROM core.nodes WHERE id = v_id))
+           ttl_expires_at = greatest(ttl_expires_at, (SELECT (attributes ->> 'expires_at')::timestamptz + interval '30 days' FROM core.nodes WHERE id = v_id))
      WHERE id = p_intent;
     INSERT INTO core.events (owner_id, intent_id, actor_kind, channel, direction, kind, payload)
     VALUES (p_owner, p_intent, 'system', 'app', 'internal', 'page_form_opened',
             jsonb_build_object('listing_id', v_id, 'until', v_until, 'by', 'payment'));
     RETURN v_id;
   END IF;
-  INSERT INTO core.nodes (owner_id, kind, name, visibility, status, source, attributes, city, district)
-  VALUES (p_owner, 'listing', v_snap ->> 'name', 'public', 'active', 'user',
-          (v_snap -> 'attributes') || jsonb_build_object('expires_at', v_until), v_snap ->> 'city', v_snap ->> 'district')
-  RETURNING id INTO v_id;
+  IF v_snap ? 'listing_id' THEN      -- süresi bitmiş sayfa (084): aynı kayıt, aynı adres ve yorumlarla yeniden açılır
+    UPDATE core.nodes SET name = v_snap ->> 'name', city = v_snap ->> 'city', district = v_snap ->> 'district',
+           attributes = (v_snap -> 'attributes') || jsonb_build_object('expires_at', v_until)
+     WHERE id = (v_snap ->> 'listing_id')::uuid AND owner_id = p_owner AND kind = 'listing' AND status = 'active'
+    RETURNING id INTO v_id;
+  END IF;
+  IF v_id IS NULL THEN
+    INSERT INTO core.nodes (owner_id, kind, name, visibility, status, source, attributes, city, district)
+    VALUES (p_owner, 'listing', v_snap ->> 'name', 'public', 'active', 'user',
+            (v_snap -> 'attributes') || jsonb_build_object('expires_at', v_until), v_snap ->> 'city', v_snap ->> 'district')
+    RETURNING id INTO v_id;
+  END IF;
   IF v_snap ? 'phase' THEN      -- işletme sayfası: iş "sayfan yayında" durumuna geçer
     UPDATE core.intents SET phase = v_snap ->> 'phase', state = 'awaiting_external' WHERE id = p_intent;
   END IF;
-  -- Ödenen süre işin kendi ömrüyle kısalmaz (072 ile aynı)
-  UPDATE core.intents SET ttl_expires_at = greatest(ttl_expires_at, v_until),
+  -- Ödenen süre işin kendi ömrüyle kısalmaz (072 ile aynı); sayfanın işi bittikten sonra 30 gün yenilenebilir (084)
+  UPDATE core.intents SET ttl_expires_at = greatest(ttl_expires_at, v_until + CASE WHEN v_snap ? 'phase' THEN interval '30 days' ELSE interval '0' END),
          constraints = (constraints - 'on_payment') || jsonb_build_object('listing_id', v_id)
    WHERE id = p_intent;
   INSERT INTO core.events (owner_id, intent_id, actor_kind, channel, direction, kind, payload)

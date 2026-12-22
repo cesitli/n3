@@ -146,15 +146,18 @@ def schema(attrs: dict) -> dict:
 
 
 def json_ld(x: dict) -> str:
-    """LocalBusiness (alt tipi turden). Telefon, e-posta, acik adres, kisi adi yok."""
+    """LocalBusiness (alt tipi turden). Telefon ve acik adres yalniz sahibi sayfasinda actiysa; e-posta ve kisi adi yok."""
     biz = x.get("business") or {}
+    ct = biz.get("contact") or {}
     sc = x.get("schema") or {}
     p = biz.get("place") or {}
     d: dict = {
         "@context": "https://schema.org", "@type": sc.get("type") or "LocalBusiness", "name": x["title"], "url": x["url"],
         "address": {"@type": "PostalAddress", "addressCountry": "TR",
                     **({"addressRegion": p["city"]} if p.get("city") else {}),
-                    **({"addressLocality": p["district"]} if p.get("district") else {})},
+                    **({"addressLocality": p["district"]} if p.get("district") else {}),
+                    **({"streetAddress": ct["address"]} if ct.get("address") else {})},
+        **({"telephone": ct["phone"]} if ct.get("phone") else {}),
     }
     if p.get("district") or p.get("city"):
         d["areaServed"] = {"@type": "AdministrativeArea", "name": ", ".join(v for v in (p.get("district"), p.get("city")) if v)}
@@ -182,7 +185,7 @@ def json_ld(x: dict) -> str:
 
 # --- Arama basligi ve aciklamasi: model onerir, sahibi onaylar, cekirdek denetler (13.13) -------------------
 TITLE_MIN, DESC_MIN = 10, 40
-_LINKISH = re.compile(r"https?:|www\.|\b[\w-]+\.(?:com|net|org|tr|io|app)\b|@", re.IGNORECASE)
+LINKISH = re.compile(r"https?:|www\.|\b[\w-]+\.(?:com|net|org|tr|io|app)\b|@", re.IGNORECASE)
 _PRICE = re.compile(r"₺|\$|€|\b\d[\d.,]*\s*(?:tl|try|lira|bin)\b|\bfiyat\w*\s*:?\s*\d", re.IGNORECASE)
 
 
@@ -195,7 +198,7 @@ def check_text(v: str, *, low: int, high: int, what: str) -> str:
     if not low <= len(v) <= high:
         raise ValueError(f"{what} {low}-{high} karakter olmalı")
     _check_text(v)
-    if redact(v) != v or _LINKISH.search(v):
+    if redact(v) != v or LINKISH.search(v):
         raise ValueError(f"{what} telefon, e-posta veya bağlantı içeremez")
     if _PRICE.search(v):
         raise ValueError(f"{what} fiyat içeremez; fiyatı sayfadaki listeye yaz")

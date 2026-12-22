@@ -106,6 +106,8 @@ class Type:
     item_words: tuple[str, ...] = ()       # kalem adindan tur bulma kokleri (katlanmis)
     units: dict[str, str] = field(default_factory=dict, hash=False)   # hazir sunulanin birimi: katlanmis ad -> birim (083)
     unit: str | None = None                # bu turden bir kalemin birimi (083): zeytinyagi -> litre
+    goods: dict[str, bool] = field(default_factory=dict, hash=False)  # hazir sunulan urun mu (084): katlanmis ad -> evet/hayir
+    by_model: bool = False                 # turu model tanimladi: kokleri insan denetiminden gecmedi (kind_for)
     schema_org: str | None = None          # arama motoru (schema.org) alt tipi: "HairSalon", "Plumber" (051)
 
     @property
@@ -200,6 +202,11 @@ def offering_units(v) -> dict[str, str]:
     return {fold(s["name"]): u for s in v or [] if (u := clean_unit(s.get("unit")))}
 
 
+def offering_goods(v) -> dict[str, bool]:
+    """Hazir sunulan alinip satilan bir sey mi, yapilan is mi (084); yazilmamissa kayitta yoktur."""
+    return {fold(s["name"]): s["goods"] for s in v or [] if isinstance(s.get("goods"), bool)}
+
+
 def offerings_of(v) -> tuple[tuple[str, int], ...]:
     out = []
     for s in v or []:
@@ -266,6 +273,7 @@ def make_type(key: str, a: dict) -> Type:
         search_label=str(a["search_label"]) if a.get("search_label") else None,
         business_words=_folded(a.get("business_words")), offerings=offerings_of(a.get("offerings")),
         units=offering_units(a.get("offerings")), unit=clean_unit(a.get("unit")),
+        goods=offering_goods(a.get("offerings")), by_model=(a.get("origin") or {}).get("by") == "model",
         capabilities=frozenset(_strs(a.get("capabilities"))), guess_rank=int(a.get("guess_rank", 1000)),
         business_order=int(bo) if bo is not None else None, tier=str(a.get("tier") or "seed"),
         audience=str(a["audience"]).strip()[:30] if a.get("audience") else None,
@@ -415,7 +423,8 @@ def is_service(name: str | None) -> bool:
 def kind_for(name: str | None) -> Type | None:
     """Sayfadaki kalemin adindan tur (model cagrilmaz): item_words kokleri ya da turun adi; en uzun kok
     kazanir. Yalniz alani olan turler aday. "Slim fit gömlek" -> giyim, "3+1 daire" -> konut. Hizmet adinda
-    satilabilen turler aday degildir: "Araba yıkama" bir otomobil degildir."""
+    satilabilen turler aday degildir: "Araba yıkama" bir otomobil degildir. Modelin tanimladigi turde kok ancak
+    turun adiyla ortak sozcugu varsa sayilir: "tırnak" koku yazilmis "Kalıcı oje" turu "Protez tırnak"i ustlenmez."""
     t = f" {fold(name)} "
     if not t.strip():
         return None
@@ -424,7 +433,8 @@ def kind_for(name: str | None) -> Type | None:
     for ty in [*_current.types.values(), *_extra.values()]:
         if service and "sell_asset" in ty.routes:
             continue
-        stems = list(ty.item_words) + [fold(ty.label)]
+        own = fold(ty.label)
+        stems = [w for w in ty.item_words if not ty.by_model or set(w.split()) & set(own.split())] + [own]
         for stem in stems:
             if stem and _stem_in(stem, t):
                 score = len(stem)
