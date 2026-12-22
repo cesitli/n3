@@ -76,17 +76,27 @@ async def _waivers(conn: AsyncConnection, price_key: str, intent_id: UUID | None
     return [r["created_at"] for r in await cur.fetchall()]
 
 
-async def package_rights(conn: AsyncConnection, price_key: str | None = None) -> list[dict]:
-    """Satin alinan paketlerden kalan, suresi gecmemis haklar (091), once kullanilacak olan once."""
-    cur = await conn.execute("SELECT to_regprocedure('core.fee_rights()') IS NOT NULL AS ok")
-    if not (await cur.fetchone())["ok"]:
-        return []
-    cur = await conn.execute("SELECT * FROM core.fee_rights() WHERE %s::text IS NULL OR price_key = %s", (price_key, price_key))
-    return await cur.fetchall()
+async def package_rights(conn: AsyncConnection, price_key: str, b: dict) -> tuple[int, int | None]:
+    """Bu yayinda kullanilabilecek paket hakki (091, 092) ve kalan haklarin en yuksek fiyat siniri (yoksa None)."""
+    cur = await conn.execute("""SELECT to_regprocedure('core.fee_rights_for(text, jsonb)') IS NOT NULL AS ok,
+                                       to_regprocedure('core.fee_rights()') IS NOT NULL AS old""")
+    have = await cur.fetchone()
+    if have["ok"]:
+        cur = await conn.execute("SELECT * FROM core.fee_rights_for(%s, %s::jsonb)", (price_key, json.dumps(b)))
+        r = await cur.fetchone()
+        return r["kalan"], r["limit_kurus"]
+    if have["old"]:      # 092 kurulu degil: hak her turde gecer
+        cur = await conn.execute("SELECT coalesce(sum(kalan), 0)::int AS n FROM core.fee_rights() WHERE price_key = %s", (price_key,))
+        return (await cur.fetchone())["n"], None
+    return 0, None
 
 
 def package_note(left: int) -> str:
     return f"Paketindeki haktan kullanılır, ödeme alınmaz ({left} hakkın var)."
+
+
+def limit_note(limit: int, amount: str) -> str:
+    return f"Paketindeki hak, ücreti {tl(limit)}'ye kadar olan yayınlarda geçer; bu yayının ücreti {amount}."
 
 
 def free_note(first: int, left: int) -> str:
@@ -113,9 +123,12 @@ async def quote(conn: AsyncConnection, kind: str | None, constraints: dict | Non
         left = first - len(await _waivers(conn, s["price"])) if first else 0
         if left > 0:
             return out | {"free_first": first, "free_left": left, "note": free_note(first, left)}
-        if left := sum(r["kalan"] for r in await package_rights(conn, s["price"])):
+        left, limit = await package_rights(conn, s["price"], basis(constraints))
+        if left:
             return out | {"free_left": left, "note": package_note(left)}
         out |= {"amount_kurus": q["amount_kurus"], "amount": q["amount"], "note": None}
+        if limit:
+            out["limit_note"] = limit_note(limit, q["amount"])
     return out
 
 

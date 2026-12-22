@@ -87,6 +87,16 @@ async def _prices(conn: AsyncConnection, ids: list) -> dict[str, dict]:
         return {str(i): _view(q["amount_kurus"], q["version"], q["label"]) for i in ids}
 
 
+async def _free_days(conn: AsyncConnection, ids: list) -> dict[str, int]:
+    """Kayit basina, paket hakkindan gelebilecek gun (092: hakkin fiyat siniri kaydin turune gore bakilir)."""
+    cur = await conn.execute("SELECT to_regprocedure('core.sponsor_free_days(uuid)') IS NOT NULL AS ok")
+    if not (await cur.fetchone())["ok"]:
+        n, _ = await fees.package_rights(conn, PRICE_KEY, {})
+        return {str(i): n for i in ids}
+    cur = await conn.execute("SELECT i.id, core.sponsor_free_days(i.id) AS n FROM unnest(%s::uuid[]) i(id)", (ids,))
+    return {str(r["id"]): r["n"] for r in await cur.fetchall()}
+
+
 async def overview(conn: AsyncConnection, owner_id: UUID) -> dict:
     """Sahibin ekrani: gun fiyati (aciksa), yayindaki kayitlari, kredisi ve sponsorluklari (sayilariyla)."""
     if not await installed(conn):
@@ -102,9 +112,10 @@ async def overview(conn: AsyncConnection, owner_id: UUID) -> dict:
             WHERE owner_id = %s AND ends_on >= %s GROUP BY listing_id""", (owner_id, _today()))
     nxt = {str(r["listing_id"]): r["last"] + timedelta(days=1) for r in await cur.fetchall()}
     prices = await _prices(conn, [r["id"] for r in rows])
+    free = await _free_days(conn, [r["id"] for r in rows])
     selling = any(p["key"] == PRICE_KEY for p in await credit.prices(conn))
     # yeni gunler suren sponsorlugun bitisinden baslar (core.sponsor_buy ile ayni kural)
-    pages = [{"listing_id": str(r["id"]), "name": r["name"], "price": prices.get(str(r["id"])),
+    pages = [{"listing_id": str(r["id"]), "name": r["name"], "price": prices.get(str(r["id"])), "free_days": free.get(str(r["id"]), 0),
               "starts_on": _date(nxt.get(str(r["id"]), _today()))} for r in rows]
     cur = await conn.execute(
         """SELECT s.*, n.name FROM core.sponsorships s JOIN core.nodes n ON n.id = s.listing_id
@@ -119,8 +130,7 @@ async def overview(conn: AsyncConnection, owner_id: UUID) -> dict:
     bal = await credit._one(conn, "SELECT core.credit_balance() AS b")
     avail = int((bal or {}).get("b", {}).get("available_kurus") or 0)
     return {"open": selling, "installed": True, "pages": pages, "items": items,
-            "available_kurus": avail, "available": tl(avail),
-            "free_days": sum(r["kalan"] for r in await fees.package_rights(conn, PRICE_KEY)), "days": list(DAY_CHOICES), "rules": RULES}
+            "available_kurus": avail, "available": tl(avail), "days": list(DAY_CHOICES), "rules": RULES}
 
 
 async def buy(conn: AsyncConnection, owner_id: UUID, body: BuyIn) -> dict:
