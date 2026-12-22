@@ -183,6 +183,74 @@ async def nearby(conn: AsyncConnection, city: str, district: str | None, t: cata
     }
 
 
+GUIDE_LIMIT = 12
+
+
+async def guide_rows(conn: AsyncConnection, city: str, district: str | None, t: catalog.Type) -> list[dict]:
+    """Rehberdeki (acik veri, Overture) uye olmayan isletmeler: ad, tur adi, ilce ve isletmenin kendi yayimladigi
+    telefon, adres ve web sitesi (proje sahibi istedi: iletisimsiz liste ise yaramaz, sahte sanilir; v1.26).
+    Puan gosterilmez, sayfa bagi yoktur (sayfa acmadilar). Siralama koddadir, model secmez (places.search)."""
+    from app.places import search
+    from app.places.trades import by_key
+
+    trade = by_key(t.key)
+    if trade is None:
+        return []
+    try:
+        async with conn.transaction():   # rehber yoksa ya da sorgu bozulursa sayfa yine acilir
+            r = await search.nearby(conn, trade, city, district, limit=GUIDE_LIMIT)
+    except Exception:   # noqa: BLE001
+        return []
+    items = [x for x in r["items"] if not district or x["district"] == district]
+    if not items:
+        return []
+    cur = await conn.execute(
+        """SELECT id::text AS id, attributes ->> 'phone' AS phone, attributes ->> 'address' AS address,
+                  attributes ->> 'website' AS website
+             FROM core.nodes WHERE id = ANY(%s::uuid[]) AND kind = 'provider' AND visibility = 'public'""",
+        ([x["node_id"] for x in items],))
+    extra = {row["id"]: row for row in await cur.fetchall()}
+    out = []
+    for x in items:
+        e = extra.get(x["node_id"]) or {}
+        web = e.get("website") or None
+        out.append({"name": x["name"], "label": x["label"], "district": x["district"], "phone": e.get("phone"),
+                    "address": e.get("address"),
+                    "website": web if web and web.startswith(("https://", "http://")) else None})
+    return out
+
+
+_GUIDE_PATHS: tuple[float, set[str]] | None = None
+
+
+async def guide_paths(conn: AsyncConnection, types: set[str]) -> set[str]:
+    """Rehberde (acik veri) o turden isletmesi olan ilce sayfalari; tur basina tek sorgu, 1 saat onbellek."""
+    import time
+
+    from app.places.trades import by_key
+
+    global _GUIDE_PATHS
+    if _GUIDE_PATHS and time.monotonic() - _GUIDE_PATHS[0] < 3600:
+        return _GUIDE_PATHS[1]
+    out: set[str] = set()
+    try:
+        async with conn.transaction():
+            for k in sorted(types):
+                trade = by_key(k)
+                if trade is None or not trade.cats:
+                    continue
+                cur = await conn.execute(
+                    """SELECT DISTINCT city, district FROM core.nodes
+                        WHERE kind = 'provider' AND source = 'overture' AND status = 'active' AND visibility = 'public'
+                          AND city IS NOT NULL AND district IS NOT NULL
+                          AND (attributes -> 'categories') ?| %s::text[]""", (list(trade.cats),))
+                out |= {path(r["city"], r["district"], k) for r in await cur.fetchall()}
+    except Exception:   # noqa: BLE001
+        return set()
+    _GUIDE_PATHS = (time.monotonic(), out)
+    return out
+
+
 async def page_data(conn: AsyncConnection, city: str, district: str | None, t: catalog.Type) -> dict:
     rows = await listing_rows(conn, city, district, t.key)
     rv = await ratings(conn, [r["id"] for r in rows])
@@ -205,12 +273,14 @@ async def page_data(conn: AsyncConnection, city: str, district: str | None, t: c
     return {"city": city, "district": district, "type": t, "items": items,
             "starts": [{**x, "result": res.get(x["journey"])} for x in starts(t, city, district)],
             "posts": await post_rows(conn, city, district, t.key),
+            "guide": await guide_rows(conn, city, district, t),
             "path": path(city, district, t.key), "nearby": await nearby(conn, city, district, t)}
 
 
 def indexable(d: dict) -> bool:
-    """Il sayfasi her zaman; ilce sayfasi yalniz o ilcede canli, aramaya acik bir kayit (isletme, ilan, talep) varsa."""
-    return d["district"] is None or bool(d["items"]) or bool(d.get("posts"))
+    """Il sayfasi her zaman; ilce sayfasi yalniz o ilcede gercek icerik varsa: canli, aramaya acik bir kayit
+    (isletme, ilan, talep) ya da rehberdeki isletme (acik veri; v1.26, proje sahibi istedi)."""
+    return d["district"] is None or bool(d["items"]) or bool(d.get("posts")) or bool(d.get("guide"))
 
 
 def _where(d: dict) -> str:
@@ -276,6 +346,7 @@ async def sitemap_paths(conn: AsyncConnection) -> list[str]:
         if seo.indexable(a):
             for k in set(catalog.path(a.get("type"))) & types:
                 seen.add(path(a["area"]["city"], a["area"]["district"], k))
+    seen |= await guide_paths(conn, types)
     return out + sorted(seen)
 
 
@@ -311,6 +382,23 @@ def render(d: dict) -> str:
                                          *x["facts"]) if v)
             out.append(f"<li><a href=\"{e(x['path'])}\">{e(x['name'])}</a><br><small>{e(sub)}</small></li>")
         out.append("</ul>")
+    if d.get("guide"):
+        # Uye olmayan isletmeler: kaynak ve lisans yazilir; sahibi sayfasini acabilir ya da kaldirilmasini ister
+        out.append(f"<h2>{e(_where(d))} içinde rehberdeki işletmeler</h2><ul class=\"dir guide\">")
+        for x in d["guide"]:
+            sub = " · ".join(v for v in (x["label"], x["district"] if not d["district"] else None) if v)
+            reach = " · ".join(v for v in (
+                f"<a href=\"tel:{e(x['phone'])}\">{e(x['phone'])}</a>" if x["phone"] else None,
+                e(x["address"]) if x["address"] else None,
+                f"<a href=\"{e(x['website'])}\" rel=\"nofollow ugc noopener\" target=\"_blank\">web sitesi</a>"
+                if x["website"] else None) if v)
+            out.append(f"<li>{e(x['name'])}" + (f"<br><small>{e(sub)}</small>" if sub else "")
+                       + (f"<br><small>{reach}</small>" if reach else "") + "</li>")
+        out.append("</ul><p class=\"small\">Bu işletmeler henüz sayfa açmadı; bilgiler açık veriden: "
+                   "Overture Maps Foundation (CDLA Permissive 2.0). İşi başlatınca onlara da sorabilirsin. "
+                   "İşletme senin mi? <button type=\"button\" class=\"linkish\" "
+                   "data-start=\"İşletmem için sayfa kurmak istiyorum\">Sayfanı aç</button> ya da "
+                   "<a href=\"/iletisim\">kaldırılmasını iste</a>.</p>")
     if fields := [f.label for f in catalog.fields_for(t.key)][:8]:
         out.append(f"<p>Sana soracaklarımız: {e(', '.join(fields))}.</p>")
     if offers := [n for n, _ in t.offerings][:10]:

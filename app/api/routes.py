@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import html
 import json
+import time
 from datetime import date, datetime
 from typing import Annotated, Literal
 from uuid import UUID
@@ -3540,8 +3541,7 @@ async def item_page(item_id: str, request: Request):
     return page("index.html", IN_WINDOW, meta=meta, robots=robots, head=head, body=body)
 
 
-@router.get("/sitemap.xml", include_in_schema=False)
-async def sitemap() -> Response:
+async def _sitemap_urls() -> list[str]:
     """Site haritasi (13.13): ana sayfa, giris sayfalari, arama onayli isletme sayfalari ve aramaya acik
     yayindaki ilan/talepler; resimleri image:image ile."""
     rows: list = []
@@ -3570,10 +3570,52 @@ async def sitemap() -> Response:
                     f"<lastmod>{r['updated_at'].date().isoformat()}</lastmod>"
                     + "".join(f"<image:image><image:loc>{xml_escape(u)}</image:loc></image:image>" for u in pics)
                     + "</url>")
+    return urls
+
+
+SITEMAP_CHUNK = 40000   # Google: bir haritada en cok 50.000 adres
+_SITEMAP: tuple[float, list[str]] | None = None
+
+
+async def _sitemap_cached() -> list[str]:
+    global _SITEMAP
+    if _SITEMAP and time.monotonic() - _SITEMAP[0] < 900:
+        return _SITEMAP[1]
+    urls = await _sitemap_urls()
+    _SITEMAP = (time.monotonic(), urls)
+    return urls
+
+
+def _urlset(urls: list[str]) -> Response:
     body = ('<?xml version="1.0" encoding="UTF-8"?>\n'
             '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" '
             'xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">' + "".join(urls) + "</urlset>")
     return Response(body, media_type="application/xml", headers={"Cache-Control": "public, max-age=900"})
+
+
+@router.get("/sitemap.xml", include_in_schema=False)
+async def sitemap() -> Response:
+    """Site haritasi (13.13). 40.000 adresi asarsa harita dizini olur: /sitemap/1.xml, /sitemap/2.xml ...
+    Harita her istekte yeniden kurulur; parcalar ayni kurulumu 15 dk kullanir."""
+    global _SITEMAP
+    urls = await _sitemap_urls()
+    _SITEMAP = (time.monotonic(), urls)
+    if len(urls) <= SITEMAP_CHUNK:
+        return _urlset(urls)
+    n = (len(urls) + SITEMAP_CHUNK - 1) // SITEMAP_CHUNK
+    body = ('<?xml version="1.0" encoding="UTF-8"?>\n<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+            + "".join(f"<sitemap><loc>{xml_escape(seo.base())}/sitemap/{k}.xml</loc></sitemap>" for k in range(1, n + 1))
+            + "</sitemapindex>")
+    return Response(body, media_type="application/xml", headers={"Cache-Control": "public, max-age=900"})
+
+
+@router.get("/sitemap/{n}.xml", include_in_schema=False)
+async def sitemap_part(n: int) -> Response:
+    urls = await _sitemap_cached()
+    part = urls[(n - 1) * SITEMAP_CHUNK: n * SITEMAP_CHUNK] if n >= 1 else []
+    if not part:
+        raise HTTPException(404)
+    return _urlset(part)
 
 
 # --- Magic link (saglayici yuzu) ---------------------------------------------
