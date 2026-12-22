@@ -45,6 +45,7 @@ class _Offer(BaseModel):
     name: Annotated[str, Field(min_length=2, max_length=40)]
     minutes: int = 30
     unit: str | None = None
+    goods: bool | None = None     # urun mu, yapilan is mi (084)
 
 
 class _FieldOut(BaseModel):
@@ -227,7 +228,8 @@ def offers_from(out: TypeOut) -> list[dict]:
             continue
         seen.add(fold(name))
         unit = catalog.clean_unit(o.unit, page_setup().units)
-        offers.append({"name": name, "minutes": _snap(o.minutes), **({"unit": unit} if unit else {})})
+        offers.append({"name": name, "minutes": _snap(o.minutes), **({"unit": unit} if unit else {}),
+                       **({} if o.goods is None else {"goods": o.goods})})
     return offers
 
 
@@ -235,6 +237,7 @@ def offers_from(out: TypeOut) -> list[dict]:
 MAX_OFFERS = 20
 _offers: dict[str, tuple[tuple[str, int], ...]] = {}
 _units: dict[str, dict[str, str]] = {}     # tur -> modelin yazdigi birimler (katlanmis ad -> birim, 083)
+_goods: dict[str, dict[str, bool]] = {}    # tur -> modelin urun dedikleri (katlanmis ad -> evet/hayir, 084)
 
 
 def offers_for(t: catalog.Type) -> tuple[tuple[str, int], ...]:
@@ -257,12 +260,19 @@ def item_unit(name: str | None, t: catalog.Type | None, kind: catalog.Type | Non
     return (kind.unit if kind else None) or catalog.unit_words_match(name, page_setup().unit_words)
 
 
+def offer_goods(name: str | None, t: catalog.Type | None) -> bool | None:
+    """Bu turun hazir sunulanlarindan biri urun mu (084; model cagrilmaz): turun kaydi, yoksa modelin son onerisi."""
+    k = fold(name)
+    return t.goods.get(k, _goods.get(t.key, {}).get(k)) if t else None
+
+
 def _keep_offers(t: catalog.Type, out: TypeOut) -> None:
     offers = offers_from(out)
-    if units := catalog.offering_units(offers):
-        if len(_units) >= 1000:
-            _units.pop(next(iter(_units)))
-        _units[t.key] = units
+    for kept, got in ((_units, catalog.offering_units(offers)), (_goods, catalog.offering_goods(offers))):
+        if got:
+            if len(kept) >= 1000:
+                kept.pop(next(iter(kept)))
+            kept[t.key] = got
     if not t.offerings and offers:
         if len(_offers) >= 1000:
             _offers.pop(next(iter(_offers)))

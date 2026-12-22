@@ -48,6 +48,8 @@ _COUNTS = """
     WHERE e.owner_id = i.owner_id AND e.intent_id = i.id AND e.kind = 'booking_requested') AS booking_requests,
   (SELECT count(*) FROM core.events e
     WHERE e.owner_id = i.owner_id AND e.intent_id = i.id AND e.kind = 'interest_received') AS interests,
+  CASE WHEN i.phase = 'booking_live' THEN (SELECT (n.attributes ->> 'expires_at')::timestamptz FROM core.nodes n
+    WHERE n.id = (i.constraints ->> 'listing_id')::uuid AND n.owner_id = i.owner_id AND n.status = 'active') END AS page_until,
   CASE WHEN i.phase = 'fulfil' THEN core.match_view(i.id) END AS match_state
 """
 
@@ -71,6 +73,19 @@ _STATUS = {
 
 PAGE_LIVE = "booking_live"
 PAGE_RESULT = "Sayfan yayında"
+
+
+PAGE_ENDED = "Sayfanın yayın süresi doldu. Yenilersen iletişim bilgilerin ve formların yeniden açılır."
+
+
+def page_renew(until: datetime | None) -> dict | None:
+    """Sayfanin suresi doldu mu, dolmasina az mi kaldi; baska zamanda None."""
+    from app.agent.booking import RENEW_DAYS
+
+    left = until - datetime.now(timezone.utc) if until else None
+    if left is None or left.days >= RENEW_DAYS:
+        return None
+    return {"ended": left.total_seconds() <= 0, "days_left": max(0, left.days)}
 
 
 def _page_caps(cons: dict) -> list[str]:
@@ -363,10 +378,15 @@ def _summary_row(r: dict) -> dict:
     cons = r["constraints"] or {}
     route = cons.get("route") or r["kind"]
     links, quotes = int(r["links"]), int(r["quotes"])
+    renew = None
     if r["kind"] == "offer_booking":
         n = int(r.get("booking_requests") or 0)
         steps = booking_plan(r["phase"], 0, _page_caps(cons))
-        status = status_line(r["phase"], 0, 0) + (f" {n} randevu isteği geldi." if n else "")
+        if renew := page_renew(r.get("page_until")):
+            renew["name"] = (cons.get("booking") or {}).get("business_name")
+        status = PAGE_ENDED if renew and renew["ended"] else status_line(r["phase"], 0, 0) + (
+            f" Süresi {renew['days_left']} gün sonra bitiyor." if renew and renew["days_left"] else " Süresi bugün bitiyor." if renew else "") + (
+            f" {n} randevu isteği geldi." if n else "")
     elif undecided(route):
         steps, status = [], UNDECIDED_STATUS
     elif r["phase"] == "fulfil" and cons.get("match"):
@@ -384,6 +404,7 @@ def _summary_row(r: dict) -> dict:
             "role": display(r.get("role_name"), r.get("role_label")), "when": cons.get("when"),
             "role_key": r.get("role_name") or "personal",
             "matrix": cons.get("matrix") or {},
+            "page_renew": renew,       # sayfanin suresi doldu ya da dolmak uzere (084)
             "supply": actions.is_listing(_route(route)) if r["kind"] != "offer_booking" else False,
             "planning": actions.solo(_route(route)) if r["kind"] != "offer_booking" else False,
             "undecided": r["kind"] != "offer_booking" and undecided(route),

@@ -64,6 +64,15 @@ class Facts(_B):
     rows: Annotated[list[Fact], Field(max_length=20)]
 
 
+class ContactInfo(_B):
+    """Isletmenin sayfasinda actigi iletisim (13.13): aranabilir numara ve acik adres."""
+    type: Literal["contact"]
+    title: Short = "İletişim"
+    phone: Annotated[str | None, Field(pattern=r"^(\+90\d{10}|444\d{4})$")] = None
+    phone_text: Short | None = None
+    address: Short | None = None
+
+
 class Offerings(_B):
     """Sunulanlar: ad, sure, fiyat ve birimi, secenekler (fiyati yalniz isletme yazar)."""
     type: Literal["offerings"]
@@ -182,9 +191,9 @@ class Data(_B):
     data: Any = None
 
 
-Block = Annotated[Header | Rating | Text | Facts | Offerings | Notice | Links | Action | Booking | Rental | Order | Message | Ask | Reviews
+Block = Annotated[Header | Rating | Text | Facts | ContactInfo | Offerings | Notice | Links | Action | Booking | Rental | Order | Message | Ask | Reviews
               | BookingRequests | OrderRequests | OwnerReviews | Plan | Alert | Data, Field(discriminator="type")]
-BLOCK_TYPES = ("header", "rating", "text", "facts", "offerings", "notice", "links", "action", "booking", "rental",
+BLOCK_TYPES = ("header", "rating", "text", "facts", "contact", "offerings", "notice", "links", "action", "booking", "rental",
                "order", "message", "ask", "reviews", "booking_requests", "order_requests", "owner_reviews", "plan", "alert", "roles", "guest_save", "account", "profile", "jobs_summary", "my_bookings", "my_orders",
                "memories", "usage", "privacy")
 

@@ -35,7 +35,7 @@ from app.agent import pagelearn
 from app.agent.flow import FlowError
 from app.agent.orders import DELIVERY_LABELS, overlay_stock
 from app.agent.roles import PERSONAL, display, resolve_role
-from app.agent.typebuild import build_type, is_generic, item_unit, offers_for
+from app.agent.typebuild import build_type, is_generic, item_unit, offer_goods, offers_for
 from app.agent.typebuild import use as use_type
 from app.cards.schema import _check_text
 from app.catalog import KEY_RE, MINUTES, OTHER_TYPE, Type, clean_unit, fields_for, is_service, kind_for, local_trade, matches
@@ -53,6 +53,8 @@ TZ = timezone(timedelta(hours=3))  # Turkiye: yil boyu UTC+3 (veritabaninda 'Eur
 KIND = "offer_booking"
 PHASE_SETUP, PHASE_LIVE = "setup", "booking_live"
 LIVE_DAYS = 90
+ENDED_DAYS = 30        # suresi biten sayfa bu kadar gun daha baglantisiyla acilir; iletisim ve formlar kapali (084)
+RENEW_DAYS = 14        # bitmesine bu kadar kala sahibine yenileme onerilir
 TERMS_VERSION = "b2"  # sartlar degisti: isletme sayfasi (randevu + teklif)
 CAPABILITIES = modules.page_keys()   # sayfa yetenekleri modul kaydindan (app/modules/registry.py)
 DELIVERY = ("pickup", "delivery", "cargo")   # gelip alma, adrese teslim, kargo
@@ -64,14 +66,16 @@ RENT_MAX_DAYS = 30
 TERMS = [
     "Sayfan platformda herkese açık olur; bağlantıyı istediğin yerde paylaşabilirsin.",
     "Sayfada yalnız sayfanın adı, sundukların (yazdığın fiyat ve birimle), çalışma saatlerin ve il / ilçe / mahallen "
-    "görünür. Telefonun ve diğer işlerin görünmez.",
+    "görünür. Telefonunu ve açık adresini yalnız sen yazıp açarsan gösteririz; istediğin an değiştirir ya da kapatırsın. "
+    "Diğer işlerin görünmez.",
     "Müşteri adını ve numarasını yalnız sana bırakır. Randevu isteklerini ve teklif isteklerini sen yanıtlarsın; "
     "otomatik onay yok.",
     "Onaylanmayan randevu isteği en çok 24 saat o saati tutar, sonra boşa çıkar.",
     "Kiralama isteği gün aralığıyla gelir; onaylayınca o günler o şeyin adedinden düşer.",
     "Sipariş isteğini onaylayınca adet stoğundan düşer. Ödeme ve adres seninle müşteri arasında konuşulur; "
-    "platform ödeme almaz, açık adres toplamaz.",
-    f"Sayfa {LIVE_DAYS} gün yayında kalır; istediğin an kapatırsın.",
+    "platform ödeme almaz, müşterinin açık adresini istemez.",
+    f"Sayfa {LIVE_DAYS} gün yayında kalır; istediğin an kapatırsın. Süre bitince iletişim bilgilerin ve istek formların "
+    "kapanır; sayfanı yenileyince yeniden açılır.",
 ]
 DAY_NAMES = ["Pzt", "Sal", "Çar", "Per", "Cum", "Cmt", "Paz"]
 DAY_LONG = ["Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi", "Pazar"]
@@ -313,6 +317,53 @@ class Place(_M):
     neighborhood: Annotated[str | None, Field(max_length=80)] = None
 
 
+class Contact(_M):
+    """Sayfadaki iletisim (13.13, v1.11): isletme kendisi yazar, neyin gorunecegini kendisi secer. Gizlenen bilgi yalniz
+    sahibinin formunda durur, sayfanin kaydina yazilmaz (_listing_attrs)."""
+    phone: Annotated[str | None, Field(max_length=24)] = None
+    address: Annotated[str | None, Field(max_length=160)] = None
+    show_phone: bool = True
+    show_address: bool = True
+
+    @field_validator("phone")
+    @classmethod
+    def _phone(cls, v: str | None) -> str | None:
+        return business_phone(v) if (v or "").strip() else None
+
+    @field_validator("address")
+    @classmethod
+    def _address(cls, v: str | None) -> str | None:
+        v = " ".join((v or "").split())
+        if not v:
+            return None
+        if len(v) < 5:
+            raise ValueError("açık adres çok kısa")
+        _check_text(v)
+        if redact(v) != v or seo.LINKISH.search(v):
+            raise ValueError("adres satırına telefon, e-posta ya da bağlantı yazma")
+        return v
+
+    def shown(self) -> dict:
+        return {k: v for k, v, on in (("phone", self.phone, self.show_phone), ("address", self.address, self.show_address)) if v and on}
+
+
+_BIZ_PHONE = re.compile(r"[2-5]\d{9}|8[05]\d{8}|444\d{4}")
+
+
+def business_phone(raw: str) -> str:
+    """Isletmenin numarasi: cep, sabit hat, 0850/0800 ya da 444. Tek bicimde saklanir (+90..., 444....)."""
+    d = re.sub(r"\D", "", raw or "")
+    d = d[4:] if d.startswith("0090") else d[2:] if d.startswith("90") and len(d) == 12 else d[1:] if d.startswith("0") else d
+    if not _BIZ_PHONE.fullmatch(d):
+        raise ValueError("telefon numarasını kontrol et (örn: 0532 123 45 67, 0362 123 45 67, 444 1 234)")
+    return d if len(d) == 7 else "+90" + d
+
+
+def phone_text(v: str) -> str:
+    d = v.removeprefix("+90")
+    return f"{d[:3]} {d[3]} {d[4:]}" if len(d) == 7 else f"0{d[:3]} {d[3:6]} {d[6:8]} {d[8:]}"
+
+
 class Delivery(_M):
     """Siparisin teslim sekli: gelip alma, adrese teslim, kargo. Ucretini isletme yazar (yoksa ucretsiz/konusulur)."""
     kind: Literal[DELIVERY]  # type: ignore[valid-type]
@@ -392,6 +443,7 @@ class Setup(_M):
     resources: Annotated[list[Resource], Field(max_length=20)] = []   # ekip/kaynak (randevuda secilebilir)
     delivery: Annotated[list[Delivery], Field(max_length=3)] = []      # siparis: teslim sekilleri
     place: Place
+    contact: Contact | None = None
     # Arama motorlarinda gorunsun mu (Anayasa 13.13): yayinla adiminda ayri satir, isaretli gelir; ozel nitelikli rolde yok sayilir
     search: bool = True
     # Arama basligi ve aciklamasi (13.13): model onerir, sahibi gorur ve onaylar; bossa kuralla kurulur
@@ -558,7 +610,38 @@ class Setup(_M):
                                 for r in self.resources]
         if self.break_:
             out["break"] = {"from": self.break_.from_, "to": self.break_.to}
+        if self.contact and (self.contact.phone or self.contact.address):
+            out["contact"] = self.contact.model_dump(exclude_none=True)
         return out
+
+
+# Kurulum formunun alanlari, hata iletisinde gecen adlariyla (setup_error)
+_FIELD_TR = {"business_name": "Sayfa adı", "intro": "Tanıtım", "services": "Sundukların", "capabilities": "Ne yapılabilsin", "days": "Günler",
+             "open": "Açılış saati", "close": "Kapanış saati", "break": "Ara", "resources": "Ekip", "delivery": "Teslim", "place": "Konum",
+             "contact": "İletişim", "phone": "telefon", "address": "açık adres", "name": "ad", "minutes": "süre", "unit": "birim",
+             "price_try": "fiyat", "stock": "stok", "rent_units": "kiralık adedi", "variants": "seçenekler", "specs": "özellikler",
+             "label": "özellik adı", "v": "değer", "fee_try": "teslim ücreti", "title": "unvan", "skills": "yaptığı işler",
+             "seo_title": "Arama başlığı", "seo_description": "Arama açıklaması"}
+
+
+def setup_error(x: dict, raw: dict) -> str:
+    """Form denetiminin tek hatasi, neyin duzeltilecegini soyleyerek. Kuralin kendi cumlesi varsa odur."""
+    msg = str(x.get("msg", ""))
+    if x.get("type") == "value_error":
+        return msg.removeprefix("Value error, ")
+    names, at = [], raw
+    for p in x.get("loc") or ():
+        at = at[p] if isinstance(at, list) and isinstance(p, int) and p < len(at) else at.get(p) if isinstance(at, dict) else None
+        if isinstance(p, int):
+            if isinstance(at, dict) and (n := at.get("name") or at.get("label")):
+                names[-1:] = [str(n)[:40]]
+        elif p in _FIELD_TR:
+            names.append(_FIELD_TR[p])
+    ctx = x.get("ctx") or {}
+    why = {"string_too_short": "eksik ya da çok kısa", "missing": "eksik", "too_short": "boş olamaz",
+           "string_too_long": f"en çok {ctx.get('max_length')} karakter olabilir", "too_long": f"en çok {ctx.get('max_length')} tane olabilir",
+           "greater_than_equal": f"en az {ctx.get('ge')} olmalı", "less_than_equal": f"en çok {ctx.get('le')} olabilir"}.get(x.get("type"), "geçerli değil")
+    return f"{', '.join(names) or 'Form'}: {why}"
 
 
 async def resolve_type(conn: AsyncConnection, owner_id: UUID, text: str, hint: str | None = None) -> str:
@@ -612,20 +695,33 @@ async def type_suggest(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, n
     return {"types": [type_choice(t, text) for t in found], "pick": pick.key if pick else None}
 
 
-def item_nature(name: str | None, kind: Type | None = None) -> bool | None:
-    """Kalem hizmet mi (True), urun mu (False)? Hizmet sozcukleri ve kalemin turu veriden gelir; turu alip satilan bir
-    sey olan kalem urundur (gomlek, otomobil). Ikisi de soylemiyorsa None: formda kullanici isaretler."""
+def item_nature(name: str | None, kind: Type | None = None, page: Type | None = None) -> bool | None:
+    """Kalem hizmet mi (True), urun mu (False)? Hepsi veriden gelir, model cagrilmaz: hizmet sozcukleri, sayfanin turundeki
+    kayit, kalemin kendi turu (alinip satiliyorsa urun: gomlek, otomobil; alanlari olan oburleri hizmettir: protez tirnak),
+    ve urun satmayan bir turun hazir sunulani. Hicbiri soylemiyorsa None: formda kullanici isaretler."""
     if is_service(name):
         return True
+    if (goods := offer_goods(name, page)) is not None:
+        return not goods
     if kind and any(actions.is_listing(x) for x in kind.routes):
         return False
+    if kind and fields_for(kind.key):
+        return True
+    if page and fold(name) in {fold(n) for n, _ in offers_for(page)} and not _sells_goods(page, name):
+        return True
     return None
+
+
+def _sells_goods(t: Type, name: str | None) -> bool:
+    """Bu tur ya da kalem icin urun modulleri (siparis, kiralama) onerilir miydi?"""
+    caps = modules.suggest(t.capabilities, f"{fold(t.label)} {' '.join(t.business_words)} {fold(name)}")
+    return any(m.goods for c in caps if (m := modules.get(c)))
 
 
 def type_choice(t: Type, text: str = "") -> dict:
     hours = pagelearn.get(t.key).hours
     return {"key": t.key, **({"hours": hours} if hours else {}), "label": ({"i": "İ", "ı": "I"}.get(t.label[:1]) or t.label[:1].upper()) + t.label[1:],
-            "services": [{"name": n, "minutes": m, **({} if (s := item_nature(n, kind_for(n))) is None else {"service": s}),
+            "services": [{"name": n, "minutes": m, **({} if (s := item_nature(n, kind_for(n), t)) is None else {"service": s}),
                           **({"unit": u} if (u := item_unit(n, t, kind_for(n))) else {})} for n, m in offers_for(t)],
             "suggested": suggested_caps(t.key, text)}
 
@@ -923,6 +1019,72 @@ async def _live_listing(conn: AsyncConnection, owner_id: UUID, c: dict) -> dict 
     return await cur.fetchone()
 
 
+async def _ended_listing(conn: AsyncConnection, owner_id: UUID, c: dict) -> dict | None:
+    """Suresi bitmis (kaldirilmamis) sayfa kaydi: yeniden yayin ayni kaydi, ayni adresi kullanir."""
+    if not c.get("listing_id"):
+        return None
+    cur = await conn.execute(
+        """SELECT id, attributes FROM core.nodes WHERE id = %s AND owner_id = %s AND kind = 'listing'
+              AND status = 'active' AND (attributes ->> 'expires_at')::timestamptz <= now()""", (c["listing_id"], owner_id))
+    return await cur.fetchone()
+
+
+async def _paid_ahead(conn: AsyncConnection, owner_id: UUID, c: dict) -> datetime:
+    """Kaldirilan sayfanin erken yenilemeyle kazandigi son gun: odenen sure yeniden yayinda kaybolmaz."""
+    cur = await conn.execute("SELECT (attributes ->> 'expires_at')::timestamptz AS at FROM core.nodes WHERE id = %s AND owner_id = %s",
+                             (c.get("listing_id"), owner_id))
+    r = await cur.fetchone()
+    return (r and r["at"]) or datetime.min.replace(tzinfo=timezone.utc)
+
+
+def _keep_until(expires_at: str) -> datetime:
+    """Isin omru: sayfa bittikten sonra da sahibi yenileyebilsin."""
+    return datetime.fromisoformat(expires_at) + timedelta(days=ENDED_DAYS)
+
+
+async def renewal(conn: AsyncConnection, intent_id: UUID, c: dict, live: dict | None, ended: dict | None) -> dict | None:
+    """Sahibine yenileme cagrisi: suresi doldu ya da dolmak uzere. Baska zamanda None."""
+    at = live or ended
+    if at is None:
+        return None
+    until = datetime.fromisoformat(at["attributes"]["expires_at"])
+    left = until - datetime.now(timezone.utc)
+    if live and left > timedelta(days=RENEW_DAYS):
+        return None
+    return {"state": "soon" if live else "ended", "until": until.isoformat(), "days_left": max(0, left.days),
+            "open_until": (until + timedelta(days=ENDED_DAYS)).isoformat(), "days": LIVE_DAYS,
+            "fee": await fees.view(conn, KIND, intent_id, c, LIVE_DAYS, renew=live is not None)}
+
+
+async def renew(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, expected_kurus: int | None) -> dict:
+    """Sayfanin suresini uzatir. Yayindayken kalan sureye eklenir; bittiyse son kayitli haliyle ayni adreste yeniden acilir.
+    Ucreti varsa krediden duser (yetmiyorsa biten sayfanin ucreti tek basina odenebilir: prepare_payment)."""
+    r = await _intent(conn, owner_id, intent_id)
+    if r["kind"] != KIND:
+        raise FlowError("bu iş bir işletme sayfası değil", 409)
+    c = dict(r["constraints"] or {})
+    live, ended = await _live_listing(conn, owner_id, c), await _ended_listing(conn, owner_id, c)
+    if await renewal(conn, intent_id, c, live, ended) is None:
+        raise FlowError("Sayfanın süresini uzatmak için henüz erken." if live else "Yenilenecek bir sayfa yok.", 409)
+    if ended:
+        setup = Setup.model_validate(overlay_stock(c["booking"], ended["attributes"]))
+        out = await save(conn, owner_id, intent_id, setup, publish=True, accept_terms=False,
+                         expected={(actions.paid_step(KIND) or {}).get("price"): expected_kurus} if expected_kurus else None)
+        if c.get("booking_edit"):       # bekleyen degisiklikleri yenileme yayina almaz, atmaz da
+            await conn.execute("UPDATE core.intents SET constraints = constraints || %s WHERE id = %s AND owner_id = %s",
+                               (Jsonb({"booking_edit": c["booking_edit"]}), intent_id, owner_id))
+        until = (await _live_listing(conn, owner_id, {"listing_id": out["listing_id"]}))["attributes"]["expires_at"]
+    else:
+        await fees.settle(conn, KIND, intent_id, c, LIVE_DAYS, expected_kurus, renew=True)
+        until = (datetime.fromisoformat(live["attributes"]["expires_at"]) + timedelta(days=LIVE_DAYS)).isoformat()
+        await conn.execute("UPDATE core.nodes SET attributes = attributes || %s WHERE id = %s AND owner_id = %s",
+                           (Jsonb({"expires_at": until}), live["id"], owner_id))
+        await conn.execute("UPDATE core.intents SET ttl_expires_at = greatest(ttl_expires_at, %s) WHERE id = %s AND owner_id = %s",
+                           (_keep_until(until), intent_id, owner_id))
+    await _event(conn, owner_id, intent_id, "page_renewed", {"listing_id": str((live or ended)["id"]), "until": until})
+    return {"published": True, "until": until}
+
+
 def share_url(listing_id: UUID | str) -> str:
     return f"{get_settings().public_base_url.rstrip('/')}/is/{listing_id}"
 
@@ -950,6 +1112,7 @@ async def owner_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> 
         raise FlowError("bu iş bir işletme sayfası değil", 409)
     c = r["constraints"] or {}
     live = await _live_listing(conn, owner_id, c)
+    ended = None if live else await _ended_listing(conn, owner_id, c)
     terms_ok = ((r["role_attrs"] or {}).get("booking_terms") or {}).get("v") == TERMS_VERSION
     role_label = display(r["role_name"] or "personal", r["role_label"])
     is_role = is_role_page(c, r["role_name"])
@@ -966,7 +1129,7 @@ async def owner_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> 
     from app.screens.setup import setup_steps
 
     if not edit:   # taslakta stok draft_stock ile geldi
-        setup = overlay_stock(setup, live["attributes"] if live else None)
+        setup = overlay_stock(setup, (live or ended or {}).get("attributes"))
     # rolun turu belli degilse (Kisisel gibi) tur, isletmede oldugu gibi sunulanlardan ve tanitimdan bulunur
     find = is_role and not r["role_sensitive"] and (r["role_name"] in (None, PERSONAL) or bt == OTHER_TYPE)
     profile = page_profile(is_role, role_label, bt, personal=r["role_name"] in (None, PERSONAL), find_type=find)
@@ -984,7 +1147,7 @@ async def owner_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> 
         "kinds": kinds, "kind_choices": kind_choices(),
         # kalem hizmet mi urun mu (adindan): hizmette stok ve kiralik adet sorulmaz; hepsi hizmetse siparis de onerilmez
         "natures": {x["name"]: n for x in setup.get("services") or []
-                    if (n := item_nature(x.get("name"), get_type(x.get("kind")) or kind_for(x.get("name")))) is not None},
+                    if (n := item_nature(x.get("name"), get_type(x.get("kind")) or kind_for(x.get("name")), t)) is not None},
         "saved": bool(c.get("booking")),
         "profile": profile,
         # kurulum kisa kart adimlari (modul kaydindan) ve bu tur icin onerilen yetenekler
@@ -995,6 +1158,7 @@ async def owner_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> 
         "days": DAY_NAMES, "minutes": list(MINUTES),
         "units": page_units(bt), "hours": page_hours(bt),
         "published": live is not None, "fees": await fees_view(conn, intent_id, c, live),
+        "renew": await renewal(conn, intent_id, c, live, ended),
         # bekleyen taslak: canli sayfaya gore degisenler (kalem kalem); yayina alinana kadar musteri eskisini gorur
         "draft": {"changes": changes(overlay_stock(c.get("booking") or {}, live["attributes"]), edit)} if edit else None,
         "url": seo.url_for(live["id"], (live["attributes"] or {}).get("title"), live["attributes"]) if live else None,
@@ -1152,7 +1316,10 @@ async def prepare_payment(conn: AsyncConnection, owner_id: UUID, intent_id: UUID
         if "form_locked" not in live["attributes"]:       # suresi bitmis form: ayari yerinde duruyor
             await _write_lock(conn, owner_id, live["id"])
     else:
-        snap |= await _page_snap(conn, r, c, Setup.model_validate(c["booking"]))
+        ended = await _ended_listing(conn, owner_id, c)
+        snap |= await _page_snap(conn, r, c, Setup.model_validate(overlay_stock(c["booking"], (ended or {}).get("attributes"))))
+        if ended:
+            snap["listing_id"] = str(ended["id"])     # odeme gelince ayni sayfa yeniden acilir
     await conn.execute("UPDATE core.intents SET constraints = constraints || %s WHERE id = %s AND owner_id = %s",
                        (Jsonb({"on_payment": snap}), intent_id, owner_id))
     return {**await fees.order(conn, f, intent_id, c), "label": step.get("short") or f["short"]}
@@ -1183,7 +1350,7 @@ async def open_form(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, expe
     await conn.execute("UPDATE core.nodes SET attributes = %s WHERE id = %s AND owner_id = %s", (Jsonb(a), live["id"], owner_id))
     await apply_leaves(conn, live["id"])
     await conn.execute("UPDATE core.intents SET ttl_expires_at = greatest(ttl_expires_at, %s), constraints = constraints - 'on_payment' "
-                       "WHERE id = %s AND owner_id = %s", (datetime.fromisoformat(a["expires_at"]), intent_id, owner_id))
+                       "WHERE id = %s AND owner_id = %s", (_keep_until(a["expires_at"]), intent_id, owner_id))
     await _event(conn, owner_id, intent_id, "page_form_opened", {"listing_id": str(live["id"]), "until": a.get("form_until")})
     return {"open": True, "until": a.get("form_until")}
 
@@ -1257,7 +1424,7 @@ async def save(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, setup: Se
         want = expected or {}
         if not live and (paid := await fees.settle(conn, KIND, intent_id, c, LIVE_DAYS,
                                                    want.get((actions.paid_step(KIND) or {}).get("price")))):
-            attrs["expires_at"] = paid.isoformat()
+            attrs["expires_at"] = max(paid, await _paid_ahead(conn, owner_id, c)).isoformat()
         is_open, until = await form_until(conn, intent_id, c, attrs, live, want.get((actions.opening_step(KIND) or {}).get("price")))
         if until:
             attrs["form_until"] = until
@@ -1266,16 +1433,19 @@ async def save(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, setup: Se
         was = ((live or {}).get("attributes") or {}).get("search") is True
         if attrs["search"] != was:
             await _event(conn, owner_id, intent_id, "search_consent", {"on": attrs["search"]})
-        if live:
+        if (shows := sorted(attrs.get("contact") or {})) != sorted(((live or {}).get("attributes") or {}).get("contact") or {}):
+            await _event(conn, owner_id, intent_id, "contact_consent", {"shows": shows})     # neyin acildigi; numara yazilmaz
+        at = live or await _ended_listing(conn, owner_id, c)       # biten sayfa ayni adreste yeniden acilir
+        if at:
             await conn.execute(
                 "UPDATE core.nodes SET name = %s, attributes = %s, city = %s, district = %s WHERE id = %s AND owner_id = %s",
-                (setup.business_name, Jsonb(attrs), setup.place.city, setup.place.district, live["id"], owner_id))
-            lid = live["id"]
+                (setup.business_name, Jsonb(attrs), setup.place.city, setup.place.district, at["id"], owner_id))
+            lid = at["id"]
             from app.stock import (
                 note_edit,  # formdan elle degisen stok harekete yazilir (020)
             )
 
-            await note_edit(conn, lid, ((live["attributes"] or {}).get("order") or {}).get("items"))
+            await note_edit(conn, lid, ((at["attributes"] or {}).get("order") or {}).get("items"))
         else:
             cur = await conn.execute(
                 """INSERT INTO core.nodes (owner_id, kind, name, visibility, status, source, attributes, city, district)
@@ -1288,7 +1458,7 @@ async def save(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, setup: Se
             await _write_lock(conn, owner_id, lid)
         await conn.execute(
             """UPDATE core.intents SET ttl_expires_at = greatest(ttl_expires_at, %s) WHERE id = %s""",
-            (datetime.fromisoformat(attrs["expires_at"]), intent_id))
+            (_keep_until(attrs["expires_at"]), intent_id))
         await _event(conn, owner_id, intent_id, "booking_page_published",
                      {"listing_id": str(lid), "services": len(setup.services)})
         out.update({"published": True, "url": seo.url_for(lid, setup.business_name, attrs), "listing_id": str(lid),
@@ -1407,6 +1577,10 @@ def changes(old: dict, new: dict) -> list[dict]:
     po, pn = old.get("place") or {}, new.get("place") or {}
     if po != pn:
         ch("Konum", " / ".join(x for x in (pn.get("city"), pn.get("district"), pn.get("neighborhood")) if x))
+    co, cn = (Contact.model_validate(x.get("contact") or {}).shown() for x in (old, new))
+    for k, label in (("phone", "Telefon"), ("address", "Açık adres")):
+        if co.get(k) != cn.get(k):
+            ch(label, (phone_text(cn[k]) if k == "phone" else cn[k]) if cn.get(k) else "sayfada görünmeyecek", "~" if cn.get(k) and co.get(k) else "+" if cn.get(k) else "-")
     olds = {fold(x["name"]): x for x in old.get("services") or []}
     news = {fold(x["name"]): x for x in new.get("services") or []}
     for k, x in news.items():
@@ -1472,7 +1646,7 @@ def _number(v: str) -> str | None:
 
 def apply_fields(svc: Service, fields: list) -> None:
     """Kalemin ozelliklerini turun alanlarina gore duzeltir: alan etiketi ve birimi katalogdan, sayi alani
-    sayi, tek secim tek deger. Turde olmayan alan isletmenin kendi alani olur (silinmez)."""
+    sayi. Seceneklerden birden cogu secilebilir: bir hizmet hem uzun hem kisa, hem mavi hem kirmizi yapilir. Turde olmayan alan isletmenin kendi alani olur (silinmez)."""
     by = {f.id: f for f in fields}
     for sp in svc.specs:
         f = by.get(sp.k) if sp.k else None
@@ -1483,11 +1657,11 @@ def apply_fields(svc: Service, fields: list) -> None:
         if f.type == "multi":
             sp.v = sp.v if isinstance(sp.v, list) else [sp.v]
             continue
-        if isinstance(sp.v, list):
-            if len(sp.v) != 1:
-                raise ValueError(f"{svc.name}: {f.label} için tek değer seç")
+        if isinstance(sp.v, list) and len(sp.v) == 1:
             sp.v = sp.v[0]
         if f.type == "number":
+            if isinstance(sp.v, list):
+                raise ValueError(f"{svc.name}: {f.label} için tek değer yaz")
             n = _number(sp.v)
             if n is None:
                 raise ValueError(f"{svc.name}: {f.label} sayı olmalı")
@@ -1581,7 +1755,7 @@ async def item_kind(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, name
     bt = (c.get("booking") or c.get("booking_draft") or {}).get("business_type")
     await pagelearn.warm(conn, [bt])
     # service: bir seye yapilan is; form stok ve kiralik adet sormaz (None: belli degil, kullanici isaretler)
-    return {"kind": await kind_info(conn, t.key) if t else None, "service": item_nature(name, t),
+    return {"kind": await kind_info(conn, t.key) if t else None, "service": item_nature(name, t, get_type(bt)),
             "unit": item_unit(name, get_type(bt), t)}
 
 
@@ -1652,6 +1826,8 @@ def _listing_attrs(setup: Setup, r: dict, live: dict | None) -> dict:
         "capabilities": setup.capabilities, "role_ref": role_ref(r["role_edge_id"]),
         **({"intro": setup.intro} if setup.intro else {}),
         **({"unlisted": True} if r["role_sensitive"] else {}),
+        # isletmenin yazip actigi iletisim (13.13); gizledigi bilgi kayda girmez, ozel nitelikli rolde hic yoktur
+        **({"contact": shown} if not r["role_sensitive"] and setup.contact and (shown := setup.contact.shown()) else {}),
         # arama motoru onayi (13.13): yalniz sahibinin acik secimi; ozel nitelikli rolde hicbir zaman
         "search": bool(setup.search) and not r["role_sensitive"],
         **({"seo": {k: v for k, v in (("title", setup.seo_title), ("description", setup.seo_description)) if v}}
@@ -1705,7 +1881,15 @@ def public_business(attrs: dict) -> dict | None:
         "open": h.get("open"), "close": h.get("close"), "break": h.get("break"),
         "type_label": attrs.get("type_label"), "place": attrs.get("place"), "intro": attrs.get("intro"),
         "role_label": attrs.get("role_label"),
+        **({"contact": {**ct, **({"phone_text": phone_text(ct["phone"])} if ct.get("phone") else {})}} if (ct := attrs.get("contact")) else {}),
     }
+
+
+def ended_attrs(attrs: dict) -> dict:
+    """Yayin suresi bitmis sayfanin yuzu: ne sundugu gorunur; iletisim, formlar ve arama kapanir (084). Kayit silinmez,
+    sahibi yenileyince ayni adres ve yorumlarla geri gelir."""
+    shut = {"contact", "booking", "order", "rental", "form_until", "form_locked", "seo"}
+    return {**{k: v for k, v in attrs.items() if k not in shut}, "capabilities": [], "search": False}
 
 
 async def role_listings(conn: AsyncConnection, owner_id: UUID, ref: str | None, exclude: UUID,

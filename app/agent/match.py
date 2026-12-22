@@ -375,22 +375,28 @@ def share_url(listing_id: UUID | str) -> str:
     return f"{get_settings().public_base_url.rstrip('/')}/is/{listing_id}"
 
 
-async def public_listing(conn: AsyncConnection, listing_id: UUID, viewer: UUID | None = None) -> dict | None:
+async def public_listing(conn: AsyncConnection, listing_id: UUID, viewer: UUID | None = None, *, ended: bool = False) -> dict | None:
     """Yayindaki (gorunur, suresi dolmamis) bir kaydin herkese acik yuzu. Yalniz kullanicinin onayladigi
-    alanlar: baslik, rol adi, "karsi tarafa gider" isaretli bilgiler. Kimlik ve iletisim yok."""
+    alanlar: baslik, rol adi, "karsi tarafa gider" isaretli bilgiler; isletme sayfasinda sahibinin actigi iletisim.
+    ended: suresi yeni bitmis isletme sayfasi da doner, iletisimi ve formlari kapali haliyle (yalniz sayfanin kendi adresi)."""
+    from app.agent.booking import ENDED_DAYS, KIND, ended_attrs
+
     cur = await conn.execute(
-        """SELECT id, owner_id, name, attributes, created_at FROM core.nodes
+        """SELECT id, owner_id, name, attributes, created_at, (attributes ->> 'expires_at')::timestamptz <= now() AS ended FROM core.nodes
             WHERE id = %s AND kind = 'listing' AND visibility = 'public' AND status = 'active'
-              AND (attributes ->> 'expires_at')::timestamptz > now()""",
-        (listing_id,),
+              AND (attributes ->> 'expires_at')::timestamptz > now()
+                  - CASE WHEN %s AND attributes ->> 'kind' = %s THEN make_interval(days => %s) ELSE interval '0' END""",
+        (listing_id, ended, KIND, ENDED_DAYS),
     )
     n = await cur.fetchone()
     if not n:
         return None
-    return await listing_face(conn, n, viewer)
+    if not n["ended"]:
+        return await listing_face(conn, n, viewer)
+    return await listing_face(conn, {**n, "attributes": ended_attrs(n["attributes"])}, viewer, ended=True)
 
 
-async def listing_face(conn: AsyncConnection, n: dict, viewer: UUID | None = None) -> dict:
+async def listing_face(conn: AsyncConnection, n: dict, viewer: UUID | None = None, *, ended: bool = False) -> dict:
     """Kaydin herkese acik yuzu (n: id, owner_id, name, attributes, created_at). Sahibin onizlemesi de bunu
     kullanir: taslak nitelikler yayindaki kayitla ayni yoldan cizilir (booking.preview)."""
     from app.agent.booking import open_attrs, public_booking, public_business, public_rental
@@ -404,7 +410,7 @@ async def listing_face(conn: AsyncConnection, n: dict, viewer: UUID | None = Non
         "indexable": seo.indexable(a),
         **({"schema": seo.schema(a)} if seo.indexable(a) else {}),
         "age_days": max(0, (datetime.now(timezone.utc) - n["created_at"]).days),
-        "own_intent_id": None,
+        "own_intent_id": None, **({"ended": True} if ended else {}),
     }
     if (biz := public_business(a)) is not None:
         from app.agent.booking import role_listings
@@ -425,7 +431,7 @@ async def listing_face(conn: AsyncConnection, n: dict, viewer: UUID | None = Non
             biz["dealers"] = dl
         from app.orgs.agent_page import page_agent
 
-        if ag := await page_agent(conn, n["id"]):   # kurumun vekili sayfada cevapliyor (048); konular asagida
+        if (ag := None if ended else await page_agent(conn, n["id"])):   # kurumun vekili sayfada cevapliyor (048); konular asagida
             biz["agent"] = {"name": ag["name"]}
     b = public_booking(a)
     if b is not None:

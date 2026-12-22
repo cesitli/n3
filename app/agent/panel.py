@@ -111,6 +111,7 @@ async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
         "verified": verified,
         "roles": roles,
         "jobs": counts,
+        "page_renew": [{"intent_id": j["intent_id"], "title": j["title"], **j["page_renew"]} for j in jobs if j.get("page_renew")][:3],
         "recent": [{"intent_id": j["intent_id"], "title": j["title"], "status": j["status"]} for j in jobs[:5]],
         "memories": memories,
         # Misafir: isler yalniz bu tarayicida ve oturum suresi kadar durur; telefonla kayit kalici yapar
@@ -217,11 +218,14 @@ async def _role_actions(conn: AsyncConnection, owner_id: UUID, role_rows: list[d
 async def _role_pages(conn: AsyncConnection, owner_id: UUID) -> dict:
     """Her rolun sayfasi ("Sayfam"): varsa acik sayfa isi ve yayinda olup olmadigi."""
     cur = await conn.execute(
-        """SELECT DISTINCT ON (role_edge_id) role_edge_id, id, phase FROM core.intents
-            WHERE owner_id = %s AND kind = 'offer_booking' AND role_edge_id IS NOT NULL
-              AND state NOT IN ('closed','failed','expired','cancelled') AND ttl_expires_at > now()
-            ORDER BY role_edge_id, (phase = 'booking_live') DESC, updated_at DESC""", (owner_id,))
-    return {x["role_edge_id"]: {"intent_id": str(x["id"]), "live": x["phase"] == "booking_live"}
+        """SELECT DISTINCT ON (i.role_edge_id) i.role_edge_id, i.id, i.phase = 'booking_live' AND NOT EXISTS (SELECT 1 FROM core.nodes n
+                    WHERE n.id = (i.constraints ->> 'listing_id')::uuid AND n.owner_id = i.owner_id
+                      AND (n.attributes ->> 'expires_at')::timestamptz <= now()) AS live
+             FROM core.intents i
+            WHERE i.owner_id = %s AND i.kind = 'offer_booking' AND i.role_edge_id IS NOT NULL
+              AND i.state NOT IN ('closed','failed','expired','cancelled') AND i.ttl_expires_at > now()
+            ORDER BY i.role_edge_id, live DESC, (i.phase = 'booking_live') DESC, i.updated_at DESC""", (owner_id,))
+    return {x["role_edge_id"]: {"intent_id": str(x["id"]), "live": x["live"]}
             for x in await cur.fetchall()}
 
 

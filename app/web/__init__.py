@@ -132,6 +132,9 @@ def render_ssr(screen: dict) -> str:
             out.append("<h2>Sunulanlar</h2><ul>" + "".join(f"<li>{_offer_line(o)}</li>" for o in b["items"]) + "</ul>")
         elif t == "facts" and b.get("rows"):
             out.append("<dl>" + "".join(f"<dt>{_e(r['k'])}</dt><dd>{_e(r['v'])}</dd>" for r in b["rows"]) + "</dl>")
+        elif t == "contact":
+            tel = f'<dt>Telefon</dt><dd><a href="tel:{_e(b["phone"])}">{_e(b.get("phone_text") or b["phone"])}</a></dd>' if b.get("phone") else ""
+            out.append(f"<h2>{_e(b['title'])}</h2><dl>{tel}" + (f"<dt>Adres</dt><dd>{_e(b['address'])}</dd>" if b.get("address") else "") + "</dl>")
         elif t == "reviews":
             items = (b.get("data") or {}).get("items") or []
             if items:

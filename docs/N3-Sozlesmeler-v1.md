@@ -85,7 +85,7 @@ Soru kartı dışındaki ekranları da sunucu kurar, tarayıcı yalnız çizer (
   "blocks": [ { "type": "booking", "id": "booking", "title": "Randevu al", "emphasis": "primary", "data": { } } ] }
 ```
 
-Blok tipleri: `header`, `rating`, `text`, `facts`, `offerings`, `notice`, `links`, `action`, `booking`, `rental`, `order`, `message`, `reviews`. Ortak alanlar: `id`, `title`, `emphasis` (primary | normal | quiet).
+Blok tipleri: `header`, `rating`, `text`, `facts`, `contact` (işletmenin açtığı telefon ve adres), `offerings`, `notice`, `links`, `action`, `booking`, `rental`, `order`, `message`, `reviews`. Ortak alanlar: `id`, `title`, `emphasis` (primary | normal | quiet).
 
 Kurallar:
 1. Katalog dışı tip, fazla alan veya site dışı bağlantı içeren blok ekrana girmez (yalnız o blok düşer).
@@ -255,6 +255,9 @@ Kurulumun adımları ve seçenekleri kodda yazmaz; sayfa kurma işleminin kaydı
 3. **Sınır.** Fiyat, işletme adı, konum ve kişi bilgisi öğrenmeye yazılmaz. Özel nitelikli rolün sayfası kaydedilmez. Öğrenilen değer yalnız öneridir; işletme formda değiştirir.
 4. **Yönetim** (`/yonetim`, İşlemler, katalog yetkisi). Yönetici görünen adı, tanıma sözcüklerini, örnek cümleleri ve kurulumu düzenler. Akış, risk, adım ve sonuçlar buradan değişmez. Düzenlenen alan tohum yeniden çalışınca korunur ve denetim izine yazılır. Değişiklik en geç 5 dakikada devreye girer.
 5. **Birim** (083). Birim serbest kısa metindir: "kg", "tabak", "yarım gün", "100 gr" (en çok 12 karakter; para birimi olamaz). Listedeki birimler öneridir, işletme kendi birimini yazar. Kaleme önerilen birim sırasıyla: aynı türde 5 işletmenin o kalemde kullandığı, türün kaydı (`offerings[].unit`, `unit`; yeni türde model yazar), kurulum kaydındaki sözcükler (`unit_words`). Hiçbiri yoksa fiyat toplamdır.
+6. **Hizmet ya da ürün** (084). Hepsi hizmet olan sayfaya stok, sipariş ve kiralama adımları sorulmaz. Sıra: işletmenin kendi işareti, hizmet sözcükleri, türün kaydı (`offerings[].goods`; yeni türde model yazar), kalemin kendi türü, ürün satmayan bir türün hazır sunulanı. Hiçbiri söylemiyorsa işletme işaretler. Modelin tanımladığı türde kök, türün adıyla ortak sözcük taşımıyorsa kalemi o türe bağlamaz.
+7. **Özellikler.** Seçenekli alanda birden çok değer birlikte seçilebilir (uzun ve kısa, mavi ve kırmızı); listede olmayanı işletme yazar. Yalnız sayı alanı tek değerdir.
+8. **İletişim** (Anayasa 13.11, 13.13). `setup.contact`: `phone`, `address`, `show_phone`, `show_address`. İşletme yazar ve neyin görüneceğini seçer. Yalnız açılan bilgi sayfanın kaydına (`attributes.contact`) girer; gizlenen formda kalır. Özel nitelikli rolün sayfasında sorulmaz. Ajan yüzlerine ve modele gitmez.
 
 ### 6.3 Sayfanın ücretleri
 
@@ -263,7 +266,8 @@ Kurulumun adımları ve seçenekleri kodda yazmaz; sayfa kurma işleminin kaydı
 3. **Randevu formu** ödenmeden de sayfa yayına girer; müşteri sayfayı görür, gün ve saat seçemez. Hangi yeteneklerin formu olduğu işlem kaydındaki adımın `opens` alanındadır (randevu, kiralama). Süresi biten form kapanır, sayfa kalır.
 4. **Ödeme.** Kredi yetiyorsa kullanıcının gördüğü tutar krediden düşer. Yetmiyorsa paket almadan yalnız o ücret ödenir ve form ya da sayfa ödeme gelince kendiliğinden açılır. Tutar değiştiyse ya da başka bir ücretin parası geldiyse açılmaz; para kredi olarak kalır.
 5. **Açık olan kapanmaz.** Fiyat açılmadan yayına girmiş sayfanın formu, o yayının süresi bitene kadar açık kalır.
-6. **Aynı cümle.** Kullanıcı yayındaki sayfasını kurarken yazdığı cümleyi yeniden yazarsa sayfaya sorulmadan götürülmez; sayfasına gitmeyi ya da yeni işe başlamayı seçer.
+6. **Süre bitince** (084). İletişim bilgisi ve istek formları kapanır; sayfa 30 gün daha bağlantısıyla açılır, dizinde ve eşleşmede çıkmaz. Sahibine son 14 günde ve bittikten sonra yenileme önerilir. Yenileme aynı kaydı uzatır (adres ve yorumlar kalır); yayın ücreti açıksa o ücret alınır, değilse ücretsizdir. Bekleyen taslak yenilemeyle yayına girmez.
+7. **Aynı cümle.** Kullanıcı yayındaki sayfasını kurarken yazdığı cümleyi yeniden yazarsa sayfaya sorulmadan götürülmez; sayfasına gitmeyi ya da yeni işe başlamayı seçer.
 
 ## 7. Örnek akış: "BMW'mi satmak istiyorum"
 
