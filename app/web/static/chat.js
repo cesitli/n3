@@ -2810,7 +2810,7 @@
     const pend = finance ? [...v.prices.filter((p) => p.pending).map((p) => ({ title: p.label, path: `/v1/admin/prices/${p.key}/decide`, p: p.pending,
       body: [el("p", { class: "small" }, [p.now ? el("span", { class: "muted", text: `Şimdi ${p.now.text} → ` }) : el("span", { class: "muted", text: "Şimdi kapalı → " }), el("b", { text: p.pending.view.text })]),
         p.pending.view.rows.length ? rows(p.pending.view.rows) : null] })),
-      ...(v.policy && v.policy.pending ? [{ title: "Kredi politikası", path: "/v1/admin/credit-policy/decide", p: v.policy.pending, body: [rows(v.policy.pending.rows)] }] : []),
+      ...(v.policy && v.policy.pending ? [{ title: v.policy.pending.title, path: "/v1/admin/credit-policy/decide", p: v.policy.pending, body: [rows(v.policy.pending.rows)] }] : []),
       ...(v.payments && v.payments.pending ? [{ title: "Ödeme ayarları", path: "/v1/admin/payments/decide", p: v.payments.pending,
         body: [rows(v.payments.pending.rows), v.payments.pending.rules.transfer && v.payments.pending.rules.transfer.qr ? qrImg(v.payments.pending.rules.transfer.qr) : null, ...v.payments.pending.warnings.map((w) => el("span", { class: "small", text: "Dikkat: " + w }))] }] : [])] : [];
     const T = finance && v.payments ? v.payments.transfer : null;      // doğrudan havale (074); kurulmamışsa yok
@@ -3004,6 +3004,82 @@
         rows(Y.rows), T ? direct() : null, ...Y.providers.map(provider), el("div", { class: "chips" }, [b]), slot].filter(Boolean)));
     }
 
+    /* Kredi paketleri (075): Fiyatlar sayfasındaki kartlar; sıra listedeki sıradır */
+    if (finance && v.packages) {
+      const K = v.packages;
+      const packForm = () => {
+        const list = el("div", { class: "agrid" });
+        const cards = [];                     // ekrandaki sırayla
+        const move = (c, d) => {
+          const i = cards.indexOf(c), j = i + d;
+          if (j < 0 || j >= cards.length) return;
+          cards.splice(i, 1); cards.splice(j, 0, c); paint();
+          const b = d < 0 ? c.up : c.down;    // düğme uca gelip kapandıysa odak ötekine geçer
+          (b.disabled ? (d < 0 ? c.down : c.up) : b).focus();
+        };
+        const add = (p) => {
+          const c = {};
+          c.amount = input("Paket tutarı", { inputmode: "decimal", maxlength: 12, placeholder: "ör. 250", value: kurusText(p.amount_kurus) });
+          c.open = chips([{ id: "1", label: "Açık" }, { id: "0", label: "Kapalı" }], false, p.open ? "1" : "0");
+          c.notes = el("textarea", { rows: 3, maxlength: 600, "aria-label": "Açıklama maddeleri", placeholder: "Her satıra bir madde" });
+          c.notes.value = p.notes.join("\n");
+          c.name = el("b");
+          c.up = btn("Yukarı", "chip", () => move(c, -1));
+          c.down = btn("Aşağı", "chip", () => move(c, 1));
+          c.node = el("div", { class: "card group" }, [c.name, field("Tutar (TL, KDV dahil)", c.amount, "Ödeyen bu tutar kadar kredi alır (1 kredi = 1 TL)."),
+            el("div", { class: "afield" }, [el("span", { class: "small", text: "Durum" }), c.open.node]),
+            field("Açıklama maddeleri", c.notes), el("div", { class: "chips" }, [c.up, c.down,
+              btn("Sil", "chip esc", () => { cards.splice(cards.indexOf(c), 1); paint(); })])]);
+          cards.push(c);
+          return c;
+        };
+        const more = btn("Paket ekle", "chip", () => { const c = add({ amount_kurus: null, open: true, notes: K.draft.length ? K.draft[0].notes : [] }); paint(); c.amount.focus(); });
+        const paint = () => {
+          list.replaceChildren(...cards.map((c) => c.node));
+          cards.forEach((c, i) => { c.name.textContent = `${i + 1}. paket`; c.up.disabled = !i; c.down.disabled = i === cards.length - 1; });
+          more.hidden = cards.length >= K.max;
+        };
+        K.draft.forEach(add);
+        const read = () => {
+          const seen = new Set();
+          if (!cards.length) throw new Error("En az bir paket olmalı.");
+          const out = cards.map((c, i) => {
+            const at = `${i + 1}. paket: `, n = kurusOf(c.amount.value);
+            const bad = (text, x) => { if (x) x.focus(); throw new Error(at + text); };
+            if (!(n >= 100 && n <= 10000000)) bad("1 ile 100.000 TL arasında bir tutar yaz.", c.amount);
+            if (seen.has(n)) bad("aynı tutarda başka bir paket var.", c.amount);
+            seen.add(n);
+            if (!c.open.get()) bad("açık ya da kapalı seç.");
+            const notes = c.notes.value.split("\n").map((x) => x.trim()).filter(Boolean);
+            if (notes.length > K.max_notes) bad(`en çok ${K.max_notes} madde yazılabilir.`, c.notes);
+            if (notes.some((x) => x.length < 2 || x.length > 80)) bad("her madde 2 ile 80 harf arasında olmalı.", c.notes);
+            return { amount_kurus: n, open: c.open.get() === "1", notes };
+          });
+          if (!out.some((p) => p.open)) throw new Error("En az bir paket açık olmalı.");
+          return out;
+        };
+        const why = input("Gerekçe", { placeholder: "Neden bu değişiklik? (onaylayan görür)" });
+        const box = el("div", { class: "card group" }, [
+          el("p", { class: "muted small", text: `Şunlar her pakete kendiliğinden eklenir, yazman gerekmez: ${K.auto_notes.join(" · ")}. Süreleri kredi politikasından gelir.` }),
+          list, more, why,
+          v.policy.pending ? el("p", { class: "small", text: "Bekleyen bir öneri var. Kendi önerinse yenisi onun yerine geçer; başkasınınsa ve politikayı da değiştiriyorsa önce o karara bağlanır." }) : null,
+          el("div", { class: "actions" }, [btn("Öneriyi gönder", "btn primary", () => {
+            let packages; try { packages = read(); } catch (e) { return fail(box, e.message); }
+            if (whyOk(box, why)) send(box, "/v1/admin/credit-packages/propose", { packages, reason: why.value.trim() }, "Paket önerin onaya gönderildi.");
+          })]), el("div", { class: "aout" })].filter(Boolean));
+        paint();
+        return box;
+      };
+      const [b, slot] = fold("Paketleri düzenle", packForm);
+      parts.push(section("Kredi paketleri", [
+        el("p", { class: "muted small" }, [el("a", { href: "/fiyatlar", text: "Fiyatlar" }), " sayfasında ve Kredim'de bu sırayla görünür. Bir finans yöneticisi önerir, başka biri onaylayınca en geç bir dakika içinde yayımlanır."]),
+        K.active ? null : el("p", { class: "muted small", text: "Kredi politikası henüz onaylanmadı; aşağıdaki paketler taslaktır ve sitede görünmez." }),
+        ...K.items.map((p) => el("div", { class: "lv" }, [el("span", { class: "rhead" }, [el("b", { text: `${tlk(p.amount_kurus)}` }),
+          el("span", { class: "tag" + (p.open && K.active ? " shared" : ""), text: !p.open ? "Kapalı" : K.active ? "Açık" : "Taslak" })]),
+          p.notes.length ? el("span", { class: "muted small", text: p.notes.join(" · ") }) : null].filter(Boolean))),
+        el("div", { class: "chips" }, [b]), slot].filter(Boolean)));
+    }
+
     /* Fiyatlar */
     if (finance) {
       const priceForm = (p) => {
@@ -3102,22 +3178,21 @@
       const P = v.policy;
       const policyForm = () => {
         const base = (P.pending && P.pending.mine && P.pending.rules) || P.rules || {};
-        const show = (f) => { const x = base[f.key]; return x == null ? "" : f.unit === "tl" ? kurusText(x) : f.unit === "tl_list" ? x.map(kurusText).join("; ")
-          : f.unit === "%" ? String(Math.round(x * 10000) / 100).replace(".", ",") : String(x); };
-        const ins = P.fields.map((f) => [f, input(f.label, { value: show(f), inputmode: f.unit === "text" || f.unit === "tl_list" ? null : "decimal", maxlength: 200 })]);
-        const unit = { tl: " (TL)", tl_list: " (TL)", text: "", "%": " (%)" };
+        const show = (f) => { const x = base[f.key]; return x == null ? "" : f.unit === "tl" ? kurusText(x) : f.unit === "%" ? String(Math.round(x * 10000) / 100).replace(".", ",") : String(x); };
+        const ins = P.fields.map((f) => [f, input(f.label, { value: show(f), inputmode: f.unit === "text" ? null : "decimal", maxlength: 200 })]);
+        const unit = { tl: " (TL)", text: "", "%": " (%)" };
         const why = input("Gerekçe", { placeholder: "Neden bu değişiklik? (onaylayan görür)" });
         const read = ([f, i]) => {
           const t = i.value.trim();
           if (!t && f.empty) return null;
-          const n = f.unit === "text" ? t : f.unit === "tl" ? kurusOf(t) : f.unit === "tl_list" ? t.split(";").filter((x) => x.trim()).map(kurusOf)
+          const n = f.unit === "text" ? t : f.unit === "tl" ? kurusOf(t)
             : f.unit === "%" ? Math.round(numOf(t) * 100) / 10000 : numOf(t);
-          const bad = Array.isArray(n) ? !n.length || n.some(Number.isNaN) : f.unit === "text" ? !n : Number.isNaN(n) || (f.unit !== "%" && !Number.isInteger(n));
+          const bad = f.unit === "text" ? !n : Number.isNaN(n) || (f.unit !== "%" && !Number.isInteger(n));
           if (bad) { i.focus(); throw new Error(`${f.label}: değeri kontrol et.`); }
           return n;
         };
         const box = el("div", { class: "card group" }, [el("div", { class: "agrid" }, ins.map(([f, i]) => field(f.label + (unit[f.unit] ?? ` (${f.unit})`), i, f.help))), why,
-          P.pending ? el("p", { class: "small", text: "Bekleyen bir politika önerisi var; yeni öneri onun yerine geçer." }) : null,
+          P.pending ? el("p", { class: "small", text: "Bekleyen bir öneri var. Kendi önerinse yenisi onun yerine geçer; başkasınınsa önce o karara bağlanır." }) : null,
           el("div", { class: "actions" }, [btn("Öneriyi gönder", "btn primary", () => {
             let rules; try { rules = Object.fromEntries(ins.map((x) => [x[0].key, read(x)])); } catch (e) { return fail(box, e.message); }
             if (whyOk(box, why)) send(box, "/v1/admin/credit-policy/propose", { rules, reason: why.value.trim() }, "Kredi politikası önerin onaya gönderildi.");

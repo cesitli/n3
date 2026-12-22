@@ -78,6 +78,7 @@ def test_settings_rules_and_policy():
     import json
     from pathlib import Path
     seed = json.loads((Path(__file__).parents[1] / "db/seed/credit.json").read_text())["policy"]
+    seed.pop("packages_kurus")                       # paketler ayri bolumde (app/admin/packages.py)
     assert set(seed) == {f["key"] for f in S.POLICY_FIELDS} == set(S.PolicyRules.model_fields)
     assert S.check_policy(S.PolicyRules(**seed)) == seed
     shown = {r["label"]: r["value"] for r in S.policy_rows(seed)}
