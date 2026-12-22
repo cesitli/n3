@@ -11,6 +11,7 @@ Yonetici bir islemi kapatirsa o islem yeni islerde secilemez (model istemine de 
 """
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import logging
@@ -37,6 +38,27 @@ DEFAULT_COUNTERPART = "kişilerden"
 
 
 @dataclass(frozen=True)
+class PageSetup:
+    """Sayfa kurulumunun verisi (081): kodda birim, saat, adim sirasi ya da sektor sozcugu yoktur."""
+    steps: tuple[str, ...]
+    units: tuple[str, ...]
+    hours: dict                      # days, open, close, step, capacity, horizon_days, min_notice
+    item_minutes: int
+    words: dict[str, tuple[str, ...]]   # modul -> onu oneren kokler (katlanmis)
+
+
+_HOURS = ("days", "open", "close", "step", "capacity", "horizon_days", "min_notice")
+
+
+def _page_setup(d: dict) -> PageSetup:
+    hours = {k: d["hours"][k] for k in _HOURS}
+    if not d["steps"] or not d["units"] or not hours["days"] or hours["open"] >= hours["close"]:
+        raise ValueError("sayfa kurulumu eksik")
+    return PageSetup(tuple(str(x) for x in d["steps"]), tuple(str(x) for x in d["units"]), hours, int(d["item_minutes"]),
+                     {str(k): tuple(fold(w) for w in v) for k, v in (d.get("module_words") or {}).items()})
+
+
+@dataclass(frozen=True)
 class Action:
     key: str
     label: str
@@ -59,6 +81,8 @@ class Action:
     choice: str | None = None       # "Ne yapmak istiyorsun?" kartindaki metin (078); yoksa label
     words: tuple[str, ...] = ()     # model yokken cumleden bu islemi bulan kokler (078)
     weak_words: tuple[str, ...] = ()  # yalniz guclu kok yoksa sayilan kokler ("almak")
+    examples: tuple[str, ...] = ()  # ana ekranda dokunulan ornek cumleler (081)
+    setup: PageSetup | None = None  # sayfa kurulumu (081; yalniz page_setup akisi)
 
     @property
     def route(self) -> bool:
@@ -89,6 +113,8 @@ def make(key: str, a: dict) -> Action | None:
             choice=a.get("choice") or None,
             words=tuple(str(x) for x in a.get("words") or ()),
             weak_words=tuple(str(x) for x in a.get("weak_words") or ()),
+            examples=tuple(str(x) for x in a.get("examples") or ()),
+            setup=_page_setup(a["setup"]) if flow == "page_setup" and a.get("setup") else None,
         )
     except (KeyError, TypeError, ValueError):
         return None
@@ -283,6 +309,53 @@ def choices(first: str | None = None, *, limit: int = 8) -> list[dict]:
 def is_setup(kind: str | None) -> bool:
     """Sayfa kurma akisi: karti yoktur, kurulum formu acilir."""
     return flow(kind) == "page_setup"
+
+
+def page_setup() -> PageSetup:
+    """Sayfa kurulumunun etkin tanimi; kayitta yoksa (081 kurulmamis) tohumunki."""
+    return next(x.setup for s in (_current, _SEED) for x in s.ordered() if x.setup)
+
+
+@functools.cache
+def page_setup_seed() -> dict:
+    """Tohumdaki kurulumun ham hali (081'den once kurulmus kayit duzenlenirken eksik ayarlar buradan)."""
+    data = json.loads(SEED_PATH.read_text(encoding="utf-8"))
+    return next(a["setup"] for a in data["actions"] if a.get("setup"))
+
+
+def examples(limit: int = 4) -> list[str]:
+    """Ana ekrandaki ornek cumleler: her islemden sirayla birer tane, islemlerin kaydindan."""
+    lists = [x.examples for x in _current.ordered() if x.route and x.examples] \
+        or [x.examples for x in _SEED.ordered() if x.examples]
+    turns = [xs[i] for i in range(max(map(len, lists), default=0)) for xs in lists if i < len(xs)]
+    return list(dict.fromkeys(turns))[:limit]
+
+
+def when_options(kind: str | None = None) -> list[dict]:
+    """Karsi tarafa sorulan "Ne zaman?" secenekleri, en yakindan uzaga: islemin karsi taraf adimindan; yoksa ayni akistaki
+    ilk islemden, o da yoksa tohumdan."""
+    xs = [get(kind), *_current.ordered(), *_SEED.ordered()]
+    return next([{"id": str(o["id"]), "label": str(o["label"])} for o in s["options"]]
+                for x in xs if x for s in x.steps if s.get("options") and s.get("confirm") == "counterpart")
+
+
+def _when() -> dict[str, tuple[int, str]]:
+    out: dict[str, tuple[int, str]] = {}
+    for x in (*_current.ordered(), *_SEED.ordered()):
+        for s in x.steps:
+            for i, o in enumerate(s.get("options") or ()):
+                out.setdefault(str(o["id"]), (i, str(o["label"])))
+    return out
+
+
+def when_label(key: str | None) -> str | None:
+    """Teklifte kayitli zaman anahtarinin gorunen adi (anahtar hicbir islemde yoksa None)."""
+    return _when().get(key or "", (0, None))[1]
+
+
+def when_rank(key: str | None) -> int:
+    """Zaman seceneginin sirasi (0 en yakin); bilinmeyen en sona."""
+    return _when().get(key or "", (9, ""))[0]
 
 
 _VERB_END = re.compile(r"m[ae]k$")

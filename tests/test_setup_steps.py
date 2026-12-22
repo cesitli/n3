@@ -1,6 +1,6 @@
 """Kurulum kisa kart adimlari ve modul onerisi (plan adimi E)."""
 import app.main  # noqa: F401  (katalog ve araclar yuklenir)
-from app import modules
+from app import actions, modules
 from app.agent.booking import (
     DELIVERY_LABELS,
     defaults,
@@ -18,7 +18,7 @@ def test_steps_come_from_modules():
     assert "hours" in modules.setup_steps(["booking"]) and "rental" in modules.setup_steps(["rental"])
     assert len(modules.setup_steps(["booking", "quote"])) == 6   # randevu ayarlari ve ekip saat adiminda
     assert [o["id"] for o in modules.form_options(role=True) if o.get("goods")] == ["order", "rental"]
-    assert modules.setup_steps(None) == list(modules.SETUP_STEPS)
+    assert modules.setup_steps(None) == list(actions.page_setup().steps)
 
 
 def test_suggest_by_type_and_words():
@@ -39,7 +39,7 @@ def test_step_summaries_and_conditions():
          "place": {"city": "Samsun", "district": "Terme"}}
     st = {x["id"]: x for x in setup_steps(s, page_profile(False, "İşletme", "kuafor"), type_label="Kuaför",
                                           delivery_labels=DELIVERY_LABELS, published=False)}
-    assert list(st) == list(modules.SETUP_STEPS)
+    assert list(st) == list(actions.page_setup().steps)
     assert st["page"]["summary"] == "Selin Kuaför · Kuaför" and st["page"]["done"]
     assert st["offer"]["summary"] == "2: Saç kesimi, Fön · 1 fiyatlı"
     assert st["hours"]["summary"].startswith("Pzt–Cmt 09:00–19:00 · ara 12:30–13:30 · 30 dk aralık") and st["hours"]["on"]

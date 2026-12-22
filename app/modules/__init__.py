@@ -14,6 +14,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Literal
 
+from app import actions
+
 # listing: match.public_listing ciktisi -> blok sozlukleri (app/screens/blocks.py semasinda)
 PublicBlocks = Callable[[dict], list[dict]]
 Kind = Literal["page", "business", "personal", "admin"]
@@ -62,18 +64,17 @@ class Module:
     order: int = 100               # varsayilan sira (formda ve sayfada)
     aliases: tuple[str, ...] = field(default=())
     actions: tuple[Act, ...] = ()  # asistanin sohbetten cagirabildigi eylemler
-    setup: tuple[str, ...] = ()    # kurulumda actigi adimlar (SETUP_STEPS anahtarlari)
+    setup: tuple[str, ...] = ()    # kurulumda actigi adimlar (adim anahtarlari)
     perms: tuple[tuple[str, str], ...] = ()   # isletme uyelerine verilebilen izinler: (izin, kisa sozu)
-    fits: tuple[str, ...] = ()     # oneri: tur adinda/kokunde ya da cumlede gecerse bu modul onerilir (katlanmis)
     goods: bool = False            # yalniz urunle anlamli (siparis, kiralama): sunulanlarin hepsi hizmetse formda sorulmaz
     faces: tuple[Face, ...] = ()   # baska ajanlara acik yuzler (A2A; sayfada modul aciksa)
 
 
 # Kurulum adimlari: ortak adimlar her sayfada; modul adimi yalniz o modul acikken (Module.setup).
-# Sira burada; basliklar sayfa turunun diliyle (booking.page_profile) doldurulur. Once ne sunuldugu sorulur: neler
+# Basliklar sayfa turunun diliyle (booking.page_profile) doldurulur. Once ne sunuldugu sorulur: neler
 # yapilabilecegi (siparis, kiralama...) ona gore gelir. Kalemin sure, stok ve kiralik adedi, onu isteyen modulun adiminda sorulur.
-SETUP_STEPS: tuple[str, ...] = ("page", "offer", "caps", "hours", "rental", "delivery", "place", "publish")
-BASE_STEPS = frozenset({"page", "caps", "offer", "place", "publish"})
+# Sirayi sayfa kurma isleminin kaydi verir (081, actions.page_setup().steps); burada yalniz kodun cizebildigi ortak adimlar.
+BASE_STEPS = ("page", "offer", "caps", "place", "publish")
 
 
 from app.modules.registry import (
@@ -114,17 +115,23 @@ def setup_steps(caps: list[str] | None = None) -> list[str]:
     """Bu yeteneklerle kurulumun adimlari (caps verilmezse hepsi, kosullariyla birlikte istemciye gider)."""
     needs = step_needs()
     on = set(caps or ())
-    return [s for s in SETUP_STEPS if s in BASE_STEPS or (caps is None and s in needs) or on & set(needs.get(s, ()))]
+    known = [*BASE_STEPS, *needs]
+    order = [s for s in actions.page_setup().steps if s in known]
+    order += [s for s in known if s not in order]       # kayitta unutulan adim kaybolmaz
+    if order[-1] != "publish":                          # yayinlama hep sondadir
+        order.remove("publish")
+        order.append("publish")
+    return [s for s in order if s in BASE_STEPS or caps is None or on & set(needs.get(s, ()))]
 
 
 def suggest(type_caps: frozenset[str] | set[str], words: str) -> list[str]:
     """Bir isletme turu ve cumlesi icin onerilen sayfa yetenekleri. Kaynak: turun katalogdaki yetenekleri
-    (veri) ve modul kaydindaki uyum kokleri. Yalniz oneri: kullanici kartta degistirir; model cagrilmaz."""
+    (veri) ve sayfa kurma isleminin kaydindaki sozcukler (081). Yalniz oneri: kullanici kartta degistirir; model cagrilmaz."""
     keys = page_keys()
     out = [k for k in keys if k in type_caps]
-    w = f" {words} "
+    w, fits = f" {words} ", actions.page_setup().words
     for m in page_modules():
-        if m.key not in out and any(f" {f}" in w for f in m.fits):
+        if m.key not in out and any(f" {f}" in w for f in fits.get(m.key, ())):
             out.append(m.key)
     last = [m.key for m in page_modules() if m.last]
     out = [k for k in keys if k in out and k not in last]

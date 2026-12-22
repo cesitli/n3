@@ -2660,7 +2660,14 @@
           if (x.status !== "active") b.push(el("button", { type: "button", class: "chip", text: "Aç", onclick: run(row, `/v1/admin/actions/${x.key}`, () => ({ action: "activate" })) }));
           if (x.status !== "archived") b.push(el("button", { type: "button", class: "chip esc", text: "Kapat", onclick: run(row, `/v1/admin/actions/${x.key}`, () => ({ action: "archive" })) }));
           row.append(el("span", { class: "rbtns" }, b));
-          return row;
+          if (!x.edit) return row;
+          const slot = el("div"), out = el("div", { class: "aout" });
+          b.unshift(el("button", { type: "button", class: "chip", text: "Düzenle", "aria-expanded": "false", onclick: (ev) => {
+            if (slot.firstChild) slot.replaceChildren(); else slot.replaceChildren(actionForm(x, () => slot.replaceChildren(), out), out);
+            ev.target.setAttribute("aria-expanded", String(!!slot.firstChild));
+          } }));
+          row.lastChild.replaceChildren(...b);
+          return el("div", {}, [row, slot]);
         }) : [el("p", { class: "muted small", text: "İşlem yok." })])]));
     }
     if (v.seeds) {
@@ -2697,6 +2704,58 @@
       el("span", { class: "v", text: [l.label, l.target_label, (l.roles || []).join(", "), l.reason,
         l.mine ? "sen" : l.from_server ? "sunucudan" : l.actor_name].filter(Boolean).join(" · ") })])))] : [el("p", { class: "muted small", text: "Kayıt yok." })]));
     $("panel").replaceChildren(...parts);
+  }
+
+  // İşlem kaydını düzenleme (081): alanlar sunucudan gelir; yalnız değişen alan gönderilir
+  function actionForm(x, close, out) {
+    const e = x.edit, get = {};
+    const lines = (t) => [...new Set(t.value.split(/[\n,]/).map((w) => w.trim()).filter(Boolean))];
+    const field = (label, input, help) => el("label", { class: "afield" }, [el("span", { class: "small", text: label }), input,
+      help ? el("span", { class: "muted small", text: help }) : null].filter(Boolean));
+    const area = (label, list, sep, rows) => { const t = el("textarea", { rows, maxlength: 1600, "aria-label": label }); t.value = list.join(sep); return t; };
+    const kids = [];
+    if ("choice" in e) {
+      const t = el("input", { type: "text", maxlength: 60, "aria-label": "Kartta görünen ad" }); t.value = e.choice;
+      kids.push(field("Kartta görünen ad", t)); get.choice = () => t.value.trim();
+    }
+    if ("words" in e) {
+      const t = area("Tanıma sözcükleri", e.words, ", ", 3);
+      kids.push(field("Tanıma sözcükleri", t, "Virgülle ayır. Model yanıt veremezse işlem cümledeki bu sözcüklerden bulunur.")); get.words = () => lines(t);
+    }
+    if ("examples" in e) {
+      const t = area("Örnek cümleler", e.examples, "\n", 3);
+      kids.push(field("Ana ekrandaki örnek cümleler", t, "Her satıra bir cümle, en çok 6.")); get.examples = () => [...new Set(t.value.split("\n").map((w) => w.trim()).filter(Boolean))];
+    }
+    if (e.setup) {
+      const s = e.setup, DAYS = ["Pzt", "Sal", "Çar", "Per", "Cum", "Cmt", "Paz"], days = new Set(s.hours.days);
+      const units = area("Fiyat birimleri", s.units, ", ", 2);
+      const time = (label, v) => { const t = el("input", { type: "time", "aria-label": label }); t.value = v; return t; };
+      const open = time("Açılış", s.hours.open), shut = time("Kapanış", s.hours.close);
+      const words = s.module_words.map((m) => [m, area(m.label, m.words, ", ", 3)]);
+      kids.push(el("b", { class: "small", text: "Sayfa kurulumu" }),
+        el("p", { class: "muted small", text: "Boş formun başlangıç değerleri. Aynı türde 5 işletme aynı değeri kullanınca o türde onların değeri önerilir." }),
+        field("Fiyat birimleri", units, "Virgülle ayır."),
+        el("div", { class: "chips", role: "group", "aria-label": "Çalışma günleri" }, DAYS.map((d, i) => {
+          const c = el("button", { type: "button", class: "chip" + (days.has(i + 1) ? " on" : ""), text: d, "aria-pressed": String(days.has(i + 1)), onclick: () => {
+            if (days.has(i + 1)) days.delete(i + 1); else days.add(i + 1);
+            c.classList.toggle("on", days.has(i + 1)); c.setAttribute("aria-pressed", String(days.has(i + 1)));
+          } });
+          return c;
+        })),
+        el("div", { class: "arow" }, [open, shut]),
+        ...words.map(([m, t]) => field(`“${m.label}” hangi sözcüklerde önerilsin?`, t, "Virgülle ayır.")));
+      get.setup = () => ({ units: lines(units), hours: { days: [...days].sort(), open: open.value, close: shut.value },
+        module_words: Object.fromEntries(words.map(([m, t]) => [m.key, lines(t)])) });
+    }
+    const was = JSON.stringify(Object.fromEntries(Object.entries(get).map(([k, f]) => [k, f()]))), first = JSON.parse(was);
+    const go = el("button", { type: "button", class: "btn primary", text: "Kaydet", onclick: async () => {
+      const edit = Object.fromEntries(Object.entries(get).map(([k, f]) => [k, f()]).filter(([k, val]) => JSON.stringify(val) !== JSON.stringify(first[k])));
+      if (!Object.keys(edit).length) return out.replaceChildren(say("Değişen bir şey yok.", "err"));
+      go.disabled = true; out.replaceChildren();
+      try { await api("POST", `/v1/admin/actions/${x.key}`, { action: "edit", seen: x.updated_at, edit }); openAdmin(); }
+      catch (err) { go.disabled = false; out.replaceChildren(say(err.message, "err")); }
+    } });
+    return el("div", { class: "card group agrid" }, [...kids, el("div", { class: "actions" }, [go, el("button", { type: "button", class: "btn", text: "Vazgeç", onclick: close })])]);
   }
 
   /* ---------- Yönetim › Şablonlar: tür × işlem soruları (080). Tür, işlem ve soru biçimi listeleri sunucudan gelir ---------- */
@@ -6500,11 +6559,14 @@
       !P.find_type || (ownOpen && !typeShown.length) ? null : el("button", { type: "button", class: "chip esc", text: typeShown.length ? "Başka bir iş" : "Kendim yazayım", "aria-expanded": ownOpen ? "true" : "false",
         onclick: () => { ownOpen = !ownOpen; paintTypes(); if (ownOpen) ownType.focus(); } })].filter(Boolean));
     }
+    const H = v.hours;          // boş formun gün ve saatleri (sunucudan)
+    let hoursMine = false, setHours = null;   // işletme saatlere dokundu mu; saat adımı çizilince dolar
     function setType(k) {
       if (k !== type) { type = k; paintServices(true); }
       // Yeni işletme sayfasında türün önerdikleri açılanlara eklenir; kendi seçtiyse ve rol sayfasında yalnız öneri olarak kalır
       const sg = v.saved || capsMine || P.role ? [] : suggestedFor().filter((c) => !capChips.get().includes(c));
       if (sg.length) setCaps([...capChips.get(), ...sg]); else itemsChanged();
+      if (!v.saved && !hoursMine && setHours) setHours((cat[k] || {}).hours || H);   // bu türdeki işletmelerin saatleri
       paintTypes(); showType();
       if (teamReady) paintTeam();
     }
@@ -6554,7 +6616,7 @@
         : "Yaptığın iş: adından ve tanıtımından bulunur, istersen değiştir" }), typeRow, ownRow, typeSay] : [])]);
 
     // 2) Sayfada neler olsun: randevu ve/veya teklif isteği
-    const UNITS = v.units || ["dk", "saat", "gün", "adet", "kişi", "m²", "kg", "sefer", "paket"];
+    const UNITS = v.units || [];   // işlem kaydından; bu türde kullanılanlar önce (081)
     // Seçenekler sunucunun modül kaydından gelir (yeni modül = yeni seçenek; burada sabit liste yok)
     const capOpts = P.modules || [{ id: "booking", label: P.booking_label }, { id: "quote", label: P.quote_label }];
     let capsMine = false;   // işletme bir yeteneğe dokundu mu
@@ -6904,18 +6966,25 @@
     SEC.rental = sec("Kiralık adetleri", "Kaç tanesi kiralık? Boş bıraktığın kiralanmaz. Yazdığın fiyat günlük sayılır.", [rentBox]);
 
     // 4) Çalışma günleri ve saatleri; randevunun ayarları ve ekip aynı adımda, kapalı gelir
-    const dayChips = chips(DAY_LABELS.map((l, i) => ({ id: String(i + 1), label: l })), true, (s.days || [1, 2, 3, 4, 5, 6]).map(String), null);
-    const quick = (label, ds) => el("button", { type: "button", class: "chip esc", text: label, onclick: () => {
-      dayChips.clear(); for (const b of dayChips.node.querySelectorAll("button")) if (ds.includes(DAY_LABELS.indexOf(b.textContent) + 1)) b.click();
-    } });
+    const dayChips = chips(DAY_LABELS.map((l, i) => ({ id: String(i + 1), label: l })), true, (s.days || H.days).map(String), null);
+    const pickDays = (ds) => { dayChips.clear(); for (const b of dayChips.node.querySelectorAll("button")) if (ds.includes(DAY_LABELS.indexOf(b.textContent) + 1)) b.click(); };
+    const quick = (label, ds) => el("button", { type: "button", class: "chip esc", text: label, onclick: () => pickDays(ds) });
     const T = times(5 * 60, 24 * 60 - 30, 30);
-    const open = timeSelect("Açılış", s.open || "09:00", T), close = timeSelect("Kapanış", s.close || "19:00", T);
+    const open = timeSelect("Açılış", s.open || H.open, T), close = timeSelect("Kapanış", s.close || H.close, T);
     const hasBreak = el("input", { type: "checkbox" });
     hasBreak.checked = !!s.break;
     const b0 = timeSelect("Ara başlangıcı", (s.break && s.break.from) || "12:30", T), b1 = timeSelect("Ara bitişi", (s.break && s.break.to) || "13:30", T);
     const breakRow = el("div", { class: "row" }, [b0, el("span", { class: "unit", text: "–" }), b1]);
     const syncBreak = () => { breakRow.hidden = !hasBreak.checked; };
     hasBreak.addEventListener("change", syncBreak); syncBreak();
+    setHours = (h) => {
+      pickDays(h.days);
+      for (const [x, t] of [[open, h.open], [close, h.close]]) if ([...x.options].some((o) => o.value === t)) x.value = t;
+      open.dispatchEvent(new Event("change", { bubbles: true }));
+      hoursMine = false;
+    };
+    for (const x of [open, close]) x.addEventListener("change", () => { hoursMine = true; });
+    dayChips.node.addEventListener("click", () => { hoursMine = true; });
     const hoursKids = [
       durBox, el("span", { class: "help", text: "Hangi günler, hangi saatler?" }), dayChips.node, el("div", { class: "chips" }, [quick("Hafta içi", [1, 2, 3, 4, 5]), quick("Pzt–Cmt", [1, 2, 3, 4, 5, 6]), quick("Her gün", [1, 2, 3, 4, 5, 6, 7])]),
       el("div", { class: "row" }, [el("span", { class: "unit", text: "Açılış" }), open, el("span", { class: "unit", text: "Kapanış" }), close]),
@@ -6923,15 +6992,15 @@
     ];
 
     // 5) Randevu ayarları (yalnız randevu açıkken)
-    const step = chips([15, 30, 60].map((m) => ({ id: String(m), label: m + " dk" })), false, String(s.step || 30), null);
+    const step = chips([15, 30, 60].map((m) => ({ id: String(m), label: m + " dk" })), false, String(s.step || H.step), null);
     const capVal = el("b", { class: "cap-val", text: String(s.capacity || 1) });
     let cap = s.capacity || 1;
     const capBtn = (t, dlt) => el("button", { type: "button", class: "chip", text: t, "aria-label": dlt > 0 ? "Artır" : "Azalt", onclick: () => {
       cap = Math.max(1, Math.min(20, cap + dlt)); capVal.textContent = String(cap);
     } });
-    const horizon = chips([7, 14, 30, 60].map((n) => ({ id: String(n), label: n + " gün" })), false, String(s.horizon_days || 14), null);
+    const horizon = chips([7, 14, 30, 60].map((n) => ({ id: String(n), label: n + " gün" })), false, String(s.horizon_days || H.horizon_days), null);
     const notice = chips([{ id: "0", label: "Hemen" }, { id: "60", label: "1 saat önce" }, { id: "120", label: "2 saat önce" }, { id: "1440", label: "1 gün önce" }],
-      false, String(s.min_notice ?? 60), null);
+      false, String(s.min_notice ?? H.min_notice), null);
     const bookingSec = el("details", { class: "bk-more" }, [el("summary", { text: "Randevu ayarları" }),
       el("span", { class: "help", text: "Saatler kaç dakikada bir başlasın?" }), step.node,
       el("span", { class: "help", text: P.role ? "Aynı saatte kaç kişiyle görüşebilirsin?" : "Aynı saatte kaç müşteriye bakabilirsin? (çalışan / koltuk sayısı)" }),
@@ -6961,7 +7030,7 @@
           onclick: (ev) => { const j = r.days.indexOf(k + 1); if (j >= 0) r.days.splice(j, 1); else r.days.push(k + 1); ev.target.classList.toggle("on", j < 0); } })));
         const own = el("input", { type: "checkbox" });
         own.checked = !!(r.open && r.close);
-        const ro = timeSelect("Başlangıç", r.open || s.open || "09:00", T), rc = timeSelect("Bitiş", r.close || s.close || "19:00", T);
+        const ro = timeSelect("Başlangıç", r.open || s.open || H.open, T), rc = timeSelect("Bitiş", r.close || s.close || H.close, T);
         const hrs = el("div", { class: "row" }, [ro, el("span", { class: "unit", text: "–" }), rc]);
         const syncH = () => { hrs.hidden = !own.checked; r.open = own.checked ? ro.value : null; r.close = own.checked ? rc.value : null; };
         own.addEventListener("change", syncH); ro.addEventListener("change", syncH); rc.addEventListener("change", syncH); syncH();
@@ -7064,7 +7133,7 @@
             ...(hasBooking() && y.minutes ? { minutes: y.minutes } : {}), ...(y.price_try != null ? { price_try: y.price_try } : {}),
             ...(hasOrder() && y.stock != null ? { stock: y.stock } : {}) })) } : {}) })),
         delivery: hasOrder() ? [...dlv.entries()].map(([kind, fee]) => ({ kind, ...(fee != null && kind !== "pickup" ? { fee_try: fee } : {}) })) : [],
-        days: dayChips.get().length ? dayChips.get().map(Number) : [1, 2, 3, 4, 5, 6], ...(close.value > open.value ? { open: open.value, close: close.value } : { open: "09:00", close: "19:00" }),
+        days: dayChips.get().length ? dayChips.get().map(Number) : H.days, ...(close.value > open.value ? { open: open.value, close: close.value } : { open: H.open, close: H.close }),
         break: hasBreak.checked ? { from: b0.value, to: b1.value } : null,
         resources: hasBooking() ? team.filter((r) => r.name).map((r) => ({ ...(r.key ? { key: r.key } : {}), name: r.name,
           ...(r.title ? { title: r.title } : {}), skills: r.skills.filter((n) => chosen.has(n)), days: [...r.days].sort(),

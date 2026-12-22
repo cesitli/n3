@@ -246,6 +246,15 @@ Bir işin soruları kodda ya da tohumda yazmaz; kullanımla oluşur (`core.templ
 
 6. **Yönetim** (080, `/yonetim/sablonlar`, katalog yetkisi). Yönetici soruları ve kaç kişinin yanıtladığını görür; kimin yanıtladığını ve cevapları görmez. Modelin önerisi onaylanana kadar "Model önerdi, doğrulanmadı" yazar. *Onay* soruyu herkese açar, öğrenme sürer. *Düzenleme* ve *ekleme* soruyu yöneticinin yapar: kayıttaki hâliyle sorulur, öne geçer, kullanımla değişmez. *Kapatma* soruyu şablondan, katalogdan ve modelin kartından çıkarır; aynı soru yeniden açılmaz. Yöneticinin sorusu da 5. maddedeki kişisel bilgi denetiminden geçer. İşlemin kendi sorusu buradan değişmez. Her karar denetim izine yazılır; migration ve tohumların yeniden çalışması kararı değiştirmez.
 
+### 6.2 Sayfa kurulumu ve işlem seçenekleri
+
+Kurulumun adımları ve seçenekleri kodda yazmaz; sayfa kurma işleminin kaydındadır (`db/seed/actions.json`, 081; `actions.page_setup`).
+
+1. **Kayıt.** `setup`: adım sırası, fiyat birimleri, boş formun gün ve saatleri, hangi sözcükte hangi modülün önerileceği. `examples`: işlemin ana ekrandaki örnek cümleleri. Adımın `options` alanı: karşı tarafa sorulan zamanın seçenekleri. Biçimi veritabanı denetler.
+2. **Öğrenme.** Yayınlanan sayfanın türü, açık yetenekleri, saatleri, birimleri ve sunduklarının adları işletme başına bir kayıt olur (`core.setup_use`). Bir değer aynı türde 5 farklı işletmede görülünce o türde yeni sayfa kuranlara önerilir. Yetenek için ayrıca işletmelerin yarısından çoğunun açmış olması gerekir. Yeterli kayıt yoksa katalog ve işlem kaydı kullanılır.
+3. **Sınır.** Fiyat, işletme adı, konum ve kişi bilgisi öğrenmeye yazılmaz. Özel nitelikli rolün sayfası kaydedilmez. Öğrenilen değer yalnız öneridir; işletme formda değiştirir.
+4. **Yönetim** (`/yonetim`, İşlemler, katalog yetkisi). Yönetici görünen adı, tanıma sözcüklerini, örnek cümleleri ve kurulumu düzenler. Akış, risk, adım ve sonuçlar buradan değişmez. Düzenlenen alan tohum yeniden çalışınca korunur ve denetim izine yazılır. Değişiklik en geç 5 dakikada devreye girer.
+
 ## 7. Örnek akış: "BMW'mi satmak istiyorum"
 
 Kullanıcı cümlesi: *"BMW'mi satmak istiyorum."* Model: niyet türü `sell_asset`, nesne `vehicle`, marka `BMW` (ön dolduruldu).

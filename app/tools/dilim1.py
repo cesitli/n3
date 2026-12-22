@@ -17,6 +17,7 @@ from uuid import UUID
 from psycopg.types.json import Jsonb
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
+from app import actions
 from app.agent.journeys import journey_for, routes
 from app.cards import core_cards
 from app.cards.schema import CardEnvelope
@@ -278,9 +279,6 @@ class CompareQuotesIn(_In):
     role_scope: str = "personal"
 
 
-_WHEN = {"today": "Bugün", "this_week": "Bu hafta", "next_week": "Gelecek hafta", "later": "Daha sonra"}
-
-
 @register("compare_quotes", Level.L1, CompareQuotesIn,
           "karsilastirma karti; vekilin onerisi acik cekirdek kuralindan (model yok), son soz kullanicida")
 async def compare_quotes(ctx: ToolContext, a: CompareQuotesIn) -> CardEnvelope:
@@ -293,7 +291,7 @@ async def compare_quotes(ctx: ToolContext, a: CompareQuotesIn) -> CardEnvelope:
             "id": str(q["id"]),
             "provider": q.get("provider_name") or "Bilinmeyen",
             "price": price, "currency": "TRY",
-            "when": _WHEN.get(when, "-"), "when_key": when if when in _WHEN else None,
+            "when": actions.when_label(when) or "-", "when_key": when if actions.when_label(when) else None,
             "verified": bool(q["verified"]),
             "label": "doğrulanmış" if q["verified"] else "doğrulanmamış",
             "received_at": q["created_at"].isoformat(),
@@ -363,7 +361,7 @@ async def generate_magic_link(ctx: ToolContext, a: MagicLinkIn) -> str:
     s = get_settings()
     ttl = timedelta(hours=s.magic_link_ttl_hours)
     token = secrets.token_urlsafe(32)  # 256 bit (Anayasa 14.3a: >= 128)
-    card = core_cards.provider_quote_card(ctx.intent_id, a.shared_text, ttl, journey_for(a.route))
+    card = core_cards.provider_quote_card(ctx.intent_id, a.shared_text, ttl, journey_for(a.route), a.route)
     await ctx.conn.execute(
         """INSERT INTO core.auth_tokens (owner_id, intent_id, token_hash, token_type, scopes, meta, expires_at)
            VALUES (%s,%s,%s,'magic_link',ARRAY['submit_quote'],%s,%s)""",
