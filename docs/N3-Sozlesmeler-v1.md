@@ -255,6 +255,15 @@ Kurulumun adımları ve seçenekleri kodda yazmaz; sayfa kurma işleminin kaydı
 3. **Sınır.** Fiyat, işletme adı, konum ve kişi bilgisi öğrenmeye yazılmaz. Özel nitelikli rolün sayfası kaydedilmez. Öğrenilen değer yalnız öneridir; işletme formda değiştirir.
 4. **Yönetim** (`/yonetim`, İşlemler, katalog yetkisi). Yönetici görünen adı, tanıma sözcüklerini, örnek cümleleri ve kurulumu düzenler. Akış, risk, adım ve sonuçlar buradan değişmez. Düzenlenen alan tohum yeniden çalışınca korunur ve denetim izine yazılır. Değişiklik en geç 5 dakikada devreye girer.
 
+### 6.3 Sayfanın ücretleri
+
+1. **İki kalem** (082): sayfa yayını (`page_publish`) ve randevu formu (`booking_form`). Tutar fiyat sözlüğündedir; fiyat açılana kadar ikisi de ücretsizdir. Ücret 90 günü kapsar.
+2. **Sayfa yayını** yayından önce ödenir. Yayındaki sayfayı düzenlemek yeni ücret istemez.
+3. **Randevu formu** ödenmeden de sayfa yayına girer; müşteri sayfayı görür, gün ve saat seçemez. Hangi yeteneklerin formu olduğu işlem kaydındaki adımın `opens` alanındadır (randevu, kiralama). Süresi biten form kapanır, sayfa kalır.
+4. **Ödeme.** Kredi yetiyorsa kullanıcının gördüğü tutar krediden düşer. Yetmiyorsa paket almadan yalnız o ücret ödenir ve form ya da sayfa ödeme gelince kendiliğinden açılır. Tutar değiştiyse ya da başka bir ücretin parası geldiyse açılmaz; para kredi olarak kalır.
+5. **Açık olan kapanmaz.** Fiyat açılmadan yayına girmiş sayfanın formu, o yayının süresi bitene kadar açık kalır.
+6. **Aynı cümle.** Kullanıcı yayındaki sayfasını kurarken yazdığı cümleyi yeniden yazarsa sayfaya sorulmadan götürülmez; sayfasına gitmeyi ya da yeni işe başlamayı seçer.
+
 ## 7. Örnek akış: "BMW'mi satmak istiyorum"
 
 Kullanıcı cümlesi: *"BMW'mi satmak istiyorum."* Model: niyet türü `sell_asset`, nesne `vehicle`, marka `BMW` (ön dolduruldu).

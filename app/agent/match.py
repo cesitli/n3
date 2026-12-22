@@ -199,33 +199,38 @@ def _listing_attrs(r: dict, pv: dict) -> dict:
 async def pay_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict:
     """Ucret odeme ekrani: ne yayinlanacak, ucreti, sartlar ve son kullanilan fatura bilgisi."""
     r = await _intent(conn, owner_id, intent_id)
+    if actions.is_setup(r["kind"]):      # isletme sayfasi: yayin ya da form ucreti (082)
+        from app.agent import booking
+        return {**await booking.pay_view(conn, owner_id, intent_id), "billing": await _last_billing(conn, owner_id)}
     on = await _listing(conn, owner_id, r) is not None
-    cur = await conn.execute("SELECT billing FROM core.payments WHERE owner_id = %s ORDER BY created_at DESC LIMIT 1", (owner_id,))
-    last = await cur.fetchone()
     return {"on": on, "blocked": _blocked(r), "preview": preview(r), "terms_needed": not _terms_ok(r), "terms": TERMS,
             "role_label": display(r["role_name"] or "personal", r["role_label"]),
             "fee": None if on else await fees.view(conn, r["kind"], intent_id, r["constraints"], VISIBLE_DAYS),
-            "billing": last["billing"] if last else None}
+            "billing": await _last_billing(conn, owner_id)}
+
+
+async def _last_billing(conn: AsyncConnection, owner_id: UUID) -> dict | None:
+    cur = await conn.execute("SELECT billing FROM core.payments WHERE owner_id = %s ORDER BY created_at DESC LIMIT 1", (owner_id,))
+    r = await cur.fetchone()
+    return r["billing"] if r else None
 
 
 async def prepare_payment(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, *, accept_terms: bool, expected_kurus: int) -> dict:
     """Ucretin kartla ya da havaleyle odenmesinden once (076): kullanicinin gordugu onizleme ise yazilir, odeme gelince
     cekirdek tam onu yayinlar (core.paid_publish). Donus: core.payment_start'in p_spend'i."""
     r = await _intent(conn, owner_id, intent_id)
+    if actions.is_setup(r["kind"]):
+        from app.agent import booking
+        return await booking.prepare_payment(conn, owner_id, intent_id, accept_terms=accept_terms, expected_kurus=expected_kurus)
     if why := _blocked(r):
         raise FlowError(why, 409)
     if await _listing(conn, owner_id, r):
         raise FlowError("Bu zaten yayında; ücret gerekmez.", 409)
     f = await fees.view(conn, r["kind"], intent_id, r["constraints"], VISIBLE_DAYS)
-    if f is None or f["state"] != "due":
-        raise FlowError("Şu an ücret gerekmiyor. İşine dönüp yayınlayabilirsin.", 409)
-    if f["enough"]:
-        raise FlowError("Kredin bu ücrete yetiyor. İşine dönüp kredinle yayınlayabilirsin.", 409)
-    if f["amount_kurus"] != expected_kurus:
-        raise FlowError("Fiyat değişti. Güncel tutarı görüp yeniden onayla.", 409)
+    fees.check_payable(f, expected_kurus)
     await _accept_terms(conn, owner_id, r, accept_terms)
     pv = preview(r)
-    snap = {"name": pv["title"], "attributes": _listing_attrs(r, pv), "days": VISIBLE_DAYS}
+    snap = {"price_key": f["price_key"], "name": pv["title"], "attributes": _listing_attrs(r, pv), "days": VISIBLE_DAYS}
     await conn.execute("UPDATE core.intents SET constraints = constraints || %s WHERE id = %s AND owner_id = %s",
                        (Jsonb({"on_payment": snap}), intent_id, owner_id))
     return {**await fees.order(conn, f, intent_id, r["constraints"]), "label": f["short"]}
@@ -326,6 +331,8 @@ async def suggestions(conn: AsyncConnection, owner_id: UUID, r: dict, limit: int
             LIMIT %(lim)s""",
         {"q": q, "terms": terms, "min": _TOPIC_MIN, "me": owner_id, "side": mine, "lim": limit},
     )
+    from app.agent.booking import open_attrs
+
     rows = await cur.fetchall()
     cur = await conn.execute(
         """SELECT payload ->> 'listing_id' AS lid FROM core.events
@@ -342,7 +349,7 @@ async def suggestions(conn: AsyncConnection, owner_id: UUID, r: dict, limit: int
             "age_days": max(0, (datetime.now(timezone.utc) - x["created_at"]).days),
             "interested": str(x["id"]) in sent,
             # Randevu sayfasi: "Ilgileniyorum" yerine dogrudan randevu (hizmet + saat secimi)
-            "booking": isinstance(a.get("booking"), dict),
+            "booking": isinstance(open_attrs(a).get("booking"), dict),
         })
     return out
 
@@ -386,7 +393,9 @@ async def public_listing(conn: AsyncConnection, listing_id: UUID, viewer: UUID |
 async def listing_face(conn: AsyncConnection, n: dict, viewer: UUID | None = None) -> dict:
     """Kaydin herkese acik yuzu (n: id, owner_id, name, attributes, created_at). Sahibin onizlemesi de bunu
     kullanir: taslak nitelikler yayindaki kayitla ayni yoldan cizilir (booking.preview)."""
-    a = n["attributes"] or {}
+    from app.agent.booking import open_attrs, public_booking, public_business, public_rental
+
+    a = open_attrs(n["attributes"] or {})      # suresi biten form gorunmez (082)
     out = {
         "listing_id": str(n["id"]), "title": n["name"], "role_label": a.get("role_label"),
         "side": a.get("side"), "kind": a.get("kind"),
@@ -397,8 +406,6 @@ async def listing_face(conn: AsyncConnection, n: dict, viewer: UUID | None = Non
         "age_days": max(0, (datetime.now(timezone.utc) - n["created_at"]).days),
         "own_intent_id": None,
     }
-    from app.agent.booking import public_booking, public_business, public_rental
-
     if (biz := public_business(a)) is not None:
         from app.agent.booking import role_listings
 

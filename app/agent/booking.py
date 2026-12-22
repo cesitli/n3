@@ -30,7 +30,7 @@ from psycopg import AsyncConnection, errors
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app import actions, modules, seo
+from app import actions, fees, modules, seo
 from app.agent import pagelearn
 from app.agent.flow import FlowError
 from app.agent.orders import DELIVERY_LABELS, overlay_stock
@@ -990,7 +990,7 @@ async def owner_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> 
         "catalog": page_types(bt, role=is_role and not find, text=said),
         "days": DAY_NAMES, "minutes": list(MINUTES),
         "units": page_units(bt), "hours": page_hours(bt),
-        "published": live is not None,
+        "published": live is not None, "fees": await fees_view(conn, intent_id, c, live),
         # bekleyen taslak: canli sayfaya gore degisenler (kalem kalem); yayina alinana kadar musteri eskisini gorur
         "draft": {"changes": changes(overlay_stock(c.get("booking") or {}, live["attributes"]), edit)} if edit else None,
         "url": seo.url_for(live["id"], (live["attributes"] or {}).get("title"), live["attributes"]) if live else None,
@@ -1022,10 +1022,206 @@ async def _moderation(conn: AsyncConnection, listing_id: str | None) -> dict | N
     return {**m, "listing_id": str(listing_id)} if m else None
 
 
+# ---------------------------------------------------------------------------
+# Ucretli form (082): randevu ve kiralama formu ayri bir fiyat kalemidir. Hangi modullerin formu oldugu islem kaydinda
+# (adimin `opens` alani), tutari fiyat sozlugundedir. Fiyat acik degilse form ucretsiz acilir. Odenmediyse sayfa yine
+# yayindadir; formun ayari `form_locked` altinda durur ve hicbir okuyucu onu gormez.
+# ---------------------------------------------------------------------------
+FORM_CLOSED = "Bu sayfada şu an randevu alınmıyor."
+
+
+def form_modules() -> tuple[str, ...]:
+    return tuple((actions.opening_step(KIND) or {}).get("opens") or ())
+
+
+def lock_form(attrs: dict) -> dict:
+    """Sayfanin formu kapali hali. Formu olmayan sayfa oldugu gibi doner."""
+    keys = form_modules()
+    part = {k: attrs[k] for k in keys if k in attrs}
+    if not part:
+        return attrs
+    return {**{k: v for k, v in attrs.items() if k not in keys and k != "form_until"},
+            "capabilities": [c for c in attrs.get("capabilities") or [] if c not in keys],
+            "form_locked": {**part, "capabilities": attrs.get("capabilities") or list(part)}}
+
+
+def open_attrs(attrs: dict) -> dict:
+    """Kaydin su an gecerli hali: odenen suresi biten form kapali sayilir."""
+    until = attrs.get("form_until")
+    return lock_form(attrs) if until and datetime.fromisoformat(until) <= datetime.now(timezone.utc) else attrs
+
+
+def form_open(attrs: dict | None) -> bool:
+    a = open_attrs(attrs or {})
+    return any(k in a for k in form_modules())
+
+
+async def form_until(conn: AsyncConnection, intent_id: UUID, c: dict, attrs: dict, live: dict | None,
+                     expected_kurus: int | None = None) -> tuple[bool, str | None]:
+    """Yazilacak sayfanin formu acik mi ve ne zamana kadar (None: sayfa yayinda kaldikca). Tutar onaylandiysa ve kredi
+    yetiyorsa ucret burada, sayfayla ayni islemde duser. Acik form, sayfa duzenlenince kapanmaz."""
+    step = actions.opening_step(KIND)
+    if step is None or not any(k in attrs for k in form_modules()):
+        return True, None
+    if live and form_open(live["attributes"]):
+        return True, live["attributes"].get("form_until")
+    v = await fees.view(conn, KIND, intent_id, c, LIVE_DAYS, step)
+    if v["state"] == "due" and expected_kurus is None:
+        return False, None
+    until = await fees.settle(conn, KIND, intent_id, c, LIVE_DAYS, expected_kurus, step)
+    return True, until.isoformat() if until else None
+
+
+async def fees_view(conn: AsyncConnection, intent_id: UUID, c: dict, live: dict | None) -> dict:
+    """Yayin adimindaki ucretler: sayfa (yayindaysa None) ve form. Formun `opens` alani hangi yetenekler icin oldugudur."""
+    step = actions.opening_step(KIND)
+    form = None
+    if step is not None:
+        if live and form_open(live["attributes"]):
+            form = {"state": "open", "short": step.get("short"), "until": live["attributes"].get("form_until")}
+        else:
+            form = await fees.view(conn, KIND, intent_id, c, LIVE_DAYS, step)
+            # yayindaki sayfada formun kapali durdugu (musteri gormuyor)
+            form["locked"] = bool(live) and ("form_locked" in live["attributes"] or any(k in live["attributes"] for k in form_modules()))
+        form["opens"] = list(form_modules())
+    return {"page": None if live else await fees.view(conn, KIND, intent_id, c, LIVE_DAYS), "form": form}
+
+
+async def quote_fees(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, business_type: str | None) -> dict:
+    """Formda secili ture gore guncel ucretler (kaydetmeden)."""
+    r = await _intent(conn, owner_id, intent_id)
+    if r["kind"] != KIND:
+        raise FlowError("bu iş bir işletme sayfası değil", 409)
+    c = dict(r["constraints"] or {})
+    live = await _live_listing(conn, owner_id, c)
+    if business_type:
+        c["booking"] = {**(c.get("booking") or {}), "business_type": business_type}
+    return await fees_view(conn, intent_id, c, live)
+
+
+async def _payable(conn: AsyncConnection, owner_id: UUID, r: dict) -> tuple[dict | None, dict, dict | None, str | None]:
+    """Dogrudan odenecek ucret: yayinda degilse sayfanin, yayindaysa kapali formun. (ucret, adim, yayindaki kayit, engel)"""
+    c = r["constraints"] or {}
+    live = await _live_listing(conn, owner_id, c)
+    if not c.get("booking"):
+        return None, {}, live, "Önce sayfanı kur ve kaydet."
+    if live is None:
+        f = await fees.view(conn, KIND, r["id"], c, LIVE_DAYS)
+        return f, actions.paid_step(KIND) or {}, live, None
+    step = actions.opening_step(KIND)
+    if step is None or form_open(live["attributes"]) or not lock_form(live["attributes"]).get("form_locked"):
+        return None, {}, live, None
+    return await fees.view(conn, KIND, r["id"], c, LIVE_DAYS, step), step, live, None
+
+
+async def pay_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict:
+    """Ucret odeme ekrani (match.pay_view'in sayfa hali)."""
+    r = await _intent(conn, owner_id, intent_id)
+    c = r["constraints"] or {}
+    f, _, live, why = await _payable(conn, owner_id, r)
+    s = c.get("booking") or {}
+    p = s.get("place") or {}
+    fields = [{"label": "Sunduklarım", "value": ", ".join(x["name"] for x in s.get("services") or [])[:200]},
+              {"label": "Konum", "value": " / ".join(x for x in (p.get("city"), p.get("district"), p.get("neighborhood")) if x)}]
+    terms_ok = ((r["role_attrs"] or {}).get("booking_terms") or {}).get("v") == TERMS_VERSION
+    role = display(r["role_name"] or "personal", r["role_label"])
+    return {"on": live is not None and f is None, "blocked": why, "fee": f, "terms_needed": not terms_ok, "terms": TERMS, "role_label": role,
+            "preview": {"title": s.get("business_name"), "role_label": role, "fields": [x for x in fields if x["value"]]}}
+
+
+async def prepare_payment(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, *, accept_terms: bool, expected_kurus: int) -> dict:
+    """Ucretin kartla ya da havaleyle odenmesinden once (076, 082). Sayfanin ucretinde yayinlanacak kayit ise yazilir; odeme
+    gelince cekirdek tam onu yayinlar. Formun ucretinde yayindaki sayfanin kapali formu acilir (o anki kayitli haliyle)."""
+    r = await _intent(conn, owner_id, intent_id)
+    c = r["constraints"] or {}
+    f, step, live, why = await _payable(conn, owner_id, r)
+    if why:
+        raise FlowError(why, 409)
+    fees.check_payable(f, expected_kurus)
+    if live is None:
+        await _republish_ok(conn, c)
+    await _accept_terms(conn, owner_id, r, accept_terms)
+    snap = {"price_key": f["price_key"], "days": LIVE_DAYS}
+    if live is not None:
+        # Sayfanin yayini ucretsizse formun odenen suresi boyunca sayfa da yayinda kalir
+        snap |= {"what": "form", "extend": await _page_free(conn, c)}
+        if "form_locked" not in live["attributes"]:       # suresi bitmis form: ayari yerinde duruyor
+            await _write_lock(conn, owner_id, live["id"])
+    else:
+        snap |= await _page_snap(conn, r, c, Setup.model_validate(c["booking"]))
+    await conn.execute("UPDATE core.intents SET constraints = constraints || %s WHERE id = %s AND owner_id = %s",
+                       (Jsonb({"on_payment": snap}), intent_id, owner_id))
+    return {**await fees.order(conn, f, intent_id, c), "label": step.get("short") or f["short"]}
+
+
+async def _page_snap(conn: AsyncConnection, r: dict, c: dict, setup: Setup) -> dict:
+    """Odeme gelince cekirdegin yayinlayacagi sayfa (core.paid_publish). Formun ucreti ayridir: odenmediyse kapali yazilir."""
+    attrs = _listing_attrs(setup, r, None)
+    is_open, until = await form_until(conn, r["id"], c, attrs, None)
+    if is_open and until:
+        attrs["form_until"] = until
+    return {"name": setup.business_name, "attributes": attrs if is_open else lock_form(attrs), "city": setup.place.city,
+            "district": setup.place.district, "phase": PHASE_LIVE}
+
+
+async def open_form(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, expected_kurus: int | None) -> dict:
+    """Yayindaki sayfanin kapali formunu acar: ucret krediden duser (ya da su an ucretsiz / odenmis)."""
+    r = await _intent(conn, owner_id, intent_id)
+    c = r["constraints"] or {}
+    f, step, live, why = await _payable(conn, owner_id, r)
+    if why or live is None or f is None:
+        raise FlowError(why or "Açılacak bir form yok.", 409)
+    until = await fees.settle(conn, KIND, intent_id, c, LIVE_DAYS, expected_kurus, step)
+    a = lock_form(live["attributes"])
+    a = {**{k: v for k, v in a.items() if k != "form_locked"}, **a["form_locked"], **({"form_until": until.isoformat()} if until else {})}
+    if until and until > datetime.fromisoformat(a["expires_at"]) and await _page_free(conn, c):
+        a["expires_at"] = until.isoformat()
+    await conn.execute("UPDATE core.nodes SET attributes = %s WHERE id = %s AND owner_id = %s", (Jsonb(a), live["id"], owner_id))
+    await apply_leaves(conn, live["id"])
+    await conn.execute("UPDATE core.intents SET ttl_expires_at = greatest(ttl_expires_at, %s), constraints = constraints - 'on_payment' "
+                       "WHERE id = %s AND owner_id = %s", (datetime.fromisoformat(a["expires_at"]), intent_id, owner_id))
+    await _event(conn, owner_id, intent_id, "page_form_opened", {"listing_id": str(live["id"]), "until": a.get("form_until")})
+    return {"open": True, "until": a.get("form_until")}
+
+
+async def _page_free(conn: AsyncConnection, c: dict) -> bool:
+    q = await fees.quote(conn, KIND, c)
+    return q is None or q["amount_kurus"] is None
+
+
+async def _write_lock(conn: AsyncConnection, owner_id: UUID, listing_id: UUID) -> None:
+    """Yazilmis kaydin formunu kapatir (izinler islendikten sonraki haliyle)."""
+    cur = await conn.execute("SELECT attributes FROM core.nodes WHERE id = %s AND owner_id = %s FOR UPDATE", (listing_id, owner_id))
+    a = lock_form((await cur.fetchone())["attributes"])
+    await conn.execute("UPDATE core.nodes SET attributes = %s WHERE id = %s AND owner_id = %s", (Jsonb(a), listing_id, owner_id))
+
+
+async def _republish_ok(conn: AsyncConnection, c: dict) -> None:
+    from app.admin import moderation
+
+    if c.get("listing_id") and await moderation(conn, c["listing_id"]):   # yonetim kaldirdi: yeni sayfa acip atlatilamaz
+        raise FlowError("Sayfan inceleme sonucu yayından kaldırıldı. Yeniden yayınlamak için itiraz et.", 403)
+
+
+async def _accept_terms(conn: AsyncConnection, owner_id: UUID, r: dict, accept: bool) -> None:
+    """Sayfa sartlari rol basina bir kez onaylanir."""
+    if ((r["role_attrs"] or {}).get("booking_terms") or {}).get("v") == TERMS_VERSION:
+        return
+    if not accept:
+        raise FlowError("önce işletme sayfası şartlarını onayla", 412)
+    if r["role_edge_id"]:
+        stamp = {"booking_terms": {"v": TERMS_VERSION, "at": datetime.now(timezone.utc).isoformat()}}
+        await conn.execute("UPDATE core.edges SET attributes = attributes || %s WHERE id = %s AND owner_id = %s",
+                           (Jsonb(stamp), r["role_edge_id"], owner_id))
+    await _event(conn, owner_id, r["id"], "booking_terms_accepted", {"version": TERMS_VERSION})
+
+
 async def save(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, setup: Setup, *, publish: bool,
-               accept_terms: bool, draft: bool = False) -> dict:
+               accept_terms: bool, draft: bool = False, expected: dict[str, int] | None = None) -> dict:
     """draft: yayindaki sayfada degisiklik taslaga yazilir (constraints.booking_edit), canli sayfa degismez;
-    "Yayina al" (publish) taslagi canliya gecirir. Yayinda olmayan sayfa zaten taslaktir: draft fark etmez."""
+    "Yayina al" (publish) taslagi canliya gecirir. Yayinda olmayan sayfa zaten taslaktir: draft fark etmez.
+    expected: kullanicinin gorup onayladigi ucretler ({fiyat kalemi: kurus}). Sayfanin ucreti onaylanmadan yayin olmaz;
+    formun ucreti onaylanmadiysa sayfa formu kapali yayinlanir."""
     r = await _intent(conn, owner_id, intent_id)
     if r["kind"] != KIND:
         raise FlowError("bu iş bir işletme sayfası değil", 409)
@@ -1048,23 +1244,21 @@ async def save(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, setup: Se
     c["place"] = {**setup.place.model_dump(exclude_none=True), "by": "user"}
     live = await _live_listing(conn, owner_id, c)
     out = {"saved": True, "published": live is not None}
-    if publish and not live and c.get("listing_id"):
-        from app.admin import moderation
-
-        if await moderation(conn, c["listing_id"]):   # yonetim kaldirdi: yeni sayfa acip atlatilamaz
-            raise FlowError("Sayfan inceleme sonucu yayından kaldırıldı. Yeniden yayınlamak için itiraz et.", 403)
+    if publish and not live:
+        await _republish_ok(conn, c)
 
     if publish or live:
-        terms_ok = ((r["role_attrs"] or {}).get("booking_terms") or {}).get("v") == TERMS_VERSION
-        if not terms_ok:
-            if not accept_terms:
-                raise FlowError("önce işletme sayfası şartlarını onayla", 412)
-            if r["role_edge_id"]:
-                stamp = {"booking_terms": {"v": TERMS_VERSION, "at": datetime.now(timezone.utc).isoformat()}}
-                await conn.execute("UPDATE core.edges SET attributes = attributes || %s WHERE id = %s AND owner_id = %s",
-                                   (Jsonb(stamp), r["role_edge_id"], owner_id))
-            await _event(conn, owner_id, intent_id, "booking_terms_accepted", {"version": TERMS_VERSION})
+        await _accept_terms(conn, owner_id, r, accept_terms)
         attrs = _listing_attrs(setup, r, live)
+        want = expected or {}
+        if not live and (paid := await fees.settle(conn, KIND, intent_id, c, LIVE_DAYS,
+                                                   want.get((actions.paid_step(KIND) or {}).get("price")))):
+            attrs["expires_at"] = paid.isoformat()
+        is_open, until = await form_until(conn, intent_id, c, attrs, live, want.get((actions.opening_step(KIND) or {}).get("price")))
+        if until:
+            attrs["form_until"] = until
+            if datetime.fromisoformat(until) > datetime.fromisoformat(attrs["expires_at"]) and await _page_free(conn, c):
+                attrs["expires_at"] = until
         was = ((live or {}).get("attributes") or {}).get("search") is True
         if attrs["search"] != was:
             await _event(conn, owner_id, intent_id, "search_consent", {"on": attrs["search"]})
@@ -1086,18 +1280,23 @@ async def save(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, setup: Se
             lid = (await cur.fetchone())["id"]
             c["listing_id"] = str(lid)
         await apply_leaves(conn, lid)
+        if not is_open:
+            await _write_lock(conn, owner_id, lid)
         await conn.execute(
             """UPDATE core.intents SET ttl_expires_at = greatest(ttl_expires_at, %s) WHERE id = %s""",
             (datetime.fromisoformat(attrs["expires_at"]), intent_id))
         await _event(conn, owner_id, intent_id, "booking_page_published",
                      {"listing_id": str(lid), "services": len(setup.services)})
-        out.update({"published": True, "url": seo.url_for(lid, setup.business_name, attrs), "listing_id": str(lid)})
+        out.update({"published": True, "url": seo.url_for(lid, setup.business_name, attrs), "listing_id": str(lid),
+                    "form_locked": not is_open})
         if setup.business_type != OTHER_TYPE:
             await use_type(conn, setup.business_type)   # farkli isletmeler kullandikca ortak listeye gecer
             if not r["role_sensitive"]:
                 await pagelearn.observe(conn, setup.business_type, cfg)
         if not r["role_sensitive"]:
             await observe_specs(conn, setup)   # kalem degerleri turun secenekleri olarak buyur (010)
+    elif (snap := c.get("on_payment")) and snap.get("what") != "form":
+        c["on_payment"] = {**snap, **await _page_snap(conn, r, c, setup)}      # odeme beklerken kaydedilen son hal yayinlanir
     await conn.execute(
         "UPDATE core.intents SET constraints = %s, phase = %s, state = %s WHERE id = %s",
         (Jsonb(c), PHASE_LIVE if out["published"] else PHASE_SETUP,
@@ -1128,6 +1327,8 @@ async def preview(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, setup:
     c = r["constraints"] or {}
     live = await _live_listing(conn, owner_id, c)
     attrs = _listing_attrs(setup, r, live)
+    if live and not (await form_until(conn, intent_id, c, attrs, live))[0]:
+        attrs = lock_form(attrs)      # formun ucreti odenmedi: musteri de gormuyor (082)
     n = {"id": live["id"] if live else intent_id, "owner_id": owner_id, "name": setup.business_name,
          "attributes": attrs, "created_at": r["created_at"]}
     x = await listing_face(conn, n)
@@ -1646,7 +1847,18 @@ async def _public_attrs(conn: AsyncConnection, listing_id: UUID, part: str) -> d
     r = await cur.fetchone()
     if not r:
         raise FlowError("Bu sayfa artık yayında değil.", 404)
-    return r["attributes"]
+    if part not in (a := open_attrs(r["attributes"])):
+        raise FlowError(FORM_CLOSED, 409)
+    return a
+
+
+async def require_form(conn: AsyncConnection, listing_id: UUID) -> None:
+    """Odenen suresi biten formdan istek alinmaz (082). Hic acilmamis formun ayari kayitta olmadigi icin onu cekirdek reddeder."""
+    cur = await conn.execute(
+        "SELECT attributes ->> 'form_until' < to_jsonb(now()) #>> '{}' AS over FROM core.nodes WHERE id = %s AND kind = 'listing'", (listing_id,))
+    r = await cur.fetchone()
+    if r and r["over"]:
+        raise FlowError(FORM_CLOSED, 409)
 
 
 async def _public_cfg(conn: AsyncConnection, listing_id: UUID) -> dict:

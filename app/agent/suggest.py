@@ -15,6 +15,7 @@ from psycopg import AsyncConnection
 
 from app import promos, sponsor
 from app.agent import match
+from app.agent.booking import open_attrs
 from app.agent.jobs import CLOSED, job_title
 
 _SKIP_KINDS = ("unknown", "offer_booking")
@@ -73,7 +74,7 @@ async def _sponsored(conn: AsyncConnection, jobs: list[dict]) -> dict | None:
         a = s["attributes"] or {}
         return {"listing_id": str(s["listing_id"]), "title": s["name"],
                 "for": job_title(r["constraints"] or {}, r["goal_summary"]), "for_id": str(r["id"]),
-                "booking": isinstance(a.get("booking"), dict), "match": True,
+                "booking": isinstance(open_attrs(a).get("booking"), dict), "match": True,
                 "sponsored": True, "sponsorship_id": str(s["sponsorship_id"]), "why": sponsor.REASON,
                 **({"promo": promos.describe(live[0])} if live else {})}
     return None

@@ -241,9 +241,21 @@ def money_question(kind: str | None) -> dict | None:
 
 
 def paid_step(kind: str | None) -> dict | None:
-    """Ucretli adim (072): {"id", "label", "price": fiyat sozlugundeki kalem}. Ucret kodda degil, tutar da burada degil."""
+    """Yayindan onceki ucretli adim (072): {"id", "label", "price": fiyat sozlugundeki kalem}. Ucret kodda degil, tutar da
+    burada degil."""
     x = get(kind)
-    return next((s for s in (x.steps if x else ()) if s.get("price")), None)
+    return next((s for s in (x.steps if x else ()) if s.get("price") and not s.get("opens")), None)
+
+
+def opening_step(kind: str | None) -> dict | None:
+    """Yayini degil sayfadaki bir formu acan ucretli adim (082): `opens` = formu acilan moduller (or. randevu, kiralama)."""
+    x = get(kind)
+    return next((s for s in (x.steps if x else ()) if s.get("price") and s.get("opens")), None)
+
+
+def priced_step(price_key: str | None) -> tuple[str, dict] | None:
+    """Fiyat kaleminin kullanildigi ilk islem ve adimi."""
+    return next(((x.key, s) for x in _current.ordered() for s in x.steps if price_key and s.get("price") == price_key), None)
 
 
 def typed_routes() -> tuple[str, ...]:

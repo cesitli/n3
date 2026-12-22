@@ -68,6 +68,13 @@ LANGUAGE sql IMMUTABLE SET search_path = core, extensions, pg_catalog AS $$
 $$;
 
 -- 081: adımın seçenekleri: 2-8 tane {"id","label"}, kimlikler tekrarsız.
+CREATE OR REPLACE FUNCTION core.step_opens_ok(p jsonb) RETURNS boolean
+LANGUAGE sql IMMUTABLE SET search_path = core, extensions, pg_catalog AS $$
+  SELECT CASE WHEN jsonb_typeof(p) IS DISTINCT FROM 'array' THEN false
+              ELSE jsonb_array_length(p) BETWEEN 1 AND 10
+                   AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(p) x
+                                    WHERE jsonb_typeof(x) <> 'string' OR (x #>> '{}') !~ '^[a-z][a-z0-9_]{1,39}$') END
+$$;
 CREATE OR REPLACE FUNCTION core.step_options_ok(p jsonb) RETURNS boolean
 LANGUAGE sql IMMUTABLE SET search_path = core, extensions, pg_catalog AS $$
   SELECT CASE WHEN jsonb_typeof(p) IS DISTINCT FROM 'array' THEN false
@@ -232,12 +239,14 @@ BEGIN
                   ELSE NULL END;
     IF v_bad IS NOT NULL
        OR EXISTS (SELECT 1 FROM jsonb_object_keys(v_s) k WHERE k NOT IN ('id', 'primitive', 'dimension', 'confirm', 'label', 'measure',
-                                                                              'price', 'short', 'later', 'options'))
+                                                                              'price', 'short', 'later', 'options', 'opens'))
        -- 081: karşı tarafa sorulan zamanın seçenekleri, en yakından uzağa
        OR (v_s ? 'options' AND (v_s ->> 'confirm' IS DISTINCT FROM 'counterpart' OR NOT core.step_options_ok(v_s -> 'options')))
        -- 072: adimin ucreti fiyat sozlugundeki kalemdir (or. ilan ucreti); yalniz deftere yazan adimda
        OR (v_s ? 'price' AND (v_s ->> 'primitive' IS DISTINCT FROM 'ledger' OR jsonb_typeof(v_s -> 'price') IS DISTINCT FROM 'string'
                               OR (v_s ->> 'price') !~ '^[a-z][a-z0-9_]{1,39}$'))
+       -- 082: ucret isin yayinini degil, sayfadaki bu modullerin formunu acar
+       OR (v_s ? 'opens' AND (NOT v_s ? 'price' OR NOT core.step_opens_ok(v_s -> 'opens')))
        -- 072: sorunun ozetteki kisa adi ve "sonra konusalim" kacisi
        OR (v_s ? 'short' AND (length(btrim(coalesce(v_s ->> 'short', ''))) NOT BETWEEN 1 AND 40 OR core.has_hidden_chars(v_s ->> 'short')))
        OR (v_s ? 'later' AND (length(btrim(coalesce(v_s ->> 'later', ''))) NOT BETWEEN 1 AND 40 OR core.has_hidden_chars(v_s ->> 'later')))
@@ -467,7 +476,7 @@ CREATE TRIGGER intents_outcome_guard BEFORE UPDATE OF result ON core.intents
 
 REVOKE ALL ON FUNCTION core.action_words_ok(jsonb) FROM PUBLIC;
 REVOKE ALL ON FUNCTION core.action_check(text, jsonb) FROM PUBLIC;
-REVOKE ALL ON FUNCTION core.action_examples_ok(jsonb), core.action_setup_ok(jsonb), core.step_options_ok(jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION core.action_examples_ok(jsonb), core.action_setup_ok(jsonb), core.step_options_ok(jsonb), core.step_opens_ok(jsonb) FROM PUBLIC;
 REVOKE ALL ON FUNCTION core.action_refs_check(text, jsonb) FROM PUBLIC;
 REVOKE ALL ON FUNCTION core.action_propose(text, jsonb) FROM PUBLIC;
 REVOKE ALL ON FUNCTION core.action_need(text, jsonb) FROM PUBLIC;

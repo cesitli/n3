@@ -257,6 +257,8 @@ def status_line(phase: str | None, links: int, quotes: int, *, route: str = "", 
             return "Talebin yayında. İlgilenen ya da teklif gelince burada görünür."
     if phase == "awaiting_quotes" and links:
         return f"{links} bağlantı hazırlandı. Teklifleri bekliyorum."
+    if phase == "setup" and fee_waiting:
+        return "Havalen bekleniyor. Onaylanınca sayfan yayına girer."
     return _STATUS.get(phase or "", "Üzerinde çalışıyorum.")
 
 

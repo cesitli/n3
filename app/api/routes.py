@@ -1560,6 +1560,9 @@ class BookingSetupIn(_In):
     accept_terms: bool = False
     # yayindaki sayfada: degisiklik taslaga yazilir, canli sayfa "Yayina al"a kadar degismez
     draft: bool = False
+    # ekranda gorulup onaylanan ucretler: {fiyat kalemi: kurus} (082)
+    fees: Annotated[dict[Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{1,39}$")], Annotated[int, Field(gt=0, le=100_000_000)]],
+                    Field(max_length=4)] = {}
 
 
 def _setup_or_422(raw: dict) -> booking.Setup:
@@ -1577,7 +1580,31 @@ async def booking_save(intent_id: UUID, body: BookingSetupIn, me: Me) -> dict:
     try:
         async with owner_tx(me.owner_id) as conn:
             return await booking.save(conn, me.owner_id, intent_id, setup, publish=body.publish,
-                                      accept_terms=body.accept_terms, draft=body.draft)
+                                      accept_terms=body.accept_terms, draft=body.draft, expected=body.fees)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.get("/v1/jobs/{intent_id}/booking/fees")
+async def booking_fees(intent_id: UUID, me: Me, type: Annotated[str | None, Query(pattern=r"^[a-z][a-z0-9_]{1,63}$")] = None) -> dict:
+    """Yayin adimindaki ucretler (sayfa ve randevu formu), formda secili ture gore."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await booking.quote_fees(conn, me.owner_id, intent_id, type)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+class OpenFormIn(_In):
+    expected_kurus: int | None = Field(default=None, gt=0, le=100_000_000)
+
+
+@router.post("/v1/jobs/{intent_id}/booking/form")
+async def booking_open_form(intent_id: UUID, body: OpenFormIn, me: Me) -> dict:
+    """Yayindaki sayfanin randevu formunu acar; ucreti varsa krediden duser (082)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await booking.open_form(conn, me.owner_id, intent_id, body.expected_kurus)
     except FlowError as e:
         raise _flow_error(e) from e
 
