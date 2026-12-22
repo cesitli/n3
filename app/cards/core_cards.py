@@ -207,7 +207,7 @@ def recommend_quote(quotes: list[dict], *, urgent: bool) -> tuple[list[dict], st
 
 
 def comparison_card(intent_id: UUID, role_scope: str, quotes: list[dict], ttl: timedelta, *,
-                    urgent: bool = False) -> CardEnvelope:
+                    urgent: bool = False, steps: bool = True) -> CardEnvelope:
     comps: list[dict] = [
         {"type": "info", "id": "note", "label": "Uyarı",
          "text": "Teklifler doğrulanmamıştır. Kabul etmeden önce esnafın telefonunu doğrulayın. Platform ödeme almaz ve aracılık etmez."},
@@ -231,7 +231,8 @@ def comparison_card(intent_id: UUID, role_scope: str, quotes: list[dict], ttl: t
     return _env(
         intent_id, "requester", role_scope, ttl,
         title="Teklifler geldi" if len(ranked) > 1 else "Teklif geldi",
-        subtitle="Devam dersen sonuç kaydedilir ve iş kapanır. Başkasını seçmek istersen hepsini görebilirsin.",
+        subtitle=("Devam dersen seçimin kaydedilir; iş, adımları iki taraf da onaylayınca kapanır." if steps
+                  else "Devam dersen sonuç kaydedilir ve iş kapanır.") + " Başkasını seçmek istersen hepsini görebilirsin.",
         components=comps,
         actions=[{"id": "confirm", "kind": "confirm", "label": label if len(label) <= 30 else "Önerilenle devam"}],
     )

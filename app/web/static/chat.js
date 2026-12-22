@@ -7503,7 +7503,8 @@
     const typeSoon = () => { clearTimeout(typeTimer); typeTimer = setTimeout(() => askTypes(), 1500); };
     for (const i of [name, intro]) {
       i.addEventListener("input", typeSoon);
-      i.addEventListener("change", () => { clearTimeout(typeTimer); askTypes(); });
+      // Alandan çıkaran dokunuş "İleri" olabilir: ekran o anda değişirse düğme yerinden kayar ve dokunuş boşa gider
+      i.addEventListener("change", () => { clearTimeout(typeTimer); typeTimer = setTimeout(() => askTypes(), 250); });
     }
     const pics = { logo: s.logo || null, cover: s.cover || null };
     const picShown = () => { if (v.saved) pagePreview(d, collect()); };   // yüklenen görsel önizlemede hemen görünür

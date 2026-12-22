@@ -293,7 +293,7 @@ async def job_context(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) ->
     vis = mv.get("visibility") or {}
     sensitive = bool(vis.get("blocked")) and "özel nitelikli" in (vis.get("blocked") or "")
     listing = None
-    if vis.get("preview"):
+    if vis.get("preview") and (vis.get("on") or d.get("phase") != "fulfil"):   # karsi taraf secildi: gorunurluk konusu kapandi
         p = vis["preview"]
         listing = {"title": p.get("title"), "side": p.get("side"), "role": p.get("role_label"),
                    "fields": [{"label": f["label"], "value": f["value"]} for f in p.get("fields") or []][:8],
@@ -497,7 +497,7 @@ def rules_screen(ctx: dict) -> dict:
         blocks.append({"type": "steps", "title": "Plan", "items": steps})
     if job["bilinenler"]:
         inline.append({"type": "facts", "title": "Bildiklerim", "rows": job["bilinenler"][:6]})
-    if qs:
+    if qs and job.get("asama") != "fulfil":   # secim yapildiysa yeniden secmeye cagirmaz
         inline.append({"type": "actions", "buttons": [
             {"label": "En uygun teklifi birlikte seçelim", "say": "Teklifleri karşılaştır, hangisini seçmeliyim?",
              "primary": True}]})

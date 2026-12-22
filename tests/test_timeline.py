@@ -23,3 +23,10 @@ def test_answer_text_states_and_confirm():
 def test_answer_text_without_answers():
     assert answer_text(None, {}, "skip") == "Bu soruyu geçtim"
     assert answer_text(None, {}, "submit") == "Tamam"
+
+
+def test_chosen_quote_reads_as_provider_and_price():
+    card = {"components": [{"id": "pick", "type": "comparison", "label": "Önerim", "quotes": [
+        {"id": "01a29fed-84e6-7ffc-9639-648b960e0a5b", "provider": "Ahmet Usta", "price": 1250}]}]}
+    t = answer_text(card, {"pick": {"state": "answered", "value": "01a29fed-84e6-7ffc-9639-648b960e0a5b"}}, "confirm")
+    assert "Ahmet Usta" in t and "1.250 TL" in t and "01a29fed" not in t

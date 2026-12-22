@@ -13,6 +13,7 @@ from psycopg import AsyncConnection
 
 from app.agent.flow import FlowError
 from app.agent.jobs import nice_value
+from app.cards.core_cards import tl
 
 # Arac/olay -> iz metni. Listede olmayan ic olaylar sohbete girmez.
 TRACE = {
@@ -42,7 +43,12 @@ def _labels(card: dict) -> dict:
     out = {}
     for c in card.get("components") or []:
         opts = {o.get("id"): o.get("label") for o in (c.get("options") or c.get("slots") or []) if isinstance(o, dict)}
-        out[c.get("id")] = (c.get("short") or c.get("label") or "", opts, c.get("type"), c.get("unit"), c.get("later_label"))
+        label = c.get("short") or c.get("label") or ""
+        if c.get("type") == "comparison":   # secilen teklif kimligiyle degil, sahibi ve tutariyla okunur
+            opts = {q.get("id"): " · ".join(x for x in (q.get("provider"), tl(q["price"]) if q.get("price") else None) if x)
+                    for q in c.get("quotes") or []}
+            label = "Seçtiğim teklif"
+        out[c.get("id")] = (label, opts, c.get("type"), c.get("unit"), c.get("later_label"))
     return out
 
 

@@ -22,8 +22,12 @@ _NEXT = [{"id": "next", "kind": "submit", "label": "Devam"}]
 
 
 def guess(text: str) -> str | None:
-    """Model yokken cumleden islem anahtari: once islemlerin kendi kokleri, yoksa cumledeki tur (or. "Klimam
+    """Model yokken cumleden islem anahtari: once platformun kendi cumlesi (directory.said), sonra islemlerin kendi kokleri, yoksa cumledeki tur (or. "Klimam
     soğutmuyor" -> klima servisi) hangi yerinde yapilan islemde kullaniliyorsa o. Bulunamazsa None."""
+    from app import directory   # dongusel ice aktarmayi onler
+
+    if own := directory.said(text):
+        return own[0]
     g = actions.guess(text)
     if g:
         return g[0]

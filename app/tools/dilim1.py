@@ -298,7 +298,16 @@ async def compare_quotes(ctx: ToolContext, a: CompareQuotesIn) -> CardEnvelope:
         })
     return core_cards.comparison_card(ctx.intent_id, a.role_scope, items,
                                       timedelta(hours=get_settings().card_ttl_hours),
-                                      urgent=await _urgent(ctx))
+                                      urgent=await _urgent(ctx), steps=await _has_steps(ctx))
+
+
+async def _has_steps(ctx: ToolContext) -> bool:
+    """Secimden sonra iki tarafin onaylayacagi adim var mi (islem sozlugu); yoksa secim isi hemen kapatir."""
+    cur = await ctx.conn.execute(
+        "SELECT coalesce(constraints ->> 'route', kind) AS k FROM core.intents WHERE owner_id = %s AND id = %s",
+        (ctx.owner_id, ctx.intent_id))
+    r = await cur.fetchone()
+    return bool(r and actions.after_steps(r["k"]))
 
 
 async def _urgent(ctx: ToolContext) -> bool:

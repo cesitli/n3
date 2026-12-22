@@ -153,15 +153,17 @@ async def rows(conn: AsyncConnection | None, *, cache: bool = True) -> dict:
 def guess(text: str) -> dict:
     """Yazilan cumleden canli ipucu (model yok, kayit yok): islem, tur, il/ilce. Tur bulunup islem bulunamazsa
     turun gecerli islemleri secenek olarak doner."""
+    from app import directory
     from app.places.search import resolve_place
     from app.places.trades import trade_for
 
     t = (text or "").strip()[:300]
     if len(t) < 3:
         return {}
+    own = directory.said(t)
     g = actions.guess(t)
-    j = g[0] if g else None
-    tr = trade_for(t, j)
+    j = own[0] if own else g[0] if g else None
+    tr = own[1] if own else trade_for(t, j)
     out: dict = {}
     if j and (a := actions.get(j)) is not None and "chat" in a.entry:
         out["journey"] = {"key": j, "label": a.label}
