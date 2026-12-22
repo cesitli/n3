@@ -12,6 +12,7 @@ from __future__ import annotations
 import random
 import time
 
+import psycopg
 from psycopg import AsyncConnection
 
 from app import actions, catalog
@@ -31,6 +32,58 @@ async def _actors(conn: AsyncConnection) -> list[dict]:
               AND coalesce(jsonb_array_length(attributes -> 'parents'), 0) = 0
             ORDER BY coalesce((attributes ->> 'order')::int, 99), name""")
     return [dict(r) for r in await cur.fetchall()]
+
+
+SHARED_MIN = 5   # ortak role gecis: en az bu kadar farkli kiside kabul edilmis rol (turlerdeki "shared" gibi)
+
+
+async def _life_roles(conn: AsyncConnection) -> list[dict]:
+    """Meslek olmayan roller (096): baslangic sozlugu (role_template) gruplariyla ve kullanimdan dogan ortak roller
+    (core.shared_roles). Ozel nitelikli bilgi aciga cikaran ad (saglik, inanc, siyaset, dernek) ortak listeye girmez."""
+    from app.agent.split import sensitive_category
+
+    cur = await conn.execute(
+        """SELECT name AS key, attributes ->> 'label' AS label, attributes ->> 'group' AS grp,
+                  attributes ->> 'group_label' AS grp_label
+             FROM core.nodes WHERE owner_id IS NULL AND kind = 'role_template' AND status = 'active'
+            ORDER BY coalesce((attributes ->> 'order')::int, 9999), name""")
+    groups: dict[str, dict] = {}
+    seen: set[str] = set()
+    for r in await cur.fetchall():
+        g = groups.setdefault(r["grp"] or "diger", {"key": "g_" + (r["grp"] or "diger"), "label": r["grp_label"] or "Diğer", "kids": []})
+        g["kids"].append({"key": r["key"], "label": r["label"]})
+        seen.add((r["label"] or "").casefold())
+    out = list(groups.values())
+    try:   # 096 calistirilmadiysa ortak roller yok; denklemin geri kalani bozulmaz (savepoint)
+        async with conn.transaction():
+            cur = await conn.execute("SELECT label, people FROM core.shared_roles(%s, 40)", (SHARED_MIN,))
+            found = await cur.fetchall()
+    except psycopg.Error:
+        found = []
+    shared = [{"key": "shared:" + r["label"], "label": r["label"]} for r in found
+              if r["label"] and r["label"].casefold() not in seen and sensitive_category(r["label"]) is None]
+    if shared:
+        out.append({"key": "g_shared", "label": "Kullanıcıların rolleri", "kids": shared})
+    return out
+
+
+async def _roles(conn: AsyncConnection) -> list[dict]:
+    """Rol satirinin secenekleri: meslek olmayan roller (_life_roles) ve resmi meslek sozlugu (027), sektor ve
+    altinda meslek kollari. Kodda rol listesi yoktur; yeni bir sozluk ayni kind'larla eklenince satir genisler."""
+    cur = await conn.execute(
+        """SELECT kind, name AS key, attributes ->> 'label' AS label, attributes -> 'parents' AS parents
+             FROM core.nodes WHERE owner_id IS NULL AND kind IN ('sector', 'occupation') AND status = 'active'
+                              AND visibility = 'public'
+            ORDER BY attributes ->> 'code', name""")
+    rows_ = await cur.fetchall()
+    tops = [{"key": r["key"], "label": r["label"], "kids": []} for r in rows_ if r["kind"] == "sector"]
+    by = {t["key"]: t for t in tops}
+    for r in rows_:
+        if r["kind"] == "occupation":
+            for p in r["parents"] or []:
+                if p in by:
+                    by[p]["kids"].append({"key": r["key"], "label": r["label"]})
+    return await _life_roles(conn) + [t for t in tops if t["kids"]]
 
 
 async def _outcomes(conn: AsyncConnection) -> dict[str, dict]:
@@ -84,10 +137,10 @@ async def rows(conn: AsyncConnection | None, *, cache: bool = True) -> dict:
     hit = _cache.get("rows")
     if hit and time.monotonic() - hit[0] < _TTL:
         return hit[1]
-    actors_, outs = [], {}
+    actors_, outs, roles_ = [], {}, []
     if conn is not None:
-        actors_, outs = await _actors(conn), await _outcomes(conn)
-    d = {"actors": actors_, "journeys": journeys(outs), "types": type_tree()}
+        actors_, outs, roles_ = await _actors(conn), await _outcomes(conn), await _roles(conn)
+    d = {"actors": actors_, "journeys": journeys(outs), "types": type_tree(), "roles": roles_}
     if cache and conn is not None:
         _cache["rows"] = (time.monotonic(), d)
     return d
@@ -171,7 +224,9 @@ def render(d: dict) -> str:
         out.append("<h2>Kim</h2>" + chips(e(x["label"]) for x in d["actors"]))
     out.append("<h2>Ne</h2>")
     for top in d["types"]:
-        out.append(f"<h3>{e(top['label'])}</h3>" + chips(e(k["label"]) for k in top["kids"] or [top]))
+        # tur adi turun ulke sayfasina baglanir (/turkiye/elektrik): il belirtmeyen arama icin
+        out.append(f"<h3>{e(top['label'])}</h3>" + chips(
+            f"<a href=\"{e(directory.country_path(k['key']))}\">{e(k['label'])}</a>" for k in top["kids"] or [top]))
     out.append("<h2>İşlem = Sonuç</h2>" + chips(
         e(x["label"]) + (f" = {e(x['result'])}" if x["result"] else "") for x in d["journeys"]))
     out.append("<h2>Nerede</h2>" + chips(

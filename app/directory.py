@@ -258,7 +258,7 @@ def json_ld(d: dict) -> str:
 async def sitemap_paths(conn: AsyncConnection) -> list[str]:
     """Dizine girecek giris sayfalari: her il x tur; ilce x tur yalniz canli, aramaya acik kayit varsa."""
     types = {t.key for t in page_types()}
-    out = [path(c, None, k) for c in IL.values() for k in sorted(types)]
+    out = [country_path(k) for k in sorted(types)] + [path(c, None, k) for c in IL.values() for k in sorted(types)]
     cur = await conn.execute(
         f"""SELECT DISTINCT city, district, attributes FROM core.nodes
              WHERE {_LIVE} AND city IS NOT NULL AND district IS NOT NULL""", {"kind": seo.BUSINESS})
@@ -321,6 +321,40 @@ def render(d: dict) -> str:
         if links := nb[key]:
             out.append(f"<h2>{e(head)}</h2><ul class=\"links\">" + "".join(
                 f"<li><a href=\"{e(x['href'])}\">{e(x['label'])}</a></li>" for x in links) + "</ul>")
+    return '<article id="ssr" class="ssr">' + "".join(out) + "</article>"
+
+
+COUNTRY = "turkiye"   # turun ulke sayfasi: /turkiye/<tur> (il adlarindan biri olamaz)
+
+
+def country_path(type_key: str) -> str:
+    return f"/{COUNTRY}/{part(type_key)}"
+
+
+def country_title(t: catalog.Type) -> str:
+    """"Elektrikçi – 81 ilde teklif topla": islemler turun yollarindan."""
+    js = catalog.current().journeys
+    acts = ", ".join(_lower(js[k].start_label or js[k].label) for k in sentences(t)) or "iş başlat"
+    return seo._cut(f"{t.label[:1].upper() + t.label[1:]} – 81 ilde {acts}", seo.TITLE_MAX)
+
+
+def render_country(t: catalog.Type) -> str:
+    """Turun ulke sayfasi (/turkiye/elektrik): il belirtmeyen arama icin; 81 ilin giris sayfasina baglanir."""
+    from html import escape as e
+
+    label = t.label[:1].upper() + t.label[1:]
+    says = list(sentences(t).values())
+    out = [f"<h1>{e(label)} – Türkiye</h1>",
+           f"<p class=\"muted\">{e(label)}: ilini seç; tür ve konum hazır gelir, işlemi sen seçersin"
+           + (f" ({e('; '.join(says))})" if says else "") + ".</p>",
+           "<h2>İller</h2><ul class=\"links\">"
+           + "".join(f"<li><a href=\"{e(path(c, None, t.key))}\">{e(c)} {e(_lower(t.label))}</a></li>"
+                     for c in sorted(IL.values(), key=lambda c: c.replace("İ", "I")))
+           + "</ul>"]
+    kids = [k for k in children(t) if k.key in {x.key for x in page_types()}]
+    if kids:
+        out.append("<h2>Alt türler</h2><ul class=\"links\">" + "".join(
+            f"<li><a href=\"{e(country_path(k.key))}\">{e(k.label)}</a></li>" for k in kids) + "</ul>")
     return '<article id="ssr" class="ssr">' + "".join(out) + "</article>"
 
 

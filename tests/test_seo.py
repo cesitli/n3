@@ -274,3 +274,15 @@ async def test_city_hub_links_entry_pages_and_is_not_indexed(cl):
     r = await cl.get("/samsun")
     assert r.status_code == 200 and 'href="/samsun/elektrik"' in r.text and "noindex, follow" in r.text
     assert (await cl.get("/yokboyle")).status_code == 404 and (await cl.get("/v1/yok")).status_code == 404
+
+
+async def test_country_type_page_links_all_cities(cl):
+    """Turun ulke sayfasi (/turkiye/elektrik): il belirtmeyen arama icin dizinde; 81 ilin giris sayfasina baglanir.
+    Ana sayfadaki tur adlari bu sayfaya link verir."""
+    r = await cl.get("/turkiye/elektrik")
+    assert r.status_code == 200 and '<meta name="robots" content="index, follow">' in r.text
+    assert 'href="/samsun/elektrik"' in r.text and r.text.count('href="/') >= 81 and "Elektrikçi – Türkiye" in r.text
+    assert (await cl.get("/turkiye/yok-boyle-tur")).status_code == 404
+    assert (await cl.get("/turkiye/meclis")).status_code == 404   # ozel nitelikli tur sayfasi yok
+    home = await cl.get("/")
+    assert 'href="/turkiye/elektrik"' in home.text
