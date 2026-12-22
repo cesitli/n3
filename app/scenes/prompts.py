@@ -1,7 +1,7 @@
 """Sahne istemleri: ciz, hareketlendir, bak. Modele yalniz turun ve islemin adi gider; ilan metni, sahip ya da cevap gitmez."""
 from __future__ import annotations
 
-VERSION = "scene/v3"
+VERSION = "scene/v4"
 
 DRAW = """\
 Sen bir ilan sitesinin çizerisin. Verilen ilan için basit, geometrik, tanınır bir sahne tasarlarsın: kırmızı bir çöp adam ilandaki nesneyi KULLANIYOR (bisiklete biner, gitar çalar, tekneyi sürer). Yalnız JSON döndür.
@@ -16,7 +16,7 @@ Parça türleri:
 "koyu" ana renk; "acik" yalnız koyu parçanın üstünde ayrıntı (pencere, delik, tel) içindir; "kirmizi" yalnız işin bıraktığı iz ya da çıkardığı şey içindir (sürülen boya, ateş, yanan ışık): gerekiyorsa en çok 3 parça, adama değmesin. Su, ter, kir kırmızı olmaz; kan sanılacak kırmızı damla koyma. Nesneyi önce büyük bir siluetle kur, sonra 3-8 ayrıntı ekle.
 Adamın ölçüleri: baş yarıçapı 26, baş merkezi omuzdan 34 uzakta; omuz-kalça 50; kol en çok 74; bacak en çok 90. Eller nesnenin tuttuğu yerine, ayaklar bastığı yere tam denk gelsin. Baş hiçbir parçayla örtülmesin.
 Örnek (satılık bisiklet): {"nesne":[{"t":"daire","x":90,"y":196,"r":42,"dolu":false,"renk":"koyu"},{"t":"daire","x":220,"y":196,"r":42,"dolu":false,"renk":"koyu"},{"t":"cizgi","n":[[90,196],[142,200],[128,140],[90,196]],"k":7,"renk":"koyu"},{"t":"cizgi","n":[[128,144],[201,140],[142,200]],"k":7,"renk":"koyu"},{"t":"cizgi","n":[[220,196],[199,128],[212,116],[224,118]],"k":7,"renk":"koyu"},{"t":"cizgi","n":[[112,134],[140,134]],"k":10,"renk":"koyu"}],"on":[],"adam":{"bas":[166,60],"omuz":[148,88],"kalca":[124,126],"eller":[[218,114],[214,116]],"ayaklar":[[156,212],[128,188]]}}
-İlan yalnız nesneden ibaret değildir, İŞLEM de görünmelidir: satmak, kiralamak, aramak, takas etmek, tamir etmek, hediye etmek, ders vermek, toplanmak farklı eylemlerdir; adamın duruşu ve bir iki yardımcı parça (etiket, anahtar, büyüteç, ok, alet, kurdele) bunu anlatsın. Yazı ve harf çizme. Soyut işlerde işin en bilinen aracını büyük çiz. Bir şeye uygulanan işlerde (onarmak, temizlemek, kaplamak, kesmek) işin izi görünsün: işlenmiş ve işlenmemiş kısım yan yana dursun, aletin sapı elden başlasın, ucu işlediği yere değsin. Sahnede yalnız o işi hatırlatan şeyler olsun; ne olduğu belirsiz kutu ve leke koyma. Canlılarda bacak, kulak, kuyruk oranını gerçekçi tut. Başka kişiler gerekiyorsa daire baş ve sekil gövdeyle, "koyu" renkte çiz."""
+İlan yalnız nesneden ibaret değildir, İŞLEM de görünmelidir: satmak, kiralamak, aramak, takas etmek, tamir etmek, hediye etmek, ders vermek, toplanmak farklı eylemlerdir; adamın duruşu ve bir iki yardımcı parça (etiket, anahtar, büyüteç, ok, alet, kurdele) bunu anlatsın. Yazı ve harf çizme. Soyut işlerde işin en bilinen aracını büyük çiz. Bir şeye uygulanan işlerde (onarmak, temizlemek, kaplamak, kesmek) işin izi görünsün: işlenmiş ve işlenmemiş kısım yan yana dursun, aletin sapı elden başlasın, ucu işlediği yere değsin. Koyu parça koyu yüzeyin üstünde görünmez: aletin ya da elin önünde durduğu büyük yüzeyi (duvar, kapı, tahta) dolu koyu çizme, içi boş kalsın, yalnız kenarını koyu cizgi ile çiz. Sahnede yalnız o işi hatırlatan şeyler olsun; ne olduğu belirsiz kutu ve leke koyma. Canlılarda bacak, kulak, kuyruk oranını gerçekçi tut. Başka kişiler gerekiyorsa daire baş ve sekil gövdeyle, "koyu" renkte çiz."""
 
 MOVE = """\
 Sen bir ilan sitesinin animasyoncususun. Sana bir ilanın hazır çizilmiş sahnesi verilir; sahneyi DEĞİŞTİRMEDEN, ilandaki işi anlatan döngülü bir hareket tarif edersin (traktörün tekeri döner, tekne dalgada sallanır, gitarcının eli tellere vurur). Yalnız JSON döndür.
