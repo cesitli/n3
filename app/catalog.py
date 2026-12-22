@@ -115,6 +115,10 @@ class Type:
     by_model: bool = False                 # turu model tanimladi: kokleri insan denetiminden gecmedi (kind_for)
     schema_org: str | None = None          # arama motoru (schema.org) alt tipi: "HairSalon", "Plumber" (051)
     search: str | None = None              # arama motorlari: default | consent | never; yoksa ustten (094)
+    # Islem basina dogal cumle (095): {"buy": "Ev almak istiyorum", "sell_asset": "Evimi satmak istiyorum"}. Tur adi
+    # ile islemin kalibi her turde dogru cumle kurmaz ("Konaklama satmak"); alim, satim ve kiralama ornegi ve giris
+    # sayfasi dugmesi yalniz burada cumlesi olan islem icin cikar.
+    say: dict[str, str] = field(default_factory=dict, hash=False)
 
     @property
     def services(self) -> tuple[tuple[str, int], ...]:
@@ -289,7 +293,9 @@ def make_type(key: str, a: dict) -> Type:
         audience=str(a["audience"]).strip()[:30] if a.get("audience") else None,
         fields=fields_of(a.get("fields")), item_words=_folded(a.get("item_words")),
         schema_org=_schema_org(a.get("schema_org")),
-        search=a["search"] if a.get("search") in SEARCH_POLICIES else None)
+        search=a["search"] if a.get("search") in SEARCH_POLICIES else None,
+        say={str(k): str(v).strip()[:80] for k, v in (a.get("say") or {}).items()
+             if isinstance(v, str) and v.strip()} if isinstance(a.get("say"), dict) else {})
 
 
 def _schema_org(v) -> str | None:

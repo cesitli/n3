@@ -1563,7 +1563,9 @@
       const jOk = hint.journeys && hint.journeys.length && tKey === (hint.type && hint.type.key)
         ? jAll.filter((x) => hint.journeys.includes(x.key)) : jAll;
       const me = roleFilter === "personal" || roleFilter === ALL ? "Kişisel" : roleName(roleFilter);
-      const who = (rows.actors || []).filter((a) => a.key !== "ai");
+      // Bütün aktörler: kişi, işletme, yarı kurum, kurum ve yapay zekâ vekili aynı denklemle iş yapar. Seçili olan
+      // bu ekrandaki kişi; yapay zekâ vekili sahibi adına (A2A, vekil) çalışır, burada yalnız gösterilir.
+      const who = rows.actors || [];
       const res = jOf(jKey) && jOf(jKey).result;
       const setType = (k) => { pick.type = k; paint(); compose(); };
       const neRow = row("Ne", []);

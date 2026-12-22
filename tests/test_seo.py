@@ -176,7 +176,11 @@ def test_starts_come_from_type_routes_and_journeys():
     assert [x["journey"] for x in s] == ["get_service"]   # hazir hizmeti yok: randevu dugmesi yok
     assert s[0]["text"] == "Samsun İlkadım bölgesinde elektrikçi için teklif almak istiyorum"
     assert {x["journey"] for x in directory.starts(catalog.get("kuafor"), "Samsun", None)} == {"get_service", "booking"}
-    assert {x["journey"] for x in directory.starts(catalog.get("konut"), "Samsun", None)} == {"buy", "rent", "sell_asset"}
+    konut = {x["journey"]: x["text"] for x in directory.starts(catalog.get("konut"), "Samsun", None)}
+    assert konut == {"buy": "Samsun bölgesinde ev almak istiyorum", "rent": "Samsun bölgesinde kiralık ev arıyorum",
+                     "sell_asset": "Samsun bölgesinde evimi satmak istiyorum"}   # turun kendi cumleleri (say)
+    # alim-satim kalibi tur adiyla kurulmaz: cumlesi olmayan islem dugmesi de cikmaz
+    assert "sell_asset" not in {x["journey"] for x in directory.starts(catalog.get("konaklama"), "Samsun", None)}
 
 
 def test_llms_txt_lists_entry_pages():
@@ -235,6 +239,12 @@ def test_examples_are_shuffled_and_from_dictionaries():
     a, b = equation.examples(rng=random.Random(1)), equation.examples(rng=random.Random(2))
     assert len(a) == 4 and a != b and all(x[0].isupper() for x in a + b)
     assert not any("/" in x for x in a + b)
+    pool = set()
+    for i in range(500):
+        pool.update(equation.examples(limit=80, rng=random.Random(i)))
+    assert "Ev almak istiyorum" in pool and "Elektrikçi için teklif almak istiyorum" in pool
+    for bad in ("Emlakçı almak istiyorum", "Konaklama satmak istiyorum", "Kiralık gömlek arıyorum", "Giyim almak istiyorum"):
+        assert bad not in pool, bad
 
 
 def test_indexnow_sends_only_site_urls_with_a_key(monkeypatch):

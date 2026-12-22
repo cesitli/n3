@@ -113,27 +113,20 @@ def guess(text: str) -> dict:
 
 
 def examples(limit: int = 4, rng: random.Random | None = None) -> list[str]:
-    """Ana ekran ornekleri, her acilista karisik: islemlerin kendi ornek cumleleri ve sozlukten kurulan cumleler
-    (tur x islem: "Kiralık konut arıyorum", "Kuaför randevusu almak istiyorum"). Once farkli islemlerden birer tane."""
+    """Ana ekran ornekleri, her acilista karisik: islemlerin kendi ornek cumleleri ve turlerin cumleleri
+    (directory.sentences: turun kendi cumlesi ya da hizmet isleminin kalibi). Once farkli islemlerden birer tane."""
     from app import directory
 
     r = rng or random.Random()
-    js = catalog.current().journeys
     by: dict[str, list[str]] = {}
     for a in actions.current().ordered():
         if a.route:
             by.setdefault(a.key, []).extend(a.examples)
     for t in directory.page_types():
-        if not t.parents or "/" in t.label:   # "Spor / pilates" gibi ikili adlar cumlede okunmaz
+        if not t.parents:
             continue
-        item = bool(t.fields)   # alim, satim, kiralama yalniz kendi kalemi tanimli turde (konut, otomobil; emlakci degil)
-        for k in t.routes:
-            j = js.get(k)
-            if j is None or not j.start or (k in ("buy", "rent", "sell_asset") and not item) or (k == "booking" and not any(
-                    (x := catalog.get(p)) and x.offerings for p in catalog.path(t.key))):
-                continue
-            text = j.start.format(tur=directory._lower(t.label))
-            by.setdefault(k, []).append(("İ" if text[0] == "i" else text[0].upper()) + text[1:])
+        for k, text in directory.sentences(t).items():
+            by.setdefault(k, []).append(text[:1].replace("i", "İ").upper() + text[1:])
     keys = [k for k, v in by.items() if v]
     r.shuffle(keys)
     out = [r.choice(by[k]) for k in keys[:limit]]
@@ -151,7 +144,7 @@ def title() -> str:
 def description(d: dict) -> str:
     from app import seo
 
-    who = ", ".join(x["label"].lower() for x in d["actors"][:4] if x["key"] != "ai") or "kişi ve işletmeler"
+    who = ", ".join(x["label"].lower() for x in d["actors"]) or "kişi ve işletmeler"
     acts = ", ".join(x["label"].lower() for x in d["journeys"])
     return seo._cut(f"{who[:1].upper() + who[1:]} aynı ekrandan iş başlatır: {acts}. Ne istediğini seç ya da bir cümle "
                     "yaz; model önerir, sen seçersin, iş bir sonuçla kapanır.", seo.DESC_MAX)

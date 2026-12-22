@@ -72,22 +72,31 @@ def children(t: catalog.Type) -> list[catalog.Type]:
     return [x for x in page_types() if t.key in x.parents]
 
 
+def sentences(t: catalog.Type) -> dict[str, str]:
+    """Turun islem basina cumlesi (kucuk harfle baslar). Turun kendi cumlesi (catalog say: "ev almak istiyorum")
+    once gelir; yoksa yalniz hizmet islemlerinde (teklif, randevu) yolun kalibi tur adiyla kurulur ("elektrikçi
+    için teklif almak istiyorum"). Alim, satim, kiralama kalibi her turde dogru cumle kurmadigi ("konaklama
+    satmak") icin yalniz turun tanimindaki cumleyle cikar. Randevu yalniz hazir hizmeti olan turde."""
+    out: dict[str, str] = {}
+    for j in catalog.current().journeys.values():
+        if j.key not in t.routes or not j.start:
+            continue
+        if own := t.say.get(j.key):
+            out[j.key] = _lower(own)
+        elif j.key in catalog.SERVICE_ROUTES and "/" not in t.label:   # "Spor / pilates" cumlede okunmaz
+            if j.key == "booking" and not any(catalog.get(k) and catalog.get(k).offerings for k in catalog.path(t.key)):
+                continue
+            out[j.key] = j.start.format(tur=_lower(t.label))
+    return out
+
+
 def starts(t: catalog.Type, city: str, district: str | None) -> list[dict]:
-    """Isi baslatan dugmeler: turun yollari x yolun baslatma cumlesi. Randevu yalniz hazir hizmeti olan turde
-    (randevu bir hizmet listesinden secilir)."""
+    """Isi baslatan dugmeler: turun cumleleri (sentences), konum basta. Dugme adi yolun tanimindan."""
     # Virgulsuz tek cumle: cok isli mesaj gibi bolunmez (split.py); ek uyumu gerekmesin diye "bolgesinde"
     where = f"{city} {district}" if district else city
-    out = []
-    for j in catalog.current().journeys.values():
-        if not j.start or j.key not in t.routes:
-            continue
-        if j.key == "booking" and not any(catalog.get(k) and catalog.get(k).offerings for k in catalog.path(t.key)):
-            continue
-        if j.key in ("buy", "rent", "sell_asset") and not t.fields:   # alinip satilan kalem degil (emlakci)
-            continue
-        out.append({"journey": j.key, "label": j.start_label or j.label,
-                    "text": f"{where} bölgesinde {j.start.format(tur=_lower(t.label))}"})
-    return out
+    js = catalog.current().journeys
+    return [{"journey": k, "label": js[k].start_label or js[k].label, "text": f"{where} bölgesinde {text}"}
+            for k, text in sentences(t).items()]
 
 
 async def listing_rows(conn: AsyncConnection, city: str, district: str | None, type_key: str) -> list[dict]:
