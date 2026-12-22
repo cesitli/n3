@@ -1181,6 +1181,8 @@ async def owner_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> 
         "terms_needed": not terms_ok, "terms": TERMS,
         "role_label": role_label,
         "link_only": bool(r["role_sensitive"]),   # ozel nitelikli rol: yalniz baglantiyla, eslesmede yok
+        # arama motoru onayi (13.13): yayindaki sayfada acik mi (onaydan once yayinlanan sayfa: kapali)
+        "search_on": ((live["attributes"] or {}).get("search") is True) if live else None,
         "requests": await business_bookings(conn, owner_id, UUID(str(live["id"])) if live else None)
         if live or c.get("listing_id") else [],
         "inquiries": await received(conn, owner_id, intent_id) if c.get("listing_id") else [],
@@ -1895,6 +1897,29 @@ def days_text(days: list[int]) -> str:
     if len(ds) >= 3 and ds == list(range(ds[0], ds[-1] + 1)):
         return f"{DAY_LONG[ds[0] - 1]} - {DAY_LONG[ds[-1] - 1]}"
     return ", ".join(DAY_NAMES[d - 1] for d in ds)
+
+
+async def set_search(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, on: bool) -> dict:
+    """Yayindaki sayfanin arama motoru onayini tek dokunusla acar/kapatir (13.13). Sayfanin geri kalani degismez."""
+    r = await _intent(conn, owner_id, intent_id)
+    if r["kind"] != KIND:
+        raise FlowError("bu iş bir işletme sayfası değil", 409)
+    if r["role_sensitive"]:
+        raise FlowError("Bu sayfa yalnız bağlantıyla açılır; arama motorlarında görünmez.", 409)
+    c = dict(r["constraints"] or {})
+    live = await _live_listing(conn, owner_id, c)
+    if not live:
+        raise FlowError("Önce sayfanı yayınla.", 409)
+    attrs = dict(live["attributes"] or {})
+    if (attrs.get("search") is True) != on:
+        attrs["search"] = on
+        await conn.execute("UPDATE core.nodes SET attributes = %s WHERE id = %s AND owner_id = %s",
+                           (Jsonb(attrs), live["id"], owner_id))
+        if isinstance(c.get("booking"), dict):
+            c["booking"] = {**c["booking"], "search": on}
+            await conn.execute("UPDATE core.intents SET constraints = %s WHERE id = %s", (Jsonb(c), intent_id))
+        await _event(conn, owner_id, intent_id, "search_consent", {"on": on})
+    return {"search": on, "url": seo.url_for(live["id"], attrs.get("title"), attrs)}
 
 
 async def unpublish(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict:

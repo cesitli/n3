@@ -1519,6 +1519,23 @@
         [el("span", { class: "ex-h", text: own ? "Hızlı işler" : "Örnek" }), ...examples]) : null,
     ].filter(Boolean));
   }
+  /* Giriş sayfası (/samsun/ilkadim/elektrik): tür, konum ve işlem sunucunun cümlesinde hazır gelir. Düğmeye
+     dokunmak kullanıcının kendi isteğidir: cümle sohbete gider, iş başlar. Adresten metin okunmaz. */
+  let pendingStart = null;   // aydınlatma metni henüz okunmadıysa: okununca bu cümleyle iş başlar
+  function startFromPage(text) {
+    $("ask-input").value = text;
+    ask();
+    $("home-say").scrollIntoView({ block: "start", behavior: "smooth" });
+  }
+  document.addEventListener("click", (ev) => {
+    const b = ev.target.closest && ev.target.closest("#ssr [data-start]");
+    if (!b) return;
+    ev.preventDefault();
+    if (read(KEY_NOTICE) === NOTICE_VERSION) return startFromPage(b.dataset.start);
+    pendingStart = b.dataset.start;
+    showNotice();
+    $("notice").scrollIntoView({ block: "start", behavior: "smooth" });
+  });
   function takeStarts(r) {
     if (!r || !r.starts) return;
     const same = JSON.stringify(r.starts) === JSON.stringify(homeStarts);
@@ -5146,6 +5163,16 @@
     const until = v.until ? new Date(v.until).toLocaleDateString("tr-TR", { day: "numeric", month: "long" }) : "";
     box.append(el("p", { class: "small", text: (until ? until + " tarihine kadar yayında. " : "") +
       "Bağlantıyı müşterilerine, WhatsApp durumuna veya Instagram profiline koy; istekler buraya düşer." }));
+    // Arama motoru onayı (Anayasa 13.13): onaydan önce yayınlanan sayfa kapalı; tek dokunuşla açılır
+    if (v.search_on === false && !v.link_only) {
+      const note = el("p", { class: "small", text: "Sayfan Google'da ve diğer arama motorlarında görünmüyor. Açarsan seni arayan müşteriler bulur; telefonun ve adresin yalnız sayfanda açtıysan görünür." });
+      const on = el("button", { type: "button", class: "btn primary", text: "Google'da görünsün", onclick: async () => {
+        on.disabled = true;
+        try { await api("POST", `/v1/jobs/${encodeURIComponent(d.intent_id)}/booking/search`, { on: true }); refresh(); }
+        catch (e) { on.disabled = false; box.append(say(e.message, "err")); }
+      } });
+      box.append(note, el("div", { class: "actions" }, [on]));
+    }
     const form = (v.fees && v.fees.form) || null;
     if (form && form.state === "open" && form.until) box.append(el("p", { class: "small", text: `${form.short} ${longDate(form.until)} tarihine kadar açık.` }));
     if (typeof v.url === "string" && /^https?:\/\//.test(v.url)) {
@@ -8338,6 +8365,7 @@
       document.body.classList.remove("on-notice");
       $("notice").hidden = true;
       route();
+      if (pendingStart) { const t = pendingStart; pendingStart = null; startFromPage(t); }
     } catch (e) {
       $("notice").append(say(e.message, "err"));
       $("notice-go").disabled = false;
