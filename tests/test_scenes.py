@@ -64,6 +64,13 @@ def test_svg_is_plain_drawing():
         assert ("animate" in tags) is moving
 
 
+def test_work_can_leave_a_red_trace():
+    paint = [{"t": "kutu", "x": 40, "y": 60, "w": 60, "h": 80, "renk": r} for r in ("kirmizi", "mavi")]
+    s = _scene(nesne=paint)
+    assert [p.renk for p in s.cizim.nesne] == ["kirmizi", "koyu"]      # bilinmeyen renk koyudur
+    assert f'height="80" rx="0" fill="{draw.RED}"' in draw.svg(s)
+
+
 def test_empty_space_above_is_cut():
     full = _scene()                                                         # e1 hareketle 6'ya kadar cikar
     low = Sahne.model_validate({"cizim": {**STILL, "nesne": STILL["nesne"][:2]},

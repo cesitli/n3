@@ -33,7 +33,7 @@ def _first(n: int):
 X, Y = _num(-10, W + 10), _num(-10, H + 2)
 Point = tuple[X, Y]
 Points = Annotated[list[Point], _first(MAX_POINTS), Field(min_length=2)]
-Renk = Annotated[Literal["koyu", "acik"], BeforeValidator(lambda v: "acik" if v == "acik" else "koyu")]
+Renk = Annotated[Literal["koyu", "acik", "kirmizi"], BeforeValidator(lambda v: v if v in ("acik", "kirmizi") else "koyu")]
 Yer = Annotated[Literal["nesne", "on"], BeforeValidator(lambda v: "on" if v == "on" else "nesne")]
 
 
