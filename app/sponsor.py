@@ -17,7 +17,7 @@ from uuid import UUID
 from psycopg import AsyncConnection, errors
 from pydantic import BaseModel, ConfigDict, Field
 
-from app import credit
+from app import credit, fees
 from app.agent.flow import FlowError
 from app.cashbook import tl
 
@@ -30,7 +30,7 @@ REASON = ("Bu işletme bu yer için ödeme yaptı; işine konu olarak uyduğu i�
           "Diğer öneriler yalnız işine benzerliğe göre sıralanır, ödeme sıralarını değiştirmez.")
 RULES = ("Ücret gün başınadır; gösterim ya da tıklama sayısına bağlı değildir. Kayıt yalnız konusu kullanıcının "
          "işine uyduğunda, önerilerin başında “Sponsorlu” etiketiyle görünür; diğer önerilerin yerini almaz. "
-         "Satın alınan günler iade edilmez; kayıt yayından kalkarsa gösterim durur.")
+         "Satın alınan ve paketten kullanılan günler iade edilmez; kayıt yayından kalkarsa gösterim durur.")
 
 
 class BuyIn(BaseModel):
@@ -38,6 +38,7 @@ class BuyIn(BaseModel):
     listing_id: UUID
     days: int = Field(ge=1, le=30)
     expected_day_kurus: int = Field(gt=0, le=10_000_000)
+    expected_free: int = Field(default=0, ge=0, le=30)      # ekranda gosterilen, paket hakkindan gelecek gun (091)
     key: str = Field(min_length=8, max_length=100, pattern=r"^[A-Za-z0-9_-]+$")
 
 
@@ -52,6 +53,14 @@ def _state(s: date, e: date) -> str:
 
 def _date(d: date) -> str:
     return d.strftime("%d.%m.%Y")
+
+
+def _paid(r: dict) -> str:
+    free = r.get("free_days") or 0
+    paid = tl((r["days"] - free) * r["day_kurus"])
+    if not free:
+        return paid
+    return f"{free} günü paketinden, {paid}" if r["days"] > free else "paket hakkından"
 
 
 async def installed(conn: AsyncConnection) -> bool:
@@ -105,20 +114,25 @@ async def overview(conn: AsyncConnection, owner_id: UUID) -> dict:
         st = _state(r["starts_on"], r["ends_on"])
         items.append({"id": str(r["id"]), "listing_id": str(r["listing_id"]), "name": r["name"],
                       "starts_on": _date(r["starts_on"]), "ends_on": _date(r["ends_on"]), "days": r["days"],
-                      "paid": tl(r["days"] * r["day_kurus"]), "impressions": r["impressions"], "clicks": r["clicks"],
+                      "paid": _paid(r), "impressions": r["impressions"], "clicks": r["clicks"],
                       "state": st, "state_label": STATE_LABELS[st]})
     bal = await credit._one(conn, "SELECT core.credit_balance() AS b")
     avail = int((bal or {}).get("b", {}).get("available_kurus") or 0)
     return {"open": selling, "installed": True, "pages": pages, "items": items,
-            "available_kurus": avail, "available": tl(avail), "days": list(DAY_CHOICES), "rules": RULES}
+            "available_kurus": avail, "available": tl(avail),
+            "free_days": sum(r["kalan"] for r in await fees.package_rights(conn, PRICE_KEY)), "days": list(DAY_CHOICES), "rules": RULES}
 
 
 async def buy(conn: AsyncConnection, owner_id: UUID, body: BuyIn) -> dict:
     if not await installed(conn):
         raise FlowError("Sponsorlu yer henüz kurulmadı.", 503)
+    args = (body.listing_id, body.days, body.expected_day_kurus, body.key)
     try:
-        r = await credit._one(conn, "SELECT core.sponsor_buy(%s::uuid, %s::int, %s::int, %s::text) AS id",
-                              (body.listing_id, body.days, body.expected_day_kurus, body.key))
+        if body.expected_free:
+            r = await credit._one(conn, "SELECT core.sponsor_buy(%s::uuid, %s::int, %s::int, %s::text, %s::int) AS id",
+                                  (*args, body.expected_free))
+        else:
+            r = await credit._one(conn, "SELECT core.sponsor_buy(%s::uuid, %s::int, %s::int, %s::text) AS id", args)
     except FlowError as e:
         if e.status == 400:
             raise FlowError("Yalnız yayındaki kendi kaydın için, en çok iki ay ilerisine kadar alınır.", 422) from e

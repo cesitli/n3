@@ -159,13 +159,13 @@ def policy_rows(rules: dict | None, base: dict | None = None) -> list[dict]:
     return out
 
 
-def policy_change(rules: dict, base: dict | None) -> dict:
+def policy_change(rules: dict, base: dict | None, units: dict | None = None) -> dict:
     """Bekleyen onerinin basligi ve satirlari. Politika acikken yalniz degisen parca gelir: paketler, kosullar ya da ikisi."""
     pk = base is None or packages.changed(rules, base)
     rest = policy_rows(rules, base)
     lim = base is None or any("before" in r for r in rest)
     title = "Kredi paketleri" if pk and not lim else "Kredi politikası" if not pk else "Kredi paketleri ve politikası"
-    return {"title": title, "rows": (packages.rows(rules, base) if pk else []) + (rest if lim or not pk else [])}
+    return {"title": title, "rows": (packages.rows(rules, base, units) if pk else []) + (rest if lim or not pk else [])}
 
 
 def check_policy(r: PolicyRules) -> dict:
@@ -283,10 +283,11 @@ async def overview(conn: AsyncConnection) -> dict:
                               {"id": "resource", "label": "Kişi ya da kaynağa göre", "options": []}]
         if pol := s["policy"]:
             base = pol["rules"] if pol["active"] else None
+            units = await packages.units(conn)
             out["policy"] = {"active": pol["active"], "version": pol["version"], "rules": pol["rules"],
                              "rows": policy_rows(pol["rules"]), "fields": list(POLICY_FIELDS),
-                             "pending": _pending(pol["pending"], "rules", **policy_change(pol["pending"]["rules"], base)) if pol["pending"] else None}
-            out["packages"] = packages.view(pol)
+                             "pending": _pending(pol["pending"], "rules", **policy_change(pol["pending"]["rules"], base, units)) if pol["pending"] else None}
+            out["packages"] = await packages.view(conn, pol, s["prices"], units)
         if pay := await psp.view(conn):
             out["payments"] = pay
     return out

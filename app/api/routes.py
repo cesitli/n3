@@ -2327,11 +2327,11 @@ async def cashbook_export(me: Me, listing_id: UUID | None = None, month: str | N
 # --- Hizmet kredisi (055; Anayasa 7) ------------------------------------------
 # Genel bir "harca" ucu yoktur: harcama, kullanicinin onayladigi isin kendi ucunda credit.charge ile yapilir.
 @router.get("/v1/credit")
-async def credit_view(me: Me) -> dict:
-    """Kredim: bakiye, partiler, acik blokajlar, hareketler, odemeler, tanitim yetkileri ve fiyatlar."""
+async def credit_view(me: Me, paket: int | None = Query(None, ge=1, le=100_000_000)) -> dict:
+    """Kredim: bakiye, partiler, paket haklari, acik blokajlar, hareketler, odemeler, tanitim yetkileri ve fiyatlar."""
     try:
         async with owner_tx(me.owner_id) as conn:
-            return await credit.overview(conn)
+            return await credit.overview(conn, paket)
     except FlowError as e:
         raise _flow_error(e) from e
 
