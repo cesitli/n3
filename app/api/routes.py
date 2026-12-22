@@ -906,11 +906,13 @@ async def job_visibility(intent_id: UUID, body: VisibilityIn, me: Me) -> dict:
 
 class ListingTextIn(_In):
     """op: suggest (oneri), again (onayli metni yeniden yaz), use (gorulen oneriyi onayla), write (kendi metni),
-    off / on (metin olmasin / geri gelsin), answer (eksik bilgi; value yoksa gecildi)."""
-    op: Literal["suggest", "again", "use", "write", "off", "on", "answer"]
+    off / on (metin olmasin / geri gelsin), answer (eksik bilgi; value yoksa gecildi), place (il, ilce)."""
+    op: Literal["suggest", "again", "use", "write", "off", "on", "answer", "place"]
     text: Annotated[str, Field(max_length=1200)] = ""
     field: Annotated[str, Field(max_length=64)] = ""
     value: str | float | list[str] | None = None
+    city: Annotated[str, Field(max_length=40)] = ""
+    district: Annotated[str, Field(max_length=80)] | None = None
 
 
 @router.post("/v1/jobs/{intent_id}/text")
@@ -927,6 +929,8 @@ async def job_text(intent_id: UUID, body: ListingTextIn, me: Me) -> dict:
                 return await listing_text.write(*args, body.text)
             if body.op == "answer":
                 return await listing_text.answer(*args, body.field, body.value)
+            if body.op == "place":
+                return await listing_text.set_place(*args, body.city, body.district)
             if body.op in ("off", "on"):
                 return await listing_text.turn_off(*args, body.op == "off")
             return await listing_text.suggest(*args, again=body.op == "again")

@@ -8,7 +8,8 @@
   yayindan kendiliginden cikar (current).
 - Eksik bilgi sorulari yalniz tanimli sorulardan gelir (turun alanlari, tur x islem sablonu); model yalniz siralar.
 
-Isin `constraints.text` alani: {"sig", "lines": [{"t", "from"}], "seen": {id: deger}, "ask": [id], "by", "ok", "off"};
+Isin `constraints.text` alani: {"sig", "lines": [{"t", "from"}], "seen": {id: deger}, "ask": [id], "passed": [id], "v",
+"by", "ok", "off"};
 `prev`: "yeniden yaz" istenince, yeni oneri onaylanana kadar gecerli kalan onceki onayli hal.
 Burada hicbir sektor, tur ya da islem adi yazmaz.
 """
@@ -37,10 +38,10 @@ from app.places.tr import fold
 
 log = logging.getLogger("n3.text")
 
-MAX_LINES, LINE_MAX, LINE_MIN = 4, 220, 8
+MAX_LINES, LINE_MAX, LINE_MIN = 6, 220, 8
 OWN_MIN, OWN_MAX = 10, 600
 MIN_FACTS = 2            # tek bilgiden metin kurulmaz: listeyi tekrar etmekten oteye gecmez
-MAX_GAPS = 2
+MAX_GAPS = 3             # ayni anda gorunen; yanitlandikca ya da gecildikce tanimli sorulardan siradaki gelir
 MAX_NEW_WORDS = 0        # cumlede kaynagi olmayan anlamli sozcuk: "asansörlü" tek sozcukle de uydurmadir
 GAP_KINDS = ("single_select", "multi_select", "number")   # dokunarak ya da sayiyla; serbest metin paylasilmaz (NOT_SHARED)
 TITLE, PLACE = "baslik", "yer"
@@ -63,6 +64,8 @@ def facts(r: dict) -> list[dict]:
     money = (actions.money_question(r["kind"]) or {}).get("id")
     out = [{"id": TITLE, "soru": "Konu", "cevap": " · ".join(dict.fromkeys(
         x for x in (_title(r), *(redact(str(m[k]))[:80] for k in (("need",) if c.get("product") else ("object", "need")) if m.get(k))) if x))}]
+    if listing_face.name(r) and (act := listing_face.act_of(r)):      # urun adinda islem yazmaz: "Kadın tişört" · Satılık
+        out.append({"id": "islem", "soru": "İşlem", "cevap": act})
     if a := _area(c):
         out.append({"id": PLACE, "soru": "Yer", "cevap": ", ".join(v for v in (a.get("district"), a["city"]) if v)})
     for a in c.get("answers") or []:
@@ -202,6 +205,11 @@ def _state(r: dict) -> dict:
     return s if isinstance(s, dict) else {}
 
 
+def _fresh(s: dict) -> bool:
+    """Oneri bugunku kuralla mi yazildi; onaylanmamis eski oneri kendiliginden yenilenir."""
+    return s.get("by") == "user" or s.get("v") == prompts.LISTING_TEXT_VERSION
+
+
 def _live_lines(s: dict, fs: list[dict]) -> list[str]:
     """Kaynagi bugun de ayni olan cumleler."""
     now, seen = {f["id"]: f["cevap"] for f in fs}, s.get("seen") or {}
@@ -230,16 +238,24 @@ async def view(conn: AsyncConnection, r: dict) -> dict:
     same = s.get("sig") == _sig(fs)
     enough = len(fs) > MIN_FACTS       # konu her zaman vardir; en az iki de cevap ya da yer
     out = {**({"lines": lines} if lines else {}), "state": "off" if off else "on" if ok and text else "draft" if text else "none", "text": text, "by": s.get("by"),
-           "want": enough and not off and not ok and not same, "gaps": []}
+           "want": enough and not off and not ok and not (same and _fresh(s)), "gaps": []}
     if ok and not same and not off:
         dropped = not own and len(lines) < len(s.get("lines") or [])
         out["note"] = ("Bilgilerini değiştirdin; eski bilgiye dayanan cümleyi metinden çıkardım." if dropped
                        else "Metinden sonra bilgilerini değiştirdin; metne bir göz at.")
         out["redo"] = enough
-    if not ok and not off and s.get("ask"):
-        by = {x.id: x for x in await _candidates(conn, r)}
-        out["gaps"] = [by[i].model_dump(mode="json", by_alias=True, exclude_none=True) for i in s["ask"] if i in by]
-    return out
+    if not ok and not off and "ask" in s:
+        out["gaps"] = [x.model_dump(mode="json", by_alias=True, exclude_none=True) for x in await _gaps(conn, r, s)]
+    from app.agent.match import search_view
+
+    return {**out, "search": search_view(r)}
+
+
+async def _gaps(conn: AsyncConnection, r: dict, s: dict) -> list:
+    """Metni zenginlestirecek sorular: once modelin one aldiklari, sonra tanimli sorulardan siradakiler; gecilen gelmez."""
+    ask, passed = s.get("ask") or [], set(s.get("passed") or [])
+    left = [x for x in await _candidates(conn, r) if x.id not in passed]
+    return sorted(left, key=lambda x: ask.index(x.id) if x.id in ask else len(ask))[:MAX_GAPS]
 
 
 # ---------------------------------------------------------------------------
@@ -281,28 +297,30 @@ async def ask_model(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, what
         if isinstance(want, list) else []
 
 
+def _unused(lines: list[dict], fs: list[dict]) -> list[dict]:
+    used = {i for x in lines for i in x["from"]}
+    return [f for f in fs if f["id"] not in used and f["id"] != TITLE]
+
+
 async def suggest(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, *, again: bool = False) -> dict:
     """Metin onerisi. Ayni bilgilerle ikinci kez model cagrilmaz; sahibinin onayladigi metne kendiliginden dokunulmaz."""
     r = await _open(conn, owner_id, intent_id)
     s, fs = _state(r), facts(r)
     sig = _sig(fs)
-    if not again and (s.get("sig") == sig or s.get("ok") or s.get("off")) or len(fs) <= MIN_FACTS:
+    if not again and (s.get("sig") == sig and _fresh(s) or s.get("ok") or s.get("off")) or len(fs) <= MIN_FACTS:
         return await view(conn, r)
-    first = "ask" not in s            # sorular bir kez secilir: yanitlandikca yenisi gelmez
+    first = "ask" not in s            # siralamayi model bir kez yapar
     gaps = await _candidates(conn, r) if first else []
-    # Oneri duruyorsa bastan yazilmaz: gecerli cumleler kalir, yalniz yeni bilginin cumlesi eklenir
-    # Adi degisen isin metni bastan yazilir ("kadın giyim" cumlesi "Kadın tişört" ilaninda kalmaz)
-    renamed = (s.get("seen") or {}).get(TITLE) != fs[0]["cevap"]
-    live = set() if again or renamed else set(_live_lines(s, fs))
-    keep = [x for x in s.get("lines") or [] if x["t"] in live]
-    told = {i for x in keep for i in x["from"]} - {TITLE, PLACE}
-    use_fs = [f for f in fs if f["id"] not in told] if keep else fs
-    # Urun ilaninda beden, renk gibi secenekler metnin ustunde ayrica durur: metin onlari tekrar etmez
-    opts = listing_face.option_ids(r)
-    if len(short := [f for f in use_fs if f["id"] not in opts]) > (0 if keep else MIN_FACTS):
-        use_fs = short
-    lines, ask = await ask_model(conn, owner_id, intent_id, side(r), fs[0]["cevap"], use_fs, gaps, [x["t"] for x in keep])
-    lines = [*keep, *(x for x in lines if x["t"] not in live)][:MAX_LINES + MAX_GAPS]
+    lines, ask = await ask_model(conn, owner_id, intent_id, side(r), fs[0]["cevap"], fs, gaps)
+    # Metne girmeyen bilgi kaldiysa (model atladi ya da cumlesi denetimden gecmedi) yalniz onlar icin bir kez daha sorulur
+    left = _unused(lines, fs)
+    if lines and left:
+        more, _ = await ask_model(conn, owner_id, intent_id, side(r), fs[0]["cevap"], [fs[0], *left], [], [x["t"] for x in lines])
+        lines = [*lines, *(x for x in more if all(x["t"] != y["t"] for y in lines))][:MAX_LINES]
+    # Yeni metin eskisinden az sey anlatiyorsa (model cevap vermedi) onceki gecerli cumleler kalir
+    old = [x for x in s.get("lines") or [] if x["t"] in set(_live_lines(s, fs))]
+    if not again and (s.get("seen") or {}).get(TITLE) == fs[0]["cevap"] and len(_unused(old, fs)) < len(_unused(lines, fs)):
+        lines = old
     r = await _open(conn, owner_id, intent_id)      # model cevap verirken is degismis olabilir
     s = _state(r)
     if s.get("ok") and not again:
@@ -310,11 +328,11 @@ async def suggest(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, *, aga
     if again and not lines:           # yeni oneri cikmadi: onayli metin oldugu gibi kalir
         raise FlowError("Şu an yeni bir metin çıkaramadım. İstersen kendin düzelt.", 409)
     if first:
-        ask = [*ask, *(x.id for x in gaps if x.id not in ask)][:MAX_GAPS]
         num = {x.id for x in gaps if x.type == "number"}
-        ask.sort(key=lambda i: i in num)      # once dokunarak secilen
-    new = {"sig": sig, "lines": lines, "seen": {f["id"]: f["cevap"] for f in fs}, "by": "model", "ok": False, "off": False,
-           "ask": ask if first else s.get("ask") or [], **({"prev": _bare(s)} if s.get("ok") else {})}
+        ask = sorted(ask[:MAX_GAPS], key=lambda i: i in num)      # once dokunarak secilen
+    new = {"sig": sig, "v": prompts.LISTING_TEXT_VERSION, "lines": lines, "seen": {f["id"]: f["cevap"] for f in fs}, "by": "model", "ok": False, "off": False,
+           "ask": ask if first else s.get("ask") or [], **({"passed": s["passed"]} if s.get("passed") else {}),
+           **({"prev": _bare(s)} if s.get("ok") else {})}
     await _put(conn, owner_id, intent_id, r, new, "text_suggested", {"lines": len(lines), "ask": len(new["ask"])})
     return await view(conn, r)
 
@@ -361,10 +379,26 @@ async def write(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, text: st
 async def turn_off(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, off: bool) -> dict:
     """Metin olmasin / yeniden oner. Kapatinca yayindaki metin de kalkar."""
     r = await _open(conn, owner_id, intent_id)
-    s = {k: v for k, v in _state(r).items() if k == "ask"} | {"off": off}
+    s = {k: v for k, v in _state(r).items() if k in ("ask", "passed")} | {"off": off}
     await _put(conn, owner_id, intent_id, r, s, "text_off" if off else "text_reopened", {})
     await _publish(conn, owner_id, intent_id)
     return await view(conn, r)
+
+
+async def set_place(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, city: str, district: str | None) -> dict:
+    """Ilanin il/ilcesi yayin adiminda: sayfada, metinde ve aramada gorunur (mahalle ve adres degil)."""
+    from app.agent.match import _area, preview
+
+    r = await _open(conn, owner_id, intent_id)
+    place = _area({"place": {"city": city, "district": district}})
+    if not place:
+        raise FlowError("İl listeden seçilmeli.", 422)
+    put = {"place": {**place, "by": "user"}}
+    await conn.execute("UPDATE core.intents SET constraints = constraints || %s WHERE id = %s AND owner_id = %s",
+                       (Jsonb(put), intent_id, owner_id))
+    r["constraints"] = {**r["constraints"], **put}
+    await _publish(conn, owner_id, intent_id)
+    return {**await view(conn, r), "preview": preview(r)}
 
 
 async def answer(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, field: str, value: Any) -> dict:
@@ -373,10 +407,12 @@ async def answer(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, field: 
 
     r = await _open(conn, owner_id, intent_id)
     s = _state(r)
-    comp = next((x for x in await _candidates(conn, r) if x.id == field and field in (s.get("ask") or [])), None)
+    comp = next((x for x in await _candidates(conn, r) if x.id == field and field not in (s.get("passed") or [])), None)
     if comp is None:
         raise FlowError("Bu soru artık yok. Sayfayı yenile.", 409)
-    s = {**s, "ask": [i for i in s["ask"] if i != field]}
+    s = {**s, "ask": [i for i in s.get("ask") or [] if i != field]}
+    if value is None:
+        s["passed"] = [*(s.get("passed") or []), field][-40:]
     c = r["constraints"]
     if value is not None:
         try:

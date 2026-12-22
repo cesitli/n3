@@ -58,10 +58,6 @@ def _names(obj: str, noun: str) -> bool:
     return any(w.startswith(stem) for w in fold(obj).split()) if " " not in n else stem in fold(obj)
 
 
-def option_ids(r: dict) -> set[str]:
-    return set((spec(r) or {}).get("options", ()))
-
-
 def noun_open(r: dict, s: dict) -> bool:
     """Urunun ne oldugu belli degil: nesne genel bir ad ("giyim") ve sahibi secmedi, yazmadi."""
     return bool(s.get("nouns")) and not _state(r) and not any(_names(_object(r), n) for n in s["nouns"])
@@ -87,17 +83,20 @@ def name(r: dict) -> str | None:
     return _cap(noun) if st.get("noun") else None      # nesneden baska bir sey bilinmiyor: "Satılık bisiklet"
 
 
-def product(r: dict, fields: list[dict]) -> dict | None:
-    """Kaydin urun yuzu (yayindaki kayda da bu yazilir). fields: gorunecek butun bilgiler (match.preview)."""
+def act_of(r: dict) -> str | None:
+    """Ilanin eylemi ("Satılık" / "Kiralık"): genel baslik kuralinin ilk sozcugu, islemden gelir."""
     from app.agent.match import listing_title
 
+    a = listing_title(r["kind"], {**((r["constraints"] or {}).get("matrix") or {}), "object": "x"}, "x").split()[0]
+    return a if fold(a) != "x" else None
+
+
+def product(r: dict, fields: list[dict]) -> dict | None:
+    """Kaydin urun yuzu (yayindaki kayda da bu yazilir). fields: gorunecek butun bilgiler (match.preview)."""
     if not (s := spec(r)):
         return None
     got = _answers(r)
-    # "Satılık" / "Kiralık": genel baslik kuralinin ilk sozcugu, islemden gelir
-    act = listing_title(r["kind"], {**((r["constraints"] or {}).get("matrix") or {}), "object": "x"}, "x").split()[0]
-    label = s["face_label"]
-    act = act if fold(act) != "x" else None
+    act, label = act_of(r), s["face_label"]
     out: dict = {"tag": f"{act} {lower_tr(label)}" if act else label, **({"act": act} if act else {})}
     money = got.get((actions.money_question(r["kind"]) or {}).get("id"))
     if money:

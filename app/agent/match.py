@@ -223,6 +223,13 @@ def _listing_attrs(r: dict, pv: dict, search_terms: str | None = None) -> dict:
             **({"search_terms": search_terms} if search_terms else {})}
 
 
+def search_view(r: dict) -> dict:
+    """Kaydin Google'da ve paylasim onizlemesinde gorunecegi hali: yayindaki sayfayla ayni kuraldan. Sahibine gosterilir."""
+    pv = preview(r)
+    x = _listing_attrs(r, pv)
+    return {"title": seo.listing_title(x), "description": seo.listing_description(x), "place": x.get("area")}
+
+
 async def pay_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict:
     """Ucret odeme ekrani: ne yayinlanacak, ucreti, sartlar ve son kullanilan fatura bilgisi."""
     r = await _intent(conn, owner_id, intent_id)

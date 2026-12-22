@@ -66,3 +66,23 @@ async def test_other_types_have_no_product_step(client):  # noqa: F811
     v = await _view(client, iid)
     assert v["product"] is None and "product" not in v["preview"]
     await _p(client, iid, 409, price=100)
+
+
+async def test_place_and_old_drafts(client):  # noqa: F811
+    iid = await _clothes(client)
+    with psycopg.connect(ADMIN, autocommit=True) as c:
+        c.execute("UPDATE core.intents SET constraints = constraints - 'place' WHERE id = %s", (iid,))
+    v = await _view(client, iid)
+    assert v["text"]["search"]["place"] is None
+    t = await _t(client, iid, op="suggest")
+    first = t["gaps"][0]["id"]
+    n = await _t(client, iid, op="answer", field=first)
+    assert len(n["gaps"]) == len(t["gaps"]) == 3 and first not in [g["id"] for g in n["gaps"]]     # siradaki tanimli soru gelir
+    await _t(client, iid, 422, op="place", city="Atlantis")
+    t = await _t(client, iid, op="place", city="Samsun", district="Atakum")
+    assert t["search"]["place"] == {"city": "Samsun", "district": "Atakum"} and "Samsun" in t["search"]["title"] and t["want"]
+    assert "Atakum" in (await _t(client, iid, op="suggest"))["text"]
+    # eski kuralla yazilmis, onaylanmamis oneri kendiliginden yenilenir
+    with psycopg.connect(ADMIN, autocommit=True) as c:
+        c.execute("UPDATE core.intents SET constraints = jsonb_set(constraints, '{text,v}', '\"listing_text/v1\"') WHERE id = %s", (iid,))
+    assert (await _view(client, iid))["text"]["want"]

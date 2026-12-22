@@ -1613,3 +1613,14 @@ body.pencere #home:not(.talking) { min-height: calc(100dvh - 40px); }
 .pr-k { font-size: 13px; color: var(--muted); }
 .pr-vals { display: flex; flex-wrap: wrap; gap: 6px; }
 .pr-val { border: 1px solid var(--line2); border-radius: 10px; padding: 5px 12px; font-size: 14px; background: var(--card); }
+
+/* Google önizlemesi: başlık ve açıklama sunucunun sayfaya yazdığıyla aynıdır */
+.gg { display: flex; flex-direction: column; gap: 6px; width: 100%; }
+.gg-k { font-size: 13px; color: var(--muted); }
+.gg-s { display: flex; flex-direction: column; gap: 3px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+.gg-u { font-size: 12.5px; color: var(--muted); }
+.gg-t { font-size: 17px; font-weight: 500; line-height: 1.3; color: #1a0dab; overflow-wrap: anywhere; }
+.gg-d { font-size: 14px; line-height: 1.5; color: var(--ink); overflow-wrap: anywhere; }
+.gg-f { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.gg-f > :not(span, .link-btn) { width: 100%; }
+.gg-f .link-btn { text-decoration: underline; font-size: 14px; }
