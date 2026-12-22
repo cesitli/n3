@@ -7,6 +7,7 @@ import pytest
 
 from app import catalog
 from app.agent import booking, typebuild
+from app.screens import compose
 from tests.test_booking_db import SETUP
 from tests.test_credit_db import client  # noqa: F401
 from tests.test_flow_db import ADMIN
@@ -103,6 +104,16 @@ def test_form_error_names_the_field():
     assert not any("should" in x or "Input" in x for x in said)
 
 
+@pytest.mark.parametrize(("offer", "ended", "text"), [
+    ({"name": "Kalıcı oje"}, False, "İstekleri sayfanın sahibi yanıtlar."), ({"name": "Kalıcı oje"}, True, None),
+    ({"name": "Kalıcı oje", "price_try": 0}, True, "Fiyatları sayfanın sahibi kendisi yazdı."),
+    ({"name": "Kalıcı oje", "variants": [{"name": "Uzun", "price_try": 400}]}, False,
+     "Fiyatları sayfanın sahibi kendisi yazdı. İstekleri o yanıtlar.")])
+def test_price_note_only_when_there_is_a_price(offer, ended, text):
+    s = compose._business({"title": "Nail Art", "ended": ended}, {"offerings": [offer]}, False)
+    assert next((b.text for b in s.head if b.id == "price_note"), None) == text
+
+
 # --- uctan uca ----------------------------------------------------------------------------------
 @needs_db
 async def test_owner_opens_edits_and_hides_the_contact(client):  # noqa: F811
@@ -128,6 +139,21 @@ async def test_owner_opens_edits_and_hides_the_contact(client):  # noqa: F811
     assert "contact" not in (await _face(cl, lid))["business"]
     ev = [p["shows"] for (p,) in _q("SELECT payload FROM core.events WHERE intent_id = %s AND kind = 'contact_consent' ORDER BY created_at", iid)]
     assert ev == [["address", "phone"], ["address"], []]
+
+
+@needs_db
+async def test_page_lists_only_the_ads_of_its_role(client):  # noqa: F811
+    """Talep kimliksizdir, telefonu gorunen sayfaya baglanmaz; ayni roldeki baska sayfa da ilan degildir (13.11, v1.16)."""
+    iid = await _start(client)
+    lid = (await _save(client, iid, WITH)).json()["listing_id"]
+    for name, side, kind in (("Restoran aranıyor", "demand", "get_service"), ("Başka sayfam", "supply", booking.KIND),
+                             ("Satılık tırnak masası", "supply", "create_listing")):
+        _q("""INSERT INTO core.nodes (owner_id, kind, name, visibility, status, source, attributes)
+              SELECT owner_id, 'listing', %s, 'public', 'active', 'user', jsonb_build_object('side', %s::text, 'kind', %s::text,
+                     'role_ref', attributes ->> 'role_ref', 'expires_at', now() + interval '5 days')
+                FROM core.nodes WHERE id = %s RETURNING id""", name, side, kind, lid)
+    x = await _face(client, lid)
+    assert [i["label"] for b in x["screen"]["blocks"] if b["id"] == "listings" for i in b["items"]] == ["Satılık tırnak masası"]
 
 
 @needs_db

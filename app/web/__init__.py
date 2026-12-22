@@ -119,7 +119,10 @@ def render_ssr(screen: dict) -> str:
     """Kayit ekraninin duz HTML hali: arama motorlari ve JS calistirmayan onizleyiciler icin. Tarayicidaki
     betik sayfayi kurunca bu bolumu kaldirir. Tum metin kacislanir (dis icerik veridir); yalniz site ici baglanti."""
     out: list[str] = []
-    for b in [*(screen.get("head") or []), *(screen.get("blocks") or [])]:
+    blocks = [*(screen.get("head") or []), *(screen.get("blocks") or [])]
+    # Randevu, siparis, mesaj formlari yalniz betikle calisir: burada altlari bos basliklar degil, tek liste
+    acts = [b["title"] for b in blocks if b.get("type") in ("booking", "order", "rental", "message") and b.get("title")]
+    for b in blocks:
         t = b.get("type")
         if t == "header":
             out.append(f"<h1>{_e(b['text'])}</h1>")
@@ -135,7 +138,7 @@ def render_ssr(screen: dict) -> str:
             out.append("<h2>Sunulanlar</h2><ul>" + "".join(f"<li>{_offer_line(o)}</li>" for o in b["items"]) + "</ul>")
         elif t == "facts" and b.get("rows"):
             out.append("<dl>" + "".join(f"<dt>{_e(r['k'])}</dt><dd>{_e(r['v'])}</dd>" for r in b["rows"]) + "</dl>")
-        elif t == "contact":
+        elif t == "contact":   # "calls" burada yok: dugmeler betikle calisir, numara asagida zaten baglantidir
             tel = f'<dt>Telefon</dt><dd><a href="tel:{_e(b["phone"])}">{_e(b.get("phone_text") or b["phone"])}</a></dd>' if b.get("phone") else ""
             out.append(f"<h2>{_e(b['title'])}</h2><dl>{tel}" + (f"<dt>Adres</dt><dd>{_e(b['address'])}</dd>" if b.get("address") else "") + "</dl>")
         elif t == "reviews":
@@ -148,8 +151,8 @@ def render_ssr(screen: dict) -> str:
             out.append(f"<h2>{_e(b.get('title') or 'Bağlantılar')}</h2><ul>" + "".join(
                 f"<li><a href=\"{_e(i['href'])}\">{_e(i['label'])}</a></li>" for i in b["items"]
                 if str(i.get("href", "")).startswith("/")) + "</ul>")
-        elif t in ("booking", "order", "rental", "message") and b.get("title"):
-            out.append(f"<h2>{_e(b['title'])}</h2>")
+        elif acts and b.get("title") == acts[0]:
+            out.append("<h2>Bu sayfadan yapabileceklerin</h2><ul>" + "".join(f"<li>{_e(a)}</li>" for a in acts) + "</ul>")
     if not out:
         return ""
     return '<article id="ssr" class="ssr">' + "".join(out) + "</article>"

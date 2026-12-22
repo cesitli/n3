@@ -26,7 +26,7 @@ def _types(blocks):
 def test_business_screen_order_and_emphasis():
     s = listing_screen(BIZ)
     Screen.model_validate(s)
-    assert _types(s["head"]) == ["header", "rating", "offerings", "facts", "notice"]
+    assert _types(s["head"]) == ["header", "rating", "calls", "offerings", "facts", "notice"]
     # sahibinin sirasi korunur, mesaj sona; ilk yapilabilecek one cikar
     assert _types(s["blocks"]) == ["rental", "booking", "message", "reviews", "links", "action"]
     assert s["blocks"][0]["emphasis"] == "primary"
@@ -42,9 +42,25 @@ def test_closed_or_missing_parts_do_not_show():
     assert [r["k"] for r in s["head"][-2]["rows"]] == ["Çalışma günleri", "Konum"]
 
 
-def test_own_page_has_no_actions():
-    s = listing_screen(BIZ, own=True)
-    assert "booking" not in _types(s["blocks"]) and "message" not in _types(s["blocks"])
+def test_own_page_looks_like_the_customers_and_leads_to_the_job():
+    job = "00000000-0000-0000-0000-0000000000d1"
+    s, seen = listing_screen({**BIZ, "own_intent_id": job}, own=True), listing_screen(BIZ)
+    assert s["head"][0]["items"][0]["href"] == "/is/" + job
+    assert s["head"][1:] == seen["head"] and s["blocks"] == seen["blocks"]
+
+
+def test_page_calls_come_from_the_open_modules():
+    """Dugmeler sahibinin actigi islemlerden gelir: her kalem onu isteyebilecegi ilk module, hicbiri yoksa mesaja gider."""
+    biz = {**BIZ["business"], "capabilities": ["quote", "order", "booking"], "contact": {"phone": "+903621234567"},
+           "offerings": [{"name": "Saç kesimi", "minutes": 30}, {"name": "Bal", "price_try": 200}, {"name": "Danışma"}]}
+    s = listing_screen({**BIZ, "business": biz, "order": {"items": [{"name": "Bal · 1 kg"}], "delivery": []}})
+    calls = next(b for b in s["head"] if b["type"] == "calls")["items"]
+    assert calls == [{"label": "Sipariş ver", "to": "order"}, {"label": "Randevu al", "to": "booking"},
+                     {"label": "Mesaj bırak", "to": "message"}, {"label": "Ara", "tel": "+903621234567"}]
+    offers = next(b for b in s["head"] if b["type"] == "offerings")["items"]
+    assert [o["call"]["to"] for o in offers] == ["booking", "order", "message"] and offers[2]["call"]["label"] == "Bilgi iste"
+    shut = listing_screen({**BIZ, "ended": True, "booking": None, "rental": None, "business": {**biz, "capabilities": [], "contact": None}})
+    assert "calls" not in _types(shut["head"]) and "call" not in str(shut["head"])
 
 
 def test_single_listing_screen():

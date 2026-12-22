@@ -454,6 +454,28 @@ input[type=range] { width: 100%; accent-color: var(--brand); }
 .var-row select[hidden] { display: none; }
 .summary.offerings li { flex-wrap: wrap; }
 .summary.offerings li > .muted { flex-basis: 100%; }
+.summary.offerings li.has-call { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; align-items: center; }
+.summary.offerings li.has-call > .k { color: var(--ink); font-weight: 500; }
+.summary.offerings li.has-call > .v { grid-row: 2; text-align: left; color: var(--muted); font-size: 14px; }
+.summary.offerings li.has-call > .muted { grid-column: 1 / -1; }
+.summary.offerings li.has-call > .of-call { grid-area: 1 / 2 / span 2; }
+/* Yayındaki sayfa: üstteki sabit çubuk içeriği ve gidilen formu örtmez */
+.view.job[data-listing] { padding-top: 64px; }
+body.on-visit .view.job[data-listing] { padding-top: 16px; }
+.view.job[data-listing] [data-block] { scroll-margin-top: 76px; }
+.plink:first-child { border-top: 0; }
+/* Sayfanın başındaki düğmeler; telefonda ekranın altında sabit durur */
+.calls-box { display: flex; flex-direction: column; gap: 10px; }
+.calls-next { margin: 0; color: var(--ok, #1f7a4d); }
+.calls { display: flex; flex-wrap: wrap; gap: 8px; }
+.calls .btn { flex: 1 1 140px; min-height: 46px; display: inline-flex; align-items: center; justify-content: center; }
+@media (max-width: 640px) {
+  .view.job[data-listing] .calls { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; flex-wrap: nowrap; padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
+    background: var(--bg); border-top: 1px solid var(--line); }
+  .view.job[data-listing] .calls .btn { flex: 1 1 0; padding: 8px 10px; }
+  .view.job[data-listing] { padding-top: 12px; padding-bottom: 76px; }
+}
+.notice-text { max-height: 40vh; overflow: auto; }
 /* Ekip ve kaynaklar (randevu sayfası kurulumu) */
 .team { display: flex; flex-direction: column; gap: 10px; }
 .team-row { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--brand);
@@ -1367,13 +1389,13 @@ input.money { max-width: 220px; font-variant-numeric: tabular-nums; }
 .site-foot .sf-links a:hover { text-decoration: underline; }
 .site-foot .sf-note { margin: 0; }
 /* Aydınlatma ekranı: uygulama kabuğu (menü, yan panel, giriş düğmeleri) henüz boştur; yalnız metin ve alt bilgi */
-body.on-notice :is(.rail, .board, .topline, .rail-show, #rail-toggle) { display: none !important; }
-body.on-notice .top { display: flex; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--line); }
-body.on-notice .shell { min-height: 0; }
-body.on-notice .center { padding-bottom: 0; }
+:is(body.on-notice, body.on-visit) :is(.rail, .board, .topline, .rail-show, #rail-toggle) { display: none !important; }
+:is(body.on-notice, body.on-visit) .top { display: flex; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+:is(body.on-notice, body.on-visit) .shell { min-height: 0; }
+:is(body.on-notice, body.on-visit) .center { padding-bottom: 0; }
 /* Uygulama kabuğunda alt bilgi: ana ekran, aydınlatma ve panel ekranlarında; iş sohbetinde gizli */
 .center > .site-foot { display: none; }
-body.on-home .center > .site-foot, body.on-notice .center > .site-foot, body.panel-only .center > .site-foot { display: flex; }
+body.on-home .center > .site-foot, body.on-notice .center > .site-foot, body.on-visit .center > .site-foot, body.panel-only .center > .site-foot { display: flex; }
 @media (max-width: 640px) {
   .legal-top { flex-wrap: wrap; gap: 8px; }
   .legal-nav { gap: 12px; }

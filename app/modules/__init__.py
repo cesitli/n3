@@ -58,6 +58,9 @@ class Module:
     tools: tuple[str, ...] = ()    # sahibi oldugu araclar (Sozlesmeler 8)
     migrations: tuple[str, ...] = ()
     public: PublicBlocks | None = None   # kayit sayfasinda urettigi bloklar
+    call: str = ""                 # sayfanin basindaki dugme ("Randevu al"); bos: dugmesi yok
+    item_call: str = ""            # sunulan kalemin yanindaki dugme; bos: `call`
+    serves: Callable[[dict], set[str]] | None = None   # sayfada bu modulle istenebilen kalemlerin adlari (kalem dugmesi)
     interactive: bool = True       # musteriye bir sey yaptiran blok mu
     last: bool = False             # sayfada yapilabileceklerin sonunda dursun (mesaj)
     status: Status = "stable"
