@@ -3820,6 +3820,18 @@ async def directory_page(il: str, ilce: str, tur: str):
 tail_router = APIRouter()
 
 
+@tail_router.get("/turkiye/{tur}", include_in_schema=False)
+async def country_hub(tur: str):
+    """Turun ulke sayfasi: /turkiye/elektrik. Il belirtmeyen arama icin; 81 ilin giris sayfasina baglanir."""
+    t = next((x for x in directory.page_types() if directory.part(x.key) == tur), None) if len(tur) <= 60 else None
+    if t is None:
+        raise HTTPException(404)
+    return page("index.html", meta={"title": directory.country_title(t), "url": seo.base() + directory.country_path(t.key),
+                                    "description": seo._cut(f"{t.label}: Türkiye'nin 81 ilinde iş başlat; tür ve konum "
+                                                            "hazır gelir, işlemi sen seçersin.", seo.DESC_MAX)},
+                robots="index, follow", body=directory.render_country(t))
+
+
 @tail_router.get("/{il}/{tur}", include_in_schema=False)
 async def city_page(il: str, tur: str):
     """Il giris sayfasi: /samsun/elektrik. Uymayan adres genel 404'e duser (/v1/... JSON kalir)."""

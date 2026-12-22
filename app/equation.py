@@ -224,7 +224,9 @@ def render(d: dict) -> str:
         out.append("<h2>Kim</h2>" + chips(e(x["label"]) for x in d["actors"]))
     out.append("<h2>Ne</h2>")
     for top in d["types"]:
-        out.append(f"<h3>{e(top['label'])}</h3>" + chips(e(k["label"]) for k in top["kids"] or [top]))
+        # tur adi turun ulke sayfasina baglanir (/turkiye/elektrik): il belirtmeyen arama icin
+        out.append(f"<h3>{e(top['label'])}</h3>" + chips(
+            f"<a href=\"{e(directory.country_path(k['key']))}\">{e(k['label'])}</a>" for k in top["kids"] or [top]))
     out.append("<h2>İşlem = Sonuç</h2>" + chips(
         e(x["label"]) + (f" = {e(x['result'])}" if x["result"] else "") for x in d["journeys"]))
     out.append("<h2>Nerede</h2>" + chips(
