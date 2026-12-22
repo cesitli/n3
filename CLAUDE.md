@@ -17,6 +17,14 @@ Teknik
 - LLM tek soyutlama katmanından; ilk sağlayıcı DeepSeek; her çağrı llm_calls'a yazılır.
 - Şema: db/migrations/001_core.sql. Test: db/tests/002_smoke_test.sql (PG18.7 + pgvector üzerinde 8/8 geçti).
 - API testleri: `pytest tests` (uçtan uca test için N3_TEST_ADMIN_URL gerekir, bkz. README).
+- Hepsi, GitHub'daki kontrolle aynı (veritabanını kendisi kurar, yaklaşık 2 dakika): `scripts/kontrol.sh`.
+
+Değişiklik eskisini bozmasın
+- Ekrana dokunmadan önce docs/Onayli-Ekranlar.md oku. Oradaki satırlar proje sahibinin onayladığı ve çalışması gereken özelliklerdir.
+- Eklemek serbest. Bir satırı kaldırmak ya da değiştirmek yalnız proje sahibinin açık onayıyla; liste ve denemesi aynı PR'da güncellenir.
+- Proje sahibi bir ekranı ya da davranışı onaylayınca aynı PR'da listeye satır ve `@onayli("kimlik")` denemesi ekle. Deneme "var ve çalışıyor" diye bakar; birebir metin, tam sayı, piksel aramaz, tür ya da işlem adı yazmaz.
+- Ekran değişikliğinde `scripts/kontrol.sh tests/ekran` koş. Aydınlatma metnini okumamış ilk ziyaretçiyi ve telefonu da dene.
+- PR açıklamasında "Kaldırılan:" satırı olur (yoksa "yok"). GitHub'daki kontroller geçmeden birleştirme; düşen denemeyi silerek geçirme.
 
 Sıradaki iş (Dilim 1)
 misafir oturumu → sohbet mesajı → niyet çıkarımı → dinamik kart → rehberden esnaf seç → magic link → teklif → karşılaştırma kartı.

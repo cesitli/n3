@@ -1,0 +1,139 @@
+"""Ana ekran ve giris sayfalari (docs/Onayli-Ekranlar.md)."""
+import re
+from uuid import uuid4
+
+import psycopg
+from playwright.async_api import expect
+
+from app import actions, catalog, directory, equation
+from tests.ekran import isler
+from tests.onayli import onayli
+
+
+async def _ana(e, path="/"):
+    await e.guest()
+    p = await e.open(path)
+    await expect(p.locator("#eq .eq-row").first).to_be_visible()
+    return p
+
+
+def _satir(p, ad: str):
+    return p.locator("#eq .eq-row").filter(has=p.locator(".eq-k", has_text=re.compile(f"^{ad}$", re.I)))
+
+
+@onayli("ana-denklem")
+async def test_denklemin_butun_satirlari_bos_ekranda_acik(sayfa):
+    p = await _ana(sayfa)
+    for ad in ("Kim", "Rol", "Ne", "İşlem", "Sonuç"):
+        await expect(_satir(p, ad).locator(".eq-v .chip").first).to_be_visible()
+    with psycopg.connect(isler.ADMIN) as c:
+        aktorler = [r[0] for r in c.execute("""SELECT attributes ->> 'label' FROM core.nodes WHERE owner_id IS NULL AND kind = 'actor_type'
+                     AND status = 'active' AND coalesce(jsonb_array_length(attributes -> 'parents'), 0) = 0""")]
+        assert any(r[0] == "ai" for r in c.execute("SELECT name FROM core.nodes WHERE owner_id IS NULL AND kind = 'actor_type' AND status = 'active'"))
+    for ad in aktorler:
+        await expect(_satir(p, "Kim").get_by_text(ad, exact=True)).to_be_visible()
+
+
+@onayli("ana-dokunarak", "is-pencere")
+async def test_is_dokunarak_kurulur_ve_pencerede_baslar(sayfa):
+    p = await _ana(sayfa)
+    # turu ve islemi sozlukten: alt turu ve kendi cumlesi olan ilk tur
+    ust, alt, islem = next((catalog.get(t.parents[0]), t, k) for t in directory.page_types()
+                           if t.parents and not catalog.get(t.parents[0]).parents for k in directory.sentences(t))
+    git = p.locator("#eq .eq-go")
+    await expect(git).to_be_disabled()
+    await _satir(p, "Ne").get_by_role("button", name=ust.label, exact=True).click()
+    await _satir(p, "Ne").get_by_role("button", name=alt.label, exact=True).click()
+    await _satir(p, "İşlem").get_by_role("button", name=actions.get(islem).label, exact=True).click()
+    assert alt.label.lower()[:4] in (await p.input_value("#ask-input")).lower()
+    await git.click()
+    pencere = p.locator(".flow-box")
+    await expect(pencere).to_be_visible()
+    await expect(pencere.locator(".flow-steps")).to_contain_text(re.compile(r"Aşama \d"))
+    await expect(p.frame_locator(".flow-box iframe").locator("form.card").first).to_be_visible()
+    await expect(p.locator("#home-say .bubble").first).to_be_attached()      # sohbet arkada durur
+
+
+@onayli("ana-rol")
+async def test_rol_satirinda_gruplar_ve_meslekler(sayfa):
+    p = await _ana(sayfa)
+    rol = _satir(p, "Rol")
+    await rol.get_by_role("button", name=re.compile("Rol seç")).click()
+    with psycopg.connect(isler.ADMIN) as c:
+        grup, yaygin = c.execute("""SELECT attributes ->> 'group_label', attributes ->> 'label' FROM core.nodes
+                                     WHERE owner_id IS NULL AND kind = 'role_template' AND status = 'active' LIMIT 1""").fetchone()
+        sektor, meslek = c.execute("""SELECT s.attributes ->> 'label', o.attributes ->> 'label' FROM core.nodes o
+                                       JOIN core.nodes s ON s.kind = 'sector' AND s.owner_id IS NULL AND o.attributes -> 'parents' ? s.name
+                                      WHERE o.owner_id IS NULL AND o.kind = 'occupation' AND o.status = 'active' AND o.visibility = 'public' LIMIT 1""").fetchone()
+    for ust, ad in ((grup, yaygin), (sektor, meslek)):
+        await rol.get_by_role("button", name=ust, exact=True).click()
+        await expect(rol.get_by_role("button", name=ad, exact=True)).to_be_visible()
+        await rol.get_by_role("button", name="Geri", exact=True).click()
+        await rol.get_by_role("button", name=re.compile("Rol seç")).click()
+    await rol.get_by_role("button", name=grup, exact=True).click()
+    await rol.get_by_role("button", name=yaygin, exact=True).click()
+    await expect(rol.locator(".chip.on")).to_have_text(yaygin)
+
+
+@onayli("ana-ipucu")
+async def test_yazarken_ipucu_gelir_dokununca_secilir(sayfa):
+    p = await _ana(sayfa)
+    cumle = next(x for a in actions.current().ordered() for x in a.examples if {"type", "journey"} <= set(equation.guess(x)))
+    await p.fill("#ask-input", cumle)
+    for ad in ("İşlem", "Ne"):
+        ipucu = _satir(p, ad).locator(".chip.ai")
+        await expect(ipucu).to_be_visible()
+        await ipucu.click()
+        await expect(_satir(p, ad).locator(".chip.on")).to_be_visible()
+
+
+@onayli("ana-tanitim-yok", "ana-butun-turler")
+async def test_tanitim_metni_yok_butun_turler_gorunur(sayfa):
+    p = await _ana(sayfa)
+    assert "nasıl çalışır" not in (await p.locator("body").inner_text()).lower()
+    ozet = p.locator("#home details", has=p.locator("a[href='/samsun']")).locator("summary")
+    await expect(ozet).to_be_visible()
+    await ozet.click()
+    await expect(p.locator("#home details a[href='/samsun']")).to_be_visible()
+    from app.places.tr import IL
+    adresler = set(await p.locator("#home details a").evaluate_all("l => l.map((a) => a.getAttribute('href'))"))
+    assert {"/" + directory.part(c) for c in IL.values()} <= adresler
+    assert {directory.country_path(t.key) for t in directory.page_types() if t.parents and not catalog.get(t.parents[0]).parents} <= adresler
+
+
+@onayli("giris-ilk-ziyaret")
+async def test_giris_sayfasi_ilk_ziyarette_gorunur_ve_isi_baslatir(sayfa):
+    p = await sayfa.open(directory.path("Samsun", "İlkadım", isler.rehber_turu().key))
+    await expect(p.locator("#ssr h1")).to_be_in_viewport()
+    baslat = p.locator("#ssr [data-start]").first
+    await expect(baslat).to_be_visible()
+    await baslat.click()
+    await p.check("#notice-ok")
+    await p.click("#notice-go")
+    await expect(p.frame_locator(".flow-box iframe").locator("form.card").first).to_be_visible()
+
+
+@onayli("giris-kabuk")
+async def test_giris_sayfasi_uygulamanin_icinde(sayfa):
+    t = isler.rehber_turu()
+    for yol, konum in ((directory.path("Samsun", "İlkadım", t.key), True), (directory.country_path(t.key), False)):
+        p = await _ana(sayfa, yol)
+        yer = await p.evaluate("""() => { const y = (s) => document.querySelector(s).getBoundingClientRect();
+          return { kutu: y('#ask-form').top, eq: y('#eq').bottom, sayfa: y('#ssr').top, ic: document.querySelector('#home').contains(document.querySelector('#ssr')) }; }""")
+        assert yer["ic"] and yer["kutu"] < yer["eq"] <= yer["sayfa"], f"{yol}: sayfa uygulamanin ustune tasiyor {yer}"
+        await expect(p.locator("#ask-form")).to_be_in_viewport()
+        await expect(_satir(p, "Ne").locator(".chip.on")).to_have_text(t.label)
+        await _satir(p, "İşlem").locator(".chip").first.click()
+        assert ("İlkadım" in await p.input_value("#ask-input")) == konum
+
+
+@onayli("giris-isletmeler")
+async def test_giris_sayfasinda_rehberdeki_isletme(sayfa):
+    n = uuid4().int % 10 ** 7
+    ad, tel = f"Deneme Usta {n}", f"+90555{n:07d}"
+    isler.isletme_ekle("Sinop", "Gerze", ad, tel, "Liman Cad. 12")
+    p = await _ana(sayfa, directory.path("Sinop", "Gerze", isler.rehber_turu().key))
+    k = p.locator("#ssr li", has_text=ad).first
+    await expect(k).to_be_visible()
+    await expect(k.locator("a[href='tel:" + tel + "']")).to_be_visible()
+    await expect(k).to_contain_text("Liman Cad. 12")

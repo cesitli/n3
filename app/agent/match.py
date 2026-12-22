@@ -31,7 +31,7 @@ log = logging.getLogger("n3.match")
 
 TERMS_VERSION = "g4"  # g2: eklenen resimler de gorunur (093); g3: arama motorlarinda da; g4: onaylanan ilan metni de. Fiyat hep gorunurdu ("isaretli bilgiler"); adi sonradan acikca yazildi, kapsam degismedi
 VISIBLE_DAYS = 14
-MAX_FIELDS = 12    # turun alanlari + yer + tutar (kart en cok 4 tur ve bir ayrinti kartidir)
+MAX_FIELDS = 24    # turun ve ustlerinin alanlari + yalniz ilanda sorulanlar + yer + tutar: verilen cevap ilandan dusmez
 OPEN_PHASES = ("pick_providers", "awaiting_quotes")
 _CLOSED = ("closed", "failed", "expired", "cancelled")
 

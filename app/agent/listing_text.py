@@ -57,7 +57,7 @@ _PLAIN = tuple(fold(w) for w in TEXT.plain)
 # ---------------------------------------------------------------------------
 def facts(r: dict) -> list[dict]:
     """Metnin dayanabilecegi bilgiler: yalniz yayinda zaten gorunecek olanlar. Tutar metne girmez (yaninda yazar)."""
-    from app.agent.match import _area, _title
+    from app.agent.match import MAX_FIELDS, _area, _title
 
     c = r["constraints"] or {}
     m = c.get("matrix") or {}
@@ -72,7 +72,7 @@ def facts(r: dict) -> list[dict]:
         if not a.get("shared") or a.get("id") == money or a.get("type") in ("location", "range") or a["id"] in (TITLE, PLACE):
             continue
         out.append({"id": a["id"], "soru": str(a["label"])[:80], "cevap": redact(str(a["value"]))[:200]})
-    return out[:16]
+    return out[:MAX_FIELDS + 3]      # ilanda gorunen her bilgi + konu, islem, yer
 
 
 def _sig(fs: list[dict]) -> str:
