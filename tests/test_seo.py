@@ -157,6 +157,13 @@ async def test_directory_unknown_is_404(cl):
 def test_search_policy_comes_from_catalog():
     from app import catalog, directory
     assert catalog.search_policy("muhtar") == "never" and catalog.search_policy("kuafor") == "default"
+    # adi ozel nitelikli konuya isaret eden tur, tanimda acikca acilmadikca kapali kalir
+    catalog._extra["psikolog_t"] = catalog.Type(key="psikolog_t", label="Psikolog", tier="shared")
+    try:
+        assert catalog.search_policy("psikolog_t") == "never"
+    finally:
+        catalog._extra.pop("psikolog_t")
+    assert catalog.search_policy("spor") == "default"   # "sağlıklı yaşam": tanimda acikca default
     keys = {t.key for t in directory.page_types()}
     assert "elektrik" in keys and "konut" in keys and not keys & {"kamu_sivil", "muhtar", "meclis_uyesi"}
 

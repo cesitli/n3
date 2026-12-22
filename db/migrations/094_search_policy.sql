@@ -5,7 +5,8 @@
 -- sayfası türün ve konumun hazır geldiği, işi tek dokunuşla başlatan sayfadır. Sistemde kayıt olması gerekmez.
 -- Hangi türün aramaya açılacağı koda yazılmaz, sözlükteki tür kaydındadır:
 --
---   type.search        isteğe bağlı: default | consent | never; yoksa üst türden, hiçbirinde yoksa default
+--   type.search        isteğe bağlı: default | consent | never; yoksa üst türden. Hiçbirinde yoksa ve adı sağlık,
+--                      siyasi görev ya da dernek gibi özel nitelikli bir konuya işaret ediyorsa never, değilse default
 --                      never: giriş sayfası da açılmaz (kamu görevi ve sivil toplum: özel nitelikli veri)
 --   journey.start       isteğe bağlı: işi başlatan cümle, "{tur}" yer tutucusuyla ("{tur} arıyorum, ...")
 --   journey.start_label isteğe bağlı: düğmenin adı ("Teklif topla")

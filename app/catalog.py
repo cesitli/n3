@@ -371,10 +371,17 @@ def get(key: str | None) -> Type | None:
 
 
 def search_policy(key: str | None) -> str:
-    """Turun arama politikasi: kendisinde yoksa en yakin ustunden; hicbirinde yoksa default."""
-    for k in path(key):
+    """Turun arama politikasi: kendisinde yoksa en yakin ustunden. Hicbirinde yoksa ve turun ya da ustlerinin
+    adi ozel nitelikli bir konuya isaret ediyorsa (saglik, siyasi gorev, dernek; split.sensitive_category) never:
+    yonetici sonradan "Psikolog" gibi bir tur eklerse acikca default demeden aramaya acilmaz. Gerisi default."""
+    from app.agent.split import sensitive_category  # dongusel ice aktarmayi onler
+
+    ks = path(key)
+    for k in ks:
         if (t := get(k)) is not None and t.search:
             return t.search
+    if any((t := get(k)) is not None and sensitive_category(t.label) for k in ks):
+        return "never"
     return "default"
 
 
