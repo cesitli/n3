@@ -689,10 +689,14 @@ async def test_published_listing_has_path_url_and_preview(client):
     assert own["own_intent_id"] == sid
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://test") as bot:
         # Onizleme botu: oturum yok, sayfa sunucuda baslik ve ozetle gelir
+        # aramaya acik yeni kayit (13.13 v1.25): kimlikli adres okunur adrese kalici yonlenir
         r = await bot.get(f"/is/{lid}")
+        assert r.status_code == 301 and r.headers["location"].startswith("/is/arabami-satmak-istiyorum-")
+        path = r.headers["location"]
+        r = await bot.get(path)
         assert r.status_code == 200
-        assert '<meta property="og:title" content="Arabamı satmak istiyorum">' in r.text
-        assert f'<meta property="og:url" content="https://test/is/{lid}">' in r.text
+        assert '<meta property="og:title" content="Arabamı satmak istiyorum – İlan' in r.text
+        assert f'<meta property="og:url" content="https://test{path}">' in r.text
         pub = (await bot.get(f"/v1/listings/{lid}")).json()["listing"]
         assert pub["own_intent_id"] is None and "owner_id" not in pub and "+90" not in str(pub)
         # sahibin is sayfasi (niyet kimligi) ve bilinmeyen kimlik: genel sayfa, ozel bilgi yok
