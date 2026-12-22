@@ -90,6 +90,14 @@ def sentences(t: catalog.Type) -> dict[str, str]:
     return out
 
 
+def said(text: str) -> tuple[str, catalog.Type] | None:
+    """Metinde platformun kendi cumlesi (dugme, giris sayfasi, ana ekran ornegi) geciyorsa islemi ve turu bellidir:
+    "elektrikçi için teklif almak istiyorum" -> (get_service, elektrik). En uzun cumle kazanir."""
+    t = f" {fold(text)} "
+    hits = [(len(s), k, x) for x in page_types() for k, s in ((k, fold(v)) for k, v in sentences(x).items()) if f" {s} " in t]
+    return max(hits, key=lambda h: h[0])[1:] if hits else None
+
+
 def starts(t: catalog.Type, city: str, district: str | None) -> list[dict]:
     """Isi baslatan dugmeler: turun cumleleri (sentences), konum basta. Dugme adi yolun tanimindan."""
     # Virgulsuz tek cumle: cok isli mesaj gibi bolunmez (split.py); ek uyumu gerekmesin diye "bolgesinde"

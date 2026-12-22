@@ -43,7 +43,12 @@ def _hits(stem: str, text: str, toks: list[str]) -> bool:
 
 
 def trade_for(text: str, route: str | None = None) -> Trade | None:
-    """Talep metninden is turu. En uzun/en cok kok eslesmesi kazanir; esitlikte tablodaki sira."""
+    """Talep metninden is turu. Platformun kendi cumlesiyse turu bellidir; degilse en uzun/en cok kok eslesmesi
+    kazanir, esitlikte tablodaki sira."""
+    from app import directory   # dongusel ice aktarmayi onler
+
+    if (own := directory.said(text)) and route in (None, own[0]) and own[1].cats and own[1] in current().trades:
+        return own[1]
     t = fold(text)
     toks = t.split()
     best, best_score = None, 0

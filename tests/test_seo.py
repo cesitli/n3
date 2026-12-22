@@ -287,3 +287,10 @@ async def test_country_type_page_links_all_cities(cl):
     home = await cl.get("/")
     assert 'href="/turkiye/elektrik"' in home.text
 
+
+def test_title_skips_other_and_repeated_type():
+    b = {"type_label": "Nail art", "place": {"city": "Samsun", "district": "İlkadım"}, "offerings": [{"name": "Kalıcı oje"}]}
+    assert seo.title({"title": "nail art", "business": b}) == "Nail art – İlkadım/Samsun"
+    other = {**b, "type_label": "Diğer", "offerings": [{"name": "Dijital ajans"}]}
+    assert seo.title({"title": "Çeşitli Ajans", "business": other}) == "Çeşitli Ajans – Dijital ajans, İlkadım/Samsun"
+    assert seo.title({"title": "ilkadım berber", "business": {**b, "type_label": "Berber"}}).startswith("İlkadım berber –")

@@ -19,6 +19,9 @@ davranışı onaylayınca aynı PR'da buraya bir satır ve denemesi eklenir.
 - `ana-tanitim-yok`: Ana ekranda "nasıl çalışır" gibi klasik tanıtım metni yoktur. (PR 170)
 - `ana-butun-turler`: "Bütün türler, işlemler ve iller" bölümü görünür; tür sayfalarına ve 81 ile bağlanır. (PR 173, 174)
 
+- `ana-oneri`: Süren işe uyan yayındaki sayfa ve ilanlar yazma kutusunun altında önerilir, kampanyası olan işaretlidir. (PR 127)
+- `ana-gezinme`: "faturalarım", "işlerim" gibi kısa istekler iş açmaz, ilgili ekrana götürür. (PR 79, 118)
+
 ## Giriş sayfaları (il, ilçe, tür)
 
 - `giris-ilk-ziyaret`: Aramadan ilk kez gelen kişi sayfayı görür; düğmeye dokununca aydınlatma metni sorulur ve iş başlar. (PR 167, 181)
@@ -29,6 +32,11 @@ davranışı onaylayınca aynı PR'da buraya bir satır ve denemesi eklenir.
 
 - `is-pencere`: Ana ekrandan başlayan iş açılır pencerede ilerler, sohbet arkada kalır, aşamalar görünür. (PR 150, 154)
 - `is-bastan-yayina`: Bir cümleden yayın adımına kadar bütün kartlar dokunarak ilerler ve ilan yayınlanır. (PR 136)
+
+- `teklif-usta`: Teklif istenen kişi hesap açmadan, bağlantısından teklif verir ve aynı yerde yazışır. (PR 2, 86)
+- `teklif-secim`: Teklif gelince vekil gerekçesiyle tek öneri getirir; seçince iş iki tarafın onaylayacağı adımlarla sürer. (PR 78, 82)
+- `plan-oylama`: Plan bağlantısını alan kişi kayıt olmadan katılır ve seçenek oylar; sonucu sahibi kesinleştirir. (PR 71, 72)
+- `is-sonuclandi`: Kapanan iş sonucuyla salt okunur açılır, benzeri başlatılabilir. (PR 116)
 
 ## Yayın adımı
 
@@ -49,6 +57,14 @@ davranışı onaylayınca aynı PR'da buraya bir satır ve denemesi eklenir.
 
 - `sayfa-musteri`: Müşteri sayfayı onay istenmeden görür; düğmeler ilgili forma götürür, kalemden gelince kalem seçilidir. (PR 151)
 - `sayfa-sahibi`: Sahibi sayfasını müşterinin gördüğü gibi görür, "Sayfanı yönet" bağlantısı vardır. (PR 151)
+
+- `sayfa-kurulum`: Sayfa kurulumu adım adım ilerler; adını yazıp "İleri" demek tek dokunuşta yeter. (PR 38, 131)
+
+## İşletme araçları ve yönetim
+
+- `arac-ekranlari`: Stok, iş emirleri, paketler, gelir-gider, kampanyalar, izinler, müşteri defteri, belgeler, Kredim, öne çıkar ve Panelim açılır, girilen kaydı gösterir. (PR 41-43, 60-62, 109, 120, 123, 124, 128)
+- `arac-listesi`: Üyenin sol kenarında verisi olan araçları listelenir. (PR 115)
+- `yonetim-ekranlari`: Yönetim, ayarlar ve şablonlar ekranları yetkili kişiye açılır. (PR 40, 133, 145)
 
 ## Bütün site
 

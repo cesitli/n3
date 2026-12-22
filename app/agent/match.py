@@ -161,6 +161,8 @@ def _blocked(r: dict) -> str | None:
     c = r["constraints"] or {}
     if c.get("sensitive_flag") or r["role_sensitive"]:
         return "Bu iş özel nitelikli bilgi içerdiği için herkese görünür yapılamaz. Rehberinden seçtiğin kişilere sorabilirsin."
+    if r["phase"] == "fulfil":
+        return "Bu işte biriyle devam ediyorsun; yeniden yayınlamak için önce ondan vazgeç."
     if r["phase"] not in OPEN_PHASES:
         return "Önce özeti onayla; sonra görünür yapabilirsin."
     return None
