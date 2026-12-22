@@ -1518,8 +1518,10 @@
       } }));
     // İşlem fiilleri (Hizmet almak, Fatura kesmek ...) ana ekranda gösterilmez: iş tek cümleyle anlatılır,
     // işlemi model bulur. Yalnız örnek cümleler (işletmeye kendi hızlı işleri) kalır.
+    // Genel örnek satırı gösterilmez: boş ekranda denklemin kendisi seçenekleri gösterir (proje sahibi istedi).
+    // İşletmesi olana kendi hızlı işleri kalır.
     $("starters").replaceChildren(...[
-      examples.length ? el("div", { class: "examples" + (own ? "" : " generic"), role: "group", "aria-label": "Örnekler" },
+      own && examples.length ? el("div", { class: "examples" + (own ? "" : " generic"), role: "group", "aria-label": "Örnekler" },
         [el("span", { class: "ex-h", text: own ? "Hızlı işler" : "Örnek" }), ...examples]) : null,
     ].filter(Boolean));
   }
@@ -1542,7 +1544,8 @@
       if (inp.value.trim() && !built) return;
       const p = hint.place;
       const where = p ? (p.district ? `${p.city} ${p.district}` : p.city) + " bölgesinde " : "";
-      inp.value = where + j.tpl.replace("{tur}", lower(t.label));
+      // sözlükten seçilen, henüz kullanıcının olmayan rol cümlenin başına yazılır: rolü model önerir, kişi onaylar
+      inp.value = (pick.role ? `Rolüm: ${pick.role}. ` : "") + where + j.tpl.replace("{tur}", lower(t.label));
       built = true;
     }
     function chip(label, on, ai, fn) {
@@ -1562,11 +1565,24 @@
       const jAll = rows.journeys.filter((x) => x.label);
       const jOk = hint.journeys && hint.journeys.length && tKey === (hint.type && hint.type.key)
         ? jAll.filter((x) => hint.journeys.includes(x.key)) : jAll;
-      const me = roleFilter === "personal" || roleFilter === ALL ? "Kişisel" : roleName(roleFilter);
       // Bütün aktörler: kişi, işletme, yarı kurum, kurum ve yapay zekâ vekili aynı denklemle iş yapar. Seçili olan
       // bu ekrandaki kişi; yapay zekâ vekili sahibi adına (A2A, vekil) çalışır, burada yalnız gösterilir.
       const who = rows.actors || [];
       const res = jOf(jKey) && jOf(jKey).result;
+      // Rol: kullanıcının kendi rolleri (seçince iş o rolde açılır) ve sözlükteki meslekler (sektör > meslek kolu)
+      const rolRow = row("Rol", []);
+      const rolV = rolRow.querySelector(".eq-v");
+      const mine = [...roleNames.entries()];
+      const paintRoles = () => rolV.replaceChildren(
+        ...mine.map(([k, label]) => chip(label, !pick.role && (roleFilter === k || (roleFilter === ALL && k === "personal")), false,
+          () => { pick.role = null; setRole(k); paint(); })),
+        ...(pick.role ? [chip(pick.role, true, false, () => { pick.role = null; paint(); })] : []),
+        ...((rows.roles || []).length ? [chip(pick.role ? "Değiştir" : "+ Rol seç", false, false, () => rolV.replaceChildren(
+          ...rows.roles.map((sec) => chip(sec.label, false, false, () => rolV.replaceChildren(
+            ...sec.kids.map((o) => chip(o.label, false, false, () => { pick.role = o.label; paint(); compose(); })),
+            chip("Geri", false, false, paintRoles)))),
+          chip("Vazgeç", false, false, paintRoles)))] : []));
+      paintRoles();
       const setType = (k) => { pick.type = k; paint(); compose(); };
       const neRow = row("Ne", []);
       const neV = neRow.querySelector(".eq-v");
@@ -1580,7 +1596,7 @@
       box.replaceChildren(
         row("Kim", who.map((a, i) => el("span", { class: "chip eq-c" + (i === 0 ? " on" : " off"), text: a.label }))),
         op("×"),
-        row("Rol", [el("span", { class: "chip eq-c on", text: me })]),
+        rolRow,
         op("×"),
         neRow,
         op("×"),
@@ -1595,7 +1611,12 @@
         // İşi kişi başlatır: kutuda cümle varsa o gider; yoksa dokunarak kurulan tür ve işlem cümleye çevrilir
         el("button", { type: "button", class: "btn primary eq-go", text: "Bu işi başlat",
           disabled: !($("ask-input").value.trim() || (pick.type && pick.journey)),
-          onclick: () => { if (!$("ask-input").value.trim()) compose(); if ($("ask-input").value.trim()) ask(); } }),
+          onclick: () => {
+            const inp = $("ask-input");
+            if (!inp.value.trim()) compose();
+            else if (pick.role && !built && !inp.value.startsWith("Rolüm: ")) inp.value = `Rolüm: ${pick.role}. ` + inp.value;
+            if (inp.value.trim()) ask();
+          } }),
       );
       box.hidden = false;
     }

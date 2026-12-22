@@ -33,6 +33,25 @@ async def _actors(conn: AsyncConnection) -> list[dict]:
     return [dict(r) for r in await cur.fetchall()]
 
 
+async def _roles(conn: AsyncConnection) -> list[dict]:
+    """Rol satirinin secenekleri: resmi meslek sozlugu (027), sektor ve altinda meslek kollari. Kodda rol
+    listesi yoktur; yeni bir sozluk (oda, MYK ...) ayni kind'larla eklenince satir kendiliginden genisler."""
+    cur = await conn.execute(
+        """SELECT kind, name AS key, attributes ->> 'label' AS label, attributes -> 'parents' AS parents
+             FROM core.nodes WHERE owner_id IS NULL AND kind IN ('sector', 'occupation') AND status = 'active'
+                              AND visibility = 'public'
+            ORDER BY attributes ->> 'code', name""")
+    rows_ = await cur.fetchall()
+    tops = [{"key": r["key"], "label": r["label"], "kids": []} for r in rows_ if r["kind"] == "sector"]
+    by = {t["key"]: t for t in tops}
+    for r in rows_:
+        if r["kind"] == "occupation":
+            for p in r["parents"] or []:
+                if p in by:
+                    by[p]["kids"].append({"key": r["key"], "label": r["label"]})
+    return [t for t in tops if t["kids"]]
+
+
 async def _outcomes(conn: AsyncConnection) -> dict[str, dict]:
     cur = await conn.execute(
         """SELECT name AS key, attributes ->> 'label' AS label, attributes ->> 'state' AS state,
@@ -84,10 +103,10 @@ async def rows(conn: AsyncConnection | None, *, cache: bool = True) -> dict:
     hit = _cache.get("rows")
     if hit and time.monotonic() - hit[0] < _TTL:
         return hit[1]
-    actors_, outs = [], {}
+    actors_, outs, roles_ = [], {}, []
     if conn is not None:
-        actors_, outs = await _actors(conn), await _outcomes(conn)
-    d = {"actors": actors_, "journeys": journeys(outs), "types": type_tree()}
+        actors_, outs, roles_ = await _actors(conn), await _outcomes(conn), await _roles(conn)
+    d = {"actors": actors_, "journeys": journeys(outs), "types": type_tree(), "roles": roles_}
     if cache and conn is not None:
         _cache["rows"] = (time.monotonic(), d)
     return d

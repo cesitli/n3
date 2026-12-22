@@ -762,3 +762,13 @@ async def test_llms_live_from_dictionaries(client):
     assert full.status_code == 200 and len(full.text.split()) > 20000
     assert "Kerestecilik" in mes and "Kereste imalatı" in mes
     llms._cache.clear()
+
+
+async def test_equation_roles_from_occupation_dictionary(client):
+    """Rol satirinin secenekleri resmi meslek sozlugunden: sektor ve altinda meslek kollari (kodda liste yok)."""
+    from app import equation
+    equation._cache.clear()
+    d = (await client.get("/v1/equation")).json()
+    kids = {k["label"] for s in d["roles"] for k in s["kids"]}
+    assert len(d["roles"]) >= 10 and "Kerestecilik" in kids
+    equation._cache.clear()
