@@ -244,6 +244,8 @@ Bir işin soruları kodda ya da tohumda yazmaz; kullanımla oluşur (`core.templ
 4. **Öğrenme.** İşi sonuca ulaştıran ve en çok yanıtlanan soru öne geçer. En az 5 kişinin gördüğü ve %20'den azının yanıtladığı soru düşer; katalog alanıysa özetten önceki ayrıntı kartında da sorulmaz.
 5. **Uydurma denetimi.** Soru biçimi izin listesindendir (seçim, sayı, aralık, tarih, kişi sayısı, metin). Kişisel bilgi ve özel nitelikli konu soran soru karttan çıkarılır, kayda girmez. Tutar ve hukuk soruları ile riski `normal` olmayan işlemlerin soruları kanıtla açılmaz, yönetici onayı bekler. Sözcükler `db/seed/question_guard.json` dosyasındadır.
 
+6. **Yönetim** (080, `/yonetim/sablonlar`, katalog yetkisi). Yönetici soruları ve kaç kişinin yanıtladığını görür; kimin yanıtladığını ve cevapları görmez. Modelin önerisi onaylanana kadar "Model önerdi, doğrulanmadı" yazar. *Onay* soruyu herkese açar, öğrenme sürer. *Düzenleme* ve *ekleme* soruyu yöneticinin yapar: kayıttaki hâliyle sorulur, öne geçer, kullanımla değişmez. *Kapatma* soruyu şablondan, katalogdan ve modelin kartından çıkarır; aynı soru yeniden açılmaz. Yöneticinin sorusu da 5. maddedeki kişisel bilgi denetiminden geçer. İşlemin kendi sorusu buradan değişmez. Her karar denetim izine yazılır; migration ve tohumların yeniden çalışması kararı değiştirmez.
+
 ## 7. Örnek akış: "BMW'mi satmak istiyorum"
 
 Kullanıcı cümlesi: *"BMW'mi satmak istiyorum."* Model: niyet türü `sell_asset`, nesne `vehicle`, marka `BMW` (ön dolduruldu).

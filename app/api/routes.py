@@ -35,6 +35,7 @@ from app.admin import psp as admin_psp
 from app.credit import transfer as credit_transfer
 from app.admin import packages as admin_packages
 from app.admin import settings as admin_settings
+from app.admin import templates as admin_templates
 from app import documents
 from app import legal
 from app import packages as pkgs
@@ -2848,6 +2849,8 @@ async def admin_overview(me: Me) -> dict:
             out = await admin.overview(conn)
             out.update(await results.admin_section(conn, out["roles"]))   # 056: celiskiler, kampanyalar, huni
             out["settings_waiting"] = await admin_settings.waiting(conn)   # 069: onayimi bekleyen fiyat/politika/odeme ayari
+            if "catalog" in out["roles"]:
+                out["templates_waiting"] = await admin_templates.waiting(conn)   # 080: yalniz yoneticinin acabilecegi sorular
             return out
     except FlowError as e:
         raise _flow_error(e) from e
@@ -2926,6 +2929,59 @@ async def admin_signal(key: Annotated[str, Path(pattern=r"^[a-z][a-z0-9_]{1,39}$
     try:
         async with owner_tx(me.owner_id) as conn:
             return await admin.signal_decide(conn, key, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+# --- Yonetim: sablonlar (080) --------------------------------------------------
+@router.get("/v1/admin/templates")
+async def admin_templates_view(me: Me, show: admin_templates.Show = "all", q: Annotated[str | None, Query(max_length=60)] = None,
+                               offset: Annotated[int, Query(ge=0, le=10_000)] = 0) -> dict:
+    """Tur x islem sablonlari (catalog): sayilar, karar bekleyenler once."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await admin_templates.overview(conn, show, q, offset)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.get("/v1/admin/templates/questions")
+async def admin_template_questions(me: Me, action: Annotated[str, Query(pattern=r"^[a-z][a-z0-9_]{1,39}$")],
+                                   type_key: Annotated[str | None, Query(pattern=r"^[a-z][a-z0-9_]{1,39}$")] = None) -> dict:
+    """Bir sablonun sorulari ve kac kisinin yanitladigi."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await admin_templates.questions(conn, type_key, action)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.get("/v1/admin/templates/types")
+async def admin_template_types(me: Me, q: Annotated[str, Query(min_length=2, max_length=60)]) -> dict:
+    """Yeni soru icin tur arama."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await admin_templates.types(conn, q)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/admin/templates")
+async def admin_template_add(body: admin_templates.AddIn, me: Me) -> dict:
+    """Sablona soru ekle: hemen herkese acilir."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await admin_templates.add(conn, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/admin/templates/{question_id}")
+async def admin_template_change(question_id: UUID, body: admin_templates.ChangeIn, me: Me) -> dict:
+    """Soruyu onayla, duzenle ya da kapat."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await admin_templates.change(conn, question_id, body)
     except FlowError as e:
         raise _flow_error(e) from e
 

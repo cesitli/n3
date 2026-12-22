@@ -320,7 +320,7 @@ async def _learned(conn: AsyncConnection, kind: str | None, c: dict) -> dict:
     items = await templates.load(conn, kind, c.get("type"))
     qs = templates.for_model(items, c, kind, known)
     t = catalog_type(c.get("type"))
-    ids = {q["id"] for q in qs} | templates.rare(items)
+    ids = {q["id"] for q in qs} | templates.skip(items)
     return {"known": [k for k in known if k["id"] not in ids],
             "template": {"islem": kind, **({"tur": t.label} if t else {}), "sorular": qs} if qs else None}
 
@@ -597,7 +597,8 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
         draft = templates.guard(draft, kind, c.get("type"))
     if draft is not None:
         draft = listing_card.fit(_local_place(draft, kind, _stated_place(c, remembered)), kind, c.get("type"))
-        draft = templates.canon(draft, items)
+        draft = templates.drop(templates.canon(draft, items), items, kind)
+    if draft is not None:
         if turn.out.kind == "unclear" and kind not in routes():
             draft = _decisive(draft)
         if not allow_confirm:   # "Düzelt": her sey, cumleden alinan cevaplar da yeniden sorulur
@@ -611,7 +612,7 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
     details = None if c.get("details_asked") or not allow_confirm else listing_card.details_draft(
         kind, c.get("type"), [a for a in answers if a["id"] not in redo],
         {**facts, **{a["id"]: a.get("raw") for a in answers if a["id"] in redo}},
-        set(c.get("asked") or []) - redo, templates.rare(items))
+        set(c.get("asked") or []) - redo, templates.skip(items))
     # Model yokken sozlukteki sorular (or. plan: Kimlerle? Saat kacta?) bitmeden, yolu belli iste de en az bir soru
     # karti gosterilmeden ozete gecilmez
     asked = set(c.get("asked") or [])
