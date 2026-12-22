@@ -15,6 +15,9 @@ class Settings(BaseSettings):
 
     hmac_key: str = Field(default="", description="Telefon HMAC anahtari")
     public_base_url: str = "http://127.0.0.1:8000"
+    # IndexNow (Bing, Yandex): yeni ve degisen aramaya acik sayfayi bildirir. Bos: kapali. 8-128 harf/rakam/tire;
+    # anahtar dosyasi /<anahtar>.txt adresinde sunulur (app/indexnow.py).
+    indexnow_key: str = ""
     cookie_secure: bool = True
     session_cookie: str = "n3_oturum"
 

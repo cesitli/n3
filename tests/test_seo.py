@@ -17,8 +17,10 @@ BIZ = {"kind": "offer_booking", "search": True, "title": "Selin Kuaför", "type"
 
 @pytest.fixture
 async def cl():
+    from app.db import pool
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://test") as c:
         yield c
+    await pool.close_pool()   # ana sayfa denklemi veritabanina bakar: havuz bu testin dongusunde kalmasin
 
 
 def test_slug_and_short_id():
@@ -178,8 +180,10 @@ def test_starts_come_from_type_routes_and_journeys():
 
 
 def test_llms_txt_lists_entry_pages():
+    from app import equation
     from app.web import llms_txt
-    t = llms_txt()
+    t = llms_txt({"actors": [{"key": "kisi", "label": "Kişi"}], "journeys": equation.journeys(), "types": []})
+    assert "Kim × Rol × Ne × İşlem = Sonuç" in t and "- Hizmet almak" in t
     assert "/<il>/<ilçe>/<iş-türü>" in t and "/<il>/elektrik" in t and "meclis" not in t.lower()
 
 
@@ -193,8 +197,64 @@ def test_title_skips_other_and_repeated_type():
 
 
 async def test_home_has_intro_title_and_site_data(cl):
+    """Ana sayfa N3 denkleminden: baslik islemlerden, duz HTML hali sozluk satirlari; elle yazilmis tanitim yok."""
+    from app import equation
     r = await cl.get("/")
-    assert "<title>Usta, hizmet ve ilan için teklif topla · Çeşitli İlanlar</title>" in r.text
-    assert 'class="home-intro"' in r.text and '"@type": "WebSite"' in r.text and '"@type": "Organization"' in r.text
+    assert f"<title>{equation.title()} · Çeşitli İlanlar</title>" in r.text and "Teklif topla" in equation.title()
+    assert 'class="eq-ssr"' in r.text and "Kim × Rol × Ne × İşlem = Sonuç" in r.text and 'href="/samsun"' in r.text
+    assert "nasıl çalışır" not in r.text.lower() and 'class="home-intro"' not in r.text
+    assert '"@type": "WebSite"' in r.text and '"@type": "Organization"' in r.text
     other = await cl.get("/panelim")
-    assert 'class="home-intro"' not in other.text and '"@type": "WebSite"' not in other.text
+    assert 'class="eq-ssr"' not in other.text and '"@type": "WebSite"' not in other.text
+
+
+def test_equation_rows_come_from_dictionaries():
+    from app import equation
+    js = {x["key"]: x for x in equation.journeys({"quote_selected": {"label": "Gelen bir teklifi seçtim", "state": "closed",
+                                                                       "on_platform": True}})}
+    assert js["get_service"]["result"] == "Gelen bir teklifi seçtim" and js["get_service"]["start"] == "Teklif topla"
+    assert "offer_booking" in js and "order" not in js          # yalniz sohbetten baslayan islemler
+    tops = {x["key"]: x for x in equation.type_tree()}
+    assert "ev_hizmetleri" in tops and "elektrik" in {k["key"] for k in tops["ev_hizmetleri"]["kids"]}
+    assert "kamu_sivil" not in tops
+
+
+def test_live_guess_is_a_hint_without_model():
+    from app import equation
+    g = equation.guess("Kombim su akıtıyor İlkadım Samsun")
+    assert g["type"]["key"] == "isitma" and g["place"] == {"city": "Samsun", "district": "İlkadım"}
+    assert "get_service" in g["journeys"]
+    assert equation.guess("Arabamı satmak istiyorum")["journey"]["key"] == "sell_asset"
+    assert equation.guess("a") == {}
+
+
+def test_examples_are_shuffled_and_from_dictionaries():
+    import random
+
+    from app import equation
+    a, b = equation.examples(rng=random.Random(1)), equation.examples(rng=random.Random(2))
+    assert len(a) == 4 and a != b and all(x[0].isupper() for x in a + b)
+    assert not any("/" in x for x in a + b)
+
+
+def test_indexnow_sends_only_site_urls_with_a_key(monkeypatch):
+    from app import indexnow
+    from app.config import get_settings
+    monkeypatch.setenv("N3_INDEXNOW_KEY", "")
+    get_settings.cache_clear()
+    assert indexnow.payload(["https://cesitliilanlar.com/is/x"]) is None           # anahtar yok: kapali
+    monkeypatch.setenv("N3_INDEXNOW_KEY", "abc12345")
+    monkeypatch.setenv("N3_PUBLIC_BASE_URL", "https://cesitliilanlar.com")
+    get_settings.cache_clear()
+    try:
+        body = indexnow.payload(["https://cesitliilanlar.com/is/x", "https://baska.example/y"])
+        assert body == {"host": "cesitliilanlar.com", "key": "abc12345",
+                        "keyLocation": "https://cesitliilanlar.com/abc12345.txt", "urlList": ["https://cesitliilanlar.com/is/x"]}
+    finally:
+        get_settings.cache_clear()
+
+
+async def test_city_hub_links_entry_pages_and_is_not_indexed(cl):
+    r = await cl.get("/samsun")
+    assert r.status_code == 200 and 'href="/samsun/elektrik"' in r.text and "noindex, follow" in r.text
+    assert (await cl.get("/yokboyle")).status_code == 404 and (await cl.get("/v1/yok")).status_code == 404

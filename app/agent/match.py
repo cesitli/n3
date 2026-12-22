@@ -269,6 +269,9 @@ async def set_visibility(conn: AsyncConnection, owner_id: UUID, intent_id: UUID,
             await conn.execute("UPDATE core.nodes SET status = 'archived' WHERE id = %s AND owner_id = %s",
                                (cur_listing["id"], owner_id))
             await _event(conn, owner_id, intent_id, "visibility_off", {"listing_id": str(cur_listing["id"])})
+            if cur_listing["search_terms"]:   # aramadan cekildi: arama motoru adresi yeniden okur (301/404)
+                from app import indexnow
+                indexnow.notify([share_url(cur_listing["id"])])
         return {"on": False}
 
     why = _blocked(r)
@@ -304,6 +307,7 @@ async def set_visibility(conn: AsyncConnection, owner_id: UUID, intent_id: UUID,
         await conn.execute("UPDATE core.intents SET constraints = %s WHERE id = %s", (Jsonb(c), intent_id))
     await _event(conn, owner_id, intent_id, "visibility_on", {"listing_id": str(lid), "until": until.isoformat(),
                                                              "fields": [f["label"] for f in pv["fields"]]})
+    _ping(lid, pv["title"], attrs)
     return {"on": True, "until": until.isoformat()}
 
 
@@ -322,10 +326,18 @@ async def refresh_listing(conn: AsyncConnection, owner_id: UUID, intent_id: UUID
     keep = {"search_terms": cur_listing["search_terms"]} if cur_listing["search_terms"] else {}
     await conn.execute("UPDATE core.nodes SET name = %s, attributes = %s WHERE id = %s AND owner_id = %s",
                        (pv["title"], Jsonb({**attrs, **keep, "expires_at": cur_listing["expires_at"]}), cur_listing["id"], owner_id))
+    _ping(cur_listing["id"], pv["title"], {**attrs, **keep})
     await _event(conn, owner_id, intent_id, "listing_edited", {"listing_id": str(cur_listing["id"]),
                                                               "fields": [f["label"] for f in pv["fields"]],
                                                               "photos": len(pv.get("photos") or [])})
     return True
+
+
+def _ping(lid, name: str, attrs: dict) -> None:
+    """Aramaya acik kayit yayinlandi ya da degisti: IndexNow (yalniz adres gider)."""
+    if seo.indexable(attrs):
+        from app import indexnow
+        indexnow.notify([seo.url_for(lid, name, attrs)])
 
 
 async def archive_for_intent(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> None:

@@ -46,6 +46,7 @@ async def client(monkeypatch):
     from app.main import app
     ratelimit.reset()
     llm.set_provider(None)
+    await pool.close_pool()   # onceki bir testin (baska adres ya da dongu) havuzu kullanilmasin
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://test") as cl:
         yield cl
     await pool.close_pool()

@@ -1506,12 +1506,16 @@
      modüllerinin hızlı işleri). Örneğe dokununca doğrudan gönderilir. */
   let homeStarts = null, ownStarters = null;
   function paintStarters(list) {
-    if (list) ownStarters = list;
+    if (list) ownStarters = list.length ? list : null;   // boş liste: işletme yok, örnekler gelir
     const s = homeStarts || {};
     // işletmesi olana kendi modüllerinin eylemleri gelir; misafire ve kişiye aynı örnekler (başlık "Örnek")
     const own = !!ownStarters && !!s.examples && JSON.stringify(ownStarters) !== JSON.stringify(s.examples);
+    // Genel örneğe dokununca cümle kutuya yazılır ve denklemi belirir (gönderilmez); işletmenin hızlı işi doğrudan gider
     const examples = (ownStarters || s.examples || []).map((t) =>
-      el("button", { type: "button", class: "chip", text: t, onclick: () => { $("ask-input").value = t; ask(); } }));
+      el("button", { type: "button", class: "chip", text: t, onclick: () => {
+        $("ask-input").value = t;
+        if (own) ask(); else { Eq.typed(); $("ask-input").focus(); }
+      } }));
     // İşlem fiilleri (Hizmet almak, Fatura kesmek ...) ana ekranda gösterilmez: iş tek cümleyle anlatılır,
     // işlemi model bulur. Yalnız örnek cümleler (işletmeye kendi hızlı işleri) kalır.
     $("starters").replaceChildren(...[
@@ -1519,6 +1523,93 @@
         [el("span", { class: "ex-h", text: own ? "Hızlı işler" : "Örnek" }), ...examples]) : null,
     ].filter(Boolean));
   }
+  /* N3 denklemi (equation.py): Kim × Rol × Ne × İşlem = Sonuç. Boş ekranda gizli; kişi yazınca ya da örneğe dokununca
+     belirir. Yazarken gelen tür ve işlem modelsiz bir ipucudur (kesikli çizgi): dokununca kişinin seçimi olur. Yalnız
+     dokunarak kurulursa cümle kutuya işlemin kendi cümlesiyle yazılır; işi her zaman kişi "Hallet" ile başlatır ve
+     türü/işlemi yine model önerir, çekirdek karar verir. Satırlar sözlükten gelir; sektör ve işlem burada yazılmaz. */
+  const Eq = (() => {
+    let rows = null, hint = {}, pick = {}, timer = 0, seq = 0, built = false;
+    const load = async () => rows || (rows = await api("GET", "/v1/equation").catch(() => null));
+    const lower = (t) => (t ? t[0].replace("I", "ı").replace("İ", "i").toLowerCase() + t.slice(1) : t);
+    const types = () => (rows ? rows.types.flatMap((x) => (x.kids.length ? x.kids : [x])) : []);
+    const typeOf = (k) => types().find((x) => x.key === k) || (rows ? rows.types.find((x) => x.key === k) : null);
+    const jOf = (k) => (rows ? rows.journeys.find((x) => x.key === k) : null);
+    function compose() {
+      // yalnız dokunarak kurulan iş: işlemin cümlesi + tür + konum (kutu boşsa ya da önceki birleşik cümleyse)
+      const j = jOf(pick.journey), t = typeOf(pick.type);
+      if (!j || !t || !j.tpl) return;
+      const inp = $("ask-input");
+      if (inp.value.trim() && !built) return;
+      const p = hint.place;
+      const where = p ? (p.district ? `${p.city} ${p.district}` : p.city) + " bölgesinde " : "";
+      inp.value = where + j.tpl.replace("{tur}", lower(t.label));
+      built = true;
+    }
+    function chip(label, on, ai, fn) {
+      return el("button", { type: "button", class: "chip eq-c" + (on ? " on" : "") + (ai ? " ai" : ""),
+        "aria-pressed": String(!!on), text: label, onclick: fn });
+    }
+    function row(k, kids) {
+      return el("div", { class: "eq-row" }, [el("span", { class: "eq-k", text: k }), el("div", { class: "eq-v" }, kids)]);
+    }
+    const op = (t) => el("div", { class: "eq-op", "aria-hidden": "true", text: t });
+    function paint() {
+      const box = $("eq");
+      if (!rows) { box.hidden = true; return; }
+      const tKey = pick.type || (hint.type && hint.type.key);
+      const jKey = pick.journey || (hint.journey && hint.journey.key);
+      const t = typeOf(tKey);
+      const jAll = rows.journeys.filter((x) => x.label);
+      const jOk = hint.journeys && hint.journeys.length && tKey === (hint.type && hint.type.key)
+        ? jAll.filter((x) => hint.journeys.includes(x.key)) : jAll;
+      const me = roleFilter === "personal" || roleFilter === ALL ? "Kişisel" : roleName(roleFilter);
+      const who = (rows.actors || []).filter((a) => a.key !== "ai");
+      const res = jOf(jKey) && jOf(jKey).result;
+      const setType = (k) => { pick.type = k; paint(); compose(); };
+      const neRow = row("Ne", []);
+      const neV = neRow.querySelector(".eq-v");
+      if (t) neV.replaceChildren(chip(t.label, !!pick.type, !pick.type, () => setType(t.key)),
+        chip("Değiştir", false, false, () => { pick.type = null; hint.type = null; paint(); }));
+      else neV.replaceChildren(...rows.types.map((x) => chip(x.label, false, false, () => {
+        // üst türe dokununca alt türleri açılır
+        if (x.kids.length) neV.replaceChildren(...x.kids.map((k) => chip(k.label, false, false, () => setType(k.key))));
+        else setType(x.key);
+      })));
+      box.replaceChildren(
+        row("Kim", who.map((a, i) => el("span", { class: "chip eq-c" + (i === 0 ? " on" : " off"), text: a.label }))),
+        op("×"),
+        row("Rol", [el("span", { class: "chip eq-c on", text: me })]),
+        op("×"),
+        neRow,
+        op("×"),
+        row("İşlem", jOk.map((x) => chip(x.label, pick.journey === x.key, !pick.journey && jKey === x.key,
+          () => { pick.journey = x.key; paint(); compose(); }))),
+        op("="),
+        row("Sonuç", [res ? el("span", { class: "eq-res", text: res }) : el("span", { class: "muted small", text: "İşlemi seçince görünür" })]),
+        el("p", { class: "eq-note small muted" }, [el("span", { class: "eq-dash", "aria-hidden": "true" }),
+          el("span", { text: " önerdiğim; dokununca senin seçimin olur. İşi sen başlatırsın." })]),
+      );
+      box.hidden = false;
+    }
+    async function typed() {
+      const text = $("ask-input").value.trim();
+      clearTimeout(timer);
+      if (!text) { hint = {}; if (!pick.type && !pick.journey) $("eq").hidden = true; else paint(); return; }
+      built = false;
+      timer = setTimeout(async () => {
+        const n = ++seq;
+        await load();
+        const g = await api("GET", "/v1/equation/guess?text=" + encodeURIComponent(text)).catch(() => ({}));
+        if (n !== seq) return;
+        hint = g || {};
+        paint();
+      }, 350);
+    }
+    function reset() { hint = {}; pick = {}; built = false; $("eq").hidden = true; }
+    return { typed, reset, load };
+  })();
+  $("ask-input").addEventListener("input", () => Eq.typed());
+
   /* Giriş sayfası (/samsun/ilkadim/elektrik): tür, konum ve işlem sunucunun cümlesinde hazır gelir. Düğmeye
      dokunmak kullanıcının kendi isteğidir: cümle sohbete gider, iş başlar. Adresten metin okunmaz. */
   let pendingStart = null;   // aydınlatma metni henüz okunmadıysa: okununca bu cümleyle iş başlar
@@ -1538,8 +1629,10 @@
   });
   function takeStarts(r) {
     if (!r || !r.starts) return;
-    const same = JSON.stringify(r.starts) === JSON.stringify(homeStarts);
-    homeStarts = r.starts;
+    // örnekler her açılışta karışık gelir; sayfa açıkken yenilenen listede ekran oynamasın diye ilk gelen kalır
+    const next = homeStarts ? { ...r.starts, examples: homeStarts.examples } : r.starts;
+    const same = JSON.stringify(next) === JSON.stringify(homeStarts);
+    homeStarts = next;
     if (!same) paintStarters();
   }
 
@@ -1611,6 +1704,7 @@
         ...(roleChosen && roleFilter !== ALL ? { role: roleFilter } : {}), ...(turns ? { talk: turns } : {}),
         ...(Flow.from ? { parent: Flow.from } : {}) });
       $("ask-input").value = "";
+      Eq.reset();
       if (r.intent_id || r.multi) mood("mutlu", 1800); else mood();
       if (!r.intent_id && !r.multi && !r.resume) { box.dataset.chat = "1"; box.dataset.turns = String(turns + 1); }
       else { box.dataset.chat = "1"; box.dataset.turns = "0"; }   // iş doğdu: sonraki mesaj yeni bir konudur

@@ -1477,6 +1477,9 @@ async def save(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, setup: Se
                      {"listing_id": str(lid), "services": len(setup.services)})
         out.update({"published": True, "url": seo.url_for(lid, setup.business_name, attrs), "listing_id": str(lid),
                     "form_locked": not is_open})
+        if seo.indexable(attrs) or was:   # aramaya acik sayfa yayinda ya da degisti / aramadan cekildi (IndexNow)
+            from app import indexnow
+            indexnow.notify([out["url"]])
         if setup.business_type != OTHER_TYPE:
             await use_type(conn, setup.business_type)   # farkli isletmeler kullandikca ortak listeye gecer
             if not r["role_sensitive"]:
@@ -1919,6 +1922,8 @@ async def set_search(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, on:
             c["booking"] = {**c["booking"], "search": on}
             await conn.execute("UPDATE core.intents SET constraints = %s WHERE id = %s", (Jsonb(c), intent_id))
         await _event(conn, owner_id, intent_id, "search_consent", {"on": on})
+        from app import indexnow
+        indexnow.notify([seo.url_for(live["id"], attrs.get("title"), attrs)])
     return {"search": on, "url": seo.url_for(live["id"], attrs.get("title"), attrs)}
 
 

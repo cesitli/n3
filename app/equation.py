@@ -1,0 +1,181 @@
+"""N3 denklemi ekranda (Anayasa 1; proje ilkesi): Kim x Rol x Ne x Islem = Sonuc.
+
+Ana ekran, giris sayfalari, arama motoru metni ve /llms.txt ayni kaynaktan kurulur; elle yazilmis tanitim yoktur.
+Satirlar sozluktendir: aktor turleri (actor_type), katalog turleri (type), islemler (actions) ve islemlerin
+olumlu sonuclari (outcome). Yeni bir tur, islem ya da aktor turu eklenince ekran kendiliginden genisler.
+
+Canli tahmin (guess): kullanici yazarken model cagrilmaz; kural tabanli ipucu (islem kokleri, tur kokleri, il/ilce)
+yalniz oneridir ve kaydedilmez. Isin turunu ve islemini model onerir, cekirdek karar verir (chat_turn).
+"""
+from __future__ import annotations
+
+import random
+import time
+
+from psycopg import AsyncConnection
+
+from app import actions, catalog
+from app.places import areas as tr_areas
+from app.places.tr import IL
+
+_TTL = 300
+_cache: dict[str, tuple[float, dict]] = {}
+_NEGATIVE = ("cancelled",)
+
+
+async def _actors(conn: AsyncConnection) -> list[dict]:
+    """Ust aktor turleri (Kisi, Isletme, Yari kurum, Kurum, Yapay zeka vekili)."""
+    cur = await conn.execute(
+        """SELECT name AS key, attributes ->> 'label' AS label FROM core.nodes
+            WHERE owner_id IS NULL AND kind = 'actor_type' AND status = 'active'
+              AND coalesce(jsonb_array_length(attributes -> 'parents'), 0) = 0
+            ORDER BY coalesce((attributes ->> 'order')::int, 99), name""")
+    return [dict(r) for r in await cur.fetchall()]
+
+
+async def _outcomes(conn: AsyncConnection) -> dict[str, dict]:
+    cur = await conn.execute(
+        """SELECT name AS key, attributes ->> 'label' AS label, attributes ->> 'state' AS state,
+                  coalesce((attributes ->> 'on_platform')::boolean, false) AS on_platform
+             FROM core.nodes WHERE owner_id IS NULL AND kind = 'outcome' AND status = 'active'""")
+    return {r["key"]: dict(r) for r in await cur.fetchall()}
+
+
+def _result(a: actions.Action, outs: dict[str, dict]) -> str | None:
+    """Islemin ilk olumlu, platformda gerceklesen sonucu ("Gelen bir teklifi seçtim", "Plan yapıldı")."""
+    for k in a.outcomes or ():
+        o = outs.get(k)
+        if o and o["state"] not in _NEGATIVE and o["on_platform"]:
+            return o["label"]
+    return None
+
+
+def journeys(outs: dict[str, dict] | None = None) -> list[dict]:
+    """Sohbetten baslayan islemler ve sonuclari (sozluk sirasiyla). Dugme adi yolun tanimindan (journey.start_label)."""
+    js = catalog.current().journeys
+    out = []
+    for a in actions.current().ordered():
+        if "chat" not in a.entry or not a.flow:
+            continue
+        j = js.get(a.key)
+        out.append({"key": a.key, "label": a.label, "start": j.start_label if j and j.start else None,
+                    "tpl": j.start if j and j.start else None,
+                    "result": _result(a, outs or {}), "counterpart": a.counterpart})
+    return out
+
+
+def type_tree() -> list[dict]:
+    """Ust turler ve alt turleri (giris sayfasi olanlar)."""
+    from app import directory
+
+    page = {t.key: t for t in directory.page_types()}
+    tops = [t for t in page.values() if not t.parents]
+    return [{"key": t.key, "label": t.label,
+             "kids": [{"key": k.key, "label": k.label} for k in page.values() if t.key in k.parents]} for t in tops]
+
+
+async def rows(conn: AsyncConnection | None, *, cache: bool = True) -> dict:
+    """Denklemin satirlari (5 dk onbellek). Veritabani yoksa aktor ve sonuc satirlari bos kalir (onbellege girmez)."""
+    hit = _cache.get("rows")
+    if hit and time.monotonic() - hit[0] < _TTL:
+        return hit[1]
+    actors_, outs = [], {}
+    if conn is not None:
+        actors_, outs = await _actors(conn), await _outcomes(conn)
+    d = {"actors": actors_, "journeys": journeys(outs), "types": type_tree()}
+    if cache and conn is not None:
+        _cache["rows"] = (time.monotonic(), d)
+    return d
+
+
+def guess(text: str) -> dict:
+    """Yazilan cumleden canli ipucu (model yok, kayit yok): islem, tur, il/ilce. Tur bulunup islem bulunamazsa
+    turun gecerli islemleri secenek olarak doner."""
+    from app.places.search import resolve_place
+    from app.places.trades import trade_for
+
+    t = (text or "").strip()[:300]
+    if len(t) < 3:
+        return {}
+    g = actions.guess(t)
+    j = g[0] if g else None
+    tr = trade_for(t, j)
+    out: dict = {}
+    if j and (a := actions.get(j)) is not None and "chat" in a.entry:
+        out["journey"] = {"key": j, "label": a.label}
+    if tr is not None and catalog.search_policy(tr.key) != "never":
+        out["type"] = {"key": tr.key, "label": tr.label}
+        out["journeys"] = [x["key"] for x in journeys() if x["key"] in tr.routes]
+    known = [{"city": c, "district": d, "n": 1} for c in tr_areas.cities() for d in tr_areas.districts(c)]
+    if known and (p := resolve_place(t, known)):
+        out["place"] = {"city": p["city"], **({"district": p["district"]} if p.get("district") else {})}
+    return out
+
+
+def examples(limit: int = 4, rng: random.Random | None = None) -> list[str]:
+    """Ana ekran ornekleri, her acilista karisik: islemlerin kendi ornek cumleleri ve sozlukten kurulan cumleler
+    (tur x islem: "Kiralık konut arıyorum", "Kuaför randevusu almak istiyorum"). Once farkli islemlerden birer tane."""
+    from app import directory
+
+    r = rng or random.Random()
+    js = catalog.current().journeys
+    by: dict[str, list[str]] = {}
+    for a in actions.current().ordered():
+        if a.route:
+            by.setdefault(a.key, []).extend(a.examples)
+    for t in directory.page_types():
+        if not t.parents or "/" in t.label:   # "Spor / pilates" gibi ikili adlar cumlede okunmaz
+            continue
+        item = bool(t.fields)   # alim, satim, kiralama yalniz kendi kalemi tanimli turde (konut, otomobil; emlakci degil)
+        for k in t.routes:
+            j = js.get(k)
+            if j is None or not j.start or (k in ("buy", "rent", "sell_asset") and not item) or (k == "booking" and not any(
+                    (x := catalog.get(p)) and x.offerings for p in catalog.path(t.key))):
+                continue
+            text = j.start.format(tur=directory._lower(t.label))
+            by.setdefault(k, []).append(("İ" if text[0] == "i" else text[0].upper()) + text[1:])
+    keys = [k for k, v in by.items() if v]
+    r.shuffle(keys)
+    out = [r.choice(by[k]) for k in keys[:limit]]
+    rest = [x for k in keys for x in by[k] if x not in out]
+    r.shuffle(rest)
+    return (out + rest)[:limit]
+
+
+def title() -> str:
+    """Ana sayfa basligi islemlerden: "Teklif topla, randevu al, sat, kirala – tek yerden"."""
+    acts = [x["start"] for x in journeys() if x["start"]]
+    return (", ".join(acts[:5]) + " – tek yerden") if acts else "Çeşitli İlanlar"
+
+
+def description(d: dict) -> str:
+    from app import seo
+
+    who = ", ".join(x["label"].lower() for x in d["actors"][:4] if x["key"] != "ai") or "kişi ve işletmeler"
+    acts = ", ".join(x["label"].lower() for x in d["journeys"])
+    return seo._cut(f"{who[:1].upper() + who[1:]} aynı ekrandan iş başlatır: {acts}. Ne istediğini seç ya da bir cümle "
+                    "yaz; model önerir, sen seçersin, iş bir sonuçla kapanır.", seo.DESC_MAX)
+
+
+def render(d: dict) -> str:
+    """Denklemin duz HTML hali (ana sayfa; arama motorlari ve yardimci teknolojiler icin). Turler illere,
+    iller giris sayfalarina baglanir: tarayici ana sayfadan butun agaci bulur."""
+    from html import escape as e
+
+    from app import directory
+
+    def chips(items):
+        return "<ul class=\"eq-chips\">" + "".join(f"<li>{x}</li>" for x in items) + "</ul>"
+
+    out = ["<details class=\"eq-ssr\"><summary>Kim × Rol × Ne × İşlem = Sonuç</summary>"]
+    if d["actors"]:
+        out.append("<h2>Kim</h2>" + chips(e(x["label"]) for x in d["actors"]))
+    out.append("<h2>Ne</h2>")
+    for top in d["types"]:
+        out.append(f"<h3>{e(top['label'])}</h3>" + chips(e(k["label"]) for k in top["kids"] or [top]))
+    out.append("<h2>İşlem = Sonuç</h2>" + chips(
+        e(x["label"]) + (f" = {e(x['result'])}" if x["result"] else "") for x in d["journeys"]))
+    out.append("<h2>Nerede</h2>" + chips(
+        f"<a href=\"/{directory.part(c)}\">{e(c)}</a>" for c in sorted(IL.values(), key=lambda c: c.replace("İ", "I"))))
+    out.append("</details>")
+    return "".join(out)

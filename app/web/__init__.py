@@ -5,12 +5,13 @@ kart icerigi her zaman metin olarak (textContent) basilir, HTML olarak degil (An
 """
 from __future__ import annotations
 
+import asyncio
 import html
 import json
 import re
 from pathlib import Path
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from fastapi import Path as PathParam
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
@@ -185,22 +186,19 @@ def wants_html(accept: str | None) -> bool:
     return "text/html" in a and "application/json" not in a
 
 
-HOME_META = {
-    "title": "Usta, hizmet ve ilan için teklif topla",
-    "description": "Ne halletmek istediğini bir cümleyle yaz; usta, işletme, alıcı ya da satıcıdan teklifleri senin için "
-                   "toplayalım. İşletmeler randevu, sipariş ve teklif sayfasını dakikalar içinde kurar.",
-}
-# Ana sayfanin arama motoru ve ilk ziyaretci icin kisa tanitimi (sabit metin; model yazmaz)
-HOME_INTRO = """<section class="home-intro" aria-labelledby="hi-h">
-  <h2 id="hi-h">Çeşitli İlanlar nasıl çalışır?</h2>
-  <ol>
-    <li><b>Bir cümle yaz.</b> Kombi tamiri, ev boyası, nakliye, özel ders, araba ya da ev satışı: ne halletmek istiyorsan.</li>
-    <li><b>Birkaç kısa soruyu işaretle.</b> Yazmana gerek yok; seçeneklerden seçersin. Numaran ve kimliğin karşı tarafa sen onaylamadan gitmez.</li>
-    <li><b>Teklifleri karşılaştır.</b> Ustalar, işletmeler ya da alıcılar teklif verir; fiyatı sen seçersin.</li>
-  </ol>
-  <p>İşletmen varsa kendi sayfanı kur: müşterilerin online randevu alır, sipariş ya da teklif isteği bırakır.
-     Sayfan Google'da il ve ilçe adıyla bulunur.</p>
-</section>"""
+async def _equation() -> dict:
+    """Ana ekranin denklem satirlari (sozlukten); veritabani yoksa aktor ve sonuc satirlari bos."""
+    from app import equation
+    from app.db.pool import anon_tx
+
+    async def read() -> dict:
+        async with anon_tx() as conn:
+            return await equation.rows(conn)
+
+    try:   # ana sayfa veritabanini beklemez: 2 sn icinde gelmezse satirlar katalogdan (aktor ve sonuc bos)
+        return await asyncio.wait_for(read(), 2)
+    except Exception:   # noqa: BLE001
+        return await equation.rows(None, cache=False)
 
 
 def home_json_ld() -> str:
@@ -213,8 +211,13 @@ def home_json_ld() -> str:
 
 @router.get("/", include_in_schema=False)
 async def index() -> HTMLResponse:
-    return page("index.html", IN_WINDOW, meta={**HOME_META, "url": seo.base() + "/"}, robots="index, follow",
-                head=home_json_ld(), marks={"<!--home-intro-->": HOME_INTRO})
+    """Ana sayfa: baslik, aciklama ve duz HTML hali N3 denkleminden (equation.py); elle yazilmis tanitim yok."""
+    from app import equation
+
+    d = await _equation()
+    meta = {"title": equation.title(), "description": equation.description(d), "url": seo.base() + "/"}
+    return page("index.html", IN_WINDOW, meta=meta, robots="index, follow",
+                head=home_json_ld(), marks={"<!--home-intro-->": equation.render(d)})
 
 
 # Kurumsal ve yasal sayfalar (oturum gerekmez, dizine acik): odeme kuruluslarinin incelemesi bunlari gorur.
@@ -272,28 +275,36 @@ Sitemap: {base}/sitemap.xml
 """
 
 
-def llms_txt() -> str:
-    """Yapay zeka asistanlari icin site ozeti (llmstxt.org): ne yapilir, is nasil baslatilir, turler katalogdan."""
-    from app import catalog, directory
+def llms_txt(d: dict) -> str:
+    """Yapay zeka asistanlari icin site ozeti (llmstxt.org), N3 denkleminden (equation.py): kim, ne, hangi islem,
+    hangi sonuc; is nasil baslatilir. Elle yazilmis tanitim yoktur."""
+    from app import directory
 
     b = seo.base()
-    acts = [j.start_label for j in catalog.current().journeys.values() if j.start and j.start_label]
+    who = ", ".join(x["label"] for x in d["actors"]) or "Kişi, işletme, yarı kurum, kurum"
+    acts = "\n".join(f"- {x['label']}" + (f" = {x['result']}" if x["result"] else "")
+                      + (f" (karşı taraf: {x['counterpart']})" if x["counterpart"] else "") for x in d["journeys"])
     types = "\n".join(f"- {t.label}: {b}/<il>/{directory.part(t.key)}" for t in directory.page_types())
     return f"""# Çeşitli İlanlar
 
-> Türkçe, seçim öncelikli iş platformu: kullanıcı ne istediğini seçeneklerle anlatır, bölgesindeki işletmelerden ve
-> kişilerden teklif toplar, randevu alır, alır, satar, kiralar. Fiyatı model tahmin etmez; teklifler gerçek kişilerden gelir.
+> Her iş bir denklemdir: Kim × Rol × Ne × İşlem = Sonuç. {who} aynı ekrandan iş başlatır; işin türünü ve işlemini
+> model önerir, kişi seçer, iş bir sonuçla kapanır. Fiyatı model tahmin etmez; tutarlar yalnız taraflardan gelir.
+
+## İşlemler ve sonuçları
+
+{acts}
 
 ## Bir işi başlatmak
 
-Kullanıcıyı giriş sayfasına yönlendir: tür ve konum hazır gelir, işlemi ({", ".join(acts).lower()}) kullanıcı seçer.
-Bağlayıcı hiçbir adım kullanıcının kendi dokunuşu olmadan yapılmaz.
+Kullanıcıyı giriş sayfasına yönlendir: Ne (tür) ve Nerede (il/ilçe) hazır gelir, İşlem'i kullanıcı seçer ve işi kendi
+dokunuşuyla başlatır. Bağlayıcı hiçbir adım kullanıcının kendi dokunuşu olmadan yapılmaz.
 
 - İl: {b}/<il>/<iş-türü>  (ör. {b}/samsun/elektrik)
 - İlçe: {b}/<il>/<ilçe>/<iş-türü>  (ör. {b}/samsun/ilkadim/elektrik)
+- İlin bütün türleri: {b}/<il>  (ör. {b}/samsun)
 - Adres parçaları küçük harf, Türkçe karakterler sadeleşir (ç→c, ğ→g, ı→i, ö→o, ş→s, ü→u), boşluk ve alt çizgi tire olur.
 
-## İş türleri
+## Ne (iş türleri)
 
 {types}
 
@@ -307,12 +318,22 @@ Bağlayıcı hiçbir adım kullanıcının kendi dokunuşu olmadan yapılmaz.
 
 @router.get("/llms.txt", include_in_schema=False)
 async def llms() -> PlainTextResponse:
-    return PlainTextResponse(llms_txt(), headers={"Cache-Control": "public, max-age=3600"})
+    return PlainTextResponse(llms_txt(await _equation()), headers={"Cache-Control": "public, max-age=3600"})
 
 
 @router.get("/robots.txt", include_in_schema=False)
 async def robots_txt() -> PlainTextResponse:
     return PlainTextResponse(ROBOTS_TXT.format(base=seo.base()), headers={"Cache-Control": "public, max-age=3600"})
+
+
+@router.get("/{name}.txt", include_in_schema=False)
+async def indexnow_key(name: str) -> PlainTextResponse:
+    """IndexNow anahtar dosyasi: arama motoru bildirimin bu siteden geldigini dogrular (app/indexnow.py)."""
+    from app import indexnow
+
+    if (k := indexnow.key()) is None or name != k:
+        raise HTTPException(404)
+    return PlainTextResponse(k, headers={"Cache-Control": "public, max-age=86400"})
 
 
 @router.get("/musteriler", include_in_schema=False)
