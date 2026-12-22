@@ -132,3 +132,45 @@ async def test_member_uses_package_rights(client):  # noqa: F811
     assert (await cl.post(f"/v1/credit/lots/{lot['id']}/refund")).status_code == 200
     v = (await cl.get("/v1/credit")).json()
     assert v["available_kurus"] == 0 and v["rights"] == [] and v["payments"][0]["refunded"] == "470 TL"
+
+
+async def test_right_has_a_price_limit(client, ready):  # noqa: F811
+    """092: fiyati ture gore degisen kalemde hak sinirsiz verilmez; sinirin ustundeki ilanda ucret istenir."""
+    if not _q("SELECT to_regprocedure('core.fee_rights_list()') IS NOT NULL")[0][0]:
+        pytest.skip("092_right_limits.sql yuklu degil")
+    cl = client
+    cl.cookies.clear()
+    await _guest(cl)
+    iid, _ = await _sell(cl, {"state": "skipped"})
+    await _verify(cl)
+    member = cl.cookies.get("n3_oturum")
+    me = _q("SELECT owner_id FROM core.intents WHERE id = %s", iid)[0][0]
+    rule = {"kind": "by_key", "field": "type_key", "amounts": {"gayrimenkul": 10000}, "default_kurus": 1000}      # ev ilani: ust turunun tutari
+    _price("active", rule)
+    boss = await _person(cl, "Finans Bir")
+    ready.append(boss[1])
+    _q("SELECT core.admin_grant(%s, '{finance}')::text", boss[1])
+    _packages([{k: v for k, v in RICH.items() if k != "stock"}])
+    _as(cl, boss)
+    v = (await cl.get("/v1/admin/settings")).json()["packages"]
+    opt = next(r for r in v["rights"] if r["key"] == "listing_fee")
+    assert opt["varies"] and (opt["min_kurus"], opt["max_kurus"]) == (1000, 10000) and [t["kurus"] for t in opt["types"]] == [10000, 1000]
+    assert "fiyat sınırı yok" in v["items"][0]["warn"]
+    r = await cl.post(PATH, json={"packages": [RICH], "reason": "deneme"})
+    assert r.status_code == 422 and "fiyat sınırı yaz" in r.json()["detail"], r.text
+    r = await cl.post(PATH, json={"packages": [{**RICH, "rights": [{"price_key": "listing_fee", "count": 2, "max_kurus": 500}]}], "reason": "deneme"})
+    assert r.status_code == 422 and "hiçbir türü kapsamıyor" in r.json()["detail"], r.text
+    two = [{"price_key": "listing_fee", "count": 5, "max_kurus": 2500}, {"price_key": "listing_fee", "count": 1, "max_kurus": 10000}]
+    r = await cl.post(PATH, json={"packages": [{**RICH, "rights": two}], "reason": "iki sınır"})
+    assert r.status_code == 200, r.text
+
+    cl.cookies.clear()
+    cl.cookies.set("n3_oturum", member)
+    _packages([{**RICH, "rights": two[:1]}])
+    _pay(me, 50000)
+    f = (await _vis(cl, iid))["fee"]
+    assert f["state"] == "due" and f["amount_kurus"] == 10000 and "25 TL'ye kadar" in f["limit_note"] and "100 TL" in f["limit_note"]
+    rights = (await cl.get("/v1/credit")).json()["rights"]
+    assert rights[0]["text"] == "5 ilan yayını (ücreti 25 TL'ye kadar olanlar)"
+    _price("active", {**rule, "amounts": {"gayrimenkul": 2000}})
+    assert (await _vis(cl, iid))["fee"]["free_left"] == 5

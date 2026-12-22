@@ -2321,7 +2321,7 @@
       page = v.pages.find((p) => p.listing_id === pagePick.get()) || v.pages[0]; armed = false; paint(); }) : null;
     const names = { 1: "Bugün", 3: "3 gün", 7: "1 hafta", 14: "2 hafta", 30: "1 ay" };
     const dayK = () => (page.price ? page.price.day_kurus : 0);   // gün fiyatı kaydın türüne göre değişebilir
-    const freeOf = (d) => Math.min(d, v.free_days || 0);              // paket hakkından gelecek gün (091)
+    const freeOf = (d) => Math.min(d, page.free_days || 0);           // paket hakkından gelecek gün (091); kaydın türüne göre (092)
     const costOf = (d) => (d - freeOf(d)) * dayK();
     const fits = v.days.filter((d) => costOf(d) <= v.available_kurus && d <= 7);
     const days = chips(v.days.map((d) => ({ id: d, label: names[d] || d + " gün" })), false, fits.length ? fits[fits.length - 1] : 7, null, () => paint());
@@ -3398,7 +3398,7 @@
         const count = (label, value, placeholder) => input(label, { inputmode: "numeric", maxlength: 6, placeholder, value: value ? String(value) : "" });
         const more1 = (title, on, kids) => el("details", { class: "small", open: !!on }, [el("summary", { text: title }), el("div", { class: "agrid" }, kids)]);
         const add = (p, at) => {
-          const c = {}, has = Object.fromEntries((p.rights || []).map((x) => [x.price_key, x.count]));
+          const c = {};
           c.amount = input("Paket tutarı", { inputmode: "decimal", maxlength: 12, placeholder: "ör. 250", value: kurusText(p.amount_kurus) });
           c.bonus = input("Hediye kredi", { inputmode: "decimal", maxlength: 12, placeholder: "yok", value: p.bonus_kurus ? kurusText(p.bonus_kurus) : "" });
           c.open = chips([{ id: "1", label: "Açık" }, { id: "0", label: "Kapalı" }], false, p.open ? "1" : "0");
@@ -3408,7 +3408,27 @@
           c.intro = input("Kısa tanıtım", { maxlength: 120, placeholder: "Bu paket kimin için?", value: p.intro || "" });
           c.badge = input("Etiket", { maxlength: 24, placeholder: "ör. Kampanya", value: p.badge || "" });
           c.star = yes("Öne çıkar (Fiyatlar'da vurgulu durur, Kredim'de seçili gelir)", p.highlight, () => { if (c.star.get()) cards.forEach((o) => { if (o !== c) { o.star.set(false); o.show(); } }); });
-          c.rights = K.rights.map((x) => ({ ...x, node: count(x.unit, has[x.key], "yok") }));
+          // Haklar: kalem başına bir ya da birkaç satır (adet, fiyat sınırı). Sınır yalnız fiyatı türe göre değişen kalemde sorulur (092).
+          c.rights = K.rights.map((x) => {
+            const R = { ...x, lines: [], ask: K.limits && x.varies }, box = el("div", { class: "agrid" }), range = x.min_kurus ? (x.varies ? `Ücreti türe göre ${tlk(x.min_kurus)} ile ${tlk(x.max_kurus)} arasında.` : `Ücreti ${tlk(x.min_kurus)}.`) : "Fiyatı henüz açık değil.";
+            R.line = (n, max) => {
+              const L = { n: count(x.unit, n, "yok"), max: R.ask || max ? input(x.unit + " fiyat sınırı", { inputmode: "decimal", maxlength: 12, placeholder: "ör. " + (x.min_kurus ? kurusText(x.min_kurus) : "25"), value: max ? kurusText(max) : "" }) : null, info: el("span", { class: "muted small" }) };
+              L.node = el("div", { class: "agrid" }, [field(R.lines.length ? "Kaç tane daha" : "Kaç " + x.unit, L.n), L.max ? field("Tanesinin ücreti en çok kaç TL olabilir", L.max) : null, L.info].filter(Boolean));
+              R.lines.push(L); box.append(L.node); return L;
+            };
+            const had = (p.rights || []).filter((y) => y.price_key === x.key);
+            if (had.length) had.forEach((y) => R.line(y.count, y.max_kurus)); else R.line(null, null);
+            const plus = R.ask ? btn("Başka fiyat sınırıyla ekle", "chip", () => { R.line(null, null).n.focus(); if (R.lines.length >= 3) plus.hidden = true; }) : null;
+            R.node = el("div", { class: "afield" }, [el("b", { class: "small", text: x.unit[0].toLocaleUpperCase("tr") + x.unit.slice(1) }), el("span", { class: "muted small", text: range }), box, plus ? el("div", { class: "chips" }, [plus]) : null].filter(Boolean));
+            // Yazılan sınırın hangi türleri kapsadığı
+            R.paint = () => { for (const L of R.lines) {
+              const m = L.max && L.max.value.trim() ? kurusOf(L.max.value) : 0, inn = x.types.filter((t) => t.kurus <= m), out = x.types.filter((t) => t.kurus > m);
+              const names = (list) => list.slice(0, 6).map((t) => t.label.replace(" (alt türleriyle)", "")).join(", ") + (list.length > 6 ? ` ve ${list.length - 6} tür daha` : "");
+              L.info.textContent = !m || !x.types.length ? "" : !inn.length ? "Bu sınır hiçbir türü kapsamıyor." : `Kapsar: ${names(inn)}.` + (out.length ? ` Kapsamaz: ${names(out)}.` : "");
+            } };
+            return R;
+          });
+          c.lines = () => c.rights.flatMap((x) => x.lines.map((L) => ({ x, L, k: whole(L.n.value), max: L.max && L.max.value.trim() ? kurusOf(L.max.value) : null })).filter((y) => y.L.n.value.trim() && y.L.n.value.trim() !== "0"));
           c.rdays = count("Hakların geçerlilik günü", p.rights_days, "süresiz");
           c.from = day("Satış başlangıcı", p.from); c.until = day("Satışın son günü", p.until);
           c.who = chips([{ id: "", label: "Herkes" }, { id: "person", label: "Bireysel hesap" }, { id: "org", label: "İşletme ve kurum" }], false, (p.for || [""])[0]);
@@ -3421,7 +3441,8 @@
           // Önizleme: Fiyatlar sayfasındaki kartın aynısı; yazdıkça değişir
           c.show = () => {
             const n = kurusOf(c.amount.value) || 0, gift = c.bonus.value.trim() ? kurusOf(c.bonus.value) || 0 : 0, credit = (k) => tlk(k).replace(" TL", "");
-            const rights = c.rights.map((x) => [x, whole(x.node.value)]).filter(([, k]) => k > 0);
+            c.rights.forEach((x) => x.paint());
+            const rights = c.lines().filter((y) => y.k > 0);
             const title = c.title.value.trim(), tr = (iso) => iso.split("-").reverse().join(".");
             const terms = [{ person: "Yalnız bireysel hesaplar için", org: "Yalnız işletme ve kurum hesapları için" }[c.who.get()], c.first.get() ? "Yalnız ilk kredi yüklemesinde" : null,
               whole(c.limit.value) ? `Hesap başına en çok ${whole(c.limit.value)} kez` : null, c.until.value ? "Son gün " + tr(c.until.value) : null, whole(c.stock.value) ? `En çok ${whole(c.stock.value)} adet` : null];
@@ -3429,18 +3450,19 @@
               el("h2", { text: title || credit(n + gift) + " kredi" }), title ? el("p", { class: "amount", text: credit(n + gift) + " kredi" }) : null,
               c.intro.value.trim() ? el("p", { class: "muted small", text: c.intro.value.trim() }) : null,
               gift ? el("p", { class: "gift", text: `${credit(n)} + ${credit(gift)} hediye` }) : null, el("p", { class: "price", text: tlk(n) }),
-              rights.length ? el("ul", { class: "rights" }, rights.map(([x, k]) => el("li", { text: `${k} ${x.unit}` }))) : null,
+              rights.length ? el("ul", { class: "rights" }, rights.map((y) => el("li", { text: `${y.k} ${y.x.unit}` + (y.max > 0 ? ` (ücreti ${tlk(y.max)}'ye kadar olanlar)` : "") }))) : null,
               el("ul", {}, [...c.notes.value.split("\n").map((x) => x.trim()), ...terms, ...K.auto_notes].filter(Boolean).map((x) => el("li", { text: x })))].filter(Boolean)));
-            const known = rights.filter(([x]) => x.min_kurus), lo = known.reduce((a, [x, k]) => a + k * x.min_kurus, 0), hi = known.reduce((a, [x, k]) => a + k * x.max_kurus, 0);
+            const known = rights.filter((y) => y.x.min_kurus), lo = known.reduce((a, y) => a + y.k * y.x.min_kurus, 0);
+            const hi = known.reduce((a, y) => a + y.k * (y.max > 0 ? Math.max(y.x.min_kurus, Math.min(y.max, y.x.max_kurus)) : y.x.max_kurus), 0);
             c.worth.textContent = !rights.length ? "" : (known.length ? `Bu haklar tek tek alınsa: ${lo === hi ? tlk(lo) : tlk(lo) + " ile " + tlk(hi) + " arası"}.` : "")
-              + (known.length < rights.length ? ` Fiyatı açık olmayan ya da yüzdeli kalem hesaba katılmadı: ${rights.filter(([x]) => !x.min_kurus).map(([x]) => x.unit).join(", ")}.` : "");
+              + (known.length < rights.length ? ` Fiyatı açık olmayan kalem hesaba katılmadı: ${rights.filter((y) => !y.x.min_kurus).map((y) => y.x.unit).join(", ")}.` : "");
           };
           const kids = [c.name, K.rich ? field("Paketin adı (isteğe bağlı)", c.title) : null, field("Tutar (TL, KDV dahil)", c.amount, "Ödeyen bu tutar kadar kredi alır (1 kredi = 1 TL). Her paketin tutarı farklı olmalı."),
             field("Hediye kredi (TL, isteğe bağlı)", c.bonus, "Ödenen krediye eklenir. Faturaya girmez, paraya çevrilmez; yükleme iade edilirse iptal olur."),
             el("div", { class: "afield" }, [el("span", { class: "small", text: "Durum" }), c.open.node]),
-            K.rich ? more1("Paketin içindeki haklar", c.rights.some((x) => x.node.value), [
+            K.rich ? more1("Paketin içindeki haklar", (p.rights || []).length, [
               el("p", { class: "muted small", text: "Kredinin üstüne verilir. Müşteri yayınlarken ya da öne çıkarırken önce bu haklar kullanılır, kredisi düşmez. İade alırsa kullandıklarının bedeli düşülür." }),
-              ...c.rights.map((x) => field("Kaç " + x.unit, x.node)), field("Haklar kaç gün geçerli", c.rdays, "Boş bırakırsan süresizdir."), c.worth]) : null,
+              ...c.rights.map((x) => x.node), field("Haklar kaç gün geçerli", c.rdays, "Boş bırakırsan süresizdir."), c.worth]) : null,
             K.rich ? more1("Tanıtım", p.intro || p.badge || p.highlight, [field("Kısa tanıtım", c.intro), field("Etiket", c.badge, "Kartın üstünde küçük yazı. “En çok satan” gibi bir iddia yazıyorsan doğru olmalı."), c.star.node]) : null,
             field("Açıklama maddeleri", c.notes),
             K.rich ? more1("Satış koşulları", p.from || p.until || p.for || p.limit || p.stock || p.first || p.hidden, [
@@ -3465,7 +3487,7 @@
             if (c.from.value) out.from = c.from.value;
             if (c.until.value) out.until = c.until.value;
             if (c.who.get()) out.for = [c.who.get()];
-            const rights = c.rights.filter((x) => x.node.value.trim() && x.node.value.trim() !== "0").map((x) => ({ price_key: x.key, count: whole(x.node.value) }));
+            const rights = c.lines().map((y) => ({ price_key: y.x.key, count: y.k, ...(y.max === null ? {} : { max_kurus: y.max }) }));
             if (rights.length) out.rights = rights;
             return out;
           };
@@ -3502,7 +3524,14 @@
             if (p.notes.length > K.max_notes) bad(`en çok ${K.max_notes} madde yazılabilir.`, c.notes);
             if (p.notes.some((x) => x.length < 2 || x.length > 80)) bad("her madde 2 ile 80 harf arasında olmalı.", c.notes);
             for (const [k, x, t] of [["name", c.title, "ad"], ["intro", c.intro, "tanıtım"], ["badge", c.badge, "etiket"]]) if (p[k] && p[k].length < 2) bad(`${t} en az 2 harf olmalı.`, x);
-            for (const x of c.rights) if (x.node.value.trim() && !(whole(x.node.value) >= 0 && whole(x.node.value) <= 1000)) bad(`${x.unit} için 1 ile 1000 arasında tam sayı yaz.`, x.node);
+            const pairs = new Set();
+            for (const { x, L, k, max } of c.lines()) {
+              if (!(k >= 1 && k <= 1000)) bad(`${x.unit} için 1 ile 1000 arasında tam sayı yaz.`, L.n);
+              if (x.ask && max === null) bad(`${x.unit} için fiyat sınırını yaz; ücreti türe göre değişiyor.`, L.max);
+              if (max !== null && !(max >= (x.min_kurus || 1) && max <= 10000000)) bad(`${x.unit} için fiyat sınırı en az ${tlk(x.min_kurus || 100)} olmalı.`, L.max);
+              if (pairs.has(x.key + max)) bad(`${x.unit} aynı fiyat sınırıyla iki kez yazılmış; adetleri birleştir.`, L.n);
+              pairs.add(x.key + max);
+            }
             for (const [k, x, max, t] of [["rights_days", c.rdays, 3650, "hakların geçerlilik günü"], ["limit", c.limit, 100, "hesap başına alım"], ["stock", c.stock, 100000, "toplam adet"]])
               if (k in p && !(p[k] >= 1 && p[k] <= max)) bad(`${t} 1 ile ${TL.format(max)} arasında tam sayı olmalı.`, x);
             if (p.rights_days && !p.rights) bad("geçerlilik günü yazdın ama pakette hak yok.", c.rdays);
@@ -3532,6 +3561,7 @@
           el("span", { class: "tag" + (p.open && K.active ? " shared" : ""), text: !p.open ? "Kapalı" : K.active ? "Açık" : "Taslak" }),
           p.highlight ? el("span", { class: "tag", text: "Öne çıkan" }) : null, p.badge ? el("span", { class: "tag", text: p.badge }) : null].filter(Boolean)),
           p.about ? el("span", { class: "small", text: p.about }) : null,
+          p.warn ? el("span", { class: "small", text: "Dikkat: " + p.warn + "." }) : null,
           K.rich && K.active ? el("span", { class: "small", text: p.stats }) : null,
           p.hidden ? el("span", { class: "small" }, ["Satış bağlantısı: ", el("a", { href: "/kredim?paket=" + p.amount_kurus, text: location.origin + "/kredim?paket=" + p.amount_kurus })]) : null,
           p.notes.length ? el("span", { class: "muted small", text: p.notes.join(" · ") }) : null].filter(Boolean))),
@@ -4108,6 +4138,7 @@
     else if (f.state === "paid") box.append(el("span", { class: "small", text: `${f.waived ? "Ücretsiz hakkınla yayınlandı." : "Ödendi."} ${longDate(f.paid_until)} tarihine kadar yeniden ücret alınmaz.` }));
     else {
       box.append(row("Tutar", f.amount), ...(f.enough ? [row("Kredin", f.available)] : []));
+      if (f.limit_note) box.append(el("span", { class: "small", text: f.limit_note }));
       if (f.enough) box.append(el("span", { class: "muted small", text: `Onaylayınca kredinden düşülür ve ${f.words.then}. Ücret ${f.days} günü kapsar.` }));
       else {
         if (!f.topup_open) { box.append(say("Ödeme şu an kapalı.", "sys")); return box; }
@@ -7701,6 +7732,7 @@
         const rows = [s.page ? row(s.page, s.pageDue ? `${s.page.days} gün` : null) : null, s.form ? row(s.form, s.formDue ? `${s.form.days} gün` : null) : null].filter(Boolean);
         feeBox.replaceChildren(...(rows.length ? [el("div", { class: "fee-step" + (s.pageDue || s.formDue ? "" : " ok") }, [...rows,
           s.formDue ? el("span", { class: "muted small", text: "Formu açmadan da yayınlayabilirsin; müşterin sayfanı görür, gün ve saat seçemez. Formu sonra da açabilirsin." }) : null,
+          ...[s.pageDue && s.page.limit_note, s.formDue && s.form.limit_note].filter(Boolean).map((t) => el("span", { class: "small", text: t })),
           s.pageDue || s.formDue ? el("span", { class: "muted small", text: `Kredin: ${(s.pageDue ? s.page : s.form).available}` }) : null].filter(Boolean))] : []));
         paintPub();
       };

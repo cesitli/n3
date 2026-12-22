@@ -226,6 +226,16 @@ def _bases(basis: list[str] | None) -> tuple[list[str], list[str]]:
     return ["fixed", *(["percent"] if basis is None or "value" in basis else []), *(["by_key"] if fields else [])], fields
 
 
+def _amounts(rule: dict) -> list[tuple[str, int | None]]:
+    """Anahtara gore fiyatin satirlari (ad, kurus), secenek sirasiyla; sonda listede olmayanlar."""
+    opts = [o for o in _key_options(rule["field"]) if o["key"] in rule["amounts"]]
+    rest = sorted(set(rule["amounts"]) - {o["key"] for o in opts})
+    types = catalog.current().types if rule["field"] == "type_key" else {}
+    opts += [{"key": k, "label": _cap(types[k].label) if k in types else k} for k in rest]
+    d = rule.get("default_kurus")
+    return [(o["label"], int(rule["amounts"][o["key"]])) for o in opts] + [("Listede olmayanlar", int(d) if d is not None else None)]
+
+
 def rule_view(rule: dict | None, step: bool = False) -> dict | None:
     """Kuralin okunur hali. step: kalem bir islemin ucretli adiminda; fiyati olmayan turde adim ucretsizdir (app/fees.py),
     oteki kalemler o ture satilmaz. Anahtara gore fiyatta onaylayan her tutari gorsun diye satirlar tek tek gelir."""
@@ -233,13 +243,8 @@ def rule_view(rule: dict | None, step: bool = False) -> dict | None:
         return None
     out: dict = {"text": rule_text(rule), "rows": []}
     if rule.get("kind") == "by_key":
-        opts = [o for o in _key_options(rule["field"]) if o["key"] in rule["amounts"]]
-        rest = sorted(set(rule["amounts"]) - {o["key"] for o in opts})
-        types = catalog.current().types if rule["field"] == "type_key" else {}
-        opts += [{"key": k, "label": _cap(types[k].label) if k in types else k} for k in rest]
-        out["rows"] = [{"label": o["label"], "value": tl(int(rule["amounts"][o["key"]]))} for o in opts]
-        d = rule.get("default_kurus")
-        out["rows"].append({"label": "Listede olmayanlar", "value": tl(int(d)) if d is not None else "ücretsiz" if step else "satışa kapalı"})
+        out["rows"] = [{"label": label, "value": tl(k) if k is not None else "ücretsiz" if step else "satışa kapalı"}
+                       for label, k in _amounts(rule)]
         if n := rule.get("free_first"):
             out["rows"].append({"label": "Her hesaba ücretsiz", "value": f"ilk {n} yayın"})
     return out
@@ -287,7 +292,7 @@ async def overview(conn: AsyncConnection) -> dict:
             out["policy"] = {"active": pol["active"], "version": pol["version"], "rules": pol["rules"],
                              "rows": policy_rows(pol["rules"]), "fields": list(POLICY_FIELDS),
                              "pending": _pending(pol["pending"], "rules", **policy_change(pol["pending"]["rules"], base, units)) if pol["pending"] else None}
-            out["packages"] = await packages.view(conn, pol, s["prices"], units)
+            out["packages"] = await packages.view(conn, pol, s["prices"], units, _amounts)
         if pay := await psp.view(conn):
             out["payments"] = pay
     return out

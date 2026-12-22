@@ -30,7 +30,7 @@ from app.agent.flow import FlowError
 from app.cards.schema import _check_text
 from app.cashbook import tl
 from app.config import get_settings
-from app.credit.packages import items, rights, rights_note, terms
+from app.credit.packages import items, limit_text, rights, rights_note, terms
 from app.db.pool import PaymentsDisabled, owner_tx, payments_tx
 from app.payments import settings as pay_settings
 from app.tools.dilim1 import normalize_tr_mobile
@@ -190,7 +190,8 @@ async def overview(conn: AsyncConnection, want: int | None = None) -> dict:
     units = offer.get("right_units") or {}
     rich = "right_units" in offer                # 091 kurulu
     blocks = (await _one(conn, "SELECT core.credit_package_blocks() AS b"))["b"] if rich else {}
-    mine = await _rows(conn, "SELECT * FROM core.fee_rights()") if rich else []
+    limits = (await _one(conn, "SELECT to_regprocedure('core.fee_rights_list()') IS NOT NULL AS ok"))["ok"]      # 092 kurulu
+    mine = await _rows(conn, f"SELECT * FROM core.{'fee_rights_list' if limits else 'fee_rights'}()") if rich else []
     # Iadede dusulecek tutar: o yuklemenin paketinden kullanilmis haklarin bedeli
     used = {str(r["lot_id"]): int(r["used"]) for r in await _rows(conn, """
         SELECT lot_id, core.fee_rights_used(id) AS used FROM core.payments WHERE lot_id IS NOT NULL AND package ? 'rights'""")} if rich else {}
@@ -222,7 +223,7 @@ async def overview(conn: AsyncConnection, want: int | None = None) -> dict:
                       "rights": rights(p, units), "terms": [*terms(p), *([n] if (n := rights_note(p)) else [])],
                       "block": _K08.get(blocks.get(str(p["amount_kurus"])))}
                      for p in items(offer) if not p.get("hidden") or p["amount_kurus"] == want],
-        "rights": [{"text": f"{r['kalan']} {r['unit']}", "total": r["total"], "package": r["package"], "until": _when(r["expires_at"])}
+        "rights": [{"text": f"{r['kalan']} {r['unit']}{limit_text(r.get('max_kurus'))}", "total": r["total"], "package": r["package"], "until": _when(r["expires_at"])}
                    for r in mine],
         "refund_days": b.get("refund_window_days") or 0, "terms_version": b.get("terms_version"),
         "billing": last["billing"] if last else None,       # son fatura bilgisi: form dolu acilir

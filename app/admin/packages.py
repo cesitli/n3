@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from datetime import date
 from functools import lru_cache
 from pathlib import Path
@@ -31,6 +32,7 @@ class RightIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     price_key: Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{1,39}$")]
     count: Annotated[int, Field(strict=True, ge=1, le=1000)]
+    max_kurus: Annotated[int | None, Field(strict=True, ge=1, le=10_000_000)] = None      # yalniz ucreti buna kadar olan yayinda (092)
 
 
 class PackageIn(BaseModel):
@@ -51,7 +53,7 @@ class PackageIn(BaseModel):
     first: Annotated[bool, Field(strict=True)] = False                            # yalniz ilk kredi yuklemesinde
     limit: Annotated[int | None, Field(strict=True, ge=1, le=100)] = None         # hesap basina
     stock: Annotated[int | None, Field(strict=True, ge=1, le=100_000)] = None     # toplam adet
-    rights: Annotated[list[RightIn] | None, Field(min_length=1, max_length=8)] = None
+    rights: Annotated[list[RightIn] | None, Field(min_length=1, max_length=12)] = None
     rights_days: Annotated[int | None, Field(strict=True, ge=1, le=3650)] = None
 
     @field_validator("notes")
@@ -145,7 +147,28 @@ def _unit_range(rule: dict | None) -> tuple[int, int] | None:
     if r.get("kind") == "by_key":
         vals = [*r["amounts"].values(), *([r["default_kurus"]] if r.get("default_kurus") else [])]
         return min(vals), max(vals)
+    if r.get("kind") == "percent":
+        return r["min_kurus"], r["max_kurus"]
     return None
+
+
+def _right_options(prices: list[dict], names: dict, amounts_of: Callable[[dict], list[tuple[str, int | None]]]) -> list[dict]:
+    """Pakete konabilen haklar: adi, fiyat araligi ve turlere gore tutarlari (form, sinirin hangi turleri kapsadigini gosterir)."""
+    by_key = {p["key"]: p for p in prices}
+    out = []
+    for k, unit in names.items():
+        rule = by_key[k]["rule"] if by_key.get(k, {}).get("active") else None
+        lo, hi = _unit_range(rule) or (None, None)
+        out.append({"key": k, "unit": unit, "min_kurus": lo, "max_kurus": hi, "varies": lo != hi,
+                    "types": [{"label": t, "kurus": n} for t, n in amounts_of(rule) if n is not None] if rule and rule.get("kind") == "by_key" else []})
+    return out
+
+
+def _open_ended(p: dict, options: dict[str, dict]) -> str | None:
+    """Fiyati ture gore degisen kalemde sinirsiz hak: en pahali turde de kullanilir."""
+    bad = [options[r["price_key"]] for r in p.get("rights") or []
+           if not r.get("max_kurus") and options.get(r["price_key"], {}).get("varies")]
+    return "; ".join(f"{o['unit']} hakkının fiyat sınırı yok, {tl(o['max_kurus'])} olan türde de kullanılır" for o in bad) or None
 
 
 async def units(conn: AsyncConnection) -> dict:
@@ -153,20 +176,24 @@ async def units(conn: AsyncConnection) -> dict:
     return (await _q(conn, "SELECT core.credit_offer() -> 'right_units' AS u"))[0]["u"] or {}
 
 
-async def view(conn: AsyncConnection, policy: dict, prices: list[dict], names: dict) -> dict:
+async def view(conn: AsyncConnection, policy: dict, prices: list[dict], names: dict,
+               amounts_of: Callable[[dict], list[tuple[str, int | None]]]) -> dict:
     """Ekranin paket bolumu. draft: formun acilis degerleri (kendi bekleyen onerim varsa o)."""
     pend = policy["pending"]
     mine = pend["rules"] if pend and pend["mine"] else policy["rules"]
-    by_key = {p["key"]: p for p in prices}
-    ranges = {k: _unit_range(by_key[k]["rule"]) if by_key.get(k, {}).get("active") else None for k in names}
+    options = _right_options(prices, names, amounts_of)
+    by_key = {o["key"]: o for o in options}
     stats = (await _q(conn, "SELECT core.admin_package_stats() AS s"))[0]["s"] if names else {}
-    return {"active": policy["active"], "items": [{**p, "about": _about(p, names), "stats": _stats(stats.get(str(p["amount_kurus"])))}
+    return {"active": policy["active"], "items": [{**p, "about": _about(p, names), "warn": _open_ended(p, by_key), "stats": _stats(stats.get(str(p["amount_kurus"])))}
                                                   for p in items(policy["rules"])],
             "draft": items(mine), "rich": bool(names),
-            "rights": [{"key": k, "unit": u, "min_kurus": (ranges[k] or (None, None))[0], "max_kurus": (ranges[k] or (None, None))[1]}
-                       for k, u in names.items()],
+            "rights": options, "limits": await _limits(conn),
             "templates": [t for t in _templates() if all(r["price_key"] in names for r in t.get("rights", []))] if names else [],
             "auto_notes": auto_notes(policy["rules"]), "max": MAX_PACKAGES, "max_notes": MAX_NOTES}
+
+
+async def _limits(conn: AsyncConnection) -> bool:
+    return (await _q(conn, "SELECT to_regprocedure('core.fee_grants_for(uuid, text, jsonb, integer)') IS NOT NULL AS ok"))[0]["ok"]
 
 
 def _about(p: dict, names: dict) -> str:
@@ -190,16 +217,29 @@ async def propose(conn: AsyncConnection, body: PackagesProposeIn) -> dict:
         raise FlowError("En az bir paket açık olmalı.", 422)
     if sum(p.highlight for p in body.packages) > 1:
         raise FlowError("Yalnız bir paket öne çıkarılabilir.", 422)
-    names = await units(conn) if any(p.rights for p in body.packages) else {}
+    names, ranges, limits = {}, {}, False
+    if any(p.rights for p in body.packages):
+        names, limits = await units(conn), await _limits(conn)
+        for p in (await _q(conn, "SELECT core.admin_settings() AS s"))[0]["s"]["prices"]:
+            if p["active"]:
+                ranges[p["key"]] = _unit_range(p["rule"])
     for p in body.packages:
         at = f"{tl(p.amount_kurus)} paketinde "
-        keys = [r.price_key for r in p.rights or []]
+        keys = [(r.price_key, r.max_kurus) for r in p.rights or []]
         if p.bonus_kurus > p.amount_kurus:
             raise FlowError(at + "hediye kredi, paketin tutarından fazla olamaz.", 422)
         if p.starts and p.until and p.until < p.starts:
             raise FlowError(at + "satışın son günü başlangıçtan önce olamaz.", 422)
-        if len(set(keys)) < len(keys) or not set(keys) <= set(names):
+        if len(set(keys)) < len(keys) or not {k for k, _ in keys} <= set(names):
             raise FlowError(at + "geçersiz ya da iki kez yazılmış bir hak var.", 422)
+        for r in p.rights or []:
+            lo, hi = ranges.get(r.price_key) or (None, None)
+            if r.max_kurus and not limits:
+                raise FlowError("Hakka fiyat sınırı için sunucuda 092_right_limits.sql çalıştırılmalı.", 503)
+            if limits and lo != hi and not r.max_kurus:
+                raise FlowError(f"{at}{names[r.price_key]} için fiyat sınırı yaz: ücreti türe göre {tl(lo)} ile {tl(hi)} arasında.", 422)
+            if r.max_kurus and lo and r.max_kurus < lo:
+                raise FlowError(f"{at}{names[r.price_key]} hakkı hiçbir türü kapsamıyor; en düşük ücret {tl(lo)}.", 422)
         if p.rights_days and not p.rights:
             raise FlowError(at + "hak yok; geçerlilik günü yalnız hak varken yazılır.", 422)
     await _q(conn, "SELECT core.admin_credit_policy_part(%s::jsonb, %s)",

@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from datetime import date
 
+from app.cashbook import tl
+
 DEFAULT_NOTES = ("Ödeme onayıyla anında tanımlanır", "e-Arşiv / e-Fatura e-postanıza")
 # Istege bagli alanlar (core.credit_package_extra_valid ile ayni); yazilmamissa oge icinde hic gelmez.
 # "left" yalniz teklifte: "stock" yazili pakette kalan adet (core.credit_offer).
@@ -37,8 +39,13 @@ def _day(iso: str) -> str:
 
 
 def rights(p: dict, units: dict | None) -> list[str]:
-    """Paketin haklari: ["5 ilan yayını", "7 gün sponsorlu yer"]. units: core.fee_right_units()."""
-    return [f"{int(r['count'])} {(units or {}).get(r['price_key'], r['price_key'])}" for r in p.get("rights") or []]
+    """Paketin haklari: ["5 ilan yayını (ücreti 25 TL'ye kadar olanlar)", "7 gün sponsorlu yer"]. units: core.fee_right_units()."""
+    return [f"{int(r['count'])} {(units or {}).get(r['price_key'], r['price_key'])}{limit_text(r.get('max_kurus'))}" for r in p.get("rights") or []]
+
+
+def limit_text(max_kurus: int | None) -> str:
+    """Hakkin fiyat siniri (092)."""
+    return f" (ücreti {tl(max_kurus)}'ye kadar olanlar)" if max_kurus else ""
 
 
 def rights_note(p: dict) -> str | None:
