@@ -69,7 +69,8 @@
   const OTHER = new Set(["diger", "baska bir sey", "baska", "hicbiri", "baska bir sey yapmak"]);
   const hasOther = (options) => (options || []).some((o) => OTHER.has(fold(o.label)));
 
-  function chips(options, multi, initial, max, onChange) {
+  // keep: tek seçimde seçili olana yeniden basınca seçim kalkmaz (ödeme şekli gibi hep biri seçili olmalı)
+  function chips(options, multi, initial, max, onChange, keep) {
     const box = el("div", { class: "chips", role: multi ? "group" : "radiogroup" });
     let sel = multi ? new Set(initial || []) : initial ?? null;
     const btns = options.map((o) => el("button", {
@@ -78,7 +79,7 @@
         if (multi) {
           if (sel.has(o.id)) sel.delete(o.id);
           else if (!max || sel.size < max) sel.add(o.id);
-        } else sel = sel === o.id ? null : o.id;
+        } else sel = sel === o.id && !keep ? null : o.id;
         paint(); onChange && onChange();
       },
     }));

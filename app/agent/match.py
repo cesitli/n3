@@ -170,6 +170,67 @@ async def _listing(conn: AsyncConnection, owner_id: UUID, r: dict) -> dict | Non
     return n
 
 
+def _terms_ok(r: dict) -> bool:
+    return ((r["role_attrs"] or {}).get("visibility_terms") or {}).get("v") == TERMS_VERSION
+
+
+async def _accept_terms(conn: AsyncConnection, owner_id: UUID, r: dict, accept: bool) -> None:
+    """Gorunurluk sartlari rol basina bir kez onaylanir."""
+    if _terms_ok(r):
+        return
+    if not accept:
+        raise FlowError("önce görünürlük şartlarını onayla", 412)
+    if r["role_edge_id"]:
+        stamp = {"visibility_terms": {"v": TERMS_VERSION, "at": datetime.now(timezone.utc).isoformat()}}
+        await conn.execute(
+            "UPDATE core.edges SET attributes = attributes || %s WHERE id = %s AND owner_id = %s",
+            (Jsonb(stamp), r["role_edge_id"], owner_id))
+    await _event(conn, owner_id, r["id"], "visibility_terms_accepted", {"version": TERMS_VERSION, "role": r["role_name"]})
+
+
+def _listing_attrs(r: dict, pv: dict) -> dict:
+    """Yayinlanan kaydin alanlari (sure haric)."""
+    from app.agent.booking import role_ref
+    c = r["constraints"] or {}
+    return {**pv, "v": 1, "role_ref": role_ref(r["role_edge_id"]),
+            **({"type": c["type"]} if c.get("type") else {})}   # turune gore fiyat (070)
+
+
+async def pay_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict:
+    """Ucret odeme ekrani: ne yayinlanacak, ucreti, sartlar ve son kullanilan fatura bilgisi."""
+    r = await _intent(conn, owner_id, intent_id)
+    on = await _listing(conn, owner_id, r) is not None
+    cur = await conn.execute("SELECT billing FROM core.payments WHERE owner_id = %s ORDER BY created_at DESC LIMIT 1", (owner_id,))
+    last = await cur.fetchone()
+    return {"on": on, "blocked": _blocked(r), "preview": preview(r), "terms_needed": not _terms_ok(r), "terms": TERMS,
+            "role_label": display(r["role_name"] or "personal", r["role_label"]),
+            "fee": None if on else await fees.view(conn, r["kind"], intent_id, r["constraints"], VISIBLE_DAYS),
+            "billing": last["billing"] if last else None}
+
+
+async def prepare_payment(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, *, accept_terms: bool, expected_kurus: int) -> dict:
+    """Ucretin kartla ya da havaleyle odenmesinden once (076): kullanicinin gordugu onizleme ise yazilir, odeme gelince
+    cekirdek tam onu yayinlar (core.paid_publish). Donus: core.payment_start'in p_spend'i."""
+    r = await _intent(conn, owner_id, intent_id)
+    if why := _blocked(r):
+        raise FlowError(why, 409)
+    if await _listing(conn, owner_id, r):
+        raise FlowError("Bu zaten yayında; ücret gerekmez.", 409)
+    f = await fees.view(conn, r["kind"], intent_id, r["constraints"], VISIBLE_DAYS)
+    if f is None or f["state"] != "due":
+        raise FlowError("Şu an ücret gerekmiyor. İşine dönüp yayınlayabilirsin.", 409)
+    if f["enough"]:
+        raise FlowError("Kredin bu ücrete yetiyor. İşine dönüp kredinle yayınlayabilirsin.", 409)
+    if f["amount_kurus"] != expected_kurus:
+        raise FlowError("Fiyat değişti. Güncel tutarı görüp yeniden onayla.", 409)
+    await _accept_terms(conn, owner_id, r, accept_terms)
+    pv = preview(r)
+    snap = {"name": pv["title"], "attributes": _listing_attrs(r, pv), "days": VISIBLE_DAYS}
+    await conn.execute("UPDATE core.intents SET constraints = constraints || %s WHERE id = %s AND owner_id = %s",
+                       (Jsonb({"on_payment": snap}), intent_id, owner_id))
+    return {**await fees.order(conn, f, intent_id, r["constraints"]), "label": f["short"]}
+
+
 async def set_visibility(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, *, on: bool,
                          accept_terms: bool = False, expected_kurus: int | None = None) -> dict:
     """expected_kurus: kullanicinin ekranda gordugu ucret (ucretli adim varsa); tutar guncel degilse 409."""
@@ -187,18 +248,7 @@ async def set_visibility(conn: AsyncConnection, owner_id: UUID, intent_id: UUID,
     why = _blocked(r)
     if why:
         raise FlowError(why, 409)
-    terms_ok = ((r["role_attrs"] or {}).get("visibility_terms") or {}).get("v") == TERMS_VERSION
-    if not terms_ok:
-        if not accept_terms:
-            raise FlowError("önce görünürlük şartlarını onayla", 412)
-        if r["role_edge_id"]:
-            stamp = {"visibility_terms": {"v": TERMS_VERSION, "at": datetime.now(timezone.utc).isoformat()}}
-            await conn.execute(
-                "UPDATE core.edges SET attributes = attributes || %s WHERE id = %s AND owner_id = %s",
-                (Jsonb(stamp), r["role_edge_id"], owner_id))
-        await _event(conn, owner_id, intent_id, "visibility_terms_accepted",
-                     {"version": TERMS_VERSION, "role": r["role_name"]})
-
+    await _accept_terms(conn, owner_id, r, accept_terms)
     pv = preview(r)
     # Ucretli adim (072) yayindan once, ayni islemde. Yayindaki kaydin guncellenmesi yeni ucret istemez.
     paid_until = None if cur_listing else await fees.settle(conn, r["kind"], intent_id, c, VISIBLE_DAYS, expected_kurus)
@@ -210,10 +260,7 @@ async def set_visibility(conn: AsyncConnection, owner_id: UUID, intent_id: UUID,
     until = min(r["ttl_expires_at"], paid_until or datetime.now(timezone.utc) + timedelta(days=VISIBLE_DAYS))
     if cur_listing and actions.paid_step(r["kind"]):
         until = min(until, datetime.fromisoformat(cur_listing["expires_at"]))
-    from app.agent.booking import role_ref
-
-    attrs = {**pv, "expires_at": until.isoformat(), "v": 1, "role_ref": role_ref(r["role_edge_id"]),
-             **({"type": c["type"]} if c.get("type") else {})}   # turune gore fiyat (070)
+    attrs = {**_listing_attrs(r, pv), "expires_at": until.isoformat()}
     if cur_listing:
         await conn.execute(
             "UPDATE core.nodes SET name = %s, attributes = %s WHERE id = %s AND owner_id = %s",
@@ -226,6 +273,7 @@ async def set_visibility(conn: AsyncConnection, owner_id: UUID, intent_id: UUID,
             (owner_id, pv["title"], Jsonb(attrs)))
         lid = (await cur.fetchone())["id"]
         c["listing_id"] = str(lid)
+        c.pop("on_payment", None)
         await conn.execute("UPDATE core.intents SET constraints = %s WHERE id = %s", (Jsonb(c), intent_id))
     await _event(conn, owner_id, intent_id, "visibility_on", {"listing_id": str(lid), "until": until.isoformat(),
                                                              "fields": [f["label"] for f in pv["fields"]]})
@@ -409,7 +457,6 @@ async def listing_face(conn: AsyncConnection, n: dict, viewer: UUID | None = Non
 async def match_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict:
     r = await _intent(conn, owner_id, intent_id)
     listing = await _listing(conn, owner_id, r)
-    terms_ok = ((r["role_attrs"] or {}).get("visibility_terms") or {}).get("v") == TERMS_VERSION
     return {
         "visibility": {
             "on": listing is not None,
@@ -417,7 +464,7 @@ async def match_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> 
             "listing_id": str(listing["id"]) if listing else None,
             "url": share_url(listing["id"]) if listing else None,
             "blocked": _blocked(r),
-            "terms_needed": not terms_ok,
+            "terms_needed": not _terms_ok(r),
             "terms": TERMS,
             "role_label": display(r["role_name"] or "personal", r["role_label"]),
             "preview": preview(r),

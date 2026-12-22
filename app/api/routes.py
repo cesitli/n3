@@ -53,6 +53,8 @@ from app.agent.jobs import close_job, job_detail, list_done, list_jobs, restore_
 from app.agent.match import (
     express_interest,
     match_view,
+    pay_view,
+    prepare_payment,
     public_listing,
     set_place,
     set_visibility,
@@ -868,6 +870,31 @@ async def job_visibility(intent_id: UUID, body: VisibilityIn, me: Me) -> dict:
         async with owner_tx(me.owner_id) as conn:
             return await set_visibility(conn, me.owner_id, intent_id, on=body.on, accept_terms=body.accept_terms,
                                         expected_kurus=body.expected_kurus)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.get("/v1/jobs/{intent_id}/pay")
+async def job_pay_view(intent_id: UUID, me: Me) -> dict:
+    """Ilan ucretini odeme ekrani (076): yayinlanacak onizleme, ucret, bekleyen havale, son fatura bilgisi."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await pay_view(conn, me.owner_id, intent_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/jobs/{intent_id}/pay")
+async def job_pay(intent_id: UUID, body: credit.PayIn, me: Me, request: Request) -> dict:
+    """Paket almadan yalniz bu isin ucretini ode; odeme gelince ilan yayina girer. `method` yoksa ozet ve odeme sekilleri
+    (/v1/credit/topup ile ayni yanit). Kredi, ucret ve yayin yalniz odeme dogrulaninca yazilir."""
+    await ratelimit.check("topup" if body.method else "topup_preview", str(me.owner_id), 6 if body.method else 12)
+
+    async def prepare(conn):
+        return await prepare_payment(conn, me.owner_id, intent_id, accept_terms=body.accept_visibility,
+                                     expected_kurus=body.amount_kurus)
+    try:
+        return await credit.topup_start(me.owner_id, body, ratelimit.client_ip(request), prepare)
     except FlowError as e:
         raise _flow_error(e) from e
 

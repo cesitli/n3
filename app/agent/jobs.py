@@ -231,7 +231,7 @@ def match_status(state: dict | None, quote: dict | None) -> str:
 
 
 def status_line(phase: str | None, links: int, quotes: int, *, route: str = "", listed: bool = False,
-                interests: int = 0) -> str:
+                interests: int = 0, fee_waiting: bool = False) -> str:
     if quotes:
         return f"{quotes} teklif geldi."
     if actions.is_plan(route):
@@ -247,6 +247,8 @@ def status_line(phase: str | None, links: int, quotes: int, *, route: str = "", 
             return f"{interests} kişi ilanınla ilgilendi."
         if listed:
             return "İlanın yayında. İlgilenenleri bekliyorum."
+        if fee_waiting:
+            return "Havalen bekleniyor. Onaylanınca ilanın yayına girer."
         return "Hazır. İlanını yayınlaman yeterli."
     if phase in ("pick_providers", "awaiting_quotes"):
         if interests:
@@ -372,7 +374,8 @@ def _summary_row(r: dict) -> dict:
         key, listed, ints = _route(route), bool(cons.get("listing_id")), int(r.get("interests") or 0)
         steps = plan_steps(r["phase"], links, quotes, key, listed=listed, interests=ints, answered=_answered(cons),
                            linked=bool(cons.get("poll")), free=bool(r.get("step_free")))
-        status = status_line(r["phase"], links, quotes, route=key, listed=listed, interests=ints)
+        status = status_line(r["phase"], links, quotes, route=key, listed=listed, interests=ints,
+                             fee_waiting=bool(r.get("fee_waiting")))
     return {"intent_id": str(r["id"]), "title": job_title(cons, r["goal_summary"]), "phase": r["phase"],
             "status": status, "progress": _progress(steps),
             "links": links, "quotes": quotes, "updated_at": r["updated_at"].isoformat(),
@@ -427,6 +430,10 @@ async def _mark_free(conn: AsyncConnection, rows: list[dict]) -> list[dict]:
         if actions.paid_step(k[0]) and k not in seen:
             seen[k] = (await fees.quote(conn, k[0], c))["amount_kurus"] is None
         out.append({**r, "step_free": seen.get(k, False)})
+    paying = [r["id"] for r in rows if (r["constraints"] or {}).get("on_payment")]      # odeme baslatilmis isler
+    waiting_fee = await fees.waiting_for(conn, paying) if paying else set()
+    for r in out:
+        r["fee_waiting"] = str(r["id"]) in waiting_fee
     return out
 
 

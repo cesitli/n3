@@ -191,10 +191,11 @@ async def test_two_people_set_payment_providers(client, restore):  # noqa: F811
 async def test_two_people_edit_credit_packages(client, restore):  # noqa: F811
     """Kredi paketleri (075): tutar, sira, madde ve acik/kapali; onaydan sonra Fiyatlar ve Kredim ayni sirayla gosterir."""
     from app import legal
+    from tests.test_credit_db import BILL, PH
     cl = client
     with psycopg.connect(ADMIN, autocommit=True) as c:
-        if not c.execute("SELECT to_regprocedure('core.admin_credit_policy_part(jsonb, text)')").fetchone()[0]:
-            pytest.skip("075_credit_packages.sql yuklu degil")
+        if not c.execute("SELECT to_regprocedure('core.payments_bonus_set()')").fetchone()[0]:
+            pytest.skip("077_bonus_credit.sql yuklu degil")
         c.execute("SET ROLE n3_admin")
         c.execute("""UPDATE core.nodes SET status = 'active', attributes = attributes #- '{rules,packages}' WHERE owner_id IS NULL AND kind = 'credit_policy'""")
         c.execute("""UPDATE core.nodes SET attributes = jsonb_set(attributes, '{rules,packages_kurus}', '[10000, 25000]') WHERE owner_id IS NULL AND kind = 'credit_policy'""")
@@ -204,14 +205,15 @@ async def test_two_people_edit_credit_packages(client, restore):  # noqa: F811
         for p in (boss, mate):
             c.execute("SELECT core.admin_grant(%s, '{finance}')", (p[1],))
     path = "/v1/admin/credit-packages/propose"
-    new = [{"amount_kurus": 75000, "open": True, "notes": ["Kalabalık ekipler için & hızlı"]}, {"amount_kurus": 10000, "open": False, "notes": []},
-           {"amount_kurus": 30000, "open": True, "notes": ["Anında tanımlanır"]}]
+    new = [{"amount_kurus": 75000, "bonus_kurus": 7500, "open": True, "notes": ["Kalabalık ekipler için & hızlı"]}, {"amount_kurus": 10000, "bonus_kurus": 0, "open": False, "notes": []},
+           {"amount_kurus": 30000, "bonus_kurus": 0, "open": True, "notes": ["Anında tanımlanır"]}]
     _as(cl, other)
     assert (await cl.post(path, json={"packages": new, "reason": "deneme"})).status_code == 403
     _as(cl, boss)
     v = (await cl.get("/v1/admin/settings")).json()["packages"]
     assert [p["amount_kurus"] for p in v["items"]] == [10000, 25000] and v["items"][0]["notes"] and v["items"] == v["draft"]
-    for bad, why in (([new[1]], "En az bir paket"), ([new[0], new[0]], "farklı olmalı"), ([{**new[0], "amount_kurus": 9_000_000}], "sınırını aşıyor")):
+    for bad, why in (([new[1]], "En az bir paket"), ([new[0], new[0]], "farklı olmalı"), ([{**new[0], "amount_kurus": 9_000_000}], "sınırını aşıyor"),
+                     ([{**new[0], "bonus_kurus": 75001}], "fazla olamaz")):
         r = await cl.post(path, json={"packages": bad, "reason": "deneme"})
         assert r.status_code == 422 and why in r.json()["detail"], r.text
     for note in ("https://ornek.com", "<b>kalın</b>", " "):
@@ -222,7 +224,7 @@ async def test_two_people_edit_credit_packages(client, restore):  # noqa: F811
     pend = v["policy"]["pending"]
     assert v["packages"]["draft"] == new and pend["title"] == "Kredi paketleri"
     assert [r["label"] for r in pend["rows"]] == ["750\u00a0TL", "100\u00a0TL", "300\u00a0TL", "250\u00a0TL"]
-    assert pend["rows"][0]["value"].startswith("Yeni paket: 1. sırada, açık") and pend["rows"][1]["before"].startswith("1. sırada, açık")
+    assert pend["rows"][0]["value"].startswith("Yeni paket: 1. sırada, açık, 75 TL hediye kredi") and pend["rows"][1]["before"].startswith("1. sırada, açık")
     assert pend["rows"][3]["value"] == "Siliniyor"
     _as(cl, mate)
     rules = {f["key"]: v["policy"]["rules"][f["key"]] for f in v["policy"]["fields"]}
@@ -232,6 +234,23 @@ async def test_two_people_edit_credit_packages(client, restore):  # noqa: F811
     assert r.status_code == 200 and r.json()["status"] == "active", r.text
     _as(cl, other)
     assert [p["amount_kurus"] for p in (await cl.get("/v1/credit")).json()["packages"]] == [75000, 30000]
+    assert [p["label"] for p in (await cl.get("/v1/credit")).json()["packages"]] == ["750 TL + 75 TL hediye", "300 TL"]
+    # hediye ozette ayri gorunur; odeme gelince ayri parti yazilir, iadede iptal olur
+    ask = {"amount_kurus": 75000, "billing": BILL, "phone": PH, "accept_terms": True}
+    r = await cl.post("/v1/credit/topup", json=ask)
+    assert r.status_code == 200 and r.json()["summary"]["bonus"] == "75 TL" and r.json()["summary"]["total"] == "750 TL", r.text
+    with psycopg.connect(ADMIN, autocommit=True) as c:
+        oid = "n3t77" + secrets.token_hex(8)
+        with c.transaction():
+            c.execute("SELECT set_config('app.owner_id', %s, true)", (other[1],))
+            c.execute("SELECT core.payment_start('paytr', %s, 75000, %s::jsonb, NULL)", (oid, json.dumps(BILL)))
+        assert c.execute("SELECT core.payment_settle(%s, true, 75000, 'ref')", (oid,)).fetchone()[0] == "succeeded"
+    v = (await cl.get("/v1/credit")).json()
+    assert v["available_kurus"] == 82500 and v["lots"][0]["bonus"] == v["lots"][0]["bonus_remaining"] == "75 TL"
+    assert {s["kind_label"]: s["amount"] for s in v["statement"]} == {"Yükleme": "+750 TL", "Hediye kredi": "+75 TL"}
+    assert (await cl.post(f"/v1/credit/lots/{v['lots'][0]['id']}/refund")).status_code == 200
+    v = (await cl.get("/v1/credit")).json()
+    assert v["available_kurus"] == 0 and v["payments"][0]["refunded"] == "750 TL" and v["lots"][0]["bonus_remaining"] is None
     legal._CACHE.update(at=0.0, val=None)
     t = (await cl.get("/fiyatlar")).text
     legal._CACHE.update(at=0.0, val=None)

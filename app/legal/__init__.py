@@ -147,6 +147,7 @@ async def offer() -> dict:
     packs = items(pol) if active else []
     val = {"policy_open": active, "open": active and ready,
            "packages": [p["amount_kurus"] for p in packs], "notes": {p["amount_kurus"]: p["notes"] for p in packs},
+           "bonus": {p["amount_kurus"]: p["bonus_kurus"] for p in packs if p["bonus_kurus"]},
            "terms": terms, "prices": prices}
     _CACHE.update(at=now, val=val)
     return val
@@ -216,7 +217,8 @@ def packages_list_html(o: dict) -> str:
     rows = []
     for k in o["packages"]:
         net, vat = vat_split(k, rate)
-        rows.append(f"<tr><td>{credits(k)} kredi</td><td>{tl(k)}</td><td>{tl(net)}</td><td>{tl(vat)}</td></tr>")
+        gift = f" + {credits(o['bonus'][k])} hediye kredi" if k in o["bonus"] else ""
+        rows.append(f"<tr><td>{credits(k)} kredi{gift}</td><td>{tl(k)}</td><td>{tl(net)}</td><td>{tl(vat)}</td></tr>")
     return ('<table class="ptab"><thead><tr><th>Paket</th><th>Toplam (KDV dahil)</th><th>KDV hariç</th>'
             f'<th>KDV ({_pct(rate)})</th></tr></thead><tbody>' + "".join(rows) + "</tbody></table>")
 
@@ -259,20 +261,24 @@ def prices_page(o: dict) -> str:
            '<p class="lead">Platformdaki ücretli hizmetler (ilan, sponsorlu görünürlük, sonuç başına tanıtım, '
            "eşleşme) hizmet kredisiyle ödenir. İşletmeniz için bir paket seçin; ödeme onaylanınca kredi "
            "<b>anında</b> hesabınıza tanımlanır. Fiziksel ürün ya da kargo yoktur.</p>",
-           f'<p class="muted">1 kredi = 1 TL, KDV dahil. Fatura ödeme anında kesilir ve e-postanıza gelir. '
+           f'<p class="muted">Ödediğiniz her 1 TL için 1 kredi alırsınız, KDV dahil. Fatura ödeme anında kesilir ve e-postanıza gelir. '
            f"Ödeme {PSP_NAMES} güvenli ödeme sayfasında alınır; kart bilgileriniz bize ulaşmaz.</p>"]
     if o["packages"]:
         cards = []
         for k in o["packages"]:
             net, vat = vat_split(k, rate)
-            perks = [html.escape(x) for x in [*o["notes"][k], *auto_notes(t)]]      # maddeler yoneticiden, kosullar politikadan
+            gift = o["bonus"].get(k, 0)
+            perks = [*o["notes"][k], *auto_notes(t)]      # maddeler yoneticiden, kosullar politikadan
+            if gift:
+                perks.append("Hediye kredi paraya çevrilmez; iade alırsanız iptal olur")
             buy = (f'<a class="btn primary buy" href="/kredim?paket={k}" rel="nofollow">Satın al</a>' if o["policy_open"]
                    else '<span class="btn buy off" aria-disabled="true">Satış kısa süre içinde açılacak</span>')
             cards.append(
-                f'<div class="pack" data-kurus="{k}"><h2>{credits(k)} kredi</h2>'
+                f'<div class="pack" data-kurus="{k}"><h2>{credits(k + gift)} kredi</h2>'
+                + (f'<p class="gift">{credits(k)} + {credits(gift)} hediye</p>' if gift else "") +
                 f'<p class="price">{tl(k)} <small>KDV dahil</small></p>'
                 f'<p class="muted small">{tl(net)} + KDV {tl(vat)}</p>'
-                "<ul>" + "".join(f"<li>{p}</li>" for p in perks) + "</ul>" + buy + "</div>")
+                "<ul>" + "".join(f"<li>{html.escape(p)}</li>" for p in perks) + "</ul>" + buy + "</div>")
         out.append('<section class="packs" aria-label="Kredi paketleri">' + "".join(cards) + "</section>")
         if not o["open"]:
             out.append('<p class="note">Ödeme altyapımız onay sürecinde. Paket seçip satın alma adımlarını '
@@ -310,7 +316,7 @@ def offers_json_ld(o: dict) -> str:
          "url": base + "/fiyatlar",
          "itemListElement": [{"@type": "Offer", "price": f"{k / 100:.2f}", "priceCurrency": "TRY",
                               "availability": "https://schema.org/InStock", "url": f"{base}/kredim?paket={k}",
-                              "itemOffered": {"@type": "Service", "name": f"{credits(k)} hizmet kredisi"}}
+                              "itemOffered": {"@type": "Service", "name": f"{credits(k + o['bonus'].get(k, 0))} hizmet kredisi"}}
                              for k in o["packages"]]}
     return ('<script type="application/ld+json">' + json.dumps(d, ensure_ascii=False).replace("<", "\\u003c")
             + "</script>")

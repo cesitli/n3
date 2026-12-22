@@ -1347,6 +1347,7 @@ input.money { max-width: 220px; font-variant-numeric: tabular-nums; }
 .pack h2 { margin: 0; font-size: 18px; }
 .pack .price { margin: 0; font-size: 22px; font-weight: 700; }
 .pack .price { white-space: nowrap; }
+.pack .gift { margin: 0; font-size: 13px; font-weight: 600; color: var(--ok); }
 .pack .price small { display: block; font-size: 12px; font-weight: 500; color: var(--muted); }
 .pack ul { margin: 4px 0 8px; padding-left: 18px; font-size: 13px; color: var(--muted); }
 .pack ul li { font-size: 13px; }

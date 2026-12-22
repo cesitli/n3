@@ -25,14 +25,15 @@ def iban_text(iban: str) -> str:
     return " ".join(iban[i:i + 4] for i in range(0, len(iban), 4))
 
 
-async def start(owner_id: UUID, body) -> dict:
+async def start(owner_id: UUID, body, prepare=None) -> dict:
     """Siparisi acar (ayni bilgilerle bekleyen varsa onu dondurur) ve odeme bilgisini verir."""
-    from app.credit import _one
+    from app.credit import _one, _spend
     async with owner_tx(owner_id) as conn:
-        r = await _one(conn, "SELECT core.transfer_start(%s, %s, %s::jsonb, %s) AS oid",
+        spend, _ = await _spend(conn, prepare)
+        r = await _one(conn, "SELECT core.transfer_start(%s, %s, %s::jsonb, %s, %s::jsonb) AS oid",
                        (payments.new_merchant_oid(), body.amount_kurus,
                         json.dumps(body.billing.model_dump(exclude_none=True), ensure_ascii=False),
-                        body.payer or body.billing.name[:140]))
+                        body.payer or body.billing.name[:140], spend))
         return {"merchant_oid": r["oid"], "checkout": {"kind": "transfer"}, "transfer": await details(conn, r["oid"])}
 
 

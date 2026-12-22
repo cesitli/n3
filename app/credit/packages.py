@@ -1,4 +1,4 @@
-"""Kredi paketleri (075): politikadaki kayittan ekrana. Saf fonksiyonlar; veritabani ve oturum gerekmez.
+"""Kredi paketleri (075, hediye kredi 077): politikadaki kayittan ekrana. Saf fonksiyonlar; veritabani ve oturum gerekmez.
 
 Politikada "packages" yoksa (yonetici henuz duzenlemedi ya da 075 kurulu degil) tutarlar "packages_kurus"tan, maddeler
 DEFAULT_NOTES'tan gelir."""
@@ -8,12 +8,12 @@ DEFAULT_NOTES = ("Ödeme onayıyla anında tanımlanır", "e-Arşiv / e-Fatura e
 
 
 def items(rules: dict | None) -> list[dict]:
-    """[{amount_kurus, open, notes}] yoneticinin sirasiyla."""
+    """[{amount_kurus, bonus_kurus, open, notes}] yoneticinin sirasiyla. bonus_kurus: odenen tutara ek hediye kredi."""
     r = rules or {}
     if r.get("packages"):
-        return [{"amount_kurus": int(p["amount_kurus"]), "open": bool(p.get("open", True)), "notes": list(p.get("notes") or [])}
+        return [{"amount_kurus": int(p["amount_kurus"]), "bonus_kurus": int(p.get("bonus_kurus") or 0), "open": bool(p.get("open", True)), "notes": list(p.get("notes") or [])}
                 for p in r["packages"]]
-    return [{"amount_kurus": int(k), "open": True, "notes": list(DEFAULT_NOTES)} for k in r.get("packages_kurus") or []]
+    return [{"amount_kurus": int(k), "bonus_kurus": 0, "open": True, "notes": list(DEFAULT_NOTES)} for k in r.get("packages_kurus") or []]
 
 
 def auto_notes(rules: dict | None) -> list[str]:

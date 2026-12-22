@@ -88,7 +88,7 @@ async def test_fee_paid_before_publish(client):  # noqa: F811
     v = await _vis(cl, iid)
     assert v["preview"]["fields"][0]["value"] == "3.500.000 TL"
     assert v["fee"]["state"] == "due" and v["fee"]["amount_kurus"] == FEE and not v["fee"]["enough"]
-    assert v["fee"]["topup_open"] and v["fee"]["package_kurus"]
+    assert v["fee"]["topup_open"] and v["fee"]["waiting"] is None
     pub = {"on": True, "accept_terms": True}
     r = await cl.post(f"/v1/jobs/{iid}/visibility", json=pub)
     assert r.status_code == 402 and not (await _vis(cl, iid))["on"]          # tutar onaylanmadan yayin yok
@@ -114,3 +114,141 @@ async def test_fee_paid_before_publish(client):  # noqa: F811
     assert f["state"] == "paid" and f["paid_until"]
     assert (await cl.post(f"/v1/jobs/{iid}/visibility", json={"on": True})).status_code == 200
     assert await left() == 10000 - FEE
+
+
+async def _pay(cl, iid, amount=FEE, **kw):
+    from tests.test_credit_db import BILL, PH
+    return await cl.post(f"/v1/jobs/{iid}/pay", json={"amount_kurus": amount, "billing": BILL, "phone": PH, "accept_terms": True,
+                                                       "accept_visibility": True, **kw})
+
+
+async def _callback(cl, oid, kurus=FEE):
+    from app.payments.fake import FakeAdapter
+    from tests.test_credit_db import SECRET
+    r = await cl.post("/v1/payments/callback/fake", data=FakeAdapter(SECRET, "https://test").signed_form(oid, "success", kurus))
+    assert r.status_code == 200, r.text
+
+
+def _q(sql, *a):
+    with psycopg.connect(ADMIN) as c:
+        return c.execute(sql, a).fetchall()
+
+
+async def test_pay_only_the_fee(client):  # noqa: F811
+    """Kredi yetmiyorsa paket gerekmez (076): yalniz ucret odenir, odeme gelince ilan yayina girer ve fatura isi acilir."""
+    if not _q("SELECT to_regprocedure('core.paid_publish(uuid, uuid)')")[0][0]:
+        pytest.skip("076_pay_and_publish.sql yuklu degil")
+    _price("active")
+    cl = client
+    cl.cookies.clear()
+    await _guest(cl)
+    iid, _ = await _sell(cl, {"value": 3500000})
+    v = (await cl.get(f"/v1/jobs/{iid}/pay")).json()
+    assert v["fee"]["amount_kurus"] == FEE and v["terms_needed"] and not v["on"] and v["billing"] is None
+    r = await _pay(cl, iid)
+    assert r.status_code == 403 and r.headers["X-N3-Need"] == "phone"
+    await _verify(cl)
+    # Ozet: sekiller gelir, hicbir sey yazilmaz
+    r = await _pay(cl, iid)
+    assert r.status_code == 200 and r.json()["summary"]["total"] == "30 TL" and r.json()["summary"]["label"] == "İlan ücreti", r.text
+    assert not _q("SELECT 1 FROM core.payments WHERE spend ->> 'ref_id' = %s", iid)
+    assert _q("SELECT constraints ? 'on_payment' FROM core.intents WHERE id = %s", iid)[0][0] is False
+    assert (await _pay(cl, iid, FEE - 1, method="card")).status_code == 409                       # tutar guncel degil
+    assert (await _pay(cl, iid, accept_visibility=False, method="card")).status_code == 412       # sartlar
+    r = await _pay(cl, iid, method="card")
+    assert r.status_code == 200, r.text
+    first = r.json()["merchant_oid"]
+    second = (await _pay(cl, iid, method="card")).json()["merchant_oid"]                          # ikinci deneme
+    assert not (await _vis(cl, iid))["on"]
+    await _callback(cl, first)
+    st = (await cl.get(f"/v1/credit/payments/{first}")).json()
+    assert st["status"] == "succeeded" and st["published"] and st["intent_id"] == iid
+    v = await _vis(cl, iid)
+    assert v["on"] and v["preview"]["title"] and v["url"]
+    row = _q("""SELECT n.name, n.attributes ->> 'title', n.attributes ->> 'type', n.visibility, i.constraints ? 'on_payment',
+                       (n.attributes ->> 'expires_at')::timestamptz BETWEEN now() + interval '13 days' AND now() + interval '15 days'
+                  FROM core.intents i JOIN core.nodes n ON n.id::text = i.constraints ->> 'listing_id' WHERE i.id = %s""", iid)[0]
+    assert row[0] == row[1] == v["preview"]["title"] and row[2:] == ("konut", "public", False, True)
+    assert _q("""SELECT count(*) FROM core.jobs j JOIN core.payments p ON p.id = (j.payload ->> 'payment_id')::uuid
+                  WHERE p.merchant_oid = %s AND j.job_type = 'invoice_issue'""", first)[0][0] == 1
+    cr = (await cl.get("/v1/credit")).json()
+    assert cr["available_kurus"] == 0 and cr["billing"]["city"] == "Samsun" and cr["payments"][0]["label"] == "İlan kayıt ücreti"
+    # Ayni bildirim ikinci kez ve ikinci odeme: yeni ilan yok, fazla odenen kredi olarak kalir
+    await _callback(cl, first)
+    await _callback(cl, second)
+    assert (await cl.get("/v1/credit")).json()["available_kurus"] == FEE
+    assert not (await cl.get(f"/v1/credit/payments/{second}")).json()["published"]
+    assert _q("SELECT count(*) FROM core.nodes WHERE kind = 'listing' AND owner_id = (SELECT owner_id FROM core.intents WHERE id = %s)", iid)[0][0] == 1
+    assert (await _pay(cl, iid)).status_code == 409                                               # zaten yayinda
+    # Odenen sure icinde kaldirip yeniden yayinlamak ucretsiz
+    assert (await cl.post(f"/v1/jobs/{iid}/visibility", json={"on": False})).status_code == 200
+    assert (await _vis(cl, iid))["fee"]["state"] == "paid"
+
+
+@pytest.mark.parametrize("change", ["price", "closed"])
+async def test_paid_but_cannot_publish(client, change):  # noqa: F811
+    """Odeme beklerken fiyat degisti ya da is kapandi: ucret dusulmez, ilan yayina girmez, para kredi olarak durur."""
+    _price("active")
+    cl = client
+    cl.cookies.clear()
+    await _guest(cl)
+    iid, _ = await _sell(cl, {"value": 3500000})
+    await _verify(cl)
+    oid = (await _pay(cl, iid, method="card")).json()["merchant_oid"]
+    if change == "price":
+        _price("active", {"kind": "fixed", "amount_kurus": FEE - 1000})
+    else:
+        with psycopg.connect(ADMIN, autocommit=True) as c:
+            c.execute("UPDATE core.intents SET state = 'cancelled' WHERE id = %s", (iid,))
+    await _callback(cl, oid)
+    st = (await cl.get(f"/v1/credit/payments/{oid}")).json()
+    assert st["status"] == "succeeded" and not st["published"]
+    assert (await cl.get("/v1/credit")).json()["available_kurus"] == FEE
+    if change == "price":
+        f = (await _vis(cl, iid))["fee"]
+        assert f["enough"]                          # artik krediyle yayinlanir
+        r = await cl.post(f"/v1/jobs/{iid}/visibility", json={"on": True, "expected_kurus": FEE - 1000})
+        assert r.status_code == 200, r.text
+
+
+async def test_fee_by_bank_transfer(client):  # noqa: F811
+    """Ucret havaleyle: siparis iste gorunur; finans yoneticisi onaylayinca ilan yayina girer."""
+    from tests.test_admin_settings_db import _as, _person
+    acc = {"enabled": True, "iban": "TR330006100519786457841326", "holder": "Deneme A.Ş.", "bank": "Deneme Bankası", "wait_days": 3, "qr": None}
+    row = "owner_id IS NULL AND kind = 'payment_policy' AND name = 'default'"
+    prev = _q(f"SELECT status, attributes FROM core.nodes WHERE {row}")[0]
+
+    def put(status, attrs):
+        with psycopg.connect(ADMIN, autocommit=True) as c:
+            c.execute("SET ROLE n3_admin")
+            c.execute(f"UPDATE core.nodes SET status = %s, attributes = %s::jsonb WHERE {row}", (status, json.dumps(attrs)))
+    _price("active")
+    cl = client
+    admin = None
+    try:
+        put("active", {**prev[1], "version": 1, "rules": {"primary": "paytr", "backup": None, "providers": {
+            "paytr": {"enabled": False, "test_mode": False, "methods": ["card"]}}, "transfer": acc}})
+        admin = await _person(cl, "Finans Bir")
+        with psycopg.connect(ADMIN, autocommit=True) as c:
+            c.execute("SELECT core.admin_grant(%s, '{finance}')", (admin[1],))
+        seller = await _person(cl, "Satan")
+        _as(cl, seller)
+        iid, _ = await _sell(cl, {"value": 3500000})
+        x = (await _pay(cl, iid, method="eft", payer="Ali Veli")).json()
+        assert x["checkout"] == {"kind": "transfer"}
+        assert (await _pay(cl, iid, method="eft", payer="Ali Veli")).json()["merchant_oid"] == x["merchant_oid"]
+        w = (await _vis(cl, iid))["fee"]["waiting"]
+        assert w["merchant_oid"] == x["merchant_oid"] and w["transfer"]["code"] == x["transfer"]["code"]
+        job = next(j for j in (await cl.get("/v1/jobs")).json()["jobs"] if j["intent_id"] == iid)
+        assert job["status"] == "Havalen bekleniyor. Onaylanınca ilanın yayına girer."
+        _as(cl, admin)
+        t = next(t for t in (await cl.get("/v1/admin/settings")).json()["payments"]["transfer"]["waiting"] if t["code"] == w["transfer"]["code"])
+        r = await cl.post(f"/v1/admin/transfers/{t['id']}/decide", json={"received": True, "amount_kurus": FEE})
+        assert r.status_code == 200, r.text
+        _as(cl, seller)
+        assert (await _vis(cl, iid))["on"] and (await cl.get("/v1/credit")).json()["available_kurus"] == 0
+    finally:
+        put(*prev)
+        if admin:
+            with psycopg.connect(ADMIN, autocommit=True) as c:
+                c.execute("UPDATE core.admins SET revoked_at = now() WHERE node_id = %s", (admin[1],))

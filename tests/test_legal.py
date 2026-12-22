@@ -71,6 +71,17 @@ async def test_prices_page_packages_from_admin(cl, monkeypatch):
     assert t.count("14 gün içinde iade") == 2 and t.count("<li>Süresiz geçerli</li>") == 2
 
 
+async def test_prices_page_bonus_credit(cl, monkeypatch):
+    """077: hediye ayri yazilir; fiyat ve KDV yalniz odenen tutardan."""
+    packs = [{"amount_kurus": 50000, "bonus_kurus": 5000, "notes": []}, {"amount_kurus": 10000, "notes": []}]
+    _stub(monkeypatch, {**ACTIVE, "packages_kurus": [50000, 10000], "packages": packs}, PRICES)
+    t = (await cl.get("/fiyatlar")).text
+    assert "<h2>550 kredi</h2>" in t and "500 + 50 hediye" in t and "416,67 TL + KDV 83,33 TL" in t
+    assert t.count("Hediye kredi paraya çevrilmez") == 1 and '"550 hizmet kredisi"' in t and '"500.00"' in t
+    t = (await cl.get("/mesafeli-satis-sozlesmesi")).text
+    assert "500 kredi + 50 hediye kredi" in t and "kalan hediye kredisi iptal olur" in t
+
+
 async def test_prices_page_policy_closed_shows_no_price(cl, monkeypatch):
     # Onaylanmamis fiyat yayimlanmaz (Anayasa 7.9)
     _stub(monkeypatch, {**ACTIVE, "topup_open": False, "packages_kurus": []}, [])
