@@ -6,12 +6,15 @@ fiyat sozlugundedir ve iki finans yoneticisi acar (055, 069, 070). Kod ne islem 
 - Kredi yetiyorsa ucret yayinla ayni islemde (transaction) krediden duser: odenip yayinlanmamis ya da yayinlanip
   odenmemis kayit olmaz. Yetmiyorsa paket gerekmez: yalniz bu ucret kartla ya da havaleyle odenir ve odeme gelince
   ilan ayni islemde yayina girer (076: order(), app/agent/match.py prepare_payment).
+- Kuralda `free_first` varsa (090) hesabin bu kalemden ilk X ucreti alinmaz: kullanilan hak cekirdekte sayilir
+  (core.fee_waive) ve odenen ucret gibi ayni sureyi kapsar.
 - Odenen sure icinde kaldirip yeniden yayinlamak ucretsizdir.
 - Isletme sayfasinda iki kalem vardir (082): sayfanin yayini ve sayfadaki form (randevu, kiralama). Formun adimi `opens`
   tasir (actions.opening_step): odenmeden sayfa yayina girer, form kapali durur (app/agent/booking.py).
 """
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
@@ -50,29 +53,52 @@ def words_for(price_key: str | None) -> dict:
     return words(kind, step)
 
 
-async def open_keys(conn: AsyncConnection) -> set[str]:
-    """Satisa acik fiyat kalemleri. Kredi defteri kurulu degilse bos."""
+async def open_rules(conn: AsyncConnection) -> dict[str, dict]:
+    """Satisa acik fiyat kalemleri ve kurallari. Kredi defteri kurulu degilse bos."""
     cur = await conn.execute("SELECT to_regprocedure('core.credit_prices()') IS NOT NULL AS ok")
     if not (await cur.fetchone())["ok"]:
-        return set()
-    cur = await conn.execute("SELECT price_key FROM core.credit_prices()")
-    return {r["price_key"] for r in await cur.fetchall()}
+        return {}
+    cur = await conn.execute("SELECT price_key, rule FROM core.credit_prices()")
+    return {r["price_key"]: r["rule"] for r in await cur.fetchall()}
+
+
+async def _waivers(conn: AsyncConnection, price_key: str, intent_id: UUID | None = None) -> list[datetime]:
+    """Hesabin bu kalemde kullandigi ucretsiz haklarin zamani, yeniden eskiye (intent_id: yalniz bu is icin)."""
+    cur = await conn.execute("SELECT to_regclass('core.fee_waivers') IS NOT NULL AS ok")
+    if not (await cur.fetchone())["ok"]:
+        return []
+    cur = await conn.execute(
+        """SELECT created_at FROM core.fee_waivers
+            WHERE owner_id = core.current_owner() AND price_key = %s AND (%s::uuid IS NULL OR intent_id = %s)
+            ORDER BY created_at DESC""", (price_key, intent_id, intent_id))
+    return [r["created_at"] for r in await cur.fetchall()]
+
+
+def free_note(first: int, left: int) -> str:
+    return f"Ücretsiz hakkından kullanılır, ödeme alınmaz ({first} haktan {first - left + 1}. kullanım)."
 
 
 async def quote(conn: AsyncConnection, kind: str | None, constraints: dict | None, step: dict | None = None) -> dict | None:
     """Ucretli adim ve tutari: {"label", "price_key", "amount_kurus"|None, "amount", "words"}; adim yoksa None.
-    step verilmezse yayindan onceki ucret adimi."""
+    step verilmezse yayindan onceki ucret adimi. Tutar yoksa neden ucretsiz oldugu `note`tadir; `priced`: kalemin bu tur
+    icin fiyati acik, `free_left`: tutar yerine hesabin kalan ucretsiz hakki kullanilir (090)."""
     s = step or actions.paid_step(kind)
     if s is None:
         return None
     out = {"label": s.get("label") or "Ücreti öde", "short": s.get("short") or "Ücret", "price_key": s["price"], "amount_kurus": None,
-           "amount": None, "words": words(kind, s)}
-    if s["price"] in await open_keys(conn):
+           "amount": None, "words": words(kind, s), "note": FREE_NOTE, "priced": False}
+    rule = (await open_rules(conn)).get(s["price"])
+    if rule is not None:
         try:
             q = await credit.quote(conn, s["price"], basis(constraints))
-            out |= {"amount_kurus": q["amount_kurus"], "amount": q["amount"]}
         except FlowError:      # bu tur icin fiyat yok: ucretsiz
-            pass
+            return out
+        out["priced"] = True
+        first = int(rule.get("free_first") or 0)
+        left = first - len(await _waivers(conn, s["price"])) if first else 0
+        if left > 0:
+            return out | {"free_first": first, "free_left": left, "note": free_note(first, left)}
+        out |= {"amount_kurus": q["amount_kurus"], "amount": q["amount"], "note": None}
     return out
 
 
@@ -140,11 +166,15 @@ async def view(conn: AsyncConnection, kind: str | None, intent_id: UUID, constra
     q = await quote(conn, kind, constraints, step)
     if q is None:
         return None
-    if q["amount_kurus"] is None:
-        return {**q, "state": "free", "note": FREE_NOTE}
+    if not q["priced"]:
+        return {**q, "state": "free"}
     paid = [] if renew else await _payments(conn, intent_id, q["price_key"])
-    if paid and (until := paid[0] + timedelta(days=days)) > datetime.now(timezone.utc):
-        return {**q, "state": "paid", "paid_until": until.isoformat()}
+    free = [] if renew else await _waivers(conn, q["price_key"], intent_id)
+    last = max([*paid[:1], *free[:1]], default=None)
+    if last and (until := last + timedelta(days=days)) > datetime.now(timezone.utc):
+        return {**q, "state": "paid", "paid_until": until.isoformat(), "waived": last in free[:1]}
+    if q["amount_kurus"] is None:
+        return {**q, "state": "free"}
     b = (await credit._one(conn, "SELECT core.credit_balance() AS b"))["b"]
     have = int(b["available_kurus"] or 0)
     short = max(0, q["amount_kurus"] - have)
@@ -155,11 +185,19 @@ async def view(conn: AsyncConnection, kind: str | None, intent_id: UUID, constra
 
 async def settle(conn: AsyncConnection, kind: str | None, intent_id: UUID, constraints: dict | None, days: int,
                  expected_kurus: int | None, step: dict | None = None, *, renew: bool = False) -> datetime | None:
-    """Yayindan hemen once: gerekiyorsa ucreti alir. Donus: odenen surenin sonu (ucretsizse None).
-    Kullanici tutari gormeden (expected_kurus) ucret alinmaz."""
+    """Yayindan hemen once: gerekiyorsa ucreti alir ya da ucretsiz hakki kullanir. Donus: odenen surenin sonu (kalemin
+    fiyati acik degilse None). Kullanici tutari gormeden (expected_kurus) ucret alinmaz."""
     v = await view(conn, kind, intent_id, constraints, days, step, renew=renew)
-    if v is None or v["state"] == "free":
+    if v is None:
         return None
+    if v["state"] == "free":
+        if not v.get("free_left"):
+            return None
+        r = await credit._one(conn, "SELECT core.fee_waive(%s, %s, %s, %s::jsonb) AS nth",
+                              (v["price_key"], intent_id, 0 if renew else days, json.dumps(basis(constraints))))
+        if r["nth"] is None:      # son hak ayni anda baska bir yayinda kullanildi
+            raise FlowError("Ücretsiz hakkın bu arada doldu. Sayfayı yenileyip güncel tutarı gör.", 409)
+        return datetime.now(timezone.utc) + timedelta(days=days)
     if v["state"] == "paid":
         return datetime.fromisoformat(v["paid_until"])
     if expected_kurus is None:
@@ -175,4 +213,4 @@ def summary_row(q: dict | None) -> dict | None:
     if q is None:
         return None
     return {"id": "fee", "label": q["short"], "value": (
-        f"{q['amount']}, yayından hemen önce ödenir" if q["amount"] else FREE_NOTE), "shared": False}
+        f"{q['amount']}, yayından hemen önce ödenir" if q["amount"] else q["note"]), "shared": False}
