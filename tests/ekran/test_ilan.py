@@ -2,7 +2,7 @@
 import re
 
 import pytest
-from playwright.async_api import expect
+from playwright.async_api import Error, expect
 
 from app import catalog
 from tests.ekran import isler
@@ -47,18 +47,21 @@ async def test_cumleden_yayina(sayfa):
     await p.click("#ask-go")
     f = p.frame_locator(".flow-box iframe")
     kart = f.locator("form.card:visible").last
-    for _ in range(10):
+    for _ in range(15):
         await expect(kart.or_(f.locator(".preview:visible")).last).to_be_visible()
         if await f.locator(".preview").count():
             break
-        for i in await kart.locator("input[inputmode=numeric], input[inputmode=decimal]").all():
-            if await i.is_visible() and not await i.input_value():
-                await i.fill("450")
-        dugum = await kart.element_handle()
-        await dugum.evaluate("""(k) => { for (const g of k.querySelectorAll('.chips')) { const b = [...g.querySelectorAll('button.chip:not(.esc)')];
-            if (b.length && !b.some((x) => x.classList.contains('on'))) b[0].click(); } }""")
-        await kart.locator("button.primary").last.click()
-        await dugum.wait_for_element_state("hidden")
+        try:
+            dugum = await kart.element_handle(timeout=2000)
+            for i in await dugum.query_selector_all("input[inputmode=numeric], input[inputmode=decimal]"):
+                if await i.is_visible() and not await i.input_value():
+                    await i.fill("450")
+            await dugum.evaluate("""(k) => { for (const g of k.querySelectorAll('.chips')) { const b = [...g.querySelectorAll('button.chip:not(.esc)')];
+                if (b.length && !b.some((x) => x.classList.contains('on'))) b[0].click(); } }""")
+            await (await dugum.query_selector_all("button.primary"))[-1].click(timeout=2000)
+            await dugum.wait_for_element_state("hidden")
+        except Error:      # kart bu arada yenilendi: ekrandaki yenisiyle surer
+            continue
     await expect(f.locator(".photos")).to_be_visible()
     await expect(f.locator(".preview")).to_contain_text("450")
     await f.get_by_label(re.compile("Şartları okudum")).check()
