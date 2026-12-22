@@ -1,5 +1,6 @@
-"""Sohbet silme ve saklama suresi (034), gercek PostgreSQL 18 uzerinde (bkz. test_flow_db.py).
+"""Sohbet silme ve saklama suresi (034, 085), gercek PostgreSQL 18 uzerinde (bkz. test_flow_db.py).
 
+Islem sohbetten bagimsizdir: sohbet silinince is, ilan ve teklifler durur (085).
 Silinen sohbetten kisisel icerik kalmaz; anonim ornek veri seti kutusuna duser ve uygulama onu okuyamaz.
 """
 import secrets
@@ -45,7 +46,8 @@ async def _job(cl, text: str) -> str:
     return r.json()["intent_id"]
 
 
-async def test_erase_open_job_closes_and_leaves_only_anonymous_sample(client):
+async def test_erase_draft_chat_leaves_only_anonymous_sample(client):
+    """Henuz is dogmamis taslak yalniz sohbettir: sohbetiyle birlikte gider."""
     cl = await _guest(client)
     m = _marker()
     intent_id = await _job(cl, f"Kombim arızalı {m} usta lazım. Adım Ahmet Yılmaz, numaram 0532 111 22 33")
@@ -53,7 +55,7 @@ async def test_erase_open_job_closes_and_leaves_only_anonymous_sample(client):
 
     r = await cl.post(f"/v1/jobs/{intent_id}/erase", json={})
     assert r.status_code == 200, r.text
-    assert r.json()["events"] > 0
+    assert r.json()["events"] > 0 and r.json()["kept"] is False
 
     goal, cons, state, emb = _q("SELECT goal_summary, constraints, state, embedding FROM core.intents WHERE id = %s",
                                 intent_id)[0]
@@ -118,6 +120,121 @@ async def test_opt_out_and_erase_all(client):
     assert _q("SELECT constraints ? 'erased' FROM core.intents WHERE id = %s", closed_id)[0][0] is True
     assert _q("SELECT constraints ? 'erased' FROM core.intents WHERE id = %s", open_id)[0][0] is False
     assert not _in_dataset(m1) and not _in_dataset(m2)       # katilmayayim dedi: ornek yok
+
+
+def _publish(intent_id: str, owner: str, token: str) -> tuple[str, str]:
+    """Isi yayindaymis ve bir teklif gelmis duruma getirir (kart akisi baska testlerde)."""
+    lid = str(_q("""INSERT INTO core.nodes (owner_id, kind, name, visibility, status, source, attributes)
+                    VALUES (%s,'listing','Boya badana','public','active','user',
+                            jsonb_build_object('topic','boya','expires_at', now() + interval '10 days')) RETURNING id""", owner)[0][0])
+    _q("""UPDATE core.intents SET phase = 'awaiting_quotes', state = 'awaiting_external',
+            constraints = (constraints - 'current_card_id') || jsonb_build_object('listing_id', %s::text, 'said', '["ham cumle"]'::jsonb)
+           WHERE id = %s""", lid, intent_id)
+    _q("""INSERT INTO core.auth_tokens (owner_id, intent_id, token_hash, token_type, scopes, meta, expires_at)
+          VALUES (%s,%s,sha256(%s::bytea),'magic_link','{submit_quote}','{}', now() + interval '5 days')""",
+       owner, intent_id, token.encode())
+    qid = str(_q("""INSERT INTO core.events (owner_id, intent_id, actor_kind, channel, direction, kind, payload)
+                    VALUES (%s,%s,'provider','magic_link','inbound','quote_submitted',
+                            '{"answers":{"price":{"value":12500},"when":{"value":"this_week"}}}') RETURNING id""", owner, intent_id)[0][0])
+    return lid, qid
+
+
+async def test_erase_chat_keeps_job_listing_and_quotes(client):
+    """085: sohbet silinir; is acik kalir, ilan yayinda, teklif ve baglanti duruyor, is sonuclanabiliyor."""
+    cl = await _guest(client)
+    m = _marker()
+    intent_id = await _job(cl, f"Evimi boyatmak istiyorum {m}")
+    owner = _owner_of(intent_id)
+    token = secrets.token_urlsafe(16)
+    lid, qid = _publish(intent_id, owner, token)
+    before = (await cl.get(f"/v1/jobs/{intent_id}")).json()
+    assert before["work"] is True and before["talk_erased"] is False
+
+    r = await cl.post(f"/v1/jobs/{intent_id}/erase", json={})
+    assert r.status_code == 200, r.text
+    assert r.json()["kept"] is True and r.json()["events"] > 0
+
+    # konusma gitti
+    kinds = {k for (k,) in _q("SELECT kind FROM core.events WHERE intent_id = %s", intent_id)}
+    assert kinds.isdisjoint({"chat_message", "chat_reply", "card_rendered", "card_answered"})
+    assert {"quote_submitted", "chat_erased"} <= kinds
+    cons = _q("SELECT constraints FROM core.intents WHERE id = %s", intent_id)[0][0]
+    assert "said" not in cons and "erased" not in cons
+    tl = (await cl.get(f"/v1/jobs/{intent_id}/timeline")).json()["items"]
+    assert tl and all(x["who"] == "trace" for x in tl) and "Yeni teklif geldi" in [x["text"] for x in tl]
+
+    # islem duruyor
+    d = (await cl.get(f"/v1/jobs/{intent_id}")).json()
+    assert d["talk_erased"] is True
+    for k in ("title", "phase", "status", "quotes", "links", "listed", "plan"):
+        assert d[k] == before[k], k
+    assert intent_id in [j["intent_id"] for j in (await cl.get("/v1/jobs")).json()["jobs"]]
+    assert _q("SELECT status, visibility FROM core.nodes WHERE id = %s", lid)[0] == ("active", "public")
+    assert _q("SELECT revoked_at FROM core.auth_tokens WHERE intent_id = %s AND token_type = 'magic_link'", intent_id) == [(None,)]
+    assert {x["kind"] for x in (await cl.get(f"/v1/jobs/{intent_id}/outputs")).json()["items"]} == {"quote", "listing", "link"}
+
+    # ornek bir kez alinir; ikinci silme bir sey degistirmez
+    assert len(_in_dataset(m)) == 1
+    r = await cl.post(f"/v1/jobs/{intent_id}/erase", json={})
+    assert r.json() == {"ok": True, "events": 0, "kept": True}
+
+    # suren isin kaydi silinemez; is sonuclaninca kayit (sonuc, teklif) sohbetsiz de durur
+    assert (await cl.post(f"/v1/jobs/{intent_id}/erase-record", json={})).status_code == 409
+    card = (await cl.get(f"/v1/jobs/{intent_id}/outcome")).json()["card"]
+    r = await cl.post("/v1/cards/answer", json={"card_id": card["card_id"], "answers": {"outcome": {"value": "agreed_offline"}}})
+    assert r.status_code == 200, r.text
+    day = _q("""UPDATE core.intents SET result = result || jsonb_build_object('at', now() - interval '20 days')
+                 WHERE id = %s RETURNING result ->> 'at'""", intent_id)[0][0][:10]
+    assert (await cl.post(f"/v1/jobs/{intent_id}/erase", json={})).json()["kept"] is True
+    done = (await cl.get("/v1/jobs")).json()["done"]
+    assert [(x["intent_id"], x["at"][:10]) for x in done] == [(intent_id, day)]   # kapanis tarihi degismez
+    assert _q("SELECT 1 FROM core.events WHERE id = %s", qid)
+
+    # kaydi silmek kullanicinin ayri istegi
+    assert (await cl.post(f"/v1/jobs/{intent_id}/erase-record", json={})).status_code == 200
+    assert (await cl.get(f"/v1/jobs/{intent_id}")).status_code == 404
+    assert not _q("SELECT 1 FROM core.events WHERE id = %s", qid)
+    assert len(_in_dataset(m)) == 1
+
+
+async def test_erase_chat_keeps_pending_question(client):
+    """Isin bekleyen sorusu isin parcasidir: sohbet silinse de cevaplanabilir."""
+    cl = await _guest(client)
+    intent_id = await _job(cl, "Evimi boyatmak istiyorum")
+    _q("""UPDATE core.intents SET constraints = constraints || '{"on_payment":{}}' WHERE id = %s""", intent_id)   # kayit dogmus
+    card = (await cl.get(f"/v1/jobs/{intent_id}")).json()["card"]
+    assert card
+    assert (await cl.post(f"/v1/jobs/{intent_id}/erase", json={})).json()["kept"] is True
+    d = (await cl.get(f"/v1/jobs/{intent_id}")).json()
+    assert d["card"]["card_id"] == card["card_id"] and d["card_stale"] is False
+    r = await cl.post("/v1/cards/answer", json={"card_id": card["card_id"], "action": "skip", "answers": {}})
+    assert r.status_code == 200, r.text
+
+
+async def test_erase_is_owner_only(client):
+    cl = await _guest(client)
+    intent_id = await _job(cl, "Evimi boyatmak istiyorum")
+    _publish(intent_id, _owner_of(intent_id), secrets.token_urlsafe(16))
+    cl.cookies.clear()
+    await _guest(cl)
+    for path in ("erase", "erase-record"):
+        assert (await cl.post(f"/v1/jobs/{intent_id}/{path}", json={})).status_code == 404
+    assert _q("SELECT 1 FROM core.events WHERE intent_id = %s AND kind = 'chat_message'", intent_id)
+
+
+async def test_erase_all_keeps_every_job(client):
+    cl = await _guest(client)
+    m = _marker()
+    work = await _job(cl, f"Evimi boyatmak istiyorum {m}")
+    owner = _owner_of(work)
+    lid, _ = _publish(work, owner, secrets.token_urlsafe(16))
+    r = await cl.post("/v1/me/chats/erase", json={})
+    assert r.status_code == 200, r.text
+    assert (r.json()["kept"], r.json()["jobs"], r.json()["open_left"]) == (1, 0, 0)
+    assert not _q("SELECT 1 FROM core.events WHERE owner_id = %s AND kind IN ('chat_message','chat_reply')", owner)
+    d = (await cl.get(f"/v1/jobs/{work}")).json()
+    assert d["phase"] == "awaiting_quotes" and d["quotes"] == 1 and d["listed"] is True
+    assert _q("SELECT status FROM core.nodes WHERE id = %s", lid)[0][0] == "active"
 
 
 async def test_retention_purges_expired_guest_and_flushes(client, monkeypatch):

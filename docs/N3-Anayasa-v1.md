@@ -1,4 +1,4 @@
-# N3 Sistem Anayasası (Taslak v1.13)
+# N3 Sistem Anayasası (Taslak v1.14)
 
 Bu belge sistemin değişmez kurallarını tanımlar. Şema, kod ve prompt'lar bu belgeye uymak zorundadır. Çelişki olursa belge kazanır. Değişiklik yalnızca yazılı gerekçe ve sürüm artırımı ile yapılır.
 
@@ -16,6 +16,7 @@ Bu belge sistemin değişmez kurallarını tanımlar. Şema, kod ve prompt'lar b
 3. **Bilinmeyen birinci sınıf girdidir.** Sistem bilmediğini hata değil öğrenme fırsatı sayar, ama öğrendiğini doğrudan etkinleştirmez (Bölüm 6).
 4. **Her şeyin izi vardır.** Hiçbir model çıktısı, karar veya eylem kaynağı ve gerekçesi olmadan var olamaz.
 5. **Tablo sayısı bütçelidir.** Çekirdek en çok 5, operasyonel en çok 6 tablo. Yeni tablo yazılı gerekçe ister. Yeni ihtiyaç önce `nodes/edges/intents/memories` üzerinden çözülmeye çalışılır.
+6. **İşlem sohbetten bağımsızdır (v1.14).** İşlem sohbetin içinden ilerler ama ona bağlı değildir: iş ve kayıtları (ilan, teklif, randevu, sipariş, belge) kendi başına yaşar. Sohbeti silmek hiçbir işi kapatmaz ve hiçbir kaydı silmez. Gerekçe: proje sahibi, sohbet silinince ondan doğan işlerin de silinmesini veri kaybı saydı.
 
 ## 2. Çok kiracılık ve izolasyon (değişmez)
 
@@ -91,7 +92,7 @@ Kurumun vekili (v1.7): Kurumun AI vekili (türü `ai` olan `agent` düğümü) b
 3. **Asgari veri.** İstemlere kimlik ve iletişim bilgisi konmaz (telefon, e-posta, ad, adres maskelenir). İşi yürütmek için gereken içerik (ihtiyaç, konu, tercih) gönderilebilir.
 4. **Haklar.** Görme, düzeltme, indirme ve silme hakkı teknik olarak desteklenir (silme, hafıza ve vektörleri de kapsar).
 5. **Uyum.** VERBİS kaydı, aydınlatma metni, rıza metinleri ve sağlayıcı sözleşmeleri lansmandan önce KVKK avukatıyla tamamlanır. Bu belge hukuki görüş değildir.
-6. **Sohbet silme ve saklama süreleri (v1.5).** Kullanıcı bir işin sohbetini ya da tüm sohbet geçmişini her an siler; silme kayıtlarından gerçekten kalkar (mesaj, kart cevabı, işin başlığı ve ilk cümlesi, o işten doğan hafıza, görünür kayıt, bağlantı token'ları). Açık iş önce "Vazgeçtim" sonucuyla kapanır; silme de bir Sonuç'tur. İçeriksiz iskelet (tür, durum, sonuç türü), rıza ve şart onayı kanıtları, giriş/güvenlik kayıtları ve işlem kayıtları (sipariş, randevu, defter) yasal saklama için kalır. Saklama süreleri: işe dönüşmeyen sohbet 30 gün, kapanmış işin sohbeti 12 ay, sona eren misafir oturumunun verisi 7 gün sonra silinir (gece görevi). Süreler ayardadır (`N3_LOOSE_CHAT_RETENTION_DAYS`, `N3_CLOSED_JOB_RETENTION_DAYS`, `N3_GUEST_GRACE_DAYS`) ve aydınlatma metninde yazılıdır.
+6. **Sohbet silme ve saklama süreleri (v1.5, v1.14).** Kullanıcı bir işin sohbetini ya da tüm sohbet geçmişini her an siler; konuşma kayıtlardan gerçekten kalkar (mesaj, yanıt, sorulan kart ve cevap olayları, ekran metni, konuşmadan biriken ham cümleler). İş durur (1.6): açık iş açık kalır ve kaldığı yerden sürer, kapanmış işin sonucu listede kalır; başlığı, seçilen bilgiler, ilan, teklifler, bağlantılar, karşı tarafla yazışma (13.14) ve hafıza silinmez. Henüz iş doğmamış taslak (özeti onaylanmamış, kayıt üretmemiş) yalnız sohbettir: sohbetiyle birlikte silinir. **Kaydı silmek ayrı bir istektir:** kullanıcı kapanmış bir işin kaydını ayrıca siler (başlık, ilk cümle, cevaplar, teklifler, o işten doğan hafıza, görünür kayıt, bağlantı token'ları); süren iş önce bir Sonuç'la kapanır. İçeriksiz iskelet (tür, durum, sonuç türü), rıza ve şart onayı kanıtları, giriş/güvenlik kayıtları ve işlem kayıtları (sipariş, randevu, belge, defter) yasal saklama için kalır. Saklama süreleri: işe dönüşmeyen sohbet 30 gün, kapanmış iş ve sohbeti 12 ay, sona eren misafir oturumunun verisi 7 gün sonra silinir (gece görevi). Süreler ayardadır (`N3_LOOSE_CHAT_RETENTION_DAYS`, `N3_CLOSED_JOB_RETENTION_DAYS`, `N3_GUEST_GRACE_DAYS`) ve aydınlatma metninde yazılıdır.
 
 ## 9. Maliyet bütçesi
 

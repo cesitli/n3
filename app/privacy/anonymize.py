@@ -211,6 +211,8 @@ async def harvest(conn: AsyncConnection, owner_id: UUID, intent: dict | None, *,
     """Silmeden hemen once anonim ornegi veri seti kutusuna ekler. Eklendiyse True."""
     if await opted_out(conn, owner_id):
         return False
+    if intent and (intent.get("constraints") or {}).get("talk_erased_at"):
+        return False      # ornegi sohbeti silinirken alindi (085): ayni is ikinci kez girmez
     events = await _events(conn, owner_id, intent["id"] if intent else None, before)
     names = await known_names(conn, owner_id, intent, events)
     sample = job_sample(intent, events, names) if intent else loose_sample(events, names)

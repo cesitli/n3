@@ -954,13 +954,27 @@ async def job_close(intent_id: UUID, me: Me) -> dict:
 
 @router.post("/v1/jobs/{intent_id}/erase")
 async def job_erase(intent_id: UUID, me: Me) -> dict:
-    """Isin sohbetini siler (034). Acik is once "Vazgectim" sonucuyla kapanir. Kisisel icerik kalmaz;
-    kimseyle iliskilendirilemeyen anonim ornek veri setine alinabilir (Anayasa 16.3)."""
+    """Isin sohbetini siler; is ve kayitlari (ilan, teklif, randevu, belge) durur ve is surer (085). Henuz is dogmamis
+    taslak sohbetiyle birlikte silinir (kept: false). Anonim ornek veri setine alinabilir (Anayasa 16.3)."""
     from app import privacy
 
     try:
         async with owner_tx(me.owner_id) as conn:
-            r = await privacy.erase_job(conn, me.owner_id, intent_id)
+            r = await privacy.erase_talk(conn, me.owner_id, intent_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+    return {"ok": True, "events": r["events"], "kept": r["kept"]}
+
+
+@router.post("/v1/jobs/{intent_id}/erase-record")
+async def job_erase_record(intent_id: UUID, me: Me) -> dict:
+    """Kapanmis isin kaydini siler (034): baslik, cevaplar, teklifler. Acik iste 409. Randevu, siparis, belge ve
+    defter kendi kaydidir, silinmez."""
+    from app import privacy
+
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            r = await privacy.erase_record(conn, me.owner_id, intent_id)
     except FlowError as e:
         raise _flow_error(e) from e
     return {"ok": True, "events": r["events"]}
@@ -1518,8 +1532,8 @@ async def me_forget(memory_id: UUID, me: Me) -> dict:
 
 @router.post("/v1/me/chats/erase")
 async def me_chats_erase(me: Me) -> dict:
-    """Tum sohbet gecmisi: ise baglanmamis sohbet ve kapanmis islerin sohbetleri silinir (Anayasa 8.4).
-    Acik islere dokunulmaz; onlar kendi sayfasindan silinir."""
+    """Tum sohbet gecmisi: ise baglanmamis sohbet ve islerin sohbetleri silinir (Anayasa 8.4). Isler, ilanlar,
+    teklifler ve oteki kayitlar durur (085)."""
     from app import privacy
 
     try:
