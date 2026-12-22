@@ -4,7 +4,7 @@
 
 Siradaki tur x islem icin: model duran sahneyi cizer, sonra hareketini tarif eder; cekirdek ikisini denetler
 (schema.py) ve boyar; model resme bakip ilani anlatiyor mu diye puanlar (iki bagimsiz bakis). Net degilse en cok uc
-cizim yapilir, en iyisi kalir. Hicbiri gecmezse sahne siraya doner ve 30 dakika sonra bastan cizilir; ucuncu calismada
+cizim yapilir. Hicbiri net degilse sahne siraya doner ve 30 dakika sonra bastan cizilir; ucuncu calismada
 da olmazsa kapanir ve ilanda duz tabela kalir (islemi tabeladaki baslik zaten soyler). Model kapaliyken hicbir sey yapmaz.
 """
 from __future__ import annotations
@@ -33,7 +33,7 @@ log = logging.getLogger("n3.scenes")
 LONG = {"max_tokens": 24000, "timeout_s": 280.0}
 SIDE = {"supply": "sunan", "demand": "arayan"}
 LOOKS, PASS = 2, 4     # cizime kac kez bakilir, her bakisin en dusuk puani (tek bakis oynak)
-DRAWS, CLEAR = 3, 9    # en cok kac cizim; bakislarin toplami buna varirsa aramayi birak (5+4)
+DRAWS, CLEAR = 3, 9    # en cok kac cizim; bakislarin toplami en az bu olmali (5+4): 4+4 alanlar isi zor anlatiyor
 SPENT = 420.0          # bu kadar saniye gectiyse yeni cizime baslama (088: kilit 15 dakika sonra duser)
 
 
@@ -77,34 +77,28 @@ def fits(saw: dict) -> bool:
 
 
 async def make(conn: AsyncConnection, owner: UUID, t: catalog.Type, a: actions.Action, side: str) -> Sahne | None:
-    """Denetimden gecen cizimlerin en yuksek puanlisi; hicbiri gecmediyse None.
-
-    Elde gecerli cizim yokken model hatasi olursa Unusable."""
+    """Denetimden gecen sahne; hicbir cizim net degilse None. Model hatasinda Unusable."""
     from app.scenes.picture import png     # Pillow yalniz burada gerekir
 
-    said, note, best, top, start = subject(t, a, side), "", None, 0.0, time.monotonic()
+    said, note, start = subject(t, a, side), "", time.monotonic()
     for attempt in range(1, DRAWS + 1):
-        try:
-            s = await _draw(conn, owner, said, note)
-            image, points = await asyncio.to_thread(png, s), 0.0
-            for _ in range(LOOKS):
-                saw = await _ask(conn, owner, prompts.LOOK, said, image=image, timeout_s=120.0)
-                if not (good := fits(saw)):
-                    break
-                points += saw["puan"]
-        except (Unusable, BudgetExceeded):
-            if best is None:
-                raise
-            break                          # eldeki gecerli cizim kaybolmasin
+        s = await _draw(conn, owner, said, note)
+        image, points = await asyncio.to_thread(png, s), 0.0
+        for _ in range(LOOKS):
+            saw = await _ask(conn, owner, prompts.LOOK, said, image=image, timeout_s=120.0)
+            if not (good := fits(saw)):
+                break
+            points += saw["puan"]
+        good = good and points >= CLEAR
         log.info("sahne %s / %s deneme %d: %s, puan %s (%s; %s)", t.key, a.key, attempt,
-                 "oldu" if good else "olmadi", points if good else saw.get("puan"), str(saw.get("gordugum"))[:120],
+                 "oldu" if good else "olmadi", points or saw.get("puan"), str(saw.get("gordugum"))[:120],
                  str(saw.get("kusur"))[:120])
-        if good and points > top:
-            best, top = s, points
-        if top >= CLEAR or time.monotonic() - start > SPENT:
+        if good:
+            return s
+        if time.monotonic() - start > SPENT:
             break
         note = prompts.retry(str(saw.get("gordugum"))[:200], str(saw.get("kusur"))[:200])
-    return best
+    return None
 
 
 async def one() -> str | None:

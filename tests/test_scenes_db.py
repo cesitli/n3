@@ -134,15 +134,13 @@ async def test_model_error_waits_and_daily_cap_stops(client, monkeypatch):  # no
     assert await worker.run() == {"ready": 1}
 
 
-async def test_best_of_three_is_kept(client):  # noqa: F811
+async def test_dull_picture_is_not_published(client):  # noqa: F811
     await _publish(client)
+    llm.set_provider(a := Artist(*["evet"] * 6))                     # uc cizim de 4+4
+    assert await worker.run() == {"pending": 1} and not a.sees
+    with psycopg.connect(ADMIN, autocommit=True) as c:
+        c.execute("UPDATE core.scenes SET locked_at = now() - interval '31 minutes'")
     llm.set_provider(a := Artist("evet", "evet", "hayir", "net", "evet"))     # 8, gecmedi, 9
-    assert await worker.run() == {"ready": 1} and not a.sees
-
-
-async def test_error_after_a_good_picture_keeps_it(client):  # noqa: F811
-    await _publish(client)
-    llm.set_provider(a := Artist("evet", "evet", "hata"))
     assert await worker.run() == {"ready": 1} and not a.sees
 
 
