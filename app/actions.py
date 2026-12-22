@@ -45,6 +45,7 @@ class PageSetup:
     hours: dict                      # days, open, close, step, capacity, horizon_days, min_notice
     item_minutes: int
     words: dict[str, tuple[str, ...]]   # modul -> onu oneren kokler (katlanmis)
+    unit_words: dict[str, tuple[str, ...]] = field(default_factory=dict)   # birim -> kalem adindaki kokler (083)
 
 
 _HOURS = ("days", "open", "close", "step", "capacity", "horizon_days", "min_notice")
@@ -55,7 +56,8 @@ def _page_setup(d: dict) -> PageSetup:
     if not d["steps"] or not d["units"] or not hours["days"] or hours["open"] >= hours["close"]:
         raise ValueError("sayfa kurulumu eksik")
     return PageSetup(tuple(str(x) for x in d["steps"]), tuple(str(x) for x in d["units"]), hours, int(d["item_minutes"]),
-                     {str(k): tuple(fold(w) for w in v) for k, v in (d.get("module_words") or {}).items()})
+                     {str(k): tuple(fold(w) for w in v) for k, v in (d.get("module_words") or {}).items()},
+                     {str(k): tuple(fold(w) for w in v) for k, v in (d.get("unit_words") or {}).items()})
 
 
 @dataclass(frozen=True)

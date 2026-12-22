@@ -2732,6 +2732,9 @@
       const time = (label, v) => { const t = el("input", { type: "time", "aria-label": label }); t.value = v; return t; };
       const open = time("Açılış", s.hours.open), shut = time("Kapanış", s.hours.close);
       const words = s.module_words.map((m) => [m, area(m.label, m.words, ", ", 3)]);
+      const uwords = s.unit_words ? area("Birim sözcükleri", Object.entries(s.unit_words).map(([u, ws]) => `${u}: ${ws.join(", ")}`), "\n", 6) : null;
+      const byUnit = () => Object.fromEntries(uwords.value.split("\n").map((l) => { const i = l.indexOf(":"); return i < 1 ? null
+        : [l.slice(0, i).trim(), l.slice(i + 1).split(",").map((w) => w.trim()).filter(Boolean)]; }).filter((x) => x && x[1].length));
       kids.push(el("b", { class: "small", text: "Sayfa kurulumu" }),
         el("p", { class: "muted small", text: "Boş formun başlangıç değerleri. Aynı türde 5 işletme aynı değeri kullanınca o türde onların değeri önerilir." }),
         field("Fiyat birimleri", units, "Virgülle ayır."),
@@ -2743,9 +2746,10 @@
           return c;
         })),
         el("div", { class: "arow" }, [open, shut]),
-        ...words.map(([m, t]) => field(`“${m.label}” hangi sözcüklerde önerilsin?`, t, "Virgülle ayır.")));
+        ...words.map(([m, t]) => field(`“${m.label}” hangi sözcüklerde önerilsin?`, t, "Virgülle ayır.")),
+        ...(uwords ? [field("Hangi kaleme hangi birim önerilsin?", uwords, "Her satıra bir birim. Örnek: kg: bal, peynir, zeytin")] : []));
       get.setup = () => ({ units: lines(units), hours: { days: [...days].sort(), open: open.value, close: shut.value },
-        module_words: Object.fromEntries(words.map(([m, t]) => [m.key, lines(t)])) });
+        module_words: Object.fromEntries(words.map(([m, t]) => [m.key, lines(t)])), ...(uwords ? { unit_words: byUnit() } : {}) });
     }
     const was = JSON.stringify(Object.fromEntries(Object.entries(get).map(([k, f]) => [k, f()]))), first = JSON.parse(was);
     const go = el("button", { type: "button", class: "btn primary", text: "Kaydet", onclick: async () => {
@@ -4786,7 +4790,9 @@
 
   const ORDER_TR = { pending: "Onay bekliyor", accepted: "Onaylandı", declined: "Reddedildi", cancelled: "İptal edildi",
     fulfilled: "Teslim edildi", expired: "Süresi doldu" };
-  const itemsText = (items) => items.map((i) => `${i.qty} × ${i.name}`).join(", ");
+  /* "2 kg Bal", "3 × 100 gr Kuruyemiş", birimi yoksa "2 × Kek" */
+  const qtyText = (q, unit) => (unit ? (/^\d/.test(unit) ? `${q} × ${unit}` : `${q} ${unit}`) : `${q} ×`);
+  const itemsText = (items) => items.map((i) => `${qtyText(i.qty, i.unit)} ${i.name}`).join(", ");
   const orderSum = (o) => itemsText(o.items) + " · " + o.delivery.label + (o.total_try != null ? ` · ${TL.format(o.total_try)} TL` : "");
 
   /* İşletme: gelen sipariş istekleri (onayla → stoktan düşer, reddet, teslim edildi, iptal) */
@@ -6635,7 +6641,7 @@
         : "Yaptığın iş: adından ve tanıtımından bulunur, istersen değiştir" }), typeRow, ownRow, typeSay] : [])]);
 
     // 2) Sayfada neler olsun: randevu ve/veya teklif isteği
-    const UNITS = v.units || [];   // işlem kaydından; bu türde kullanılanlar önce (081)
+    const UNITS = [...(v.units || [])];   // öneriler: işlem kaydından, bu türde kullanılanlar önce (081); işletme kendi birimini ekler (083)
     // Seçenekler sunucunun modül kaydından gelir (yeni modül = yeni seçenek; burada sabit liste yok)
     const capOpts = P.modules || [{ id: "booking", label: P.booking_label }, { id: "quote", label: P.quote_label }];
     let capsMine = false;   // işletme bir yeteneğe dokundu mu
@@ -6708,16 +6714,37 @@
     const list = el("div", { class: "svc-list" });
     const custom = new Set((s.services || []).map((x) => x.name).filter((n) => !((cat[type] || {}).services || []).some((c) => c.name === n)));
     const num = (x) => (x === "" ? null : Math.max(0, Math.round(Number(x))));
+    // Türün kaydındaki ya da ayarı bilinen kalemin birimi (sunucu önerir)
+    const unitHint = (n) => { for (const c of [cat[type], ...Object.values(cat)]) for (const y of (c || {}).services || []) if (y.name === n && y.unit) return y.unit; return null; };
+    // Kısa sözcük: "tabak", "yarım gün", "100 gr"; sunucu da aynı kuralla denetler
+    const cleanUnit = (t) => {
+      const u = String(t || "").trim().replace(/^\/\s*/, "").replace(/\s+/g, " ").toLocaleLowerCase("tr").replace(/\b(k?m|cm)([23])\b/, (_, a, b) => a + (b === "2" ? "²" : "³"));
+      if (!/^([1-9]\d{0,3} ?)?\p{L}{1,10}[²³]?( \p{L}{1,8})?$/u.test(u) || u.length > 12 || /(^| )(tl|try|lira)( |$)/.test(u)) return null;
+      return u;
+    };
     function svcRow(nameText, defMin) {
       const st = chosen.get(nameText);
       const cb = el("input", { type: "checkbox", "aria-label": nameText });
       cb.checked = !!st;
       let minutes = st ? st.minutes : null;   // süresi, stoğu ve kiralık adedi kendi modülünün adımında sorulur
-      const price = el("input", { type: "number", min: 0, max: 1000000, step: 10, inputmode: "numeric", placeholder: "Fiyat (isteğe bağlı)", "aria-label": nameText + " fiyatı" });
+      const price = el("input", { type: "number", min: 0, max: 1000000, step: 10, inputmode: "numeric", placeholder: "Fiyat", "aria-label": nameText + " fiyatı (isteğe bağlı)" });
       if (st && st.price_try != null) price.value = String(st.price_try);
-      const unit = el("select", { "aria-label": nameText + " fiyat birimi" }, [el("option", { value: "", text: "toplam" }),
-        ...UNITS.map((u) => el("option", { value: u, text: "/ " + u }))]);
-      unit.value = (st && st.unit) || "";
+      // Birim: kaleme göre önerilen seçili gelir; listede yoksa işletme kendi birimini yazar
+      const hint = st ? null : unitHint(nameText);
+      let unitMine = !!(st && st.unit), lastUnit = (st ? st.unit : hint) || "";
+      const unit = el("select", { "aria-label": nameText + " fiyat birimi" });
+      const ownUnit = el("input", { type: "text", maxlength: 12, class: "own-unit", placeholder: "örn: tabak", "aria-label": nameText + " kendi birimin", hidden: true });
+      const OWN = "+";
+      const paintUnit = (u) => {
+        lastUnit = u || "";
+        if (u && !UNITS.includes(u)) UNITS.push(u);
+        unit.replaceChildren(el("option", { value: "", text: "toplam" }), ...UNITS.map((x) => el("option", { value: x, text: "/ " + x })),
+          el("option", { value: OWN, text: "Kendi birimim…" }));
+        unit.value = lastUnit;
+        ownUnit.hidden = true; unit.hidden = false;
+      };
+      const takeUnit = () => { if (ownUnit.hidden) return; const u = cleanUnit(ownUnit.value); paintUnit(u || lastUnit); ownUnit.value = ""; sync(); };
+      paintUnit(lastUnit);
       const vars = el("div", { class: "svc-vars" });
       const variants = st ? st.variants : [];
       // Özellikler: kalemin türü (konut, gömlek, otomobil…) ve o türün alanları; işletme kendi alanını da ekler
@@ -6739,6 +6766,7 @@
         try {
           const r = await api("POST", `/v1/jobs/${encodeURIComponent(d.intent_id)}/booking/kind`, { name: nameText });
           specSay.replaceChildren();
+          if (r.unit && !unitMine && !unit.value && ownUnit.hidden) { paintUnit(r.unit); sync(); }
           if (r.service != null) { NATURES[nameText] = r.service; paintNature(); itemsChanged(); }
           if (r.kind) { IKINDS[r.kind.key] = r.kind; if (!kindKey) setKind(r.kind.key); }
           else specSay.append(say("Hazır alan bulamadım. Türünü seçebilir ya da kendi özelliğini ekleyebilirsin."));
@@ -6865,7 +6893,7 @@
       };
       const sync = () => {
         const old = chosen.get(nameText);
-        if (cb.checked) chosen.set(nameText, { minutes: old ? old.minutes : minutes, unit: unit.value || null,
+        if (cb.checked) chosen.set(nameText, { minutes: old ? old.minutes : minutes, unit: (unit.value === OWN ? lastUnit : unit.value) || null,
           price_try: num(price.value), stock: old ? old.stock : null, rent_units: old ? old.rent_units : null, variants, kind: kindKey, specs,
           service: old ? old.service ?? null : null });
         else chosen.delete(nameText);
@@ -6884,16 +6912,22 @@
         sync(); paintNature(); itemsChanged(); typeFromItems();
         if (teamReady) paintTeam();
       });
-      price.addEventListener("input", sync); unit.addEventListener("change", sync);
+      price.addEventListener("input", sync); unit.addEventListener("change", () => {
+        unitMine = true;
+        if (unit.value !== OWN) { lastUnit = unit.value; return sync(); }
+        unit.hidden = true; ownUnit.hidden = false; ownUnit.focus();
+      });
+      ownUnit.addEventListener("blur", takeUnit);
+      ownUnit.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); takeUnit(); unit.focus(); } });
       // Rol sayfasında konular çoğunlukla ücretsizdir: fiyat ve seçenek ancak istenirse açılır
-      const priceBox = el("span", { class: "price" }, [price, el("span", { class: "unit", text: "TL" }), unit]);
+      const priceBox = el("span", { class: "price" }, [price, el("span", { class: "unit", text: "TL" }), unit, ownUnit]);
       let priced = !P.role || (st && (st.price_try != null || st.unit || (st.variants || []).length));
       const showPrice = el("button", { type: "button", class: "chip esc small", text: "+ Fiyat / seçenek", onclick: () => { priced = true; sync(); } });
       const row = el("div", { class: "svc-row" }, [el("label", { class: "check svc-name" }, [cb, el("span", { text: nameText })]),
         priceBox, natureBox, vars, el("div", { class: "chips svc-more" }, [showPrice, addVar, specBtn]), specBox]);
       paintVars(); paintSpecs(); sync(); paintNature();
       // Elle eklenen kalem: türü adından bulunur ve özellikleri açılır (sayfanın türü alanlıysa o)
-      if (st && st.guess && !P.role) { delete st.guess; specsOpen = true; if (kindOf(type)) setKind(type); else { paintSpecs(); sync(); guessKind(); } }
+      if (st && st.guess && !P.role) { delete st.guess; specsOpen = true; if (kindOf(type)) { setKind(type); if (kindOf(type).unit && !unit.value) { paintUnit(kindOf(type).unit); sync(); } } else { paintSpecs(); sync(); guessKind(); } }
       return row;
     }
     function paintServices(typeChanged) {
@@ -6957,11 +6991,11 @@
     const stockBox = el("div", { class: "line-list" });
     function paintStock() {
       const ls = lines().filter((l) => nature(l.name) !== true || (l.y || l.x).stock != null);
-      stockBox.replaceChildren(...(ls.length ? [el("span", { class: "help", text: "Elinde kaç tane var? Boş bırakırsan sınırsız; onayladığın sipariş stoktan düşer." }),
+      stockBox.replaceChildren(...(ls.length ? [el("span", { class: "help", text: "Elinde ne kadar var? Boş bırakırsan sınırsız; onayladığın sipariş stoktan düşer." }),
         ...ls.map((l) => {
           const i = stockInput(l.label + " stoğu", (l.y || l.x).stock);
           i.addEventListener("input", () => { (l.y || l.x).stock = num(i.value); });
-          return lineRow(l.label, i);
+          return lineRow(l.label, i, l.x.unit && !/^\d/.test(l.x.unit) ? l.x.unit : null);
         })] : []));
     }
     const rentBox = el("div", { class: "line-list" });
@@ -7299,7 +7333,7 @@
       const lbl = (k) => (capOpts.find((o) => o.id === k) || {}).label || k;
       if (id === "page") return [x.business_name || "ad yok", type !== "diger" && (cat[type] || {}).label].filter(Boolean).join(" · ");
       if (id === "caps") return x.capabilities.map(lbl).join(", ") || "seçilmedi";
-      if (id === "offer") return x.services.map((y) => y.name + (y.price_try != null ? ` (${TL.format(y.price_try)} TL)` : "")).join(", ") || "yok";
+      if (id === "offer") return x.services.map((y) => y.name + (y.price_try != null ? ` (${TL.format(y.price_try)} TL${y.unit ? ` / ${y.unit}` : ""})` : "")).join(", ") || "yok";
       if (id === "hours") return [`${x.days.map((d) => DAY_LABELS[d - 1]).join(", ")} ${x.open}–${x.close}`, x.resources.map((r) => r.name).join(", ")].filter(Boolean).join(" · ");
       if (id === "rental") return x.services.filter((y) => y.rent_units).map((y) => `${y.name} (${y.rent_units})`).join(", ") || "yok";
       if (id === "delivery") return x.delivery.map((dl) => (KINDS.find((k) => k.kind === dl.kind) || {}).label || dl.kind).join(", ");
@@ -7563,7 +7597,7 @@
     const fee = () => (o.delivery.find((d) => d.kind === kind) || {}).fee_try;
     function paintTotal() {
       const picked = o.items.filter((i) => qty.get(i.name));
-      if (!picked.length) { total.textContent = "Adet seç."; return; }
+      if (!picked.length) { total.textContent = "Miktar seç."; return; }
       const priced = picked.every((i) => i.price_try != null);
       const sum = picked.reduce((a, i) => a + (i.price_try || 0) * qty.get(i.name), 0) + (fee() || 0);
       total.textContent = priced ? `Toplam ${TL.format(sum)} TL` + (fee() ? ` (teslim ${TL.format(fee())} TL dahil)` : "") : "Fiyatı yazılmayan kalem var; tutarı işletme söyler.";
@@ -7572,13 +7606,14 @@
       const max = i.available != null ? Math.min(999, i.available) : 999;
       const val = el("b", { class: "cap-val", text: "0" });
       const set = (n) => { n = Math.max(0, Math.min(max, n)); if (n) qty.set(i.name, n); else qty.delete(i.name); val.textContent = String(n); paintTotal(); };
+      const uText = i.unit ? el("span", { class: "muted small", text: /^\d/.test(i.unit) ? `× ${i.unit}` : i.unit }) : null;
       const price = i.price_try != null ? `${TL.format(i.price_try)} TL` + (i.unit ? ` / ${i.unit}` : "") + wasText(i) : "";
-      const left = i.available != null ? (i.available ? `${i.available} kaldı` : "Tükendi") : "";
+      const left = i.available != null ? (i.available ? `${i.unit && !/^\d/.test(i.unit) ? `${i.available} ${i.unit}` : i.available} kaldı` : "Tükendi") : "";
       return el("div", { class: "ord-row" + (max ? "" : " off") }, [
         el("span", { class: "ord-name" }, [el("span", { text: i.name }), el("span", { class: "muted small", text: [price, left].filter(Boolean).join(" · ") })]),
         el("div", { class: "stepper" }, [
-          el("button", { type: "button", class: "chip", text: "−", "aria-label": i.name + " azalt", disabled: !max, onclick: () => set((qty.get(i.name) || 0) - 1) }), val,
-          el("button", { type: "button", class: "chip", text: "+", "aria-label": i.name + " artır", disabled: !max, onclick: () => set((qty.get(i.name) || 0) + 1) })]),
+          el("button", { type: "button", class: "chip", text: "−", "aria-label": i.name + " azalt", disabled: !max, onclick: () => set((qty.get(i.name) || 0) - 1) }), val, uText,
+          el("button", { type: "button", class: "chip", text: "+", "aria-label": i.name + " artır", disabled: !max, onclick: () => set((qty.get(i.name) || 0) + 1) })].filter(Boolean)),
       ]);
     });
     const dlv = chips(o.delivery.map((d) => ({ id: d.kind, label: d.label + (d.fee_try ? ` · ${TL.format(d.fee_try)} TL` : "") })), false, kind, null, () => {
@@ -7593,14 +7628,14 @@
     const send = el("button", { type: "button", class: "btn primary", text: "Sipariş iste", onclick: async () => {
       msg.replaceChildren();
       const items = [...qty.entries()].map(([name, q]) => ({ name, qty: q }));
-      if (!items.length) return msg.append(say("En az bir kalemden adet seç.", "err"));
+      if (!items.length) return msg.append(say("En az bir kalemden miktar seç.", "err"));
       if (!ok.checked) return msg.append(say("Adının ve numaranın işletmeye gitmesini onaylaman gerekiyor.", "err"));
       send.disabled = true;
       try {
         await api("POST", `/v1/listings/${encodeURIComponent(x.listing_id)}/order`, { items, delivery: kind, name: nm.value.trim(),
           phone: phone.value.trim(), note: note.value.trim(), intent_id: intentId || null, consent: true });
         box.replaceChildren(el("h3", { text: "Sipariş isteğin iletildi" }),
-          el("p", { class: "small", text: `${itemsText(items)}. ${x.title} onaylayınca Panelim'deki “Siparişlerim” bölümünde görürsün; ödeme ve teslimi seninle telefonda ya da WhatsApp'ta konuşur.` }),
+          el("p", { class: "small", text: `${itemsText(items.map((y) => ({ ...y, unit: (o.items.find((z) => z.name === y.name) || {}).unit })))}. ${x.title} onaylayınca Panelim'deki “Siparişlerim” bölümünde görürsün; ödeme ve teslimi seninle telefonda ya da WhatsApp'ta konuşur.` }),
           el("a", { class: "btn", href: "/panelim", text: "Siparişlerim" }));
         loadPanel();
       } catch (e) { send.disabled = false; msg.append(say(e.message, "err")); }
@@ -7609,7 +7644,7 @@
     box.append(sec("1. Ürünler", null, [...rows, total]), sec("2. Teslim", null, [dlv.node]),
       sec("3. Bilgilerin", null, [nm, phone, note,
         el("label", { class: "check small" }, [ok, document.createTextNode(" Adım ve numaram yalnız bu işletmeye gösterilsin.")]), send]), msg,
-      el("p", { class: "muted small", text: "İşletme onaylayana kadar adet en çok 24 saat senin için tutulur. Platform ödeme almaz; açık adresi işletmeyle konuşursun." }));
+      el("p", { class: "muted small", text: "İşletme onaylayana kadar ürünler en çok 24 saat senin için tutulur. Platform ödeme almaz; açık adresi işletmeyle konuşursun." }));
     return box;
   }
 

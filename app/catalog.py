@@ -44,7 +44,7 @@ from pathlib import Path
 import psycopg
 from psycopg import AsyncConnection, errors
 
-from app.places.tr import fold
+from app.places.tr import fold, tr_lower
 
 log = logging.getLogger("n3.catalog")
 
@@ -104,6 +104,8 @@ class Type:
     audience: str | None = None            # sayfaya gelenlerin adi ("Vatandaslar", "Uyeler"); yoksa genel ad
     fields: tuple[FieldDef, ...] = ()      # kalem alanlari (yalniz kendi; miras icin fields_for)
     item_words: tuple[str, ...] = ()       # kalem adindan tur bulma kokleri (katlanmis)
+    units: dict[str, str] = field(default_factory=dict, hash=False)   # hazir sunulanin birimi: katlanmis ad -> birim (083)
+    unit: str | None = None                # bu turden bir kalemin birimi (083): zeytinyagi -> litre
     schema_org: str | None = None          # arama motoru (schema.org) alt tipi: "HairSalon", "Plumber" (051)
 
     @property
@@ -171,6 +173,33 @@ def _folded(v) -> tuple[str, ...]:
     return tuple(fold(w) for w in _strs(v) if fold(w))
 
 
+MONEY_UNITS = frozenset({"tl", "try", "lira"})
+UNIT_MAX = 12
+_UNIT = re.compile(r"(?:[1-9]\d{0,3} )?[^\W\d_]{1,10}[²³]?(?: [^\W\d_]{1,8})?")
+
+
+def clean_unit(v, known=()) -> str | None:
+    """Fiyat birimi: "KG" -> "kg", "m2" -> "m²", "yarım gün", "100 gr". Bilinen birimin yazimi kullanilir. Para birimi,
+    baglanti ve uzun yazi birim olamaz (None). Kural core.unit_ok (031) ile ayni."""
+    t = " ".join(tr_lower(str(v or "")).split()).lstrip("/ ")
+    t = re.sub(r"^(\d+)(?=[^\W\d_])", r"\1 ", re.sub(r"\b(k?m|cm)([23])\b", lambda m: m[1] + "²³"[int(m[2]) - 2], t))
+    if not t or len(t) > UNIT_MAX or not _UNIT.fullmatch(t) or set(fold(t).split()) & MONEY_UNITS:
+        return None
+    return next((u for u in known if u == t or fold(u) == fold(t) and u[-1] not in "²³" and t[-1] not in "²³"), t)
+
+
+def unit_words_match(name: str | None, words: dict[str, tuple[str, ...]]) -> str | None:
+    """Kalem adindaki sozcuge gore birim (islem kaydindaki setup.unit_words, 083); en uzun kok kazanir."""
+    t = f" {fold(name)} "
+    hits = [(len(w), u) for u, ws in words.items() for w in ws if _stem_in(w, t)]
+    return max(hits, key=lambda h: h[0])[1] if hits else None
+
+
+def offering_units(v) -> dict[str, str]:
+    """Hazir sunulanlarin birimleri (083): katlanmis ad -> birim."""
+    return {fold(s["name"]): u for s in v or [] if (u := clean_unit(s.get("unit")))}
+
+
 def offerings_of(v) -> tuple[tuple[str, int], ...]:
     out = []
     for s in v or []:
@@ -236,6 +265,7 @@ def make_type(key: str, a: dict) -> Type:
         routes=frozenset(_strs(a.get("routes"))) or SERVICE_ROUTES,
         search_label=str(a["search_label"]) if a.get("search_label") else None,
         business_words=_folded(a.get("business_words")), offerings=offerings_of(a.get("offerings")),
+        units=offering_units(a.get("offerings")), unit=clean_unit(a.get("unit")),
         capabilities=frozenset(_strs(a.get("capabilities"))), guess_rank=int(a.get("guess_rank", 1000)),
         business_order=int(bo) if bo is not None else None, tier=str(a.get("tier") or "seed"),
         audience=str(a["audience"]).strip()[:30] if a.get("audience") else None,

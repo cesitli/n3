@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from app import actions, modules
 from app.agent.flow import FlowError
 from app.cards.schema import _check_text
+from app.catalog import clean_unit
 
 REASONS = {"misleading": "Yanıltıcı bilgi", "fake": "Sahte / gerçek değil", "inappropriate": "Uygunsuz içerik",
            "fraud": "Dolandırıcılık şüphesi", "other": "Diğer", "appeal": "İtiraz"}
@@ -113,6 +114,8 @@ class SetupEdit(BaseModel):
     units: Annotated[list[Annotated[str, Field(min_length=1, max_length=12)]], Field(min_length=1, max_length=30)]
     hours: SetupHours
     module_words: dict[Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{1,39}$")], Annotated[list[Word], Field(max_length=40)]]
+    unit_words: Annotated[dict[Annotated[str, Field(min_length=1, max_length=12)], Annotated[list[Word], Field(max_length=40)]] | None,
+                          Field(max_length=30)] = None   # hangi sozcukteki kaleme hangi birim onerilir (083)
 
 
 class ActionEdit(BaseModel):
@@ -338,7 +341,8 @@ def _editable(x: dict) -> dict | None:
     if s := a.get("setup"):
         out["setup"] = {"units": s["units"], "hours": {k: s["hours"][k] for k in ("days", "open", "close")},
                         "module_words": [{"key": m.key, "label": m.label, "words": s["module_words"].get(m.key) or []}
-                                         for m in modules.page_modules() if not m.last]}
+                                         for m in modules.page_modules() if not m.last],
+                        **({"unit_words": s["unit_words"]} if "unit_words" in s else {})}
     return out if len(out) > 1 else None
 
 
@@ -391,7 +395,12 @@ async def _action_edit(conn: AsyncConnection, key: str, body: ActionIn) -> None:
             raise FlowError("Böyle bir sayfa özelliği yok.", 422)
         if new["hours"]["open"] >= new["hours"]["close"]:
             raise FlowError("Kapanış, açılıştan sonra olmalı.", 422)
-        patch["setup"] = {**old, "units": list(dict.fromkeys(new["units"])), "module_words": words,
+        units = [clean_unit(u) for u in new["units"]]
+        by_unit = {clean_unit(u): v for u, v in (new.get("unit_words") or {}).items() if v}
+        if None in units or None in by_unit:
+            raise FlowError("Birim kısa bir sözcük olmalı (örn: kg, tabak, yarım gün).", 422)
+        patch["setup"] = {**old, "units": list(dict.fromkeys(units)), "module_words": words,
+                          **({"unit_words": by_unit} if new.get("unit_words") is not None else {}),
                           "hours": {**old["hours"], **new["hours"], "days": sorted(set(new["hours"]["days"]))}}
     if patch:
         await _q(conn, "SELECT core.admin_action_edit(%s, %s, %s, %s)", (key, Jsonb(patch), body.seen, body.reason))

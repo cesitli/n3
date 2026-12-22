@@ -37,6 +37,12 @@ def db_error(e: Exception) -> FlowError:
     raise e
 
 
+def qty_text(i: dict) -> str:
+    """Siparis satiri: "2 kg Bal", "3 × 100 gr Kuruyemiş", birimi yoksa "2 × Kek"."""
+    u = i.get("unit") or ""
+    return f"{i.get('qty')} {u} {i.get('name')}" if u and not u[0].isdigit() else f"{i.get('qty')} × {u + ' ' if u else ''}{i.get('name')}"
+
+
 async def public_order(conn: AsyncConnection, listing_id: UUID, attrs: dict) -> dict | None:
     """Sayfanin siparis yuzu: kalemler (fiyat, birim, su an alinabilecek adet) ve teslim sekilleri."""
     o = attrs.get("order")

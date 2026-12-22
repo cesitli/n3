@@ -2,7 +2,7 @@
 
 Sayfa yayinlaninca turu, acik yetenekleri, gun ve saatleri, birimleri ve sunulanlarin adlari (fiyatsiz) isletme basina bir
 kayit olur. Bir deger ayni turde 5 farkli isletmede gorulunce o turde yeni sayfa kuranlara onerilir: hazir hizmetler,
-calisma saatleri, once gelen birimler, acik yetenekler. Yeterli kayit yoksa katalog ve sayfa kurma isleminin kaydi
+kalemin birimi, calisma saatleri, once gelen birimler, acik yetenekler. Yeterli kayit yoksa katalog ve sayfa kurma isleminin kaydi
 (actions.page_setup) kullanilir. Yalniz oneridir; isletme formda degistirir. Fiyat hicbir zaman ogrenilmez (Anayasa 17).
 """
 from __future__ import annotations
@@ -16,7 +16,7 @@ from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
 from app.agent.options import _clean_label, key
-from app.catalog import KEY_RE, MINUTES, OTHER_TYPE
+from app.catalog import KEY_RE, MINUTES, OTHER_TYPE, offering_units
 
 log = logging.getLogger("n3.pagelearn")
 TTL = 300.0
@@ -30,6 +30,7 @@ class Learned:
     step: int | None = None
     units: tuple[str, ...] = ()
     items: tuple[tuple[str, int | None], ...] = ()     # (ad, sure dk)
+    item_units: dict = field(default_factory=dict)     # katlanmis ad -> birim (083)
 
 
 NONE = Learned()
@@ -39,7 +40,8 @@ _cache: dict[str, tuple[float, Learned]] = {}
 def _make(d: dict) -> Learned:
     items = [(n, m if m in MINUTES else None) for x in d.get("items") or []
              if (n := _clean_label(x.get("name"))) for m in [x.get("minutes")]]
-    return Learned(tuple(d.get("caps") or ()), dict(d.get("hours") or {}), d.get("step"), tuple(d.get("units") or ()), tuple(items))
+    return Learned(tuple(d.get("caps") or ()), dict(d.get("hours") or {}), d.get("step"), tuple(d.get("units") or ()), tuple(items),
+                   offering_units([x for x in d.get("items") or [] if x.get("name")]))
 
 
 async def warm(conn: AsyncConnection, keys) -> None:
@@ -73,7 +75,8 @@ async def observe(conn: AsyncConnection, type_key: str, cfg: dict) -> None:
     for s in cfg.get("services") or []:
         name = _clean_label(s.get("name"))
         if name and key(name):
-            items.setdefault(key(name), {"k": key(name), "name": name, **({"minutes": s["minutes"]} if s.get("minutes") else {})})
+            items.setdefault(key(name), {"k": key(name), "name": name, **({"minutes": s["minutes"]} if s.get("minutes") else {}),
+                                         **({"unit": s["unit"]} if s.get("unit") else {})})
         if s.get("unit"):
             units.append(s["unit"])
     data = {"caps": caps, "units": list(dict.fromkeys(units)), "items": list(items.values()),

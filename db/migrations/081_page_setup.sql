@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS core.setup_use (
   hours    jsonb,                          -- {"days","open","close"}; yalnız randevulu sayfada
   step     smallint,
   units    text[] NOT NULL DEFAULT '{}',
-  items    jsonb NOT NULL DEFAULT '[]',    -- [{"k","name","minutes"?}]
+  items    jsonb NOT NULL DEFAULT '[]',    -- [{"k","name","minutes"?,"unit"?}] (birim 083)
   at       timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (type_id, owner_id)
 );
@@ -54,10 +54,11 @@ BEGIN
   END IF;
   IF jsonb_array_length(p -> 'caps') > 10 OR jsonb_array_length(p -> 'units') > 30 OR jsonb_array_length(p -> 'items') > 30
      OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(p -> 'caps') c WHERE c !~ '^[a-z][a-z0-9_]{1,39}$')
-     OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(p -> 'units') u WHERE length(u) NOT BETWEEN 1 AND 12)
+     OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(p -> 'units') u WHERE NOT core.unit_ok(u))
      OR EXISTS (SELECT 1 FROM jsonb_array_elements(p -> 'items') i
                  WHERE coalesce(i ->> 'k', '') !~ '^[a-z0-9]{1,40}$' OR length(btrim(coalesce(i ->> 'name', ''))) NOT BETWEEN 2 AND 40
-                    OR coalesce(i ->> 'minutes', '30') !~ '^[0-9]{1,3}$')
+                    OR coalesce(i ->> 'minutes', '30') !~ '^[0-9]{1,3}$'
+                    OR (i ? 'unit' AND NOT core.unit_ok(i ->> 'unit')))
      OR (v_h IS NOT NULL AND (jsonb_typeof(v_h -> 'days') IS DISTINCT FROM 'array'
          OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(v_h -> 'days') = 'array' THEN v_h -> 'days' ELSE '[]' END) d
                      WHERE d !~ '^[1-7]$')
@@ -90,7 +91,13 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = core, extensions, pg_cata
                 GROUP BY u.step HAVING count(*) >= 5 ORDER BY count(*) DESC, u.step LIMIT 1),
       'units', (SELECT jsonb_agg(c ORDER BY k DESC, c) FROM (SELECT c, count(*) AS k FROM core.setup_use u, unnest(u.units) c
                  WHERE u.type_id = n.id GROUP BY c HAVING count(*) >= 5) q),
-      'items', (SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object('name', q.name, 'minutes', q.minutes)) ORDER BY q.c DESC, q.k)
+      'items', (SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object('name', q.name, 'minutes', q.minutes,
+                         -- 083: kalemin birimi; o kalemde en az 5 işletme aynı birimi yazdıysa
+                         'unit', (SELECT z.x ->> 'unit' FROM (SELECT u.owner_id, jsonb_array_elements(u.items) AS x
+                                                                FROM core.setup_use u WHERE u.type_id = n.id) z
+                                   WHERE z.x ->> 'k' = q.k AND z.x ? 'unit' GROUP BY z.x ->> 'unit'
+                                  HAVING count(DISTINCT z.owner_id) >= 5
+                                   ORDER BY count(DISTINCT z.owner_id) DESC, z.x ->> 'unit' LIMIT 1))) ORDER BY q.c DESC, q.k)
                   FROM (SELECT i ->> 'k' AS k, count(DISTINCT u.owner_id) AS c, mode() WITHIN GROUP (ORDER BY i ->> 'name') AS name,
                                mode() WITHIN GROUP (ORDER BY (i ->> 'minutes')::integer) AS minutes
                           FROM core.setup_use u, jsonb_array_elements(u.items) i WHERE u.type_id = n.id

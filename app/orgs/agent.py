@@ -29,6 +29,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.agent.flow import FlowError
+from app.agent.orders import qty_text
 from app.cards.core_cards import tl
 from app.orgs import _MESSAGES, _call
 from app.places.tr import fold
@@ -340,7 +341,7 @@ def booking_texts(b: dict, facts: dict) -> dict:
 def order_texts(o: dict, facts: dict) -> dict:
     who = (o.get("contact") or {}).get("name") or ""
     hi = f"Merhaba {who}," if who else "Merhaba,"
-    lines = ", ".join(f"{i.get('qty')} × {i.get('name')}" for i in o.get("items") or [])
+    lines = ", ".join(qty_text(i) for i in o.get("items") or [])
     total = f" Toplam {tl(o['total_try'])}." if o.get("total_try") is not None else ""
     dl = (o.get("delivery") or {}).get("label")
     ok = f"{hi} siparişinizi onayladık: {lines}.{total}" + (f" Teslim: {dl}." if dl else "")
@@ -562,7 +563,7 @@ def _summary(it: dict) -> str:
             return f"{what} · {_day(row['starts_at'])}–{_day(row['ends_at'])}"
         return f"{what} · {_when(row['starts_at'])}"
     if it["kind"] == "order":
-        lines = ", ".join(f"{i.get('qty')} × {i.get('name')}" for i in row["items"])
+        lines = ", ".join(qty_text(i) for i in row["items"])
         return lines + (f" · {tl(row['total_try'])}" if row.get("total_try") is not None else "")
     return it.get("who") or "Mesaj bıraktı"
 

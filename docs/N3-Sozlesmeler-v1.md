@@ -254,6 +254,7 @@ Kurulumun adımları ve seçenekleri kodda yazmaz; sayfa kurma işleminin kaydı
 2. **Öğrenme.** Yayınlanan sayfanın türü, açık yetenekleri, saatleri, birimleri ve sunduklarının adları işletme başına bir kayıt olur (`core.setup_use`). Bir değer aynı türde 5 farklı işletmede görülünce o türde yeni sayfa kuranlara önerilir. Yetenek için ayrıca işletmelerin yarısından çoğunun açmış olması gerekir. Yeterli kayıt yoksa katalog ve işlem kaydı kullanılır.
 3. **Sınır.** Fiyat, işletme adı, konum ve kişi bilgisi öğrenmeye yazılmaz. Özel nitelikli rolün sayfası kaydedilmez. Öğrenilen değer yalnız öneridir; işletme formda değiştirir.
 4. **Yönetim** (`/yonetim`, İşlemler, katalog yetkisi). Yönetici görünen adı, tanıma sözcüklerini, örnek cümleleri ve kurulumu düzenler. Akış, risk, adım ve sonuçlar buradan değişmez. Düzenlenen alan tohum yeniden çalışınca korunur ve denetim izine yazılır. Değişiklik en geç 5 dakikada devreye girer.
+5. **Birim** (083). Birim serbest kısa metindir: "kg", "tabak", "yarım gün", "100 gr" (en çok 12 karakter; para birimi olamaz). Listedeki birimler öneridir, işletme kendi birimini yazar. Kaleme önerilen birim sırasıyla: aynı türde 5 işletmenin o kalemde kullandığı, türün kaydı (`offerings[].unit`, `unit`; yeni türde model yazar), kurulum kaydındaki sözcükler (`unit_words`). Hiçbiri yoksa fiyat toplamdır.
 
 ### 6.3 Sayfanın ücretleri
 

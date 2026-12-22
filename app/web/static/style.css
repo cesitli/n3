@@ -425,7 +425,8 @@ input[type=range] { width: 100%; accent-color: var(--brand); }
 .pv-box input { font-size: 18px; letter-spacing: .04em; }
 /* İşletme sayfası: fiyat birimi, seçenekler (varyant), sunulanlar listesi */
 .price input { flex: 1 1 auto; min-width: 0; }
-.price select { flex: 0 0 auto; width: 96px; }
+.price select, .price .own-unit { flex: 0 0 auto; width: 118px; }
+.svc-row.on .price { grid-column: 1 / -1; }
 .svc-row .svc-vars, .svc-row > .chips { grid-column: 1 / -1; }
 .svc-row > .chips { gap: 6px; }
 .svc-row:not(.on) > .chips { display: none; }

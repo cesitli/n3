@@ -35,10 +35,10 @@ from app.agent import pagelearn
 from app.agent.flow import FlowError
 from app.agent.orders import DELIVERY_LABELS, overlay_stock
 from app.agent.roles import PERSONAL, display, resolve_role
-from app.agent.typebuild import build_type, is_generic, offers_for
+from app.agent.typebuild import build_type, is_generic, item_unit, offers_for
 from app.agent.typebuild import use as use_type
 from app.cards.schema import _check_text
-from app.catalog import KEY_RE, MINUTES, OTHER_TYPE, Type, fields_for, is_service, kind_for, local_trade, matches
+from app.catalog import KEY_RE, MINUTES, OTHER_TYPE, Type, clean_unit, fields_for, is_service, kind_for, local_trade, matches
 from app.catalog import current as current_catalog
 from app.catalog import fetch as fetch_type
 from app.catalog import get as get_type
@@ -232,7 +232,7 @@ class Service(_M):
     service: bool | None = None
     specs: Annotated[list[Spec], Field(max_length=MAX_SPECS)] = []
     minutes: int | None = None
-    unit: Annotated[str | None, Field(max_length=12)] = None   # onerilen birimler: actions.page_setup().units (081)
+    unit: Annotated[str | None, Field(max_length=12)] = None   # serbest kisa metin; oneri: item_unit (083)
     price_try: Annotated[int | None, Field(ge=0, le=1_000_000)] = None
     stock: Annotated[int | None, Field(ge=0, le=MAX_STOCK)] = None   # siparis icin; yoksa sinirsiz
     rent_units: Annotated[int | None, Field(ge=1, le=MAX_RENT_UNITS)] = None   # kiralik: kac tane var (gunluk)
@@ -251,10 +251,12 @@ class Service(_M):
     @field_validator("unit")
     @classmethod
     def _unit(cls, v: str | None) -> str | None:
-        """Yalniz islem kaydindaki birimler; tohumdaki birim listeden cikarilsa da eski sayfada gecerli kalir."""
-        if v and v not in actions.page_setup().units and v not in actions.page_setup_seed()["units"]:
-            raise ValueError("bu birim listede yok")
-        return v or None
+        """Listedeki birimler oneridir; isletme kendi birimini yazabilir ("tabak", "yarım gün", "100 gr")."""
+        if not (v or "").strip():
+            return None
+        if (u := clean_unit(v, actions.page_setup().units)) is None:
+            raise ValueError("birim kısa bir sözcük olmalı (örn: kg, tabak, yarım gün)")
+        return u
 
     @model_validator(mode="after")
     def _variants(self):
@@ -623,8 +625,8 @@ def item_nature(name: str | None, kind: Type | None = None) -> bool | None:
 def type_choice(t: Type, text: str = "") -> dict:
     hours = pagelearn.get(t.key).hours
     return {"key": t.key, **({"hours": hours} if hours else {}), "label": ({"i": "İ", "ı": "I"}.get(t.label[:1]) or t.label[:1].upper()) + t.label[1:],
-            "services": [{"name": n, "minutes": m, **({} if (s := item_nature(n, kind_for(n))) is None else {"service": s})}
-                         for n, m in offers_for(t)],
+            "services": [{"name": n, "minutes": m, **({} if (s := item_nature(n, kind_for(n))) is None else {"service": s}),
+                          **({"unit": u} if (u := item_unit(n, t, kind_for(n))) else {})} for n, m in offers_for(t)],
             "suggested": suggested_caps(t.key, text)}
 
 
@@ -652,7 +654,8 @@ def defaults(text: str, place: dict | None, bt: str | None = None) -> dict:
     svc = offers_for(t) if t else ()
     said = [(n, m) for n, m in svc if fold(n) in fold(text)]
     caps = suggested_caps(bt, text)
-    picked = [{"name": n, "minutes": m, **({"rent_units": 1} if "rental" in caps else {})} for n, m in (said or svc)[:1]]
+    picked = [{"name": n, "minutes": m, **({"unit": u} if (u := item_unit(n, t, kind_for(n))) else {}),
+               **({"rent_units": 1} if "rental" in caps else {})} for n, m in (said or svc)[:1]]
     return {"business_name": "", "business_type": bt, "services": picked, "capabilities": caps,
             **page_hours(bt), "break": None,
             "place": {k: v for k, v in (place or {}).items() if k in ("city", "district", "neighborhood") and v}}
@@ -778,7 +781,8 @@ def offer_draft(draft: dict, caps: list[str] | None, items: list[str] | None) ->
             if k in have:
                 continue
             n, m = known.get(k, (name, actions.page_setup().item_minutes))
-            draft["services"].append({"name": n, "minutes": m if timed else None})
+            u = item_unit(n, t, kind_for(n))
+            draft["services"].append({"name": n, "minutes": m if timed else None, **({"unit": u} if u else {})})
             have.add(k)
     if "rental" in draft["capabilities"]:
         for x in draft["services"]:   # kiralik: her biri 1 adetle baslar, isletme formda degistirir
@@ -1550,7 +1554,8 @@ async def kind_info(conn: AsyncConnection, key: str | None) -> dict | None:
             have = {fold(o) for o in f.options}
             d["known"] = [x for x in known[f.id] if fold(x) not in have][:12]
         out.append(d)
-    return {"key": t.key, "label": t.label, "fields": out}
+    unit = item_unit(t.label, None, t)
+    return {"key": t.key, "label": t.label, "fields": out, **({"unit": unit} if unit else {})}
 
 
 def kind_choices() -> list[dict]:
@@ -1572,8 +1577,12 @@ async def item_kind(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, name
     t = kind_for(name)
     if t is None and not r["role_sensitive"]:
         t = await build_type(conn, owner_id, intent_id, name, hint=name, item=True)
+    c = r["constraints"] or {}
+    bt = (c.get("booking") or c.get("booking_draft") or {}).get("business_type")
+    await pagelearn.warm(conn, [bt])
     # service: bir seye yapilan is; form stok ve kiralik adet sormaz (None: belli degil, kullanici isaretler)
-    return {"kind": await kind_info(conn, t.key) if t else None, "service": item_nature(name, t)}
+    return {"kind": await kind_info(conn, t.key) if t else None, "service": item_nature(name, t),
+            "unit": item_unit(name, get_type(bt), t)}
 
 
 async def seo_suggest(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, setup: Setup) -> dict:
