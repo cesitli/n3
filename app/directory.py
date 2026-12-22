@@ -98,6 +98,37 @@ async def listing_rows(conn: AsyncConnection, city: str, district: str | None, t
     return [r for r in await cur.fetchall() if seo.indexable(r["attributes"])]
 
 
+_POSTS = """kind = 'listing' AND visibility = 'public' AND status = 'active'
+            AND attributes ->> 'kind' IS DISTINCT FROM %(kind)s AND attributes ? 'search_terms'
+            AND NOT attributes ? 'unlisted'
+            AND (attributes ->> 'expires_at')::timestamptz > now()"""
+
+
+def _under(type_key: str) -> list[str]:
+    """Tur ve tum alt turleri (ilan/talepte yalniz kendi turu yazili: konut -> gayrimenkul sayfasinda da gorunur)."""
+    return [x.key for x in catalog.current().types.values() if type_key in catalog.path(x.key)]
+
+
+async def post_rows(conn: AsyncConnection, city: str, district: str | None, type_key: str) -> list[dict]:
+    """Yerdeki aramaya acik ilan ve talepler (13.13 v1.25): yalniz basligi, onayli alanlari ve resmi."""
+    cur = await conn.execute(
+        f"""SELECT id, name, attributes FROM core.nodes
+             WHERE {_POSTS} AND attributes #>> '{{area,city}}' = %(city)s
+               AND (%(district)s::text IS NULL OR attributes #>> '{{area,district}}' = %(district)s)
+               AND attributes ->> 'type' = ANY(%(ts)s)
+             ORDER BY created_at DESC LIMIT %(n)s""",
+        {"kind": seo.BUSINESS, "city": city, "district": district, "ts": _under(type_key), "n": MAX_ITEMS})
+    out = []
+    for r in await cur.fetchall():
+        a = r["attributes"] or {}
+        if not seo.indexable(a):
+            continue
+        out.append({"name": r["name"], "url": seo.url_for(r["id"], r["name"], a), "path": seo.path_for(r["id"], r["name"], a),
+                    "side": a.get("side"), "district": (a.get("area") or {}).get("district"),
+                    "facts": [f"{f['label']}: {f['value']}" for f in (a.get("fields") or [])[:3]]})
+    return out
+
+
 async def ratings(conn: AsyncConnection, ids: list[UUID]) -> dict[str, dict]:
     """Her sayfanin dogrulanmis yorum ozeti (013 yoksa bos)."""
     from app.agent import reviews
@@ -158,12 +189,13 @@ async def page_data(conn: AsyncConnection, city: str, district: str | None, t: c
     # dogrulanmis yorumu olanlar once (puan, sonra sayi); gerisi en son guncellenen sirasiyla kalir
     items.sort(key=lambda x: (x["rating"] is None, -(x["rating"] or {}).get("avg", 0), -(x["rating"] or {}).get("count", 0)))
     return {"city": city, "district": district, "type": t, "items": items, "starts": starts(t, city, district),
+            "posts": await post_rows(conn, city, district, t.key),
             "path": path(city, district, t.key), "nearby": await nearby(conn, city, district, t)}
 
 
 def indexable(d: dict) -> bool:
-    """Il sayfasi her zaman; ilce sayfasi yalniz o ilcede canli, aramaya acik bir kayit varsa."""
-    return d["district"] is None or bool(d["items"])
+    """Il sayfasi her zaman; ilce sayfasi yalniz o ilcede canli, aramaya acik bir kayit (isletme, ilan, talep) varsa."""
+    return d["district"] is None or bool(d["items"]) or bool(d.get("posts"))
 
 
 def _where(d: dict) -> str:
@@ -218,6 +250,13 @@ async def sitemap_paths(conn: AsyncConnection) -> list[str]:
             continue
         for k in {a.get("type"), *(a.get("type_path") or [])} & types:
             seen.add(path(r["city"], r["district"], k))
+    cur = await conn.execute(f"SELECT attributes FROM core.nodes WHERE {_POSTS} AND attributes #>> '{{area,district}}' IS NOT NULL",
+                             {"kind": seo.BUSINESS})
+    for r in await cur.fetchall():
+        a = r["attributes"] or {}
+        if seo.indexable(a):
+            for k in set(catalog.path(a.get("type"))) & types:
+                seen.add(path(a["area"]["city"], a["area"]["district"], k))
     return out + sorted(seen)
 
 
@@ -243,6 +282,13 @@ def render(d: dict) -> str:
             out.append(f"<li><a href=\"{e(x['path'])}\">{e(x['name'])}</a>"
                        + (f"<br><small>{e(sub)}</small>" if sub else "")
                        + (f"<br><small>{e(', '.join(x['offerings']))}</small>" if x["offerings"] else "") + "</li>")
+        out.append("</ul>")
+    if d.get("posts"):
+        out.append(f"<h2>{e(_where(d))} içinde yayındaki ilan ve talepler</h2><ul class=\"dir\">")
+        for x in d["posts"]:
+            sub = " · ".join(v for v in ("İlan" if x["side"] == "supply" else "Talep", x["district"] if not d["district"] else None,
+                                         *x["facts"]) if v)
+            out.append(f"<li><a href=\"{e(x['path'])}\">{e(x['name'])}</a><br><small>{e(sub)}</small></li>")
         out.append("</ul>")
     if fields := [f.label for f in catalog.fields_for(t.key)][:8]:
         out.append(f"<p>Sana soracaklarımız: {e(', '.join(fields))}.</p>")

@@ -67,7 +67,7 @@ def test_photo_answer_is_not_a_line_in_the_summary():
 
 
 def test_terms_say_that_photos_are_visible():
-    assert any("resim" in t for t in match.TERMS) and match.TERMS_VERSION == "g2"
+    assert any("resim" in t for t in match.TERMS) and match.TERMS_VERSION == "g3"
 
 
 # --- uctan uca ----------------------------------------------------------------------------------
@@ -115,7 +115,7 @@ async def test_photo_is_private_until_published_and_closes_with_the_listing(clie
     assert (await out(url)).status_code == 200
     x = (await out(f"/v1/listings/{lid}")).json()["listing"]
     assert [images.path(p) for p in x["photos"]] == [url] and "photos" in {b["type"] for b in x["screen"]["head"]}
-    assert url in (await out(f"/is/{lid}")).text
+    assert url in (await out((await out(f"/is/{lid}")).headers["location"])).text   # okunur adrese yonlenir (13.13)
     _q("UPDATE core.nodes SET attributes = attributes || jsonb_build_object('expires_at', now() - interval '1 minute') WHERE id = %s RETURNING id", lid)
     assert (await out(url)).status_code == 404                                   # suresi doldu
     _q("UPDATE core.nodes SET attributes = attributes || jsonb_build_object('expires_at', now() + interval '1 day') WHERE id = %s RETURNING id", lid)

@@ -29,7 +29,7 @@ from app.places.tr import IL
 
 log = logging.getLogger("n3.match")
 
-TERMS_VERSION = "g2"  # g2: eklenen resimler de gorunur (093)
+TERMS_VERSION = "g3"  # g2: eklenen resimler de gorunur (093); g3: arama motorlarinda da gorunur
 VISIBLE_DAYS = 14
 MAX_FIELDS = 12    # turun alanlari + yer + tutar (kart en cok 4 tur ve bir ayrinti kartidir)
 OPEN_PHASES = ("pick_providers", "awaiting_quotes")
@@ -39,6 +39,8 @@ TERMS = [
     "Bu rolündeki işlerinden görünür yapmayı seçtiklerin, aynı konuyla ilgilenen platform kullanıcılarına gösterilir.",
     ("Görünen: işin başlığı, rolünün adı, “karşı tarafa gider” işaretli bilgiler ve eklediğin resimler. Adın, telefonun "
      "ve diğer işlerin görünmez. Resimlerin konum ve cihaz bilgisi silinir."),
+    ("Yayındaki kaydın Google ve diğer arama motorlarında da görünür: başlığı, işaretli bilgiler, resimler ve "
+     "il/ilçe. Adın, telefonun ve açık adresin orada da görünmez; kaydı kapatınca aramadan da çekilir."),
     f"Görünürlük en çok {VISIBLE_DAYS} gün sürer; istediğin an kapatırsın, iş kapanınca kendiliğinden kalkar.",
     "İlgilenen kişi sana kendi numarasıyla not bırakır. Dönüp dönmemek senin kararın.",
     "Sağlık, siyasi görev, dernek gibi özel nitelikli bilgiler ve çocuklara ait bilgiler görünür yapılmaz.",
@@ -162,8 +164,8 @@ async def _listing(conn: AsyncConnection, owner_id: UUID, r: dict) -> dict | Non
     if not lid:
         return None
     cur = await conn.execute(
-        """SELECT id, status, attributes ->> 'expires_at' AS expires_at FROM core.nodes
-            WHERE id = %s AND owner_id = %s AND kind = 'listing'""",
+        """SELECT id, status, attributes ->> 'expires_at' AS expires_at, attributes ->> 'search_terms' AS search_terms
+             FROM core.nodes WHERE id = %s AND owner_id = %s AND kind = 'listing'""",
         (lid, owner_id),
     )
     n = await cur.fetchone()
@@ -190,12 +192,28 @@ async def _accept_terms(conn: AsyncConnection, owner_id: UUID, r: dict, accept: 
     await _event(conn, owner_id, r["id"], "visibility_terms_accepted", {"version": TERMS_VERSION, "role": r["role_name"]})
 
 
-def _listing_attrs(r: dict, pv: dict) -> dict:
-    """Yayinlanan kaydin alanlari (sure haric)."""
+def _area(c: dict) -> dict | None:
+    """Isin il/ilce duzeyindeki yeri (mahalle ve acik adres degil): kullanicinin sectigi yer ya da konum cevabi."""
+    from app.agent.intents import place_of
+
+    p = c.get("place") or {}
+    city, district = p.get("city"), p.get("district")
+    if not city and (raw := place_of(c.get("answers") or [])):
+        city, district = raw.get("area_id"), raw.get("district")
+    if city not in IL.values():
+        return None
+    return {"city": city, **({"district": d} if (d := tr_areas.canonical_district(city, district)) else {})}
+
+
+def _listing_attrs(r: dict, pv: dict, search_terms: str | None = None) -> dict:
+    """Yayinlanan kaydin alanlari (sure haric). search_terms: kayit arama motorlari maddesini iceren sartlarla
+    yayinlandi (g3+); yalniz yeni yayinda yazilir, var olan kaydin degeri korunur (eski kayit kendiliginden acilmaz)."""
     from app.agent.booking import role_ref
     c = r["constraints"] or {}
     return {**pv, "v": 1, "role_ref": role_ref(r["role_edge_id"]),
-            **({"type": c["type"]} if c.get("type") else {})}   # turune gore fiyat (070)
+            **({"type": c["type"]} if c.get("type") else {}),   # turune gore fiyat (070)
+            **({"area": a} if (a := _area(c)) else {}),
+            **({"search_terms": search_terms} if search_terms else {})}
 
 
 async def pay_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict:
@@ -232,7 +250,8 @@ async def prepare_payment(conn: AsyncConnection, owner_id: UUID, intent_id: UUID
     fees.check_payable(f, expected_kurus)
     await _accept_terms(conn, owner_id, r, accept_terms)
     pv = preview(r)
-    snap = {"price_key": f["price_key"], "name": pv["title"], "attributes": _listing_attrs(r, pv), "days": VISIBLE_DAYS}
+    snap = {"price_key": f["price_key"], "name": pv["title"], "attributes": _listing_attrs(r, pv, TERMS_VERSION),
+            "days": VISIBLE_DAYS}
     await conn.execute("UPDATE core.intents SET constraints = constraints || %s WHERE id = %s AND owner_id = %s",
                        (Jsonb({"on_payment": snap}), intent_id, owner_id))
     return {**await fees.order(conn, f, intent_id, r["constraints"]), "label": f["short"]}
@@ -267,7 +286,8 @@ async def set_visibility(conn: AsyncConnection, owner_id: UUID, intent_id: UUID,
     until = min(r["ttl_expires_at"], paid_until or datetime.now(timezone.utc) + timedelta(days=VISIBLE_DAYS))
     if cur_listing and actions.paid_step(r["kind"]):
         until = min(until, datetime.fromisoformat(cur_listing["expires_at"]))
-    attrs = {**_listing_attrs(r, pv), "expires_at": until.isoformat()}
+    attrs = {**_listing_attrs(r, pv, cur_listing["search_terms"] if cur_listing else TERMS_VERSION),
+             "expires_at": until.isoformat()}
     if cur_listing:
         await conn.execute(
             "UPDATE core.nodes SET name = %s, attributes = %s WHERE id = %s AND owner_id = %s",
@@ -299,8 +319,9 @@ async def refresh_listing(conn: AsyncConnection, owner_id: UUID, intent_id: UUID
     cur_listing = await _listing(conn, owner_id, r)
     if not cur_listing:
         return False
+    keep = {"search_terms": cur_listing["search_terms"]} if cur_listing["search_terms"] else {}
     await conn.execute("UPDATE core.nodes SET name = %s, attributes = %s WHERE id = %s AND owner_id = %s",
-                       (pv["title"], Jsonb({**attrs, "expires_at": cur_listing["expires_at"]}), cur_listing["id"], owner_id))
+                       (pv["title"], Jsonb({**attrs, **keep, "expires_at": cur_listing["expires_at"]}), cur_listing["id"], owner_id))
     await _event(conn, owner_id, intent_id, "listing_edited", {"listing_id": str(cur_listing["id"]),
                                                               "fields": [f["label"] for f in pv["fields"]],
                                                               "photos": len(pv.get("photos") or [])})
@@ -431,6 +452,7 @@ async def listing_face(conn: AsyncConnection, n: dict, viewer: UUID | None = Non
         "fields": (a.get("fields") or [])[:MAX_FIELDS],
         **({"photos": a["photos"]} if a.get("photos") else {}),
         "until": a.get("expires_at"), "url": seo.url_for(n["id"], n["name"], a),
+        **({"area": a["area"]} if a.get("area") else {}), **({"type": a["type"]} if a.get("type") else {}),
         "indexable": seo.indexable(a),
         **({"schema": seo.schema(a)} if seo.indexable(a) else {}),
         "age_days": max(0, (datetime.now(timezone.utc) - n["created_at"]).days),

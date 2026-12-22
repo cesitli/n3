@@ -1,10 +1,12 @@
 """Arama motorlari (Anayasa 13.13): okunur adres, dizine acilma karari, baslik/aciklama, yapilandirilmis veri.
 
-Yalniz sahibinin "aramada gorunsun" onayini verdigi isletme/rol sayfasi dizine acilir. Ozel nitelikli rol
-(unlisted), 14 gunluk talep/ilan kayitlari ve panel hicbir kosulda acilmaz. Sayfada ve JSON-LD'de kimlik,
-telefon ve acik adres yoktur; konum il/ilce duzeyindedir, fiyat yalniz isletmenin beyani, puan yalniz
-dogrulanmis yorumdan. Arama basligini ve aciklamasini model onerebilir; sahibi onaylamadan yayina
-girmez ve cekirdek (check_text) denetler. Onay yoksa metin kuralla kurulur.
+Isletme/rol sayfasi sahibinin "aramada gorunsun" onayiyla dizine acilir. Ilan ve 14 gunluk talepler (v1.25)
+gorunurluk sartlarinda arama motorlari maddesi varken (match.TERMS_VERSION g3 ve sonrasi) yayinlandiysa tek tek
+acilir; turun politikasi (catalog.search_policy) never ise hic, consent ise yalniz sahibi isaretlediyse.
+Bu maddeden once yayinlanmis kayitlar acilmaz. Ozel nitelikli rol (unlisted) ve panel hicbir kosulda acilmaz.
+Sayfada ve JSON-LD'de kimlik, telefon ve acik adres yoktur; konum il/ilce duzeyindedir, fiyat yalniz sahibinin
+beyani, puan yalniz dogrulanmis yorumdan. Arama basligini ve aciklamasini model onerebilir; sahibi onaylamadan
+yayina girmez ve cekirdek (check_text) denetler. Onay yoksa metin kuralla kurulur.
 """
 from __future__ import annotations
 
@@ -59,17 +61,37 @@ def is_business(attrs: dict | None) -> bool:
 
 
 def indexable(attrs: dict | None) -> bool:
-    """Dizine acilir mi: isletme/rol sayfasi, ozel nitelikli degil, sahibi onay vermis (onaysiz eski sayfa: hayir)."""
+    """Dizine acilir mi. Isletme/rol sayfasi: ozel nitelikli degil, sahibi onay vermis (onaysiz eski sayfa: hayir).
+    Ilan/talep: arama maddesi olan sartlarla yayinlanmis (search_terms) ve turu aramaya kapali degil."""
     a = attrs or {}
-    return is_business(a) and not a.get("unlisted") and a.get("search") is True
+    if a.get("unlisted"):
+        return False
+    if is_business(a):
+        return a.get("search") is True
+    return listing_indexable(a)
+
+
+def listing_indexable(a: dict) -> bool:
+    from app import catalog  # dongusel ice aktarmayi onler
+
+    if not a.get("search_terms") or a.get("search") is False:   # sahibi kapattiysa kapali
+        return False
+    policy = catalog.search_policy(a.get("type"))
+    return policy == "default" or policy == "consent" and a.get("search") is True
+
+
+def place_of(a: dict) -> dict:
+    """Kaydin il/ilce duzeyindeki yeri: isletmede place, ilan/talepte area."""
+    return (a.get("place") if is_business(a) else a.get("area")) or {}
 
 
 def path_for(listing_id: UUID | str, name: str | None, attrs: dict | None) -> str:
-    """Kaydin adresi. Isletme sayfasi: /is/<ad>-<ilce>-<il>-<kisa-id>; diger kayitlar /is/<kimlik>."""
+    """Kaydin adresi. Aramaya acik kayit: /is/<ad>-<ilce>-<il>-<kisa-id>; isletme sayfasi her zaman (ozel nitelikli
+    degilse); diger kayitlar /is/<kimlik>."""
     a = attrs or {}
-    if not is_business(a) or a.get("unlisted"):
+    if a.get("unlisted") or not (is_business(a) or listing_indexable(a)):
         return f"/is/{listing_id}"
-    p = a.get("place") or {}
+    p = place_of(a)
     slug = slugify(name or a.get("title"), p.get("district"), p.get("city"))
     return f"/is/{slug + '-' if slug else ''}{short_id(listing_id)}"
 
@@ -129,6 +151,57 @@ def description(x: dict) -> str:
         ("Sayfadan " + ", ".join(can) + ".") if can else None,
     ]
     return _cut(". ".join(s.rstrip(".") for s in parts[:3] if s) + ". " + (parts[3] or ""), DESC_MAX)
+
+
+def photo_urls(x: dict) -> list[str]:
+    """Kaydin resimleri (ilki kapak); isletmede kapak ve logo."""
+    if x.get("photos"):
+        return [base() + images.path(p) for p in x["photos"]]
+    im = (x.get("business") or {}).get("images") or {}
+    return [base() + images.path(v) for k in ("cover", "logo") if (v := im.get(k))]
+
+
+def _where(p: dict) -> str:
+    return "/".join(v for v in (p.get("district"), p.get("city")) if v)
+
+
+def listing_title(x: dict) -> str:
+    """Ilan/talep basligi: "2+1 daire – Satılık, Atakum/Samsun". Baslik sahibinin onayladigi kayit adidir."""
+    from app import catalog
+
+    what = (catalog.get(x.get("type")) or None)
+    side = "İlan" if x.get("side") == "supply" else "Talep"
+    tail = ", ".join(v for v in (side if not what else f"{side} · {what.label}", _where(x.get("area") or {})) if v)
+    return _cut(f"{_upper_first(x['title'])} – {tail}", TITLE_MAX)
+
+
+def listing_description(x: dict) -> str:
+    """Yalniz sahibinin "karsi tarafa gider" isaretledigi bilgiler; kimlik ve iletisim zaten yoktur."""
+    facts = " · ".join(f"{f['label']}: {f['value']}" for f in (x.get("fields") or [])[:5])
+    where = _where(x.get("area") or {})
+    head = f"{_upper_first(x['title'])}{' (' + where + ')' if where else ''}"
+    act = "İlgileniyorsan sahibine haber ver." if x.get("side") == "supply" else "Sağlayabiliyorsan teklifini ilet."
+    return _cut(". ".join(v for v in (head, facts) if v) + ". " + act, DESC_MAX)
+
+
+def listing_json_ld(x: dict) -> str:
+    """Ilan: Offer, talep: Demand (schema.org). Fiyat yalniz sahibinin yazdigi tutar alanindan; uydurulmaz."""
+    from app import catalog
+
+    p = x.get("area") or {}
+    t = catalog.get(x.get("type"))
+    item = {"@type": "Product" if x.get("side") == "supply" else "Thing", "name": x["title"]}
+    if t:
+        item["category"] = t.label
+    if pics := photo_urls(x):
+        item["image"] = pics
+    data = {"@context": "https://schema.org", "@type": "Offer" if x.get("side") == "supply" else "Demand",
+            "url": x["url"], "name": x["title"], "itemOffered": item, "description": listing_description(x)}
+    if x.get("until"):
+        data["availabilityEnds"] = x["until"]
+    if p.get("city"):
+        data["areaServed"] = {"@type": "AdministrativeArea", "name": ", ".join(v for v in (p.get("district"), p["city"]) if v)}
+    return json.dumps(data, ensure_ascii=False).replace("<", "\\u003c")
 
 
 def _hours(biz: dict) -> list[dict]:

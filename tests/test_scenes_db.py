@@ -85,7 +85,7 @@ async def test_made_once_and_shared_by_the_type(client):  # noqa: F811
     assert r.status_code == 200 and r.headers["content-type"] == "image/svg+xml" and "<animate" in r.text
     assert "default-src 'none'" in r.headers["content-security-policy"]
     assert "<animate" not in (await client.get(f"/sahne/{sid}.svg?duran=1")).text
-    assert f"/sahne/{sid}.svg" in (await client.get(f"/is/{lid}", headers={"accept": "text/html"})).text
+    assert f"/sahne/{sid}.svg" in (await client.get(f"/is/{lid}", headers={"accept": "text/html"}, follow_redirects=True)).text
     # ayni turde ikinci ilan: yeni uretim yok, ayni sahne
     llm.set_provider(None)
     other = await _publish(client)

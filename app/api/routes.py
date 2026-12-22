@@ -18,6 +18,7 @@ from app import (
     actions,
     admin,
     cashbook,
+    catalog,
     credit,
     crm,
     directory,
@@ -3448,6 +3449,28 @@ async def _by_short(short: str) -> UUID | None:
     return rows[0]["id"] if len(rows) == 1 else None
 
 
+async def _ended_target(lid: UUID) -> str | None:
+    """Aramaya acik yayinlanmis ama suresi bitmis/kapanmis ilan ya da talep: turunun ve yerinin giris sayfasi.
+    Isletme sayfasi bunun disindadir (kendi bitis sayfasi var)."""
+    try:
+        async with anon_tx() as conn:
+            cur = await conn.execute(
+                """SELECT attributes FROM core.nodes WHERE id = %s AND kind = 'listing' AND visibility = 'public'""",
+                (lid,))
+            r = await cur.fetchone()
+    except psycopg.Error:
+        return None
+    a = (r or {}).get("attributes") or {}
+    if not r or seo.is_business(a) or not a.get("search_terms") or a.get("unlisted"):
+        return None
+    area = a.get("area") or {}
+    t = next((k for k in catalog.path(a.get("type")) if directory.resolve(directory.part(area.get("city")), None,
+                                                                          directory.part(k))), None)
+    if not area.get("city") or t is None:
+        return None
+    return directory.path(area["city"], area.get("district"), t)
+
+
 def _gone_page() -> Response:
     return page("index.html", IN_WINDOW, meta={"title": "Bu sayfa yayında değil"}, status=404)
 
@@ -3473,6 +3496,8 @@ async def item_page(item_id: str, request: Request):
             item = await _listing(lid, None)
     except psycopg.Error:  # veritabani yoksa da sayfa acilir (onizlemesiz)
         item = None
+    if item is None and lid is not None and (to := await _ended_target(lid)):
+        return RedirectResponse(to, status_code=301)   # suresi biten ilan/talep: arama trafigi giris sayfasina
     if short and item is None:
         return _gone_page()
     if item is None:
@@ -3490,37 +3515,43 @@ async def item_page(item_id: str, request: Request):
         what, tail = "İşletme sayfası", ". Bu sayfanın yayın süresi doldu."
     meta = {"title": item["title"], "url": item["url"],
             "description": " · ".join(x for x in (what, facts) if x) + tail}
-    if pic := next((v for k in ("cover", "logo") if (v := ((item.get("business") or {}).get("images") or {}).get(k))), None):
-        meta["image"] = seo.base() + images.path(pic)   # paylasim onizlemesi
+    if pics := seo.photo_urls(item):
+        meta["image"] = pics[0]   # paylasim onizlemesi: ilk resim (kapak) ya da isletmenin kapagi/logosu
     head = f'<meta name="n3-listing" content="{item["listing_id"]}">'
     robots = "noindex"
     if item.get("indexable") and item.get("business"):
         meta |= {"title": seo.title(item), "description": seo.description(item)}
         head += f'\n<script type="application/ld+json">{seo.json_ld(item)}</script>'
         robots = "index, follow"
+    elif item.get("indexable") and not item.get("ended"):   # ilan/talep (13.13 v1.25)
+        meta |= {"title": seo.listing_title(item), "description": seo.listing_description(item)}
+        head += f'\n<script type="application/ld+json">{seo.listing_json_ld(item)}</script>'
+        robots = "index, follow"
     body = render_ssr(item.get("screen") or {})
     biz = item.get("business") or {}
-    p, tkey = biz.get("place") or {}, (item.get("schema") or {}).get("key")
-    if robots.startswith("index") and body and p.get("city") and p.get("district") and tkey:
-        crumb = (f'<p class="crumb"><a href="{directory.path(p["city"], p["district"], tkey)}">'
-                 f'{html.escape(p["district"])} {html.escape(biz.get("type_label") or "")}</a></p>')
+    p, tkey = biz.get("place") or item.get("area") or {}, (item.get("schema") or {}).get("key") or item.get("type")
+    t = catalog.get(tkey) if tkey else None
+    if robots.startswith("index") and body and p.get("city") and p.get("district") and t:
+        crumb = (f'<p class="crumb"><a href="{directory.path(p["city"], p["district"], t.key)}">'
+                 f'{html.escape(p["district"])} {html.escape(biz.get("type_label") or t.label)}</a></p>')
         body = body.replace('<article id="ssr" class="ssr">', '<article id="ssr" class="ssr">' + crumb, 1)
     return page("index.html", IN_WINDOW, meta=meta, robots=robots, head=head, body=body)
 
 
 @router.get("/sitemap.xml", include_in_schema=False)
 async def sitemap() -> Response:
-    """Site haritasi: ana sayfa ve sahibinin arama onayi verdigi, yayindaki isletme sayfalari (13.13)."""
+    """Site haritasi (13.13): ana sayfa, giris sayfalari, arama onayli isletme sayfalari ve aramaya acik
+    yayindaki ilan/talepler; resimleri image:image ile."""
     rows: list = []
     try:
         async with anon_tx() as conn:
             cur = await conn.execute(
                 """SELECT id, name, attributes, updated_at FROM core.nodes
                     WHERE kind = 'listing' AND visibility = 'public' AND status = 'active'
-                      AND attributes ->> 'kind' = %s AND attributes ->> 'search' = 'true'
+                      AND (attributes ->> 'kind' = %s AND attributes ->> 'search' = 'true' OR attributes ? 'search_terms')
                       AND NOT attributes ? 'unlisted'
                       AND (attributes ->> 'expires_at')::timestamptz > now()
-                    ORDER BY updated_at DESC LIMIT 45000""", (seo.BUSINESS,))
+                    ORDER BY updated_at DESC LIMIT 40000""", (seo.BUSINESS,))
             rows = await cur.fetchall()
             dirs = await directory.sitemap_paths(conn)
     except psycopg.Error:
@@ -3531,10 +3562,15 @@ async def sitemap() -> Response:
     for r in rows:
         if not seo.indexable(r["attributes"]):
             continue
-        urls.append(f"<url><loc>{xml_escape(seo.url_for(r['id'], r['name'], r['attributes']))}</loc>"
-                    f"<lastmod>{r['updated_at'].date().isoformat()}</lastmod></url>")
+        a = r["attributes"] or {}
+        pics = seo.photo_urls({"photos": a.get("photos"), "business": {"images": a.get("images")}})
+        urls.append(f"<url><loc>{xml_escape(seo.url_for(r['id'], r['name'], a))}</loc>"
+                    f"<lastmod>{r['updated_at'].date().isoformat()}</lastmod>"
+                    + "".join(f"<image:image><image:loc>{xml_escape(u)}</image:loc></image:image>" for u in pics)
+                    + "</url>")
     body = ('<?xml version="1.0" encoding="UTF-8"?>\n'
-            '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' + "".join(urls) + "</urlset>")
+            '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" '
+            'xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">' + "".join(urls) + "</urlset>")
     return Response(body, media_type="application/xml", headers={"Cache-Control": "public, max-age=900"})
 
 
