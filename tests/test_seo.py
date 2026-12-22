@@ -89,6 +89,13 @@ def test_ssr_escapes_and_keeps_links_on_site():
     assert render_ssr({}) == ""
 
 
+def test_ssr_lists_the_forms_instead_of_empty_headings():
+    html = render_ssr({"blocks": [{"type": "booking", "id": "b", "title": "Randevu al"}, {"type": "message", "id": "m", "title": "Mesaj bırak"},
+                                  {"type": "links", "id": "l", "title": "İlanları", "items": [{"href": "/is/abc", "label": "Bir"}]}]})
+    assert "yapabileceklerin</h2><ul><li>Randevu al</li><li>Mesaj bırak</li></ul><h2>İlanları</h2><ul><li>" in html
+    assert html.count("<h2>") == 2
+
+
 async def test_robots_and_home(cl):
     r = await cl.get("/robots.txt")
     assert r.status_code == 200 and "Disallow: /v1/" in r.text and "Allow: /is/" in r.text

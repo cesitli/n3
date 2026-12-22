@@ -73,8 +73,28 @@ class ContactInfo(_B):
     address: Short | None = None
 
 
+class Call(BaseModel):
+    """Musterinin yapabilecegi bir is: sayfadaki forma goturur (to: blok tipi) ya da numarayi arar (tel)."""
+    model_config = ConfigDict(extra="forbid")
+    label: Short
+    to: Annotated[str | None, Field(pattern=r"^[a-z_]{1,20}$")] = None
+    tel: Annotated[str | None, Field(pattern=r"^(\+90\d{10}|444\d{4})$")] = None
+
+    @model_validator(mode="after")
+    def _one(self) -> Call:
+        if (self.to is None) == (self.tel is None):
+            raise ValueError("to ya da tel")
+        return self
+
+
+class Calls(_B):
+    """Sayfanin basindaki dugmeler: sahibinin actigi islemler, ilki one cikar; telefonda ekranin altinda sabit durur."""
+    type: Literal["calls"]
+    items: Annotated[list[Call], Field(min_length=1, max_length=6)]
+
+
 class Offerings(_B):
-    """Sunulanlar: ad, sure, fiyat ve birimi, secenekler (fiyati yalniz isletme yazar)."""
+    """Sunulanlar: ad, sure, fiyat ve birimi, secenekler (fiyati yalniz isletme yazar); `call`: kalemin dugmesi (Call)."""
     type: Literal["offerings"]
     items: Annotated[list[dict[str, Any]], Field(max_length=60)]
 
@@ -191,9 +211,9 @@ class Data(_B):
     data: Any = None
 
 
-Block = Annotated[Header | Rating | Text | Facts | ContactInfo | Offerings | Notice | Links | Action | Booking | Rental | Order | Message | Ask | Reviews
+Block = Annotated[Header | Rating | Text | Facts | ContactInfo | Calls | Offerings | Notice | Links | Action | Booking | Rental | Order | Message | Ask | Reviews
               | BookingRequests | OrderRequests | OwnerReviews | Plan | Alert | Data, Field(discriminator="type")]
-BLOCK_TYPES = ("header", "rating", "text", "facts", "contact", "offerings", "notice", "links", "action", "booking", "rental",
+BLOCK_TYPES = ("header", "rating", "text", "facts", "contact", "calls", "offerings", "notice", "links", "action", "booking", "rental",
                "order", "message", "ask", "reviews", "booking_requests", "order_requests", "owner_reviews", "plan", "alert", "roles", "guest_save", "account", "profile", "jobs_summary", "my_bookings", "my_orders",
                "memories", "usage", "privacy")
 

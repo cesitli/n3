@@ -254,7 +254,32 @@ def _business(x: dict, biz: dict, own: bool) -> Screen:
     dl = biz.get("dealers") or {}
     seal = ("Doğrulanmış kurum" if any(b["official"] for b in bd)
             else "Doğrulanmış işletme" if any(b["reviewed"] for b in bd) else None)
+    priced = any(y.get("price_try") is not None for o in biz.get("offerings") or [] for y in (o, *(o.get("variants") or [])))
+    note = " ".join(s for s in ("Fiyatları sayfanın sahibi kendisi yazdı." if priced else None,
+                                None if x.get("ended") else "İstekleri o yanıtlar." if priced else "İstekleri sayfanın sahibi yanıtlar.") if s)
+    mods = [m for c in biz.get("capabilities", []) if (m := modules.get(c)) and m.public]
+    mods = [m for m in mods if not m.last] + [m for m in mods if m.last]   # mesaj her zaman sona yakin
+    acts, calls, serves = [], [], []
+    for m in mods:
+        if not (made := m.public(x)):
+            continue
+        acts += made
+        if m.call:
+            calls.append({"label": m.call, "to": made[0]["type"]})
+            serves.append((m.serves(x) if m.serves else set(), {"label": m.item_call or m.call, "to": made[0]["type"]}))
+    for b in acts:   # ilk yapilabilecek one cikar; mesaj tek basinaysa o
+        b["emphasis"] = "primary"
+        break
+    if (tel := (biz.get("contact") or {}).get("phone")):
+        calls.append({"label": "Ara", "tel": tel})
+    # Her kalemin yaninda onu isteyebilecegi ilk islem: randevu, siparis, kiralama; hicbiri yoksa mesaj
+    offers = [{**o, **({"call": c} if (c := next((c for names, c in serves if o.get("name") in names), None)) else {})}
+              for o in biz.get("offerings") or []]
     head = [
+        # Sahibi musterinin gordugunu gorur; yonetime tek dokunusla doner
+        *([{"type": "links", "id": "own", "items": [{"href": "/is/" + x["own_intent_id"], "label": "Sayfanı yönet",
+                                                     "sub": "Bu senin sayfan; müşterilerin böyle görüyor."}]}]
+          if own and x.get("own_intent_id") else []),
         {"type": "header", "id": "head", "text": x["title"],
          "subtitle": " · ".join(v for v in (biz.get("type_label"), f"{br['name']} şubesi" if br else None, where)
                                 if v) or None,
@@ -265,27 +290,18 @@ def _business(x: dict, biz: dict, own: bool) -> Screen:
         *([{"type": "notice", "id": "promo", "emphasis": "primary",
             "text": "Kampanya · " + " | ".join(f"{p['title']}: {p['text']}, {p['until']} tarihine kadar"
                                                for p in x["promos"][:3])}] if x.get("promos") else []),
-        *([{"type": "offerings", "id": "offerings", "items": biz["offerings"]}] if biz.get("offerings") else []),
+        *([{"type": "calls", "id": "calls", "items": calls}] if calls else []),
+        *([{"type": "offerings", "id": "offerings", "items": offers}] if offers else []),
         {"type": "facts", "id": "facts", "rows": [r for r in (
             {"k": "Çalışma günleri", "v": biz.get("days_text")}, {"k": "Saatler", "v": _hours(biz)},
             {"k": "Konum", "v": _place(p)},
             {"k": "Doğrulama", "v": ", ".join(b["label"] + (f" ({b['shown']})" if b.get("shown") else "") for b in bd)},
             {"k": "Yetkili bayisi", "v": ", ".join(dl.get("brands") or [])})
             if r["v"]]},
-        {"type": "notice", "id": "price_note", "emphasis": "quiet",
-         "text": "Fiyatları sayfanın sahibi kendisi yazdı." + ("" if x.get("ended") else " İstekleri o yanıtlar.")},
+        *([{"type": "notice", "id": "price_note", "emphasis": "quiet", "text": note}] if note else []),
     ]
-    mods = [m for c in biz.get("capabilities", []) if (m := modules.get(c)) and m.public]
-    mods = [m for m in mods if not m.last] + [m for m in mods if m.last]   # mesaj her zaman sona yakin
-    acts: list[dict] = []
-    if not own:
-        for m in mods:
-            acts += m.public(x)
-        for b in acts:   # ilk yapilabilecek one cikar; mesaj tek basinaysa o
-            b["emphasis"] = "primary"
-            break
     ask = []
-    if not own and (ag := biz.get("agent")):
+    if ag := biz.get("agent"):
         ask.append({"type": "ask", "id": "ask", "title": "Sorunuz mu var?", "agent": ag["name"],
                     "topics": ag.get("topics") or [],
                     "help": "Yapay zekâ vekili. Yalnız bu sayfada yazılı bilgiyle cevap verir; söz vermez, pazarlık yapmaz."})
@@ -308,8 +324,7 @@ def _business(x: dict, biz: dict, own: bool) -> Screen:
              "sub": " · ".join(v for v in (o["title"], o.get("where")) if v)} for o in br["others"]]})
     if biz.get("listings"):
         tail.append({"type": "links", "id": "listings", "title": "İlanları", "items": [
-            {"href": "/is/" + li["listing_id"], "label": li["title"],
-             "sub": "Sunuyor" if li.get("side") == "supply" else "Arıyor"} for li in biz["listings"]]})
+            {"href": "/is/" + li["listing_id"], "label": li["title"]} for li in biz["listings"]]})
     tail.append({"type": "action", "id": "home", "label": "Ben de bir şey halletmek istiyorum", "href": "/"})
     return Screen(screen="listing.business", head=_valid(head), blocks=_valid(reach + ask + acts + tail))
 

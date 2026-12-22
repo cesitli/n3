@@ -19,6 +19,11 @@ def _order(x: dict) -> list[dict]:
     return [{"type": "order", "id": "order", "title": "Sipariş ver", "data": o}] if o else []
 
 
+def _names(key: str, part: str):
+    """Modulun sayfadaki kalemleri: secenekli kalem ("Kesim · Uzun saç") ana adiyla sayilir."""
+    return lambda x: {i["name"].split(" · ")[0] for i in (x.get(key) or {}).get(part) or []}
+
+
 def _quote(x: dict) -> list[dict]:
     return [{"type": "message", "id": "message", "title": "Mesaj bırak ya da teklif iste",
              "help": "Ne istediğini kısaca yaz, numaranı yalnız bu sayfanın sahibine bırak. Sahibi sana döner."}]
@@ -31,6 +36,7 @@ MODULES = (
            examples=("salonum icin randevu verecegim", "hastalarim online randevu alsin"),
            tools=("create_hold", "confirm_booking", "decline_booking", "cancel_booking"),
            migrations=("005_bookings.sql", "011_booking_resources.sql"), public=_booking,
+           call="Randevu al", serves=_names("booking", "services"),
            setup=("hours",),
            perms=(("booking.read", "Randevuları görür"), ("booking.write", "Randevuları onaylar / reddeder")),
            faces=(Face("booking.availability", "Müsaitlik", "secilen hizmet(ler) icin bos gunler ve saatler (ekipli sayfada kisi secilebilir)",
@@ -44,6 +50,7 @@ MODULES = (
            examples=("pasta siparisi aliyorum", "evde bal uretiyorum, satmak istiyorum"),
            tools=("create_order", "accept_order", "decline_order", "fulfill_order", "cancel_order"),
            migrations=("012_orders.sql",), public=_order, setup=("delivery",), goods=True,
+           call="Sipariş ver", serves=_names("order", "items"),
            perms=(("order.read", "Siparişleri görür"),),
            faces=(Face("order.availability", "Ürünler ve stok", "kalemler, isletmenin yazdigi fiyat ve su an alinabilecek adet; teslim sekilleri"),
                   Face("order.request", "Sipariş isteği", "siparis istegi hazirlar; gondermek insanin dokunusuyla", kind="request",
@@ -57,7 +64,7 @@ MODULES = (
            form_label="Gün seçip kiralayabilsin", role_form_label="Gün seçip kiralayabilsin",
            examples=("karavanimi kiraya veriyorum", "gelinlik kiraliyorum"),
            tools=("create_rental",), migrations=("014_rentals.sql",), public=_rental,
-           setup=("rental",), goods=True,
+           setup=("rental",), goods=True, call="Kirala", serves=_names("rental", "items"),
            perms=(("booking.read", "Randevuları görür"), ("booking.write", "Randevuları onaylar / reddeder")),
            faces=(Face("rental.days", "Boş günler", "kiralik bir sey icin bos gunler", example='{"item": "Karavan"}'),
                   Face("rental.request", "Kiralama isteği", "kiralama istegi hazirlar; gondermek insanin dokunusuyla", kind="request",
@@ -67,6 +74,7 @@ MODULES = (
            summary="mesaj ya da teklif istegi: usta, nakliye, organizasyon, danisman",
            form_label="Mesaj / teklif isteği bıraksın", role_form_label="Mesaj / istek bırakabilsin",
            examples=("boyaciyim, is ariyorum", "dugun fotografi cekiyorum"), public=_quote,
+           call="Mesaj bırak", item_call="Bilgi iste", serves=lambda x: {o["name"] for o in (x.get("business") or {}).get("offerings") or []},
            faces=(Face("quote.request", "Mesaj / teklif isteği", "isletmeye mesaj ya da teklif istegi; gondermek insanin dokunusuyla",
                        kind="request"),)),
     Module(key="reviews", label="Doğrulanmış yorumlar", kind="business", order=100,

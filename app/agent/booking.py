@@ -1894,16 +1894,19 @@ def ended_attrs(attrs: dict) -> dict:
 
 async def role_listings(conn: AsyncConnection, owner_id: UUID, ref: str | None, exclude: UUID,
                         limit: int = 10) -> list[dict]:
-    """Ayni rolun yayindaki diger kayitlari (sayfada "İlanları"); yalniz herkese acik olanlar."""
+    """Ayni rolun yayindaki ilanlari (sayfada "İlanları"); yalniz herkese acik olanlar. Talepler girmez: talep kaydi
+    kimliksizdir, sahibinin telefonunu gosterebilen sayfaya baglanamaz (Anayasa 13.11, v1.16). Ayni roldeki baska bir
+    sayfa da ilan degildir; subeler ve bayiler kendi basliginda."""
     if not ref:
         return []
     cur = await conn.execute(
-        """SELECT id, name, attributes ->> 'side' AS side FROM core.nodes
+        """SELECT id, name FROM core.nodes
             WHERE owner_id = %s AND kind = 'listing' AND visibility = 'public' AND status = 'active'
               AND attributes ->> 'role_ref' = %s AND id <> %s
+              AND attributes ->> 'side' = 'supply' AND attributes ->> 'kind' IS DISTINCT FROM %s
               AND (attributes ->> 'expires_at')::timestamptz > now()
-            ORDER BY updated_at DESC LIMIT %s""", (owner_id, ref, exclude, limit))
-    return [{"listing_id": str(x["id"]), "title": x["name"], "side": x["side"]} for x in await cur.fetchall()]
+            ORDER BY updated_at DESC LIMIT %s""", (owner_id, ref, exclude, KIND, limit))
+    return [{"listing_id": str(x["id"]), "title": x["name"]} for x in await cur.fetchall()]
 
 
 def public_booking(attrs: dict) -> dict | None:
