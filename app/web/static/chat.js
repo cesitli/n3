@@ -1796,6 +1796,7 @@
     $("thread").replaceChildren();
     $("jobbar").hidden = true;
     $("now").replaceChildren(working());
+    followNow();   // iş her açılışta son adımından başlar
     await refresh(first);
   }
 
@@ -8140,25 +8141,45 @@
 
   /* Sohbet kendiliğinden en alta kayar: yeni mesaj, kart ya da yanıt gelince fareyle kaydırmak gerekmez.
      Kullanıcı yukarı kaydırıp eski mesajları okuyorsa yerinde bırakılır; yazınca yeniden en alta bağlanır. */
-  let pinned = true, followRaf = 0;
-  const atBottom = () => innerHeight + scrollY >= document.documentElement.scrollHeight - 160;
-  addEventListener("scroll", () => { if (!followRaf) pinned = atBottom(); }, { passive: true });
+  let pinned = true, raf = 0, lastY = 0, lastH = 0;
+  let moving = 0;     // bizim başlattığımız kaydırma şu ana kadar sürebilir (ms)
+  let settling = 0;   // yeni blok geldi: içeriği yerleşene kadar (geç gelen ekran, tablo) boy değişimi de izlenir
+  const page = document.documentElement;
+  const atBottom = () => innerHeight + scrollY >= page.scrollHeight - 160;
   const chatting = () => (!$("job").hidden && !$("job").dataset.listing) || ($("home").classList.contains("talking") && !$("home").hidden);
+  /* Bağ yalnız kullanıcı yukarı çıkınca kopar. İçerik uzayınca, kısalınca ya da biz kaydırırken gelen olaylar koparmaz. */
+  addEventListener("scroll", () => {
+    const up = scrollY < lastY - 2, shrunk = page.scrollHeight < lastH;
+    lastY = scrollY; lastH = page.scrollHeight;
+    if (atBottom()) pinned = true;
+    else if (up && !shrunk && performance.now() > moving) pinned = false;
+  }, { passive: true });
   function follow() {
-    if (!pinned || !chatting() || followRaf) return;
-    followRaf = requestAnimationFrame(() => {
-      const behavior = matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
-      // Uzun blok (belge formu, teklif tablosu) başından gösterilir; kısa yanıtta sayfanın sonuna inilir
-      const box = !$("job").hidden ? ($("now").lastElementChild ? $("now") : $("thread")) : $("home-say");
-      const last = box.lastElementChild;
-      if (last && last.offsetHeight > innerHeight * 0.6) last.scrollIntoView({ block: "start", behavior });
-      else scrollTo({ top: document.documentElement.scrollHeight, behavior });
-      setTimeout(() => { followRaf = 0; }, 400);
+    if (!pinned || raf || !chatting()) return;
+    raf = requestAnimationFrame(() => {
+      raf = 0;
+      const inJob = !$("job").hidden;
+      const last = (inJob ? ($("now").lastElementChild ? $("now") : $("thread")) : $("home-say")).lastElementChild;
+      // Ekranda kalan alan: üstte iş çubuğu, altta yazma kutusu
+      const top = inJob ? $("jobbar").offsetHeight : 0, form = inJob ? $("add-form") : $("ask-form");
+      const foot = form.offsetHeight + (parseFloat(getComputedStyle(form).bottom) || 0);   // telefonda altında pano şeridi olabilir
+      const end = page.scrollHeight - innerHeight;
+      // Alana sığmayan uzun blok (belge formu, teklif tablosu) başından gösterilir; yoksa sayfanın sonuna inilir
+      const to = Math.max(0, last && last.offsetHeight > innerHeight - top - foot
+        ? Math.min(end, last.getBoundingClientRect().top + scrollY - top - 12) : end);
+      if (Math.abs(to - scrollY) < 3) return;
+      moving = performance.now() + 700;
+      scrollTo({ top: to, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
     });
   }
   function followNow() { pinned = true; follow(); }
-  // Yalnız yeni blok eklenince (kartın içinde yazarken değil)
-  for (const id of ["thread", "now", "home-say"]) new MutationObserver(follow).observe($(id), { childList: true });
+  // Yeni blok eklenince ve o blok yerleşirken; kullanıcı kartta seçim yapmaya başlayınca sayfa oynamaz
+  const grew = () => { settling = performance.now() + 4000; follow(); };
+  for (const id of ["thread", "now", "home-say"]) new MutationObserver(grew).observe($(id), { childList: true });
+  const sizes = new ResizeObserver(() => { if (performance.now() < settling) follow(); });
+  for (const id of ["job", "home"]) sizes.observe($(id));
+  for (const ev of ["pointerdown", "keydown"]) addEventListener(ev, () => { settling = 0; }, { capture: true, passive: true });
+  for (const ev of ["wheel", "touchmove"]) addEventListener(ev, () => { settling = 0; moving = 0; }, { capture: true, passive: true });
   $("ask-input").addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); ask(); }
   });
