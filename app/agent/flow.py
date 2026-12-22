@@ -66,6 +66,29 @@ async def _already_answered(conn: AsyncConnection, owner_id: UUID, card_id: UUID
     return await cur.fetchone() is not None
 
 
+def answer_row(c, a: dict) -> dict:
+    """Dogrulanmis kart cevabinin iste saklanan hali. `comp`: sorunun kendisi; is yayindayken cevap ayni soruyla
+    duzenlenir (edit.py), sohbet silinse de."""
+    return {
+        "id": c.id, "label": c.short or c.label,
+        "value": core_cards.describe_answer(c, a),
+        # "Fiyatı sonra konuşalım" da karsi tarafa gorunur; "Geç" gorunmez
+        "shared": c.type not in NOT_SHARED and (a["state"] == "answered" or (
+            a["state"] == "skipped" and bool(getattr(c, "later_label", None)))),
+        "free_text": c.type == "text" or a["state"] == "other",
+        "raw": a["value"],
+        "type": c.type,
+        **({"decides": True} if getattr(c, "decides", False) else {}),
+        "comp": c.model_dump(mode="json", by_alias=True, exclude_none=True),
+    }
+
+
+def shared_text(answers: list[dict], goal: str) -> str:
+    """Teklif baglantisinda karsi tarafin gordugu is ozeti: yalniz paylasilan cevaplar."""
+    share = [f"{a['label'][:80]}: {a['value'][:200]}" for a in answers if a.get("shared")]
+    return "; ".join(share)[:280] or goal[:280]
+
+
 @dataclass
 class AnswerResult:
     card: CardEnvelope | None
@@ -85,7 +108,8 @@ async def answer_card(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID 
     cur_id = constraints.get("current_card_id")
     # Sonuc kartlari (teklif secimi, "ne oldu?") isin asamasindan bagimsizdir; en son kurulan kart gecerlidir.
     closing = str(card.card_id) in (constraints.get("quotes_card_id"), constraints.get("outcome_card_id"))
-    if cur_id and cur_id != str(card.card_id) and not closing:
+    editing = str(card.card_id) == (constraints.get("edit") or {}).get("card_id")   # onayli isin bilgilerini duzenleme
+    if cur_id and cur_id != str(card.card_id) and not closing and not editing:
         raise FlowError("Bu soru güncelliğini yitirdi; lütfen en son karttan devam edin.", 409)
     if card.expires_at < datetime.now(timezone.utc):
         # Sayfa 410'u gorunce isi yeniler; bayat kart POST /v1/jobs/{id}/next ile yeniden kurulur.
@@ -106,6 +130,10 @@ async def answer_card(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID 
     if closing:
         return await _close_from_card(conn, owner_id, card, clean, ans.action)
 
+    if editing:
+        from app.agent import edit
+        return await edit.save(conn, owner_id, role_edge_id, intent, card, clean, ans.action)
+
     phase = intent["phase"]
 
     if phase == "collect":
@@ -117,18 +145,7 @@ async def answer_card(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID 
             merged = {k: a for k, a in merged.items() if not (a.get("stated") and a.get("type") == "location")}
         for c in card.components:
             if c.id in clean:
-                a = clean[c.id]
-                merged[c.id] = {
-                    "id": c.id, "label": c.short or c.label,
-                    "value": core_cards.describe_answer(c, a),
-                    # "Fiyatı sonra konuşalım" da karsi tarafa gorunur; "Geç" gorunmez
-                    "shared": c.type not in NOT_SHARED and (a["state"] == "answered" or (
-                        a["state"] == "skipped" and bool(getattr(c, "later_label", None)))),
-                    "free_text": c.type == "text" or a["state"] == "other",
-                    "raw": a["value"],
-                    "type": c.type,
-                    **({"decides": True} if getattr(c, "decides", False) else {}),
-                }
+                merged[c.id] = answer_row(c, clean[c.id])
         constraints["answers"] = list(merged.values())
         # Gosterilip bos birakilan soru yeniden sorulmaz (listing_card)
         constraints["asked"] = sorted(set(constraints.get("asked") or []) | {c.id for c in card.components})[:60]
@@ -355,7 +372,7 @@ async def pick_providers(conn: AsyncConnection, owner_id: UUID, role_edge_id: UU
     j = journey_for(cons.get("route") or intent["kind"])
     answers = cons.get("answers", [])
     share = [{"label": a["label"][:80], "value": a["value"][:200]} for a in answers if a.get("shared")]
-    shared_text = "; ".join(f"{f['label']}: {f['value']}" for f in share)[:280] or intent["goal_summary"][:280]
+    text = shared_text(answers, intent["goal_summary"])
 
     try:
         picked = []
@@ -369,7 +386,7 @@ async def pick_providers(conn: AsyncConnection, owner_id: UUID, role_edge_id: UU
         out = []
         for p in picked:
             link = await run_tool(ctx, "generate_magic_link", {
-                "provider_node_id": p["node_id"], "quote_request_id": req_id, "shared_text": shared_text, "route": j.key})
+                "provider_node_id": p["node_id"], "quote_request_id": req_id, "shared_text": text, "route": j.key})
             if p.get("mobile", True):
                 wa = await run_tool(ctx, "build_wa_link", {"phone_e164": p["phone_e164"], "name": p["name"],
                                                           "link": link, "route": j.key})

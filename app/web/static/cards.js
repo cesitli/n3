@@ -237,7 +237,8 @@
     range(c, pre, ctx) {
       if (c.buckets && c.buckets.length) {
         const opts = c.buckets.map((b, i) => ({ id: "b" + i, label: b.label || `${fmt(b.from)} - ${fmt(b.to, c.unit)}` }));
-        const ch = chips(opts, false, null, null, () => esc && esc.clear());
+        const at = pre && typeof pre === "object" ? c.buckets.findIndex((b) => b.from === pre.from && b.to === pre.to) : -1;
+        const ch = chips(opts, false, at < 0 ? null : "b" + at, null, () => esc && esc.clear());
         const esc = ctx.escapes ? escapes(c, { other: false }, () => ch.clear()) : null;
         return { nodes: [ch.node, ...(esc ? esc.nodes : [])], answer: () => {
           const e = esc?.answer(); if (e) return e;

@@ -699,10 +699,12 @@ async def job_detail(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, *, 
             card = env.model_dump(mode="json", by_alias=True)
 
     from app.agent.booking import suggests_offer
+    from app.agent.edit import editable
     from app.privacy import has_work  # dongusel ice aktarmayi onler
 
     known = _known(cons) if r["kind"] != "offer_booking" else []
     return {**_summary_row(r), "route": route, "known": known, "plan": steps, "progress": _progress(steps),
             "card": card, "card_stale": stale, "suggest_offer_booking": suggests_offer(r),
+            "editable": editable(r["kind"], r["phase"], cons),   # onayli bilgiler degistirilebilir (edit.py)
             **_chat_state(cons, await has_work(conn, intent_id)), **await family(conn, owner_id, intent_id),
             "equation": await equation(conn, r, route)}

@@ -767,6 +767,7 @@
     if (!s || id !== current || seq !== liveSeq) return;
     const ctx = {
       say: (text) => { if (!text) return; $("add-input").value = text; addInfo(); },
+      edit: () => openEdit(id),
       pick: d.phase === "fulfil" ? null : () => showQuotes(id),   // eşleşme sürerken yeniden seçim yok (035)
       tool: () => {
         const f = document.querySelector(".lv-tools");
@@ -1601,6 +1602,7 @@
         const id = r.resume.intent_id;
         try { await api("POST", `/v1/jobs/${encodeURIComponent(id)}/restore`, {}); } catch (_) { /* arşivde değilse gerekmez */ }
         wait.remove();
+        if (r.resume.edit) try { sessionStorage.setItem(KEY_EDIT, id); } catch (_) { /* form elle açılır */ }
         startedHere(id, r.reply);
         return;
       }
@@ -1906,6 +1908,7 @@
       startPoll(d);
     }
     if (d.phase === "pick_providers" || d.phase === "awaiting_quotes") loadMatch(d);
+    if (wantEdit(id) && d.editable) openEdit(id);
   }
 
   /* ---------- Yayındaki kayıt (paylaşılan /is/<id> bağlantısı) ---------- */
@@ -3905,12 +3908,48 @@
     return form;
   }
 
+  /* Onaylanmış (yayındaki) işin bilgilerini düzenleme: aynı sorular, verilen cevaplar seçili gelir. Kaydedince iş ve
+     yayındaki kayıt güncellenir; teklifler, bağlantı ve süre aynı kalır. */
+  const editButton = (id) => el("button", { type: "button", class: "btn", text: "Düzenle", onclick: () => openEdit(id) });
+  const KEY_EDIT = "n3_edit";   // iş başka bir yerden açılırken: açılınca formu göster
+  function wantEdit(id) {
+    try {
+      if (sessionStorage.getItem(KEY_EDIT) !== id) return false;
+      sessionStorage.removeItem(KEY_EDIT);
+      return true;
+    } catch (_) { return false; }
+  }
+  async function openEdit(id) {
+    if (document.querySelector(".edit-wrap")) return;
+    let r;
+    try { r = await api("POST", `/v1/jobs/${encodeURIComponent(id)}/edit`, {}); }
+    catch (e) { const m = say(e.message, "err"); $("thread").append(m); m.scrollIntoView({ block: "nearest" }); return; }
+    let saved = null;
+    const w = dialog(r.card.title, r.card.subtitle);
+    w.body.closest(".pv-wrap").classList.add("edit-wrap");
+    const paint = (card) => {
+      w.body.replaceChildren(render({ ...card, title: "", subtitle: null }, { onAction: async (c, action, answers) => {
+        const x = await api("POST", "/v1/cards/answer", { card_id: c.card_id, answers, action: action.kind });
+        if (x.reply) saved = x;
+        if (x.card) paint(x.card); else w.close(true);
+      } }));
+      w.body.closest(".pv-wrap").scrollTop = 0;
+    };
+    paint(r.card);
+    await w.done;
+    if (saved && id === current) { refresh({ reply: saved.reply }); loadRail(); }
+  }
+
   function visibilityBox(v, d) {
     const supply = (v.preview || {}).side === "supply";
     // Yayındaysa "yayınla" çağrısı gösterilmez; başlık durumu söyler.
     const title = v.on ? (supply ? "İlanın yayında" : "Talebin yayında") : (supply ? "İlan olarak yayınla" : "Talebini yayınla");
     const box = el("div", { class: "card group" }, [el("h3", { text: title })]);
-    if (v.blocked) { box.append(el("p", { class: "muted small", text: v.blocked })); return box; }
+    if (v.blocked) {
+      box.append(el("p", { class: "muted small", text: v.blocked }));
+      if (d.editable) box.append(el("div", { class: "actions" }, [editButton(d.intent_id)]));
+      return box;
+    }
     const pv = v.preview || {};
     const shown = el("div", { class: "sugg preview" }, [
       el("span", { class: "rhead" }, [el("b", { text: pv.title }),
@@ -3931,7 +3970,7 @@
       box.append(el("p", { class: "small", text: `${until ? until + " tarihine kadar yayında" : "Yayında"}. ` +
         (supply ? "İlgilenenler buraya düşer." : "İlgilenen ya da teklif veren olunca burada ve İşler listesinde görünür; başka bir şey yapman gerekmiyor.") }), shown);
       const off = el("button", { type: "button", class: "btn", text: "Yayından kaldır", onclick: () => post({ on: false }, off) });
-      const acts = el("div", { class: "actions" });
+      const acts = el("div", { class: "actions" }, d.editable ? [editButton(d.intent_id)] : []);
       if (typeof v.url === "string" && /^https?:\/\//.test(v.url)) {
         // Paylaşılabilir adres: WhatsApp'ta başlık ve özetle önizlenir (adın/numaran görünmez)
         box.append(el("p", { class: "muted small share" }, [document.createTextNode("Bağlantı: "),
@@ -3948,6 +3987,7 @@
       return box;
     }
     box.append(el("p", { class: "small", text: "Aynı konuyla ilgilenen kullanıcılar şunu görür:" }), shown);
+    if (d.editable) box.append(el("div", { class: "actions" }, [editButton(d.intent_id)]));
     if (fee) box.append(feeStep(fee, d.intent_id));
     if (due && !fee.enough) return box;                       // kredi yetmiyor: ücret ödeme ekranında, şartlar da orada
     const goText = due ? `${fee.amount} öde ve yayınla` : "Yayınla";
@@ -4851,13 +4891,16 @@
       const other = (r.spawned || [])[0] || (r.intent_id && r.intent_id !== current ? r : null)
         || (r.resume && r.resume.intent_id !== current ? r.resume : null);
       if (other) {
+        if (other.edit) try { sessionStorage.setItem(KEY_EDIT, other.intent_id); } catch (_) { /* form elle açılır */ }
         loadRail();
         await refresh({ reply: r.reply, notice: r.notice });
         Flow.open(other.intent_id);
         return;
       }
       // Kart değişmese de (konu dışı söz) yanıt sohbete düşer, bekleyen kart yerinde kalır
+      const edit = !!(r.resume && r.resume.edit), id = current;
       await refresh(r.card ? r : { reply: r.reply, notice: r.notice });
+      if (edit) openEdit(id);
     } catch (e) {
       wait.remove();
       $("thread").append(say(e.message, "err"));
