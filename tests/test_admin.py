@@ -74,6 +74,7 @@ def test_settings_rules_and_policy():
     # onaylayan her tutari gorur (aralik degil)
     assert S.rule_view(ok)["rows"] == [{"label": "Randevu", "value": "10 TL"}, {"label": "Sipariş", "value": "25 TL"},
                                        {"label": "Listede olmayanlar", "value": "satışa kapalı"}]
+    assert S.rule_view(ok, step=True)["rows"][-1]["value"] == "ücretsiz"      # yayin adiminda fiyatsiz tur ucretsizdir
 
     import json
     from pathlib import Path

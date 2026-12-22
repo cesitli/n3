@@ -252,3 +252,14 @@ async def test_fee_by_bank_transfer(client):  # noqa: F811
         if admin:
             with psycopg.connect(ADMIN, autocommit=True) as c:
                 c.execute("UPDATE core.admins SET revoked_at = now() WHERE node_id = %s", (admin[1],))
+
+
+async def test_type_without_a_price_is_published_free(client):  # noqa: F811
+    """Ture gore fiyatta listede olmayan tur (default_kurus bos): ucret adimi ucretsizdir, ilan yayina girer."""
+    _price("active", {"kind": "by_key", "field": "type_key", "amounts": {"bisiklet": FEE}, "default_kurus": None})
+    cl = client
+    cl.cookies.clear()
+    await _guest(cl)
+    iid, rows = await _sell(cl, {"state": "skipped"})
+    assert "ücretsiz" in rows["İlan ücreti"] and (await _vis(cl, iid))["fee"]["state"] == "free"
+    assert (await cl.post(f"/v1/jobs/{iid}/visibility", json={"on": True, "accept_terms": True})).status_code == 200

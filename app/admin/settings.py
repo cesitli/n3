@@ -226,8 +226,9 @@ def _bases(basis: list[str] | None) -> tuple[list[str], list[str]]:
     return ["fixed", *(["percent"] if basis is None or "value" in basis else []), *(["by_key"] if fields else [])], fields
 
 
-def rule_view(rule: dict | None) -> dict | None:
-    """Kuralin okunur hali. Anahtara gore fiyatta onaylayan her tutari gorsun diye satirlar tek tek gelir."""
+def rule_view(rule: dict | None, step: bool = False) -> dict | None:
+    """Kuralin okunur hali. step: kalem bir islemin ucretli adiminda; fiyati olmayan turde adim ucretsizdir (app/fees.py),
+    oteki kalemler o ture satilmaz. Anahtara gore fiyatta onaylayan her tutari gorsun diye satirlar tek tek gelir."""
     if not rule:
         return None
     out: dict = {"text": rule_text(rule), "rows": []}
@@ -238,7 +239,7 @@ def rule_view(rule: dict | None) -> dict | None:
         opts += [{"key": k, "label": _cap(types[k].label) if k in types else k} for k in rest]
         out["rows"] = [{"label": o["label"], "value": tl(int(rule["amounts"][o["key"]]))} for o in opts]
         d = rule.get("default_kurus")
-        out["rows"].append({"label": "Listede olmayanlar", "value": tl(int(d)) if d is not None else "satışa kapalı"})
+        out["rows"].append({"label": "Listede olmayanlar", "value": tl(int(d)) if d is not None else "ücretsiz" if step else "satışa kapalı"})
         if n := rule.get("free_first"):
             out["rows"].append({"label": "Her hesaba ücretsiz", "value": f"ilk {n} yayın"})
     return out
@@ -274,8 +275,8 @@ async def overview(conn: AsyncConnection) -> dict:
         out["prices"] = [{**{k: p[k] for k in ("key", "label", "description", "active", "version", "mandate", "rule")},
                           **dict(zip(("kinds", "rule_fields"), _bases(p.get("basis")))),
                           "free_quota": actions.priced_step(p["key"]) is not None,      # yalniz islemin ucretli adiminda (090)
-                          "now": rule_view(p["rule"]) if p["active"] else None,
-                          "pending": _pending(p["pending"], "rule", view=rule_view((p["pending"] or {}).get("rule")))}
+                          "now": rule_view(p["rule"], actions.priced_step(p["key"]) is not None) if p["active"] else None,
+                          "pending": _pending(p["pending"], "rule", view=rule_view((p["pending"] or {}).get("rule"), actions.priced_step(p["key"]) is not None))}
                          for p in s["prices"]]
         out["rule_fields"] = [{"id": "type_key", "label": "Türe göre", "options": _key_options("type_key")},
                               {"id": "source", "label": "İşleme göre", "options": _key_options("source")},
