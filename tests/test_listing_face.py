@@ -89,5 +89,15 @@ def test_structured_data_needs_a_real_price():
     assert d["@type"] == "Product" and d["offers"]["price"] == 450 and d["offers"]["itemCondition"].endswith("/UsedCondition")
     assert seo.listing_title(x) == "Kadın mont – Satılık giyim, Samsun"
     assert seo.listing_title({**x, "title": "Satılık gömlek"}) == "Satılık gömlek – Samsun"
+    assert seo.listing_description({**x, "text": "Kadın mont."}) == "450 TL · Kadın mont."
     x["product"] = {**pv["product"], "price": {"value": "Fiyatı sonra konuşalım"}}
-    assert json.loads(seo.listing_json_ld(x))["@type"] == "Offer"
+    assert json.loads(seo.listing_json_ld(x))["@type"] == "Offer" and seo.listing_description({**x, "text": "Kadın mont."}) == "Kadın mont."
+    home = {**preview(_job([PRICE], type_key="konut", obj="daire")), "text": "Satılık daire."}
+    assert seo.listing_description(home) == "450 TL · Satılık daire."
+
+
+def test_terms_name_price_and_photos():
+    from app.agent.match import TERMS
+
+    shown = [t for t in TERMS if "görünür:" in t or t.startswith("Görünen:")]
+    assert len(shown) == 2 and all("fiyat" in t and "resim" in t for t in shown)
