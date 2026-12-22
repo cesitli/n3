@@ -14,7 +14,7 @@
 -- Tohum: db/seed/catalog.json'daki değerler var olan tohum kayıtlarına yalnız kayıtta henüz yoksa eklenir
 -- (yöneticinin verdiği değer ezilmez). Biçim uygulamada denetlenir; bilinmeyen değer yok sayılır.
 --
--- Çalıştırma (depo kökünden, 093'ten sonra; tekrar çalıştırılabilir):
+-- Çalıştırma (depo kökünden; 093'e bağlı değil, tekrar çalıştırılabilir):
 --   sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/094_search_policy.sql
 -- =============================================================================
 \set ON_ERROR_STOP on
