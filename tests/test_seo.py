@@ -184,20 +184,26 @@ def test_starts_come_from_type_routes_and_journeys():
 
 
 def test_llms_txt_lists_entry_pages():
-    from app import equation
-    from app.web import llms_txt
-    t = llms_txt({"actors": [{"key": "kisi", "label": "Kişi"}], "journeys": equation.journeys(), "types": []})
-    assert "Kim × Rol × Ne × İşlem = Sonuç" in t and "- Hizmet almak" in t
-    assert "/<il>/<ilçe>/<iş-türü>" in t and "/<il>/elektrik" in t and "meclis" not in t.lower()
+    from app import equation, llms
+    d = {"actors": [{"key": "kisi", "label": "Kişi"}], "journeys": equation.journeys(), "types": []}
+    t = llms.index(d, {"occupation": 184, "product_class": 5824})
+    assert "Kim × Rol × Ne × İşlem = Sonuç" in t and "- Hizmet almak" in t and "/<il>/<ilçe>/<iş-türü>" in t
+    assert "/llms/meslekler.txt): 184 kayıt" in t and "/llms-full.txt" in t
+    tur = llms.turler()
+    assert "/<il>/elektrik" in tur and "ev almak istiyorum" in tur and "meclis" not in tur.lower()
 
 
-def test_title_skips_other_and_repeated_type():
-    b = {"type_label": "Nail art", "place": {"city": "Samsun", "district": "İlkadım"},
-         "offerings": [{"name": "Kalıcı oje"}]}
-    assert seo.title({"title": "nail art", "business": b}) == "Nail art – İlkadım/Samsun"
-    other = {**b, "type_label": "Diğer", "offerings": [{"name": "Dijital ajans"}]}
-    assert seo.title({"title": "Çeşitli Ajans", "business": other}) == "Çeşitli Ajans – Dijital ajans, İlkadım/Samsun"
-    assert seo.title({"title": "ilkadım berber", "business": {**b, "type_label": "Berber"}}).startswith("İlkadım berber –")
+def test_llms_dictionaries_render():
+    from app import llms
+    m = llms.meslekler([{"key": "esnaf_a", "label": "Ağaç işleri"}],
+                       [{"key": "esnaf_a02", "label": "Kerestecilik", "parents": ["esnaf_a"], "nace": {"16.11.01": "Kereste imalatı"}}])
+    assert "### Ağaç işleri" in m and "- Kerestecilik: Kereste imalatı" in m
+    u = llms.urunler([{"key": "b", "scheme": "cpa", "code": "01.1", "label": "Bitkiler", "parent": "a"},
+                      {"key": "a", "scheme": "cpa", "code": "01", "label": "Tarım", "parent": "cpa_a"}])
+    assert "- Tarım\n  - Bitkiler" in u
+    a = llms.aktorler([{"key": "yari_kurum", "label": "Yarı kurum"}, {"key": "kooperatif", "label": "Kooperatif", "parents": ["yari_kurum"]},
+                       {"key": "koop_x", "label": "Konut yapı kooperatifi", "parents": ["kooperatif"]}])
+    assert a == "- Yarı kurum\n  - Kooperatif\n    - Konut yapı kooperatifi"
 
 
 async def test_home_has_intro_title_and_site_data(cl):

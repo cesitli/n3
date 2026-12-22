@@ -7,6 +7,7 @@ Ortam degiskeni yoksa test atlanir. Test sonunda kendi verisini silmez (yalnizca
 benzersiz misafir kullanicilar olusturur); ayri bir test veritabani kullanin.
 """
 import os
+import re
 
 import httpx
 import psycopg
@@ -747,3 +748,17 @@ async def _unrouted(client):
         "category": {"value": "get_service"}}})
     assert r.status_code == 200, r.text
     assert (await cl.get(f"/v1/jobs/{iid}")).json()["route"] == "get_service"
+
+
+async def test_llms_live_from_dictionaries(client):
+    """llms metni sabit degil: resmi meslek kollari, belgeler ve urun siniflari veritabanindan, sayilar canli."""
+    from app import llms
+    llms._cache.clear()
+    idx = (await client.get("/llms.txt")).text
+    full = await client.get("/llms-full.txt")
+    mes = (await client.get("/llms/meslekler.txt")).text
+    assert (await client.get("/llms/yok.txt")).status_code == 404
+    assert "/llms/urunler.txt" in idx and re.search(r"meslekler\.txt\): \d+ kayıt", idx)
+    assert full.status_code == 200 and len(full.text.split()) > 20000
+    assert "Kerestecilik" in mes and "Kereste imalatı" in mes
+    llms._cache.clear()

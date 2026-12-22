@@ -275,50 +275,43 @@ Sitemap: {base}/sitemap.xml
 """
 
 
-def llms_txt(d: dict) -> str:
-    """Yapay zeka asistanlari icin site ozeti (llmstxt.org), N3 denkleminden (equation.py): kim, ne, hangi islem,
-    hangi sonuc; is nasil baslatilir. Elle yazilmis tanitim yoktur."""
-    from app import directory
+async def _llms(name: str) -> str:
+    """Canli llms metni (app/llms.py): sozlukler ve sayfalar veritabanindan; yoksa denklem ve katalog."""
+    from app import llms
+    from app.db.pool import anon_tx
 
-    b = seo.base()
-    who = ", ".join(x["label"] for x in d["actors"]) or "Kişi, işletme, yarı kurum, kurum"
-    acts = "\n".join(f"- {x['label']}" + (f" = {x['result']}" if x["result"] else "")
-                      + (f" (karşı taraf: {x['counterpart']})" if x["counterpart"] else "") for x in d["journeys"])
-    types = "\n".join(f"- {t.label}: {b}/<il>/{directory.part(t.key)}" for t in directory.page_types())
-    return f"""# Çeşitli İlanlar
+    d = await _equation()
 
-> Her iş bir denklemdir: Kim × Rol × Ne × İşlem = Sonuç. {who} aynı ekrandan iş başlatır; işin türünü ve işlemini
-> model önerir, kişi seçer, iş bir sonuçla kapanır. Fiyatı model tahmin etmez; tutarlar yalnız taraflardan gelir.
+    async def read() -> str:
+        async with anon_tx() as conn:
+            return await llms.build(conn, d, name)
 
-## İşlemler ve sonuçları
+    try:
+        return await asyncio.wait_for(read(), 10)
+    except Exception:   # noqa: BLE001
+        return llms.fallback(d)
 
-{acts}
 
-## Bir işi başlatmak
-
-Kullanıcıyı giriş sayfasına yönlendir: Ne (tür) ve Nerede (il/ilçe) hazır gelir, İşlem'i kullanıcı seçer ve işi kendi
-dokunuşuyla başlatır. Bağlayıcı hiçbir adım kullanıcının kendi dokunuşu olmadan yapılmaz.
-
-- İl: {b}/<il>/<iş-türü>  (ör. {b}/samsun/elektrik)
-- İlçe: {b}/<il>/<ilçe>/<iş-türü>  (ör. {b}/samsun/ilkadim/elektrik)
-- İlin bütün türleri: {b}/<il>  (ör. {b}/samsun)
-- Adres parçaları küçük harf, Türkçe karakterler sadeleşir (ç→c, ğ→g, ı→i, ö→o, ş→s, ü→u), boşluk ve alt çizgi tire olur.
-
-## Ne (iş türleri)
-
-{types}
-
-## Ajanlar için
-
-- Platform ajan kartı (A2A): {b}/.well-known/agent-card.json
-- İşletme sayfalarının kendi ajan kartları vardır: {b}/a2a/is/<sayfa-id>/.well-known/agent-card.json
-- Site haritası: {b}/sitemap.xml
-"""
+_LLMS_HEADERS = {"Cache-Control": "public, max-age=3600"}
 
 
 @router.get("/llms.txt", include_in_schema=False)
 async def llms() -> PlainTextResponse:
-    return PlainTextResponse(llms_txt(await _equation()), headers={"Cache-Control": "public, max-age=3600"})
+    return PlainTextResponse(await _llms("index"), headers=_LLMS_HEADERS)
+
+
+@router.get("/llms-full.txt", include_in_schema=False)
+async def llms_full() -> PlainTextResponse:
+    return PlainTextResponse(await _llms("full"), headers=_LLMS_HEADERS)
+
+
+@router.get("/llms/{name}.txt", include_in_schema=False)
+async def llms_part(name: str) -> PlainTextResponse:
+    from app import llms as mod
+
+    if name not in mod.SECTIONS:
+        raise HTTPException(404)
+    return PlainTextResponse(await _llms(name), headers=_LLMS_HEADERS)
 
 
 @router.get("/robots.txt", include_in_schema=False)
