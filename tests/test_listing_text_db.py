@@ -65,7 +65,7 @@ async def test_suggestion_gap_approval_and_live_listing(client):  # noqa: F811
     await _t(client, iid, 409, op="answer", field="uydurma_alan", value="x")
     pick = gap["options"][0]
     t2 = await _t(client, iid, op="answer", field=gap["id"], value=pick["id"])
-    assert {"label": gap["label"], "value": pick["label"]} in t2["fields"] and t2["want"] and len(t2["gaps"]) == 1
+    assert {"label": gap["label"], "value": pick["label"]} in t2["preview"]["fields"] and t2["want"] and len(t2["gaps"]) == 1
     assert pick["label"] in [f["value"] for f in _node(lid)["fields"]]    # yayindaki ilan da guncel
     t3 = await _t(client, iid, op="suggest")
     assert t3["lines"][0] == t["lines"][0] and pick["label"] in t3["text"]   # eski cumle kalir, yenisi eklenir

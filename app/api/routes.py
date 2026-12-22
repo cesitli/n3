@@ -51,7 +51,7 @@ from app.orgs import agent_page as org_agent_page
 from app import rooms
 from app import auth, profile
 from app import phone as otp
-from app.agent import booking, listing_text, orders, outcomes, photos, plan, reviews
+from app.agent import booking, listing_face, listing_text, orders, outcomes, photos, plan, reviews
 from app.agent.flow import (FlowError, answer_card, document_draft, document_from_draft, outcome_card,
                             pick_providers, quotes_card)
 from app.agent.intents import chat_turn, renew_card
@@ -930,6 +930,23 @@ async def job_text(intent_id: UUID, body: ListingTextIn, me: Me) -> dict:
             if body.op in ("off", "on"):
                 return await listing_text.turn_off(*args, body.op == "off")
             return await listing_text.suggest(*args, again=body.op == "again")
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+class ProductIn(_In):
+    """Urun ilaninin adi (noun: listeden, own: kendi yazdigi) ya da fiyati (TL)."""
+    noun: Annotated[str, Field(max_length=40)] | None = None
+    own: Annotated[str, Field(max_length=200)] | None = None
+    price: Annotated[float, Field(gt=0, allow_inf_nan=False)] | None = None
+
+
+@router.post("/v1/jobs/{intent_id}/product")
+async def job_product(intent_id: UUID, body: ProductIn, me: Me) -> dict:
+    """Urun ilani (Anayasa 13.16): ad ve fiyat yayin adiminda duzeltilir; yayindaki ilan da degisir."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await listing_face.edit(conn, me.owner_id, intent_id, noun=body.noun, own=body.own, price=body.price)
     except FlowError as e:
         raise _flow_error(e) from e
 

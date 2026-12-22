@@ -25,7 +25,7 @@ from pydantic import TypeAdapter, ValidationError
 from app import actions
 from app.agent import listing_card, options, settle
 from app.cards.schema import DISPLAY_ONLY, Component, ModelCardDraft, is_other_label
-from app.catalog import fields_for, path
+from app.catalog import listing_fields, path
 from app.lexicon import GUARD, LOCAL
 from app.llm.redact import has_sensitive, redact
 from app.places.tr import fold
@@ -84,7 +84,7 @@ def _texts(comp: Any) -> str:
 
 def _own(comp: Any, kind: str | None, type_key: str | None) -> bool:
     """Islemin kendi sorusu ya da turun katalog alani mi (tanimi veride, denetlenmis)."""
-    return comp.id in {q["id"] for q in actions.questions(kind)} | {f.id for f in fields_for(type_key)}
+    return comp.id in {q["id"] for q in actions.questions(kind)} | {f.id for f in listing_fields(type_key)}
 
 
 def forbidden(comp: Any) -> bool:

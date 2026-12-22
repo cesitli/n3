@@ -16,6 +16,7 @@ from uuid import UUID
 
 from app import images
 from app.config import get_settings
+from app.lexicon import lower_tr
 from app.places.tr import fold
 
 SHORT_ID = 12           # adresteki kisa kimlik: kayit kimliginin ilk 12 onaltilik hanesi (48 bit)
@@ -171,7 +172,12 @@ def listing_title(x: dict) -> str:
 
     what = (catalog.get(x.get("type")) or None)
     side = "İlan" if x.get("side") == "supply" else "Talep"
-    tail = ", ".join(v for v in (side if not what else f"{side} · {what.label}", _where(x.get("area") or {})) if v)
+    kind = side if not what else f"{side} · {what.label}"
+    if pr := x.get("product"):         # "Kadın tişört – Satılık giyim, Samsun"
+        act = pr.get("act") or side
+        kind = f"{act} {lower_tr(what.label)}" if what and fold(what.label) not in fold(x["title"]) else act
+        kind = None if fold(act) in fold(x["title"]) else kind      # "Satılık gömlek – Satılık" tekrari olmasin
+    tail = ", ".join(v for v in (kind, _where(x.get("area") or {})) if v)
     return _cut(f"{_upper_first(x['title'])} – {tail}", TITLE_MAX)
 
 
@@ -199,6 +205,14 @@ def listing_json_ld(x: dict) -> str:
         item["image"] = pics
     data = {"@context": "https://schema.org", "@type": "Offer" if x.get("side") == "supply" else "Demand",
             "url": x["url"], "name": x["title"], "itemOffered": item, "description": x.get("text") or listing_description(x)}
+    pr = x.get("product") or {}
+    if amount := (pr.get("price") or {}).get("amount"):     # urun ilani, fiyati sahibi yazdi: Product + teklif
+        desc = data.pop("description")
+        data = {"@context": "https://schema.org", **item, "url": x["url"], "description": desc, "offers": {
+            "@type": "Offer", "url": x["url"], "price": amount, "priceCurrency": "TRY", "availability": "https://schema.org/InStock",
+            **({"itemCondition": "https://schema.org/" + pr["condition"]} if pr.get("condition") else {}),
+            **({"priceValidUntil": x["until"][:10]} if x.get("until") else {})}}
+        return json.dumps(data, ensure_ascii=False).replace("<", "\\u003c")
     if x.get("until"):
         data["availabilityEnds"] = x["until"]
     if p.get("city"):

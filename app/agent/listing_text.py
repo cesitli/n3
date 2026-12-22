@@ -26,7 +26,7 @@ from psycopg.types.json import Jsonb
 from pydantic import ValidationError
 
 from app import actions, catalog, seo
-from app.agent import listing_card, prompts, templates
+from app.agent import listing_card, listing_face, prompts, templates
 from app.agent.flow import FlowError, answer_row
 from app.cards.schema import CardAnswer
 from app.cards.validate import AnswerInvalid, validate_answers
@@ -62,7 +62,7 @@ def facts(r: dict) -> list[dict]:
     m = c.get("matrix") or {}
     money = (actions.money_question(r["kind"]) or {}).get("id")
     out = [{"id": TITLE, "soru": "Konu", "cevap": " · ".join(dict.fromkeys(
-        x for x in (_title(r), *(redact(str(m[k]))[:80] for k in ("object", "need") if m.get(k))) if x))}]
+        x for x in (_title(r), *(redact(str(m[k]))[:80] for k in (("need",) if c.get("product") else ("object", "need")) if m.get(k))) if x))}]
     if a := _area(c):
         out.append({"id": PLACE, "soru": "Yer", "cevap": ", ".join(v for v in (a.get("district"), a["city"]) if v)})
     for a in c.get("answers") or []:
@@ -291,10 +291,16 @@ async def suggest(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, *, aga
     first = "ask" not in s            # sorular bir kez secilir: yanitlandikca yenisi gelmez
     gaps = await _candidates(conn, r) if first else []
     # Oneri duruyorsa bastan yazilmaz: gecerli cumleler kalir, yalniz yeni bilginin cumlesi eklenir
-    live = set() if again else set(_live_lines(s, fs))
+    # Adi degisen isin metni bastan yazilir ("kadın giyim" cumlesi "Kadın tişört" ilaninda kalmaz)
+    renamed = (s.get("seen") or {}).get(TITLE) != fs[0]["cevap"]
+    live = set() if again or renamed else set(_live_lines(s, fs))
     keep = [x for x in s.get("lines") or [] if x["t"] in live]
     told = {i for x in keep for i in x["from"]} - {TITLE, PLACE}
     use_fs = [f for f in fs if f["id"] not in told] if keep else fs
+    # Urun ilaninda beden, renk gibi secenekler metnin ustunde ayrica durur: metin onlari tekrar etmez
+    opts = listing_face.option_ids(r)
+    if len(short := [f for f in use_fs if f["id"] not in opts]) > (0 if keep else MIN_FACTS):
+        use_fs = short
     lines, ask = await ask_model(conn, owner_id, intent_id, side(r), fs[0]["cevap"], use_fs, gaps, [x["t"] for x in keep])
     lines = [*keep, *(x for x in lines if x["t"] not in live)][:MAX_LINES + MAX_GAPS]
     r = await _open(conn, owner_id, intent_id)      # model cevap verirken is degismis olabilir
@@ -389,4 +395,4 @@ async def answer(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, field: 
         await _refresh_links(conn, owner_id, r, r["constraints"]["answers"])
     from app.agent.match import preview
 
-    return {**await view(conn, r), "fields": preview(r)["fields"]}
+    return {**await view(conn, r), "preview": preview(r)}

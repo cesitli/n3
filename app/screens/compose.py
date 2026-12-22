@@ -13,6 +13,7 @@ import logging
 from pydantic import TypeAdapter, ValidationError
 
 from app import actions, modules
+from app.promos import MONTHS
 from app.screens.blocks import Block, Screen
 
 log = logging.getLogger(__name__)
@@ -337,6 +338,12 @@ def _single(x: dict, own: bool) -> Screen:
     until = (x.get("until") or "")[:10]
     mine = "İlanını" if x.get("side") == "supply" else "Talebini"
     pics = x.get("photos") or []
+    pr = x.get("product")
+    rows = (pr.get("facts") if pr else x.get("fields")) or []
+    until_t = f"{until} tarihine kadar yayında" if until else ""
+    if pr and until:
+        until_t = f"{int(until[8:])} {MONTHS[int(until[5:7]) - 1]} tarihine kadar yayında"
+    who = [x.get("role_label"), f"{x['age_days']} gün önce" if x.get("age_days") else "bugün"]
     head = [
         # Sahibi de ilanini herkesin gordugu gibi gorur; isine tek dokunusla doner
         *([{"type": "links", "id": "own", "items": [{"href": "/is/" + x["own_intent_id"], "label": f"{mine} yönet",
@@ -344,15 +351,21 @@ def _single(x: dict, own: bool) -> Screen:
           if own and x.get("own_intent_id") else []),
         # Sahibinin resmi varsa cizilen sahnenin yerini alir: gercek urun, turun genel ciziminden cok sey anlatir
         *([{"type": "photos", "id": "photos", "items": pics, "alt": x["title"]}] if pics else []),
+        # Urun ilani (13.16): tabela yerine ad, fiyat ve secenekler
+        {"type": "product", "id": "product", "text": x["title"], "tag": pr["tag"], "price": (pr.get("price") or {}).get("value"),
+         "amount": bool((pr.get("price") or {}).get("amount")), "options": pr.get("options") or [], "pick": not own, "button": None if own else "Satıcıya yaz",
+         "meta": " · ".join(v for v in ("/".join(p for p in ((x.get("area") or {}).get("district"), (x.get("area") or {}).get("city")) if p),
+                                        *who, until_t) if v)}
+        if pr else
         {"type": "header", "id": "head", "text": x["title"], "sign": True, "scene": None if pics else x.get("scene"),
-         "subtitle": ("İlan" if x.get("side") == "supply" else "Talep") + (f" · {until} tarihine kadar yayında" if until else ""),
-         "meta": " · ".join(v for v in (x.get("role_label"),
-                                        f"{x['age_days']} gün önce" if x.get("age_days") else "bugün") if v)},
+         "subtitle": " · ".join(v for v in ("İlan" if x.get("side") == "supply" else "Talep", until_t) if v),
+         "meta": " · ".join(v for v in who if v)},
         *([{"type": "text", "id": "text", "text": x["text"]}] if x.get("text") else []),   # sahibinin onayladigi metin
         {"type": "facts", "id": "fields", "rows": [{"k": f.get("label", ""), "v": str(f.get("value", ""))}
-                                                     for f in x.get("fields") or [] if f.get("label")]}
-        if x.get("fields") else {"type": "notice", "id": "fields", "text": "Ayrıntı paylaşılmamış."},
+                                                     for f in rows if f.get("label")]}
+        if rows else None if pr else {"type": "notice", "id": "fields", "text": "Ayrıntı paylaşılmamış."},
     ]
+    head = [b for b in head if b]
     acts = [] if own else [{"type": "message", "id": "message", "title": "İlgileniyor musun?", "emphasis": "primary",
                             "help": "Numaranı ve kısa notunu yalnız kayıt sahibine bırakırsın. Sahibi isterse WhatsApp'tan sana döner.",
                             "button": "İlgileniyorum"}]
