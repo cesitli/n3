@@ -30,6 +30,7 @@ from app.agent.flow import FlowError
 from app.cards.schema import _check_text
 from app.cashbook import tl
 from app.config import get_settings
+from app.credit.packages import items
 from app.db.pool import PaymentsDisabled, owner_tx, payments_tx
 from app.payments import settings as pay_settings
 from app.tools.dilim1 import normalize_tr_mobile
@@ -39,7 +40,7 @@ log = logging.getLogger("n3.credit")
 TZ = timezone(timedelta(hours=3))
 
 KIND_LABELS = {
-    "topup": "Yükleme", "hold": "Ayrıldı", "release": "Ayrılan geri döndü", "spend": "Harcandı",
+    "topup": "Yükleme", "bonus": "Hediye kredi", "hold": "Ayrıldı", "release": "Ayrılan geri döndü", "spend": "Harcandı",
     "refund": "Krediye iade", "card_refund": "Ödeme iadesi", "expire": "Süresi doldu", "adjust": "Düzeltme",
 }
 PAYMENT_LABELS = {"created": "Ödeme bekleniyor", "succeeded": "Ödendi", "failed": "Ödenmedi",
@@ -167,12 +168,19 @@ async def overview(conn: AsyncConnection) -> dict:
     last = await _one(conn, "SELECT billing FROM core.payments ORDER BY created_at DESC LIMIT 1")
     by_transfer = {r["lot_id"] for r in await _rows(conn, """SELECT lot_id FROM core.payments
                                                               WHERE psp = 'havale' AND lot_id IS NOT NULL""")}
+    # Hediye kredi (077) ayri partidir; ait oldugu yuklemenin satirinda gosterilir
+    gifts = {str(r["lot_id"]): r for r in await _rows(conn, """
+        SELECT p.lot_id, g.amount_kurus AS given, (SELECT sum(x.amount_kurus) FROM core.credit_ledger x WHERE x.lot_id = g.lot_id) AS remaining
+          FROM core.credit_ledger g JOIN core.payments p ON p.id = g.payment_id WHERE g.entry_kind = 'bonus'""")}
+    offer = (await _one(conn, "SELECT core.credit_offer() AS o"))["o"]
     now = datetime.now(timezone.utc)
     lots = []
     for x in b["lots"]:
         until = datetime.fromisoformat(x["refundable_until"]) if x.get("refundable_until") else None
         lots.append({"id": x["lot_id"], "remaining": tl(x["remaining_kurus"]), "remaining_kurus": x["remaining_kurus"],
-                     "topup": tl(x["topup_kurus"]), "on": _when(x["created_at"]), "expires": _when(x.get("expires_at")),
+                     "topup": tl(x["topup_kurus"]),
+                     "bonus": tl(g["given"]) if (g := gifts.get(str(x["lot_id"]))) else None,
+                     "bonus_remaining": tl(int(g["remaining"])) if g and g["remaining"] else None, "on": _when(x["created_at"]), "expires": _when(x.get("expires_at")),
                      "refundable": bool(until and until > now and x["remaining_kurus"] > 0),
                      "refundable_until": _when(until),
                      "transfer": UUID(str(x["lot_id"])) in by_transfer,      # iade karta degil, gonderen hesaba
@@ -185,7 +193,9 @@ async def overview(conn: AsyncConnection) -> dict:
         "held": tl(b["held_kurus"]), "held_kurus": b["held_kurus"],
         # Politika acik ama odeme kurulusu bagli degilse (basvuru incelemede) adimlar yurunur, odeme alinmaz
         "topup_open": bool(b["topup_open"]), "payment_ready": (await pay_settings.load(conn)).ready,
-        "packages": [{"amount_kurus": k, "label": tl(k)} for k in b["packages_kurus"]],
+        "packages": [{"amount_kurus": p["amount_kurus"], "bonus_kurus": p["bonus_kurus"],
+                      "label": tl(p["amount_kurus"]) + (f" + {tl(p['bonus_kurus'])} hediye" if p["bonus_kurus"] else "")}
+                     for p in items(offer)],
         "refund_days": b.get("refund_window_days") or 0, "terms_version": b.get("terms_version"),
         "billing": last["billing"] if last else None,       # son fatura bilgisi: form dolu acilir
         "lots": lots, "holds": holds, "statement": stmt,
@@ -366,15 +376,16 @@ async def topup_preview(owner_id: UUID, body: TopupIn, prepare: Prepare | None =
     async with owner_tx(owner_id) as conn:
         async with conn.transaction() as tx:
             spend, label = await _spend(conn, prepare)
-            await _one(conn, "SELECT core.payment_start('onizleme', %s, %s, %s::jsonb, %s::jsonb)",
+            r = await _one(conn, "SELECT core.payment_start('onizleme', %s, %s, %s::jsonb, %s::jsonb) AS id",
                        (payments.new_merchant_oid(), body.amount_kurus,
                         json.dumps(body.billing.model_dump(exclude_none=True), ensure_ascii=False), spend))
+            bonus = (await _one(conn, "SELECT bonus_kurus FROM core.payments WHERE id = %s", (r["id"],)))["bonus_kurus"]
             raise Rollback(tx)
         rate = float((await _one(conn, "SELECT core.credit_offer() AS o"))["o"].get("vat_rate") or 0)
         ps = await pay_settings.load(conn)
     net, vat = vat_split(body.amount_kurus, rate)
     return {"checkout": None, "summary": {"total": tl(body.amount_kurus), "net": tl(net), "vat": tl(vat),
-                                          **({"label": label} if label else {})},
+                                          **({"bonus": tl(bonus)} if bonus else {}), **({"label": label} if label else {})},
             "methods": ps.methods()}
 
 

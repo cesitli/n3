@@ -3020,6 +3020,7 @@
         const add = (p) => {
           const c = {};
           c.amount = input("Paket tutarı", { inputmode: "decimal", maxlength: 12, placeholder: "ör. 250", value: kurusText(p.amount_kurus) });
+          c.bonus = input("Hediye kredi", { inputmode: "decimal", maxlength: 12, placeholder: "yok", value: p.bonus_kurus ? kurusText(p.bonus_kurus) : "" });
           c.open = chips([{ id: "1", label: "Açık" }, { id: "0", label: "Kapalı" }], false, p.open ? "1" : "0");
           c.notes = el("textarea", { rows: 3, maxlength: 600, "aria-label": "Açıklama maddeleri", placeholder: "Her satıra bir madde" });
           c.notes.value = p.notes.join("\n");
@@ -3027,13 +3028,14 @@
           c.up = btn("Yukarı", "chip", () => move(c, -1));
           c.down = btn("Aşağı", "chip", () => move(c, 1));
           c.node = el("div", { class: "card group" }, [c.name, field("Tutar (TL, KDV dahil)", c.amount, "Ödeyen bu tutar kadar kredi alır (1 kredi = 1 TL)."),
+            field("Hediye kredi (TL, isteğe bağlı)", c.bonus, "Ödenen krediye eklenir. Faturaya girmez, paraya çevrilmez; yükleme iade edilirse iptal olur."),
             el("div", { class: "afield" }, [el("span", { class: "small", text: "Durum" }), c.open.node]),
             field("Açıklama maddeleri", c.notes), el("div", { class: "chips" }, [c.up, c.down,
               btn("Sil", "chip esc", () => { cards.splice(cards.indexOf(c), 1); paint(); })])]);
           cards.push(c);
           return c;
         };
-        const more = btn("Paket ekle", "chip", () => { const c = add({ amount_kurus: null, open: true, notes: K.draft.length ? K.draft[0].notes : [] }); paint(); c.amount.focus(); });
+        const more = btn("Paket ekle", "chip", () => { const c = add({ amount_kurus: null, bonus_kurus: 0, open: true, notes: K.draft.length ? K.draft[0].notes : [] }); paint(); c.amount.focus(); });
         const paint = () => {
           list.replaceChildren(...cards.map((c) => c.node));
           cards.forEach((c, i) => { c.name.textContent = `${i + 1}. paket`; c.up.disabled = !i; c.down.disabled = i === cards.length - 1; });
@@ -3049,11 +3051,13 @@
             if (!(n >= 100 && n <= 10000000)) bad("1 ile 100.000 TL arasında bir tutar yaz.", c.amount);
             if (seen.has(n)) bad("aynı tutarda başka bir paket var.", c.amount);
             seen.add(n);
+            const gift = c.bonus.value.trim() ? kurusOf(c.bonus.value) : 0;
+            if (!(gift >= 0 && gift <= n)) bad("hediye kredi, paketin tutarından fazla olamaz; hediye yoksa boş bırak.", c.bonus);
             if (!c.open.get()) bad("açık ya da kapalı seç.");
             const notes = c.notes.value.split("\n").map((x) => x.trim()).filter(Boolean);
             if (notes.length > K.max_notes) bad(`en çok ${K.max_notes} madde yazılabilir.`, c.notes);
             if (notes.some((x) => x.length < 2 || x.length > 80)) bad("her madde 2 ile 80 harf arasında olmalı.", c.notes);
-            return { amount_kurus: n, open: c.open.get() === "1", notes };
+            return { amount_kurus: n, bonus_kurus: gift, open: c.open.get() === "1", notes };
           });
           if (!out.some((p) => p.open)) throw new Error("En az bir paket açık olmalı.");
           return out;
@@ -3074,7 +3078,7 @@
       parts.push(section("Kredi paketleri", [
         el("p", { class: "muted small" }, [el("a", { href: "/fiyatlar", text: "Fiyatlar" }), " sayfasında ve Kredim'de bu sırayla görünür. Bir finans yöneticisi önerir, başka biri onaylayınca en geç bir dakika içinde yayımlanır."]),
         K.active ? null : el("p", { class: "muted small", text: "Kredi politikası henüz onaylanmadı; aşağıdaki paketler taslaktır ve sitede görünmez." }),
-        ...K.items.map((p) => el("div", { class: "lv" }, [el("span", { class: "rhead" }, [el("b", { text: `${tlk(p.amount_kurus)}` }),
+        ...K.items.map((p) => el("div", { class: "lv" }, [el("span", { class: "rhead" }, [el("b", { text: tlk(p.amount_kurus) + (p.bonus_kurus ? ` + ${tlk(p.bonus_kurus)} hediye kredi` : "") }),
           el("span", { class: "tag" + (p.open && K.active ? " shared" : ""), text: !p.open ? "Kapalı" : K.active ? "Açık" : "Taslak" })]),
           p.notes.length ? el("span", { class: "muted small", text: p.notes.join(" · ") }) : null].filter(Boolean))),
         el("div", { class: "chips" }, [b]), slot].filter(Boolean)));
@@ -5465,7 +5469,7 @@
     const box = payDetails({ title: "Kredi yükle", lead: "Ödeme şeklini sonraki adımda seçersin. Kart bilgin bize gelmez.",
       path: "/v1/credit/topup", amount: () => Number(pack.get()), head: [el("span", { class: "help", text: "Tutar" }), pack.node], billing: v.billing, extra: {},
       check: () => (pack.get() ? null : "Bir tutar seç."),
-      terms: " okudum, onaylıyorum: kredi yalnız platform hizmetlerinde kullanılır; " + (v.refund_days ? `kullanılmayan kısmı ${v.refund_days} gün içinde ödediğin karta ya da hesaba iade edilebilir; ` : "") + "kullanılan kısım için cayma hakkı yoktur (hizmet onayınla hemen başlar).",
+      terms: " okudum, onaylıyorum: kredi yalnız platform hizmetlerinde kullanılır; " + (v.refund_days ? `kullanılmayan kısmı ${v.refund_days} gün içinde ödediğin karta ya da hesaba iade edilebilir; ` : "") + (v.packages.some((p) => p.bonus_kurus) ? "hediye kredi iade edilmez, iade alırsan iptal olur; " : "") + "kullanılan kısım için cayma hakkı yoktur (hizmet onayınla hemen başlar).",
       ctx: { name: null, back: "/fiyatlar", backText: "Paketlere dön" } });
     if (want) requestAnimationFrame(() => box.scrollIntoView({ block: "start" }));
     return box;
@@ -5579,7 +5583,7 @@
     const first = r.methods.find((m) => m.ready) || r.methods[0];
     const how = first ? chips(r.methods.map((m) => ({ id: m.id, label: m.label })), false, first.id, null, () => paint(), true) : null;
     const step = el("div", { class: "card pay-step", tabindex: "-1" }, [sec("Ödeme", null, [
-      ctx.name ? row("Ne için", ctx.name) : row("Paket", s.total.replace(" TL", "") + " kredi"), row("KDV hariç", s.net), row("KDV", s.vat), row("Ödenecek toplam", s.total),
+      ctx.name ? row("Ne için", ctx.name) : row("Paket", s.total.replace(" TL", "") + " kredi" + (s.bonus ? ` + ${s.bonus.replace(" TL", "")} hediye kredi` : "")), row("KDV hariç", s.net), row("KDV", s.vat), row("Ödenecek toplam", s.total),
       el("span", { class: "help", text: "Fatura" }),
       el("span", { class: "small", text: [b.name, b.tax_id ? `VKN ${b.tax_id}, ${b.tax_office} V.D.` : null, b.address, b.city, b.email].filter(Boolean).join(" · ") }),
       ...(how ? [el("span", { class: "help", text: "Ödeme şekli" }), how.node, area] : [say("Ödeme şu an alınmıyor. Biraz sonra yeniden dene.", "sys")]),
@@ -5689,6 +5693,7 @@
   function creditLot(l, done) {
     const msg = el("div");
     const kids = [el("b", { text: `${l.topup} yüklendi · ${l.remaining} kaldı` }),
+      ...(!l.bonus ? [] : [el("span", { class: "small", text: `${l.bonus} hediye kredi` + (l.bonus_remaining ? ` · ${l.bonus_remaining} kaldı` : " · kalmadı") + (l.refundable && l.bonus_remaining ? " (iade alırsan iptal olur)" : "") })]),
       el("span", { class: "muted small", text: [l.on, l.invoice, l.invoice_no, l.expires ? "son kullanım " + l.expires : null].filter(Boolean).join(" · ") })];
     if (l.refundable) {
       const where = l.transfer ? "hesabıma" : "karta";

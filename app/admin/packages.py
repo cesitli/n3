@@ -1,8 +1,8 @@
-"""Yonetim: kredi paketleri (veritabani: 075_credit_packages.sql).
+"""Yonetim: kredi paketleri (veritabani: 075_credit_packages.sql, hediye kredi 077).
 
 - Paketler kredi politikasinin "packages" parcasidir: tutar, acik/kapali, aciklama maddeleri; sira listedeki siradir.
   Bir finans yoneticisi onerir, baskasi onaylar (karar app/admin/settings.py: decide "credit_policy").
-- 1 kredi = 1 TL, KDV dahil (Anayasa 7.4): paketin tek tutari vardir.
+- Odenen tutar kadar kredi verilir (1 kredi = 1 TL, KDV dahil, Anayasa 7.4); istenirse ustune hediye kredi (7.15).
 - Iade ve gecerlilik suresi madde olarak yazilmaz; Fiyatlar sayfasi onlari politikadan okuyup kendisi ekler.
 """
 from __future__ import annotations
@@ -26,6 +26,7 @@ KEYS = ("packages", "packages_kurus")
 class PackageIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     amount_kurus: Annotated[int, Field(strict=True, ge=100, le=10_000_000)]
+    bonus_kurus: Annotated[int, Field(strict=True, ge=0, le=10_000_000)] = 0      # hediye kredi
     open: Annotated[bool, Field(strict=True)]
     notes: Annotated[list[Annotated[str, Field(min_length=2, max_length=80)]], Field(max_length=MAX_NOTES)]
 
@@ -46,7 +47,8 @@ class PackagesProposeIn(_Reason):
 
 
 def _place(i: int, p: dict) -> str:
-    return f"{i}. sırada, {'açık' if p['open'] else 'kapalı'}"
+    gift = f", {tl(p['bonus_kurus'])} hediye kredi" if p["bonus_kurus"] else ""
+    return f"{i}. sırada, {'açık' if p['open'] else 'kapalı'}{gift}"
 
 
 def _notes(p: dict) -> str:
@@ -95,6 +97,8 @@ async def propose(conn: AsyncConnection, body: PackagesProposeIn) -> dict:
         raise FlowError(f"{tl(twice)} tutarında iki paket var; her paketin tutarı farklı olmalı.", 422)
     if not any(p.open for p in body.packages):
         raise FlowError("En az bir paket açık olmalı.", 422)
+    if big := next((p for p in body.packages if p.bonus_kurus > p.amount_kurus), None):
+        raise FlowError(f"{tl(big.amount_kurus)} paketinde hediye kredi, paketin tutarından fazla olamaz.", 422)
     await _q(conn, "SELECT core.admin_credit_policy_part(%s::jsonb, %s)",
-             (json.dumps({"packages": [p.model_dump() for p in body.packages]}, ensure_ascii=False), body.reason))
+             (json.dumps({"packages": [p.model_dump(exclude_defaults=True) for p in body.packages]}, ensure_ascii=False), body.reason))
     return {"ok": True}
