@@ -104,8 +104,8 @@ async def similar(conn: AsyncConnection, key: str) -> catalog.Type | None:
 
 
 async def find(conn: AsyncConnection, text: str, route: str | None = None) -> catalog.Type | None:
-    """Cumledeki tur, model cagrilmadan: once bellekteki katalog, yoksa daha once kurulmus ama henuz ortak listeye
-    gecmemis (emerging) turler. Adi ya da koku cumlede aynen gecen, bu islemde gecerli en uzun ad kazanir."""
+    """Cumledeki tur, model cagrilmadan: once bellekteki katalog, yoksa kullanimla kurulmus turler (henuz ortak listeye
+    gecmemis ya da yeni gecip bellege alinmamis). Adi ya da koku cumlede aynen gecen, bu islemde gecerli en uzun ad kazanir."""
     if t := trade_for(text, route):
         return t
     toks = fold(text).split()[:40]
@@ -118,7 +118,7 @@ async def find(conn: AsyncConnection, text: str, route: str | None = None) -> ca
             cur = await conn.execute(
                 """SELECT name FROM core.nodes
                     WHERE owner_id IS NULL AND kind = 'type' AND status = 'active'
-                      AND attributes ->> 'tier' = 'emerging'
+                      AND attributes ->> 'tier' IN ('emerging', 'shared')
                       AND (name = ANY(%s) OR attributes -> 'words' ?| %s)
                     ORDER BY length(name) DESC, name LIMIT 5""", ([g.replace(" ", "_") for g in grams], grams))
             names = [r["name"] for r in await cur.fetchall()]

@@ -61,7 +61,7 @@ async def question_draft(conn, kind: str, c: dict, items: list[templates.Item] |
     """Isin yolu belli, model yok: kayitli sorular; yoksa tek ayrinti kutusu."""
     answers = c.get("answers") or []
     t = catalog_type(c.get("type"))
-    known, skip = await options.known(conn, c), templates.rare(items or [])
+    known, skip = await options.known(conn, c), templates.skip(items or [])
     comps = templates.components(items or [], c, kind, known)
     have = {x.id for x in comps} | skip
     if t and kind in t.routes:

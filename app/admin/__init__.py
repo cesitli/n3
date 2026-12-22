@@ -21,7 +21,7 @@ from app.cards.schema import _check_text
 REASONS = {"misleading": "Yanıltıcı bilgi", "fake": "Sahte / gerçek değil", "inappropriate": "Uygunsuz içerik",
            "fraud": "Dolandırıcılık şüphesi", "other": "Diğer", "appeal": "İtiraz"}
 ROLE_LABELS = {"trust": "Güven ve güvenlik", "catalog": "Katalog", "finance": "Finans", "owner": "Sahip"}
-ROLE_HELP = {"trust": "Şikayet, itiraz, kurum doğrulama", "catalog": "Türler, işlemler, veri tohumları",
+ROLE_HELP = {"trust": "Şikayet, itiraz, kurum doğrulama", "catalog": "Türler, işlemler, şablonlar, veri tohumları",
              "finance": "Fiyat ve kredi politikası önerir, başkasının önerisini onaylar; maliyeti görür",
              "owner": "Yönetici ekler ve çıkarır, denetim izini görür"}
 ACTIONS = {"report.remove": "Kaldırıldı", "report.dismiss": "Şikayet yerinde görülmedi", "report.restore": "İtiraz kabul, geri açıldı",
@@ -30,7 +30,8 @@ ACTIONS = {"report.remove": "Kaldırıldı", "report.dismiss": "Şikayet yerinde
            "type.archive": "Tür arşivlendi",
            "signal.activate": "Ön süzgeç sinyali açıldı", "signal.archive": "Ön süzgeç sinyali kapatıldı",
            "action.activate": "İşlem açıldı", "badge.accept": "Kurum doğrulaması onaylandı",
-           "badge.reject": "Kurum doğrulaması reddedildi", "badge.revoke": "Kurum rozeti geri alındı", "action.archive": "İşlem kapatıldı", "seed.activate": "Veri tohumu açıldı", "seed.archive": "Veri tohumu kapatıldı", "admin.grant": "Yönetici eklendi", "admin.revoke": "Yönetici çıkarıldı",
+           "badge.reject": "Kurum doğrulaması reddedildi", "badge.revoke": "Kurum rozeti geri alındı", "action.archive": "İşlem kapatıldı", "template.approve": "Şablon sorusu onaylandı", "template.archive": "Şablon sorusu kapatıldı",
+           "template.add": "Şablona soru eklendi", "template.edit": "Şablon sorusu düzenlendi", "seed.activate": "Veri tohumu açıldı", "seed.archive": "Veri tohumu kapatıldı", "admin.grant": "Yönetici eklendi", "admin.revoke": "Yönetici çıkarıldı",
            "admin.update": "Yönetici yetkisi değişti", "admin.lookup": "Yönetici eklemek için kişi arandı",
            "price.propose": "Fiyat önerildi", "price.activate": "Fiyat onaylandı ve açıldı",
            "price.reject": "Fiyat önerisi reddedildi", "price.close": "Fiyat kapatıldı",
@@ -128,6 +129,8 @@ def _err(e: Exception) -> FlowError:
     if isinstance(e, errors.UniqueViolation):
         if "baska bir kurumda" in msg:
             return FlowError("Bu kayıt başka bir kurumda doğrulanmış; önce oradaki rozeti incele.", 409)
+        if "sablon sorusu" in msg:
+            return FlowError("Bu soru şablonda zaten var (kapalıysa oradan yeniden açabilirsin).", 409)
         return FlowError("Bu iş için bekleyen bir istek zaten var.", 409)
     if isinstance(e, (errors.InvalidParameterValue, errors.CheckViolation)):
         if "havale tutari" in msg:
@@ -144,6 +147,12 @@ def _err(e: Exception) -> FlowError:
             return FlowError("Paketlerden biri geçersiz; tutarları ve maddeleri kontrol et.", 422)
         if "odeme ayari" in msg:
             return FlowError("Ödeme ayarı geçersiz; sayfayı yenileyip yeniden dene.", 422)
+        if "islemin kendi sorusu" in msg:
+            return FlowError("Bu soru işlemin kendi tanımında; şablondan kapatılamaz.", 422)
+        if "katalog alani" in msg:
+            return FlowError("Bu sorunun tanımı katalogda; buradan yalnız açılıp kapatılabilir.", 422)
+        if "sablon dolu" in msg:
+            return FlowError("Bu şablona en çok 20 soru ekleyebilirsin; önce birini kapat ya da düzenle.", 422)
         if "gerekce" in msg:
             return FlowError("Gerekçe yazmalısın.", 422)
         return FlowError("Bilgiler kabul edilmedi.", 422)

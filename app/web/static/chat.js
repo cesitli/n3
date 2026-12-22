@@ -805,6 +805,7 @@
     else if (mem) { show("panel"); openMembership(mem[1]); }
     else if (location.pathname === "/yonetim") { show("panel"); openAdmin(); }
     else if (location.pathname === "/yonetim/ayarlar") { show("panel"); openAdminSettings(); }
+    else if (location.pathname === "/yonetim/sablonlar") { show("panel"); openAdminTemplates(); }
     else if (location.pathname === "/musteriler") { show("panel"); openCustomers(); }
     else if (location.pathname === "/izinler") { show("panel"); openLeaves(); }
     else if (location.pathname === "/stok") { show("panel"); openStock(); }
@@ -2563,7 +2564,7 @@
     afterAct = () => openAdmin();
     const st = v.stats || {};
     const parts = [el("div", { class: "phead" }, [el("h1", { text: "Yönetim" }), el("span", { class: "tag shared", text: (v.role_labels || []).join(" · ") })]),
-      adminTabs("/yonetim", v.roles, v.settings_waiting),
+      adminTabs("/yonetim", v.roles, v.settings_waiting, v.templates_waiting),
       section("Bugün", [el("ul", { class: "summary" }, [["Kişi", st.people], ["Yayındaki sayfa", st.pages_live], ["Kaldırılan sayfa", st.pages_removed],
         ["Son 24 saatte iş", st.intents_24h], ["Son 24 saatte randevu", st.bookings_24h], ["Açık şikayet", st.reports_open],
         ["Onay bekleyen toplu iş", st.requests_pending]].map(([k, n]) => el("li", {}, [el("span", { class: "k", text: k }), el("span", { class: "v", text: String(n ?? 0) })])))])];
@@ -2698,12 +2699,195 @@
     $("panel").replaceChildren(...parts);
   }
 
+  /* ---------- Yönetim › Şablonlar: tür × işlem soruları (080). Tür, işlem ve soru biçimi listeleri sunucudan gelir ---------- */
+  async function openAdminTemplates(at = { show: "all", q: "" }) {
+    const url = (offset) => `/v1/admin/templates?show=${at.show}&offset=${offset}` + (at.q ? "&q=" + encodeURIComponent(at.q) : "");
+    let v;
+    try { v = await api("GET", url(0)); }
+    catch (e) {
+      $("panel").replaceChildren(el("div", { class: "phead" }, [el("h1", { text: "Şablonlar" })]),
+        el("div", { class: "card" }, [say(e.message, "err"), el("a", { class: "small", href: "/yonetim", text: "Yönetime dön" })]));
+      return;
+    }
+    const btn = (text, cls, onclick) => el("button", { type: "button", class: cls, text, onclick });
+    const field = (label, input, help) => el("label", { class: "afield" }, [el("span", { class: "small", text: label }), input,
+      help ? el("span", { class: "muted small", text: help }) : null].filter(Boolean));
+    const input = (label, attrs) => el("input", { type: "text", autocomplete: "off", "aria-label": label, ...attrs });
+
+    // Soru formu (ekleme ve düzenleme); biçimin istediği ayarlar v.forms'tan
+    const form = (q, saveText, save, close) => {
+      const c = (q && q.comp) || {};
+      const label = input("Soru", { maxlength: 80, placeholder: "Örnek: Kaç oda boyanacak?", value: (q && q.label) || "" });
+      const type = el("select", { "aria-label": "Yanıt biçimi" }, v.forms.map((f) => el("option", { value: f.key, text: f.label })));
+      type.value = c.type || v.forms[0].key;
+      const opts = el("textarea", { rows: 5, maxlength: 700, "aria-label": "Seçenekler" });
+      opts.value = (c.options || []).join("\n");
+      const num = (name, x) => input(name, { inputmode: "decimal", placeholder: name, value: x == null ? "" : String(x).replace(".", ",") });
+      const unit = input("Birim", { maxlength: 12, placeholder: "Birim (m², adet…)", value: c.unit || "" });
+      const min = num("En az", c.min), max = num("En çok", c.max);
+      const oBox = field("Seçenekler", opts, "Her satıra bir seçenek yaz. “Diğer” kendiliğinden eklenir.");
+      const nBox = el("div", { class: "arow" }, [min, max, unit]);
+      const needs = () => v.forms.find((f) => f.key === type.value).needs;
+      const sync = () => {
+        const n = needs();
+        oBox.hidden = !n.includes("options");
+        for (const [k, x] of [["min", min], ["max", max], ["unit", unit]]) x.hidden = !n.includes(k);
+        nBox.hidden = !n.some((k) => k !== "options");
+      };
+      type.addEventListener("change", sync); sync();
+      const out = el("div", { class: "aout" });
+      const go = btn(saveText, "btn primary", async () => {
+        const n = needs(), body = { label: label.value.trim(), type: type.value };
+        const bad = (text, x) => { out.replaceChildren(say(text, "err")); x.focus(); };
+        if (body.label.length < 3) return bad("Soruyu yaz.", label);
+        if (n.includes("options")) body.options = opts.value.split("\n").map((x) => x.trim()).filter(Boolean);
+        if (n.includes("unit")) body.unit = unit.value.trim() || null;
+        for (const [k, x] of [["min", min], ["max", max]]) if (n.includes(k) && x.value.trim()) {
+          body[k] = numOf(x.value);
+          if (Number.isNaN(body[k])) return bad("Değeri sayıyla yaz.", x);
+        }
+        go.disabled = true; out.replaceChildren();
+        try { await save(body); } catch (e) { go.disabled = false; out.replaceChildren(say(e.message, "err")); }
+      });
+      return el("div", { class: "agrid" }, [field("Soru", label), field("Yanıt biçimi", type), oBox, nBox,
+        el("div", { class: "actions" }, [go, btn("Vazgeç", "btn", close)]), out]);
+    };
+
+    const HOLD = { money: "Tutar sorusu", legal: "Hukuk sorusu" };
+    const questionRow = (q, reload) => {
+      const model = q.source === "model";
+      const from = q.fixed ? "İşlemin kendi sorusu" : q.source === "catalog" ? "Katalog alanı"
+        : q.source === "admin" ? "Yönetici yazdı" : q.verified ? "Model önerdi, yönetici onayladı" : "Model önerdi, doğrulanmadı";
+      const state = q.waits ? "Onay bekliyor" : { proposed: "Öneri", active: "Açık", archived: "Kapalı" }[q.status];
+      const use = q.shown ? `${q.shown} kişi gördü, ${q.answered} kişi yanıtladı` + (q.finished ? `, ${q.finished} kişinin işi sonuçlandı` : "") : "Henüz kimseye sorulmadı";
+      const note = q.waits ? `${HOLD[q.hold] || "Riskli işlemin sorusu"}: yalnız sen onaylarsan herkese açılır.`
+        : q.status === "proposed" ? `${v.open_at} kişi yanıtlayınca kendiliğinden herkese açılır.` : null;
+      const out = el("div", { class: "aout" }), slot = el("div");
+      const box = el("div", { class: "card group" + (q.waits ? " hot" : "") }, [
+        el("span", { class: "rhead" }, [el("b", { text: q.label }), el("span", { class: "tag" + (q.status === "active" ? " shared" : ""), text: state })]),
+        el("span", { class: "small", text: q.shape }),
+        el("span", { class: "muted small", text: `${from} · ${use}` }),
+        note ? el("span", { class: "muted small", text: note }) : null].filter(Boolean));
+      const send = async (body) => { await api("POST", `/v1/admin/templates/${q.id}`, { ...body, seen: q.seen }); await reload(); };
+      const act = (action) => async () => {
+        box.querySelectorAll("button").forEach((b) => { b.disabled = true; });
+        out.replaceChildren();
+        try { await send({ action }); }
+        catch (e) { box.querySelectorAll("button").forEach((b) => { b.disabled = false; }); out.replaceChildren(say(e.message, "err")); }
+      };
+      const acts = [];
+      if (!q.fixed) {
+        if (q.status === "archived") acts.push(btn("Yeniden aç", "chip", act("approve")));
+        else if (q.status === "proposed" || (model && !q.verified)) acts.push(btn("Onayla", "chip", act("approve")));
+        if (q.source !== "catalog") acts.push(btn("Düzenle", "chip", () => {
+          if (slot.firstChild) return slot.replaceChildren();
+          slot.replaceChildren(form(q, "Kaydet ve aç", (question) => send({ action: "edit", question }), () => slot.replaceChildren()));
+        }));
+        if (q.status !== "archived") acts.push(btn("Kapat", "chip esc", act("archive")));
+      }
+      box.append(el("div", { class: "rbtns-row" }, acts), slot, out);
+      return box;
+    };
+
+    const groupCard = (g) => {
+      const body = el("div", { class: "agrid" });
+      const counts = el("span", { class: "muted small" });
+      const setCounts = (n) => { counts.textContent = [n.waiting ? `${n.waiting} onay bekliyor` : null, `${n.active} açık`,
+        n.proposed - n.waiting > 0 ? `${n.proposed - n.waiting} öneri` : null, n.archived ? `${n.archived} kapalı` : null,
+        g.people ? `${g.people} kişi kullandı` : null].filter(Boolean).join(" · "); };
+      setCounts(g);
+      const load = async () => {
+        const { questions } = await api("GET", `/v1/admin/templates/questions?action=${g.action_key}` + (g.type_key ? `&type_key=${g.type_key}` : ""));
+        const n = (f) => questions.filter(f).length;
+        setCounts({ waiting: n((q) => q.waits), proposed: n((q) => q.status === "proposed"), active: n((q) => q.status === "active"), archived: n((q) => q.status === "archived") });
+        const slot = el("div");
+        body.replaceChildren(...questions.map((q) => questionRow(q, load)), btn("Soru ekle", "chip", () => {
+          if (slot.firstChild) return slot.replaceChildren();
+          slot.replaceChildren(form(null, "Ekle ve aç", async (question) => {
+            await api("POST", "/v1/admin/templates", { type_key: g.type_key, action: g.action_key, question });
+            await load();
+          }, () => slot.replaceChildren()));
+        }), slot);
+      };
+      const open = btn("Soruları gör", "chip", async () => {
+        if (body.firstChild) { body.replaceChildren(); open.textContent = "Soruları gör"; return open.setAttribute("aria-expanded", "false"); }
+        open.disabled = true;
+        try { await load(); open.textContent = "Gizle"; open.setAttribute("aria-expanded", "true"); }
+        catch (e) { body.replaceChildren(say(e.message, "err")); }
+        open.disabled = false;
+      });
+      open.setAttribute("aria-expanded", "false");
+      return el("div", { class: "card group" + (g.waiting ? " hot" : "") }, [
+        el("span", { class: "rhead" }, [el("b", { text: [g.type_label || g.type_key, g.action_label].filter(Boolean).join(" · ") }), el("span", { class: "rbtns" }, [open])]),
+        counts, body]);
+    };
+
+    // Henüz sorusu olmayan tür × işlem için ilk soru
+    const starter = () => {
+      const action = el("select", { "aria-label": "İşlem" }, v.actions.map((a) => el("option", { value: a.key, text: a.label })));
+      const find = input("Tür", { maxlength: 60, placeholder: "Türün adını yaz (en az 2 harf)" });
+      const hits = el("div", { class: "chips" }), out = el("div");
+      const typed = () => v.actions.find((a) => a.key === action.value).typed;
+      const tBox = field("Tür", find, "Seçtiğin türün altındaki türlerde de sorulur.");
+      const show = (t) => out.replaceChildren(el("p", { class: "small", text: [t && t.label, action.selectedOptions[0].text].filter(Boolean).join(" · ") }),
+        form(null, "Ekle ve aç", async (question) => {
+          await api("POST", "/v1/admin/templates", { type_key: t ? t.key : null, action: action.value, question });
+          openAdminTemplates({ show: "all", q: t ? t.label : action.selectedOptions[0].text });
+        }, () => out.replaceChildren()));
+      const sync = () => { tBox.hidden = !typed(); find.value = ""; hits.replaceChildren(); out.replaceChildren(); if (!typed()) show(null); };
+      action.addEventListener("change", sync);
+      let timer = 0, turn = 0;
+      find.addEventListener("input", () => {
+        clearTimeout(timer);
+        const text = find.value.trim(), my = ++turn;
+        out.replaceChildren();
+        if (text.length < 2) return hits.replaceChildren();
+        timer = setTimeout(async () => {
+          try {
+            const { types } = await api("GET", "/v1/admin/templates/types?q=" + encodeURIComponent(text));
+            if (my !== turn) return;
+            hits.replaceChildren(...(types.length ? types.map((t) => btn(t.label, "chip", () => { find.value = t.label; hits.replaceChildren(); show(t); }))
+              : [el("span", { class: "muted small", text: "Bu adla tür yok. Türler kullanımla açılır." })]));
+          } catch (e) { if (my === turn) hits.replaceChildren(say(e.message, "err")); }
+        }, 250);
+      });
+      const box = el("div", { class: "card group" }, [field("İşlem", action), tBox, hits, out]);
+      sync();
+      return box;
+    };
+
+    const find = input("Şablon ara", { type: "search", maxlength: 60, placeholder: "Tür, işlem ya da soru ara", value: at.q });
+    const search = el("form", { class: "arow" }, [find, el("button", { type: "submit", class: "btn", text: "Ara" })]);
+    search.addEventListener("submit", (ev) => { ev.preventDefault(); openAdminTemplates({ ...at, q: find.value.trim() }); });
+    const list = el("div", { class: "agrid" }, v.groups.map(groupCard));
+    if (!v.groups.length) list.append(el("p", { class: "muted small", text: at.q || at.show !== "all" ? "Bu süzgece uyan şablon yok."
+      : "Henüz şablon yok. Kullanıcılar soru kartlarını yanıtladıkça burada oluşur." }));
+    let offset = v.groups.length;
+    const more = btn("Daha fazla göster", "btn", async () => {
+      more.disabled = true;
+      try { const n = await api("GET", url(offset)); offset += n.groups.length; list.append(...n.groups.map(groupCard)); more.hidden = !n.more; }
+      catch (e) { list.append(say(e.message, "err")); }
+      more.disabled = false;
+    });
+    more.hidden = !v.more;
+    const slot = el("div");
+    $("panel").replaceChildren(el("div", { class: "phead" }, [el("h1", { text: "Şablonlar" })]), adminTabs("/yonetim/sablonlar", v.roles, 0, v.waiting),
+      el("p", { class: "muted small", text: "Her tür ve işlemin soruları kullanımla oluşur. Modelin önerdiği soruyu onaylayabilir, düzenleyebilir ya da kapatabilirsin. Düzenlediğin soru öne geçer ve kullanımla değişmez; kapattığın soru artık sorulmaz." }),
+      el("nav", { class: "chips", "aria-label": "Süzgeç" }, [["all", "Hepsi"], ["waiting", "Onay bekleyen" + (v.waiting ? ` (${v.waiting})` : "")], ["proposed", "Öneriler"], ["active", "Açık"], ["archived", "Kapalı"]]
+        .map(([k, text]) => { const b = btn(text, "chip" + (at.show === k ? " on" : ""), () => openAdminTemplates({ ...at, show: k })); b.setAttribute("aria-pressed", String(at.show === k)); return b; })),
+      search, list, more,
+      section("Başka bir tür ya da işlem için soru ekle", [btn("Soru ekle", "btn", () => { if (slot.firstChild) slot.replaceChildren(); else slot.replaceChildren(starter()); }), slot]));
+  }
+
   /* ---------- Yönetim › Kullanıcılar ve ayarlar: yöneticiler (owner), fiyatlar ve kredi politikası (finance) ----------
    * Fiyat kalemleri, roller ve politika alanları sunucudan gelir; burada kalem adı yoktur. Öneren onaylayamaz. */
-  function adminTabs(at, roles, waiting) {
-    if (!(roles || []).some((r) => r === "owner" || r === "finance")) return "";
-    return el("nav", { class: "chips", "aria-label": "Yönetim bölümleri" }, [["/yonetim", "Genel"],
-      ["/yonetim/ayarlar", "Kullanıcılar ve ayarlar" + (waiting ? ` (${waiting})` : "")]].map(([href, text]) =>
+  function adminTabs(at, roles, waiting, asks) {
+    const has = (...r) => (roles || []).some((x) => r.includes(x));
+    const n = (text, k) => text + (k ? ` (${k})` : "");
+    const tabs = [["/yonetim", "Genel"], has("catalog") ? ["/yonetim/sablonlar", n("Şablonlar", asks)] : null,
+      has("owner", "finance") ? ["/yonetim/ayarlar", n("Kullanıcılar ve ayarlar", waiting)] : null].filter(Boolean);
+    if (tabs.length < 2) return "";
+    return el("nav", { class: "chips", "aria-label": "Yönetim bölümleri" }, tabs.map(([href, text]) =>
       el("a", { class: "chip" + (href === at ? " on" : ""), href, text, "aria-current": href === at ? "page" : null })));
   }
   // "1.250,50" → 125050 kuruş; okunamazsa NaN ("49.90" da kabul, "1.250" binliktir)

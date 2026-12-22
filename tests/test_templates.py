@@ -97,3 +97,27 @@ def test_scope_needs_a_type_only_for_typed_actions():
     assert templates._scope("buy", None) is None and templates._scope("plan_event", None) == []
     assert templates._scope("yok_boyle", None) is None and actions.is_typed("buy")
     assert templates._scope("sell_asset", "konut")[0] == "konut"
+
+
+def _item(cid, label, *opts, status="active", source="model"):
+    return Item(cid, label, {"type": "single_select", "options": list(opts)}, status, source, False)
+
+
+def test_closed_question_leaves_the_card_by_id_or_text():
+    items = [_item("oda", "Kaç oda?", "2", "3", status="archived")]
+    d = templates.drop(_draft(_pick("oda", "Oda sayısı?", "2", "3"), _pick("x", "Kaç oda?", "2", "3"), _pick("renk", "Rengi ne?", "Mavi", "Gri")),
+                       items, "get_service")
+    assert [x.id for x in d.components] == ["renk"]
+    assert templates.drop(_draft(_pick("oda", "Kaç oda?", "2", "3")), items, "get_service") is None
+    assert templates.skip(items) == {"oda"} and templates.components(items, {}, "get_service", []) == []
+    # ayni kimlik baska bir acik sorudaysa o soru kalir
+    assert templates.skip([*items, _item("oda", "Oda sayısı?", "2", "3")]) == set()
+
+
+def test_admin_question_is_asked_as_written_and_keeps_the_matching_guess():
+    items = [_item("renk", "Rengi ne?", "Mavi", "Kırmızı", source="admin")]
+    ask = lambda v: templates.canon(_draft(_pick("ton", "Rengi ne?", "Gri", "Kırmızı"), ton=v), items)  # noqa: E731
+    d = ask("o1")
+    assert d.components[0].id == "renk" and [o.label for o in d.components[0].options][:2] == ["Mavi", "Kırmızı"]
+    assert d.prefill == {"renk": d.components[0].options[1].id}
+    assert ask("o0").prefill == {}

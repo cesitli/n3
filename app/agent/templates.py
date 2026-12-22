@@ -4,6 +4,8 @@ Kodda ya da tohumda soru listesi yoktur. Model bir soruyu onerir, kullanici kart
 sablonuna yazilir. Sonraki islerde model once sablondaki sorulari gorur ("sablon"), model yokken kart dogrudan sablondan
 kurulur (stored.py). Yeni soru once yalniz onu goren kullaniciya doner; 5 farkli kullanici yanitlayinca ya da yonetici
 onaylayinca herkese acilir. Ise yarayan soru one gecer, hep bos birakilan duser (kural veritabaninda: core.template_get).
+Yonetici (080, app/admin/templates.py) soruyu onaylar, duzenler, ekler ya da kapatir: yazdigi soru aynen sorulur ve one
+gecer; kapattigi soru sablondan da modelin ve katalogun kartindan da cikar.
 
 Uydurma denetimi (Anayasa 1.1): soru bicimi izin listesinden (KINDS), kisisel bilgi ve ozel nitelikli konu hic sorulmaz
 ve yazilmaz, tutar ve hukuk sorusu yalniz yonetici onayiyla sablona girer (db/seed/question_guard.json). Islemin kendi
@@ -43,7 +45,7 @@ class Item:
     id: str
     label: str
     comp: dict
-    status: str      # proposed | active
+    status: str      # proposed | active | archived (yonetici kapatti)
     source: str      # model | catalog | admin
     rare: bool       # cok kisi gordu, az kisi yanitladi
 
@@ -53,14 +55,24 @@ class Item:
         if "options" in self.comp:
             limit = listing_card.MAX_SINGLE if d.get("type") == "single_select" else listing_card.MAX_MULTI
             seen: dict[str, str] = {}
-            for x in [*(learned or []), *self.comp["options"]]:
+            own = self.comp["options"]      # yoneticinin secenekleri once, modelinkinde kullanicilarin sectikleri once
+            for x in [*own, *(learned or [])] if self.source == "admin" else [*(learned or []), *own]:
                 seen.setdefault(options.key(x), x)
             d["options"] = listing_card.option_list(list(seen.values()), limit)
-        try:
-            return _COMP.validate_python({**d, "id": self.id, "label": self.label, "required": False})
-        except ValidationError as e:
-            log.warning("sablon sorusu atlandi (%s): %s", self.id, e.errors()[:1])
-            return None
+        return _valid(self.id, self.label, d)
+
+
+def _valid(cid: str, label: str, d: dict) -> Any | None:
+    try:
+        return _COMP.validate_python({**d, "id": cid, "label": label, "required": False})
+    except ValidationError as e:
+        log.warning("sablon sorusu atlandi (%s): %s", cid, e.errors()[:1])
+        return None
+
+
+def build(cid: str, label: str, comp: dict) -> Any | None:
+    """Kayittaki bicimden (secenekler duz metin) kart bileseni; kurulamiyorsa None."""
+    return Item(cid, label, comp, "active", "admin", False).component()
 
 
 # ---------------------------------------------------------------------------
@@ -91,13 +103,9 @@ def hold(comp: Any) -> str | None:
 def guard(draft: ModelCardDraft, kind: str | None, type_key: str | None) -> ModelCardDraft | None:
     """Modelin kartindan sorulamayacak sorulari cikarir; soru kalmadiysa None."""
     keep = [x for x in draft.components if x.type in DISPLAY_ONLY or _own(x, kind, type_key) or not forbidden(x)]
-    if len(keep) == len(draft.components):
-        return draft
-    log.warning("modelin sordugu %d soru karttan cikarildi (kisisel / ozel nitelikli)", len(draft.components) - len(keep))
-    if not any(x.type not in DISPLAY_ONLY for x in keep):
-        return None
-    ids = {x.id for x in keep}
-    return draft.model_copy(update={"components": keep, "prefill": {k: v for k, v in draft.prefill.items() if k in ids}})
+    if len(keep) < len(draft.components):
+        log.warning("modelin sordugu %d soru karttan cikarildi (kisisel / ozel nitelikli)", len(draft.components) - len(keep))
+    return _only(draft, keep)
 
 
 # ---------------------------------------------------------------------------
@@ -126,14 +134,16 @@ async def load(conn: AsyncConnection, kind: str | None, type_key: str | None) ->
         return []
 
 
-def rare(items: list[Item]) -> set[str]:
-    return {x.id for x in items if x.rare}
+def skip(items: list[Item]) -> set[str]:
+    """Sorulmayacaklar: az yanitlananlar ve yoneticinin kapattiklari (ayni kimlik baska bir acik soruda degilse)."""
+    return {x.id for x in items if x.rare or x.status == "archived"} \
+        - {x.id for x in items if x.status != "archived" and not x.rare}
 
 
 def components(items: list[Item], c: dict, kind: str | None, known: list[dict]) -> list:
     """Sorulmamis sablon sorulari, ise en cok yarayan once. Katalog alanlarini cagiran kendi kaynagindan kurar."""
     learned = {k["id"]: k["degerler"] for k in known}
-    comps = [x.component(learned.get(x.id)) for x in items if x.source != "catalog" and not x.rare]
+    comps = [x.component(learned.get(x.id)) for x in items if x.source != "catalog" and x.status != "archived" and not x.rare]
     return [x for x in comps if x is not None and not settle.known(x, c, kind)]
 
 
@@ -146,14 +156,53 @@ def for_model(items: list[Item], c: dict, kind: str | None, known: list[dict]) -
 
 def canon(draft: ModelCardDraft, items: list[Item]) -> ModelCardDraft:
     """Modelin baska kimlikle sordugu sablon sorusu sablondaki kimligi alir: cevaplar ve ogrenilen degerler tek yerde
-    birikir, soru iki kez kayda girmez."""
+    birikir, soru iki kez kayda girmez. Yoneticinin yazdigi soru modelin yazdigi bicimle degil, kayittaki haliyle sorulur."""
     by, ids = {fold(x.label): x.id for x in items}, {x.id for x in draft.components}
     move = {x.id: k for x in draft.components if (k := by.get(fold(x.label))) and k != x.id and k not in ids}
-    if not move:
+    if move:
+        draft = draft.model_copy(update={
+            "components": [x.model_copy(update={"id": move[x.id]}) if x.id in move else x for x in draft.components],
+            "prefill": {move.get(k, k): v for k, v in draft.prefill.items()}})
+    mine = {x.id: y for x in items if x.source == "admin" and x.status == "active" and (y := x.component())}
+    if not any(x.id in mine for x in draft.components):
         return draft
-    return draft.model_copy(update={
-        "components": [x.model_copy(update={"id": move[x.id]}) if x.id in move else x for x in draft.components],
-        "prefill": {move.get(k, k): v for k, v in draft.prefill.items()}})
+    fill = dict(draft.prefill)
+    for x in draft.components:
+        if x.id in mine and x.id in fill:
+            fill[x.id] = _carry(fill[x.id], x, mine[x.id])
+    return draft.model_copy(update={"components": [mine.get(x.id, x) for x in draft.components],
+                                    "prefill": {k: v for k, v in fill.items() if v is not None}})
+
+
+def _carry(v: Any, old: Any, new: Any) -> Any | None:
+    """On-dolu deger baska secenek listesine tasinir: metni ayni olan secenek; yoksa bos birakilir."""
+    to = {fold(o.label): o.id for o in getattr(new, "options", None) or []}
+    if not to:
+        return v if old.type == new.type else None
+    names = {o.id: fold(o.label) for o in getattr(old, "options", None) or []}
+    if isinstance(v, list):
+        got = [to[names[x]] for x in v if isinstance(x, str) and names.get(x) in to]
+        return got if got and new.type == "multi_select" else None
+    return to.get(names.get(v)) if isinstance(v, str) and new.type == "single_select" else None
+
+
+def drop(draft: ModelCardDraft, items: list[Item], kind: str | None) -> ModelCardDraft | None:
+    """Yoneticinin kapattigi soru modelin kartindan cikar; soru kalmadiysa None. Islemin kendi sorusu kalir."""
+    own = {q["id"] for q in actions.questions(kind)}
+    live = {x.id for x in items if x.status != "archived"}
+    shut = [x for x in items if x.status == "archived"]
+    ids, texts = {x.id for x in shut} - live, {fold(x.label) for x in shut}
+    return _only(draft, [x for x in draft.components
+                         if x.type in DISPLAY_ONLY or x.id in own or not (x.id in ids or fold(x.label) in texts)])
+
+
+def _only(draft: ModelCardDraft, keep: list) -> ModelCardDraft | None:
+    if len(keep) == len(draft.components):
+        return draft
+    if not any(x.type not in DISPLAY_ONLY for x in keep):
+        return None
+    ids = {x.id for x in keep}
+    return draft.model_copy(update={"components": keep, "prefill": {k: v for k, v in draft.prefill.items() if k in ids}})
 
 
 # ---------------------------------------------------------------------------
