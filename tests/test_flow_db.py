@@ -794,15 +794,17 @@ async def test_equation_life_roles_and_shared_roles(client):
                 c.execute("""INSERT INTO core.edges (owner_id, source_id, target_id, role, status)
                              VALUES (%s, %s, %s, 'holds_role', 'active')""", (o, o, r))
 
-    add("Ev arkadaşı", "ev_arkadasi", 5)
-    add("Dernek üyesi", "dernek_uyesi", 6)
-    add("Tekne sahibi", "tekne_sahibi", 4)
+    n = uuid4().hex[:6]   # ayni veritabaninda tekrar calisabilsin: her calismada yeni rol adlari
+    ev, tekne = f"Ev arkadaşı {n}", f"Tekne sahibi {n}"
+    add(ev, f"ev_arkadasi_{n}", 5)
+    add(f"Dernek üyesi {n}", f"dernek_uyesi_{n}", 6)
+    add(tekne, f"tekne_sahibi_{n}", 4)
     equation._cache.clear()
     d = (await client.get("/v1/equation")).json()
     groups = {g["label"]: [k["label"] for k in g["kids"]] for g in d["roles"]}
     assert "Ev sahibi" in groups["Ev ve aile"] and "Öğrenci" in groups["Eğitim"]
     shared = groups.get("Kullanıcıların rolleri", [])
-    assert "Ev arkadaşı" in shared and "Dernek üyesi" not in shared and "Tekne sahibi" not in shared
+    assert ev in shared and f"Dernek üyesi {n}" not in shared and tekne not in shared
     assert list(groups)[-1] != "Kullanıcıların rolleri"   # meslek sektorleri sonda
     equation._cache.clear()
 
