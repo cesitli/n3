@@ -22,6 +22,7 @@ from app import (
     credit,
     crm,
     directory,
+    equation,
     hrm,
     images,
     orgs,
@@ -79,6 +80,7 @@ from app.llm.client import BudgetExceeded
 from app.llm.client import offline as llm_offline
 from app.places import areas as tr_areas
 from app.places.search import areas
+from app.places.tr import IL
 from app.tools.dilim1 import Contact, normalize_tr_mobile
 from app.tools.registry import PhoneRequired
 from app.version import RUNNING_COMMIT
@@ -545,8 +547,8 @@ async def jobs(me: Me, archived: bool = False) -> dict:
         if not archived:  # sol kenarda "Sonuclandi": son kapanan isler ve sonuclari
             out["done"] = await list_done(conn, me.owner_id)
     if not archived:
-        # Ana ekran: "Ne yapalim?" fiilleri islem sozlugunden, ornek cumleler de islemlerin kaydindan
-        out["starts"] = {"actions": actions.starts(), "examples": actions.examples()}
+        # Ana ekran: "Ne yapalim?" fiilleri islem sozlugunden; ornekler islemlerin kaydindan ve tur x islemden (equation)
+        out["starts"] = {"actions": actions.starts(), "examples": equation.examples()}   # her acilista karisik
     # Misafir mi: arayuz giris / kayit dugmelerini her ekranda gosterir
     out["viewer"] = {"verified": me.verified}
     if me.org:   # kurum adina calisiliyor (039): arayuz ustte kimin adina calisildigini gosterir
@@ -3774,6 +3776,23 @@ async def link_room_report(token: str, body: rooms.ReportIn, request: Request, r
     return await _link_room_call(token, request, rooms.link_report, body)
 
 
+@router.get("/v1/equation")
+async def equation_rows() -> dict:
+    """N3 denkleminin satirlari (sozlukten): aktor turleri, turler, islemler ve sonuclari."""
+    try:
+        async with anon_tx() as conn:
+            return await equation.rows(conn)
+    except psycopg.Error:
+        return await equation.rows(None)
+
+
+@router.get("/v1/equation/guess")
+async def equation_guess(request: Request, text: str = Query("", max_length=300)) -> dict:
+    """Yazarken canli ipucu: model cagrilmaz, metin kaydedilmez; yalniz oneri (karar chat_turn'undur)."""
+    await ratelimit.check("guess", ratelimit.client_ip(request), get_settings().rate_link_per_min * 4)
+    return equation.guess(text)
+
+
 async def _landing(il: str, ilce: str | None, tur: str):
     """Giris sayfasi (13.13): tur ve konum hazir, is tek dokunusla baslar. Kayit olmasa da acilir;
     ilce sayfasi kayit yoksa dizine girmez (directory.indexable)."""
@@ -3807,3 +3826,14 @@ async def city_page(il: str, tur: str):
     if len(il) > 60 or len(tur) > 60 or directory.resolve(il, None, tur) is None:
         raise HTTPException(404)
     return await _landing(il, None, tur)
+
+
+@tail_router.get("/{il}", include_in_schema=False)
+async def city_hub(il: str):
+    """Il sayfasi: /samsun. Denklemin konumu hazir hali: turler o ilin giris sayfalarina, ilceler listelenir."""
+    city = next((c for c in IL.values() if directory.part(c) == il), None) if len(il) <= 40 else None
+    if city is None:
+        raise HTTPException(404)
+    return page("index.html", meta={"title": f"{city}: " + equation.title(), "url": f"{seo.base()}/{il}",
+                                    "description": f"{city} ve ilçelerinde iş başlat: tür ve konum hazır gelir."},
+                robots="noindex, follow", body=directory.render_city(city))   # gecis sayfasi: 81 benzer sayfa dizine girmez

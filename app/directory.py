@@ -72,20 +72,31 @@ def children(t: catalog.Type) -> list[catalog.Type]:
     return [x for x in page_types() if t.key in x.parents]
 
 
+def sentences(t: catalog.Type) -> dict[str, str]:
+    """Turun islem basina cumlesi (kucuk harfle baslar). Turun kendi cumlesi (catalog say: "ev almak istiyorum")
+    once gelir; yoksa yalniz hizmet islemlerinde (teklif, randevu) yolun kalibi tur adiyla kurulur ("elektrikçi
+    için teklif almak istiyorum"). Alim, satim, kiralama kalibi her turde dogru cumle kurmadigi ("konaklama
+    satmak") icin yalniz turun tanimindaki cumleyle cikar. Randevu yalniz hazir hizmeti olan turde."""
+    out: dict[str, str] = {}
+    for j in catalog.current().journeys.values():
+        if j.key not in t.routes or not j.start:
+            continue
+        if own := t.say.get(j.key):
+            out[j.key] = _lower(own)
+        elif j.key in catalog.SERVICE_ROUTES and "/" not in t.label:   # "Spor / pilates" cumlede okunmaz
+            if j.key == "booking" and not any(catalog.get(k) and catalog.get(k).offerings for k in catalog.path(t.key)):
+                continue
+            out[j.key] = j.start.format(tur=_lower(t.label))
+    return out
+
+
 def starts(t: catalog.Type, city: str, district: str | None) -> list[dict]:
-    """Isi baslatan dugmeler: turun yollari x yolun baslatma cumlesi. Randevu yalniz hazir hizmeti olan turde
-    (randevu bir hizmet listesinden secilir)."""
+    """Isi baslatan dugmeler: turun cumleleri (sentences), konum basta. Dugme adi yolun tanimindan."""
     # Virgulsuz tek cumle: cok isli mesaj gibi bolunmez (split.py); ek uyumu gerekmesin diye "bolgesinde"
     where = f"{city} {district}" if district else city
-    out = []
-    for j in catalog.current().journeys.values():
-        if not j.start or j.key not in t.routes:
-            continue
-        if j.key == "booking" and not any(catalog.get(k) and catalog.get(k).offerings for k in catalog.path(t.key)):
-            continue
-        out.append({"journey": j.key, "label": j.start_label or j.label,
-                    "text": f"{where} bölgesinde {j.start.format(tur=_lower(t.label))}"})
-    return out
+    js = catalog.current().journeys
+    return [{"journey": k, "label": js[k].start_label or js[k].label, "text": f"{where} bölgesinde {text}"}
+            for k, text in sentences(t).items()]
 
 
 async def listing_rows(conn: AsyncConnection, city: str, district: str | None, type_key: str) -> list[dict]:
@@ -188,7 +199,11 @@ async def page_data(conn: AsyncConnection, city: str, district: str | None, t: c
                       "rating": rv.get(str(r["id"]))})
     # dogrulanmis yorumu olanlar once (puan, sonra sayi); gerisi en son guncellenen sirasiyla kalir
     items.sort(key=lambda x: (x["rating"] is None, -(x["rating"] or {}).get("avg", 0), -(x["rating"] or {}).get("count", 0)))
-    return {"city": city, "district": district, "type": t, "items": items, "starts": starts(t, city, district),
+    from app import equation
+
+    res = {x["key"]: x["result"] for x in (await equation.rows(conn))["journeys"]}
+    return {"city": city, "district": district, "type": t, "items": items,
+            "starts": [{**x, "result": res.get(x["journey"])} for x in starts(t, city, district)],
             "posts": await post_rows(conn, city, district, t.key),
             "path": path(city, district, t.key), "nearby": await nearby(conn, city, district, t)}
 
@@ -203,17 +218,19 @@ def _where(d: dict) -> str:
 
 
 def title(d: dict) -> str:
-    return seo._cut(f"{d['district'] or d['city']} {_lower(d['type'].label)} – "
-                    + (f"{d['city']} · " if d["district"] else "") + "teklif topla", seo.TITLE_MAX)
+    """"İlkadım elektrikçi – teklif topla · Samsun", "Samsun konut – satın al, kirala, sat": islemler turun yollarindan."""
+    acts = ", ".join(_lower(s["label"]) for s in d["starts"]) or "iş başlat"
+    return seo._cut(f"{d['district'] or d['city']} {_lower(d['type'].label)} – {acts}"
+                    + (f" · {d['city']}" if d["district"] else ""), seo.TITLE_MAX)
 
 
 def description(d: dict) -> str:
-    t, n = d["type"], len(d["items"])
+    t, n, m = d["type"], len(d["items"]), len(d.get("posts") or [])
     acts = ", ".join(_lower(s["label"]) for s in d["starts"])
     head = f"{_where(d)} {_lower(t.label)}: " + (f"{acts}. " if acts else "")
-    tail = (f"Bölgede {n} işletme sayfası, " + ", ".join(x["name"] for x in d["items"][:3]) + "."
-            if n else "İhtiyacını seçeneklerle anlat, bölgendeki işletmelerden teklif topla.")
-    return seo._cut(head + tail, seo.DESC_MAX)
+    found = ", ".join(v for v in (f"{n} işletme sayfası" if n else None, f"{m} ilan ve talep" if m else None) if v)
+    tail = f"Bölgede {found}. " if found else ""
+    return seo._cut(head + tail + "Tür ve konum hazır; işlemi seç, iş bir sonuçla kapansın.", seo.DESC_MAX)
 
 
 def json_ld(d: dict) -> str:
@@ -226,9 +243,11 @@ def json_ld(d: dict) -> str:
     data: list[dict] = [
         {"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [
             {"@type": "ListItem", "position": i + 1, **c} for i, c in enumerate(crumbs)]},
-        {"@context": "https://schema.org", "@type": "Service", "serviceType": d["type"].label, "areaServed": area,
-         "url": base + d["path"], "provider": {"@type": "Organization", "name": "Çeşitli İlanlar", "url": base + "/"}},
     ]
+    if d["type"].routes & catalog.SERVICE_ROUTES:   # hizmet turu; alim-satim turunde (konut, otomobil) Service yazilmaz
+        data.append({"@context": "https://schema.org", "@type": "Service", "serviceType": d["type"].label,
+                     "areaServed": area, "url": base + d["path"],
+                     "provider": {"@type": "Organization", "name": "Çeşitli İlanlar", "url": base + "/"}})
     if d["items"]:
         data.append({"@context": "https://schema.org", "@type": "ItemList", "name": title(d),
                      "itemListElement": [{"@type": "ListItem", "position": i + 1, "url": x["url"], "name": x["name"]}
@@ -266,13 +285,15 @@ def render(d: dict) -> str:
     from html import escape as e
 
     t = d["type"]
+    # Denklemin "Ne" ve "Nerede" satiri hazir; kisi islemi secer, sonucu islemin tanimindan gorur
     out = [f"<h1>{e(d['district'] or d['city'])} {e(_lower(t.label))}</h1>",
-           (f"<p class=\"muted\">{e(_where(d))} · Ne yapmak istediğini seç: tür ve konum hazır, ayrıntıları "
-            "seçeneklerle birlikte tamamlarız. Fiyatlar tahmin değil, işletmelerin teklifleridir.</p>")]
+           (f"<dl class=\"eq-fix\"><dt>Ne</dt><dd>{e(t.label)}</dd><dt>Nerede</dt><dd>{e(_where(d))}</dd>"
+            "<dt>İşlem</dt><dd>aşağıdan seç</dd></dl>")]
     if d["starts"]:
-        out.append("<div class=\"starts\">" + "".join(
-            f"<a class=\"btn\" href=\"/\" data-start=\"{e(s['text'])}\" data-journey=\"{e(s['journey'])}\">{e(s['label'])}</a>"
-            for s in d["starts"]) + "</div>")
+        out.append("<ul class=\"starts\">" + "".join(
+            f"<li><a class=\"btn\" href=\"/\" data-start=\"{e(s['text'])}\" data-journey=\"{e(s['journey'])}\">{e(s['label'])}</a>"
+            + (f" <small class=\"muted\">= {e(s['result'])}</small>" if s.get("result") else "") + "</li>"
+            for s in d["starts"]) + "</ul>")
     if d["items"]:
         out.append(f"<h2>{e(_where(d))} içinde sayfası olan işletmeler</h2><ul class=\"dir\">")
         for x in d["items"]:
@@ -301,3 +322,22 @@ def render(d: dict) -> str:
             out.append(f"<h2>{e(head)}</h2><ul class=\"links\">" + "".join(
                 f"<li><a href=\"{e(x['href'])}\">{e(x['label'])}</a></li>" for x in links) + "</ul>")
     return '<article id="ssr" class="ssr">' + "".join(out) + "</article>"
+
+
+def render_city(city: str) -> str:
+    """Il sayfasi (/samsun): denklemin "Nerede" satiri hazir. Turler bu ilin giris sayfalarina, ilceler listelenir."""
+    from html import escape as e
+
+    from app import equation
+
+    out = [f"<h1>{e(city)}</h1>",
+           f"<p class=\"muted\">{e(city)} için ne yapmak istiyorsun? Türü seç; konum hazır gelir, işlemi sen seçersin.</p>"]
+    for top in equation.type_tree():
+        kids = top["kids"] or [top]
+        out.append(f"<h2>{e(top['label'])}</h2><ul class=\"links\">" + "".join(
+            f"<li><a href=\"{e(path(city, None, k['key']))}\">{e(k['label'])}</a></li>" for k in kids) + "</ul>")
+    ds = tr_areas.districts(city)
+    if ds:
+        out.append(f"<h2>{e(city)} ilçeleri</h2><p class=\"muted\">" + e(", ".join(ds)) + "</p>")
+    return '<article id="ssr" class="ssr">' + "".join(out) + "</article>"
+

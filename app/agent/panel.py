@@ -182,7 +182,8 @@ async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
     caps = await part("starters", lambda: _caps(conn, owner_id), set())
     out["unavailable"] = failed
     out["screen"] = panel_screen(out)
-    out["starters"] = starters(caps)
+    # isletmenin hizli isleri; isletmesi olmayana ornekler ana ekranda zaten (her acilista karisik, /v1/jobs)
+    out["starters"] = starters(caps) if caps else []
     return out
 
 
