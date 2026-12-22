@@ -3468,12 +3468,12 @@
       return box;
     }
     box.append(el("p", { class: "small", text: "Aynı konuyla ilgilenen kullanıcılar şunu görür:" }), shown);
-    if (fee) box.append(feeStep(fee));
-    const blocked = due && !fee.enough;                       // kredi yetmiyor: önce yükleme
+    if (fee) box.append(feeStep(fee, d.intent_id));
+    if (due && !fee.enough) return box;                       // kredi yetmiyor: ücret ödeme ekranında, şartlar da orada
     const goText = due ? `${fee.amount} öde ve yayınla` : "Yayınla";
     if (v.terms_needed) {
       const ok = el("input", { type: "checkbox" });
-      const go = el("button", { type: "button", class: "btn primary", text: goText, disabled: blocked, onclick: () => {
+      const go = el("button", { type: "button", class: "btn primary", text: goText, onclick: () => {
         if (!ok.checked) return box.append(say("Önce şartları onaylaman gerekiyor.", "err"));
         post({ on: true, accept_terms: true }, go);
       } });
@@ -3483,28 +3483,35 @@
         el("label", { class: "check small" }, [ok, document.createTextNode(" Şartları okudum, onaylıyorum.")]),
         el("div", { class: "actions" }, [go]));
     } else {
-      const go = el("button", { type: "button", class: "btn primary", text: goText, disabled: blocked, onclick: () => post({ on: true }, go) });
+      const go = el("button", { type: "button", class: "btn primary", text: goText, onclick: () => post({ on: true }, go) });
       box.append(el("p", { class: "muted small", text: `“${v.role_label}” rolün için şartları daha önce onayladın.` }),
         el("div", { class: "actions" }, [go]));
     }
     return box;
   }
 
-  // Yayından önceki ücret adımı: tutar, kredin, eksikse yükleme. Fiyat açılmadıysa adım yine görünür (ücretsiz).
-  function feeStep(f) {
+  // Yayından önceki ücret adımı. Kredi yetiyorsa krediden düşer; yetmiyorsa paket gerekmez, yalnız bu ücret ödenir ve
+  // ödeme gelince ilan yayına girer. Havale bekleniyorsa bilgisi burada durur. Fiyat açılmadıysa adım ücretsiz görünür.
+  function feeStep(f, intentId) {
     const row = (k, t) => el("div", { class: "row" }, [el("span", { class: "unit", text: k }), el("b", { text: t })]);
     const box = el("div", { class: "fee-step" + (f.state === "due" ? "" : " ok") }, [el("b", { text: f.state === "due" ? f.label : f.short })]);
     if (f.state === "free") box.append(el("span", { class: "small", text: f.note }));
     else if (f.state === "paid") box.append(el("span", { class: "small", text: `Ödendi. ${longDate(f.paid_until)} tarihine kadar yeniden yayınlamak ücretsiz.` }));
     else {
-      box.append(row("Tutar", f.amount), row("Kredin", f.available));
+      box.append(row("Tutar", f.amount), ...(f.enough ? [row("Kredin", f.available)] : []));
       if (f.enough) box.append(el("span", { class: "muted small", text: `Onaylayınca kredinden düşülür ve ilanın hemen yayına girer; ${f.days} gün yayında kalır.` }));
       else {
-        box.append(el("span", { class: "small", text: "Kredin yetmiyor. Kredi yükleyip buraya dönünce ilanını yayınlayabilirsin; bilgilerin kaybolmaz." }));
+        if (!f.topup_open) { box.append(say("Ödeme şu an kapalı.", "sys")); return box; }
+        const href = "/kredim?is=" + encodeURIComponent(intentId);
+        if (f.waiting) {
+          box.append(el("span", { class: "small", text: "Havalen bekleniyor. Para hesaba geçip onaylanınca ilanın kendiliğinden yayına girer." }),
+            transferBox(f.waiting.merchant_oid, f.waiting.transfer, () => refresh(), true),
+            el("a", { class: "small", href, text: "Başka bir yolla öde" }));
+          return box;
+        }
+        box.append(el("span", { class: "muted small", text: `Yalnız bu ücreti ödersin, paket almana gerek yok. Ödeme gelince ilanın yayına girer ve ${f.days} gün kalır.` }));
         if (!f.payment_ready) box.append(say("Ödeme altyapısı onay sürecinde. Adımları görebilirsin; şimdilik ödeme alınmaz.", "sys"));
-        if (f.topup_open) box.append(el("div", { class: "actions" }, [el("a", { class: "btn primary", text: "Kredi yükle",
-          href: "/kredim" + (f.package_kurus ? "?paket=" + encodeURIComponent(f.package_kurus) : "") })]));
-        else box.append(say("Kredi yükleme şu an kapalı.", "sys"));
+        box.append(el("div", { class: "actions" }, [el("a", { class: "btn primary", text: `${f.amount} öde ve yayınla`, href })]));
       }
     }
     return box;
@@ -5270,6 +5277,8 @@
   /* ---------- Kredim: kapalı devre hizmet kredisi (yalnız platform hizmetlerinde; aktarılmaz, nakde çevrilmez) ----------
      Kredi yalnız ödeme kuruluşunun imzalı bildirimiyle yazılır: ödeme formundan dönüş hiçbir şey yazmaz, durumu okur. */
   async function openCredit() {
+    const job = new URLSearchParams(location.search).get("is");
+    if (job && /^[0-9a-fA-F-]{36}$/.test(job)) return openFee(job);
     let v;
     try { v = await api("GET", "/v1/credit"); }
     catch (e) { $("panel").replaceChildren(el("div", { class: "card" }, [say(e.message, "err")])); return; }
@@ -5285,7 +5294,8 @@
       const note = el("div");
       parts.push(note);
       api("GET", "/v1/credit/payments/" + encodeURIComponent(oid)).then((s) => {
-        if (s.transfer) return note.replaceChildren(transferBox(oid, s.transfer, again));
+        if (s.transfer) return note.replaceChildren(transferBox(oid, s.transfer, again, !!s.intent_id));
+        if (s.intent_id && s.status === "succeeded") return note.replaceChildren(...feePaid(s));
         const txt = s.status === "succeeded" ? `Ödeme alındı, ${s.amount} kredin yüklendi.`
           : s.status === "created" ? "Ödeme kuruluşunun onayı bekleniyor. Onay gelince kredin kendiliğinden yüklenir."
           : s.status === "review" ? "Ödemen inceleniyor. Sonuçlanınca kredin yüklenir ya da ödemen iade edilir."
@@ -5318,14 +5328,14 @@
       const slot = el("div");
       const b = el("button", { type: "button", class: "chip", text: "Havale bilgilerini aç", onclick: async () => {
         b.disabled = true;
-        try { const s = await api("GET", "/v1/credit/payments/" + encodeURIComponent(ref)); if (!s.transfer) return again(); slot.replaceChildren(transferBox(ref, s.transfer, again)); b.hidden = true; }
+        try { const s = await api("GET", "/v1/credit/payments/" + encodeURIComponent(ref)); if (!s.transfer) return again(); slot.replaceChildren(transferBox(ref, s.transfer, again, !!s.intent_id)); b.hidden = true; }
         catch (e) { slot.replaceChildren(say(e.message, "err")); }
         b.disabled = false;
       } });
       return [el("div", { class: "chips" }, [b]), slot];
     };
     if (v.payments.length) parts.push(section("Ödemelerim", v.payments.map((p) => el("div", { class: "lv" }, [
-      el("b", { text: `${p.amount} · ${p.status_label}` }),
+      el("b", { text: `${p.label ? p.label + " · " : ""}${p.amount} · ${p.status_label}` }),
       el("span", { class: "muted small", text: [p.on, p.invoice, p.invoice_no, p.refunded ? p.refunded + (p.by_transfer ? " hesabına iade edildi" : " karta iade edildi") : null].filter(Boolean).join(" · ") }),
       ...(p.transfer ? openTransfer(p.transfer) : []),
       p.invoice_url ? el("a", { class: "small", href: p.invoice_url, target: "_blank", rel: "noopener", text: "Faturayı aç" }) : null].filter(Boolean)))));
@@ -5334,13 +5344,63 @@
     $("panel").replaceChildren(...parts);
   }
 
-  // Yükleme: paket → fatura bilgisi (bireyde ad; kurumda unvan, VKN, vergi dairesi) → koşullar → ödeme adımı (özet, ödeme şekli, kuruluşun formu)
+  // Ücret ödendi: yayına girdiyse ilana götürür; giremediyse (iş kapandı, fiyat değişti) tutar kredi olarak durur
+  function feePaid(s) {
+    return [say(s.published ? `Ödeme alındı (${s.amount}). İlanın yayında.`
+      : `Ödeme alındı. Ücret düşülemediği için ${s.amount} hesabında kredi olarak duruyor; ilanını kredinle yayınlayabilirsin.`, "sys"),
+      el("div", { class: "actions" }, [el("a", { class: "btn primary", href: "/is/" + encodeURIComponent(s.intent_id), text: s.published ? "İlanıma git" : "İşime dön" })])];
+  }
+
+  /* İlan ücretini öde (/kredim?is=<iş>): paket seçimi yok, yalnız bu işin ücreti. Ödeme gelince ilanı çekirdek yayınlar.
+     Kredim adresindedir, çünkü kuruluşun formu (çerçeve) yalnız bu sayfada açılabilir. */
+  async function openFee(id) {
+    const back = "/is/" + encodeURIComponent(id);
+    const head = (t) => el("div", { class: "phead" }, [el("h1", { text: t })]);
+    const home = (t) => el("div", { class: "actions" }, [el("a", { class: "btn", href: back, text: t })]);
+    let v;
+    try { v = await api("GET", `/v1/jobs/${encodeURIComponent(id)}/pay`); }
+    catch (e) { $("panel").replaceChildren(head("İlan ücreti"), el("div", { class: "card" }, [say(e.message, "err"), home("İşime dön")])); return; }
+    const f = v.fee, pv = v.preview || {};
+    const plain = v.on ? "Bu zaten yayında; ücret gerekmez." : v.blocked ? v.blocked
+      : !f || f.state !== "due" ? "Şu an ücret gerekmiyor. İşine dönüp yayınlayabilirsin."
+      : f.enough ? "Kredin bu ücrete yetiyor. İşine dönüp kredinle yayınlayabilirsin." : !f.topup_open ? "Ödeme şu an kapalı." : null;
+    if (plain) { $("panel").replaceChildren(head(f ? f.short : "İlan ücreti"), el("div", { class: "card" }, [say(plain, "sys"), home("İşime dön")])); return; }
+    const shown = el("div", { class: "sugg preview" }, [el("span", { class: "rhead" }, [el("b", { text: pv.title })]),
+      el("span", { class: "muted small", text: pv.role_label }), fieldList(pv.fields)].filter(Boolean));
+    const ok = v.terms_needed ? el("input", { type: "checkbox" }) : null;
+    $("panel").replaceChildren(head(f.label), payDetails({
+      title: f.short, lead: `Yalnız bu ücreti ödersin: ${f.amount}, KDV dahil. Ödeme gelince ilanın yayına girer ve ${f.days} gün kalır.`,
+      billing: v.billing, path: `/v1/jobs/${encodeURIComponent(id)}/pay`, amount: () => f.amount_kurus, extra: ok ? { accept_visibility: true } : {},
+      head: [el("span", { class: "help", text: "Yayınlanacak" }), shown,
+        ...(ok ? [el("b", { class: "small", text: `“${v.role_label}” rolün için görünürlük şartları (bir kez onaylarsın)` }),
+          el("ul", { class: "terms small" }, (v.terms || []).map((t) => el("li", { text: t }))),
+          el("label", { class: "check small" }, [ok, document.createTextNode(" Şartları okudum, onaylıyorum.")])] : [])],
+      check: () => (ok && !ok.checked ? "Önce görünürlük şartlarını onaylaman gerekiyor." : null),
+      terms: " okudum, onaylıyorum: ödediğim tutar kredi olarak yüklenir ve ilan ücreti için hemen kullanılır; ilan yayına girince bu ücret için cayma hakkı kalmaz.",
+      ctx: { name: f.short, back, backText: "İşime dön", fee: true,
+        paid: (s) => { $("panel").replaceChildren(head(f.short), el("div", { class: "card" }, feePaid(s))); history.replaceState(null, "", "/kredim"); } } }));
+  }
+
+  // Yükleme: paket → fatura bilgisi → koşullar → ödeme adımı
   function creditTopup(v) {
     // Fiyatlar sayfasından gelen paket (/kredim?paket=<kuruş>) seçili açılır; tutarı yine çekirdek denetler
     const want = new URLSearchParams(location.search).get("paket");
     const pre = want && v.packages.some((p) => String(p.amount_kurus) === want) ? want : (v.packages[1] ? String(v.packages[1].amount_kurus) : null);
     const pack = chips(v.packages.map((p) => ({ id: String(p.amount_kurus), label: p.label })), false, pre, null);
-    const kind = chips([{ id: "person", label: "Bireysel" }, { id: "company", label: "Kurumsal (vergi numaralı)" }], false, "person", null, () => paintKind());
+    const box = payDetails({ title: "Kredi yükle", lead: "Ödeme şeklini sonraki adımda seçersin. Kart bilgin bize gelmez.",
+      path: "/v1/credit/topup", amount: () => Number(pack.get()), head: [el("span", { class: "help", text: "Tutar" }), pack.node], billing: v.billing, extra: {},
+      check: () => (pack.get() ? null : "Bir tutar seç."),
+      terms: " okudum, onaylıyorum: kredi yalnız platform hizmetlerinde kullanılır; " + (v.refund_days ? `kullanılmayan kısmı ${v.refund_days} gün içinde ödediğin karta ya da hesaba iade edilebilir; ` : "") + "kullanılan kısım için cayma hakkı yoktur (hizmet onayınla hemen başlar).",
+      ctx: { name: null, back: "/fiyatlar", backText: "Paketlere dön" } });
+    if (want) requestAnimationFrame(() => box.scrollIntoView({ block: "start" }));
+    return box;
+  }
+
+  // Ödeme öncesi bilgiler: fatura (bireyde ad; kurumda unvan, VKN, vergi dairesi), telefon, koşullar → ödeme adımı.
+  // o: {title, lead, head: üstteki düğümler, billing: son fatura bilgisi, path, amount(), extra, check(), terms, ctx (payStep)}
+  function payDetails(o) {
+    const was = o.billing || {};
+    const kind = chips([{ id: "person", label: "Bireysel" }, { id: "company", label: "Kurumsal (vergi numaralı)" }], false, was.kind === "company" ? "company" : "person", null, () => paintKind(), true);
     const name = el("input", { type: "text", maxlength: 200, placeholder: "Ad soyad", "aria-label": "Fatura adı" });
     const email = el("input", { type: "text", inputmode: "email", autocomplete: "email", maxlength: 100, placeholder: "E-posta (fatura buraya gelir)", "aria-label": "E-posta" });
     const phone = el("input", { type: "text", inputmode: "tel", autocomplete: "tel", maxlength: 20, placeholder: "Cep telefonu (ödeme kuruluşu ister)", "aria-label": "Cep telefonu" });
@@ -5349,6 +5409,7 @@
     const taxId = el("input", { type: "text", inputmode: "numeric", maxlength: 10, placeholder: "Vergi numarası (10 hane)", "aria-label": "Vergi numarası" });
     const taxOffice = el("input", { type: "text", maxlength: 80, placeholder: "Vergi dairesi", "aria-label": "Vergi dairesi" });
     const corp = el("div", {}, [taxId, taxOffice]);
+    for (const [i, k] of [[name, "name"], [email, "email"], [address, "address"], [city, "city"], [taxId, "tax_id"], [taxOffice, "tax_office"]]) if (was[k]) i.value = was[k];
     const paintKind = () => { const c = kind.get() === "company"; corp.hidden = !c; name.placeholder = c ? "Şirket unvanı" : "Ad soyad"; };
     paintKind();
     const terms = el("input", { type: "checkbox" });
@@ -5356,7 +5417,8 @@
     const go = el("button", { type: "button", class: "btn primary", text: "Ödeme adımına geç", onclick: async () => {
       msg.replaceChildren();
       const company = kind.get() === "company";
-      if (!pack.get()) return msg.append(say("Bir tutar seç.", "err"));
+      const why = o.check();
+      if (why) return msg.append(say(why, "err"));
       if (name.value.trim().length < 2) return msg.append(say(company ? "Şirket unvanını yaz." : "Adını yaz.", "err"));
       if (company && (!/^\d{10}$/.test(taxId.value.trim()) || taxOffice.value.trim().length < 2)) return msg.append(say("Vergi numarasını (10 hane) ve vergi dairesini yaz.", "err"));
       if (!/^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$/.test(email.value.trim())) return msg.append(say("E-posta adresini yaz; fatura buraya gelir.", "err"));
@@ -5366,33 +5428,33 @@
       const billing = { kind: company ? "company" : "person", name: name.value.trim(), email: email.value.trim(),
         address: address.value.trim(), city: city.value.trim() };
       if (company) { billing.tax_id = taxId.value.trim(); billing.tax_office = taxOffice.value.trim(); }
-      const ask = { amount_kurus: Number(pack.get()), billing, phone: phone.value.trim(), accept_terms: true };
+      const ask = { ...o.extra, amount_kurus: o.amount(), billing, phone: phone.value.trim(), accept_terms: true };
       const key = JSON.stringify(ask);
       if (last && last.key === key) return swap(box, last.node);   // bilgi değişmediyse açılmış form yeniden kullanılır
       go.disabled = true;
-      try { const r = await api("POST", "/v1/credit/topup", ask); last = { key, node: payStep(r, ask, box) }; swap(box, last.node); }
+      try { const r = await api("POST", o.path, ask); last = { key, node: payStep(r, ask, box, { ...o.ctx, path: o.path }) }; swap(box, last.node); }
       catch (e) { msg.append(say(e.message, "err")); }
       go.disabled = false;
     } });
     let last = null;
-    const box = el("div", { class: "card pay-step" }, [sec("Kredi yükle", "Ödeme şeklini sonraki adımda seçersin. Kart bilgin bize gelmez.", [
-      el("span", { class: "help", text: "Tutar" }), pack.node,
+    const box = el("div", { class: "card pay-step" }, [sec(o.title, o.lead, [
+      ...o.head,
       el("span", { class: "help", text: "Fatura" }), kind.node, name, email, address, city, corp,
       el("span", { class: "help", text: "Ödeme için" }), phone,
       el("label", { class: "small" }, [terms, " ",
         el("a", { href: "/on-bilgilendirme-formu", target: "_blank", rel: "noopener", text: "Ön bilgilendirme formunu" }), " ve ",
         el("a", { href: "/mesafeli-satis-sozlesmesi", target: "_blank", rel: "noopener", text: "mesafeli satış sözleşmesini" }),
-        ` okudum, onaylıyorum: kredi yalnız platform hizmetlerinde kullanılır; ` + (v.refund_days ? `kullanılmayan kısmı ${v.refund_days} gün içinde ödediğin karta ya da hesaba iade edilebilir; ` : "") + "kullanılan kısım için cayma hakkı yoktur (hizmet onayınla hemen başlar)."]),
+        o.terms]),
       el("div", { class: "actions" }, [go]), msg])]);
-    if (want) requestAnimationFrame(() => box.scrollIntoView({ block: "start" }));
     return box;
   }
 
   function swap(from, to) { from.replaceWith(to); to.scrollIntoView({ block: "start" }); to.focus({ preventScroll: true }); }
 
   /* Doğrudan havale siparişi: alıcı, IBAN, tutar ve siparişe özel kod (kopyalanır), varsa bankanın verdiği karekod.
-     "Gönderdim" kredi yüklemez; yöneticiye haber verir. done: sipariş durumu değişince çağrılır. */
-  function transferBox(oid, t, done) {
+     "Gönderdim" kredi yüklemez; yöneticiye haber verir. done: sipariş durumu değişince çağrılır. fee: ilan ücreti. */
+  function transferBox(oid, t, done, fee) {
+    const then = fee ? "ilanın yayına girer" : "kredin yüklenir";
     const out = el("div", { "aria-live": "polite" });
     const mark = (sent) => api("POST", `/v1/credit/payments/${encodeURIComponent(oid)}/havale`, { sent });
     const line = (k, text, copy) => {
@@ -5405,7 +5467,7 @@
     };
     if (t.closed) return el("div", { class: "pay-ph" }, [el("b", { text: "Havale ile ödeme şu an kapalı" }),
       el("span", { class: "small", text: `Yeni havale gönderme. ${t.code} koduyla zaten gönderdiysen ödemen yine işlenir.` })]);
-    const sent = () => out.replaceChildren(say("Bildirimin alındı. Para hesaba geçip onaylanınca kredin yüklenir; bu sayfayı kapatabilirsin. Durumu Kredim › Ödemelerim bölümünde görürsün.", "sys"));
+    const sent = () => out.replaceChildren(say(`Bildirimin alındı. Para hesaba geçip onaylanınca ${then}; bu sayfayı kapatabilirsin. Durumu Kredim › Ödemelerim bölümünde görürsün.`, "sys"));
     const ok = el("button", { type: "button", class: "btn primary", text: "Havaleyi gönderdim", onclick: async () => {
       ok.disabled = no.disabled = true;
       try { await mark(true); sent(); acts.remove(); }
@@ -5426,28 +5488,29 @@
         line("Açıklama", t.code, t.code), line("Gönderen", t.payer),
         el("span", { class: "small", text: "Açıklama alanına yalnız bu kodu yaz; ödemen bu kodla eşleşir. Tutarı da aynen gönder." }),
         t.qr ? el("div", { class: "qr-side" }, [qrImg(t.qr), el("span", { class: "small", text: `Karekodu banka uygulamanla okutursan alıcı ve IBAN dolar; tutarı (${t.amount}) ve açıklamayı (${t.code}) kendin yaz.` })]) : null,
-        el("span", { class: "muted small", text: `Sipariş ${t.until} tarihine kadar bekler. Kredi, para hesaba geçip onaylanınca yüklenir.` })].filter(Boolean)),
+        el("span", { class: "muted small", text: `Sipariş ${t.until} tarihine kadar bekler. Para hesaba geçip onaylanınca ${then}.` })].filter(Boolean)),
       t.sent ? null : acts, out].filter(Boolean));
   }
 
   /* Ödeme adımı: özet → ödeme şekli (açık kuruluşun ayarından) → kuruluşun formu sayfanın içinde. Kart alanı bizde
      yoktur: form kuruluşun çerçevesidir. Kuruluş hazır değilse yerinde ne isteneceğini anlatan önizleme durur ve
-     "Öde" denince sunucunun mesajı görünür. Çerçeve kapanınca sonuç yazılmaz, sunucudan okunur. */
-  function payStep(r, ask, back) {
+     "Öde" denince sunucunun mesajı görünür. Çerçeve kapanınca sonuç yazılmaz, sunucudan okunur.
+     ctx: {path: ödeme ucu, name: ücretin adı (pakette boş), back/backText: çıkış bağlantısı, fee, paid(s): ödeme sonucu} */
+  function payStep(r, ask, back, ctx) {
     const s = r.summary, b = ask.billing, forms = {};      // forms: şekil → açılmış form (şekil değişince yeniden açılmaz)
     const row = (k, t) => el("div", { class: "row" }, [el("span", { class: "unit", text: k }), el("b", { text: t })]);
     const area = el("div", { class: "pay-area" });
     const payer = el("input", { type: "text", maxlength: 140, autocomplete: "name", value: b.name.slice(0, 140), "aria-label": "Gönderen hesabın sahibi" });
     const first = r.methods.find((m) => m.ready) || r.methods[0];
-    const how = first ? chips(r.methods.map((m) => ({ id: m.id, label: m.label })), false, first.id, null, () => paint()) : null;
+    const how = first ? chips(r.methods.map((m) => ({ id: m.id, label: m.label })), false, first.id, null, () => paint(), true) : null;
     const step = el("div", { class: "card pay-step", tabindex: "-1" }, [sec("Ödeme", null, [
-      row("Paket", s.total.replace(" TL", "") + " kredi"), row("KDV hariç", s.net), row("KDV", s.vat), row("Ödenecek toplam", s.total),
+      ctx.name ? row("Ne için", ctx.name) : row("Paket", s.total.replace(" TL", "") + " kredi"), row("KDV hariç", s.net), row("KDV", s.vat), row("Ödenecek toplam", s.total),
       el("span", { class: "help", text: "Fatura" }),
       el("span", { class: "small", text: [b.name, b.tax_id ? `VKN ${b.tax_id}, ${b.tax_office} V.D.` : null, b.address, b.city, b.email].filter(Boolean).join(" · ") }),
       ...(how ? [el("span", { class: "help", text: "Ödeme şekli" }), how.node, area] : [say("Ödeme şu an alınmıyor. Biraz sonra yeniden dene.", "sys")]),
       el("div", { class: "actions" }, [
         el("button", { type: "button", class: "btn", text: "Bilgileri düzelt", onclick: () => swap(step, back) }),
-        el("a", { class: "btn", href: "/fiyatlar", text: "Paketlere dön" })])])]);
+        el("a", { class: "btn", href: ctx.back, text: ctx.backText })])])]);
 
     function paint() {
       const m = r.methods.find((x) => x.id === how.get());
@@ -5475,7 +5538,7 @@
       if (ui) { ui.pay.disabled = true; ui.out.replaceChildren(); }
       else area.replaceChildren(el("p", { class: "muted small", text: "Güvenli ödeme formu açılıyor…" }));
       let x;
-      try { x = await api("POST", "/v1/credit/topup", { ...ask, method: m.id, ...(m.direct ? { payer: payer.value.trim() } : {}) }); }
+      try { x = await api("POST", ctx.path, { ...ask, method: m.id, ...(m.direct ? { payer: payer.value.trim() } : {}) }); }
       catch (e) {
         if (ui) { ui.pay.disabled = false; ui.out.replaceChildren(say(e.message, "err")); }
         else if (how.get() === m.id) area.replaceChildren(say(e.message, "err"), again(m));
@@ -5486,7 +5549,7 @@
         ui.pay.disabled = false; ui.out.replaceChildren(say(x.message, "sys")); return;
       }
       m.ready = true;
-      forms[m.id] = x.transfer ? transferBox(x.merchant_oid, x.transfer, () => { delete forms[m.id]; paint(); }) : form(m, x);
+      forms[m.id] = x.transfer ? transferBox(x.merchant_oid, x.transfer, () => { delete forms[m.id]; paint(); }, ctx.fee) : form(m, x);
       if (how.get() === m.id) paint();
     }
     const again = (m) => el("div", { class: "actions" }, [el("button", { type: "button", class: "btn", text: "Yeniden dene", onclick: () => { delete forms[m.id]; open(m, null); } })]);
@@ -5496,9 +5559,10 @@
       const node = el("div", {}, [el("span", { class: "muted small", text: m.help }), frame, m.after ? el("p", { class: "small", text: m.after }) : null].filter(Boolean));
       const finish = (ref) => { stop(); history.replaceState(null, "", "/kredim?odeme=" + encodeURIComponent(ref)); openCredit().then(() => $("panel").scrollIntoView({ block: "start" })); };
       async function check(returned) {
-        let st;
-        try { st = (await api("GET", "/v1/credit/payments/" + encodeURIComponent(x.merchant_oid))).status; } catch (_) { return; }
+        let st, res;
+        try { res = await api("GET", "/v1/credit/payments/" + encodeURIComponent(x.merchant_oid)); st = res.status; } catch (_) { return; }
         if (stopped) return;
+        if (st === "succeeded" && ctx.paid) { stop(); return ctx.paid(res); }
         if (st === "failed" || st === "expired") {
           stop(); node.replaceChildren(say("Ödeme tamamlanmadı; senden para alınmadı.", "err"), again(m));
         } else if (st !== "created" || returned) finish(x.merchant_oid);
