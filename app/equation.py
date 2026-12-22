@@ -50,6 +50,11 @@ def _result(a: actions.Action, outs: dict[str, dict]) -> str | None:
     return None
 
 
+def _results(a: actions.Action, outs: dict[str, dict]) -> list[str]:
+    """Islemin platformda gerceklesen butun olumlu sonuclari (bos ekranda Sonuc satiri)."""
+    return [o["label"] for k in a.outcomes or () if (o := outs.get(k)) and o["state"] not in _NEGATIVE and o["on_platform"]]
+
+
 def journeys(outs: dict[str, dict] | None = None) -> list[dict]:
     """Sohbetten baslayan islemler ve sonuclari (sozluk sirasiyla). Dugme adi yolun tanimindan (journey.start_label)."""
     js = catalog.current().journeys
@@ -60,7 +65,7 @@ def journeys(outs: dict[str, dict] | None = None) -> list[dict]:
         j = js.get(a.key)
         out.append({"key": a.key, "label": a.label, "start": j.start_label if j and j.start else None,
                     "tpl": j.start if j and j.start else None,
-                    "result": _result(a, outs or {}), "counterpart": a.counterpart})
+                    "result": _result(a, outs or {}), "results": _results(a, outs or {}), "counterpart": a.counterpart})
     return out
 
 

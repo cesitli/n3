@@ -1587,16 +1587,22 @@
         row("İşlem", jOk.map((x) => chip(x.label, pick.journey === x.key, !pick.journey && jKey === x.key,
           () => { pick.journey = x.key; paint(); compose(); }))),
         op("="),
-        row("Sonuç", [res ? el("span", { class: "eq-res", text: res }) : el("span", { class: "muted small", text: "İşlemi seçince görünür" })]),
+        // işlem seçilmeden bütün işlemlerin bilinen sonuçları (sözlükten, tekrarsız)
+        row("Sonuç", res ? [el("span", { class: "eq-res", text: res })]
+          : [...new Set(jOk.flatMap((x) => x.results || []))].map((r) => el("span", { class: "chip eq-c off", text: r }))),
         el("p", { class: "eq-note small muted" }, [el("span", { class: "eq-dash", "aria-hidden": "true" }),
           el("span", { text: " önerdiğim; dokununca senin seçimin olur. İşi sen başlatırsın." })]),
+        // İşi kişi başlatır: kutuda cümle varsa o gider; yoksa dokunarak kurulan tür ve işlem cümleye çevrilir
+        el("button", { type: "button", class: "btn primary eq-go", text: "Bu işi başlat",
+          disabled: !($("ask-input").value.trim() || (pick.type && pick.journey)),
+          onclick: () => { if (!$("ask-input").value.trim()) compose(); if ($("ask-input").value.trim()) ask(); } }),
       );
       box.hidden = false;
     }
     async function typed() {
       const text = $("ask-input").value.trim();
       clearTimeout(timer);
-      if (!text) { hint = {}; if (!pick.type && !pick.journey) $("eq").hidden = true; else paint(); return; }
+      if (!text) { hint = {}; built = false; paint(); return; }   // boş ekranda da denklem açık (onaylanan taslak)
       built = false;
       timer = setTimeout(async () => {
         const n = ++seq;
@@ -1607,8 +1613,9 @@
         paint();
       }, 350);
     }
-    function reset() { hint = {}; pick = {}; built = false; $("eq").hidden = true; }
-    return { typed, reset, load };
+    function reset() { hint = {}; pick = {}; built = false; paint(); }
+    async function show() { await load(); paint(); }
+    return { typed, reset, load, show };
   })();
   $("ask-input").addEventListener("input", () => Eq.typed());
 
@@ -1647,6 +1654,9 @@
     delete $("home-say").dataset.chat;
     delete $("home-say").dataset.turns;
     paintStarters();
+    // Boş ekranda denklemin bütün satırları açık: kim, rol, ne, işlem, sonuç (sözlükten). Aynı satırların arama
+    // motoru için düz HTML kopyası (.eq-ssr) denklem görünürken CSS ile gizlenir, sayfada kalır.
+    Eq.show();
     await openHomeLists();
     loadSuggestions();
   }
