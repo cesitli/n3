@@ -63,15 +63,30 @@ async def open_rules(conn: AsyncConnection) -> dict[str, dict]:
 
 
 async def _waivers(conn: AsyncConnection, price_key: str, intent_id: UUID | None = None) -> list[datetime]:
-    """Hesabin bu kalemde kullandigi ucretsiz haklarin zamani, yeniden eskiye (intent_id: yalniz bu is icin)."""
+    """Hesabin bu kalemde kullandigi ucretsiz haklarin zamani, yeniden eskiye. intent_id: yalniz bu is icin, paketten
+    gelen haklar (091) dahil; verilmezse yalniz herkese verilen ucretsiz hak (090)."""
     cur = await conn.execute("SELECT to_regclass('core.fee_waivers') IS NOT NULL AS ok")
     if not (await cur.fetchone())["ok"]:
         return []
     cur = await conn.execute(
-        """SELECT created_at FROM core.fee_waivers
-            WHERE owner_id = core.current_owner() AND price_key = %s AND (%s::uuid IS NULL OR intent_id = %s)
+        """SELECT created_at FROM core.fee_waivers w
+            WHERE owner_id = core.current_owner() AND price_key = %s
+              AND CASE WHEN %s::uuid IS NULL THEN to_jsonb(w) ->> 'grant_id' IS NULL ELSE intent_id = %s END
             ORDER BY created_at DESC""", (price_key, intent_id, intent_id))
     return [r["created_at"] for r in await cur.fetchall()]
+
+
+async def package_rights(conn: AsyncConnection, price_key: str | None = None) -> list[dict]:
+    """Satin alinan paketlerden kalan, suresi gecmemis haklar (091), once kullanilacak olan once."""
+    cur = await conn.execute("SELECT to_regprocedure('core.fee_rights()') IS NOT NULL AS ok")
+    if not (await cur.fetchone())["ok"]:
+        return []
+    cur = await conn.execute("SELECT * FROM core.fee_rights() WHERE %s::text IS NULL OR price_key = %s", (price_key, price_key))
+    return await cur.fetchall()
+
+
+def package_note(left: int) -> str:
+    return f"Paketindeki haktan kullanılır, ödeme alınmaz ({left} hakkın var)."
 
 
 def free_note(first: int, left: int) -> str:
@@ -81,7 +96,7 @@ def free_note(first: int, left: int) -> str:
 async def quote(conn: AsyncConnection, kind: str | None, constraints: dict | None, step: dict | None = None) -> dict | None:
     """Ucretli adim ve tutari: {"label", "price_key", "amount_kurus"|None, "amount", "words"}; adim yoksa None.
     step verilmezse yayindan onceki ucret adimi. Tutar yoksa neden ucretsiz oldugu `note`tadir; `priced`: kalemin bu tur
-    icin fiyati acik, `free_left`: tutar yerine hesabin kalan ucretsiz hakki kullanilir (090)."""
+    icin fiyati acik, `free_left`: tutar yerine hesabin kalan ucretsiz hakki (090) ya da paket hakki (091) kullanilir."""
     s = step or actions.paid_step(kind)
     if s is None:
         return None
@@ -98,6 +113,8 @@ async def quote(conn: AsyncConnection, kind: str | None, constraints: dict | Non
         left = first - len(await _waivers(conn, s["price"])) if first else 0
         if left > 0:
             return out | {"free_first": first, "free_left": left, "note": free_note(first, left)}
+        if left := sum(r["kalan"] for r in await package_rights(conn, s["price"])):
+            return out | {"free_left": left, "note": package_note(left)}
         out |= {"amount_kurus": q["amount_kurus"], "amount": q["amount"], "note": None}
     return out
 

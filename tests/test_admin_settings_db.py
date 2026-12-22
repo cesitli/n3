@@ -210,7 +210,7 @@ async def test_two_people_edit_credit_packages(client, restore):  # noqa: F811
     assert (await cl.post(path, json={"packages": new, "reason": "deneme"})).status_code == 403
     _as(cl, boss)
     v = (await cl.get("/v1/admin/settings")).json()["packages"]
-    assert [p["amount_kurus"] for p in v["items"]] == [10000, 25000] and v["items"][0]["notes"] and v["items"] == v["draft"]
+    assert [p["amount_kurus"] for p in v["items"]] == [10000, 25000] and v["items"][0]["notes"] and [p["notes"] for p in v["items"]] == [p["notes"] for p in v["draft"]]
     for bad, why in (([new[1]], "En az bir paket"), ([new[0], new[0]], "farklı olmalı"), ([{**new[0], "amount_kurus": 9_000_000}], "sınırını aşıyor"),
                      ([{**new[0], "bonus_kurus": 75001}], "fazla olamaz")):
         r = await cl.post(path, json={"packages": bad, "reason": "deneme"})

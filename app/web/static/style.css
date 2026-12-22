@@ -1427,6 +1427,10 @@ input.money { max-width: 220px; font-variant-numeric: tabular-nums; }
 .pack .price small { display: block; font-size: 12px; font-weight: 500; color: var(--muted); }
 .pack ul { margin: 4px 0 8px; padding-left: 18px; font-size: 13px; color: var(--muted); }
 .pack ul li { font-size: 13px; }
+.pack.pack-star { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.pack .tag { align-self: flex-start; margin: 0; }
+.pack .amount { margin: 0; font-weight: 600; }
+.pack ul.rights { color: inherit; font-weight: 600; margin-bottom: 0; }
 .pack .buy { margin-top: auto; justify-content: center; text-align: center; text-decoration: none; display: inline-flex; align-items: center; }
 .pack .buy.off { opacity: .6; cursor: default; font-size: 13px; }
 .site-foot { max-width: 880px; width: 100%; margin: 24px auto 0; padding: 16px 20px 28px; border-top: 1px solid var(--line);

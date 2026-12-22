@@ -68,7 +68,7 @@ async def test_prices_page_packages_from_admin(cl, monkeypatch):
     t = (await cl.get("/fiyatlar")).text
     assert t.index('data-kurus="50000"') < t.index('data-kurus="10000"')
     assert "<li>Ekipler &lt;b&gt;için&lt;/b&gt;</li>" in t and "e-Arşiv / e-Fatura e-postanıza" not in t
-    assert t.count("14 gün içinde iade") == 2 and t.count("<li>Süresiz geçerli</li>") == 2
+    assert t.count("14 gün içinde iade") == 2 and t.count("<li>Kredi süresiz geçerli</li>") == 2
 
 
 async def test_prices_page_bonus_credit(cl, monkeypatch):
@@ -80,6 +80,21 @@ async def test_prices_page_bonus_credit(cl, monkeypatch):
     assert t.count("Hediye kredi paraya çevrilmez") == 1 and '"550 hizmet kredisi"' in t and '"500.00"' in t
     t = (await cl.get("/mesafeli-satis-sozlesmesi")).text
     assert "500 kredi + 50 hediye kredi" in t and "kalan hediye kredisi iptal olur" in t
+
+
+async def test_prices_page_package_contents(cl, monkeypatch):
+    """091: ad, etiket, haklar ve satis kosullari gorunur (kacislanmis); baglantiyla satilan paket listelenmez, biten paket alinamaz."""
+    packs = [{"amount_kurus": 50000, "notes": [], "name": "Usta & Esnaf", "intro": "Ekipler için", "badge": "Kampanya", "highlight": True,
+              "until": "2026-12-31", "for": ["org"], "limit": 2, "rights": [{"price_key": "listing_fee", "count": 5}], "rights_days": 90},
+             {"amount_kurus": 10000, "notes": [], "stock": 3, "left": 0}, {"amount_kurus": 20000, "notes": [], "name": "Sana özel", "hidden": True}]
+    _stub(monkeypatch, {**ACTIVE, "packages_kurus": [50000, 10000, 20000], "packages": packs, "right_units": {"listing_fee": "ilan yayını"}}, PRICES)
+    t = (await cl.get("/fiyatlar")).text
+    for x in ('class="pack pack-star"', "<h2>Usta &amp; Esnaf</h2>", "Kampanya", "Ekipler için", "<li>5 ilan yayını</li>", "Son gün 31.12.2026",
+              "Yalnız işletme ve kurum hesapları için", "Hesap başına en çok 2 kez", "Haklar 90 gün geçerli", "Tükendi", "schema.org/SoldOut"):
+        assert x in t, x
+    assert "Sana özel" not in t and 'href="/kredim?paket=10000"' not in t
+    t = (await cl.get("/mesafeli-satis-sozlesmesi")).text
+    assert "500 kredi, 5 ilan yayını (haklar 90 gün geçerli)" in t and "Sana özel" not in t
 
 
 async def test_prices_page_policy_closed_shows_no_price(cl, monkeypatch):

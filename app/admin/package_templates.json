@@ -1,0 +1,15 @@
+[
+  {"label": "Başlangıç", "name": "Başlangıç", "intro": "İlk ilanını verecekler için küçük bir adım.",
+   "first": true, "limit": 1, "rights": [{"price_key": "listing_fee", "count": 3}], "rights_days": 90},
+  {"label": "Sayfa ve ilan", "name": "Sayfa ve ilan", "intro": "Sayfanı yayına al, ilanlarını sırayla ver.",
+   "highlight": true, "rights": [{"price_key": "page_publish", "count": 1}, {"price_key": "listing_fee", "count": 5}], "rights_days": 180},
+  {"label": "Randevulu işletme", "name": "Randevulu işletme", "intro": "Müşterin gün ve saat seçip randevu istesin.",
+   "rights": [{"price_key": "page_publish", "count": 1}, {"price_key": "booking_form", "count": 1}], "rights_days": 180},
+  {"label": "Öne çıkma", "name": "Öne çıkma", "intro": "İlanını ver, konusu uyan kişilerin önerilerinde görün.",
+   "rights": [{"price_key": "listing_fee", "count": 2}, {"price_key": "sponsored_slot_day", "count": 7}], "rights_days": 90},
+  {"label": "Kurumsal", "name": "Kurumsal", "intro": "Çok ilan veren işletme ve kurumlar için.",
+   "for": ["org"], "rights": [{"price_key": "page_publish", "count": 3}, {"price_key": "listing_fee", "count": 20}, {"price_key": "sponsored_slot_day", "count": 14}], "rights_days": 365},
+  {"label": "Süreli kampanya", "name": "Kampanya", "badge": "Kampanya", "intro": "Sınırlı süre ve sınırlı sayıda.",
+   "limit": 1, "stock": 100, "days": 14},
+  {"label": "Kişiye özel", "name": "Sana özel", "intro": "Yalnız bağlantıyla açılan paket.", "hidden": true, "limit": 1}
+]

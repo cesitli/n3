@@ -26,7 +26,7 @@ from pathlib import Path
 
 from app.cashbook import tl
 from app.config import get_settings
-from app.credit.packages import auto_notes, items
+from app.credit.packages import auto_notes, items, rights, rights_note, sold_out, terms
 
 log = logging.getLogger("n3.legal")
 HERE = Path(__file__).parent
@@ -144,10 +144,11 @@ async def offer() -> dict:
         log.warning("kredi teklifi okunamadi: %s", e)
     active = bool(pol and pol.get("topup_open"))
     terms = {**seed_policy(), **({k: v for k, v in pol.items() if v is not None} if active else {})}
-    packs = items(pol) if active else []
+    packs = [p for p in items(pol) if not p.get("hidden")] if active else []      # baglantiyla satilan paket listelenmez (091)
     val = {"policy_open": active, "open": active and ready,
            "packages": [p["amount_kurus"] for p in packs], "notes": {p["amount_kurus"]: p["notes"] for p in packs},
            "bonus": {p["amount_kurus"]: p["bonus_kurus"] for p in packs if p["bonus_kurus"]},
+           "info": {p["amount_kurus"]: p for p in packs}, "units": (pol or {}).get("right_units") or {},
            "terms": terms, "prices": prices}
     _CACHE.update(at=now, val=val)
     return val
@@ -218,7 +219,12 @@ def packages_list_html(o: dict) -> str:
     for k in o["packages"]:
         net, vat = vat_split(k, rate)
         gift = f" + {credits(o['bonus'][k])} hediye kredi" if k in o["bonus"] else ""
-        rows.append(f"<tr><td>{credits(k)} kredi{gift}</td><td>{tl(k)}</td><td>{tl(net)}</td><td>{tl(vat)}</td></tr>")
+        p = o.get("info", {}).get(k, {})
+        name = f"<b>{html.escape(p['name'])}</b><br>" if p.get("name") else ""
+        gift += "".join(f", {html.escape(x)}" for x in rights(p, o.get("units")))
+        if p.get("rights_days"):
+            gift += f" (haklar {int(p['rights_days'])} gün geçerli)"
+        rows.append(f"<tr><td>{name}{credits(k)} kredi{gift}</td><td>{tl(k)}</td><td>{tl(net)}</td><td>{tl(vat)}</td></tr>")
     return ('<table class="ptab"><thead><tr><th>Paket</th><th>Toplam (KDV dahil)</th><th>KDV hariç</th>'
             f'<th>KDV ({_pct(rate)})</th></tr></thead><tbody>' + "".join(rows) + "</tbody></table>")
 
@@ -268,17 +274,26 @@ def prices_page(o: dict) -> str:
         for k in o["packages"]:
             net, vat = vat_split(k, rate)
             gift = o["bonus"].get(k, 0)
-            perks = [*o["notes"][k], *auto_notes(t)]      # maddeler yoneticiden, kosullar politikadan
+            p = o.get("info", {}).get(k, {})
+            perks = [*o["notes"][k], *terms(p), *auto_notes(t)]      # maddeler yoneticiden, kosullar paketten ve politikadan
             if gift:
                 perks.append("Hediye kredi paraya çevrilmez; iade alırsanız iptal olur")
-            buy = (f'<a class="btn primary buy" href="/kredim?paket={k}" rel="nofollow">Satın al</a>' if o["policy_open"]
+            if note := rights_note(p):
+                perks.append(note)
+            buy = ('<span class="btn buy off" aria-disabled="true">Tükendi</span>' if sold_out(p) else
+                   f'<a class="btn primary buy" href="/kredim?paket={k}" rel="nofollow">Satın al</a>' if o["policy_open"]
                    else '<span class="btn buy off" aria-disabled="true">Satış kısa süre içinde açılacak</span>')
             cards.append(
-                f'<div class="pack" data-kurus="{k}"><h2>{credits(k + gift)} kredi</h2>'
+                f'<div class="pack{" pack-star" if p.get("highlight") else ""}" data-kurus="{k}">'
+                + (f'<span class="tag">{html.escape(p["badge"])}</span>' if p.get("badge") else "")
+                + (f'<h2>{html.escape(p["name"])}</h2><p class="amount">{credits(k + gift)} kredi</p>' if p.get("name")
+                   else f"<h2>{credits(k + gift)} kredi</h2>")
+                + (f'<p class="muted small">{html.escape(p["intro"])}</p>' if p.get("intro") else "")
                 + (f'<p class="gift">{credits(k)} + {credits(gift)} hediye</p>' if gift else "") +
                 f'<p class="price">{tl(k)} <small>KDV dahil</small></p>'
                 f'<p class="muted small">{tl(net)} + KDV {tl(vat)}</p>'
-                "<ul>" + "".join(f"<li>{html.escape(p)}</li>" for p in perks) + "</ul>" + buy + "</div>")
+                + ("<ul class=\"rights\">" + "".join(f"<li>{html.escape(x)}</li>" for x in rights(p, o.get("units"))) + "</ul>" if p.get("rights") else "")
+                + "<ul>" + "".join(f"<li>{html.escape(x)}</li>" for x in perks) + "</ul>" + buy + "</div>")
         out.append('<section class="packs" aria-label="Kredi paketleri">' + "".join(cards) + "</section>")
         if not o["open"]:
             out.append('<p class="note">Ödeme altyapımız onay sürecinde. Paket seçip satın alma adımlarını '
@@ -315,7 +330,7 @@ def offers_json_ld(o: dict) -> str:
     d = {"@context": "https://schema.org", "@type": "OfferCatalog", "name": "Hizmet kredisi paketleri",
          "url": base + "/fiyatlar",
          "itemListElement": [{"@type": "Offer", "price": f"{k / 100:.2f}", "priceCurrency": "TRY",
-                              "availability": "https://schema.org/InStock", "url": f"{base}/kredim?paket={k}",
+                              "availability": "https://schema.org/" + ("SoldOut" if sold_out(o.get("info", {}).get(k, {})) else "InStock"), "url": f"{base}/kredim?paket={k}",
                               "itemOffered": {"@type": "Service", "name": f"{credits(k + o['bonus'].get(k, 0))} hizmet kredisi"}}
                              for k in o["packages"]]}
     return ('<script type="application/ld+json">' + json.dumps(d, ensure_ascii=False).replace("<", "\\u003c")

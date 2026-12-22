@@ -30,7 +30,7 @@ from app.agent.flow import FlowError
 from app.cards.schema import _check_text
 from app.cashbook import tl
 from app.config import get_settings
-from app.credit.packages import items
+from app.credit.packages import items, rights, rights_note, terms
 from app.db.pool import PaymentsDisabled, owner_tx, payments_tx
 from app.payments import settings as pay_settings
 from app.tools.dilim1 import normalize_tr_mobile
@@ -49,6 +49,12 @@ TRANSFER_LABELS = {"created": "Havale bekleniyor", "failed": "Havale hesaba geç
 INVOICE_LABELS = {"none": "", "pending": "Fatura hazırlanıyor", "issued": "Fatura kesildi", "failed": "Fatura bekliyor"}
 
 # Cekirdegin hata kodlari (055 basligi) -> kullaniciya gosterilen cumle ve HTTP durumu.
+_K08 = {"paket su an satista degil": "Bu paket şu an satışta değil.", "paket bu hesap turune kapali": "Bu paketi bu hesap türü alamaz.",
+        "paket yalniz ilk yuklemede alinir": "Bu paket yalnız ilk kredi yüklemesinde alınır.", "paket tukendi": "Bu paket tükendi.",
+        "paket alim siniri doldu": "Bu paketi alabileceğin sayıya ulaştın.",
+        "paket icin bekleyen odeme var": "Bu paket için bekleyen bir ödemen var. Önce onu tamamla ya da süresinin dolmasını bekle.",
+        "kullanilan haklarin bedeli kalan krediden az degil":
+            "Bu paketten kullandığın hakların bedeli kalan kredinden az değil; iade edilecek tutar kalmadı."}
 _K06 = {"iade suresi gecti": "İade süresi geçti.", "aylik iade siniri doldu": "Bu ayki iade hakkın doldu."}
 ERRORS = {
     "N3K01": ("Kredin yetmiyor. Önce kredi yükle.", 402),
@@ -66,6 +72,8 @@ def _err(e: errors.Error) -> FlowError:
     primary = (e.diag.message_primary or "") if getattr(e, "diag", None) else ""
     if code == "N3K06" and primary in _K06:
         return FlowError(_K06[primary], 409)
+    if code == "N3K08":        # paketin satis ya da iade kosulu (091)
+        return FlowError(_K08.get(primary, "Bu paket şu an alınamıyor."), 409)
     if code in ERRORS:
         msg, status = ERRORS[code]
         return FlowError(msg, status)
@@ -159,9 +167,10 @@ def _status_label(p: dict) -> str:
     return PAYMENT_LABELS.get(p["status"], p["status"])
 
 
-async def overview(conn: AsyncConnection) -> dict:
-    """Kredim ekrani: bakiye, partiler (iade suresi, fatura), acik blokajlar, son hareketler, odemeler,
-    tanitim yetkileri ve aktif fiyatlar."""
+async def overview(conn: AsyncConnection, want: int | None = None) -> dict:
+    """Kredim ekrani: bakiye, partiler (iade suresi, fatura), paket haklari, acik blokajlar, son hareketler, odemeler,
+    tanitim yetkileri ve aktif fiyatlar. want: baglantidaki paket (/kredim?paket=<kurus>); yalniz baglantiyla satilan
+    paket ancak boyle gorunur (091)."""
     b = (await _one(conn, "SELECT core.credit_balance() AS b"))["b"]
     pr = await prices(conn)
     labels = {p["key"]: p["label"] for p in pr}
@@ -178,15 +187,23 @@ async def overview(conn: AsyncConnection) -> dict:
         SELECT p.lot_id, g.amount_kurus AS given, (SELECT sum(x.amount_kurus) FROM core.credit_ledger x WHERE x.lot_id = g.lot_id) AS remaining
           FROM core.credit_ledger g JOIN core.payments p ON p.id = g.payment_id WHERE g.entry_kind = 'bonus'""")}
     offer = (await _one(conn, "SELECT core.credit_offer() AS o"))["o"]
+    units = offer.get("right_units") or {}
+    rich = "right_units" in offer                # 091 kurulu
+    blocks = (await _one(conn, "SELECT core.credit_package_blocks() AS b"))["b"] if rich else {}
+    mine = await _rows(conn, "SELECT * FROM core.fee_rights()") if rich else []
+    # Iadede dusulecek tutar: o yuklemenin paketinden kullanilmis haklarin bedeli
+    used = {str(r["lot_id"]): int(r["used"]) for r in await _rows(conn, """
+        SELECT lot_id, core.fee_rights_used(id) AS used FROM core.payments WHERE lot_id IS NOT NULL AND package ? 'rights'""")} if rich else {}
     now = datetime.now(timezone.utc)
     lots = []
     for x in b["lots"]:
         until = datetime.fromisoformat(x["refundable_until"]) if x.get("refundable_until") else None
-        lots.append({"id": x["lot_id"], "remaining": tl(x["remaining_kurus"]), "remaining_kurus": x["remaining_kurus"],
+        cut = used.get(str(x["lot_id"]), 0)
+        lots.append({"id": x["lot_id"], "rights_used": tl(cut) if cut else None, "refund": tl(max(0, x["remaining_kurus"] - cut)), "remaining": tl(x["remaining_kurus"]), "remaining_kurus": x["remaining_kurus"],
                      "topup": tl(x["topup_kurus"]),
                      "bonus": tl(g["given"]) if (g := gifts.get(str(x["lot_id"]))) else None,
                      "bonus_remaining": tl(int(g["remaining"])) if g and g["remaining"] else None, "on": _when(x["created_at"]), "expires": _when(x.get("expires_at")),
-                     "refundable": bool(until and until > now and x["remaining_kurus"] > 0),
+                     "refundable": bool(until and until > now and x["remaining_kurus"] > cut),
                      "refundable_until": _when(until),
                      "transfer": UUID(str(x["lot_id"])) in by_transfer,      # iade karta degil, gonderen hesaba
                      "invoice": INVOICE_LABELS.get(x.get("invoice_status") or "none", ""),
@@ -198,9 +215,15 @@ async def overview(conn: AsyncConnection) -> dict:
         "held": tl(b["held_kurus"]), "held_kurus": b["held_kurus"],
         # Politika acik ama odeme kurulusu bagli degilse (basvuru incelemede) adimlar yurunur, odeme alinmaz
         "topup_open": bool(b["topup_open"]), "payment_ready": (await pay_settings.load(conn)).ready,
-        "packages": [{"amount_kurus": p["amount_kurus"], "bonus_kurus": p["bonus_kurus"],
-                      "label": tl(p["amount_kurus"]) + (f" + {tl(p['bonus_kurus'])} hediye" if p["bonus_kurus"] else "")}
-                     for p in items(offer)],
+        "packages": [{"amount_kurus": p["amount_kurus"], "bonus_kurus": p["bonus_kurus"], "hidden": bool(p.get("hidden")),
+                      "label": (p["name"] + " · " if p.get("name") else "") + tl(p["amount_kurus"])
+                               + (f" + {tl(p['bonus_kurus'])} hediye" if p["bonus_kurus"] else ""),
+                      "badge": p.get("badge"), "highlight": bool(p.get("highlight")), "intro": p.get("intro"),
+                      "rights": rights(p, units), "terms": [*terms(p), *([n] if (n := rights_note(p)) else [])],
+                      "block": _K08.get(blocks.get(str(p["amount_kurus"])))}
+                     for p in items(offer) if not p.get("hidden") or p["amount_kurus"] == want],
+        "rights": [{"text": f"{r['kalan']} {r['unit']}", "total": r["total"], "package": r["package"], "until": _when(r["expires_at"])}
+                   for r in mine],
         "refund_days": b.get("refund_window_days") or 0, "terms_version": b.get("terms_version"),
         "billing": last["billing"] if last else None,       # son fatura bilgisi: form dolu acilir
         "lots": lots, "holds": holds, "statement": stmt,
@@ -384,13 +407,17 @@ async def topup_preview(owner_id: UUID, body: TopupIn, prepare: Prepare | None =
             r = await _one(conn, "SELECT core.payment_start('onizleme', %s, %s, %s::jsonb, %s::jsonb) AS id",
                        (payments.new_merchant_oid(), body.amount_kurus,
                         json.dumps(body.billing.model_dump(exclude_none=True), ensure_ascii=False), spend))
-            bonus = (await _one(conn, "SELECT bonus_kurus FROM core.payments WHERE id = %s", (r["id"],)))["bonus_kurus"]
+            pay = await _one(conn, "SELECT bonus_kurus, to_jsonb(p) -> 'package' AS package FROM core.payments p WHERE id = %s", (r["id"],))
+            bonus, pack = pay["bonus_kurus"], pay["package"] or {}
             raise Rollback(tx)
-        rate = float((await _one(conn, "SELECT core.credit_offer() AS o"))["o"].get("vat_rate") or 0)
+        offer = (await _one(conn, "SELECT core.credit_offer() AS o"))["o"]
+        rate = float(offer.get("vat_rate") or 0)
         ps = await pay_settings.load(conn)
     net, vat = vat_split(body.amount_kurus, rate)
     return {"checkout": None, "summary": {"total": tl(body.amount_kurus), "net": tl(net), "vat": tl(vat),
-                                          **({"bonus": tl(bonus)} if bonus else {}), **({"label": label} if label else {})},
+                                          **({"bonus": tl(bonus)} if bonus else {}),
+                                          **({"package": pack["name"]} if pack.get("name") else {}),
+                                          **({"rights": rights(pack, offer.get("right_units")), "rights_note": rights_note(pack)} if pack.get("rights") else {}), **({"label": label} if label else {})},
             "methods": ps.methods()}
 
 
