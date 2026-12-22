@@ -9,6 +9,11 @@
   const KEY_NOTICE = "n3_notice";
   const POLL_MS = 45000;
   const $ = (id) => document.getElementById(id);
+  const Flow = window.N3Flow;      // işlem penceresi; Flow.embed: bu sayfa bir pencerenin içinde
+  const HOME_LABEL = Flow.embed ? "Pencereyi kapat" : "İşlerime dön";
+  /* Tam sayfa geçiş ve yenileme: pencerenin içindeysek üstteki sayfa yapar */
+  const leave = (href) => { if (Flow.embed) Flow.tell("go", { href }); else location.href = href; };
+  const reload = () => { if (Flow.embed) Flow.tell("reload"); else location.reload(); };
 
   const BLOCKS_EXTRA = {};   // panel blokları (aşağıda doldurulur)
 
@@ -326,7 +331,7 @@
   document.addEventListener("click", (e) => { if (!e.target.closest(".idbox")) idClose(false); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") idClose(true); });
 
-  async function signup() { if (await verifyPhone("Telefonunla kayıt ol")) location.reload(); }
+  async function signup() { if (await verifyPhone("Telefonunla kayıt ol")) reload(); }
   function addBusiness() {
     // İşletme sayfası kurmak da sözlükteki bir işlem: sohbetten açılır, ekran kodda sabit değil.
     if (location.pathname !== "/") go("/");
@@ -335,7 +340,7 @@
 
   /* Bir işi açınca etkin rol o işin rolü olur (Tümü seçiliyse dokunulmaz): listeler işle uyumlu kalır */
   function followJobRole(d) {
-    if (roleFilter === ALL || !d) return;
+    if (roleFilter === ALL || !d || Flow.embed) return;   // pencere, alttaki sayfanın rolünü değiştirmez
     const k = d.role_key || "personal";
     if (k !== roleFilter) { roleNames.set(k, d.role || "Kişisel"); roleFilter = k; store(KEY_ROLE, k); paintRail(); }
   }
@@ -590,7 +595,7 @@
       if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.button) return;
       ev.preventDefault();
       try { await api("POST", "/v1/sponsored/" + encodeURIComponent(x.sponsorship_id) + "/click"); } catch (_) { /* sayım isteğe bağlı */ }
-      location.href = href;
+      leave(href);
     };
     return el("div", { class: "hs-card sponsored" }, [
       el("div", { class: "hs-adrow" }, [
@@ -781,6 +786,14 @@
 
   /* Adresler yol tabanlı: /is/<id> (iş veya yayındaki kayıt), /panelim, /. Eski #is-<id> adresleri çevrilir. */
   function go(path) {
+    if (Flow.embed) {
+      const m = /^\/is\/([0-9a-fA-F-]{36})(?:\?(.*))?$/.exec(path);
+      if (m) { history.replaceState(null, "", `/is/${m[1]}?pencere=1${m[2] ? "&" + m[2] : ""}`); route(); }
+      else if (path === "/") Flow.tell("close");
+      else leave(path);
+      return;
+    }
+    if (Flow.isOpen()) Flow.drop();
     if (location.pathname + location.hash !== path) history.pushState(null, "", path);
     route();
   }
@@ -805,6 +818,7 @@
       || (SSR_PAGE && location.pathname === SSR_PAGE.path ? [null, SSR_PAGE.id] : null);
     const inv = /^\/davet\/([A-Za-z0-9_-]{20,64})$/.exec(location.pathname);
     const mem = /^\/ekip\/([0-9a-fA-F-]{36})$/.exec(location.pathname);
+    Flow.fromAddress(m ? m[1] : null);
     if (m) openJob(m[1]);
     else if (inv) { show("panel"); openInvite(inv[1]); }
     else if ((cu = /^\/kurum-davet\/([A-Za-z0-9_-]{20,64})$/.exec(location.pathname))) { show("panel"); openOrgInvite(cu[1]); }
@@ -1221,7 +1235,7 @@
         yes.disabled = true;
         try {
           const r = await api("POST", "/v1/phone/switch", { merge: carry.checked }, true);
-          const done = () => signupRest(d, () => { d.close(true); location.reload(); });  // başka hesap: ekran o hesabın işleriyle açılır
+          const done = () => signupRest(d, () => { d.close(true); reload(); });  // başka hesap: ekran o hesabın işleriyle açılır
           passwordStep(d, { skip: !r.needs_password, text: r.needs_password ? null
             : "Şifreni unuttuysan şimdi yenisini belirleyebilirsin (15 dakika içinde, eski şifre sorulmaz)." }, done);
         } catch (e) { d.err(e.message); yes.disabled = false; }
@@ -1244,7 +1258,7 @@
     const pw = pwInput("Şifren", "current-password");
     const keep = el("input", { type: "checkbox" });
     const go = el("button", { type: "button", class: "btn primary", text: "Giriş yap" });
-    const ok = () => { d.close(true); location.reload(); };
+    const ok = () => { d.close(true); reload(); };
     go.addEventListener("click", async () => {
       go.disabled = true;
       try {
@@ -1258,14 +1272,14 @@
       el("label", { class: "check small" }, [keep, document.createTextNode(" Beni bu cihazda hatırla (kendi cihazın değilse işaretleme)")]),
       go,
       el("button", { type: "button", class: "link-btn", text: "Şifremi unuttum / ilk kez giriyorum: SMS koduyla gir", onclick: async () => {
-        d.close(false); if (await verifyPhone("SMS koduyla gir")) location.reload(); } }));
+        d.close(false); if (await verifyPhone("SMS koduyla gir")) reload(); } }));
     phone.focus();
     return d.done;
   }
 
   async function logout() {
     try { await api("POST", "/v1/session/logout", {}, true); } catch (_) {}
-    location.href = "/";
+    leave("/");
   }
 
   /* Panelim: giriş ve güvenlik (doğrulanmış hesap). */
@@ -1542,7 +1556,8 @@
     $("ask-go").disabled = true;
     try {
       const r = await api("POST", "/v1/chat", { message: text, ...(opts.fresh ? { new: true } : {}),
-        ...(roleChosen && roleFilter !== ALL ? { role: roleFilter } : {}), ...(turns ? { talk: turns } : {}) });
+        ...(roleChosen && roleFilter !== ALL ? { role: roleFilter } : {}), ...(turns ? { talk: turns } : {}),
+        ...(Flow.from ? { parent: Flow.from } : {}) });
       $("ask-input").value = "";
       if (!r.intent_id && !r.multi && !r.resume) { box.dataset.chat = "1"; box.dataset.turns = String(turns + 1); }
       else { delete box.dataset.chat; delete box.dataset.turns; }
@@ -1746,7 +1761,7 @@
       $("jobbar").hidden = true;
       $("thread").replaceChildren();
       $("now").replaceChildren(say(e.status === 404 ? "Bu iş bulunamadı veya kapanmış." : e.message, "err"),
-        el("a", { class: "btn", href: "/", text: "İşlerime dön" }));
+        el("a", { class: "btn", href: "/", text: HOME_LABEL }));
       $("add-form").hidden = true;
       return;
     }
@@ -1759,6 +1774,8 @@
     $("jobcard").replaceChildren();
     paintJobBar(d);
     paintJobCard(d);
+    Flow.tell("state", { job: { intent_id: d.intent_id, title: d.title, plan: d.plan, phase: d.phase, status: d.status, quotes: d.quotes,
+      listed: d.listed, supply: d.supply, planning: d.planning, undecided: d.undecided, page_renew: d.page_renew, closed: d.closed, result: d.result } });
     // İşin içinde sağ panel İşler listesiyle değil, işin kendisiyle (Bağlam; sonuç gelince Pano) açılır
     if (boardTab === "jobs") { setTab("info"); boardSync(); }
     const card = (turn && turn.card) || d.card;
@@ -1832,6 +1849,7 @@
     try { x = (await api("GET", "/v1/listings/" + encodeURIComponent(id))).listing; } catch (_) { return false; }
     if (id !== current) return true;
     if (x.own_intent_id) { history.replaceState(null, "", "/is/" + x.own_intent_id); route(); return true; }
+    Flow.tell("state", { job: { intent_id: id, title: x.title, plan: [], listed: true, supply: true, phase: "awaiting_quotes" } });
     // Sayfa sohbet değildir: başından açılır, en alta kaymaz; telefonda boş pano şeridi görünmez
     $("job").dataset.listing = "1";
     boardReset();
@@ -3882,6 +3900,7 @@
       bar(d.progress),
       known.length ? el("ul", { class: "summary" }, known)
         : d.route === "offer_booking" ? null : el("p", { class: "muted", text: "Söylediklerin burada birikecek." }),
+      el("button", { type: "button", class: "btn", text: "Başka bir işlem başlat", onclick: startFlow }),
       closeButton(d.intent_id),
       eraseButton(d),
     ].filter(Boolean))].filter(Boolean));   // null düğüm "null" yazısı olur
@@ -3922,7 +3941,7 @@
       el("span", { class: "dc-s", text: longDate(r.at) + " · Bu iş kapandı; sohbet salt okunur." }),
       el("div", { class: "actions" }, [
         el("button", { type: "button", class: "btn", text: "Benzer bir iş başlat", onclick: () => {
-          go("/");
+          if (Flow.embed) { history.replaceState(null, "", "/?pencere=1"); route(); } else go("/");
           const inp = $("ask-input");
           inp.value = d.title || "";
           inp.focus();
@@ -4005,9 +4024,34 @@
     const lastAi = [...list].reverse().find((x) => x.who === "ai");
     if (turn && turn.notice) out.push(el("div", { class: "msg ai", text: turn.notice }));
     if (turn && turn.reply && (!lastAi || lastAi.text !== turn.reply)) out.push(el("div", { class: "msg ai", text: turn.reply }));
+    if (d.parent) out.unshift(el("div", { class: "trace" }, [el("span", { class: "tl", "aria-hidden": "true" }),
+      Flow.embed ? el("span", { text: `“${d.parent.title}” sohbetinden başladı; ondan bağımsız ilerler` })
+        : el("span", {}, ["Şu işin sohbetinden başladı: ", el("a", { href: "/is/" + d.parent.intent_id, text: d.parent.title })])]));
     if ((d.plan || []).length) out.push(planCard(d));
+    out.push(el("section", { id: "kids", class: "kids", "aria-label": "Bu sohbetten başlayan işlemler", hidden: true }));
     $("thread").replaceChildren(...out);
+    paintKids(d);
   }
+
+  /* Bu sohbetten başlayan başka işlemler: her biri bağımsız bir iştir, dokununca pencerede kaldığı yerden sürer. */
+  function paintKids(d) {
+    const box = $("kids"), kids = d.children || [];
+    if (!box) return;
+    box.hidden = !kids.length;
+    box.replaceChildren(...(kids.length ? [el("h3", { text: "Buradan başlayan işlemler" }), ...kids.map((k) =>
+      el("button", { type: "button", class: "kid", onclick: () => Flow.open(k.intent_id) }, [
+        el("span", { class: "kid-t" }, [el("b", { text: k.title }), el("span", { class: "muted small", text: k.closed ? "Sonuçlandı" : k.status || "" })]),
+        statePill(jobState(k))]))] : []));
+  }
+  /* Pencere kapandı (ya da öndeki işlem değişti): bu sayfadaki yarım seçim bozulmadan yalnız alt işlemler yenilenir. */
+  async function refreshKids(said) {
+    const id = current;
+    if (said) { const m = say(said); (id ? $("thread") : $("home-say")).append(m); m.scrollIntoView({ block: "nearest" }); }
+    if (!id) return openHomeLists();
+    try { const d = await api("GET", "/v1/jobs/" + encodeURIComponent(id)); if (id === current) paintKids(d); }
+    catch (_) { /* kart eski haliyle kalır */ }
+  }
+  const startFlow = () => Flow.open(null, { parent: current });
 
   /* İşi sonuçlandır: "Bu iş ne oldu?" kartı panoda açılır; sonuç seçilince iş kapanır (030).
      Sunucuda sonuç kaydı yoksa eski iki adımlı kapatma: ilk dokunuş sorar, ikincisi kapatır. */
@@ -4187,14 +4231,15 @@
   }
 
   function matchDone(text) {
+    Flow.tell("done", { label: "Tamamlandı" });
     document.body.classList.remove("board-full");
     boardShow("Sonuç kaydedildi", "Sonuç", [el("div", { class: "card" }, [
       el("h3", { text: "İş tamamlandı" }),
       el("p", { text: text || "Sonuç kaydedildi." }),
-      el("div", { class: "actions" }, [el("button", { type: "button", class: "btn primary", text: "İşlerime dön", onclick: () => go("/") })]),
+      el("div", { class: "actions" }, [el("button", { type: "button", class: "btn primary", text: HOME_LABEL, onclick: () => go("/") })]),
     ])]);
     stopPoll();
-    $("now").replaceChildren(say(text || "İş tamamlandı."), el("a", { class: "btn", href: "/", text: "İşlerime dön" }));
+    $("now").replaceChildren(say(text || "İş tamamlandı."), el("a", { class: "btn", href: "/", text: HOME_LABEL }));
   }
 
   /* Sonuç kartlarının cevabı (teklif seçimi, "ne oldu?"): iş kapanır, sonuç panoda yazılır.
@@ -4206,10 +4251,11 @@
       return refresh({ reply: r.reply, link: r.result.link, wa: r.result.wa });
     }
     document.body.classList.remove("board-full");
+    if (Flow.embed) { stopPoll(); return refresh(); }   // pencerede: işin sonucu (salt okunur) yerinde görünür
     boardShow("Sonuç kaydedildi", "Sonuç", [el("div", { class: "card" }, [
       el("h3", { text: "İş kapandı" }),
       el("p", { text: r.reply || "Sonuç kaydedildi." }),
-      el("div", { class: "actions" }, [el("button", { type: "button", class: "btn primary", text: "İşlerime dön", onclick: () => go("/") })]),
+      el("div", { class: "actions" }, [el("button", { type: "button", class: "btn primary", text: HOME_LABEL, onclick: () => go("/") })]),
     ])]);
     stopPoll();
   }
@@ -4315,6 +4361,7 @@
     if (doc && p.number) return docDone(r, p);
     const done = r.result.label || (doc ? "Hazırlandı" : "Plan yapıldı");
     const text = p.share_text || p.title;
+    Flow.tell("done", { label: done });
     const copy = el("button", { type: "button", class: "btn", text: "Metni kopyala", onclick: async () => {
       try { await navigator.clipboard.writeText(text); copy.textContent = "Kopyalandı"; } catch (_) { /* pano yok */ }
     } });
@@ -4328,7 +4375,7 @@
       el("div", { class: "actions" }, [
         el("a", { class: "btn wa primary", href: "https://wa.me/?text=" + encodeURIComponent(text), target: "_blank", rel: "noopener noreferrer", text: "WhatsApp'ta paylaş" }),
         copy,
-        el("a", { class: "btn", href: "/", text: "İşlerime dön" }),
+        el("a", { class: "btn", href: "/", text: HOME_LABEL }),
       ]),
     ].filter(Boolean)));
     // Plan kartı ve pano artık bekleyen adım göstermez: iş sonuçla kapandı
@@ -4384,6 +4431,7 @@
   }
 
   function docDone(r, d) {
+    Flow.tell("done", { label: r.result.label || "Hazırlandı" });
     const done = r.result.label || "Hazırlandı";
     liveSeq++;   // yolda olan canlı ekran (onaydan önceki özet) artık çizilmez
     document.querySelectorAll("#thread .lv-inline").forEach((x) => x.remove());
@@ -4648,7 +4696,8 @@
     try {
       const r = await api("POST", "/v1/chat", { message: text, intent_id: current });
       if (r.closed) {
-        // Vazgeçti, iş henüz boştu ve kapandı: modelin yanıtıyla ana ekrana
+        // Vazgeçti, iş henüz boştu ve kapandı: modelin yanıtıyla ana ekrana (penceredeyse pencere kapanır)
+        if (Flow.embed) return Flow.tell("close", { say: r.reply });
         go("/");
         const box = $("home-say");
         box.replaceChildren(say(text, "me"), say(r.reply));
@@ -4672,8 +4721,15 @@
         row.scrollIntoView({ block: "nearest" });
         return;
       }
-      if (r.intent_id && r.intent_id !== current) { pending = r; go("/is/" + r.intent_id); return; }
-      if (r.resume && r.resume.intent_id !== current) { go("/is/" + r.resume.intent_id); return; }  // benzer yarım iş
+      // Başka bir işlem başladı (ya da benzeri zaten açık): bu sohbet yerinde kalır, o işlem pencerede ilerler
+      const other = (r.spawned || [])[0] || (r.intent_id && r.intent_id !== current ? r : null)
+        || (r.resume && r.resume.intent_id !== current ? r.resume : null);
+      if (other) {
+        loadRail();
+        await refresh({ reply: r.reply, notice: r.notice });
+        Flow.open(other.intent_id);
+        return;
+      }
       // Kart değişmese de (konu dışı söz) yanıt sohbete düşer, bekleyen kart yerinde kalır
       await refresh(r.card ? r : { reply: r.reply, notice: r.notice });
     } catch (e) {
@@ -5006,12 +5062,12 @@
 
   async function orgAct(id, btn) {
     if (btn) btn.disabled = true;
-    try { await api("POST", `/v1/orgs/${encodeURIComponent(id)}/act`, {}); location.href = "/panelim"; }
+    try { await api("POST", `/v1/orgs/${encodeURIComponent(id)}/act`, {}); leave("/panelim"); }
     catch (e) { if (btn) { btn.disabled = false; btn.after(say(e.message, "err")); } }
   }
   async function orgSelf(btn) {
     if (btn) btn.disabled = true;
-    try { await api("POST", "/v1/orgs/self", {}); location.href = "/panelim"; } catch (_) { if (btn) btn.disabled = false; }
+    try { await api("POST", "/v1/orgs/self", {}); leave("/panelim"); } catch (_) { if (btn) btn.disabled = false; }
   }
 
   // Üstte şerit: kimin adına çalıştığın her ekranda görünür (yalnız kurum adına çalışırken)
@@ -5228,7 +5284,7 @@
       btn.disabled = true;
       try {
         const r = await call();
-        if (r.wa_url) { if (w) w.location = r.wa_url; else location.href = r.wa_url; } else if (w) w.close();
+        if (r.wa_url) { if (w) w.location = r.wa_url; else leave(r.wa_url); } else if (w) w.close();
         return r;
       } catch (e) { if (w) w.close(); btn.disabled = false; out.replaceChildren(say(e.message, "err")); return null; }
     };
@@ -7326,7 +7382,7 @@
         refresh();
       } catch (e) { btn.disabled = false; msg.append(say(e.message, "err")); }
     };
-    const go2 = (href) => { location.href = href; };   // ödeme formu yalnız Kredim adresinde açılabilir: tam sayfa geçiş
+    const go2 = leave;   // ödeme formu yalnız Kredim adresinde açılabilir: tam sayfa geçiş
     const pubs = el("span", { class: "pubs" });
     function paintPub() {
       const s = feeState(), fees = (...fs) => Object.fromEntries(fs.map((f) => [f.price_key, f.amount_kurus]));
@@ -7935,12 +7991,20 @@
     boardSync();
   });
   $("jb-info").addEventListener("click", boardToggle);
+  $("add-flow").addEventListener("click", startFlow);
+  Flow.inside({ info: () => { if (current) boardToggle(); }, kids: () => refreshKids() });
+  Flow.init({ go, pill: (d) => statePill(jobState(d)), closed: (said) => { loadRail(); refreshKids(said); } });
   $("board-open").addEventListener("click", () => boardOpen());
   $("board-peek").addEventListener("click", () => boardOpen("pano"));
   document.querySelectorAll(".btab").forEach((b) => b.addEventListener("click", () => { setTab(b.dataset.tab); boardSync(); }));
   $("jobs-q").addEventListener("input", paintJobsPanel);
   document.addEventListener("click", (ev) => { if (!$("outmenu").hidden && !ev.target.closest("#outmenu, .obadge")) closeOutputs(); });
-  document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") { closeOutputs(); hideHover(); } });
+  document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") {
+    if (Flow.embed && $("outmenu").hidden && !document.querySelector(".pv-wrap")) {
+      if (document.body.classList.contains("board-full")) { document.body.classList.remove("board-full"); boardSync(); } else Flow.tell("close");
+    }
+    closeOutputs(); hideHover();
+  } });
   $("rail-search").addEventListener("click", () => { railOpen(false); boardOpen("jobs"); $("jobs-q").focus(); });
   $("hovercard").addEventListener("mouseenter", () => clearTimeout(hcTimer));
   $("hovercard").addEventListener("mouseleave", () => { hcTimer = setTimeout(hideHover, 160); });
@@ -7952,10 +8016,12 @@
   voice($("ask-mic"), $("ask-input"), ask);
   voice($("add-mic"), $("add-input"), addInfo);
   window.addEventListener("hashchange", route); // eski #is-... bağlantıları
-  window.addEventListener("popstate", route);
+  window.addEventListener("popstate", () => { if (!Flow.popped()) route(); });
   // Uygulama içi bağlantılar sayfayı yeniden yüklemeden açılır (/is/<id>, /panelim, /)
   document.addEventListener("click", (ev) => {
     const a = ev.target.closest && ev.target.closest("a[href]");
+    if (Flow.embed && a && !ev.defaultPrevented && ev.button === 0 && !a.target && !a.hasAttribute("download") && a.origin === location.origin
+        && !/^(#|\/v1\/)/.test(a.getAttribute("href"))) { ev.preventDefault(); go(a.getAttribute("href")); return; }
     if (!a || ev.defaultPrevented || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || a.target) return;
     const href = a.getAttribute("href");
     if (href === "/" || href === "/panelim" || /^\/is\/[0-9a-fA-F-]{36}(\?talep=[0-9a-fA-F-]{36})?$/.test(href)) { ev.preventDefault(); go(href); }

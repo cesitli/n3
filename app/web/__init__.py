@@ -22,6 +22,9 @@ STATIC_DIR = Path(__file__).parent / "static"
 # Satir ici betik/stil yok; yalniz ayni kaynak.
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
        "connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+# Is sayfasi ve ana ekran, acilir islem penceresinde (static/flow.js) yalniz kendi sayfalarimizin icinde acilabilir;
+# baska site cerceveleyemez. Odeme, panel ve jetonlu sayfalar hicbir cercevede acilmaz.
+IN_WINDOW = {"Content-Security-Policy": CSP.replace("frame-ancestors 'none'", "frame-ancestors 'self'")}
 PAGE_HEADERS = {
     "Content-Security-Policy": CSP,
     "X-Content-Type-Options": "nosniff",
@@ -173,7 +176,7 @@ def wants_html(accept: str | None) -> bool:
 
 @router.get("/", include_in_schema=False)
 async def index() -> HTMLResponse:
-    return page("index.html", meta={"url": seo.base() + "/"}, robots="index, follow")
+    return page("index.html", IN_WINDOW, meta={"url": seo.base() + "/"}, robots="index, follow")
 
 
 # Kurumsal ve yasal sayfalar (oturum gerekmez, dizine acik): odeme kuruluslarinin incelemesi bunlari gorur.
@@ -322,7 +325,7 @@ async def credit_page() -> HTMLResponse:
 async def payment_return(ref: str = PathParam(pattern=r"^[A-Za-z0-9]{8,64}$")) -> HTMLResponse:
     """Odeme formundan donus: cercevenin icindeyse ustteki odeme adimina haber verir, degilse Kredim'e gider
     (static/odeme.js). Oturum istemez ve hicbir sey yazmaz: cercevede oturum cerezi gelmeyebilir; durum Kredim'de okunur."""
-    return page("odeme.html", {**NO_STORE_PAGE, "Content-Security-Policy": CSP.replace("frame-ancestors 'none'", "frame-ancestors 'self'")},
+    return page("odeme.html", {**NO_STORE_PAGE, **IN_WINDOW},
                 body=f'<a class="btn" id="don" target="_top" href="/kredim?odeme={ref}">Kredim\'e dön</a>')
 
 

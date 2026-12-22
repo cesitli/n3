@@ -145,7 +145,13 @@ class FakeProvider:
                 low = prior
                 text = prior
             jobs = ctx.get("acik_isler") or []
-            if (ctx.get("yeni_mesaj") or not ctx.get("niyet")) and len(low) < 40 and any(w in low for w in _NO):
+            other = next((k for words, k in _RULES if any(w in low for w in words)), None)
+            if ctx.get("niyet") not in (None, "unknown") and ctx.get("yeni_mesaj") and low.startswith("bir de ") and other:
+                # suren isten baska bir islem basliyor (gercek modelde anlam; burada "bir de ..." kurali)
+                rest = text[len("bir de "):].strip(" .!?")
+                out = {"reply": "Onu ayrı bir işlem olarak başlattım; bu iş olduğu gibi duruyor.", "kind": ctx["niyet"],
+                       "ready": False, "card": None, "also": [{"kind": other, "title": (rest[:1].upper() + rest[1:])[:60]}]}
+            elif (ctx.get("yeni_mesaj") or not ctx.get("niyet")) and len(low) < 40 and any(w in low for w in _NO):
                 # vazgecme: is acilmaz, ayni isle ilgili soru sorulmaz
                 out = {"reply": "Tamam, açmıyorum.", "kind": "smalltalk", "ready": False, "card": None,
                        "vazgec": True, "suggestions": []}

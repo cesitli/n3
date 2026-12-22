@@ -50,7 +50,7 @@ from app.agent import booking, orders, outcomes, plan, reviews
 from app.agent.flow import (FlowError, answer_card, document_draft, document_from_draft, outcome_card,
                             pick_providers, quotes_card)
 from app.agent.intents import chat_turn, renew_card
-from app.agent.jobs import close_job, job_detail, list_done, list_jobs, restore_job
+from app.agent.jobs import attach, close_job, job_detail, list_done, list_jobs, restore_job
 from app.agent.match import (
     express_interest,
     match_view,
@@ -79,7 +79,7 @@ from app.places.search import areas
 from app.tools.dilim1 import Contact, normalize_tr_mobile
 from app.tools.registry import PhoneRequired
 from app.version import RUNNING_COMMIT
-from app.web import NO_STORE_PAGE, page, render_ssr, wants_html
+from app.web import IN_WINDOW, NO_STORE_PAGE, page, render_ssr, wants_html
 
 router = APIRouter()
 NO_STORE = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex"}
@@ -390,6 +390,9 @@ class ChatIn(_In):
     # Ekranda bu mesajdan once gorunen, is acmamis sohbet mesaji sayisi (iki kademeli sohbet: kapi aralama ve
     # modelin onceki sohbeti gormesi yalniz kullanicinin gordugu sohbete gore)
     talk: int = Field(default=0, ge=0, le=50)
+    # Bir isin sohbetinden baska bir islem baslatiliyor: o isin kimligi. Yeni is bagimsizdir, yalniz nereden
+    # basladigi yazilir (parent_intent_id)
+    parent: UUID | None = None
 
 
 async def _offline(fn):
@@ -411,9 +414,16 @@ async def chat(body: ChatIn, me: Me) -> dict:
     async def turn():
         async with owner_tx(me.owner_id) as conn:
             edge = await role_edge(conn, me.owner_id, body.role, me.role_edge_id) if body.role else None
-            return await chat_turn(conn, me.owner_id, edge or me.role_edge_id, body.message, body.intent_id,
-                                   force_new=body.new, role_fixed=edge is not None, talk=body.talk,
-                                   verified=me.verified)
+            r = await chat_turn(conn, me.owner_id, edge or me.role_edge_id, body.message, body.intent_id,
+                                force_new=body.new, role_fixed=edge is not None, talk=body.talk,
+                                verified=me.verified)
+            # Ozeti onaylanmis isin sohbetine yazilan yeni istek de ayri is olur: ust is o sohbetin isidir
+            parent = body.parent or body.intent_id
+            born = [str(r.intent_id)] if r.intent_id else [x["intent_id"] for x in (r.multi or {}).get("items") or []]
+            if parent:
+                for iid in born:
+                    await attach(conn, me.owner_id, UUID(iid), parent)
+            return r
     try:
         r = await turn()
     except BudgetExceeded as e:
@@ -426,7 +436,8 @@ async def chat(body: ChatIn, me: Me) -> dict:
             r.notice = " ".join(x for x in (r.notice, str(e)) if x)
     return {"intent_id": str(r.intent_id) if r.intent_id else None, "card": _card(r.card),
             "reply": r.reply, "suggestions": r.suggestions, "notice": r.notice, "multi": r.multi,
-            "screen": r.screen, "resume": r.resume, "closed": r.closed, "ask_close": r.ask_close}
+            "screen": r.screen, "resume": r.resume, "closed": r.closed, "ask_close": r.ask_close,
+            "spawned": r.spawned}
 
 
 class PlanIn(_In):
@@ -3319,7 +3330,7 @@ async def _by_short(short: str) -> UUID | None:
 
 
 def _gone_page() -> Response:
-    return page("index.html", meta={"title": "Bu sayfa yayında değil"}, status=404)
+    return page("index.html", IN_WINDOW, meta={"title": "Bu sayfa yayında değil"}, status=404)
 
 
 @router.get("/is/{item_id}", include_in_schema=False)
@@ -3346,7 +3357,7 @@ async def item_page(item_id: str, request: Request):
     if short and item is None:
         return _gone_page()
     if item is None:
-        return page("index.html", meta={})
+        return page("index.html", IN_WINDOW, meta={})
     path = item["url"][len(seo.base()):]
     if path != f"/is/{item_id}":   # eski ya da ad degismis adres: kalici yonlendirme (sorgu korunur)
         q = request.url.query
@@ -3373,7 +3384,7 @@ async def item_page(item_id: str, request: Request):
         crumb = (f'<p class="crumb"><a href="{directory.path(p["city"], p["district"], tkey)}">'
                  f'{html.escape(p["district"])} {html.escape(biz.get("type_label") or "")}</a></p>')
         body = body.replace('<article id="ssr" class="ssr">', '<article id="ssr" class="ssr">' + crumb, 1)
-    return page("index.html", meta=meta, robots=robots, head=head, body=body)
+    return page("index.html", IN_WINDOW, meta=meta, robots=robots, head=head, body=body)
 
 
 @router.get("/sitemap.xml", include_in_schema=False)
