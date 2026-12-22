@@ -502,7 +502,7 @@
       ]);
       box.replaceChildren(...[
         list.length ? el("ul", { class: "photo-list" }, list.map(item)) : null,
-        list.length < MAX_PHOTOS ? el("button", { type: "button", class: "btn", disabled: !!busy, text: busy || (list.length ? "Resim ekle" : "+ Resim ekle"), onclick: () => file.click() }) : null,
+        list.length < MAX_PHOTOS ? el("button", { type: "button", class: "btn" + (list.length ? "" : " photo-add"), disabled: !!busy, text: busy || (list.length ? "Resim ekle" : "+ Resim ekle"), onclick: () => file.click() }) : null,
         el("span", { class: "muted small", text: `${list.length} / ${MAX_PHOTOS} resim. Yayınlanınca herkes görür. Yüz, plaka, belge ya da kapı numarası görünmesin; konum bilgisini biz sileriz.` }),
         file, msg].filter(Boolean));
     };

@@ -514,6 +514,7 @@ body.on-visit .view.job[data-listing] { padding-top: 16px; }
 .foto-serit img { display: block; width: 64px; height: 48px; object-fit: cover; }
 .ssr .ilan-foto { display: block; width: 100%; max-width: 560px; height: auto; border-radius: 14px; margin-bottom: 10px; }
 .photos { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.photos .photo-add { width: 100%; min-height: 88px; border-style: dashed; border-color: var(--line2); }   /* resim yokken: ilandaki resim yeri */
 .photo-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 10px; width: 100%; margin: 0; padding: 0; list-style: none; }
 .photo-list li { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; min-width: 0; }
 .photo-list img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); }
