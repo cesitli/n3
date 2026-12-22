@@ -72,7 +72,7 @@ class Settings(BaseSettings):
     rate_guest_per_min: int = 5
     rate_link_per_min: int = 20
     rate_chat_per_min: int = 20
-    rate_image_per_min: int = 20              # sayfa gorseli yukleme (086)
+    rate_image_per_min: int = 20              # sayfa gorseli ve ilan resmi yukleme (086, 093)
 
     dev_allow_unverified_l2: bool = False
 

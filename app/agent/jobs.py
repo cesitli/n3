@@ -305,7 +305,7 @@ def _known(constraints: dict) -> list[dict]:
     out = []
     said = [_norm(constraints.get("first_message") or "")]
     for a in constraints.get("answers", []) or []:
-        if a.get("value") in (None, ""):
+        if a.get("value") in (None, "") or a.get("type") == "photo_upload":   # resimlerin kendisi gorunur (photos.py)
             continue
         said.append(_norm(a.get("label", "")) + " " + _norm(a["value"]))
         out.append({"label": str(a.get("label", ""))[:80], "value": nice_value(a["value"])[:200],

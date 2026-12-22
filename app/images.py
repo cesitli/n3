@@ -1,4 +1,4 @@
-"""Sayfa gorselleri (086): JPEG yapisini denetler, ust veriyi atar.
+"""Sayfa gorselleri (086) ve ilan resimleri (093): JPEG yapisini denetler, ust veriyi atar.
 
 Tarayici gorseli kirpar, kucultur ve JPEG olarak gonderir; ama gelen dosyaya guvenilmez. Burada dosya parcalarina ayrilir
 ve yalniz goruntu icin gerekenler yeniden yazilir: EXIF (konum, cihaz, tarih), XMP, yorum ve dosya sonuna eklenen her sey

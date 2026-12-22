@@ -820,6 +820,7 @@ def _summary(answers: list[dict]) -> list[dict]:
     yazilmaz: is zaten o yolda, baslik onu soyler."""
     from app.agent.jobs import nice_value
 
+    answers = [a for a in answers if a.get("type") != "photo_upload"]   # resimler yayin adiminda kendisi gorunur (photos.py)
     rest = [a for a in answers if not a.get("decides")] or answers
     return [{"id": a["id"], "label": a["label"], "value": nice_value(a["value"]), "shared": a["shared"]} for a in rest]
 

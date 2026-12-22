@@ -346,10 +346,17 @@
     },
 
     photo_upload(c, _pre, ctx) {
-      // Dosya yükleme ucu henüz yok (README: bilinçli eksikler); şimdilik yalnız geçilebilir.
+      // Resim işe eklenir (093); kart yalnız hangilerinin durduğunu bildirir
       const esc = ctx.escapes ? escapes(c, { other: false }) : null;
-      return { nodes: [el("span", { class: "help", text: "Fotoğraf ekleme yakında." }), ...(esc ? esc.nodes : [])],
-        answer: () => esc?.answer() };
+      let now = [];
+      const slot = el("div");
+      if (ctx.intentId) getJSON(photosUrl(ctx.intentId)).then((x) => {
+        now = x.photos;
+        slot.replaceChildren(x.blocked ? el("span", { class: "help", text: x.blocked })
+          : photoField(ctx.intentId, now, (l) => { now = l; if (l.length && esc) esc.clear(); }));
+      }).catch(() => slot.replaceChildren(el("span", { class: "help", text: "Resim ekleme şu an açılamadı; geçip sonra ekleyebilirsin." })));
+      return { nodes: [slot, ...(esc ? esc.nodes : [])],
+        answer: () => (now.length ? { value: now.slice(0, c.max_files || 4), state: "answered" } : esc?.answer()) };
     },
 
     text(c, pre) {
@@ -442,9 +449,89 @@
     }).filter((x) => x.name || x.phone) };
   };
 
+  /* ---------- Resimler (086, 093) ----------
+     Tarayıcı küçültür ve JPEG'e çevirir: fotoğrafın konum, cihaz ve tarih bilgisi telefondan hiç çıkmaz; sunucu da ayrıca atar. */
+  const picUrl = (id) => `/gorsel/${encodeURIComponent(id)}.jpg`;
+  const photosUrl = (intentId) => `/v1/jobs/${encodeURIComponent(intentId)}/photos`;
+  const PHOTO_SIDE = 1600, MAX_PHOTOS = 8, JPEG_MAX = 380 * 1024;
+
+  /* frames(genişlik, yükseklik): denenecek çerçeveler [{ w, h, k }]; tuval w × h, resim k oranında ortalanır. */
+  async function toJpeg(file, frames) {
+    let img;
+    try { img = await createImageBitmap(file); } catch (_) { throw new Error("Bu görsel açılamadı. JPEG, PNG ya da WebP bir görsel seç."); }
+    try {
+      for (const { w, h, k } of frames(img.width, img.height)) {
+        const cv = el("canvas", { width: w, height: h }), g = cv.getContext("2d");
+        g.fillStyle = "#fff"; g.fillRect(0, 0, w, h);
+        g.imageSmoothingQuality = "high";
+        g.drawImage(img, (w - img.width * k) / 2, (h - img.height * k) / 2, img.width * k, img.height * k);
+        for (const q of [0.85, 0.7, 0.5]) {
+          const b = await new Promise((r) => cv.toBlob(r, "image/jpeg", q));
+          if (b && b.size <= JPEG_MAX) return b;
+        }
+      }
+    } finally { if (img.close) img.close(); }
+    throw new Error("Görsel çok ayrıntılı, küçültülemedi. Başka bir görsel dene.");
+  }
+  /* İlan resmi kırpılmaz: uzun kenarı sınıra iner; dosya yine büyük kalırsa daha küçüğü denenir. */
+  const photoFrames = (w, h) => [PHOTO_SIDE, 1200, 900].map((side) => {
+    const k = Math.min(1, side / Math.max(w, h));
+    return { w: Math.max(32, Math.round(w * k)), h: Math.max(32, Math.round(h * k)), k };
+  });
+
+  async function photosCall(method, intentId, body, type) {
+    const r = await fetch(photosUrl(intentId), { method, credentials: "same-origin", headers: { "Content-Type": type, Accept: "application/json" }, body });
+    const x = await r.json().catch(() => null);
+    if (!r.ok) throw new Error(x && typeof x.detail === "string" ? x.detail : r.status === 429 ? "Çok hızlı yüklüyorsun; bir dakika sonra yeniden dene." : "Resim kaydedilemedi, yeniden dene.");
+    return x.photos;
+  }
+
+  /* İşin resimleri: ekle, kaldır, kapak yap. Her değişiklik hemen kaydedilir; onChange(kimlikler). */
+  function photoField(intentId, now, onChange) {
+    let list = [...(now || [])], busy = "";
+    const file = el("input", { type: "file", accept: "image/*", multiple: true, hidden: true, "aria-label": "Resim seç" });
+    const box = el("div", { class: "photos" });
+    const msg = el("div", { "aria-live": "polite" });
+    const paint = () => {
+      const item = (id, n) => el("li", {}, [
+        el("img", { src: picUrl(id), alt: `${n + 1}. resim` }),
+        n ? el("button", { type: "button", class: "chip small", disabled: !!busy, text: "Kapak yap", "aria-label": `${n + 1}. resmi kapak yap`,
+          onclick: () => save([id, ...list.filter((x) => x !== id)]) }) : el("span", { class: "tag shared", text: "Kapak" }),
+        el("button", { type: "button", class: "chip esc small", disabled: !!busy, text: "Kaldır", "aria-label": `${n + 1}. resmi kaldır`,
+          onclick: () => save(list.filter((x) => x !== id)) }),
+      ]);
+      box.replaceChildren(...[
+        list.length ? el("ul", { class: "photo-list" }, list.map(item)) : null,
+        list.length < MAX_PHOTOS ? el("button", { type: "button", class: "btn", disabled: !!busy, text: busy || (list.length ? "Resim ekle" : "+ Resim ekle"), onclick: () => file.click() }) : null,
+        el("span", { class: "muted small", text: `${list.length} / ${MAX_PHOTOS} resim. Yayınlanınca herkes görür. Yüz, plaka, belge ya da kapı numarası görünmesin; konum bilgisini biz sileriz.` }),
+        file, msg].filter(Boolean));
+    };
+    const set = (l) => { list = l; onChange && onChange(l); };
+    const run = async (text, work) => {
+      msg.replaceChildren(); busy = text; paint();
+      try { await work(); } catch (e) { msg.replaceChildren(el("div", { class: "bubble err", text: e.message })); }
+      busy = ""; paint();
+    };
+    const save = (ids) => run("Kaydediliyor…", async () => set(await photosCall("PUT", intentId, JSON.stringify({ ids }), "application/json")));
+    file.addEventListener("change", () => {
+      const all = [...file.files], files = all.slice(0, MAX_PHOTOS - list.length);
+      file.value = "";
+      if (!files.length) return;
+      run("Yükleniyor…", async () => {
+        for (const [n, f] of files.entries()) {
+          busy = files.length > 1 ? `Yükleniyor ${n + 1} / ${files.length}…` : "Yükleniyor…"; paint();
+          set(await photosCall("POST", intentId, await toJpeg(f, photoFrames), "image/jpeg"));
+        }
+        if (all.length > files.length) throw new Error(`En çok ${MAX_PHOTOS} resim eklenir; ilk ${files.length} tanesi eklendi.`);
+      });
+    });
+    paint();
+    return box;
+  }
+
   /* card: CardEnvelope; ctx: { onAction(card, action, answers, contacts) -> Promise, escapes: bool } */
   function render(card, ctx) {
-    ctx = Object.assign({ escapes: card.audience !== "provider" }, ctx);
+    ctx = Object.assign({ escapes: card.audience !== "provider", intentId: card.audience !== "provider" ? card.intent_id : null }, ctx);
     const root = el("form", { class: "card", novalidate: true });
     root.append(el("h3", { text: card.title }));
     if (card.subtitle) root.append(el("p", { class: "sub", text: card.subtitle }));
@@ -512,5 +599,5 @@
     return root;
   }
 
-  window.N3Cards = { render, el, chips, placeFields, getJSON, CITIES };
+  window.N3Cards = { render, el, chips, placeFields, getJSON, CITIES, picUrl, toJpeg, photoField };
 })();

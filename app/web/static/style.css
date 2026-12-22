@@ -485,6 +485,21 @@ body.on-visit .view.job[data-listing] { padding-top: 16px; }
 .tabela-adam { position: absolute; right: 14px; top: -28.4px; width: 60px; height: 37.9px; }
 .sahne { display: block; width: 100%; max-width: 364px; height: auto; margin-bottom: -4px; }
 .ssr .sahne { margin-bottom: 8px; }
+/* İlan ve talep resimleri (093) */
+.fotolar { display: flex; flex-direction: column; gap: 8px; margin-bottom: 4px; }
+.foto { display: block; border-radius: 14px; overflow: hidden; background: var(--soft); }
+.foto img { display: block; width: 100%; aspect-ratio: 4 / 3; max-height: 400px; object-fit: contain; }
+.foto-serit { display: flex; gap: 6px; overflow-x: auto; padding: 2px; }
+.foto-serit button { flex: 0 0 auto; padding: 0; border: 0; border-radius: 8px; overflow: hidden; background: none; cursor: pointer; }
+.foto-serit button[aria-current=true] { box-shadow: 0 0 0 2px var(--ink); }
+.foto-serit img { display: block; width: 64px; height: 48px; object-fit: cover; }
+.ssr .ilan-foto { display: block; width: 100%; max-width: 560px; height: auto; border-radius: 14px; margin-bottom: 10px; }
+.photos { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.photo-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 10px; width: 100%; margin: 0; padding: 0; list-style: none; }
+.photo-list li { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; min-width: 0; }
+.photo-list img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); }
+.photo-list .tag { margin-left: 0; }
+.sugg-foto { width: 100%; max-width: 220px; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 10px; margin-bottom: 4px; }
 .of-photo { width: 84px; height: 63px; object-fit: cover; border-radius: 10px; }
 .summary.offerings li.has-photo { align-items: center; justify-content: flex-start; }
 .summary.offerings li.has-photo > .v { margin-left: auto; }

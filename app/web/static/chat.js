@@ -4,7 +4,7 @@
  * (bekleyen kart, bağlantılar veya teklifler). Kart içeriği her zaman metin olarak basılır. */
 (function () {
   "use strict";
-  const { render, el, chips, placeFields } = window.N3Cards;
+  const { render, el, chips, placeFields, picUrl, toJpeg, photoField } = window.N3Cards;
   const NOTICE_VERSION = "v3";
   const KEY_NOTICE = "n3_notice";
   const POLL_MS = 45000;
@@ -3743,6 +3743,17 @@
       el("div", { class: "jc-head" }, [el("h1", { class: "jc-title", text: b.text }),
         b.subtitle ? el("span", { class: "jc-status", text: b.subtitle }) : null].filter(Boolean)),
       b.meta ? el("span", { class: b.meta.startsWith("✓ ") ? "tag shared seal" : "muted small", text: b.meta }) : null].filter(Boolean))),
+    photos: (b) => {
+      const link = el("a", { class: "foto", target: "_blank", rel: "noopener" }, [el("img", { alt: b.alt })]);
+      const strip = b.items.length > 1 ? el("div", { class: "foto-serit" }, b.items.map((id, n) => el("button", { type: "button",
+        "aria-label": `${n + 1}. resmi göster`, onclick: () => show(n) }, [el("img", { src: picUrl(id), alt: "", loading: "lazy" })]))) : null;
+      const show = (n) => {
+        link.href = link.firstChild.src = picUrl(b.items[n]);
+        if (strip) [...strip.children].forEach((x, i) => x.setAttribute("aria-current", String(i === n)));
+      };
+      show(0);
+      return el("div", { class: "fotolar" }, [link, strip].filter(Boolean));
+    },
     rating: (b) => el("p", { class: "small stars-t", text: `★ ${String(b.avg).replace(".", ",")} · ${b.count} doğrulanmış yorum` }),
     text: (b) => el("p", { text: b.text }),
     calls: (b, c) => {
@@ -3922,11 +3933,12 @@
     const shown = new Set((pages || []).map((p) => p.listing_id));
     const rows = (list || []).filter((x) => !shown.has(x.listing_id)).map((x) => {
       const box = el("div", { class: "sugg" }, [
+        x.photo ? el("img", { class: "sugg-foto", src: picUrl(x.photo), alt: "", loading: "lazy" }) : null,
         el("span", { class: "rhead" }, [el("b", { text: x.title }),
           el("span", { class: "tag" + (x.match ? " shared" : ""), text: x.side === "supply" ? "Sunuyor" : "Arıyor" })]),
         el("span", { class: "muted small", text: [x.role_label, x.age_days ? x.age_days + " gün önce" : "bugün"].filter(Boolean).join(" · ") }),
         fieldList(x.fields),
-      ]);
+      ].filter(Boolean));
       if (x.booking || x.business) box.append(el("div", { class: "actions" }, [el("a", { class: "btn primary",
         href: `/is/${x.listing_id}?talep=${intentId}`, text: x.booking ? "Randevu al" : "Sayfasını aç" })]));
       else if (x.interested) box.append(el("span", { class: "muted small", text: "İlgilendiğini bildirdin." }));
@@ -4092,7 +4104,9 @@
         el("span", { class: "tag", text: pv.side === "supply" ? "Sunuyor" : "Arıyor" })]),
       el("span", { class: "muted small", text: pv.role_label }),
       fieldList(pv.fields),
-    ]);
+      el("b", { class: "small", text: "Resimler" }),
+      photoField(d.intent_id, pv.photos, (l) => { pv.photos = l; }),
+    ].filter(Boolean));
     // Ücretli adım (işlem sözlüğü): tutar çekirdekten gelir, onayda yalnız "hâlâ aynı mı" denetimi için geri gider
     const fee = v.fee || null, due = !!fee && fee.state === "due";
     const post = async (body, btn) => {
@@ -6152,7 +6166,8 @@
       : !f || f.state !== "due" ? "Şu an ücret gerekmiyor. İşine dönüp devam edebilirsin."
       : f.enough ? "Kredin bu ücrete yetiyor. İşine dönüp kredinle ödeyebilirsin." : !f.topup_open ? "Ödeme şu an kapalı." : null;
     if (plain) { $("panel").replaceChildren(head(f ? f.short : "Ücret"), el("div", { class: "card" }, [say(plain, "sys"), home("İşime dön")])); return; }
-    const shown = el("div", { class: "sugg preview" }, [el("span", { class: "rhead" }, [el("b", { text: pv.title })]),
+    const shown = el("div", { class: "sugg preview" }, [(pv.photos || []).length ? el("img", { class: "sugg-foto", src: picUrl(pv.photos[0]), alt: "" }) : null,
+      el("span", { class: "rhead" }, [el("b", { text: pv.title })]),
       el("span", { class: "muted small", text: pv.role_label }), fieldList(pv.fields)].filter(Boolean));
     const ok = v.terms_needed ? el("input", { type: "checkbox" }) : null;
     $("panel").replaceChildren(head(f.label), payDetails({
@@ -6990,24 +7005,11 @@
 
   /* Sayfa görselleri (086): tarayıcı kırpar, küçültür ve JPEG'e çevirir; fotoğrafın konum ve cihaz bilgisi dosyayla gitmez. */
   const PIC_SIZE = { logo: [320, 320], cover: [1200, 480], item: [800, 600] };
-  const picUrl = (id) => `/gorsel/${encodeURIComponent(id)}.jpg`;
-  async function picBlob(file, kind) {
-    let img;
-    try { img = await createImageBitmap(file); } catch (_) { throw new Error("Bu görsel açılamadı. JPEG, PNG ya da WebP bir görsel seç."); }
+  // Logo bütünüyle sığar (kenarı beyaz kalır); kapak ve kalem görseli çerçeveyi doldurur, taşan kenar kırpılır
+  const picBlob = (file, kind) => toJpeg(file, (iw, ih) => {
     const [w, h] = PIC_SIZE[kind];
-    // Logo bütünüyle sığar (kenarı beyaz kalır); kapak ve kalem görseli çerçeveyi doldurur, taşan kenar kırpılır
-    const k = (kind === "logo" ? Math.min : Math.max)(w / img.width, h / img.height);
-    const cv = el("canvas", { width: w, height: h }), g = cv.getContext("2d");
-    g.fillStyle = "#fff"; g.fillRect(0, 0, w, h);
-    g.imageSmoothingQuality = "high";
-    g.drawImage(img, (w - img.width * k) / 2, (h - img.height * k) / 2, img.width * k, img.height * k);
-    if (img.close) img.close();
-    for (const q of [0.85, 0.7, 0.5]) {
-      const b = await new Promise((r) => cv.toBlob(r, "image/jpeg", q));
-      if (b && b.size <= 380 * 1024) return b;
-    }
-    throw new Error("Görsel çok ayrıntılı, küçültülemedi. Başka bir görsel dene.");
-  }
+    return [{ w, h, k: (kind === "logo" ? Math.min : Math.max)(w / iw, h / ih) }];
+  });
   function picField(intentId, kind, label, now, set) {
     let id = now || null;
     const file = el("input", { type: "file", accept: "image/*", hidden: true, "aria-label": label });
