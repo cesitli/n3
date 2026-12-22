@@ -17,7 +17,7 @@ pytestmark = pytest.mark.skipif(not ADMIN, reason="N3_TEST_ADMIN_URL tanimli deg
 
 
 class Artist:
-    """Sahneyi cizen ve resme bakan model; `sees` sirayla her bakista ne dedigi (evet / hayir / hata)."""
+    """Sahneyi cizen ve resme bakan model; `sees` sirayla her bakista ne dedigi (net / evet / hayir / hata)."""
     name, tier = "artist", 3
 
     def __init__(self, *sees):
@@ -37,7 +37,7 @@ class Artist:
                 raise LLMError("yok")
             assert "Otomobil" in user
             out = {"gordugum": "araba", "kusur": "yok", "alet": True, "nesne": True, "uygunsuz": False,
-                   "puan": 4 if what == "evet" else 3}
+                   "puan": {"net": 5, "evet": 4}.get(what, 3)}
         return LLMResult(text=json.dumps(out), provider="artist", model="artist")
 
 
@@ -76,7 +76,7 @@ async def test_made_once_and_shared_by_the_type(client):  # noqa: F811
     h = await _head(client, lid)
     assert h["sign"] and "scene" not in h                          # hazir olana kadar duz tabela
     assert await worker.run() == {} and _rows() == [("pending", 0)]    # model kapali: dokunulmaz
-    llm.set_provider(a := Artist("evet", "evet"))
+    llm.set_provider(a := Artist("net", "evet"))
     assert await worker.run() == {"ready": 1} and len(a.asked) == 4
     said = str(a.asked)
     assert "Otomobil" in said and "Arabam" not in said               # ilanin metni gitmez
@@ -101,19 +101,19 @@ async def test_made_once_and_shared_by_the_type(client):  # noqa: F811
 
 async def test_unrecognised_scene_is_drawn_again_later(client):  # noqa: F811
     lid = await _publish(client)
-    llm.set_provider(a := Artist("evet", "hayir", "hayir"))      # tek iyi bakis yetmez
-    assert await worker.run() == {"pending": 1} and len(a.asked) == 7
-    assert "Önceki denemen denetimden geçmedi" in a.asked[4][1]
+    llm.set_provider(a := Artist("evet", "hayir", "hayir", "hayir"))      # tek iyi bakis yetmez
+    assert await worker.run() == {"pending": 1} and len(a.asked) == 10
+    assert "Önceki denemen yeterince net değildi" in a.asked[4][1]
     assert "scene" not in await _head(client, lid) and await worker.run() == {}   # yarim saat bekler
 
     def later():
         with psycopg.connect(ADMIN, autocommit=True) as c:
             c.execute("UPDATE core.scenes SET locked_at = now() - interval '31 minutes'")
     later()
-    llm.set_provider(Artist("hayir", "hayir"))
+    llm.set_provider(Artist("hayir", "hayir", "hayir"))
     assert await worker.run() == {"pending": 1}
     later()
-    llm.set_provider(Artist("hayir", "hayir"))
+    llm.set_provider(Artist("hayir", "hayir", "hayir"))
     assert await worker.run() == {"failed": 1} and _rows() == [("failed", 3)]     # ucuncude kapanir
     later()
     assert await worker.run() == {} and "scene" not in await _head(client, lid)
@@ -123,7 +123,7 @@ async def test_model_error_waits_and_daily_cap_stops(client, monkeypatch):  # no
     from app.config import get_settings
 
     await _publish(client)
-    llm.set_provider(Artist("hata", "evet", "evet"))
+    llm.set_provider(Artist("hata", "net", "net"))
     assert await worker.run() == {"pending": 1} and _rows() == [("pending", 1)]
     assert await worker.run() == {}                                  # yarim saat beklemeden yeniden denenmez
     with psycopg.connect(ADMIN, autocommit=True) as c:
@@ -132,6 +132,18 @@ async def test_model_error_waits_and_daily_cap_stops(client, monkeypatch):  # no
     assert await worker.run() == {}                                  # tavan doldu
     monkeypatch.setattr(get_settings(), "scene_daily_max", 40)
     assert await worker.run() == {"ready": 1}
+
+
+async def test_best_of_three_is_kept(client):  # noqa: F811
+    await _publish(client)
+    llm.set_provider(a := Artist("evet", "evet", "hayir", "net", "evet"))     # 8, gecmedi, 9
+    assert await worker.run() == {"ready": 1} and not a.sees
+
+
+async def test_error_after_a_good_picture_keeps_it(client):  # noqa: F811
+    await _publish(client)
+    llm.set_provider(a := Artist("evet", "evet", "hata"))
+    assert await worker.run() == {"ready": 1} and not a.sees
 
 
 async def test_app_role_cannot_touch_the_table(client):  # noqa: F811

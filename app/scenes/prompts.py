@@ -46,5 +46,5 @@ Yalnız JSON döndür:
 
 
 def retry(seen: str, flaw: str) -> str:
-    return (f'\nÖnceki denemen denetimden geçmedi. Bakan kişi şunu gördü: "{seen}". Kusur: "{flaw}". '
+    return (f'\nÖnceki denemen yeterince net değildi. Bakan kişi şunu gördü: "{seen}". Kusur: "{flaw}". '
             "Farklı ve daha tanınır bir sahne kur.")
