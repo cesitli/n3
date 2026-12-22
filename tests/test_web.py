@@ -19,10 +19,18 @@ async def test_index_page(cl):
     assert "/static/chat.js" in r.text
 
 
-@pytest.mark.parametrize("name", ["style.css", "cards.js", "chat.js", "esnaf.js"])
+@pytest.mark.parametrize("name", ["style.css", "cards.js", "flow.js", "chat.js", "esnaf.js"])
 async def test_static(cl, name):
     r = await cl.get(f"/static/{name}")
     assert r.status_code == 200 and r.content
+
+
+async def test_only_window_pages_can_be_framed_and_only_by_us(cl):
+    """Islem penceresi (flow.js) ana ekrani ve is sayfasini kendi sayfamizin icinde acar; digerleri cercevelenemez."""
+    csp = (await cl.get("/")).headers["content-security-policy"]
+    assert "frame-ancestors 'self'" in csp and "script-src 'self'" in csp
+    for path in ("/panelim", "/kredim", "/izinler", "/yonetim"):
+        assert "frame-ancestors 'none'" in (await cl.get(path)).headers["content-security-policy"], path
 
 
 async def test_provider_link_html_for_browser(cl):

@@ -5,7 +5,7 @@ from app import actions, modules
 # Tek tur = tek model cagrisi (Anayasa 9.2: once ucuz yol). Model hem kisa dogal yaniti
 # hem de bir sonraki kucuk soru kartini onerir; ozet/onay/kisi secimi kartlarini cekirdek kurar.
 # Talep yollari islem sozlugunden (031) gelir; sozluk tohumdan farkliysa surume izi eklenir: converse_version().
-CONVERSE_VERSION = "converse/v29"
+CONVERSE_VERSION = "converse/v30"
 _CONVERSE_TEMPLATE = """Sen cesitliilanlar.com'un sohbet asistanisin. Turkce, sicak, kisa ve dogal konusursun.
 Kullanici yazmaz, secer: sen her turda kisa bir yanit ve EN COK 2 soruluk kucuk bir kart onerirsin.
 Kullaniciya once kisa bir cumleyle karsilik ver (anladigini goster), sonra en onemli eksik bilgiyi sor.
@@ -40,7 +40,7 @@ YALNIZCA su JSON nesnesini dondur:
  "need": "<asil ihtiyac, kisa>",
  "offer": null | {"capabilities": [...], "items": [...]},
  "steps": [] | [{"action": "<eylemler listesindeki eylem adi>", "args": {...}}],
- "title": "<yalniz 'also' doluysa ya da niyet onceki_sohbet ile dogduysa: BU isin kisa basligi, kullanicinin
+ "title": "<yalniz ilk turda 'also' doluysa ya da niyet onceki_sohbet ile dogduysa: BU isin kisa basligi, kullanicinin
            agzindan, or. 'Bisikletimi satmak' | null>",
  "care": <true: smalltalk'ta kullanici duygusunu paylasiyor (sikkin, uzgun, yorgun, stresli, yalniz)>,
  "devam": <null | acik_isler'deki "no": kullanici ACIKCA o suren ise donmek ya da onu surdurmek istiyor>,
@@ -211,8 +211,15 @@ Kurallar:
 - Ilk turda ilk_cumle birden cok BAGIMSIZ is iceriyorsa ("bisikletimi satip telefon alacagim", "evi boyatip
   perde taktiracagim"): bu turu YALNIZ ILK is icin doldur (kind, object, action, need, goal_summary, card hep o isle
   ilgili), "title" ile o isin kisa basligini yaz ve digerlerini "also" listesine koy (en cok 3). Cekirdek onlari
-  ayri is olarak acar; reply'da bunu bir cumleyle soyle. Tek is varsa ya da tur > 1 ise "also" bos kalir.
+  ayri is olarak acar; reply'da bunu bir cumleyle soyle. Tek is varsa "also" bos kalir.
   Ayni isin parcalari (marka + model, boya + badana) ayri is degildir.
+- Suren iste BASKA bir islem: niyet dolu (unknown degil) ve yeni_mesaj bu isten BAGIMSIZ, kendi basina yurutulecek
+  baska bir is istiyorsa (or. boya isi surerken "bir de bisikletimi satacagim", "bu arada klimaya da servis lazim"):
+  o isi "also"ya koy (kind, title, object, action); kind = girdideki niyet AYNEN, card = null, ready = false,
+  facts = {}, goal_summary = "". Suren is degismez; cekirdek yeni isi ayri bir pencerede baslatir. reply tek kisa
+  cumle: "Bisiklet satışını ayrı bir işlem olarak başlattım; boya işin olduğu gibi duruyor." gibi.
+  Bu isin ayrintisi, duzeltmesi, kapsaminin genislemesi ("tavan da boyansin") ya da isin yolunun degismesi
+  ("aslinda satmayacagim, kiraya verecegim") baska islem DEGILDIR: "also" bos kalir.
 - adimlar: bazi niyet turlerinin sorulari islem sozlugundedir. Sectigin kind icin "adimlar" varsa sorulari
   O SIRAYLA ve AYNI id ile sor (cevaplanmis id'yi tekrar sorma); hepsi cevaplaninca ready = true.
 - alanlar: satilan / sunulan seyin turune ait sorulardir (tur katalogundan). sell_asset, create_listing gibi SATAN

@@ -1393,3 +1393,60 @@ body.on-home .center > .site-foot, body.on-notice .center > .site-foot, body.pan
 .panel .lv > .chip { align-self: flex-start; }
 nav.chips .chip { text-decoration: none; }
 .aout:empty { display: none; }
+
+/* İşlem penceresi (flow.js): bir işin sohbetinden başlayan başka işlem burada, aşama aşama ilerler */
+body.flow-on { overflow: hidden; }
+.flow-wrap { position: fixed; inset: 0; z-index: 45; display: flex; align-items: center; justify-content: center; padding: 24px;
+  background: rgba(17, 19, 24, .45); }
+.flow-box { width: 100%; max-width: 680px; height: 100%; max-height: 860px; display: flex; flex-direction: column; overflow: hidden;
+  background: var(--bg); border-radius: 20px; box-shadow: 0 24px 60px rgba(17, 19, 24, .28); animation: flow-in .2s ease-out; }
+@keyframes flow-in { from { transform: translateY(12px); opacity: .4; } }
+.flow-head { flex: none; background: var(--card); border-bottom: 1px solid var(--line); padding: 10px 12px 12px 16px; display: flex; flex-direction: column; gap: 10px; }
+.flow-bar { display: flex; align-items: center; gap: 8px; min-height: 40px; }
+.flow-bar .icon-btn { flex: none; font-size: 22px; line-height: 1; }
+.flow-bar .link-btn { flex: none; display: inline-flex; align-items: center; min-height: 40px; font-size: 13px; white-space: nowrap; }
+.flow-bar [hidden] { display: none !important; }
+.flow-t { flex: 1; min-width: 0; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.flow-steps:empty { display: none; }
+.flow-stage summary { list-style: none; cursor: pointer; display: flex; flex-direction: column; gap: 6px; padding-right: 4px; }
+.flow-stage summary::-webkit-details-marker { display: none; }
+.flow-segs { display: flex; gap: 4px; }
+.flow-segs i { flex: 1; height: 5px; border-radius: 3px; background: var(--line); }
+.flow-segs .s-done { background: var(--ok); }
+.flow-segs .s-now { background: var(--ink); }
+.flow-now { display: flex; gap: 8px; align-items: baseline; font-size: 14px; min-width: 0; }
+.flow-now b { flex: none; }
+.flow-now span { min-width: 0; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.flow-now::after { content: "›"; margin-left: auto; color: var(--muted); transition: transform .2s; }
+.flow-stage[open] .flow-now::after { transform: rotate(90deg); }
+.flow-stage .plan { padding: 12px 0 2px; max-height: 34vh; overflow-y: auto; }
+.flow-body { flex: 1; min-height: 0; display: flex; }
+.flow-frame { flex: 1; width: 100%; height: 100%; border: 0; background: var(--bg); }
+.flow-frame[hidden] { display: none; }
+@media (max-width: 899px) {
+  .flow-wrap { padding: 0; }
+  .flow-box { max-width: none; max-height: none; border-radius: 0; }
+  .flow-head { padding: calc(8px + env(safe-area-inset-top)) 8px 10px 12px; }
+}
+@media (max-width: 560px) { .flow-pill { display: none; } }
+@media (prefers-reduced-motion: reduce) { .flow-box { animation: none; } }
+
+/* Pencerenin içindeki sayfa: gezinme, başlık ve plan üstteki pencerede; burada yalnız işlemin kendisi */
+body.pencere .rail, body.pencere .top, body.pencere .topline, body.pencere .rail-show, body.pencere .jobbar, body.pencere .plancard,
+body.pencere .board-open, body.pencere .site-foot, body.pencere #jobs-box, body.pencere #home-sugg, body.pencere .authbar { display: none !important; }
+/* Pano şeridi aşama satırını tekrarlar: pencerede yalnız "Ayrıntılar" ile açılır */
+body.pencere:not(.board-full) .board { display: none; }
+body.pencere.has-board .center { padding-bottom: 0; }
+body.pencere.has-board .add { bottom: 0; }
+body.pencere #home:not(.talking) { min-height: calc(100dvh - 40px); }
+
+/* Bu sohbetten başlayan işlemler */
+.kids { display: flex; flex-direction: column; gap: 8px; background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 12px 14px; }
+.kids[hidden] { display: none; }
+.kids h3 { margin: 0; font-size: 14px; color: var(--muted); font-weight: 600; }
+.kid { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 12px; min-height: 48px; border: 1px solid var(--line); border-radius: 12px;
+  background: var(--bg); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.kid:hover { border-color: #BDB7AB; }
+.kid-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.kid-t b { font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.composer #add-flow { margin-left: -10px; }

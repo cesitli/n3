@@ -230,6 +230,8 @@ class ChatResult:
     resume: dict | None = None  # benzer yarim is var: {"intent_id", "title"}; yeni is acilmadi (kullanici secer)
     closed: bool = False        # kullanici vazgecti, henuz bos olan is kapatildi (sayfa ana ekrana doner)
     ask_close: bool = False     # kullanici vazgecti ama iste ilerleme var: kapatmayi kullanici onaylar
+    # Suren isin sohbetinden baslayan baska islemler: [{"intent_id", "title"}]; suren is oldugu gibi kalir
+    spawned: list[dict] = field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
@@ -257,6 +259,8 @@ async def _converse(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | Non
                 raise CardInvalid(bar[out.kind])
             if out.kind in (OFFER_BOOKING, MANAGE):
                 out.card, out.ready = None, False  # kart yok: kurulum formunu cekirdek gosterir
+            elif out.also and ctx.get("yeni_mesaj") and not _undecided(ctx.get("niyet")) and out.kind == ctx["niyet"]:
+                out.card, out.ready = None, False  # suren isten baska bir islem basliyor: bu isin karti yerinde kalir
             elif out.kind not in CHAT_ONLY:
                 if out.card is not None and (not out.ready or need_card):
                     draft = parse_model_draft(out.card)
@@ -461,6 +465,31 @@ async def _split_off(conn: AsyncConnection, owner_id: UUID, intent: dict, turn: 
         (owner_id, intent["id"], Jsonb({"created": len(titles), "from": "converse"})))
     return ("“" + "”, “".join(titles) + "” için ayrı " + ("bir iş" if len(titles) == 1 else "işler")
             + " açtım; sol listede.")
+
+
+async def _spawn(conn: AsyncConnection, owner_id: UUID, intent: dict, turn: Turn, text: str) -> list[dict]:
+    """Suren isin sohbetinde baska, bagimsiz bir islem istendi: ayri is olarak acilir (model onerir, cekirdek acar).
+    Suren is degismez; yeni isin asamalari arayuzde acilir pencerede ilerler. Ayni is zaten aciksa kopyasi acilmaz."""
+    from app.agent.jobs import attach, similar_open
+
+    out: list[dict] = []
+    extra = [a for a in turn.out.also if a.kind in routes()][:3]
+    for a in extra:
+        sim = await similar_open(conn, owner_id, a.title)
+        if sim is not None:
+            if sim["intent_id"] != str(intent["id"]):
+                out.append({"intent_id": sim["intent_id"], "title": sim["title"], "existing": True})
+            continue
+        iid = await create_intent(conn, owner_id, intent.get("role_edge_id"), kind=a.kind, title=a.title,
+                                  text=redact(a.title), when=None, sensitive=False,
+                                  matrix={"object": a.object, "action": a.action, "need": a.need})
+        if len(extra) == 1:   # mesajin tamami bu isi anlatiyor: soylenenler modele gider, yeniden sorulmaz
+            await conn.execute(
+                "UPDATE core.intents SET constraints = constraints || %s WHERE id = %s AND owner_id = %s",
+                (Jsonb({"title": a.title, "first_message": text}), iid, owner_id))
+        await attach(conn, owner_id, iid, intent["id"])
+        out.append({"intent_id": str(iid), "title": a.title})
+    return out
 
 
 async def _to_page(conn: AsyncConnection, owner_id: UUID, intent: dict, c: dict, turn: Turn | None,
@@ -910,6 +939,14 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
                 return ChatResult(intent_id=None, card=None, reply=turn.out.reply,
                                   suggestions=turn.out.suggestions, closed=True)
             return ChatResult(intent_id=intent["id"], card=None, reply=turn.out.reply, ask_close=True)
+        if turn is not None and turn.out.also and not sensitive and not _undecided(intent["kind"]) \
+                and (kids := await _spawn(conn, owner_id, intent, turn, text)):
+            # Baska bir islem istendi: o ayri is olarak basladi; bu isin yolu, cevaplari ve bekleyen karti degismez
+            await conn.execute(
+                """INSERT INTO core.events (owner_id, intent_id, actor_kind, channel, direction, kind, payload)
+                   VALUES (%s,%s,'agent','chat','outbound','chat_reply',%s)""",
+                (owner_id, intent["id"], Jsonb({"text": turn.out.reply})))
+            return ChatResult(intent_id=intent["id"], card=None, reply=turn.out.reply, spawned=kids)
         if turn is None or turn.out.kind not in CHAT_ONLY:
             return await advance(conn, owner_id, role_edge_id, intent, turn, said=text)
         # konu disi sohbet: suren kart yerinde kalir

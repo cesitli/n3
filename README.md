@@ -135,6 +135,7 @@ Durum: şema PG18.7 + pgvector üzerinde 8/8 duman testi geçti. Dilim 1 API isk
 | `GET /v1/jobs` | Süren işler (vekil görünümü): başlık, durum cümlesi, ilerleme, bağlantı ve teklif sayıları; `done`: son 60 günde sonuçlananlar (sonucun sözlükteki adıyla, kaydı silinenler hariç); `viewer.verified`: misafir mi (arayüz giriş / kayıt düğmelerini her ekranda gösterir); `starts`: ana ekrandaki "Ne yapalım?" fiilleri (işlem sözlüğünden, sohbetten açılan talep yolları) ve örnek cümleler (`chat_hints.json`) |
 | `GET /v1/jobs/{id}` | İş kartı: bilinenler, çekirdeğin kurduğu plan adımları, bekleyen kart; `equation`: işin denklemi (rol, tür, işlem ve olası sonuçlar; adlar sözlüklerden gelir). Sonuçlanmış iş salt okunur döner: `closed: true`, `result` (sonucun sözlükteki adı, tarih), `equation.result`; kart ve plan yok. Sonuçsuz kapanan ya da kaydı silinen iş 404; `work`: sohbet silinince iş durur mu, `talk_erased`: sohbeti silinmiş mi |
 | `GET /v1/jobs?archived=true` | Arşiv: 48 saattir (`N3_DRAFT_TTL_HOURS`) dokunulmayan, özeti onaylanmamış taslaklar. Silinmez. |
+| `POST /v1/chat` · başka işlem | Süren işin sohbetinde (`intent_id`) başka bir iş istenirse ayrı iş açılır ve yanıtta `spawned: [{intent_id, title, existing?}]` döner; süren iş değişmez. `parent`: "Başka bir işlem başlat" ile açılan yeni işin nereden başladığı. `GET /v1/jobs/{id}` bağı `children` (başlık, durum, sonuç) ve `parent` olarak verir. Test: `tests/test_flows_db.py` |
 | `POST /v1/jobs/{id}/restore` | Arşivdeki taslağı süren işlere geri alır |
 | `POST /v1/me/memories/{id}` | Hafıza önerisine karar: `{"accept": true}` hatırla, `false` bir daha önerme |
 | `GET /v1/me/tools` | Sol kenardaki Araçlar: rolün sayfası ("Sayfam") ve verisi olan işletme araçları (müşteri defteri, stok, defter …), adres, tek satır durum ve bekleyen sayısıyla (`badge`). Panelle aynı kural; bozuk bir araç özeti listeyi düşürmez |
@@ -443,7 +444,8 @@ yazılır). Yeni adaptörün alabildiği şekiller `payments.CAPABILITIES`, ekra
 Kart bilgisi platforma hiç gelmez: kuruluşun formu `/kredim` ödeme adımının içinde çerçevede (iframe) açılır, bizim
 kart alanımız yoktur. `frame-src` izni yalnız `/kredim` sayfasındadır ve bütün https adreslerine açıktır, çünkü 3D
 Secure çerçeveyi kartın bankasına götürür. Dönüş adresi `/odeme-sonuc/<sipariş>` hiçbir şey yazmaz, üstteki adıma haber
-verir. Bu yanıta vekil sunucuda (nginx, CDN) `X-Frame-Options: DENY` eklemeyin.
+verir. Bu yanıta ve işlem penceresinin
+çerçevede açtığı ana ekran ile `/is/...` yanıtlarına vekil sunucuda (nginx, CDN) `X-Frame-Options: DENY` eklemeyin (`SAMEORIGIN` olur).
 - **Doğrudan havale (074)** kuruluş istemez: `/yonetim/ayarlar` › Ödeme ayarları'nda IBAN girilip onaylanınca açılır, kuruluşlar
   kapalıyken de çalışır ve açıkken PayTR'nin EFT'sinin yerine geçer. Ödeme karekodunu platform üretmez (TR Karekod Yönetmeliği md. 5:
   yalnız ödeme hizmeti sağlayıcıları); bankanın bu IBAN için verdiği karekodun görseli yüklenir, tutarı ve kodu müşteri yazar.

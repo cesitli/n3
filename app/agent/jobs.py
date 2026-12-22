@@ -446,6 +446,50 @@ async def list_jobs(conn: AsyncConnection, owner_id: UUID, limit: int = 10, *, a
     return [_summary_row(r) for r in await _mark_free(conn, await cur.fetchall())]
 
 
+async def attach(conn: AsyncConnection, owner_id: UUID, child: UUID, parent: UUID) -> bool:
+    """Bir sohbetten baslayan islem (ust is -> alt is). Bag yalniz bilgidir: iki is de kendi basina yasar, birinin
+    kapanmasi ya da silinmesi otekini etkilemez. Yalniz simdi acilan is baglanir (zaten suren bir ise donulduyse o
+    bu sohbetten baslamamistir); ust is kullanicinin kendi isi ve alt isten eski olmali (dongu olmaz)."""
+    cur = await conn.execute(
+        """UPDATE core.intents c SET parent_intent_id = p.id
+             FROM core.intents p
+            WHERE c.id = %s AND c.owner_id = %s AND c.parent_intent_id IS NULL
+              AND c.created_at > now() - interval '3 minutes'
+              AND p.id = %s AND p.owner_id = c.owner_id AND p.id < c.id
+           RETURNING c.id""", (child, owner_id, parent))
+    return await cur.fetchone() is not None
+
+
+async def family(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict:
+    """Bu sohbetten baslayan islemler (children: baslik, durum, asama) ve bu isi baslatan is (parent)."""
+    cur = await conn.execute(
+        f"""SELECT i.id, i.kind, i.phase, i.state, i.goal_summary, i.constraints, i.result, i.updated_at,
+                   {_ARCHIVED} AS archived, {_ROLE}, {_COUNTS}
+              FROM core.intents i
+             WHERE i.owner_id = %(me)s AND i.parent_intent_id = %(id)s
+               AND NOT coalesce((i.constraints ->> 'erased')::boolean, false)
+               AND (i.state <> ALL(%(closed)s) OR i.result ? 'outcome')
+             ORDER BY i.id LIMIT 20""",
+        {"me": owner_id, "id": intent_id, "closed": list(CLOSED), **_draft_params()})
+    kids = []
+    for r in await _mark_free(conn, await cur.fetchall()):
+        row, res = _summary_row(r), r["result"] or {}
+        over = r["state"] in CLOSED
+        kids.append({**{k: row[k] for k in ("intent_id", "title", "phase", "status", "progress", "quotes", "listed",
+                                            "supply", "planning", "undecided", "page_renew")},
+                     **({"closed": True, "status": res.get("label") or "Sonuçlandı", "progress": 100,
+                         "result": {"label": res.get("label") or "Sonuçlandı", "matched": bool(res.get("matched"))}}
+                        if over else {})})
+    cur = await conn.execute(
+        """SELECT p.id, p.goal_summary, p.constraints FROM core.intents i
+             JOIN core.intents p ON p.id = i.parent_intent_id AND p.owner_id = i.owner_id
+            WHERE i.id = %s AND i.owner_id = %s AND NOT coalesce((p.constraints ->> 'erased')::boolean, false)""",
+        (intent_id, owner_id))
+    p = await cur.fetchone()
+    return {"children": kids,
+            "parent": {"intent_id": str(p["id"]), "title": job_title(p["constraints"] or {}, p["goal_summary"])} if p else None}
+
+
 async def _mark_free(conn: AsyncConnection, rows: list[dict]) -> list[dict]:
     """Ucretli adimi olan islerde kalemin fiyati acik degilse adim planda "şu an ücretsiz" gorunur (072)."""
     from app import fees
@@ -534,7 +578,7 @@ async def closed_detail(conn: AsyncConnection, r: dict) -> dict:
             "updated_at": r["updated_at"].isoformat(), "plan": [], "card": None, "known": [],
             "result": {"outcome": res.get("outcome"), "label": label, "matched": bool(res.get("matched")),
                        "at": res.get("at") or r["updated_at"].isoformat()},
-            **_chat_state(cons, await has_work(conn, r["id"])), "equation": {**eq, "result": label}}
+            **_chat_state(cons, await has_work(conn, r["id"])), **await family(conn, r["owner_id"], r["id"]), "equation": {**eq, "result": label}}
 
 
 async def count_archived(conn: AsyncConnection, owner_id: UUID) -> int:
@@ -609,7 +653,7 @@ async def restore_job(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) ->
 async def job_detail(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, *, closed_ok: bool = False) -> dict:
     """closed_ok: sonuclanmis is salt okunur ozetiyle doner (is sayfasi); yoksa kapali is bulunmaz sayilir."""
     cur = await conn.execute(
-        f"""SELECT i.id, i.kind, i.phase, i.state, i.goal_summary, i.constraints, i.result, i.updated_at,
+        f"""SELECT i.id, i.owner_id, i.kind, i.phase, i.state, i.goal_summary, i.constraints, i.result, i.updated_at,
                    {_ARCHIVED} AS archived, {_ROLE}, {_COUNTS}
               FROM core.intents i
              WHERE i.id = %(id)s AND i.owner_id = %(me)s""",
@@ -660,5 +704,5 @@ async def job_detail(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, *, 
     known = _known(cons) if r["kind"] != "offer_booking" else []
     return {**_summary_row(r), "route": route, "known": known, "plan": steps, "progress": _progress(steps),
             "card": card, "card_stale": stale, "suggest_offer_booking": suggests_offer(r),
-            **_chat_state(cons, await has_work(conn, intent_id)),
+            **_chat_state(cons, await has_work(conn, intent_id)), **await family(conn, owner_id, intent_id),
             "equation": await equation(conn, r, route)}

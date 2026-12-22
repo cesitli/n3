@@ -202,6 +202,17 @@ Talep eden ile karşı taraf işin içinde yazışır (`db/migrations/038_rooms.
 | `POST .../block` | `POST /q/{token}/block` | Odayı kapat |
 | `POST .../nudge`, `POST .../summary` | `POST /q/{token}/step` | Haber ver, özet · adım onayı |
 
+## 3m. İşlem penceresi
+
+Bir işin sohbetinden başlayan başka işlem, sohbetten çıkmadan açılır pencerede ilerler (`app/web/static/flow.js`; Anayasa 1.7).
+
+1. Başlatma üç yolla olur: sohbete yazılan başka bir istek (model `also` doldurur, çekirdek işi açar, yanıtta `spawned`), yazma kutusundaki "+" ve Bağlam'daki "Başka bir işlem başlat" (`POST /v1/chat` + `parent`). Benzeri zaten açıksa kopyası açılmaz, o iş pencerede açılır.
+2. Pencerenin içi ayrı bir ekran değildir: aynı iş sayfasıdır (`/is/{id}?pencere=1`, yeni işlemde `/?pencere=1&ust={iş}`). Kartlar, onaylar, L2/L3 kapıları aynı kodla çalışır; yeni işlem türü pencere için ek iş istemez.
+3. Pencerenin başlığı çekirdeğin plan adımlarını gösterir ("Aşama 2/6 · Eksik bilgileri tamamlayalım"); adım ilerleyince kendiliğinden yenilenir, dokununca adımların tamamı açılır. İş kapanınca sonucu yazar.
+4. Açık pencere adreste durur (`?islem={id}`): yenilemede geri gelir, tarayıcının geri tuşu pencereyi kapatır. İçeride başlayan üçüncü işlem aynı pencerede öne gelir, geri düğmesi öncekine döner. Arka plana dokunmak kapatmaz.
+5. İki sayfa `postMessage` ile konuşur; yalnız aynı kaynaktan ve yalnız açık pencereden gelen ileti işlenir. Ana ekran ve `/is/...` `frame-ancestors 'self'` ile döner, diğer sayfalar `'none'`; ödeme ve panel pencerede açılmaz, tam sayfaya geçilir.
+6. İş sayfasında "Buradan başlayan işlemler" (`children`) kendi durumlarıyla listelenir; kapanan işlemin sonucu orada kalır.
+
 ## 4. İki yüzlü kart
 
 Her niyetin bir **talep eden** ve bir **sağlayıcı** yüzü olabilir.
