@@ -22,6 +22,7 @@ from app import (
     crm,
     directory,
     hrm,
+    images,
     orgs,
     ratelimit,
     seo,
@@ -1667,6 +1668,42 @@ async def booking_preview(intent_id: UUID, body: BookingPreviewIn, me: Me) -> di
             return await booking.preview(conn, me.owner_id, intent_id, setup)
     except FlowError as e:
         raise _flow_error(e) from e
+
+
+@router.post("/v1/jobs/{intent_id}/booking/image")
+async def booking_image(intent_id: UUID, request: Request, me: Me, kind: Literal[images.KINDS]) -> dict:  # type: ignore[valid-type]
+    """Sayfa gorseli yukler (086). Govde JPEG'in kendisidir; tarayici kirpip kucultur, cekirdek yapisini denetler ve ust
+    verisini atar. Kaydedilip yayina girene kadar yalniz sahibi gorur."""
+    await ratelimit.check("image", str(me.owner_id), get_settings().rate_image_per_min)
+    if request.headers.get("content-type", "").split(";")[0].strip().lower() != "image/jpeg":
+        raise HTTPException(415, images.BAD)
+    data = bytearray()
+    async for part in request.stream():   # boyu bildirilmemis govde de sinirda kesilir
+        data += part
+        if len(data) > images.MAX_BYTES:
+            raise HTTPException(413, "Görsel çok büyük.")
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await booking.add_image(conn, intent_id, kind, bytes(data))
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.get("/gorsel/{image_id}.jpg", include_in_schema=False)
+async def page_image(image_id: UUID, request: Request) -> Response:
+    """Sayfa gorseli: yayindaki sayfada kullanilani herkes, taslaktakini yalniz sahibi acar."""
+    head = {"X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'"}
+    async with anon_tx() as conn:
+        cur = await conn.execute("SELECT core.page_image(%s) AS body", (image_id,))
+        body = (await cur.fetchone())["body"]
+    if body is not None:   # bir saat: sayfa kaldirilinca gorsel de kisa surede kapanir
+        return Response(bytes(body), media_type="image/jpeg", headers={**head, "Cache-Control": "public, max-age=3600"})
+    if (viewer := await _viewer(request)) is not None:
+        async with owner_tx(viewer.owner_id) as conn:
+            cur = await conn.execute("SELECT body FROM core.page_images WHERE id = %s AND owner_id = %s", (image_id, viewer.owner_id))
+            if row := await cur.fetchone():
+                return Response(bytes(row["body"]), media_type="image/jpeg", headers={**head, "Cache-Control": "private, no-store"})
+    raise HTTPException(404, "Görsel bulunamadı.")
 
 
 class SeoSuggestIn(_In):
@@ -3371,10 +3408,12 @@ async def item_page(item_id: str, request: Request):
         what, tail = "İşletme sayfası", ". Bu sayfanın yayın süresi doldu."
     meta = {"title": item["title"], "url": item["url"],
             "description": " · ".join(x for x in (what, facts) if x) + tail}
+    if pic := next((v for k in ("cover", "logo") if (v := ((item.get("business") or {}).get("images") or {}).get(k))), None):
+        meta["image"] = seo.base() + images.path(pic)   # paylasim onizlemesi
     head = f'<meta name="n3-listing" content="{item["listing_id"]}">'
     robots = "noindex"
     if item.get("indexable") and item.get("business"):
-        meta = {"title": seo.title(item), "url": item["url"], "description": seo.description(item)}
+        meta |= {"title": seo.title(item), "description": seo.description(item)}
         head += f'\n<script type="application/ld+json">{seo.json_ld(item)}</script>'
         robots = "index, follow"
     body = render_ssr(item.get("screen") or {})

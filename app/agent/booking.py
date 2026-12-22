@@ -30,7 +30,7 @@ from psycopg import AsyncConnection, errors
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app import actions, fees, modules, seo
+from app import actions, fees, images, modules, seo
 from app.agent import pagelearn
 from app.agent.flow import FlowError
 from app.agent.orders import DELIVERY_LABELS, overlay_stock
@@ -226,6 +226,9 @@ class Spec(_M):
         return f"{val} {self.unit}" if self.unit else val
 
 
+ImageId = Annotated[str, Field(pattern=images.ID_PATTERN)]
+
+
 class Service(_M):
     """Isletmenin sundugu bir hizmet ya da urun. Fiyat birimiyle tutulur (400 TL / adet, 150 TL / m²).
     Suresi olan (dk) sunulanlar randevuyla alinabilir; fiyati yalniz isletme yazar. Her kalemin kendi turu
@@ -241,6 +244,7 @@ class Service(_M):
     stock: Annotated[int | None, Field(ge=0, le=MAX_STOCK)] = None   # siparis icin; yoksa sinirsiz
     rent_units: Annotated[int | None, Field(ge=1, le=MAX_RENT_UNITS)] = None   # kiralik: kac tane var (gunluk)
     variants: Annotated[list[Variant], Field(max_length=10)] = []
+    photo: ImageId | None = None   # isletmenin yukledigi gorsel (086)
 
     @field_validator("name")
     @classmethod
@@ -444,6 +448,8 @@ class Setup(_M):
     delivery: Annotated[list[Delivery], Field(max_length=3)] = []      # siparis: teslim sekilleri
     place: Place
     contact: Contact | None = None
+    logo: ImageId | None = None       # sayfanin gorselleri (086); kalemlerinki Service.photo
+    cover: ImageId | None = None
     # Arama motorlarinda gorunsun mu (Anayasa 13.13): yayinla adiminda ayri satir, isaretli gelir; ozel nitelikli rolde yok sayilir
     search: bool = True
     # Arama basligi ve aciklamasi (13.13): model onerir, sahibi gorur ve onaylar; bossa kuralla kurulur
@@ -569,6 +575,10 @@ class Setup(_M):
             out.append(d)
         return out
 
+    def images(self) -> dict[str, str]:
+        """Sayfanin basindaki gorseller."""
+        return {k: v for k, v in (("logo", self.logo), ("cover", self.cover)) if v}
+
     def order_config(self) -> dict | None:
         """Veritabaninin siparis denetimi (core.request_order) icin: yalniz siparis aciksa."""
         if "order" not in self.capabilities:
@@ -590,7 +600,8 @@ class Setup(_M):
         """Veritabaninin randevu denetimi (core.request_booking) icin: yalniz randevu aciksa."""
         if "booking" not in self.capabilities:
             return None
-        return {**self.config(), "services": self.bookable()}
+        # Kayit herkese acik dugumde durur: gizlenen iletisim ve gorseller buraya girmez, acilanlar kendi alanindadir
+        return {**{k: v for k, v in self.config().items() if k not in ("contact", "logo", "cover")}, "services": self.bookable()}
 
     def config(self) -> dict:
         """Kurulum formunun kaydi (formu yeniden doldurur)."""
@@ -612,7 +623,7 @@ class Setup(_M):
             out["break"] = {"from": self.break_.from_, "to": self.break_.to}
         if self.contact and (self.contact.phone or self.contact.address):
             out["contact"] = self.contact.model_dump(exclude_none=True)
-        return out
+        return out | self.images()
 
 
 # Kurulum formunun alanlari, hata iletisinde gecen adlariyla (setup_error)
@@ -621,7 +632,7 @@ _FIELD_TR = {"business_name": "Sayfa adı", "intro": "Tanıtım", "services": "S
              "contact": "İletişim", "phone": "telefon", "address": "açık adres", "name": "ad", "minutes": "süre", "unit": "birim",
              "price_try": "fiyat", "stock": "stok", "rent_units": "kiralık adedi", "variants": "seçenekler", "specs": "özellikler",
              "label": "özellik adı", "v": "değer", "fee_try": "teslim ücreti", "title": "unvan", "skills": "yaptığı işler",
-             "seo_title": "Arama başlığı", "seo_description": "Arama açıklaması"}
+             "seo_title": "Arama başlığı", "seo_description": "Arama açıklaması", "logo": "Logo", "cover": "Kapak görseli", "photo": "görsel"}
 
 
 def setup_error(x: dict, raw: dict) -> str:
@@ -1401,6 +1412,7 @@ async def save(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, setup: Se
     if setup.business_type != OTHER_TYPE and not await fetch_type(conn, setup.business_type):
         raise FlowError("işletme türü bulunamadı", 422)
     await check_specs(conn, setup)
+    await check_images(conn, owner_id, intent_id, setup)
     c = dict(r["constraints"] or {})
     cfg = {**setup.config(), "business_name": setup.business_name, "place": setup.place.model_dump(exclude_none=True)}
     if draft and not publish and (live := await _live_listing(conn, owner_id, c)) is not None:
@@ -1581,6 +1593,9 @@ def changes(old: dict, new: dict) -> list[dict]:
     for k, label in (("phone", "Telefon"), ("address", "Açık adres")):
         if co.get(k) != cn.get(k):
             ch(label, (phone_text(cn[k]) if k == "phone" else cn[k]) if cn.get(k) else "sayfada görünmeyecek", "~" if cn.get(k) and co.get(k) else "+" if cn.get(k) else "-")
+    for k, label in (("logo", "Logo"), ("cover", "Kapak görseli")):
+        if old.get(k) != new.get(k):
+            ch(label, "kaldırıldı" if not new.get(k) else "değişti" if old.get(k) else "eklendi", "-" if not new.get(k) else "~" if old.get(k) else "+")
     olds = {fold(x["name"]): x for x in old.get("services") or []}
     news = {fold(x["name"]): x for x in new.get("services") or []}
     for k, x in news.items():
@@ -1600,6 +1615,8 @@ def changes(old: dict, new: dict) -> list[dict]:
             diffs.append(f"birim {x.get('unit') or '-'}")
         if (y.get("variants") or []) != (x.get("variants") or []):
             diffs.append("seçenekler değişti")
+        if y.get("photo") != x.get("photo"):
+            diffs.append("görsel " + ("kaldırıldı" if not x.get("photo") else "değişti" if y.get("photo") else "eklendi"))
         if (y.get("specs") or []) != (x.get("specs") or []) or y.get("kind") != x.get("kind") \
                 or y.get("rent_units") != x.get("rent_units"):
             diffs.append("özellikler değişti")
@@ -1677,6 +1694,34 @@ async def check_specs(conn: AsyncConnection, setup: Setup) -> None:
             apply_fields(svc, fields_for(svc.kind) if svc.kind else [])
         except ValueError as e:
             raise FlowError(str(e), 422) from e
+
+
+async def check_images(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, setup: Setup) -> None:
+    """Sayfada yalniz bu is icin yuklenmis gorseller kullanilir (086); baskasinin kimligi yazilsa da sayfaya girmez."""
+    want = {*setup.images().values(), *(s.photo for s in setup.services if s.photo)}
+    if not want:
+        return
+    cur = await conn.execute("SELECT id FROM core.page_images WHERE owner_id = %s AND intent_id = %s AND id = ANY(%s::uuid[])",
+                             (owner_id, intent_id, list(want)))
+    if want - {str(x["id"]) for x in await cur.fetchall()}:
+        raise FlowError("Görsellerden biri artık yok. Yeniden yükleyip tekrar kaydet.", 422)
+
+
+async def add_image(conn: AsyncConnection, intent_id: UUID, kind: str, data: bytes) -> dict:
+    """Gorsel yukler: yapisi denetlenir, ust verisi atilir (app/images.py). Kaydedilene kadar yalniz sahibi gorur."""
+    try:
+        body = images.clean_jpeg(data)
+    except ValueError as e:
+        raise FlowError(str(e), 422) from e
+    try:
+        async with conn.transaction():
+            cur = await conn.execute("SELECT core.page_image_add(%s, %s, %s) AS id", (intent_id, kind, body))
+            i = str((await cur.fetchone())["id"])
+    except errors.NoDataFound as e:
+        raise FlowError("Sayfa bulunamadı.", 404) from e
+    except errors.ProgramLimitExceeded as e:
+        raise FlowError("Görsel sınırı doldu. Kullanmadıklarını sayfadan kaldır, yarın yeniden dene.", 409) from e
+    return {"id": i, "url": images.path(i)}
 
 
 async def observe_specs(conn: AsyncConnection, setup: Setup) -> int:
@@ -1822,7 +1867,10 @@ def _listing_attrs(setup: Setup, r: dict, live: dict | None) -> dict:
         "topic": " ".join([(t.label if t else "").lower(), *[s.name.lower() for s in setup.services]])[:120],
         "fields": fields, "expires_at": until, "v": 1, "trade": trade.key if trade else None, "type_label": t.label if t else OTHER_LABEL,
         "type": setup.business_type, "type_path": type_path(setup.business_type),
-        "place": p.model_dump(exclude_none=True), "offerings": setup.offerings(),
+        "place": p.model_dump(exclude_none=True),
+        # ozel nitelikli rolde gorsel yoktur: yuz ve logo kimligi belli eder (13.11)
+        "offerings": [{k: v for k, v in o.items() if k != "photo"} for o in setup.offerings()] if r["role_sensitive"] else setup.offerings(),
+        **({"images": pics} if not r["role_sensitive"] and (pics := setup.images()) else {}),
         "capabilities": setup.capabilities, "role_ref": role_ref(r["role_edge_id"]),
         **({"intro": setup.intro} if setup.intro else {}),
         **({"unlisted": True} if r["role_sensitive"] else {}),
@@ -1880,7 +1928,7 @@ def public_business(attrs: dict) -> dict | None:
         "days_text": days_text(h.get("days") or [1]) if h.get("days") else None,
         "open": h.get("open"), "close": h.get("close"), "break": h.get("break"),
         "type_label": attrs.get("type_label"), "place": attrs.get("place"), "intro": attrs.get("intro"),
-        "role_label": attrs.get("role_label"),
+        "role_label": attrs.get("role_label"), **({"images": pics} if (pics := attrs.get("images")) else {}),
         **({"contact": {**ct, **({"phone_text": phone_text(ct["phone"])} if ct.get("phone") else {})}} if (ct := attrs.get("contact")) else {}),
     }
 
