@@ -36,7 +36,7 @@ router = APIRouter()
 static = StaticFiles(directory=STATIC_DIR)
 
 
-_ASSET = re.compile(r'((?:src|href)="/static/[\w.-]+\.(?:js|css))"')
+_ASSET = re.compile(r'((?:src|srcset|href)="/static/[\w.-]+\.(?:js|css|svg|png))"')
 
 
 SITE = "Çeşitli İlanlar"
@@ -68,7 +68,7 @@ def _meta_tags(meta: dict) -> str:
 
 def page(name: str, extra: dict | None = None, meta: dict | None = None, *, robots: str = "noindex",
          head: str = "", body: str = "", status: int = 200) -> HTMLResponse:
-    """Sayfadaki JS/CSS adreslerine surum eklenir (?v=commit): guncellemeden sonra tarayici eski dosyayi kullanmaz.
+    """Sayfadaki JS/CSS/logo adreslerine surum eklenir (?v=commit): guncellemeden sonra tarayici eski dosyayi kullanmaz.
     meta verilirse (yalniz index.html) baslik ve Open Graph etiketleri sayfaya sunucuda yazilir.
     robots: varsayilan noindex; yalniz ana sayfa ve sahibinin onay verdigi isletme sayfasi dizine acilir (Anayasa 13.13).
     head/body: sunucuda kurulmus, kacislanmis ek HTML (JSON-LD, sayfanin duz metin hali)."""
