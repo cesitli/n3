@@ -551,6 +551,16 @@ Zamanlanmış görevler (ödeme işçisi her turda çalıştırır; işçi rolü
 
 ## Testler
 
+Hepsi tek komutla, GitHub'da her PR'da çalışan kontrolle aynı (yaklaşık 2 dakika). Deneme veritabanlarını kendisi kurar ve siler,
+var olan veritabanına dokunmaz; onaylı ekranları (`docs/Onayli-Ekranlar.md`) telefon ve bilgisayar boyutunda gerçek tarayıcıda dener:
+```bash
+sudo apt install postgresql-18 postgresql-18-pgvector postgresql-18-postgis-3
+pip install -e '.[dev,ekran]' && playwright install chromium
+scripts/kontrol.sh                         # hepsi
+scripts/kontrol.sh tests/ekran             # yalnız ekranlar; N3_EKRAN_KAYIT=/tmp/ekran görüntüleri yazar
+```
+Kendi veritabanınızla, elle:
+
 ```bash
 pytest tests/test_cards.py tests/test_redact.py        # veritabanı gerekmez
 # Uçtan uca (ayrı bir test veritabanı önerilir):

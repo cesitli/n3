@@ -1,0 +1,27 @@
+# PR neyi kaldırıyor (scripts/pr_denetimi.py). Açıklama düzeltilince de yeniden bakar; bütün testleri yeniden koşmaz.
+name: Kaldırılan
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+permissions:
+  contents: read
+concurrency:
+  group: kaldirilan-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  kaldirilan:
+    name: Kaldırılan var mı
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Sessizce kaybolan özellik, deneme ya da uç
+        env:
+          PR_ACIKLAMASI: ${{ github.event.pull_request.body }}
+          TABAN: ${{ github.event.pull_request.base.sha }}
+          PR: ${{ github.event.pull_request.head.sha }}
+        run: python3 scripts/pr_denetimi.py "$(git merge-base "$TABAN" "$PR")" "$PR"

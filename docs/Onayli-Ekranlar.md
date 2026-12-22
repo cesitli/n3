@@ -1,0 +1,55 @@
+# Onaylı ekranlar ve özellikler
+
+Buradaki her satır, proje sahibinin onayladığı ve çalışır durumda kalması gereken bir şeydir. Her satırın en az bir otomatik
+denemesi vardır (`@onayli("kimlik")`); denemeler her PR'da telefon ve bilgisayar boyutunda, gerçek tarayıcıda çalışır.
+
+**Eklemek serbesttir.** Yeni alan, tür, işlem, soru, düğme ya da daha zengin metin hiçbir satırı bozmaz. Denemeler "şu var ve
+çalışıyor" diye bakar; birebir metin, tam sayı, piksel ya da ekran görüntüsü karşılaştırmaz. Tür ve işlem adı da yazmaz, sözlükten seçer.
+
+**Bir satırı kaldırmak ya da değiştirmek** yalnız proje sahibinin onayıyla olur: aynı PR'da bu dosya ve denemesi güncellenir,
+PR açıklamasındaki "Kaldırılan" satırında kimliği yazılır (`scripts/pr_denetimi.py` denetler). Proje sahibi yeni bir ekranı ya da
+davranışı onaylayınca aynı PR'da buraya bir satır ve denemesi eklenir.
+
+## Ana ekran
+
+- `ana-denklem`: Boş ekranda denklemin bütün satırları açık durur: Kim, Rol, Ne, İşlem, Sonuç. Kim satırında yapay zekâ vekili dahil bütün aktörler vardır. (PR 170, 172)
+- `ana-dokunarak`: Tür ve işlem yazmadan, dokunarak seçilir; cümle kutuya gelir, "Bu işi başlat" işi başlatır. (PR 172)
+- `ana-rol`: Rol satırında kullanıcının rolü, yaygın roller ve meslekler seçilebilir. (PR 174)
+- `ana-ipucu`: Yazarken işlem ve tür kendiliğinden önerilir, dokununca seçim olur. (PR 170)
+- `ana-tanitim-yok`: Ana ekranda "nasıl çalışır" gibi klasik tanıtım metni yoktur. (PR 170)
+- `ana-butun-turler`: "Bütün türler, işlemler ve iller" bölümü görünür; tür sayfalarına ve 81 ile bağlanır. (PR 173, 174)
+
+## Giriş sayfaları (il, ilçe, tür)
+
+- `giris-ilk-ziyaret`: Aramadan ilk kez gelen kişi sayfayı görür; düğmeye dokununca aydınlatma metni sorulur ve iş başlar. (PR 167, 181)
+- `giris-kabuk`: Sayfanın içeriği uygulamanın üstüne taşmaz: ana ekranın içinde, denklemin altında durur; tür denklemde seçili gelir. (PR 175)
+- `giris-isletmeler`: Rehberdeki işletmeler adı, telefonu ve adresiyle listelenir. (PR 175)
+
+## İşin yürümesi
+
+- `is-pencere`: Ana ekrandan başlayan iş açılır pencerede ilerler, sohbet arkada kalır, aşamalar görünür. (PR 150, 154)
+- `is-bastan-yayina`: Bir cümleden yayın adımına kadar bütün kartlar dokunarak ilerler ve ilan yayınlanır. (PR 136)
+
+## Yayın adımı
+
+- `yayin-resim-ustte`: Resim ekleme alanı ilan metninin ve bilgilerin üstündedir. (PR 177)
+- `yayin-resim`: Birden çok resim eklenir, kapak seçilir, resim kaldırılır. (PR 168)
+- `yayin-urun`: Ürün ilanında ad, fiyat ve alıcının seçeceği seçenekler görünür; ad ve fiyat orada düzeltilir. (PR 178)
+- `yayin-metin`: İlan metni önerilir, eksik bilgi sorulur, "Bunu kullan" denmeden yayına girmez. (PR 176)
+- `yayin-google`: "Google'da böyle görünür" kutusu vardır, il eklenebilir. (PR 180)
+- `ilan-bilgi-kaybolmaz`: Verilen her cevap ilanda görünür ve ilan metnine gider; hiçbiri sessizce düşmez. (PR 180)
+
+## Yayındaki ilan
+
+- `ilan-sayfasi`: İlk kez gelen kişi resimleri, adı, fiyatı, bütün bilgileri ve onaylı metni görür; sahibine not bırakabilir. (PR 168, 176, 178)
+- `ilan-secenek`: Alıcının seçtiği seçenekler bıraktığı nota yazılır. (PR 178)
+- `ilan-arama`: Google'a giden sayfada ad, resim, bilgiler ve metin vardır; açıklama fiyatla başlar. (PR 169, 179)
+
+## İşletme sayfası
+
+- `sayfa-musteri`: Müşteri sayfayı onay istenmeden görür; düğmeler ilgili forma götürür, kalemden gelince kalem seçilidir. (PR 151)
+- `sayfa-sahibi`: Sahibi sayfasını müşterinin gördüğü gibi görür, "Sayfanı yönet" bağlantısı vardır. (PR 151)
+
+## Bütün site
+
+- `site-acilir`: Bütün sayfalar telefonda ve bilgisayarda hatasız açılır, yana taşmaz; sunucunun düz hali uygulamanın üstünde kalmaz. (PR 151, 175)
