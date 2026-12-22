@@ -259,3 +259,36 @@ async def test_retention_purges_expired_guest_and_flushes(client, monkeypatch):
     assert not _q("SELECT 1 FROM core.learning_inbox")
     rows = _q("SELECT month, sample::text FROM core.learning_samples WHERE sample::text LIKE %s", f"%{m}%")
     assert len(rows) == 1 and rows[0][0].day == 1 and owner not in rows[0][1]
+
+
+async def test_retention_keeps_member_jobs_and_drops_their_talk(client):
+    """089: suresi dolan isin yalniz sohbeti gider; is, ilan ve teklif durur. Is dogmamis taslak tumuyle gider."""
+    cl = await _guest(client)
+    m = _marker()
+    work = await _job(cl, f"Evimi boyatmak istiyorum {m}")
+    owner = _owner_of(work)
+    lid, qid = _publish(work, owner, secrets.token_urlsafe(16))
+    draft = await _job(cl, "Laptop tamiri lazım")
+    assert _owner_of(draft) == owner and draft != work
+    fresh = await _job(cl, "Nakliyeci arıyorum")
+    _q("""UPDATE core.nodes SET attributes = attributes - 'guest' WHERE id = %s""", owner)      # uye
+    _q("""UPDATE core.intents SET state = CASE WHEN id = %s THEN 'closed' ELSE 'cancelled' END,
+                 closed_at = now() - interval '1096 days' WHERE id = ANY(%s::uuid[])""", work, [work, draft])
+    goal, cons = _q("SELECT goal_summary, constraints FROM core.intents WHERE id = %s", work)[0]
+
+    from app.privacy import retention
+
+    st = await retention.run()
+    assert st["talks"] >= 1 and st["jobs"] >= 1 and st["errors"] == 0, st
+    after = _q("SELECT goal_summary, constraints FROM core.intents WHERE id = %s", work)[0]
+    assert after[0] == goal and after[1].get("first_message") == cons.get("first_message") and "erased" not in after[1]
+    assert _q("SELECT name <> 'Silinmiş kayıt', visibility FROM core.nodes WHERE id = %s", lid)[0] == (True, "public")
+    assert _q("SELECT 1 FROM core.events WHERE id = %s", qid)
+    assert not _q("SELECT 1 FROM core.events WHERE intent_id = %s AND kind IN ('chat_message','chat_reply')", work)
+    assert _q("SELECT actor_kind FROM core.events WHERE intent_id = %s AND kind = 'chat_erased'", work) == [("system",)]
+    assert _q("SELECT constraints ->> 'erased' FROM core.intents WHERE id = %s", draft)[0][0] == "true"
+    assert _q("SELECT 1 FROM core.events WHERE intent_id = %s AND kind = 'chat_message'", fresh)     # suresi dolmadi
+
+    # konusmasi silinmis is her gece yeniden gelmez
+    due = "SELECT intent_id::text FROM core.retention_due('30 days', '1095 days', '7 days', 5000)"
+    assert work not in [i for (i,) in _q(due)]

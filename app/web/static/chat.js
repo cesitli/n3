@@ -1073,7 +1073,7 @@
       el("div", { class: "rbtns-row" }, [del]),
       el("label", { class: "check small" }, [box, document.createTextNode(
         " Sildiğim sohbetlerin anonim kopyası sistemin öğrenmesi için kalabilir (ad, telefon, adres, kesin tarih çıkarılır; kimseyle eşleştirilemez, bu yüzden sonradan silinemez).")]),
-      el("p", { class: "muted small", text: `Kendiliğinden silinme: işe dönüşmeyen sohbet ${span(d.loose_days || 30)}, kapanmış iş ${span(d.closed_days || 365)}, misafir verisi oturum bittikten ${span(d.guest_days || 7)} sonra.` }),
+      el("p", { class: "muted small", text: `Kendiliğinden silinme: işe dönüşmeyen sohbet ${span(d.loose_days || 30)}, kapanmış işin sohbeti ${span(d.closed_days || 1095)}, misafir verisi oturum bittikten ${span(d.guest_days || 7)} sonra. İş kayıtların sen silene kadar durur.` }),
       msg,
     ];
   }

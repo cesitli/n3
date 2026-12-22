@@ -147,3 +147,16 @@ async def test_footer_on_home_and_links_resolve(cl, monkeypatch):
 def test_vat_split():
     assert legal.vat_split(10000, 0.2) == (8333, 1667)
     assert sum(legal.vat_split(25000, 0.2)) == 25000
+
+
+async def test_retention_periods_match_settings(cl, monkeypatch):
+    """Gizlilik metni, baslangic aydinlatmasi ve ayar ayni sureyi soyler; uyenin is kaydi kendiliginden silinmez (089)."""
+    from app.config import Settings
+    from app.web import STATIC_DIR
+
+    _stub(monkeypatch, ACTIVE, PRICES)
+    assert Settings.model_fields["closed_job_retention_days"].default == 3 * 365
+    page = " ".join((await cl.get("/gizlilik-ve-kvkk")).text.split())
+    notice = " ".join((STATIC_DIR / "index.html").read_text(encoding="utf-8").split())
+    for t in (page, notice):
+        assert "kapanmış işin sohbeti 36 ay" in t and "Üyelerin iş kayıtları" in t

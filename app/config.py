@@ -30,7 +30,7 @@ class Settings(BaseSettings):
     # Saklama sureleri (Anayasa 8.6; 034, gece gorevi: python -m app.privacy.retention).
     # Sure dolunca anonim ornek veri setine alinir, kisisel kayit silinir.
     loose_chat_retention_days: int = 30      # ise baglanmamis sohbet
-    closed_job_retention_days: int = 365     # kapanmis isin sohbeti
+    closed_job_retention_days: int = 1095    # kapanmis isin sohbeti (is kaydi kalir, 089)
     guest_grace_days: int = 7                # misafir oturumu bittikten sonra
     learning_batch_min: int = 20             # veri setine en az bu kadar ornek birlikte, karisik sirayla gecer
 
