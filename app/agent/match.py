@@ -29,7 +29,7 @@ from app.places.tr import IL
 
 log = logging.getLogger("n3.match")
 
-TERMS_VERSION = "g4"  # g2: eklenen resimler de gorunur (093); g3: arama motorlarinda da; g4: onaylanan ilan metni de
+TERMS_VERSION = "g4"  # g2: eklenen resimler de gorunur (093); g3: arama motorlarinda da; g4: onaylanan ilan metni de. Fiyat hep gorunurdu ("isaretli bilgiler"); adi sonradan acikca yazildi, kapsam degismedi
 VISIBLE_DAYS = 14
 MAX_FIELDS = 12    # turun alanlari + yer + tutar (kart en cok 4 tur ve bir ayrinti kartidir)
 OPEN_PHASES = ("pick_providers", "awaiting_quotes")
@@ -37,10 +37,10 @@ _CLOSED = ("closed", "failed", "expired", "cancelled")
 
 TERMS = [
     "Bu rolündeki işlerinden görünür yapmayı seçtiklerin, aynı konuyla ilgilenen platform kullanıcılarına gösterilir.",
-    ("Görünen: işin başlığı, rolünün adı, “karşı tarafa gider” işaretli bilgiler, onayladığın metin ve eklediğin "
-     "resimler. Adın, telefonun ve diğer işlerin görünmez. Resimlerin konum ve cihaz bilgisi silinir."),
-    ("Yayındaki kaydın Google ve diğer arama motorlarında da görünür: başlığı, metni, işaretli bilgiler, resimler ve "
-     "il/ilçe. Adın, telefonun ve açık adresin orada da görünmez; kaydı kapatınca aramadan da çekilir."),
+    ("Görünen: başlık, yazdığın fiyat, eklediğin resimler, onayladığın metin, “karşı tarafa gider” işaretli diğer "
+     "bilgiler ve rolünün adı. Adın, telefonun ve diğer işlerin görünmez. Resimlerin konum ve cihaz bilgisi silinir."),
+    ("Yayındaki kaydın Google ve diğer arama motorlarında da görünür: başlığı, fiyatı, resimleri, metni, işaretli "
+     "bilgiler ve il/ilçe. Adın, telefonun ve açık adresin orada da görünmez; kaydı kapatınca aramadan da çekilir."),
     f"Görünürlük en çok {VISIBLE_DAYS} gün sürer; istediğin an kapatırsın, iş kapanınca kendiliğinden kalkar.",
     "İlgilenen kişi sana kendi numarasıyla not bırakır. Dönüp dönmemek senin kararın.",
     "Sağlık, siyasi görev, dernek gibi özel nitelikli bilgiler ve çocuklara ait bilgiler görünür yapılmaz.",

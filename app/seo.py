@@ -181,10 +181,25 @@ def listing_title(x: dict) -> str:
     return _cut(f"{_upper_first(x['title'])} – {tail}", TITLE_MAX)
 
 
+def _price(x: dict) -> str | None:
+    """Satanin yazdigi tutar ("450 TL"); "Fiyatı sonra konuşalım" tutar degildir."""
+    from app import actions
+
+    if x.get("side") != "supply":
+        return None
+    if pr := x.get("product"):
+        p = pr.get("price") or {}
+        return p.get("value") if p.get("amount") else None
+    q = actions.money_question(x.get("kind")) or {}
+    label = q.get("short") or q.get("label")
+    got = next((str(f["value"]) for f in x.get("fields") or [] if label and f["label"] == label), "")
+    return got if any(c.isdigit() for c in got) else None
+
+
 def listing_description(x: dict) -> str:
     """Sahibinin onayladigi metin varsa o; yoksa "karsi tarafa gider" isaretledigi bilgiler. Kimlik ve iletisim zaten yok."""
     if own := x.get("text"):
-        return _cut(own, DESC_MAX)
+        return _cut(" · ".join(v for v in (_price(x), own) if v), DESC_MAX)     # metin tutari yazmaz, aramada one gecer
     facts = " · ".join(f"{f['label']}: {f['value']}" for f in (x.get("fields") or [])[:5])
     where = _where(x.get("area") or {})
     head = f"{_upper_first(x['title'])}{' (' + where + ')' if where else ''}"
