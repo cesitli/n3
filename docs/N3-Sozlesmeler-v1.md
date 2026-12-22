@@ -217,7 +217,7 @@ Her niyetin bir **talep eden** ve bir **sağlayıcı** yüzü olabilir.
 2. Geçersizse **bir kez** model hata mesajıyla yeniden dener.
 3. Yine geçersizse kart **kayıtlardan** kurulur (`app/agent/stored.py`); kodda seçenek, soru ya da tür listesi yoktur. Kullanıcı hiçbir zaman boş ekranla karşılaşmaz:
    - Yol belli değilse tek `single_select` (`category`, `decides`): seçenekler etkin işlemlerdir (`kind='action'`; görünen metin `choice`, yoksa `label`). Ön seçim işlemin kendi köklerinden (`words`, `weak_words`), yoksa cümledeki türden bulunur.
-   - Yol belliyse işin türünün kayıtlı seçim alanları ve aynı türde başka kullanıcıların en çok verdiği cevaplar sorulur (en çok 2). Kayıt yoksa soru uydurulmaz: tek, isteğe bağlı bir ayrıntı kutusu gösterilir.
+   - Yol belliyse işin şablonundaki sorular (§6.1), türünün kayıtlı seçim alanları ve aynı türde başka kullanıcıların en çok verdiği cevaplar sorulur (en çok 2). Kayıt yoksa soru uydurulmaz: tek, isteğe bağlı bir ayrıntı kutusu gösterilir.
 4. Cevaplar sunucuda, gönderilen kartın şemasına göre yeniden doğrulanır (istemciye güvenilmez).
 5. Bir niyette tur sayısı ve model maliyeti Anayasa 9'daki bütçeyle sınırlıdır.
 
@@ -233,6 +233,16 @@ Seçenekleri modelin hafızasından üretmek hatalı seçenek riski taşır (ör
 2. **Fiyat ve piyasa değeri** modelin tahmini olarak gösterilmez (Anayasa 17). Değer yalnızca `price_signal` aracından gelir ve `market_signal` bileşeniyle, aralık, örnek sayısı, tarih, kaynak türü ve güvenle gösterilir. Yeterli veri yoksa kart "yeterli veri yok" der ve **teklif toplamayı** önerir (fiyat keşfi gerçek tekliflerle yapılır). Kullanıcıya yalnızca kendi beklenti aralığı sorulur.
 2a. **Deneyimsiz kullanıcı.** Kullanıcı işlemi uzun süredir yapmadığını veya ilk kez yaptığını belirtirse (veya hafıza `proposed` sinyal verirse) kart akışına kısa `info` kontrol listeleri ve güvenlik uyarıları eklenir (Anayasa 17.5-17.6). Bu kartlar hukuki/vergisel kesin ifade içermez ve resmî kaynağa yönlendirir.
 3. Serbest metin yalnızca seçeneklerin ifade edemediği ayrıntı (örn. "hasar kaydı açıklaması") için ve isteğe bağlıdır.
+
+### 6.1 Şablonlar (tür × işlem)
+
+Bir işin soruları kodda ya da tohumda yazmaz; kullanımla oluşur (`core.template_fields`, `core.template_use`, 079; `app/agent/templates.py`).
+
+1. **Oluşma.** Model bir soru önerir, kullanıcı kartı yanıtlayınca soru o türün ve işlemin şablonuna yazılır. Cevabın kendisi yazılmaz. Tür bağlanmayan işlemde (plan, belge) şablon işlemindir. Üst türün şablonu alt türde de geçerlidir. Aynı soru başka kimlikle gelirse şablondaki kimliği alır.
+2. **Kullanım.** Model bu tür ve işlemin sorularını `sablon` anahtarında görür ve önce onlardan sorar; model yokken kart doğrudan şablondan kurulur.
+3. **Görünürlük.** Yeni soru (`proposed`) yalnız onu kendi kartında görmüş kullanıcıya şablon olarak döner. 5 farklı kullanıcı yanıtlayınca herkese açılır (`active`).
+4. **Öğrenme.** İşi sonuca ulaştıran ve en çok yanıtlanan soru öne geçer. En az 5 kişinin gördüğü ve %20'den azının yanıtladığı soru düşer; katalog alanıysa özetten önceki ayrıntı kartında da sorulmaz.
+5. **Uydurma denetimi.** Soru biçimi izin listesindendir (seçim, sayı, aralık, tarih, kişi sayısı, metin). Kişisel bilgi ve özel nitelikli konu soran soru karttan çıkarılır, kayda girmez. Tutar ve hukuk soruları ile riski `normal` olmayan işlemlerin soruları kanıtla açılmaz, yönetici onayı bekler. Sözcükler `db/seed/question_guard.json` dosyasındadır.
 
 ## 7. Örnek akış: "BMW'mi satmak istiyorum"
 

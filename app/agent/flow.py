@@ -13,7 +13,7 @@ from psycopg import AsyncConnection, errors
 from psycopg.types.json import Jsonb
 
 from app import actions
-from app.agent import options, settle
+from app.agent import options, settle, templates
 from app.agent.intents import next_turn
 from app.agent.journeys import journey_for
 from app.agent.memory import learn
@@ -136,6 +136,8 @@ async def answer_card(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID 
         intent = {**intent, "constraints": constraints}
         # Secilen secenekler isin turune yazilir; sonraki kullanicilarin kartlarinda one cikar (options.py)
         await options.observe(conn, constraints, card.components, clean, prior)
+        # Sorular isin turu ve isleminin sablonuna yazilir: ise yarayan one gecer, bos birakilan duser (templates.py)
+        await templates.observe(conn, constraints, intent["kind"], card.components, clean)
         # Baska islerde de verilmis ayni cevaplar hafiza ONERISI olur; kullanici panelde onaylar (memory.py)
         await learn(conn, owner_id, intent["role_edge_id"], card.intent_id, constraints)
         r = await next_turn(conn, owner_id, role_edge_id, intent)

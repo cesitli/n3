@@ -4,6 +4,8 @@
                             hassas iste modelsiz kurulan yerel kartlar (app/agent/split.py, local_cards.py)
   db/seed/chat_hints.json   isletme rolu ipucu, ana ekran ornek cumleleri, sayfa kaleminin hizmet oldugunu gosteren
                             genel sozcukler (is yolunu bulan kokler islem sozlugundedir: app/actions.py, guess)
+  db/seed/question_guard.json  modelin onerdigi sorulardan hic sorulmayacaklar (kisisel bilgi) ve sablona yalniz
+                            yonetici onayiyla girebilecekler (tutar, hukuk); app/agent/templates.py
 
 Dosyalar acilista bir kez okunur ve denetlenir. Bozuksa uygulama acilmaz: sessizce bos kalan bir hassas konu
 listesi saglik metnini modele kacirabilir. Yeni konu, kart ya da ipucu icin kod degismez; dosya degisir.
@@ -148,5 +150,26 @@ def load_hints(name: str = "chat_hints.json") -> ChatHints:
                      service_words=_words(d.get("service_words"), f"{name}: service_words"))
 
 
+@dataclass(frozen=True)
+class QuestionGuard:
+    never: Words
+    hold: tuple[tuple[str, Words], ...]
+
+
+def load_guard(name: str = "question_guard.json") -> QuestionGuard:
+    d = _load(name)
+    hold = d.get("hold")
+    if not isinstance(hold, dict) or set(hold) != {"money", "legal"}:
+        raise ValueError(f"{name}: hold money ve legal listeleri zorunlu")
+    return QuestionGuard(never=words_rx(_words(d.get("never"), f"{name}: never")),
+                         hold=tuple((k, _loose(_words(v, f"{name}: {k}"))) for k, v in hold.items()))
+
+
+def _loose(words: tuple[str, ...]) -> Words:
+    """Rakama ya da isarete bitisik yazilan birim de bulunur: "500TL", "₺500"."""
+    return Words(re.compile(r"(?<![^\W\d_])(" + _alt(words) + ")"))
+
+
+GUARD = load_guard()
 LOCAL = load_local()
 HINTS = load_hints()

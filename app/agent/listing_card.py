@@ -157,9 +157,10 @@ _ORDER = {"multi": 0, "choice": 0, "number": 1, "text": 2}
 
 
 def details_draft(kind: str | None, type_key: str | None, answers: list[dict], facts: dict,
-                  seen: set[str] | None = None) -> ModelCardDraft | None:
+                  seen: set[str] | None = None, rare: set[str] | None = None) -> ModelCardDraft | None:
     """Ozetten once kalan alanlar tek kartta: once dokunarak secilenler, sonra sayi, sonra yazi; en sonda tutar.
-    Kullanicinin cumlede soyledigi (facts) on-dolu gelir. seen: gosterilip bos birakilan alanlar (yeniden sorulmaz). Kalan yoksa None."""
+    Kullanicinin cumlede soyledigi (facts) on-dolu gelir. seen: gosterilip bos birakilan alanlar (yeniden sorulmaz).
+    rare: cok kisinin gorup az kisinin yanitladigi alanlar (templates.py), sorulmaz. Kalan yoksa None."""
     if not applies(kind):
         return None
     q = actions.money_question(kind)
@@ -167,7 +168,8 @@ def details_draft(kind: str | None, type_key: str | None, answers: list[dict], f
         q = None
     room = MAX_QUESTIONS - (1 if q else 0)
     left, text_used = [], False
-    for f in sorted((x for x in open_fields(type_key, answers) if x.id not in (seen or ())), key=lambda x: _ORDER.get(x.type, 2)):
+    skip = (seen or set()) | (rare or set())
+    for f in sorted((x for x in open_fields(type_key, answers) if x.id not in skip), key=lambda x: _ORDER.get(x.type, 2)):
         comp = field_component(f)
         if comp.type == "text":
             if text_used:

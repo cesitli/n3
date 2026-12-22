@@ -2,13 +2,13 @@
 
 - Yol karti ("Ne yapmak istiyorsun?"): secenekleri etkin islemler (kind='action', app/actions.py). Yeni bir islem
   sozluge eklenince burada kendiliginden gorunur.
-- Soru karti: isin turunun kayitli secim alanlari (katalog) ve ayni turde baska kullanicilarin en cok verdigi
-  cevaplar (options.py). Kayit yoksa uydurulmaz: tek, istege bagli bir ayrinti kutusu gosterilir.
+- Soru karti: isin tur x islem sablonu (templates.py), turun kayitli secim alanlari (katalog) ve ayni turde baska
+  kullanicilarin en cok verdigi cevaplar (options.py). Kayit yoksa uydurulmaz: tek, istege bagli bir ayrinti kutusu gosterilir.
 """
 from __future__ import annotations
 
 from app import actions
-from app.agent import listing_card, options, settle
+from app.agent import listing_card, options, settle, templates
 from app.agent.journeys import routes
 from app.cards.schema import ModelCardDraft, SingleSelect
 from app.catalog import get as catalog_type
@@ -57,20 +57,27 @@ def route_draft(text: str, subject: str | None = None, *, must: bool = False) ->
         "actions": _NEXT})
 
 
-async def question_draft(conn, kind: str, c: dict) -> ModelCardDraft:
+async def question_draft(conn, kind: str, c: dict, items: list[templates.Item] | None = None) -> ModelCardDraft:
     """Isin yolu belli, model yok: kayitli sorular; yoksa tek ayrinti kutusu."""
     answers = c.get("answers") or []
     t = catalog_type(c.get("type"))
-    comps = [listing_card.field_component(f) for f in listing_card.open_fields(t.key, answers)
-             if f.type in ("choice", "multi") and f.options] if t and kind in t.routes else []
-    have = {x.id for x in comps}
-    for k in await options.known(conn, c):
+    known, skip = await options.known(conn, c), templates.rare(items or [])
+    comps = templates.components(items or [], c, kind, known)
+    have = {x.id for x in comps} | skip
+    if t and kind in t.routes:
+        comps += [listing_card.field_component(f) for f in listing_card.open_fields(t.key, answers)
+                  if f.type in ("choice", "multi") and f.options and f.id not in have]
+        have |= {x.id for x in comps}
+    for k in known:
         if k["id"] not in have and len(k["degerler"]) >= MIN_VALUES:
             comps.append(SingleSelect(type="single_select", id=k["id"], label=k["soru"], required=False,
                                       options=listing_card.option_list(k["degerler"], listing_card.MAX_SINGLE)))
-    left = [x.model_dump() for x in comps if not settle.known(x, c, kind)][:MAX_ASK]
+    left = [x for x in comps if not settle.known(x, c, kind)]
+    texts = [x for x in left if x.type == "text"]
+    left = [x for x in left if x.type != "text" or x is texts[0]][:MAX_ASK]   # kartta en cok bir yazi alani
     if left:
-        return ModelCardDraft.model_validate({"title": actions.get(kind).label, "components": left, "actions": _NEXT})
+        return ModelCardDraft.model_validate({"title": actions.get(kind).label, "actions": _NEXT,
+                                              "components": [x.model_dump(by_alias=True) for x in left]})
     return ModelCardDraft.model_validate({
         "title": actions.get(kind).label, "subtitle": "Kısaca yaz; istemezsen boş bırakıp devam et.",
         "components": [{"type": "text", "id": DETAIL_ID, "label": "Ayrıntılar (isteğe bağlı)", "required": False,

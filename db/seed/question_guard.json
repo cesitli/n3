@@ -1,0 +1,8 @@
+{
+ "_note": "Modelin onerdigi sorularin denetimi (079, app/agent/templates.py). Sozcukler sorunun ve seceneklerin metninde kelime basindan aranir. never: hic sorulmaz ve sablona yazilmaz (kisisel bilgi; saglik ve diger ozel nitelikli konular local_cards.json'daki sensitive listesinden gelir). hold: sorulabilir ama baska kullanicilar icin sablona ancak yonetici onayiyla girer (tutar, hukuk). Islemin kendi sorulari ve katalog alanlari bu denetime girmez: onlari yonetici ya da islem tanimi koyar.",
+ "never": ["telefon numar", "cep numar", "tc kimlik", "t.c. kimlik", "kimlik numar", "kimlik no", "pasaport", "iban", "kart numar", "kredi kartı numar", "cvv", "şifre", "parola", "açık adres", "tam adres", "ev adres", "e-posta", "eposta", "e posta", "mail adres", "doğum tarih", "adınız", "adın ne", "ad soyad", "adı soyadı", "soyad", "medeni hal", "dininiz", "dini inan", "etnik", "hangi partiye", "sabıka"],
+ "hold": {
+  "money": ["fiyat", "bütçe", "ücret", "tutar", "maaş", "maaşı", "peşin", "taksit", "depozito", "kapora", "bedel", "ödeme", "kaç lira", "ne kadar öde", "tl", "lira", "faiz", "kredi"],
+  "legal": ["sözleşme", "ruhsat", "vergi", "mevzuat", "yasal", "hukuk", "tapu", "lisans", "ceza", "dava", "vekalet", "vekâlet", "izin belge", "sigorta", "garanti belge", "imar", "iskan", "noter"]
+ }
+}
