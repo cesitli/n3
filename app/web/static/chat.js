@@ -4328,7 +4328,9 @@
     }
     const pv = v.preview || {};
     let fields = fieldList(pv.fields);
+    // Resimler ilandaki yerinde, en üstte durur: metnin ve bilgilerin altında kalınca görülmüyordu
     const shown = el("div", { class: "sugg preview" }, [
+      photoField(d.intent_id, pv.photos, (l) => { pv.photos = l; }),
       el("span", { class: "rhead" }, [el("b", { text: pv.title }),
         el("span", { class: "tag", text: pv.side === "supply" ? "Sunuyor" : "Arıyor" })]),
       el("span", { class: "muted small", text: pv.role_label }),
@@ -4338,8 +4340,6 @@
         fields = now;
       }) : null,
       fields,
-      el("b", { class: "small", text: "Resimler" }),
-      photoField(d.intent_id, pv.photos, (l) => { pv.photos = l; }),
     ].filter(Boolean));
     // Ücretli adım (işlem sözlüğü): tutar çekirdekten gelir, onayda yalnız "hâlâ aynı mı" denetimi için geri gider
     const fee = v.fee || null, due = !!fee && fee.state === "due";
