@@ -370,7 +370,6 @@ input[type=range] { width: 100%; accent-color: var(--brand); }
 .eq-res { background: var(--ok-bg); color: var(--ok); border-radius: 12px; padding: 7px 10px; font-weight: 600; font-size: 14px; }
 .eq-note { margin: 6px 0 0; }
 #home.talking #eq.eq { display: none; }   /* sohbet başlayınca denklem çekilir */
-body:has(#eq:not([hidden])) .eq-ssr { display: none; }
 .eq-go { display: block; width: 100%; margin-top: 10px; }
 .eq-ssr { width: calc(100% - 32px); max-width: 608px; margin: 16px auto; color: var(--muted); font-size: 14px; }
 .eq-ssr summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; }

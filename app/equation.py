@@ -165,7 +165,8 @@ def render(d: dict) -> str:
     def chips(items):
         return "<ul class=\"eq-chips\">" + "".join(f"<li>{x}</li>" for x in items) + "</ul>"
 
-    out = ["<details class=\"eq-ssr\"><summary>Kim × Rol × Ne × İşlem = Sonuç</summary>"]
+    # Kullanicinin da gordugu, kapali bir bolum (gizli metin degil): butun turler, islemler ve iller
+    out = ["<details class=\"eq-ssr\"><summary>Bütün türler, işlemler ve iller</summary>"]
     if d["actors"]:
         out.append("<h2>Kim</h2>" + chips(e(x["label"]) for x in d["actors"]))
     out.append("<h2>Ne</h2>")

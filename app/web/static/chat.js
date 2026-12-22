@@ -1654,8 +1654,8 @@
     delete $("home-say").dataset.chat;
     delete $("home-say").dataset.turns;
     paintStarters();
-    // Boş ekranda denklemin bütün satırları açık: kim, rol, ne, işlem, sonuç (sözlükten). Aynı satırların arama
-    // motoru için düz HTML kopyası (.eq-ssr) denklem görünürken CSS ile gizlenir, sayfada kalır.
+    // Boş ekranda denklemin bütün satırları açık: kim, rol, ne, işlem, sonuç (sözlükten). Sunucunun düz HTML
+    // bölümü (.eq-ssr, "Bütün türler, işlemler ve iller") herkese görünür, kapalı durur; gizlenmez.
     Eq.show();
     await openHomeLists();
     loadSuggestions();
