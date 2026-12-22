@@ -7,7 +7,7 @@ from pydantic import ValidationError
 from app import actions, catalog
 from app.scenes import draw
 from app.scenes.schema import MAX_PARTS, Cizim, Sahne
-from app.scenes.worker import OTHERS, choices, subject
+from app.scenes.worker import fits, subject
 from app.screens.compose import listing_screen
 from app.web import render_ssr
 
@@ -96,10 +96,15 @@ def test_picture_shows_the_same_scene():
 def test_model_sees_only_names_of_type_and_action():
     t, a = catalog.get("otomobil"), actions.get("sell_asset")
     assert "Otomobil" in subject(t, a, "supply") and a.label in subject(t, a, "supply")
-    got = choices(t, "1")
-    assert got == choices(t, "1") and got.count(t) == 1 and len({x.label for x in got}) == OTHERS + 1
-    boya = [x.key for x in choices(catalog.get("boya"), "2")]
-    assert not {"ev_hizmetleri"} & set(boya)      # ust tur de dogru cevap olurdu: listede yok
+
+
+def test_only_a_clear_picture_passes():
+    ok = {"puan": 4, "alet": True, "nesne": True, "uygunsuz": False}
+    assert fits(ok) and fits({**ok, "puan": 5})
+    for bad in ({"puan": 3}, {"puan": None}, {"puan": True}, {"puan": "5"}, {"alet": False}, {"nesne": False},
+                {"uygunsuz": True}, {"uygunsuz": None}):
+        assert not fits({**ok, **bad})
+    assert not fits({})
 
 
 def test_listing_title_stands_on_the_sign():

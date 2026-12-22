@@ -2,7 +2,7 @@
 
 Sahne ilana degil, turun ve islemin kendisine aittir (core.scenes: tur x islem x yan). Turler ve islemler veridedir;
 burada hicbiri icin kod yoktur. Uretim arka plandadir (worker.py): model onerir (schema.py denetler), cekirdek cizer
-(draw.py), model cizime basligini bilmeden bakar. Hazir sahne yoksa ilanin basligi duz tabelada gorunur.
+(draw.py), model cizime bakip ilani anlatiyor mu diye puanlar. Hazir sahne yoksa ilanin basligi duz tabelada gorunur.
 """
 from __future__ import annotations
 
