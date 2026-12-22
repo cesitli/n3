@@ -3470,7 +3470,7 @@
         const min = input("En az", { inputmode: "decimal", placeholder: "ör. 10", value: kurusText(r0.min_kurus) });
         const max = input("En çok", { inputmode: "decimal", placeholder: "ör. 200", value: kurusText(r0.max_kurus) });
         const fld = chips(fields.map((f) => ({ id: f.id, label: f.label })), false, r0.field || (fields[0] || {}).id, null, () => { list.replaceChildren(); addRow(); paint(); });
-        const dflt = input("Listede olmayanlar", { inputmode: "decimal", placeholder: "boş: satışa kapalı", value: kurusText(r0.default_kurus) });
+        const dflt = input("Listede olmayanlar", { inputmode: "decimal", placeholder: p.free_quota ? "boş: ücretsiz" : "boş: satışa kapalı", value: kurusText(r0.default_kurus) });
         const list = el("div", { class: "agrid" });
         const addRow = (k, val) => {
           const opts = (fields.find((f) => f.id === fld.get()) || { options: [] }).options;
@@ -3500,7 +3500,7 @@
           const k = kind.get();
           slot.replaceChildren(...(k === "fixed" ? [field("Tutar (TL, KDV dahil)", amount)]
             : k === "percent" ? [field("İşin tutarının yüzdesi (%)", pct), field("En az (TL)", min, "İşin tutarı bilinmiyorsa bu alınır."), field("En çok (TL)", max)]
-            : k === "by_key" ? [fields.length > 1 ? fld.node : null, fld.get() === "type_key" ? el("p", { class: "muted small", text: "Üst türe yazdığın tutar altındaki bütün türlere geçer. Yalnız farklı olmasını istediğin alt türü ayrıca ekle." }) : null, list, btn("Satır ekle", "chip", () => addRow()), field("Listede olmayanlar (TL)", dflt, "Boş bırakırsan bu hizmet listede olmayan türlere satılmaz.")].filter(Boolean)
+            : k === "by_key" ? [fields.length > 1 ? fld.node : null, fld.get() === "type_key" ? el("p", { class: "muted small", text: "Üst türe yazdığın tutar altındaki bütün türlere geçer. Yalnız farklı olmasını istediğin alt türü ayrıca ekle." }) : null, list, btn("Satır ekle", "chip", () => addRow()), field("Listede olmayanlar (TL)", dflt, p.free_quota ? "Yukarıya eklemediğin türlerden bu tutar alınır. Boş bırakırsan o türlerden ücret alınmaz, yine yayınlanır." : "Yukarıya eklemediğin türlerden bu tutar alınır. Boş bırakırsan bu hizmet o türlere satılmaz.")].filter(Boolean)
             : [el("p", { class: "muted small", text: "Fiyatın nasıl hesaplanacağını seç." })]));
         };
         const rule = () => {
