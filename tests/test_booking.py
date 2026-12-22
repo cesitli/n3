@@ -87,7 +87,7 @@ def test_business_page_offerings_variants_and_capabilities():
         Setup.model_validate({**BASE, "services": [{"name": "Boya", "minutes": 30,
                                                     "variants": [{"name": "Uzun"}, {"name": "uzun"}]}]})
     with pytest.raises(ValidationError):
-        Setup.model_validate({**BASE, "services": [{"name": "Boya", "minutes": 30, "unit": "ton"}]})
+        Setup.model_validate({**BASE, "services": [{"name": "Boya", "minutes": 30, "unit": "100 TL"}]})
 
     attrs = {"kind": "offer_booking", "offerings": quote_only.offerings(), "capabilities": ["quote"],
              "hours": {"days": [1, 2, 3, 4, 5], "open": "09:00", "close": "18:00"}, "type_label": "Nakliyat"}

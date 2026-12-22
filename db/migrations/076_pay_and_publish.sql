@@ -10,6 +10,10 @@
 -- "on_payment" altında durur ({"name", "attributes", "days"}); iş silinince o da silinir, ödeme kaydına kopyalanmaz.
 -- İş bu arada kapandıysa, ilan zaten yayındaysa ya da fiyat değiştiyse ücret düşülmez; ödenen tutar kredi olarak kalır.
 --
+-- 082: işletme sayfasının yayını ve sayfadaki formlar (randevu, kiralama) da aynı yoldan ödenir. on_payment.price_key
+-- hangi ücretin beklendiğini söyler; başka bir ücretin parası gelirse bu iş yayına girmez. on_payment.what = 'form'
+-- ise yeni kayıt açılmaz: yayındaki sayfanın kapalı duran formu (attributes.form_locked) açılır.
+--
 -- Çalıştırma (074'ten sonra; tekrar çalıştırılabilir). 055 ya da 074 yeniden çalıştırılırsa bu da çalıştırılmalı:
 --   sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/076_pay_and_publish.sql
 -- =============================================================================
@@ -19,15 +23,17 @@ SET ROLE n3_admin;
 SET search_path = core, extensions, pg_catalog;
 
 -- 1. Yayın (yalnız payment_settle çağırır)
-CREATE OR REPLACE FUNCTION core.paid_publish_ready(p_owner uuid, p_intent uuid) RETURNS boolean
+CREATE OR REPLACE FUNCTION core.paid_publish_ready(p_owner uuid, p_intent uuid, p_key text) RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = core, extensions, pg_catalog AS $$
 DECLARE i core.intents%ROWTYPE;
 BEGIN
   SELECT * INTO i FROM core.intents WHERE id = p_intent AND owner_id = p_owner FOR UPDATE;
   RETURN FOUND AND i.state NOT IN ('closed', 'failed', 'expired', 'cancelled')
      AND coalesce(jsonb_typeof(i.constraints -> 'on_payment'), '') = 'object'
-     AND coalesce(i.constraints ->> 'sensitive_flag', 'false') = 'false'
-     AND NOT EXISTS (SELECT 1 FROM core.nodes n
+     -- 082 öncesi başlatılmış ödemede price_key yoktur: o zaman yalnız ilan ücreti vardı
+     AND coalesce(i.constraints #>> '{on_payment,price_key}', 'listing_fee') = p_key
+     AND (i.kind = 'offer_booking' OR coalesce(i.constraints ->> 'sensitive_flag', 'false') = 'false')
+     AND (coalesce(i.constraints #>> '{on_payment,what}', '') = 'form') = EXISTS (SELECT 1 FROM core.nodes n
                       WHERE n.id::text = i.constraints ->> 'listing_id' AND n.owner_id = p_owner AND n.kind = 'listing'
                         AND n.status = 'active' AND (n.attributes ->> 'expires_at')::timestamptz > now());
 END $$;
@@ -39,16 +45,38 @@ DECLARE
   v_until timestamptz := now() + make_interval(days => (v_snap ->> 'days')::int);
   v_id    uuid;
 BEGIN
-  INSERT INTO core.nodes (owner_id, kind, name, visibility, status, source, attributes)
+  IF v_snap ->> 'what' = 'form' THEN
+    -- Kapalı duran formun son kaydedilen hali açılır; `extend` ise sayfa da ödenen süre boyunca yayında kalır
+    UPDATE core.nodes n
+       SET attributes = (n.attributes - 'form_locked') || coalesce(n.attributes -> 'form_locked', '{}')
+                        || jsonb_build_object('form_until', v_until)
+                        || CASE WHEN coalesce((v_snap ->> 'extend')::boolean, false)
+                                THEN jsonb_build_object('expires_at', greatest((n.attributes ->> 'expires_at')::timestamptz, v_until))
+                                ELSE '{}' END
+      FROM core.intents i
+     WHERE i.id = p_intent AND i.owner_id = p_owner AND n.id::text = i.constraints ->> 'listing_id' AND n.owner_id = p_owner
+    RETURNING n.id INTO STRICT v_id;
+    UPDATE core.intents SET constraints = constraints - 'on_payment',
+           ttl_expires_at = greatest(ttl_expires_at, (SELECT (attributes ->> 'expires_at')::timestamptz FROM core.nodes WHERE id = v_id))
+     WHERE id = p_intent;
+    INSERT INTO core.events (owner_id, intent_id, actor_kind, channel, direction, kind, payload)
+    VALUES (p_owner, p_intent, 'system', 'app', 'internal', 'page_form_opened',
+            jsonb_build_object('listing_id', v_id, 'until', v_until, 'by', 'payment'));
+    RETURN v_id;
+  END IF;
+  INSERT INTO core.nodes (owner_id, kind, name, visibility, status, source, attributes, city, district)
   VALUES (p_owner, 'listing', v_snap ->> 'name', 'public', 'active', 'user',
-          (v_snap -> 'attributes') || jsonb_build_object('expires_at', v_until))
+          (v_snap -> 'attributes') || jsonb_build_object('expires_at', v_until), v_snap ->> 'city', v_snap ->> 'district')
   RETURNING id INTO v_id;
+  IF v_snap ? 'phase' THEN      -- işletme sayfası: iş "sayfan yayında" durumuna geçer
+    UPDATE core.intents SET phase = v_snap ->> 'phase', state = 'awaiting_external' WHERE id = p_intent;
+  END IF;
   -- Ödenen süre işin kendi ömrüyle kısalmaz (072 ile aynı)
   UPDATE core.intents SET ttl_expires_at = greatest(ttl_expires_at, v_until),
          constraints = (constraints - 'on_payment') || jsonb_build_object('listing_id', v_id)
    WHERE id = p_intent;
   INSERT INTO core.events (owner_id, intent_id, actor_kind, channel, direction, kind, payload)
-  VALUES (p_owner, p_intent, 'system', 'app', 'internal', 'visibility_on',
+  VALUES (p_owner, p_intent, 'system', 'app', 'internal', CASE WHEN v_snap ? 'phase' THEN 'booking_page_published' ELSE 'visibility_on' END,
           jsonb_build_object('listing_id', v_id, 'until', v_until, 'by', 'payment'));
   RETURN v_id;
 END $$;
@@ -108,7 +136,7 @@ BEGIN
   IF q.purpose = 'topup_spend' THEN
     v_pub := coalesce((q.spend ->> 'publish')::boolean, false);
     BEGIN
-      IF v_pub AND NOT core.paid_publish_ready(q.owner_id, (q.spend ->> 'ref_id')::uuid) THEN
+      IF v_pub AND NOT core.paid_publish_ready(q.owner_id, (q.spend ->> 'ref_id')::uuid, q.spend ->> 'price_key') THEN
         v_res := 'not_published';
       ELSE
         PERFORM core.credit_take(q.owner_id, 'spend', p.amount_kurus, q.actor_id, q.spend ->> 'price_key', p.version,
@@ -186,7 +214,8 @@ BEGIN
 END $$;
 
 -- 4. Yetkiler
-REVOKE ALL ON FUNCTION core.paid_publish_ready(uuid, uuid) FROM PUBLIC;
+DROP FUNCTION IF EXISTS core.paid_publish_ready(uuid, uuid);
+REVOKE ALL ON FUNCTION core.paid_publish_ready(uuid, uuid, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION core.paid_publish(uuid, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION core.transfer_start(text, integer, jsonb, text, jsonb) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION core.transfer_start(text, integer, jsonb, text, jsonb) TO n3_app;

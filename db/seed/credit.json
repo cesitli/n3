@@ -1,6 +1,6 @@
 {
   "source": {
-    "version": "2026-12-20",
+    "version": "2026-12-22",
     "note": "Hizmet kredisi tohumu. Tutar yok: fiyatlar ve politika 'proposed' yüklenir; iki finans yöneticisi açar (Anayasa 6.2, 7.9)."
   },
   "policy": {
@@ -33,6 +33,20 @@
     "listing_fee": {
       "label": "İlan kayıt ücreti",
       "description": "İlanın yayına alınması.",
+      "hold_ttl_hours": 72,
+      "mandate": false,
+      "basis": ["type_key"]
+    },
+    "page_publish": {
+      "label": "Sayfa yayını",
+      "description": "İşletme ya da rol sayfasının yayına alınması.",
+      "hold_ttl_hours": 72,
+      "mandate": false,
+      "basis": ["type_key"]
+    },
+    "booking_form": {
+      "label": "Randevu formu",
+      "description": "Sayfada müşterinin gün ve saat seçip randevu ya da kiralama isteği gönderdiği form.",
       "hold_ttl_hours": 72,
       "mandate": false,
       "basis": ["type_key"]

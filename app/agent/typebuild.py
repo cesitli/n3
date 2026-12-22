@@ -44,6 +44,7 @@ class _Offer(BaseModel):
     model_config = ConfigDict(extra="ignore")
     name: Annotated[str, Field(min_length=2, max_length=40)]
     minutes: int = 30
+    unit: str | None = None
 
 
 class _FieldOut(BaseModel):
@@ -64,6 +65,7 @@ class TypeOut(BaseModel):
     overture: Annotated[list[str], Field(max_length=6)] = []
     offerings: Annotated[list[_Offer], Field(max_length=12)] = []
     fields: Annotated[list[_FieldOut], Field(max_length=20)] = []   # kalem alanlari (yalniz kalem=true, 045)
+    unit: str | None = None      # kalem=true: bu urunun fiyat birimi (083)
     goods: bool = False          # alinip satilan / kiralanan bir sey (hizmet degil)
     urun_sinifi: str | None = None   # urun agacindaki sinif kodu (yalniz verilen adaylardan; 050)
     sensitive: bool = False
@@ -224,13 +226,15 @@ def offers_from(out: TypeOut) -> list[dict]:
         except ValueError:
             continue
         seen.add(fold(name))
-        offers.append({"name": name, "minutes": _snap(o.minutes)})
+        unit = catalog.clean_unit(o.unit, page_setup().units)
+        offers.append({"name": name, "minutes": _snap(o.minutes), **({"unit": unit} if unit else {})})
     return offers
 
 
 # Katalogdaki turun hazir hizmeti yoksa ("kombi ve klima servisi") modelin yazdiklari: yalniz oneri, sureç belleginde
 MAX_OFFERS = 20
 _offers: dict[str, tuple[tuple[str, int], ...]] = {}
+_units: dict[str, dict[str, str]] = {}     # tur -> modelin yazdigi birimler (katlanmis ad -> birim, 083)
 
 
 def offers_for(t: catalog.Type) -> tuple[tuple[str, int], ...]:
@@ -242,8 +246,24 @@ def offers_for(t: catalog.Type) -> tuple[tuple[str, int], ...]:
     return tuple({**out, **{k: v for k, v in fixed.items() if k not in out}}.values())[:MAX_OFFERS]
 
 
+def item_unit(name: str | None, t: catalog.Type | None, kind: catalog.Type | None = None) -> str | None:
+    """Kaleme onerilen fiyat birimi (083; model cagrilmaz): ayni turdeki isletmelerin o kalemde kullandigi, turun kaydi,
+    modelin son onerisi, kalemin kendi turu, islem kaydindaki sozcukler. Hicbiri yoksa None: fiyat toplamdir."""
+    k = fold(name)
+    if t:
+        for units in (pagelearn.get(t.key).item_units, t.units, _units.get(t.key, {})):
+            if k in units:
+                return units[k]
+    return (kind.unit if kind else None) or catalog.unit_words_match(name, page_setup().unit_words)
+
+
 def _keep_offers(t: catalog.Type, out: TypeOut) -> None:
-    if not t.offerings and (offers := offers_from(out)):
+    offers = offers_from(out)
+    if units := catalog.offering_units(offers):
+        if len(_units) >= 1000:
+            _units.pop(next(iter(_units)))
+        _units[t.key] = units
+    if not t.offerings and offers:
         if len(_offers) >= 1000:
             _offers.pop(next(iter(_offers)))
         _offers[t.key] = tuple((o["name"], o["minutes"]) for o in offers[:12])
@@ -281,6 +301,8 @@ def attrs_from(out: TypeOut, *, hint: str | None, business: bool, item: bool = F
         a["item_words"] = words[:8]
         if out.goods and (rs := routes_for("create_listing")):
             a["routes"] = rs   # urun: alinir, satilir, kiralanir (islem sozlugunden)
+        if unit := catalog.clean_unit(out.unit, page_setup().units):
+            a["unit"] = unit
     return a
 
 
@@ -336,13 +358,17 @@ async def build_type(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | No
             _keep_offers(t, out)
         await use(conn, t.key)
         return t
-    try:
-        async with conn.transaction():
-            cur = await conn.execute("SELECT core.type_create(%s, %s) AS key", (key, Jsonb(attrs)))
-            key = (await cur.fetchone())["key"] or ""
-    except psycopg.Error as e:  # 009 yuklu degil ya da cekirdek reddetti
-        log.info("tur acilamadi (%s): %s", key, e)
-        return None
+    tries = [attrs, {k: v for k, v in attrs.items() if k != "unit"}] if "unit" in attrs else [attrs]   # 083 yoksa birimsiz
+    for i, a in enumerate(tries):
+        try:
+            async with conn.transaction():
+                cur = await conn.execute("SELECT core.type_create(%s, %s) AS key", (key, Jsonb(a)))
+                key = (await cur.fetchone())["key"] or ""
+            break
+        except psycopg.Error as e:  # 009 yuklu degil ya da cekirdek reddetti
+            log.info("tur acilamadi (%s): %s", key, e)
+            if i + 1 == len(tries):
+                return None
     if key and (cls := class_from(out, classes)):
         try:
             async with conn.transaction():

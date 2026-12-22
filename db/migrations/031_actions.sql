@@ -68,6 +68,13 @@ LANGUAGE sql IMMUTABLE SET search_path = core, extensions, pg_catalog AS $$
 $$;
 
 -- 081: adımın seçenekleri: 2-8 tane {"id","label"}, kimlikler tekrarsız.
+CREATE OR REPLACE FUNCTION core.step_opens_ok(p jsonb) RETURNS boolean
+LANGUAGE sql IMMUTABLE SET search_path = core, extensions, pg_catalog AS $$
+  SELECT CASE WHEN jsonb_typeof(p) IS DISTINCT FROM 'array' THEN false
+              ELSE jsonb_array_length(p) BETWEEN 1 AND 10
+                   AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(p) x
+                                    WHERE jsonb_typeof(x) <> 'string' OR (x #>> '{}') !~ '^[a-z][a-z0-9_]{1,39}$') END
+$$;
 CREATE OR REPLACE FUNCTION core.step_options_ok(p jsonb) RETURNS boolean
 LANGUAGE sql IMMUTABLE SET search_path = core, extensions, pg_catalog AS $$
   SELECT CASE WHEN jsonb_typeof(p) IS DISTINCT FROM 'array' THEN false
@@ -92,6 +99,13 @@ LANGUAGE sql IMMUTABLE SET search_path = core, extensions, pg_catalog AS $$
 $$;
 
 -- 081: sayfa kurulumunun verisi: adım sırası, birimler, boş formun gün ve saatleri, modülü öneren sözcükler.
+-- 083: fiyat birimi: "kg", "m²", "yarım gün", "100 gr"; en çok 12 karakter, para birimi olamaz.
+CREATE OR REPLACE FUNCTION core.unit_ok(p text) RETURNS boolean
+LANGUAGE sql IMMUTABLE SET search_path = core, extensions, pg_catalog AS $$
+  SELECT coalesce(length(p) <= 12 AND p ~ '^([1-9][0-9]{0,3} )?[[:alpha:]]{1,10}[²³]?( [[:alpha:]]{1,8})?$'
+                  AND p !~* '(^| )(tl|try|lira)( |$)', false)
+$$;
+
 CREATE OR REPLACE FUNCTION core.action_setup_ok(p jsonb) RETURNS boolean
 LANGUAGE plpgsql IMMUTABLE SET search_path = core, extensions, pg_catalog AS $$
 DECLARE h jsonb := p -> 'hours';
@@ -101,13 +115,13 @@ BEGIN
      OR jsonb_typeof(p -> 'module_words') IS DISTINCT FROM 'object' OR jsonb_typeof(h -> 'days') IS DISTINCT FROM 'array' THEN
     RETURN false;
   END IF;
-  RETURN NOT EXISTS (SELECT 1 FROM jsonb_object_keys(p) k WHERE k NOT IN ('steps', 'units', 'hours', 'item_minutes', 'module_words'))
+  RETURN NOT EXISTS (SELECT 1 FROM jsonb_object_keys(p) k WHERE k NOT IN ('steps', 'units', 'hours', 'item_minutes', 'module_words', 'unit_words'))
      AND NOT EXISTS (SELECT 1 FROM jsonb_object_keys(h) k
                       WHERE k NOT IN ('days', 'open', 'close', 'step', 'capacity', 'horizon_days', 'min_notice'))
      AND jsonb_array_length(p -> 'steps') BETWEEN 1 AND 20
      AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements_text(p -> 'steps') s WHERE s !~ '^[a-z][a-z0-9_]{1,29}$')
      AND jsonb_array_length(p -> 'units') BETWEEN 1 AND 30
-     AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements_text(p -> 'units') u WHERE u !~ '^[[:alpha:]]{1,10}[²³]?( [[:alpha:]]{1,8})?$' OR length(u) > 12)
+     AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements_text(p -> 'units') u WHERE NOT core.unit_ok(u))
      AND jsonb_array_length(h -> 'days') BETWEEN 1 AND 7
      AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements_text(h -> 'days') d WHERE d !~ '^[1-7]$')
      AND coalesce(h ->> 'open', '') ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$' AND coalesce(h ->> 'close', '') ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'
@@ -115,7 +129,11 @@ BEGIN
      AND coalesce(h ->> 'step', '') IN ('10', '15', '20', '30', '60') AND coalesce(h ->> 'capacity', '') ~ '^([1-9]|1[0-9]|20)$'
      AND coalesce(h ->> 'horizon_days', '') IN ('7', '14', '30', '60') AND coalesce(h ->> 'min_notice', '') IN ('0', '30', '60', '120', '1440')
      AND coalesce(p ->> 'item_minutes', '') IN ('10', '15', '20', '30', '40', '45', '60', '75', '90', '120', '150', '180', '240')
-     AND NOT EXISTS (SELECT 1 FROM jsonb_each(p -> 'module_words') w WHERE w.key !~ '^[a-z][a-z0-9_]{1,39}$' OR NOT core.action_words_ok(w.value));
+     AND NOT EXISTS (SELECT 1 FROM jsonb_each(p -> 'module_words') w WHERE w.key !~ '^[a-z][a-z0-9_]{1,39}$' OR NOT core.action_words_ok(w.value))
+     -- 083: hangi sözcükteki kaleme hangi birim önerilsin
+     AND (NOT p ? 'unit_words' OR jsonb_typeof(p -> 'unit_words') = 'object')
+     AND NOT EXISTS (SELECT 1 FROM jsonb_each(CASE WHEN jsonb_typeof(p -> 'unit_words') = 'object' THEN p -> 'unit_words' ELSE '{}' END) w
+                      WHERE NOT core.unit_ok(w.key) OR NOT core.action_words_ok(w.value));
 END $$;
 
 -- 081: yöneticinin düzenledikleri ayrı durur; tohum yeniden yazılınca üstüne eklenir (karar ezilmez).
@@ -232,12 +250,14 @@ BEGIN
                   ELSE NULL END;
     IF v_bad IS NOT NULL
        OR EXISTS (SELECT 1 FROM jsonb_object_keys(v_s) k WHERE k NOT IN ('id', 'primitive', 'dimension', 'confirm', 'label', 'measure',
-                                                                              'price', 'short', 'later', 'options'))
+                                                                              'price', 'short', 'later', 'options', 'opens'))
        -- 081: karşı tarafa sorulan zamanın seçenekleri, en yakından uzağa
        OR (v_s ? 'options' AND (v_s ->> 'confirm' IS DISTINCT FROM 'counterpart' OR NOT core.step_options_ok(v_s -> 'options')))
        -- 072: adimin ucreti fiyat sozlugundeki kalemdir (or. ilan ucreti); yalniz deftere yazan adimda
        OR (v_s ? 'price' AND (v_s ->> 'primitive' IS DISTINCT FROM 'ledger' OR jsonb_typeof(v_s -> 'price') IS DISTINCT FROM 'string'
                               OR (v_s ->> 'price') !~ '^[a-z][a-z0-9_]{1,39}$'))
+       -- 082: ucret isin yayinini degil, sayfadaki bu modullerin formunu acar
+       OR (v_s ? 'opens' AND (NOT v_s ? 'price' OR NOT core.step_opens_ok(v_s -> 'opens')))
        -- 072: sorunun ozetteki kisa adi ve "sonra konusalim" kacisi
        OR (v_s ? 'short' AND (length(btrim(coalesce(v_s ->> 'short', ''))) NOT BETWEEN 1 AND 40 OR core.has_hidden_chars(v_s ->> 'short')))
        OR (v_s ? 'later' AND (length(btrim(coalesce(v_s ->> 'later', ''))) NOT BETWEEN 1 AND 40 OR core.has_hidden_chars(v_s ->> 'later')))
@@ -467,7 +487,8 @@ CREATE TRIGGER intents_outcome_guard BEFORE UPDATE OF result ON core.intents
 
 REVOKE ALL ON FUNCTION core.action_words_ok(jsonb) FROM PUBLIC;
 REVOKE ALL ON FUNCTION core.action_check(text, jsonb) FROM PUBLIC;
-REVOKE ALL ON FUNCTION core.action_examples_ok(jsonb), core.action_setup_ok(jsonb), core.step_options_ok(jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION core.action_examples_ok(jsonb), core.action_setup_ok(jsonb), core.step_options_ok(jsonb), core.step_opens_ok(jsonb),
+  core.unit_ok(text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION core.action_refs_check(text, jsonb) FROM PUBLIC;
 REVOKE ALL ON FUNCTION core.action_propose(text, jsonb) FROM PUBLIC;
 REVOKE ALL ON FUNCTION core.action_need(text, jsonb) FROM PUBLIC;

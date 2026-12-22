@@ -95,6 +95,7 @@ PLACE_REPLY = "Son bir şey: iş nerede? İl ve ilçe yeter, açık adres sormam
 PLAN_REPLY = "Planı birlikte kuralım."
 DOC_FORM_REPLY = "Belgenin bilgilerini aşağıdaki formda doldur; hesabı ben yaparım, kesince numaralanır."
 SIMILAR_REPLY = "Devam eden “{title}” işin var, oradan devam edelim mi?"
+LIVE_PAGE_REPLY = "“{title}” sayfan zaten yayında. Oraya mı gidelim, yeni bir işe mi başlayalım?"
 ROLE_SIMILAR_REPLY = "Bu rolde devam eden “{title}” işin var, oradan devam edelim mi?"
 
 
@@ -1032,7 +1033,7 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
         # Ayni istek zaten aciksa yeni is acilmaz; kaldigi yerden devam edilir. "Randevu verecegim" ise yalniz
         # randevu sayfasi isiyle eslesir. Model suren isleri gordu; bu yalniz cift gonderime karsi cekirdek korumasi.
         cur = await conn.execute(
-            """SELECT id FROM core.intents
+            """SELECT id, phase, constraints, goal_summary FROM core.intents
                 WHERE owner_id = %s AND lower(constraints ->> 'first_message') = lower(%s)
                   AND state NOT IN ('closed','failed','expired','cancelled') AND ttl_expires_at > now()
                   AND (NOT %s OR kind = %s)
@@ -1040,6 +1041,16 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
             (owner_id, text, offering, OFFER_BOOKING),
         )
         dup = await cur.fetchone()
+        if dup and dup["phase"] == booking.PHASE_LIVE:
+            # O cumleyle kurulan sayfa zaten yayinda: istek yeni olabilir ("Nail art" bu kez yaptirmak icin). Kullanici
+            # yayindaki sayfaya sorulmadan goturulmez; sayfasina gitmeyi ya da yeni ise baslamayi kendisi secer.
+            from app.agent.jobs import job_title
+
+            await _log_message(conn, owner_id, None, text)
+            c = dup["constraints"] or {}
+            title = (c.get("booking") or {}).get("business_name") or job_title(c, dup["goal_summary"])
+            return ChatResult(intent_id=None, card=None, reply=LIVE_PAGE_REPLY.format(title=title),
+                              resume={"intent_id": str(dup["id"]), "title": title, "role": None, "page": True})
         if dup:
             # Ayni cumle ust uste gonderildiyse (cift dokunma, geri donup yeniden) sohbete ikinci kez yazilmaz
             cur = await conn.execute(

@@ -269,7 +269,7 @@ CONVERSE_SYSTEM = converse_system()
 
 
 # Katalogda olmayan tur: model o anda tanimlar, cekirdek denetler (app/agent/typebuild.py).
-TYPE_VERSION = "type/v4"
+TYPE_VERSION = "type/v5"
 TYPE_SYSTEM = """Sen cesitliilanlar.com'un tur katalogu yardimcisisin. Kullanicinin cumlesindeki urun, hizmet ya da
 isletme icin katalogda henuz olmayan bir TUR tanimlarsin. Tur geneldir: kisi, marka ya da isletme adi icermez.
 
@@ -287,16 +287,20 @@ YALNIZCA su JSON nesnesini dondur:
  "parent": "<en uygun ust kategori: yalniz 'kategoriler' listesindeki bir key | null>",
  "words": ["<bu turu talep cumlelerinde belli eden 2-8 kisa sozcuk koku, kucuk harf: or. akvaryum, balik tank>"],
  "overture": ["<bu isi yapan yerel isletme kategorisi: yalniz 'overture' listesindeki key'ler, en cok 3; yoksa bos>"],
- "offerings": [{"name": "<sunulan yaygin hizmet, 2-40 karakter>", "minutes": <tahmini sure, dakika>}],
+ "offerings": [{"name": "<sunulan yaygin hizmet, 2-40 karakter>", "minutes": <tahmini sure, dakika>, "unit": "<fiyat birimi | null>"}],
  "fields": [{"id": "<kisa ascii anahtar, kucuk harf: oda, marka, beden>", "label": "<Turkce alan adi, en cok 30 karakter>",
              "type": "<text | number | choice | multi>", "unit": "<number icin birim: m², km, kişi | null>",
              "options": ["<choice/multi icin yaygin degerler, en cok 12>"]}],
+ "unit": "<kalem=true ise bu kalemin fiyat birimi | null>",
  "goods": <true: alinip satilan ya da kiralanan bir sey (urun, arac, mulk); false: hizmet>,
  "urun_sinifi": "<goods=true ise bu urunun ait oldugu sinif: yalniz 'urun_siniflari' listesindeki bir kod | null>",
  "sensitive": <true: saglik, hastalik, din, siyasi gorus, cocuklara ait bilgi gibi ozel nitelikli alan>}
 
 Kurallar:
 - isletme=true ise offerings'e Turkiye'de bu tur isletmenin en yaygin 3-8 hizmetini yaz; degilse offerings bos.
+- unit: Turkiye'de bu isin/urunun fiyati genelde hangi birimle soylenir? Kisa sozcuk (kg, litre, metre, m², saat,
+  seans, gün, kişi, porsiyon, sefer, paket ... ya da ise uyan baska bir birim). Fiyat isin tamami icin soyleniyorsa
+  (sac kesimi, protez tirnak, tamir) null. "adet"i yalniz gercekten tane tane satilan urunde yaz. Fiyat YAZMA.
 - kalem=true ise fields'e bu turden bir kalemi alicinin gozunde tanimlayan 3-8 alan yaz (konut: oda sayisi,
   metrekare; giyim: beden, renk; ders: seviye, sekil). Fiyat, telefon, adres, kisisel ya da ozel nitelikli
   bilgi alani yazma. kalem=false ise fields bos.

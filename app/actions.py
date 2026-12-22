@@ -45,6 +45,7 @@ class PageSetup:
     hours: dict                      # days, open, close, step, capacity, horizon_days, min_notice
     item_minutes: int
     words: dict[str, tuple[str, ...]]   # modul -> onu oneren kokler (katlanmis)
+    unit_words: dict[str, tuple[str, ...]] = field(default_factory=dict)   # birim -> kalem adindaki kokler (083)
 
 
 _HOURS = ("days", "open", "close", "step", "capacity", "horizon_days", "min_notice")
@@ -55,7 +56,8 @@ def _page_setup(d: dict) -> PageSetup:
     if not d["steps"] or not d["units"] or not hours["days"] or hours["open"] >= hours["close"]:
         raise ValueError("sayfa kurulumu eksik")
     return PageSetup(tuple(str(x) for x in d["steps"]), tuple(str(x) for x in d["units"]), hours, int(d["item_minutes"]),
-                     {str(k): tuple(fold(w) for w in v) for k, v in (d.get("module_words") or {}).items()})
+                     {str(k): tuple(fold(w) for w in v) for k, v in (d.get("module_words") or {}).items()},
+                     {str(k): tuple(fold(w) for w in v) for k, v in (d.get("unit_words") or {}).items()})
 
 
 @dataclass(frozen=True)
@@ -241,9 +243,21 @@ def money_question(kind: str | None) -> dict | None:
 
 
 def paid_step(kind: str | None) -> dict | None:
-    """Ucretli adim (072): {"id", "label", "price": fiyat sozlugundeki kalem}. Ucret kodda degil, tutar da burada degil."""
+    """Yayindan onceki ucretli adim (072): {"id", "label", "price": fiyat sozlugundeki kalem}. Ucret kodda degil, tutar da
+    burada degil."""
     x = get(kind)
-    return next((s for s in (x.steps if x else ()) if s.get("price")), None)
+    return next((s for s in (x.steps if x else ()) if s.get("price") and not s.get("opens")), None)
+
+
+def opening_step(kind: str | None) -> dict | None:
+    """Yayini degil sayfadaki bir formu acan ucretli adim (082): `opens` = formu acilan moduller (or. randevu, kiralama)."""
+    x = get(kind)
+    return next((s for s in (x.steps if x else ()) if s.get("price") and s.get("opens")), None)
+
+
+def priced_step(price_key: str | None) -> tuple[str, dict] | None:
+    """Fiyat kaleminin kullanildigi ilk islem ve adimi."""
+    return next(((x.key, s) for x in _current.ordered() for s in x.steps if price_key and s.get("price") == price_key), None)
 
 
 def typed_routes() -> tuple[str, ...]:

@@ -64,7 +64,7 @@ async def test_new_page_starts_with_what_the_type_uses(client, new_type):  # noq
         await pagelearn.warm(conn, [t])
     d = booking.defaults("Kort açtım", None, t)
     assert (d["days"], d["open"], d["close"], d["step"]) == ([2, 3, 4, 5, 6], "10:00", "20:00", 60)
-    assert d["services"] == [{"name": "Tenis dersi", "minutes": 60}] and d["capabilities"] == ["booking", "quote"]
+    assert d["services"] == [{"name": "Tenis dersi", "minutes": 60, "unit": "ders"}] and d["capabilities"] == ["booking", "quote"]
     assert booking.page_units(t)[0] == "seans" and "m²" in booking.page_units(t)
     x = booking.type_choice(booking.get_type(t))
     assert x["hours"]["open"] == "10:00" and x["services"][0]["name"] == "Tenis dersi"
@@ -79,13 +79,14 @@ async def test_admin_edits_the_setup_and_seed_does_not_undo_it(client, clean):  
     was = row((await cl.get("/v1/admin")).json())
     s = was["edit"]["setup"]
     new = {"units": [*s["units"], "ton"], "hours": {"days": [1, 2, 3, 4, 5], "open": "08:00", "close": "17:00"},
-           "module_words": {m["key"]: m["words"] for m in s["module_words"]} | {"rental": ["kirali", "tekne"]}}
+           "module_words": {m["key"]: m["words"] for m in s["module_words"]} | {"rental": ["kirali", "tekne"]},
+           "unit_words": {**s["unit_words"], "Tabak": ["mantı"]}}
     url, body = "/v1/admin/actions/offer_booking", {"action": "edit", "seen": was["updated_at"], "edit": {"setup": new}}
     try:
         assert (await cl.post(url, json=body)).status_code == 200
         assert (await cl.post(url, json=body)).status_code == 409                                   # eski ekran
         seen = row((await cl.get("/v1/admin")).json())["updated_at"]
-        for bad in ({"units": ["https://x"]}, {"hours": {"days": [1], "open": "18:00", "close": "09:00"}}, {"module_words": {"yok": ["ab"]}}):
+        for bad in ({"units": ["https://x"]}, {"unit_words": {"5 TL": ["bal"]}}, {"hours": {"days": [1], "open": "18:00", "close": "09:00"}}, {"module_words": {"yok": ["ab"]}}):
             assert (await cl.post(url, json={**body, "seen": seen, "edit": {"setup": {**new, **bad}}})).status_code == 422, bad
         assert (await cl.post(url, json={**body, "seen": seen, "edit": {"risk": "normal"}})).status_code == 422
         # tohum yeniden yazilir (031'in kendi sorgusu): yoneticinin duzenledigi kalir
@@ -102,6 +103,7 @@ async def test_admin_edits_the_setup_and_seed_does_not_undo_it(client, clean):  
         async with owner_tx(uuid.uuid4()) as conn:
             await actions.refresh(conn)
         assert actions.page_setup().hours["open"] == "08:00" and actions.page_setup().words["rental"] == ("kirali", "tekne")
+        assert actions.page_setup().unit_words["tabak"] == ("manti",)
         assert actions.page_setup().hours["horizon_days"] == 14                                     # formda olmayan ayar korunur
     finally:
         with psycopg.connect(ADMIN, autocommit=True) as c:

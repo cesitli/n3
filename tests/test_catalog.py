@@ -52,7 +52,7 @@ def test_db_catalog_adds_new_types_without_code():
     assert [t["key"] for t in booking_catalog()] == ["diger"]
     keys = [t["key"] for t in booking_catalog(None, "Selin Yoga Stüdyo")]
     assert keys[0] == "yoga" and keys[-1] == "diger" and "kuafor" not in keys
-    assert defaults("Yoga dersleri için randevu", None, "yoga")["services"] == [{"name": "Grup dersi", "minutes": 60}]
+    assert defaults("Yoga dersleri için randevu", None, "yoga")["services"] == [{"name": "Grup dersi", "minutes": 60, "unit": "ders"}]
 
 
 def test_emerging_type_is_usable_for_its_owner():

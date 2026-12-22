@@ -31,8 +31,9 @@ class HoldIn(_In):
 
 @register("create_hold", Level.L2, HoldIn, "randevu istegi: saati isletme cevaplayana kadar (en cok 24 saat) tutar")
 async def create_hold(ctx: ToolContext, a: HoldIn) -> UUID:
-    from app.agent.booking import db_error
+    from app.agent.booking import db_error, require_form
 
+    await require_form(ctx.conn, a.listing_id)
     try:
         async with ctx.conn.transaction():
             if a.resource is None:   # 011 kurulmamis olsa da calisir
@@ -60,8 +61,9 @@ class RentalIn(_In):
 @register("create_rental", Level.L2, RentalIn,
           "kiralama istegi: gun araligini isletme cevaplayana kadar (en cok 24 saat) tutar")
 async def create_rental(ctx: ToolContext, a: RentalIn) -> UUID:
-    from app.agent.booking import db_error
+    from app.agent.booking import db_error, require_form
 
+    await require_form(ctx.conn, a.listing_id)
     try:
         async with ctx.conn.transaction():
             cur = await ctx.conn.execute("SELECT core.request_rental(%s, %s, %s, %s, %s, %s) AS id",

@@ -13,6 +13,7 @@ from uuid import UUID
 from psycopg import AsyncConnection
 
 from app import catalog, seo
+from app.agent.booking import open_attrs
 from app.places import areas as tr_areas
 from app.places.tr import IL, fold
 
@@ -101,7 +102,7 @@ async def page_data(conn: AsyncConnection, city: str, district: str, t: catalog.
         items.append({"name": r["name"], "url": seo.url_for(r["id"], r["name"], a),
                       "path": seo.path_for(r["id"], r["name"], a),
                       "type_label": a.get("type_label"), "neighborhood": p.get("neighborhood"),
-                      "offerings": offers[:4], "booking": "booking" in (a.get("capabilities") or []),
+                      "offerings": offers[:4], "booking": "booking" in (open_attrs(a).get("capabilities") or []),
                       "rating": rv.get(str(r["id"]))})
     # dogrulanmis yorumu olanlar once (puan, sonra sayi); gerisi en son guncellenen sirasiyla kalir
     items.sort(key=lambda x: (x["rating"] is None, -(x["rating"] or {}).get("avg", 0), -(x["rating"] or {}).get("count", 0)))

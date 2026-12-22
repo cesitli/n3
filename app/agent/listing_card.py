@@ -16,10 +16,9 @@ from typing import Any
 
 from app import actions
 from app.cards.schema import MAX_QUESTIONS, ModelCardDraft, MultiSelect, Number, SingleSelect, Text
-from app.catalog import FieldDef, Type, fields_for, kind_for
+from app.catalog import MONEY_UNITS, FieldDef, Type, fields_for, kind_for
 from app.places.tr import fold
 
-MONEY_UNITS = frozenset({"tl", "try", "lira"})
 MONEY_MAX = 100_000_000_000
 MAX_SINGLE, MAX_MULTI = 8, 10      # kart bilesenlerinin secenek siniri (app/cards/schema.py)
 DETAILS_TITLE = "Birkaç ayrıntı kaldı"

@@ -7,6 +7,8 @@ fiyat sozlugundedir ve iki finans yoneticisi acar (055, 069, 070). Kod ne islem 
   odenmemis kayit olmaz. Yetmiyorsa paket gerekmez: yalniz bu ucret kartla ya da havaleyle odenir ve odeme gelince
   ilan ayni islemde yayina girer (076: order(), app/agent/match.py prepare_payment).
 - Odenen sure icinde kaldirip yeniden yayinlamak ucretsizdir.
+- Isletme sayfasinda iki kalem vardir (082): sayfanin yayini ve sayfadaki form (randevu, kiralama). Formun adimi `opens`
+  tasir (actions.opening_step): odenmeden sayfa yayina girer, form kapali durur (app/agent/booking.py).
 """
 from __future__ import annotations
 
@@ -19,12 +21,33 @@ from app import actions, credit
 from app.agent.flow import FlowError
 from app.cashbook import tl
 from app.payments import settings as pay_settings
+from app.places.tr import tr_lower
 
 FREE_NOTE = "Şu an ücretsiz; bu adımda ödeme alınmaz."
 
 
 def basis(constraints: dict | None) -> dict:
-    return {"type_key": (constraints or {}).get("type")}
+    c = constraints or {}
+    return {"type_key": c.get("type") or (c.get("booking") or c.get("booking_draft") or {}).get("business_type")}
+
+
+def words(kind: str | None, step: dict) -> dict:
+    """Odemenin ekranda anlatilan sonucu: ilan, sayfa ya da sayfadaki form."""
+    if step.get("opens"):
+        name = tr_lower(step.get("short") or "form")
+        return {"then": f"{name} sayfanda açılır", "done": f"{name[:1].upper()}{name[1:]} sayfanda açık.", "once": "form açılınca",
+                "retry": "formu kredinle açabilirsin",
+                "verb": "aç", "go": "Sayfama git"}
+    if actions.is_setup(kind):
+        return {"then": "sayfan yayına girer", "done": "Sayfan yayında.", "once": "sayfa yayına girince",
+                "retry": "sayfanı kredinle yayınlayabilirsin", "verb": "yayınla", "go": "Sayfama git"}
+    return {"then": "ilanın yayına girer", "done": "İlanın yayında.", "once": "ilan yayına girince",
+            "retry": "ilanını kredinle yayınlayabilirsin", "verb": "yayınla", "go": "İlanıma git"}
+
+
+def words_for(price_key: str | None) -> dict:
+    kind, step = actions.priced_step(price_key) or (None, {})
+    return words(kind, step)
 
 
 async def open_keys(conn: AsyncConnection) -> set[str]:
@@ -36,12 +59,14 @@ async def open_keys(conn: AsyncConnection) -> set[str]:
     return {r["price_key"] for r in await cur.fetchall()}
 
 
-async def quote(conn: AsyncConnection, kind: str | None, constraints: dict | None) -> dict | None:
-    """Ucretli adim ve tutari: {"label", "price_key", "amount_kurus"|None, "amount"}; adim yoksa None."""
-    s = actions.paid_step(kind)
+async def quote(conn: AsyncConnection, kind: str | None, constraints: dict | None, step: dict | None = None) -> dict | None:
+    """Ucretli adim ve tutari: {"label", "price_key", "amount_kurus"|None, "amount", "words"}; adim yoksa None.
+    step verilmezse yayindan onceki ucret adimi."""
+    s = step or actions.paid_step(kind)
     if s is None:
         return None
-    out = {"label": s.get("label") or "Ücreti öde", "short": s.get("short") or "Ücret", "price_key": s["price"], "amount_kurus": None, "amount": None}
+    out = {"label": s.get("label") or "Ücreti öde", "short": s.get("short") or "Ücret", "price_key": s["price"], "amount_kurus": None,
+           "amount": None, "words": words(kind, s)}
     if s["price"] in await open_keys(conn):
         try:
             q = await credit.quote(conn, s["price"], basis(constraints))
@@ -70,13 +95,14 @@ async def _count(conn: AsyncConnection, intent_id: UUID, price_key: str) -> int:
     return int((await cur.fetchone())["n"])
 
 
-async def _waiting(conn: AsyncConnection, intent_id: UUID) -> dict | None:
+async def _waiting(conn: AsyncConnection, intent_id: UUID, price_key: str) -> dict | None:
     """Bu isin ucreti icin acilmis, parasi beklenen havale siparisi."""
     from app.credit import transfer
     cur = await conn.execute(
         """SELECT merchant_oid FROM core.payments
             WHERE owner_id = core.current_owner() AND psp = 'havale' AND status = 'created' AND expires_at > now()
-              AND spend ->> 'ref_id' = %s ORDER BY payer_sent_at DESC NULLS LAST, created_at DESC LIMIT 1""", (str(intent_id),))
+              AND spend ->> 'ref_id' = %s AND spend ->> 'price_key' = %s
+            ORDER BY payer_sent_at DESC NULLS LAST, created_at DESC LIMIT 1""", (str(intent_id), price_key))
     r = await cur.fetchone()
     return {"merchant_oid": r["merchant_oid"], "transfer": await transfer.details(conn, r["merchant_oid"])} if r else None
 
@@ -90,6 +116,16 @@ async def waiting_for(conn: AsyncConnection, intent_ids: list) -> set[str]:
     return {r["id"] for r in await cur.fetchall()}
 
 
+def check_payable(f: dict | None, expected_kurus: int) -> None:
+    """Ucret dogrudan odenebilir mi: gerekli, kredi yetmiyor ve kullanicinin gordugu tutar guncel."""
+    if f is None or f["state"] != "due":
+        raise FlowError("Şu an ücret gerekmiyor. İşine dönüp devam edebilirsin.", 409)
+    if f["enough"]:
+        raise FlowError("Kredin bu ücrete yetiyor. İşine dönüp kredinle ödeyebilirsin.", 409)
+    if f["amount_kurus"] != expected_kurus:
+        raise FlowError("Fiyat değişti. Güncel tutarı görüp yeniden onayla.", 409)
+
+
 async def order(conn: AsyncConnection, q: dict, intent_id: UUID, constraints: dict | None) -> dict:
     """Ucretin dogrudan odenmesi icin core.payment_start'in p_spend'i: odeme gelince bu ucret duser, ilan yayina girer.
     Anahtar settle() ile aynidir: ayni ucret hem krediden hem odemeden iki kez alinmaz (fazla gelen kredi olarak kalir)."""
@@ -99,9 +135,9 @@ async def order(conn: AsyncConnection, q: dict, intent_id: UUID, constraints: di
 
 
 async def view(conn: AsyncConnection, kind: str | None, intent_id: UUID, constraints: dict | None,
-               days: int) -> dict | None:
+               days: int, step: dict | None = None) -> dict | None:
     """Yayin kartindaki ucret adimi. state: free | paid | due."""
-    q = await quote(conn, kind, constraints)
+    q = await quote(conn, kind, constraints, step)
     if q is None:
         return None
     if q["amount_kurus"] is None:
@@ -112,16 +148,16 @@ async def view(conn: AsyncConnection, kind: str | None, intent_id: UUID, constra
     b = (await credit._one(conn, "SELECT core.credit_balance() AS b"))["b"]
     have = int(b["available_kurus"] or 0)
     short = max(0, q["amount_kurus"] - have)
-    return {**q, "state": "due", "days": days, "available": tl(have), "enough": short == 0,
+    return {**q, "state": "due", "days": days, "available": tl(have), "available_kurus": have, "enough": short == 0,
             "topup_open": bool(b["topup_open"]), "payment_ready": (await pay_settings.load(conn)).ready,
-            "waiting": await _waiting(conn, intent_id)}
+            "waiting": await _waiting(conn, intent_id, q["price_key"])}
 
 
 async def settle(conn: AsyncConnection, kind: str | None, intent_id: UUID, constraints: dict | None, days: int,
-                 expected_kurus: int | None) -> datetime | None:
+                 expected_kurus: int | None, step: dict | None = None) -> datetime | None:
     """Yayindan hemen once: gerekiyorsa ucreti alir. Donus: odenen surenin sonu (ucretsizse None).
     Kullanici tutari gormeden (expected_kurus) ucret alinmaz."""
-    v = await view(conn, kind, intent_id, constraints, days)
+    v = await view(conn, kind, intent_id, constraints, days, step)
     if v is None or v["state"] == "free":
         return None
     if v["state"] == "paid":

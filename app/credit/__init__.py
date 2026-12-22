@@ -440,8 +440,10 @@ async def payment_status(conn: AsyncConnection, merchant_oid: str) -> dict:
     if not r:
         raise FlowError("Ödeme bulunamadı.", 404)
     out = {"status": r["status"], "status_label": _status_label(r), "amount": tl(r["amount_kurus"])}
-    if (r["spend"] or {}).get("publish"):       # bir isin ucreti (076): odendi mi, yayina girdi mi
-        out |= {"intent_id": r["spend"]["ref_id"], "published": r["spend_result"] == "spent"}
+    if (r["spend"] or {}).get("publish"):
+        from app import fees       # bir isin ucreti (076): odendi mi, yayina girdi mi
+        out |= {"intent_id": r["spend"]["ref_id"], "published": r["spend_result"] == "spent",
+                "words": fees.words_for(r["spend"].get("price_key"))}
     if r["psp"] == "havale" and _waiting(r):
         from app.credit import transfer
         out["transfer"] = await transfer.details(conn, merchant_oid)
