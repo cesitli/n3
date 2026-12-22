@@ -1783,6 +1783,20 @@ async def booking_types(intent_id: UUID, body: PageTypeIn, me: Me) -> dict:
         raise _flow_error(e) from e
 
 
+class SearchIn(_In):
+    on: bool
+
+
+@router.post("/v1/jobs/{intent_id}/booking/search")
+async def booking_search(intent_id: UUID, body: SearchIn, me: Me) -> dict:
+    """Arama motorlarinda gorunsun mu (13.13): yayindaki sayfada tek dokunusla ac/kapat."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await booking.set_search(conn, me.owner_id, intent_id, body.on)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
 @router.post("/v1/jobs/{intent_id}/booking/off")
 async def booking_off(intent_id: UUID, me: Me) -> dict:
     try:

@@ -6,6 +6,7 @@ kart icerigi her zaman metin olarak (textContent) basilir, HTML olarak degil (An
 from __future__ import annotations
 
 import html
+import json
 import re
 from pathlib import Path
 
@@ -67,7 +68,7 @@ def _meta_tags(meta: dict) -> str:
 
 
 def page(name: str, extra: dict | None = None, meta: dict | None = None, *, robots: str = "noindex",
-         head: str = "", body: str = "", status: int = 200) -> HTMLResponse:
+         head: str = "", body: str = "", status: int = 200, marks: dict[str, str] | None = None) -> HTMLResponse:
     """Sayfadaki JS/CSS/logo adreslerine surum eklenir (?v=commit): guncellemeden sonra tarayici eski dosyayi kullanmaz.
     meta verilirse (yalniz index.html) baslik ve Open Graph etiketleri sayfaya sunucuda yazilir.
     robots: varsayilan noindex; yalniz ana sayfa ve sahibinin onay verdigi isletme sayfasi dizine acilir (Anayasa 13.13).
@@ -81,6 +82,8 @@ def page(name: str, extra: dict | None = None, meta: dict | None = None, *, robo
                           f"<title>{html.escape(title)}</title>\n{_meta_tags(m)}" + (f"\n{head}" if head else ""), 1)
     if body:
         doc = doc.replace(_SSR_MARK, body, 1)
+    for mark, frag in (marks or {}).items():   # sunucuda kurulmus sabit parcalar (ana sayfa tanitimi)
+        doc = doc.replace(mark, frag, 1)
     doc = doc.replace(_FOOT_MARK, legal.footer_html(), 1)   # kurumsal ve yasal sayfa baglantilari, unvan
     hdr = {**PAGE_HEADERS, **(extra or {})}
     if robots.startswith("noindex"):
@@ -180,9 +183,36 @@ def wants_html(accept: str | None) -> bool:
     return "text/html" in a and "application/json" not in a
 
 
+HOME_META = {
+    "title": "Usta, hizmet ve ilan için teklif topla",
+    "description": "Ne halletmek istediğini bir cümleyle yaz; usta, işletme, alıcı ya da satıcıdan teklifleri senin için "
+                   "toplayalım. İşletmeler randevu, sipariş ve teklif sayfasını dakikalar içinde kurar.",
+}
+# Ana sayfanin arama motoru ve ilk ziyaretci icin kisa tanitimi (sabit metin; model yazmaz)
+HOME_INTRO = """<section class="home-intro" aria-labelledby="hi-h">
+  <h2 id="hi-h">Çeşitli İlanlar nasıl çalışır?</h2>
+  <ol>
+    <li><b>Bir cümle yaz.</b> Kombi tamiri, ev boyası, nakliye, özel ders, araba ya da ev satışı: ne halletmek istiyorsan.</li>
+    <li><b>Birkaç kısa soruyu işaretle.</b> Yazmana gerek yok; seçeneklerden seçersin. Numaran ve kimliğin karşı tarafa sen onaylamadan gitmez.</li>
+    <li><b>Teklifleri karşılaştır.</b> Ustalar, işletmeler ya da alıcılar teklif verir; fiyatı sen seçersin.</li>
+  </ol>
+  <p>İşletmen varsa kendi sayfanı kur: müşterilerin online randevu alır, sipariş ya da teklif isteği bırakır.
+     Sayfan Google'da il ve ilçe adıyla bulunur.</p>
+</section>"""
+
+
+def home_json_ld() -> str:
+    base = seo.base()
+    data = [{"@context": "https://schema.org", "@type": "WebSite", "name": SITE, "url": base + "/", "inLanguage": "tr-TR"},
+            {"@context": "https://schema.org", "@type": "Organization", "name": SITE, "url": base + "/",
+             "logo": base + "/static/paylasim.png"}]
+    return '<script type="application/ld+json">' + json.dumps(data, ensure_ascii=False).replace("<", "\\u003c") + "</script>"
+
+
 @router.get("/", include_in_schema=False)
 async def index() -> HTMLResponse:
-    return page("index.html", IN_WINDOW, meta={"url": seo.base() + "/"}, robots="index, follow")
+    return page("index.html", IN_WINDOW, meta={**HOME_META, "url": seo.base() + "/"}, robots="index, follow",
+                head=home_json_ld(), marks={"<!--home-intro-->": HOME_INTRO})
 
 
 # Kurumsal ve yasal sayfalar (oturum gerekmez, dizine acik): odeme kuruluslarinin incelemesi bunlari gorur.

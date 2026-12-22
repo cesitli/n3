@@ -357,3 +357,30 @@ async def test_live_page_edits_go_to_draft_until_published(client):  # noqa: F81
     live = (await cl.get(f"/v1/listings/{lid}")).json()["listing"]["business"]["offerings"]
     assert [o["name"] for o in live] == ["Saç kesimi", "Fön", "Boya"]
     assert (await cl.get(f"/v1/jobs/{jid}/booking")).json()["draft"] is None
+
+
+async def test_owner_can_open_search_with_one_tap(client):  # noqa: F811
+    """Onaysiz yayindaki sayfa (13.13): panelde uyari, sayfada tek dokunusla acilir ve site haritasina girer."""
+    from app import seo
+    from app.main import app
+    cl = client
+    await _new_guest(cl)
+    jid = (await cl.post("/v1/chat", json={"message": "Kuaför salonum için randevu vereceğim"})).json()["intent_id"]
+    setup = {**SETUP, "business_name": "Sonra Açan Kuaför", "search": False}
+    r = await cl.post(f"/v1/jobs/{jid}/booking", json={"setup": setup, "publish": True, "accept_terms": True})
+    assert r.status_code == 200, r.text
+    lid = r.json()["listing_id"]
+    assert (await cl.get(f"/v1/jobs/{jid}/booking")).json()["search_on"] is False
+    screen = (await cl.get("/v1/me")).json()["screen"]
+    alert = next(b for b in screen["blocks"] if b["id"].startswith("a_search_"))
+    assert "Google'da görünmüyor" in alert["text"] and alert["href"] == f"/is/{jid}"
+    r = await cl.post(f"/v1/jobs/{jid}/booking/search", json={"on": True})
+    assert r.status_code == 200 and r.json()["search"] is True
+    assert (await cl.get(f"/v1/jobs/{jid}/booking")).json()["search_on"] is True
+    assert not any(b["id"].startswith("a_search_") for b in (await cl.get("/v1/me")).json()["screen"]["blocks"])
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://test") as bot:
+        path = f"/is/sonra-acan-kuafor-ilkadim-samsun-{seo.short_id(lid)}"
+        assert '<meta name="robots" content="index, follow">' in (await bot.get(path)).text
+        assert path in (await bot.get("/sitemap.xml")).text
+        await cl.post(f"/v1/jobs/{jid}/booking/search", json={"on": False})
+        assert '<meta name="robots" content="noindex">' in (await bot.get(path)).text

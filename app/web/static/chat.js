@@ -5132,6 +5132,16 @@
     const until = v.until ? new Date(v.until).toLocaleDateString("tr-TR", { day: "numeric", month: "long" }) : "";
     box.append(el("p", { class: "small", text: (until ? until + " tarihine kadar yayında. " : "") +
       "Bağlantıyı müşterilerine, WhatsApp durumuna veya Instagram profiline koy; istekler buraya düşer." }));
+    // Arama motoru onayı (Anayasa 13.13): onaydan önce yayınlanan sayfa kapalı; tek dokunuşla açılır
+    if (v.search_on === false && !v.link_only) {
+      const note = el("p", { class: "small", text: "Sayfan Google'da ve diğer arama motorlarında görünmüyor. Açarsan seni arayan müşteriler bulur; telefonun ve adresin yalnız sayfanda açtıysan görünür." });
+      const on = el("button", { type: "button", class: "btn primary", text: "Google'da görünsün", onclick: async () => {
+        on.disabled = true;
+        try { await api("POST", `/v1/jobs/${encodeURIComponent(d.intent_id)}/booking/search`, { on: true }); refresh(); }
+        catch (e) { on.disabled = false; box.append(say(e.message, "err")); }
+      } });
+      box.append(note, el("div", { class: "actions" }, [on]));
+    }
     const form = (v.fees && v.fees.form) || null;
     if (form && form.state === "open" && form.until) box.append(el("p", { class: "small", text: `${form.short} ${longDate(form.until)} tarihine kadar açık.` }));
     if (typeof v.url === "string" && /^https?:\/\//.test(v.url)) {

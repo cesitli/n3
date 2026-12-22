@@ -72,7 +72,7 @@ def test_json_ld_cannot_close_script_tag():
 
 
 def test_title_and_description_fit():
-    assert seo.title(_item()) == "Selin Kuaför – Kuaför, İlkadım/Samsun"
+    assert seo.title(_item()) == "Selin Kuaför – İlkadım/Samsun"   # tur adda geciyor: tekrar yok
     d = seo.description(_item())
     assert d.startswith("Selin Kuaför (İlkadım, Samsun). Saç kesimi, Fön.") and "online randevu" in d
     assert len(seo.description(_item(title="x" * 300))) <= seo.DESC_MAX
@@ -126,7 +126,7 @@ def test_search_text_ok_and_rule_fallback():
                                  ["Saç kesimi", "Fön"], ["booking"], "Pazartesi - Cumartesi 09:00-19:00", None)
     assert "telefon" not in json.dumps(ctx) and ctx["yapilabilenler"] == ["online randevu"]
     r = seo.rule_text(ctx)
-    assert r["by"] == "rule" and r["title"] == "Selin Kuaför – Kuaför, İlkadım/Samsun"
+    assert r["by"] == "rule" and r["title"] == "Selin Kuaför – İlkadım/Samsun"
     assert seo.check_description(r["description"]) == r["description"]
 
 
@@ -147,3 +147,20 @@ def test_directory_paths():
 async def test_directory_unknown_is_404(cl):
     r = await cl.get("/samsunx/ilkadim/kuafor")
     assert r.status_code == 404 and r.headers["x-robots-tag"] == "noindex"
+
+
+def test_title_skips_other_and_repeated_type():
+    b = {"type_label": "Nail art", "place": {"city": "Samsun", "district": "İlkadım"},
+         "offerings": [{"name": "Kalıcı oje"}]}
+    assert seo.title({"title": "nail art", "business": b}) == "Nail art – İlkadım/Samsun"
+    other = {**b, "type_label": "Diğer", "offerings": [{"name": "Dijital ajans"}]}
+    assert seo.title({"title": "Çeşitli Ajans", "business": other}) == "Çeşitli Ajans – Dijital ajans, İlkadım/Samsun"
+    assert seo.title({"title": "ilkadım berber", "business": {**b, "type_label": "Berber"}}).startswith("İlkadım berber –")
+
+
+async def test_home_has_intro_title_and_site_data(cl):
+    r = await cl.get("/")
+    assert "<title>Usta, hizmet ve ilan için teklif topla · Çeşitli İlanlar</title>" in r.text
+    assert 'class="home-intro"' in r.text and '"@type": "WebSite"' in r.text and '"@type": "Organization"' in r.text
+    other = await cl.get("/panelim")
+    assert 'class="home-intro"' not in other.text and '"@type": "WebSite"' not in other.text
