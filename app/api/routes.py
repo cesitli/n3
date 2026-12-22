@@ -33,6 +33,7 @@ from app import (
 from app import attribution
 from app.admin import psp as admin_psp
 from app.credit import transfer as credit_transfer
+from app.admin import packages as admin_packages
 from app.admin import settings as admin_settings
 from app import documents
 from app import legal
@@ -3000,6 +3001,16 @@ async def admin_policy_propose(body: admin_settings.PolicyProposeIn, me: Me) -> 
     try:
         async with owner_tx(me.owner_id) as conn:
             return await admin_settings.policy_propose(conn, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/admin/credit-packages/propose")
+async def admin_packages_propose(body: admin_packages.PackagesProposeIn, me: Me) -> dict:
+    """Kredi paketleri onerisi (075): tutar, sira, aciklama, acik/kapali. Karari credit-policy/decide verir."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await admin_packages.propose(conn, body)
     except FlowError as e:
         raise _flow_error(e) from e
 

@@ -9,7 +9,7 @@ Kaynaklar:
   - Sirket bilgisi `sirket.json` (koseli parantezli deger = doldurulmamis yer tutucu; sayfada isaretli gorunur).
   - Satis kosullari yururlukteki kredi politikasindan (067 `core.credit_offer()`); politika acik degilse paket ve
     fiyat gosterilmez (onaylanmamis fiyat yayimlanmaz, 7.9), metinlerdeki iade suresi gibi kosullar tohumdan
-    (`db/seed/credit.json`) okunur. Fiyat kalemleri (ilan, sponsorlu yer ...) `core.credit_prices()`'tan.
+    (`db/seed/credit.json`) okunur. Paket sirasi ve aciklama maddeleri yoneticiden (075). Fiyat kalemleri (ilan, sponsorlu yer ...) `core.credit_prices()`'tan.
   - Metinler `metinler/*.html`: duz HTML parcasi, `{{alan}}` yerine kacislanmis deger, `{{html_alan}}` yerine
     sunucuda kurulmus HTML gelir. Bilinmeyen alan sayfayi bozar (test yakalar).
 """
@@ -26,6 +26,7 @@ from pathlib import Path
 
 from app.cashbook import tl
 from app.config import get_settings
+from app.credit.packages import auto_notes, items
 
 log = logging.getLogger("n3.legal")
 HERE = Path(__file__).parent
@@ -143,8 +144,9 @@ async def offer() -> dict:
         log.warning("kredi teklifi okunamadi: %s", e)
     active = bool(pol and pol.get("topup_open"))
     terms = {**seed_policy(), **({k: v for k, v in pol.items() if v is not None} if active else {})}
+    packs = items(pol) if active else []
     val = {"policy_open": active, "open": active and ready,
-           "packages": [int(k) for k in (pol or {}).get("packages_kurus") or []] if active else [],
+           "packages": [p["amount_kurus"] for p in packs], "notes": {p["amount_kurus"]: p["notes"] for p in packs},
            "terms": terms, "prices": prices}
     _CACHE.update(at=now, val=val)
     return val
@@ -263,10 +265,7 @@ def prices_page(o: dict) -> str:
         cards = []
         for k in o["packages"]:
             net, vat = vat_split(k, rate)
-            perks = ["Ödeme onayıyla anında tanımlanır", "e-Arşiv / e-Fatura e-postanıza"]
-            if days:
-                perks.append(f"Kullanılmayan kısmı {days} gün içinde iade")
-            perks.append("Süresiz geçerli" if not t.get("lot_valid_days") else f"{int(t['lot_valid_days'])} gün geçerli")
+            perks = [html.escape(x) for x in [*o["notes"][k], *auto_notes(t)]]      # maddeler yoneticiden, kosullar politikadan
             buy = (f'<a class="btn primary buy" href="/kredim?paket={k}" rel="nofollow">Satın al</a>' if o["policy_open"]
                    else '<span class="btn buy off" aria-disabled="true">Satış kısa süre içinde açılacak</span>')
             cards.append(
