@@ -85,7 +85,7 @@ Soru kartı dışındaki ekranları da sunucu kurar, tarayıcı yalnız çizer (
   "blocks": [ { "type": "booking", "id": "booking", "title": "Randevu al", "emphasis": "primary", "data": { } } ] }
 ```
 
-Blok tipleri: `header` (istenirse `logo` ve `cover`: yüklenen görselin kimliği), `rating`, `text`, `facts`, `contact` (işletmenin açtığı telefon ve adres), `calls` (sayfanın başındaki düğmeler: açık modüllerin `call` sözü ve varsa arama), `offerings` (kalemin `call` alanı: onu isteyebileceği ilk modülün düğmesi; `photo`: kalemin görseli), `notice`, `links`, `action`, `booking`, `rental`, `order`, `message`, `reviews`. Ortak alanlar: `id`, `title`, `emphasis` (primary | normal | quiet).
+Blok tipleri: `header` (istenirse `logo` ve `cover`: yüklenen görselin kimliği; `sign`: ad tabelada durur, `scene`: tabelanın üstündeki tür × işlem sahnesi, `/sahne/<kimlik>.svg`), `rating`, `text`, `facts`, `contact` (işletmenin açtığı telefon ve adres), `calls` (sayfanın başındaki düğmeler: açık modüllerin `call` sözü ve varsa arama), `offerings` (kalemin `call` alanı: onu isteyebileceği ilk modülün düğmesi; `photo`: kalemin görseli), `notice`, `links`, `action`, `booking`, `rental`, `order`, `message`, `reviews`. Ortak alanlar: `id`, `title`, `emphasis` (primary | normal | quiet).
 
 Kurallar:
 1. Katalog dışı tip, fazla alan veya site dışı bağlantı içeren blok ekrana girmez (yalnız o blok düşer).

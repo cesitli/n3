@@ -24,6 +24,8 @@ class LLMProvider(Protocol):
     name: str
     tier: int  # Anayasa 16.1 katman merdiveni (0 kural ... 3 buyuk model)
 
-    async def complete_json(self, system: str, user: str, *, purpose: str) -> LLMResult:
-        """JSON nesnesi donduren tamamlama."""
+    async def complete_json(self, system: str, user: str, *, purpose: str, image: bytes | None = None,
+                            max_tokens: int | None = None, timeout_s: float | None = None) -> LLMResult:
+        """JSON nesnesi donduren tamamlama. image: kullanici mesajina eklenen PNG. max_tokens ve timeout_s: uzun suren
+        arka plan isi icin varsayilanin yerine; cagiran yalniz gerekince verir."""
         ...

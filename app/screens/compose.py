@@ -332,7 +332,7 @@ def _business(x: dict, biz: dict, own: bool) -> Screen:
 def _single(x: dict, own: bool) -> Screen:
     until = (x.get("until") or "")[:10]
     head = [
-        {"type": "header", "id": "head", "text": x["title"],
+        {"type": "header", "id": "head", "text": x["title"], "sign": True, "scene": x.get("scene"),
          "subtitle": ("İlan" if x.get("side") == "supply" else "Talep") + (f" · {until} tarihine kadar yayında" if until else ""),
          "meta": " · ".join(v for v in (x.get("role_label"),
                                         f"{x['age_days']} gün önce" if x.get("age_days") else "bugün") if v)},

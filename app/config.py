@@ -62,6 +62,9 @@ class Settings(BaseSettings):
     llm_unlimited_owners: str = ""
     # Arka plan cagrilari icin amac basina ayri 24 saatlik tavan; dolunca kural tabanli yol kullanilir.
     background_daily_llm_calls: int = 150
+    # Ilan sahneleri (088; gorev: python -m app.scenes.worker): 24 saatte en cok kac sahne uretilir; 0 = kapali.
+    # Bir sahne tur x islem icin bir kez uretilir: 3-6 model cagrisi, ortalama 1-2 dakika.
+    scene_daily_max: int = 40
 
     # Hiz siniri. memory: surec ici (tek isci). db: sayac PostgreSQL'de (053), birden cok isci/sunucu icin ZORUNLU;
     # yoksa her isci kendi sayacini tutar ve sinirlar isci sayisi kadar gevser.

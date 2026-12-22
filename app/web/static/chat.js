@@ -3589,13 +3589,22 @@
 
   /* ---------- Blok çizici: ekran zarfındaki blokları katalogdaki çizicilerle gösterir ----------
    * Katalog dışı blok çizilmez. Yeni bir modül yeni blok tipi getirmedikçe buraya kod eklenmez. */
+  /* Tekil ilanın başlığı tabeladadır: üstünde türün sahnesi (088), yoksa logodaki adam arkasından bakar */
+  const signHead = (b) => el("div", { class: "ilan-bas" + (b.scene ? "" : " duz") }, [
+    b.scene ? el("picture", {}, [el("source", { media: "(prefers-reduced-motion: reduce)", srcset: `/sahne/${b.scene}.svg?duran=1` }),
+      el("img", { class: "sahne", src: `/sahne/${b.scene}.svg`, alt: "",
+        onerror: (e) => { const h = e.currentTarget.closest(".ilan-bas"); if (h) h.replaceWith(signHead({ ...b, scene: null })); } })])
+      : null,
+    el("div", { class: "tabela" }, [b.scene ? null : el("img", { class: "tabela-adam", src: "/static/tabela-adam.svg", alt: "" }), el("h1", { text: b.text })]),
+    b.subtitle ? el("span", { class: "jc-status", text: b.subtitle }) : null,
+    b.meta ? el("span", { class: "muted small", text: b.meta }) : null].filter(Boolean));
   const BLOCKS = {
-    header: (b) => el("div", {}, [
+    header: (b) => (b.sign ? signHead(b) : el("div", {}, [
       b.cover ? el("img", { class: "biz-cover", src: picUrl(b.cover), alt: "" }) : null,
       b.logo ? el("img", { class: "biz-logo" + (b.cover ? " on-cover" : ""), src: picUrl(b.logo), alt: b.text + " logosu" }) : null,
       el("div", { class: "jc-head" }, [el("h1", { class: "jc-title", text: b.text }),
         b.subtitle ? el("span", { class: "jc-status", text: b.subtitle }) : null].filter(Boolean)),
-      b.meta ? el("span", { class: b.meta.startsWith("✓ ") ? "tag shared seal" : "muted small", text: b.meta }) : null].filter(Boolean)),
+      b.meta ? el("span", { class: b.meta.startsWith("✓ ") ? "tag shared seal" : "muted small", text: b.meta }) : null].filter(Boolean))),
     rating: (b) => el("p", { class: "small stars-t", text: `★ ${String(b.avg).replace(".", ",")} · ${b.count} doğrulanmış yorum` }),
     text: (b) => el("p", { text: b.text }),
     calls: (b, c) => {

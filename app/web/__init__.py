@@ -14,7 +14,7 @@ from fastapi import Path as PathParam
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
-from app import images, legal, seo
+from app import images, legal, scenes, seo
 from app.version import RUNNING_COMMIT
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -125,6 +125,8 @@ def render_ssr(screen: dict) -> str:
     for b in blocks:
         t = b.get("type")
         if t == "header":
+            if b.get("scene"):
+                out.append(f'<img class="sahne" src="{scenes.path(_e(b["scene"]))}" alt="">')
             out += [f'<img class="biz-{k}" src="{images.path(_e(b[k]))}" alt="">' for k in ("cover", "logo") if b.get(k)]
             out.append(f"<h1>{_e(b['text'])}</h1>")
             if b.get("subtitle"):

@@ -433,6 +433,10 @@ async def listing_face(conn: AsyncConnection, n: dict, viewer: UUID | None = Non
 
         if (ag := None if ended else await page_agent(conn, n["id"])):   # kurumun vekili sayfada cevapliyor (048); konular asagida
             biz["agent"] = {"name": ag["name"]}
+    else:
+        from app import scenes
+
+        out["scene"] = await scenes.find(conn, a)   # tur x islem cizimi (088); hazir degilse None
     b = public_booking(a)
     if b is not None:
         out["booking"] = b
