@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from app.scenes.schema import H, W, Grup, Oyna, Sahne
 
 INK, PAPER, RED, RED_BACK = "#1F1E1B", "#FAF9F6", "#E4362B", "#B32A21"
-COLOR = {"koyu": INK, "acik": PAPER}
+COLOR = {"koyu": INK, "acik": PAPER, "kirmizi": RED}      # kirmizi: isin biraktigi iz (surulen boya, ates)
 LOOP = 4.0
 VIEW = (-22, -26, W + 44, H + 14)      # hareket ederken tasan parcalara pay
 HEAD, NECK, ARM, LEG = 27, 34, 38, 46

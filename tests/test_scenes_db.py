@@ -99,12 +99,24 @@ async def test_made_once_and_shared_by_the_type(client):  # noqa: F811
     assert "scene" not in await _head(client, lid) and (await client.get(f"/sahne/{sid}.svg")).status_code == 404
 
 
-async def test_unrecognised_twice_stays_a_plain_sign(client):  # noqa: F811
+async def test_unrecognised_scene_is_drawn_again_later(client):  # noqa: F811
     lid = await _publish(client)
     llm.set_provider(a := Artist("hayir", "hayir"))
-    assert await worker.run() == {"failed": 1} and len(a.asked) == 6
+    assert await worker.run() == {"pending": 1} and len(a.asked) == 6
     assert "Önceki denemen anlaşılmadı" in a.asked[3][1]
-    assert "scene" not in await _head(client, lid) and await worker.run() == {}
+    assert "scene" not in await _head(client, lid) and await worker.run() == {}   # yarim saat bekler
+
+    def later():
+        with psycopg.connect(ADMIN, autocommit=True) as c:
+            c.execute("UPDATE core.scenes SET locked_at = now() - interval '31 minutes'")
+    later()
+    llm.set_provider(Artist("hayir", "hayir"))
+    assert await worker.run() == {"pending": 1}
+    later()
+    llm.set_provider(Artist("hayir", "hayir"))
+    assert await worker.run() == {"failed": 1} and _rows() == [("failed", 3)]     # ucuncude kapanir
+    later()
+    assert await worker.run() == {} and "scene" not in await _head(client, lid)
 
 
 async def test_model_error_waits_and_daily_cap_stops(client, monkeypatch):  # noqa: F811

@@ -4,7 +4,8 @@
 
 Siradaki tur x islem icin: model duran sahneyi cizer, sonra hareketini tarif eder; cekirdek ikisini denetler
 (schema.py) ve boyar; model resme basligini bilmeden bakip turler listesinden secer. Tur iki denemede de taninmazsa
-sahne kapanir ve ilanda duz tabela kalir (islemi tabeladaki baslik zaten soyler). Model kapaliyken hicbir sey yapmaz.
+sahne siraya doner ve 30 dakika sonra bastan cizilir; ucuncu calismada da olmazsa kapanir ve ilanda duz tabela kalir
+(islemi tabeladaki baslik zaten soyler). Model kapaliyken hicbir sey yapmaz.
 """
 from __future__ import annotations
 
@@ -41,7 +42,8 @@ class Unusable(Exception):
 def subject(t: catalog.Type, a: actions.Action, side: str) -> str:
     """Modele giden tek bilgi: turun ve islemin adi, tanimi."""
     up = [p.label for k in catalog.path(t.key)[1:] if (p := catalog.get(k))]
-    return (f"İlan: {t.label}" + (f" (üst tür: {', '.join(up[:2])})" if up else "") + f". İşlem: {a.label}"
+    return (f"İlan: {t.label}" + (f" (üst tür: {', '.join(up[:2])})" if up else "")
+            + (f" (ilgili sözcükler: {', '.join(t.words[:6])})" if t.words else "") + f". İşlem: {a.label}"
             + (f" ({a.hint.rstrip('.')})" if a.hint else "") + f". İlanı veren: {SIDE[side]}.")
 
 
@@ -103,21 +105,21 @@ async def one() -> str | None:
         t = (catalog.get(job["type_key"]) or await catalog.fetch(conn, job["type_key"])) if job else None
     if job is None:
         return None
-    a, body, final = actions.get(job["action_key"]), None, False
+    a, body = actions.get(job["action_key"]), None
     try:
         async with owner_tx(job["owner_id"]) as conn:
             try:
                 if t is None or a is None:
                     raise Unusable("tur ya da islem okunamadi")
                 s = await make(conn, job["owner_id"], t, a, job["side"], str(job["id"]))
-                body, final = s and s.model_dump(mode="json", exclude_none=True), True
+                body = s and s.model_dump(mode="json", exclude_none=True)
             except (Unusable, BudgetExceeded) as e:   # icerde: basarisiz cagrinin llm_calls kaydi da kalir
                 log.warning("sahne uretilemedi (%s, %s): %s", job["type_key"], job["action_key"], e)
     except Exception:  # noqa: BLE001  sahne yarida kalmasin; tekrar denenir
         log.exception("sahne uretilemedi (%s, %s)", job["type_key"], job["action_key"])
     async with anon_tx() as conn:
         r = await (await conn.execute("SELECT core.scene_done(%s, %s, %s) AS st",
-                                      (job["id"], Jsonb(body) if body else None, final))).fetchone()
+                                      (job["id"], Jsonb(body) if body else None, False))).fetchone()   # uc kez olmazsa SQL kapatir
     return r["st"]
 
 
