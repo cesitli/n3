@@ -8735,9 +8735,17 @@
   }
 
   /* ---------- Aydınlatma metni ---------- */
+  /* Giriş sayfası ana ekranın içindedir; ana ekran gizliyken (aydınlatma metni okunmadan) aramadan gelen kişi yine de
+     sayfayı görür: sayfa metnin üstünde durur; düğmesine dokununca metin sorulur, okununca iş başlar (pendingStart). */
+  function landingTo(place) {
+    const page = $("ssr");
+    if (!page || !(page.dataset.type || page.dataset.city)) return;
+    if (place === "notice") $("notice").before(page); else $("home").append(page);
+  }
   function showNotice() {
     document.body.classList.remove("on-visit");
     document.body.classList.add("on-notice");   // alt bilgi (yasal sayfalar) aydınlatma ekranında da görünür
+    landingTo("notice");
     $("notice").hidden = false;
     $("home").hidden = true;
     $("job").hidden = true;
@@ -8752,6 +8760,7 @@
       store(KEY_NOTICE, NOTICE_VERSION);
       document.body.classList.remove("on-notice");
       $("notice").hidden = true;
+      landingTo("home");
       route();
       if (pendingStart) { const t = pendingStart; pendingStart = null; startFromPage(t); }
     } catch (e) {
