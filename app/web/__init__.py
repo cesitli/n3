@@ -270,6 +270,44 @@ Sitemap: {base}/sitemap.xml
 """
 
 
+def llms_txt() -> str:
+    """Yapay zeka asistanlari icin site ozeti (llmstxt.org): ne yapilir, is nasil baslatilir, turler katalogdan."""
+    from app import catalog, directory
+
+    b = seo.base()
+    acts = [j.start_label for j in catalog.current().journeys.values() if j.start and j.start_label]
+    types = "\n".join(f"- {t.label}: {b}/<il>/{directory.part(t.key)}" for t in directory.page_types())
+    return f"""# Çeşitli İlanlar
+
+> Türkçe, seçim öncelikli iş platformu: kullanıcı ne istediğini seçeneklerle anlatır, bölgesindeki işletmelerden ve
+> kişilerden teklif toplar, randevu alır, alır, satar, kiralar. Fiyatı model tahmin etmez; teklifler gerçek kişilerden gelir.
+
+## Bir işi başlatmak
+
+Kullanıcıyı giriş sayfasına yönlendir: tür ve konum hazır gelir, işlemi ({", ".join(acts).lower()}) kullanıcı seçer.
+Bağlayıcı hiçbir adım kullanıcının kendi dokunuşu olmadan yapılmaz.
+
+- İl: {b}/<il>/<iş-türü>  (ör. {b}/samsun/elektrik)
+- İlçe: {b}/<il>/<ilçe>/<iş-türü>  (ör. {b}/samsun/ilkadim/elektrik)
+- Adres parçaları küçük harf, Türkçe karakterler sadeleşir (ç→c, ğ→g, ı→i, ö→o, ş→s, ü→u), boşluk ve alt çizgi tire olur.
+
+## İş türleri
+
+{types}
+
+## Ajanlar için
+
+- Platform ajan kartı (A2A): {b}/.well-known/agent-card.json
+- İşletme sayfalarının kendi ajan kartları vardır: {b}/a2a/is/<sayfa-id>/.well-known/agent-card.json
+- Site haritası: {b}/sitemap.xml
+"""
+
+
+@router.get("/llms.txt", include_in_schema=False)
+async def llms() -> PlainTextResponse:
+    return PlainTextResponse(llms_txt(), headers={"Cache-Control": "public, max-age=3600"})
+
+
 @router.get("/robots.txt", include_in_schema=False)
 async def robots_txt() -> PlainTextResponse:
     return PlainTextResponse(ROBOTS_TXT.format(base=seo.base()), headers={"Cache-Control": "public, max-age=3600"})

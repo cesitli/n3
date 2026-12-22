@@ -1519,6 +1519,23 @@
         [el("span", { class: "ex-h", text: own ? "Hızlı işler" : "Örnek" }), ...examples]) : null,
     ].filter(Boolean));
   }
+  /* Giriş sayfası (/samsun/ilkadim/elektrik): tür, konum ve işlem sunucunun cümlesinde hazır gelir. Düğmeye
+     dokunmak kullanıcının kendi isteğidir: cümle sohbete gider, iş başlar. Adresten metin okunmaz. */
+  let pendingStart = null;   // aydınlatma metni henüz okunmadıysa: okununca bu cümleyle iş başlar
+  function startFromPage(text) {
+    $("ask-input").value = text;
+    ask();
+    $("home-say").scrollIntoView({ block: "start", behavior: "smooth" });
+  }
+  document.addEventListener("click", (ev) => {
+    const b = ev.target.closest && ev.target.closest("#ssr [data-start]");
+    if (!b) return;
+    ev.preventDefault();
+    if (read(KEY_NOTICE) === NOTICE_VERSION) return startFromPage(b.dataset.start);
+    pendingStart = b.dataset.start;
+    showNotice();
+    $("notice").scrollIntoView({ block: "start", behavior: "smooth" });
+  });
   function takeStarts(r) {
     if (!r || !r.starts) return;
     const same = JSON.stringify(r.starts) === JSON.stringify(homeStarts);
@@ -8346,6 +8363,7 @@
       document.body.classList.remove("on-notice");
       $("notice").hidden = true;
       route();
+      if (pendingStart) { const t = pendingStart; pendingStart = null; startFromPage(t); }
     } catch (e) {
       $("notice").append(say(e.message, "err"));
       $("notice-go").disabled = false;

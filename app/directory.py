@@ -1,9 +1,18 @@
-"""Isletme dizini (Anayasa 13.13, SEO Asama 2): /<il>/<ilce>/<is-turu> sayfalari.
+"""Giris sayfalari (Anayasa 13.13): /<il>/<is-turu> ve /<il>/<ilce>/<is-turu>.
 
-Yalniz sahibinin arama onayi verdigi, yayindaki, ozel nitelikli olmayan isletme sayfalarindan kurulur.
-En az MIN_INDEX canli isletme yoksa sayfa acilir ama dizine girmez (bos sablon sayfa uretilmez); hic yoksa 404.
-Organik siralama ucretli gorunurlukten bagimsizdir (17.4): once dogrulanmis yorumu olanlar, sonra en son guncellenen.
-Rehberdeki uye olmayan isletmeler burada yer almaz. Model cagrilmaz.
+Sayfa okuyup cikilan bir liste degil, isin ilk adimidir: tur ve konum hazir gelir, ziyaretci islemi (teklif topla,
+randevu al, satin al, kirala, sat) secince is o tur ve konumla baslar. Sayfalar sistemdeki kayitlardan degil
+katalogdan turer (tur x islem x konum); kayit varsa sayfayi zenginlestirir.
+
+Hangi turun sayfasi olacagi turun tanimindadir (catalog.search_policy): never olan turun sayfasi yoktur (404).
+Islemler turun yollarindan, dugme metni yolun tanimindan (journey.start) gelir; sektor koda yazilmaz.
+
+Binlerce bos ya da birbirinin kopyasi sayfanin dizine girmemesi icin:
+  * il x tur sayfasi her zaman dizine acilir (ilin ilceleri ve kardes turler sayfayi ozgun kilar);
+  * ilce x tur sayfasi acilir ama yalniz o ilcede o turden canli, aramaya acik bir kayit varsa dizine girer
+    (yoksa noindex, follow: baglantilari izlenir, kendisi listelenmez);
+  * model toplu metin yazmaz; fiyat ve puan uydurulmaz (yalniz dogrulanmis yorum).
+Organik siralama ucretli gorunurlukten bagimsizdir (17.4). Model cagrilmaz.
 """
 from __future__ import annotations
 
@@ -17,7 +26,6 @@ from app.agent.booking import open_attrs
 from app.places import areas as tr_areas
 from app.places.tr import IL, fold
 
-MIN_INDEX = 3
 MAX_ITEMS = 50
 
 _LIVE = """kind = 'listing' AND visibility = 'public' AND status = 'active'
@@ -31,26 +39,59 @@ def part(text: str | None) -> str:
     return "-".join(fold((text or "").replace("_", " ")).split())
 
 
-def path(city: str, district: str, type_key: str) -> str:
-    return f"/{part(city)}/{part(district)}/{part(type_key)}"
+def path(city: str, district: str | None, type_key: str) -> str:
+    return f"/{part(city)}/{part(district)}/{part(type_key)}" if district else f"/{part(city)}/{part(type_key)}"
 
 
-def resolve(il: str, ilce: str, tur: str) -> tuple[str, str, catalog.Type] | None:
-    """Adres parcalarini il, ilce ve katalog turune cevirir; uymayan adres None (404)."""
+def page_types() -> list[catalog.Type]:
+    """Giris sayfasi olan turler: insan denetiminden gecmis (tohum/paylasilan) ve aramaya kapali olmayan."""
+    return [t for t in catalog.current().types.values()
+            if t.tier in ("seed", "shared") and not t.by_model and catalog.search_policy(t.key) != "never"]
+
+
+def resolve(il: str, ilce: str | None, tur: str) -> tuple[str, str | None, catalog.Type] | None:
+    """Adres parcalarini il, ilce ve katalog turune cevirir; uymayan adres None (404). ilce None: il sayfasi."""
     city = next((c for c in IL.values() if part(c) == il), None)
     if city is None:
         return None
-    district = next((d for d in tr_areas.districts(city) if part(d) == ilce), None)
-    t = next((x for x in catalog.current().types.values() if part(x.key) == tur), None)
-    if district is None or t is None:
-        return None
-    return city, district, t
+    district = None
+    if ilce is not None:
+        district = next((d for d in tr_areas.districts(city) if part(d) == ilce), None)
+        if district is None:
+            return None
+    t = next((x for x in page_types() if part(x.key) == tur), None)
+    return None if t is None else (city, district, t)
 
 
-async def listing_rows(conn: AsyncConnection, city: str, district: str, type_key: str) -> list[dict]:
+def _lower(text: str) -> str:
+    """Cumle icinde tur adi: "Ev hizmetleri" -> "ev hizmetleri" (Turkce I/İ)."""
+    return text[:1].replace("I", "ı").replace("İ", "i").lower() + text[1:] if text else text
+
+
+def children(t: catalog.Type) -> list[catalog.Type]:
+    return [x for x in page_types() if t.key in x.parents]
+
+
+def starts(t: catalog.Type, city: str, district: str | None) -> list[dict]:
+    """Isi baslatan dugmeler: turun yollari x yolun baslatma cumlesi. Randevu yalniz hazir hizmeti olan turde
+    (randevu bir hizmet listesinden secilir)."""
+    # Virgulsuz tek cumle: cok isli mesaj gibi bolunmez (split.py); ek uyumu gerekmesin diye "bolgesinde"
+    where = f"{city} {district}" if district else city
+    out = []
+    for j in catalog.current().journeys.values():
+        if not j.start or j.key not in t.routes:
+            continue
+        if j.key == "booking" and not any(catalog.get(k) and catalog.get(k).offerings for k in catalog.path(t.key)):
+            continue
+        out.append({"journey": j.key, "label": j.start_label or j.label,
+                    "text": f"{where} bölgesinde {j.start.format(tur=_lower(t.label))}"})
+    return out
+
+
+async def listing_rows(conn: AsyncConnection, city: str, district: str | None, type_key: str) -> list[dict]:
     cur = await conn.execute(
-        f"""SELECT id, name, attributes, updated_at FROM core.nodes
-             WHERE {_LIVE} AND city = %(city)s AND district = %(district)s
+        f"""SELECT id, name, district, attributes, updated_at FROM core.nodes
+             WHERE {_LIVE} AND city = %(city)s AND (%(district)s::text IS NULL OR district = %(district)s)
                AND (attributes ->> 'type' = %(t)s OR attributes -> 'type_path' ? %(t)s)
              ORDER BY updated_at DESC LIMIT %(n)s""",
         {"kind": seo.BUSINESS, "city": city, "district": district, "t": type_key, "n": MAX_ITEMS})
@@ -68,30 +109,39 @@ async def ratings(conn: AsyncConnection, ids: list[UUID]) -> dict[str, dict]:
     return out
 
 
-async def nearby(conn: AsyncConnection, city: str, district: str, type_key: str) -> dict:
-    """Ic baglantilar: ayni turde ilin diger ilceleri, ayni ilcede diger turler (yalniz en az bir canli sayfa)."""
+async def _counts(conn: AsyncConnection, city: str) -> dict[tuple[str, str], int]:
+    """Ilde (ilce, tur) basina canli, aramaya acik kayit sayisi (tur ve ustleri)."""
     cur = await conn.execute(
-        f"""SELECT district, attributes -> 'type_path' AS tp, attributes ->> 'type' AS t FROM core.nodes
-             WHERE {_LIVE} AND city = %(city)s""", {"kind": seo.BUSINESS, "city": city})
-    rows = await cur.fetchall()
-    others: dict[str, int] = {}
-    types: dict[str, int] = {}
-    for r in rows:
-        keys = {r["t"], *(r["tp"] or [])} - {None}
-        if r["district"] != district and type_key in keys:
-            others[r["district"]] = others.get(r["district"], 0) + 1
-        if r["district"] == district:
-            for k in keys - {type_key}:
-                types[k] = types.get(k, 0) + 1
+        f"""SELECT district, attributes FROM core.nodes WHERE {_LIVE} AND city = %(city)s""",
+        {"kind": seo.BUSINESS, "city": city})
+    out: dict[tuple[str, str], int] = {}
+    for r in await cur.fetchall():
+        a = r["attributes"] or {}
+        if not seo.indexable(a):
+            continue
+        for k in {a.get("type"), *(a.get("type_path") or [])} - {None}:
+            out[(r["district"], k)] = out.get((r["district"], k), 0) + 1
+    return out
+
+
+async def nearby(conn: AsyncConnection, city: str, district: str | None, t: catalog.Type) -> dict:
+    """Ic baglantilar katalogdan ve il/ilce listesinden kurulur (kayit sayisi yalniz siralar):
+    il sayfasinda ilin ilceleri, ilce sayfasinda ilin diger ilceleri; ayni yerde alt ve kardes turler."""
+    counts = await _counts(conn, city)
+    n = lambda d, k: sum(v for (dd, kk), v in counts.items() if kk == k and (d is None or dd == d))
+    ds = [d for d in tr_areas.districts(city) if d != district]
+    ds.sort(key=lambda d: -n(d, t.key))
+    kids = children(t)
+    sibs = [x for x in page_types() if x.key != t.key and set(x.parents) & set(t.parents)] if t.parents else []
+    rel = sorted(kids + sibs, key=lambda x: -n(district, x.key))[:16]
     return {
-        "districts": [{"href": path(city, d, type_key), "label": d, "n": n}
-                      for d, n in sorted(others.items(), key=lambda x: -x[1])[:12]],
-        "types": [{"href": path(city, district, k), "label": t.label, "n": n}
-                  for k, n in sorted(types.items(), key=lambda x: -x[1])[:12] if (t := catalog.get(k))],
+        "districts": [{"href": path(city, d, t.key), "label": d, "n": n(d, t.key)} for d in ds],
+        "types": [{"href": path(city, district, x.key), "label": x.label, "n": n(district, x.key)} for x in rel],
+        "up": [{"href": path(city, None, t.key), "label": f"{city} {_lower(t.label)}"}] if district else [],
     }
 
 
-async def page_data(conn: AsyncConnection, city: str, district: str, t: catalog.Type) -> dict:
+async def page_data(conn: AsyncConnection, city: str, district: str | None, t: catalog.Type) -> dict:
     rows = await listing_rows(conn, city, district, t.key)
     rv = await ratings(conn, [r["id"] for r in rows])
     items = []
@@ -101,76 +151,107 @@ async def page_data(conn: AsyncConnection, city: str, district: str, t: catalog.
         offers = [o.get("name") for o in a.get("offerings") or [] if o.get("name")]
         items.append({"name": r["name"], "url": seo.url_for(r["id"], r["name"], a),
                       "path": seo.path_for(r["id"], r["name"], a),
-                      "type_label": a.get("type_label"), "neighborhood": p.get("neighborhood"),
+                      "type_label": a.get("type_label"), "neighborhood": p.get("neighborhood") or (
+                          r["district"] if not district else None),
                       "offerings": offers[:4], "booking": "booking" in (open_attrs(a).get("capabilities") or []),
                       "rating": rv.get(str(r["id"]))})
     # dogrulanmis yorumu olanlar once (puan, sonra sayi); gerisi en son guncellenen sirasiyla kalir
     items.sort(key=lambda x: (x["rating"] is None, -(x["rating"] or {}).get("avg", 0), -(x["rating"] or {}).get("count", 0)))
-    return {"city": city, "district": district, "type": t, "items": items,
-            "path": path(city, district, t.key), "nearby": await nearby(conn, city, district, t.key)}
+    return {"city": city, "district": district, "type": t, "items": items, "starts": starts(t, city, district),
+            "path": path(city, district, t.key), "nearby": await nearby(conn, city, district, t)}
+
+
+def indexable(d: dict) -> bool:
+    """Il sayfasi her zaman; ilce sayfasi yalniz o ilcede canli, aramaya acik bir kayit varsa."""
+    return d["district"] is None or bool(d["items"])
+
+
+def _where(d: dict) -> str:
+    return f"{d['district']}/{d['city']}" if d["district"] else d["city"]
 
 
 def title(d: dict) -> str:
-    return seo._cut(f"{d['district']} {d['type'].label} – {d['city']}", seo.TITLE_MAX)
+    return seo._cut(f"{d['district'] or d['city']} {_lower(d['type'].label)} – "
+                    + (f"{d['city']} · " if d["district"] else "") + "teklif topla", seo.TITLE_MAX)
 
 
 def description(d: dict) -> str:
-    n = len(d["items"])
-    names = ", ".join(x["name"] for x in d["items"][:3])
-    book = sum(1 for x in d["items"] if x["booking"])
-    return seo._cut(f"{d['district']} / {d['city']}: {n} {d['type'].local_label.lower()} sayfası, {names}. "
-                    + (f"{book} tanesinden online randevu alabilirsin." if book else "Sayfalarından istek bırakabilirsin."),
-                    seo.DESC_MAX)
+    t, n = d["type"], len(d["items"])
+    acts = ", ".join(_lower(s["label"]) for s in d["starts"])
+    head = f"{_where(d)} {_lower(t.label)}: " + (f"{acts}. " if acts else "")
+    tail = (f"Bölgede {n} işletme sayfası, " + ", ".join(x["name"] for x in d["items"][:3]) + "."
+            if n else "İhtiyacını seçeneklerle anlat, bölgendeki işletmelerden teklif topla.")
+    return seo._cut(head + tail, seo.DESC_MAX)
 
 
 def json_ld(d: dict) -> str:
     base = seo.base()
-    data = [
-        {"@context": "https://schema.org", "@type": "ItemList", "name": title(d),
-         "itemListElement": [{"@type": "ListItem", "position": i + 1, "url": x["url"], "name": x["name"]}
-                             for i, x in enumerate(d["items"])]},
+    crumbs = [{"name": "Çeşitli İlanlar", "item": base + "/"},
+              {"name": f"{d['city']} {_lower(d['type'].label)}", "item": base + path(d["city"], None, d["type"].key)}]
+    if d["district"]:
+        crumbs.append({"name": f"{d['district']} {_lower(d['type'].label)}", "item": base + d["path"]})
+    area = {"@type": "AdministrativeArea", "name": _where(d).replace("/", ", ")}
+    data: list[dict] = [
         {"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [
-            {"@type": "ListItem", "position": 1, "name": "Çeşitli İlanlar", "item": base + "/"},
-            {"@type": "ListItem", "position": 2, "name": f"{d['district']} {d['type'].label}",
-             "item": base + d["path"]}]},
+            {"@type": "ListItem", "position": i + 1, **c} for i, c in enumerate(crumbs)]},
+        {"@context": "https://schema.org", "@type": "Service", "serviceType": d["type"].label, "areaServed": area,
+         "url": base + d["path"], "provider": {"@type": "Organization", "name": "Çeşitli İlanlar", "url": base + "/"}},
     ]
+    if d["items"]:
+        data.append({"@context": "https://schema.org", "@type": "ItemList", "name": title(d),
+                     "itemListElement": [{"@type": "ListItem", "position": i + 1, "url": x["url"], "name": x["name"]}
+                                         for i, x in enumerate(d["items"])]})
     return json.dumps(data, ensure_ascii=False).replace("<", "\\u003c")
 
 
 async def sitemap_paths(conn: AsyncConnection) -> list[str]:
-    """Dizine girebilecek dizin sayfalari (en az MIN_INDEX onayli canli isletme)."""
+    """Dizine girecek giris sayfalari: her il x tur; ilce x tur yalniz canli, aramaya acik kayit varsa."""
+    types = {t.key for t in page_types()}
+    out = [path(c, None, k) for c in IL.values() for k in sorted(types)]
     cur = await conn.execute(
-        f"""SELECT city, district, attributes FROM core.nodes
+        f"""SELECT DISTINCT city, district, attributes FROM core.nodes
              WHERE {_LIVE} AND city IS NOT NULL AND district IS NOT NULL""", {"kind": seo.BUSINESS})
-    counts: dict[tuple[str, str, str], int] = {}
+    seen: set[str] = set()
     for r in await cur.fetchall():
         a = r["attributes"] or {}
         if not seo.indexable(a):
             continue
-        for k in {a.get("type"), *(a.get("type_path") or [])} - {None}:
-            counts[(r["city"], r["district"], k)] = counts.get((r["city"], r["district"], k), 0) + 1
-    return sorted(path(c, d, k) for (c, d, k), n in counts.items() if n >= MIN_INDEX and catalog.get(k))
+        for k in {a.get("type"), *(a.get("type_path") or [])} & types:
+            seen.add(path(r["city"], r["district"], k))
+    return out + sorted(seen)
 
 
 def render(d: dict) -> str:
-    """Dizin sayfasinin duz HTML hali (metin kacislanir; yalniz site ici baglanti)."""
+    """Giris sayfasinin duz HTML hali (metin kacislanir; yalniz site ici baglanti). Dugmeler isi baslatir
+    (chat.js data-start); betik yoksa ana sayfaya gider."""
     from html import escape as e
 
     t = d["type"]
-    out = [f"<h1>{e(d['district'])} {e(t.label)}</h1>",
-           f"<p class=\"muted\">{e(d['city'])} · {len(d['items'])} işletme · yalnız sayfasını aramaya açmış işletmeler</p>",
-           "<ul class=\"dir\">"]
-    for x in d["items"]:
-        sub = " · ".join(v for v in (x["type_label"], x["neighborhood"],
-                                     f"{x['rating']['avg']:.1f}/5 ({x['rating']['count']} yorum)" if x["rating"] else None,
-                                     "online randevu" if x["booking"] else None) if v)
-        out.append(f"<li><a href=\"{e(x['path'])}\">{e(x['name'])}</a>"
-                   + (f"<br><small>{e(sub)}</small>" if sub else "")
-                   + (f"<br><small>{e(', '.join(x['offerings']))}</small>" if x["offerings"] else "") + "</li>")
-    out.append("</ul>")
-    out.append(f"<p><a href=\"/\">{e(t.label)} mı arıyorsun? Bir cümle yaz, tekliflerini senin için toplayayım.</a></p>")
-    for key, head in (("districts", f"{d['city']} içinde diğer ilçeler"), ("types", f"{d['district']} içinde diğer işler")):
-        if links := d["nearby"][key]:
-            out.append(f"<h2>{e(head)}</h2><ul>" + "".join(
+    out = [f"<h1>{e(d['district'] or d['city'])} {e(_lower(t.label))}</h1>",
+           (f"<p class=\"muted\">{e(_where(d))} · Ne yapmak istediğini seç: tür ve konum hazır, ayrıntıları "
+            "seçeneklerle birlikte tamamlarız. Fiyatlar tahmin değil, işletmelerin teklifleridir.</p>")]
+    if d["starts"]:
+        out.append("<div class=\"starts\">" + "".join(
+            f"<a class=\"btn\" href=\"/\" data-start=\"{e(s['text'])}\" data-journey=\"{e(s['journey'])}\">{e(s['label'])}</a>"
+            for s in d["starts"]) + "</div>")
+    if d["items"]:
+        out.append(f"<h2>{e(_where(d))} içinde sayfası olan işletmeler</h2><ul class=\"dir\">")
+        for x in d["items"]:
+            sub = " · ".join(v for v in (x["type_label"], x["neighborhood"],
+                                         f"{x['rating']['avg']:.1f}/5 ({x['rating']['count']} yorum)" if x["rating"] else None,
+                                         "online randevu" if x["booking"] else None) if v)
+            out.append(f"<li><a href=\"{e(x['path'])}\">{e(x['name'])}</a>"
+                       + (f"<br><small>{e(sub)}</small>" if sub else "")
+                       + (f"<br><small>{e(', '.join(x['offerings']))}</small>" if x["offerings"] else "") + "</li>")
+        out.append("</ul>")
+    if fields := [f.label for f in catalog.fields_for(t.key)][:8]:
+        out.append(f"<p>Sana soracaklarımız: {e(', '.join(fields))}.</p>")
+    if offers := [n for n, _ in t.offerings][:10]:
+        out.append(f"<p>Sık istenenler: {e(', '.join(offers))}.</p>")
+    nb = d["nearby"]
+    for key, head in (("up", "Tüm il"), ("types", f"{d['district'] or d['city']} içinde ilgili işler"),
+                      ("districts", f"{d['city']} içinde ilçeler")):
+        if links := nb[key]:
+            out.append(f"<h2>{e(head)}</h2><ul class=\"links\">" + "".join(
                 f"<li><a href=\"{e(x['href'])}\">{e(x['label'])}</a></li>" for x in links) + "</ul>")
     return '<article id="ssr" class="ssr">' + "".join(out) + "</article>"

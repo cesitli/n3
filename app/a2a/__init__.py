@@ -167,7 +167,14 @@ def platform_card() -> dict:
         "skills": [{"id": "business.card", "name": "İşletme sayfası ajanı",
                     "description": "Bir işletme sayfasının bağlantısındaki id ile o sayfanın ajan kartını al; müsaitlik, "
                                    "ürünler ve yorumlar oradan sorulur.",
-                    "tags": ["discovery"], "examples": [f"{base()}/a2a/is/<sayfa-id>/.well-known/agent-card.json"]}],
+                    "tags": ["discovery"], "examples": [f"{base()}/a2a/is/<sayfa-id>/.well-known/agent-card.json"]},
+                   {"id": "job.start", "name": "İş başlatma bağlantısı",
+                    "description": "Kullanıcının istediği iş için giriş sayfası: /<il>/<ilçe>/<iş-türü> ya da /<il>/<iş-türü> "
+                                   "(Türkçe karakterler sadeleşir, boşluk tire olur). Tür ve konum hazır gelir; işlemi "
+                                   "(teklif topla, randevu al, satın al, kirala, sat) kullanıcı seçer ve işi kendisi başlatır. "
+                                   "Türlerin listesi: /llms.txt.",
+                    "tags": ["discovery", "handoff"],
+                    "examples": [f"{base()}/samsun/ilkadim/elektrik", f"{base()}/istanbul/konut"]}],
     }
 
 

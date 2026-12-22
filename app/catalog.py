@@ -66,6 +66,11 @@ FIELD_ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,29}$")
 MAX_FIELDS = 12          # bir turun kendi alanlari
 MAX_ALL_FIELDS = 16      # mirasla birlikte
 MAX_FIELD_OPTIONS = 24
+# Arama motorlarinda gorunurluk (094, Anayasa 13.13): turun tanimindan gelir, koda sabitlenmez.
+#   default  yayindaki kayit sahibine ayrica sorulmadan dizine acilir
+#   consent  sahibi yayinlarken acikca isaretlerse acilir (kisinin kendini ya da evini anlatan talepler)
+#   never    hic acilmaz; giris sayfasi da yoktur (saglik, siyasi gorev, dernek gibi ozel nitelikli turler)
+SEARCH_POLICIES = ("default", "consent", "never")
 SCHEMA_ORG_RE = re.compile(r"^[A-Z][A-Za-z]{2,40}$")   # schema.org tip adi (051; core.catalog_check ile ayni)
 
 
@@ -109,6 +114,7 @@ class Type:
     goods: dict[str, bool] = field(default_factory=dict, hash=False)  # hazir sunulan urun mu (084): katlanmis ad -> evet/hayir
     by_model: bool = False                 # turu model tanimladi: kokleri insan denetiminden gecmedi (kind_for)
     schema_org: str | None = None          # arama motoru (schema.org) alt tipi: "HairSalon", "Plumber" (051)
+    search: str | None = None              # arama motorlari: default | consent | never; yoksa ustten (094)
 
     @property
     def services(self) -> tuple[tuple[str, int], ...]:
@@ -135,6 +141,10 @@ class Journey:
     price_label: str
     when_label: str
     note: str | None = None  # onay kartinda ek bilgi
+    # Giris sayfasi (094): isi baslatan cumle ("{tur} arıyorum") ve dugme adi ("Teklif topla"). Yoksa bu yol
+    # giris sayfasindan baslatilmaz.
+    start: str | None = None
+    start_label: str | None = None
 
 
 _JOURNEY_FIELDS = ("label", "confirm_label", "consequence", "pick_title", "pick_purpose", "wa_text",
@@ -278,7 +288,8 @@ def make_type(key: str, a: dict) -> Type:
         business_order=int(bo) if bo is not None else None, tier=str(a.get("tier") or "seed"),
         audience=str(a["audience"]).strip()[:30] if a.get("audience") else None,
         fields=fields_of(a.get("fields")), item_words=_folded(a.get("item_words")),
-        schema_org=_schema_org(a.get("schema_org")))
+        schema_org=_schema_org(a.get("schema_org")),
+        search=a["search"] if a.get("search") in SEARCH_POLICIES else None)
 
 
 def _schema_org(v) -> str | None:
@@ -290,7 +301,9 @@ def _journey(key: str, a: dict) -> Journey:
     missing = [f for f in _JOURNEY_FIELDS if not a.get(f)]
     if missing:
         raise ValueError(f"eksik alan: {missing}")
-    return Journey(key, *(str(a[f]) for f in _JOURNEY_FIELDS), note=a.get("note") or None)
+    start = str(a["start"]).strip()[:80] if a.get("start") and "{tur}" in str(a["start"]) else None
+    return Journey(key, *(str(a[f]) for f in _JOURNEY_FIELDS), note=a.get("note") or None,
+                   start=start, start_label=str(a["start_label"]).strip()[:30] if start and a.get("start_label") else None)
 
 
 def build(rows: dict[str, list[tuple[str, dict]]], source: str, fallback: Catalog | None = None) -> Catalog:
@@ -355,6 +368,14 @@ def get(key: str | None) -> Type | None:
     if not key:
         return None
     return _current.types.get(key) or _extra.get(key)
+
+
+def search_policy(key: str | None) -> str:
+    """Turun arama politikasi: kendisinde yoksa en yakin ustunden; hicbirinde yoksa default."""
+    for k in path(key):
+        if (t := get(k)) is not None and t.search:
+            return t.search
+    return "default"
 
 
 def path(key: str | None) -> list[str]:

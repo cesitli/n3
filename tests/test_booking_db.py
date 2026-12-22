@@ -271,7 +271,8 @@ async def test_booking_page_reaches_customer_in_other_district(client):  # noqa:
 
 
 async def test_directory_page_lists_only_consented_pages(client):  # noqa: F811
-    """Isletme dizini (13.13): /samsun/<ilce>/kuafor yalniz arama onayli sayfalari listeler; 3'ten azsa noindex."""
+    """Giris sayfasi (13.13): kayit olmasa da acilir ve isi baslatir; yalniz arama onayli sayfalari listeler.
+    Ilce sayfasi kayit yokken dizine girmez, bir kayitla girer; il sayfasi her zaman dizindedir."""
     import uuid
 
     from app.main import app
@@ -292,24 +293,32 @@ async def test_directory_page_lists_only_consented_pages(client):  # noqa: F811
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://test") as bot:
         assert (await bot.get("/samsun/yokboyle/kuafor")).status_code == 404
         assert (await bot.get("/samsun/atakum/yokboyle")).status_code == 404
-        before = await bot.get("/samsun/atakum/kuafor")
-        n0 = before.text.count('<li><a href="/is/')
+        # hic kayit yok: sayfa yine acilir, isi baslatan dugmeler vardir, dizine girmez ama baglantilari izlenir
+        empty = await bot.get("/sinop/gerze/elektrik")
+        assert empty.status_code == 200 and '<meta name="robots" content="noindex, follow">' in empty.text
+        assert 'data-start="Sinop Gerze bölgesinde elektrikçi için teklif almak istiyorum"' in empty.text
+        assert 'href="/sinop/elektrik"' in empty.text
+        city = await bot.get("/sinop/elektrik")
+        assert city.status_code == 200 and '<meta name="robots" content="index, follow">' in city.text
+        assert 'href="/sinop/gerze/elektrik"' in city.text and '"@type": "Service"' in city.text
+        # iki parcali adres baska sayfalari ezmez
+        assert (await bot.get("/robots.txt")).status_code == 200
+
         await biz(f"Gizli {tag}", search=False)
+        page = await bot.get("/samsun/atakum/kuafor")
+        assert f"Gizli {tag}" not in page.text
         await biz(f"Bir {tag}")
         page = await bot.get("/samsun/atakum/kuafor")
-        assert page.status_code == 200 and f"Bir {tag}" in page.text and f"Gizli {tag}" not in page.text
-        if n0 + 1 < 3:
-            assert '<meta name="robots" content="noindex">' in page.text
-        await biz(f"İki {tag}")
-        await biz(f"Üç {tag}")
-        page = await bot.get("/samsun/atakum/kuafor")
+        assert page.status_code == 200 and f"Bir {tag}" in page.text
         assert '<meta name="robots" content="index, follow">' in page.text
         assert '"@type": "ItemList"' in page.text and '<link rel="canonical" href="https://test/samsun/atakum/kuafor">' in page.text
-        assert page.text.count('<li><a href="/is/') == n0 + 3
-        assert "/samsun/atakum/kuafor" in (await bot.get("/sitemap.xml")).text
-        # ust tur de dizin sayfasidir (kuafor -> kisisel bakim)
-        assert f"Üç {tag}" in (await bot.get("/samsun/atakum/kisisel-bakim")).text
-        # isletme sayfasindan dizine baglanti
+        assert 'data-journey="booking"' in page.text
+        smap = (await bot.get("/sitemap.xml")).text
+        assert "/samsun/atakum/kuafor<" in smap and "/sinop/elektrik<" in smap and "/sinop/gerze/elektrik<" not in smap
+        # ust tur de giris sayfasidir (kuafor -> kisisel bakim) ve il sayfasi ilcedekileri de listeler
+        assert f"Bir {tag}" in (await bot.get("/samsun/atakum/kisisel-bakim")).text
+        assert f"Bir {tag}" in (await bot.get("/samsun/kuafor")).text
+        # isletme sayfasindan giris sayfasina baglanti
         one = await bot.get(made[-1].removeprefix("https://test"))
         assert 'href="/samsun/atakum/kuafor"' in one.text
 
