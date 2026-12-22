@@ -31,6 +31,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app import actions, modules, seo
+from app.agent import pagelearn
 from app.agent.flow import FlowError
 from app.agent.orders import DELIVERY_LABELS, overlay_stock
 from app.agent.roles import PERSONAL, display, resolve_role
@@ -53,8 +54,6 @@ KIND = "offer_booking"
 PHASE_SETUP, PHASE_LIVE = "setup", "booking_live"
 LIVE_DAYS = 90
 TERMS_VERSION = "b2"  # sartlar degisti: isletme sayfasi (randevu + teklif)
-# Fiyat birimi: hizmet ve urun icin ortak kume (sure "dk" randevuda ayrica tutulur)
-UNITS = ("dk", "saat", "gün", "adet", "kişi", "m²", "metre", "kg", "litre", "sefer", "paket", "seans", "ay")
 CAPABILITIES = modules.page_keys()   # sayfa yetenekleri modul kaydindan (app/modules/registry.py)
 DELIVERY = ("pickup", "delivery", "cargo")   # gelip alma, adrese teslim, kargo
 MAX_STOCK = 100_000
@@ -233,7 +232,7 @@ class Service(_M):
     service: bool | None = None
     specs: Annotated[list[Spec], Field(max_length=MAX_SPECS)] = []
     minutes: int | None = None
-    unit: Literal[UNITS] | None = None  # type: ignore[valid-type]
+    unit: Annotated[str | None, Field(max_length=12)] = None   # onerilen birimler: actions.page_setup().units (081)
     price_try: Annotated[int | None, Field(ge=0, le=1_000_000)] = None
     stock: Annotated[int | None, Field(ge=0, le=MAX_STOCK)] = None   # siparis icin; yoksa sinirsiz
     rent_units: Annotated[int | None, Field(ge=1, le=MAX_RENT_UNITS)] = None   # kiralik: kac tane var (gunluk)
@@ -248,6 +247,14 @@ class Service(_M):
     @classmethod
     def _min(cls, v: int | None) -> int | None:
         return _check_minutes(v)
+
+    @field_validator("unit")
+    @classmethod
+    def _unit(cls, v: str | None) -> str | None:
+        """Yalniz islem kaydindaki birimler; tohumdaki birim listeden cikarilsa da eski sayfada gecerli kalir."""
+        if v and v not in actions.page_setup().units and v not in actions.page_setup_seed()["units"]:
+            raise ValueError("bu birim listede yok")
+        return v or None
 
     @model_validator(mode="after")
     def _variants(self):
@@ -599,6 +606,7 @@ async def type_suggest(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, n
                                 candidates=found)
     if pick is not None:
         found = [pick, *[t for t in found if t.key != pick.key]][:MAX_SUGGEST]
+    await pagelearn.warm(conn, [t.key for t in found])
     return {"types": [type_choice(t, text) for t in found], "pick": pick.key if pick else None}
 
 
@@ -613,16 +621,20 @@ def item_nature(name: str | None, kind: Type | None = None) -> bool | None:
 
 
 def type_choice(t: Type, text: str = "") -> dict:
-    return {"key": t.key, "label": ({"i": "İ", "ı": "I"}.get(t.label[:1]) or t.label[:1].upper()) + t.label[1:],
+    hours = pagelearn.get(t.key).hours
+    return {"key": t.key, **({"hours": hours} if hours else {}), "label": ({"i": "İ", "ı": "I"}.get(t.label[:1]) or t.label[:1].upper()) + t.label[1:],
             "services": [{"name": n, "minutes": m, **({} if (s := item_nature(n, kind_for(n))) is None else {"service": s})}
                          for n, m in offers_for(t)],
             "suggested": suggested_caps(t.key, text)}
 
 
 def suggested_caps(bt: str | None, text: str = "") -> list[str]:
-    """Bu tur ve cumle icin onerilen sayfa yetenekleri (modul kaydindan; model cagrilmaz). Tur bilinmiyor ve
-    cumlede ipucu yoksa randevu + mesaj (eski varsayilan)."""
+    """Bu tur ve cumle icin onerilen sayfa yetenekleri (model cagrilmaz): turun katalogdaki yetenekleri ya da ayni turdeki
+    isletmelerin cogunun actiklari, ve cumledeki sozcukler. Tur bilinmiyor ve cumlede ipucu yoksa randevu + mesaj."""
     t = get_type(bt)
+    learned = [c for c in pagelearn.get(bt).caps if c in CAPABILITIES]
+    if learned:
+        return modules.suggest(frozenset(learned), fold(text))
     words = " ".join(filter(None, [fold(text), fold(t.label) if t else "", " ".join(t.business_words) if t else "",
                                    (bt or "").replace("_", " ")]))
     caps = modules.suggest(t.capabilities if t else frozenset(), words)
@@ -632,19 +644,29 @@ def suggested_caps(bt: str | None, text: str = "") -> list[str]:
 
 
 def defaults(text: str, place: dict | None, bt: str | None = None) -> dict:
-    """Bos form: isletme turu cumleden; cumlede gecen hizmet (yoksa turun ilk hizmeti) secili; Pzt-Cmt 09-19.
+    """Bos form: isletme turu cumleden; cumlede gecen hizmet (yoksa turun ilk hizmeti) secili. Gun ve
+    saatler ayni turdeki isletmelerden ogrenilen, yoksa sayfa kurma isleminin kaydindaki (081).
     Acik yetenekler turun ve cumlenin onerisi (modul kaydi); kullanici kurulum kartinda degistirir."""
     bt = bt or guess_type(text)
     t = get_type(bt)
-    svc = t.offerings if t else ()
+    svc = offers_for(t) if t else ()
     said = [(n, m) for n, m in svc if fold(n) in fold(text)]
     caps = suggested_caps(bt, text)
     picked = [{"name": n, "minutes": m, **({"rent_units": 1} if "rental" in caps else {})} for n, m in (said or svc)[:1]]
     return {"business_name": "", "business_type": bt, "services": picked, "capabilities": caps,
-            "days": [1, 2, 3, 4, 5, 6],
-            "open": "09:00", "close": "19:00", "break": None, "step": 30, "capacity": 1,
-            "horizon_days": 14, "min_notice": 60,
+            **page_hours(bt), "break": None,
             "place": {k: v for k, v in (place or {}).items() if k in ("city", "district", "neighborhood") and v}}
+
+
+def page_hours(bt: str | None = None) -> dict:
+    """Bos formun gun, saat ve randevu ayarlari."""
+    x = pagelearn.get(bt)
+    return {**actions.page_setup().hours, **x.hours, **({"step": x.step} if x.step else {})}
+
+
+def page_units(bt: str | None = None) -> list[str]:
+    """Fiyat birimleri: ayni turdeki isletmelerin kullandiklari once."""
+    return list(dict.fromkeys([*pagelearn.get(bt).units, *actions.page_setup().units]))
 
 
 def catalog(current_type: str | None = None, text: str = "") -> list[dict]:
@@ -750,12 +772,12 @@ def offer_draft(draft: dict, caps: list[str] | None, items: list[str] | None) ->
         timed = "booking" in draft["capabilities"]
         have = {fold(x["name"]) for x in draft["services"]}
         t = get_type(draft["business_type"])
-        known = {fold(n): (n, m) for n, m in (t.offerings if t else ())}
+        known = {fold(n): (n, m) for n, m in (offers_for(t) if t else ())}
         for name in items[:8]:
             k = fold(name)
             if k in have:
                 continue
-            n, m = known.get(k, (name, 30))
+            n, m = known.get(k, (name, actions.page_setup().item_minutes))
             draft["services"].append({"name": n, "minutes": m if timed else None})
             have.add(k)
     if "rental" in draft["capabilities"]:
@@ -775,9 +797,12 @@ async def start(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
         bt = await resolve_type(conn, owner_id, text, hint)
         if bt == OTHER_TYPE and not says_trade(text):
             caps = items = None   # cumle ne yapildigini soylemiyor: modelin yazdigi hizmetler tahmindir, forma girmez
+        await pagelearn.warm(conn, [bt])
         draft = offer_draft(defaults(text, place, bt), caps, items)
     else:
-        draft = role_draft(place, await role_type(conn, owner_id, role))
+        bt = await role_type(conn, owner_id, role)
+        await pagelearn.warm(conn, [bt])
+        draft = role_draft(place, bt)
     cons = {"first_message": text, "route": KIND, "facts": {}, "answers": [], "round": 0,
             "sensitive_flag": bool(r.get("sensitive")), "booking_draft": draft,
             **({"page": "role"} if role is not None else {})}
@@ -835,6 +860,7 @@ async def convert(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, *, pla
     bt = await resolve_type(conn, owner_id, first, hint) if ask_model else guess_type(first)
     if bt == OTHER_TYPE and not says_trade(first):
         caps = items = None
+    await pagelearn.warm(conn, [bt])
     c.update({"route": KIND, "booking_draft": offer_draft(defaults(first, place, bt), caps, items),
               "converted_from": r["kind"]})
     c.pop("current_card_id", None)
@@ -941,6 +967,9 @@ async def owner_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> 
     find = is_role and not r["role_sensitive"] and (r["role_name"] in (None, PERSONAL) or bt == OTHER_TYPE)
     profile = page_profile(is_role, role_label, bt, personal=r["role_name"] in (None, PERSONAL), find_type=find)
     t = get_type(bt)
+    said = ". ".join([*([] if is_role else [setup.get("business_name") or ""]), setup.get("intro") or "",
+                      *[x.get("name") or "" for x in setup.get("services") or []]])
+    await pagelearn.warm(conn, [bt, *[x.key for x in type_candidates(said)]])
     kinds = {}
     for k in dict.fromkeys([bt, *[x.get("kind") for x in setup.get("services") or []]]):
         if k and (info := await kind_info(conn, k)):
@@ -958,11 +987,9 @@ async def owner_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> 
         "steps": setup_steps(setup, profile, type_label=t.label if t else None, delivery_labels=DELIVERY_LABELS,
                              published=live is not None),
         "suggested": role_caps(t) if is_role else suggested_caps(bt, "" if c.get("booking") else c.get("first_message", "")),
-        "catalog": page_types(bt, role=is_role and not find, text=". ".join(
-            [*([] if is_role else [setup.get("business_name") or ""]), setup.get("intro") or "",
-             *[x.get("name") or "" for x in setup.get("services") or []]])),
+        "catalog": page_types(bt, role=is_role and not find, text=said),
         "days": DAY_NAMES, "minutes": list(MINUTES),
-        "units": list(UNITS),
+        "units": page_units(bt), "hours": page_hours(bt),
         "published": live is not None,
         # bekleyen taslak: canli sayfaya gore degisenler (kalem kalem); yayina alinana kadar musteri eskisini gorur
         "draft": {"changes": changes(overlay_stock(c.get("booking") or {}, live["attributes"]), edit)} if edit else None,
@@ -1067,6 +1094,8 @@ async def save(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, setup: Se
         out.update({"published": True, "url": seo.url_for(lid, setup.business_name, attrs), "listing_id": str(lid)})
         if setup.business_type != OTHER_TYPE:
             await use_type(conn, setup.business_type)   # farkli isletmeler kullandikca ortak listeye gecer
+            if not r["role_sensitive"]:
+                await pagelearn.observe(conn, setup.business_type, cfg)
         if not r["role_sensitive"]:
             await observe_specs(conn, setup)   # kalem degerleri turun secenekleri olarak buyur (010)
     await conn.execute(

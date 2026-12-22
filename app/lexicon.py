@@ -2,7 +2,7 @@
 
   db/seed/local_cards.json  ozel nitelikli konu sozcukleri (saglik, siyasi gorev, dernek) ve riza verilmis
                             hassas iste modelsiz kurulan yerel kartlar (app/agent/split.py, local_cards.py)
-  db/seed/chat_hints.json   isletme rolu ipucu, ana ekran ornek cumleleri, sayfa kaleminin hizmet oldugunu gosteren
+  db/seed/chat_hints.json   isletme rolu ipucu, sayfa kaleminin hizmet oldugunu gosteren
                             genel sozcukler (is yolunu bulan kokler islem sozlugundedir: app/actions.py, guess)
   db/seed/question_guard.json  modelin onerdigi sorulardan hic sorulmayacaklar (kisisel bilgi) ve sablona yalniz
                             yonetici onayiyla girebilecekler (tutar, hukuk); app/agent/templates.py
@@ -135,18 +135,16 @@ def load_local(name: str = "local_cards.json") -> LocalCards:
 class ChatHints:
     business_role: str
     business_rx: Words
-    starters: tuple[str, ...]
     service_words: tuple[str, ...]                   # bir seye yapilan is ("bakım", "montaj"): kalem urun degil hizmettir
 
 
 def load_hints(name: str = "chat_hints.json") -> ChatHints:
     d = _load(name)
     br = d.get("business_role") or {}
-    starters = tuple(str(s) for s in d.get("starters") or [])
-    if not starters or not str(br.get("label") or "").strip():
-        raise ValueError(f"{name}: starters ve business_role.label zorunlu")
+    if not str(br.get("label") or "").strip():
+        raise ValueError(f"{name}: business_role.label zorunlu")
     return ChatHints(business_role=str(br["label"]),
-                     business_rx=words_rx(_words(br.get("words"), f"{name}: business_role")), starters=starters,
+                     business_rx=words_rx(_words(br.get("words"), f"{name}: business_role")),
                      service_words=_words(d.get("service_words"), f"{name}: service_words"))
 
 

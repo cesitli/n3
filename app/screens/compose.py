@@ -12,8 +12,7 @@ import logging
 
 from pydantic import TypeAdapter, ValidationError
 
-from app import modules
-from app.lexicon import HINTS
+from app import actions, modules
 from app.screens.blocks import Block, Screen
 
 log = logging.getLogger(__name__)
@@ -53,20 +52,17 @@ def listing_screen(x: dict, *, own: bool = False) -> dict:
     return (_business(x, biz, own) if biz is not None else _single(x, own)).model_dump(exclude_none=True)
 
 
-# Isletmesi olmayanin ornek cumleleri veride (db/seed/chat_hints.json), kodda sektor adi yok.
-DEFAULT_STARTERS = HINTS.starters
-
-
 def starters(caps: set[str]) -> list[str]:
-    """Ana ekrandaki dokunulacak cumleler: isletmesi olana acik modullerinin eylemleri, digerine ornek isler."""
+    """Ana ekrandaki dokunulacak cumleler: isletmesi olana acik modullerinin eylemleri, digerine islemlerin kaydindaki
+    ornek cumleler (081)."""
     acts = [a for a in modules.actions_for(caps) if a.say] if caps else []
     if not acts:
-        return list(DEFAULT_STARTERS)
+        return actions.examples()
     # once sayfanin durumu, sonra acik yeteneklerin isleri (randevu, siparis), sonra isletme araclari
     keys = set(modules.page_keys())
     rank = {a.name: (0 if a.name.startswith("page.") else 1 if a.name.split(".")[0] in keys else 2) for a in acts}
     own = [a.say for a in sorted(acts, key=lambda a: rank[a.name])]
-    return (own + list(DEFAULT_STARTERS))[:4]
+    return (own + actions.examples())[:4]
 
 
 def tools_of(p: dict) -> list[dict]:

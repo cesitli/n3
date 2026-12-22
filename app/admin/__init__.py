@@ -8,13 +8,15 @@ Model yonetici karari veremez; bu modulde model cagrilmaz.
 """
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
 from psycopg import AsyncConnection, errors
+from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app import actions
+from app import actions, modules
 from app.agent.flow import FlowError
 from app.cards.schema import _check_text
 
@@ -29,7 +31,7 @@ ACTIONS = {"report.remove": "Kaldırıldı", "report.dismiss": "Şikayet yerinde
            "request.reject": "Dört göz: reddedildi", "type.share": "Tür ortak listeye alındı",
            "type.archive": "Tür arşivlendi",
            "signal.activate": "Ön süzgeç sinyali açıldı", "signal.archive": "Ön süzgeç sinyali kapatıldı",
-           "action.activate": "İşlem açıldı", "badge.accept": "Kurum doğrulaması onaylandı",
+           "action.activate": "İşlem açıldı", "action.edit": "İşlem düzenlendi", "badge.accept": "Kurum doğrulaması onaylandı",
            "badge.reject": "Kurum doğrulaması reddedildi", "badge.revoke": "Kurum rozeti geri alındı", "action.archive": "İşlem kapatıldı", "template.approve": "Şablon sorusu onaylandı", "template.archive": "Şablon sorusu kapatıldı",
            "template.add": "Şablona soru eklendi", "template.edit": "Şablon sorusu düzenlendi", "seed.activate": "Veri tohumu açıldı", "seed.archive": "Veri tohumu kapatıldı", "admin.grant": "Yönetici eklendi", "admin.revoke": "Yönetici çıkarıldı",
            "admin.update": "Yönetici yetkisi değişti", "admin.lookup": "Yönetici eklemek için kişi arandı",
@@ -94,8 +96,38 @@ class SignalIn(_Reason):
     reason: Annotated[str | None, Field(max_length=300)] = None
 
 
+Word = Annotated[str, Field(min_length=2, max_length=40)]
+_HHMM = r"^(?:[01]\d|2[0-3]):[0-5]\d$"
+
+
+class SetupHours(BaseModel):
+    """Bos formun gun ve saatleri; gerisi (aralik, kisi, ileri gun) kayittaki gibi kalir."""
+    model_config = ConfigDict(extra="forbid")
+    days: Annotated[list[Annotated[int, Field(ge=1, le=7)]], Field(min_length=1, max_length=7)]
+    open: Annotated[str, Field(pattern=_HHMM)]
+    close: Annotated[str, Field(pattern=_HHMM)]
+
+
+class SetupEdit(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    units: Annotated[list[Annotated[str, Field(min_length=1, max_length=12)]], Field(min_length=1, max_length=30)]
+    hours: SetupHours
+    module_words: dict[Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{1,39}$")], Annotated[list[Word], Field(max_length=40)]]
+
+
+class ActionEdit(BaseModel):
+    """Islem kaydinda yoneticinin degistirebildikleri (081). Akis, risk, adim ve sonuclar buradan degismez."""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    choice: Annotated[str | None, Field(min_length=1, max_length=60)] = None
+    words: Annotated[list[Word] | None, Field(min_length=1, max_length=40)] = None
+    examples: Annotated[list[Annotated[str, Field(min_length=3, max_length=80)]] | None, Field(min_length=1, max_length=6)] = None
+    setup: SetupEdit | None = None
+
+
 class ActionIn(_Reason):
-    action: Literal["activate", "archive"]
+    action: Literal["activate", "archive", "edit"]
+    seen: datetime | None = None
+    edit: ActionEdit | None = None
     reason: Annotated[str | None, Field(max_length=300)] = None
 
 
@@ -153,6 +185,8 @@ def _err(e: Exception) -> FlowError:
             return FlowError("Bu sorunun tanımı katalogda; buradan yalnız açılıp kapatılabilir.", 422)
         if "sablon dolu" in msg:
             return FlowError("Bu şablona en çok 20 soru ekleyebilirsin; önce birini kapat ya da düzenle.", 422)
+        if msg.startswith("islem:"):
+            return FlowError("İşlem kaydı bu bilgilerle geçerli değil; birimleri ve sözcükleri kontrol et.", 422)
         if "gerekce" in msg:
             return FlowError("Gerekçe yazmalısın.", 422)
         return FlowError("Bilgiler kabul edilmedi.", 422)
@@ -258,7 +292,8 @@ async def overview(conn: AsyncConnection) -> dict:
             if e.status != 503:
                 raise
         try:
-            out["actions"] = [{**x, "supporters": int(x["supporters"]), "updated_at": x["updated_at"].isoformat()}
+            out["actions"] = [{**{k: v for k, v in x.items() if k not in ("attrs", "edited")}, "supporters": int(x["supporters"]),
+                               "updated_at": x["updated_at"].isoformat(), "edit": _editable(x)}
                               for x in await _q(conn, "SELECT * FROM core.admin_actions()")]
         except FlowError as e:   # 031 kurulmamis
             if e.status != 503:
@@ -290,6 +325,23 @@ async def overview(conn: AsyncConnection) -> dict:
     return out
 
 
+def _editable(x: dict) -> dict | None:
+    """Yonetim formunun dolu hali: yalniz bu islemde anlamli olan alanlar (081 kurulmamissa None)."""
+    a = x.get("attrs")
+    if a is None:
+        return None
+    out: dict = {"mine": x.get("edited") or []}
+    if "chat" in (x["entry"] or []):
+        out |= {"choice": a.get("choice") or a.get("label"), "words": a.get("words") or []}
+        if x["flow"] != "page_setup":
+            out["examples"] = a.get("examples") or []
+    if s := a.get("setup"):
+        out["setup"] = {"units": s["units"], "hours": {k: s["hours"][k] for k in ("days", "open", "close")},
+                        "module_words": [{"key": m.key, "label": m.label, "words": s["module_words"].get(m.key) or []}
+                                         for m in modules.page_modules() if not m.last]}
+    return out if len(out) > 1 else None
+
+
 async def decide(conn: AsyncConnection, report_id: UUID, body: DecideIn) -> dict:
     rows = await _q(conn, "SELECT core.admin_decide_report(%s, %s, %s) AS st", (report_id, body.action, body.reason))
     return {"ok": True, "status": rows[0]["st"]}
@@ -312,8 +364,37 @@ async def type_decide(conn: AsyncConnection, key: str, body: TypeIn) -> dict:
 
 async def action_decide(conn: AsyncConnection, key: str, body: ActionIn) -> dict:
     """Islem sozlugu (031): islemi ac ya da kapat; uygulama en gec katalog yenilemesinde alir."""
+    if body.action == "edit":
+        await _action_edit(conn, key, body)
+        return {"ok": True}
     await _q(conn, "SELECT core.admin_action_decide(%s, %s, %s)", (key, body.action, body.reason))
     return {"ok": True}
+
+
+async def _action_edit(conn: AsyncConnection, key: str, body: ActionIn) -> None:
+    """Yalniz gonderilen alanlar degisir (081). Sayfa kurulumunda formda olmayan ayarlar kayittaki gibi kalir."""
+    if body.edit is None or body.seen is None:
+        raise FlowError("Değişen bir şey yok.", 422)
+    patch = body.edit.model_dump(exclude_none=True)
+    for x in [patch.get("choice") or "", *(patch.get("examples") or []), *(patch.get("words") or [])]:
+        try:
+            _check_text(x)
+        except ValueError as e:
+            raise FlowError("Yazıda bağlantı ya da kod olamaz.", 422) from e
+    if "setup" in patch:
+        row = next((r for r in await _q(conn, "SELECT * FROM core.admin_actions()") if r["key"] == key), None)
+        if row is None or row["flow"] != "page_setup":
+            raise FlowError("Bu işlemin sayfa kurulumu yok.", 422)
+        old, new = row["attrs"].get("setup") or actions.page_setup_seed(), patch["setup"]
+        words = {k: v for k, v in new["module_words"].items() if v}
+        if set(words) - {m.key for m in modules.page_modules()}:
+            raise FlowError("Böyle bir sayfa özelliği yok.", 422)
+        if new["hours"]["open"] >= new["hours"]["close"]:
+            raise FlowError("Kapanış, açılıştan sonra olmalı.", 422)
+        patch["setup"] = {**old, "units": list(dict.fromkeys(new["units"])), "module_words": words,
+                          "hours": {**old["hours"], **new["hours"], "days": sorted(set(new["hours"]["days"]))}}
+    if patch:
+        await _q(conn, "SELECT core.admin_action_edit(%s, %s, %s, %s)", (key, Jsonb(patch), body.seen, body.reason))
 
 
 async def badge_decide(conn: AsyncConnection, badge_id: UUID, body: BadgeDecideIn) -> dict:

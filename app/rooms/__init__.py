@@ -27,13 +27,12 @@ from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
+from app import actions
 from app.cards.core_cards import tl
 from app.config import get_settings
 
 ROOM_LINK_TTL = timedelta(days=30)
 PROMPT_VERSION = "room_summary/v1"
-
-WHEN_LABELS = {"today": "Bugün", "this_week": "Bu hafta", "next_week": "Gelecek hafta", "later": "Daha sonra"}
 
 
 class RoomError(Exception):
@@ -167,7 +166,7 @@ def _decorate(feed: dict | None) -> dict | None:
         if it.get("type") == "quote":
             a = it.pop("answers", None) or {}
             it["price"] = tl(a.get("price")) if a.get("price") is not None else None
-            it["when"] = WHEN_LABELS.get(str(a.get("when")), None) if a.get("when") else None
+            it["when"] = actions.when_label(str(a["when"])) if a.get("when") else None
         if it.get("type") == "msg":
             w = reader_warning(it.pop("flags", None))
             if w:

@@ -67,6 +67,67 @@ LANGUAGE sql IMMUTABLE SET search_path = core, extensions, pg_catalog AS $$
                                 WHERE jsonb_typeof(w) <> 'string' OR length(btrim(w #>> '{}')) NOT BETWEEN 2 AND 40) END
 $$;
 
+-- 081: adımın seçenekleri: 2-8 tane {"id","label"}, kimlikler tekrarsız.
+CREATE OR REPLACE FUNCTION core.step_options_ok(p jsonb) RETURNS boolean
+LANGUAGE sql IMMUTABLE SET search_path = core, extensions, pg_catalog AS $$
+  SELECT CASE WHEN jsonb_typeof(p) IS DISTINCT FROM 'array' THEN false
+              WHEN jsonb_array_length(p) NOT BETWEEN 2 AND 8 THEN false
+              WHEN EXISTS (SELECT 1 FROM jsonb_array_elements(p) o WHERE jsonb_typeof(o) <> 'object') THEN false
+              ELSE NOT EXISTS (SELECT 1 FROM jsonb_array_elements(p) o
+                                WHERE coalesce(o ->> 'id', '') !~ '^[a-z][a-z0-9_]{0,29}$'
+                                   OR length(btrim(coalesce(o ->> 'label', ''))) NOT BETWEEN 1 AND 40
+                                   OR (o - 'id' - 'label') <> '{}')
+                   AND (SELECT count(DISTINCT o ->> 'id') FROM jsonb_array_elements(p) o) = jsonb_array_length(p) END
+$$;
+
+-- 081: ana ekrandaki örnek cümleler (yoksa geçerli): en çok 6 cümle, her biri 3-80 karakter.
+CREATE OR REPLACE FUNCTION core.action_examples_ok(p jsonb) RETURNS boolean
+LANGUAGE sql IMMUTABLE SET search_path = core, extensions, pg_catalog AS $$
+  SELECT CASE WHEN p IS NULL THEN true
+              WHEN jsonb_typeof(p) <> 'array' THEN false
+              WHEN jsonb_array_length(p) NOT BETWEEN 1 AND 6 THEN false
+              ELSE NOT EXISTS (SELECT 1 FROM jsonb_array_elements(p) w
+                                WHERE jsonb_typeof(w) <> 'string' OR length(btrim(w #>> '{}')) NOT BETWEEN 3 AND 80
+                                   OR (w #>> '{}') ~* '(https?://|www\.|javascript:|<)') END
+$$;
+
+-- 081: sayfa kurulumunun verisi: adım sırası, birimler, boş formun gün ve saatleri, modülü öneren sözcükler.
+CREATE OR REPLACE FUNCTION core.action_setup_ok(p jsonb) RETURNS boolean
+LANGUAGE plpgsql IMMUTABLE SET search_path = core, extensions, pg_catalog AS $$
+DECLARE h jsonb := p -> 'hours';
+BEGIN
+  IF jsonb_typeof(p) IS DISTINCT FROM 'object' OR jsonb_typeof(h) IS DISTINCT FROM 'object'
+     OR jsonb_typeof(p -> 'steps') IS DISTINCT FROM 'array' OR jsonb_typeof(p -> 'units') IS DISTINCT FROM 'array'
+     OR jsonb_typeof(p -> 'module_words') IS DISTINCT FROM 'object' OR jsonb_typeof(h -> 'days') IS DISTINCT FROM 'array' THEN
+    RETURN false;
+  END IF;
+  RETURN NOT EXISTS (SELECT 1 FROM jsonb_object_keys(p) k WHERE k NOT IN ('steps', 'units', 'hours', 'item_minutes', 'module_words'))
+     AND NOT EXISTS (SELECT 1 FROM jsonb_object_keys(h) k
+                      WHERE k NOT IN ('days', 'open', 'close', 'step', 'capacity', 'horizon_days', 'min_notice'))
+     AND jsonb_array_length(p -> 'steps') BETWEEN 1 AND 20
+     AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements_text(p -> 'steps') s WHERE s !~ '^[a-z][a-z0-9_]{1,29}$')
+     AND jsonb_array_length(p -> 'units') BETWEEN 1 AND 30
+     AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements_text(p -> 'units') u WHERE u !~ '^[[:alpha:]]{1,10}[²³]?( [[:alpha:]]{1,8})?$' OR length(u) > 12)
+     AND jsonb_array_length(h -> 'days') BETWEEN 1 AND 7
+     AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements_text(h -> 'days') d WHERE d !~ '^[1-7]$')
+     AND coalesce(h ->> 'open', '') ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$' AND coalesce(h ->> 'close', '') ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'
+     AND (h ->> 'open') < (h ->> 'close')
+     AND coalesce(h ->> 'step', '') IN ('10', '15', '20', '30', '60') AND coalesce(h ->> 'capacity', '') ~ '^([1-9]|1[0-9]|20)$'
+     AND coalesce(h ->> 'horizon_days', '') IN ('7', '14', '30', '60') AND coalesce(h ->> 'min_notice', '') IN ('0', '30', '60', '120', '1440')
+     AND coalesce(p ->> 'item_minutes', '') IN ('10', '15', '20', '30', '40', '45', '60', '75', '90', '120', '150', '180', '240')
+     AND NOT EXISTS (SELECT 1 FROM jsonb_each(p -> 'module_words') w WHERE w.key !~ '^[a-z][a-z0-9_]{1,39}$' OR NOT core.action_words_ok(w.value));
+END $$;
+
+-- 081: yöneticinin düzenledikleri ayrı durur; tohum yeniden yazılınca üstüne eklenir (karar ezilmez).
+CREATE TABLE IF NOT EXISTS core.action_edits (
+  action_id  uuid PRIMARY KEY REFERENCES core.nodes(id) ON DELETE CASCADE,
+  patch      jsonb NOT NULL CHECK (jsonb_typeof(patch) = 'object'),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE core.action_edits ENABLE ROW LEVEL SECURITY;
+ALTER TABLE core.action_edits FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON core.action_edits FROM PUBLIC;
+
 -- İşlem kaydının biçimi (tohum, öneri ve yönetici kararı aynı kurala bakar).
 CREATE OR REPLACE FUNCTION core.action_check(p_key text, p_attrs jsonb) RETURNS void
 LANGUAGE plpgsql IMMUTABLE SET search_path = core, extensions, pg_catalog AS $$
@@ -90,7 +151,7 @@ BEGIN
   SELECT string_agg(k, ', ') INTO v_bad FROM jsonb_object_keys(p_attrs) k
    WHERE k NOT IN ('label', 'side', 'entry', 'flow', 'local', 'typed', 'counterpart', 'hint', 'steps',
                    'outcomes', 'requirements', 'actors', 'risk', 'order', 'after', 'doc', 'doc_parts',
-                   'choice', 'words', 'weak_words');
+                   'choice', 'words', 'weak_words', 'examples', 'setup');
   IF v_bad IS NOT NULL THEN
     RAISE EXCEPTION 'islem: bilinmeyen alan: %', v_bad USING ERRCODE = '22023';
   END IF;
@@ -121,6 +182,8 @@ BEGIN
                                 OR length(btrim(p_attrs ->> 'choice')) NOT BETWEEN 1 AND 60) THEN 'choice'
     WHEN NOT core.action_words_ok(p_attrs -> 'words') THEN 'words'
     WHEN NOT core.action_words_ok(p_attrs -> 'weak_words') THEN 'weak_words'
+    WHEN NOT core.action_examples_ok(p_attrs -> 'examples') THEN 'examples'
+    WHEN p_attrs ? 'setup' AND (coalesce(v_flow, '') <> 'page_setup' OR NOT core.action_setup_ok(p_attrs -> 'setup')) THEN 'setup'
     WHEN p_attrs ? 'local' AND jsonb_typeof(p_attrs -> 'local') IS DISTINCT FROM 'boolean' THEN 'local'
     WHEN p_attrs ? 'typed' AND jsonb_typeof(p_attrs -> 'typed') IS DISTINCT FROM 'boolean' THEN 'typed'
     WHEN p_attrs ? 'counterpart' AND (jsonb_typeof(p_attrs -> 'counterpart') IS DISTINCT FROM 'string'
@@ -169,7 +232,9 @@ BEGIN
                   ELSE NULL END;
     IF v_bad IS NOT NULL
        OR EXISTS (SELECT 1 FROM jsonb_object_keys(v_s) k WHERE k NOT IN ('id', 'primitive', 'dimension', 'confirm', 'label', 'measure',
-                                                                              'price', 'short', 'later'))
+                                                                              'price', 'short', 'later', 'options'))
+       -- 081: karşı tarafa sorulan zamanın seçenekleri, en yakından uzağa
+       OR (v_s ? 'options' AND (v_s ->> 'confirm' IS DISTINCT FROM 'counterpart' OR NOT core.step_options_ok(v_s -> 'options')))
        -- 072: adimin ucreti fiyat sozlugundeki kalemdir (or. ilan ucreti); yalniz deftere yazan adimda
        OR (v_s ? 'price' AND (v_s ->> 'primitive' IS DISTINCT FROM 'ledger' OR jsonb_typeof(v_s -> 'price') IS DISTINCT FROM 'string'
                               OR (v_s ->> 'price') !~ '^[a-z][a-z0-9_]{1,39}$'))
@@ -306,16 +371,18 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = core, extensions, pg_cata
 $$;
 
 -- Katalog yöneticisi: işlemler (önerilenler önce), destekleyen kullanıcı sayısıyla.
-CREATE OR REPLACE FUNCTION core.admin_actions()
+DROP FUNCTION IF EXISTS core.admin_actions();     -- 081: dönen sütunlar arttı
+CREATE FUNCTION core.admin_actions()
 RETURNS TABLE (key text, label text, side text, entry jsonb, flow text, risk text, status text, source text,
-               supporters bigint, updated_at timestamptz)
+               supporters bigint, updated_at timestamptz, attrs jsonb, edited jsonb)
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = core, extensions, pg_catalog AS $$
 BEGIN
   PERFORM core.admin_need('catalog');
   RETURN QUERY
   SELECT n.name, n.attributes ->> 'label', n.attributes ->> 'side', n.attributes -> 'entry', n.attributes ->> 'flow',
          n.attributes ->> 'risk', n.status, n.source,
-         (SELECT count(*) FROM core.action_support s WHERE s.action_id = n.id), n.updated_at
+         (SELECT count(*) FROM core.action_support s WHERE s.action_id = n.id), n.updated_at, n.attributes,
+         (SELECT to_jsonb(array(SELECT jsonb_object_keys(e.patch))) FROM core.action_edits e WHERE e.action_id = n.id)
     FROM core.nodes n
    WHERE n.owner_id IS NULL AND n.kind = 'action'
    ORDER BY n.status = 'proposed' DESC, n.status = 'active' DESC, (n.attributes ->> 'order')::numeric NULLS LAST, n.name;
@@ -341,6 +408,35 @@ BEGIN
   END IF;
   PERFORM core.admin_write_log(v_me, 'action.' || p_action, 'action', v_row.id, p_reason,
                                jsonb_build_object('key', p_key, 'risk', v_row.attributes ->> 'risk'));
+END $$;
+
+-- 081: katalog yöneticisi işlemin sözcüklerini, örnek cümlelerini, karttaki adını ve sayfa kurulumunun verisini düzenler.
+-- Akış, risk, adım ve sonuçlar buradan değişmez. p_seen: ekranda görülen sürüm; bu arada değiştiyse N3A01.
+CREATE OR REPLACE FUNCTION core.admin_action_edit(p_key text, p_patch jsonb, p_seen timestamptz, p_reason text) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = core, extensions, pg_catalog AS $$
+DECLARE
+  v_me  uuid := core.admin_need('catalog');
+  v_row core.nodes;
+  v_new jsonb;
+BEGIN
+  SELECT * INTO v_row FROM core.nodes WHERE owner_id IS NULL AND kind = 'action' AND name = p_key FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'islem bulunamadi' USING ERRCODE = 'P0002';
+  END IF;
+  IF v_row.updated_at IS DISTINCT FROM p_seen THEN
+    RAISE EXCEPTION 'islem degisti' USING ERRCODE = 'N3A01';
+  END IF;
+  IF jsonb_typeof(p_patch) IS DISTINCT FROM 'object' OR p_patch = '{}'
+     OR EXISTS (SELECT 1 FROM jsonb_object_keys(p_patch) k WHERE k NOT IN ('choice', 'words', 'weak_words', 'examples', 'setup')) THEN
+    RAISE EXCEPTION 'islem: bu alan duzenlenemez' USING ERRCODE = '22023';
+  END IF;
+  v_new := v_row.attributes || p_patch;
+  PERFORM core.action_check(p_key, v_new);
+  UPDATE core.nodes SET attributes = v_new WHERE id = v_row.id;
+  INSERT INTO core.action_edits (action_id, patch) VALUES (v_row.id, p_patch)
+  ON CONFLICT (action_id) DO UPDATE SET patch = core.action_edits.patch || EXCLUDED.patch, updated_at = now();
+  PERFORM core.admin_write_log(v_me, 'action.edit', 'action', v_row.id, nullif(btrim(p_reason), ''),
+                               jsonb_build_object('key', p_key, 'fields', to_jsonb(array(SELECT jsonb_object_keys(p_patch)))));
 END $$;
 
 -- Sonuç bekçisi: iş, işleminin izin verdiği bir sonuçla kapanır. İptal türündeki sonuç (Vazgeçtim) her
@@ -371,12 +467,15 @@ CREATE TRIGGER intents_outcome_guard BEFORE UPDATE OF result ON core.intents
 
 REVOKE ALL ON FUNCTION core.action_words_ok(jsonb) FROM PUBLIC;
 REVOKE ALL ON FUNCTION core.action_check(text, jsonb) FROM PUBLIC;
+REVOKE ALL ON FUNCTION core.action_examples_ok(jsonb), core.action_setup_ok(jsonb), core.step_options_ok(jsonb) FROM PUBLIC;
 REVOKE ALL ON FUNCTION core.action_refs_check(text, jsonb) FROM PUBLIC;
 REVOKE ALL ON FUNCTION core.action_propose(text, jsonb) FROM PUBLIC;
 REVOKE ALL ON FUNCTION core.action_need(text, jsonb) FROM PUBLIC;
 REVOKE ALL ON FUNCTION core.action_proposals() FROM PUBLIC;
 REVOKE ALL ON FUNCTION core.admin_actions() FROM PUBLIC;
 REVOKE ALL ON FUNCTION core.admin_action_decide(text, text, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION core.admin_action_edit(text, jsonb, timestamptz, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION core.admin_action_edit(text, jsonb, timestamptz, text) TO n3_app;
 REVOKE ALL ON FUNCTION core.intent_outcome_guard() FROM PUBLIC;
 REVOKE ALL ON core.action_support FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION core.action_propose(text, jsonb) TO n3_app;
@@ -388,8 +487,10 @@ GRANT EXECUTE ON FUNCTION core.intent_outcome_guard() TO n3_app, n3_worker;
 
 -- Tohum: bugün kodda olan işlemler, etkin. Değişen tanım güncellenir; yöneticinin kapattığı yeniden açılmaz.
 WITH seed AS (
-  SELECT a ->> 'key' AS key, a - 'key' AS attrs
+  SELECT a ->> 'key' AS key, (a - 'key') || coalesce(e.patch, '{}') AS attrs     -- 081: yöneticinin düzenledikleri kalır
     FROM jsonb_array_elements((:'actions'::jsonb) -> 'actions') a
+    LEFT JOIN core.nodes n ON n.owner_id IS NULL AND n.kind = 'action' AND n.name = a ->> 'key'
+    LEFT JOIN core.action_edits e ON e.action_id = n.id
 ), checked AS (
   SELECT key, attrs, core.action_check(key, attrs), core.action_refs_check(key, attrs) FROM seed
 ), ins AS (

@@ -123,9 +123,10 @@ def test_panel_tabs_and_business_tools_inside_business_role():
 
 
 def test_starters_follow_open_modules():
-    from app.screens.compose import DEFAULT_STARTERS, starters
+    from app import actions
+    from app.screens.compose import starters
 
-    assert starters(set()) == list(DEFAULT_STARTERS)
+    assert starters(set()) == actions.examples()
     own = starters({"order", "quote"})
     assert own[0] == "Sayfam nasıl gidiyor?" and "Siparişler geldi mi?" in own and "Bekleyen randevularım" not in own
 

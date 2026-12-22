@@ -1,6 +1,6 @@
 """Isletme/rol sayfasinin kurulumu: tek buyuk form yerine kisa kart adimlari.
 
-Adimlar modul kaydindan gelir (app/modules: SETUP_STEPS + Module.setup). Ortak adimlar her sayfada; modul adimi
+Adimlar modul kaydindan gelir (app/modules: Module.setup), sirasi sayfa kurma isleminin kaydindan (081). Ortak adimlar her sayfada; modul adimi
 (calisma saatleri ve randevu, kiralik adetleri, teslim) yalniz o yetenek acikken gorunur. Her adimin tek satirlik
 ozeti vardir: yayindaki sayfayi duzenlerken kullanici ozetleri gorur, yalniz degistirmek istedigi adimi acar.
 
@@ -8,7 +8,7 @@ Bu dosya saf veridir (veritabani yok): booking.owner_view verir, tarayici adim k
 """
 from __future__ import annotations
 
-from app import modules
+from app import actions, modules
 
 DAY_SHORT = ["Pzt", "Sal", "Çar", "Per", "Cum", "Cmt", "Paz"]
 NOTICE = {0: "hemen", 30: "30 dk önce", 60: "1 saat önce", 120: "2 saat önce", 1440: "1 gün önce"}
@@ -53,12 +53,13 @@ def _summary(step: str, s: dict, p: dict, type_label: str | None, delivery_label
         extra = f" · {priced} fiyatlı" if priced and not p.get("role") else ""
         return ((f"{len(names)}: {_names(names)}{extra}") if names else "Henüz yok", bool(names))
     if step == "hours":
+        h = actions.page_setup().hours
         br = s.get("break") or None
         team = [r.get("name", "") for r in (s.get("resources") or [])]
-        parts = [f"{days_short(s.get('days') or [])} {s.get('open', '09:00')}–{s.get('close', '19:00')}",
+        parts = [f"{days_short(s.get('days') or [])} {s.get('open') or h['open']}–{s.get('close') or h['close']}",
                  f"ara {br['from']}–{br['to']}" if br else "",
-                 f"{s.get('step') or 30} dk aralık", f"{s.get('horizon_days') or 14} gün ileri",
-                 NOTICE.get(s.get("min_notice", 60), ""),
+                 f"{s.get('step') or h['step']} dk aralık", f"{s.get('horizon_days') or h['horizon_days']} gün ileri",
+                 NOTICE.get(s.get("min_notice", h["min_notice"]), ""),
                  f"ekip: {_names(team)}" if team else f"aynı anda {s.get('capacity') or 1}"]
         return (" · ".join(x for x in parts if x), bool(s.get("days")))
     if step == "rental":

@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID, uuid4
 
+from app import actions
 from app.agent.journeys import Journey, journey_for
 from app.cards.schema import CardEnvelope, Provenance
 
@@ -127,7 +128,7 @@ def contact_pick_card(intent_id: UUID, role_scope: str, ttl: timedelta,
 
 
 def provider_quote_card(intent_id: UUID, shared_text: str, ttl: timedelta,
-                        journey: Journey | None = None) -> CardEnvelope:
+                        journey: Journey | None = None, kind: str | None = None) -> CardEnvelope:
     """Magic link ile acilan saglayici karti: en cok 3 bilesen (Sozlesmeler 4)."""
     j = journey or journey_for(None)
     return _env(
@@ -140,19 +141,10 @@ def provider_quote_card(intent_id: UUID, shared_text: str, ttl: timedelta,
              "min": 0, "max": 100_000_000, "unit": "TL"},
             {"type": "single_select", "id": "when", "label": j.when_label,
              "required": True, "allow_other": False,
-             "options": [
-                 {"id": "today", "label": "Bugün"},
-                 {"id": "this_week", "label": "Bu hafta"},
-                 {"id": "next_week", "label": "Gelecek hafta"},
-                 {"id": "later", "label": "Daha sonra"},
-             ]},
+             "options": actions.when_options(kind)},
         ],
         actions=[{"id": "submit", "kind": "submit", "label": "Teklifi gönder"}],
     )
-
-
-# Baslama zamani sirasi (submit_quote'un "when" secenekleri); bilinmeyen en sona.
-WHEN_RANK = {"today": 0, "this_week": 1, "next_week": 2, "later": 3}
 
 
 def _num(v: Any) -> float | None:
@@ -182,7 +174,7 @@ def recommend_quote(quotes: list[dict], *, urgent: bool) -> tuple[list[dict], st
         return [], None, None
 
     def key(q: dict) -> tuple:
-        p, w = _num(q.get("price")), WHEN_RANK.get(q.get("when_key") or "", 9)
+        p, w = _num(q.get("price")), actions.when_rank(q.get("when_key"))
         price = (p is None, p or 0.0)
         tail = (not q.get("verified"), q.get("received_at") or "")
         return (w, *price, *tail) if urgent else (*price, w, *tail)
@@ -195,7 +187,7 @@ def recommend_quote(quotes: list[dict], *, urgent: bool) -> tuple[list[dict], st
     nxt = ranked[1]
     bits = []
     tp, np_ = _num(top.get("price")), _num(nxt.get("price"))
-    tw, nw = WHEN_RANK.get(top.get("when_key") or "", 9), WHEN_RANK.get(nxt.get("when_key") or "", 9)
+    tw, nw = actions.when_rank(top.get("when_key")), actions.when_rank(nxt.get("when_key"))
     if urgent and tw < nw:
         bits.append(f"en erken başlayan ({str(top.get('when')).lower()})")
     if tp is not None and (np_ is None or tp < np_):

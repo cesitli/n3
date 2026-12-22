@@ -26,7 +26,8 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app import actions, catalog
-from app.agent import prompts
+from app.actions import page_setup
+from app.agent import pagelearn, prompts
 from app.cards.schema import _check_text
 from app.llm.client import BudgetExceeded, call_json
 from app.llm.redact import has_sensitive, redact
@@ -228,12 +229,17 @@ def offers_from(out: TypeOut) -> list[dict]:
 
 
 # Katalogdaki turun hazir hizmeti yoksa ("kombi ve klima servisi") modelin yazdiklari: yalniz oneri, sureç belleginde
+MAX_OFFERS = 20
 _offers: dict[str, tuple[tuple[str, int], ...]] = {}
 
 
 def offers_for(t: catalog.Type) -> tuple[tuple[str, int], ...]:
-    """Turun hazir hizmetleri: katalogdaki kayit, yoksa modelin bu tur icin son onerisi."""
-    return t.offerings or _offers.get(t.key, ())
+    """Turun hazir hizmetleri: once ayni turdeki isletmelerin yayinladiklari (pagelearn.py), sonra katalogdaki kayit; ikisi
+    de yoksa modelin bu tur icin son onerisi."""
+    fixed = {fold(n): (n, m) for n, m in t.offerings or _offers.get(t.key, ())}
+    minutes = page_setup().item_minutes
+    out = {fold(n): (n, m or fixed.get(fold(n), (n, minutes))[1]) for n, m in pagelearn.get(t.key).items}
+    return tuple({**out, **{k: v for k, v in fixed.items() if k not in out}}.values())[:MAX_OFFERS]
 
 
 def _keep_offers(t: catalog.Type, out: TypeOut) -> None:
