@@ -2,7 +2,7 @@
 
 - Kullanici bir isini, o rol icin sartlari bir kez onaylayarak, ilgili kullanicilara gorunur yapar.
   Gorunen kayit: kullaniciya ait `listing` dugumu (visibility='public'); yalniz baslik, rol adi,
-  nesne/eylem/ihtiyac ve "karsi tarafa gider" isaretli cevaplar. Kimlik ve iletisim bilgisi yok.
+  nesne/eylem/ihtiyac, "karsi tarafa gider" isaretli cevaplar ve sahibinin ekledigi resimler (photos.py). Kimlik ve iletisim bilgisi yok.
 - Oneriler: diger kullanicilarin gorunur kayitlari; once karsi taraf (satana alici, arayana sunan).
 - Iletisim karsilikli onayla: ilgilenen kendi numarasini birakir, numara yalniz kayit sahibine gider
   (core.express_interest). Kayit sahibi isterse WhatsApp'tan doner.
@@ -18,6 +18,7 @@ from psycopg import AsyncConnection, errors
 from psycopg.types.json import Jsonb
 
 from app import actions, fees, seo
+from app.agent import photos
 from app.agent.flow import FlowError
 from app.agent.roles import display
 from app.config import get_settings
@@ -28,7 +29,7 @@ from app.places.tr import IL
 
 log = logging.getLogger("n3.match")
 
-TERMS_VERSION = "g1"
+TERMS_VERSION = "g2"  # g2: eklenen resimler de gorunur (093)
 VISIBLE_DAYS = 14
 MAX_FIELDS = 12    # turun alanlari + yer + tutar (kart en cok 4 tur ve bir ayrinti kartidir)
 OPEN_PHASES = ("pick_providers", "awaiting_quotes")
@@ -36,8 +37,8 @@ _CLOSED = ("closed", "failed", "expired", "cancelled")
 
 TERMS = [
     "Bu rolündeki işlerinden görünür yapmayı seçtiklerin, aynı konuyla ilgilenen platform kullanıcılarına gösterilir.",
-    ("Görünen: işin başlığı, rolünün adı ve “karşı tarafa gider” işaretli bilgiler. Adın, telefonun ve "
-     "diğer işlerin görünmez."),
+    ("Görünen: işin başlığı, rolünün adı, “karşı tarafa gider” işaretli bilgiler ve eklediğin resimler. Adın, telefonun "
+     "ve diğer işlerin görünmez. Resimlerin konum ve cihaz bilgisi silinir."),
     f"Görünürlük en çok {VISIBLE_DAYS} gün sürer; istediğin an kapatırsın, iş kapanınca kendiliğinden kalkar.",
     "İlgilenen kişi sana kendi numarasıyla not bırakır. Dönüp dönmemek senin kararın.",
     "Sağlık, siyasi görev, dernek gibi özel nitelikli bilgiler ve çocuklara ait bilgiler görünür yapılmaz.",
@@ -89,7 +90,7 @@ async def _intent(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dic
     r = await cur.fetchone()
     if not r or r["state"] in _CLOSED:
         raise FlowError("iş bulunamadı", 404)
-    return r
+    return {**r, "photos": await photos.ids(conn, intent_id)}
 
 
 def _first(r: dict) -> str:
@@ -143,6 +144,7 @@ def preview(r: dict) -> dict:
         "topic": _topic_of(r),
         **{k: str(m[k])[:80] for k in ("object", "action", "need") if m.get(k)},
         "fields": fields,
+        **({"photos": r["photos"]} if r.get("photos") else {}),   # ilki kapak (093)
     }
 
 
@@ -300,7 +302,8 @@ async def refresh_listing(conn: AsyncConnection, owner_id: UUID, intent_id: UUID
     await conn.execute("UPDATE core.nodes SET name = %s, attributes = %s WHERE id = %s AND owner_id = %s",
                        (pv["title"], Jsonb({**attrs, "expires_at": cur_listing["expires_at"]}), cur_listing["id"], owner_id))
     await _event(conn, owner_id, intent_id, "listing_edited", {"listing_id": str(cur_listing["id"]),
-                                                              "fields": [f["label"] for f in pv["fields"]]})
+                                                              "fields": [f["label"] for f in pv["fields"]],
+                                                              "photos": len(pv.get("photos") or [])})
     return True
 
 
@@ -364,6 +367,7 @@ async def suggestions(conn: AsyncConnection, owner_id: UUID, r: dict, limit: int
             "listing_id": str(x["id"]), "title": x["name"], "role_label": a.get("role_label"),
             "side": a.get("side"), "match": a.get("side") != mine,
             "fields": (a.get("fields") or [])[:MAX_FIELDS],
+            **({"photo": a["photos"][0]} if a.get("photos") else {}),
             **{k: a[k] for k in ("object", "action", "need") if a.get(k)},
             "age_days": max(0, (datetime.now(timezone.utc) - x["created_at"]).days),
             "interested": str(x["id"]) in sent,
@@ -425,6 +429,7 @@ async def listing_face(conn: AsyncConnection, n: dict, viewer: UUID | None = Non
         "listing_id": str(n["id"]), "title": n["name"], "role_label": a.get("role_label"),
         "side": a.get("side"), "kind": a.get("kind"),
         "fields": (a.get("fields") or [])[:MAX_FIELDS],
+        **({"photos": a["photos"]} if a.get("photos") else {}),
         "until": a.get("expires_at"), "url": seo.url_for(n["id"], n["name"], a),
         "indexable": seo.indexable(a),
         **({"schema": seo.schema(a)} if seo.indexable(a) else {}),

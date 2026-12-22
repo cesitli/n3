@@ -332,12 +332,15 @@ def _business(x: dict, biz: dict, own: bool) -> Screen:
 def _single(x: dict, own: bool) -> Screen:
     until = (x.get("until") or "")[:10]
     mine = "İlanını" if x.get("side") == "supply" else "Talebini"
+    pics = x.get("photos") or []
     head = [
         # Sahibi de ilanini herkesin gordugu gibi gorur; isine tek dokunusla doner
         *([{"type": "links", "id": "own", "items": [{"href": "/is/" + x["own_intent_id"], "label": f"{mine} yönet",
                                                      "sub": "Bu senin kaydın; başkaları böyle görüyor."}]}]
           if own and x.get("own_intent_id") else []),
-        {"type": "header", "id": "head", "text": x["title"], "sign": True, "scene": x.get("scene"),
+        # Sahibinin resmi varsa cizilen sahnenin yerini alir: gercek urun, turun genel ciziminden cok sey anlatir
+        *([{"type": "photos", "id": "photos", "items": pics, "alt": x["title"]}] if pics else []),
+        {"type": "header", "id": "head", "text": x["title"], "sign": True, "scene": None if pics else x.get("scene"),
          "subtitle": ("İlan" if x.get("side") == "supply" else "Talep") + (f" · {until} tarihine kadar yayında" if until else ""),
          "meta": " · ".join(v for v in (x.get("role_label"),
                                         f"{x['age_days']} gün önce" if x.get("age_days") else "bugün") if v)},

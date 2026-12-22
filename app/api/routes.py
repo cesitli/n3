@@ -48,7 +48,7 @@ from app.orgs import agent_page as org_agent_page
 from app import rooms
 from app import auth, profile
 from app import phone as otp
-from app.agent import booking, orders, outcomes, plan, reviews
+from app.agent import booking, orders, outcomes, photos, plan, reviews
 from app.agent.flow import (FlowError, answer_card, document_draft, document_from_draft, outcome_card,
                             pick_providers, quotes_card)
 from app.agent.intents import chat_turn, renew_card
@@ -1688,6 +1688,16 @@ async def booking_preview(intent_id: UUID, body: BookingPreviewIn, me: Me) -> di
 async def booking_image(intent_id: UUID, request: Request, me: Me, kind: Literal[images.KINDS]) -> dict:  # type: ignore[valid-type]
     """Sayfa gorseli yukler (086). Govde JPEG'in kendisidir; tarayici kirpip kucultur, cekirdek yapisini denetler ve ust
     verisini atar. Kaydedilip yayina girene kadar yalniz sahibi gorur."""
+    data = await _jpeg_body(request, me)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await booking.add_image(conn, intent_id, kind, data)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+async def _jpeg_body(request: Request, me: Principal) -> bytes:
+    """Yuklenen gorselin govdesi: tur ve boy siniri, hiz siniri. Yapisi app/images.py'de denetlenir."""
     await ratelimit.check("image", str(me.owner_id), get_settings().rate_image_per_min)
     if request.headers.get("content-type", "").split(";")[0].strip().lower() != "image/jpeg":
         raise HTTPException(415, images.BAD)
@@ -1696,16 +1706,48 @@ async def booking_image(intent_id: UUID, request: Request, me: Me, kind: Literal
         data += part
         if len(data) > images.MAX_BYTES:
             raise HTTPException(413, "Görsel çok büyük.")
+    return bytes(data)
+
+
+@router.get("/v1/jobs/{intent_id}/photos")
+async def job_photos(intent_id: UUID, me: Me) -> dict:
+    """Ilanin ya da talebin resimleri (093): kimlikleri sirasiyla, ilki kapak."""
     try:
         async with owner_tx(me.owner_id) as conn:
-            return await booking.add_image(conn, intent_id, kind, bytes(data))
+            return await photos.view(conn, me.owner_id, intent_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/jobs/{intent_id}/photos")
+async def job_photo_add(intent_id: UUID, request: Request, me: Me) -> dict:
+    """Ise bir resim ekler; govde JPEG'in kendisidir. Konum gibi ust veri saklanmadan atilir. Is yayindaysa ilanda
+    hemen gorunur, degilse yalniz sahibi gorur."""
+    data = await _jpeg_body(request, me)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await photos.add(conn, me.owner_id, intent_id, data)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+class PhotosIn(_In):
+    ids: Annotated[list[UUID], Field(max_length=photos.MAX_PHOTOS)]
+
+
+@router.put("/v1/jobs/{intent_id}/photos")
+async def job_photos_set(intent_id: UUID, body: PhotosIn, me: Me) -> dict:
+    """Resimlerin sirasi; listede olmayan silinir."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await photos.arrange(conn, me.owner_id, intent_id, body.ids)
     except FlowError as e:
         raise _flow_error(e) from e
 
 
 @router.get("/gorsel/{image_id}.jpg", include_in_schema=False)
 async def page_image(image_id: UUID, request: Request) -> Response:
-    """Sayfa gorseli: yayindaki sayfada kullanilani herkes, taslaktakini yalniz sahibi acar."""
+    """Sayfa gorseli ve ilan resmi: yayindaki kayitta kullanilani herkes, digerini yalniz sahibi acar."""
     head = {"X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'"}
     async with anon_tx() as conn:
         cur = await conn.execute("SELECT core.page_image(%s) AS body", (image_id,))

@@ -48,6 +48,13 @@ class Header(_B):
     scene: ImageId | None = None     # tabelanin ustundeki sahne (088); yoksa adam tabelanin arkasindan bakar
 
 
+class Photos(_B):
+    """Tekil ilanin resimleri (093); ilki buyuk gorunur. alt: resmi goremeyen icin ilanin adi."""
+    type: Literal["photos"]
+    items: Annotated[list[ImageId], Field(min_length=1, max_length=8)]
+    alt: Short
+
+
 class Rating(_B):
     """Dogrulanmis yorumlarin ozeti (yildiz)."""
     type: Literal["rating"]
@@ -219,9 +226,9 @@ class Data(_B):
     data: Any = None
 
 
-Block = Annotated[Header | Rating | Text | Facts | ContactInfo | Calls | Offerings | Notice | Links | Action | Booking | Rental | Order | Message | Ask | Reviews
+Block = Annotated[Header | Photos | Rating | Text | Facts | ContactInfo | Calls | Offerings | Notice | Links | Action | Booking | Rental | Order | Message | Ask | Reviews
               | BookingRequests | OrderRequests | OwnerReviews | Plan | Alert | Data, Field(discriminator="type")]
-BLOCK_TYPES = ("header", "rating", "text", "facts", "contact", "calls", "offerings", "notice", "links", "action", "booking", "rental",
+BLOCK_TYPES = ("header", "photos", "rating", "text", "facts", "contact", "calls", "offerings", "notice", "links", "action", "booking", "rental",
                "order", "message", "ask", "reviews", "booking_requests", "order_requests", "owner_reviews", "plan", "alert", "roles", "guest_save", "account", "profile", "jobs_summary", "my_bookings", "my_orders",
                "memories", "usage", "privacy")
 

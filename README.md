@@ -637,6 +637,7 @@ sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/088_scenes.sql  # ilan
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/089_retention_keeps_jobs.sql  # saklama süresi iş kaydını silmez
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/090_free_first.sql  # ilk X yayın ücretsiz
 sudo -u postgres psql -p 5436 -d n3_test -f db/tests/090_free_first_test.sql   # (ROLLBACK, veri bırakmaz)
+sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/093_listing_photos.sql  # ilan ve talep resimleri (086'dan sonra)
 N3_TEST_ADMIN_URL='postgresql://postgres@/n3_test?host=/var/run/postgresql&port=5436' pytest tests
 ```
 Not: uçtan uca test `postgres` kullanıcısıyla bağlanır; bu yüzden komutu `sudo -u postgres` ile ya da `postgres` rolüne şifre vererek çalıştırın.
@@ -684,9 +685,9 @@ varsayılan 40, 0 = kapalı). Çağrılar `llm_calls`'a `purpose = 'scene'` ile 
 - `publish_listing` yok. Hizmet kredisi defteri (055), PayTR ve iyzico adaptörleri ve ödeme işçisi (058) var; fatura kesme BirFatura ile (059); karta iadenin faturadaki karşılığı (mali müşavir kararı) henüz yok. `N3_PSP=fake` yalnız geliştirme içindir. Randevu (`create_hold` L2) canlıda telefon doğrulaması
   ister. Randevu bildirimi
   (SMS/WhatsApp) yok: istekler işletmenin iş sayfasına ve Panelim'e düşer.
-- Yayındaki kayıtlar `/is/<id>` adresinde önizlenir ama `noindex` kalır: görünürlük şartları (g1) "platform kullanıcılarına" gösterim için onaylandı; Google'da listelenmek şartların güncellenmesini ister.
+- Yayındaki kayıtlar `/is/<id>` adresinde önizlenir ama `noindex` kalır: görünürlük şartları (g2) "platform kullanıcılarına" gösterim için onaylandı; Google'da listelenmek şartların güncellenmesini ister.
 - Hız sınırı varsayılan olarak süreç içi (tek işçi için). Çok işçide `N3_RATE_BACKEND=db` (053) yapın.
-- Sohbet sayfasında fotoğraf yükleme yok (yükleme ucu yok). Konum: il → ilçe → mahalle listesi ve "Konumumu bul"
+- İlan ve talep resimleri var (093); teklif bağlantısını (`/q/...`) açan kişi resimleri henüz orada görmez, yalnız yayındaki ilanda görür. Konum: il → ilçe → mahalle listesi ve "Konumumu bul"
   (`app/places/data/tr_areas.json.gz`, Overture divisions / OpenStreetMap ODbL; yenilemek için `python -m app.places.areas_etl`).
 - Sonuç kaydı (030) talep sahibinin beyanıdır; karşı tarafın onayı (çift taraflı doğrulama, §7.10), reçeteye dönüşme (16.2) ve süresi dolan işte kendiliğinden "ne oldu?" sorusu henüz yok.
 - Sonuç hatırlatması (056) şimdilik yalnız uygulama içinde görünür (Panelim'in en üstünde "Gerçekleşti mi?"); `result_nudge` işlerini SMS, WhatsApp ya da bildirimle ileten bir gönderici yok. Sessizliğin onay sayılması (7.10) hatırlatmanın gerçekten ulaşmasına dayandığı için, tanıtım ücreti (057) canlıya alınmadan önce bir hatırlatma kanalı gerekir (Anayasa §12).

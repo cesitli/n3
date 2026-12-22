@@ -71,6 +71,8 @@ Ortak alanlar: `id` (kartta benzersiz), `type`, `label` (<= 80), `required` (boo
 | `confirm` | Son özet ve onay | `summary_fields` (çekirdekten), `consequence` | `confirmed: bool` |
 | `market_signal` | Değer/fiyat bilgisini gösterme (yalnızca gösterim) | `signal` (çekirdekten: aralık, örnek sayısı, tarih, kaynak türü, güven) | cevap almaz; "Teklif topla" eylemi sunabilir |
 
+`photo_upload` dosyayı karta koymaz: resim işe eklenir (093), kart yalnız duran kimlikleri bildirir. Uçlar: `GET /v1/jobs/{id}/photos` → `{photos, max, blocked}`; `POST` (gövde JPEG, en çok 400 KB, uzun kenar 1600) sona ekler; `PUT {ids}` sırayı yazar, listede olmayanı siler. Yayındaki kaydın `photos` alanı her değişiklikte güncellenir. Resim her tür ve işlemde yayın adımında da eklenir; cevap özetinde ve teklif bağlantısında yer almaz.
+
 Salt gösterim için `info` (kısa metin, düğmesiz) kullanılabilir; cevap almaz.
 
 Kural: Katalog dışı bileşen, HTML, betik, bağlantı veya görsel URL'si içeren kart reddedilir.
@@ -85,7 +87,7 @@ Soru kartı dışındaki ekranları da sunucu kurar, tarayıcı yalnız çizer (
   "blocks": [ { "type": "booking", "id": "booking", "title": "Randevu al", "emphasis": "primary", "data": { } } ] }
 ```
 
-Blok tipleri: `header` (istenirse `logo` ve `cover`: yüklenen görselin kimliği; `sign`: ad tabelada durur, `scene`: tabelanın üstündeki tür × işlem sahnesi, `/sahne/<kimlik>.svg`), `rating`, `text`, `facts`, `contact` (işletmenin açtığı telefon ve adres), `calls` (sayfanın başındaki düğmeler: açık modüllerin `call` sözü ve varsa arama), `offerings` (kalemin `call` alanı: onu isteyebileceği ilk modülün düğmesi; `photo`: kalemin görseli), `notice`, `links`, `action`, `booking`, `rental`, `order`, `message`, `reviews`. Ortak alanlar: `id`, `title`, `emphasis` (primary | normal | quiet).
+Blok tipleri: `header` (istenirse `logo` ve `cover`: yüklenen görselin kimliği; `sign`: ad tabelada durur, `scene`: tabelanın üstündeki tür × işlem sahnesi, `/sahne/<kimlik>.svg`), `photos` (tekil ilanın resimleri: `items` görsel kimlikleri, en çok 8, ilki kapak; `alt` ilanın adı; varsa sahnenin yerini alır), `rating`, `text`, `facts`, `contact` (işletmenin açtığı telefon ve adres), `calls` (sayfanın başındaki düğmeler: açık modüllerin `call` sözü ve varsa arama), `offerings` (kalemin `call` alanı: onu isteyebileceği ilk modülün düğmesi; `photo`: kalemin görseli), `notice`, `links`, `action`, `booking`, `rental`, `order`, `message`, `reviews`. Ortak alanlar: `id`, `title`, `emphasis` (primary | normal | quiet).
 
 Kurallar:
 1. Katalog dışı tip, fazla alan veya site dışı bağlantı içeren blok ekrana girmez (yalnız o blok düşer).
