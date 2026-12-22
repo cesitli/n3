@@ -14,9 +14,9 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from psycopg import AsyncConnection
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
 
-from app import catalog
+from app import actions, catalog
 from app.admin import packages, psp
 from app.admin import ROLE_HELP, ROLE_LABELS, _q, _Reason, roles as my_roles
 from app.agent.flow import FlowError
@@ -47,12 +47,21 @@ class RolesIn(_Reason):
 
 
 # --- Fiyat kurali (cekirdekteki core.credit_rule_valid ile ayni bicim) --------
-class FixedRule(_In):
+class _Rule(_In):
+    """free_first (090): her hesap bu kalemden ilk X ucreti odemez; yazilmazsa ucretsiz hak yoktur."""
+    free_first: Annotated[int, Field(strict=True, ge=1, le=1000)] | None = None
+
+    @model_serializer(mode="wrap")
+    def _plain(self, nxt):
+        return {k: v for k, v in nxt(self).items() if k != "free_first" or v is not None}
+
+
+class FixedRule(_Rule):
     kind: Literal["fixed"]
     amount_kurus: Kurus
 
 
-class PercentRule(_In):
+class PercentRule(_Rule):
     kind: Literal["percent"]
     bps: Annotated[int, Field(strict=True, ge=1, le=10_000)]
     min_kurus: Kurus
@@ -65,7 +74,7 @@ class PercentRule(_In):
         return self
 
 
-class ByKeyRule(_In):
+class ByKeyRule(_Rule):
     kind: Literal["by_key"]
     field: Literal["type_key", "source", "resource"]
     amounts: Annotated[dict[Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9_.:-]{0,79}$")], Kurus],
@@ -230,6 +239,8 @@ def rule_view(rule: dict | None) -> dict | None:
         out["rows"] = [{"label": o["label"], "value": tl(int(rule["amounts"][o["key"]]))} for o in opts]
         d = rule.get("default_kurus")
         out["rows"].append({"label": "Listede olmayanlar", "value": tl(int(d)) if d is not None else "satışa kapalı"})
+        if n := rule.get("free_first"):
+            out["rows"].append({"label": "Her hesaba ücretsiz", "value": f"ilk {n} yayın"})
     return out
 
 
@@ -262,6 +273,7 @@ async def overview(conn: AsyncConnection) -> dict:
         out["finance_admins"] = s["finance_admins"]
         out["prices"] = [{**{k: p[k] for k in ("key", "label", "description", "active", "version", "mandate", "rule")},
                           **dict(zip(("kinds", "rule_fields"), _bases(p.get("basis")))),
+                          "free_quota": actions.priced_step(p["key"]) is not None,      # yalniz islemin ucretli adiminda (090)
                           "now": rule_view(p["rule"]) if p["active"] else None,
                           "pending": _pending(p["pending"], "rule", view=rule_view((p["pending"] or {}).get("rule")))}
                          for p in s["prices"]]
@@ -305,7 +317,10 @@ async def set_roles(conn: AsyncConnection, node_id: UUID, body: RolesIn) -> dict
 
 
 async def price_propose(conn: AsyncConnection, key: str, body: PriceProposeIn) -> dict:
-    await _q(conn, "SELECT core.admin_price_propose(%s, %s::jsonb, %s)", (key, json.dumps(body.rule.model_dump()), body.reason))
+    rule = body.rule.model_dump()
+    if "free_first" in rule and actions.priced_step(key) is None:
+        raise FlowError("Bu kalemde ücretsiz hak verilemez; yalnız yayın adımında alınan ücretlerde olur.", 422)
+    await _q(conn, "SELECT core.admin_price_propose(%s, %s::jsonb, %s)", (key, json.dumps(rule), body.reason))
     return {"ok": True}
 
 

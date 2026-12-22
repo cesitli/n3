@@ -116,9 +116,14 @@ async def prices(conn: AsyncConnection) -> list[dict]:
 
 
 def rule_text(rule: dict | None) -> str:
-    """Fiyat kuralinin insan okur hali (kart ve Kredim ekrani icin)."""
+    """Fiyat kuralinin insan okur hali (kart, Kredim ve Fiyatlar icin); ucretsiz hak varsa o da yazilir (090)."""
     if not rule:
         return ""
+    text = _amount_text(rule)
+    return f"{text}, her hesaba ilk {rule['free_first']} ücretsiz" if text and rule.get("free_first") else text
+
+
+def _amount_text(rule: dict) -> str:
     k = rule.get("kind")
     if k == "fixed":
         return tl(rule["amount_kurus"])
