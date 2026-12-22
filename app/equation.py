@@ -12,6 +12,7 @@ from __future__ import annotations
 import random
 import time
 
+import psycopg
 from psycopg import AsyncConnection
 
 from app import actions, catalog
@@ -33,9 +34,42 @@ async def _actors(conn: AsyncConnection) -> list[dict]:
     return [dict(r) for r in await cur.fetchall()]
 
 
+SHARED_MIN = 5   # ortak role gecis: en az bu kadar farkli kiside kabul edilmis rol (turlerdeki "shared" gibi)
+
+
+async def _life_roles(conn: AsyncConnection) -> list[dict]:
+    """Meslek olmayan roller (096): baslangic sozlugu (role_template) gruplariyla ve kullanimdan dogan ortak roller
+    (core.shared_roles). Ozel nitelikli bilgi aciga cikaran ad (saglik, inanc, siyaset, dernek) ortak listeye girmez."""
+    from app.agent.split import sensitive_category
+
+    cur = await conn.execute(
+        """SELECT name AS key, attributes ->> 'label' AS label, attributes ->> 'group' AS grp,
+                  attributes ->> 'group_label' AS grp_label
+             FROM core.nodes WHERE owner_id IS NULL AND kind = 'role_template' AND status = 'active'
+            ORDER BY coalesce((attributes ->> 'order')::int, 9999), name""")
+    groups: dict[str, dict] = {}
+    seen: set[str] = set()
+    for r in await cur.fetchall():
+        g = groups.setdefault(r["grp"] or "diger", {"key": "g_" + (r["grp"] or "diger"), "label": r["grp_label"] or "Diğer", "kids": []})
+        g["kids"].append({"key": r["key"], "label": r["label"]})
+        seen.add((r["label"] or "").casefold())
+    out = list(groups.values())
+    try:   # 096 calistirilmadiysa ortak roller yok; denklemin geri kalani bozulmaz (savepoint)
+        async with conn.transaction():
+            cur = await conn.execute("SELECT label, people FROM core.shared_roles(%s, 40)", (SHARED_MIN,))
+            found = await cur.fetchall()
+    except psycopg.Error:
+        found = []
+    shared = [{"key": "shared:" + r["label"], "label": r["label"]} for r in found
+              if r["label"] and r["label"].casefold() not in seen and sensitive_category(r["label"]) is None]
+    if shared:
+        out.append({"key": "g_shared", "label": "Kullanıcıların rolleri", "kids": shared})
+    return out
+
+
 async def _roles(conn: AsyncConnection) -> list[dict]:
-    """Rol satirinin secenekleri: resmi meslek sozlugu (027), sektor ve altinda meslek kollari. Kodda rol
-    listesi yoktur; yeni bir sozluk (oda, MYK ...) ayni kind'larla eklenince satir kendiliginden genisler."""
+    """Rol satirinin secenekleri: meslek olmayan roller (_life_roles) ve resmi meslek sozlugu (027), sektor ve
+    altinda meslek kollari. Kodda rol listesi yoktur; yeni bir sozluk ayni kind'larla eklenince satir genisler."""
     cur = await conn.execute(
         """SELECT kind, name AS key, attributes ->> 'label' AS label, attributes -> 'parents' AS parents
              FROM core.nodes WHERE owner_id IS NULL AND kind IN ('sector', 'occupation') AND status = 'active'
@@ -49,7 +83,7 @@ async def _roles(conn: AsyncConnection) -> list[dict]:
             for p in r["parents"] or []:
                 if p in by:
                     by[p]["kids"].append({"key": r["key"], "label": r["label"]})
-    return [t for t in tops if t["kids"]]
+    return await _life_roles(conn) + [t for t in tops if t["kids"]]
 
 
 async def _outcomes(conn: AsyncConnection) -> dict[str, dict]:

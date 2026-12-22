@@ -772,3 +772,36 @@ async def test_equation_roles_from_occupation_dictionary(client):
     kids = {k["label"] for s in d["roles"] for k in s["kids"]}
     assert len(d["roles"]) >= 10 and "Kerestecilik" in kids
     equation._cache.clear()
+
+
+async def test_equation_life_roles_and_shared_roles(client):
+    """Meslek olmayan roller sozlukten (096); en az 5 kiside kabul edilen rol ortak listeye girer, ozel nitelikli
+    rol (dernek) ve esik alti rol girmez; kimin oldugu donmez."""
+    from uuid import uuid4
+
+    from app import equation
+
+    def add(label: str, key: str, n: int, sensitive: bool = False) -> None:
+        with psycopg.connect(ADMIN, autocommit=True) as c:
+            c.execute("SET ROLE n3_admin")
+            for _ in range(n):
+                o = uuid4()
+                c.execute("""INSERT INTO core.nodes (id, owner_id, kind, name, attributes, source)
+                             VALUES (%s, %s, 'person', 'Test', '{}', 'system')""", (o, o))
+                r = c.execute("""INSERT INTO core.nodes (owner_id, kind, name, attributes, source)
+                                 VALUES (%s, 'role', %s, %s, 'test') RETURNING id""",
+                              (o, key, psycopg.types.json.Jsonb({"label": label, "sensitive": sensitive}))).fetchone()[0]
+                c.execute("""INSERT INTO core.edges (owner_id, source_id, target_id, role, status)
+                             VALUES (%s, %s, %s, 'holds_role', 'active')""", (o, o, r))
+
+    add("Ev arkadaşı", "ev_arkadasi", 5)
+    add("Dernek üyesi", "dernek_uyesi", 6)
+    add("Tekne sahibi", "tekne_sahibi", 4)
+    equation._cache.clear()
+    d = (await client.get("/v1/equation")).json()
+    groups = {g["label"]: [k["label"] for k in g["kids"]] for g in d["roles"]}
+    assert "Ev sahibi" in groups["Ev ve aile"] and "Öğrenci" in groups["Eğitim"]
+    shared = groups.get("Kullanıcıların rolleri", [])
+    assert "Ev arkadaşı" in shared and "Dernek üyesi" not in shared and "Tekne sahibi" not in shared
+    assert list(groups)[-1] != "Kullanıcıların rolleri"   # meslek sektorleri sonda
+    equation._cache.clear()
