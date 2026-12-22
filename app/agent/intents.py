@@ -67,6 +67,9 @@ CHAT_DOOR_SUGGESTIONS = chitchat.DOOR_CHIPS
 SENSITIVE_NOTICE = ("Bu bilgi özel nitelikli olabilir; bu iş için rıza vermediğin için yapay zekâya gönderilmedi. "
                     "Seçeneklerle devam edebilirsin.")
 CONSENT_REPLY = "Bu konu özel nitelikli bilgi içeriyor. Onayın olmadan kaydetmedim; aşağıdan karar verebilirsin."
+EDIT_REPLY = "Verdiğin bilgileri açtım. Değiştirmek istediğini düzelt ve kaydet."
+EDIT_GONE = "Bu işte bir teklifle ilerliyorsun; bilgiler artık değişmez. İstersen yeni bir talep açabiliriz."
+EDIT_OPEN = "Bu işi açıyorum; bilgilerini oradan değiştirebilirsin."
 DUPLICATE_REPLY = "Bu iş zaten açık, kaldığımız yerden devam ediyoruz."
 MANAGE = "manage"   # isletmesini sohbetle yonetiyor (modul eylemleri, app/assistant)
 OFFER_BOOKING_REPLY = ("Anladım, müşterilerinin sana ulaşabileceği bir işletme sayfası kuralım. Sunduklarını, "
@@ -168,6 +171,8 @@ class TurnOut(BaseModel):
     care: bool = False
     # Kullanici acik islerinden birine donmek istiyor: girdideki "acik_isler" sira numarasi (cekirdek dogrular)
     devam: Annotated[int, Field(ge=1, le=20)] | None = None
+    # devam ile birlikte: kullanici o isin bilgilerini degistirmek istiyor (duzenleme formu acilir)
+    duzenle: bool = False
     # Kullanici onerilen ya da suren isi istemiyor ("etmeyelim", "vazgectim"): is acilmaz, akis birakilir
     vazgec: bool = False
     # Kullanici bir yerini gormek istiyor ("islerim", "hesabim"): girdideki "gidilecekler" anahtari
@@ -831,6 +836,24 @@ async def _open_intent(conn: AsyncConnection, intent_id: UUID) -> dict | None:
     return None
 
 
+async def _to_edit(conn: AsyncConnection, owner_id: UUID, job: dict, text: str) -> ChatResult:
+    """Kullanici suren isinin bilgilerini degistirmek istiyor: form acilir; acilamayan iste nedeni soylenir."""
+    from app.agent.edit import editable
+
+    cur = await conn.execute("SELECT kind, phase, constraints FROM core.intents WHERE id = %s", (job["intent_id"],))
+    r = await cur.fetchone()
+    can = bool(r) and editable(r["kind"], r["phase"], r["constraints"] or {})
+    reply = EDIT_REPLY if can else EDIT_GONE if r and r["phase"] == "fulfil" else EDIT_OPEN
+    await _log_message(conn, owner_id, UUID(job["intent_id"]), text)
+    await conn.execute(
+        """INSERT INTO core.events (owner_id, intent_id, actor_kind, channel, direction, kind, payload)
+           VALUES (%s,%s,'agent','chat','outbound','chat_reply',%s)""",
+        (owner_id, job["intent_id"], Jsonb({"text": reply})))
+    return ChatResult(intent_id=None, card=None, reply=reply,
+                      resume={"intent_id": job["intent_id"], "title": job["title"], "role": job["role"], "go": True,
+                              "edit": can})
+
+
 async def _log_message(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | None, text: str) -> None:
     await conn.execute(
         """INSERT INTO core.events (owner_id, intent_id, actor_kind, channel, direction, kind, payload)
@@ -995,8 +1018,12 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
     # anmaya ya da oraya donmeye kendisi karar verir (sabit karsilama ya da yonlendirme yok).
     open_jobs = await list_jobs(conn, owner_id, limit=6)
     mctx["gidilecekler"] = navigate.for_model()
+    here = str(intent_id) if intent_id else None   # onaylanmis bir isin sayfasindan yaziyor
+    if here and all(j["intent_id"] != here for j in open_jobs):
+        open_jobs += [j for j in await list_jobs(conn, owner_id, limit=50) if j["intent_id"] == here]
     if open_jobs:
-        mctx["acik_isler"] = [{"no": n, "baslik": j["title"], "durum": j["status"], "rol": j.get("role") or "Kişisel"}
+        mctx["acik_isler"] = [{"no": n, "baslik": j["title"], "durum": j["status"], "rol": j.get("role") or "Kişisel",
+                               **({"bu_sayfa": True} if j["intent_id"] == here else {})}
                               for n, j in enumerate(open_jobs, 1)]
     # Katman 0 (Anayasa 16.1): modelsiz Turkce kelime ipuclari; karar degil, modele ipucu ve olcum kaydi
     found = signals.detect(text)
@@ -1043,9 +1070,14 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
         if scr is not None:
             return await _shown(conn, owner_id, text, turn.out.reply, scr, dest)
 
+    if turn is not None and turn.out.duzenle and not turn.out.devam:
+        # Hangi is oldugu soylenmedi: bakilan is
+        turn.out.devam = next((n for n, j in enumerate(open_jobs, 1) if j["intent_id"] == here), None)
     if turn is not None and turn.out.devam and turn.out.devam <= len(open_jobs):
         # Kullanici suren islerinden birine donmek istiyor (model secti, cekirdek listeden dogruladi)
         j = open_jobs[turn.out.devam - 1]
+        if turn.out.duzenle:
+            return await _to_edit(conn, owner_id, j, text)
         await _log_message(conn, owner_id, None, text)
         return ChatResult(intent_id=None, card=None, reply=turn.out.reply,
                           resume={"intent_id": j["intent_id"], "title": j["title"], "role": j["role"], "go": True})

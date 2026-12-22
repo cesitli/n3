@@ -428,6 +428,12 @@ input[type=range] { width: 100%; accent-color: var(--brand); }
 .pv-box h3 { margin: 0; }
 .pv-box p { margin: 0; }
 .pv-box input { font-size: 18px; letter-spacing: .04em; }
+/* Bilgileri düzenleme formu: uzun olabilir, pencere kendi içinde kayar */
+.edit-wrap { overflow-y: auto; align-items: flex-start; }
+.edit-wrap .pv-box { max-width: 560px; margin: auto; }
+.edit-wrap .pv-box input { font-size: 16px; letter-spacing: normal; }
+.edit-wrap .iform > .card { border: 0; padding: 0; margin: 0; background: none; box-shadow: none; }
+.edit-wrap .iform > .card > h3:empty { display: none; }
 /* İşletme sayfası: fiyat birimi, seçenekler (varyant), sunulanlar listesi */
 .price input { flex: 1 1 auto; min-width: 0; }
 .price select, .price .own-unit { flex: 0 0 auto; width: 118px; }

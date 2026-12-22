@@ -285,6 +285,25 @@ async def set_visibility(conn: AsyncConnection, owner_id: UUID, intent_id: UUID,
     return {"on": True, "until": until.isoformat()}
 
 
+async def refresh_listing(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> bool:
+    """Isin bilgileri degisince (edit.py) yayindaki kayit da degisir: ayni adres, ayni bitis tarihi, yeni ucret yok.
+    Ucreti odenmeyi bekleyen onizleme de guncellenir. Donus: yayinda bir kayit var miydi."""
+    r = await _intent(conn, owner_id, intent_id)
+    pv = preview(r)
+    attrs = _listing_attrs(r, pv)
+    if (snap := (r["constraints"] or {}).get("on_payment")):
+        await conn.execute("UPDATE core.intents SET constraints = constraints || %s WHERE id = %s AND owner_id = %s",
+                           (Jsonb({"on_payment": {**snap, "name": pv["title"], "attributes": attrs}}), intent_id, owner_id))
+    cur_listing = await _listing(conn, owner_id, r)
+    if not cur_listing:
+        return False
+    await conn.execute("UPDATE core.nodes SET name = %s, attributes = %s WHERE id = %s AND owner_id = %s",
+                       (pv["title"], Jsonb({**attrs, "expires_at": cur_listing["expires_at"]}), cur_listing["id"], owner_id))
+    await _event(conn, owner_id, intent_id, "listing_edited", {"listing_id": str(cur_listing["id"]),
+                                                              "fields": [f["label"] for f in pv["fields"]]})
+    return True
+
+
 async def archive_for_intent(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> None:
     """Is kapaninca gorunurluk de kalkar."""
     await conn.execute(

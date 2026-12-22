@@ -32,6 +32,7 @@ EVENT_TRACE = {
     "consent_given": "Şartları onayladın",
     "booking_requested": "Randevu isteği geldi",
 }
+SAVE_EDIT = "save_edit"   # edit.SAVE
 _STATE = {"skipped": "Geçtim", "unknown": "Bilmiyorum"}
 KINDS = ("chat_message", "chat_reply", "card_rendered", "card_answered", "tool_called", *EVENT_TRACE)
 
@@ -118,6 +119,8 @@ async def job_timeline(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, l
             out.append({"who": "ai", "text": p["text"], "at": at})
         elif k == "card_rendered":
             cards[str(p.get("card_id"))] = p
+            if (p.get("actions") or [{}])[0].get("id") == SAVE_EDIT:
+                continue   # duzenleme formunu acmak bir sey soylemez; kaydedince cevap ve yanit yazilir
             title = p.get("title")
             if title and title != last_card_title:  # ayni kart yenilenince tekrar yazma
                 out.append({"who": "ai", "text": title, "sub": p.get("subtitle"), "card_id": p.get("card_id"), "at": at})

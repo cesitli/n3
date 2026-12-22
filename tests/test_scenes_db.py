@@ -63,7 +63,7 @@ async def _publish(cl) -> str:
 
 async def _head(cl, lid) -> dict:
     x = (await cl.get(f"/v1/listings/{lid}")).json()["listing"]
-    return x["screen"]["head"][0]
+    return next(b for b in x["screen"]["head"] if b["type"] == "header")   # sahibinde once "Talebini yönet" gelir
 
 
 def _rows():

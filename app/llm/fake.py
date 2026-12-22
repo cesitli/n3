@@ -160,6 +160,9 @@ class FakeProvider:
                                  if g["ad"].lower()[:max(4, len(g["ad"]) - 2)] in low), None)):
                 # gezinme: kullanici bir yerini gormek istiyor
                 out = {"reply": "İşte burada.", "kind": "smalltalk", "ready": False, "card": None, "git": go}
+            elif not ctx.get("niyet") and jobs and "düzenle" in low:
+                out = {"reply": "Açıyorum.", "kind": "smalltalk", "ready": False, "card": None, "duzenle": True,
+                       "devam": next((j["no"] for j in jobs if j.get("bu_sayfa")), 1)}
             elif not ctx.get("niyet") and jobs and "devam" in low:
                 out = {"reply": "Hemen açıyorum.", "kind": "smalltalk", "ready": False, "card": None, "devam": 1}
             elif not ctx.get("niyet") and any(w in low for w in _SAD):

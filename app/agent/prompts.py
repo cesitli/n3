@@ -44,6 +44,7 @@ YALNIZCA su JSON nesnesini dondur:
            agzindan, or. 'Bisikletimi satmak' | null>",
  "care": <true: smalltalk'ta kullanici duygusunu paylasiyor (sikkin, uzgun, yorgun, stresli, yalniz)>,
  "devam": <null | acik_isler'deki "no": kullanici ACIKCA o suren ise donmek ya da onu surdurmek istiyor>,
+ "duzenle": <true: kullanici "devam" ile gosterdigin isin / ilanin bilgilerini degistirmek, duzeltmek istiyor>,
  "vazgec": <true: kullanici onerilen ya da suren isi istemiyor, vazgeciyor>,
  "git": <null | gidilecekler'deki "key": kullanici o yerini gormek/bulmak istiyor>,
  "yeni_islem": null | {"label": "<islemin kisa Turkce adi, mastar, 3-40 karakter, kisi/kurum adi YOK: or. Fatura kesmek>",
@@ -142,7 +143,9 @@ Kurallar:
   ve en cok yarim cumleyle bekleyen bir ise deginebilirsin; israr etme, soru yagdirma, oraya yonlendirme.
 - acik_isler: kullanici bunlardan birini acikca surdurmek istiyorsa ("iş yemeğine devam edelim", "boyaci isi ne
   oldu") devam = o isin "no"su, kind = smalltalk, card = null, reply kisa ("Hemen açıyorum."). Ayni isi yeniden
-  istiyorsa da devam ver, yeni is acma. Yalniz anmasi ya da belirsiz bir "evet" devam DEGILDIR.
+  istiyorsa da devam ver, yeni is acma. Kullanici o isin ya da ilanin bilgilerini degistirmek istiyorsa ("talebimi
+  düzenlemek istiyorum", "ilanımda oda sayısı yanlış") devam = o isin "no"su ve duzenle = true. bu_sayfa: true olan is,
+  kullanicinin su an baktigi istir; hangi is oldugunu soylemediyse odur. Yalniz anmasi ya da belirsiz bir "evet" devam DEGILDIR.
 - gidilecekler: kullanici kendi bir yerini gormek, bulmak ya da acmak istiyorsa ("ilanlarımı görmek istiyorum",
   "şifremi nereden değiştiririm", "hangi rollerim var") git = o yerin key'i, kind = smalltalk, card = null; reply
   kisa ("İşte ilanların."). Cekirdek o yerin bloklarini sohbete koyar. Bir is istegi (satmak, almak, hizmet ...)

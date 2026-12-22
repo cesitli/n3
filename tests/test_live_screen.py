@@ -46,6 +46,25 @@ def test_recommendation_is_core_not_model():
     assert comp["highlight"] == "q1"
 
 
+def _buttons(raw, editable=True):
+    ctx = {**CTX, "is": {**CTX["is"], "duzenlenebilir": editable}, "kendi_kaydi": {"title": "Ev", "url": "/is/benim"}}
+    s = finalize({"inline": [{"type": "actions", "buttons": raw}]}, ctx, by="model")
+    return s and s["inline"][0]["buttons"]
+
+
+def test_button_does_what_it_says():
+    # "düzenle" yazan dugme kaydi gosteren sayfaya gitmez; duzenleme formunu acar
+    assert _buttons([{"label": "Talebi düzenle", "href": "/is/benim"}]) == [
+        {"label": "Talebi düzenle", "do": "edit", "primary": False}]
+    assert _buttons([{"label": "Bilgilerimi düzenle", "say": "Düzenlemek istiyorum"}])[0]["do"] == "edit"
+    assert _buttons([{"label": "Oda sayısını değiştir", "do": "edit"}])[0]["do"] == "edit"
+    # duzenlenemeyen iste: kayda giden dugme "Kaydı aç" olur, hedefi olmayan dugme duser
+    b = _buttons([{"label": "Talebi düzenle", "href": "/is/benim"}, {"label": "Düzenle", "do": "edit"}], editable=False)
+    assert [(x["label"], x["href"]) for x in b] == [("Kaydı aç", "/is/benim")]
+    assert _buttons([{"label": "Düzenle", "do": "edit"}], editable=False) is None
+    assert "do" not in _buttons([{"label": "Buluşma düzenleniyor mu?", "say": "Buluşma ne oldu?"}])[0]
+
+
 def test_people_and_quotes_come_from_data_only():
     s = finalize({"layout": "side", "stage": {"title": "X", "blocks": [
         {"type": "compare", "refs": ["q1", "q9"], "highlight": "q9"},            # q9 yok

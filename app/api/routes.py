@@ -487,6 +487,19 @@ async def job_outcome(intent_id: UUID, me: Me) -> dict:
     return {"card": _card(card)}
 
 
+@router.post("/v1/jobs/{intent_id}/edit")
+async def job_edit(intent_id: UUID, me: Me) -> dict:
+    """Onaylanmis (yayindaki) isin bilgilerini duzenleme karti: cevaplar secili gelir, cevabi /v1/cards/answer alir."""
+    from app.agent.edit import start
+
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            card = await start(conn, me.owner_id, me.role_edge_id, intent_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+    return {"card": _card(card)}
+
+
 class ProvidersIn(_In):
     contacts: Annotated[list[Contact], Field(max_length=5)] = []
     places: Annotated[list[UUID], Field(max_length=5)] = []  # yerel isletme (acik veri) dugumleri
