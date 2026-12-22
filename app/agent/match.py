@@ -454,7 +454,7 @@ async def listing_face(conn: AsyncConnection, n: dict, viewer: UUID | None = Non
 
         if (rv := await public_reviews(conn, n["id"])) is not None:
             out["reviews"] = rv
-    if viewer is not None and n["owner_id"] == viewer:  # kendi kaydi: kendi is sayfasina gider
+    if viewer is not None and n["owner_id"] == viewer:  # kendi kaydi: sayfanin basinda isine baglanti
         cur = await conn.execute(
             "SELECT id FROM core.intents WHERE owner_id = %s AND constraints ->> 'listing_id' = %s LIMIT 1",
             (viewer, str(n["id"])))

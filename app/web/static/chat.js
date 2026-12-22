@@ -1941,10 +1941,9 @@
     let x;
     try { x = (await api("GET", "/v1/listings/" + encodeURIComponent(id))).listing; } catch (_) { return false; }
     if (id !== current) return true;
-    const ssr = $("ssr");   // sunucunun düz HTML hali: etkileşimli sayfa (sahibinde işin kendisi) kurulunca gerekmez
+    const ssr = $("ssr");   // sunucunun düz HTML hali: etkileşimli sayfa kurulunca gerekmez
     if (ssr) ssr.remove();
-    // Sahibi kendi sayfasını müşterinin gördüğü gibi görür (yönetim bağlantısı sayfanın başında); tekil kaydında işine gider
-    if (x.own_intent_id && !x.business) { history.replaceState(null, "", "/is/" + x.own_intent_id); route(); return true; }
+    // Sahibi kendi sayfasını ve ilanını herkesin gördüğü gibi görür (yönetim bağlantısı sayfanın başında)
     Flow.tell("state", { job: { intent_id: id, title: x.title, plan: [], listed: true, supply: true, phase: "awaiting_quotes" } });
     // Sayfa sohbet değildir: başından açılır, en alta kaymaz; telefonda boş pano şeridi görünmez
     $("job").dataset.listing = "1";
@@ -1957,7 +1956,7 @@
     const ctx = { x, tid: /^[0-9a-fA-F-]{36}$/.test(talep || "") ? talep : null };
     const scr = x.screen || { head: [], blocks: [] };
     $("jobcard").replaceChildren(...renderBlocks(scr.head, ctx));
-    $("now").replaceChildren(...renderBlocks(scr.blocks, ctx), reportBox("listing", x.listing_id || id));
+    $("now").replaceChildren(...renderBlocks(scr.blocks, ctx), ...(x.own_intent_id ? [] : [reportBox("listing", x.listing_id || id)]));
     window.scrollTo({ top: 0, behavior: "instant" });   // yüklenirken başlayan kaydırma da durur
     // Bir asistan (A2A) buraya yönlendirdiyse: istek gönderilmedi, kullanıcı kendisi kontrol edip gönderir.
     // Adresten gelen metin gösterilmez (yalnız sabit uyarı), yalnız ilgili bölüme gidilir.

@@ -71,6 +71,17 @@ def test_single_listing_screen():
     assert s["blocks"][0] == {**s["blocks"][0], "type": "message", "button": "İlgileniyorum", "emphasis": "primary"}
 
 
+def test_owner_sees_the_same_listing_with_a_way_back():
+    x = {"listing_id": "x", "title": "Kombi tamiri", "side": "demand", "fields": [{"label": "İlçe", "value": "Atakum"}],
+         "until": None, "age_days": 0, "role_label": "Kişisel", "own_intent_id": None}
+    job = "0b8f7a52-3c1d-4e6f-8a9b-1c2d3e4f5a6b"
+    own, seen = listing_screen({**x, "own_intent_id": job}, own=True), listing_screen(x)
+    assert own["head"][0]["items"][0] == {**own["head"][0]["items"][0], "href": f"/is/{job}", "label": "Talebini yönet"}
+    assert own["head"][1:] == seen["head"]                       # herkesin gordugu
+    assert "message" not in _types(own["blocks"])                # kendine ilgi bildirmez
+    assert listing_screen({**x, "side": "supply", "own_intent_id": job}, own=True)["head"][0]["items"][0]["label"] == "İlanını yönet"
+
+
 def test_unknown_or_bad_blocks_are_dropped():
     kept = _valid([{"type": "script", "id": "x"}, {"type": "text", "id": "t", "text": "ok", "onclick": "x"},
                    {"type": "action", "id": "a", "label": "Dış", "href": "https://evil.example"},
