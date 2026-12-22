@@ -321,7 +321,9 @@ def render(d: dict) -> str:
         if links := nb[key]:
             out.append(f"<h2>{e(head)}</h2><ul class=\"links\">" + "".join(
                 f"<li><a href=\"{e(x['href'])}\">{e(x['label'])}</a></li>" for x in links) + "</ul>")
-    return '<article id="ssr" class="ssr">' + "".join(out) + "</article>"
+    # data-*: ana ekrandaki denklem bu sayfanin turu ve konumuyla hazir gelir (chat.js Eq.preset)
+    return (f'<article id="ssr" class="ssr" data-type="{e(t.key)}" data-city="{e(d["city"])}"'
+            + (f' data-district="{e(d["district"])}"' if d["district"] else "") + ">" + "".join(out) + "</article>")
 
 
 COUNTRY = "turkiye"   # turun ulke sayfasi: /turkiye/<tur> (il adlarindan biri olamaz)
@@ -355,7 +357,7 @@ def render_country(t: catalog.Type) -> str:
     if kids:
         out.append("<h2>Alt türler</h2><ul class=\"links\">" + "".join(
             f"<li><a href=\"{e(country_path(k.key))}\">{e(k.label)}</a></li>" for k in kids) + "</ul>")
-    return '<article id="ssr" class="ssr">' + "".join(out) + "</article>"
+    return f'<article id="ssr" class="ssr" data-type="{e(t.key)}">' + "".join(out) + "</article>"
 
 
 def render_city(city: str) -> str:
@@ -373,5 +375,5 @@ def render_city(city: str) -> str:
     ds = tr_areas.districts(city)
     if ds:
         out.append(f"<h2>{e(city)} ilçeleri</h2><p class=\"muted\">" + e(", ".join(ds)) + "</p>")
-    return '<article id="ssr" class="ssr">' + "".join(out) + "</article>"
+    return f'<article id="ssr" class="ssr" data-city="{e(city)}">' + "".join(out) + "</article>"
 

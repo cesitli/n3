@@ -1534,7 +1534,8 @@
     const load = async () => rows || (rows = await api("GET", "/v1/equation").catch(() => null));
     const lower = (t) => (t ? t[0].replace("I", "ı").replace("İ", "i").toLowerCase() + t.slice(1) : t);
     const types = () => (rows ? rows.types.flatMap((x) => (x.kids.length ? x.kids : [x])) : []);
-    const typeOf = (k) => types().find((x) => x.key === k) || (rows ? rows.types.find((x) => x.key === k) : null);
+    const typeOf = (k) => types().find((x) => x.key === k) || (rows ? rows.types.find((x) => x.key === k)
+      || (rows.all_types || []).find((x) => x.key === k) : null);
     const jOf = (k) => (rows ? rows.journeys.find((x) => x.key === k) : null);
     function compose() {
       // yalnız dokunarak kurulan iş: işlemin cümlesi + tür + konum (kutu boşsa ya da önceki birleşik cümleyse)
@@ -1563,8 +1564,11 @@
       const jKey = pick.journey || (hint.journey && hint.journey.key);
       const t = typeOf(tKey);
       const jAll = rows.journeys.filter((x) => x.label);
+      // işlemler türün tanımından daralır: yazılandan gelen ipucu ya da sayfanın türü (all_types.journeys)
+      const tj = (rows.all_types || []).find((x) => x.key === tKey);
       const jOk = hint.journeys && hint.journeys.length && tKey === (hint.type && hint.type.key)
-        ? jAll.filter((x) => hint.journeys.includes(x.key)) : jAll;
+        ? jAll.filter((x) => hint.journeys.includes(x.key))
+        : tj && tj.journeys.length ? jAll.filter((x) => tj.journeys.includes(x.key)) : jAll;
       // Bütün aktörler: kişi, işletme, yarı kurum, kurum ve yapay zekâ vekili aynı denklemle iş yapar. Seçili olan
       // bu ekrandaki kişi; yapay zekâ vekili sahibi adına (A2A, vekil) çalışır, burada yalnız gösterilir.
       const who = rows.actors || [];
@@ -1635,7 +1639,14 @@
       }, 350);
     }
     function reset() { hint = {}; pick = {}; built = false; paint(); }
-    async function show() { await load(); paint(); }
+    // Giriş sayfası (/agri/foto, /turkiye/elektrik, /samsun): sayfanın türü ve konumu denklemde hazır gelir;
+    // işlemi kişi seçer. Değerler sunucunun sayfasından (data-*), adres metninden değil.
+    function preset() {
+      const d = ($("ssr") || {}).dataset || {};
+      if (d.type && typeOf(d.type)) pick.type = d.type;
+      if (d.city) hint.place = { city: d.city, ...(d.district ? { district: d.district } : {}) };
+    }
+    async function show() { await load(); preset(); paint(); }
     return { typed, reset, load, show };
   })();
   $("ask-input").addEventListener("input", () => Eq.typed());

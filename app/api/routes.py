@@ -3807,7 +3807,7 @@ async def _landing(il: str, ilce: str | None, tur: str):
     meta = {"title": directory.title(d), "description": directory.description(d), "url": seo.base() + d["path"]}
     head = f'<script type="application/ld+json">{directory.json_ld(d)}</script>'
     return page("index.html", meta=meta, robots="index, follow" if directory.indexable(d) else "noindex, follow",
-                head=head, body=directory.render(d))
+                head=head, marks={HOME_SLOT: directory.render(d)})
 
 
 @router.get("/{il}/{ilce}/{tur}", include_in_schema=False)
@@ -3818,6 +3818,8 @@ async def directory_page(il: str, ilce: str, tur: str):
 
 # Iki parcali adres (/samsun/elektrik) baska sayfalarin adresleriyle cakismasin diye en son eklenir (main.py).
 tail_router = APIRouter()
+# Giris sayfalarinin icerigi ana ekranin icinde, denklemin altinda durur (uygulamanin ustune tasmaz).
+HOME_SLOT = "<!--home-intro-->"
 
 
 @tail_router.get("/turkiye/{tur}", include_in_schema=False)
@@ -3829,7 +3831,7 @@ async def country_hub(tur: str):
     return page("index.html", meta={"title": directory.country_title(t), "url": seo.base() + directory.country_path(t.key),
                                     "description": seo._cut(f"{t.label}: Türkiye'nin 81 ilinde iş başlat; tür ve konum "
                                                             "hazır gelir, işlemi sen seçersin.", seo.DESC_MAX)},
-                robots="index, follow", body=directory.render_country(t))
+                robots="index, follow", marks={HOME_SLOT: directory.render_country(t)})
 
 
 @tail_router.get("/{il}/{tur}", include_in_schema=False)
@@ -3848,4 +3850,4 @@ async def city_hub(il: str):
         raise HTTPException(404)
     return page("index.html", meta={"title": f"{city}: " + equation.title(), "url": f"{seo.base()}/{il}",
                                     "description": f"{city} ve ilçelerinde iş başlat: tür ve konum hazır gelir."},
-                robots="noindex, follow", body=directory.render_city(city))   # gecis sayfasi: 81 benzer sayfa dizine girmez
+                robots="noindex, follow", marks={HOME_SLOT: directory.render_city(city)})   # gecis sayfasi: 81 benzer sayfa dizine girmez
