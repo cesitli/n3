@@ -32,7 +32,7 @@ def test_only_listings_under_search_terms_and_open_types_are_indexable():
 
 def test_terms_say_search_engines_and_what_stays_hidden():
     t = " ".join(match.TERMS)
-    assert match.TERMS_VERSION == "g3" and "arama motorlarında" in t and "telefonun" in t
+    assert match.TERMS_VERSION == "g4" and "arama motorlarında" in t and "telefonun" in t
 
 
 def test_listing_text_and_data_carry_no_identity_and_no_invented_price():
@@ -62,7 +62,7 @@ async def test_new_listing_is_indexed_with_photo_and_old_one_is_not(client, out)
     assert r.status_code == 200, r.text
     lid = _cons(iid)["listing_id"]
     a = _node(lid)
-    assert a["search_terms"] == "g3" and a["area"] == {"city": "Sinop", "district": "Gerze"}
+    assert a["search_terms"] == "g4" and a["area"] == {"city": "Sinop", "district": "Gerze"}
 
     old = await out(f"/is/{lid}")
     assert old.status_code == 301 and "-gerze-sinop-" in old.headers["location"]

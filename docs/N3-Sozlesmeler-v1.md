@@ -73,6 +73,8 @@ Ortak alanlar: `id` (kartta benzersiz), `type`, `label` (<= 80), `required` (boo
 
 `photo_upload` dosyayı karta koymaz: resim işe eklenir (093), kart yalnız duran kimlikleri bildirir. Uçlar: `GET /v1/jobs/{id}/photos` → `{photos, max, blocked}`; `POST` (gövde JPEG, en çok 400 KB, uzun kenar 1600) sona ekler; `PUT {ids}` sırayı yazar, listede olmayanı siler. Yayındaki kaydın `photos` alanı her değişiklikte güncellenir. Resim her tür ve işlemde yayın adımında da eklenir; cevap özetinde ve teklif bağlantısında yer almaz.
 
+İlan metni (Anayasa 13.15): `POST /v1/jobs/{id}/text` `{op, text, field, value}`; op: `suggest` (öneri; aynı bilgilerle model ikinci kez çağrılmaz), `again` (onaylı metni yeniden yaz; yenisi onaylanana kadar eskisi yayında kalır), `use` (ekranda görülen metin aynen geri gönderilir, uyuşmazsa 409), `write`, `off`, `on`, `answer` (eksik bilgi; `value` yoksa geçildi). Yanıt ve `GET /v1/jobs/{id}/match` › `visibility.text`: `{state: none|draft|on|off, text, lines, by, want, gaps, note, redo}`; `want` doğruysa tarayıcı `suggest` ister, `gaps` kart bileşenidir (`single_select`, `multi_select`, `number`). Sayfa tanıtımı: `POST /v1/jobs/{id}/booking/intro` `{setup}` → `{text, lines}`, hiçbir şey yazmaz.
+
 Salt gösterim için `info` (kısa metin, düğmesiz) kullanılabilir; cevap almaz.
 
 Kural: Katalog dışı bileşen, HTML, betik, bağlantı veya görsel URL'si içeren kart reddedilir.

@@ -231,6 +231,13 @@ class FakeProvider:
                                       "object": obj, "action": "almak"}])
         elif purpose == "type_build":
             out = _type_build(json.loads(user))
+        elif purpose == "listing_text":
+            # Kaynagiyla tek cumle: "Satılık daire, Oda sayısı 3+1." (gercek modelde dogal cumleler)
+            c = json.loads(user)
+            fs = [f for f in c.get("bilgiler") or [] if f["id"] != "baslik"][:3]
+            out = {"cumleler": [{"metin": f"{c.get('baslik') or 'İlan'}: " + ", ".join(f"{f['soru'].rstrip('?')} {f['cevap']}" for f in fs) + ".",
+                                 "kaynak": [f["id"] for f in fs]}] if fs else [],
+                   "sor": [x["id"] for x in c.get("eksikler") or []][:2]}
         elif purpose == "seo_text":
             c = json.loads(user)
             where = c.get("ilce") or c.get("il") or ""

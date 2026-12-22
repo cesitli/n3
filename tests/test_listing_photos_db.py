@@ -67,7 +67,7 @@ def test_photo_answer_is_not_a_line_in_the_summary():
 
 
 def test_terms_say_that_photos_are_visible():
-    assert any("resim" in t for t in match.TERMS) and match.TERMS_VERSION == "g3"
+    assert any("resim" in t for t in match.TERMS) and match.TERMS_VERSION == "g4"
 
 
 # --- uctan uca ----------------------------------------------------------------------------------

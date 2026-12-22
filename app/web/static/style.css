@@ -1560,3 +1560,26 @@ body.pencere #home:not(.talking) { min-height: calc(100dvh - 40px); }
 .kid-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .kid-t b { font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .composer #add-flow { margin-left: -10px; }
+
+/* İlan metni: önizlemenin içinde vekilin önerisi; eksik bilgi metindeki boşluktur */
+.anl { display: flex; flex-direction: column; gap: 10px; margin: 8px 0; padding: 12px 14px; border-radius: 14px; background: var(--card); border: 1px dashed var(--line2); }
+.anl.ok { border-style: solid; }
+.anl.busy > p { opacity: .55; }
+.anl.busy button { pointer-events: none; }
+.anl-h { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+.anl-h .tag { margin-left: auto; }
+.anl > p { margin: 0; font-size: 16px; line-height: 1.6; overflow-wrap: anywhere; }
+.anl > p.small { font-size: 13px; }
+.anl > p:empty, .anl-say:empty { display: none; }
+.anl mark { background: var(--ok-bg); color: inherit; border-radius: 4px; padding: 1px 3px; }
+.anl .gap { position: relative; border: 1px dashed var(--you); color: var(--you); background: transparent; border-radius: 999px; padding: 1px 10px; font: inherit; font-size: 13px; line-height: 1.6; white-space: nowrap; cursor: pointer; }
+.anl .gap::after { content: ""; position: absolute; inset: -9px 0; }   /* parmakla dokunma alanı */
+.anl .gap.on { background: #FBF0E0; }
+.anl-q { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--line); padding-top: 10px; }
+.anl-q b { font-size: 14px; }
+.anl-q input { width: 110px; flex: none; }
+.anl-q .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.anl-q .chip, .anl-q .btn { flex: none; white-space: nowrap; }
+.anl .actions { margin: 0; gap: 0 16px; align-items: center; }
+.anl .link-btn { text-decoration: underline; font-size: 14px; }
+.anl textarea { width: 100%; }

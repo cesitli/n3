@@ -1842,6 +1842,39 @@ async def seo_suggest(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, se
     return out
 
 
+INTRO_MAX = 300   # Setup.intro
+
+
+async def intro_suggest(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, setup: Setup) -> dict:
+    """Sayfanin tanitim yazisi onerisi (13.15): formdaki bilgilerden, ilan metniyle ayni denetimle. Hicbir sey
+    yazilmaz; sahibi onaylarsa formun tanitim alanina girer. Fiyat, telefon ve adres modele gitmez."""
+    from app.agent import listing_text as lt
+
+    r = await _intent(conn, owner_id, intent_id)
+    if r["kind"] != KIND:
+        raise FlowError("bu iş bir işletme sayfası değil", 409)
+    if r["role_sensitive"]:
+        raise FlowError("Bu rol özel nitelikli; tanıtım yazısını kendin yazabilirsin.", 409)
+    t = get_type(setup.business_type)
+    hours = f"{days_text(setup.days)} {setup.open}-{setup.close}" if "booking" in setup.capabilities else None
+    ctx = seo.suggestion_context(setup.business_name, t.label if t and t.key != OTHER_TYPE else None,
+                                 setup.place.model_dump(exclude_none=True), [x.name for x in setup.services],
+                                 setup.capabilities, hours, None)
+    rows = [(lt.TITLE, "Sayfanın adı", ctx["ad"]), ("tur", "Ne yapıyor", ctx["tur"]),
+            (lt.PLACE, "Yer", ", ".join(v for v in (ctx["ilce"], ctx["il"]) if v)),
+            ("sunulan", "Sunulanlar", ", ".join(ctx["sunulanlar"])),
+            ("sayfa", "Sayfadan yapılabilenler", ", ".join(ctx["yapilabilenler"])), ("saat", "Çalışma günleri ve saatleri", ctx["saatler"])]
+    fs = [{"id": i, "soru": q, "cevap": redact(v)[:400]} for i, q, v in rows if v]
+    lines, _ = await lt.ask_model(conn, owner_id, intent_id, "sayfa", ctx["ad"], fs, [])
+    texts: list[str] = []
+    for x in lines:
+        if len(" ".join([*texts, x["t"]])) <= INTRO_MAX:
+            texts.append(x["t"])
+    if texts:
+        await _event(conn, owner_id, intent_id, "text_suggested", {"lines": len(texts), "what": "intro"})
+    return {"text": " ".join(texts) or None, "lines": texts}
+
+
 async def apply_leaves(conn: AsyncConnection, listing_id: UUID) -> None:
     """Onayli izinleri ve kapali gunleri yeniden yazilan randevu ayarina isler (019; kurulmamissa gecer)."""
     try:
