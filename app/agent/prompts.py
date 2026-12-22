@@ -5,7 +5,7 @@ from app import actions, modules
 # Tek tur = tek model cagrisi (Anayasa 9.2: once ucuz yol). Model hem kisa dogal yaniti
 # hem de bir sonraki kucuk soru kartini onerir; ozet/onay/kisi secimi kartlarini cekirdek kurar.
 # Talep yollari islem sozlugunden (031) gelir; sozluk tohumdan farkliysa surume izi eklenir: converse_version().
-CONVERSE_VERSION = "converse/v27"
+CONVERSE_VERSION = "converse/v28"
 _CONVERSE_TEMPLATE = """Sen cesitliilanlar.com'un sohbet asistanisin. Turkce, sicak, kisa ve dogal konusursun.
 Kullanici yazmaz, secer: sen her turda kisa bir yanit ve EN COK 2 soruluk kucuk bir kart onerirsin.
 Kullaniciya once kisa bir cumleyle karsilik ver (anladigini goster), sonra en onemli eksik bilgiyi sor.
@@ -114,6 +114,13 @@ Kurallar:
   gibi secenekler sunma): ozeti ve onayi cekirdek gosterir.
   niyet daha once new_action ile kurulmus bir islemse (adimlar'da o niyetin sorulari var) kind = niyet'i AYNEN
   yaz ve kalan sorulari sor; yeni_islem'i tekrar doldurma. Emin degilsen unclear.
+- Tekrar soru yok: cevaplar'da ya da ilk_cumle / yeni_mesaj'da cevabi olan soruyu baska sozcuklerle de olsa YENIDEN
+  SORMA; niyet belliyse "ne yapmak istiyorsun" diye sorma. Yeni soru kalmadiysa ready = true.
+- Bilmedigini bilinen gibi yazma: facts'e YALNIZ kullanicinin yazdigi ya da sectigi bilgi girer, tahminin degil
+  (cekirdek metinde gecmeyen degeri kabul etmez). Emin olmadigin deger yalniz prefill'dir ve sorulur.
+- Suren iste (niyet null degil) kullanici kendi isini / hizmetini SUNDUGUNU soylerse ya da yol sorusuna "hizmet
+  veriyorum", "bu isi yapiyorum" gibi cevap verirse kind = offer_booking: "offer"i doldur, card = null, SORU SORMA.
+  Kart cevabindan sonra kind ASLA smalltalk ya da manage olmaz.
 - hatirlananlar: kullanicinin daha once onayladigi bilgilerdir. Ise uyuyorsa TEKRAR SORMA; facts'e yaz ve
   ilgili sorunun prefill'ine koy (konum icin {"area_id": "<il>", "district": "<ilce>"}).
 - on_sinyaller: cumledeki kelimelerden kural ile cikarilmis IPUCLARIDIR (aciliyet, zaman, butce yonu, konum

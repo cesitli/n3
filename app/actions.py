@@ -14,10 +14,13 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from psycopg import AsyncConnection, errors
+
+from app.places.tr import fold
 
 log = logging.getLogger("n3.actions")
 
@@ -53,6 +56,9 @@ class Action:
     order: float = 1000
     doc: str | None = None          # belge akisinda belgenin adi (062; or. "Fatura")
     doc_parts: tuple[str, ...] = ()  # belgenin parcalari (064): issuer | recipient | items
+    choice: str | None = None       # "Ne yapmak istiyorsun?" kartindaki metin (078); yoksa label
+    words: tuple[str, ...] = ()     # model yokken cumleden bu islemi bulan kokler (078)
+    weak_words: tuple[str, ...] = ()  # yalniz guclu kok yoksa sayilan kokler ("almak")
 
     @property
     def route(self) -> bool:
@@ -80,6 +86,9 @@ def make(key: str, a: dict) -> Action | None:
             risk=str(a.get("risk") or "normal"), order=float(a.get("order") or 1000),
             doc=str(a["doc"]) if flow == "record" and a.get("doc") else None,
             doc_parts=tuple(str(x) for x in a.get("doc_parts") or ()) if flow == "record" else (),
+            choice=a.get("choice") or None,
+            words=tuple(str(x) for x in a.get("words") or ()),
+            weak_words=tuple(str(x) for x in a.get("weak_words") or ()),
         )
     except (KeyError, TypeError, ValueError):
         return None
@@ -253,6 +262,59 @@ def starts() -> list[dict]:
     """Ana ekrandaki "Ne yapalim?" fiilleri: sohbetten acilan talep yollari, sozluk sirasiyla. Yeni bir islem
     sozluge eklenince burada kendiliginden gorunur (kodda islem adi yok)."""
     return [{"key": x.key, "label": x.label} for x in _current.ordered() if x.route]
+
+
+def choices(first: str | None = None, *, limit: int = 8) -> list[dict]:
+    """"Ne yapmak istiyorsun?" kartinin secenekleri: sohbetten acilan butun etkin islemler (sayfa kurmak dahil), sozluk
+    sirasiyla. first: tahmin edilen islem, liste sinirina takilmasin diye her zaman listede kalir."""
+    xs = [x for x in _current.ordered() if "chat" in x.entry and x.flow]
+    keep = {x.key for x in xs if x.key == first or x.flow == "page_setup"}
+    room = limit - len(keep)
+    out = []
+    for x in xs:
+        if x.key not in keep:
+            if room <= 0:
+                continue
+            room -= 1
+        out.append({"id": x.key, "label": x.choice or x.label})
+    return out
+
+
+def is_setup(kind: str | None) -> bool:
+    """Sayfa kurma akisi: karti yoktur, kurulum formu acilir."""
+    return flow(kind) == "page_setup"
+
+
+_VERB_END = re.compile(r"m[ae]k$")
+
+
+def _stems(x: Action) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Islemin (guclu, zayif) kokleri. Kayitta yoksa (078 kurulmamis) tohumunki; tohumda da olmayan islemde
+    adinin sozcukleri birlikte aranir ("Fatura kesmek" -> "fatura" ve "kes")."""
+    for a in (x, _SEED.items.get(x.key)):
+        if a is not None and (a.words or a.weak_words):
+            return a.words, a.weak_words
+    return (), ()
+
+
+def guess(text: str) -> tuple[str, bool] | None:
+    """Model yokken cumleden islem: (anahtar, kesin mi). Guclu kok zayifi, uzun kok kisayi yener; esitlikte sozluk
+    sirasi. Kokler sozcuk basindan eslesir, harf farki (ı/i, ş/s) sayilmaz."""
+    t = f" {fold(text)} "
+    best: tuple[tuple[int, int], str] | None = None
+    for x in _current.ordered():
+        if "chat" not in x.entry or not x.flow:
+            continue
+        strong, weak = _stems(x)
+        score = max([(2, len(w)) for w in map(fold, strong) if f" {w}" in t]
+                    + [(1, len(w)) for w in map(fold, weak) if f" {w}" in t], default=None)
+        if score is None and not strong and not weak:
+            own = [_VERB_END.sub("", w) for w in fold(x.label).split() if len(w) > 2]
+            if len(own) > 1 and all(f" {w}" in t for w in own):
+                score = (2, sum(map(len, own)))
+        if score is not None and (best is None or score > best[0]):
+            best = (score, x.key)
+    return (best[1], best[0][0] == 2) if best else None
 
 
 def prompt_lines() -> str:

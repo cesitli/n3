@@ -6,7 +6,7 @@ from uuid import uuid4
 import pytest
 
 from app.cards.schema import CardAnswer, Provenance
-from app.cards.validate import (AnswerInvalid, CardInvalid, build_envelope, fallback_draft,
+from app.cards.validate import (AnswerInvalid, CardInvalid, build_envelope,
                                 parse_model_draft, validate_answers)
 
 GOOD = {
@@ -89,10 +89,6 @@ def test_too_many_options_rejected():
     _bad(lambda d: d["components"][1].update(options=[{"id": f"o{i}", "label": str(i)} for i in range(9)]))
 
 
-def test_fallback_card_is_valid():
-    assert fallback_draft().components[0].type == "single_select"
-
-
 def _env():
     return build_envelope(parse_model_draft(GOOD), intent_id=uuid4(), audience="requester",
                           role_scope="personal", provenance=Provenance(source="model"), ttl=timedelta(hours=1))
@@ -121,16 +117,6 @@ def test_answer_for_other_card_rejected():
     card = _env()
     with pytest.raises(AnswerInvalid):
         validate_answers(card, CardAnswer.model_validate({"card_id": str(uuid4()), "answers": {}}))
-
-
-def test_fallback_preselects_category_from_message():
-    from app.cards.validate import guess_category
-    assert guess_category("Evimi boyatmak istiyorum") == "get_service"
-    assert guess_category("Arabamı satmak istiyorum") == "sell"
-    assert guess_category("Abime hediye almak istiyorum") == "buy"
-    assert guess_category("Merhaba") is None
-    assert fallback_draft("Evimi boyatmak istiyorum").prefill == {"category": "get_service"}
-    assert fallback_draft().prefill == {}
 
 
 def test_page_assets_are_versioned():

@@ -40,12 +40,13 @@ class RuleLayer:
     def predict(self, text: str) -> Prediction:
         from app import catalog
         from app.agent.booking import is_offer_booking
-        from app.agent.intents import is_greeting, local_kind
+        from app.agent.intents import is_greeting
         from app.agent.split import sensitive_category
+        from app.agent.stored import guess
         from app.places.trades import trade_for
 
         kind = ("smalltalk" if is_greeting(text) else "offer_booking" if is_offer_booking(text)
-                else local_kind(text))
+                else guess(text))
         t = trade_for(text, route=kind) if kind and kind not in ("smalltalk", "offer_booking") else trade_for(text)
         if kind in ("sell_asset", "buy", "rent", "create_listing") and (item := catalog.kind_for(text)):
             t = item

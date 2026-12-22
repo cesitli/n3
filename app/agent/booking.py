@@ -820,16 +820,22 @@ def role_ref(edge_id: UUID | str | None) -> str | None:
     return hashlib.sha256(f"n3-role:{edge_id}".encode()).hexdigest()[:16] if edge_id else None
 
 
-async def convert(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> None:
-    """Yanlislikla talep olarak acilmis "randevu verecegim" isini randevu sayfasina cevirir.
-    Acilmis teklif baglantilari iptal edilir, yayindaki talep kalkar."""
+async def convert(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, *, place: dict | None = None,
+                  caps: list[str] | None = None, items: list[str] | None = None, hint: str | None = None,
+                  ask_model: bool = True) -> None:
+    """Talep olarak acilmis ama kullanicinin kendi isini sundugu anlasilan isi isletme sayfasina cevirir (sohbette
+    "hizmet veriyorum" dedi ya da is sayfasindan istedi). Acilmis teklif baglantilari iptal edilir, yayindaki talep
+    kalkar. caps / items / hint: modelin anladigi (start ile ayni kural). ask_model=False: tur yalniz katalogdan."""
     r = await _intent(conn, owner_id, intent_id)
     if r["kind"] == KIND:
         return
     c = dict(r["constraints"] or {})
-    place = c.get("place") or _answer_place(c.get("answers", []))
-    first = c.get("first_message") or r["goal_summary"]
-    c.update({"route": KIND, "booking_draft": defaults(first, place, await resolve_type(conn, owner_id, first)),
+    place = c.get("place") or _answer_place(c.get("answers", [])) or place
+    first = " ".join([c.get("first_message") or r["goal_summary"], *(c.get("said") or [])])[:1000]
+    bt = await resolve_type(conn, owner_id, first, hint) if ask_model else guess_type(first)
+    if bt == OTHER_TYPE and not says_trade(first):
+        caps = items = None
+    c.update({"route": KIND, "booking_draft": offer_draft(defaults(first, place, bt), caps, items),
               "converted_from": r["kind"]})
     c.pop("current_card_id", None)
     from app.agent.match import archive_for_intent

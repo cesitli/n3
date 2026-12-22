@@ -15,8 +15,6 @@ from app.cards.schema import (
     ModelCardDraft,
     Provenance,
 )
-from app.lexicon import HINTS, lower_tr
-from app.places.trades import trade_for
 
 
 class CardInvalid(Exception):
@@ -115,50 +113,6 @@ def build_envelope(
     )
 
 
-# Model yokken bile yedek kartin ilk secimi mesajdan kuralla tahmin edilir (yalniz on secim; kullanici degistirir).
-# Genel fiiller db/seed/chat_hints.json'dadir; sektor adlari (boya, tesisat, nakliye...) koda ya da o dosyaya
-# yazilmaz, katalog turlerinin talep kokleri (words) bulur: yeni tur eklenince tahmin de onu tanir.
-def guess_category(text: str) -> str | None:
-    t = lower_tr(text)
-    hit = next((cid for cid, words in HINTS.guess if any(w in t for w in words)), None)
-    if hit or not HINTS.guess_catalog or not t.strip():
-        return hit
-    return HINTS.guess_catalog if trade_for(text, route=HINTS.guess_catalog) else None
-
-
-def fallback_draft(text: str = "", more: list[dict] | None = None) -> ModelCardDraft:
-    """Yedek kart (model yokken): single_select (niyet kategorisi) + istege bagli text (Sozlesmeler 5.3).
-    Mesajdan tahmin edilebiliyorsa kategori on secili gelir. more: islem sozlugunden ek yollar
-    ({"id": yol anahtari, "label"}; or. Plan yapmak), ticari olmayan isler de secilebilsin diye."""
-    guess = guess_category(text)
-    return ModelCardDraft.model_validate(
-        {
-            "title": "Size nasıl yardımcı olalım?",
-            "prefill": {"category": guess} if guess else {},
-            "components": [
-                {
-                    "type": "single_select", "id": "category", "label": "Ne yapmak istiyorsunuz?",
-                    "required": True, "allow_other": True, "decides": True,
-                    "options": [
-                        {"id": "get_service", "label": "Usta / hizmet bulmak"},
-                        {"id": "sell", "label": "Bir şey satmak"},
-                        {"id": "buy", "label": "Bir şey almak"},
-                        {"id": "rent", "label": "Kiralamak"},
-                        {"id": "booking", "label": "Randevu / rezervasyon"},
-                        *(more or [])[:3],
-                    ],
-                },
-                {"type": "text", "id": "detail", "label": "Eklemek istediğiniz (isteğe bağlı)",
-                 "required": False, "max_len": 280},
-            ],
-            "actions": [{"id": "next", "kind": "submit", "label": "Devam"}],
-        }
-    )
-
-
-# ---------------------------------------------------------------------------
-# Cevap dogrulama: sunucuda, gonderilen kartin semasina gore (Sozlesmeler 5.4)
-# ---------------------------------------------------------------------------
 def _num(v: Any, name: str) -> float:
     if isinstance(v, bool) or not isinstance(v, (int, float)):
         raise AnswerInvalid(f"{name}: sayı bekleniyor")

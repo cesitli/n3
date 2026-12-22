@@ -13,7 +13,7 @@ from psycopg import AsyncConnection, errors
 from psycopg.types.json import Jsonb
 
 from app import actions
-from app.agent import options
+from app.agent import options, settle
 from app.agent.intents import next_turn
 from app.agent.journeys import journey_for
 from app.agent.memory import learn
@@ -112,6 +112,9 @@ async def answer_card(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID 
         # Cevaplar birikir; ayni id tekrar sorulduysa (Duzelt) son cevap gecerlidir.
         prior = list(constraints.get("answers", []))
         merged = {a["id"]: a for a in prior}
+        if any(c.type == "location" and c.id in clean for c in card.components):
+            # Cumleden alinmis yer, kullanici yeri kendisi secince gecersizdir
+            merged = {k: a for k, a in merged.items() if not (a.get("stated") and a.get("type") == "location")}
         for c in card.components:
             if c.id in clean:
                 a = clean[c.id]
@@ -129,6 +132,7 @@ async def answer_card(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID 
         constraints["answers"] = list(merged.values())
         # Gosterilip bos birakilan soru yeniden sorulmaz (listing_card)
         constraints["asked"] = sorted(set(constraints.get("asked") or []) | {c.id for c in card.components})[:60]
+        constraints["shown"] = settle.shown(constraints, card.components)
         intent = {**intent, "constraints": constraints}
         # Secilen secenekler isin turune yazilir; sonraki kullanicilarin kartlarinda one cikar (options.py)
         await options.observe(conn, constraints, card.components, clean, prior)

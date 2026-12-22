@@ -20,13 +20,14 @@ from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from app.agent.journeys import routes
+from app.agent.journeys import DEFAULT_ROUTE, routes
 from app.agent.roles import (
     PERSONAL_LABEL,
     model_safe_role_labels,
     resolve_role,
     slugify,
 )
+from app.agent.stored import guess
 from app.config import get_settings
 from app.lexicon import HINTS, LOCAL
 from app.llm.client import BudgetExceeded, call_json
@@ -73,8 +74,6 @@ def rule_role(seg: str, category: str | None = None) -> str:
 
 _WHEN = [("bu akşam", 1), ("bu aksam", 1), ("bugün", 1), ("bugun", 1), ("yarın", 2), ("yarin", 2),
          ("hafta sonu", 3), ("bu hafta", 3), ("gelecek hafta", 4), ("bu ay", 5)]
-_KIND = [(("sat",), "sell_asset"), (("kirala", "kira"), "rent"), (("randevu", "rezervasyon", "yemek", "takıl"), "booking"),
-         (("alacağım", "alacagim", "almak", "al "), "buy")]
 
 
 def _parts(text: str) -> list[tuple[str, int]]:
@@ -154,8 +153,8 @@ def merged_hint(title: str) -> bool:
 
 
 def _rule_item(i: int, seg: str) -> dict:
-    low = seg.lower()
-    kind = next((k for words, k in _KIND if any(w in low for w in words)), "get_service")
+    g = guess(seg)
+    kind = g if g in routes() else DEFAULT_ROUTE
     w, _ = when_of(seg)
     return {"i": i, "kind": kind, "title": clean_title(seg), "role": rule_role(seg), "when": w,
             "object": None, "action": None, "need": None}

@@ -73,17 +73,17 @@ def test_local_cards_file_is_checked():
 
 def test_guess_uses_catalog_words():
     from app import catalog
-    from app.cards.validate import guess_category
+    from app.agent.stored import guess
 
-    assert guess_category("ev temizliği lazım") == "get_service"   # "temizlik" kodda degil, katalogda
-    assert guess_category("Klimam soğutmuyor") == "get_service"
-    assert guess_category("akvaryumcu lazım") is None
+    assert guess("ev temizliği lazım") == "get_service"   # "temizlik" kodda degil, katalogda
+    assert guess("Klimam soğutmuyor") == "get_service"
+    assert guess("akvaryumcu lazım") is None
     base = catalog.load_seed()
     rows = {"type": [(t.key, {"label": t.label, "words": list(t.words)}) for t in base.types.values()]}
     rows["type"].append(("akvaryum", {"label": "Akvaryum", "words": ["akvaryum"]}))
     catalog.set_current(catalog.build(rows, "db", fallback=base))
     try:
-        assert guess_category("akvaryumcu lazım") == "get_service"   # yeni tur, kod degismeden
+        assert guess("akvaryumcu lazım") == "get_service"   # yeni tur, kod degismeden
     finally:
         catalog.set_current(None)
 
