@@ -9,6 +9,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app import images
 from app.cards.schema import _check_text
 
 SCREEN_VERSION = "1"
@@ -16,6 +17,9 @@ MAX_BLOCKS = 24
 
 Short = Annotated[str, Field(max_length=200)]
 Long = Annotated[str, Field(max_length=1000)]
+
+
+ImageId = Annotated[str, Field(pattern=images.ID_PATTERN)]
 
 
 class _B(BaseModel):
@@ -38,6 +42,8 @@ class Header(_B):
     text: Short
     subtitle: Short | None = None
     meta: Short | None = None
+    logo: ImageId | None = None      # isletmenin yukledigi gorseller (086); adresi cizici kurar
+    cover: ImageId | None = None
 
 
 class Rating(_B):

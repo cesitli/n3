@@ -3550,6 +3550,8 @@
    * Katalog dışı blok çizilmez. Yeni bir modül yeni blok tipi getirmedikçe buraya kod eklenmez. */
   const BLOCKS = {
     header: (b) => el("div", {}, [
+      b.cover ? el("img", { class: "biz-cover", src: picUrl(b.cover), alt: "" }) : null,
+      b.logo ? el("img", { class: "biz-logo" + (b.cover ? " on-cover" : ""), src: picUrl(b.logo), alt: b.text + " logosu" }) : null,
       el("div", { class: "jc-head" }, [el("h1", { class: "jc-title", text: b.text }),
         b.subtitle ? el("span", { class: "jc-status", text: b.subtitle }) : null].filter(Boolean)),
       b.meta ? el("span", { class: b.meta.startsWith("✓ ") ? "tag shared seal" : "muted small", text: b.meta }) : null].filter(Boolean)),
@@ -4854,7 +4856,8 @@
   /* İşletme sayfasında sunulanlar: ad, fiyat/birim, süre, seçenekler (her seçenek kendi fiyatıyla) */
   function offeringList(list) {
     if (!(list || []).length) return null;
-    return el("ul", { class: "summary offerings" }, list.map((o) => el("li", { class: o.call ? "has-call" : "" }, [
+    return el("ul", { class: "summary offerings" }, list.map((o) => el("li", { class: [o.call ? "has-call" : "", o.photo ? "has-photo" : ""].join(" ").trim() }, [
+      o.photo ? el("img", { class: "of-photo", src: picUrl(o.photo), alt: o.name, loading: "lazy" }) : null,
       el("span", { class: "k", text: o.name }),
       el("span", { class: "v" }, o.price_try == null && !o.minutes ? ["Fiyat sorulur"] : [
         priceNode(o, o.unit ? ` / ${o.unit}` : ""), o.price_try != null && o.minutes ? " · " : null, o.minutes ? `${o.minutes} dk` : null].filter(Boolean)),
@@ -6720,6 +6723,53 @@
     $("panel").replaceChildren(...parts);
   }
 
+  /* Sayfa görselleri (086): tarayıcı kırpar, küçültür ve JPEG'e çevirir; fotoğrafın konum ve cihaz bilgisi dosyayla gitmez. */
+  const PIC_SIZE = { logo: [320, 320], cover: [1200, 480], item: [800, 600] };
+  const picUrl = (id) => `/gorsel/${encodeURIComponent(id)}.jpg`;
+  async function picBlob(file, kind) {
+    let img;
+    try { img = await createImageBitmap(file); } catch (_) { throw new Error("Bu görsel açılamadı. JPEG, PNG ya da WebP bir görsel seç."); }
+    const [w, h] = PIC_SIZE[kind];
+    // Logo bütünüyle sığar (kenarı beyaz kalır); kapak ve kalem görseli çerçeveyi doldurur, taşan kenar kırpılır
+    const k = (kind === "logo" ? Math.min : Math.max)(w / img.width, h / img.height);
+    const cv = el("canvas", { width: w, height: h }), g = cv.getContext("2d");
+    g.fillStyle = "#fff"; g.fillRect(0, 0, w, h);
+    g.imageSmoothingQuality = "high";
+    g.drawImage(img, (w - img.width * k) / 2, (h - img.height * k) / 2, img.width * k, img.height * k);
+    if (img.close) img.close();
+    for (const q of [0.85, 0.7, 0.5]) {
+      const b = await new Promise((r) => cv.toBlob(r, "image/jpeg", q));
+      if (b && b.size <= 380 * 1024) return b;
+    }
+    throw new Error("Görsel çok ayrıntılı, küçültülemedi. Başka bir görsel dene.");
+  }
+  function picField(intentId, kind, label, now, set) {
+    let id = now || null;
+    const file = el("input", { type: "file", accept: "image/*", hidden: true, "aria-label": label });
+    const box = el("div", { class: "pic pic-" + kind });
+    const msg = el("div");
+    const paint = (busy) => box.replaceChildren(...[
+      id ? el("img", { src: picUrl(id), alt: label }) : null,
+      el("button", { type: "button", class: "chip small", disabled: !!busy, text: busy ? "Yükleniyor…" : id ? `${label}: değiştir` : `+ ${label}`, onclick: () => file.click() }),
+      id && !busy ? el("button", { type: "button", class: "chip esc small", text: "Kaldır", "aria-label": `${label}: kaldır`, onclick: () => { id = null; set(null); paint(); } }) : null, file, msg].filter(Boolean));
+    file.addEventListener("change", async () => {
+      const f = file.files[0];
+      file.value = "";
+      if (!f) return;
+      msg.replaceChildren(); paint(true);
+      try {
+        const r = await fetch(`/v1/jobs/${encodeURIComponent(intentId)}/booking/image?kind=${kind}`, { method: "POST", credentials: "same-origin",
+          headers: { "Content-Type": "image/jpeg" }, body: await picBlob(f, kind) });
+        const x = await r.json().catch(() => null);
+        if (!r.ok) throw new Error(errorText(r.status, x));
+        id = x.id; set(id);
+      } catch (e) { msg.append(say(e.message, "err")); }
+      paint();
+    });
+    paint();
+    return box;
+  }
+
   const TYPE_ASKED = new Map();   // iş + ad + tanıtım → tür önerileri (form yeniden çizilince modele tekrar sorulmaz)
 
   function bookingForm(d, v) {
@@ -6823,7 +6873,13 @@
       i.addEventListener("input", typeSoon);
       i.addEventListener("change", () => { clearTimeout(typeTimer); askTypes(); });
     }
-    SEC.page = sec("Sayfa", null, [name, intro, ...(P.find_type || realTypes.length > 1
+    const pics = { logo: s.logo || null, cover: s.cover || null };
+    const picShown = () => { if (v.saved) pagePreview(d, collect()); };   // yüklenen görsel önizlemede hemen görünür
+    const picBox = v.link_only ? null : el("div", { class: "pics" }, [
+      el("span", { class: "help", text: "Logo ve kapak görseli (isteğe bağlı). Kapak, bağlantını paylaşınca da görünür." }),
+      el("div", { class: "row" }, [["logo", "Logo"], ["cover", "Kapak"]].map(([k, l]) => picField(d.intent_id, k, l, pics[k], (id) => { pics[k] = id; picShown(); }))),
+      el("span", { class: "help", text: "Yalnız kullanma hakkın olan görselleri yükle; birinin yüzü görünüyorsa iznini al." })]);
+    SEC.page = sec("Sayfa", null, [name, intro, ...(picBox ? [picBox] : []), ...(P.find_type || realTypes.length > 1
       ? [el("span", { class: "help", text: !P.find_type ? "Tür (isteğe bağlı)" : P.role
         ? "Ne yapıyorsun? Yazarsan sana uyan hizmetleri getiririm (isteğe bağlı)"
         : "Yaptığın iş: adından ve tanıtımından bulunur, istersen değiştir" }), typeRow, ownRow, typeSay] : [])]);
@@ -6881,7 +6937,7 @@
     // 3) Sunduklarım: hizmet ya da ürün; birim, isteğe bağlı fiyat, seçenekler (varyant), randevu için süre
     const chosen = new Map((s.services || []).map((x) => [x.name, { minutes: x.minutes ?? null, unit: x.unit || null,
       price_try: x.price_try ?? null, stock: x.stock ?? null, rent_units: x.rent_units ?? null, variants: (x.variants || []).map((y) => ({ ...y })),
-      kind: x.kind || null, service: x.service ?? null, specs: (x.specs || []).map((y) => ({ ...y, v: Array.isArray(y.v) ? [...y.v] : y.v })) }]));
+      kind: x.kind || null, service: x.service ?? null, photo: x.photo || null, specs: (x.specs || []).map((y) => ({ ...y, v: Array.isArray(y.v) ? [...y.v] : y.v })) }]));
     const stockInput = (label, val) => {
       const i = el("input", { type: "number", min: 0, max: 100000, step: 1, inputmode: "numeric", placeholder: "Stok", "aria-label": label,
         title: "Boş bırakırsan sınırsız" });
@@ -7082,7 +7138,7 @@
         const old = chosen.get(nameText);
         if (cb.checked) chosen.set(nameText, { minutes: old ? old.minutes : minutes, unit: (unit.value === OWN ? lastUnit : unit.value) || null,
           price_try: num(price.value), stock: old ? old.stock : null, rent_units: old ? old.rent_units : null, variants, kind: kindKey, specs,
-          service: old ? old.service ?? null : null });
+          service: old ? old.service ?? null : null, photo });
         else chosen.delete(nameText);
         row.classList.toggle("on", cb.checked);
         price.disabled = unit.disabled = addVar.disabled = !cb.checked;
@@ -7093,7 +7149,10 @@
         specBtn.hidden = !cb.checked || !!P.role;   // rol sayfasında konular: alan yok
         specBtn.textContent = specsOpen ? "Özellikleri gizle" : (specs.some((y) => y.label && y.v && String(y.v).length) ? `Özellikler (${specs.length})` : nature(nameText) ? "+ Özellikler" : "+ Özellikler (oda, beden, model…)");
         specBox.hidden = !cb.checked || !specsOpen || !!P.role;
+        if (pic) pic.hidden = !cb.checked;
       };
+      let photo = (chosen.get(nameText) || {}).photo || null;
+      const pic = v.link_only ? null : picField(d.intent_id, "item", "Görsel", photo, (id) => { photo = id; sync(); picShown(); });
       cb.addEventListener("change", () => {
         if (cb.checked) minutes = startMin(nameText, defMin);
         sync(); paintNature(); itemsChanged(); typeFromItems();
@@ -7111,7 +7170,7 @@
       let priced = !P.role || (st && (st.price_try != null || st.unit || (st.variants || []).length));
       const showPrice = el("button", { type: "button", class: "chip esc small", text: "+ Fiyat / seçenek", onclick: () => { priced = true; sync(); } });
       const row = el("div", { class: "svc-row" }, [el("label", { class: "check svc-name" }, [cb, el("span", { text: nameText })]),
-        priceBox, natureBox, vars, el("div", { class: "chips svc-more" }, [showPrice, addVar, specBtn]), specBox]);
+        priceBox, natureBox, vars, el("div", { class: "chips svc-more" }, [showPrice, addVar, specBtn, pic].filter(Boolean)), specBox]);
       paintVars(); paintSpecs(); sync(); paintNature();
       // Elle eklenen kalem: türü adından bulunur ve özellikleri açılır (sayfanın türü alanlıysa o)
       if (st && st.guess && !P.role) { delete st.guess; specsOpen = true; if (kindOf(type)) { setKind(type); if (kindOf(type).unit && !unit.value) { paintUnit(kindOf(type).unit); sync(); } } else { paintSpecs(); sync(); guessKind(); } }
@@ -7384,7 +7443,7 @@
           ...(x.price_try != null ? { price_try: x.price_try } : {}),
           ...(hasOrder() && x.stock != null && !x.variants.filter((y) => y.name).length ? { stock: x.stock } : {}),
           ...(hasRental() && x.rent_units ? { rent_units: x.rent_units } : {}), ...(x.service != null ? { service: x.service } : {}),
-          ...(x.kind ? { kind: x.kind } : {}),
+          ...(x.kind ? { kind: x.kind } : {}), ...(x.photo ? { photo: x.photo } : {}),
           ...((x.specs || []).filter((y) => y.label && (Array.isArray(y.v) ? y.v.length : String(y.v ?? "").trim())).length
             ? { specs: x.specs.filter((y) => y.label && (Array.isArray(y.v) ? y.v.length : String(y.v ?? "").trim())).map((y) => ({ ...y })) } : {}),
           ...(x.variants.filter((y) => y.name).length ? { variants: x.variants.filter((y) => y.name).map((y) => ({ name: y.name,
@@ -7399,6 +7458,7 @@
         step: Number(step.get() || 30), capacity: cap, horizon_days: Number(horizon.get() || 14), min_notice: Number(notice.get() ?? 60),
         place: { city: p.city, district: p.district, ...(p.neighborhood ? { neighborhood: p.neighborhood } : {}) },
         ...(!v.link_only && Object.keys(contact()).length ? { contact: contact() } : {}),
+        ...(!v.link_only && pics.logo ? { logo: pics.logo } : {}), ...(!v.link_only && pics.cover ? { cover: pics.cover } : {}),
         search: !v.link_only && searchOk.checked,
         ...(!v.link_only && searchOk.checked && seoTitle.value.trim() ? { seo_title: seoTitle.value.trim().replace(/\s+/g, " ") } : {}),
         ...(!v.link_only && searchOk.checked && seoDesc.value.trim() ? { seo_description: seoDesc.value.trim().replace(/\s+/g, " ") } : {}),

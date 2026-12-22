@@ -46,7 +46,8 @@ def test_contact_is_checked_and_hidden_parts_stay_private():
     assert booking.Contact(**CONTACT, show_phone=False).shown() == {"address": CONTACT["address"]}
     s = booking.Setup.model_validate({**SETUP, "contact": {**CONTACT, "show_address": False}})
     row = {"role_name": "isletme", "role_label": "İşletme", "role_edge_id": uuid.uuid4(), "role_sensitive": False}
-    assert booking._listing_attrs(s, row, None)["contact"] == {"phone": "+903621234567"}
+    attrs = booking._listing_attrs(s, row, None)
+    assert attrs["contact"] == {"phone": "+903621234567"} and CONTACT["address"] not in str(attrs)   # gizlenen, kayitta hic yok
     assert s.config()["contact"]["address"] == CONTACT["address"]                     # formda durur
     assert "contact" not in booking._listing_attrs(s, {**row, "role_sensitive": True}, None)
 
