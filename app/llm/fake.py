@@ -128,7 +128,7 @@ class FakeProvider:
     name = "fake"
     tier = 0
 
-    async def complete_json(self, system: str, user: str, *, purpose: str) -> LLMResult:
+    async def complete_json(self, system: str, user: str, *, purpose: str, **_: object) -> LLMResult:
         if purpose == "converse":
             try:
                 ctx = json.loads(user.split("\n\nOnceki", 1)[0])

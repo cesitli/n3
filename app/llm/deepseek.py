@@ -7,6 +7,7 @@ bir kez yeniden denenir. Asiri yukte (HTTP 429 / 503) da bir kez kisa bir beklem
 from __future__ import annotations
 
 import asyncio
+import base64
 import random
 
 import httpx
@@ -36,10 +37,10 @@ class DeepSeekProvider:
             headers={"Authorization": f"Bearer {s.deepseek_api_key}"},
         )
 
-    async def _post(self, body: dict) -> dict:
+    async def _post(self, body: dict, timeout_s: float | None = None) -> dict:
         for attempt in (1, 2):
             try:
-                r = await self._client.post("/chat/completions", json=body)
+                r = await self._client.post("/chat/completions", json=body, timeout=timeout_s or self._s.llm_timeout_s)
                 r.raise_for_status()
                 return r.json()
             except httpx.HTTPStatusError as e:
@@ -52,19 +53,24 @@ class DeepSeekProvider:
                 raise LLMError(f"deepseek: {type(e).__name__}") from e
         raise LLMError("deepseek: yeniden deneme basarisiz")  # ulasilmaz
 
-    async def complete_json(self, system: str, user: str, *, purpose: str) -> LLMResult:
+    async def complete_json(self, system: str, user: str, *, purpose: str, image: bytes | None = None,
+                            max_tokens: int | None = None, timeout_s: float | None = None) -> LLMResult:
+        limit = max_tokens or self._s.deepseek_max_tokens
+        said: str | list[dict] = user if image is None else [
+            {"type": "image_url", "image_url": {"url": "data:image/png;base64," + base64.b64encode(image).decode()}},
+            {"type": "text", "text": user}]
         body = {
             "model": self._s.deepseek_model,
-            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": said}],
             "response_format": {"type": "json_object"},
             "temperature": 0.2,
-            "max_tokens": self._s.deepseek_max_tokens,
+            "max_tokens": limit,
             "stream": False,
         }
         tin = tout = 0
         counted = False
         for attempt in (1, 2):
-            data = await self._post(body)
+            data = await self._post(body, timeout_s)
             usage = data.get("usage") or {}
             if usage.get("prompt_tokens") is not None and usage.get("completion_tokens") is not None:
                 tin += usage["prompt_tokens"]
@@ -79,7 +85,7 @@ class DeepSeekProvider:
                 break
             if attempt == 2:
                 # Iki kez sinira dayandi: yarim JSON dondurulmez, cagiran kural tabanli yola duser
-                raise LLMError(f"deepseek: cevap {self._s.deepseek_max_tokens} token sinirinda kesildi")
+                raise LLMError(f"deepseek: cevap {limit} token sinirinda kesildi")
         cost = None
         if counted:
             cost = (tin * self._s.deepseek_price_in_per_m + tout * self._s.deepseek_price_out_per_m) / 1_000_000

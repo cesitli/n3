@@ -469,6 +469,14 @@ body.on-visit .view.job[data-listing] { padding-top: 16px; }
 .biz-cover { display: block; width: 100%; aspect-ratio: 5 / 2; object-fit: cover; border-radius: 14px; margin-bottom: 14px; }
 .biz-logo { display: block; width: 72px; height: 72px; object-fit: contain; background: #fff; border: 1px solid var(--line); border-radius: 16px; margin-bottom: 10px; }
 .biz-logo.on-cover, .ssr .biz-cover + .biz-logo { position: relative; margin: -46px 0 10px 14px; box-shadow: 0 0 0 3px var(--card); }
+/* Tekil ilanın başlığı: logodaki tabela. Üstünde türün sahnesi (088) durur; yoksa adam tabelanın arkasından bakar */
+.ilan-bas { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.ilan-bas.duz { padding-top: 30px; }
+.tabela { position: relative; min-width: 104px; margin-bottom: 6px; padding: 11px 16px; background: var(--ink); color: var(--bg); border-radius: 12px; }
+.tabela h1 { margin: 0; font-size: 24px; font-weight: 800; line-height: 1.15; letter-spacing: -.02em; overflow-wrap: anywhere; }
+.tabela-adam { position: absolute; right: 14px; top: -28.4px; width: 60px; height: 37.9px; }
+.sahne { display: block; width: 100%; max-width: 364px; height: auto; margin-bottom: -4px; }
+.ssr .sahne { margin-bottom: 8px; }
 .of-photo { width: 84px; height: 63px; object-fit: cover; border-radius: 10px; }
 .summary.offerings li.has-photo { align-items: center; justify-content: flex-start; }
 .summary.offerings li.has-photo > .v { margin-left: auto; }

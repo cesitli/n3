@@ -41,6 +41,7 @@ from app import documents
 from app import legal
 from app import packages as pkgs
 from app import results
+from app import scenes
 from app import sponsor
 from app.orgs import agent as org_agent
 from app.orgs import agent_page as org_agent_page
@@ -1704,6 +1705,18 @@ async def page_image(image_id: UUID, request: Request) -> Response:
             if row := await cur.fetchone():
                 return Response(bytes(row["body"]), media_type="image/jpeg", headers={**head, "Cache-Control": "private, no-store"})
     raise HTTPException(404, "Görsel bulunamadı.")
+
+
+@router.get("/sahne/{scene_id}.svg", include_in_schema=False)
+async def scene_picture(scene_id: UUID, duran: bool = False) -> Response:
+    """Ilan sahnesi (088): tur x islem cizimi; kisisel veri icermez, herkese acik. duran: hareketsiz hali."""
+    async with anon_tx() as conn:
+        body = await scenes.svg(conn, scene_id, moving=not duran)
+    if body is None:
+        raise HTTPException(404, "Görsel bulunamadı.")
+    return Response(body, media_type="image/svg+xml", headers={
+        "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'",
+        "Cache-Control": "public, max-age=3600"})   # bir saat: kapatilan sahne kisa surede kaybolur
 
 
 class SeoSuggestIn(_In):

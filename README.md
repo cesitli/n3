@@ -78,6 +78,7 @@ Sohbet-öncelikli, dinamik, LLM destekli platform. PostgreSQL 18 + pgvector, Pyt
 - `db/migrations/084_page_renewal.sql`: yayın süresi biten işletme sayfası. Sayfa 30 gün daha bağlantısıyla açılır; işletmenin açtığı telefon ve adres (`attributes.contact`) ile istek formları kapalıdır. Sahibine son 14 günde ve bittikten sonra yenileme önerilir (iş sayfası, iş listesi, Panelim); yenileme aynı kaydı uzatır, adres ve yorumlar korunur. Yayın ücreti açıksa yenileme de o ücrettir. Bu dosya 076'yı yeniden çalıştırır ve yayındaki sayfaların işini 30 gün uzatır; tekrar çalıştırılabilir.
 - `db/migrations/085_chat_independent.sql`: işlem sohbetten bağımsızdır (Anayasa 1.6, 8.6). "Bu sohbeti sil" (`POST /v1/jobs/{id}/erase`) ve Panelim → "Tüm sohbet geçmişimi sil" yalnız konuşmayı siler (`core.erase_talk`); iş, ilan, teklif, bağlantı, randevu ve belge durur, açık iş sürer. Henüz iş doğmamış taslak (`core.intent_has_work` = false) sohbetiyle birlikte gider. Kapanmış işin kaydını silmek ayrı düğmedir: "Bu işin kaydını sil" (`POST /v1/jobs/{id}/erase-record`, süren işte 409). 085 kurulmadan sohbet silme 503 döner, eski (işi silen) yola düşmez. Test: `tests/test_privacy_db.py`.
 - `db/migrations/087_admin_names.sql`: yönetim ekranında kişi adı "Bilgilerim"den gelir (`attributes.profile.name`), yoksa düğümün adı; ikisi de yoksa "Adı yazılmamış hesap". Yönetici listesi, kişi arama, bekleyen öneri ve denetim izi için geçerlidir.
+- `db/migrations/088_scenes.sql`: ilan sahnesi. Logodaki adam ilandaki işi yapar (bisiklete biner, evi kiraya verir). Sahne ilana değil tür × işlem × yan üçlüsüne aittir (`core.scenes`): bir kez üretilir, aynı türdeki bütün ilanlar kullanır; hiçbir tür ya da işlem için kod yoktur. Yayına giren tekil ilan sahnesini sıraya koyar, arka plan görevi (`python -m app.scenes.worker`) üretir: model duran sahneyi ve hareketini JSON olarak önerir, çekirdek denetler (`app/scenes/schema.py`) ve SVG çizer (`draw.py`; betik ve stil yok), model resme başlığını bilmeden bakıp türü listeden seçer. İki denemede de türü tanınmayan sahne kapanır. Sahne yokken ilanın başlığı düz tabeladadır; yayın sahneyi hiç beklemez. Modele yalnız türün ve işlemin adı gider. Adres: `/sahne/<kimlik>.svg` (`?duran=1` hareketsiz; "hareketi azalt" tercihinde o gösterilir). Kötü çıkan sahneyi kapatmak: `UPDATE core.scenes SET status = 'failed' WHERE id = '<adresteki kimlik>'`. 087'den sonra; tekrar çalıştırılabilir. Test: `tests/test_scenes.py`, `tests/test_scenes_db.py`.
 - `db/migrations/056_attribution.sql`: kaynak takibi ve iki taraflı sonuç onayı (Anayasa 7.10 v1.10, 17.8, 17.9). Reklam ya da kampanya bağlantısıyla gelen kişiye bir kez çerez izni sorulur (eşit ağırlıklı Kabul et / Reddet); izin verirse hangi bağlantıdan geldiği imzalı çerezle (`n3_ft` ilk, `n3_lt` son dokunuş, 30 gün; tercih `n3_rz`) tutulur, izin yoksa yalnız anonim günlük iniş sayacı (`core.touch_daily`) artar. Kampanya parametreleri: `n3c=<kod>` (platform kampanyası/reklamı), `utm_*`, tıklama türü (`gclid`, `fbclid`, `ttclid`; değeri saklanmaz), `k=p` (işletmenin kendi linki; paylaş düğmesi ekler). Kaynak sınıfı çekirdekte yeniden hesaplanır (`core.touch_resolve`). Her randevu, kiralama ve siparişin genel bir sonuç kaydı (`core.results`) vardır: kaynak, yeni müşteri, işin içeriği (tür, usta/kaynak, kalemler, değer) ve iki tarafın ayrı cevapları (`core.result_attest`, yalnız eklenir, 10 dk içinde geri alınır). Bir taraf cevap verip öteki hatırlatmaya rağmen süresinde itiraz etmezse sonuç kesinleşir; farklı cevaplar `/yonetim`de güven yöneticisine düşer. Panelim'in en üstünde "Gerçekleşti mi?" bölümü; işletmenin randevu/sipariş satırlarında kaynak ve "Yeni müşteri" rozeti. Yönetim: kampanya oluşturma (finans), sponsor onayı (`/v1/campaigns`), huni (`/v1/admin/funnel`, CSV). Sonuç kaydı kuruma taşıma (040) ve misafir birleşmesiyle (008) birlikte taşınır. Gece görevi `python -m app.results.sweep`. Tanıtım ücretinin kredi defterine bağlanması ayrı migration'dadır (057, 055_credit'ten sonra). 052'den sonra; tekrar çalıştırılabilir. Test: `db/tests/056_attribution_test.sql`, `tests/test_attribution.py`, `tests/test_attribution_db.py`.
 - `db/migrations/007_phone_verify.sql`: telefon doğrulaması (SMS kodu) ile numarayı hesaba bağlama. 001'i ister.
 - `db/migrations/008_merge_guest.sql`: kayıtlı numarayla başka cihazdan girilince misafir işlerini hesaba taşıma. 007'yi ister.
@@ -627,6 +628,7 @@ sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/085_chat_independent.s
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/086_page_images.sql  # sayfa görselleri: logo, kapak, kalem görseli
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/087_admin_names.sql  # yönetim ekranında ad Bilgilerim'den gelir (069'dan sonra)
 sudo -u postgres psql -p 5436 -d n3_test -f db/tests/087_admin_names_test.sql   # (ROLLBACK, veri bırakmaz)
+sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/088_scenes.sql  # ilan sahneleri (tür × işlem)
 N3_TEST_ADMIN_URL='postgresql://postgres@/n3_test?host=/var/run/postgresql&port=5436' pytest tests
 ```
 Not: uçtan uca test `postgres` kullanıcısıyla bağlanır; bu yüzden komutu `sudo -u postgres` ile ya da `postgres` rolüne şifre vererek çalıştırın.
@@ -649,6 +651,16 @@ Her 15 dakikada bir çalıştırın: süresi dolan bekleyen istekleri kapatır, 
 ```bash
 # crontab: */15 * * * * cd /home/cesitliilanlar.com/n3 && .venv/bin/python -m app.results.sweep >> /var/log/n3-results.log 2>&1
 ```
+
+### İlan sahneleri (arka plan görevi, 088)
+
+Kurulum: `pip install -e .` (Pillow eklendi), `088_scenes.sql`, sonra görevi 10 dakikada bir çalıştırın. Görev kurulmazsa
+site aynen çalışır; ilanlar düz tabelayla görünür.
+```bash
+# crontab: */10 * * * * cd /home/cesitliilanlar.com/n3 && .venv/bin/python -m app.scenes.worker >> /var/log/n3-scenes.log 2>&1
+```
+Bir sahne 3-6 model çağrısıdır ve bir kez üretilir. Masraf tavanı: `N3_SCENE_DAILY_MAX` (24 saatte en çok kaç üretim;
+varsayılan 40, 0 = kapalı). Çağrılar `llm_calls`'a `purpose = 'scene'` ile yazılır, kullanıcının günlük hakkından düşmez.
 
 ## Bilinçli eksikler (sonraki adımlar)
 

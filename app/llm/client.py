@@ -29,10 +29,10 @@ BUDGET_NOTICE = ("Bugünkü yapay zekâ kullanım hakkın doldu; yarına kadar s
 offline: ContextVar[bool] = ContextVar("n3_llm_offline", default=False)
 
 
-# Sistemin kendi basina yaptigi arka plan cagrilari (ekran kurma, SEO metni, baglanti denemesi).
+# Sistemin kendi basina yaptigi arka plan cagrilari (ekran kurma, SEO metni, baglanti denemesi, ilan sahnesi).
 # Kullanicinin "gunluk model kullanimi"ndan sayilmaz; kendi ayri tavanlari vardir ve tavan dolunca
 # kural tabanli yola dusulur (kullaniciya hata gosterilmez).
-BACKGROUND_PURPOSES: tuple[str, ...] = ("screen", "seo_text", "check")
+BACKGROUND_PURPOSES: tuple[str, ...] = ("screen", "seo_text", "check", "scene")
 
 
 def get_provider() -> LLMProvider:
@@ -112,8 +112,9 @@ async def call_json(
     prompt_version: str,
     system: str,
     user: str,
+    **options: Any,
 ) -> tuple[dict[str, Any] | None, str | None]:
-    """Modeli cagirir, JSON nesnesi dondurur. Her cagri llm_calls'a yazilir.
+    """Modeli cagirir, JSON nesnesi dondurur. Her cagri llm_calls'a yazilir. options: image, max_tokens, timeout_s (base.py).
     Donus: (veri, hata). Ham girdi/cikti (io) varsayilan olarak SAKLANMAZ."""
     if offline.get():
         return None, "model bu istekte kapali (gunluk hak doldu)"
@@ -127,7 +128,7 @@ async def call_json(
     try:
         # Model cevap verirken veritabani baglantisi havuza doner (app/db/pool.py: detached); butce denetimi
         # yukarida, ayni islemde yapildi, boylece hak dolunca istek eskisi gibi tamamen geri alinir.
-        res = await detached(conn, lambda: p.complete_json(system, user, purpose=purpose))
+        res = await detached(conn, lambda: p.complete_json(system, user, purpose=purpose, **options))
         try:
             data = json.loads(res.text)
             if not isinstance(data, dict):

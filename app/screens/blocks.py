@@ -44,6 +44,8 @@ class Header(_B):
     meta: Short | None = None
     logo: ImageId | None = None      # isletmenin yukledigi gorseller (086); adresi cizici kurar
     cover: ImageId | None = None
+    sign: bool = False               # ad, logodaki adamin tasidigi tabelada durur (tekil ilan)
+    scene: ImageId | None = None     # tabelanin ustundeki sahne (088); yoksa adam tabelanin arkasindan bakar
 
 
 class Rating(_B):
