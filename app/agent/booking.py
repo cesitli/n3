@@ -1368,7 +1368,7 @@ async def open_form(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, expe
 
 async def _page_free(conn: AsyncConnection, c: dict) -> bool:
     q = await fees.quote(conn, KIND, c)
-    return q is None or q["amount_kurus"] is None
+    return q is None or not q["priced"]       # ucretsiz hak (090) da ucret sayilir: sure onunla uzatilmaz
 
 
 async def _write_lock(conn: AsyncConnection, owner_id: UUID, listing_id: UUID) -> None:

@@ -3485,6 +3485,13 @@
         };
         for (const [k, a] of Object.entries(r0.amounts || {})) addRow(k, a);
         if (!list.firstChild) addRow();
+        const free = p.free_quota ? input("Her hesaba ilk kaç yayın ücretsiz", { inputmode: "numeric", maxlength: 4, placeholder: "boş: ücretsiz hak yok", value: r0.free_first ? String(r0.free_first) : "" }) : null;
+        const withFree = (r) => {
+          if (!free || !free.value.trim()) return r;
+          const n = numOf(free.value);
+          if (!(Number.isInteger(n) && n >= 1 && n <= 1000)) throw new Error("Ücretsiz hak: 1 ile 1000 arasında bir sayı yaz ya da boş bırak.");
+          return { ...r, free_first: n };
+        };
         const why = input("Gerekçe", { placeholder: "Neden bu fiyat? (onaylayan görür)" });
         const slot = el("div", { class: "agrid" });
         const paint = () => {
@@ -3519,10 +3526,11 @@
           if (!fld.get()) throw new Error("Neye göre değişeceğini seç.");
           return { kind: k, field: fld.get(), amounts, default_kurus: dflt.value.trim() ? need(dflt, "Listede olmayanlar") : null };
         };
-        const box = el("div", { class: "card group" }, [el("span", { class: "small", text: "Fiyat nasıl hesaplansın?" }), kind.node, slot, why,
+        const box = el("div", { class: "card group" }, [el("span", { class: "small", text: "Fiyat nasıl hesaplansın?" }), kind.node, slot,
+          free ? field("Her hesaba ilk kaç yayın ücretsiz", free, "Ör. 3 yazarsan her hesabın ilk 3 yayınından bu ücret alınmaz, sonrakiler yukarıdaki tutarla ücretlenir. Sayım onaydan sonraki yayınlarla başlar.") : null, why,
           p.pending ? el("p", { class: "small", text: "Bu kalemde bekleyen bir öneri var; yeni öneri onun yerine geçer." }) : null,
           el("div", { class: "actions" }, [btn("Öneriyi gönder", "btn primary", () => {
-            let r; try { r = rule(); } catch (e) { return fail(box, e.message); }
+            let r; try { r = withFree(rule()); } catch (e) { return fail(box, e.message); }
             if (whyOk(box, why)) send(box, `/v1/admin/prices/${p.key}/propose`, { rule: r, reason: why.value.trim() }, `${p.label}: önerin onaya gönderildi.`);
           })]), el("div", { class: "aout" })].filter(Boolean));
         paint();
@@ -3977,7 +3985,7 @@
     const row = (k, t) => el("div", { class: "row" }, [el("span", { class: "unit", text: k }), el("b", { text: t })]);
     const box = el("div", { class: "fee-step" + (f.state === "due" ? "" : " ok") }, [el("b", { text: f.state === "due" ? f.label : f.short })]);
     if (f.state === "free") box.append(el("span", { class: "small", text: f.note }));
-    else if (f.state === "paid") box.append(el("span", { class: "small", text: `Ödendi. ${longDate(f.paid_until)} tarihine kadar yeniden ücret alınmaz.` }));
+    else if (f.state === "paid") box.append(el("span", { class: "small", text: `${f.waived ? "Ücretsiz hakkınla yayınlandı." : "Ödendi."} ${longDate(f.paid_until)} tarihine kadar yeniden ücret alınmaz.` }));
     else {
       box.append(row("Tutar", f.amount), ...(f.enough ? [row("Kredin", f.available)] : []));
       if (f.enough) box.append(el("span", { class: "muted small", text: `Onaylayınca kredinden düşülür ve ${f.words.then}. Ücret ${f.days} günü kapsar.` }));
@@ -5004,7 +5012,7 @@
       el("p", { class: "small", text: ended
         ? `Müşterin sayfanı açınca ne sunduğunu görür ama telefonunu, adresini ve istek formlarını göremez. ${longDate(n.open_until)} tarihine kadar yenilersen aynı adres ve yorumlarla yeniden açılır.`
         : `Süre bitince telefonun, adresin ve istek formların sayfada kapanır. Şimdi uzatırsan ${n.days} gün kalan sürene eklenir.` })]);
-    if (f) box.append(el("p", { class: "small", text: due ? `Ücreti ${f.amount} (${n.days} gün).` : f.state === "paid" ? "Ödediğin süre devam ediyor, yeniden ücret alınmaz." : "Şu an ücretsiz." }));
+    if (f) box.append(el("p", { class: "small", text: due ? `Ücreti ${f.amount} (${n.days} gün).` : f.state === "paid" ? "Ödediğin süre devam ediyor, yeniden ücret alınmaz." : f.note }));
     if (due && !f.enough) {
       const pay = !f.topup_open ? null : el("a", { class: "btn primary", href: ended ? `/kredim?is=${encodeURIComponent(d.intent_id)}` : "/kredim", text: ended ? `${f.amount} öde ve yeniden yayınla` : "Kredi yükle" });
       box.append(pay ? el("div", { class: "actions" }, [pay]) : say("Ödeme şu an kapalı.", "sys"));
@@ -7545,7 +7553,7 @@
       const show = () => {
         const s = feeState();
         const row = (f, note) => el("div", { class: "row" }, [el("span", {}, [el("b", { text: f.short }), note ? el("span", { class: "muted small", text: " · " + note }) : null].filter(Boolean)),
-          el("b", { text: f.state === "due" ? f.amount : f.state === "paid" ? "ödendi" : f.state === "open" ? "açık" : "şu an ücretsiz" })]);
+          el("b", { text: f.state === "due" ? f.amount : f.state === "paid" ? (f.waived ? "ücretsiz hakkın" : "ödendi") : f.state === "open" ? "açık" : f.free_left ? `ücretsiz (${f.free_left} hakkın var)` : "şu an ücretsiz" })]);
         const rows = [s.page ? row(s.page, s.pageDue ? `${s.page.days} gün` : null) : null, s.form ? row(s.form, s.formDue ? `${s.form.days} gün` : null) : null].filter(Boolean);
         feeBox.replaceChildren(...(rows.length ? [el("div", { class: "fee-step" + (s.pageDue || s.formDue ? "" : " ok") }, [...rows,
           s.formDue ? el("span", { class: "muted small", text: "Formu açmadan da yayınlayabilirsin; müşterin sayfanı görür, gün ve saat seçemez. Formu sonra da açabilirsin." }) : null,

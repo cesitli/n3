@@ -136,13 +136,14 @@ def booking_plan(phase: str | None, pending: int, caps: list[str] | None = None)
 def listing_plan(phase: str | None, listed: bool, interests: int, links: int, quotes: int,
                  paid: dict | None = None, free: bool = False) -> list[dict]:
     """Satan/sunan icin plan: ana yol ilan. Tanidiklara teklif baglantisi isteğe bağlı bir yan yol.
-    paid: islemin ucretli adimi (actions.paid_step), yayindan once; free: kalemin fiyati acik degil."""
+    paid: islemin ucretli adimi (actions.paid_step), yayindan once; free: kalemin fiyati acik degil ya da hesabin ucretsiz hakki var (090)."""
     order = ["collect", "confirm", "pick_providers", "awaiting_quotes"]
     at = order.index(phase) if phase in order else 0
     out_ = listed or links > 0
     got = interests + quotes
     due = bool(paid) and not free
-    fee = [] if not paid else [(f"{paid.get('short') or paid['label']}: şu an ücretsiz" if free else paid["label"],
+    short = (paid or {}).get("short") or (paid or {}).get("label")
+    fee = [] if not paid else [(f"{short}: şu an ücretsiz" if free else short if listed else paid["label"],
                                 listed or (free and at >= 2), due and at >= 2 and not out_)]
     if fee and links > 0 and not listed:
         fee = []   # yalniz tanidiklara gonderildi: ilan yok, ucret de yok
