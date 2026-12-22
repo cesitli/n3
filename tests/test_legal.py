@@ -61,6 +61,16 @@ async def test_prices_page_buyable(cl, monkeypatch):
     assert 'application/ld+json' in t and '"priceCurrency": "TRY"' in t
 
 
+async def test_prices_page_packages_from_admin(cl, monkeypatch):
+    """075: sira ve maddeler yoneticiden (kacislanmis), iade ve gecerlilik politikadan."""
+    packs = [{"amount_kurus": 50000, "notes": ["Ekipler <b>için</b>"]}, {"amount_kurus": 10000, "notes": []}]
+    _stub(monkeypatch, {**ACTIVE, "packages_kurus": [50000, 10000], "packages": packs}, PRICES)
+    t = (await cl.get("/fiyatlar")).text
+    assert t.index('data-kurus="50000"') < t.index('data-kurus="10000"')
+    assert "<li>Ekipler &lt;b&gt;için&lt;/b&gt;</li>" in t and "e-Arşiv / e-Fatura e-postanıza" not in t
+    assert t.count("14 gün içinde iade") == 2 and t.count("<li>Süresiz geçerli</li>") == 2
+
+
 async def test_prices_page_policy_closed_shows_no_price(cl, monkeypatch):
     # Onaylanmamis fiyat yayimlanmaz (Anayasa 7.9)
     _stub(monkeypatch, {**ACTIVE, "topup_open": False, "packages_kurus": []}, [])

@@ -4,7 +4,7 @@
   arama ve kullanici listesi yoktur; kimse kendi yetkisini degistiremez.
 - Fiyatlar ve kredi politikasi (finance): oner, baska bir finans yoneticisi olarak onayla ya da reddet, fiyati kapat.
   Kalemler sozlukten gelir (sahipsiz `price` dugumleri); burada kalem adi gecmez.
-- Odeme kuruluslari (finance) app/admin/psp.py'dedir; ekrana buradan eklenir.
+- Odeme kuruluslari (finance) app/admin/psp.py'de, kredi paketleri app/admin/packages.py'dedir; ekrana buradan eklenir.
 - Her islem cekirdekte denetlenir ve denetim izine yazilir. Model bu modulde cagrilmaz.
 """
 from __future__ import annotations
@@ -17,7 +17,7 @@ from psycopg import AsyncConnection
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app import catalog
-from app.admin import psp
+from app.admin import packages, psp
 from app.admin import ROLE_HELP, ROLE_LABELS, _q, _Reason, roles as my_roles
 from app.agent.flow import FlowError
 from app.cashbook import tl
@@ -93,7 +93,7 @@ Limit = Annotated[int, Field(strict=True, ge=100, le=10_000_000_000)]
 
 
 class PolicyRules(_In):
-    packages_kurus: Annotated[list[Annotated[int, Field(strict=True, ge=100, le=MAX_KURUS)]], Field(min_length=1, max_length=8)]
+    """Paketler disindaki kosullar; paketler ayri bolumde duzenlenir (app/admin/packages.py)."""
     max_topup_kurus: Annotated[int, Field(strict=True, ge=100, le=100_000_000)]
     daily_topup_kurus: Limit
     monthly_topup_kurus: Limit
@@ -114,7 +114,6 @@ class PolicyProposeIn(_Reason):
 
 # Politika alanlari: ekran formu ve fark listesini buradan cizer (birim: degerin nasil yazilip gosterilecegi).
 POLICY_FIELDS: tuple[dict, ...] = (
-    {"key": "packages_kurus", "label": "Kredi paketleri", "unit": "tl_list", "help": "En çok 8 paket; aralarına noktalı virgül koy."},
     {"key": "max_topup_kurus", "label": "Tek yüklemede en çok", "unit": "tl"},
     {"key": "daily_topup_kurus", "label": "Günde en çok yükleme", "unit": "tl"},
     {"key": "monthly_topup_kurus", "label": "Ayda en çok yükleme", "unit": "tl"},
@@ -134,8 +133,6 @@ def _show(f: dict, v) -> str:
         return f.get("empty", "yok")
     if f["unit"] == "tl":
         return tl(int(v))
-    if f["unit"] == "tl_list":
-        return " · ".join(tl(int(x)) for x in v)
     if f["unit"] == "%":
         return "%" + f"{round(float(v) * 100, 2):g}".replace(".", ",")
     return str(v) if f["unit"] == "text" else f"{v} {f['unit']}"
@@ -153,12 +150,17 @@ def policy_rows(rules: dict | None, base: dict | None = None) -> list[dict]:
     return out
 
 
+def policy_change(rules: dict, base: dict | None) -> dict:
+    """Bekleyen onerinin basligi ve satirlari. Politika acikken yalniz degisen parca gelir: paketler, kosullar ya da ikisi."""
+    pk = base is None or packages.changed(rules, base)
+    rest = policy_rows(rules, base)
+    lim = base is None or any("before" in r for r in rest)
+    title = "Kredi paketleri" if pk and not lim else "Kredi politikası" if not pk else "Kredi paketleri ve politikası"
+    return {"title": title, "rows": (packages.rows(rules, base) if pk else []) + (rest if lim or not pk else [])}
+
+
 def check_policy(r: PolicyRules) -> dict:
     """Alanlar arasi kurallar: cekirdek de denetler, burada hangi alanin neden olmadigi soylenir."""
-    if any(p > r.max_topup_kurus for p in r.packages_kurus):
-        raise FlowError("Paketlerden biri tek yükleme sınırını aşıyor; o paket satın alınamaz.", 422)
-    if len(set(r.packages_kurus)) != len(r.packages_kurus):
-        raise FlowError("Aynı paket iki kez yazılmış.", 422)
     if r.daily_topup_kurus < r.max_topup_kurus:
         raise FlowError("Günlük sınır, tek yükleme sınırından küçük olamaz.", 422)
     if r.monthly_topup_kurus < r.daily_topup_kurus:
@@ -166,7 +168,6 @@ def check_policy(r: PolicyRules) -> dict:
     if r.max_balance_kurus < r.max_topup_kurus:
         raise FlowError("En çok bakiye, tek yükleme sınırından küçük olamaz.", 422)
     out = r.model_dump()
-    out["packages_kurus"] = sorted(out["packages_kurus"])
     out["vat_rate"] = round(out["vat_rate"], 4)
     return out
 
@@ -271,7 +272,8 @@ async def overview(conn: AsyncConnection) -> dict:
             base = pol["rules"] if pol["active"] else None
             out["policy"] = {"active": pol["active"], "version": pol["version"], "rules": pol["rules"],
                              "rows": policy_rows(pol["rules"]), "fields": list(POLICY_FIELDS),
-                             "pending": _pending(pol["pending"], "rules", rows=policy_rows((pol["pending"] or {}).get("rules"), base))}
+                             "pending": _pending(pol["pending"], "rules", **policy_change(pol["pending"]["rules"], base)) if pol["pending"] else None}
+            out["packages"] = packages.view(pol)
         if pay := await psp.view(conn):
             out["payments"] = pay
     return out
@@ -313,7 +315,7 @@ async def price_close(conn: AsyncConnection, key: str, body: CloseIn) -> dict:
 
 
 async def policy_propose(conn: AsyncConnection, body: PolicyProposeIn) -> dict:
-    await _q(conn, "SELECT core.admin_credit_policy_propose(%s::jsonb, %s)", (json.dumps(check_policy(body.rules)), body.reason))
+    await _q(conn, "SELECT core.admin_credit_policy_part(%s::jsonb, %s)", (json.dumps(check_policy(body.rules)), body.reason))
     return {"ok": True}
 
 

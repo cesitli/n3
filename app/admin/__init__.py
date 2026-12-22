@@ -34,8 +34,9 @@ ACTIONS = {"report.remove": "Kaldırıldı", "report.dismiss": "Şikayet yerinde
            "admin.update": "Yönetici yetkisi değişti", "admin.lookup": "Yönetici eklemek için kişi arandı",
            "price.propose": "Fiyat önerildi", "price.activate": "Fiyat onaylandı ve açıldı",
            "price.reject": "Fiyat önerisi reddedildi", "price.close": "Fiyat kapatıldı",
-           "credit_policy.propose": "Kredi politikası önerildi", "credit_policy.activate": "Kredi politikası onaylandı ve açıldı",
-           "credit_policy.reject": "Kredi politikası önerisi reddedildi", "credit.refund": "Harcama krediye iade edildi",
+           "credit_policy.propose": "Kredi politikası önerildi", "credit_packages.propose": "Kredi paketleri önerildi",
+           "credit_policy.activate": "Kredi politikası ve paketleri onaylandı ve açıldı",
+           "credit_policy.reject": "Kredi politikası ya da paket önerisi reddedildi", "credit.refund": "Harcama krediye iade edildi",
            "payment_policy.propose": "Ödeme kuruluşu ayarı önerildi", "payment_policy.activate": "Ödeme kuruluşu ayarı onaylandı ve açıldı",
            "payment_policy.reject": "Ödeme kuruluşu önerisi reddedildi", "payment_policy.close": "Ödeme kuruluşu kapatıldı",
            "transfer.confirm": "Havale onaylandı, kredi yüklendi", "transfer.reject": "Havale hesaba geçmedi, sipariş kapatıldı",
@@ -108,6 +109,8 @@ def _err(e: Exception) -> FlowError:
         return FlowError("Öneri bu arada değişti. Güncel hâlini görüp yeniden karar ver.", 409)
     if getattr(e, "sqlstate", None) == "N3A02":
         return FlowError("Bu kişi önce telefonunu doğrulamalı; sonra yönetici yapabilirsin.", 422)
+    if getattr(e, "sqlstate", None) == "N3A03":
+        return FlowError("Kredi politikasında başka bir yöneticinin bekleyen önerisi var. Önce o öneri onaylansın ya da reddedilsin, sonra seninkini gönder.", 409)
     if isinstance(e, errors.InsufficientPrivilege):
         if "itirazi kaldiran" in msg:
             return FlowError("Bu sayfayı sen kaldırdın; itirazı başka bir yönetici incelemeli.", 403)
@@ -135,6 +138,10 @@ def _err(e: Exception) -> FlowError:
             return FlowError("İtiraz yalnız kaldırılan kendi sayfan için.", 422)
         if "bu temele gore" in msg:
             return FlowError("Bu kalem böyle fiyatlanamaz; ekrandaki seçeneklerden birini kullan.", 422)
+        if "paket tek yukleme" in msg:
+            return FlowError("Açık paketlerden biri “tek yüklemede en çok” sınırını aşıyor; o paket satın alınamaz.", 422)
+        if "kredi paketi" in msg:
+            return FlowError("Paketlerden biri geçersiz; tutarları ve maddeleri kontrol et.", 422)
         if "odeme ayari" in msg:
             return FlowError("Ödeme ayarı geçersiz; sayfayı yenileyip yeniden dene.", 422)
         if "gerekce" in msg:
