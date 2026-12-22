@@ -29,7 +29,7 @@ from app.places.tr import IL
 
 log = logging.getLogger("n3.match")
 
-TERMS_VERSION = "g3"  # g2: eklenen resimler de gorunur (093); g3: arama motorlarinda da gorunur
+TERMS_VERSION = "g4"  # g2: eklenen resimler de gorunur (093); g3: arama motorlarinda da; g4: onaylanan ilan metni de
 VISIBLE_DAYS = 14
 MAX_FIELDS = 12    # turun alanlari + yer + tutar (kart en cok 4 tur ve bir ayrinti kartidir)
 OPEN_PHASES = ("pick_providers", "awaiting_quotes")
@@ -37,9 +37,9 @@ _CLOSED = ("closed", "failed", "expired", "cancelled")
 
 TERMS = [
     "Bu rolündeki işlerinden görünür yapmayı seçtiklerin, aynı konuyla ilgilenen platform kullanıcılarına gösterilir.",
-    ("Görünen: işin başlığı, rolünün adı, “karşı tarafa gider” işaretli bilgiler ve eklediğin resimler. Adın, telefonun "
-     "ve diğer işlerin görünmez. Resimlerin konum ve cihaz bilgisi silinir."),
-    ("Yayındaki kaydın Google ve diğer arama motorlarında da görünür: başlığı, işaretli bilgiler, resimler ve "
+    ("Görünen: işin başlığı, rolünün adı, “karşı tarafa gider” işaretli bilgiler, onayladığın metin ve eklediğin "
+     "resimler. Adın, telefonun ve diğer işlerin görünmez. Resimlerin konum ve cihaz bilgisi silinir."),
+    ("Yayındaki kaydın Google ve diğer arama motorlarında da görünür: başlığı, metni, işaretli bilgiler, resimler ve "
      "il/ilçe. Adın, telefonun ve açık adresin orada da görünmez; kaydı kapatınca aramadan da çekilir."),
     f"Görünürlük en çok {VISIBLE_DAYS} gün sürer; istediğin an kapatırsın, iş kapanınca kendiliğinden kalkar.",
     "İlgilenen kişi sana kendi numarasıyla not bırakır. Dönüp dönmemek senin kararın.",
@@ -133,6 +133,7 @@ def preview(r: dict) -> dict:
     """Gorunur yapilirsa tam olarak ne gorunecek (onaydan once kullaniciya gosterilir)."""
     c = r["constraints"] or {}
     m = c.get("matrix") or {}
+    from app.agent import listing_text
     from app.agent.jobs import nice_value
 
     money = (actions.money_question(r["kind"]) or {}).get("id")   # tutar en basta: alan siniri onu kesmesin
@@ -146,6 +147,7 @@ def preview(r: dict) -> dict:
         "topic": _topic_of(r),
         **{k: str(m[k])[:80] for k in ("object", "action", "need") if m.get(k)},
         "fields": fields,
+        **({"text": t} if (t := listing_text.current(r)) else {}),   # yalniz sahibinin onayladigi metin
         **({"photos": r["photos"]} if r.get("photos") else {}),   # ilki kapak (093)
     }
 
@@ -462,7 +464,7 @@ async def listing_face(conn: AsyncConnection, n: dict, viewer: UUID | None = Non
         "listing_id": str(n["id"]), "title": n["name"], "role_label": a.get("role_label"),
         "side": a.get("side"), "kind": a.get("kind"),
         "fields": (a.get("fields") or [])[:MAX_FIELDS],
-        **({"photos": a["photos"]} if a.get("photos") else {}),
+        **({"photos": a["photos"]} if a.get("photos") else {}), **({"text": a["text"]} if a.get("text") else {}),
         "until": a.get("expires_at"), "url": seo.url_for(n["id"], n["name"], a),
         **({"area": a["area"]} if a.get("area") else {}), **({"type": a["type"]} if a.get("type") else {}),
         "indexable": seo.indexable(a),
@@ -532,6 +534,8 @@ async def listing_face(conn: AsyncConnection, n: dict, viewer: UUID | None = Non
 async def match_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict:
     r = await _intent(conn, owner_id, intent_id)
     listing = await _listing(conn, owner_id, r)
+    from app.agent import listing_text
+
     return {
         "visibility": {
             "on": listing is not None,
@@ -543,6 +547,7 @@ async def match_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> 
             "terms": TERMS,
             "role_label": display(r["role_name"] or "personal", r["role_label"]),
             "preview": preview(r),
+            "text": None if _blocked(r) else await listing_text.view(conn, r),
             # Yayindan onceki ucret adimi (yoksa None): free | paid | due
             "fee": None if listing else await fees.view(conn, r["kind"], intent_id, r["constraints"], VISIBLE_DAYS),
         },

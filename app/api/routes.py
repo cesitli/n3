@@ -51,7 +51,7 @@ from app.orgs import agent_page as org_agent_page
 from app import rooms
 from app import auth, profile
 from app import phone as otp
-from app.agent import booking, orders, outcomes, photos, plan, reviews
+from app.agent import booking, listing_text, orders, outcomes, photos, plan, reviews
 from app.agent.flow import (FlowError, answer_card, document_draft, document_from_draft, outcome_card,
                             pick_providers, quotes_card)
 from app.agent.intents import chat_turn, renew_card
@@ -900,6 +900,36 @@ async def job_visibility(intent_id: UUID, body: VisibilityIn, me: Me) -> dict:
         async with owner_tx(me.owner_id) as conn:
             return await set_visibility(conn, me.owner_id, intent_id, on=body.on, accept_terms=body.accept_terms,
                                         expected_kurus=body.expected_kurus)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+class ListingTextIn(_In):
+    """op: suggest (oneri), again (onayli metni yeniden yaz), use (gorulen oneriyi onayla), write (kendi metni),
+    off / on (metin olmasin / geri gelsin), answer (eksik bilgi; value yoksa gecildi)."""
+    op: Literal["suggest", "again", "use", "write", "off", "on", "answer"]
+    text: Annotated[str, Field(max_length=1200)] = ""
+    field: Annotated[str, Field(max_length=64)] = ""
+    value: str | float | list[str] | None = None
+
+
+@router.post("/v1/jobs/{intent_id}/text")
+async def job_text(intent_id: UUID, body: ListingTextIn, me: Me) -> dict:
+    """Ilan ve talep metni (Anayasa 13.15): model verilen bilgilerden onerir, sahibi onaylar ya da kendi yazar."""
+    if body.op in ("suggest", "again"):
+        await ratelimit.check("listing_text", str(me.owner_id), 12)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            args = (conn, me.owner_id, intent_id)
+            if body.op == "use":
+                return await listing_text.use(*args, body.text)
+            if body.op == "write":
+                return await listing_text.write(*args, body.text)
+            if body.op == "answer":
+                return await listing_text.answer(*args, body.field, body.value)
+            if body.op in ("off", "on"):
+                return await listing_text.turn_off(*args, body.op == "off")
+            return await listing_text.suggest(*args, again=body.op == "again")
     except FlowError as e:
         raise _flow_error(e) from e
 
@@ -1792,6 +1822,21 @@ async def booking_seo(intent_id: UUID, body: SeoSuggestIn, me: Me) -> dict:
     try:
         async with owner_tx(me.owner_id) as conn:
             return await booking.seo_suggest(conn, me.owner_id, intent_id, setup)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/jobs/{intent_id}/booking/intro")
+async def booking_intro(intent_id: UUID, body: SeoSuggestIn, me: Me) -> dict:
+    """Sayfanin tanitim yazisi onerisi (formdaki kaydedilmemis sayfa uzerinden; hicbir sey yazilmaz)."""
+    await ratelimit.check("listing_text", str(me.owner_id), 12)
+    try:
+        setup = booking.Setup.model_validate({**body.setup, "intro": None, "seo_title": None, "seo_description": None})
+    except ValueError as e:
+        raise HTTPException(422, "Önce sayfanın adını, türünü, sunduklarını ve konumunu doldur.") from e
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await booking.intro_suggest(conn, me.owner_id, intent_id, setup)
     except FlowError as e:
         raise _flow_error(e) from e
 

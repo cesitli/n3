@@ -176,7 +176,9 @@ def listing_title(x: dict) -> str:
 
 
 def listing_description(x: dict) -> str:
-    """Yalniz sahibinin "karsi tarafa gider" isaretledigi bilgiler; kimlik ve iletisim zaten yoktur."""
+    """Sahibinin onayladigi metin varsa o; yoksa "karsi tarafa gider" isaretledigi bilgiler. Kimlik ve iletisim zaten yok."""
+    if own := x.get("text"):
+        return _cut(own, DESC_MAX)
     facts = " · ".join(f"{f['label']}: {f['value']}" for f in (x.get("fields") or [])[:5])
     where = _where(x.get("area") or {})
     head = f"{_upper_first(x['title'])}{' (' + where + ')' if where else ''}"
@@ -196,7 +198,7 @@ def listing_json_ld(x: dict) -> str:
     if pics := photo_urls(x):
         item["image"] = pics
     data = {"@context": "https://schema.org", "@type": "Offer" if x.get("side") == "supply" else "Demand",
-            "url": x["url"], "name": x["title"], "itemOffered": item, "description": listing_description(x)}
+            "url": x["url"], "name": x["title"], "itemOffered": item, "description": x.get("text") or listing_description(x)}
     if x.get("until"):
         data["availabilityEnds"] = x["until"]
     if p.get("city"):

@@ -65,6 +65,7 @@ class Settings(BaseSettings):
     llm_unlimited_owners: str = ""
     # Arka plan cagrilari icin amac basina ayri 24 saatlik tavan; dolunca kural tabanli yol kullanilir.
     background_daily_llm_calls: int = 150
+    listing_text_daily_llm_calls: int = 40   # ilan metni ve sayfa tanitimi onerisi (kisi basina); dolunca oneri gelmez, kullanici kendi yazar
     # Ilan sahneleri (088; gorev: python -m app.scenes.worker): 24 saatte en cok kac sahne uretilir; 0 = kapali.
     # Bir sahne tur x islem icin bir kez uretilir: 4-8 model cagrisi, ortalama 1-3 dakika.
     scene_daily_max: int = 40

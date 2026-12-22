@@ -29,10 +29,11 @@ BUDGET_NOTICE = ("Bugünkü yapay zekâ kullanım hakkın doldu; yarına kadar s
 offline: ContextVar[bool] = ContextVar("n3_llm_offline", default=False)
 
 
-# Sistemin kendi basina yaptigi arka plan cagrilari (ekran kurma, SEO metni, baglanti denemesi, ilan sahnesi).
+# Sistemin kendi basina yaptigi arka plan cagrilari (ekran kurma, SEO metni, baglanti denemesi, ilan sahnesi,
+# ilan metni onerisi).
 # Kullanicinin "gunluk model kullanimi"ndan sayilmaz; kendi ayri tavanlari vardir ve tavan dolunca
 # kural tabanli yola dusulur (kullaniciya hata gosterilmez).
-BACKGROUND_PURPOSES: tuple[str, ...] = ("screen", "seo_text", "check", "scene")
+BACKGROUND_PURPOSES: tuple[str, ...] = ("screen", "seo_text", "check", "scene", "listing_text")
 
 
 def get_provider() -> LLMProvider:
@@ -94,7 +95,8 @@ async def check_budget(conn: AsyncConnection, owner_id: UUID, purpose: str | Non
                 WHERE owner_id = %s AND created_at > now() - interval '1 day' AND purpose = %s""",
             (owner_id, purpose),
         )
-        if (await cur.fetchone())["n"] >= s.background_daily_llm_calls:
+        cap = s.listing_text_daily_llm_calls if purpose == "listing_text" else s.background_daily_llm_calls
+        if (await cur.fetchone())["n"] >= cap:
             raise BudgetExceeded("Arka plan model siniri doldu; kural tabanli yola dusulur.")
         return
     limit = await daily_limit(conn, owner_id)

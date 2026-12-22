@@ -6,6 +6,7 @@
                             genel sozcukler (is yolunu bulan kokler islem sozlugundedir: app/actions.py, guess)
   db/seed/question_guard.json  modelin onerdigi sorulardan hic sorulmayacaklar (kisisel bilgi) ve sablona yalniz
                             yonetici onayiyla girebilecekler (tutar, hukuk); app/agent/templates.py
+  db/seed/text_guard.json   modelin yazdigi ilan metninde kaynaksiz gecemeyecek iddialar; app/agent/listing_text.py
 
 Dosyalar acilista bir kez okunur ve denetlenir. Bozuksa uygulama acilmaz: sessizce bos kalan bir hassas konu
 listesi saglik metnini modele kacirabilir. Yeni konu, kart ya da ipucu icin kod degismez; dosya degisir.
@@ -168,6 +169,23 @@ def _loose(words: tuple[str, ...]) -> Words:
     return Words(re.compile(r"(?<![^\W\d_])(" + _alt(words) + ")"))
 
 
+@dataclass(frozen=True)
+class TextGuard:
+    claims: Words                      # sahibinin bilgisinde gecmiyorsa yazilamaz
+    plain: tuple[str, ...]             # bilgi tasimayan sozcukler (katlanmamis)
+    numbers: dict[str, int]
+
+
+def load_text_guard(name: str = "text_guard.json") -> TextGuard:
+    d = _load(name)
+    nums = d.get("numbers")
+    if not isinstance(nums, dict) or not nums or any(type(v) is not int for v in nums.values()):
+        raise ValueError(f"{name}: numbers {{sozcuk: sayi}} olmali")
+    return TextGuard(claims=words_rx(_words(d.get("claims"), f"{name}: claims")),
+                     plain=_words(d.get("plain"), f"{name}: plain"), numbers={lower_tr(k): v for k, v in nums.items()})
+
+
 GUARD = load_guard()
+TEXT = load_text_guard()
 LOCAL = load_local()
 HINTS = load_hints()
