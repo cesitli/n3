@@ -104,7 +104,9 @@ async def job_timeline(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, l
 
     out: list[dict] = []
     cards: dict[str, dict] = {}
-    first = ((intent["constraints"] or {}).get("first_message") or "").strip()
+    cons = intent["constraints"] or {}
+    # Sohbeti silinen is (085): konusma yok, adim izleri (teklif geldi, ilgi, baglanti) durur
+    first = "" if cons.get("talk_erased_at") else (cons.get("first_message") or "").strip()
     if first and not any(r["kind"] == "chat_message" for r in rows):
         out.append({"who": "me", "text": first, "at": _at(intent["created_at"])})
     last_card_title = None

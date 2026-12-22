@@ -5,7 +5,7 @@
 (function () {
   "use strict";
   const { render, el, chips, placeFields } = window.N3Cards;
-  const NOTICE_VERSION = "v2";
+  const NOTICE_VERSION = "v3";
   const KEY_NOTICE = "n3_notice";
   const POLL_MS = 45000;
   const $ = (id) => document.getElementById(id);
@@ -1023,7 +1023,7 @@
       el("p", { class: "muted small", text: "Onayladıklarını sonraki işlerinde tekrar sormam. İstediğini silebilirsin." })]
       : [el("p", { class: "muted small", text: "Henüz bir şey hatırlamıyorum. Aynı bilgiyi (ör. ilçen, evinin tipi) birkaç işte verirsen hatırlamayı önereceğim; yalnız sen onaylarsan hatırlarım." })];
   }
-  /* Sohbetlerim (034): tüm sohbet geçmişini silme, veri seti tercihi ve saklama süreleri. */
+  /* Sohbetlerim (034, 085): tüm sohbet geçmişini silme, veri seti tercihi ve saklama süreleri. */
   function privacyBox(d) {
     const span = (n) => (n >= 60 ? Math.round(n / 30.4) + " ay" : n + " gün");
     const msg = el("div", { "aria-live": "polite" });
@@ -1033,8 +1033,8 @@
       del.disabled = true;
       try {
         const r = await api("POST", "/v1/me/chats/erase", {});
-        msg.replaceChildren(say(`Silindi: ${r.jobs} kapanmış işin ve serbest sohbetin kayıtları.` +
-          (r.open_left ? ` ${r.open_left} açık işin sohbeti duruyor; onları işin sayfasındaki “Bu sohbeti sil” ile silebilirsin.` : "")));
+        msg.replaceChildren(say("Sohbet geçmişin silindi." + (r.kept ? ` ${r.kept} işin ve kayıtları olduğu gibi duruyor.` : "") +
+          (r.open_left ? ` ${r.open_left} taslak da duruyor; istersen taslağı kendi sayfasındaki “Bu sohbeti sil” ile silebilirsin.` : "")));
         armed = false; del.textContent = "Tüm sohbet geçmişimi sil"; del.disabled = false;
       } catch (e) { del.disabled = false; msg.replaceChildren(say(e.message, "err")); }
     } });
@@ -1047,11 +1047,11 @@
       box.disabled = false;
     });
     return [
-      el("p", { class: "small", text: "Silince sohbet senin kayıtlarından tamamen kalkar. Kapanmış işlerin ve işe dönüşmeyen sohbetlerin burada; açık bir işin sohbetini o işin sayfasından silersin." }),
+      el("p", { class: "small", text: "Yalnız konuşmalar silinir. İşlerin, ilanların, tekliflerin, randevuların ve belgelerin sohbetten ayrıdır; sohbeti silsen de durur." }),
       el("div", { class: "rbtns-row" }, [del]),
       el("label", { class: "check small" }, [box, document.createTextNode(
         " Sildiğim sohbetlerin anonim kopyası sistemin öğrenmesi için kalabilir (ad, telefon, adres, kesin tarih çıkarılır; kimseyle eşleştirilemez, bu yüzden sonradan silinemez).")]),
-      el("p", { class: "muted small", text: `Kendiliğinden silinme: işe dönüşmeyen sohbet ${span(d.loose_days || 30)}, kapanmış işin sohbeti ${span(d.closed_days || 365)}, misafir verisi oturum bittikten ${span(d.guest_days || 7)} sonra.` }),
+      el("p", { class: "muted small", text: `Kendiliğinden silinme: işe dönüşmeyen sohbet ${span(d.loose_days || 30)}, kapanmış iş ${span(d.closed_days || 365)}, misafir verisi oturum bittikten ${span(d.guest_days || 7)} sonra.` }),
       msg,
     ];
   }
@@ -3871,8 +3871,9 @@
         el("h3", { class: "ji-h", text: "Bu iş" }),
         el("span", { class: "jc-status", text: "Sonuçlandı: " + d.result.label + " · " + longDate(d.result.at) }),
         el("p", { class: "muted small", text: "Sonuçlanan iş salt okunurdur; değiştirmek için yeni bir iş başlat." }),
-        eraseButton(d.intent_id),
-      ])].filter(Boolean));
+        d.work && d.talk_erased ? null : eraseButton(d),
+        d.work ? eraseRecordButton(d) : null,
+      ].filter(Boolean))].filter(Boolean));
       return;
     }
     $("board-info").replaceChildren(...[equationBox(d), el("div", { class: "jobinfo" }, [
@@ -3882,7 +3883,7 @@
       known.length ? el("ul", { class: "summary" }, known)
         : d.route === "offer_booking" ? null : el("p", { class: "muted", text: "Söylediklerin burada birikecek." }),
       closeButton(d.intent_id),
-      eraseButton(d.intent_id),
+      eraseButton(d),
     ].filter(Boolean))].filter(Boolean));   // null düğüm "null" yazısı olur
   }
 
@@ -3999,6 +4000,7 @@
         it.sub ? el("span", { class: "msg-sub", text: it.sub }) : null]));
     }
     flush();
+    if (d.talk_erased) out.unshift(traceLine(d.closed ? "Bu işin sohbetini sildin; işin kaydı duruyor" : "Bu işin sohbetini sildin; iş kaldığı yerden sürüyor"));
     if (!out.length && d.title) out.push(el("div", { class: "msg me", text: d.title }));
     const lastAi = [...list].reverse().find((x) => x.who === "ai");
     if (turn && turn.notice) out.push(el("div", { class: "msg ai", text: turn.notice }));
@@ -4035,21 +4037,40 @@
     return b;
   }
 
-  /* Bu sohbeti sil (034): iş açıksa önce "Vazgeçtim" ile kapanır, sonra sohbet silinir. İki dokunuş. */
-  function eraseButton(id) {
-    let armed = false;
-    const b = el("button", { type: "button", class: "link-btn close", text: "Bu sohbeti sil", onclick: async () => {
-      if (!armed) { armed = true; b.textContent = "İş kapanır ve sohbet silinir. Emin misin? Tekrar dokun"; return; }
-      b.disabled = true;
-      try {
-        await api("POST", `/v1/jobs/${encodeURIComponent(id)}/erase`, {});
-        go("/");
-      } catch (e) {
-        b.disabled = false;
-        $("now").prepend(say(e.message, "err"));
-      }
+  /* Bu sohbeti sil (085): işlem sohbetten bağımsızdır. Yalnız konuşma silinir; iş ve kayıtları durur, iş sürer.
+     Henüz iş doğmamış taslak yalnız sohbettir, o tamamen gider. Neyin silinip neyin kaldığı pencerede yazar. */
+  function eraseButton(d) {
+    return el("button", { type: "button", class: "link-btn close", text: "Bu sohbeti sil", onclick: () => {
+      const w = dialog("Bu sohbeti sil", d.work
+        ? "Yalnız konuşma silinir. İş durur: aşaması, seçtiğin bilgiler, ilanın, teklifler, randevular ve belgeler olduğu gibi kalır."
+        : "Bu sohbetten henüz bir iş doğmadı. Silersen taslak da listenden kalkar.");
+      confirmIn(w, "Sohbeti sil", async () => {
+        const r = await api("POST", `/v1/jobs/${encodeURIComponent(d.intent_id)}/erase`, {});
+        w.close(true);
+        loadRail();
+        if (r.kept) refresh(); else go("/");
+      });
     } });
-    return b;
+  }
+  /* Kapanmış işin kaydını silmek ayrı bir istektir; sohbet silmeyle karışmaz. */
+  function eraseRecordButton(d) {
+    return el("button", { type: "button", class: "link-btn close", text: "Bu işin kaydını sil", onclick: () => {
+      const w = dialog("Bu işin kaydını sil", "Sonuçlanan bu iş listenden kalkar; başlığı, bilgileri ve gelen teklifler silinir. " +
+        "Randevu, sipariş, belge ve ödeme kayıtların ayrıdır, durur. Geri alınmaz.");
+      confirmIn(w, "Kaydı sil", async () => {
+        await api("POST", `/v1/jobs/${encodeURIComponent(d.intent_id)}/erase-record`, {});
+        w.close(true);
+        loadRail();
+        go("/");
+      });
+    } });
+  }
+  function confirmIn(w, label, run) {
+    const b = el("button", { type: "button", class: "btn primary", text: label, onclick: async () => {
+      b.disabled = true;
+      try { await run(); } catch (e) { b.disabled = false; w.err(e.message); }
+    } });
+    w.body.append(b);
   }
 
   function trackPanel(d) {

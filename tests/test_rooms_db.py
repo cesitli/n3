@@ -172,8 +172,16 @@ async def test_room_steps_report_block_and_erase(client):
     async with _esnaf(client) as esnaf:
         assert (await esnaf.post(f"/q/{token}/messages", json={"text": "Selam"})).status_code == 409
 
-    # silme (034): is kapanir, sohbet silinir; ustanin baglantisi artik hicbir sey acmaz
-    assert (await cl.post(f"/v1/jobs/{intent_id}/erase")).status_code == 200
+    # sohbeti silmek (085) isi, odayi ve ustanin baglantisini bozmaz
+    r = await cl.post(f"/v1/jobs/{intent_id}/erase")
+    assert r.status_code == 200 and r.json()["kept"] is True
+    assert (await cl.get(f"/v1/jobs/{intent_id}")).json()["phase"] == "awaiting_quotes"
+    assert (await cl.get(f"/v1/jobs/{intent_id}/rooms/{room}")).json()["room"]["items"]
+
+    # kaydi silmek ayri istek: once is sonuclanir; sonra ustanin baglantisi hicbir sey acmaz
+    assert (await cl.post(f"/v1/jobs/{intent_id}/erase-record")).status_code == 409
+    assert (await cl.post(f"/v1/jobs/{intent_id}/close", json={})).status_code == 200
+    assert (await cl.post(f"/v1/jobs/{intent_id}/erase-record")).status_code == 200
     async with _esnaf(client) as esnaf:
         assert (await esnaf.get(f"/q/{token}")).status_code == 404
     with psycopg.connect(ADMIN) as c:

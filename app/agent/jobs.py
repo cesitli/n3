@@ -31,6 +31,10 @@ _ARCHIVED = """((i.phase = ANY(%(drafts)s) AND i.updated_at < now() - make_inter
       AND i.updated_at < now() - make_interval(mins => %(empty_m)s)))"""
 
 
+# Kapanis ani: sonuca yazilan tarih. updated_at sonradan degisebilir (or. sohbeti silinince, 085).
+_DONE_AT = "coalesce((i.result ->> 'at')::timestamptz, i.updated_at)"
+
+
 def card_is_stale(card: CardEnvelope, phase: str) -> bool:
     """Bekleyen kart yenilenmeli mi: suresi dolmus (cevap reddedilir) ya da model o an yokken
     gosterilmis yedek kart ("Ne yapmak istiyorsunuz?") ve model artik calisiyor."""
@@ -464,12 +468,12 @@ async def list_done(conn: AsyncConnection, owner_id: UUID, limit: int = 8, days:
     """Son sonuclanan isler (denklemin "= Sonuc" tarafi): baslik ve sonucun sozlukteki adi.
     Sonuc yalniz core.close_intent ile yazilir (030); sonucsuz kapananlar (eski yol) listede yoktur."""
     cur = await conn.execute(
-        """SELECT i.id, i.goal_summary, i.constraints, i.result, i.updated_at
+        f"""SELECT i.id, i.goal_summary, i.constraints, i.result, {_DONE_AT} AS done_at
              FROM core.intents i
             WHERE i.owner_id = %(me)s AND i.state = ANY(%(closed)s) AND i.result ? 'outcome'
-              AND NOT coalesce((i.constraints ->> 'erased')::boolean, false)   -- silinen sohbet listede yok
-              AND i.updated_at > now() - make_interval(days => %(days)s)
-            ORDER BY i.updated_at DESC
+              AND NOT coalesce((i.constraints ->> 'erased')::boolean, false)   -- kaydi silinen is listede yok
+              AND {_DONE_AT} > now() - make_interval(days => %(days)s)
+            ORDER BY done_at DESC
             LIMIT %(lim)s""",
         {"me": owner_id, "closed": list(CLOSED), "days": days, "lim": limit},
     )
@@ -478,7 +482,7 @@ async def list_done(conn: AsyncConnection, owner_id: UUID, limit: int = 8, days:
         res = r["result"] or {}
         out.append({"intent_id": str(r["id"]), "title": job_title(r["constraints"] or {}, r["goal_summary"]),
                     "outcome": res.get("outcome"), "label": res.get("label") or "Sonuçlandı",
-                    "matched": bool(res.get("matched")), "at": r["updated_at"].isoformat()})
+                    "matched": bool(res.get("matched")), "at": r["done_at"].isoformat()})
     return out
 
 
@@ -508,22 +512,29 @@ async def equation(conn: AsyncConnection, r: dict, route: str) -> dict:
             "outcomes": outs, **page}
 
 
+def _chat_state(cons: dict, work: bool) -> dict:
+    """Islem sohbetten bagimsiz (085). work: sohbet silinince is durur mu; talk_erased: sohbeti silinmis mi."""
+    return {"work": work, "talk_erased": bool(cons.get("talk_erased_at"))}
+
+
 async def closed_detail(conn: AsyncConnection, r: dict) -> dict:
     """Sonuclanmis is: salt okunur ozet (baslik, sonuc, denklem). Kart, plan ve yazma yoktur. Sonucsuz kapanan
-    (eski yol) ya da sohbeti silinen is bulunmaz sayilir."""
+    (eski yol) ya da kaydi silinen is bulunmaz sayilir."""
     cons, res = r["constraints"] or {}, r.get("result") or {}
     if "outcome" not in res or cons.get("erased"):
         raise FlowError("iş bulunamadı", 404)
     kind = cons.get("route") or r["kind"]
     route = "offer_booking" if r["kind"] == "offer_booking" else "unknown" if undecided(kind) else _route(kind)
     label = res.get("label") or "Sonuçlandı"
+    from app.privacy import has_work  # dongusel ice aktarmayi onler
+
     eq = await equation(conn, r, route)
     return {"intent_id": str(r["id"]), "title": job_title(cons, r["goal_summary"]), "closed": True,
             "phase": r["phase"], "route": route, "role": eq["role"], "role_key": r.get("role_name") or "personal",
             "updated_at": r["updated_at"].isoformat(), "plan": [], "card": None, "known": [],
             "result": {"outcome": res.get("outcome"), "label": label, "matched": bool(res.get("matched")),
-                       "at": r["updated_at"].isoformat()},
-            "equation": {**eq, "result": label}}
+                       "at": res.get("at") or r["updated_at"].isoformat()},
+            **_chat_state(cons, await has_work(conn, r["id"])), "equation": {**eq, "result": label}}
 
 
 async def count_archived(conn: AsyncConnection, owner_id: UUID) -> int:
@@ -644,8 +655,10 @@ async def job_detail(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, *, 
             card = env.model_dump(mode="json", by_alias=True)
 
     from app.agent.booking import suggests_offer
+    from app.privacy import has_work  # dongusel ice aktarmayi onler
 
     known = _known(cons) if r["kind"] != "offer_booking" else []
     return {**_summary_row(r), "route": route, "known": known, "plan": steps, "progress": _progress(steps),
             "card": card, "card_stale": stale, "suggest_offer_booking": suggests_offer(r),
+            **_chat_state(cons, await has_work(conn, intent_id)),
             "equation": await equation(conn, r, route)}
