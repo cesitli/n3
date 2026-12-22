@@ -283,7 +283,7 @@ def _business(x: dict, biz: dict, own: bool) -> Screen:
         {"type": "header", "id": "head", "text": x["title"],
          "subtitle": " · ".join(v for v in (biz.get("type_label"), f"{br['name']} şubesi" if br else None, where)
                                 if v) or None,
-         **({"meta": "✓ " + seal} if seal else {})},
+         **({"meta": "✓ " + seal} if seal else {}), **(biz.get("images") or {})},
         *([{"type": "rating", "id": "rating", "avg": rv["avg"], "count": rv["count"]}] if rv.get("count") else []),
         *([{"type": "text", "id": "intro", "text": biz["intro"]}] if biz.get("intro") else []),
         # Kampanya (063): isletmenin kendi indirimi; fiyatlar zaten kampanyali yazilir, liste fiyati yaninda

@@ -14,7 +14,7 @@ from fastapi import Path as PathParam
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
-from app import legal, seo
+from app import images, legal, seo
 from app.version import RUNNING_COMMIT
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -57,8 +57,8 @@ def _meta_tags(meta: dict) -> str:
             f'<meta property="og:title" content="{e(meta["title"])}">',
             f'<meta property="og:description" content="{e(meta["description"])}">',
             f'<meta name="description" content="{e(meta["description"])}">',
-            f'<meta property="og:image" content="{e(seo.base())}/static/paylasim.png">',
-            '<meta property="og:image:width" content="1200">', '<meta property="og:image:height" content="630">',
+            f'<meta property="og:image" content="{e(meta.get("image") or seo.base() + "/static/paylasim.png")}">',
+            *([] if meta.get("image") else ['<meta property="og:image:width" content="1200">', '<meta property="og:image:height" content="630">']),
             '<meta name="twitter:card" content="summary_large_image">']
     if meta.get("url"):
         tags.append(f'<meta property="og:url" content="{e(meta["url"])}">')
@@ -125,6 +125,7 @@ def render_ssr(screen: dict) -> str:
     for b in blocks:
         t = b.get("type")
         if t == "header":
+            out += [f'<img class="biz-{k}" src="{images.path(_e(b[k]))}" alt="">' for k in ("cover", "logo") if b.get(k)]
             out.append(f"<h1>{_e(b['text'])}</h1>")
             if b.get("subtitle"):
                 out.append(f"<p class=\"muted\">{_e(b['subtitle'])}</p>")

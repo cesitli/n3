@@ -624,6 +624,7 @@ sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/082_page_fees.sql  # s
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/083_item_units.sql  # fiyat birimi kalemden gelir, işletme kendi birimini yazar (081'i de çalıştırır)
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/084_page_renewal.sql  # yayın süresi biten sayfa ve yenileme (076'yı da çalıştırır)
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/085_chat_independent.sql  # sohbet silmek işi silmez
+sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/086_page_images.sql  # sayfa görselleri: logo, kapak, kalem görseli
 sudo -u postgres psql -p 5436 -d n3_test -f db/migrations/087_admin_names.sql  # yönetim ekranında ad Bilgilerim'den gelir (069'dan sonra)
 sudo -u postgres psql -p 5436 -d n3_test -f db/tests/087_admin_names_test.sql   # (ROLLBACK, veri bırakmaz)
 N3_TEST_ADMIN_URL='postgresql://postgres@/n3_test?host=/var/run/postgresql&port=5436' pytest tests

@@ -12,6 +12,7 @@ import json
 import re
 from uuid import UUID
 
+from app import images
 from app.config import get_settings
 from app.places.tr import fold
 
@@ -149,6 +150,7 @@ def json_ld(x: dict) -> str:
     """LocalBusiness (alt tipi turden). Telefon ve acik adres yalniz sahibi sayfasinda actiysa; e-posta ve kisi adi yok."""
     biz = x.get("business") or {}
     ct = biz.get("contact") or {}
+    pics = biz.get("images") or {}
     sc = x.get("schema") or {}
     p = biz.get("place") or {}
     d: dict = {
@@ -158,6 +160,7 @@ def json_ld(x: dict) -> str:
                     **({"addressLocality": p["district"]} if p.get("district") else {}),
                     **({"streetAddress": ct["address"]} if ct.get("address") else {})},
         **({"telephone": ct["phone"]} if ct.get("phone") else {}),
+        **({k: base() + images.path(pics[v]) for k, v in (("image", "cover"), ("logo", "logo")) if pics.get(v)}),
     }
     if p.get("district") or p.get("city"):
         d["areaServed"] = {"@type": "AdministrativeArea", "name": ", ".join(v for v in (p.get("district"), p.get("city")) if v)}
