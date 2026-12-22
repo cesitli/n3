@@ -137,6 +137,12 @@ def render_ssr(screen: dict) -> str:
                 out.append(f"<p class=\"muted\">{_e(b['subtitle'])}</p>")
             if b.get("meta"):
                 out.append(f"<p class=\"muted\">{_e(b['meta'])}</p>")
+        elif t == "product":
+            out.append(f"<p class=\"muted\">{_e(b['tag'])}</p><h1>{_e(b['text'])}</h1><p>{_e(b.get('price') or 'Fiyat yazılmamış')}</p>")
+            if b.get("options"):
+                out.append("<dl>" + "".join(f"<dt>{_e(o['label'])}</dt><dd>{_e(', '.join(o['values']))}</dd>" for o in b["options"]) + "</dl>")
+            if b.get("meta"):
+                out.append(f"<p class=\"muted\">{_e(b['meta'])}</p>")
         elif t == "photos":
             out += [f'<img class="ilan-foto" src="{images.path(_e(i))}" alt="{_e(b["alt"])}">' for i in b["items"]]
         elif t == "rating":

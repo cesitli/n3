@@ -119,6 +119,9 @@ class Type:
     # ile islemin kalibi her turde dogru cumle kurmaz ("Konaklama satmak"); alim, satim ve kiralama ornegi ve giris
     # sayfasi dugmesi yalniz burada cumlesi olan islem icin cikar.
     say: dict[str, str] = field(default_factory=dict, hash=False)
+    # Ilanin yuzu (097), ustlerden miras (listing_for): face (kaydin duzeni: "product"), name (adin basina gelen alanlar),
+    # fields (yalniz ilanda sorulan ek alanlar; isletme sayfasindaki kaleme girmez), nouns (genel ad yerine sorulan urun adlari), options (alicinin sececegi alanlar), condition (durum alani + schema.org)
+    listing: dict = field(default_factory=dict, hash=False)
 
     @property
     def services(self) -> tuple[tuple[str, int], ...]:
@@ -295,7 +298,27 @@ def make_type(key: str, a: dict) -> Type:
         schema_org=_schema_org(a.get("schema_org")),
         search=a["search"] if a.get("search") in SEARCH_POLICIES else None,
         say={str(k): str(v).strip()[:80] for k, v in (a.get("say") or {}).items()
-             if isinstance(v, str) and v.strip()} if isinstance(a.get("say"), dict) else {})
+             if isinstance(v, str) and v.strip()} if isinstance(a.get("say"), dict) else {},
+        listing=_listing_face(a.get("listing")))
+
+
+FACES = ("product",)
+
+
+def _listing_face(v) -> dict:
+    """Ilan yuzu tanimi; bozuk parca yok sayilir (ilan bugunku genel duzeninde gorunur)."""
+    if not isinstance(v, dict):
+        return {}
+    out: dict = {k: _strs(v[k])[:10] for k in ("name", "options", "nouns") if isinstance(v.get(k), list)}
+    if v.get("face") in FACES:
+        out["face"] = v["face"]
+    if f := fields_of(v.get("fields")):
+        out["fields"] = f
+    c = v.get("condition")
+    if isinstance(c, dict) and isinstance(c.get("field"), str) and isinstance(c.get("schema"), dict):
+        out["condition"] = {"field": c["field"], "schema": {fold(str(k)): str(x) for k, x in c["schema"].items()
+                                                              if SCHEMA_ORG_RE.match(str(x))}}
+    return out
 
 
 def _schema_org(v) -> str | None:
@@ -413,6 +436,25 @@ def fields_for(key: str | None) -> list[FieldDef]:
         t = get(k)
         for f in t.fields if t else ():
             out[f.id] = f
+    return list(out.values())[:MAX_ALL_FIELDS]
+
+
+def listing_for(key: str | None) -> dict:
+    """Turun ilan yuzu, ustlerden miras: cocugun yazdigi parca ustunkini ezer. face_label: yuzu tanimlayan turun adi."""
+    out: dict = {}
+    for k in reversed(path(key)):
+        if t := get(k):
+            out |= t.listing
+            if t.listing.get("face"):
+                out["face_label"] = t.label
+    return out
+
+
+def listing_fields(key: str | None) -> list[FieldDef]:
+    """Ilanda sorulan alanlar: turun kalem alanlari, sonra yalniz ilana ait olanlar (or. teslimat)."""
+    out = {f.id: f for f in fields_for(key)}
+    for f in listing_for(key).get("fields", ()):
+        out.setdefault(f.id, f)
     return list(out.values())[:MAX_ALL_FIELDS]
 
 

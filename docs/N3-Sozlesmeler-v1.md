@@ -75,6 +75,8 @@ Ortak alanlar: `id` (kartta benzersiz), `type`, `label` (<= 80), `required` (boo
 
 İlan metni (Anayasa 13.15): `POST /v1/jobs/{id}/text` `{op, text, field, value}`; op: `suggest` (öneri; aynı bilgilerle model ikinci kez çağrılmaz), `again` (onaylı metni yeniden yaz; yenisi onaylanana kadar eskisi yayında kalır), `use` (ekranda görülen metin aynen geri gönderilir, uyuşmazsa 409), `write`, `off`, `on`, `answer` (eksik bilgi; `value` yoksa geçildi). Yanıt ve `GET /v1/jobs/{id}/match` › `visibility.text`: `{state: none|draft|on|off, text, lines, by, want, gaps, note, redo}`; `want` doğruysa tarayıcı `suggest` ister, `gaps` kart bileşenidir (`single_select`, `multi_select`, `number`). Sayfa tanıtımı: `POST /v1/jobs/{id}/booking/intro` `{setup}` → `{text, lines}`, hiçbir şey yazmaz.
 
+Ürün ilanı (Anayasa 13.16): türün `listing` kaydı `{face, name[], nouns[], options[], fields[], condition{field, schema}}` (097, üstten miras). `preview.product` ve yayındaki kaydın `product` alanı: `{tag, act, price{value, amount?}, options[{id, label, values[]}], facts[], condition?}`; `visibility.product` yalnız sahibine: `{nouns[], price{label, amount}}`. `POST /v1/jobs/{id}/product` `{noun | own, price}` adı ya da fiyatı değiştirir, yayındaki ilan da güncellenir; yanıt `{preview, product, text}`. Ekran bloğu `product` `{text, tag, price, amount, options[], pick, button, meta}`, bu düzende `header` yerine gelir.
+
 Salt gösterim için `info` (kısa metin, düğmesiz) kullanılabilir; cevap almaz.
 
 Kural: Katalog dışı bileşen, HTML, betik, bağlantı veya görsel URL'si içeren kart reddedilir.

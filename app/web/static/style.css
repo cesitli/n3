@@ -1584,3 +1584,32 @@ body.pencere #home:not(.talking) { min-height: calc(100dvh - 40px); }
 .anl .actions { margin: 0; gap: 0 16px; align-items: center; }
 .anl .link-btn { text-decoration: underline; font-size: 14px; }
 .anl textarea { width: 100%; }
+
+/* Ürün ilanı (13.16): ad, fiyat, seçenekler. Aynı parçalar yayın önizlemesinde ve herkesin gördüğü ilanda. */
+.sugg.preview.pr { display: flex; flex-direction: column; gap: 14px; padding: 14px; }
+.sugg.preview.pr .anl { margin: 0; }
+.pr-head { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.pr-head .tag { margin: 0; }
+.pr-name, .pr-price { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; width: 100%; }
+.pr-head h4, .pr-live h1 { margin: 0; font-size: 22px; line-height: 1.25; font-weight: 650; overflow-wrap: anywhere; }
+.pr-live h1 { font-size: 26px; }
+.pr-money { font-size: 24px; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.pr-none { font-size: 16px; font-weight: 500; color: var(--muted); }
+.pr-head .link-btn { text-decoration: underline; font-size: 14px; }
+.pr-live { gap: 10px; }
+.pr-live .pr-opts { margin: 6px 0; }
+.pr-live .btn.primary { width: 100%; }
+@media (min-width: 900px) {   /* geniş ekranda resim solda, ad, fiyat ve seçenekler sağda */
+  .jobcard:has(> .fotolar):has(> .pr-live) { display: grid; grid-template-columns: 1fr 1fr; gap: 18px 24px; align-items: start; }
+  .jobcard:has(> .fotolar):has(> .pr-live) > :not(.fotolar, .pr-live) { grid-column: 1 / -1; }
+  .jobcard:has(> .pr-live) > .fotolar .foto img { aspect-ratio: 1; }
+}
+.pr-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: 100%; }
+.pr-form input { flex: 1 1 160px; min-width: 0; max-width: 340px; }
+.pr-price .pr-form input { flex: 0 1 140px; }
+.pr-ask { display: flex; flex-direction: column; gap: 8px; margin: 4px 0; }
+.pr-opts { display: flex; flex-direction: column; gap: 12px; width: 100%; }
+.pr-opt { display: flex; flex-direction: column; gap: 6px; }
+.pr-k { font-size: 13px; color: var(--muted); }
+.pr-vals { display: flex; flex-wrap: wrap; gap: 6px; }
+.pr-val { border: 1px solid var(--line2); border-radius: 10px; padding: 5px 12px; font-size: 14px; background: var(--card); }

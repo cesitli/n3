@@ -4,7 +4,7 @@ Model soruyu onerir, cekirdek bicimini belirler:
 - Konum: yaricap sorulmaz (kaydin yeri bellidir). Cevredeki kolayliklar turun alanidir (or. gayrimenkul).
 - Tutar: islemin tutar sorusu (actions.money_question) tek sayi girisidir; "Fiyatı sonra konuşalım" kacisi
   sozlukten gelir. Modelin aralik (kaydirici) onerisi buna cevrilir. Tutari yalniz kullanici yazar.
-- Turun alani (catalog.fields_for) ayni secenek ve birimle sorulur; modelin kendi secenekleri yerine katalogdaki.
+- Turun alani (catalog.listing_fields) ayni secenek ve birimle sorulur; modelin kendi secenekleri yerine katalogdaki.
 Modelin sormadigi alanlar ozetten once tek cekirdek kartinda sorulur (details_draft); hepsi istege baglidir.
 
 Burada hicbir sektor, tur ya da islem adi yazmaz.
@@ -16,7 +16,7 @@ from typing import Any
 
 from app import actions
 from app.cards.schema import MAX_QUESTIONS, ModelCardDraft, MultiSelect, Number, SingleSelect, Text
-from app.catalog import MONEY_UNITS, FieldDef, Type, fields_for, kind_for
+from app.catalog import MONEY_UNITS, FieldDef, Type, kind_for, listing_fields
 from app.places.tr import fold
 
 MONEY_MAX = 100_000_000_000
@@ -107,7 +107,7 @@ def fit(draft: ModelCardDraft, kind: str | None, type_key: str | None) -> ModelC
     """Modelin karti -> ayni sorular, bicimi veriden."""
     if not applies(kind):
         return draft
-    q, fields = actions.money_question(kind), {f.id: f for f in fields_for(type_key)}
+    q, fields = actions.money_question(kind), {f.id: f for f in listing_fields(type_key)}
     comps, prefill, texts = [], {}, 0
     for c in draft.components:
         new = c
@@ -142,7 +142,7 @@ def _asked(f_id: str, label: str, answers: list[dict]) -> bool:
 
 
 def open_fields(type_key: str | None, answers: list[dict]) -> list[FieldDef]:
-    return [f for f in fields_for(type_key) if not _asked(f.id, f.label, answers)]
+    return [f for f in listing_fields(type_key) if not _asked(f.id, f.label, answers)]
 
 
 def model_fields(type_key: str | None, answers: list[dict]) -> list[dict]:

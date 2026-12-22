@@ -55,6 +55,26 @@ class Photos(_B):
     alt: Short
 
 
+class Choice(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: Annotated[str, Field(pattern=r"^[a-z0-9_]{1,40}$")]
+    label: Short
+    values: Annotated[list[Short], Field(min_length=1, max_length=12)]
+
+
+class Product(_B):
+    """Urun ilaninin basi (13.16): ad, fiyat, alicinin sececegi secenekler. Secim, birakilan nota yazilir."""
+    type: Literal["product"]
+    text: Short
+    tag: Short
+    price: Short | None = None       # sahibinin yazdigi tutar ya da "Fiyatı sonra konuşalım"; yoksa cizici soyler
+    amount: bool = False             # price bir tutar mi (buyuk yazilir)
+    options: Annotated[list[Choice], Field(max_length=6)] = []
+    pick: bool = True                # kaydin sahibi secim yapmaz
+    button: Short | None = None      # "İlgileniyor musun?" kutusunu acar
+    meta: Short | None = None
+
+
 class Rating(_B):
     """Dogrulanmis yorumlarin ozeti (yildiz)."""
     type: Literal["rating"]
@@ -226,9 +246,9 @@ class Data(_B):
     data: Any = None
 
 
-Block = Annotated[Header | Photos | Rating | Text | Facts | ContactInfo | Calls | Offerings | Notice | Links | Action | Booking | Rental | Order | Message | Ask | Reviews
+Block = Annotated[Header | Photos | Product | Rating | Text | Facts | ContactInfo | Calls | Offerings | Notice | Links | Action | Booking | Rental | Order | Message | Ask | Reviews
               | BookingRequests | OrderRequests | OwnerReviews | Plan | Alert | Data, Field(discriminator="type")]
-BLOCK_TYPES = ("header", "photos", "rating", "text", "facts", "contact", "calls", "offerings", "notice", "links", "action", "booking", "rental",
+BLOCK_TYPES = ("header", "photos", "product", "rating", "text", "facts", "contact", "calls", "offerings", "notice", "links", "action", "booking", "rental",
                "order", "message", "ask", "reviews", "booking_requests", "order_requests", "owner_reviews", "plan", "alert", "roles", "guest_save", "account", "profile", "jobs_summary", "my_bookings", "my_orders",
                "memories", "usage", "privacy")
 

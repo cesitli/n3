@@ -125,7 +125,11 @@ def listing_title(kind: str, m: dict, fallback: str) -> str:
 
 
 def _title(r: dict) -> str:
+    from app.agent import listing_face
+
     c = r["constraints"] or {}
+    if p := listing_face.name(r):      # urun ilani: "Kadın tişört" (13.16)
+        return redact(p)[:120]
     return redact(listing_title(r["kind"], c.get("matrix") or {}, _first(r)))[:120]
 
 
@@ -133,7 +137,7 @@ def preview(r: dict) -> dict:
     """Gorunur yapilirsa tam olarak ne gorunecek (onaydan once kullaniciya gosterilir)."""
     c = r["constraints"] or {}
     m = c.get("matrix") or {}
-    from app.agent import listing_text
+    from app.agent import listing_face, listing_text
     from app.agent.jobs import nice_value
 
     money = (actions.money_question(r["kind"]) or {}).get("id")   # tutar en basta: alan siniri onu kesmesin
@@ -147,6 +151,7 @@ def preview(r: dict) -> dict:
         "topic": _topic_of(r),
         **{k: str(m[k])[:80] for k in ("object", "action", "need") if m.get(k)},
         "fields": fields,
+        **({"product": p} if (p := listing_face.product(r, fields)) else {}),   # urun ilaninin yuzu (13.16)
         **({"text": t} if (t := listing_text.current(r)) else {}),   # yalniz sahibinin onayladigi metin
         **({"photos": r["photos"]} if r.get("photos") else {}),   # ilki kapak (093)
     }
@@ -465,6 +470,7 @@ async def listing_face(conn: AsyncConnection, n: dict, viewer: UUID | None = Non
         "side": a.get("side"), "kind": a.get("kind"),
         "fields": (a.get("fields") or [])[:MAX_FIELDS],
         **({"photos": a["photos"]} if a.get("photos") else {}), **({"text": a["text"]} if a.get("text") else {}),
+        **({"product": a["product"]} if isinstance(a.get("product"), dict) else {}),
         "until": a.get("expires_at"), "url": seo.url_for(n["id"], n["name"], a),
         **({"area": a["area"]} if a.get("area") else {}), **({"type": a["type"]} if a.get("type") else {}),
         "indexable": seo.indexable(a),
@@ -534,7 +540,7 @@ async def listing_face(conn: AsyncConnection, n: dict, viewer: UUID | None = Non
 async def match_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict:
     r = await _intent(conn, owner_id, intent_id)
     listing = await _listing(conn, owner_id, r)
-    from app.agent import listing_text
+    from app.agent import listing_face, listing_text
 
     return {
         "visibility": {
@@ -548,6 +554,7 @@ async def match_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> 
             "role_label": display(r["role_name"] or "personal", r["role_label"]),
             "preview": preview(r),
             "text": None if _blocked(r) else await listing_text.view(conn, r),
+            "product": None if _blocked(r) else listing_face.owner_view(r),
             # Yayindan onceki ucret adimi (yoksa None): free | paid | due
             "fee": None if listing else await fees.view(conn, r["kind"], intent_id, r["constraints"], VISIBLE_DAYS),
         },

@@ -3881,6 +3881,19 @@
       el("div", { class: "jc-head" }, [el("h1", { class: "jc-title", text: b.text }),
         b.subtitle ? el("span", { class: "jc-status", text: b.subtitle }) : null].filter(Boolean)),
       b.meta ? el("span", { class: b.meta.startsWith("✓ ") ? "tag shared seal" : "muted small", text: b.meta }) : null].filter(Boolean))),
+    product: (b) => {
+      const pick = b.pick && b.options.length ? (note) => { const m = document.querySelector('[data-block="message"]'); if (m && m.choose) m.choose(note); } : null;
+      return el("div", { class: "pr-head pr-live" }, [el("span", { class: "tag", text: b.tag }), el("h1", { text: b.text }),
+        el("b", { class: b.amount ? "pr-money" : "pr-none", text: b.price || "Fiyat yazılmamış" }),
+        b.options.length ? productOptions(b.options, pick) : null,
+        b.button ? el("button", { type: "button", class: "btn primary", text: b.button, onclick: () => {
+          const m = document.querySelector('[data-block="message"]');
+          if (!m) return;
+          if (!m.querySelector(".iform")) m.querySelector("button").click();
+          m.scrollIntoView({ behavior: "smooth", block: "center" });
+        } }) : null,
+        b.meta ? el("span", { class: "muted small", text: b.meta }) : null].filter(Boolean));
+    },
     photos: (b) => {
       const link = el("a", { class: "foto", target: "_blank", rel: "noopener" }, [el("img", { alt: b.alt })]);
       const strip = b.items.length > 1 ? el("div", { class: "foto-serit" }, b.items.map((id, n) => el("button", { type: "button",
@@ -3929,6 +3942,14 @@
         const note = q.querySelector("[aria-label=Not]");
         if (name && note && (!note.value || note.dataset.auto === note.value)) note.value = note.dataset.auto = `${name} hakkında bilgi almak istiyorum.`;
       };
+      // Ürün ilanında seçilen beden, renk: form açılmaz, açılınca nota yazılı gelir
+      let want = "";
+      const fill = () => {
+        const note = q.querySelector("[aria-label=Not]");
+        if (note && (!note.value || note.dataset.auto === note.value)) note.value = note.dataset.auto = want;
+      };
+      q.choose = (t) => { want = t; fill(); };
+      open.addEventListener("click", fill);
       q.append(open);
       return q;
     },
@@ -4240,7 +4261,7 @@
       if (busy) box.querySelector(".anl-say").textContent = busy;
       try {
         t = await send(body);
-        if (t.fields) onFields(t.fields);
+        if (t.preview) onFields(t.preview);
         paint();
       } catch (e) {
         if (body.op === "suggest") t.want = false;   // öneri isteğe bağlı: alınamazsa yayın adımı aynen sürer
@@ -4316,10 +4337,68 @@
     return box;
   }
 
+  /* Ürün ilanının başı: ad, fiyat, seçenekler (beden, renk). Alıcı seçer, seçimi bıraktığı nota yazılır; sahibi
+     adı ve fiyatı burada düzeltir (edit). Hangi alanın ne olduğu türün kaydından gelir. */
+  function productOptions(options, onPick) {
+    const chosen = new Map();
+    return el("div", { class: "pr-opts" }, options.map((o) => {
+      const vals = o.values.map((t) => (onPick ? el("button", { type: "button", class: "chip", text: t, "aria-pressed": "false", onclick: (e) => {
+        const on = chosen.get(o.label) !== t;
+        if (on) chosen.set(o.label, t); else chosen.delete(o.label);
+        for (const b of vals) b.setAttribute("aria-pressed", String(on && b === e.currentTarget));
+        for (const b of vals) b.classList.toggle("on", on && b === e.currentTarget);
+        onPick([...chosen].map(([k, x]) => `${k}: ${x}`).join(", "));
+      } }) : el("span", { class: "pr-val", text: t })));
+      return el("div", { class: "pr-opt", role: "group", "aria-label": o.label }, [el("span", { class: "pr-k", text: o.label }), el("div", { class: "pr-vals" }, vals)]);
+    }));
+  }
+  function productHead(pv, own, edit) {
+    const p = pv.product, price = p.price || {};
+    const link = (text, fn, label) => el("button", { type: "button", class: "link-btn small", text, "aria-label": label, onclick: fn });
+    const nameRow = el("div", { class: "pr-name" }), priceRow = el("div", { class: "pr-price" });
+    const form = (row, input, unit, read, back) => {
+      const msg = el("div", { "aria-live": "polite" });
+      const go = el("button", { type: "button", class: "btn", text: "Kaydet", onclick: async () => {
+        const body = read(input.value.trim());
+        if (!body) return input.focus();
+        go.disabled = true; msg.replaceChildren();
+        try { await edit(body); } catch (e) { go.disabled = false; msg.replaceChildren(say(e.message, "err")); }
+      } });
+      input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); go.click(); } });
+      row.replaceChildren(el("div", { class: "pr-form" }, [input, unit ? el("span", { class: "unit", text: unit }) : null, go,
+        back ? link("Vazgeç", back) : null].filter(Boolean)), msg);
+    };
+    const editName = () => {
+      const i = el("input", { type: "text", maxlength: 80, "aria-label": "Ürünün adı", placeholder: "Ürünün adı" });
+      i.value = pv.title;
+      form(nameRow, i, null, (t) => (t ? { own: t } : null), showName);
+      i.focus(); i.select();
+    };
+    const editPrice = (focus) => {
+      const i = el("input", { type: "text", inputmode: "decimal", maxlength: 14, "aria-label": own.price.label });
+      if (price.amount) i.value = String(price.amount).replace(".", ",");
+      form(priceRow, i, "TL", (t) => { const n = Number(t.replace(/\./g, "").replace(",", ".")); return n > 0 && Number.isFinite(n) ? { price: n } : null; }, showPrice);
+      if (focus) i.focus();
+    };
+    const showName = () => nameRow.replaceChildren(...[el("h4", { text: pv.title }), own ? link("Adı değiştir", editName) : null].filter(Boolean));
+    const showPrice = () => priceRow.replaceChildren(...[
+      el("b", { class: price.amount ? "pr-money" : "pr-none", text: price.value || "Fiyat yazılmamış" }),
+      own && own.price ? link(price.amount ? "Değiştir" : "Fiyat yaz", () => editPrice(true), price.amount ? "Fiyatı değiştir" : "Fiyat yaz") : null].filter(Boolean));
+    showName(); showPrice();
+    const nouns = own && (own.nouns || []).length ? el("div", { class: "pr-ask" }, [el("b", { text: "Ürün ne?" }),
+      el("div", { class: "pr-vals" }, [...own.nouns.map((n) => el("button", { type: "button", class: "chip", text: n, onclick: async (e) => {
+        const b = e.currentTarget; b.disabled = true;
+        try { await edit({ noun: n }); } catch (x) { b.disabled = false; nameRow.append(say(x.message, "err")); }
+      } })), el("button", { type: "button", class: "chip esc", text: "Kendim yazayım", onclick: editName })])]) : null;
+    return el("div", { class: "pr-head" }, [el("span", { class: "tag", text: p.tag }), nameRow, nouns, priceRow].filter(Boolean));
+  }
+
   function visibilityBox(v, d) {
     const supply = (v.preview || {}).side === "supply";
     // Yayındaysa "yayınla" çağrısı gösterilmez; başlık durumu söyler.
-    const title = v.on ? (supply ? "İlanın yayında" : "Talebin yayında") : (supply ? "İlan olarak yayınla" : "Talebini yayınla");
+    const prod = (v.preview || {}).product;
+    const title = prod ? prod.tag + (v.on ? " ilanın yayında" : " ilanın")
+      : v.on ? (supply ? "İlanın yayında" : "Talebin yayında") : (supply ? "İlan olarak yayınla" : "Talebini yayınla");
     const box = el("div", { class: "card group" }, [el("h3", { text: title })]);
     if (v.blocked) {
       box.append(el("p", { class: "muted small", text: v.blocked }));
@@ -4329,13 +4408,32 @@
     const pv = v.preview || {};
     let fields = fieldList(pv.fields);
     // Resimler ilandaki yerinde, en üstte durur: metnin ve bilgilerin altında kalınca görülmüyordu
-    const shown = el("div", { class: "sugg preview" }, [
-      photoField(d.intent_id, pv.photos, (l) => { pv.photos = l; }),
+    const photosNode = photoField(d.intent_id, pv.photos, (l) => { pv.photos = l; });
+    const productShown = () => {
+      const box = el("div", { class: "sugg preview pr" });
+      let head, opts, facts, text;
+      const parts = (p, own) => {
+        head = productHead(p, own, async (body) => {
+          const r = await api("POST", `/v1/jobs/${encodeURIComponent(d.intent_id)}/product`, body);
+          Object.assign(pv, r.preview); v.product = r.product; v.text = r.text;
+          text = textBox(); parts(pv, v.product); lay();
+        });
+        opts = (p.product.options || []).length ? productOptions(p.product.options) : null;
+        facts = fieldList(p.product.facts);
+      };
+      const textBox = () => (v.text ? listingText(v.text, d.intent_id, "İlan", (p) => { Object.assign(pv, p); parts(pv, v.product); lay(); }) : null);
+      const lay = () => box.replaceChildren(...[photosNode, head, opts, text, facts,
+        el("span", { class: "muted small", text: "Satıcı: " + pv.role_label + " (adın görünmez)" })].filter(Boolean));
+      text = textBox(); parts(pv, v.product); lay();
+      return box;
+    };
+    const shown = prod ? productShown() : el("div", { class: "sugg preview" }, [
+      photosNode,
       el("span", { class: "rhead" }, [el("b", { text: pv.title }),
         el("span", { class: "tag", text: pv.side === "supply" ? "Sunuyor" : "Arıyor" })]),
       el("span", { class: "muted small", text: pv.role_label }),
       v.text ? listingText(v.text, d.intent_id, supply ? "İlan" : "Talep", (l) => {
-        const now = fieldList(l);
+        const now = fieldList(l.fields);
         if (fields && now) fields.replaceWith(now);
         fields = now;
       }) : null,
@@ -6400,10 +6498,11 @@
       : !f || f.state !== "due" ? "Şu an ücret gerekmiyor. İşine dönüp devam edebilirsin."
       : f.enough ? "Kredin bu ücrete yetiyor. İşine dönüp kredinle ödeyebilirsin." : !f.topup_open ? "Ödeme şu an kapalı." : null;
     if (plain) { $("panel").replaceChildren(head(f ? f.short : "Ücret"), el("div", { class: "card" }, [say(plain, "sys"), home("İşime dön")])); return; }
-    const shown = el("div", { class: "sugg preview" }, [(pv.photos || []).length ? el("img", { class: "sugg-foto", src: picUrl(pv.photos[0]), alt: "" }) : null,
-      el("span", { class: "rhead" }, [el("b", { text: pv.title })]),
-      el("span", { class: "muted small", text: pv.role_label }), pv.text ? el("p", { class: "small", text: pv.text }) : null,
-      fieldList(pv.fields)].filter(Boolean));
+    const shown = el("div", { class: "sugg preview" + (pv.product ? " pr" : "") }, [(pv.photos || []).length ? el("img", { class: "sugg-foto", src: picUrl(pv.photos[0]), alt: "" }) : null,
+      ...(pv.product ? [productHead(pv), (pv.product.options || []).length ? productOptions(pv.product.options) : null]
+        : [el("span", { class: "rhead" }, [el("b", { text: pv.title })]), el("span", { class: "muted small", text: pv.role_label })]),
+      pv.text ? el("p", { class: "small", text: pv.text }) : null,
+      fieldList(pv.product ? pv.product.facts : pv.fields)].filter(Boolean));
     const ok = v.terms_needed ? el("input", { type: "checkbox" }) : null;
     $("panel").replaceChildren(head(f.label), payDetails({
       title: f.short, lead: `Yalnız bu ücreti ödersin: ${f.amount}, KDV dahil. Ödeme gelince ${f.words.then}. Ücret ${f.days} günü kapsar.`,
