@@ -1,6 +1,7 @@
 """Sayfa kurulumu: isletme turu addan ve tanitimdan bulunur (sabit liste yok), hizmet adi urun turune baglanmaz,
 "sayfa kurmak istiyorum" tur ya da belge sayilmaz. Veritabani gerekmez."""
 import json
+import re
 
 import httpx
 import pytest
@@ -113,12 +114,16 @@ async def test_unknown_page_and_icons():
         assert r.status_code == 404 and r.headers["content-type"].startswith("text/html") and "Not Found" not in r.text
         assert "content-security-policy" in r.headers
         assert (await c.get("/v1/yok", headers={"accept": "text/html"})).json()["detail"] == "Not Found"
-        for p in ("/favicon.ico", "/static/simge.svg", "/static/simge-180.png", "/static/paylasim.png"):
+        for p in ("/favicon.ico", "/static/simge.svg", "/static/simge-180.png", "/static/paylasim.png",
+                  "/static/logo.svg", "/static/logo-kisa.svg"):
             assert (await c.get(p)).status_code == 200, p
         for p in ("/docs", "/redoc", "/openapi.json"):   # API belgesi herkese acik degil
             assert (await c.get(p)).status_code == 404, p
         home = (await c.get("/", headers={"accept": "text/html"})).text
         assert 'property="og:image"' in home and 'rel="icon"' in home
+        # logo surumlu adresle gelir: degisince tarayici eskisini gostermez
+        assert re.search(r'src="/static/logo\.svg\?v=[^"]+" alt="Çeşitli İlanlar"', home)
+        assert re.search(r'srcset="/static/logo-kisa\.svg\?v=', home)
 
 
 @pytest.mark.parametrize("name,service", [

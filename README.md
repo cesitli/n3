@@ -100,7 +100,7 @@ Durum: şema PG18.7 + pgvector üzerinde 8/8 duman testi geçti. Dilim 1 API isk
 | `app/agent` | Sohbet: her turda model kısa bir yanıt ve 1-2 soruluk küçük kart önerir (en çok 4 tur), sonra çekirdek özet/onay → rehberden kişi seçimi → magic link + wa.me → teklif → karşılaştırma. Niyet türüne göre yol (`journeys.py`; yollar işlem sözlüğünde, `app/actions.py`; metinler katalogda): hizmet, satış, alım, kiralama, randevu. Selam, sohbet ve vazgeçme cümlelerini model kurar, talep açılmaz; sabit metin yalnız model yanıt veremezse (Sözleşmeler 1.8). |
 | `app/api` | HTTP uçları. |
 | `app/places` | Yerel işletme rehberi (açık veri: Overture Maps Places). İş türü seçimi (`trades.py`; türlerin kendisi katalogda), metinden il/ilçe, ilçede az sonuç varsa il geneline genişleyen arama, aktarım betiği (`etl.py`). |
-| `app/web` | Vekil arayüzü (`/`): "Ne halletmemi istersin?" → tek cümle (yazı veya ses) → iş kartı + plan + takip ve esnafın teklif sayfası (`/q/{token}` tarayıcıda). Düz HTML/CSS/JS, derleme adımı yok. |
+| `app/web` | Vekil arayüzü (`/`): "Ne halletmemi istersin?" → tek cümle (yazı veya ses) → iş kartı + plan + takip ve esnafın teklif sayfası (`/q/{token}` tarayıcıda). Düz HTML/CSS/JS, derleme adımı yok. Logo `static/logo.svg` (telefonda `logo-kisa.svg`), sekme ve telefon simgesi `simge.svg`, `simge-180.png`, `favicon.ico`; yazma kutusundaki adam `index.html` içinde, hali `data-mood` ile (`chat.js` `mood`). |
 
 ## Uçlar (Dilim 1)
 

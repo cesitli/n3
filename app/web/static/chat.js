@@ -1567,6 +1567,14 @@
     ]);
   }
 
+  /* Yazma kutusundaki adam (logo): "dusun" yanıt beklerken, "mutlu" iş doğunca kısa süre; boşta kendi hali */
+  let moodTimer = 0;
+  function mood(m, ms) {
+    clearTimeout(moodTimer);
+    if (m) $("ask-form").dataset.mood = m; else delete $("ask-form").dataset.mood;
+    if (ms) moodTimer = setTimeout(mood, ms);
+  }
+
   async function ask(opts = {}) {
     const text = (opts.text || $("ask-input").value).trim();
     if (!text) return;
@@ -1579,11 +1587,13 @@
     const wait = working("Anlamaya çalışıyorum…");
     if (talk) box.append(say(text, "me"), wait); else box.replaceChildren(say(text, "me"), wait);
     $("ask-go").disabled = true;
+    mood("dusun");
     try {
       const r = await api("POST", "/v1/chat", { message: text, ...(opts.fresh ? { new: true } : {}),
         ...(roleChosen && roleFilter !== ALL ? { role: roleFilter } : {}), ...(turns ? { talk: turns } : {}),
         ...(Flow.from ? { parent: Flow.from } : {}) });
       $("ask-input").value = "";
+      if (r.intent_id || r.multi) mood("mutlu", 1800); else mood();
       if (!r.intent_id && !r.multi && !r.resume) { box.dataset.chat = "1"; box.dataset.turns = String(turns + 1); }
       else { box.dataset.chat = "1"; box.dataset.turns = "0"; }   // iş doğdu: sonraki mesaj yeni bir konudur
       if (r.resume && r.resume.go) {
@@ -1640,6 +1650,7 @@
           el("button", { type: "button", class: "chip", text: t, onclick: () => { $("ask-input").value = t; ask(); } }))));
       }
     } catch (e) {
+      mood();
       wait.remove();
       box.append(say(e.message, "err"));
     } finally {
