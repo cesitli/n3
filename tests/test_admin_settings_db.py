@@ -43,8 +43,7 @@ async def _person(cl, name):
     code = re.search(r"kodunuz: (\d{6})", cl.sms.sent[-1][1]).group(1)
     assert (await cl.post("/v1/phone/verify", json={"code": code})).status_code == 200
     pid = (await cl.get("/v1/admin/whoami")).json()["id"]
-    with psycopg.connect(ADMIN, autocommit=True) as c:
-        c.execute("UPDATE core.nodes SET name = %s WHERE id = %s", (name, pid))
+    assert (await cl.post("/v1/me/profile", json={"name": name})).status_code == 200     # ad Bilgilerim'den gelir (087)
     return cl.cookies.get("n3_oturum"), pid, num
 
 
