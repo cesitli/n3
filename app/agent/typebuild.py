@@ -31,6 +31,7 @@ from app.cards.schema import _check_text
 from app.llm.client import BudgetExceeded, call_json
 from app.llm.redact import has_sensitive, redact
 from app.places.tr import fold
+from app.places.trades import trade_for
 
 log = logging.getLogger("n3.types")
 SIMILAR = 0.6          # anahtar benzerligi (pg_trgm): bunun ustu ayni tur sayilir
@@ -100,6 +101,34 @@ async def similar(conn: AsyncConnection, key: str) -> catalog.Type | None:
     except psycopg.Error:
         return None
     return await catalog.fetch(conn, row["name"]) if row else None
+
+
+async def find(conn: AsyncConnection, text: str, route: str | None = None) -> catalog.Type | None:
+    """Cumledeki tur, model cagrilmadan: once bellekteki katalog, yoksa daha once kurulmus ama henuz ortak listeye
+    gecmemis (emerging) turler. Adi ya da koku cumlede aynen gecen, bu islemde gecerli en uzun ad kazanir."""
+    if t := trade_for(text, route):
+        return t
+    toks = fold(text).split()[:40]
+    grams = list({" ".join(toks[i:i + n]) for n in (1, 2, 3) for i in range(len(toks) - n + 1)
+                  if len(toks[i]) > 2})
+    if not grams:
+        return None
+    try:
+        async with conn.transaction():
+            cur = await conn.execute(
+                """SELECT name FROM core.nodes
+                    WHERE owner_id IS NULL AND kind = 'type' AND status = 'active'
+                      AND attributes ->> 'tier' = 'emerging'
+                      AND (name = ANY(%s) OR attributes -> 'words' ?| %s)
+                    ORDER BY length(name) DESC, name LIMIT 5""", ([g.replace(" ", "_") for g in grams], grams))
+            names = [r["name"] for r in await cur.fetchall()]
+    except psycopg.Error as e:
+        log.info("tur aranamadi: %s", e)
+        return None
+    for n in names:
+        if (t := await catalog.fetch(conn, n)) and (not route or route in t.routes):
+            return t
+    return None
 
 
 async def use(conn: AsyncConnection, key: str) -> None:

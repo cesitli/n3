@@ -18,7 +18,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from app import actions, modules, signals
-from app.agent import listing_card, options, prompts, settle, stored
+from app.agent import listing_card, options, prompts, settle, stored, templates
 from app.agent import chitchat
 from app.agent import actionbuild
 from app.agent.journeys import CHAT_ONLY, NEW_ACTION, OFFER_BOOKING, is_local, journey_for, kinds, routes
@@ -35,6 +35,7 @@ from app.agent.split import (
     split_message,
 )
 from app.agent.typebuild import build_type
+from app.agent.typebuild import find as find_type
 from app.agent.typebuild import use as use_type
 from app.cards import core_cards
 from app.cards.schema import CardEnvelope, ModelCardDraft, Provenance, _check_text
@@ -282,7 +283,8 @@ async def _converse(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | Non
 
 
 def _model_context(intent: dict | None, first: str, new_msg: str | None, *, duzelt: bool = False,
-                   remembered: list[str] | None = None, known: list[dict] | None = None) -> dict:
+                   remembered: list[str] | None = None, known: list[dict] | None = None,
+                   template: dict | None = None) -> dict:
     c = (intent or {}).get("constraints") or {}
     answers = []
     for a in c.get("answers", []):
@@ -303,11 +305,31 @@ def _model_context(intent: dict | None, first: str, new_msg: str | None, *, duze
         "hatirlananlar": remembered or [],
         # Bu turde baska kullanicilarin en sik sectigi degerler (options.py); bos ise anahtar gitmez
         **({"secenekler": known} if known else {}),
+        # Bu tur ve islemde sorulup ise yarayan sorular (templates.py); bos ise anahtar gitmez
+        **({"sablon": template} if template else {}),
         # Sorulari islem sozlugunde olan isler (or. plan: Kimlerle? Saat kacta?); bos ise anahtar gitmez
         **({"adimlar": steps} if (steps := _model_steps((intent or {}).get("kind"), intent is None)) else {}),
         # Satilan / sunulan seyin turune ait sorular (tur katalogu); bos ise anahtar gitmez
         **({"alanlar": fields} if (fields := _model_fields(intent, c, first)) else {}),
     }
+
+
+async def _learned(conn: AsyncConnection, kind: str | None, c: dict) -> dict:
+    """Modelin gorecegi ogrenilmis kayitlar: sablon ve (sablonda olmayan sorular icin) sik secilen degerler."""
+    known = await options.known(conn, c)
+    items = await templates.load(conn, kind, c.get("type"))
+    qs = templates.for_model(items, c, kind, known)
+    t = catalog_type(c.get("type"))
+    ids = {q["id"] for q in qs} | templates.rare(items)
+    return {"known": [k for k in known if k["id"] not in ids],
+            "template": {"islem": kind, **({"tur": t.label} if t else {}), "sorular": qs} if qs else None}
+
+
+async def _first_learned(conn: AsyncConnection, text: str) -> dict:
+    """Ilk mesajda tur ve islem henuz secilmedi: ucuz katmanin tahminiyle sablon da gider, model uyarsa kullanir."""
+    k = local_kind(text)
+    t = (listing_card.item_type(k, text) or await find_type(conn, text, k)) if k and actions.is_typed(k) else None
+    return (await _learned(conn, k, {"first_message": text, "type": t.key if t else None})) if k else {}
 
 
 def _model_fields(intent: dict | None, c: dict, first: str) -> dict:
@@ -564,9 +586,18 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
         await use_type(conn, t.key)   # model nesneyi adlandirmasa da satilan seyin turu katalogdan
         c["type"] = t.key
     facts = {**(c.get("guesses") or {}), **(c.get("facts") or {})}
-    draft = None
-    if turn is not None and turn.draft is not None:
-        draft = listing_card.fit(_local_place(turn.draft, kind, _stated_place(c, remembered)), kind, c.get("type"))
+    if turn is None and actions.is_typed(kind) and not c.get("type") and not c.get("sensitive_flag") \
+            and (t := await find_type(conn, settle.said(c), kind)):
+        await use_type(conn, t.key)   # model yokken de is turune baglanir: sablonu ve yerel isletmeleri gelir
+        c["type"] = t.key
+    items = await templates.load(conn, kind, c.get("type"))   # isin tur x islem sablonu
+    # Kisisel bilgi / ozel nitelikli konu soran soru karttan cikar (rizali hassas iste konu zaten odur)
+    draft = turn.draft if turn is not None else None
+    if draft is not None and not c.get("sensitive_flag"):
+        draft = templates.guard(draft, kind, c.get("type"))
+    if draft is not None:
+        draft = listing_card.fit(_local_place(draft, kind, _stated_place(c, remembered)), kind, c.get("type"))
+        draft = templates.canon(draft, items)
         if turn.out.kind == "unclear" and kind not in routes():
             draft = _decisive(draft)
         if not allow_confirm:   # "Düzelt": her sey, cumleden alinan cevaplar da yeniden sorulur
@@ -580,7 +611,7 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
     details = None if c.get("details_asked") or not allow_confirm else listing_card.details_draft(
         kind, c.get("type"), [a for a in answers if a["id"] not in redo],
         {**facts, **{a["id"]: a.get("raw") for a in answers if a["id"] in redo}},
-        set(c.get("asked") or []) - redo)
+        set(c.get("asked") or []) - redo, templates.rare(items))
     # Model yokken sozlukteki sorular (or. plan: Kimlerle? Saat kacta?) bitmeden, yolu belli iste de en az bir soru
     # karti gosterilmeden ozete gecilmez
     asked = set(c.get("asked") or [])
@@ -652,7 +683,7 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
                 reply = reply or PLAN_REPLY
             elif not _undecided(kind) and actions.get(kind):
                 # Yolu belli (model ya da ucuz katman buldu): yol yeniden sorulmaz, kayitli sorular gelir
-                draft, prov = await stored.question_draft(conn, kind, c), Provenance(source="fallback")
+                draft, prov = await stored.question_draft(conn, kind, c, items), Provenance(source="fallback")
                 reply = reply or f"{actions.get(kind).label} için birkaç seçenekle ilerleyelim."
             else:
                 draft, prov = (stored.route_draft(c.get("first_message") or goal, _subject(c)),
@@ -864,7 +895,7 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
         intent = {**intent, "constraints": c}
         ctx = _model_context(intent, c.get("first_message", ""), text,
                              remembered=await recall(conn, owner_id, intent.get("role_edge_id")),
-                             known=await options.known(conn, c))
+                             **await _learned(conn, intent["kind"], c))
         turn = await _converse(conn, owner_id, intent["id"], ctx, need_card=not c.get("answers"),
                                bar=_BAR_MANAGE, seen=c)
         if turn is not None and turn.out.vazgec:
@@ -911,7 +942,7 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
     offer = page or booking.is_offer_booking(text) or actions.is_setup(stored.guess(text))
 
     remembered = await recall(conn, owner_id, role_edge_id)
-    mctx = _model_context(None, text, None, remembered=remembered)
+    mctx = _model_context(None, text, None, remembered=remembered, **await _first_learned(conn, text))
     # Iki kademeli sohbet: is acmamis son mesajlar baglamdir; niyet onlarla birlikte dogabilir ("evet, ac")
     prior = await _recent_chat(conn, owner_id, talk)
     # Bu isi doguran sohbette kullanicinin yazdiklari da dayanaktir (settle.py); asistanin yanitlari degil
@@ -1101,7 +1132,7 @@ async def next_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
         if may_send(c) and not setup:   # kullanici sayfa kurmayi secti: form acilir, modele sorulacak bir sey yok
             ctx = _model_context(intent, c.get("first_message", ""), None, duzelt=duzelt,
                                  remembered=await recall(conn, owner_id, intent.get("role_edge_id")),
-                                 known=await options.known(conn, c))
+                                 **await _learned(conn, intent["kind"], c))
             # Henuz cevap yoksa (or. yedek kartin yerine) model mutlaka konuya uygun bir kart kurmali
             turn = await _converse(conn, owner_id, intent["id"], ctx, need_card=duzelt or not c.get("answers"),
                                    bar=_card_bar(intent["kind"]), seen=None if duzelt else c)
