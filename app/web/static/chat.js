@@ -1571,7 +1571,8 @@
     const text = (opts.text || $("ask-input").value).trim();
     if (!text) return;
     const box = $("home-say");
-    // Serbest sohbet (iş açılmayan mesajlar) ekranda birikir; iş doğunca o işe geçilir
+    // Sohbet ekranda birikir. İş doğunca sohbet yerinde kalır, iş açılır pencerede ilerler (Anayasa 1.7);
+    // zaten pencerenin içindeysek iş aynı pencerede açılır.
     const talk = box.dataset.chat === "1";
     const turns = talk ? Number(box.dataset.turns || 0) : 0;   // ekranda görünen işsiz sohbet mesajları
     box.querySelectorAll(".chips").forEach((x) => x.remove());
@@ -1584,37 +1585,40 @@
         ...(Flow.from ? { parent: Flow.from } : {}) });
       $("ask-input").value = "";
       if (!r.intent_id && !r.multi && !r.resume) { box.dataset.chat = "1"; box.dataset.turns = String(turns + 1); }
-      else { delete box.dataset.chat; delete box.dataset.turns; }
+      else { box.dataset.chat = "1"; box.dataset.turns = "0"; }   // iş doğdu: sonraki mesaj yeni bir konudur
       if (r.resume && r.resume.go) {
         // Kullanıcı sürmekte olan bir işine dönmek istedi (model seçti): doğrudan o işe
         const id = r.resume.intent_id;
         try { await api("POST", `/v1/jobs/${encodeURIComponent(id)}/restore`, {}); } catch (_) { /* arşivde değilse gerekmez */ }
-        box.replaceChildren();
-        go("/is/" + id);
+        wait.remove();
+        startedHere(id, r.reply);
         return;
       }
       if (r.resume) {
         // Benzer yarım iş var: kopyası açılmadı. Oradan devam ya da (bilerek) yeni iş.
         $("home").classList.add("talking");
         const id = r.resume.intent_id;
-        box.replaceChildren(say(text, "me"), say(r.reply), el("div", { class: "chips" }, [
+        wait.remove();
+        box.append(say(r.reply), el("div", { class: "chips" }, [
           el("button", { type: "button", class: "chip", text: r.resume.page ? "Sayfama git" : "Oradan devam edelim", onclick: async () => {
             try { await api("POST", `/v1/jobs/${encodeURIComponent(id)}/restore`, {}); } catch (_) { /* arşivde değilse gerekmez */ }
-            box.replaceChildren(); go("/is/" + id);
+            box.querySelectorAll(".chips").forEach((x) => x.remove());
+            if (r.resume.page) { box.replaceChildren(); go("/is/" + id); } else startedHere(id);
           } }),
           el("button", { type: "button", class: "chip" + (r.resume.page ? "" : " esc"), text: r.resume.page ? "Yeni iş aç" : "Hayır, yeni iş aç", onclick: () => ask({ text, fresh: true }) }),
         ]));
         return;
       }
       if (r.intent_id) {
-        box.replaceChildren();
-        pending = r;
-        go("/is/" + r.intent_id); // route → openJob
+        wait.remove();
+        if (r.notice) box.append(say(r.notice));
+        if (Flow.embed) pending = r;
+        startedHere(r.intent_id, r.reply);
         return;
       }
       if (r.multi) {
         $("home").classList.add("talking");
-        box.replaceChildren(say(text, "me"));
+        wait.remove();
         if (r.reply) box.append(say(r.reply));
         box.append(multiView(r.multi));
         multiStage(r.multi);
@@ -1643,6 +1647,24 @@
     }
   }
 
+  /* Ana ekrandaki (ya da Panelim'deki) sohbetten başlayan iş: sohbette kartı durur, kendisi pencerede ilerler. */
+  function startedHere(id, reply) {
+    if (Flow.embed) { $("home-say").replaceChildren(); go("/is/" + id); return; }
+    $("home").classList.add("talking");
+    const box = $("home-say");
+    if (reply) box.append(say(reply));
+    box.querySelectorAll(`.kid[data-job="${id}"]`).forEach((x) => x.remove());   // aynı iş iki kez listelenmez
+    const card = el("button", { type: "button", class: "kid", "data-job": id, text: "Açılıyor…", onclick: () => Flow.open(id) });
+    box.append(card);
+    paintStarted(card);
+    loadRail();
+    Flow.open(id);
+  }
+  async function paintStarted(card) {
+    try { card.replaceChildren(...kidBody(await api("GET", "/v1/jobs/" + encodeURIComponent(card.dataset.job)))); }
+    catch (e) { if (e.status === 404) card.remove(); }   // taslak pencerede silindi
+  }
+
   /* ---------- Tek mesajda çok iş ---------- */
   function roleButtons(key, onDone) {
     const box = el("span", { class: "rbtns" });
@@ -1660,6 +1682,13 @@
     return box;
   }
 
+  /* Sohbetteki iş bağlantısı pencerede açılır; yeni sekmede açma (Ctrl, orta tuş) çalışmaya devam eder */
+  const inWindow = (id) => (ev) => {
+    if (Flow.embed || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey) return;
+    ev.preventDefault();
+    Flow.open(id);
+  };
+
   /* Tek mesajdan çıkan işler: ortada rol rol kısa kartlar, yanda bir bakışta tüm tablo.
      Hassas parçalar rol başına tek rıza kutusunda toplanır (aynı açıklama dört kez yazılmaz). */
   function multiView(m) {
@@ -1667,7 +1696,7 @@
     const items = m.items || [], pend = m.pending || [];
     const soon = items.filter((i) => i.when);
     if (soon.length) wrap.append(el("div", { class: "soonrow" }, [el("span", { class: "muted small", text: "Yakında:" }),
-      ...soon.slice(0, 4).map((i) => el("a", { class: "chip", href: "/is/" + i.intent_id, text: `${i.title} · ${i.when}` }))]));
+      ...soon.slice(0, 4).map((i) => el("a", { class: "chip", href: "/is/" + i.intent_id, onclick: inWindow(i.intent_id), text: `${i.title} · ${i.when}` }))]));
     const roles = (m.roles || []).slice();
     const keyed = new Set(roles.map((r) => r.key));
     for (const p of pend) if (!keyed.has(p.role_key)) { roles.push({ key: p.role_key, label: p.role, status: "needs_consent" }); keyed.add(p.role_key); }
@@ -1679,7 +1708,7 @@
       const card = el("div", { class: "card group mrole" }, [head]);
       if (role.status === "proposed") head.append(roleButtons(role.key, (ok) => { if (!ok) card.classList.add("done"); }));
       if (mine.length) card.append(el("div", { class: "mlinks" }, mine.map((it) => {
-        const row = el("div", { class: "mrow" }, [el("a", { class: "plink", href: "/is/" + it.intent_id }, [
+        const row = el("div", { class: "mrow" }, [el("a", { class: "plink", href: "/is/" + it.intent_id, onclick: inWindow(it.intent_id) }, [
           el("span", { text: it.title }), it.when ? el("span", { class: "muted small", text: it.when }) : null])]);
         if (it.merged) {
           // İki iş birleşmiş olabilir: tek dokunuşla ikiye ayrılır
@@ -1687,7 +1716,7 @@
             b.disabled = true;
             try {
               const r = await api("POST", `/v1/jobs/${encodeURIComponent(it.intent_id)}/split`, {});
-              row.replaceChildren(...r.items.map((x) => el("a", { class: "plink", href: "/is/" + x.intent_id }, [el("span", { text: x.title })])));
+              row.replaceChildren(...r.items.map((x) => el("a", { class: "plink", href: "/is/" + x.intent_id, onclick: inWindow(x.intent_id) }, [el("span", { text: x.title })])));
               loadRail();
             } catch (e) { b.disabled = false; row.append(say(e.message, "err")); }
           } });
@@ -1739,7 +1768,7 @@
         try {
           for (const p of list) {
             const r = await api("POST", "/v1/consents", { category: p.category, role: p.role, text: p.text, consent: true });
-            done.push(el("a", { class: "plink", href: "/is/" + r.intent_id }, [el("span", { text: r.title }),
+            done.push(el("a", { class: "plink", href: "/is/" + r.intent_id, onclick: inWindow(r.intent_id) }, [el("span", { text: r.title }),
               el("span", { class: "muted small", text: "rızayla kaydedildi" })]));
           }
           box.replaceChildren(...done);
@@ -1767,6 +1796,7 @@
     $("thread").replaceChildren();
     $("jobbar").hidden = true;
     $("now").replaceChildren(working());
+    followNow();   // iş her açılışta son adımından başlar
     await refresh(first);
   }
 
@@ -4111,15 +4141,20 @@
     if (!box) return;
     box.hidden = !kids.length;
     box.replaceChildren(...(kids.length ? [el("h3", { text: "Buradan başlayan işlemler" }), ...kids.map((k) =>
-      el("button", { type: "button", class: "kid", onclick: () => Flow.open(k.intent_id) }, [
-        el("span", { class: "kid-t" }, [el("b", { text: k.title }), el("span", { class: "muted small", text: k.closed ? "Sonuçlandı" : k.status || "" })]),
-        statePill(jobState(k))]))] : []));
+      el("button", { type: "button", class: "kid", onclick: () => Flow.open(k.intent_id) }, kidBody(k)))] : []));
   }
+  const kidBody = (k) => [el("span", { class: "kid-t" }, [el("b", { text: k.title }),
+    el("span", { class: "muted small", text: k.closed ? "Sonuçlandı" : k.status || "" })]), statePill(jobState(k))];
   /* Pencere kapandı (ya da öndeki işlem değişti): bu sayfadaki yarım seçim bozulmadan yalnız alt işlemler yenilenir. */
   async function refreshKids(said) {
     const id = current;
     if (said) { const m = say(said); (id ? $("thread") : $("home-say")).append(m); m.scrollIntoView({ block: "nearest" }); }
-    if (!id) return openHomeLists();
+    if (!id) {
+      const cards = [...$("home-say").querySelectorAll(".kid[data-job]")];
+      cards.forEach(paintStarted);
+      if (cards.length) cards[cards.length - 1].scrollIntoView({ block: "center" });   // yazma kutusunun altında kalmasın
+      return openHomeLists();
+    }
     try { const d = await api("GET", "/v1/jobs/" + encodeURIComponent(id)); if (id === current) paintKids(d); }
     catch (_) { /* kart eski haliyle kalır */ }
   }
@@ -8106,25 +8141,45 @@
 
   /* Sohbet kendiliğinden en alta kayar: yeni mesaj, kart ya da yanıt gelince fareyle kaydırmak gerekmez.
      Kullanıcı yukarı kaydırıp eski mesajları okuyorsa yerinde bırakılır; yazınca yeniden en alta bağlanır. */
-  let pinned = true, followRaf = 0;
-  const atBottom = () => innerHeight + scrollY >= document.documentElement.scrollHeight - 160;
-  addEventListener("scroll", () => { if (!followRaf) pinned = atBottom(); }, { passive: true });
+  let pinned = true, raf = 0, lastY = 0, lastH = 0;
+  let moving = 0;     // bizim başlattığımız kaydırma şu ana kadar sürebilir (ms)
+  let settling = 0;   // yeni blok geldi: içeriği yerleşene kadar (geç gelen ekran, tablo) boy değişimi de izlenir
+  const page = document.documentElement;
+  const atBottom = () => innerHeight + scrollY >= page.scrollHeight - 160;
   const chatting = () => (!$("job").hidden && !$("job").dataset.listing) || ($("home").classList.contains("talking") && !$("home").hidden);
+  /* Bağ yalnız kullanıcı yukarı çıkınca kopar. İçerik uzayınca, kısalınca ya da biz kaydırırken gelen olaylar koparmaz. */
+  addEventListener("scroll", () => {
+    const up = scrollY < lastY - 2, shrunk = page.scrollHeight < lastH;
+    lastY = scrollY; lastH = page.scrollHeight;
+    if (atBottom()) pinned = true;
+    else if (up && !shrunk && performance.now() > moving) pinned = false;
+  }, { passive: true });
   function follow() {
-    if (!pinned || !chatting() || followRaf) return;
-    followRaf = requestAnimationFrame(() => {
-      const behavior = matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
-      // Uzun blok (belge formu, teklif tablosu) başından gösterilir; kısa yanıtta sayfanın sonuna inilir
-      const box = !$("job").hidden ? ($("now").lastElementChild ? $("now") : $("thread")) : $("home-say");
-      const last = box.lastElementChild;
-      if (last && last.offsetHeight > innerHeight * 0.6) last.scrollIntoView({ block: "start", behavior });
-      else scrollTo({ top: document.documentElement.scrollHeight, behavior });
-      setTimeout(() => { followRaf = 0; }, 400);
+    if (!pinned || raf || !chatting()) return;
+    raf = requestAnimationFrame(() => {
+      raf = 0;
+      const inJob = !$("job").hidden;
+      const last = (inJob ? ($("now").lastElementChild ? $("now") : $("thread")) : $("home-say")).lastElementChild;
+      // Ekranda kalan alan: üstte iş çubuğu, altta yazma kutusu
+      const top = inJob ? $("jobbar").offsetHeight : 0, form = inJob ? $("add-form") : $("ask-form");
+      const foot = form.offsetHeight + (parseFloat(getComputedStyle(form).bottom) || 0);   // telefonda altında pano şeridi olabilir
+      const end = page.scrollHeight - innerHeight;
+      // Alana sığmayan uzun blok (belge formu, teklif tablosu) başından gösterilir; yoksa sayfanın sonuna inilir
+      const to = Math.max(0, last && last.offsetHeight > innerHeight - top - foot
+        ? Math.min(end, last.getBoundingClientRect().top + scrollY - top - 12) : end);
+      if (Math.abs(to - scrollY) < 3) return;
+      moving = performance.now() + 700;
+      scrollTo({ top: to, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
     });
   }
   function followNow() { pinned = true; follow(); }
-  // Yalnız yeni blok eklenince (kartın içinde yazarken değil)
-  for (const id of ["thread", "now", "home-say"]) new MutationObserver(follow).observe($(id), { childList: true });
+  // Yeni blok eklenince ve o blok yerleşirken; kullanıcı kartta seçim yapmaya başlayınca sayfa oynamaz
+  const grew = () => { settling = performance.now() + 4000; follow(); };
+  for (const id of ["thread", "now", "home-say"]) new MutationObserver(grew).observe($(id), { childList: true });
+  const sizes = new ResizeObserver(() => { if (performance.now() < settling) follow(); });
+  for (const id of ["job", "home"]) sizes.observe($(id));
+  for (const ev of ["pointerdown", "keydown"]) addEventListener(ev, () => { settling = 0; }, { capture: true, passive: true });
+  for (const ev of ["wheel", "touchmove"]) addEventListener(ev, () => { settling = 0; moving = 0; }, { capture: true, passive: true });
   $("ask-input").addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); ask(); }
   });

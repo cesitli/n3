@@ -206,7 +206,7 @@ Talep eden ile karşı taraf işin içinde yazışır (`db/migrations/038_rooms.
 
 Bir işin sohbetinden başlayan başka işlem, sohbetten çıkmadan açılır pencerede ilerler (`app/web/static/flow.js`; Anayasa 1.7).
 
-1. Başlatma üç yolla olur: sohbete yazılan başka bir istek (model `also` doldurur, çekirdek işi açar, yanıtta `spawned`), yazma kutusundaki "+" ve Bağlam'daki "Başka bir işlem başlat" (`POST /v1/chat` + `parent`). Benzeri zaten açıksa kopyası açılmaz, o iş pencerede açılır.
+1. Ana ekrandaki (ve Panelim'deki) sohbetten başlayan her iş de pencerede açılır: sohbet arkada yerinde kalır, işin kartı durumu ile sohbette görünür. Bir işin kendi sohbetinde başlatma üç yolla olur: sohbete yazılan başka bir istek (model `also` doldurur, çekirdek işi açar, yanıtta `spawned`), yazma kutusundaki "+" ve Bağlam'daki "Başka bir işlem başlat" (`POST /v1/chat` + `parent`). Benzeri zaten açıksa kopyası açılmaz, o iş pencerede açılır.
 2. Pencerenin içi ayrı bir ekran değildir: aynı iş sayfasıdır (`/is/{id}?pencere=1`, yeni işlemde `/?pencere=1&ust={iş}`). Kartlar, onaylar, L2/L3 kapıları aynı kodla çalışır; yeni işlem türü pencere için ek iş istemez.
 3. Pencerenin başlığı çekirdeğin plan adımlarını gösterir ("Aşama 2/6 · Eksik bilgileri tamamlayalım"); adım ilerleyince kendiliğinden yenilenir, dokununca adımların tamamı açılır. İş kapanınca sonucu yazar.
 4. Açık pencere adreste durur (`?islem={id}`): yenilemede geri gelir, tarayıcının geri tuşu pencereyi kapatır. İçeride başlayan üçüncü işlem aynı pencerede öne gelir, geri düğmesi öncekine döner. Arka plana dokunmak kapatmaz.
