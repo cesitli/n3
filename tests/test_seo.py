@@ -287,11 +287,3 @@ async def test_country_type_page_links_all_cities(cl):
     home = await cl.get("/")
     assert 'href="/turkiye/elektrik"' in home.text
 
-
-async def test_landing_content_sits_inside_home_under_equation(cl):
-    """Giris sayfasinin icerigi uygulamanin ustune tasmaz: ana ekranin icinde, denklemin altinda; tur ve konum
-    denkleme data-* ile gelir."""
-    r = await cl.get("/samsun/elektrik")
-    t = r.text
-    assert t.index('id="eq"') < t.index('<article id="ssr"') < t.index('<main id="job"')
-    assert 'data-type="elektrik" data-city="Samsun"' in t

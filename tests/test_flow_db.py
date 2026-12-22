@@ -805,3 +805,11 @@ async def test_equation_life_roles_and_shared_roles(client):
     assert "Ev arkadaşı" in shared and "Dernek üyesi" not in shared and "Tekne sahibi" not in shared
     assert list(groups)[-1] != "Kullanıcıların rolleri"   # meslek sektorleri sonda
     equation._cache.clear()
+
+
+async def test_landing_content_sits_inside_home_under_equation(client):
+    """Giris sayfasinin icerigi uygulamanin ustune tasmaz: ana ekranin icinde, denklemin altinda; tur ve konum
+    denkleme data-* ile gelir."""
+    t = (await client.get("/samsun/elektrik")).text
+    assert t.index('id="eq"') < t.index('<article id="ssr"') < t.index('<main id="job"')
+    assert 'data-type="elektrik" data-city="Samsun"' in t
