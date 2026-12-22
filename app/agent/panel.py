@@ -112,6 +112,8 @@ async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
         "roles": roles,
         "jobs": counts,
         "page_renew": [{"intent_id": j["intent_id"], "title": j["title"], **j["page_renew"]} for j in jobs if j.get("page_renew")][:3],
+        # yayinda ama arama motorlarina kapali sayfalar (onaydan once yayinlananlar; 13.13)
+        "search_off": await part("search_off", lambda: search_off(conn, owner_id), []),
         "recent": [{"intent_id": j["intent_id"], "title": j["title"], "status": j["status"]} for j in jobs[:5]],
         "memories": memories,
         # Misafir: isler yalniz bu tarayicida ve oturum suresi kadar durur; telefonla kayit kalici yapar
@@ -390,3 +392,16 @@ async def tools(conn: AsyncConnection, owner_id: UUID) -> list[dict]:
              "href": "/is/" + pg["intent_id"], "label": "yayında" if pg["live"] else "taslak", "sub": "", "badge": 0}
             for e, pg in pages.items()]
     return mine + tools_of(await _tool_parts(part, conn, owner_id))
+
+
+async def search_off(conn: AsyncConnection, owner_id: UUID) -> list[dict]:
+    """Sahibin yayindaki, ozel nitelikli olmayan ve arama onayi verilmemis isletme sayfalari (en cok 3)."""
+    cur = await conn.execute(
+        """SELECT i.id AS intent_id, n.name FROM core.intents i
+             JOIN core.nodes n ON n.owner_id = i.owner_id AND n.id::text = i.constraints ->> 'listing_id'
+            WHERE i.owner_id = %s AND i.kind = 'offer_booking' AND n.kind = 'listing' AND n.status = 'active'
+              AND n.attributes ->> 'kind' = 'offer_booking' AND NOT n.attributes ? 'unlisted'
+              AND coalesce(n.attributes ->> 'search', 'false') <> 'true'
+              AND (n.attributes ->> 'expires_at')::timestamptz > now()
+            ORDER BY n.updated_at DESC LIMIT 3""", (owner_id,))
+    return [{"intent_id": str(r["intent_id"]), "name": r["name"]} for r in await cur.fetchall()]

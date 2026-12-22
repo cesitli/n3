@@ -11,7 +11,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 import app.tools.booking  # noqa: F401  (randevu araclari)
 import app.tools.dilim1  # noqa: F401  (araclari kayda alir)
 from app import actions, catalog, signals
-from app.api.routes import router
+from app.api.routes import router, tail_router
 from app.attribution import LandingMiddleware
 from app.db.pool import ConcurrentChange, anon_tx, close_pool, open_pool
 from app.llm.client import get_provider
@@ -94,3 +94,4 @@ async def _http_error(request: Request, exc: StarletteHTTPException) -> Response
 app.include_router(router)
 app.include_router(web_router)
 app.mount("/static", static, name="static")
+app.include_router(tail_router)   # /{il}/{tur}: en sonda, /static dahil hicbir adresi ezmez

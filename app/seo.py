@@ -90,8 +90,25 @@ def title(x: dict) -> str:
     biz = x.get("business") or {}
     p = biz.get("place") or {}
     where = "/".join(v for v in (p.get("district"), p.get("city")) if v)
-    tail = ", ".join(v for v in (biz.get("type_label"), where) if v)
-    return _cut(f"{x['title']} – {tail}" if tail else x["title"], TITLE_MAX)
+    name = _upper_first(x["title"])
+    what = biz.get("type_label")
+    if not what or what == OTHER_LABEL:   # "Diger" aramada bir sey anlatmaz: ilk sunulan is
+        what = next((o.get("name") for o in biz.get("offerings") or [] if o.get("name")), None)
+    if what and fold(what) in fold(name):   # "Nail art – Nail art" tekrari olmasin
+        what = None
+    tail = ", ".join(v for v in (what, where) if v)
+    return _cut(f"{name} – {tail}" if tail else name, TITLE_MAX)
+
+
+OTHER_LABEL = "Diğer"   # booking.OTHER_LABEL (dongusel import olmasin diye burada)
+
+
+def _upper_first(s: str) -> str:
+    """Basligin ilk harfi buyuk (Turkce: i -> İ); sahibin yazdigi geri kalan aynen kalir."""
+    s = " ".join(str(s).split())
+    if not s or not s[0].islower():
+        return s
+    return ("İ" if s[0] == "i" else "I" if s[0] == "ı" else s[0].upper()) + s[1:]
 
 
 def description(x: dict) -> str:

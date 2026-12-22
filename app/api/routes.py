@@ -1783,6 +1783,20 @@ async def booking_types(intent_id: UUID, body: PageTypeIn, me: Me) -> dict:
         raise _flow_error(e) from e
 
 
+class SearchIn(_In):
+    on: bool
+
+
+@router.post("/v1/jobs/{intent_id}/booking/search")
+async def booking_search(intent_id: UUID, body: SearchIn, me: Me) -> dict:
+    """Arama motorlarinda gorunsun mu (13.13): yayindaki sayfada tek dokunusla ac/kapat."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await booking.set_search(conn, me.owner_id, intent_id, body.on)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
 @router.post("/v1/jobs/{intent_id}/booking/off")
 async def booking_off(intent_id: UUID, me: Me) -> dict:
     try:
@@ -3682,10 +3696,10 @@ async def link_room_report(token: str, body: rooms.ReportIn, request: Request, r
     return await _link_room_call(token, request, rooms.link_report, body)
 
 
-@router.get("/{il}/{ilce}/{tur}", include_in_schema=False)
-async def directory_page(il: str, ilce: str, tur: str):
-    """Isletme dizini: /samsun/ilkadim/kuafor (13.13). Yalniz arama onayli isletmeler; en az 3 yoksa noindex."""
-    if not all(len(x) <= 60 for x in (il, ilce, tur)) or (r := directory.resolve(il, ilce, tur)) is None:
+async def _landing(il: str, ilce: str | None, tur: str):
+    """Giris sayfasi (13.13): tur ve konum hazir, is tek dokunusla baslar. Kayit olmasa da acilir;
+    ilce sayfasi kayit yoksa dizine girmez (directory.indexable)."""
+    if not all(len(x) <= 60 for x in (il, ilce or "", tur)) or (r := directory.resolve(il, ilce, tur)) is None:
         return page("index.html", meta={"title": "Sayfa bulunamadı"}, status=404)
     city, district, t = r
     try:
@@ -3693,10 +3707,25 @@ async def directory_page(il: str, ilce: str, tur: str):
             d = await directory.page_data(conn, city, district, t)
     except psycopg.Error:
         return page("index.html", meta={"title": "Sayfa bulunamadı"}, status=404)
-    if not d["items"]:
-        return page("index.html", meta={"title": "Sayfa bulunamadı"}, status=404)
-    ok = len(d["items"]) >= directory.MIN_INDEX
     meta = {"title": directory.title(d), "description": directory.description(d), "url": seo.base() + d["path"]}
-    head = f'<script type="application/ld+json">{directory.json_ld(d)}</script>' if ok else ""
-    return page("index.html", meta=meta, robots="index, follow" if ok else "noindex", head=head,
-                body=directory.render(d))
+    head = f'<script type="application/ld+json">{directory.json_ld(d)}</script>'
+    return page("index.html", meta=meta, robots="index, follow" if directory.indexable(d) else "noindex, follow",
+                head=head, body=directory.render(d))
+
+
+@router.get("/{il}/{ilce}/{tur}", include_in_schema=False)
+async def directory_page(il: str, ilce: str, tur: str):
+    """Ilce giris sayfasi: /samsun/ilkadim/elektrik."""
+    return await _landing(il, ilce, tur)
+
+
+# Iki parcali adres (/samsun/elektrik) baska sayfalarin adresleriyle cakismasin diye en son eklenir (main.py).
+tail_router = APIRouter()
+
+
+@tail_router.get("/{il}/{tur}", include_in_schema=False)
+async def city_page(il: str, tur: str):
+    """Il giris sayfasi: /samsun/elektrik. Uymayan adres genel 404'e duser (/v1/... JSON kalir)."""
+    if len(il) > 60 or len(tur) > 60 or directory.resolve(il, None, tur) is None:
+        raise HTTPException(404)
+    return await _landing(il, None, tur)

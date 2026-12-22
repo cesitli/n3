@@ -72,7 +72,7 @@ def test_json_ld_cannot_close_script_tag():
 
 
 def test_title_and_description_fit():
-    assert seo.title(_item()) == "Selin Kuaför – Kuaför, İlkadım/Samsun"
+    assert seo.title(_item()) == "Selin Kuaför – İlkadım/Samsun"   # tur adda geciyor: tekrar yok
     d = seo.description(_item())
     assert d.startswith("Selin Kuaför (İlkadım, Samsun). Saç kesimi, Fön.") and "online randevu" in d
     assert len(seo.description(_item(title="x" * 300))) <= seo.DESC_MAX
@@ -126,7 +126,7 @@ def test_search_text_ok_and_rule_fallback():
                                  ["Saç kesimi", "Fön"], ["booking"], "Pazartesi - Cumartesi 09:00-19:00", None)
     assert "telefon" not in json.dumps(ctx) and ctx["yapilabilenler"] == ["online randevu"]
     r = seo.rule_text(ctx)
-    assert r["by"] == "rule" and r["title"] == "Selin Kuaför – Kuaför, İlkadım/Samsun"
+    assert r["by"] == "rule" and r["title"] == "Selin Kuaför – İlkadım/Samsun"
     assert seo.check_description(r["description"]) == r["description"]
 
 
@@ -139,11 +139,62 @@ def test_directory_paths():
     from app import directory
     assert directory.part("İlkadım") == "ilkadim" and directory.part("kuru_temizleme") == "kuru-temizleme"
     assert directory.path("Samsun", "İlkadım", "kuafor") == "/samsun/ilkadim/kuafor"
+    assert directory.path("Samsun", None, "kuafor") == "/samsun/kuafor"
     city, district, t = directory.resolve("samsun", "ilkadim", "kuafor")
     assert (city, district, t.key) == ("Samsun", "İlkadım", "kuafor")
+    assert directory.resolve("samsun", None, "kuafor")[1] is None
     assert directory.resolve("samsun", "yok", "kuafor") is None and directory.resolve("x", "ilkadim", "kuafor") is None
 
 
 async def test_directory_unknown_is_404(cl):
     r = await cl.get("/samsunx/ilkadim/kuafor")
     assert r.status_code == 404 and r.headers["x-robots-tag"] == "noindex"
+    assert (await cl.get("/samsunx/kuafor")).status_code == 404
+    # aramaya kapali tur (ozel nitelikli: kamu gorevi) giris sayfasi da acmaz; tanimi katalogdadir
+    assert (await cl.get("/samsun/meclis-uyesi")).status_code == 404
+
+
+def test_search_policy_comes_from_catalog():
+    from app import catalog, directory
+    assert catalog.search_policy("muhtar") == "never" and catalog.search_policy("kuafor") == "default"
+    # adi ozel nitelikli konuya isaret eden tur, tanimda acikca acilmadikca kapali kalir
+    catalog._extra["psikolog_t"] = catalog.Type(key="psikolog_t", label="Psikolog", tier="shared")
+    try:
+        assert catalog.search_policy("psikolog_t") == "never"
+    finally:
+        catalog._extra.pop("psikolog_t")
+    assert catalog.search_policy("spor") == "default"   # "sağlıklı yaşam": tanimda acikca default
+    keys = {t.key for t in directory.page_types()}
+    assert "elektrik" in keys and "konut" in keys and not keys & {"kamu_sivil", "muhtar", "meclis_uyesi"}
+
+
+def test_starts_come_from_type_routes_and_journeys():
+    from app import catalog, directory
+    s = directory.starts(catalog.get("elektrik"), "Samsun", "İlkadım")
+    assert [x["journey"] for x in s] == ["get_service"]   # hazir hizmeti yok: randevu dugmesi yok
+    assert s[0]["text"] == "Samsun İlkadım bölgesinde elektrikçi için teklif almak istiyorum"
+    assert {x["journey"] for x in directory.starts(catalog.get("kuafor"), "Samsun", None)} == {"get_service", "booking"}
+    assert {x["journey"] for x in directory.starts(catalog.get("konut"), "Samsun", None)} == {"buy", "rent", "sell_asset"}
+
+
+def test_llms_txt_lists_entry_pages():
+    from app.web import llms_txt
+    t = llms_txt()
+    assert "/<il>/<ilçe>/<iş-türü>" in t and "/<il>/elektrik" in t and "meclis" not in t.lower()
+
+
+def test_title_skips_other_and_repeated_type():
+    b = {"type_label": "Nail art", "place": {"city": "Samsun", "district": "İlkadım"},
+         "offerings": [{"name": "Kalıcı oje"}]}
+    assert seo.title({"title": "nail art", "business": b}) == "Nail art – İlkadım/Samsun"
+    other = {**b, "type_label": "Diğer", "offerings": [{"name": "Dijital ajans"}]}
+    assert seo.title({"title": "Çeşitli Ajans", "business": other}) == "Çeşitli Ajans – Dijital ajans, İlkadım/Samsun"
+    assert seo.title({"title": "ilkadım berber", "business": {**b, "type_label": "Berber"}}).startswith("İlkadım berber –")
+
+
+async def test_home_has_intro_title_and_site_data(cl):
+    r = await cl.get("/")
+    assert "<title>Usta, hizmet ve ilan için teklif topla · Çeşitli İlanlar</title>" in r.text
+    assert 'class="home-intro"' in r.text and '"@type": "WebSite"' in r.text and '"@type": "Organization"' in r.text
+    other = await cl.get("/panelim")
+    assert 'class="home-intro"' not in other.text and '"@type": "WebSite"' not in other.text

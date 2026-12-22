@@ -358,6 +358,8 @@ input[type=range] { width: 100%; accent-color: var(--brand); }
 .ssr .crumb { margin: 0 0 8px; font-size: 13px; }
 .ssr ul.dir { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 12px; }
 .ssr ul.dir a { font-weight: 600; }
+.ssr .starts { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 4px; }
+.ssr ul.links { display: flex; flex-wrap: wrap; gap: 4px 14px; list-style: none; padding: 0; }
 
 @media (prefers-reduced-motion: reduce) { .step.s-now .dot { animation: none; } .bar .fill { transition: none; } }
 
@@ -1330,6 +1332,10 @@ body:not(.on-home):not(.rail-off) .topline:has(> .authbar[hidden]) { display: no
 /* Süren işi olana genel örnekler gösterilmez (öneriler ve kendi hızlı işleri kalır) */
 body.has-jobs #home .starters .examples.generic { display: none; }
 
+.home-intro { margin: 32px 0 8px; color: var(--muted); font-size: 14px; }
+.home-intro h2 { font-size: 15px; margin: 0 0 8px; color: var(--ink); }
+.home-intro ol { margin: 0 0 8px; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
+.home-intro p { margin: 0; }
 .home-sugg { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; }
 .home-sugg[hidden] { display: none; }
 .hs-h { margin: 0; font-size: 12.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }

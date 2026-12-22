@@ -125,6 +125,10 @@ def panel_screen(p: dict) -> dict:
                        "text": f"“{(pg.get('name') or pg['title'])[:60]}” sayfanın " + ("süresi doldu: iletişim bilgilerin ve formların kapalı." if pg["ended"]
                                else f"süresi {pg['days_left']} gün sonra bitiyor." if pg["days_left"] else "süresi bugün bitiyor."),
                        "href": f"/is/{pg['intent_id']}", "label": "Yenile"})
+    for i, pg in enumerate(p.get("search_off") or []):
+        alerts.append({"type": "alert", "id": f"a_search_{i}",
+                       "text": f"“{(pg.get('name') or 'Sayfan')[:60]}” Google'da görünmüyor. Müşteriler seni aramada bulsun mu?",
+                       "href": f"/is/{pg['intent_id']}", "label": "Aç"})
     if p.get("order_requests"):
         alerts.append({"type": "alert", "id": "a_order", "emphasis": "primary",
                        "text": f"{p['order_requests']} sipariş isteği onayını bekliyor.",
