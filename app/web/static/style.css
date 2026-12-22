@@ -1485,6 +1485,7 @@ body.pencere #home:not(.talking) { min-height: calc(100dvh - 40px); }
 .kid { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 12px; min-height: 48px; border: 1px solid var(--line); border-radius: 12px;
   background: var(--bg); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
 .kid:hover { border-color: #BDB7AB; }
+.say .kid { background: var(--card); }
 .kid-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .kid-t b { font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .composer #add-flow { margin-left: -10px; }
