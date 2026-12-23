@@ -574,6 +574,22 @@ async def match_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> 
     }
 
 
+async def finds(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict | None:
+    """Is baslar baslamaz gorunen oneriler (sorular surerken de): uyan isletme sayfalari, yayindaki kayitlar ve yerel
+    isletmeler. Konusu belli olmayan, sayfa kurulumu, plan ve belge islerinde None."""
+    from app.agent.jobs import undecided
+
+    r = await _intent(conn, owner_id, intent_id)
+    kind = (r["constraints"] or {}).get("route") or r["kind"]
+    if r["phase"] not in ("collect", "confirm", *OPEN_PHASES) or undecided(kind) or actions.is_setup(kind) \
+            or actions.is_plan(kind) or actions.is_record(kind):
+        return None
+    return {"side": side_of(r["kind"], ((r["constraints"] or {}).get("matrix") or {}).get("action")),
+            "suggestions": await suggestions(conn, owner_id, r),
+            "booking_pages": [p for p in await _booking_pages(conn, owner_id, r) if not p["own"]],
+            "local": await _local(conn, owner_id, r)}
+
+
 async def _booking_pages(conn: AsyncConnection, owner_id: UUID, r: dict) -> list[dict]:
     """Randevu alinabilen platform isletmeleri (talep gondermenin yaninda dogrudan randevu)."""
     from app.agent.booking import pages_for_intent

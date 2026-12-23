@@ -1,8 +1,12 @@
 """Islerin sonuca giden yolu: teklif ve secim, plan, sohbetten gezinme, kapanan is (docs/Onayli-Ekranlar.md)."""
 import re
+from uuid import uuid4
 
+import psycopg
 from playwright.async_api import expect
 
+from app import directory
+from tests.ekran import isler
 from tests.ekran.test_araclar import isletme, musteri
 from tests.onayli import onayli
 from tests.test_rooms_db import _job
@@ -69,3 +73,35 @@ async def test_ana_ekran_islere_uyani_onerir_ve_sohbetle_gezilir(sayfa):
     p = await sayfa.open(f"/is/{iid}")
     await expect(p.locator("#now").get_by_text("Vazgeçtim").first).to_be_visible()
     await expect(p.get_by_role("button", name="Benzer bir iş başlat")).to_be_visible()
+
+
+async def test_oneriler_pencerede_ve_sohbette_gorunur(sayfa):
+    """Yakindaki isletmeler ilk sorudan baslayarak pencerede, pencere kapaninca sohbette, yayin adiminda yine pencerede."""
+    ad = f"Deneme İşletme {uuid4().int % 10 ** 7}"
+    isler.isletme_ekle("Sinop", "Erfelek", ad, "+905550000001", "Liman Cad. 3")
+    await sayfa.guest()
+    p = await sayfa.open("/")
+    cumle = next(iter(directory.sentences(isler.rehber_turu()).values()))
+    await p.fill("#ask-input", cumle)
+    await p.keyboard.press("Enter")
+    pencere = p.frame_locator(".flow-box iframe")
+    oneri = pencere.locator("#now .finds")
+    await expect(pencere.locator("form.card").first).to_be_visible()
+    await expect(oneri.locator(".local")).to_be_visible()      # yer bilinmiyor: once yer istenir
+    iid = await p.locator("#home-say .kid").last.get_attribute("data-job")
+    assert (await sayfa.api.post(f"/v1/jobs/{iid}/place", json={"city": "Sinop", "district": "Erfelek"})).status_code == 200
+    await p.get_by_role("button", name="Pencereyi kapat").click()
+    await expect(p.locator("#home-say .finds").get_by_text(ad)).to_be_visible()
+    await p.locator("#home-say .kid").last.click()
+    await expect(oneri.get_by_text(ad)).to_be_visible()
+    await expect(pencere.locator("form.card").first).to_be_in_viewport()      # oneriler soruyu ekrandan itmez
+    await sayfa.shot("pencere")
+    await p.get_by_role("button", name="Pencereyi kapat").click()
+    with psycopg.connect(isler.ADMIN, autocommit=True) as c:
+        c.execute("UPDATE core.intents SET phase = 'pick_providers', constraints = constraints - 'current_card_id' WHERE id = %s", (iid,))
+    await p.locator("#home-say .kid").last.click()
+    await expect(oneri.get_by_text(ad)).to_be_visible()
+    await expect(oneri.get_by_role("button", name=re.compile("teklif bağlantısı hazırla"))).to_be_visible()
+    await p.get_by_role("button", name="Pencereyi kapat").click()
+    p = await sayfa.open("/")
+    await expect(p.locator("#home-sugg").get_by_text(ad)).to_be_visible()

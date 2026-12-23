@@ -396,7 +396,9 @@ input[type=range] { width: 100%; accent-color: var(--brand); }
 /* Yerel işletmeler (açık veri) */
 .local { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--line); padding-top: 10px; margin-top: 4px; }
 .local p { margin: 0; }
-.local-row { align-items: flex-start; cursor: pointer; }
+.finds { display: flex; flex-direction: column; gap: 12px; }
+.finds:empty { display: none; }
+.local-row { flex-direction: row; gap: 10px; align-items: flex-start; cursor: pointer; }
 .local-row input { margin-top: 3px; }
 .local-row .lr-text { display: flex; flex-direction: column; gap: 2px; }
 .iform.place { flex-direction: row; flex-wrap: wrap; }

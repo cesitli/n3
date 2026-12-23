@@ -130,3 +130,40 @@ async def test_no_trade_no_local_block(client, places):  # noqa: F811
     cl = await _guest(client)
     iid = await _to_pick(cl, "Arabamı satmak istiyorum")
     assert (await cl.get(f"/v1/jobs/{iid}/match")).json()["local"] is None
+
+
+async def test_finds_while_questions_continue(client, places):  # noqa: F811
+    """Oneriler ozet onayini beklemez: ilk soru ekrandayken yakindaki isletmeler gelir (sohbette ve pencerede)."""
+    cl = await _guest(client)
+    ilk = (await cl.post("/v1/chat", json={"message": "Evimi boyatmak istiyorum"})).json()["intent_id"]
+    f = (await cl.get(f"/v1/jobs/{ilk}/finds")).json()["finds"]
+    assert f["local"]["needs_place"]                                # yer bilinmiyor: sorulur, uydurulmaz
+    assert (await cl.get("/v1/home/suggestions")).json() == {"items": []}
+    r = await cl.post(f"/v1/jobs/{ilk}/place", json={"city": "Samsun", "district": "Testköy"})
+    assert r.status_code == 200, r.text
+    f = (await cl.get(f"/v1/jobs/{ilk}/finds")).json()["finds"]
+    assert f["local"]["items"][0]["name"] == "Testköy Boya Badana" and "+90" not in json.dumps(f)
+    home = (await cl.get("/v1/home/suggestions")).json()["local"]
+    assert home[0]["title"] == "Testköy Boya Badana" and home[0]["for_id"] == ilk and len(home) <= 3
+
+    # Ayni roldeki yeni iste yer henuz sorulmadi: onceki isin yeriyle aranir, ise yazilmaz
+    iki = (await cl.post("/v1/chat", json={"message": "Dükkanımı boyatmak istiyorum", "new": True})).json()["intent_id"]
+    assert iki != ilk
+    loc = (await cl.get(f"/v1/jobs/{iki}/finds")).json()["finds"]["local"]
+    assert loc["place"] == {"city": "Samsun", "district": "Testköy", "by": "job"} and loc["items"]
+    with psycopg.connect(ADMIN) as c:
+        assert c.execute("SELECT constraints ? 'place' FROM core.intents WHERE id = %s", (iki,)).fetchone()[0] is False
+
+    baska = await _guest(client)                                     # baskasinin isi gorunmez
+    assert (await baska.get(f"/v1/jobs/{ilk}/finds")).status_code == 404
+
+
+def test_business_named_after_the_job_comes_first():
+    """Kategorisi olmayan alt tur ustunden arar; adinda isin kendisi gecen isletme one gelir."""
+    from app.places.search import _score
+    from app.places.trades import Trade
+
+    ust = Trade(key="ust", label="Üst", cats=("genel",), near=("yakin",), name_words=("usta",))
+    row = lambda ad, cat: {"name": ad, "cats": [cat], "mobile": True, "phone": "+905", "conf": 0.5}  # noqa: E731
+    assert _score(row("Lale Akvaryum", "genel"), ust, ("akvaryum",)) > _score(row("Genel Usta", "genel"), ust, ("akvaryum",))
+    assert _score(row("Lale Akvaryum", "yakin"), ust) is None and _score(row("Lale Akvaryum", "yakin"), ust, ("akvaryum",))

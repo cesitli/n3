@@ -21,13 +21,38 @@ from app.agent.jobs import CLOSED, job_title
 _SKIP_KINDS = ("unknown", "offer_booking")
 
 
-async def home(conn: AsyncConnection, owner_id: UUID, limit: int = 6) -> list[dict]:
+LOCAL_PER_JOB = 3
+
+
+async def _jobs(conn: AsyncConnection, owner_id: UUID) -> list[dict]:
     cur = await conn.execute(
-        """SELECT id, kind, state, goal_summary, constraints FROM core.intents
+        """SELECT id, kind, state, goal_summary, constraints, role_edge_id FROM core.intents
             WHERE owner_id = %s AND state <> ALL(%s) AND ttl_expires_at > now() AND kind <> ALL(%s)
             ORDER BY (state = 'awaiting_user') DESC, updated_at DESC LIMIT 4""",
         (owner_id, list(CLOSED), list(_SKIP_KINDS)))
-    jobs = await cur.fetchall()
+    return await cur.fetchall()
+
+
+async def local(conn: AsyncConnection, owner_id: UUID, limit: int = 6) -> list[dict]:
+    """Suren islere uyan yerel isletmeler (acik veri): platformda kayit azken de oneri bos kalmasin. Yeri bilinen
+    isler icin; uye olmadiklari ekranda yazar, siralama koddadir (places.search)."""
+    out: list[dict] = []
+    seen: set[str] = set()
+    for r in await _jobs(conn, owner_id):
+        found = await match._local(conn, owner_id, r) or {}
+        n = 0
+        for x in found.get("items", []):
+            if x["node_id"] in seen or n >= LOCAL_PER_JOB or len(out) >= limit:
+                continue
+            seen.add(x["node_id"])
+            n += 1
+            out.append({"title": x["name"], "label": x["label"], "where": x["district"] or x["city"],
+                        "for": job_title(r["constraints"] or {}, r["goal_summary"]), "for_id": str(r["id"])})
+    return out
+
+
+async def home(conn: AsyncConnection, owner_id: UUID, limit: int = 6) -> list[dict]:
+    jobs = await _jobs(conn, owner_id)
     out: list[dict] = []
     seen: set[str] = set()
     paid = await _sponsored(conn, jobs)

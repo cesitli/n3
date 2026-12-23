@@ -583,14 +583,21 @@
     suggKey = key; suggAt = Date.now();
     let r = null;
     try { r = await api("GET", "/v1/home/suggestions"); } catch (_) { return; }
-    const items = (r && r.items) || [];
-    box.hidden = !items.length;
-    box.replaceChildren(...(items.length ? [el("h2", { class: "hs-h", text: "İşlerine uygun" }), el("div", { class: "hs-list" }, items.map((x) =>
-      x.sponsored ? sponsoredCard(x) : el("a", { class: "hs-card", href: "/is/" + encodeURIComponent(x.listing_id) }, [
+    const items = (r && r.items) || [], near = (r && r.local) || [];
+    box.hidden = !items.length && !near.length;
+    if (box.hidden) return box.replaceChildren();
+    box.replaceChildren(...[el("h2", { class: "hs-h", text: "İşlerine uygun" }), el("div", { class: "hs-list" }, [
+      ...items.map((x) => (x.sponsored ? sponsoredCard(x) : el("a", { class: "hs-card", href: "/is/" + encodeURIComponent(x.listing_id) }, [
         el("b", { class: "hs-t", text: x.title }),
         x.promo ? el("span", { class: "hs-promo", text: "Kampanya · " + x.promo }) : null,
         el("span", { class: "hs-for", text: "↳ " + x.for }),
-      ].filter(Boolean))))] : []));
+      ].filter(Boolean)))),
+      // Rehberdeki işletme (açık veri): sayfası yok; dokununca ona sorulacak iş açılır
+      ...near.map((x) => el("a", { class: "hs-card", href: "/is/" + encodeURIComponent(x.for_id), onclick: inWindow(x.for_id) }, [
+        el("b", { class: "hs-t", text: x.title }),
+        el("span", { class: "hs-for", text: [x.label, x.where].filter(Boolean).join(" · ") }),
+        el("span", { class: "hs-for", text: "↳ " + x.for })]))]),
+    near.length ? el("p", { class: "muted small", text: "Üye olmayan işletmeler açık veriden (Overture Maps Foundation)." }) : null].filter(Boolean));
   }
 
   /* Sponsorlu öneri (Anayasa 7.4): etiket her zaman görünür, "Neden?" ödeme ve sıralama ölçüsünü açıklar;
@@ -2063,6 +2070,8 @@
       startPoll(d);
     }
     if (d.phase === "pick_providers" || d.phase === "awaiting_quotes") loadMatch(d);
+    else if (card && (d.phase === "collect" || d.phase === "confirm"))
+      now.append(findsSlot(id, (card.components || []).some((c) => c.type === "location")));
     if (wantEdit(id) && d.editable) openEdit(id);
   }
 
@@ -4059,8 +4068,49 @@
         el("summary", { text: d.supply ? "İstersen tanıdıklarına da sor (isteğe bağlı)" : "İstersen rehberindeki tanıdıklarına da sor (isteğe bağlı)" }), ...rest]) : null;
       now.replaceChildren(el("div", { class: "lv-lead" }, [visibilityBox(v, d)]), ...[side].filter(Boolean));
     }
-    slot.replaceChildren(...[interestsBox(m.interests), bookingPagesBox(m.booking_pages, id), suggestBox(m.suggestions, id, m.local, m.booking_pages, !!v.on),
-      lead ? null : visibilityBox(m.visibility, d)].filter(Boolean));
+    const people = [interestsBox(m.interests), bookingPagesBox(m.booking_pages, id), suggestBox(m.suggestions, id, m.local, m.booking_pages, !!v.on)].filter(Boolean);
+    const seen = lead ? null : visibilityBox(m.visibility, d);
+    // Pencerede pano kapalıdır: kişiler ve ilgilenenler sohbetin içinde durur, "Ayrıntılar" altında kaybolmaz
+    if (Flow.embed) {
+      document.querySelectorAll("#now > .finds").forEach((x) => x.remove());
+      $("now").append(el("div", { class: "finds" }, people));
+      slot.replaceChildren(...[seen].filter(Boolean));
+    } else slot.replaceChildren(...[...people, seen].filter(Boolean));
+  }
+
+  /* İş başlar başlamaz öneriler: sorular sürerken (işin içinde) ve pencere kapanınca (sohbette) uyan sayfalar, yayındaki
+     kayıtlar ve yerel işletmeler. asksPlace: ekrandaki soru zaten yeri soruyor, ikinci kez sorulmaz. */
+  function findsSlot(id, asksPlace) {
+    const slot = el("div", { class: "finds" });
+    const load = async () => {
+      let f = null;
+      try { f = (await api("GET", `/v1/jobs/${encodeURIComponent(id)}/finds`)).finds; } catch (_) { /* öneri isteğe bağlı */ }
+      if (!f) return slot.replaceChildren();
+      const near = nearList(f.local, id, asksPlace, load);
+      const none = !f.booking_pages.length && !f.suggestions.length && !near;
+      slot.replaceChildren(...(none && f.side === "supply" ? [] : [bookingPagesBox(f.booking_pages, id),
+        none || near || f.suggestions.length ? suggestBox(f.suggestions, id, null, f.booking_pages, false, { near, head: "Sana uygun olanlar" }) : null].filter(Boolean)));
+    };
+    load();
+    return slot;
+  }
+  function nearList(local, id, asksPlace, again) {
+    if (!local) return null;
+    const p = local.place || {};
+    if (local.needs_place) return el("div", { class: "local" }, asksPlace
+      ? [el("p", { class: "small", text: `Yeri seçince yakınındaki ${local.trade} önerileri burada görünür.` })]
+      : [el("p", { class: "small", text: `Yakınındaki ${local.trade} önerilerini göstereyim. Nerede?` }), placePicker(id, null, again)]);
+    const change = el("button", { type: "button", class: "link-btn small", text: "Konumu değiştir", onclick: () => change.replaceWith(placePicker(id, p.city, again)) });
+    const items = (local.items || []).slice(0, 5);
+    return el("div", { class: "local" }, [
+      el("p", { class: "small" }, [el("b", { text: localLine(local) })]),
+      p.by === "job" ? el("p", { class: "muted small", text: "Yeri önceki işinden aldım." }) : null,
+      ...items.map((x) => el("div", { class: "sugg" }, [el("b", { text: x.name }),
+        el("span", { class: "muted small", text: [x.label, x.district || x.city].filter(Boolean).join(" · ") })])),
+      items.length ? el("p", { class: "muted small", text: `Platform üyesi değiller; bilgiler açık veriden (${local.source.replace(/^Kaynak: | \(açık veri\)$/g, "")}). Sorular bitince istediklerine buradan sorabilirsin.` }) : null,
+      el("div", { class: "actions" }, [items.length && local.href
+        ? el("a", { class: "btn", href: local.href, target: "_blank", rel: "noopener", text: "Adres ve telefonlarını gör" }) : null, change].filter(Boolean)),
+    ].filter(Boolean));
   }
 
   function fieldList(fields) {
@@ -4086,8 +4136,8 @@
     ]);
   }
 
-  function suggestBox(list, intentId, local, pages, live) {
-    const head = el("h3", { text: "Platformda uygun kişiler" });
+  function suggestBox(list, intentId, local, pages, live, early) {
+    const head = el("h3", { text: early ? early.head : "Platformda uygun kişiler" });
     // Randevu sayfaları üstteki "Hemen randevu alabileceğin işletmeler" bloğunda zaten varsa tekrar gösterilmez
     const shown = new Set((pages || []).map((p) => p.listing_id));
     const rows = (list || []).filter((x) => !shown.has(x.listing_id)).map((x) => {
@@ -4106,7 +4156,7 @@
       } }));
       return box;
     });
-    const near = localBlock(local, intentId);
+    const near = early ? early.near : localBlock(local, intentId);
     if (!rows.length && !near) return el("div", { class: "card group" }, [head,
       el("p", { class: "muted small", text: live ? "Şu an bu konuda başka bir kayıt yok. Seninki yayında; ilgilenenler sana ulaşır." : "Şu an bu konuda yayında bir kayıt yok. Yayınlarsan ilgilenenler sana ulaşır." })]);
     return el("div", { class: "card group" }, [head, ...rows, near].filter(Boolean));
@@ -4121,6 +4171,16 @@
   }
 
   /* Yerel işletmeler (açık veri): platformda kayıt yokken ilk kullanıcıya boş ekran yerine gerçek esnaf. */
+  function localLine(local) {
+    const p = local.place || {}, items = local.items || [];
+    const where = p.district ? `${p.district} / ${at(p.city)}` : at(p.city);
+    if (!items.length) return `${where} bu iş için kayıtlı ${local.trade} bulamadım.`;
+    // Hepsi doğrudan o işi yapıyorsa "5 boyacı", genel kategoriden gelen varsa "5 uygun işletme".
+    const what = items.every((x) => x.label === local.trade) ? local.trade : "uygun işletme";
+    if (local.widened && !local.count_here) return `${at(p.district)} ${local.trade} bulamadım; ${p.city} genelinde ${items.length} uygun işletme var.`;
+    if (local.widened) return `${where} ${local.count_here} uygun işletme bulundu; ${p.city} genelinden de ekledim.`;
+    return `${where} ${items.length} ${what} bulundu.`;
+  }
   function localBlock(local, intentId) {
     if (!local) return null;
     const box = el("div", { class: "local" });
@@ -4129,22 +4189,15 @@
       return box;
     }
     const p = local.place || {};
-    const where = p.district ? `${p.district} / ${at(p.city)}` : at(p.city);
     const items = local.items || [];
     const change = el("button", { type: "button", class: "link-btn small", text: "Konumu değiştir", onclick: () => {
       change.replaceWith(placePicker(intentId, p.city));
     } });
     if (!items.length) {
-      box.append(el("p", { class: "small", text: `${where} bu iş için kayıtlı ${local.trade} bulamadım.` }), change);
+      box.append(el("p", { class: "small", text: localLine(local) }), change);
       return box;
     }
-    // Hepsi doğrudan o işi yapıyorsa "5 boyacı", genel kategoriden gelen varsa "5 uygun işletme".
-    const what = items.every((x) => x.label === local.trade) ? local.trade : "uygun işletme";
-    let line;
-    if (local.widened && !local.count_here) line = `${at(p.district)} ${local.trade} bulamadım; ${p.city} genelinde ${items.length} uygun işletme var.`;
-    else if (local.widened) line = `${where} ${local.count_here} uygun işletme bulundu; ${p.city} genelinden de ekledim.`;
-    else line = `${where} ${items.length} ${what} bulundu.`;
-    box.append(el("p", { class: "small" }, [el("b", { text: line })]));
+    box.append(el("p", { class: "small" }, [el("b", { text: localLine(local) })]));
 
     const MAX = 5;
     const checks = [];
@@ -4173,12 +4226,12 @@
     } });
     if (checks.some((c) => !c.cb.disabled)) box.append(el("div", { class: "actions" }, [go]));
     box.append(
-      el("p", { class: "muted small", text: `Bu işletmeler platform üyesi değil; bilgiler açık veriden (${local.source.replace(/^Kaynak: /, "")}). Mesajı sen gönderirsin, ben kimseye kendiliğimden yazmam.` }),
+      el("p", { class: "muted small", text: `Bu işletmeler platform üyesi değil; bilgiler açık veriden (${local.source.replace(/^Kaynak: | \(açık veri\)$/g, "")}). Mesajı sen gönderirsin, ben kimseye kendiliğimden yazmam.` }),
       change);
     return box;
   }
 
-  function placePicker(intentId, city) {
+  function placePicker(intentId, city, done = refresh) {
     const pf = placeFields(city ? { city } : null, { label: "İşin yeri" });
     const go = el("button", { type: "button", class: "btn", text: "Göster" });
     const box = el("div", { class: "iform" }, [...pf.nodes, go]);
@@ -4189,7 +4242,7 @@
       try {
         await api("POST", `/v1/jobs/${encodeURIComponent(intentId)}/place`,
           { city: p.city, district: p.district || null, neighborhood: p.neighborhood || null });
-        refresh();
+        done();
       } catch (e) { go.disabled = false; box.append(say(e.message, "err")); }
     });
     return box;
@@ -4725,6 +4778,8 @@
     if (!id) {
       const cards = [...$("home-say").querySelectorAll(".kid[data-job]")];
       cards.forEach(paintStarted);
+      $("home-say").querySelectorAll(".finds").forEach((x) => x.remove());
+      if (cards.length) cards[cards.length - 1].after(findsSlot(cards[cards.length - 1].dataset.job));
       if (cards.length) cards[cards.length - 1].scrollIntoView({ block: "center" });   // yazma kutusunun altında kalmasın
       return openHomeLists();
     }
@@ -8791,14 +8846,18 @@
     raf = requestAnimationFrame(() => {
       raf = 0;
       const inJob = !$("job").hidden;
-      const last = (inJob ? ($("now").lastElementChild ? $("now") : $("thread")) : $("home-say")).lastElementChild;
+      let last = (inJob ? ($("now").lastElementChild ? $("now") : $("thread")) : $("home-say")).lastElementChild;
+      const extra = !!last && last.classList.contains("finds") && !!last.previousElementSibling;
+      if (extra) last = last.previousElementSibling;
       // Ekranda kalan alan: üstte iş çubuğu, altta yazma kutusu
       const top = inJob ? $("jobbar").offsetHeight : 0, form = inJob ? $("add-form") : $("ask-form");
       const foot = form.offsetHeight + (parseFloat(getComputedStyle(form).bottom) || 0);   // telefonda altında pano şeridi olabilir
       const end = page.scrollHeight - innerHeight;
       // Alana sığmayan uzun blok (belge formu, teklif tablosu) başından gösterilir; yoksa sayfanın sonuna inilir
       const to = Math.max(0, last && last.offsetHeight > innerHeight - top - foot
-        ? Math.min(end, last.getBoundingClientRect().top + scrollY - top - 12) : end);
+        ? Math.min(end, last.getBoundingClientRect().top + scrollY - top - 12)
+        // Altındaki öneriler soruyu ekrandan itmez: soru görünür kalır, önerilerin başı ucundan görünür
+        : extra ? Math.min(end, last.getBoundingClientRect().top + scrollY - top - 12, last.getBoundingClientRect().bottom + scrollY + foot + 120 - innerHeight) : end);
       if (Math.abs(to - scrollY) < 3) return;
       moving = performance.now() + 700;
       scrollTo({ top: to, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
