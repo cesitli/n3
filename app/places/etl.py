@@ -9,7 +9,7 @@ veritabanina hic baglanmaz, yalniz Overture'un acik S3 kovasindan okur:
   sudo -u postgres psql -p 5436 -d n3_dev -v csv=/tmp/overture_places.csv -f db/places/load_overture.sql
 
 Secim kurallari:
-- Ulke TR, kategori `app.places.trades` tablosunda (esnaf/hizmet kategorileri), kapali olmayan,
+- Ulke TR, butun isletme kategorileri (alinmayan dallar db/seed/rules/overture_yerler.json), kapali olmayan,
   Overture guveni >= --min-confidence (varsayilan 0.2; dusuk guvenli kayitlar aramada sona kalir).
 - Il: posta kodunun ilk iki hanesi (plaka), yoksa 'TR-55' bolge kodu, yoksa yerlesim adi.
   Ilce: Overture `locality` (il adiyla ayniysa bos).
@@ -20,13 +20,17 @@ from __future__ import annotations
 import argparse
 import collections
 import csv
+import functools
 import json
 import os
 import re
 import sys
 import time
 import uuid
+from collections.abc import Iterable
+from pathlib import Path
 
+from app.places import areas
 from app.places.tr import IL_BY_FOLD, fold, il_from, is_mobile, phone_e164, tr_title
 from app.places.trades import all_categories
 
@@ -47,6 +51,20 @@ def _s3():
     return pafs.S3FileSystem(anonymous=True, region=REGION, **kw)
 
 
+RULES = Path(__file__).resolve().parents[2] / "db" / "seed" / "rules" / "overture_yerler.json"
+
+
+@functools.cache
+def skipped() -> frozenset[str]:
+    """Rehbere alinmayan Overture dallari (veride: ozel nitelikli bilgi, isletme olmayan yerler)."""
+    return frozenset(json.loads(RULES.read_text(encoding="utf-8"))["skip"])
+
+
+def wanted(tax: dict, cats: list[str]) -> bool:
+    """Alinmayan dalda degilse her kategori. Bir turun zaten kullandigi kategori her durumda kalir."""
+    return bool(cats) and (not ({*cats[:1], *(tax.get("hierarchy") or [])} & skipped()) or bool(set(cats) & all_categories()))
+
+
 def latest_release(fs) -> str:
     import pyarrow.fs as pafs
     infos = fs.get_file_info(pafs.FileSelector(f"{BUCKET}/release/"))
@@ -60,7 +78,7 @@ def transform(r: dict, *, release: str, run: str, min_conf: float, stats: collec
     """Overture satiri -> CSV satiri (ya da None: atlandi; sebebi stats'a yazilir)."""
     tax = r.get("taxonomy") or {}
     cats = [c for c in [tax.get("primary"), *(tax.get("alternates") or [])] if c]
-    if not cats or not (set(cats) & all_categories()):
+    if not wanted(tax, cats):
         stats["kategori_disi"] += 1
         return None
     addrs = r.get("addresses") or []
@@ -130,29 +148,51 @@ def _district_text(locality: str | None, city: str | None) -> str:
     return tr_title(" ".join(" ".join(keep).split()))[:80]
 
 
-def finalize(rows: list[dict], cities: set[str] | None, stats: collections.Counter, min_district: int = 3,
+class Spool:
+    """Diskteki ham satirlar: finalize birkac kez okur, bellekte tutulmaz (1,8 milyon isletme)."""
+
+    def __init__(self, path: str):
+        self.path = path
+
+    def __iter__(self):
+        with open(self.path, newline="", encoding="utf-8") as f:
+            yield from csv.DictReader(f)
+
+
+def finalize(rows: Iterable[dict], cities: set[str] | None, stats: collections.Counter, min_district: int = 3,
              min_votes: int = 5) -> list[dict]:
+    return list(settle(rows, cities, stats, min_district, min_votes))
+
+
+def settle(rows: Iterable[dict], cities: set[str] | None, stats: collections.Counter, min_district: int = 3,
+           min_votes: int = 5) -> Iterable[dict]:
     """Ikinci gecis: ilce adindan il bulma ve ilce yazimlarini birlestirme.
     - Ili olmayan satir: ayni ilce adi baska satirlarda tek bir ilde (%85+) geciyorsa o il.
     - Ilce yazimi: ayni (il, katlanmis ad) icin en sik yazim ('Ilkadim' -> 'İlkadım').
-    - Bir ilde --min-district'ten az isletmesi olan 'ilce' (mahalle, yazim hatasi) bos birakilir."""
+    - Bir ilde --min-district'ten az isletmesi olan 'ilce' (mahalle, yazim hatasi) bos birakilir; resmi ilce adi kalir,
+      mahalle listesindeki ad (Mecidiyekoy) icin 3 isletme yeter."""
     loc_city: dict[str, collections.Counter] = collections.defaultdict(collections.Counter)
     for r in rows:
         if r["city"] and r["district"]:
             loc_city[fold(r["district"])][r["city"]] += 1
-    for r in rows:
+
+    def city_of(r: dict) -> str:
         if not r["city"] and r["district"]:
             c = loc_city.get(fold(r["district"]))
             if c:
                 best, n = c.most_common(1)[0]
                 if n >= min_votes and n / sum(c.values()) >= 0.85:
-                    r["city"] = best
+                    return best
+        return r["city"]
+
     spell: dict[tuple, collections.Counter] = collections.defaultdict(collections.Counter)
     for r in rows:
-        if r["city"] and r["district"]:
-            spell[(r["city"], fold(r["district"]))][r["district"]] += 1
-    out = []
+        if r["district"] and (city := city_of(r)):
+            spell[(city, fold(r["district"]))][r["district"]] += 1
+    official = {(c, fold(d)) for c in areas.cities() for d in areas.districts(c)}
+    semt = {(c, fold(m["name"])) for c in areas.cities() for d in areas.districts(c) for m in areas.neighborhoods(c, d)}
     for r in rows:
+        r["city"] = city_of(r)
         if not r["city"]:
             stats["il_yok"] += 1
             continue
@@ -160,18 +200,17 @@ def finalize(rows: list[dict], cities: set[str] | None, stats: collections.Count
             stats["il_secili_degil"] += 1
             continue
         if r["district"]:
-            c = spell[(r["city"], fold(r["district"]))]
-            r["district"] = c.most_common(1)[0][0] if sum(c.values()) >= min_district else ""
+            k = (r["city"], fold(r["district"]))
+            c = spell[k]
+            r["district"] = c.most_common(1)[0][0] if k in official or sum(c.values()) >= (min(min_district, 3) if k in semt else min_district) else ""
         a = json.loads(r["attributes"])
         stats["alindi"] += 1
         stats["telefonlu"] += bool(a.get("phone"))
         stats["cep_telefonlu"] += bool(a.get("phone_mobile"))
-        out.append(r)
-    return out
+        yield r
 
 
 def _batches(args, release: str):
-    import pyarrow as pa
     import pyarrow.compute as pc
     import pyarrow.dataset as ds
     if args.input:
@@ -182,13 +221,10 @@ def _batches(args, release: str):
     bx, by = pc.field("bbox", "xmin"), pc.field("bbox", "ymin")
     flt = (bx >= x0) & (bx <= x1) & (by >= y0) & (by <= y1)
     cols = [c for c in COLUMNS if c in d.schema.names]
-    cats = pa.array(sorted(all_categories()))
-    # Az bellek: dosyalar sirayla okunur; kategori disi satirlar Python'a hic gelmez.
+    # Az bellek: dosyalar sirayla okunur; kategorisiz satirlar Python'a hic gelmez.
     for b in d.to_batches(filter=flt, columns=cols, batch_size=20_000, batch_readahead=1, fragment_readahead=1):
         tax = b.column("taxonomy")
-        keep = pc.or_kleene(pc.is_in(pc.struct_field(tax, "primary"), value_set=cats),
-                            pc.invert(pc.is_null(pc.struct_field(tax, "alternates"))))
-        yield b.num_rows, b.filter(pc.fill_null(keep, False))
+        yield b.num_rows, b.filter(pc.or_(pc.is_valid(pc.struct_field(tax, "primary")), pc.is_valid(pc.struct_field(tax, "alternates"))))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -198,11 +234,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--release", help="Overture surumu (varsayilan: en yenisi, orn. 2026-12-16.0)")
     ap.add_argument("--input", help="S3 yerine yerel parquet dosyasi/klasoru (deneme icin)")
     ap.add_argument("--min-confidence", type=float, default=0.2)
+    ap.add_argument("--min-district", type=int, default=15,
+                    help="resmi listede olmayan ilce/semt adi en az bu kadar isletmede geciyorsa kalir")
     ap.add_argument("--seed-catalog", action="store_true",
                     help="is turlerini veritabani yerine tohum dosyasindan al (db/seed/catalog.json)")
     args = ap.parse_args(argv)
 
-    if not args.seed_catalog:  # onaylanan yeni is turlerinin kategorileri de aktarilsin
+    if not args.seed_catalog:  # bir turun kullandigi kategori alinmayan dalda olsa da aktarilir
         from app.catalog import refresh_sync
         from app.config import get_settings
         try:
@@ -225,10 +263,10 @@ def main(argv: list[str] | None = None) -> int:
     stats: collections.Counter = collections.Counter()
     by_city: collections.Counter = collections.Counter()
     seen: set[str] = set()
-    rows: list[dict] = []
     t0 = time.time()
     print(f"Overture surumu: {release}  il: {', '.join(sorted(cities)) if cities else 'tum Turkiye'}", file=sys.stderr)
-    with open(args.csv, "w", newline="", encoding="utf-8") as f:
+    raw = args.csv + ".ham"
+    with open(raw, "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=CSV_FIELDS)
         w.writeheader()
         for n, b in _batches(args, release):
@@ -238,14 +276,18 @@ def main(argv: list[str] | None = None) -> int:
                 row = transform(r, release=release, run=run, min_conf=args.min_confidence, stats=stats)
                 if row and row["source_ref"] not in seen:
                     seen.add(row["source_ref"])
-                    rows.append(row)
-        rows = finalize(rows, cities, stats)
-        for row in rows:
+                    w.writerow(row)
+    with open(args.csv, "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=CSV_FIELDS)
+        w.writeheader()
+        for row in settle(Spool(raw), cities, stats, args.min_district):
             by_city[row["city"]] += 1
             w.writerow(row)
+    os.remove(raw)
+    rows = by_city.total()
     print(f"{time.time() - t0:.0f} sn. " + ", ".join(f"{k}={v}" for k, v in stats.most_common()), file=sys.stderr)
     print("En cok: " + ", ".join(f"{c} {n}" for c, n in by_city.most_common(10)), file=sys.stderr)
-    print(f"CSV: {args.csv} ({len(rows)} isletme)", file=sys.stderr)
+    print(f"CSV: {args.csv} ({rows} isletme)", file=sys.stderr)
     return 0 if rows else 1
 
 

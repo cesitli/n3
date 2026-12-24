@@ -90,6 +90,7 @@ Sohbet-öncelikli, dinamik, LLM destekli platform. PostgreSQL 18 + pgvector, Pyt
 - `db/migrations/097_product_listing.sql`: ürün ilanı (Anayasa 13.16 v1.28; `app/agent/listing_face.py`): yeni üst tür `urun` ve türlerin `listing` kaydı. Altındaki türler (elektronik, aksesuar, giyim ve modelin sonradan açtıkları) ilanda ürün adı, fiyat ve seçeneklerle görünür. Çalıştırdıktan sonra uygulamayı yeniden başlatın.
 - `db/migrations/098_listing_questions.sql`: ilanı zenginleştiren sorular (Anayasa 13.15 v1.29): türün `listing.fields` listesi (giyimde mevsim, nerede giyilir, desen). 097'den sonra çalıştırın; kayıtta liste varsa dokunmaz. Çalıştırdıktan sonra uygulamayı yeniden başlatın.
 - `db/migrations/099_type_local_places.sql`: alt türün kendi yerel işletme tanımı (tırnak, güzellik: talep kökleri, Overture kategorileri, listede görünen adı). 098'den sonra; kayıtta alan varsa dokunmaz. Çalıştırılmazsa bu işlerde işletmeler üst türden (kuaför) aranır, adında işin kendisi geçenler öne gelir. Çalıştırdıktan sonra uygulamayı yeniden başlatın.
+- `db/migrations/100_place_categories.sql`: işletme eşlemesi elle yazılmaz. Rehberdeki bütün kategoriler (`core.place_categories`), kategorisi olmayan türün modelle bir kez seçilen kategorisi (`core.type_set_places`, `app/agent/typeplaces.py`) ve işin satan mı arayan mı olduğunu belli eden sözcükler (`side_words`, işlem kaydında). 099'dan sonra, ama önce rehber yeni betikle bir kez yeniden doldurulur (Yerel işletmeleri doldurma): model eksik listeden seçmesin.
 - Öneriler iş başlar başlamaz görünür (migration yok; `GET /v1/jobs/{id}/finds`, `app/agent/match.py` finds): sorular sürerken işin içinde, pencere kapanınca sohbette, ana ekranda "İşlerine uygun" altında. Uyan sayfalar, yayındaki kayıtlar ve rehberdeki işletmeler. Ana ekran bütün süren işlere bakar (`app/agent/suggest.py`): önce her işten birer kart, sonra ikinciler, iş başına en çok 3 yayındaki kayıt ve 3 rehber işletmesi; plan işleri de dahil, Arşiv'dekiler en sonda; kartlar tek satırda yana kayar, "Hepsini göster" açar, önerisi çıkmayan işler altında yazılır. Yer bilinmiyorsa sorulur; aynı roldeki önceki işin yeri yalnız aramada kullanılır, işe yazılmaz. Test: `tests/test_places_db.py`, `tests/ekran/test_akislar.py`.
 - Giriş sayfalarında rehberdeki işletmeler (Anayasa v1.26, migration yok): Overture açık verisinden yüklenen üye olmayan işletmeler ad, tür, ilçe, telefon, adres ve web sitesiyle listelenir (kaynak ve lisans yazılır, "Sayfanı aç" ve kaldırma isteği bağlantısı); rehberde işletmesi olan ilçe sayfası dizine girer ve site haritasına eklenir. Site haritası 40.000 adresi aşınca harita dizini olur (`/sitemap/<n>.xml`). Test: `tests/test_flow_db.py`.
 - Yapay zekâ asistanları için site metni (`app/llms.py`, migration yok): `/llms.txt` kısa dizin, `/llms-full.txt` hepsi, `/llms/<bölüm>.txt` (türler, meslekler, belgeler, ürünler, aktörler, sayfalar). Elle yazılmaz, sabit değildir: her saat veritabanındaki etkin ve herkese açık sözlüklerden (katalog, resmî meslek kolları ve NACE, MYK yeterlilikleri, ürün ve hizmet sınıfları, aktör türleri) ve aramaya açık sayfalardan yeniden kurulur. Yönetici bir sözlük kaynağını açınca metin kendiliğinden büyür. Test: `tests/test_seo.py`, `tests/test_flow_db.py`.
@@ -216,11 +217,14 @@ Platformda henüz kayıt yokken "Platformda uygun kişiler" bloğu, talebin il/i
 cd /home/cesitliilanlar.com/n3 && . .venv/bin/activate
 pip install -e '.[etl]'                                        # pyarrow
 sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/004_places.sql      # bir kez (003 yüklü olmalı)
-python -m app.places.etl --csv /tmp/overture_places.csv        # tüm Türkiye (~350 bin işletme, birkaç dk, ~1.5 GB RAM)
+python -m app.places.etl --csv /tmp/overture_places.csv        # tüm Türkiye (~1,7 milyon işletme, 2-3 dk, ~2,2 GB RAM, ~1,7 GB geçici disk)
 #   yalnız bir il: --il Samsun   (tekrarlanabilir)   ·   belirli sürüm: --release 2026-12-16.0
 sudo -u postgres psql -p 5436 -d n3_dev -v csv=/tmp/overture_places.csv -f db/places/load_overture.sql
 sudo systemctl restart n3
 ```
+Hangi kategorilerin alınacağı bir listede yazmaz: `db/seed/rules/overture_yerler.json`daki dallar (sağlık, inanç, resmî daire,
+doğal yer gibi) dışında hepsi alınır. Yükleme 2-3 dakika sürer ve veritabanını yaklaşık 1,3 GB büyütür.
+
 Aylık yenileme için aynı iki komut yeter (Overture her ay yeni sürüm çıkarır): değişen güncellenir, artık
 olmayan arşivlenir. Uygulama il/ilçe listesini 10 dakika önbellekte tutar.
 
@@ -274,7 +278,7 @@ adları (`place_category`) da katalogdadır. Kod yalnız akışları (teklif, ra
 
 - Cümle bilinen bir türe uyuyorsa hazır bilgi kullanılır (model çağrılmaz).
 - Uymuyorsa model türü **o anda** kurar (ad, üst kategori, kökler, yerel işletme kategorisi, işletme ise hazır
-  hizmetler). Çekirdek denetler: üst kategori ve Overture kategorisi yalnız var olanlardan seçilir, özel nitelikli
+  hizmetler). Çekirdek denetler: üst kategori yalnız var olanlardan, işletme kategorisi yalnız rehberde bulunanlardan seçilir, özel nitelikli
   alan (sağlık vb.) tür olarak açılmaz, kullanıcı başına günde en çok 20 yeni tür. Tür o işte hemen çalışır.
 - Benzer adlı tür zaten varsa yenisi açılmaz, o kullanılır. 5 farklı kullanıcının kullandığı yeni tür
   kendiliğinden ortak listeye geçer (`tier`: `seed` → tohum, `emerging` → yeni, `shared` → ortak).
@@ -294,8 +298,9 @@ $PSQL -c "SELECT core.catalog_archive('type', 'istenmeyen_tur')"                
 # Düzenle (tüm nitelikleri verin; örnek: yeni bir hazır hizmet eklemek)
 $PSQL -c "SELECT core.catalog_put('type', 'berber', (SELECT attributes FROM core.nodes WHERE owner_id IS NULL AND kind='type' AND name='berber') || '{\"label\": \"Berber salonu\"}')"
 ```
-Yeni türün yerel işletmeleri, kategorisi Overture verisinde yoksa ancak ETL yeniden çalışınca gelir (ETL
-kataloğu veritabanından okur). 009 yüklenmemişse uygulama `db/seed/catalog.json` tohumuyla çalışır; yeni tür
+Türün işletme kategorisi yazılı değilse ilk gerektiğinde model, rehberde gerçekten bulunan kategorilerden seçer ve tür kaydına
+yazar (tür başına tek çağrı, `llm_calls.purpose = type_places`; "uyan yok" da yazılır). Yanlış seçimi silmek yeniden sordurur:
+`$PSQL -c "UPDATE core.nodes SET attributes = attributes - 'overture' - 'search_label' WHERE owner_id IS NULL AND kind = 'type' AND name = 'otomobil'"`. 009 yüklenmemişse uygulama `db/seed/catalog.json` tohumuyla çalışır; yeni tür
 kurulamaz ama akış bozulmaz.
 
 #### Seçenekler kullanımla büyür (010)

@@ -83,6 +83,7 @@ class Action:
     choice: str | None = None       # "Ne yapmak istiyorsun?" kartindaki metin (078); yoksa label
     words: tuple[str, ...] = ()     # model yokken cumleden bu islemi bulan kokler (078)
     weak_words: tuple[str, ...] = ()  # yalniz guclu kok yoksa sayilan kokler ("almak")
+    side_words: tuple[str, ...] = ()  # isin eyleminde gecince isi bu islemin tarafina koyan kokler (100; "sat" -> supply)
     examples: tuple[str, ...] = ()  # ana ekranda dokunulan ornek cumleler (081)
     setup: PageSetup | None = None  # sayfa kurulumu (081; yalniz page_setup akisi)
 
@@ -115,6 +116,7 @@ def make(key: str, a: dict) -> Action | None:
             choice=a.get("choice") or None,
             words=tuple(str(x) for x in a.get("words") or ()),
             weak_words=tuple(str(x) for x in a.get("weak_words") or ()),
+            side_words=tuple(str(x) for x in a.get("side_words") or ()),
             examples=tuple(str(x) for x in a.get("examples") or ()),
             setup=_page_setup(a["setup"]) if flow == "page_setup" and a.get("setup") else None,
         )
@@ -235,6 +237,15 @@ def supply(kind: str | None) -> bool:
     """Satan / sunan taraf mi (sozlukteki `side`)."""
     x = get(kind)
     return bool(x and x.side == "supply")
+
+
+def side_from(text: str | None) -> str | None:
+    """Isin eyleminden ("satmak", "kiraya vermek") taraf: demand | supply; hicbir kok gecmiyorsa None. En uzun kok kazanir:
+    "satın almak" alan taraftir. Kokler islemin kaydindan (100 kurulmamissa tohumdan)."""
+    t = (text or "").lower()
+    hits = [(len(w), x.side) for x in _current.ordered() for w in (x.side_words or getattr(_SEED.items.get(x.key), "side_words", ()))
+            if w in t]
+    return max(hits, key=lambda h: h[0])[1] if hits else None
 
 
 def money_question(kind: str | None) -> dict | None:

@@ -31,6 +31,7 @@ from app.agent import pagelearn, prompts
 from app.cards.schema import _check_text
 from app.llm.client import BudgetExceeded, call_json
 from app.llm.redact import has_sensitive, redact
+from app.places.search import categories
 from app.places.tr import fold
 from app.places.trades import trade_for
 
@@ -335,11 +336,13 @@ async def build_type(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | No
         return t
     # Urun ağacı adaylari yalniz urun olabilecek islerde (kalem ya da alim/satim/kiralama yolu)
     classes = await product_classes(conn, text, hint) if item or routes_for(route) else []
+    ctx = _context(text, hint, route, business, item, classes, candidates)
+    if await categories(conn):   # isletme kategorisi, ilk gerektiginde rehberin tam listesinden secilir (typeplaces.ensure)
+        ctx["overture"] = []
     try:
         data, err = await call_json(conn, owner_id=owner_id, intent_id=intent_id, purpose="type_build",
                                     prompt_version=prompts.TYPE_VERSION, system=prompts.TYPE_SYSTEM,
-                                    user=json.dumps(_context(text, hint, route, business, item, classes, candidates),
-                                                    ensure_ascii=False))
+                                    user=json.dumps(ctx, ensure_ascii=False))
     except BudgetExceeded:
         return None
     if not data:

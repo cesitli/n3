@@ -33,6 +33,7 @@
 --     choice       (078) "Ne yapmak istiyorsun?" kartında görünen metin; yoksa label
 --     words, weak_words (078) model yokken cümleden bu işlemi bulan kökler; zayıf kök yalnız güçlü kök yoksa
 --                  sayılır. Yoksa işlemin adından bulunur (app/actions.py: guess).
+--     side_words   (100) işin eyleminde geçince işi bu işlemin tarafına koyan kökler ("sat" → supply)
 --     requirements 029 gereksinim setleri; actors person | business | semi_institution | institution | ai
 --     risk         normal | money | legal | health;  order  sıralama
 --   }
@@ -169,7 +170,7 @@ BEGIN
   SELECT string_agg(k, ', ') INTO v_bad FROM jsonb_object_keys(p_attrs) k
    WHERE k NOT IN ('label', 'side', 'entry', 'flow', 'local', 'typed', 'counterpart', 'hint', 'steps',
                    'outcomes', 'requirements', 'actors', 'risk', 'order', 'after', 'doc', 'doc_parts',
-                   'choice', 'words', 'weak_words', 'examples', 'setup');
+                   'choice', 'words', 'weak_words', 'side_words', 'examples', 'setup');
   IF v_bad IS NOT NULL THEN
     RAISE EXCEPTION 'islem: bilinmeyen alan: %', v_bad USING ERRCODE = '22023';
   END IF;
@@ -200,6 +201,7 @@ BEGIN
                                 OR length(btrim(p_attrs ->> 'choice')) NOT BETWEEN 1 AND 60) THEN 'choice'
     WHEN NOT core.action_words_ok(p_attrs -> 'words') THEN 'words'
     WHEN NOT core.action_words_ok(p_attrs -> 'weak_words') THEN 'weak_words'
+    WHEN NOT core.action_words_ok(p_attrs -> 'side_words') THEN 'side_words'
     WHEN NOT core.action_examples_ok(p_attrs -> 'examples') THEN 'examples'
     WHEN p_attrs ? 'setup' AND (coalesce(v_flow, '') <> 'page_setup' OR NOT core.action_setup_ok(p_attrs -> 'setup')) THEN 'setup'
     WHEN p_attrs ? 'local' AND jsonb_typeof(p_attrs -> 'local') IS DISTINCT FROM 'boolean' THEN 'local'

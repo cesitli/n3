@@ -148,8 +148,9 @@ async def test_finds_while_questions_continue(client, places, vitrin_bos):  # no
     ilk = (await cl.post("/v1/chat", json={"message": "Evimi boyatmak istiyorum"})).json()["intent_id"]
     f = (await cl.get(f"/v1/jobs/{ilk}/finds")).json()["finds"]
     assert f["local"]["needs_place"]                                # yer bilinmiyor: sorulur, uydurulmaz
-    assert (await cl.get("/v1/home/suggestions")).json() == {
-        "items": [], "waiting": [{"for": "Evimi boyatmak istiyorum", "for_id": ilk, "needs_place": True}]}
+    home = (await cl.get("/v1/home/suggestions")).json()             # baska denemenin yayini da uyabilir: isletme cikmaz
+    assert "local" not in home and (home["items"] or home["waiting"] == [
+        {"for": "Evimi boyatmak istiyorum", "for_id": ilk, "needs_place": True}])
     r = await cl.post(f"/v1/jobs/{ilk}/place", json={"city": "Samsun", "district": "Testköy"})
     assert r.status_code == 200, r.text
     f = (await cl.get(f"/v1/jobs/{ilk}/finds")).json()["finds"]
@@ -230,3 +231,79 @@ def test_business_named_after_the_job_comes_first():
     row = lambda ad, cat: {"name": ad, "cats": [cat], "mobile": True, "phone": "+905", "conf": 0.5}  # noqa: E731
     assert _score(row("Lale Akvaryum", "genel"), ust, ("akvaryum",)) > _score(row("Genel Usta", "genel"), ust, ("akvaryum",))
     assert _score(row("Lale Akvaryum", "yakin"), ust) is None and _score(row("Lale Akvaryum", "yakin"), ust, ("akvaryum",))
+
+
+@pytest.fixture
+def galeri(places):
+    """Rehberde, hicbir turun kaydinda adi gecmeyen kategoriler; tur kaydi deneme sonunda eski haline doner."""
+    from app import catalog
+    from app.agent import typeplaces
+    from app.llm import client as llm
+    from app.places import search
+
+    with psycopg.connect(ADMIN, autocommit=True) as c:
+        if not c.execute("SELECT to_regclass('core.place_categories')").fetchone()[0]:
+            pytest.skip("100 yuklu degil")
+        src, once = c.execute("SELECT id, (SELECT attributes FROM core.nodes WHERE owner_id IS NULL AND kind = 'type' AND name = 'otomobil')"
+                              " FROM core.nodes WHERE owner_id IS NULL AND kind = 'data_source' AND name = 'overture_places'").fetchone()
+        for i in range(6):
+            for ad, cat in (("Galeri", "deneme_oto_galeri"), ("Kiralama", "deneme_oto_kiralama")):
+                c.execute("""INSERT INTO core.nodes (owner_id, kind, name, visibility, status, source, source_ref, source_confidence,
+                                                     city, district, attributes)
+                             VALUES (%s,'provider',%s,'public','active','overture',%s,0.8,'Samsun','Testköy',%s)""",
+                          (src, f"Testköy {ad} {i}", f"t-{ad}-{i}", json.dumps({"category": cat, "categories": [cat], "phone": f"+90532222{i}{len(ad)}00"})))
+        c.execute("REFRESH MATERIALIZED VIEW core.place_categories")
+        _refresh(c)
+        yield c
+        c.execute("UPDATE core.nodes SET attributes = %s WHERE owner_id IS NULL AND kind = 'type' AND name = 'otomobil'", (json.dumps(once),))
+        c.execute("DELETE FROM core.nodes WHERE source = 'overture' AND source_ref LIKE 't-%'")
+        c.execute("REFRESH MATERIALIZED VIEW core.place_categories")
+        search.reset_cache()
+        typeplaces._failed.clear()
+        catalog.set_current(None)
+        llm.set_provider(None)
+
+
+async def test_model_maps_a_type_once_for_everyone(client, galeri):  # noqa: F811
+    """Isletme kategorisi yazilmamis turde model rehberden secer; secim tur kaydina gecer, ikinci kisi icin sorulmaz."""
+    from app.llm import client as llm
+    from app.llm.fake import FakeProvider
+
+    asked = []
+
+    class Picker(FakeProvider):
+        async def complete_json(self, system, user, *, purpose, **kw):
+            r = await super().complete_json(system, user, purpose=purpose, **kw)
+            if purpose != "type_places":
+                return r
+            asked.append(json.loads(user))
+            r.text = json.dumps({"overture": ["deneme_oto_galeri", "uydurma_kategori"], "isletme_adi": "oto galeri",
+                                 "isleme_gore": {"rent": {"overture": ["deneme_oto_kiralama"], "isletme_adi": "oto kiralama"}}})
+            return r
+
+    llm.set_provider(Picker())
+    cl = await _guest(client)
+    tur = "UPDATE core.intents SET constraints = constraints || '{\"type\": \"otomobil\"}' WHERE id = %s"   # kural tabanli model nesne adlandirmaz
+    iid = (await cl.post("/v1/chat", json={"message": "Araba almak istiyorum"})).json()["intent_id"]
+    galeri.execute(tur, (iid,))
+    await cl.post(f"/v1/jobs/{iid}/place", json={"city": "Samsun", "district": "Testköy"})
+    r = (await cl.get("/v1/home/suggestions")).json()
+    assert r["local"] and all(x["title"].startswith("Testköy Galeri") and x["label"] == "oto galeri" for x in r["local"])
+    assert len(asked) == 1 and "deneme_oto_galeri" in asked[0]["overture"] and "istiyorum" not in json.dumps(asked[0])
+
+    iki = await _guest(client)
+    iid = (await iki.post("/v1/chat", json={"message": "Araba kiralamak istiyorum"})).json()["intent_id"]
+    galeri.execute(tur, (iid,))
+    await iki.post(f"/v1/jobs/{iid}/place", json={"city": "Samsun", "district": "Testköy"})
+    loc = (await iki.get(f"/v1/jobs/{iid}/finds")).json()["finds"]["local"]
+    assert {x["label"] for x in loc["items"]} == {"oto kiralama"} and all("Kiralama" in x["name"] for x in loc["items"])
+    assert len(asked) == 1
+
+    # cekirdek denetler: rehberde olmayan kategori yazilmaz, var olan eslemeye dokunulmaz
+    me = galeri.execute("SELECT owner_id FROM core.intents WHERE id = %s", (iid,)).fetchone()[0]
+    with galeri.transaction():
+        galeri.execute("SELECT set_config('app.owner_id', %s, true)", (str(me),))
+        assert galeri.execute("SELECT core.type_set_places('otomobil', ARRAY['deneme_oto_kiralama'])").fetchone()[0] is False
+    with pytest.raises(psycopg.errors.InvalidParameterValue), galeri.transaction():
+        galeri.execute("SELECT set_config('app.owner_id', %s, true)", (str(me),))
+        galeri.execute("SELECT core.type_set_places('konut', ARRAY['uydurma_kategori'])")

@@ -326,6 +326,29 @@ Kurallar:
 """
 
 
+# Turun yerel isletme kategorileri (app/agent/typeplaces.py): tur basina bir kez, yalniz rehberdeki kategorilerden.
+PLACES_VERSION = "places/v1"
+PLACES_SYSTEM = """Bir urun ya da hizmet turu icin yerel isletme rehberinde hangi kategorilere bakilacagini secersin.
+
+Girdi (JSON): {"tur": "<turun adi>", "ust_turler": [...], "sozcukler": [...], "islemler": ["<buy: almak, rent: kiralamak,
+ booking: randevu, get_service: hizmet almak>"], "overture": ["<rehberdeki kategori anahtarlari, Ingilizce>"]}
+
+YALNIZCA su JSON nesnesini dondur:
+{"overture": ["<en uygun 0-4 kategori: yalniz listedeki anahtarlar>"],
+ "isleme_gore": {"<islemler listesindeki islem>": {"overture": ["<o islem icin gidilen yer farkliysa kategoriler, 1-4>"],
+                                                    "isletme_adi": "<or. rent icin: oto kiralama>"}},
+ "isletme_adi": "<bu isletmelerin kisa Turkce ortak adi, kucuk harf: or. oto galeri, telefoncu, otel | null>"}
+
+Kurallar:
+- Turu ARAYAN kisinin gidecegi isletmeleri sec: urunse onu satan ya da kiralayan, hizmetse o isi yapan isletme.
+- Yalniz ne yaptigi bu ture gercekten uyan kategori; genis kategori ("company", "store", "shopping") secme.
+- Uretici, tamirci ya da yedek parcaci, turun kendisi bu degilse secilmez (araba almak isteyene oto tamirci olmaz).
+- overture: turu almak ya da yaptirmak isteyenin gidecegi yer. Kiralamak gibi baska yere gidilen islemi yalniz isleme_gore'ye
+  yaz; yer ayniysa isleme_gore bos nesne.
+- Uyan kategori yoksa ya da emin degilsen overture bos liste.
+"""
+
+
 SEO_VERSION = "seo/v1"
 SEO_SYSTEM = """Sen cesitliilanlar.com'da bir isletme sayfasi icin arama motoru basligi ve aciklamasi onerirsin.
 Sayfanin sahibi oneriyi gorur, degistirir ya da onaylar; onaylamadan yayina girmez.

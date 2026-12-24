@@ -18,7 +18,7 @@ from psycopg import AsyncConnection, errors
 from psycopg.types.json import Jsonb
 
 from app import actions, fees, seo
-from app.agent import photos
+from app.agent import photos, typeplaces
 from app.agent.flow import FlowError
 from app.agent.roles import display
 from app.config import get_settings
@@ -67,15 +67,11 @@ def _topic_of(r: dict) -> str:
     return topic(m.get("object") or "") or topic(_first(r)) or _first(r)
 
 
-_SUPPLY_WORDS = ("sat", "kiraya ver", "kiralık", "sunuyor", "veriyor", "hizmet ver")
-
-
 def side_of(kind: str, action: str | None = None) -> str:
-    """Kayit arz mi talep mi: satan/sunan 'supply', arayan/alan 'demand'."""
-    a = (action or "").lower()
-    if actions.is_listing(kind) or any(w in a for w in _SUPPLY_WORDS):
+    """Kayit arz mi talep mi: satan/sunan 'supply', arayan/alan 'demand'. Eylemin sozcukleri islem sozlugunden (side_words)."""
+    if actions.is_listing(kind):
         return "supply"
-    return "demand"
+    return actions.side_from(action) or "demand"
 
 
 async def _intent(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict:
@@ -606,12 +602,15 @@ async def _booking_pages(conn: AsyncConnection, owner_id: UUID, r: dict) -> list
         return []
 
 
-async def _local(conn: AsyncConnection, owner_id: UUID, r: dict) -> dict | None:
+async def _local(conn: AsyncConnection, owner_id: UUID, r: dict, *, ask: bool = True) -> dict | None:
     """Yerel isletmeler istege bagli: hata olursa blok gizlenir, eslesme gorunumu bozulmaz.
     Arz tarafindaki islerde (satan, randevu veren isletme) rakip isletmeler listelenmez."""
     if r["kind"] == "offer_booking" or side_of(r["kind"], ((r["constraints"] or {}).get("matrix") or {}).get("action")) == "supply":
         return None
     try:
+        if ask and not (r["constraints"] or {}).get("sensitive_flag"):
+            # Turun hangi isletmelere bakacagi belirlenmemisse model bir kez secer, sonra herkes icin kayittadir
+            await typeplaces.ensure(conn, owner_id, r["id"], await places.intent_type(conn, r))
         async with conn.transaction():
             return await places.local_for_intent(conn, owner_id, r)
     except Exception:

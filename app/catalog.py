@@ -98,6 +98,10 @@ class Type:
     near: tuple[str, ...] = ()             # Overture: genis kategoriler, yalniz adda name_words gecerse
     name_words: tuple[str, ...] = ()
     avoid: tuple[str, ...] = ()            # adda geciyorsa elenir
+    places_set: bool = False               # isletme kategorisi belirlenmis ("uyan yok" da olabilir; agent/typeplaces.py)
+    # Isleme ozel kategoriler ve listede gorunen ad: rent -> (("car_rental_service",), "oto kiralama")
+    route_places: dict[str, tuple[tuple[str, ...], str | None]] = field(default_factory=dict, hash=False)
+    places_by_model: bool = False          # kategoriyi model secti: alt turun kendi secimini engellemez
     routes: frozenset[str] = SERVICE_ROUTES
     search_label: str | None = None        # yerel isletme listesinde gorunen ad ("kuaför / berber")
     business_words: tuple[str, ...] = ()   # isletme sahibinin cumlesinden tur tahmini
@@ -285,7 +289,9 @@ def make_type(key: str, a: dict) -> Type:
     return Type(
         key=key, label=str(a["label"]).strip(), parents=tuple(p for p in _strs(a.get("parents")) if p != key),
         words=_folded(a.get("words")), cats=_strs(o.get("cats")), near=_strs(o.get("near")),
-        name_words=_folded(o.get("name_words")), avoid=_folded(o.get("avoid")),
+        name_words=_folded(o.get("name_words")), avoid=_folded(o.get("avoid")), places_set="overture" in a, places_by_model=o.get("by") == "model",
+        route_places={str(k): (_strs(v.get("cats")), str(v["label"]) if v.get("label") else None)
+                      for k, v in (o.get("routes") or {}).items() if _strs(v.get("cats"))},
         routes=frozenset(_strs(a.get("routes"))) or SERVICE_ROUTES,
         search_label=str(a["search_label"]) if a.get("search_label") else None,
         business_words=_folded(a.get("business_words")), offerings=offerings_of(a.get("offerings")),
@@ -593,6 +599,20 @@ async def fetch(conn: AsyncConnection, key: str | None) -> Type | None:
                 continue
             want += list(t.parents)
     return get(key)
+
+
+async def reload(conn: AsyncConnection, key: str) -> Type | None:
+    """Tek turu veritabanindan yeniden okur ve bellekteki kaydi degistirir (tam yenilemeyi beklemeden)."""
+    try:
+        async with conn.transaction():
+            r = await (await conn.execute(_ONE, ([key],))).fetchone()
+        t = make_type(r["name"], r["attributes"] or {}) if r else None
+    except (psycopg.Error, ValueError, KeyError, TypeError):
+        return None
+    if t and key in _current.types:
+        _current.types[key] = t
+        return t
+    return remember(t) if t else None
 
 
 def refresh_sync(database_url: str) -> Catalog:
