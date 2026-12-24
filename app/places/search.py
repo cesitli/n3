@@ -20,7 +20,7 @@ from app.places.trades import Trade, by_key, name_has, trade_for
 
 ATTRIBUTION = "Kaynak: Overture Maps Foundation (açık veri)"
 MIN_LOCAL = 3        # ilcede bundan az aday varsa il geneline genisle
-LIMIT = 8
+LIMIT = 10           # is ekraninda gosterilen kayit (sponsorlular dahil toplam 10; app/agent/match.py)
 
 
 # Bitisik yazilan ek (kesme isaretiyle yazilan ek zaten ayri sozcuk olur): Termede, Bafradan, Rizeli.
@@ -29,8 +29,9 @@ _SUFFIX = {"da", "de", "ta", "te", "dan", "den", "tan", "ten", "daki", "deki", "
 
 _AREAS: tuple[float, list[dict]] | None = None
 _AREAS_TTL = 600.0
-_CATS: tuple[float, list[str]] | None = None
+_CATS: tuple[float, list[str], list[str]] | None = None
 MIN_CATEGORY = 5     # rehberde bundan az isletmesi olan kategori modele sunulmaz
+COMMON = 2000        # bundan azi "seyrek": cogu ilcede yoktur (il basina ~25)
 
 
 async def areas(conn: AsyncConnection) -> list[dict]:
@@ -56,13 +57,19 @@ async def categories(conn: AsyncConnection) -> list[str]:
         return _CATS[1]
     try:
         async with conn.transaction():
-            cur = await conn.execute("SELECT key FROM core.place_categories WHERE n >= %s ORDER BY n DESC, key", (MIN_CATEGORY,))
-            keys = [r["key"] for r in await cur.fetchall()]
+            cur = await conn.execute("SELECT key, n FROM core.place_categories WHERE n >= %s ORDER BY n DESC, key", (MIN_CATEGORY,))
+            rows = await cur.fetchall()
     except errors.Error:   # 100 yuklu degil ya da gorunum henuz doldurulmadi
-        keys = []
+        rows = []
+    keys = [r["key"] for r in rows]
     if keys:
-        _CATS = (time.monotonic(), keys)
+        _CATS = (time.monotonic(), keys, [r["key"] for r in rows if r["n"] >= COMMON])
     return keys
+
+
+async def common_categories(conn: AsyncConnection) -> list[str]:
+    """Cogu ilcede isletmesi bulunan kategoriler (categories'in basi)."""
+    return _CATS[2] if await categories(conn) and _CATS else []
 
 
 def reset_cache() -> None:
@@ -169,6 +176,37 @@ async def _fetch(conn: AsyncConnection, trade: Trade, city: str, district: str |
     return out
 
 
+async def _nearest(conn: AsyncConnection, trade: Trade, city: str, limit: int, own: tuple[str, ...] = ()) -> list[dict]:
+    """Ilde yoksa (tekne kiralama) baska illerdeki en yakinlar, uzakliga gore; telefonu olmayan
+    uzaktan ise yaramaz. km: ilin ortasindan yaklasik
+    (ortanca: ili yanlis yazilmis tek tuk kayit merkezi kaydirmaz)."""
+    if not trade.cats:
+        return []
+    await conn.execute("SELECT set_config('jit', 'off', true)")     # birkac yuz satirlik is; derlemesi sorgudan uzun suruyor
+    cur = await conn.execute(
+        """WITH c AS (SELECT extensions.st_setsrid(extensions.st_makepoint(
+                                 percentile_cont(0.5) WITHIN GROUP (ORDER BY extensions.st_x(g)),
+                                 percentile_cont(0.5) WITHIN GROUP (ORDER BY extensions.st_y(g))), 4326)::extensions.geography AS geom
+                         FROM (SELECT geom::extensions.geometry AS g FROM core.nodes
+                                WHERE kind = 'provider' AND source = 'overture' AND status = 'active' AND visibility = 'public'
+                                  AND city = %(city)s AND geom IS NOT NULL LIMIT 200) s),
+                x AS MATERIALIZED (
+                     SELECT id, name, city, district, geom, source_confidence AS conf, attributes ->> 'category' AS category,
+                            attributes -> 'categories' AS cats, attributes ->> 'phone' AS phone,
+                            coalesce((attributes ->> 'phone_mobile')::boolean, false) AS mobile
+                       FROM core.nodes
+                      WHERE kind = 'provider' AND source = 'overture' AND status = 'active' AND visibility = 'public'
+                        AND geom IS NOT NULL AND city <> %(city)s
+                        AND (attributes -> 'categories') ?| %(cats)s::text[] AND attributes ? 'phone' LIMIT 5000)
+           SELECT x.id, x.name, x.city, x.district, x.conf, x.category, x.cats, x.phone, x.mobile,
+                  (extensions.st_distance(x.geom, c.geom, false) / 1000)::int AS km
+             FROM x, c WHERE c.geom IS NOT NULL ORDER BY km LIMIT %(lim)s""",
+        {"city": city, "cats": list(trade.cats), "lim": 20 * limit})     # zincirlerin (ayni ad) altinda kalanlar da gelsin
+    rows = [r for r in await cur.fetchall() if _score(r, trade, own) is not None
+            and (r["category"] in trade.cats or own and name_has(r["name"], own))]       # uzaktan yalniz asil isi bu olan
+    return sorted(rows, key=lambda r: not (own and name_has(r["name"], own)))     # adinda isin konusu gecenler once, sonra uzaklik
+
+
 def _dedupe(rows: list[dict]) -> list[dict]:
     """Ayni isletme birden cok kaynaktan gelebilir: ayni telefon ya da ayni ad bir kez."""
     seen, out = set(), []
@@ -183,16 +221,18 @@ def _dedupe(rows: list[dict]) -> list[dict]:
 
 def _item(r: dict, trade: Trade, asked: set[str]) -> dict:
     direct = bool(set(r["cats"] or []) & set(trade.cats))
+    own = next((trade.cat_names[c] for c in (r["category"], *(r["cats"] or [])) if c in trade.cat_names), None)
     return {
         "node_id": str(r["id"]), "name": r["name"], "city": r["city"], "district": r["district"],
-        "label": trade.local_label if direct else catalog().cat_labels.get(r["category"], trade.local_label),
+        "label": own or trade.local_label if direct or own else catalog().cat_labels.get(r["category"], trade.local_label),
         "reach": "whatsapp" if r["mobile"] else "phone" if r["phone"] else None,
-        "asked": str(r["id"]) in asked,
+        "asked": str(r["id"]) in asked, **({"km": r["km"]} if r.get("km") else {}),
     }
 
 
 async def nearby(conn: AsyncConnection, trade: Trade, city: str, district: str | None,
-                 asked: set[str] = frozenset(), limit: int = LIMIT, own: tuple[str, ...] = ()) -> dict:
+                 asked: set[str] = frozenset(), limit: int = LIMIT, own: tuple[str, ...] = (), far: bool = False) -> dict:
+    """far: ilde MIN_LOCAL'dan az varsa baska illerdeki en yakinlar da eklenir (km ile; en sonda)."""
     here = _dedupe(await _fetch(conn, trade, city, district, own=own))
     more: list[dict] = []
     if district and len(here) < MIN_LOCAL:
@@ -200,6 +240,12 @@ async def nearby(conn: AsyncConnection, trade: Trade, city: str, district: str |
     rows = _dedupe(here + more)
     more = rows[len(here):]
     rows = rows[:limit]
+    if far and len(rows) < MIN_LOCAL:
+        n = len(rows)
+        rows = _dedupe(rows + await _nearest(conn, trade, city, limit, own))[:limit]
+        if len(rows) > n:
+            return {"items": [_item(r, trade, asked) for r in rows], "count_here": len(here), "count_city": n,
+                    "widened": True, "far": len(rows) - n}
     return {"items": [_item(r, trade, asked) for r in rows],
             "count_here": len(here), "count_city": len(here) + len(more) if district else len(here),
             "widened": bool(district) and len(here) < MIN_LOCAL and bool(more)}
@@ -255,13 +301,14 @@ def guide_href(place: dict, *types: Trade | None) -> str | None:
     return href if directory.resolve(parts[0], parts[1] if len(parts) == 3 else None, parts[-1]) else None
 
 
-async def local_for_intent(conn: AsyncConnection, owner_id: UUID, r: dict) -> dict | None:
-    """'Platformda uygun kisiler' blogunun yerel isletme kismi. Is turu bulunamazsa None."""
+async def local_for_intent(conn: AsyncConnection, owner_id: UUID, r: dict, found_as: Trade | None = None) -> dict | None:
+    """'Platformda uygun kisiler' blogunun yerel isletme kismi. Is turu bulunamazsa None. found_as: isin karsi tarafi
+    formulden bulunduysa (agent/counterparts.py) turun genel eslemesi yerine o aranir."""
     c = r.get("constraints") or {}
     if c.get("sensitive_flag"):
         return None
     t = await intent_type(conn, r)
-    trade = local_trade(t.key) if t else None
+    trade = found_as or (local_trade(t.key) if t else None)
     known = await areas(conn)
     if not trade or not known:
         return None
@@ -273,6 +320,6 @@ async def local_for_intent(conn: AsyncConnection, owner_id: UUID, r: dict) -> di
     if not place:
         return {**base, "needs_place": True, "place": None, "items": []}
     asked = await asked_places(conn, owner_id, r["id"])
-    own = () if t.key == trade.key else (*t.words, *t.business_words)
-    found = await nearby(conn, trade, place["city"], place.get("district"), asked, own=own)
-    return {**base, "needs_place": False, "place": place, "href": guide_href(place, t, trade), **found}
+    own = trade.name_words if found_as else () if t.key == trade.key else (*t.words, *t.business_words)
+    found = await nearby(conn, trade, place["city"], place.get("district"), asked, own=own, far=True)
+    return {**base, "needs_place": False, "place": place, "href": None if found_as else guide_href(place, t, trade), **found}

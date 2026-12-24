@@ -20,6 +20,7 @@ davranışı onaylayınca aynı PR'da buraya bir satır ve denemesi eklenir.
 - `ana-butun-turler`: "Bütün türler, işlemler ve iller" bölümü görünür; tür sayfalarına ve 81 ile bağlanır. (PR 173, 174)
 
 - `ana-oneri`: Süren işe uyan yayındaki sayfa ve ilanlar yazma kutusunun altında önerilir, kampanyası olan işaretlidir. (PR 127)
+- `ana-oneri-is`: Ana ekranda süren her işin kendi önerileri vardır: iş başına en çok 6 kayıt, en çok 3'ü sponsorlu ve etiketli; görmek için yana kaydırmak gerekmez. (PR 190)
 - `ana-gezinme`: "faturalarım", "işlerim" gibi kısa istekler iş açmaz, ilgili ekrana götürür. (PR 79, 118)
 
 ## Giriş sayfaları (il, ilçe, tür)
@@ -34,6 +35,7 @@ davranışı onaylayınca aynı PR'da buraya bir satır ve denemesi eklenir.
 - `is-bastan-yayina`: Bir cümleden yayın adımına kadar bütün kartlar dokunarak ilerler ve ilan yayınlanır. (PR 136)
 
 - `teklif-usta`: Teklif istenen kişi hesap açmadan, bağlantısından teklif verir ve aynı yerde yazışır. (PR 2, 86)
+- `is-inceleme`: İş ekranında en çok 10 kayıt (en çok 3'ü sponsorlu) görünür; her biri açılan pencerede incelenir, oradan da teklif istenecekler seçilir. (PR 190)
 - `teklif-secim`: Teklif gelince vekil gerekçesiyle tek öneri getirir; seçince iş iki tarafın onaylayacağı adımlarla sürer. (PR 78, 82)
 - `plan-oylama`: Plan bağlantısını alan kişi kayıt olmadan katılır ve seçenek oylar; sonucu sahibi kesinleştirir. (PR 71, 72)
 - `is-sonuclandi`: Kapanan iş sonucuyla salt okunur açılır, benzeri başlatılabilir. (PR 116)

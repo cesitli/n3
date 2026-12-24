@@ -559,11 +559,20 @@ async def jobs(me: Me, archived: bool = False) -> dict:
 
 @router.get("/v1/home/suggestions")
 async def home_suggestions(me: Me) -> dict:
-    """Ana ekran: suren islere uyan yayindaki kayitlar (kampanyasi olan isaretli; en cok bir "Sponsorlu", 066)."""
+    """Ana ekran: suren islere uyan yayindaki kayitlar (kampanyasi olan isaretli; is basina en cok uc "Sponsorlu", 066)."""
     from app.agent import suggest
 
     async with owner_tx(me.owner_id) as conn:
         return await suggest.home(conn, me.owner_id)
+
+
+@router.get("/v1/home/suggestions/{intent_id}")
+async def home_suggestions_one(intent_id: UUID, me: Me) -> dict:
+    """Tek isin onerileri: karsi tarafi henuz bilinmiyorsa simdi bulunur (ana ekran bunu beklemez)."""
+    from app.agent import suggest
+
+    async with owner_tx(me.owner_id) as conn:
+        return {"group": await suggest.one(conn, me.owner_id, intent_id)}
 
 
 @router.post("/v1/jobs/{intent_id}/restore")
@@ -825,23 +834,36 @@ async def job_split(intent_id: UUID, me: Me) -> dict:
 
 
 @router.get("/v1/jobs/{intent_id}/match")
-async def job_match(intent_id: UUID, me: Me) -> dict:
-    """Kimlere soralim: gorunurluk durumu (ne gorunecek, sartlar), platform onerileri, gelen ilgiler."""
+async def job_match(intent_id: UUID, me: Me, bekle: bool = True) -> dict:
+    """Kimlere soralim: gorunurluk durumu (ne gorunecek, sartlar), platform onerileri, gelen ilgiler. bekle=false: modeli beklemez."""
     try:
         async with owner_tx(me.owner_id) as conn:
-            return await match_view(conn, me.owner_id, intent_id)
+            return await match_view(conn, me.owner_id, intent_id, ask=bekle)
     except FlowError as e:
         raise _flow_error(e) from e
 
 
 @router.get("/v1/jobs/{intent_id}/finds")
-async def job_finds(intent_id: UUID, me: Me) -> dict:
-    """Sorular surerken de gorunen oneriler: uyan sayfalar, yayindaki kayitlar, yerel isletmeler."""
+async def job_finds(intent_id: UUID, me: Me, bekle: bool = True) -> dict:
+    """Sorular surerken de gorunen oneriler: uyan sayfalar, yayindaki kayitlar, yerel isletmeler. bekle=false: modeli beklemez."""
     from app.agent import match
 
     try:
         async with owner_tx(me.owner_id) as conn:
-            return {"finds": await match.finds(conn, me.owner_id, intent_id)}
+            return {"finds": await match.finds(conn, me.owner_id, intent_id, ask=bekle)}
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.get("/v1/jobs/{intent_id}/places/{node_id}")
+async def job_place_detail(intent_id: UUID, node_id: UUID, me: Me) -> dict:
+    """Onerilen isletmenin acik verideki bilgileri: adres, telefon, site, yol tarifi ve gonderilmeye hazir mesaj."""
+    from app.agent import match
+
+    await ratelimit.check("place", str(me.owner_id), get_settings().rate_place_per_min)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return {"place": await match.place_detail(conn, me.owner_id, intent_id, node_id)}
     except FlowError as e:
         raise _flow_error(e) from e
 
@@ -2252,6 +2274,18 @@ async def sponsored_buy(body: sponsor.BuyIn, me: Me) -> dict:
             return await sponsor.buy(conn, me.owner_id, body)
     except FlowError as e:
         raise _flow_error(e) from e
+
+
+class SeenIn(_In):
+    ids: Annotated[list[UUID], Field(min_length=1, max_length=sponsor.PER_LIST)]
+
+
+@router.post("/v1/sponsored/seen")
+async def sponsored_seen(body: SeenIn, me: Me) -> dict:
+    """Ekrana gelen sponsorlu kayitlarin gosterimi sayilir (kisiye baglanmaz; sahibininki haric)."""
+    async with owner_tx(me.owner_id) as conn:
+        await sponsor.seen(conn, [str(i) for i in body.ids])
+    return {"ok": True}
 
 
 @router.post("/v1/sponsored/{sponsorship_id}/click")

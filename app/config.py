@@ -75,6 +75,7 @@ class Settings(BaseSettings):
     rate_backend: Literal["memory", "db"] = "memory"
     rate_guest_per_min: int = 5
     rate_link_per_min: int = 20
+    rate_place_per_min: int = 60          # onerilen isletmenin ayrintisi (kisi basina)
     rate_chat_per_min: int = 20
     rate_image_per_min: int = 20              # sayfa gorseli ve ilan resmi yukleme (086, 093)
 

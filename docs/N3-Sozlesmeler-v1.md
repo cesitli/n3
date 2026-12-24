@@ -344,7 +344,7 @@ Her araç: kimlik, eylem seviyesi (Anayasa 3), girdi şeması, çıktı, limit. 
 |---|---|---|---|---|
 | `memory_query` | L0 | rol kapsamı, sorgu | ilgili hafıza kayıtları | `owner_id` ve rol kilitli |
 | `reference_lookup` | L0 | alan (marka/model/kasa/şehir...), filtre | seçenek listesi + kaynak | doğrulanabilir seçenekler |
-| `place_lookup` | L0 | iş türü, il, ilçe | işletme listesi (yalnızca gösterim; işletme telefonu istemciye gitmez) | saklama kaynağın şartına bağlı (Anayasa 13.1): açık veri (Overture, CDLA-Permissive-2.0) kaynak ve sürüm etiketiyle saklanır, yeni sürümde olmayan arşivlenir; şartı kısıtlı kaynakta yalnızca `place_id` |
+| `place_lookup` | L0 | iş türü, il, ilçe | işletme listesi (yalnızca gösterim; listede işletme telefonu yoktur, tek işletmenin ayrıntısı istenince kendi yayımladığı telefon, adres ve site gelir: `GET /v1/jobs/{id}/places/{node}`, Anayasa 13.17) | saklama kaynağın şartına bağlı (Anayasa 13.1): açık veri (Overture, CDLA-Permissive-2.0) kaynak ve sürüm etiketiyle saklanır, yeni sürümde olmayan arşivlenir; şartı kısıtlı kaynakta yalnızca `place_id` |
 | `price_signal` | L0 | nesne tipi, öznitelikler, bölge | `{range, n, as_of, source_types, confidence}` veya `insufficient_data` | yalnızca platform teklifleri/işlemleri, izinli dış kaynak, kullanıcı beyanı; model tahmini yok |
 | `render_card` | L1 | CardEnvelope | doğrulanmış kart | Bölüm 5 doğrulaması |
 | `propose_memory` | L1 | rol, içerik, kaynak niyet | `proposed` hafıza kaydı | etkinleşmez |

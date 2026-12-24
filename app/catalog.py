@@ -101,6 +101,7 @@ class Type:
     places_set: bool = False               # isletme kategorisi belirlenmis ("uyan yok" da olabilir; agent/typeplaces.py)
     # Isleme ozel kategoriler ve listede gorunen ad: rent -> (("car_rental_service",), "oto kiralama")
     route_places: dict[str, tuple[tuple[str, ...], str | None]] = field(default_factory=dict, hash=False)
+    cat_names: dict[str, str] = field(default_factory=dict, hash=False)   # kategorinin gorunen adi (karsi taraf, 102)
     places_by_model: bool = False          # kategoriyi model secti: alt turun kendi secimini engellemez
     routes: frozenset[str] = SERVICE_ROUTES
     search_label: str | None = None        # yerel isletme listesinde gorunen ad ("kuaför / berber")

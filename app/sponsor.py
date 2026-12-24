@@ -4,7 +4,7 @@ Isletme yayindaki kendi kaydi (ilan / isletme sayfasi) icin gun satin alir; her 
 hizmet kredisinden harcanir. Tutari finans yoneticileri acar; kod ve model tutar bilmez, istemcinin gordugu gun
 fiyati yalniz "hala ayni mi" denetimi icin geri gelir (N3K04).
 
-Gosterim (app.agent.suggest): kullanicinin suren isine konu olarak uyan en cok bir sponsorlu kayit, oneri alaninin
+Gosterim (app.agent.suggest): kullanicinin suren isine konu olarak uyan en cok PER_LIST sponsorlu kayit, oneri alaninin
 basinda "Sponsorlu" etiketiyle ve nedeniyle. Organik oneriler ayni kalir (yalniz ayni kayit iki kez yazilmaz);
 konu uymayan kayit parayla gosterilmez; sahibine kendi kaydi gosterilmez. Gosterim ve tiklama sayilir, kisiye
 baglanmaz.
@@ -23,13 +23,14 @@ from app.cashbook import tl
 
 PRICE_KEY = "sponsored_slot_day"
 DAY_CHOICES = (1, 3, 7, 14, 30)
+PER_LIST = 3               # bir iste gosterilen en cok sponsorlu kayit (ana ekranda 6'da 3, is ekraninda 10'da 3)
 TOPIC_MIN = 0.5            # organik oneriyle ayni esik (match._TOPIC_MIN)
 TZ = timezone(timedelta(hours=3))
 STATE_LABELS = {"live": "Yayında", "soon": "Başlayacak", "ended": "Bitti"}
 REASON = ("Bu işletme bu yer için ödeme yaptı; işine konu olarak uyduğu için gösteriliyor. "
           "Diğer öneriler yalnız işine benzerliğe göre sıralanır, ödeme sıralarını değiştirmez.")
 RULES = ("Ücret gün başınadır; gösterim ya da tıklama sayısına bağlı değildir. Kayıt yalnız konusu kullanıcının "
-         "işine uyduğunda, önerilerin başında “Sponsorlu” etiketiyle görünür; diğer önerilerin yerini almaz. "
+         "işine uyduğunda, önerilerin başında “Sponsorlu” etiketiyle görünür; bir listede en çok üç sponsorlu kayıt olur, diğer önerilerin sırasını değiştirmez. "
          "Satın alınan ve paketten kullanılan günler iade edilmez; kayıt yayından kalkarsa gösterim durur.")
 
 
