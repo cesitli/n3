@@ -299,7 +299,8 @@ async def test_tamamlanan_is_isletmeye_puan_birakir(sayfa, site):
     await p.get_by_label("Not").fill("Temiz çalıştı")
     await sayfa.shot("puan")
     await p.get_by_role("button", name="Gönder", exact=True).click()
-    await expect(p.get_by_text(re.compile("Teşekkürler"))).to_be_visible()
+    # sohbette de "Teşekkürler" geçer; puan kaydedilince düğmenin yerine gelen yazı beklenir
+    await expect(p.locator(".rv-box")).to_contain_text("Teşekkürler")
     p = await sayfa.open(yol)
     await expect(p.locator("#ssr li", has_text=ad)).to_contain_text("★")
     w = await _pencere(p, ad)
