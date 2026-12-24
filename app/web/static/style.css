@@ -1756,6 +1756,8 @@ body.pencere #home:not(.talking) { min-height: calc(100dvh - 40px); }
 .cal-ev.wait { background: var(--card); border: 1px dashed var(--c); border-left: 3px dashed var(--c); }
 .cal-ev:focus-visible, .cal-row:focus-visible, .cal-no:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
 .cal-slots .cal-ev { position: absolute; }
+.cal-t { font-style: normal; }
+.cal-ev.short > span, .cal-ev.tight .cal-t { display: none; }
 .cal-month { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); background: var(--card); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
 .cal-cell { min-height: 104px; padding: 4px; border-top: 1px solid var(--line); border-left: 1px solid var(--line); display: flex; flex-direction: column; gap: 2px; }
 .cal-month > .cal-cell:nth-child(7n + 1) { border-left: 0; }
@@ -1801,6 +1803,8 @@ body.pencere #home:not(.talking) { min-height: calc(100dvh - 40px); }
   .cal-grid.week .cal-h { justify-content: space-between; border-bottom: 0; padding: 0 12px; }
   .cal-grid.week .cal-slots { height: auto !important; background: none; padding: 0 10px 10px; display: flex; flex-direction: column; gap: 6px; }
   .cal-grid.week .cal-ev { position: static; height: auto !important; width: 100% !important; padding: 6px 8px; font-size: 14px; }
+  .cal-grid.week .cal-ev.short > span { display: block; }
+  .cal-grid.week .cal-ev.tight .cal-t { display: inline; }
   .cal-cell { min-height: 64px; padding: 2px; }
   .cal-cell .cal-ev { height: 6px; padding: 0; border: 0; background: var(--c); border-radius: 3px; }
   .cal-cell .cal-ev.wait { background: none; border: 1px solid var(--c); }

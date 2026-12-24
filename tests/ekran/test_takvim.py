@@ -60,6 +60,8 @@ async def test_isletme_takvimini_gorur_yazar_degistirir(sayfa):
     await sayfa.shot("gun")
     await p.locator(".cal-bar").get_by_role("button", name="Hafta", exact=True).click()
     await expect(p.locator(".cal-grid.week .cal-ev")).to_have_count(2)
+    if sayfa.size == "telefon":                                          # listede ayni saattekilerin de saati yazar
+        await expect(p.locator(".cal-grid.week .cal-t:visible")).to_have_count(2)
     await _tasma_yok(p)
     await sayfa.shot("hafta")
     # arama ve suzme

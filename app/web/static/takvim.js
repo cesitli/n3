@@ -198,7 +198,9 @@
         });
         for (const [b, lane, of] of lanes(mine)) {
           const h = Math.max(24, b.minutes / 60 * HOUR - 2);
-          const x = pill(b, [el("b", { text: of > 1 && S.view === "week" ? who(b) : `${timeOf(b)} ${who(b)}` }), h > 34 ? el("span", { text: what(b) + (b.resource && !team ? ` · ${b.resource}` : "") }) : null]);
+          const x = pill(b, [el("b", {}, [el("i", { class: "cal-t", text: timeOf(b) + " " }), document.createTextNode(who(b))]), el("span", { text: what(b) + (b.resource && !team ? ` · ${b.resource}` : "") })]);
+          if (h <= 34) x.classList.add("short");               // kısa kutuda tek satır, dar şeritte yalnız ad (geniş ekran; telefonda liste hepsini yazar)
+          if (of > 1 && S.view === "week") x.classList.add("tight");
           x.style.top = (mins(timeOf(b)) - from) / 60 * HOUR + "px"; x.style.height = h + "px";
           x.style.left = lane / of * 100 + "%"; x.style.width = `calc(${100 / of}% - 3px)`;
           box.append(x);
