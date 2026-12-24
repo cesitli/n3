@@ -5,9 +5,11 @@ import psycopg
 from playwright.async_api import expect
 
 from tests.onayli import onayli
-from tests.test_booking_db import SETUP
+from tests.test_booking_db import SETUP as KUAFOR
 from tests.test_flow_db import ADMIN
 
+# baska ilde: isletme oneren denemelerin sayfalarina karismaz
+SETUP = {**KUAFOR, "place": {"city": "Ordu", "district": "Altınordu"}}
 ZENGIN = {**SETUP, "services": [*SETUP["services"], {"name": "Danışma", "minutes": 30}],
           "resources": [{"name": "Ayşe", "prices": {"Saç kesimi": 550}}, {"name": "Can"}],
           "questions": [{"label": "Saçın boyalı mı?", "required": True, "options": ["Evet", "Hayır"]}],

@@ -5,10 +5,13 @@ from datetime import date, datetime, timedelta
 import psycopg
 import pytest
 
-from tests.test_booking_db import SETUP, _as, _new_guest
+from tests.test_booking_db import SETUP as KUAFOR
+from tests.test_booking_db import _as, _new_guest
 from tests.test_flow_db import ADMIN, client  # noqa: F401  (fixture)
 
 pytestmark = pytest.mark.skipif(not ADMIN, reason="N3_TEST_ADMIN_URL tanimli degil")
+# baska ilde: "senin gibi isletmeler" listesini sayan denemelerin sayfalarina karismaz
+SETUP = {**KUAFOR, "place": {"city": "Ordu", "district": "Altınordu"}}
 MEET = "https://meet.google.com/abc-defg-hij"
 
 
