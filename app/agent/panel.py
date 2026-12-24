@@ -179,11 +179,13 @@ async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
     # Paneli ve ana ekran onerilerini sunucu kurar (yalniz icerigi olan bolumler, role gore sira)
     from app.screens.compose import panel_screen, starters
 
-    caps = await part("starters", lambda: _caps(conn, owner_id), set())
+    by_role = await part("starters", lambda: _caps(conn, owner_id), {})
+    caps = {c for x in by_role.values() for c in x}
     out["unavailable"] = failed
     out["screen"] = panel_screen(out)
     # isletmenin hizli isleri; isletmesi olmayana ornekler ana ekranda zaten (her acilista karisik, /v1/jobs)
     out["starters"] = starters(caps) if caps else []
+    out["role_starters"] = {k: starters(x) for k, x in by_role.items() if x}   # secili rolun kendi sayfalarindan
     return out
 
 
@@ -266,10 +268,14 @@ async def _admin(conn: AsyncConnection) -> dict | None:
             "settings_waiting": await settings.waiting(conn)}
 
 
-async def _caps(conn: AsyncConnection, owner_id: UUID) -> set[str]:
+async def _caps(conn: AsyncConnection, owner_id: UUID) -> dict[str, set[str]]:
+    """Rol anahtari -> o roldeki sayfalarin acik yetenekleri."""
     from app.assistant.actions import owner_pages
 
-    return {c for pg in await owner_pages(conn, owner_id) for c in pg.caps}
+    out: dict[str, set[str]] = {}
+    for pg in await owner_pages(conn, owner_id):
+        out.setdefault(pg.role, set()).update(pg.caps)
+    return out
 
 
 async def _reviewable(conn: AsyncConnection, owner_id: UUID, work: dict) -> None:

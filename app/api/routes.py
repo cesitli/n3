@@ -565,12 +565,13 @@ async def jobs(me: Me, archived: bool = False) -> dict:
 
 
 @router.get("/v1/home/suggestions")
-async def home_suggestions(me: Me) -> dict:
-    """Ana ekran: suren islere uyan yayindaki kayitlar (kampanyasi olan isaretli; is basina en cok uc "Sponsorlu", 066)."""
+async def home_suggestions(me: Me, rol: str | None = Query(None, pattern=r"^[a-z][a-z0-9_]{1,39}$")) -> dict:
+    """Ana ekran: suren islere uyan yayindaki kayitlar (kampanyasi olan isaretli; is basina en cok uc "Sponsorlu", 066).
+    rol: yalniz o rolun isleri; yoksa butun roller."""
     from app.agent import suggest
 
     async with owner_tx(me.owner_id) as conn:
-        return await suggest.home(conn, me.owner_id)
+        return await suggest.home(conn, me.owner_id, role=rol)
 
 
 @router.get("/v1/home/suggestions/{intent_id}")

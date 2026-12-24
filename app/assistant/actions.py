@@ -27,6 +27,7 @@ class Page:
     caps: list[str]
     items: list[str]          # sunulanlar (secenekli kalem "Ad · Secenek")
     cfg: dict = field(default_factory=dict)
+    role: str = "personal"    # sayfanin rolu
 
 
 @dataclass
@@ -37,10 +38,12 @@ class Outcome:
 
 async def owner_pages(conn: AsyncConnection, owner_id: UUID) -> list[Page]:
     cur = await conn.execute(
-        """SELECT id, constraints FROM core.intents
-            WHERE owner_id = %s AND kind = 'offer_booking' AND constraints ? 'booking'
-              AND state NOT IN ('closed','failed','expired','cancelled') AND ttl_expires_at > now()
-            ORDER BY updated_at DESC LIMIT 5""", (owner_id,))
+        """SELECT i.id, i.constraints, n.name AS role_name FROM core.intents i
+             LEFT JOIN core.edges e ON e.id = i.role_edge_id AND e.owner_id = i.owner_id
+             LEFT JOIN core.nodes n ON n.id = e.target_id
+            WHERE i.owner_id = %s AND i.kind = 'offer_booking' AND i.constraints ? 'booking'
+              AND i.state NOT IN ('closed','failed','expired','cancelled') AND i.ttl_expires_at > now()
+            ORDER BY i.updated_at DESC LIMIT 5""", (owner_id,))
     out = []
     for r in await cur.fetchall():
         c = r["constraints"] or {}
@@ -51,7 +54,7 @@ async def owner_pages(conn: AsyncConnection, owner_id: UUID) -> list[Page]:
             items += [f"{s['name']} · {v}" for v in vs] if vs else [s["name"]]
         out.append(Page(intent_id=r["id"], listing_id=UUID(c["listing_id"]) if c.get("listing_id") else None,
                         name=b.get("business_name") or "Sayfan", caps=list(b.get("capabilities") or []),
-                        items=items[:60], cfg=b))
+                        items=items[:60], cfg=b, role=r["role_name"] or "personal"))
     return out
 
 

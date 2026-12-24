@@ -134,6 +134,8 @@ async def test_salon_offers_bookable_appointments(client):  # noqa: F811
     assert req["status"] == "pending" and req["contact"]["phone"] == "+905321112233" and req["price_try"] == 400
     assert "1 randevu isteği" in (await cl.get(f"/v1/jobs/{jid}")).json()["plan"][-1]["label"]
     assert (await cl.get("/v1/me")).json()["booking_requests"] == 1
+    me, rol = (await cl.get("/v1/me")).json(), next(j for j in (await cl.get("/v1/jobs")).json()["jobs"] if j["intent_id"] == jid)["role_key"]
+    assert me["starters"] and set(me["role_starters"]) == {rol}      # hizli isler sayfanin rolundedir
     r = await cl.post(f"/v1/bookings/{bid}/decide", json={"accept": True})
     assert r.status_code == 200 and r.json()["status"] == "confirmed"
     assert (await cl.post(f"/v1/bookings/{bid}/decide", json={"accept": False})).status_code == 409

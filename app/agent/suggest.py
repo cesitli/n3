@@ -27,9 +27,10 @@ MAX_ASK = 2       # bir istekte isletme kategorisi modele sectirilen tur (tur ba
 GROUP = 6         # is basina gosterilen kayit: en cok sponsor.PER_LIST'i sponsorlu
 
 
-async def _jobs(conn: AsyncConnection, owner_id: UUID) -> list[dict]:
+async def _jobs(conn: AsyncConnection, owner_id: UUID, role: str | None = None) -> list[dict]:
     """Suren islerin hepsi (plan ve belge isleri de: uyan yayindaki kayit onlara da gosterilir).
-    Arsiv'dekiler (uzun suredir dokunulmayan taslak) en sonda: onerileri kaybolmaz, suren islerin yerini almaz."""
+    Arsiv'dekiler (uzun suredir dokunulmayan taslak) en sonda: onerileri kaybolmaz, suren islerin yerini almaz.
+    role: yalniz o rolun isleri (sol kenarda secili rol; roller birbirini gormez, 2.3)."""
     cur = await conn.execute(
         f"""SELECT i.id, i.kind, i.state, i.goal_summary, i.constraints, i.role_edge_id, r.name AS role_name,
                     r.attributes ->> 'label' AS role_label, coalesce((r.attributes ->> 'sensitive')::boolean, false) AS role_sensitive,
@@ -37,9 +38,10 @@ async def _jobs(conn: AsyncConnection, owner_id: UUID) -> list[dict]:
              LEFT JOIN core.edges e ON e.id = i.role_edge_id AND e.owner_id = i.owner_id
              LEFT JOIN core.nodes r ON r.id = e.target_id
              WHERE i.owner_id = %(me)s AND i.state <> ALL(%(closed)s) AND i.ttl_expires_at > now()
+               AND (%(role)s::text IS NULL OR coalesce(r.name, 'personal') = %(role)s)
              ORDER BY archived, (i.state = 'awaiting_user') DESC, i.updated_at DESC LIMIT 60""",
-        {"me": owner_id, "closed": list(CLOSED), **_draft_params()})
-    return (await cur.fetchall())[:MAX_JOBS]
+        {"me": owner_id, "closed": list(CLOSED), "role": role, **_draft_params()})
+    return await cur.fetchall()
 
 
 async def _for_job(conn: AsyncConnection, owner_id: UUID, r: dict, ask: bool) -> tuple[list[dict], dict]:
@@ -101,11 +103,11 @@ async def one(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict | 
     return await _view(conn, r, await match.sponsored(conn, r), rows, state)
 
 
-async def home(conn: AsyncConnection, owner_id: UUID, limit: int = MAX_CARDS) -> dict:
-    """Butun suren islerin onerileri. groups: is basina kayitlar. Karisik gorunumde yer sirayla dagitilir: her isten birer
+async def home(conn: AsyncConnection, owner_id: UUID, limit: int = MAX_CARDS, role: str | None = None) -> dict:
+    """Suren islerin onerileri (role verilirse yalniz o rolunkiler). groups: is basina kayitlar. Karisik gorunumde yer sirayla dagitilir: her isten birer
     kart, sonra ikinciler; tek is listeyi doldurmaz. items: yayindaki kayitlar, local: rehberdeki isletmeler (n: ortak
     sira), waiting: onerisi cikmayan isler (pending: karsi tarafi henuz soruluyor)."""
-    jobs = await _jobs(conn, owner_id)
+    jobs = (await _jobs(conn, owner_id, role))[:MAX_JOBS]
     ads = {r["id"]: await match.sponsored(conn, r) for r in jobs}
     paid = _paid_mix([(_head(r), ads[r["id"]]) for r in jobs])
     await sponsor.seen(conn, [x["sponsorship_id"] for x in paid])   # karisik gorunum acilista ekranda; digerleri gorununce sayilir
