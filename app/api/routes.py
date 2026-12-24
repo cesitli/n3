@@ -76,7 +76,7 @@ from app.cards.schema import CardAnswer, CardEnvelope
 from app.cards.validate import AnswerInvalid, validate_answers
 from app.config import get_settings
 from app.db.pool import anon_tx, owner_tx, set_actor, set_touch
-from app.identity import Principal, act_as, resolve, start_guest
+from app.identity import Principal, act_as, note_notice, resolve, start_guest
 from app.llm.client import BudgetExceeded
 from app.llm.client import offline as llm_offline
 from app.places import areas as tr_areas
@@ -147,6 +147,11 @@ class GuestIn(_In):
 async def guest(body: GuestIn, request: Request, response: Response) -> dict:
     await ratelimit.check("guest", ratelimit.client_ip(request), get_settings().rate_guest_per_min)
     s = get_settings()
+    # Gecerli oturum varken yenisi acilmaz: aydinlatma metni yenilenince ya da tarayici yerel kaydini silince uye
+    # metni yeniden onaylar; hesabindan dusup misafir olmaz, telefonu yeniden sorulmaz.
+    if (p := await resolve(request.cookies.get(s.session_cookie))) is not None:
+        await note_notice(p.owner_id, body.notice_version)
+        return {"ok": True, "level": int(p.verified)}
     token, owner = await start_guest(body.notice_version)
     await auth.tag_session(owner, token, request.headers.get("user-agent"))
     await attribution.note(owner, "guest", request)   # kazanim hunisi (056): ilk dokunus, izin varsa

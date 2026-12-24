@@ -55,6 +55,7 @@ async def client(monkeypatch):
 
 
 async def _guest(cl):
+    cl.cookies.clear()      # baska bir kisi: gecerli oturum varken uc yeni misafir acmaz
     r = await cl.post("/v1/session/guest", json={"privacy_notice_ack": True, "notice_version": "v1"})
     assert r.status_code == 200, r.text
     return cl

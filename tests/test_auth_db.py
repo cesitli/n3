@@ -1,4 +1,5 @@
 """Sifreyle giris, iki asamali giris, cikis (001..028 yuklu PostgreSQL). Ortam: tests/test_flow_db.py."""
+import psycopg
 import pytest
 
 from tests.test_phone_db import ADMIN, _code, _guest, _intent, _job_ids, _me, _phone
@@ -139,3 +140,50 @@ def test_device_label():
     assert device_label("Mozilla/5.0 (Linux; Android 14; SM-S918B) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36") == "Android · Chrome"
     assert device_label("Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120 Safari/537.36 Edg/120") == "Windows · Edge"
     assert device_label(None) == "Bilinmeyen cihaz"
+
+
+async def test_notice_again_keeps_the_account(client):
+    """Aydinlatma metni yenilenince ya da tarayici yerel kaydini silince uye hesabinda kalir; telefonu yeniden istenmez."""
+    cl = client
+    _, job = await _account(cl)
+    r = await cl.post("/v1/session/guest", json={"privacy_notice_ack": True, "notice_version": "v9"})
+    assert r.status_code == 200 and r.json()["level"] == 1, r.text
+    assert (await _me(cl))["verified"] is True and job in await _job_ids(cl)
+    assert (await cl.post("/v1/me/profile", json={"name": "Deneme"})).status_code == 200
+
+
+async def test_notice_again_after_logout_is_a_new_guest(client):
+    cl = client
+    await _account(cl)
+    tok = cl.cookies.get("n3_oturum")
+    await cl.post("/v1/session/logout")
+    cl.cookies.set("n3_oturum", tok)      # kapanmis oturumun cerezi hesabi geri getirmez
+    r = await cl.post("/v1/session/guest", json={"privacy_notice_ack": True, "notice_version": "v9"})
+    assert r.status_code == 200 and r.json()["level"] == 0
+
+
+async def test_verified_person_is_never_asked_again(client):
+    """Dogrulama isteyen uclar, kendi adina da kurum adina da dogrulanmis kisiden dogrulama istemez."""
+    from app.orgs import COOKIE
+
+    cl = client
+    await _account(cl)
+    kind = next(t for t in (await cl.get("/v1/orgs")).json()["types"] if not t["approval"])
+    org = await cl.post("/v1/orgs", json={"type": kind["key"], "name": "Deneme Kurum"})
+    assert org.status_code == 200, org.text
+    oid = org.json()["org"]["id"]
+    nil = "00000000-0000-0000-0000-000000000000"
+    uclar = [("GET", "/v1/me/devices", None), ("POST", f"/v1/me/devices/{nil}/logout", {}), ("POST", "/v1/me/profile", {"name": "Deneme"}),
+             ("POST", "/v1/me/password", {"password": "baska-sifre-5"}), ("POST", "/v1/me/two-factor", {"on": False, "password": PW}),
+             ("POST", f"/v1/orgs/{oid}/adopt", {"role": "personal"}),
+             ("POST", f"/v1/orgs/{oid}/badges", {"badge": "vergi_no", "value": "1"})]
+    for kurum in (None, oid):
+        if kurum:
+            cl.cookies.set(COOKIE, kurum)
+            assert (await cl.get("/v1/jobs")).json()["acting"]["id"] == oid
+        for m, yol, govde in uclar:
+            r = await cl.request(m, yol, json=govde)
+            assert "x-n3-need" not in r.headers, (kurum, yol, r.text)
+    with psycopg.connect(ADMIN) as c:         # kredi: kurumda isi yapan kisinin dogrulamasi yeter
+        kisi = c.execute("SELECT actor_node_id FROM core.events WHERE owner_id = %s AND actor_node_id IS NOT NULL LIMIT 1", (oid,)).fetchone()
+        assert kisi and c.execute("SELECT core.credit_account_ok(%s, %s)", (oid, kisi[0])).fetchone()[0] is True

@@ -430,6 +430,10 @@ o tarayıcıdaki misafir oturumu saklanır ve **çıkışta geri gelir** (cihaz 
 Panelim > Giriş ve güvenlik: şifre, iki aşama, çıkış ve **Cihazlarım** (her oturum; kaba cihaz adı, son kullanım,
 tek tek ya da hepsinden çıkış). Tam tarayıcı kimliği ve IP saklanmaz.
 
+**Doğrulanmış kişiye yeniden doğrulama sorulmaz.** Aydınlatma metni yeniden onaylanınca geçerli oturum korunur (yeni misafir
+açılmaz). Oturum kapanmışsa sayfa sessizce misafire dönmez, numara + şifreyle giriş önerir (tarayıcıda yalnız `n3_uye=1`
+tutulur). www'li adres `N3_PUBLIC_BASE_URL`'deki ada yönlendirilir (`app/hosts.py`): çerez iki ad arasında bölünmez.
+
 **Hesap bilgileri, aşamalı (029).** Hangi bilginin ne zaman istendiği kodda değil veridedir:
 `db/seed/profile_fields.json` alan sözlüğünü (`profile_field`) ve gereksinimleri (`requirement`) tanımlar; 029
 bunları platform düğümü olarak yükler (tekrar çalıştırmak günceller). Gereksinim `applies_to` ile eşleşir
