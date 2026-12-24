@@ -585,6 +585,16 @@ body.on-visit .view.job[data-listing] { padding-top: 16px; }
   .view.job[data-listing] { padding-top: 12px; padding-bottom: 76px; }
 }
 .notice-text { max-height: 40vh; overflow: auto; }
+/* Aydınlatma metni penceresi: metin kendi içinde kayar; onay kutusu ve düğmeler her ekranda görünür kalır */
+.notice-wrap .pv-box { max-width: 560px; max-height: 100%; outline: none; }
+.notice-wrap .iform { flex: 0 1 auto; min-height: 0; }
+.notice-wrap .notice-text { flex: 0 1 auto; min-height: 80px; max-height: 60vh; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 10px;
+  padding: 12px; border: 1px solid var(--line); border-radius: 12px; color: var(--muted); }
+.notice-wrap .check { min-height: 44px; }
+.notice-wrap .check input { width: 20px; height: 20px; flex: none; }
+.notice-wrap .actions .btn { flex: 1; }
+body:has(.notice-wrap) { overflow: hidden; }
+body:has(.notice-wrap) .rz-bar { z-index: 40; }   /* çerez tercihi pencerenin düğmelerini örtmez; pencere kapanınca sorulur */
 /* Ekip ve kaynaklar (randevu sayfası kurulumu) */
 .team { display: flex; flex-direction: column; gap: 10px; }
 .team-row { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--brand);

@@ -194,3 +194,32 @@ async def test_yayindaki_ilan_ilk_kez_gelene_eksiksiz(sayfa, urun, site):
     assert not yok, f"Google'a giden sayfada olmayan bilgiler: {yok}"
     assert re.search(r'<meta name="description" content="450 TL', html)
     assert "application/ld+json" in html
+
+
+@onayli("aydinlatma-pencere", "ilan-sayfasi")
+async def test_ilana_ilk_kez_gelen_istegini_pencerede_onaylayip_gonderir(sayfa, site):
+    x = await isler.yayin_adimi(sayfa, urun=False)
+    lid = await isler.yayinla(sayfa, x["id"])
+    ctx = await sayfa.page.context.browser.new_context(locale="tr-TR", viewport=sayfa.page.viewport_size)
+    p = await ctx.new_page()
+    await p.goto(f"{site}/is/{lid}", wait_until="networkidle")
+    mesaj = p.locator("[data-block=message]")
+    await mesaj.get_by_role("button").first.click()
+    await mesaj.locator("input[type=tel]").fill("0532 111 22 33")
+    for kutu in await mesaj.locator("input[type=text], textarea").all():
+        await kutu.fill("Ayşe")
+    for onay in await mesaj.locator("input[type=checkbox]").all():
+        await onay.check()
+    gonder = mesaj.get_by_role("button").last
+    await gonder.click()
+    d = p.get_by_role("dialog")
+    await expect(d.locator("#notice-go")).to_be_in_viewport(ratio=1)
+    await p.keyboard.press("Escape")                                 # vazgecince yazdiklari durur
+    await expect(d).to_have_count(0)
+    await expect(mesaj.locator("input[type=tel]")).to_have_value("0532 111 22 33")
+    await gonder.click()
+    await d.locator("#notice-ok").check()
+    async with p.expect_response(lambda r: r.request.method == "POST" and "/v1/session/" not in r.url and r.ok):
+        await d.locator("#notice-go").click()
+    await expect(d).to_have_count(0)
+    await ctx.close()

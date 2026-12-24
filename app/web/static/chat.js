@@ -1273,7 +1273,7 @@
   });
 
   /* Pencere (doğrulama, giriş, şifre). body'ye adımlar konur; close(sonuç) pencereyi kapatıp sözü çözer. */
-  function dialog(title, intro) {
+  function dialog(title, intro, cancel) {
     let resolve;
     const done = new Promise((r) => { resolve = r; });
     const msg = el("div", { class: "pv-msg", "aria-live": "polite" });
@@ -1281,7 +1281,7 @@
     const close = (v) => { wrap.remove(); resolve(v); };
     const box = el("div", { class: "pv-box card", role: "dialog", "aria-modal": "true", "aria-label": title }, [
       el("h3", { text: title }), intro ? el("p", { class: "muted small", text: intro }) : null,
-      body, msg, el("div", { class: "actions" }, [el("button", { type: "button", class: "btn", text: "Vazgeç", onclick: () => close(false) })]),
+      body, msg, el("div", { class: "actions" }, [el("button", { type: "button", class: "btn", text: cancel || "Vazgeç", onclick: () => close(false) })]),
     ].filter(Boolean));
     const wrap = el("div", { class: "pv-wrap", onclick: (e) => { if (e.target === wrap) close(false); } }, [box]);
     document.body.append(wrap);
@@ -1291,19 +1291,42 @@
   const pwInput = (ph, auto) => el("input", { type: "password", maxlength: 128, placeholder: ph, "aria-label": ph,
     autocomplete: auto || "new-password" });
 
-  /* Aydınlatma metni, yayındaki sayfada istek gönderilirken (sayfayı görmek için sorulmaz). */
+  /* Aydınlatma metni penceresi: ilk ziyarette (showNotice) ve yayındaki sayfada istek gönderilirken (sayfayı görmek için
+     sorulmaz). Metin kendi içinde kayar; onay kutusu ve düğme hep görünür. */
   const visiting = () => document.body.classList.contains("on-visit") && read(KEY_NOTICE) !== NOTICE_VERSION;
-  function noticeDialog() {
-    const d = dialog("Göndermeden önce");
-    const ok = el("input", { type: "checkbox" });
-    const go = el("button", { type: "button", class: "btn primary", text: "Onayla ve gönder", disabled: true, onclick: async () => {
+  let noticeOpen = null;
+  function noticeDialog(o = {}) {
+    if (noticeOpen) return noticeOpen.done;
+    const back = document.activeElement;
+    const d = noticeOpen = dialog(o.title || "Göndermeden önce", null, o.cancel);
+    const ok = el("input", { type: "checkbox", id: "notice-ok" });
+    const go = el("button", { type: "button", id: "notice-go", class: "btn primary", text: o.go || "Onayla ve gönder", disabled: true, onclick: async () => {
       go.disabled = true;
       try { await startGuest(); store(KEY_NOTICE, NOTICE_VERSION); nameCache = null; d.close(true); }
       catch (e) { d.err(e.message); go.disabled = false; }
     } });
     ok.addEventListener("change", () => { go.disabled = !ok.checked; });
-    d.body.append(el("div", { class: "notice-text small" }, [...$("notice").querySelectorAll("p")].map((p) => p.cloneNode(true))),
-      el("label", { class: "check small" }, [ok, el("span", { text: "Aydınlatma metnini okudum." })]), go);
+    const text = el("div", { class: "notice-text small", tabindex: "0", role: "region", "aria-label": "Aydınlatma metni" },
+      [...$("notice-text").querySelectorAll("p")].map((p) => p.cloneNode(true)));
+    for (const a of text.querySelectorAll("a")) { a.target = "_blank"; a.rel = "noopener"; }   // yazılanlar ve pencere yerinde kalır
+    d.body.append(text, el("label", { class: "check small" }, [ok, el("span", { text: "Aydınlatma metnini okudum." })]), go);
+    const box = d.body.parentElement, wrap = box.parentElement;
+    wrap.classList.add("notice-wrap");
+    const keys = (e) => {
+      if (e.key === "Escape") { e.stopImmediatePropagation(); return d.close(false); }
+      if (e.key !== "Tab") return;           // odak pencerede kalır
+      const f = [...box.querySelectorAll("[tabindex='0'], a[href], button, input")].filter((x) => !x.disabled);
+      const edge = e.shiftKey ? f[0] : f[f.length - 1], at = document.activeElement;
+      if (at === edge || at === box || !box.contains(at)) { e.preventDefault(); (e.shiftKey ? f[f.length - 1] : f[0]).focus(); }
+    };
+    document.addEventListener("keydown", keys, true);
+    box.tabIndex = -1;
+    box.focus();
+    d.done.then(() => {
+      noticeOpen = null;
+      document.removeEventListener("keydown", keys, true);
+      if (back && back.isConnected) back.focus({ preventScroll: true });
+    });
     return d.done;
   }
 
@@ -1762,6 +1785,7 @@
       clearTimeout(timer);
       if (!text) { hint = {}; built = false; paint(); return; }   // boş ekranda da denklem açık (onaylanan taslak)
       built = false;
+      if (read(KEY_NOTICE) !== NOTICE_VERSION) return paint();   // aydınlatma metni okunmadan yazılan sunucuya gitmez
       timer = setTimeout(async () => {
         const n = ++seq;
         await load();
@@ -1799,7 +1823,6 @@
     if (read(KEY_NOTICE) === NOTICE_VERSION) return startFromPage(b.dataset.start);
     pendingStart = b.dataset.start;
     showNotice();
-    $("notice").scrollIntoView({ block: "start", behavior: "smooth" });
   });
   function takeStarts(r) {
     if (!r || !r.starts) return;
@@ -1866,6 +1889,8 @@
   async function ask(opts = {}) {
     const text = (opts.text || $("ask-input").value).trim();
     if (!text) return;
+    // Pencereyi kapatıp yazmaya başlayan: metin okunmadan istek gitmez; okununca bu cümleyle iş başlar
+    if (read(KEY_NOTICE) !== NOTICE_VERSION) { pendingStart = text; return showNotice(); }
     const box = $("home-say");
     // Sohbet ekranda birikir. İş doğunca sohbet yerinde kalır, iş açılır pencerede ilerler (Anayasa 1.7);
     // zaten pencerenin içindeysek iş aynı pencerede açılır.
@@ -9121,38 +9146,40 @@
 
   /* ---------- Aydınlatma metni ---------- */
   /* Giriş sayfası ana ekranın içindedir; ana ekran gizliyken (aydınlatma metni okunmadan) aramadan gelen kişi yine de
-     sayfayı görür: sayfa metnin üstünde durur; düğmesine dokununca metin sorulur, okununca iş başlar (pendingStart). */
+     sayfayı görür: sayfa tek başına durur; düğmesine dokununca metin pencerede sorulur, okununca iş başlar (pendingStart). */
+  const FIRST_PATH = location.pathname;
   function landingTo(place) {
     const page = $("ssr");
-    if (!page || !(page.dataset.type || page.dataset.city)) return;
+    if (!page || !(page.dataset.type || page.dataset.city)) return false;
     if (place === "notice") $("notice").before(page); else $("home").append(page);
+    return true;
   }
   function showNotice() {
     document.body.classList.remove("on-visit");
     document.body.classList.add("on-notice");   // alt bilgi (yasal sayfalar) aydınlatma ekranında da görünür
-    landingTo("notice");
-    $("notice").hidden = false;
-    $("home").hidden = true;
+    // Giriş sayfasındayken sayfa görünür; ana ekranda pencerenin arkasında ana ekranın kendisi durur (oturumsuz, sözlükten)
+    const atHome = location.pathname === "/";
+    const landing = landingTo(location.pathname === FIRST_PATH && !atHome ? "notice" : "home") && !atHome;
+    $("notice").hidden = atHome;
+    $("home").hidden = !atHome;
     $("job").hidden = true;
     $("panel").hidden = true;
+    if (atHome) Eq.show();
+    if (!landing || pendingStart) askNotice();
+    else if (noticeOpen) noticeOpen.close(false);
   }
-
-  $("notice-ok").addEventListener("change", (e) => { $("notice-go").disabled = !e.target.checked; });
-  $("notice-go").addEventListener("click", async () => {
-    $("notice-go").disabled = true;
-    try {
-      await startGuest();
-      store(KEY_NOTICE, NOTICE_VERSION);
-      document.body.classList.remove("on-notice");
-      $("notice").hidden = true;
-      landingTo("home");
-      route();
-      if (pendingStart) { const t = pendingStart; pendingStart = null; startFromPage(t); }
-    } catch (e) {
-      $("notice").append(say(e.message, "err"));
-      $("notice-go").disabled = false;
+  async function askNotice() {
+    if (noticeOpen || !await noticeDialog({ title: "Başlamadan önce", go: "Başla", cancel: "Şimdi değil" })) {
+      if (!noticeOpen) pendingStart = null;
+      return;
     }
-  });
+    document.body.classList.remove("on-notice");
+    $("notice").hidden = true;
+    landingTo("home");
+    route();
+    if (pendingStart) { const t = pendingStart; pendingStart = null; startFromPage(t); }
+  }
+  $("notice-open").addEventListener("click", askNotice);
   $("ask-form").addEventListener("submit", (e) => { e.preventDefault(); followNow(); ask(); });
 
   /* Sohbet kendiliğinden en alta kayar: yeni mesaj, kart ya da yanıt gelince fareyle kaydırmak gerekmez.

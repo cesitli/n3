@@ -113,6 +113,63 @@ async def test_giris_sayfasi_ilk_ziyarette_gorunur_ve_isi_baslatir(sayfa):
     await expect(p.frame_locator(".flow-box iframe").locator("form.card").first).to_be_visible()
 
 
+@onayli("aydinlatma-pencere")
+async def test_aydinlatma_metni_pencerede_kapatilinca_sayfa_durur(sayfa):
+    istek = []
+    sayfa.page.on("request", lambda r: istek.append(r.url) if r.method == "POST" or "guess" in r.url else None)
+    p = await sayfa.open("/")
+    d = p.get_by_role("dialog")
+    for boy in (None, 480):          # kisa ekranda da onay kutusu ve dugme kaydirmadan gorunur
+        if boy:
+            await p.set_viewport_size({"width": p.viewport_size["width"], "height": boy})
+        await expect(d.locator("#notice-ok")).to_be_in_viewport(ratio=1)
+        await expect(d.locator("#notice-go")).to_be_in_viewport(ratio=1)
+        assert await d.evaluate("(x) => { const r = x.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight && r.right <= innerWidth }")
+    await expect(d.locator("#notice-go")).to_be_disabled()
+    await expect(p.locator("#eq .eq-row").first).to_be_visible()     # arkada ana ekran durur
+    await p.keyboard.press("Escape")
+    await expect(d).to_have_count(0)
+    # kapatan kisi sayfayi gorur; metin okunmadan yazdigi sunucuya gitmez, is baslatirken yeniden sorulur
+    await p.fill("#ask-input", "Evimi boyatmak istiyorum")
+    await p.wait_for_timeout(600)
+    await p.locator("#ask-input").press("Enter")
+    await expect(d).to_have_count(1)
+    assert not istek, istek
+    await d.locator("#notice-ok").check()
+    await d.locator("#notice-go").click()
+    await expect(p.frame_locator(".flow-box iframe").locator("form.card").first).to_be_visible()
+
+
+@onayli("aydinlatma-pencere")
+async def test_aydinlatma_penceresi_kapatilinca_yeniden_acilir(sayfa):
+    p = await sayfa.open("/panelim")
+    d = p.get_by_role("dialog")
+    await d.get_by_role("button", name="Şimdi değil").click()
+    await expect(d).to_have_count(0)
+    await p.locator("#notice-open").click()
+    await d.locator("#notice-ok").check()
+    await d.locator("#notice-go").click()
+    await expect(p.locator("#panel .card").first).to_be_visible()
+    await expect(p.locator("#notice")).to_be_hidden()
+
+
+@onayli("aydinlatma-pencere", "giris-ilk-ziyaret")
+async def test_giris_sayfasinda_pencere_yalniz_dugmeyle_acilir(sayfa):
+    p = await sayfa.open(directory.path("Samsun", "İlkadım", isler.rehber_turu().key))
+    d = p.get_by_role("dialog")
+    await expect(d).to_have_count(0)
+    await p.locator("#ssr [data-start]").first.click()
+    await d.get_by_role("button", name="Şimdi değil").click()
+    await expect(d).to_have_count(0)
+    await expect(p.locator("#ssr h1")).to_be_in_viewport()           # sayfa yerinde kalir
+    await p.locator(".top .brand").click()                           # ana sayfaya gecen de pencereyi ana ekranda gorur
+    await expect(d).to_have_count(1)
+    await expect(p.locator("#ask-form")).to_be_visible()
+    await p.go_back()
+    await expect(d).to_have_count(0)
+    await expect(p.locator("#ssr h1")).to_be_visible()
+
+
 @onayli("giris-kabuk")
 async def test_giris_sayfasi_uygulamanin_icinde(sayfa):
     t = isler.rehber_turu()
