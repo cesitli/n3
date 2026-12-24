@@ -1372,7 +1372,12 @@ body.has-jobs #home .starters .examples.generic { display: none; }
 .home-sugg { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; }
 .home-sugg[hidden] { display: none; }
 .hs-h { margin: 0; font-size: 12.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
-.hs-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+.hs-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.hs-list { display: flex; gap: 10px; overflow-x: auto; scrollbar-width: thin; scroll-snap-type: x proximity; padding-bottom: 4px; }
+.hs-list .hs-card { flex: 1 0 clamp(210px, 31%, 260px); max-width: 100%; scroll-snap-align: start; }
+.hs-list.all { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); }
+.hs-note { margin: 0; font-size: 12.5px; line-height: 1.45; color: var(--muted); }
+.hs-note a { color: inherit; }
 .hs-card { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border-radius: 14px; background: var(--card);
   border: 1px solid var(--line); color: var(--ink); text-decoration: none; min-width: 0; }
 .hs-card:hover, .hs-card:focus-visible { border-color: var(--line2); box-shadow: 0 2px 12px rgba(31, 30, 27, .06); }

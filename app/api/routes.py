@@ -563,9 +563,7 @@ async def home_suggestions(me: Me) -> dict:
     from app.agent import suggest
 
     async with owner_tx(me.owner_id) as conn:
-        items = await suggest.home(conn, me.owner_id)
-        near = await suggest.local(conn, me.owner_id, 6 - len(items)) if len(items) < 6 else []
-        return {"items": items, **({"local": near} if near else {})}
+        return await suggest.home(conn, me.owner_id)
 
 
 @router.post("/v1/jobs/{intent_id}/restore")

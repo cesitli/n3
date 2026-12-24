@@ -583,21 +583,41 @@
     suggKey = key; suggAt = Date.now();
     let r = null;
     try { r = await api("GET", "/v1/home/suggestions"); } catch (_) { return; }
-    const items = (r && r.items) || [], near = (r && r.local) || [];
+    const items = (r && r.items) || [], near = (r && r.local) || [], waiting = (r && r.waiting) || [];
     box.hidden = !items.length && !near.length;
     if (box.hidden) return box.replaceChildren();
-    box.replaceChildren(...[el("h2", { class: "hs-h", text: "İşlerine uygun" }), el("div", { class: "hs-list" }, [
-      ...items.map((x) => (x.sponsored ? sponsoredCard(x) : el("a", { class: "hs-card", href: "/is/" + encodeURIComponent(x.listing_id) }, [
-        el("b", { class: "hs-t", text: x.title }),
-        x.promo ? el("span", { class: "hs-promo", text: "Kampanya · " + x.promo }) : null,
-        el("span", { class: "hs-for", text: "↳ " + x.for }),
-      ].filter(Boolean)))),
+    const card = (x) => (x.sponsored ? sponsoredCard(x) : x.listing_id ? el("a", { class: "hs-card", href: "/is/" + encodeURIComponent(x.listing_id) }, [
+      el("b", { class: "hs-t", text: x.title }),
+      x.promo ? el("span", { class: "hs-promo", text: "Kampanya · " + x.promo }) : null,
+      el("span", { class: "hs-for", text: "↳ " + x.for }),
+    ].filter(Boolean))
       // Rehberdeki işletme (açık veri): sayfası yok; dokununca ona sorulacak iş açılır
-      ...near.map((x) => el("a", { class: "hs-card", href: "/is/" + encodeURIComponent(x.for_id), onclick: inWindow(x.for_id) }, [
+      : el("a", { class: "hs-card", href: "/is/" + encodeURIComponent(x.for_id), onclick: inWindow(x.for_id) }, [
         el("b", { class: "hs-t", text: x.title }),
         el("span", { class: "hs-for", text: [x.label, x.where].filter(Boolean).join(" · ") }),
-        el("span", { class: "hs-for", text: "↳ " + x.for })]))]),
-    near.length ? el("p", { class: "muted small", text: "Üye olmayan işletmeler açık veriden (Overture Maps Foundation)." }) : null].filter(Boolean));
+        el("span", { class: "hs-for", text: "↳ " + x.for })]));
+    // Sıra sunucudan (n): her işten birer kart, sonra ikinciler. Tek satırda yana kayar; altındaki denklemi itmez.
+    const cards = [...items, ...near].sort((a, b) => (a.sponsored ? -1 : a.n) - (b.sponsored ? -1 : b.n)).map(card);
+    const list = el("div", { class: "hs-list" + (suggAll ? " all" : "") }, cards);
+    const more = el("button", { type: "button", class: "link-btn small", "aria-expanded": String(suggAll), text: suggAll ? "Tek satır" : "Hepsini göster", onclick: () => {
+      suggAll = !suggAll;
+      list.classList.toggle("all", suggAll);
+      more.textContent = suggAll ? "Tek satır" : "Hepsini göster";
+      more.setAttribute("aria-expanded", String(suggAll));
+    } });
+    box.replaceChildren(...[el("div", { class: "hs-top" }, [el("h2", { class: "hs-h", text: "İşlerine uygun" }), cards.length > (isPhone() ? 1 : 3) ? more : null].filter(Boolean)),
+      list, waitingLine("Yerini seçersen öneririm: ", waiting.filter((x) => x.needs_place)),
+      waitingLine("Henüz uygun kayıt yok: ", waiting.filter((x) => !x.needs_place)),
+      near.length ? el("p", { class: "hs-note", text: "Üye olmayan işletmeler açık veriden (Overture Maps Foundation)." }) : null].filter(Boolean));
+  }
+  let suggAll = false;
+  /* Önerisi çıkmayan işler de söylenir: liste neden kısa, belli olsun */
+  function waitingLine(text, jobs) {
+    if (!jobs.length) return null;
+    const show = jobs.slice(0, 3), rest = jobs.length - show.length;
+    return el("p", { class: "hs-note" }, [el("span", { text }), ...show.flatMap((x, i) => [i ? document.createTextNode(", ") : null,
+      el("a", { href: "/is/" + encodeURIComponent(x.for_id), onclick: inWindow(x.for_id), text: x.for })]).filter(Boolean),
+      rest ? el("span", { text: ` ve ${rest} iş daha` }) : null].filter(Boolean));
   }
 
   /* Sponsorlu öneri (Anayasa 7.4): etiket her zaman görünür, "Neden?" ödeme ve sıralama ölçüsünü açıklar;
