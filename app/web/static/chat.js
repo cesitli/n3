@@ -4094,6 +4094,8 @@
     load();
     return slot;
   }
+  const nearRows = (items) => items.map((x) => el("div", { class: "sugg" }, [el("b", { text: x.name }),
+    el("span", { class: "muted small", text: [x.label, x.district || x.city].filter(Boolean).join(" · ") })]));
   function nearList(local, id, asksPlace, again) {
     if (!local) return null;
     const p = local.place || {};
@@ -4105,8 +4107,7 @@
     return el("div", { class: "local" }, [
       el("p", { class: "small" }, [el("b", { text: localLine(local) })]),
       p.by === "job" ? el("p", { class: "muted small", text: "Yeri önceki işinden aldım." }) : null,
-      ...items.map((x) => el("div", { class: "sugg" }, [el("b", { text: x.name }),
-        el("span", { class: "muted small", text: [x.label, x.district || x.city].filter(Boolean).join(" · ") })])),
+      ...nearRows(items),
       items.length ? el("p", { class: "muted small", text: `Platform üyesi değiller; bilgiler açık veriden (${local.source.replace(/^Kaynak: | \(açık veri\)$/g, "")}). Sorular bitince istediklerine buradan sorabilirsin.` }) : null,
       el("div", { class: "actions" }, [items.length && local.href
         ? el("a", { class: "btn", href: local.href, target: "_blank", rel: "noopener", text: "Adres ve telefonlarını gör" }) : null, change].filter(Boolean)),
@@ -4193,6 +4194,21 @@
     const change = el("button", { type: "button", class: "link-btn small", text: "Konumu değiştir", onclick: () => {
       change.replaceWith(placePicker(intentId, p.city));
     } });
+    // Yer bu iş için söylenmedi, önceki işten geldi: işletme seçilmeden önce sorulur; onaylanınca işe yazılır
+    if (p.by === "job") {
+      const where = p.district ? `${p.district} / ${at(p.city)}` : at(p.city);
+      const yes = el("button", { type: "button", class: "btn primary", text: "Evet, orada", onclick: async () => {
+        yes.disabled = true;
+        try {
+          await api("POST", `/v1/jobs/${encodeURIComponent(intentId)}/place`, { city: p.city, district: p.district || null });
+          refresh();
+        } catch (e) { yes.disabled = false; box.append(say(e.message, "err")); }
+      } });
+      box.append(el("p", { class: "small" }, [el("b", { text: `Bu iş de ${where} ${where.endsWith("e") ? "mi" : "mı"}?` })]),
+        el("p", { class: "muted small", text: "Yeri önceki işinden aldım. Onaylarsan aşağıdakilerden seçip teklif isteyebilirsin." }),
+        el("div", { class: "actions" }, [yes, change]), ...nearRows(items.slice(0, 5)));
+      return box;
+    }
     if (!items.length) {
       box.append(el("p", { class: "small", text: localLine(local) }), change);
       return box;

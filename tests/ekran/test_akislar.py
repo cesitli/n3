@@ -77,8 +77,9 @@ async def test_ana_ekran_islere_uyani_onerir_ve_sohbetle_gezilir(sayfa):
 
 async def test_oneriler_pencerede_ve_sohbette_gorunur(sayfa):
     """Yakindaki isletmeler ilk sorudan baslayarak pencerede, pencere kapaninca sohbette, yayin adiminda yine pencerede."""
-    ad = f"Deneme İşletme {uuid4().int % 10 ** 7}"
-    isler.isletme_ekle("Sinop", "Erfelek", ad, "+905550000001", "Liman Cad. 3")
+    no = f"{uuid4().int % 10 ** 7:07d}"      # telefonu ayni olan isletme listede bir kez gorunur
+    ad = f"Deneme İşletme {no}"
+    isler.isletme_ekle("Sinop", "Erfelek", ad, f"+90555{no}", "Liman Cad. 3")
     await sayfa.guest()
     p = await sayfa.open("/")
     cumle = next(iter(directory.sentences(isler.rehber_turu()).values()))
@@ -105,3 +106,37 @@ async def test_oneriler_pencerede_ve_sohbette_gorunur(sayfa):
     await p.get_by_role("button", name="Pencereyi kapat").click()
     p = await sayfa.open("/")
     await expect(p.locator("#home-sugg").get_by_text(ad)).to_be_visible()
+
+
+async def test_onceki_isin_yeri_sorulmadan_kullanilmaz(sayfa):
+    """Yayin adiminda yer bu is icin soylenmediyse sorulur: onceki isin yeri hazir gelir, onaylanmadan isletme secilmez."""
+    no = f"{uuid4().int % 10 ** 7:07d}"      # telefonu ayni olan isletme listede bir kez gorunur
+    ad = f"Deneme İşletme {no}"
+    isler.isletme_ekle("Sinop", "Durağan", ad, f"+90555{no}", "Çarşı 5")
+    await sayfa.guest()
+    cumle = next(iter(directory.sentences(isler.rehber_turu()).values()))
+    eski = (await sayfa.api.post("/v1/chat", json={"message": cumle})).json()["intent_id"]
+    assert (await sayfa.api.post(f"/v1/jobs/{eski}/place", json={"city": "Sinop", "district": "Durağan"})).status_code == 200
+    with psycopg.connect(isler.ADMIN, autocommit=True) as c:
+        c.execute("UPDATE core.intents SET state = 'closed' WHERE id = %s", (eski,))
+        p = await sayfa.open("/")
+        await p.fill("#ask-input", cumle)
+        await p.keyboard.press("Enter")
+        await expect(p.frame_locator(".flow-box iframe").locator("form.card").first).to_be_visible()
+        iid = await p.locator("#home-say .kid").last.get_attribute("data-job")
+        assert iid != eski
+        await p.get_by_role("button", name="Pencereyi kapat").click()
+        c.execute("UPDATE core.intents SET phase = 'pick_providers', constraints = constraints - 'current_card_id' WHERE id = %s", (iid,))
+    await p.locator("#home-say .kid").last.click()
+    yerel = p.frame_locator(".flow-box iframe").locator("#now .local")
+    evet = yerel.get_by_role("button", name=re.compile("^Evet"))
+    await expect(yerel.get_by_text(ad)).to_be_visible()
+    await expect(yerel.get_by_role("button", name="Konumu değiştir")).to_be_visible()
+    await expect(yerel.get_by_role("checkbox")).to_have_count(0)
+    await evet.scroll_into_view_if_needed()
+    await sayfa.shot("yer-sorusu")
+    await evet.click()
+    await expect(yerel.get_by_role("checkbox", name=ad)).to_be_visible()
+    await expect(yerel.get_by_role("button", name=re.compile("teklif bağlantısı hazırla"))).to_be_visible()
+    with psycopg.connect(isler.ADMIN) as c:
+        assert c.execute("SELECT constraints #>> '{place,district}' FROM core.intents WHERE id = %s", (iid,)).fetchone()[0] == "Durağan"
