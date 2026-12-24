@@ -12,20 +12,22 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timedelta, timezone
+from urllib.parse import quote
 from uuid import UUID
 
 from psycopg import AsyncConnection, errors
 from psycopg.types.json import Jsonb
 
-from app import actions, fees, seo
-from app.agent import photos, typeplaces
+from app import actions, fees, promos, seo, sponsor
+from app.agent import counterparts, photos, typeplaces
 from app.agent.flow import FlowError
 from app.agent.roles import display
+from app.catalog import local_trade
 from app.config import get_settings
 from app.llm.redact import redact
 from app.places import areas as tr_areas
 from app.places import search as places
-from app.places.tr import IL
+from app.places.tr import IL, is_mobile, phone_e164
 
 log = logging.getLogger("n3.match")
 
@@ -72,6 +74,12 @@ def side_of(kind: str, action: str | None = None) -> str:
     if actions.is_listing(kind):
         return "supply"
     return actions.side_from(action) or "demand"
+
+
+def job_side(r: dict) -> str:
+    """Isin oneri aramasindaki tarafi: sayfa kuran da sunandir (ona rakibi degil, arayan gosterilir)."""
+    c = r["constraints"] or {}
+    return "supply" if actions.is_setup(c.get("route") or r["kind"]) else side_of(r["kind"], (c.get("matrix") or {}).get("action"))
 
 
 async def _intent(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict:
@@ -373,10 +381,8 @@ _TOPIC_MIN = 0.5   # konu benzerligi esigi (pg_trgm word_similarity, iki yonun b
 
 async def suggestions(conn: AsyncConnection, owner_id: UUID, r: dict, limit: int = 6) -> list[dict]:
     """Diger kullanicilarin gorunur kayitlari: konu benzerligi (pg_trgm) + once karsi taraf."""
-    c = r["constraints"] or {}
-    m = c.get("matrix") or {}
     q = _topic_of(r)
-    mine = side_of(r["kind"], m.get("action"))
+    mine = job_side(r)
     # Aday satirlar trigram indeksinden gelir (054: nodes_listing_topic_trgm); eskiden her etkin kayit icin benzerlik
     # hesaplaniyordu (200 bin kayitta 2 sn). `konu %> terim` = word_similarity(terim, konu) >= esik: konunun icinde
     # aranan metne (ya da onun bir kelimesine) benzeyen bir parca var. Skor ve esik eskisiyle ayni.
@@ -542,8 +548,10 @@ async def listing_face(conn: AsyncConnection, n: dict, viewer: UUID | None = Non
     return out
 
 
-async def match_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict:
+async def match_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, *, ask: bool = True) -> dict:
+    """ask=False: karsi taraf henuz bilinmiyorsa model beklenmez, `pending` doner; ekran kalani finds ile ister."""
     r = await _intent(conn, owner_id, intent_id)
+    local, pending = await near(conn, owner_id, r, ask=ask)
     listing = await _listing(conn, owner_id, r)
     from app.agent import listing_face, listing_text
 
@@ -563,31 +571,36 @@ async def match_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> 
             # Yayindan onceki ucret adimi (yoksa None): free | paid | due
             "fee": None if listing else await fees.view(conn, r["kind"], intent_id, r["constraints"], VISIBLE_DAYS),
         },
+        "sponsored": await sponsored(conn, r),
         "suggestions": await suggestions(conn, owner_id, r),
         "booking_pages": await _booking_pages(conn, owner_id, r),
-        "local": await _local(conn, owner_id, r),
+        "local": local, **({"pending": True} if pending else {}),
         "interests": await received(conn, owner_id, intent_id),
     }
 
 
 def searchable(r: dict) -> bool:
-    """Bu iste baskasi aranir mi: konusu belli; sayfa kurulumu, plan ya da belge degil."""
+    """Bu iste baskasi aranir mi: konusu belli, sayfa kurulumu degil. Planda gidilecek yer, belge isinde o belgeyle
+    ilgilenen aranir (agent/counterparts.py); uyan yoksa liste bos kalir."""
     from app.agent.jobs import undecided
 
-    kind = (r["constraints"] or {}).get("route") or r["kind"]
-    return not (undecided(kind) or actions.is_setup(kind) or actions.is_plan(kind) or actions.is_record(kind))
+    c = r["constraints"] or {}
+    kind = c.get("route") or r["kind"]
+    return not actions.is_setup(kind) and (not undecided(kind) or bool((c.get("matrix") or {}).get("object")))
 
 
-async def finds(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict | None:
+async def finds(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, *, ask: bool = True) -> dict | None:
     """Is baslar baslamaz gorunen oneriler (sorular surerken de): uyan isletme sayfalari, yayindaki kayitlar ve yerel
-    isletmeler. Konusu belli olmayan, sayfa kurulumu, plan ve belge islerinde None."""
+    isletmeler. Konusu belli olmayan iste ve sayfa kurulumunda None."""
     r = await _intent(conn, owner_id, intent_id)
     if r["phase"] not in ("collect", "confirm", *OPEN_PHASES) or not searchable(r):
         return None
+    local, pending = await near(conn, owner_id, r, ask=ask)
     return {"side": side_of(r["kind"], ((r["constraints"] or {}).get("matrix") or {}).get("action")),
+            "sponsored": await sponsored(conn, r),
             "suggestions": await suggestions(conn, owner_id, r),
             "booking_pages": [p for p in await _booking_pages(conn, owner_id, r) if not p["own"]],
-            "local": await _local(conn, owner_id, r)}
+            "local": local, **({"pending": True} if pending else {})}
 
 
 async def _booking_pages(conn: AsyncConnection, owner_id: UUID, r: dict) -> list[dict]:
@@ -602,20 +615,93 @@ async def _booking_pages(conn: AsyncConnection, owner_id: UUID, r: dict) -> list
         return []
 
 
-async def _local(conn: AsyncConnection, owner_id: UUID, r: dict, *, ask: bool = True) -> dict | None:
-    """Yerel isletmeler istege bagli: hata olursa blok gizlenir, eslesme gorunumu bozulmaz.
-    Arz tarafindaki islerde (satan, randevu veren isletme) rakip isletmeler listelenmez."""
-    if r["kind"] == "offer_booking" or side_of(r["kind"], ((r["constraints"] or {}).get("matrix") or {}).get("action")) == "supply":
-        return None
+async def near(conn: AsyncConnection, owner_id: UUID, r: dict, *, ask: bool = True) -> tuple[dict | None, bool]:
+    """(yerel isletmeler, karsi taraf modele sorulmayi bekliyor mu). Istege bagli: hata olursa blok gizlenir, eslesme
+    gorunumu bozulmaz. Kimin aranacagini isin formulu soyler (counterparts); model cevap veremediyse turun eslemesi
+    calisir, o yolda arz tarafina (satan, randevu veren) isletme listelenmez: rakibi cikardi."""
+    side = job_side(r)
     try:
-        if ask and not (r["constraints"] or {}).get("sensitive_flag"):
+        cp, pending = await counterparts.find(conn, owner_id, r, side, ask=ask)
+        if pending or (side == "supply" and not (cp and cp.cats)):
+            return None, pending
+        # Turun kendi eslemesi uyuyorsa o kullanilir (kategori disinda ada da bakar); arz tarafinda her zaman karsi taraf
+        t = await places.intent_type(conn, r)
+        own = cp and cp.by_type and side == "demand" and t and (up := local_trade(t.key)) and (up.cats or up.near)
+        if cp and not own:
+            if not cp.cats:
+                return None, False
+            async with conn.transaction():
+                return await places.local_for_intent(conn, owner_id, r, cp.trade()), False
+        if ask and not cp and not (r["constraints"] or {}).get("sensitive_flag"):
             # Turun hangi isletmelere bakacagi belirlenmemisse model bir kez secer, sonra herkes icin kayittadir
-            await typeplaces.ensure(conn, owner_id, r["id"], await places.intent_type(conn, r))
+            await typeplaces.ensure(conn, owner_id, r["id"], t)
         async with conn.transaction():
-            return await places.local_for_intent(conn, owner_id, r)
+            return await places.local_for_intent(conn, owner_id, r), False
     except Exception:
         log.exception("yerel isletme aramasi basarisiz")
-        return None
+        return None, False
+
+
+async def sponsored(conn: AsyncConnection, r: dict, limit: int = sponsor.PER_LIST) -> list[dict]:
+    """Bu ise konu olarak uyan sponsorlu kayitlar (066): etiketli ve nedenli; yoksa bos, yeri organik onerilere kalir."""
+    from app.agent.booking import open_attrs
+
+    q = _topic_of(r)
+    terms = [w for w in q.split() if len(w) >= 3][:8] + [q]
+    side = job_side(r)
+    out = []
+    for s in await sponsor.for_job(conn, q, terms, side, limit=limit):
+        live = await promos.live(conn, s["listing_id"])
+        a = s["attributes"] or {}
+        out.append({"listing_id": str(s["listing_id"]), "title": s["name"], "role_label": a.get("role_label"),
+                    "booking": isinstance(open_attrs(a).get("booking"), dict), "match": True, "side": a.get("side"),
+                    **({"photo": a["photos"][0]} if a.get("photos") else {}),
+                    "sponsored": True, "sponsorship_id": str(s["sponsorship_id"]), "why": sponsor.REASON,
+                    **({"promo": promos.describe(live[0])} if live else {})})
+    return out
+
+
+async def place_detail(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, node_id: UUID) -> dict:
+    """Rehberdeki isletmenin kendi yayimladigi bilgileri (acik veri; giris sayfalarindaki gibi, v1.26) ve kullanicinin
+    kendi eliyle gonderecegi hazir mesaj. Mesajda yalniz "karsi tarafa gider" isaretli bilgiler olur; platform gondermez."""
+    r = await _intent(conn, owner_id, intent_id)
+    cur = await conn.execute(
+        """SELECT id, name, city, district, attributes ->> 'phone' AS phone, attributes ->> 'address' AS address,
+                  attributes ->> 'website' AS website, extensions.st_y(geom::extensions.geometry) AS lat,
+                  extensions.st_x(geom::extensions.geometry) AS lon
+             FROM core.nodes WHERE id = %s AND kind = 'provider' AND source = 'overture'
+              AND visibility = 'public' AND status = 'active'""", (node_id,))
+    n = await cur.fetchone()
+    if not n:
+        raise FlowError("Bu işletme artık listede değil.", 404)
+    e164 = phone_e164(n["phone"])
+    web = n["website"] if (n["website"] or "").startswith(("https://", "http://")) else None
+    where = ", ".join(dict.fromkeys(x for x in (n["address"], n["district"], n["city"]) if x))
+    spot = f"{n['name']}, {where}"
+    can_ask = r["phase"] in OPEN_PHASES
+    return {"node_id": str(n["id"]), "name": n["name"], "city": n["city"], "district": n["district"], "address": n["address"],
+            "website": web, "phone": e164, "tel": f"tel:{e164}" if e164 else None,
+            "wa_link": "https://wa.me/" + e164[1:] + "?text=" + quote(await _hello(conn, owner_id, r)) if e164 and is_mobile(e164) else None,
+            "map": "https://www.google.com/maps/search/?api=1&query=" + quote(spot),
+            "can_ask": can_ask and bool(e164), "asked": str(n["id"]) in await places.asked_places(conn, owner_id, intent_id),
+            "source": places.ATTRIBUTION}
+
+
+async def _hello(conn: AsyncConnection, owner_id: UUID, r: dict) -> str:
+    c = r["constraints"] or {}
+    if c.get("sensitive_flag") or r["role_sensitive"]:
+        return "Merhaba, bir konuda bilgi almak istiyorum."
+    from app.agent.jobs import job_title
+
+    kind = c.get("route") or r["kind"]
+    if actions.is_plan(kind) or actions.is_record(kind):
+        lines = [f"Merhaba, {redact(job_title(c, r['goal_summary']))} için yazıyorum."]
+    else:
+        lines = [f"Merhaba, {'ilanım' if side_of(kind) == 'supply' else 'talebim'}: {_title(r)}."]
+        lines += [f"{f['label']}: {f['value']}" for f in preview(r)["fields"][:6]]
+    if live := await _listing(conn, owner_id, r):
+        lines.append(share_url(live["id"]))
+    return "\n".join([*lines, "Uygun olur musunuz?"])[:900]
 
 
 async def set_place(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, city: str, district: str | None,

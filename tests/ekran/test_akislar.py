@@ -142,8 +142,9 @@ async def test_onceki_isin_yeri_sorulmadan_kullanilmaz(sayfa):
         assert c.execute("SELECT constraints #>> '{place,district}' FROM core.intents WHERE id = %s", (iid,)).fetchone()[0] == "Durağan"
 
 
+@onayli("ana-oneri-is")
 async def test_ana_ekran_onerileri_butun_isleri_kapsar(sayfa):
-    """Oneriler tek satirda durur, altindaki denklemi itmez; hepsi acilabilir, onerisi olmayan is adiyla yazar."""
+    """Oneriler yana kaymadan alti kartlik bir alanda durur; hepsi acilabilir, onerisi olmayan is adiyla yazar, her isin sekmesi vardir."""
     no = uuid4().int % 10 ** 7
     for i in range(5):
         isler.isletme_ekle("Sinop", "Dikmen", f"Deneme Öneri {no} {i}", f"+90555{(no + i) % 10 ** 7:07d}", "Çarşı Cad. 5")
@@ -156,10 +157,72 @@ async def test_ana_ekran_onerileri_butun_isleri_kapsar(sayfa):
     kutu = p.locator("#home-sugg")
     kart = kutu.locator(".hs-card")
     await expect(kart.nth(3)).to_be_attached()
-    ust = await kart.evaluate_all("l => l.map((x) => Math.round(x.getBoundingClientRect().top))")
-    assert len(set(ust)) == 1, "oneriler tek satirda degil"
+    assert await kart.count() <= 6
+    icinde = "l => l.every((x) => { const r = x.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; })"
+    assert await kart.evaluate_all(icinde), "kart ekranin disinda: kaydirmak gerekiyor"
     assert await p.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), "sayfa yana tasiyor"
     await expect(kutu.get_by_role("link", name="Evimi satmak istiyorum")).to_be_visible()
-    await sayfa.shot("tek-satir")
-    await kutu.get_by_role("button", name="Hepsini göster").click()
-    assert await kart.evaluate_all("l => l.every((x) => x.getBoundingClientRect().right <= innerWidth)"), "acilinca kart disarida kaliyor"
+    await sayfa.shot("hepsi")
+    if await kutu.get_by_role("button", name="Hepsini göster").count():
+        await kutu.get_by_role("button", name="Hepsini göster").click()
+        assert await kart.evaluate_all(icinde), "acilinca kart disarida kaliyor"
+    # Isin sekmesi: o isin kayitlari; onerisi olmayan isinkinde ne yapilacagi yazar
+    sekme = kutu.get_by_role("tab")
+    await sekme.nth(1).click()
+    await expect(sekme.nth(1)).to_have_attribute("aria-selected", "true")
+    await expect(kart.first).to_be_visible()
+    assert 1 <= await kart.count() <= 6 and await kart.evaluate_all(icinde)
+    if await kutu.get_by_role("button", name=re.compile(r"^\+\d+ iş")).count():
+        await kutu.get_by_role("button", name=re.compile(r"^\+\d+ iş")).click()
+    await kutu.get_by_role("tab", name="Evimi satmak istiyorum").click()
+    await expect(kutu.get_by_role("link", name="İşi aç")).to_be_visible()
+
+
+@onayli("is-inceleme")
+async def test_oneriler_pencerede_incelenir_ve_teklife_eklenir(sayfa):
+    """Is ekraninda en cok 10 kayit; her biri pencerede incelenir (adres, telefon, yol tarifi, hazir mesaj). Penceredeki
+    secim paneldekiyle aynidir, teklif baglantisi pencereden de hazirlanir."""
+    no = uuid4().int % 10 ** 7
+    ilce = "Saraydüzü" if sayfa.size == "telefon" else "Dikmen"     # iki boy ayni veritabaninda: kayitlari karismasin
+    for i in range(12):
+        isler.isletme_ekle("Sinop", ilce, f"Deneme Usta {no} {i:02}", f"+90555{(no + i) % 10 ** 7:07d}", f"Çarşı Cad. {i}")
+    await sayfa.guest()
+    cumle = next(iter(directory.sentences(isler.rehber_turu()).values()))
+    iid = (await sayfa.api.post("/v1/chat", json={"message": cumle})).json()["intent_id"]
+    assert (await sayfa.api.post(f"/v1/jobs/{iid}/place", json={"city": "Sinop", "district": ilce})).status_code == 200
+    # Ana ekrandaki karta dokununca ayni pencere acilir
+    p = await sayfa.open("/")
+    await p.locator("#home-sugg .hs-card", has_text=str(no)).first.click()
+    pencere = p.get_by_role("dialog", name="Önerileri incele")
+    await expect(pencere.get_by_role("link", name="Yol tarifi")).to_be_visible()
+    await p.keyboard.press("Escape")
+    await expect(pencere).to_have_count(0)
+
+    with psycopg.connect(isler.ADMIN, autocommit=True) as c:
+        c.execute("UPDATE core.intents SET phase = 'pick_providers', constraints = constraints - 'current_card_id' WHERE id = %s", (iid,))
+    p = await sayfa.open(f"/is/{iid}")
+    if await p.locator(".board-peek").is_visible():
+        await p.locator(".board-peek").click()
+    satir = p.locator("#board .local-row")
+    await expect(satir.first).to_be_visible()
+    assert await satir.count() == 10
+    await sayfa.shot("panel")
+    ad = await satir.nth(6).locator("b").inner_text()
+    await expect(satir.nth(6).get_by_role("checkbox")).not_to_be_checked()
+    await satir.nth(0).get_by_role("checkbox").uncheck()
+    await satir.nth(6).get_by_role("button", name=re.compile("incele")).click()
+    pencere = p.get_by_role("dialog", name="Önerileri incele")
+    await expect(pencere.get_by_role("heading", name=ad)).to_be_visible()
+    await expect(pencere.get_by_text("Çarşı Cad.").first).to_be_visible()
+    assert (await pencere.get_by_role("link", name="Ara", exact=True).get_attribute("href")).startswith("tel:+90")
+    assert (await pencere.get_by_role("link", name=re.compile("WhatsApp")).get_attribute("href")).startswith("https://wa.me/90")
+    await sayfa.shot("pencere")
+    await pencere.get_by_role("button", name=re.compile("Teklif istenecekler")).click()
+    await expect(satir.nth(6).get_by_role("checkbox")).to_be_checked()
+    await pencere.get_by_role("button", name="Sonraki kayıt").click()
+    await expect(pencere.get_by_role("heading", name=ad)).to_have_count(0)
+    await pencere.get_by_role("button", name=re.compile("^Seçilenlere")).click()
+    # Hazir baglantilar en ustte acik durur; yayin kutusu sonradan gelse de katlanmaz
+    await expect(p.get_by_role("heading", name="Talebini yayınla")).to_be_visible()
+    await expect(p.locator("#now").get_by_role("link", name=re.compile(ad))).to_be_visible()
+    await expect(p.locator("#now .links a").first).to_be_in_viewport()
