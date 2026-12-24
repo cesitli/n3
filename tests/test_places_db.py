@@ -63,6 +63,16 @@ def places():
         _refresh(c)
 
 
+@pytest.fixture
+def vitrin_bos():
+    """Baska denemelerin yayinda biraktigi kayitlar onerilere karismasin (deneme sirasindan bagimsiz); sonunda geri gelir."""
+    with psycopg.connect(ADMIN, autocommit=True) as c:
+        ids = [x[0] for x in c.execute("""UPDATE core.nodes SET status = 'archived'
+                                           WHERE kind = 'listing' AND status = 'active' RETURNING id""").fetchall()]
+        yield
+        c.execute("UPDATE core.nodes SET status = 'active' WHERE id = ANY(%s)", (ids,))
+
+
 async def test_local_businesses_and_links(client, places):  # noqa: F811
     cl = await _guest(client)
     iid = await _to_pick_at(cl, "Evimi boyatmak istiyorum", "Samsun", "testköy")
@@ -132,7 +142,7 @@ async def test_no_trade_no_local_block(client, places):  # noqa: F811
     assert (await cl.get(f"/v1/jobs/{iid}/match")).json()["local"] is None
 
 
-async def test_finds_while_questions_continue(client, places):  # noqa: F811
+async def test_finds_while_questions_continue(client, places, vitrin_bos):  # noqa: F811
     """Oneriler ozet onayini beklemez: ilk soru ekrandayken yakindaki isletmeler gelir (sohbette ve pencerede)."""
     cl = await _guest(client)
     ilk = (await cl.post("/v1/chat", json={"message": "Evimi boyatmak istiyorum"})).json()["intent_id"]
@@ -177,6 +187,38 @@ async def test_home_covers_every_job(client, places):  # noqa: F811
     assert len({x["title"] for x in kart}) == len(kart) <= 12
     bekleyen = {x["for_id"] for x in r.get("waiting", [])}
     assert not bekleyen & onerili and bekleyen | onerili == set(isler.values())
+
+
+async def test_home_keeps_every_source(client, places, vitrin_bos):  # noqa: F811
+    """Yayindaki kayit rehberdeki isletmenin yerini almaz; plan isine uyan kayit ve Arsiv'e dusen isin onerisi kaybolmaz."""
+    cl = await _guest(client)      # her _guest ayni istemciye yeni oturum acar
+    x = (await cl.post("/v1/chat", json={"message": "Evimi boyatmak istiyorum"})).json()["intent_id"]
+    with psycopg.connect(ADMIN, autocommit=True) as c:
+        sahip = c.execute("SELECT owner_id FROM core.intents WHERE id = %s", (x,)).fetchone()[0]
+        try:
+            for ad, konu in (("Birinci Boya", "ev boya boyatmak"), ("İkinci Boya", "ev boya boyatmak"), ("Üçüncü Boya", "ev boya boyatmak"),
+                             ("Deneme Sofrası", "iş yemeği restoran akşam yemeği")):
+                c.execute("""INSERT INTO core.nodes (owner_id, kind, name, visibility, status, attributes)
+                             VALUES (%s, 'listing', %s, 'public', 'active', %s)""",
+                          (sahip, ad, json.dumps({"topic": konu, "side": "supply", "expires_at": "2030-01-01T00:00:00Z"})))
+            cl = await _guest(client)
+            iid = (await cl.post("/v1/chat", json={"message": "Evimi boyatmak istiyorum"})).json()["intent_id"]
+            await cl.post(f"/v1/jobs/{iid}/place", json={"city": "Samsun", "district": "Testköy"})
+            once = (await cl.get("/v1/home/suggestions")).json()
+            assert {"Birinci Boya", "İkinci Boya", "Üçüncü Boya"} <= {k["title"] for k in once["items"]}
+            assert "Testköy Boya Badana" in {k["title"] for k in once["local"]}
+
+            c.execute("SET session_replication_role = replica")      # updated_at tetikleyicisi calismasin
+            c.execute("UPDATE core.intents SET updated_at = now() - interval '3 hours' WHERE id = %s", (iid,))
+            c.execute("RESET session_replication_role")
+            assert (await cl.get("/v1/home/suggestions")).json() == once
+
+            cl = await _guest(client)
+            await cl.post("/v1/chat", json={"message": "Bu akşam iş yemeği"})
+            r = (await cl.get("/v1/home/suggestions")).json()
+            assert "Deneme Sofrası" in {k["title"] for k in r["items"]}
+        finally:
+            c.execute("DELETE FROM core.nodes WHERE kind = 'listing' AND owner_id = %s", (sahip,))
 
 
 def test_business_named_after_the_job_comes_first():

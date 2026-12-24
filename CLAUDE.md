@@ -24,6 +24,8 @@ Değişiklik eskisini bozmasın
 - Eklemek serbest. Bir satırı kaldırmak ya da değiştirmek yalnız proje sahibinin açık onayıyla; liste ve denemesi aynı PR'da güncellenir.
 - Proje sahibi bir ekranı ya da davranışı onaylayınca aynı PR'da listeye satır ve `@onayli("kimlik")` denemesi ekle. Deneme "var ve çalışıyor" diye bakar; birebir metin, tam sayı, piksel aramaz, tür ya da işlem adı yazmaz.
 - Ekran değişikliğinde `scripts/kontrol.sh tests/ekran` koş. Aydınlatma metnini okumamış ilk ziyaretçiyi ve telefonu da dene.
+- PR açmadan önce `python scripts/pr_denetimi.py origin/main HEAD` koş: silinen satırları listeler. Her biri için eski sürümde ne yaptığını bul, eski ve yeni sürümü aynı durumlarda yan yana dene (tek iş, çok iş, plan, eski iş, telefon). Kaybolan davranışı geri koy ya da "Kaldırılan:" satırına yaz.
+- PR açıklamasındaki "Silinenler" bölümünde satır silinen her dosya için sade dille ne silindiği ve "Yerine:" ne geldiği yazar; yoksa kontrol düşer. Var olan bir parçayı baştan yazma, üstüne ekle.
 - PR açıklamasında "Kaldırılan:" satırı olur (yoksa "yok"). GitHub'daki kontroller geçmeden birleştirme; düşen denemeyi silerek geçirme.
 
 Sıradaki iş (Dilim 1)

@@ -13,24 +13,31 @@ from uuid import UUID
 
 from psycopg import AsyncConnection
 
-from app import promos, sponsor
+from app import actions, promos, sponsor
 from app.agent import match
 from app.agent.booking import open_attrs
-from app.agent.jobs import _ARCHIVED, CLOSED, _draft_params, job_title
+from app.agent.jobs import _ARCHIVED, CLOSED, _draft_params, job_title, undecided
 
 MAX_JOBS = 20     # oneri aranan suren is
 MAX_CARDS = 12    # sponsorlu haric
-PER_JOB = 3
+PER_JOB = 3       # her kaynaktan (yayindaki kayit, rehber): biri digerinin yerini almaz
 
 
 async def _jobs(conn: AsyncConnection, owner_id: UUID) -> list[dict]:
-    """Oneri aranabilecek suren islerin hepsi; Arsiv'dekiler (uzun suredir dokunulmayan taslak) haric."""
+    """Konusu belli suren islerin hepsi (plan ve belge isleri de: uyan yayindaki kayit onlara da gosterilir).
+    Arsiv'dekiler (uzun suredir dokunulmayan taslak) en sonda: onerileri kaybolmaz, suren islerin yerini almaz."""
     cur = await conn.execute(
-        f"""SELECT i.id, i.kind, i.state, i.goal_summary, i.constraints, i.role_edge_id FROM core.intents i
-             WHERE i.owner_id = %(me)s AND i.state <> ALL(%(closed)s) AND i.ttl_expires_at > now() AND NOT {_ARCHIVED}
-             ORDER BY (i.state = 'awaiting_user') DESC, i.updated_at DESC LIMIT 60""",
+        f"""SELECT i.id, i.kind, i.state, i.goal_summary, i.constraints, i.role_edge_id,
+                    {_ARCHIVED} AS archived FROM core.intents i
+             WHERE i.owner_id = %(me)s AND i.state <> ALL(%(closed)s) AND i.ttl_expires_at > now()
+             ORDER BY archived, (i.state = 'awaiting_user') DESC, i.updated_at DESC LIMIT 60""",
         {"me": owner_id, "closed": list(CLOSED), **_draft_params()})
-    return [r for r in await cur.fetchall() if match.searchable(r)][:MAX_JOBS]
+    out = []
+    for r in await cur.fetchall():
+        kind = (r["constraints"] or {}).get("route") or r["kind"]
+        if not undecided(kind) and not actions.is_setup(kind):
+            out.append(r)
+    return out[:MAX_JOBS]
 
 
 async def _for_job(conn: AsyncConnection, owner_id: UUID, r: dict) -> tuple[list[dict], bool]:
@@ -61,23 +68,24 @@ async def home(conn: AsyncConnection, owner_id: UUID, limit: int = MAX_CARDS) ->
         rows, needs_place = await _for_job(conn, owner_id, r)
         head = {"for": job_title(r["constraints"] or {}, r["goal_summary"]), "for_id": str(r["id"])}
         if rows:
-            queues.append((head, iter(rows)))
-        else:
+            queues.append((r["archived"], head, rows, {True: 0, False: 0}))
+        elif match.searchable(r) and not r["archived"]:
             waiting.append({**head, **({"needs_place": True} if needs_place else {})})
     items, near, n = [], [], 0
-    for _ in range(PER_JOB):
-        for head, rows in queues:
-            # ayni kayit, ayni isletme ya da ayni adli kopya bir kez
-            x = next((x for x in rows if not {x.get("listing_id") or x["node_id"], _name(x["title"])} & seen), None)
-            if x is None or n >= limit:
-                continue
-            seen.update((x.get("listing_id") or x["node_id"], _name(x["title"])))
-            if "listing_id" in x:
-                live = await promos.live(conn, x["listing_id"])   # yalniz su an gecerli kampanyalar
-                items.append({**x, **head, "n": n, **({"promo": promos.describe(live[0])} if live else {})})
-            else:
-                near.append({**{k: v for k, v in x.items() if k != "node_id"}, **head, "n": n})
-            n += 1
+    # once suren isler, sonra Arsiv'dekiler; her turda her isten birer kart
+    for head, rows, got in [q[1:] for old in (False, True) for _ in range(2 * PER_JOB) for q in queues if q[0] is old]:
+        x = next((x for x in rows if got["listing_id" in x] < PER_JOB
+                  and not {x.get("listing_id") or x["node_id"], _name(x["title"])} & seen), None)   # kopya bir kez
+        if x is None or n >= limit:
+            continue
+        got["listing_id" in x] += 1
+        seen.update((x.get("listing_id") or x["node_id"], _name(x["title"])))
+        if "listing_id" in x:
+            live = await promos.live(conn, x["listing_id"])   # yalniz su an gecerli kampanyalar
+            items.append({**x, **head, "n": n, **({"promo": promos.describe(live[0])} if live else {})})
+        else:
+            near.append({**{k: v for k, v in x.items() if k != "node_id"}, **head, "n": n})
+        n += 1
     return {"items": [paid, *items] if paid else items, **({"local": near} if near else {}),
             **({"waiting": waiting} if waiting else {})}
 

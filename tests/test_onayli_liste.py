@@ -50,3 +50,56 @@ def test_dosyadan_deneme_ve_uclar():
     assert d.izler("tests/test_x.py", "async def test_a(client):\n    pass\ndef test_b():\n    pass\n") == {
         "tests/test_x.py::test_a", "tests/test_x.py::test_b"}
     assert d.izler("app/api/routes.py", '@router.post("/v1/a")\n@router.get("/v1/b/{id}")\n') == {"POST /v1/a", "GET /v1/b/{id}"}
+
+
+FARK = """diff --git a/app/x.py b/app/x.py
+--- a/app/x.py
++++ b/app/x.py
+@@ -1,4 +1,3 @@
+--- eski not
+-tasinan = 1
+-# yorum
+-kural = {"plan"}
+-
++kural = {"satis"}
+diff --git a/app/y.py b/app/y.py
+--- a/app/y.py
++++ b/app/y.py
+@@ -0,0 +1 @@
++    tasinan = 1
+diff --git a/tests/test_x.py b/tests/test_x.py
+--- a/tests/test_x.py
++++ b/tests/test_x.py
+@@ -1,2 +1 @@
+-    n = 3
+-    assert n == 3
++    assert n
+diff --git a/README.md b/README.md
+--- a/README.md
++++ b/README.md
+@@ -1 +0,0 @@
+-eski
+"""
+
+
+def test_silinen_satirlar_tasinan_ve_yorum_haric():
+    assert d.silinen_satirlar(FARK) == {"app/x.py": ['kural = {"plan"}'], "tests/test_x.py": ["assert n == 3"]}
+
+
+@pytest.mark.parametrize("govde,gecer", [
+    ("**Kaldırılan:** yok", False),
+    ("## Silinenler\n\nyok\n", False),
+    ("## Silinenler\n\n- `app/x.py`: plan işleri listedeydi.\n", False),                       # yerine ne geldigi yok
+    ("## Silinenler\n\n- `app/x.py`: yok. Yerine: yok\n", False),
+    ("## Silinenler\n\n- `app/z.py`: plan işleri listedeydi. Yerine: satış işleri geldi.\n", False),
+    ("- `app/x.py`: plan işleri listedeydi. Yerine: satış işleri geldi.\n", False),               # bolumun disinda
+    ("## Silinenler\n<!-- - `app/x.py`: plan işleri listedeydi. Yerine: satış işleri geldi. -->\n", False),
+    ("## Silinenler\r\n\r\n- `app/x.py`: plan işleri listedeydi.\r\n  **Yerine:** satış işleri geldi.\r\n\r\n## Denendi\r\n", True),
+])
+def test_silinen_satirin_yerine_ne_geldigi_yazilir(govde, gecer):
+    s = d.aciklanmayan({"app/x.py": ['kural = {"plan"}']}, govde)
+    assert (not s) if gecer else (len(s) == 1 and "app/x.py" in s[0]), s
+
+
+def test_silinen_yoksa_bolum_istenmez():
+    assert not d.aciklanmayan({}, "**Kaldırılan:** yok")
