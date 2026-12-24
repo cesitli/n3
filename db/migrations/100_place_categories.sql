@@ -10,8 +10,8 @@
 --   3. İşlem sözlüğü (031) yeniden yüklenir: `side_words` alanı tanınır (işin satan mı arayan mı olduğunu belli eden
 --      kökler; eskiden koddaydı).
 --
--- Önce rehberi yeni betikle bir kez yeniden doldurun (README › Yerel işletmeleri doldurma), sonra bunu çalıştırın: model
--- eksik listeden seçerse "uyan yok" yazabilir.
+-- Rehber hâlâ eski 63 kategoriyle doluysa sorun değildir: 101'le yapılan ilk tam yükleme, eksik listeden yapılmış seçimleri
+-- siler ve yeniden sordurur (README › Yerel işletmeleri doldurma).
 -- Çalıştırma (depo kökünden, 099'dan sonra; tekrar çalıştırılabilir):
 --   sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/100_place_categories.sql
 -- =============================================================================

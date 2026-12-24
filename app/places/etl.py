@@ -210,21 +210,44 @@ def settle(rows: Iterable[dict], cities: set[str] | None, stats: collections.Cou
         yield r
 
 
-def _batches(args, release: str):
+def read(source: str | None, release: str, run: str, min_conf: float, stats: collections.Counter) -> Iterable[dict]:
+    """Kaynaktan alinacak satirlar (il/ilcesi henuz kesinlesmemis), her isletme bir kez."""
+    seen: set[str] = set()
+    for n, b in _batches(source, release):
+        stats["okundu"] += n
+        stats["kategori_disi"] += n - b.num_rows
+        for r in b.to_pylist():
+            row = transform(r, release=release, run=run, min_conf=min_conf, stats=stats)
+            if row and row["source_ref"] not in seen:
+                seen.add(row["source_ref"])
+                yield row
+
+
+def _batches(source: str | None, release: str):
+    import pyarrow as pa
     import pyarrow.compute as pc
     import pyarrow.dataset as ds
-    if args.input:
-        d = ds.dataset(args.input, format="parquet")
+    if source:
+        d = ds.dataset(source, format="parquet")
     else:
         d = ds.dataset(f"{BUCKET}/release/{release}/theme=places/type=place/", filesystem=_s3(), format="parquet")
     x0, y0, x1, y1 = TURKEY_BBOX
     bx, by = pc.field("bbox", "xmin"), pc.field("bbox", "ymin")
     flt = (bx >= x0) & (bx <= x1) & (by >= y0) & (by <= y1)
     cols = [c for c in COLUMNS if c in d.schema.names]
-    # Az bellek: dosyalar sirayla okunur; kategorisiz satirlar Python'a hic gelmez.
-    for b in d.to_batches(filter=flt, columns=cols, batch_size=20_000, batch_readahead=1, fragment_readahead=1):
-        tax = b.column("taxonomy")
-        yield b.num_rows, b.filter(pc.or_(pc.is_valid(pc.struct_field(tax, "primary")), pc.is_valid(pc.struct_field(tax, "alternates"))))
+    # Az bellek: dosyalar tek tek acilir (dizinleri bellekte birikmez), her dosyanin yalniz Turkiye'ye degen parcalari
+    # birkaci bir arada okunur; kategorisiz satirlar Python'a hic gelmez.
+    pa.set_cpu_count(2)
+    pa.set_io_thread_count(4)
+    for path in d.files:
+        for f in ds.dataset(path, filesystem=d.filesystem, format="parquet").get_fragments(filter=flt):
+            ids = [g.id for g in f.subset(filter=flt).row_groups]
+            for i in range(0, len(ids), 8):
+                t = f.subset(row_group_ids=ids[i:i + 8]).to_table(filter=flt, columns=cols)
+                for b in t.to_batches(max_chunksize=5_000):
+                    tax = b.column("taxonomy")
+                    yield b.num_rows, b.filter(pc.or_(pc.is_valid(pc.struct_field(tax, "primary")),
+                                                      pc.is_valid(pc.struct_field(tax, "alternates"))))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -247,7 +270,13 @@ def main(argv: list[str] | None = None) -> int:
             src = refresh_sync(get_settings().database_url).source
         except Exception as e:  # noqa: BLE001  ayar yoksa tohumla devam
             src = f"seed ({e.__class__.__name__})"
-        print(f"Katalog: {src}, {len(all_categories())} kategori", file=sys.stderr)
+        print(f"Katalog: {src} (alinmayan {len(skipped())} dal disinda butun isletme kategorileri aktarilir)", file=sys.stderr)
+
+    try:   # yazilamayan dosya (or. baska kullanicinin eski ciktisi) indirmeden once anlasilsin
+        with open(args.csv, "a", encoding="utf-8"):
+            pass
+    except OSError as e:
+        ap.error(f"{args.csv} yazilamiyor ({e.strerror}); --csv ile baska bir dosya adi verin")
 
     cities = None
     if args.il:
@@ -262,21 +291,13 @@ def main(argv: list[str] | None = None) -> int:
     run = f"{release}:{uuid.uuid4().hex[:8]}"
     stats: collections.Counter = collections.Counter()
     by_city: collections.Counter = collections.Counter()
-    seen: set[str] = set()
     t0 = time.time()
     print(f"Overture surumu: {release}  il: {', '.join(sorted(cities)) if cities else 'tum Turkiye'}", file=sys.stderr)
     raw = args.csv + ".ham"
     with open(raw, "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=CSV_FIELDS)
         w.writeheader()
-        for n, b in _batches(args, release):
-            stats["okundu"] += n
-            stats["kategori_disi"] += n - b.num_rows
-            for r in b.to_pylist():
-                row = transform(r, release=release, run=run, min_conf=args.min_confidence, stats=stats)
-                if row and row["source_ref"] not in seen:
-                    seen.add(row["source_ref"])
-                    w.writerow(row)
+        w.writerows(read(args.input, release, run, args.min_confidence, stats))
     with open(args.csv, "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=CSV_FIELDS)
         w.writeheader()

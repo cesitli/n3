@@ -106,6 +106,13 @@ def test_etl_transform_and_finalize():
     assert [r["district"] for r in etl.finalize(az, None, st, min_district=3)] == ["Terme", ""]
 
 
+def test_etl_stops_before_download_when_file_is_not_writable(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(etl, "latest_release", lambda *a: pytest.fail("indirme basladi"), raising=False)
+    with pytest.raises(SystemExit) as e:
+        etl.main(["--seed-catalog", "--csv", str(tmp_path / "yok" / "isletmeler.csv")])
+    assert e.value.code and "yazilamiyor" in capsys.readouterr().err
+
+
 def test_etl_reads_raw_rows_from_disk(tmp_path):
     """Milyonlarca satir bellekte tutulmaz: diskten okununca sonuc aynidir."""
     import csv

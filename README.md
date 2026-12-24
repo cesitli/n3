@@ -98,7 +98,9 @@ Sohbet-öncelikli, dinamik, LLM destekli platform. PostgreSQL 18 + pgvector, Pyt
 - `db/migrations/007_phone_verify.sql`: telefon doğrulaması (SMS kodu) ile numarayı hesaba bağlama. 001'i ister.
 - `db/migrations/008_merge_guest.sql`: kayıtlı numarayla başka cihazdan girilince misafir işlerini hesaba taşıma. 007'yi ister.
 - `db/places/load_overture.sql`: `python -m app.places.etl` çıktısını yükler (güncelle / arşivle)
+- `db/migrations/101_place_loader.sql`: işletme rehberini dosyasız yükleme: bekleme tabloları, tek seferde geçiş (`core.places_apply`) ve dar `n3_places` rolü. 100'den sonra. Test: `tests/test_places_load.py`.
 - `db/roles/create_api_login.sql`: uygulamanın bağlanacağı `n3_api` giriş rolü
+- `db/roles/create_places_login.sql`: rehber yükleyicinin `n3_guide` giriş rolü (yalnız bekleme tabloları ve geçiş fonksiyonu)
 - `db/roles/create_payments_login.sql`: ödeme bildirimi için `n3_pay` giriş rolü (yalnız ödeme sonucu, iade sonucu, fatura durumu)
 - `app/` : Dilim 1 API iskeleti (aşağıda)
 - `tests/`: birim ve uçtan uca testler
@@ -213,20 +215,29 @@ kurulmamış bir migration) o bölüm görünmez, panelin üstünde "Panelin baz
 Platformda henüz kayıt yokken "Platformda uygun kişiler" bloğu, talebin il/ilçesindeki gerçek işletmeleri
 (Overture Maps açık verisi) gösterir ve "Bunlara teklif bağlantısı hazırla" ile seçilenlere magic link hazırlar.
 
+Kurulum tek komuttur, bir kez çalıştırılır (`git pull`dan sonra):
 ```bash
-cd /home/cesitliilanlar.com/n3 && . .venv/bin/activate
-pip install -e '.[etl]'                                        # pyarrow
-sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/004_places.sql      # bir kez (003 yüklü olmalı)
-python -m app.places.etl --csv /tmp/overture_places.csv        # tüm Türkiye (~1,7 milyon işletme, 2-3 dk, ~2,2 GB RAM, ~1,7 GB geçici disk)
-#   yalnız bir il: --il Samsun   (tekrarlanabilir)   ·   belirli sürüm: --release 2026-12-16.0
-sudo -u postgres psql -p 5436 -d n3_dev -v csv=/tmp/overture_places.csv -f db/places/load_overture.sql
-sudo systemctl restart n3
+cd /home/cesitliilanlar.com/n3 && scripts/rehber_kur.sh
 ```
-Hangi kategorilerin alınacağı bir listede yazmaz: `db/seed/rules/overture_yerler.json`daki dallar (sağlık, inanç, resmî daire,
-doğal yer gibi) dışında hepsi alınır. Yükleme 2-3 dakika sürer ve veritabanını yaklaşık 1,3 GB büyütür.
+Betik `100` ve `101`i yükler, dar yetkili `n3_guide` rolünü açıp `.env`e yazar, tüm Türkiye'yi doldurur ve her gece 04:20'de
+yeni sürüm denetimini açar (`/etc/cron.d/n3-rehber`, günlük `/var/log/n3-rehber.log`). Sonrasında elle iş yoktur: Overture her
+ay yeni sürüm çıkarır, `python -m app.places.load` onu görünce yükler, sürüm aynıysa hiçbir şey yapmadan çıkar.
 
-Aylık yenileme için aynı iki komut yeter (Overture her ay yeni sürüm çıkarır): değişen güncellenir, artık
-olmayan arşivlenir. Uygulama il/ilçe listesini 10 dakika önbellekte tutar.
+- **Ara dosya yok:** satırlar kaynaktan okundukça veritabanındaki bekleme tablosuna yazılır, `/tmp` kullanılmaz.
+- **Tek seferde geçiş:** hepsi gelene kadar eski rehber kullanımdadır; yarıda kalırsa değişmez. Artık olmayan işletme arşivlenir.
+  Rehberin yarısından çoğunu arşivleyecek veri reddedilir (bilerek yapılıyorsa `--kucult`).
+- **Ölçülen (1,7 milyon işletme):** ilk yükleme yaklaşık 5, yenileme 7 dakika; görev 0,75 GB bellek kullanır; veritabanı ilk
+  yüklemede yaklaşık 1,5 GB, ilk yenilemede 1,1 GB daha büyür (sonraki yenilemeler aynı yeri kullanır); yenileme sırasında geçici olarak 2,1 GB ister.
+  Başlamadan diskte 8 GB, bellekte 1,5 GB boş yer aranır, yoksa başlamaz.
+- Hangi kategorilerin alınacağı bir listede yazmaz: `db/seed/rules/overture_yerler.json`daki dallar (sağlık, inanç, resmî
+  daire, doğal yer gibi) dışında hepsi alınır. Uygulama il/ilçe listesini 10 dakika önbellekte tutar.
+
+Yalnız bir ili elle, dosyadan yüklemek gerekirse (olağan yol değil; `sudo -u postgres` dosyayı okuyabilmelidir):
+```bash
+D=$(mktemp -d -p "$HOME") && chmod 755 "$D" &&
+python -m app.places.etl --il Samsun --csv "$D/isletmeler.csv" && chmod 644 "$D/isletmeler.csv" &&
+sudo -u postgres psql -p 5436 -d n3_dev -v csv="$D/isletmeler.csv" -f db/places/load_overture.sql && rm -r "$D"
+```
 
 ### Veri tohumları (049)
 
