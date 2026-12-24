@@ -409,8 +409,8 @@ def render(d: dict) -> str:
         out.append("</ul><p class=\"small\">Bir işletmeye dokun: onunla iş başlat ya da işletme seninse üzerine al. "
                    "Bilgiler açık veriden: Overture Maps Foundation (CDLA Permissive 2.0); puan yalnız burada tamamlanan işten gelir. "
                    "İşletmen listede yok mu? <button type=\"button\" class=\"linkish\" "
-                   "data-start=\"İşletmem için sayfa kurmak istiyorum\">Sayfanı aç</button> ya da "
-                   "<a href=\"/iletisim\">kaldırılmasını iste</a>.</p>")
+                   "data-start=\"İşletmem için sayfa kurmak istiyorum\">Sayfanı aç</button>. "
+                   "Listede görünmek istemiyor musun? <a href=\"/iletisim\">Kaldırılmasını iste</a>.</p>")
     if fields := [f.label for f in catalog.fields_for(t.key)][:8]:
         out.append(f"<p>Sana soracaklarımız: {e(', '.join(fields))}.</p>")
     if offers := [n for n, _ in t.offerings][:10]:
