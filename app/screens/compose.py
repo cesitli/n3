@@ -70,6 +70,9 @@ def tools_of(p: dict) -> list[dict]:
     """Isletme araclari (panel ozetinden): yalniz verisi olan arac. badge: bekleyen sayisi (az kalan, izin istegi,
     geciken is, deftere yazilmayi bekleyen, yenilemesi yaklasan); yoksa 0."""
     tools = {
+        "calendar": ("Randevu takvimi", "/takvim",
+                     f"Bugün {p['calendar']['today']} randevu" if p["calendar"].get("today") else "Bugün randevu yok",
+                     "Gün, hafta ve ay; elle randevu yaz, saat değiştir, takvimine bağla") if p.get("calendar") else None,
         "workorders": ("İş emirleri", "/is-emirleri", f"{p['workorders']['open']} açık iş",
                        (f"{p['workorders']['done']} iş teslim bekliyor · " if p["workorders"].get("done") else "")
                        + "Kalemler, tutar, müşteri onayı; teslim edilen iş deftere") if p.get("workorders") else None,
@@ -97,6 +100,7 @@ def tools_of(p: dict) -> list[dict]:
                      f"Gelir {p['cashbook']['income']} · gider {p['cashbook']['expense']}") if p.get("cashbook") else None,
     }
     badge = {
+        "calendar": (p.get("calendar") or {}).get("pending", 0),
         "workorders": (p.get("workorders") or {}).get("overdue", 0) + (p.get("workorders") or {}).get("due_today", 0),
         "packages": (p.get("packages") or {}).get("renew_soon", 0),
         "hrm": (p.get("hrm") or {}).get("pending", 0),

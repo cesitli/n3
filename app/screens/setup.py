@@ -60,7 +60,9 @@ def _summary(step: str, s: dict, p: dict, type_label: str | None, delivery_label
                  f"ara {br['from']}–{br['to']}" if br else "",
                  f"{s.get('step') or h['step']} dk aralık", f"{s.get('horizon_days') or h['horizon_days']} gün ileri",
                  NOTICE.get(s.get("min_notice", h["min_notice"]), ""),
-                 f"ekip: {_names(team)}" if team else f"aynı anda {s.get('capacity') or 1}"]
+                 f"ekip: {_names(team)}" if team else f"aynı anda {s.get('capacity') or 1}",
+                 "kendiliğinden onay" if s.get("auto") else "", f"{len(s['questions'])} soru" if s.get("questions") else "",
+                 "çevrim içi görüşme" if s.get("online") else ""]
         return (" · ".join(x for x in parts if x), bool(s.get("days")))
     if step == "rental":
         rs = [f"{x.get('name', '')} ({x['rent_units']})" for x in svcs if x.get("rent_units")]

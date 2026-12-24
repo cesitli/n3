@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import html
 import json
+import re
 import time
 from datetime import date, datetime
 from typing import Annotated, Literal
@@ -18,6 +19,7 @@ from app import (
     a2a,
     actions,
     admin,
+    agenda,
     cashbook,
     catalog,
     credit,
@@ -2064,6 +2066,11 @@ async def booking_slots(listing_id: UUID, request: Request, services: str, day: 
         raise _flow_error(e) from e
 
 
+class AnswerIn(_In):
+    q: Annotated[str, Field(min_length=1, max_length=80)]
+    a: Annotated[str, Field(max_length=120)]
+
+
 class BookIn(_In):
     services: Annotated[list[Annotated[str, Field(min_length=1, max_length=40)]], Field(min_length=1, max_length=5)]
     day: date
@@ -2073,6 +2080,7 @@ class BookIn(_In):
     note: Annotated[str, Field(max_length=280)] = ""
     intent_id: UUID | None = None
     resource: Annotated[str | None, Field(pattern=r"^[a-z0-9_]{1,40}$")] = None   # ekipten secilen; yoksa farketmez
+    answers: Annotated[list[AnswerIn], Field(max_length=5)] = []   # isletmenin sorularinin cevaplari (104)
     consent: Literal[True]
 
 
@@ -2089,7 +2097,7 @@ async def booking_request(listing_id: UUID, body: BookIn, me: Me) -> dict:
             return await booking.request(conn, me.owner_id, verified=me.verified, listing_id=listing_id,
                                          services=body.services, day=body.day, hhmm=body.time, name=body.name,
                                          phone_e164=phone, note=body.note, intent_id=body.intent_id,
-                                         resource=body.resource)
+                                         resource=body.resource, answers=[a.model_dump() for a in body.answers])
     except FlowError as e:
         raise _flow_error(e) from e
 
@@ -2152,6 +2160,102 @@ async def booking_cancel(booking_id: UUID, me: Me) -> dict:
     try:
         async with owner_tx(me.owner_id) as conn:
             return await booking.cancel(conn, me.owner_id, booking_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+# --- Saat degistirme ve takvim (104) ---------------------------------------------
+ResKey = Annotated[str | None, Query(pattern=r"^[a-z0-9_]{1,40}$")]
+
+
+@router.get("/v1/bookings/{booking_id}/slots")
+async def booking_move_slots(booking_id: UUID, me: Me, day: date | None = None, resource: ResKey = None) -> dict:
+    """Musteri saatini degistirirken secebilecegi gunler ve saatler (kendi saati bos sayilir)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await booking.move_slots(conn, me.owner_id, booking_id, day, resource)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+class MoveIn(_In):
+    day: date
+    time: Annotated[str, Field(pattern=r"^\d{2}:\d{2}$")]
+    resource: Annotated[str | None, Field(pattern=r"^[a-z0-9_]{1,40}$")] = None
+
+
+@router.post("/v1/bookings/{booking_id}/move")
+async def booking_move(booking_id: UUID, body: MoveIn, me: Me) -> dict:
+    """Isletme: saati hemen degistirir. Musteri: yeni saati ister; isletme onaylayana kadar eski randevusu durur."""
+    await ratelimit.check("link", str(me.owner_id), get_settings().rate_link_per_min)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await booking.move(conn, me.owner_id, booking_id, day=body.day, hhmm=body.time, resource=body.resource, verified=me.verified)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+ICS = "text/calendar; charset=utf-8"
+
+
+@router.get("/v1/bookings/{booking_id}/takvim.ics")
+async def booking_ics(booking_id: UUID, me: Me) -> Response:
+    """Tek randevu, takvime eklemek icin (hatirlatmasiyla)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            _, text = await agenda.one(conn, me.owner_id, booking_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+    return Response(text, media_type=ICS, headers={"Content-Disposition": 'attachment; filename="randevu.ics"', "Cache-Control": "no-store"})
+
+
+@router.get("/takvim/{token}.ics", include_in_schema=False)
+async def calendar_feed(token: str, request: Request) -> Response:
+    """Isletmenin takvim uygulamasinin okudugu adres (oturumsuz; anahtar adreste, numara hic yok)."""
+    await ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
+    text = None
+    if re.fullmatch(r"[A-Za-z0-9_-]{40,60}", token):
+        async with anon_tx() as conn:
+            text = await agenda.feed(conn, token)
+    if text is None:
+        raise HTTPException(404, "Bu takvim bağlantısı kapatılmış.")
+    return Response(text, media_type=ICS, headers={"Cache-Control": "private, max-age=600", "X-Robots-Tag": "noindex"})
+
+
+@router.get("/v1/calendar")
+async def calendar_view(me: Me, start: date, end: date, listing_id: UUID | None = None) -> dict:
+    """Isletmenin randevu takvimi: araliktaki kayitlar, sayfanin saatleri ve ozet sayilar."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await agenda.view(conn, me.owner_id, start, end, listing_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/calendar")
+async def calendar_add(body: agenda.AddIn, me: Me) -> dict:
+    """Isletme kendi takvimine elle randevu yazar."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await agenda.add(conn, me.owner_id, body, verified=me.verified)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+class CalendarLinkIn(_In):
+    listing_id: UUID
+    on: bool = True
+    names: bool = False   # musterinin adi da takvime gitsin mi (numara hicbir zaman gitmez)
+
+
+@router.post("/v1/calendar/link")
+async def calendar_link(body: CalendarLinkIn, me: Me) -> dict:
+    """Google, Apple ya da Outlook takvimine baglanacak adres. Yenisi eskisini kapatir; adres bir kez gosterilir."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            if not body.on:
+                return await agenda.link_off(conn, me.owner_id, body.listing_id)
+            return await agenda.link_new(conn, me.owner_id, body.listing_id, names=body.names)
     except FlowError as e:
         raise _flow_error(e) from e
 

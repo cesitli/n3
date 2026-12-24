@@ -27,6 +27,7 @@ class HoldIn(_In):
     contact: dict
     intent_id: UUID | None = None
     resource: Annotated[str | None, Field(pattern=r"^[a-z0-9_]{1,40}$")] = None
+    moves: UUID | None = None   # saat degisikligi: yerine gecmek istedigi kendi randevusu (104)
 
 
 @register("create_hold", Level.L2, HoldIn, "randevu istegi: saati isletme cevaplayana kadar (en cok 24 saat) tutar")
@@ -36,7 +37,11 @@ async def create_hold(ctx: ToolContext, a: HoldIn) -> UUID:
     await require_form(ctx.conn, a.listing_id)
     try:
         async with ctx.conn.transaction():
-            if a.resource is None:   # 011 kurulmamis olsa da calisir
+            if a.moves is not None:
+                cur = await ctx.conn.execute("SELECT core.request_booking(%s, %s, %s, %s, %s, %s, %s) AS id",
+                                             (a.listing_id, Jsonb(a.services), a.starts_at, Jsonb(a.contact),
+                                              a.intent_id, a.resource, a.moves))
+            elif a.resource is None:   # 011 kurulmamis olsa da calisir
                 cur = await ctx.conn.execute("SELECT core.request_booking(%s, %s, %s, %s, %s) AS id",
                                              (a.listing_id, Jsonb(a.services), a.starts_at, Jsonb(a.contact),
                                               a.intent_id))
@@ -107,6 +112,50 @@ async def cancel_booking(ctx: ToolContext, a: BookingIn) -> str:
         async with ctx.conn.transaction():
             cur = await ctx.conn.execute("SELECT core.cancel_booking(%s) AS st", (a.booking_id,))
             return (await cur.fetchone())["st"]
+    except errors.Error as e:
+        raise db_error(e) from e
+
+
+class OwnServiceIn(_In):
+    name: Annotated[str, Field(min_length=1, max_length=80)]
+    minutes: Annotated[int, Field(ge=5, le=480)]
+    price_try: Annotated[int | None, Field(ge=0, le=1_000_000)] = None
+
+
+class OwnBookingIn(_In):
+    listing_id: UUID
+    services: Annotated[list[OwnServiceIn], Field(min_length=1, max_length=5)]
+    starts_at: datetime
+    contact: dict
+    resource: Annotated[str | None, Field(pattern=r"^[a-z0-9_]{1,40}$")] = None
+
+
+@register("add_booking", Level.L1, OwnBookingIn, "isletmenin kendi takvimine elle yazdigi randevu (telefonla gelen, toplanti)")
+async def add_booking(ctx: ToolContext, a: OwnBookingIn) -> UUID:
+    from app.agent.booking import db_error
+
+    try:
+        async with ctx.conn.transaction():
+            cur = await ctx.conn.execute("SELECT core.add_booking(%s, %s, %s, %s, %s) AS id",
+                                         (a.listing_id, Jsonb([s.model_dump(exclude_none=True) for s in a.services]), a.starts_at,
+                                          Jsonb(a.contact), a.resource))
+            return (await cur.fetchone())["id"]
+    except errors.Error as e:
+        raise db_error(e) from e
+
+
+class MoveIn(BookingIn):
+    starts_at: datetime
+    resource: Annotated[str | None, Field(pattern=r"^[a-z0-9_]{1,40}$")] = None
+
+
+@register("move_booking", Level.L3, MoveIn, "isletmenin onayli randevunun saatini degistirmesi (musteri gorur, iptal edebilir; acik onay)")
+async def move_booking(ctx: ToolContext, a: MoveIn) -> None:
+    from app.agent.booking import db_error
+
+    try:
+        async with ctx.conn.transaction():
+            await ctx.conn.execute("SELECT core.move_booking(%s, %s, %s)", (a.booking_id, a.starts_at, a.resource))
     except errors.Error as e:
         raise db_error(e) from e
 

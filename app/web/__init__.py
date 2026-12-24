@@ -274,6 +274,7 @@ Disallow: /pk/
 Disallow: /b/
 Disallow: /belgeler
 Disallow: /izinler
+Disallow: /takvim
 Disallow: /yonetim
 Disallow: /a2a
 
@@ -345,6 +346,12 @@ async def customers_page(customer_id: str | None = None) -> HTMLResponse:
 @router.get("/stok", include_in_schema=False)
 async def stock_page() -> HTMLResponse:
     """Stok ve tedarik (yalniz sahibi gorur; veri JSON ile gelir)."""
+    return page("index.html", NO_STORE_PAGE, meta={})
+
+
+@router.get("/takvim", include_in_schema=False)
+async def calendar_page() -> HTMLResponse:
+    """Randevu takvimi (yalniz sahibi gorur; veri JSON ile gelir)."""
     return page("index.html", NO_STORE_PAGE, meta={})
 
 

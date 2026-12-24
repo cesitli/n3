@@ -11,7 +11,8 @@ Akis:
   2. Yayin: sahibi sartlari onaylayinca sayfa `listing` dugumu olarak yayinlanir (/is/<id>).
   3. Musteri: randevu aciksa hizmet(ler)i ve uygun saati secip istek birakir (create_hold, L2); teklif aciksa
      numarasini ve kisa notunu birakir (core.express_interest).
-  4. Isletme onaylar (confirm_booking, L3) veya reddeder; teklif isteklerine kendisi doner. Otomatik onay yok.
+  4. Isletme onaylar (confirm_booking, L3) veya reddeder; teklif isteklerine kendisi doner. Kendiliginden onay yalniz
+     isletme randevu ayarindan actiysa olur (auto, kapali gelir; Anayasa 3).
 
 Saat, gun ve sure kurallari veritabaninda da (core.booking_slot_ok, core.request_booking) denetlenir;
 burasi yalniz gosterim icin ayni kurali uygular. Fiyat yalniz isletmenin kendi beyanidir (Anayasa: fiyat
@@ -24,6 +25,7 @@ import json
 import re
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Annotated, Literal
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from psycopg import AsyncConnection, errors
@@ -55,11 +57,14 @@ PHASE_SETUP, PHASE_LIVE = "setup", "booking_live"
 LIVE_DAYS = 90
 ENDED_DAYS = 30        # suresi biten sayfa bu kadar gun daha baglantisiyla acilir; iletisim ve formlar kapali (084)
 RENEW_DAYS = 14        # bitmesine bu kadar kala sahibine yenileme onerilir
-TERMS_VERSION = "b2"  # sartlar degisti: isletme sayfasi (randevu + teklif)
+TERMS_VERSION = "b3"  # b2: isletme sayfasi (randevu + teklif); b3: kendiliginden onay ayari (104)
 CAPABILITIES = modules.page_keys()   # sayfa yetenekleri modul kaydindan (app/modules/registry.py)
 DELIVERY = ("pickup", "delivery", "cargo")   # gelip alma, adrese teslim, kargo
 MAX_STOCK = 100_000
 MAX_RENT_UNITS = 50
+MAX_QUESTIONS = 5       # randevu formunda isletmenin kendi sorulari (104)
+# Gorusme baglantisi yalniz bilinen gorusme hizmetlerinden olur: musteriye onayla birlikte gider, rastgele adres gonderilemez
+MEET_HOSTS = ("zoom.us", "meet.google.com", "teams.microsoft.com", "teams.live.com", "webex.com", "whereby.com", "meet.jit.si")
 MAX_SPECS = 16          # bir kalemin ozellikleri (turun alanlari + isletmenin kendi ekledikleri)
 MAX_SPEC_VALUES = 12    # cok secimli alanda en cok deger
 RENT_MAX_DAYS = 30
@@ -69,7 +74,7 @@ TERMS = [
     "görünür. Telefonunu ve açık adresini yalnız sen yazıp açarsan gösteririz; istediğin an değiştirir ya da kapatırsın. "
     "Diğer işlerin görünmez.",
     "Müşteri adını ve numarasını yalnız sana bırakır. Randevu isteklerini ve teklif isteklerini sen yanıtlarsın; "
-    "otomatik onay yok.",
+    "randevular kendiliğinden yalnız sen randevu ayarından açarsan onaylanır, istediğin an kapatırsın.",
     "Onaylanmayan randevu isteği en çok 24 saat o saati tutar, sonra boşa çıkar.",
     "Kiralama isteği gün aralığıyla gelir; onaylayınca o günler o şeyin adedinden düşer.",
     "Sipariş isteğini onaylayınca adet stoğundan düşer. Ödeme ve adres seninle müşteri arasında konuşulur; "
@@ -385,6 +390,7 @@ class Resource(_M):
     days: Annotated[list[int], Field(max_length=7)] = []
     open: Annotated[str | None, Field(pattern=_HHMM)] = None
     close: Annotated[str | None, Field(pattern=_HHMM)] = None
+    prices: dict[Annotated[str, Field(max_length=80)], Annotated[int, Field(ge=0, le=1_000_000)]] = {}   # kisinin kendi fiyati (104)
 
     @field_validator("name", "title")
     @classmethod
@@ -416,6 +422,53 @@ class Resource(_M):
         return can_do(self.skills, names)
 
 
+class Question(_M):
+    """Randevu formunda isletmenin sorusu ("Aracın plakası?", "Kaç kişi geleceksiniz?"). Secenek varsa cevap onlardan biridir.
+    Kisisel bilgi ve ozel nitelikli konu sorulamaz (question_guard.json): ad ve numara zaten formdadir."""
+    label: Annotated[str, Field(min_length=3, max_length=80)]
+    required: bool = False
+    options: Annotated[list[Annotated[str, Field(min_length=1, max_length=40)]], Field(max_length=8)] = []
+
+    @field_validator("label")
+    @classmethod
+    def _label(cls, v: str) -> str:
+        return _spec_text(v, 80)
+
+    @field_validator("options")
+    @classmethod
+    def _options(cls, v: list[str]) -> list[str]:
+        out = list(dict.fromkeys(_spec_text(x, 40) for x in v))
+        if len(out) == 1:
+            raise ValueError("soruda en az iki seçenek olsun ya da seçenekleri boş bırak")
+        return out
+
+    @model_validator(mode="after")
+    def _guard(self):
+        from app.agent.templates import refused
+
+        if refused(" ".join((self.label, *self.options))):
+            raise ValueError(f"“{self.label}” sorulamaz: kimlik, iletişim, sağlık ve benzeri özel bilgiler randevu formunda istenmez")
+        return self
+
+
+def meet_url(v: str | None) -> str | None:
+    """Zoom, Google Meet, Teams... baglantisi; https yoksa eklenir."""
+    v = (v or "").strip()
+    if not v:
+        return None
+    v = v if "://" in v else "https://" + v
+    try:
+        u = urlsplit(v)
+        host = (u.hostname or "").lower()
+        ok = (u.scheme == "https" and not u.username and u.port is None and len(v) <= 300 and not re.search(r"[\s<>\"']", v)
+              and any(host == h or host.endswith("." + h) for h in MEET_HOSTS) and len(u.path) > 1)
+    except ValueError:
+        ok = False
+    if not ok:
+        raise ValueError("görüşme bağlantısı Zoom, Google Meet, Teams, Webex, Whereby ya da Jitsi adresi olmalı")
+    return v
+
+
 def can_do(skills: list[str], names: list[str]) -> bool:
     """Kaynak bu hizmetlerin hepsini veriyor mu (secenekli kalemde ana ad yeterli). core.booking_res_can ile ayni."""
     return not skills or all(n in skills or n.split(" · ")[0] in skills for n in names)
@@ -444,6 +497,11 @@ class Setup(_M):
     capacity: Annotated[int, Field(ge=1, le=20)] = 1
     horizon_days: Literal[7, 14, 30, 60] = 14
     min_notice: Literal[0, 30, 60, 120, 1440] = 60
+    cancel_notice: Literal[0, 120, 1440, 2880] = 0   # musteri onayli randevuyu en gec bu kadar kala iptal eder / degistirir (104)
+    auto: bool = False   # kendiliginden onay: yalniz isletmenin acik secimi (Anayasa 3)
+    questions: Annotated[list[Question], Field(max_length=MAX_QUESTIONS)] = []
+    online: Annotated[list[Annotated[str, Field(min_length=2, max_length=40)]], Field(max_length=30)] = []   # cevrim ici verilen sunulanlar
+    meet_url: Annotated[str | None, Field(max_length=300)] = None   # sayfada gorunmez; yalniz onayli randevunun musterisine
     resources: Annotated[list[Resource], Field(max_length=20)] = []   # ekip/kaynak (randevuda secilebilir)
     delivery: Annotated[list[Delivery], Field(max_length=3)] = []      # siparis: teslim sekilleri
     place: Place
@@ -483,6 +541,11 @@ class Setup(_M):
         if redact(v) != v:
             raise ValueError("tanıtımda telefon veya e-posta olamaz")
         return v
+
+    @field_validator("meet_url")
+    @classmethod
+    def _meet(cls, v: str | None) -> str | None:
+        return meet_url(v)
 
     @field_validator("business_type")
     @classmethod
@@ -525,6 +588,16 @@ class Setup(_M):
                 raise ValueError("randevu için en az bir hizmetin süresini seç")
             if max(x["minutes"] for x in items) > c - o:
                 raise ValueError("bir hizmetin süresi çalışma saatlerinden uzun")
+            asked = [fold(q.label) for q in self.questions]
+            if len(set(asked)) != len(asked):
+                raise ValueError("aynı soru iki kez yazılmış")
+            timed = {s.name for s in self.services if s.bookable()}
+            self.online = [n for n in dict.fromkeys(self.online) if n in timed]   # adi degisen ya da kalkan hizmet dusurulur
+            if self.online and not self.meet_url:
+                raise ValueError("çevrim içi hizmet için görüşme bağlantını yaz")
+            names = {x["name"] for x in items}
+            for r in self.resources:
+                r.prices = {k: v for k, v in r.prices.items() if k in names and r.can([k])}
         city = self.place.city
         if city not in IL.values():
             raise ValueError("il bulunamadı")
@@ -594,14 +667,15 @@ class Setup(_M):
         if "rental" not in self.capabilities:
             return None
         return {"items": self.rentable(), "horizon_days": max(self.horizon_days, 30),
-                "min_notice": self.min_notice, "max_days": RENT_MAX_DAYS}
+                "min_notice": self.min_notice, "max_days": RENT_MAX_DAYS,
+                **({"cancel_notice": self.cancel_notice} if self.cancel_notice else {})}
 
     def booking_config(self) -> dict | None:
         """Veritabaninin randevu denetimi (core.request_booking) icin: yalniz randevu aciksa."""
         if "booking" not in self.capabilities:
             return None
         # Kayit herkese acik dugumde durur: gizlenen iletisim ve gorseller buraya girmez, acilanlar kendi alanindadir
-        return {**{k: v for k, v in self.config().items() if k not in ("contact", "logo", "cover")}, "services": self.bookable()}
+        return {**{k: v for k, v in self.config().items() if k not in ("contact", "logo", "cover", "meet_url")}, "services": self.bookable()}
 
     def config(self) -> dict:
         """Kurulum formunun kaydi (formu yeniden doldurur)."""
@@ -614,6 +688,16 @@ class Setup(_M):
             **({"seo_title": self.seo_title} if self.seo_title else {}),
             **({"seo_description": self.seo_description} if self.seo_description else {}),
         }
+        if self.cancel_notice:
+            out["cancel_notice"] = self.cancel_notice
+        if self.auto:
+            out["auto"] = True
+        if self.questions:
+            out["questions"] = [q.model_dump(exclude_defaults=True) for q in self.questions]
+        if self.online:
+            out["online"] = self.online
+        if self.meet_url:
+            out["meet_url"] = self.meet_url
         if self.delivery:
             out["delivery"] = [d.model_dump(exclude_none=True) for d in self.delivery]
         if self.resources:
@@ -632,7 +716,9 @@ _FIELD_TR = {"business_name": "Sayfa adı", "intro": "Tanıtım", "services": "S
              "contact": "İletişim", "phone": "telefon", "address": "açık adres", "name": "ad", "minutes": "süre", "unit": "birim",
              "price_try": "fiyat", "stock": "stok", "rent_units": "kiralık adedi", "variants": "seçenekler", "specs": "özellikler",
              "label": "özellik adı", "v": "değer", "fee_try": "teslim ücreti", "title": "unvan", "skills": "yaptığı işler",
-             "seo_title": "Arama başlığı", "seo_description": "Arama açıklaması", "logo": "Logo", "cover": "Kapak görseli", "photo": "görsel"}
+             "seo_title": "Arama başlığı", "seo_description": "Arama açıklaması", "logo": "Logo", "cover": "Kapak görseli", "photo": "görsel",
+             "questions": "Müşteriye sorular", "options": "seçenekler", "meet_url": "Görüşme bağlantısı", "online": "Çevrim içi hizmetler",
+             "prices": "kişinin fiyatı", "cancel_notice": "İptal süresi", "auto": "Kendiliğinden onay"}
 
 
 def setup_error(x: dict, raw: dict) -> str:
@@ -1498,6 +1584,8 @@ async def save(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, setup: Se
         "UPDATE core.intents SET constraints = %s, phase = %s, state = %s WHERE id = %s",
         (Jsonb(c), PHASE_LIVE if out["published"] else PHASE_SETUP,
          "awaiting_external" if out["published"] else "awaiting_user", intent_id))
+    if out["published"]:
+        await sync_meet(conn, UUID(str(c["listing_id"])))
     return out
 
 
@@ -1642,12 +1730,18 @@ def changes(old: dict, new: dict) -> list[dict]:
     if (old.get("delivery") or []) != (new.get("delivery") or []):
         ch("Teslim şekilleri", ", ".join(DELIVERY_LABELS.get(d["kind"], d["kind"]) for d in new.get("delivery") or []) or "yok")
     team = lambda x: [(r.get("name"), r.get("title"), tuple(r.get("skills") or ()), tuple(r.get("days") or ()),
-                       r.get("open"), r.get("close")) for r in x.get("resources") or []]
+                       r.get("open"), r.get("close"), tuple(sorted((r.get("prices") or {}).items()))) for r in x.get("resources") or []]
     if team(old) != team(new):
         ch("Ekip", ", ".join(r["name"] for r in new.get("resources") or []) or "kimse yok")
     keys = ("step", "capacity", "horizon_days", "min_notice")
-    if any(old.get(k) != new.get(k) for k in keys):
+    if any(old.get(k) != new.get(k) for k in keys) or (old.get("cancel_notice") or 0) != (new.get("cancel_notice") or 0):
         ch("Randevu ayarları", "değişti")
+    if bool(old.get("auto")) != bool(new.get("auto")):
+        ch("Kendiliğinden onay", "açık" if new.get("auto") else "kapalı")
+    if (old.get("questions") or []) != (new.get("questions") or []):
+        ch("Müşteriye sorular", ", ".join(q["label"] for q in new.get("questions") or []) or "yok")
+    if (old.get("online") or [], old.get("meet_url")) != (new.get("online") or [], new.get("meet_url")):
+        ch("Çevrim içi görüşme", ", ".join(new.get("online") or []) or "yok")
     if bool(old.get("search", True)) != bool(new.get("search", True)) or \
             (old.get("seo_title"), old.get("seo_description")) != (new.get("seo_title"), new.get("seo_description")):
         ch("Aramada görünme", "açık" if new.get("search", True) else "kapalı")
@@ -1890,6 +1984,15 @@ async def apply_leaves(conn: AsyncConnection, listing_id: UUID) -> None:
         pass
 
 
+async def sync_meet(conn: AsyncConnection, listing_id: UUID) -> None:
+    """Gorusme baglantisi degistiyse gelecekteki onayli randevular yenisini alir (104)."""
+    try:
+        async with conn.transaction():
+            await conn.execute("SELECT core.booking_meet_sync(%s)", (listing_id,))
+    except errors.UndefinedFunction:
+        pass   # 104 henuz calistirilmamis: sayfa yine kaydedilir
+
+
 def _listing_attrs(setup: Setup, r: dict, live: dict | None) -> dict:
     t = get_type(setup.business_type)
     trade = local_trade(setup.business_type)
@@ -2035,8 +2138,9 @@ def public_booking(attrs: dict) -> dict | None:
         "days": b.get("days", []), "days_text": days_text(b.get("days", []) or [1]),
         "open": b.get("open"), "close": b.get("close"), "break": b.get("break"),
         "step": b.get("step", 30), "horizon_days": b.get("horizon_days", 14), "min_notice": b.get("min_notice", 60),
+        **{k: b[k] for k in ("cancel_notice", "questions", "online", "auto") if b.get(k)},
         "type_label": attrs.get("type_label"), "place": attrs.get("place"),
-        "resources": [{k: r[k] for k in ("key", "name", "title", "skills") if r.get(k)}
+        "resources": [{k: r[k] for k in ("key", "name", "title", "skills", "prices") if r.get(k)}
                       | ({"days_text": days_text(r["days"])} if r.get("days") else {})
                       for r in b.get("resources", [])],
     }
@@ -2179,9 +2283,10 @@ async def _public_cfg(conn: AsyncConnection, listing_id: UUID) -> dict:
 
 
 async def availability(conn: AsyncConnection, listing_id: UUID, services: list[str], day: date | None,
-                       resource: str | None = None) -> dict:
+                       resource: str | None = None, *, own: list[dict] | None = None) -> dict:
     """Secilen hizmet(ler) icin: randevu alinabilen gunler ve secilen gunun saatleri.
-    Ekipli sayfada resource verilirse yalniz o kisinin/kaynagin saatleri; verilmezse herhangi biri."""
+    Ekipli sayfada resource verilirse yalniz o kisinin/kaynagin saatleri; verilmezse herhangi biri.
+    own: saati degisen randevu (varsa bekleyen degisiklik istegiyle); kendi saatini dolu saymaz."""
     cfg = await _public_cfg(conn, listing_id)
     minutes = _total(cfg, services)
     if resource is not None and not any(r.get("key") == resource for r in cfg.get("resources") or []):
@@ -2193,6 +2298,9 @@ async def availability(conn: AsyncConnection, listing_id: UUID, services: list[s
     hi = lo + timedelta(days=horizon + 1)
     cur = await conn.execute("SELECT * FROM core.booking_busy(%s, %s, %s)", (listing_id, lo, hi))
     busy = [(r["starts_at"], r["ends_at"], r.get("resource")) for r in await cur.fetchall()]
+    for b in own or []:
+        if (x := (b["starts_at"], b["ends_at"], (b.get("resource") or {}).get("key"))) in busy:
+            busy.remove(x)
     out_days = []
     for d in days:
         g = grid(cfg, d, minutes, busy, now, names=services, resource=resource)
@@ -2209,7 +2317,7 @@ _MONTH = ["Oca", "Şub", "Mar", "Nis", "May", "Haz", "Tem", "Ağu", "Eyl", "Eki"
 
 async def request(conn: AsyncConnection, owner_id: UUID, *, verified: bool, listing_id: UUID, services: list[str],
                   day: date, hhmm: str, name: str, phone_e164: str, note: str, intent_id: UUID | None,
-                  resource: str | None = None) -> dict:
+                  resource: str | None = None, answers: list[dict] | None = None, moves: UUID | None = None) -> dict:
     """Musterinin randevu istegi (create_hold, L2). Isletme onaylayana kadar saat en cok 24 saat tutulur."""
     if not re.fullmatch(_HHMM, hhmm):
         raise FlowError("saat geçersiz", 422)
@@ -2223,15 +2331,20 @@ async def request(conn: AsyncConnection, owner_id: UUID, *, verified: bool, list
     contact = {"name": " ".join(name.split())[:60], "phone": phone_e164, "note": redact(note.strip())[:280]}
     _check_text(contact["name"])
     _check_text(contact["note"])
+    if said := [{"q": a["q"], "a": redact(" ".join(str(a["a"]).split()))[:120]} for a in answers or [] if str(a.get("a") or "").strip()]:
+        for a in said:
+            _check_text(a["a"])
+        contact["answers"] = said
     try:
         bid = await run_tool(ctx, "create_hold", {"listing_id": listing_id, "services": services, "starts_at": starts,
                                                   "contact": contact, "intent_id": intent_id,
-                                                  **({"resource": resource} if resource else {})})
+                                                  **({"resource": resource} if resource else {}), **({"moves": moves} if moves else {})})
     except ToolDenied as e:
         raise FlowError(str(e), 403) from e
     if intent_id:
         await _event(conn, owner_id, intent_id, "booking_sent", {"booking_id": str(bid), "listing_id": str(listing_id)})
-    return {"ok": True, "booking_id": str(bid), "status": "pending"}
+    cur = await conn.execute("SELECT status FROM core.bookings WHERE id = %s", (bid,))   # kendiliginden onay aciksa 'confirmed'
+    return {"ok": True, "booking_id": str(bid), "status": (await cur.fetchone())["status"]}
 
 
 async def rent(conn: AsyncConnection, owner_id: UUID, *, verified: bool, listing_id: UUID, item: str,
@@ -2276,6 +2389,13 @@ def db_error(e: Exception) -> FlowError:
             return FlowError("Bu günler kiralamaya açık değil. Listeden gün seç.", 422)
         if "acik degil" in msg:
             return FlowError("Bu saat randevuya açık değil. Listeden bir saat seç.", 422)
+        if "iptal suresi" in msg:
+            return FlowError("Bu randevuyu değiştirmek ya da iptal etmek için süre geçti. İşletmeyi arayıp konuş.", 409)
+        if "soru" in msg:
+            q = msg.partition(": ")[2]
+            return FlowError(f"“{q}” sorusunu cevapla." if "cevapsiz" in msg else f"“{q}” sorusunun cevabı geçersiz.", 422)
+        if "kaynak" in msg:
+            return FlowError("Kimin takvimine yazılacağını seç.", 422)
         if "iptal" in msg or "degistirilemez" in msg or "gecti" in msg:
             return FlowError("Bu randevu artık değiştirilemez.", 409)
         return FlowError("Bilgiler kabul edilmedi. Ad, numara ve seçimleri kontrol et.", 422)
@@ -2298,6 +2418,45 @@ async def cancel(conn: AsyncConnection, owner_id: UUID, booking_id: UUID) -> dic
     return {"ok": True, "status": st}
 
 
+async def _mine(conn: AsyncConnection, owner_id: UUID, booking_id: UUID) -> dict:
+    """Taraflardan biri oldugum randevu (RLS)."""
+    cur = await conn.execute("SELECT * FROM core.bookings WHERE id = %s AND %s IN (owner_id, customer_id)", (booking_id, owner_id))
+    if not (b := await cur.fetchone()):
+        raise FlowError("Randevu bulunamadı.", 404)
+    if b["kind"] != "slot":
+        raise FlowError("Kiralamanın günü buradan değişmez; iptal edip yeniden iste.", 409)
+    return b
+
+
+async def move_slots(conn: AsyncConnection, owner_id: UUID, booking_id: UUID, day: date | None, resource: str | None) -> dict:
+    """Musteri saatini degistirirken: ayni hizmetler icin bos saatler (kendi saati bos sayilir)."""
+    b = await _mine(conn, owner_id, booking_id)
+    cur = await conn.execute("SELECT * FROM core.bookings WHERE moves = %s AND status = 'pending' AND customer_id = %s", (booking_id, owner_id))
+    return await availability(conn, b["listing_id"], [s["name"] for s in b["services"]], day, resource, own=[b, *await cur.fetchall()])
+
+
+async def move(conn: AsyncConnection, owner_id: UUID, booking_id: UUID, *, day: date, hhmm: str, resource: str | None,
+               verified: bool) -> dict:
+    """Saat degisikligi. Isletme kendi takviminde hemen degistirir (L3, acik dokunus); musterininki yeni bir istektir:
+    isletme onaylayana kadar eski randevusu durur."""
+    b = await _mine(conn, owner_id, booking_id)
+    if b["owner_id"] != owner_id:
+        c = b["contact"]
+        out = await request(conn, owner_id, verified=verified, listing_id=b["listing_id"], services=[s["name"] for s in b["services"]],
+                            day=day, hhmm=hhmm, name=c["name"], phone_e164=c["phone"], note=c.get("note") or "",
+                            intent_id=b["customer_intent_id"], resource=resource, answers=c.get("answers"), moves=booking_id)
+        return {**out, "asked": out["status"] == "pending"}
+    if not re.fullmatch(_HHMM, hhmm):
+        raise FlowError("saat geçersiz", 422)
+    ctx = ToolContext(conn=conn, owner_id=owner_id, role_edge_id=None, verified=verified, actor="user", user_confirmed=True)
+    try:
+        await run_tool(ctx, "move_booking", {"booking_id": booking_id, "starts_at": datetime.combine(day, time(*map(int, hhmm.split(":"))), TZ),
+                                             "resource": resource})
+    except ToolDenied as e:
+        raise FlowError(str(e), 403) from e
+    return {"ok": True, "booking_id": str(booking_id), "status": "confirmed"}
+
+
 def _row(b: dict, me: UUID) -> dict:
     mine_business = b["owner_id"] == me
     st = b["status"]
@@ -2315,15 +2474,32 @@ def _row(b: dict, me: UUID) -> dict:
         "resource": (b.get("resource") or {}).get("name"),
         "side": "business" if mine_business else "customer",
         "can_cancel": st in ("pending", "confirmed") and b["starts_at"] > datetime.now(timezone.utc),
+        "resource_key": (b.get("resource") or {}).get("key"),
+        **({"moves_at": b["moves_at"].astimezone(TZ).isoformat()} if b.get("moves_at") else {}),
+        **({"moved_from": b["moved_from"].astimezone(TZ).isoformat()} if b.get("moved_from") else {}),
+        **({"auto": True} if b.get("auto") and st == "confirmed" else {}),
+        **({"meet_url": b["meet_url"]} if b.get("meet_url") and st == "confirmed" else {}),
     }
+    out["can_move"] = out["can_cancel"] and out["kind"] == "slot" and (st == "confirmed" or not mine_business)
     if mine_business:  # musteri kendi verdigi ad/numarayi yalniz isletmeye birakti
         out["contact"] = b["contact"]
+        out["manual"] = b.get("customer_id") is None
+    elif st == "confirmed" and (n := int(b.get("cancel_notice") or 0)) and not b.get("moved_from"):
+        # isletmenin suresi: musteri bu saate kadar iptal eder ya da degistirir (kural veritabaninda: core.booking_can_leave)
+        until = b["starts_at"] - timedelta(minutes=n)
+        out["cancel_until"] = until.astimezone(TZ).isoformat()
+        if until <= datetime.now(timezone.utc):
+            out["can_cancel"] = out["can_move"] = False
     return out
+
+
+# Saat degisikligi istegi eski saatiyle okunur; b: core.bookings (to_jsonb: 104 kurulmamissa sutun yoktur, liste yine acilir)
+_MOVES_AT = "(SELECT o.starts_at FROM core.bookings o WHERE o.id = (to_jsonb(b) ->> 'moves')::uuid AND o.status = 'confirmed') AS moves_at"
 
 
 async def business_bookings(conn: AsyncConnection, owner_id: UUID, listing_id: UUID | None, limit: int = 50) -> list[dict]:
     cur = await conn.execute(
-        """SELECT b.*, NULL AS business FROM core.bookings b
+        f"""SELECT b.*, NULL AS business, {_MOVES_AT} FROM core.bookings b
             WHERE b.owner_id = %s AND (%s::uuid IS NULL OR b.listing_id = %s)
               AND b.starts_at > now() - interval '1 day'
             ORDER BY (b.status = 'pending' AND b.hold_until > now()) DESC, b.starts_at
@@ -2334,8 +2510,9 @@ async def business_bookings(conn: AsyncConnection, owner_id: UUID, listing_id: U
 async def my_bookings(conn: AsyncConnection, owner_id: UUID, limit: int = 20) -> list[dict]:
     """Musteri olarak aldigim randevular (yaklasanlar once)."""
     cur = await conn.execute(
-        """SELECT b.*, (SELECT n.name FROM core.nodes n WHERE n.id = b.listing_id) AS business
-             FROM core.bookings b
+        f"""SELECT b.*, n.name AS business, {_MOVES_AT},
+                  n.attributes -> CASE WHEN b.kind = 'rental' THEN 'rental' ELSE 'booking' END ->> 'cancel_notice' AS cancel_notice
+             FROM core.bookings b LEFT JOIN core.nodes n ON n.id = b.listing_id
             WHERE b.customer_id = %s AND b.starts_at > now() - interval '1 day'
             ORDER BY b.starts_at LIMIT %s""", (owner_id, limit))
     return await with_results(conn, [_row(b, owner_id) for b in await cur.fetchall()])

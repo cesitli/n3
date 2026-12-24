@@ -89,7 +89,11 @@ def _own(comp: Any, kind: str | None, type_key: str | None) -> bool:
 
 def forbidden(comp: Any) -> bool:
     """Kisisel bilgi ya da ozel nitelikli konu soran soru."""
-    t = _texts(comp)
+    return refused(_texts(comp))
+
+
+def refused(t: str) -> bool:
+    """Bu metin kisisel bilgi ya da ozel nitelikli konu soruyor mu (karttaki soru, randevu formunun sorusu)."""
     return bool(GUARD.never.search(t)) or has_sensitive(t) or any(s.rx.search(t) for s in LOCAL.sensitive)
 
 

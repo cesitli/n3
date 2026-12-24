@@ -363,9 +363,11 @@ Her araç: kimlik, eylem seviyesi (Anayasa 3), girdi şeması, çıktı, limit. 
 | `room_block` | L1 | iş, oda | oda kapanır | açık teklif bağlantısı düşer, süren eşleşme bırakılır |
 | `room_relink` | L2 | iş, oda | yeni oda bağlantısı | gönderen kullanıcıdır (wa.me, L3 kullanıcı eylemi); saatte en çok 3 |
 | `create_hold` | L2 | slot veya adet, TTL | kısa süreli tutma | çifte rezervasyonu çekirdek engeller |
-| `confirm_booking` | L3 | tutma, kullanıcı onayı | kesinleşmiş kayıt | OTP doğrulanmış kullanıcı |
+| `confirm_booking` | L3 | tutma, kullanıcı onayı | kesinleşmiş kayıt | OTP doğrulanmış kullanıcı; işletme "kendiliğinden onay" ayarını açtıysa çekirdek onaylar (Anayasa 3, v1.33) |
 | `decline_booking` | L1 | tutma | işletmenin reddi; saat boşa çıkar | yalnız sayfa sahibi |
 | `cancel_booking` | L1 | randevu | gelecekteki randevunun iptali | iki taraf da; karşı tarafa olay düşer |
+| `add_booking` | L1 | sayfa, iş + süre, saat, kime, kimin takvimi | işletmenin elle yazdığı randevu; saati tutar | yalnız sayfa sahibi; müşteri hesabı yoktur, kampanya ve sonuç kaydı doğurmaz |
+| `move_booking` | L3 | randevu, yeni saat, kimde | onaylı randevunun yeni saati | yalnız sayfa sahibi; müşteri eski ve yeni saati görür, süreye bakılmadan iptal edebilir. Müşterinin saat isteği `create_hold`'dur (`moves`): onaylanınca eski saat boşa çıkar |
 | `create_order` | L2 | sayfa, kalem + adet, teslim şekli, iletişim | sipariş isteği; adet en çok 24 saat tutulur | stok ve fiyatı çekirdek sayfanın listesinden denetler; ödeme/adres platform dışı |
 | `create_rental` | L2 | sayfa, kiralık kalem, ilk ve son gün, iletişim | kiralama isteği; günler en çok 24 saat tutulur | adet, gün sınırı ve günlük fiyatı çekirdek sayfanın listesinden denetler; ödeme platform dışı |
 | `accept_order` | L3 | sipariş isteği | onaylı sipariş; adet stoktan düşer | yalnız sayfa sahibi, açık onay |

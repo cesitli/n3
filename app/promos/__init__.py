@@ -295,6 +295,9 @@ def annotate(face: dict, promos: list[dict]) -> None:
             _mark(v, promos, f"{o.get('name')} · {v.get('name')}")
     for s in (face.get("booking") or {}).get("services") or []:
         _mark(s, promos, s.get("name") or "")
+    for r in (face.get("booking") or {}).get("resources") or []:   # kisinin kendi fiyati da kampanyaya girer (104)
+        if r.get("prices"):
+            r["prices"] = {n: b[0] if (b := best(promos, n, p)) else p for n, p in r["prices"].items()}
     for it in (face.get("rental") or {}).get("items") or []:
         _mark(it, promos, it.get("name") or "")
     for it in (face.get("order") or {}).get("items") or []:
