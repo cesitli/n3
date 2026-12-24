@@ -4,7 +4,7 @@
 --
 -- - Aynı Overture kimliği (source_ref) varsa günceller, yoksa ekler.
 -- - CSV'deki illerde olup bu CSV'de artık bulunmayan kayıtlar arşivlenir (silinmez).
--- - core.place_areas yenilenir. Tek işlem: hata olursa hiçbir şey değişmez.
+-- - core.place_areas ve core.place_categories (100) yenilenir. Tek işlem: hata olursa hiçbir şey değişmez.
 -- Gereksinim: 004_places.sql yüklenmiş olmalı.
 -- =============================================================================
 \set ON_ERROR_STOP on
@@ -60,6 +60,10 @@ WITH gone AS (
 SELECT count(*) AS arsivlenen FROM gone;
 
 REFRESH MATERIALIZED VIEW core.place_areas;
+SELECT to_regclass('core.place_categories') IS NOT NULL AS kategoriler \gset
+\if :kategoriler
+  REFRESH MATERIALIZED VIEW core.place_categories;
+\endif
 COMMIT;
 
 SELECT city AS il, sum(n) AS isletme, count(*) AS ilce FROM core.place_areas GROUP BY city ORDER BY 2 DESC LIMIT 15;

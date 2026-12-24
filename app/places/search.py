@@ -7,6 +7,7 @@ Siralama koddadir; model isletme secmez, puanlamaz. Dis guven puani gosterilmez 
 from __future__ import annotations
 
 import time
+from dataclasses import replace
 from uuid import UUID
 
 from psycopg import AsyncConnection, errors
@@ -28,6 +29,8 @@ _SUFFIX = {"da", "de", "ta", "te", "dan", "den", "tan", "ten", "daki", "deki", "
 
 _AREAS: tuple[float, list[dict]] | None = None
 _AREAS_TTL = 600.0
+_CATS: tuple[float, list[str]] | None = None
+MIN_CATEGORY = 5     # rehberde bundan az isletmesi olan kategori modele sunulmaz
 
 
 async def areas(conn: AsyncConnection) -> list[dict]:
@@ -46,9 +49,25 @@ async def areas(conn: AsyncConnection) -> list[dict]:
     return rows
 
 
+async def categories(conn: AsyncConnection) -> list[str]:
+    """Rehberde gercekten bulunan isletme kategorileri, cok olandan aza (core.place_categories, 100). Yoksa bos liste."""
+    global _CATS
+    if _CATS and time.monotonic() - _CATS[0] < _AREAS_TTL:
+        return _CATS[1]
+    try:
+        async with conn.transaction():
+            cur = await conn.execute("SELECT key FROM core.place_categories WHERE n >= %s ORDER BY n DESC, key", (MIN_CATEGORY,))
+            keys = [r["key"] for r in await cur.fetchall()]
+    except errors.Error:   # 100 yuklu degil ya da gorunum henuz doldurulmadi
+        keys = []
+    if keys:
+        _CATS = (time.monotonic(), keys)
+    return keys
+
+
 def reset_cache() -> None:
-    global _AREAS
-    _AREAS = None
+    global _AREAS, _CATS
+    _AREAS = _CATS = None
 
 
 def _has(text: str, toks: list[str], name: str) -> bool:
@@ -116,6 +135,8 @@ def _score(row: dict, trade: Trade, own: tuple[str, ...] = ()) -> float | None:
     named = hit or bool(trade.name_words) and name_has(name, trade.name_words)
     if cats & set(trade.cats):
         s = 3.0 + named
+        if trade.places_by_model:   # modelin sectigi genis listede asil isi bu olan one gelir (yan kategorisi olan degil)
+            s += 2.0 * (row.get("category") in trade.cats)
     elif named:
         s = 1.5
     else:
@@ -244,6 +265,8 @@ async def local_for_intent(conn: AsyncConnection, owner_id: UUID, r: dict) -> di
     known = await areas(conn)
     if not trade or not known:
         return None
+    if by_route := trade.route_places.get(c.get("route") or r.get("kind")):   # araba kiralamak: galeri degil, oto kiralama
+        trade = replace(trade, cats=by_route[0], search_label=by_route[1] or trade.search_label)
     place = c.get("place") or answered_place(c.get("answers", []), known) or resolve_place(intent_text(r), known) \
         or await last_place(conn, owner_id, r, known)
     base = {"trade": trade.local_label, "trade_key": trade.key, "source": ATTRIBUTION}

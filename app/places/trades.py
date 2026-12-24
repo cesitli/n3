@@ -8,9 +8,9 @@ Overture `taxonomy.primary` kategorilerine baglanir. Iki kume vardir:
 `avoid`: adda geciyorsa elenir ("Oto Kaporta Boya" boya isi icin aday degildir).
 
 Turler kodda degil, veritabanindadir (kind='type' platform dugumleri, bkz. app/catalog.py ve
-db/seed/catalog.json). Ayni tablo ETL'de hangi kategorilerin aktarilacagini da belirler (all_categories).
-Katalogda uyan tur yoksa model turu o anda kurar (app/agent/typebuild.py); Overture kategorisini yalniz
-var olan listeden secebilir.
+db/seed/catalog.json). Rehbere butun kategoriler aktarilir (etl.wanted). Katalogda uyan tur yoksa model
+turu o anda kurar (app/agent/typebuild.py); kategorisi yazilmamis turun kategorisini model rehberde bulunanlardan
+secer (app/agent/typeplaces.py).
 """
 from __future__ import annotations
 

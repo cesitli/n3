@@ -52,6 +52,22 @@ def test_seed_keeps_todays_behaviour():
     assert prompts.converse_version() == "converse/v30"
 
 
+def test_side_of_the_job_comes_from_the_dictionary():
+    """Isin tarafini (satan mi arayan mi) koddaki sozcukler degil islem kaydi belirler; yeni islem kendi sozcugunu getirir."""
+    assert side_of("get_service", "satmak") == "supply" and side_of("rent", "kiraya vermek") == "supply"
+    assert side_of("rent", "kiralamak") == "demand" and side_of("buy", "almak") == "demand"
+    assert side_of("buy", "satın almak") == "demand"          # "sat" gecse de alan taraf
+    assert side_of("get_service", "takas etmek") == "demand"
+    rows = [(k, {"label": x.label, "side": x.side, "entry": list(x.entry), "flow": x.flow, "side_words": list(x.side_words)})
+            for k, x in actions.current().items.items()]
+    rows.append(("swap", {"label": "Takas", "side": "supply", "entry": ["chat"], "flow": "listing", "side_words": ["takas"]}))
+    actions.set_current(actions.build(rows, "db"))
+    try:
+        assert side_of("get_service", "takas etmek") == "supply"
+    finally:
+        actions.set_current(None)
+
+
 def test_seed_matches_other_dictionaries():
     """Sayfa islemleri modul kaydiyla, gereksinimler 029 ile, sonuclar 030 ile ayni anahtarlari kullanir."""
     items = actions.current().items

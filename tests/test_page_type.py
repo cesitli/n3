@@ -94,6 +94,11 @@ async def test_model_picks_only_from_candidates(monkeypatch):
     monkeypatch.setattr(typebuild, "call_json", call)
     monkeypatch.setattr(typebuild, "use", use)
     monkeypatch.setattr(typebuild, "_offers", {})
+
+    async def no_guide(conn):   # isletme rehberi bos
+        return []
+
+    monkeypatch.setattr(typebuild, "categories", no_guide)
     cands = booking.type_candidates("Kombi Klima Teknik Servis")
     answer = "isitma"
     t = await typebuild.build_type(_Conn(), None, None, "Kombi Klima Teknik Servis", route="offer_booking",

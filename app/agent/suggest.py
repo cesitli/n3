@@ -13,14 +13,15 @@ from uuid import UUID
 
 from psycopg import AsyncConnection
 
-from app import actions, promos, sponsor
-from app.agent import match
+from app import actions, catalog, promos, sponsor
+from app.agent import match, typeplaces
 from app.agent.booking import open_attrs
 from app.agent.jobs import _ARCHIVED, CLOSED, _draft_params, job_title, undecided
 
 MAX_JOBS = 20     # oneri aranan suren is
 MAX_CARDS = 12    # sponsorlu haric
 PER_JOB = 3       # her kaynaktan (yayindaki kayit, rehber): biri digerinin yerini almaz
+MAX_ASK = 2       # bir istekte isletme kategorisi modele sectirilen tur (tur basina bir kez; agent/typeplaces.py)
 
 
 async def _jobs(conn: AsyncConnection, owner_id: UUID) -> list[dict]:
@@ -40,7 +41,7 @@ async def _jobs(conn: AsyncConnection, owner_id: UUID) -> list[dict]:
     return out[:MAX_JOBS]
 
 
-async def _for_job(conn: AsyncConnection, owner_id: UUID, r: dict) -> tuple[list[dict], bool]:
+async def _for_job(conn: AsyncConnection, owner_id: UUID, r: dict, ask: bool) -> tuple[list[dict], bool]:
     """Bir isin adaylari: once yayindaki kayitlar, sonra rehberdeki isletmeler (uye olmadiklari ekranda yazar;
     siralama places.search'te). Ikinci deger: isletme aramak icin isin yeri eksik mi."""
     try:
@@ -48,7 +49,7 @@ async def _for_job(conn: AsyncConnection, owner_id: UUID, r: dict) -> tuple[list
             found = await match.suggestions(conn, owner_id, r, limit=PER_JOB + 1)   # biri sponsorlu ya da kopya cikabilir
     except Exception:  # noqa: BLE001  oneri istege bagli; bir isin aramasi digerlerini durdurmaz
         found = []
-    near = await match._local(conn, owner_id, r) or {}
+    near = await match._local(conn, owner_id, r, ask=ask) or {}
     return ([{"listing_id": s["listing_id"], "title": s["title"], "booking": s.get("booking", False),
               "match": s.get("match", False)} for s in found]
             + [{"node_id": x["node_id"], "title": x["name"], "label": x["label"], "where": x["district"] or x["city"]}
@@ -64,8 +65,12 @@ async def home(conn: AsyncConnection, owner_id: UUID, limit: int = MAX_CARDS) ->
     if paid:
         seen.update((paid["listing_id"], _name(paid["title"])))
     queues, waiting = [], []
+    asked: set[str] = set()
     for r in jobs:
-        rows, needs_place = await _for_job(conn, owner_id, r)
+        t = await catalog.fetch(conn, (r["constraints"] or {}).get("type"))
+        if t and typeplaces.missing(t) and len(asked) < MAX_ASK:
+            asked.add(t.key)
+        rows, needs_place = await _for_job(conn, owner_id, r, ask=t is not None and t.key in asked)
         head = {"for": job_title(r["constraints"] or {}, r["goal_summary"]), "for_id": str(r["id"])}
         if rows:
             queues.append((r["archived"], head, rows, {True: 0, False: 0}))
