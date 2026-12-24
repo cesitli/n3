@@ -1,5 +1,6 @@
 """Ana ekran ve giris sayfalari (docs/Onayli-Ekranlar.md)."""
 import re
+from urllib.parse import quote, unquote
 from uuid import uuid4
 
 import httpx
@@ -304,3 +305,94 @@ async def test_tamamlanan_is_isletmeye_puan_birakir(sayfa, site):
     w = await _pencere(p, ad)
     await expect(w.get_by_text("Temiz çalıştı")).to_be_visible()
     await sayfa.shot("puanli")
+
+
+def _randevulu(ilce: str) -> tuple[str, str, str, str]:
+    n, t = uuid4().int % 10 ** 7, isler.randevulu_tur()
+    ad, tel = f"Deneme Salon {n}", f"+90555{n:07d}"
+    return isler.isletme_ekle("Sinop", ilce, ad, tel, "Liman Cad. 12", t), ad, tel, directory.path("Sinop", ilce, t.key)
+
+
+@onayli("isletme-urun-hizmet")
+async def test_isletmeden_urun_hizmet_ve_gun_istenir(sayfa):
+    """Listesi olmayan isletme: turunde sik sunulanlar ve gun isaretlenir, is onlarla baslar, hazir mesaj onlari tasir;
+    sahibine 'ekle' cagrisi iki pencerede de vardir."""
+    no, ad, _, yol = _randevulu("Ayancık" if sayfa.size == "telefon" else "Erfelek")
+    p = await sayfa.open(yol)
+    w = await _pencere(p, ad)
+    hizmet = w.locator(".pa-items .chip").first
+    adi = await hizmet.inner_text()
+    await hizmet.click()
+    await w.locator(".pa-days .chip").nth(2).click()
+    await w.locator(".pa-part .chip").first.click()
+    await sayfa.shot("secim")
+    await expect(w.get_by_role("button", name=re.compile("hizmetlerimi ekle"))).to_be_visible()
+    await w.locator(".eq-go").click()
+    await p.locator("#notice-ok").check()
+    await p.locator("#notice-go").click()
+    kart = p.locator("#home-say .kid").last
+    await expect(p.locator("#home-say").get_by_text(ad).first).to_be_visible()
+    iid = await kart.get_attribute("data-job")
+    await p.wait_for_load_state("networkidle")
+    p = await sayfa.open(f"/is/{iid}")
+    with psycopg.connect(isler.ADMIN, autocommit=True) as c:
+        assert adi in c.execute("SELECT constraints -> 'place_asks' -> %s ->> 'items' FROM core.intents WHERE id = %s", (no, iid)).fetchone()[0]
+        c.execute("""UPDATE core.intents SET phase = 'pick_providers', constraints = (constraints - 'current_card_id')
+                       || '{"place": {"city": "Sinop", "district": null, "by": "user"}}' WHERE id = %s""", (iid,))
+    p = await sayfa.open(f"/is/{iid}")
+    if await p.locator(".board-peek").is_visible():
+        await p.locator(".board-peek").click()
+    await p.locator("#board .local-row", has_text=ad).get_by_role("button", name=re.compile("incele")).click()
+    w = p.get_by_role("dialog", name="Önerileri incele")
+    wa = w.get_by_role("link", name=re.compile("WhatsApp"))
+    await expect(w.locator(".pa-items .chip.on")).to_have_text([adi])
+    await expect(w.locator(".pa-days .chip.on")).to_have_count(1)
+    assert adi in unquote(await wa.get_attribute("href"))
+    ikinci = w.locator(".pa-items .chip").nth(1)
+    await ikinci.click()
+    await expect(wa).to_have_attribute("href", re.compile(re.escape(quote(await ikinci.inner_text()))))
+    await sayfa.shot("inceleme")
+    await w.get_by_role("button", name=re.compile("hizmetlerimi ekle")).click()
+    await expect(p.get_by_role("dialog", name=ad).locator(".gw-step")).to_be_visible()
+
+
+@onayli("isletme-kendi-listesi")
+async def test_sayfasi_olan_isletmenin_kendi_listesi_ve_randevusu(sayfa):
+    """Sahibi ustlenip sayfasini actiysa kendi urun, hizmet ve fiyatlari gorunur; randevu inceleme penceresinden istenir."""
+    from tests.test_booking_db import SETUP
+
+    no, ad, tel, yol = _randevulu("Durağan" if sayfa.size == "telefon" else "Saraydüzü")
+    await sayfa.guest()
+    await isler.telefonu_dogrula(sayfa, tel)
+    r = await sayfa.api.post(f"/v1/guide/{no}/claim", json={})
+    assert r.json()["status"] == "active", r.text
+    r = await sayfa.api.post(f"/v1/jobs/{r.json()['job']}/booking", json={"setup": {**SETUP, "business_name": ad}, "publish": True, "accept_terms": True})
+    assert r.status_code == 200, r.text
+    hizmet = SETUP["services"][0]["name"]
+
+    sayfa.api.cookies.clear()
+    await sayfa.guest()                                                          # baska biri
+    p = await sayfa.open(yol)
+    w = await _pencere(p, ad)
+    await expect(w.locator(".offerings").get_by_text(hizmet).first).to_be_visible()
+    await expect(w.get_by_role("link", name="Randevu al")).to_be_visible()
+    await sayfa.shot("rehber")
+    cumle = next(x["text"] for x in directory.starts(isler.randevulu_tur(), "Sinop", None) if x["journey"] == "booking")
+    x = (await sayfa.api.post("/v1/chat", json={"message": cumle})).json()
+    iid = x["intent_id"]
+    assert iid, x
+    r = await sayfa.api.post(f"/v1/jobs/{iid}/wanted", json={"place": no})
+    assert r.status_code == 200, (cumle, r.text)
+    with psycopg.connect(isler.ADMIN, autocommit=True) as c:
+        c.execute("UPDATE core.intents SET phase = 'pick_providers', constraints = constraints - 'current_card_id' WHERE id = %s", (iid,))
+    p = await sayfa.open(f"/is/{iid}")
+    if await p.locator(".board-peek").is_visible():
+        await p.locator(".board-peek").click()
+    await p.locator("#board .local-row", has_text=ad).get_by_role("button", name=re.compile("incele")).click()
+    w = p.get_by_role("dialog", name="Önerileri incele")
+    await expect(w.locator("[data-block=offerings]").get_by_text(hizmet).first).to_be_visible()
+    await expect(w.get_by_role("button", name=re.compile("hizmetlerimi ekle"))).to_have_count(0)
+    form = w.locator("[data-block=booking]")
+    await form.locator(".chip", has_text=hizmet).first.click()
+    await expect(form.locator(".slot").first).to_be_visible()
+    await sayfa.shot("randevu")

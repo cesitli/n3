@@ -33,6 +33,8 @@ davranışı onaylayınca aynı PR'da buraya bir satır ve denemesi eklenir.
 - `giris-isletme-pencere`: Listedeki işletmeye dokununca pencere açılır: rol, işlem ve sonuç görünür; ilk kez gelen de oradan o işletmeyle iş başlatır. (PR 193)
 - `isletme-ustlen`: İşletmenin sahibi aynı pencerede telefonuyla kaydolup işletmeyi üzerine alır, sayfasını kurar, rehber satırını gizleyebilir. (PR 193)
 - `isletme-puan`: Rehberdeki işletmeyle tamamlanan iş puan ve yorum bırakır; puan listede ve pencerede görünür. (PR 193)
+- `isletme-urun-hizmet`: İşletme penceresinde türüne göre ürün ve hizmetler, yer ayırtılan işlerde gün işaretlenir; seçilenler işe ve hazır mesaja yazılır. Listesi olmayan işletmenin sahibine "ekle" çağrısı görünür. (PR 194)
+- `isletme-kendi-listesi`: Sahibi sayfasını açtıysa pencerede kendi ürün, hizmet ve fiyatları görünür, randevu oradan istenir. (PR 194)
 
 ## İşin yürümesi
 

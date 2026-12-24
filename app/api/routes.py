@@ -81,6 +81,7 @@ from app.llm.client import BudgetExceeded
 from app.llm.client import offline as llm_offline
 from app.places import areas as tr_areas
 from app.places import guide
+from app.places.ask import AskIn
 from app.places.search import areas
 from app.places.tr import IL
 from app.tools.dilim1 import Contact, normalize_tr_mobile
@@ -890,8 +891,23 @@ async def job_place(intent_id: UUID, body: PlaceIn, me: Me) -> dict:
         raise _flow_error(e) from e
 
 
+@router.post("/v1/jobs/{intent_id}/places/{node_id}/ask")
+async def job_place_ask(intent_id: UUID, node_id: UUID, body: AskIn, me: Me) -> dict:
+    """Bu isletmeden istenen urun, hizmet ve gun; donen hazir mesaj bunlari tasir. Platform gondermez."""
+    from app.agent import match
+
+    await ratelimit.check("place", str(me.owner_id), get_settings().rate_place_per_min)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return {"place": await match.place_ask(conn, me.owner_id, intent_id, node_id, body)}
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
 class WantedIn(_In):
     place: UUID
+    ask: AskIn | None = None     # pencerede isaretlenen urun, hizmet ve gun
+    tur: Annotated[str | None, Field(max_length=60)] = None     # pencerenin acildigi tur: secenekler onundur
 
 
 @router.post("/v1/jobs/{intent_id}/wanted")
@@ -899,7 +915,7 @@ async def job_wanted(intent_id: UUID, body: WantedIn, me: Me) -> dict:
     """Is, rehberdeki bir isletmenin penceresinden basladi: teklif istenecekler listesinde ilk o gelir."""
     try:
         async with owner_tx(me.owner_id) as conn:
-            return await guide.want(conn, me.owner_id, intent_id, body.place)
+            return await guide.want(conn, me.owner_id, intent_id, body.place, body.ask, body.tur)
     except FlowError as e:
         raise _flow_error(e) from e
 

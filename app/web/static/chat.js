@@ -1828,13 +1828,55 @@
      Klasik firma sayfası değil, denklemin hazır hali: kim, ne ve nerede bellidir; kişi yalnız rolünü seçer. Müşteriyse
      işlemi seçip bu işletmeyle işi başlatır; işletmenin sahibiyse aynı pencerede kaydolup üzerine alır. İşlemler ve
      sonuçları sunucudan (sözlükten) gelir. Oturum istemez: ilk kez gelen de görür, metin ilk adımda sorulur. */
+  /* Ürün, hizmet ve gün seçimi (13.18 g): iki pencere de (rehber ve inceleme) bunu kullanır. Seçenekler sunucudan gelir;
+     fiyat yazılmaz, işletmenin kendi listesi olmadığı söylenir. onChange seçimi alır: { items, day, part, days }. */
+  function askBox(items, when, ask, note, onChange) {
+    const st = { items: [...((ask || {}).items || [])], day: (ask || {}).day || null, part: (ask || {}).part || null, days: (ask || {}).days || null };
+    const row = (cls, opts, isOn, tap) => {
+      const paint = () => btns.forEach((b, i) => { const on = isOn(opts[i].id); b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); });
+      const btns = opts.map((o) => el("button", { type: "button", class: "chip", text: o.label, onclick: () => { tap(o.id); sync(); onChange({ ...st }); } }));
+      return { node: el("div", { class: "chips " + cls }, btns), paint };
+    };
+    const rows = [], box = el("div", { class: "pa-box" });
+    const add = (r) => { rows.push(r); return r.node; };
+    const toggle = (n) => { const i = st.items.indexOf(n); if (i >= 0) st.items.splice(i, 1); else if (st.items.length < 8) st.items.push(n); };
+    const sec0 = (title, ...kids) => el("section", { class: "pa-sec" }, [el("h4", { text: title }), ...kids.filter(Boolean)]);
+    if ((items || []).length) {
+      const both = items.some((x) => x.goods) && items.some((x) => !x.goods);
+      const group = (title, list) => (list.length ? [both ? el("span", { class: "muted small", text: title }) : null,
+        add(row("pa-items", list.map((x) => ({ id: x.name, label: x.name })), (n) => st.items.includes(n), toggle))] : []);
+      box.append(sec0(both ? "Ürün ve hizmetler" : items[0].goods ? "Ürünler" : "Hizmetler", el("p", { class: "muted small", text: note }),
+        ...group("Ürün", items.filter((x) => x.goods)), ...group("Hizmet", items.filter((x) => !x.goods))));
+    }
+    let sync = () => { for (const r of rows) r.paint(); };
+    if (when) {
+      const slot = when.hold === "slot";
+      const later = el("input", { type: "date", min: when.min, max: when.max, "aria-label": "Başka bir gün", onchange: () => {
+        if (!later.value || later.value < when.min || later.value > when.max) return;
+        st.day = later.value; sync(); onChange({ ...st }); } });
+      const more = el("div", { class: "pa-more" }, slot
+        ? [add(row("pa-part", when.parts, (k) => st.part === k, (k) => { st.part = st.part === k ? null : k; }))]
+        : [el("span", { class: "muted small", text: "Kaç gün?" }), add(row("pa-len", when.lengths.map((n) => ({ id: n, label: String(n) })), (k) => st.days === k, (k) => { st.days = st.days === k ? null : k; }))]);
+      box.append(sec0(slot ? "Randevu için hangi gün?" : "Rezervasyon hangi günden başlasın?",
+        add(row("pa-days", when.days.map((x) => ({ id: x.date, label: x.label })), (k) => st.day === k, (k) => { st.day = st.day === k ? null : k; if (!st.day) st.part = st.days = null; })),
+        el("label", { class: "pa-later small muted" }, [el("span", { text: "Başka bir gün" }), later]), more));
+      const paint = sync;
+      sync = () => { paint(); more.hidden = !st.day; later.value = st.day && !when.days.some((x) => x.date === st.day) ? st.day : ""; };
+    }
+    sync();
+    return box;
+  }
+  /* İşletme kendi listesini eklememiş: sahibine çağrı. Dokununca aynı pencerenin "İşletme benim" tarafı açılır. */
+  const ownerCall = (hold, onclick) => el("div", { class: "pa-own" }, [
+    el("p", { class: "small", text: `İşletme senin mi? Ürün ve hizmetlerini, fiyatlarını${hold ? (hold === "slot" ? " ve boş randevu saatlerini" : " ve boş günlerini") : ""} kendin ekle; müşterilerin burada görsün.` }),
+    el("button", { type: "button", class: "btn", text: "Ürün ve hizmetlerimi ekle", onclick })]);
   const KEY_PLACE = "n3_isletme";   // üstlenirken hesap değişti, sayfa yenilendi: pencere kaldığı yerden açılır
   let wanted = null;                // iş bu işletmenin penceresinden başladı: { id, name, text }
   async function sendWanted(intentId) {
     const w = wanted;
     if (!w) return null;
     wanted = null;
-    try { await api("POST", `/v1/jobs/${encodeURIComponent(intentId)}/wanted`, { place: w.id }); return w.name; }
+    try { await api("POST", `/v1/jobs/${encodeURIComponent(intentId)}/wanted`, { place: w.id, ...(w.ask ? { ask: w.ask, ...(w.tur ? { tur: w.tur } : {}) } : {}) }); return w.name; }
     catch (_) { return null; }     // iş yine başlar; işletme listeden elle seçilir
   }
   document.addEventListener("click", (ev) => {
@@ -1842,9 +1884,10 @@
     if (row && !ev.target.closest("a")) openPlace(row.dataset.place, "customer", row.querySelector(".g-name"));
   });
 
-  async function openPlace(id, role, back) {
+  const SIK = "Bu türde sık sunulanlar; işletme kendi listesini henüz eklemedi. İstediklerini işaretle, işine yazılır.";
+  async function openPlace(id, role, back, type) {
     if (document.querySelector(".gw")) return;
-    const tur = ($("ssr") || {}).dataset ? $("ssr").dataset.type : "";
+    const tur = type || (($("ssr") || {}).dataset ? $("ssr").dataset.type : "");
     const path = "/v1/guide/" + encodeURIComponent(id);
     const fetchPlace = () => api("GET", path + (tur ? "?tur=" + encodeURIComponent(tur) : ""));
     const d = dialog("İşletme", null, "Kapat");
@@ -1894,11 +1937,21 @@
       const res = el("span", { class: "eq-res" });
       let act = p.starts[0] || null;
       const acts = p.starts.map((s) => el("button", { type: "button", class: "chip eq-c", text: s.label, onclick: () => { act = s; paint(); } }));
+      // Ürün, hizmet ve gün: kendi sayfası varsa yazdıkları; yoksa türünde sık sunulanlardan işaretler, seçtikleri işe yazılır
+      const own = p.own, can = (own && own.calls) || [], asks = el("div", { class: "pa-slot" });
+      let ask = null;
       const paint = () => { acts.forEach((b, i) => { const on = p.starts[i] === act; b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); });
-        res.textContent = act.result || "Karar"; };
-      if (act) paint();
+        res.textContent = act.result || "Karar"; paintAsk(); };
+      const paintAsk = () => {
+        const w = can.length ? null : act ? act.when : p.when;      // işlem cümlesi olmayan türde kişi ne istediğini yazar; seçtikleri yine işe geçer
+        if (ask && !w) ask = { items: ask.items };      // seçilen işlemde gün sorulmuyor
+        asks.replaceChildren(askBox(own && own.items.length ? [] : p.items, w, ask, SIK, (a) => { ask = a; }));
+      };
+      if (act) paint(); else paintAsk();
+      const PAGE = { booking: "Randevu al", rental: "Kirala", order: "Sipariş ver" };
       const go = el("button", { type: "button", class: "btn primary eq-go", text: act ? "Bu işletmeyle başlat" : "Ne istediğini yaz", onclick: () => {
-        wanted = { id: p.id, name: p.name, text: act ? act.text : null };
+        const a = ask && (ask.items.length || ask.day) ? Object.fromEntries(Object.entries(ask).filter(([, x]) => x)) : null;
+        wanted = { id: p.id, name: p.name, text: act ? act.text : null, ask: a, tur: p.type };
         back = null;
         d.close(true);
         if (!act) { $("ask-input").focus(); $("ask-input").scrollIntoView({ block: "center" }); return; }
@@ -1909,11 +1962,15 @@
       pane.replaceChildren(...[
         acts.length ? row("İşlem", ...acts) : null,
         act ? row("Sonuç", res) : null,
+        own && own.items.length ? el("section", { class: "pa-sec" }, [el("h4", { text: "Ürün ve hizmetler" }), offeringList(own.items)]) : null,
+        p.page && can.length ? el("div", { class: "actions" }, can.filter((k) => PAGE[k]).map((k) => el("a", { class: "btn", href: `/is/${encodeURIComponent(p.page)}`, text: PAGE[k] }))) : null,
+        asks,
         go,
         el("p", { class: "muted small", text: "Birkaç soruyla işini netleştiririm; bu işletme listede ilk sırada ve seçili gelir. İstersen başkalarına da sorarsın." }),
         el("div", { class: "actions" }, [link(tel, "Ara"), link(p.map, "Yol tarifi", true), link(web, "Web sitesi", true),
           p.page ? link("/is/" + encodeURIComponent(p.page), "Sayfasını aç") : null].filter(Boolean)),
         p.address ? el("p", { class: "small", text: p.address }) : null,
+        p.claimable && p.claim === "none" ? ownerCall((p.when || (p.starts.find((s) => s.when) || {}).when || {}).hold, () => { setRole("owner"); box.scrollTop = 0; }) : null,
         reviewsBox(rv) || el("p", { class: "muted small gw-norate", text: "Henüz puanı yok. Puanı ve yorumu yalnız bu işletmeyle burada iş tamamlayan bırakır." }),
         el("p", { class: "muted small", text: `${p.claim === "none" || p.claim === "asked" ? "Platform üyesi değil; bilgiler" : "İletişim bilgileri"} açık veriden (${p.source.replace(/^Kaynak: | \(açık veri\)$/g, "")}).` }),
       ].filter(Boolean));
@@ -4625,8 +4682,19 @@
     return [...(r.ad ? adRow(r.ad) : []), el("div", { class: "pvw-page live" }, [...renderBlocks(scr.head, ctx), ...renderBlocks(scr.blocks.filter((b) => b.type !== "action" || b.href !== "/"), ctx)]),
       el("div", { class: "actions" }, [el("a", { class: "btn", href: `/is/${encodeURIComponent(r.id)}?talep=${encodeURIComponent(jobId)}`, text: "Sayfasını aç" })])];
   }
+  /* Üstlenilmiş işletmenin sayfasından yalnız ürün, hizmet ve yapılabilenler (randevu, kiralama, sipariş, mesaj) */
+  function pageParts(x, jobId) {
+    const scr = x.screen || { head: [], blocks: [] }, ctx = { x, tid: jobId };
+    const kids = renderBlocks([...scr.head.filter((b) => b.type === "offerings"), ...scr.blocks.filter((b) => ["booking", "rental", "order", "message"].includes(b.type))], ctx);
+    return [kids.length ? el("div", { class: "pvw-page live" }, [kids[0].dataset.block === "offerings" ? el("h4", { class: "pa-t", text: "Ürün ve hizmetler" }) : null, ...kids].filter(Boolean)) : null,
+      el("div", { class: "actions" }, [el("a", { class: "btn", href: `/is/${encodeURIComponent(x.listing_id)}?talep=${encodeURIComponent(jobId)}`, text: "Sayfasını aç" })])];
+  }
   async function placeView(r, jobId, here, repaint) {
-    const p = (await api("GET", `/v1/jobs/${encodeURIComponent(jobId)}/places/${encodeURIComponent(r.id)}`)).place;
+    const path = `/v1/jobs/${encodeURIComponent(jobId)}/places/${encodeURIComponent(r.id)}`;
+    const p = (await api("GET", path)).place;
+    // Kendi sayfası varsa ürünleri, fiyatları ve randevu/kiralama/sipariş alanı oradan, olduğu gibi gelir
+    let page = null;
+    if (p.page) try { page = (await api("GET", "/v1/listings/" + encodeURIComponent(p.page))).listing; } catch (_) { /* süresi dolmuş olabilir */ }
     const link = (href, text, cls, out) => (href ? el("a", { class: "btn" + (cls ? " " + cls : ""), href, text, ...(out ? { target: "_blank", rel: "noopener noreferrer" } : {}) }) : null);
     const row = (k, v) => (v ? el("li", {}, [el("span", { class: "k", text: k }), typeof v === "string" ? el("span", { text: v }) : v]) : null);
     const wa = typeof p.wa_link === "string" && p.wa_link.startsWith("https://wa.me/") ? p.wa_link : null;
@@ -4639,17 +4707,45 @@
     const choose = cb && !cb.disabled ? el("button", { type: "button", class: "btn primary", "aria-pressed": String(cb.checked), text: pickText(), onclick: () => {
       cb.click(); choose.textContent = pickText(); choose.setAttribute("aria-pressed", String(cb.checked)); repaint();
     } }) : null;
+    // Yoksa türünde sık sunulanlar ve gün: seçilen, hazır mesaja ve teklif bağlantısına yazılır (13.18 g)
+    let next = null, busy = false;
+    const msg = el("div", { class: "say pa-msg", "aria-live": "polite" });
+    async function keep(a) {
+      next = a;
+      if (busy) return;
+      busy = true;
+      if (waBtn) waBtn.classList.add("wait");
+      msg.replaceChildren();
+      while (next) {
+        const body = Object.fromEntries(Object.entries(next).filter(([, x]) => x));
+        next = null;
+        try {
+          const q = (await api("POST", path + "/ask", body)).place;
+          if (waBtn && typeof q.wa_link === "string" && q.wa_link.startsWith("https://wa.me/")) waBtn.href = q.wa_link;
+        } catch (e) { if (!next) msg.replaceChildren(say(e.message, "err")); }
+      }
+      busy = false;
+      if (waBtn) waBtn.classList.remove("wait");
+    }
+    const opt = p.options || { items: [], when: null };
+    const waBtn = link(wa, "WhatsApp'tan yaz", "wa", true);
+    if (waBtn) waBtn.addEventListener("click", (e) => { if (busy) e.preventDefault(); });
+    const offers = page ? pageParts(page, jobId) : [
+      p.phone && (wa || !p.asked) && (opt.items.length || opt.when) ? askBox(opt.items, opt.when, p.ask, "Bu türde sık sunulanlar; işletme kendi listesini henüz eklemedi. İşaretlediklerin " + (p.asked ? "hazır mesaja yazılır." : wa ? "hazır mesaja ve teklif bağlantısına yazılır." : "teklif bağlantısına yazılır."), keep) : null,
+      msg,
+      p.claim === "none" ? ownerCall(opt.when && opt.when.hold, () => { document.querySelectorAll(".rv-wrap").forEach((x) => x.remove()); openPlace(r.id, "owner", null, p.type); }) : null];
     const jobLink = (text) => el("a", { href: "/is/" + encodeURIComponent(jobId), text, onclick: (ev) => { if (ev.button || ev.metaKey || ev.ctrlKey) return; document.querySelectorAll(".rv-wrap").forEach((x) => x.remove()); inWindow(jobId)(ev); } });
     return [
       el("h3", { text: p.name }), el("p", { class: "muted small", text: [label, [p.district, p.city].filter(Boolean).join(" / "), r.place && r.place.km ? `yaklaşık ${r.place.km} km` : null].filter(Boolean).join(" · ") }),
-      el("div", { class: "actions rv-acts" }, [choose, link(wa, "WhatsApp'tan yaz", "wa", true), link(tel, "Ara"), link(p.map, "Yol tarifi", "", true), link(web, "Web sitesi", "", true)].filter(Boolean)),
+      el("div", { class: "actions rv-acts" }, [choose, waBtn, link(tel, "Ara"), link(p.map, "Yol tarifi", "", true), link(web, "Web sitesi", "", true)].filter(Boolean)),
       el("ul", { class: "flist rv-info" }, [row("Telefon", String(p.phone || "").replace(/^\+90(\d{3})(\d{3})(\d{2})(\d{2})$/, "0$1 $2 $3 $4")), row("Adres", p.address), row("Web", web ? el("a", { href: web, target: "_blank", rel: "noopener noreferrer nofollow", text: web.replace(/^https?:\/\/(www\.)?|\/$/g, "") }) : null),
         row("Puan", p.rating ? `★ ${String(p.rating.avg).replace(".", ",")} (${p.rating.count} doğrulanmış yorum)` : null),
         row("Neden burada", r.place && r.place.wanted ? "Bu işi onun penceresinden başlattın." : label ? `İşin için ${label} aradım; ${r.place && r.place.km ? "yakınında olmadığı için en yakın illerden" : "işinin yerindekilerden"} biri.` : null)].filter(Boolean)),
+      ...offers,
       p.asked ? el("p", { class: "small", text: "Bu işletme için teklif bağlantısı hazırladın." })
         : !here || !p.can_ask ? el("p", { class: "small muted" }, [el("span", { text: p.can_ask ? "Fiyatını yazacağı bir teklif bağlantısı için " : p.phone ? "İşin bilgileri tamamlanınca fiyatını yazacağı bir teklif bağlantısı da hazırlarım. " : "" }), p.phone && !here ? jobLink("işi aç") : null].filter(Boolean)) : null,
       wa ? el("p", { class: "muted small", text: "WhatsApp mesajı işinin bilgileriyle hazır gelir; istediğin gibi değiştirip sen gönderirsin." }) : null,
-      el("p", { class: "muted small", text: `Platform üyesi değil; bilgiler açık veriden (${p.source.replace(/^Kaynak: | \(açık veri\)$/g, "")}).` })];
+      el("p", { class: "muted small", text: `${p.claim === "other" ? "İletişim bilgileri" : "Platform üyesi değil; bilgiler"} açık veriden (${p.source.replace(/^Kaynak: | \(açık veri\)$/g, "")}).` })];
   }
 
   function nearList(local, id, asksPlace, again) {

@@ -4,12 +4,15 @@ Gercek PostgreSQL 18 ister: N3_TEST_ADMIN_URL tanimli degilse atlanir (bkz. test
 """
 import json
 import re
+from datetime import date, timedelta
 from urllib.parse import unquote
 
 import httpx
 import psycopg
 import pytest
 
+from app import actions
+from app.places import ask
 from tests.test_flow_db import ADMIN
 from tests.test_phone_db import _code, _guest, _me, _phone, client  # noqa: F401
 from tests.test_phone_db import _client  # noqa: F401
@@ -184,6 +187,76 @@ async def test_wanted_place_comes_first(client, places):  # noqa: F811
     assert r.status_code == 200, r.text
     await _guest(cl)
     assert (await cl.post(f"/v1/jobs/{iid}/wanted", json={"place": places["t-5"]})).status_code == 404
+
+
+async def test_window_shows_what_to_ask_and_job_carries_it(client, places):  # noqa: F811
+    """13.18 g: turunde sik sunulanlar isaretlenir; hazir mesaja ve yalniz o isletmenin teklif baglantisina yazilir."""
+    cl = client
+    await _guest(cl)
+    await _verify(cl)
+    v = await _view(cl, places["t-1"])
+    assert v["items"] and "own" not in v                             # isletmenin listesi degil, turunun yayginlari
+    iki = [x["name"] for x in v["items"][:2]]
+    iid = await _to_pick_at(cl, "Evimi boyatmak istiyorum", "Samsun", "testköy")
+    r = await cl.post(f"/v1/jobs/{iid}/wanted", json={"place": places["t-1"], "ask": {"items": iki[:1], "day": str(date.today())}})
+    assert r.status_code == 200, r.text                              # yer ayirtilmayan iste gun sorusu duser
+    yol = f"/v1/jobs/{iid}/places/{places['t-1']}"
+    p = (await cl.get(yol)).json()["place"]
+    assert p["ask"] == {"items": iki[:1]} and p["options"]["when"] is None and p["claim"] == "none" and p["page"] is None
+    p = (await cl.post(yol + "/ask", json={"items": iki})).json()["place"]
+    assert f"İstediğim: {', '.join(iki)}" in unquote(p["wa_link"])
+    assert (await cl.post(yol + "/ask", json={"items": ["Bedava altın"]})).status_code == 422      # serbest metin giremez
+    links = (await cl.post(f"/v1/intents/{iid}/providers", json={"places": [places["t-1"], places["t-2"]]})).json()["links"]
+    metin = {}
+    for x in links:
+        token = re.search(r"/q/([\w-]+)", unquote(x.get("link") or x["wa_link"])).group(1)
+        metin[x["name"]] = (await cl.get(f"/q/{token}")).json()["card"]["components"][0]["text"]
+    assert iki[1] in metin["Testköy Boya Badana"] and all(iki[1] not in m for k, m in metin.items() if k != "Testköy Boya Badana")
+    with psycopg.connect(ADMIN, autocommit=True) as c:               # ozel nitelikli iste secenek de secim de yok
+        c.execute("UPDATE core.intents SET constraints = constraints || '{\"sensitive_flag\": true}' WHERE id = %s", (iid,))
+    p = (await cl.get(yol)).json()["place"]
+    assert "options" not in p and iki[0] not in unquote(p["wa_link"])
+    assert (await cl.post(yol + "/ask", json={"items": iki})).status_code == 409
+    await _guest(cl)
+    assert (await cl.post(yol + "/ask", json={"items": iki})).status_code == 404
+
+
+async def test_day_question_follows_the_action(client, places):  # noqa: F811
+    """Gun sorusunun bicimi islem sozlugunden: randevuda gun + gunun bolumu, kiralamada ilk gun + kac gun."""
+    cl = client
+    await _guest(cl)
+    iid = await _to_pick_at(cl, "Evimi boyatmak istiyorum", "Samsun", "testköy")
+    yol = f"/v1/jobs/{iid}/places/{places['t-1']}"
+    gun = str(ask.today() + timedelta(days=3))
+    for islem, ek, bek in (("booking", {"part": "morning"}, "sabah"), ("rent", {"days": 3}, "3 gün")):
+        with psycopg.connect(ADMIN, autocommit=True) as c:
+            c.execute("""UPDATE core.intents SET kind = %s, constraints = constraints || jsonb_build_object('route', %s::text) WHERE id = %s""", (islem, islem, iid))
+        p = (await cl.get(yol)).json()["place"]
+        assert p["options"]["when"]["hold"] == actions.hold(islem)
+        r = await cl.post(yol + "/ask", json={"items": [], "day": gun, **ek})
+        assert r.status_code == 200, r.text
+        assert re.search("Ne zaman: .*" + bek, unquote(r.json()["place"]["wa_link"]))
+    assert (await cl.post(yol + "/ask", json={"day": "2020-01-01"})).status_code == 422
+
+
+async def test_type_without_sentence_still_offers_choices(client, places):  # noqa: F811
+    """Adi cumlede okunmayan turde ("Tırnak / manikür") islem dugmesi yoktur; urun, hizmet ve gun yine secilir."""
+    from app import directory
+
+    t = next(x for x in directory.page_types() if x.cats and "booking" in x.capabilities and not directory.sentences(x))
+    _q("UPDATE core.nodes SET attributes = attributes || %s WHERE id = %s", json.dumps({"category": t.cats[0], "categories": [t.cats[0]]}), places["t-1"])
+    v = await _view(client, places["t-1"], t.key)
+    assert v["type"] == t.key and not v["starts"] and v["items"] and v["when"]["hold"] == "slot"
+
+
+def test_offer_lists_are_valid():
+    """Tohumdaki listeler: her giris turunun bir listesi vardir, adlar kisa ve tekrarsizdir."""
+    from app import directory
+
+    for t in directory.page_types():
+        if t.cats:
+            names = [x["name"] for x in ask.usual(t, {"category": t.cats[0], "cats": []})["items"]]
+            assert names and len(set(names)) == len(names) and max(map(len, names)) <= 60, t.key
 
 
 async def _finish(cl, node, *, provider_ok=True, usta=None):

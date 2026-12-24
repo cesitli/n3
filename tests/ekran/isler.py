@@ -87,11 +87,11 @@ async def yayinla(ekran, iid: str) -> str:
         return c.execute("SELECT constraints ->> 'listing_id' FROM core.intents WHERE id = %s", (iid,)).fetchone()[0]
 
 
-def isletme_ekle(sehir: str, ilce: str, ad: str, telefon: str, adres: str) -> str:
+def isletme_ekle(sehir: str, ilce: str, ad: str, telefon: str, adres: str, tur=None) -> str:
     """Rehbere (acik veri) bir isletme; tur, giris sayfasi olan ve rehber karsiligi bulunan ilk turdendir."""
     from uuid import uuid4
 
-    t = rehber_turu()
+    t = tur or rehber_turu()
     with psycopg.connect(ADMIN, autocommit=True) as c:
         c.execute("SET ROLE n3_admin")
         src = c.execute("SELECT id FROM core.nodes WHERE owner_id IS NULL AND kind = 'data_source' AND name = 'overture_places'").fetchone()[0]
@@ -114,6 +114,13 @@ async def telefonu_dogrula(ekran, telefon: str) -> None:
         c.execute("""INSERT INTO core.identities (owner_id, kind, value_hmac, verified_at)
                      SELECT owner_id, 'phone', %s, now() FROM core.auth_tokens WHERE token_hash = %s""",
                   (hmac.new(b"t" * 64, telefon.encode(), hashlib.sha256).digest(), oz))
+
+
+def randevulu_tur():
+    """Rehber karsiligi olan ve randevu verilen ilk tur (sozlukten)."""
+    from app import directory
+
+    return next(t for t in directory.page_types() if t.cats and "booking" in t.capabilities and "booking" in directory.sentences(t))
 
 
 def rehber_turu():

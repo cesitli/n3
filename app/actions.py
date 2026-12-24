@@ -276,6 +276,15 @@ def typed_routes() -> tuple[str, ...]:
     return tuple(x.key for x in _current.ordered() if x.typed)
 
 
+def hold(kind: str | None) -> str | None:
+    """Islemin yer ayirtma adiminin boyutu: slot (gun ve saat) | day_range (gun araligi) | ...; yoksa None. Veritabanindaki
+    kayit bu adimi henuz tasimiyorsa tohumdan okunur."""
+    for x in (get(kind), _SEED.items.get(kind or "")):
+        if x and (d := next((s.get("dimension") for s in x.steps if s.get("primitive") == "hold"), None)):
+            return str(d)
+    return None
+
+
 def after_steps(kind: str | None) -> tuple[dict, ...]:
     """Eslesmeden sonraki adimlar (035). Bos ise teklif secimi isi hemen kapatir (030)."""
     x = get(kind)

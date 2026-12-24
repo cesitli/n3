@@ -1704,3 +1704,19 @@ body.pencere #home:not(.talking) { min-height: calc(100dvh - 40px); }
 .gg-f { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
 .gg-f > :not(span, .link-btn) { width: 100%; }
 .gg-f .link-btn { text-decoration: underline; font-size: 14px; }
+
+/* İşletme penceresi: ürün, hizmet ve gün seçimi (13.18 g) */
+.pa-box, .pa-sec, .pa-more { display: flex; flex-direction: column; gap: 8px; }
+.pa-box { gap: 14px; }
+.pa-box:empty, .pa-msg:empty { display: none; }
+.pa-more[hidden] { display: none; }
+.pa-t, .pa-sec h4 { margin: 0; font-size: 15px; }
+.pa-sec p { margin: 0; }
+.pa-sec .chips { gap: 6px; }
+.pa-sec .chip { min-height: 38px; padding: 6px 12px; font-size: 14px; }
+.pa-later { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.pa-later span { flex: none; }
+.pa-later input { flex: 0 1 190px; min-width: 0; width: auto; font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; min-height: 38px; }
+.pa-own { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 12px; border: 1px dashed var(--line); border-radius: 12px; }
+.pa-own p { margin: 0; }
+.btn.wait { opacity: .6; }

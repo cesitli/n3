@@ -226,7 +226,7 @@ async def _refresh_links(conn: AsyncConnection, owner_id: UUID, intent: dict, an
     await conn.execute(
         """UPDATE core.auth_tokens t
               SET meta = jsonb_set(t.meta, '{card,components}',
-                    (SELECT jsonb_agg(CASE WHEN c.v ->> 'id' = 'job' THEN c.v || jsonb_build_object('text', %s::text)
+                    (SELECT jsonb_agg(CASE WHEN c.v ->> 'id' = 'job' THEN c.v || jsonb_build_object('text', left(coalesce(nullif(t.meta ->> 'want', '') || '; ', '') || %s::text, 280))
                                            ELSE c.v END ORDER BY c.n)
                        FROM jsonb_array_elements(t.meta #> '{card,components}') WITH ORDINALITY c(v, n)))
             WHERE t.owner_id = %s AND t.intent_id = %s AND t.token_type = 'magic_link' AND t.used_at IS NULL
