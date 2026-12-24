@@ -574,7 +574,12 @@ async def closed_detail(conn: AsyncConnection, r: dict) -> dict:
     from app.privacy import has_work  # dongusel ice aktarmayi onler
 
     eq = await equation(conn, r, route)
-    return {"intent_id": str(r["id"]), "title": job_title(cons, r["goal_summary"]), "closed": True,
+    rv = None
+    if res.get("matched"):
+        from app.agent import reviews
+
+        rv = await reviews.for_job(conn, r["id"], await reviews.reviewed(conn, r["owner_id"]))
+    return {"intent_id": str(r["id"]), "title": job_title(cons, r["goal_summary"]), "closed": True, **({"review": rv} if rv else {}),
             "phase": r["phase"], "route": route, "role": eq["role"], "role_key": r.get("role_name") or "personal",
             "updated_at": r["updated_at"].isoformat(), "plan": [], "card": None, "known": [],
             "result": {"outcome": res.get("outcome"), "label": label, "matched": bool(res.get("matched")),

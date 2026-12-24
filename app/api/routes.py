@@ -80,6 +80,7 @@ from app.identity import Principal, act_as, note_notice, resolve, start_guest
 from app.llm.client import BudgetExceeded
 from app.llm.client import offline as llm_offline
 from app.places import areas as tr_areas
+from app.places import guide
 from app.places.search import areas
 from app.places.tr import IL
 from app.tools.dilim1 import Contact, normalize_tr_mobile
@@ -885,6 +886,67 @@ async def job_place(intent_id: UUID, body: PlaceIn, me: Me) -> dict:
     try:
         async with owner_tx(me.owner_id) as conn:
             return await set_place(conn, me.owner_id, intent_id, body.city, body.district, body.neighborhood)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+class WantedIn(_In):
+    place: UUID
+
+
+@router.post("/v1/jobs/{intent_id}/wanted")
+async def job_wanted(intent_id: UUID, body: WantedIn, me: Me) -> dict:
+    """Is, rehberdeki bir isletmenin penceresinden basladi: teklif istenecekler listesinde ilk o gelir."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await guide.want(conn, me.owner_id, intent_id, body.place)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+# --- Rehberdeki isletme (103, Anayasa 13.18) ---------------------------------
+@router.get("/v1/guide/{node_id}")
+async def guide_view(node_id: UUID, request: Request, tur: Annotated[str | None, Query(max_length=60)] = None) -> dict:
+    """Rehberdeki isletmenin penceresi (oturum gerekmez): kendi yayimladigi bilgiler, turunun islemleri, puani, sahibi var mi."""
+    await ratelimit.check("place", ratelimit.client_ip(request), get_settings().rate_place_per_min)
+    me = None
+    if request.cookies.get(get_settings().session_cookie):
+        try:
+            me = await principal(request)
+        except (HTTPException, psycopg.Error):   # oturumu dusmus ziyaretci de gorur
+            me = None
+    try:
+        async with (owner_tx(me.owner_id) if me else anon_tx()) as conn:
+            return {"place": await guide.view(conn, node_id, tur, me.owner_id if me else None), "verified": bool(me and me.verified)}
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+class GuideClaimIn(_In):
+    way: Literal["sms", "code", "review"] | None = None
+    tur: Annotated[str | None, Field(max_length=60)] = None     # pencerenin acildigi tur: sayfa onunla kurulur
+
+
+@router.post("/v1/guide/{node_id}/claim")
+async def guide_claim(node_id: UUID, body: GuideClaimIn, request: Request, me: Me) -> dict:
+    """"Isletme benim": telefonu dogrulanmis kisi (ya da kurumu) isletmeyi uzerine alir; kanit listedeki numaradir."""
+    await ratelimit.check("link", str(me.owner_id), get_settings().rate_link_per_min)
+    try:
+        return await guide.claim(me, node_id, body.way, ratelimit.client_ip(request), body.tur)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+class GuideShowIn(_In):
+    hidden: bool
+
+
+@router.post("/v1/guide/{node_id}/hidden")
+async def guide_hidden(node_id: UUID, body: GuideShowIn, me: Me) -> dict:
+    """Isletmeyi ustlenen, rehber satirini gizler ya da geri acar."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await guide.show(conn, node_id, body.hidden)
     except FlowError as e:
         raise _flow_error(e) from e
 
@@ -3176,6 +3238,16 @@ async def admin_badge(badge_id: UUID, body: admin.BadgeDecideIn, me: Me) -> dict
         raise _flow_error(e) from e
 
 
+@router.post("/v1/admin/claims/{claim_id}")
+async def admin_claim(claim_id: UUID, body: admin.BadgeDecideIn, me: Me) -> dict:
+    """Rehberdeki isletmeyi ustlenme basvurusu (103): guven yoneticisi karar verir; gerekce zorunlu."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await admin.claim_decide(conn, claim_id, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
 @router.post("/v1/admin/requests")
 async def admin_request(body: admin.RequestIn, me: Me) -> dict:
     """Dort goz: toplu is istegi (baska bir yonetici onaylayinca calisir)."""
@@ -3447,7 +3519,7 @@ async def admin_transfer_refund(op_id: UUID, body: credit_transfer.RefundIn, me:
 
 # --- Dogrulanmis yorum (013) -------------------------------------------------
 class ReviewBody(_In):
-    source: Literal["booking", "order"]
+    source: Literal["booking", "order", "match"]
     source_id: UUID
     rating: Annotated[int, Field(ge=1, le=5)]
     note: Annotated[str, Field(max_length=200)] = ""
@@ -3455,7 +3527,7 @@ class ReviewBody(_In):
 
 @router.post("/v1/reviews")
 async def review_leave(body: ReviewBody, me: Me) -> dict:
-    """Yalniz tamamlanmis randevu/teslim edilmis siparis icin, bir kez."""
+    """Yalniz tamamlanmis randevu, teslim edilmis siparis ya da iki tarafca onaylanmis is icin, bir kez."""
     await ratelimit.check("link", str(me.owner_id), get_settings().rate_link_per_min)
     try:
         async with owner_tx(me.owner_id) as conn:

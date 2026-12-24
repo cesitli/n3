@@ -87,7 +87,7 @@ async def yayinla(ekran, iid: str) -> str:
         return c.execute("SELECT constraints ->> 'listing_id' FROM core.intents WHERE id = %s", (iid,)).fetchone()[0]
 
 
-def isletme_ekle(sehir: str, ilce: str, ad: str, telefon: str, adres: str) -> None:
+def isletme_ekle(sehir: str, ilce: str, ad: str, telefon: str, adres: str) -> str:
     """Rehbere (acik veri) bir isletme; tur, giris sayfasi olan ve rehber karsiligi bulunan ilk turdendir."""
     from uuid import uuid4
 
@@ -95,12 +95,25 @@ def isletme_ekle(sehir: str, ilce: str, ad: str, telefon: str, adres: str) -> No
     with psycopg.connect(ADMIN, autocommit=True) as c:
         c.execute("SET ROLE n3_admin")
         src = c.execute("SELECT id FROM core.nodes WHERE owner_id IS NULL AND kind = 'data_source' AND name = 'overture_places'").fetchone()[0]
-        c.execute("""INSERT INTO core.nodes (owner_id, kind, name, visibility, status, source, source_ref, source_confidence, city, district, attributes)
-                     VALUES (%s, 'provider', %s, 'public', 'active', 'overture', %s, 0.9, %s, %s, %s)""",
+        no = c.execute("""INSERT INTO core.nodes (owner_id, kind, name, visibility, status, source, source_ref, source_confidence, city, district, attributes)
+                     VALUES (%s, 'provider', %s, 'public', 'active', 'overture', %s, 0.9, %s, %s, %s) RETURNING id""",
                   (src, ad, "ov-" + uuid4().hex, sehir, ilce, json.dumps(
-                      {"category": t.cats[0], "categories": [t.cats[0]], "phone": telefon, "phone_mobile": True, "address": adres})))
+                      {"category": t.cats[0], "categories": [t.cats[0]], "phone": telefon, "phone_mobile": True, "address": adres}))).fetchone()[0]
         c.execute("RESET ROLE")
         c.execute("REFRESH MATERIALIZED VIEW core.place_areas")
+    return str(no)
+
+
+async def telefonu_dogrula(ekran, telefon: str) -> None:
+    """Oturumdaki kisinin bu numarayi SMS koduyla dogrulamis hali (deneme sunucusunda SMS yoktur)."""
+    import hashlib
+    import hmac
+
+    oz = hashlib.sha256(ekran.api.cookies["n3_oturum"].encode()).digest()
+    with psycopg.connect(ADMIN, autocommit=True) as c:
+        c.execute("""INSERT INTO core.identities (owner_id, kind, value_hmac, verified_at)
+                     SELECT owner_id, 'phone', %s, now() FROM core.auth_tokens WHERE token_hash = %s""",
+                  (hmac.new(b"t" * 64, telefon.encode(), hashlib.sha256).digest(), oz))
 
 
 def rehber_turu():

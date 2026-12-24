@@ -2,12 +2,14 @@
 import re
 from uuid import uuid4
 
+import httpx
 import psycopg
 from playwright.async_api import expect
 
 from app import actions, catalog, directory, equation
 from tests.ekran import isler
 from tests.onayli import onayli
+from tests.test_guide_db import _finish
 
 
 async def _ana(e, path="/"):
@@ -194,3 +196,111 @@ async def test_giris_sayfasinda_rehberdeki_isletme(sayfa):
     await expect(k).to_be_visible()
     await expect(k.locator("a[href='tel:" + tel + "']")).to_be_visible()
     await expect(k).to_contain_text("Liman Cad. 12")
+
+
+def _rehberde(ilce: str) -> tuple[str, str, str, str]:
+    """Rehbere yeni bir isletme: (kimlik, ad, telefon, giris sayfasi)."""
+    n = uuid4().int % 10 ** 7
+    ad, tel = f"Deneme Usta {n}", f"+90555{n:07d}"
+    return isler.isletme_ekle("Sinop", ilce, ad, tel, "Liman Cad. 12"), ad, tel, directory.path("Sinop", ilce, isler.rehber_turu().key)
+
+
+async def _pencere(p, ad: str):
+    await p.locator("#ssr li[data-place]", has_text=ad).first.click()
+    w = p.get_by_role("dialog", name=ad)
+    await expect(w.get_by_role("button", name="İşletme benim")).to_be_visible()
+    return w
+
+
+@onayli("giris-isletme-pencere")
+async def test_rehberdeki_isletmeye_dokununca_onunla_is_baslar(sayfa):
+    """Aydinlatma metnini okumamis ilk ziyaretci: pencere acilir; metin ancak is baslarken sorulur."""
+    no, ad, _, yol = _rehberde("Ayancık")
+    p = await sayfa.open(yol)
+    w = await _pencere(p, ad)
+    for s in ("Rol", "İşlem", "Sonuç"):
+        await expect(w.locator(".eq-row", has=p.locator(".eq-k", has_text=re.compile(f"^{s}$", re.I))).locator(".eq-v > *").first).to_be_visible()
+    await expect(w.get_by_role("link", name="Ara")).to_be_visible()
+    await sayfa.shot("pencere")
+    await p.keyboard.press("Escape")
+    await expect(w).to_have_count(0)
+    w = await _pencere(p, ad)
+    await w.locator(".eq-go").click()
+    await p.locator("#notice-ok").check()
+    await p.locator("#notice-go").click()
+    kart = p.locator("#home-say .kid").last
+    await expect(kart).to_be_visible()
+    await expect(p.locator("#home-say").get_by_text(ad).first).to_be_visible()
+    iid = await kart.get_attribute("data-job")
+    with psycopg.connect(isler.ADMIN) as c:
+        assert c.execute("SELECT constraints ->> 'wanted_place' FROM core.intents WHERE id = %s", (iid,)).fetchone()[0] == no
+
+
+@onayli("isletme-ustlen")
+async def test_sahibi_isletmesini_uzerine_alir(sayfa):
+    no, ad, tel, yol = _rehberde("Boyabat")
+    p = await sayfa.open(yol)                           # ilk ziyaretci: kayit ayni pencerede, metinden sonra
+    w = await _pencere(p, ad)
+    await w.get_by_role("button", name="İşletme benim").click()
+    await w.get_by_role("button", name=re.compile("üzerime al")).click()
+    await p.locator("#notice-ok").check()
+    await p.locator("#notice-go").click()
+    await expect(w.get_by_label("Cep numaran")).to_be_visible()
+    await sayfa.shot("kayit")
+    await p.keyboard.press("Escape")
+
+    await sayfa.guest()                                 # numarasi listedekiyle ayni olan uye: hemen sahibi olur
+    await isler.telefonu_dogrula(sayfa, tel)
+    p = await sayfa.open(yol)
+    w = await _pencere(p, ad)
+    await w.get_by_role("button", name="İşletme benim").click()
+    await w.locator(".gw-step").get_by_role("button").first.click()
+    await expect(p.frame_locator(".flow-box iframe").locator("#now form, #now .card").first).to_be_visible()
+    await sayfa.shot("kurulum")
+    await p.get_by_role("button", name="Pencereyi kapat").click()
+    p = await sayfa.open(yol)
+    w = await _pencere(p, ad)
+    await w.get_by_role("button", name="Rehberden gizle").click()
+    await expect(w.get_by_role("button", name="Rehberde yeniden göster")).to_be_visible()
+    await sayfa.shot("benim")
+    p = await sayfa.open(yol)
+    await expect(p.locator("#ssr li", has_text=ad)).to_have_count(0)
+
+
+async def test_numarasi_farkli_olan_ekibe_basvurur(sayfa):
+    _, ad, _, yol = _rehberde("Türkeli")
+    await sayfa.guest()
+    await isler.telefonu_dogrula(sayfa, f"+90506{uuid4().int % 10 ** 7:07d}")
+    p = await sayfa.open(yol)
+    w = await _pencere(p, ad)
+    await w.get_by_role("button", name="İşletme benim").click()
+    await w.locator(".gw-step").get_by_role("button").first.click()
+    await expect(w.get_by_role("button", name=re.compile("kod gönder"))).to_be_visible()
+    await sayfa.shot("yollar")
+    await w.get_by_role("button", name=re.compile("ekip")).click()
+    await expect(w.locator(".gw-ref")).to_be_visible()
+    await sayfa.shot("basvuru")
+
+
+@onayli("isletme-puan")
+async def test_tamamlanan_is_isletmeye_puan_birakir(sayfa, site):
+    """Puan serbest kutudan degil, iki tarafin onayladigi isin sonucundan dogar; rehber satirinda ve pencerede gorunur."""
+    no, ad, _, yol = _rehberde("Dikmen")
+    await sayfa.guest()
+    await isler.telefonu_dogrula(sayfa, f"+90506{uuid4().int % 10 ** 7:07d}")
+    p = await sayfa.open(yol)
+    w = await _pencere(p, ad)
+    await expect(w.get_by_role("button", name=re.compile("puan", re.I))).to_have_count(0)
+    iid = await _finish(sayfa.api, no, usta=httpx.AsyncClient(base_url=site, trust_env=False))
+    p = await sayfa.open(f"/is/{iid}")
+    await p.get_by_role("button", name=re.compile(f"{ad} için puan")).click()
+    await p.get_by_role("button", name="4 puan").click()
+    await p.get_by_label("Not").fill("Temiz çalıştı")
+    await sayfa.shot("puan")
+    await p.get_by_role("button", name="Gönder", exact=True).click()
+    await expect(p.get_by_text(re.compile("Teşekkürler"))).to_be_visible()
+    p = await sayfa.open(yol)
+    await expect(p.locator("#ssr li", has_text=ad)).to_contain_text("★")
+    w = await _pencere(p, ad)
+    await expect(w.get_by_text("Temiz çalıştı")).to_be_visible()
+    await sayfa.shot("puanli")

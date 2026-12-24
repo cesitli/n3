@@ -26,6 +26,7 @@ from app.catalog import local_trade
 from app.config import get_settings
 from app.llm.redact import redact
 from app.places import areas as tr_areas
+from app.places import guide
 from app.places import search as places
 from app.places.tr import IL, is_mobile, phone_e164
 
@@ -616,6 +617,19 @@ async def _booking_pages(conn: AsyncConnection, owner_id: UUID, r: dict) -> list
 
 
 async def near(conn: AsyncConnection, owner_id: UUID, r: dict, *, ask: bool = True) -> tuple[dict | None, bool]:
+    """Yerel isletmeler; is rehberdeki bir isletmenin penceresinden basladiysa o isletme basta (places/guide.py)."""
+    local, pending = await _near(conn, owner_id, r, ask=ask)
+    if pending:
+        return local, pending
+    try:
+        async with conn.transaction():
+            return await guide.with_wanted(conn, owner_id, r, local), False
+    except Exception:
+        log.exception("istenen isletme eklenemedi")
+        return local, False
+
+
+async def _near(conn: AsyncConnection, owner_id: UUID, r: dict, *, ask: bool = True) -> tuple[dict | None, bool]:
     """(yerel isletmeler, karsi taraf modele sorulmayi bekliyor mu). Istege bagli: hata olursa blok gizlenir, eslesme
     gorunumu bozulmaz. Kimin aranacagini isin formulu soyler (counterparts); model cevap veremediyse turun eslemesi
     calisir, o yolda arz tarafina (satan, randevu veren) isletme listelenmez: rakibi cikardi."""
@@ -683,6 +697,7 @@ async def place_detail(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, n
             "website": web, "phone": e164, "tel": f"tel:{e164}" if e164 else None,
             "wa_link": "https://wa.me/" + e164[1:] + "?text=" + quote(await _hello(conn, owner_id, r)) if e164 and is_mobile(e164) else None,
             "map": "https://www.google.com/maps/search/?api=1&query=" + quote(spot),
+            "rating": ((await guide.info(conn, [node_id])).get(str(node_id)) or {}).get("rating"),
             "can_ask": can_ask and bool(e164), "asked": str(n["id"]) in await places.asked_places(conn, owner_id, intent_id),
             "source": places.ATTRIBUTION}
 

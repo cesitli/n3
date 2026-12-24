@@ -19,6 +19,7 @@ from app.places.tr import IL, IL_BY_FOLD, fold
 from app.places.trades import Trade, by_key, name_has, trade_for
 
 ATTRIBUTION = "Kaynak: Overture Maps Foundation (açık veri)"
+HIDDEN_ROOM = 5      # sahibi gizlemis satirlarin yerine siradakiler gelsin
 MIN_LOCAL = 3        # ilcede bundan az aday varsa il geneline genisle
 LIMIT = 10           # is ekraninda gosterilen kayit (sponsorlular dahil toplam 10; app/agent/match.py)
 
@@ -232,6 +233,23 @@ def _item(r: dict, trade: Trade, asked: set[str]) -> dict:
 
 async def nearby(conn: AsyncConnection, trade: Trade, city: str, district: str | None,
                  asked: set[str] = frozenset(), limit: int = LIMIT, own: tuple[str, ...] = (), far: bool = False) -> dict:
+    """_nearby + isletmenin kendi durumu (103): sahibinin gizledigi cikmaz; puani ve sayfasi varsa eklenir. Sira degismez."""
+    from app.places import guide   # dongusel ice aktarmayi onler
+
+    r = await _nearby(conn, trade, city, district, asked, limit + HIDDEN_ROOM, own, far)
+    know = await guide.info(conn, [x["node_id"] for x in r["items"]])
+    items = []
+    for x in r["items"]:
+        k = know.get(x["node_id"]) or {}
+        if k.get("hidden"):
+            continue
+        items.append({**x, **{f: k[f] for f in ("claimed", "listing_id", "rating") if k.get(f)}})
+    items = items[:limit]
+    return {**r, "items": items, **({"far": sum(1 for x in items if x.get("km"))} if r.get("far") else {})}
+
+
+async def _nearby(conn: AsyncConnection, trade: Trade, city: str, district: str | None,
+                  asked: set[str] = frozenset(), limit: int = LIMIT, own: tuple[str, ...] = (), far: bool = False) -> dict:
     """far: ilde MIN_LOCAL'dan az varsa baska illerdeki en yakinlar da eklenir (km ile; en sonda)."""
     here = _dedupe(await _fetch(conn, trade, city, district, own=own))
     more: list[dict] = []
