@@ -183,12 +183,13 @@ async def test_oneriler_pencerede_incelenir_ve_teklife_eklenir(sayfa):
     """Is ekraninda en cok 10 kayit; her biri pencerede incelenir (adres, telefon, yol tarifi, hazir mesaj). Penceredeki
     secim paneldekiyle aynidir, teklif baglantisi pencereden de hazirlanir."""
     no = uuid4().int % 10 ** 7
+    ilce = "Saraydüzü" if sayfa.size == "telefon" else "Dikmen"     # iki boy ayni veritabaninda: kayitlari karismasin
     for i in range(12):
-        isler.isletme_ekle("Sinop", "Saraydüzü", f"Deneme Usta {no} {i:02}", f"+90555{(no + i) % 10 ** 7:07d}", f"Çarşı Cad. {i}")
+        isler.isletme_ekle("Sinop", ilce, f"Deneme Usta {no} {i:02}", f"+90555{(no + i) % 10 ** 7:07d}", f"Çarşı Cad. {i}")
     await sayfa.guest()
     cumle = next(iter(directory.sentences(isler.rehber_turu()).values()))
     iid = (await sayfa.api.post("/v1/chat", json={"message": cumle})).json()["intent_id"]
-    assert (await sayfa.api.post(f"/v1/jobs/{iid}/place", json={"city": "Sinop", "district": "Saraydüzü"})).status_code == 200
+    assert (await sayfa.api.post(f"/v1/jobs/{iid}/place", json={"city": "Sinop", "district": ilce})).status_code == 200
     # Ana ekrandaki karta dokununca ayni pencere acilir
     p = await sayfa.open("/")
     await p.locator("#home-sugg .hs-card", has_text=str(no)).first.click()
@@ -221,4 +222,7 @@ async def test_oneriler_pencerede_incelenir_ve_teklife_eklenir(sayfa):
     await pencere.get_by_role("button", name="Sonraki kayıt").click()
     await expect(pencere.get_by_role("heading", name=ad)).to_have_count(0)
     await pencere.get_by_role("button", name=re.compile("^Seçilenlere")).click()
-    await expect(p.locator("#now").get_by_role("link", name=re.compile(ad))).to_be_attached()
+    # Hazir baglantilar en ustte acik durur; yayin kutusu sonradan gelse de katlanmaz
+    await expect(p.get_by_role("heading", name="Talebini yayınla")).to_be_visible()
+    await expect(p.locator("#now").get_by_role("link", name=re.compile(ad))).to_be_visible()
+    await expect(p.locator("#now .links a").first).to_be_in_viewport()

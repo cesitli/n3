@@ -4142,10 +4142,13 @@
     const lead = !v.blocked && (d.phase === "pick_providers" || (d.phase === "awaiting_quotes" && !d.quotes));
     if (lead) {
       const now = $("now");
-      const rest = [...now.childNodes].filter((n) => !n.classList || !n.classList.contains("lv-lead"));
+      // Az önce hazırlanan teklif bağlantıları gönderilmeyi bekliyor: katlanmaz, en üstte açık kalır.
+      const ready = now.querySelector(":scope > .sendnow");
+      const rest = [...now.childNodes].filter((n) => n !== ready && (!n.classList || !n.classList.contains("lv-lead")));
       const side = rest.length ? el("details", { class: "lv-side" }, [
         el("summary", { text: d.supply ? "İstersen tanıdıklarına da sor (isteğe bağlı)" : "İstersen rehberindeki tanıdıklarına da sor (isteğe bağlı)" }), ...rest]) : null;
-      now.replaceChildren(el("div", { class: "lv-lead" }, [visibilityBox(v, d)]), ...[side].filter(Boolean));
+      [...now.childNodes].forEach((n) => { if (n !== ready) n.remove(); });
+      now.append(...[el("div", { class: "lv-lead" }, [visibilityBox(v, d)]), side].filter(Boolean));
     }
     const peopleOf = () => { const t = tenOf(m); return [interestsBox(m.interests), reviewBar(id, m), sponsoredBox(t.sponsored, id), bookingPagesBox(t.booking_pages, id),
       suggestBox(t.suggestions, id, t.local, t.booking_pages, !!v.on), m.pending ? el("p", { class: "hs-note", text: LOOKING }) : null].filter(Boolean); };
@@ -5691,11 +5694,13 @@
       }
     }
     await refresh();
-    $("now").prepend(el("div", { class: "card approve" }, [
+    const send = el("div", { class: "card approve sendnow" }, [
       el("h3", { text: "Tek bir onayın lazım" }),
       el("p", { class: "sub", text: "Her kişi için düğmeye bas, mesajı WhatsApp'ta sen gönder. Ben kimseye kendiliğimden mesaj atmam." }),
       el("div", { class: "links" }, rows),
-    ]));
+    ]);
+    $("now").prepend(send);
+    followNow();      // sıradaki adım bu: panelden seçen de görsün
   }
 
   async function addInfo() {
@@ -9130,8 +9135,9 @@
       const top = inJob ? $("jobbar").offsetHeight : 0, form = inJob ? $("add-form") : $("ask-form");
       const foot = form.offsetHeight + (parseFloat(getComputedStyle(form).bottom) || 0);   // telefonda altında pano şeridi olabilir
       const end = page.scrollHeight - innerHeight;
+      const send = inJob && $("now").querySelector(":scope > .sendnow");      // gönderilmeyi bekleyen bağlantılar altındakilerden önce gelir
       // Alana sığmayan uzun blok (belge formu, teklif tablosu) başından gösterilir; yoksa sayfanın sonuna inilir
-      const to = Math.max(0, last && last.offsetHeight > innerHeight - top - foot
+      const to = Math.max(0, send ? Math.min(end, send.getBoundingClientRect().top + scrollY - top - 12) : last && last.offsetHeight > innerHeight - top - foot
         ? Math.min(end, last.getBoundingClientRect().top + scrollY - top - 12)
         // Altındaki öneriler soruyu ekrandan itmez: soru görünür kalır, önerilerin başı ucundan görünür
         : extra ? Math.min(end, last.getBoundingClientRect().top + scrollY - top - 12, last.getBoundingClientRect().bottom + scrollY + foot + 120 - innerHeight) : end);
