@@ -217,15 +217,18 @@ Platformda henüz kayıt yokken "Platformda uygun kişiler" bloğu, talebin il/i
 cd /home/cesitliilanlar.com/n3 && . .venv/bin/activate
 pip install -e '.[etl]'                                        # pyarrow
 sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/004_places.sql      # bir kez (003 yüklü olmalı)
-python -m app.places.etl --csv /tmp/overture_places.csv        # tüm Türkiye (~1,7 milyon işletme, 2-3 dk, ~2,2 GB RAM, ~1,7 GB geçici disk)
+# Tüm Türkiye: ~1,7 milyon işletme, 2-3 dk, ~2,2 GB RAM, ~1,7 GB geçici disk. Bir adım hata verirse sonraki çalışmaz.
+D=$(mktemp -d) && chmod 755 "$D" &&
+python -m app.places.etl --csv "$D/isletmeler.csv" && chmod 644 "$D/isletmeler.csv" &&
+sudo -u postgres psql -p 5436 -d n3_dev -v csv="$D/isletmeler.csv" -f db/places/load_overture.sql &&
+sudo systemctl restart n3 && rm -r "$D" && echo TAMAM
 #   yalnız bir il: --il Samsun   (tekrarlanabilir)   ·   belirli sürüm: --release 2026-12-16.0
-sudo -u postgres psql -p 5436 -d n3_dev -v csv=/tmp/overture_places.csv -f db/places/load_overture.sql
-sudo systemctl restart n3
 ```
+Yükleme, rehberdeki kayıtların yarısından çoğunu arşivleyecek (eski ya da eksik) bir CSV'yi reddeder ve hiçbir şeyi değiştirmez.
 Hangi kategorilerin alınacağı bir listede yazmaz: `db/seed/rules/overture_yerler.json`daki dallar (sağlık, inanç, resmî daire,
 doğal yer gibi) dışında hepsi alınır. Yükleme 2-3 dakika sürer ve veritabanını yaklaşık 1,3 GB büyütür.
 
-Aylık yenileme için aynı iki komut yeter (Overture her ay yeni sürüm çıkarır): değişen güncellenir, artık
+Aylık yenileme için aynı komutlar yeter (Overture her ay yeni sürüm çıkarır): değişen güncellenir, artık
 olmayan arşivlenir. Uygulama il/ilçe listesini 10 dakika önbellekte tutar.
 
 ### Veri tohumları (049)

@@ -3,7 +3,11 @@
 004_places.sql yuklu bir test veritabani ister (yoksa atlanir). Kendi isletmelerini sahte bir ilcede
 ('Testköy', Samsun) olusturur ve test sonunda siler.
 """
+import csv
 import json
+import pathlib
+import shutil
+import subprocess
 
 import psycopg
 import pytest
@@ -307,3 +311,40 @@ async def test_model_maps_a_type_once_for_everyone(client, galeri):  # noqa: F81
     with pytest.raises(psycopg.errors.InvalidParameterValue), galeri.transaction():
         galeri.execute("SELECT set_config('app.owner_id', %s, true)", (str(me),))
         galeri.execute("SELECT core.type_set_places('konut', ARRAY['uydurma_kategori'])")
+
+
+LOAD = pathlib.Path(__file__).parent.parent / "db" / "places" / "load_overture.sql"
+
+
+@pytest.mark.skipif(not shutil.which("psql"), reason="psql yok")
+def test_load_refuses_a_stale_file(tmp_path):
+    """Eski ya da eksik dosya rehberi kucultmez; bilerek istenirse (kucult=1) kucultur."""
+    def load(n, *extra):
+        f = tmp_path / f"{n}.csv"
+        with open(f, "w", newline="", encoding="utf-8") as h:
+            w = csv.writer(h)
+            w.writerow(["source_ref", "name", "city", "district", "lon", "lat", "confidence", "attributes"])
+            w.writerows([f"y-{i}", f"Deneme {i}", "Testil", "Testyuk", 36, 41, 0.8, '{"categories": ["cafe"]}'] for i in range(n))
+        r = subprocess.run(["psql", ADMIN, "-X", "-q", "-v", f"csv={f}", *extra, "-f", str(LOAD)],
+                           capture_output=True, text=True, timeout=120)
+        return r.returncode, r.stderr
+
+    with psycopg.connect(ADMIN, autocommit=True) as c:
+        if not c.execute("SELECT to_regclass('core.place_areas')").fetchone()[0]:
+            pytest.skip("004_places.sql yuklu degil")
+
+        def active():
+            return c.execute("""SELECT count(*) FROM core.nodes WHERE source = 'overture' AND city = 'Testil'
+                                 AND status = 'active'""").fetchone()[0]
+        try:
+            code, err = load(3000)
+            assert code == 0 and active() == 3000, err
+            code, err = load(500)
+            assert code != 0 and "bu CSV'de yok" in err and active() == 3000
+            code, err = load(2900)          # olagan aylik eksilme gecer
+            assert code == 0 and active() == 2900, err
+            code, err = load(500, "-v", "kucult=1")
+            assert code == 0 and active() == 500, err
+        finally:
+            c.execute("DELETE FROM core.nodes WHERE source = 'overture' AND city = 'Testil'")
+            _refresh(c)

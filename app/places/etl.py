@@ -247,7 +247,13 @@ def main(argv: list[str] | None = None) -> int:
             src = refresh_sync(get_settings().database_url).source
         except Exception as e:  # noqa: BLE001  ayar yoksa tohumla devam
             src = f"seed ({e.__class__.__name__})"
-        print(f"Katalog: {src}, {len(all_categories())} kategori", file=sys.stderr)
+        print(f"Katalog: {src} (alinmayan {len(skipped())} dal disinda butun isletme kategorileri aktarilir)", file=sys.stderr)
+
+    try:   # yazilamayan dosya (or. baska kullanicinin eski ciktisi) indirmeden once anlasilsin
+        with open(args.csv, "a", encoding="utf-8"):
+            pass
+    except OSError as e:
+        ap.error(f"{args.csv} yazilamiyor ({e.strerror}); --csv ile baska bir dosya adi verin")
 
     cities = None
     if args.il:

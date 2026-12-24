@@ -5,6 +5,8 @@
 -- - Aynı Overture kimliği (source_ref) varsa günceller, yoksa ekler.
 -- - CSV'deki illerde olup bu CSV'de artık bulunmayan kayıtlar arşivlenir (silinmez).
 -- - core.place_areas ve core.place_categories (100) yenilenir. Tek işlem: hata olursa hiçbir şey değişmez.
+-- - Eski ya da eksik bir CSV rehberi küçültmesin: etkin kayıtların yarısından çoğu arşivlenecekse durur (bilerek
+--   yapılıyorsa: -v kucult=1).
 -- Gereksinim: 004_places.sql yüklenmiş olmalı.
 -- =============================================================================
 \set ON_ERROR_STOP on
@@ -24,6 +26,25 @@ CREATE TEMP TABLE places_stage (
 
 \set copy_cmd '\\copy places_stage FROM ' :'csv' ' WITH (FORMAT csv, HEADER true)'
 :copy_cmd
+
+\if :{?kucult}
+\else
+DO $$
+DECLARE
+  v_now  bigint;
+  v_gone bigint;
+BEGIN
+  SELECT count(*), count(*) FILTER (WHERE s.source_ref IS NULL)
+    INTO v_now, v_gone
+    FROM core.nodes n
+    LEFT JOIN (SELECT DISTINCT source_ref FROM places_stage) s ON s.source_ref = n.source_ref
+   WHERE n.source = 'overture' AND n.kind = 'provider' AND n.status = 'active'
+     AND n.city IN (SELECT DISTINCT city FROM places_stage);
+  IF v_gone > 1000 AND v_gone * 2 > v_now THEN
+    RAISE EXCEPTION 'rehberdeki % isletmenin % tanesi bu CSV''de yok: eski ya da eksik dosya olabilir, hicbir sey degismedi', v_now, v_gone;
+  END IF;
+END $$;
+\endif
 
 SELECT id AS source_node FROM core.nodes
  WHERE owner_id IS NULL AND kind = 'data_source' AND name = 'overture_places' \gset
