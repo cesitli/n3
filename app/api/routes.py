@@ -563,7 +563,9 @@ async def home_suggestions(me: Me) -> dict:
     from app.agent import suggest
 
     async with owner_tx(me.owner_id) as conn:
-        return {"items": await suggest.home(conn, me.owner_id)}
+        items = await suggest.home(conn, me.owner_id)
+        near = await suggest.local(conn, me.owner_id, 6 - len(items)) if len(items) < 6 else []
+        return {"items": items, **({"local": near} if near else {})}
 
 
 @router.post("/v1/jobs/{intent_id}/restore")
@@ -830,6 +832,18 @@ async def job_match(intent_id: UUID, me: Me) -> dict:
     try:
         async with owner_tx(me.owner_id) as conn:
             return await match_view(conn, me.owner_id, intent_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.get("/v1/jobs/{intent_id}/finds")
+async def job_finds(intent_id: UUID, me: Me) -> dict:
+    """Sorular surerken de gorunen oneriler: uyan sayfalar, yayindaki kayitlar, yerel isletmeler."""
+    from app.agent import match
+
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return {"finds": await match.finds(conn, me.owner_id, intent_id)}
     except FlowError as e:
         raise _flow_error(e) from e
 

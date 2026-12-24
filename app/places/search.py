@@ -41,7 +41,8 @@ async def areas(conn: AsyncConnection) -> list[dict]:
             rows = [dict(r) for r in await cur.fetchall()]
     except (errors.UndefinedTable, errors.InsufficientPrivilege):
         rows = []
-    _AREAS = (time.monotonic(), rows)
+    if rows:   # bos liste saklanmaz: rehber ilk kez yuklenince oneriler yeniden baslatmadan gelir
+        _AREAS = (time.monotonic(), rows)
     return rows
 
 
@@ -104,24 +105,28 @@ def intent_text(r: dict) -> str:
     return " ".join(p for p in parts if p)
 
 
-def _score(row: dict, trade: Trade) -> float | None:
+def _score(row: dict, trade: Trade, own: tuple[str, ...] = ()) -> float | None:
+    """own: isin kendi turunun kokleri, isletmeler ust turden aranirken (tirnak isi, kuafor kategorileri): adinda
+    isin kendisi gecen one gelir."""
     cats = set(row["cats"] or [])
     name = row["name"]
     if trade.avoid and name_has(name, trade.avoid):
         return None
-    named = bool(trade.name_words) and name_has(name, trade.name_words)
+    hit = bool(own) and name_has(name, own)
+    named = hit or bool(trade.name_words) and name_has(name, trade.name_words)
     if cats & set(trade.cats):
         s = 3.0 + named
     elif named:
         s = 1.5
     else:
         return None
+    s += 2.0 * hit
     s += 1.0 if row["mobile"] else 0.5 if row["phone"] else -2.0
     return s + float(row["conf"] or 0)
 
 
 async def _fetch(conn: AsyncConnection, trade: Trade, city: str, district: str | None,
-                 not_district: str | None = None) -> list[dict]:
+                 not_district: str | None = None, own: tuple[str, ...] = ()) -> list[dict]:
     cur = await conn.execute(
         """SELECT id, name, city, district, source_confidence AS conf,
                   attributes ->> 'category' AS category, attributes -> 'categories' AS cats,
@@ -136,7 +141,7 @@ async def _fetch(conn: AsyncConnection, trade: Trade, city: str, district: str |
         {"city": city, "district": district, "nd": not_district, "cats": list(trade.cats + trade.near)})
     out = []
     for r in await cur.fetchall():
-        s = _score(r, trade)
+        s = _score(r, trade, own)
         if s is not None:
             out.append({**r, "score": s})
     out.sort(key=lambda r: (-r["score"], r["name"]))
@@ -166,11 +171,11 @@ def _item(r: dict, trade: Trade, asked: set[str]) -> dict:
 
 
 async def nearby(conn: AsyncConnection, trade: Trade, city: str, district: str | None,
-                 asked: set[str] = frozenset(), limit: int = LIMIT) -> dict:
-    here = _dedupe(await _fetch(conn, trade, city, district))
+                 asked: set[str] = frozenset(), limit: int = LIMIT, own: tuple[str, ...] = ()) -> dict:
+    here = _dedupe(await _fetch(conn, trade, city, district, own=own))
     more: list[dict] = []
     if district and len(here) < MIN_LOCAL:
-        more = await _fetch(conn, trade, city, None, not_district=district)
+        more = await _fetch(conn, trade, city, None, not_district=district, own=own)
     rows = _dedupe(here + more)
     more = rows[len(here):]
     rows = rows[:limit]
@@ -200,6 +205,35 @@ async def intent_type(conn: AsyncConnection, r: dict) -> Trade | None:
     return trade_for(intent_text(r), c.get("route") or r.get("kind"))
 
 
+async def last_place(conn: AsyncConnection, owner_id: UUID, r: dict, known: list[dict]) -> dict | None:
+    """Kullanicinin ayni roldeki son isinde verdigi yer. Yalniz oneri aramak icin: ise yazilmaz, ekranda nereden
+    geldigi soylenir ve degistirilebilir. Hassas isin yeri kullanilmaz; roller birbirini gormez (2.3)."""
+    cur = await conn.execute(
+        """SELECT constraints, goal_summary FROM core.intents
+            WHERE owner_id = %s AND id <> %s AND role_edge_id IS NOT DISTINCT FROM %s
+              AND NOT coalesce((constraints ->> 'sensitive_flag')::boolean, false)
+            ORDER BY updated_at DESC LIMIT 10""", (owner_id, r["id"], r.get("role_edge_id")))
+    for x in await cur.fetchall():
+        c = x["constraints"] or {}
+        p = c.get("place") or answered_place(c.get("answers", []), known) or resolve_place(intent_text(x), known)
+        if p and p.get("city"):
+            return {"city": p["city"], "district": p.get("district"), "by": "job"}
+    return None
+
+
+def guide_href(place: dict, *types: Trade | None) -> str | None:
+    """Ayni isletmelerin adres ve telefonla listelendigi giris sayfasi (directory.guide_rows)."""
+    from app import directory   # dongusel ice aktarmayi onler
+
+    pages = {t.key for t in directory.page_types()}
+    t = next((t for t in types if t and t.cats and t.key in pages), None)
+    if not t:
+        return None
+    href = directory.path(place["city"], place.get("district"), t.key)
+    parts = href.strip("/").split("/")
+    return href if directory.resolve(parts[0], parts[1] if len(parts) == 3 else None, parts[-1]) else None
+
+
 async def local_for_intent(conn: AsyncConnection, owner_id: UUID, r: dict) -> dict | None:
     """'Platformda uygun kisiler' blogunun yerel isletme kismi. Is turu bulunamazsa None."""
     c = r.get("constraints") or {}
@@ -210,10 +244,12 @@ async def local_for_intent(conn: AsyncConnection, owner_id: UUID, r: dict) -> di
     known = await areas(conn)
     if not trade or not known:
         return None
-    place = c.get("place") or answered_place(c.get("answers", []), known) or resolve_place(intent_text(r), known)
+    place = c.get("place") or answered_place(c.get("answers", []), known) or resolve_place(intent_text(r), known) \
+        or await last_place(conn, owner_id, r, known)
     base = {"trade": trade.local_label, "trade_key": trade.key, "source": ATTRIBUTION}
     if not place:
         return {**base, "needs_place": True, "place": None, "items": []}
     asked = await asked_places(conn, owner_id, r["id"])
-    found = await nearby(conn, trade, place["city"], place.get("district"), asked)
-    return {**base, "needs_place": False, "place": place, **found}
+    own = () if t.key == trade.key else (*t.words, *t.business_words)
+    found = await nearby(conn, trade, place["city"], place.get("district"), asked, own=own)
+    return {**base, "needs_place": False, "place": place, "href": guide_href(place, t, trade), **found}

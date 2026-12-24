@@ -99,6 +99,8 @@ def isletme_ekle(sehir: str, ilce: str, ad: str, telefon: str, adres: str) -> No
                      VALUES (%s, 'provider', %s, 'public', 'active', 'overture', %s, 0.9, %s, %s, %s)""",
                   (src, ad, "ov-" + uuid4().hex, sehir, ilce, json.dumps(
                       {"category": t.cats[0], "categories": [t.cats[0]], "phone": telefon, "phone_mobile": True, "address": adres})))
+        c.execute("RESET ROLE")
+        c.execute("REFRESH MATERIALIZED VIEW core.place_areas")
 
 
 def rehber_turu():
