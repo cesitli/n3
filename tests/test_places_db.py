@@ -340,7 +340,7 @@ def test_load_refuses_a_stale_file(tmp_path):
             code, err = load(3000)
             assert code == 0 and active() == 3000, err
             code, err = load(500)
-            assert code != 0 and "bu CSV'de yok" in err and active() == 3000
+            assert code != 0 and "bu veride yok" in err and active() == 3000
             code, err = load(2900)          # olagan aylik eksilme gecer
             assert code == 0 and active() == 2900, err
             code, err = load(500, "-v", "kucult=1")
