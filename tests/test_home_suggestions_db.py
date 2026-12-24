@@ -16,3 +16,22 @@ async def test_home_suggestions_follow_open_jobs(client):  # noqa: F811
     for x in items:
         assert x["for"] and x["for_id"]
         assert x.get("sponsored") in (None, True)
+
+
+async def test_home_suggestions_of_one_role(client):  # noqa: F811
+    cl = await _guest(client)
+    mine = (await cl.post("/v1/chat", json={"message": "Kadıköy'de saç kesimi yaptırmak istiyorum", "new": True})).json()["intent_id"]
+    other = (await cl.post("/v1/chat", json={"message": "İşletmem için sayfa kurmak istiyorum", "new": True})).json()["intent_id"]
+    roles = {j["intent_id"]: j["role_key"] for j in (await cl.get("/v1/jobs")).json()["jobs"]}
+    assert roles[mine] != roles[other]
+
+    async def ids(q: str = "") -> set[str]:
+        r = await cl.get("/v1/home/suggestions" + q)
+        assert r.status_code == 200, r.text
+        return {g["for_id"] for g in r.json().get("groups", [])}
+
+    assert await ids() == {mine, other}
+    assert await ids(f"?rol={roles[mine]}") == {mine}
+    assert await ids(f"?rol={roles[other]}") == {other}
+    assert await ids("?rol=baska_rol") == set()
+    assert (await cl.get("/v1/home/suggestions?rol=A%27--")).status_code == 422

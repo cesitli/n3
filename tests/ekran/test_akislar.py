@@ -255,3 +255,52 @@ async def test_rol_degisince_ortadaki_kayit_da_degisir(sayfa):
     await expect(p.locator("#job")).to_be_visible()
     await sec("Tümü")                                                   # Tumu butun rolleri kapsar: kayit yerinde kalir
     await expect(p.locator("#job")).to_be_visible()
+
+
+@onayli("ana-rol-icerik")
+async def test_ana_ekran_secili_rolun_icerigini_gosterir(sayfa):
+    """Oneriler ve denklemdeki rol, soldan secilen rolundur; Tumu'nde butun rollerin isleri bir aradadir."""
+    no, ilce = uuid4().int % 10 ** 7, "Türkeli" if sayfa.size == "telefon" else "Durağan"
+    isler.isletme_ekle("Sinop", ilce, f"Deneme Rol {no}", f"+90555{no:07d}", "Çarşı Cad. 5")
+    await sayfa.guest()
+    cumle = next(iter(directory.sentences(isler.rehber_turu()).values()))
+    kisisel = (await sayfa.api.post("/v1/chat", json={"message": cumle, "new": True})).json()["intent_id"]
+    assert (await sayfa.api.post(f"/v1/jobs/{kisisel}/place", json={"city": "Sinop", "district": ilce})).status_code == 200
+    diger = (await sayfa.api.post("/v1/chat", json={"message": "İşletmem için sayfa kurmak istiyorum", "new": True})).json()["intent_id"]
+    rol = next(j for j in (await sayfa.api.get("/v1/jobs")).json()["jobs"] if j["intent_id"] == diger)
+    p = await sayfa.open("/")
+    kart = p.locator("#home-sugg .hs-card", has_text=f"Deneme Rol {no}")
+    satir = p.locator("#eq .eq-row").nth(1)
+
+    async def sec(ad):
+        if await p.locator("#rail-toggle").is_visible():
+            await p.locator("#rail-toggle").click()
+        await p.locator("#rail-roles").get_by_role("button", name=re.compile(f"^{ad}")).click()
+
+    await sec("Kişisel")
+    await expect(kart).to_be_visible()
+    await expect(satir.locator(".chip.on")).to_have_text("Kişisel")
+    await sayfa.shot("kisisel")
+    await sec(rol["role"])
+    await expect(kart).to_have_count(0)
+    await expect(p.locator("#home-sugg")).not_to_contain_text("bakıyorum")
+    await expect(satir.locator(".chip.on")).to_have_text(rol["role"])
+    await sayfa.shot("diger")
+    await sec("Tümü")
+    await expect(kart).to_be_visible()
+    await expect(p.locator("#home-sugg").get_by_role("tab")).to_have_count(3)      # Hepsi ve iki rolun isleri
+    await sec("Kişisel")
+    await expect(kart).to_be_visible()
+
+
+@onayli("ana-rol-icerik")
+async def test_hizli_isler_sayfanin_rolunde_cikar(sayfa):
+    await isletme(sayfa)
+    is_ = next(j for j in (await sayfa.api.get("/v1/jobs")).json()["jobs"] if j["role_key"] != "personal")
+    p = await sayfa.open(f"/?rol={is_['role_key']}")
+    await expect(p.locator("#starters .chip").first).to_be_visible()
+    await sayfa.shot("isletme")
+    if await p.locator("#rail-toggle").is_visible():
+        await p.locator("#rail-toggle").click()
+    await p.locator("#rail-roles").get_by_role("button", name=re.compile("^Kişisel")).click()
+    await expect(p.locator("#starters .chip")).to_have_count(0)

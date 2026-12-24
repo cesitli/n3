@@ -248,6 +248,8 @@
     roleChosen = true;
     store(KEY_ROLE, roleFilter);
     roleUrl();
+    Eq.role(true);
+    paintStarters();
     paintRail();
   }
   function paintRail() {
@@ -277,7 +279,8 @@
     $("rail-roles").replaceChildren(...[...counts.entries()].map(([k, n]) => btn(k, roleName(k), n)),
       btn(ALL, "Tümü", railJobs.length));
     $("rail-list").replaceChildren(...railGroups());
-    paintSuggestions();   // seçili rolün işleri önerilerde öne gelir
+    paintSuggestions();   // rol değiştiyse loadSuggestions o rolünkini getirir (paintHomeFeed)
+    Eq.role();
     if (lastTools) paintTools(lastTools);   // açık aracın işareti adresle güncel kalır
     paintJobsPanel();
     paintHomeFeed();
@@ -621,24 +624,39 @@
      sekmesinde o işin 6 kaydı durur (en çok 3'ü sponsorlu; sponsorlu yoksa yeri öbür önerilerindir). Kaydırma yoktur.
      Kayda dokununca inceleme penceresi açılır. */
   const HOME_CARDS = 6, HOME_TABS = 4;
-  let suggAt = 0, suggKey = "", sugg = null, suggTab = "", suggRound = 0;
+  let suggAt = 0, suggKey = "", sugg = null, suggTab = "", suggRound = 0, suggRole = "";
+  const suggDone = new Map();   // rol -> { key, at, data }: rol değişip geri dönünce yeniden aranmaz
   async function loadSuggestions(force) {
     const box = $("home-sugg");
     if (!box) return;
     const key = railJobs.map((j) => j.intent_id + j.phase).join(",");
     if (!railJobs.length) { box.hidden = true; box.replaceChildren(); sugg = null; return; }
+    // Öneriler seçili rolün işlerinindir; Tümü'nde bütün rollerinki karışık gelir
+    const role = roleFilter, url = "/v1/home/suggestions" + (role === ALL ? "" : "?rol=" + encodeURIComponent(role));
+    if (role !== suggRole) {
+      suggRole = role; suggTab = ""; suggAll = tabsAll = false; suggRound++;
+      const was = suggDone.get(role);
+      if (was && was.key === key) { sugg = was.data; suggKey = key; suggAt = was.at; }
+      else {
+        sugg = null; suggKey = ""; suggAt = 0;
+        box.hidden = !railJobs.some(inRole);
+        box.replaceChildren(el("div", { class: "hs-top" }, [el("h2", { class: "hs-h", text: "İşlerine uygun" })]), el("p", { class: "hs-note", text: LOOKING }));
+      }
+    }
     if (!force && key === suggKey && Date.now() - suggAt < 120000) return void paintSuggestions();
     suggKey = key; suggAt = Date.now();
     const round = ++suggRound;
     let r = null;
-    try { r = await api("GET", "/v1/home/suggestions"); } catch (_) { return; }
+    try { r = await api("GET", url); }
+    catch (_) { if (round === suggRound && !sugg) { box.hidden = true; suggKey = ""; } return; }
     if (round !== suggRound) return;
     sugg = r || {};
+    const keep = () => suggDone.set(role, { key, at: suggAt, data: sugg });
     for (const x of sugg.items || []) if (x.sponsored) adsSeen.add(x.sponsorship_id);   // bunları sunucu saydı
     paintSuggestions();
     // Karşı tarafı henüz bilinmeyen işler (ilk kez): ekranı bekletmeden ikişer ikişer doldurulur
     const wait = (sugg.groups || []).filter((g) => g.pending);
-    if (!wait.length) return;
+    if (!wait.length) return void keep();
     const next = async () => {
       for (let g; (g = wait.shift()) && round === suggRound;) {
         try { Object.assign(g, { pending: false }, (await api("GET", "/v1/home/suggestions/" + encodeURIComponent(g.for_id))).group); }
@@ -648,14 +666,14 @@
     };
     await Promise.all([next(), next()]);
     if (round !== suggRound) return;
-    try { const last = await api("GET", "/v1/home/suggestions"); if (round === suggRound) { sugg = last; paintSuggestions(); } } catch (_) { /* eldekiler kalır */ }
+    try { const last = await api("GET", url); if (round === suggRound) { sugg = last; keep(); paintSuggestions(); } } catch (_) { /* eldekiler kalır */ }
   }
   let suggAll = false, tabsAll = false;
   function paintSuggestions() {
     const box = $("home-sugg");
-    if (!box || !sugg) return;
+    if (!box || !sugg || suggRole !== roleFilter) return;
     const jobs = new Map(railJobs.map((j) => [j.intent_id, j]));
-    // Seçili roldeki işler önde; öbür rollerin işleri de listede kalır
+    // Tümü'nde süren işler önde, Arşiv'dekiler sonda (seçili rolde liste zaten o rolündür)
     const mine = (g) => (jobs.has(g.for_id) ? inRole(jobs.get(g.for_id)) : false);
     const groups = [...(sugg.groups || [])].sort((a, b) => Number(mine(b)) - Number(mine(a)));
     const mixed = [...(sugg.items || []), ...(sugg.local || [])].sort((a, b) => (a.sponsored ? -1 : a.n) - (b.sponsored ? -1 : b.n));
@@ -1125,7 +1143,7 @@
         el("button", { type: "button", class: "chip", text: "Tekrar dene", onclick: () => { $("panel").replaceChildren(); loadPanel(); } }));
       return;
     }
-    if (Array.isArray(p.starters) && p.starters.length) paintStarters(p.starters);
+    if (Array.isArray(p.starters) && p.starters.length) { roleStarters = p.role_starters || {}; paintStarters(p.starters); }
     const scr = p.screen || { blocks: [] };
     const head = (scr.blocks || []).find((b) => b.type === "header");
     const ctx = { x: {}, tid: null };
@@ -1667,14 +1685,16 @@
   /* ---------- Ana ekran ---------- */
   /* "Birlikte yapacağımız işi söyle": sohbet kutusunun altında örnek cümleler (veriden; işletmesi olana kendi
      modüllerinin hızlı işleri). Örneğe dokununca doğrudan gönderilir. */
-  let homeStarts = null, ownStarters = null;
+  let homeStarts = null, ownStarters = null, roleStarters = {};
   function paintStarters(list) {
     if (list) ownStarters = list.length ? list : null;   // boş liste: işletme yok, örnekler gelir
     const s = homeStarts || {};
     // işletmesi olana kendi modüllerinin eylemleri gelir; misafire ve kişiye aynı örnekler (başlık "Örnek")
-    const own = !!ownStarters && !!s.examples && JSON.stringify(ownStarters) !== JSON.stringify(s.examples);
+    // Rol seçiliyse hızlı işler o rolün sayfasınındır; o rolde sayfa yoksa çıkmaz. Tümü'nde hepsi
+    const mine = roleFilter === ALL ? ownStarters : ownStarters && roleStarters[roleFilter];
+    const own = !!mine && !!s.examples && JSON.stringify(mine) !== JSON.stringify(s.examples);
     // Genel örneğe dokununca cümle kutuya yazılır ve denklemi belirir (gönderilmez); işletmenin hızlı işi doğrudan gider
-    const examples = (ownStarters || s.examples || []).map((t) =>
+    const examples = (mine || s.examples || []).map((t) =>
       el("button", { type: "button", class: "chip", text: t, onclick: () => {
         $("ask-input").value = t;
         if (own) ask(); else { Eq.typed(); $("ask-input").focus(); }
@@ -1693,7 +1713,7 @@
      dokunarak kurulursa cümle kutuya işlemin kendi cümlesiyle yazılır; işi her zaman kişi "Hallet" ile başlatır ve
      türü/işlemi yine model önerir, çekirdek karar verir. Satırlar sözlükten gelir; sektör ve işlem burada yazılmaz. */
   const Eq = (() => {
-    let rows = null, hint = {}, pick = {}, timer = 0, seq = 0, built = false;
+    let rows = null, hint = {}, pick = {}, timer = 0, seq = 0, built = false, roleRow = null, choosing = false;
     const load = async () => rows || (rows = await api("GET", "/v1/equation").catch(() => null));
     const lower = (t) => (t ? t[0].replace("I", "ı").replace("İ", "i").toLowerCase() + t.slice(1) : t);
     const types = () => (rows ? rows.types.flatMap((x) => (x.kids.length ? x.kids : [x])) : []);
@@ -1739,16 +1759,16 @@
       // Rol: kullanıcının kendi rolleri (seçince iş o rolde açılır) ve sözlükteki meslekler (sektör > meslek kolu)
       const rolRow = row("Rol", []);
       const rolV = rolRow.querySelector(".eq-v");
-      const mine = [...roleNames.entries()];
-      const paintRoles = () => rolV.replaceChildren(
-        ...mine.map(([k, label]) => chip(label, !pick.role && (roleFilter === k || (roleFilter === ALL && k === "personal")), false,
+      const paintRoles = () => { choosing = false; rolV.replaceChildren(
+        ...[...roleNames.entries()].map(([k, label]) => chip(label, !pick.role && (roleFilter === k || (roleFilter === ALL && k === "personal")), false,
           () => { pick.role = null; setRole(k); paint(); })),
         ...(pick.role ? [chip(pick.role, true, false, () => { pick.role = null; paint(); })] : []),
-        ...((rows.roles || []).length ? [chip(pick.role ? "Değiştir" : "+ Rol seç", false, false, () => rolV.replaceChildren(
+        ...((rows.roles || []).length ? [chip(pick.role ? "Değiştir" : "+ Rol seç", false, false, () => { choosing = true; rolV.replaceChildren(
           ...rows.roles.map((sec) => chip(sec.label, false, false, () => rolV.replaceChildren(
             ...sec.kids.map((o) => chip(o.label, false, false, () => { pick.role = o.label; paint(); compose(); })),
             chip("Geri", false, false, paintRoles)))),
-          chip("Vazgeç", false, false, paintRoles)))] : []));
+          chip("Vazgeç", false, false, paintRoles)); })] : [])); };
+      roleRow = paintRoles;
       paintRoles();
       const setType = (k) => { pick.type = k; paint(); compose(); };
       const neRow = row("Ne", []);
@@ -1811,7 +1831,13 @@
       if (d.city) hint.place = { city: d.city, ...(d.district ? { district: d.district } : {}) };
     }
     async function show() { await load(); preset(); paint(); }
-    return { typed, reset, load, show };
+    // Sol kenardaki rol denklemde de seçilidir. chosen: kişi soldan rol seçti, sözlükten seçilen rolün yerini alır;
+    // değilse yalnız işler yüklenince gelen roller eklenir, açık meslek listesine dokunulmaz
+    function role(chosen) {
+      if (chosen && pick.role) { pick.role = null; if (built) compose(); }
+      if (roleRow && (chosen || !choosing)) roleRow();
+    }
+    return { typed, reset, load, show, role };
   })();
   $("ask-input").addEventListener("input", () => Eq.typed());
 
