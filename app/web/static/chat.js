@@ -7,6 +7,7 @@
   const { render, el, chips, placeFields, picUrl, toJpeg, photoField } = window.N3Cards;
   const NOTICE_VERSION = "v3";
   const KEY_NOTICE = "n3_notice";
+  const KEY_MEMBER = "n3_uye";     // bu tarayıcıda bir hesap açıktı (yalnız "1"; numara ya da ad tutulmaz)
   const POLL_MS = 45000;
   const $ = (id) => document.getElementById(id);
   const Flow = window.N3Flow;      // işlem penceresi; Flow.embed: bu sayfa bir pencerenin içinde
@@ -46,15 +47,43 @@
     if (!r.ok) throw new Error(errorText(r.status, await r.json().catch(() => null)));
   }
 
+  /* Oturumun süresi dolunca aynı anda düşen istekler tek misafir oturumu açar; geç gelen 401 yenisini ezmez. */
+  let sessionNo = 0, renewing = null;
+  function renewSession() {
+    if (!renewing) renewing = startGuest().then(() => { sessionNo++; nameCache = null; }).finally(() => { renewing = null; });
+    return renewing;
+  }
+
+  /* Hesabı olan kişinin oturumu kapandıysa sessizce misafire dönmez: şifresiyle girmesi önerilir, telefonu yeniden
+     doğrulatılmaz. Vazgeçerse misafir sürer ve bir daha sorulmaz. true: hesabına girdi. */
+  let memberAsk = null;
+  function askMember() {
+    if (!memberAsk && read(KEY_MEMBER)) {
+      memberAsk = loginDialog({ title: "Oturumun kapanmış", stay: true,
+        intro: "Hesabın ve işlerin duruyor. Numaran ve şifrenle gir; telefonunu yeniden doğrulaman gerekmez. Vazgeçersen misafir olarak devam edersin." })
+        .then((v) => { memberAsk = null; if (!v) store(KEY_MEMBER, null); return v; });
+    }
+    return memberAsk;
+  }
+  let sending = 0;   // giriş penceresini bekleyen gönderim: girince sayfa yenilenmez, gönderim hesapla sürer
+
   /* Oturum yoksa (401) ve aydınlatma metni okunduysa yeni misafir oturumu açıp bir kez tekrar dener. */
   async function api(method, path, body, retried) {
+    const no = sessionNo;
     const r = await fetch(path, {
       method, credentials: "same-origin", headers: body ? { "Content-Type": "application/json" } : {},
       body: body ? JSON.stringify(body) : undefined,
     });
     if (r.status === 401 && !retried && read(KEY_NOTICE) === NOTICE_VERSION) {
-      await startGuest();
-      return api(method, path, body, true);
+      if (no === sessionNo) await renewSession();
+      if (method === "GET") return api(method, path, body, true);
+      sending++;
+      try {
+        const back = await askMember();
+        const out = await api(method, path, body, true);
+        if (back) loadRail();
+        return out;
+      } finally { sending--; }
     }
     const data = await r.json().catch(() => null);
     // Paylaşılan sayfaya ilk kez gelen: sayfayı görür; aydınlatma metni ilk isteğini gönderirken sorulur, yazdıkları durur
@@ -66,7 +95,11 @@
     }
     // Telefon doğrulaması gereken adım (L2): kayıt son onay anında istenir; doğrulanınca istek yinelenir.
     if (r.status === 403 && r.headers.get("X-N3-Need") === "phone" && !retried) {
-      if (await verifyPhone()) return api(method, path, body, true);
+      if (await verifyPhone()) {
+        const out = await api(method, path, body, true);
+        loadRail();   // sol şerit ve üst çubuk artık misafir göstermez
+        return out;
+      }
     }
     if (!r.ok) {
       if (r.status === 401) showNotice();
@@ -272,6 +305,8 @@
     const guest = !!v && v.verified === false;
     $("authbar").hidden = !guest;
     document.body.classList.toggle("guest", guest);
+    if (v && !guest) store(KEY_MEMBER, "1");
+    else if (guest && read(KEY_MEMBER) && !memberAsk) askMember().then((ok) => { if (ok && !sending) reload(); });
     if (viewerPainted === guest) return;
     viewerPainted = guest;
     if (!guest) return paintIdentity();
@@ -279,7 +314,7 @@
       el("span", { class: "gc-h" }, [el("span", { class: "ava guest", "aria-hidden": "true", text: "?" }),
         el("span", {}, [el("b", { text: "Misafirsin" }), el("span", { class: "s", text: "İşlerin yalnız bu cihazda" })])]),
       el("button", { type: "button", class: "btn dark", text: "Kayıt ol", onclick: signup }),
-      el("button", { type: "button", class: "btn", text: "Giriş yap", onclick: loginDialog }),
+      el("button", { type: "button", class: "btn", text: "Giriş yap", onclick: () => loginDialog() }),
       el("span", { class: "s", text: "Kayıt olunca buradaki işlerin hesabına taşınır." }),
     ]));
   }
@@ -339,7 +374,10 @@
   document.addEventListener("click", (e) => { if (!e.target.closest(".idbox")) idClose(false); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") idClose(true); });
 
-  async function signup() { if (await verifyPhone("Telefonunla kayıt ol")) reload(); }
+  /* Başka sekmede kayıt olduysa ya da girdiyse bu sekme eski kalmıştır: numara sorulmaz, sayfa yenilenir. */
+  const memberNow = () => api("GET", "/v1/me/profile").then((r) => r.verified === true, () => false);
+  addEventListener("storage", (e) => { if (e.key === KEY_MEMBER && e.newValue && viewerPainted) loadRail(); });
+  async function signup() { if (await memberNow() || await verifyPhone("Telefonunla kayıt ol")) reload(); }
   function addBusiness() {
     // İşletme sayfası kurmak da sözlükteki bir işlem: sohbetten açılır, ekran kodda sabit değil.
     if (location.pathname !== "/") go("/");
@@ -1323,10 +1361,14 @@
     if (phoneOpen) return phoneOpen;
     const d = dialog(title || "Telefonunu doğrula", "Numaranı bir kez SMS koduyla doğrularsın, sonra şifreyle girersin. " +
       "Numaran kimseyle paylaşılmaz; işlerin kalıcı olur ve başka cihazdan da devam edersin.");
-    phoneOpen = d.done.then((v) => { phoneOpen = null; return v; });
+    phoneOpen = d.done.then((v) => { phoneOpen = null; return v === "login" ? loginDialog({ stay: true }) : v; });
     const phone = el("input", { type: "tel", maxlength: 24, placeholder: "05xx xxx xx xx", "aria-label": "Cep numaran", autocomplete: "tel" });
     const send = el("button", { type: "button", class: "btn primary", text: "Kod gönder" });
-    const askPhone = () => { d.body.replaceChildren(phone, send); d.clear(); phone.focus(); };
+    // Zaten hesabı olan: şifresiyle girer. Kendi misafir işinin içindeyse numarasıyla geçer; işi yalnız o yol taşır.
+    const known = current && !$("job").dataset.listing
+      ? el("p", { class: "muted small", text: "Daha önce kayıt olduysan aynı numarayı yaz: hesabına geçersin, bu iş de taşınır." })
+      : el("button", { type: "button", class: "link-btn", text: "Zaten hesabın var mı? Şifrenle gir", onclick: () => d.close("login") });
+    const askPhone = () => { d.body.replaceChildren(phone, send, known); d.clear(); phone.focus(); };
     send.addEventListener("click", async () => {
       send.disabled = true;
       try {
@@ -1336,7 +1378,10 @@
           if (v.status === "linked") return v.needs_password ? passwordStep(d, { skip: true }, fin) : fin();
           askSwitch();
         }, askPhone);
-      } catch (e) { d.err(e.message); }
+      } catch (e) {
+        if (e.status === 409) return d.close(true);   // bu oturum zaten doğrulanmış (başka sekmede)
+        d.err(e.message);
+      }
       send.disabled = false;
     });
 
@@ -1363,13 +1408,13 @@
 
   /* Giriş: numara + şifre. Başkasının cihazında "hatırla" işaretsiz kalır (oturum 1 gün, tarayıcı kapanınca biter);
    * çıkışta bu tarayıcının önceki misafir oturumu geri gelir. İki aşamalı hesapta ardından SMS kodu sorulur. */
-  function loginDialog() {
-    const d = dialog("Giriş yap");
+  function loginDialog(o = {}) {   // stay: sayfa yenilenmez, bekleyen istek sürer
+    const d = dialog(o.title || "Giriş yap", o.intro);
     const phone = el("input", { type: "tel", maxlength: 24, placeholder: "05xx xxx xx xx", "aria-label": "Cep numaran", autocomplete: "tel" });
     const pw = pwInput("Şifren", "current-password");
     const keep = el("input", { type: "checkbox" });
     const go = el("button", { type: "button", class: "btn primary", text: "Giriş yap" });
-    const ok = () => { d.close(true); reload(); };
+    const ok = () => { nameCache = null; d.close(true); if (!o.stay) reload(); };
     go.addEventListener("click", async () => {
       go.disabled = true;
       try {
@@ -1383,6 +1428,7 @@
       el("label", { class: "check small" }, [keep, document.createTextNode(" Beni bu cihazda hatırla (kendi cihazın değilse işaretleme)")]),
       go,
       el("button", { type: "button", class: "link-btn", text: "Şifremi unuttum / ilk kez giriyorum: SMS koduyla gir", onclick: async () => {
+        if (o.stay) return d.close(verifyPhone("SMS koduyla gir"));
         d.close(false); if (await verifyPhone("SMS koduyla gir")) reload(); } }));
     phone.focus();
     return d.done;
@@ -1390,6 +1436,7 @@
 
   async function logout() {
     try { await api("POST", "/v1/session/logout", {}, true); } catch (_) {}
+    store(KEY_MEMBER, null);
     leave("/");
   }
 
@@ -1558,8 +1605,8 @@
   function guestSave(g, j) {
     const n = (j.open || 0) + (j.archived || 0);
     const btn = el("button", { type: "button", class: "btn primary", text: g.available ? "Telefonla kaydet" : "Telefonla kaydet · yakında",
-      disabled: !g.available, onclick: async () => { if (await verifyPhone()) loadPanel(); } });
-    const login = el("button", { type: "button", class: "btn", text: "Giriş yap", onclick: loginDialog });
+      disabled: !g.available, onclick: async () => { if (await memberNow() || await verifyPhone()) { loadPanel(); loadRail(); } } });
+    const login = el("button", { type: "button", class: "btn", text: "Giriş yap", onclick: () => loginDialog() });
     return el("div", { class: "card group warn" }, [
       el("b", { text: "Misafir olarak devam ediyorsun" }),
       el("span", { class: "small", text: (n ? `${n} işin` : "İşlerin") + ` yalnız bu tarayıcıda duruyor ve ${g.days} gün sonra silinir. ` +

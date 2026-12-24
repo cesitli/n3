@@ -29,6 +29,16 @@ class Principal:
         return self.actor_id or self.owner_id
 
 
+async def note_notice(owner_id: UUID, notice_version: str) -> None:
+    async with owner_tx(owner_id) as conn:
+        # Aydinlatma metni kisisel veri islenmeden ONCE gosterildi (Anayasa 15.2)
+        await conn.execute(
+            """INSERT INTO core.events (owner_id, actor_kind, channel, direction, kind, payload)
+               VALUES (%s,'user','app','inbound','privacy_notice_ack',%s)""",
+            (owner_id, Jsonb({"notice_version": notice_version})),
+        )
+
+
 async def start_guest(notice_version: str) -> tuple[str, UUID]:
     """Ham token yalnizca istemciye (httpOnly cerez) gider; DB'de SHA-256 ozeti tutulur."""
     s = get_settings()
@@ -37,13 +47,7 @@ async def start_guest(notice_version: str) -> tuple[str, UUID]:
     async with anon_tx() as conn:
         cur = await conn.execute("SELECT core.start_guest(%s, %s) AS id", (h, timedelta(days=s.guest_ttl_days)))
         owner_id = (await cur.fetchone())["id"]
-    async with owner_tx(owner_id) as conn:
-        # Aydinlatma metni kisisel veri islenmeden ONCE gosterildi (Anayasa 15.2)
-        await conn.execute(
-            """INSERT INTO core.events (owner_id, actor_kind, channel, direction, kind, payload)
-               VALUES (%s,'user','app','inbound','privacy_notice_ack',%s)""",
-            (owner_id, Jsonb({"notice_version": notice_version})),
-        )
+    await note_notice(owner_id, notice_version)
     return token, owner_id
 
 
