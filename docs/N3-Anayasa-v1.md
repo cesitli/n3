@@ -1,4 +1,4 @@
-# N3 Sistem Anayasası (Taslak v1.32)
+# N3 Sistem Anayasası (Taslak v1.33)
 
 Bu belge sistemin değişmez kurallarını tanımlar. Şema, kod ve prompt'lar bu belgeye uymak zorundadır. Çelişki olursa belge kazanır. Değişiklik yalnızca yazılı gerekçe ve sürüm artırımı ile yapılır.
 
@@ -40,6 +40,8 @@ Bu belge sistemin değişmez kurallarını tanımlar. Şema, kod ve prompt'lar b
 | L4 Yasak | Para hareketi başlatma, kimlik bilgisi girme, rol izolasyonunu aşma, kendi kuralını canlıya alma, denetim kaydını kapatma | Hiçbir koşulda |
 
 Araç kaydındaki her araç bir seviye taşır. Seviyeyi modelin kendisi değiştiremez.
+
+Kendiliğinden onaylanan randevu (v1.33): Gerekçe: proje sahibi istedi (2026-12-25); boş saatini yayımlayan işletme her isteği tek tek onaylamak zorunda kalmasın. İşletme kendi sayfasının randevu ayarında açarsa, yayımladığı boş saate gelen istek hemen onaylanır; bu ayar işletmenin verdiği **kapsamlı izindir** ve L3'ün tek istisnasıdır. Kapalı gelir, sayfa bazındadır, yalnız sahibi açar ve her an kapatır; model açamaz ve öneremez. Onayı model değil çekirdek kural verir, kayıtta "kendiliğinden" diye işaretlenir. Aynı müşterinin o sayfada gelecekte iki onaylı randevusu varsa sonraki elle onaylanır. Kiralama, sipariş ve ödeme kapsam dışıdır.
 
 Kurumun vekili (v1.7): Kurumun AI vekili (türü `ai` olan `agent` düğümü) bu tabloya tabidir; ne yapabileceğini kurumun yönetme yetkili üyesinin verdiği, sürümlü yetki belgesi sınırlar. Vekile L3 ve L4 iş verilemez. Tek istisna 13.14(e)'deki sayfada cevaptır: yayımlı bilginin tekrarı olduğu için L2 sayılır ve yetki belgesi "kapsamlı izin"dir.
 

@@ -339,6 +339,11 @@ async def _tool_parts(part: Callable[..., Awaitable[Any]], conn: AsyncConnection
 
     if (cs := await part("crm", lambda: crm.summary(conn, owner_id))) and cs["count"]:
         out["crm"] = cs
+    # Randevu takvimi (104): randevu alan sayfasi olan isletmede; onay bekleyenler sayi olur
+    from app import agenda
+
+    if a := await part("calendar", lambda: agenda.summary_today(conn, owner_id)):
+        out["calendar"] = a
     # Izin ve calisma plani (019): yalniz ekipli ya da izni olan isletmede; bekleyen izin istegi uyari olur
     from app import hrm
 

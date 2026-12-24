@@ -71,6 +71,8 @@ davranışı onaylayınca aynı PR'da buraya bir satır ve denemesi eklenir.
 
 - `sayfa-kurulum`: Sayfa kurulumu adım adım ilerler; adını yazıp "İleri" demek tek dokunuşta yeter. (PR 38, 131)
 
+- `randevu-kendiliginden`: İşletme isterse randevu ayarından açar, boş saate gelen randevu hemen onaylanır. Kapalı gelir; açılmadıkça her isteği işletme onaylar. (PR 197)
+
 ## İşletme araçları ve yönetim
 
 - `arac-ekranlari`: Stok, iş emirleri, paketler, gelir-gider, kampanyalar, izinler, müşteri defteri, belgeler, Kredim, öne çıkar ve Panelim açılır, girilen kaydı gösterir. (PR 41-43, 60-62, 109, 120, 123, 124, 128)

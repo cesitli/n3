@@ -474,10 +474,10 @@ async def _booking_full(conn: AsyncConnection, b: dict, cfg_capacity: int) -> bo
     res = (b.get("resource") or {}).get("id")
     cur = await conn.execute(
         """SELECT count(*) AS n FROM core.bookings
-            WHERE listing_id = %s AND id <> %s AND status = 'confirmed'
+            WHERE listing_id = %s AND id <> %s AND id IS DISTINCT FROM %s AND status = 'confirmed'
               AND starts_at < %s AND ends_at > %s
               AND (%s::text IS NULL OR resource ->> 'id' = %s)""",
-        (b["listing_id"], b["id"], b["ends_at"], b["starts_at"], res, res))
+        (b["listing_id"], b["id"], b.get("moves"), b["ends_at"], b["starts_at"], res, res))
     n = (await cur.fetchone())["n"]
     return n >= (1 if res else max(1, cfg_capacity))
 
