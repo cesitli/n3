@@ -262,9 +262,16 @@
       const on = roleFilter === key;
       const dot = el("span", { class: "rdot" + (key === ALL ? " all" : "") });
       if (key !== ALL) dot.style.background = accentFor(label);
-      // Ana ekranda yalnız ortadaki akış süzülür (sağ panel açılmaz); bir işin içindeyken sağdaki İşler listesi açılır.
+      // Ana ekranda yalnız ortadaki akış süzülür (sağ panel açılmaz); bir işin içindeyken aynı rol ya da Tümü sağdaki İşler listesini açar.
       return el("button", { type: "button", class: "rrole" + (on ? " on" : ""), "aria-pressed": String(on),
-        onclick: () => { setRole(key); if (current) boardOpen("jobs"); else railOpen(false); } },
+        onclick: () => {
+          const other = key !== ALL && key !== roleFilter;
+          setRole(key);
+          // Başka role geçince ortada eski rolün kaydı kalmaz: o rolün ana ekranı açılır (geri tuşu kayda döner)
+          if (other && $("home").hidden) { railOpen(false); go("/"); }
+          else if (current) boardOpen("jobs");
+          else railOpen(false);
+        } },
         [dot, el("span", { text: label }), n ? el("span", { class: "n", text: String(n) }) : null]);
     };
     $("rail-roles").replaceChildren(...[...counts.entries()].map(([k, n]) => btn(k, roleName(k), n)),

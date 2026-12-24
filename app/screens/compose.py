@@ -340,8 +340,8 @@ def _single(x: dict, own: bool) -> Screen:
     pics = x.get("photos") or []
     pr = x.get("product")
     rows = (pr.get("facts") if pr else x.get("fields")) or []
-    until_t = f"{until} tarihine kadar yayında" if until else ""
-    if pr and until:
+    until_t = ""
+    if until:
         until_t = f"{int(until[8:])} {MONTHS[int(until[5:7]) - 1]} tarihine kadar yayında"
     who = [x.get("role_label"), f"{x['age_days']} gün önce" if x.get("age_days") else "bugün"]
     head = [

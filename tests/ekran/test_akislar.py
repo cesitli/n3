@@ -226,3 +226,32 @@ async def test_oneriler_pencerede_incelenir_ve_teklife_eklenir(sayfa):
     await expect(p.get_by_role("heading", name="Talebini yayınla")).to_be_visible()
     await expect(p.locator("#now").get_by_role("link", name=re.compile(ad))).to_be_visible()
     await expect(p.locator("#now .links a").first).to_be_in_viewport()
+
+
+@onayli("rol-degisince-orta")
+async def test_rol_degisince_ortadaki_kayit_da_degisir(sayfa):
+    """Bir kayit acikken sol listeden baska rol secilir: ortada eski rolun kaydi kalmaz, o rolun ana ekrani acilir."""
+    await sayfa.guest()
+    x = await isler.yayin_adimi(sayfa, urun=False)
+    lid = await isler.yayinla(sayfa, x["id"])
+    diger = (await sayfa.api.post("/v1/chat", json={"message": "İşletmem için sayfa kurmak istiyorum"})).json()["intent_id"]
+    rol = next(j for j in (await sayfa.api.get("/v1/jobs")).json()["jobs"] if j["intent_id"] == diger)
+    p = await sayfa.open(f"/is/{lid}")
+    assert not re.search(r"\d{4}-\d{2}-\d{2} tarihine", await p.locator("#job").inner_text())
+
+    async def sec(ad):
+        if await p.locator("#rail-toggle").is_visible():
+            await p.locator("#rail-toggle").click()
+        await p.locator("#rail-roles").get_by_role("button", name=re.compile(f"^{ad}")).click()
+
+    await sayfa.shot("once")
+    await sec(rol["role"])
+    await expect(p.locator("#home")).to_be_visible()
+    await expect(p.locator("#job")).to_be_hidden()
+    assert f"rol={rol['role_key']}" in p.url
+    await expect(p.locator("#rail-list a[href='/is/" + diger + "']")).to_have_count(1)
+    await sayfa.shot("sonra")
+    await p.go_back()                                                   # geri tusu kayda doner
+    await expect(p.locator("#job")).to_be_visible()
+    await sec("Tümü")                                                   # Tumu butun rolleri kapsar: kayit yerinde kalir
+    await expect(p.locator("#job")).to_be_visible()
