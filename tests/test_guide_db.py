@@ -239,6 +239,16 @@ async def test_day_question_follows_the_action(client, places):  # noqa: F811
     assert (await cl.post(yol + "/ask", json={"day": "2020-01-01"})).status_code == 422
 
 
+async def test_type_without_sentence_still_offers_choices(client, places):  # noqa: F811
+    """Adi cumlede okunmayan turde ("Tırnak / manikür") islem dugmesi yoktur; urun, hizmet ve gun yine secilir."""
+    from app import directory
+
+    t = next(x for x in directory.page_types() if x.cats and "booking" in x.capabilities and not directory.sentences(x))
+    _q("UPDATE core.nodes SET attributes = attributes || %s WHERE id = %s", json.dumps({"category": t.cats[0], "categories": [t.cats[0]]}), places["t-1"])
+    v = await _view(client, places["t-1"], t.key)
+    assert v["type"] == t.key and not v["starts"] and v["items"] and v["when"]["hold"] == "slot"
+
+
 def test_offer_lists_are_valid():
     """Tohumdaki listeler: her giris turunun bir listesi vardir, adlar kisa ve tekrarsizdir."""
     from app import directory

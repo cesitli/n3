@@ -118,6 +118,7 @@ async def view(conn: AsyncConnection, node_id: UUID, type_key: str | None, owner
         "map": "https://www.google.com/maps/search/?api=1&query=" + quote(f"{n['name']}, {where}"),
         "type": t.key if t else None,
         **await _offers(conn, n, t, x["listing_id"] if x else None),
+        "when": ask_place.options(t, n)["when"],
         "starts": [{**s, "result": res.get(s["journey"]), "when": ask_place.options(t, n, s["journey"])["when"]} for s in directory.starts(t, n["city"], n["district"])]
         if t and n["city"] else [],
         "reviews": await reviews.public(conn, node_id),

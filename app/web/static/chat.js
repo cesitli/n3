@@ -1943,11 +1943,11 @@
       const paint = () => { acts.forEach((b, i) => { const on = p.starts[i] === act; b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); });
         res.textContent = act.result || "Karar"; paintAsk(); };
       const paintAsk = () => {
-        const w = can.length ? null : act && act.when;
+        const w = can.length ? null : act ? act.when : p.when;      // işlem cümlesi olmayan türde kişi ne istediğini yazar; seçtikleri yine işe geçer
         if (ask && !w) ask = { items: ask.items };      // seçilen işlemde gün sorulmuyor
         asks.replaceChildren(askBox(own && own.items.length ? [] : p.items, w, ask, SIK, (a) => { ask = a; }));
       };
-      if (act) paint();
+      if (act) paint(); else paintAsk();
       const PAGE = { booking: "Randevu al", rental: "Kirala", order: "Sipariş ver" };
       const go = el("button", { type: "button", class: "btn primary eq-go", text: act ? "Bu işletmeyle başlat" : "Ne istediğini yaz", onclick: () => {
         const a = ask && (ask.items.length || ask.day) ? Object.fromEntries(Object.entries(ask).filter(([, x]) => x)) : null;
@@ -1964,13 +1964,13 @@
         act ? row("Sonuç", res) : null,
         own && own.items.length ? el("section", { class: "pa-sec" }, [el("h4", { text: "Ürün ve hizmetler" }), offeringList(own.items)]) : null,
         p.page && can.length ? el("div", { class: "actions" }, can.filter((k) => PAGE[k]).map((k) => el("a", { class: "btn", href: `/is/${encodeURIComponent(p.page)}`, text: PAGE[k] }))) : null,
-        act ? asks : null,
+        asks,
         go,
         el("p", { class: "muted small", text: "Birkaç soruyla işini netleştiririm; bu işletme listede ilk sırada ve seçili gelir. İstersen başkalarına da sorarsın." }),
         el("div", { class: "actions" }, [link(tel, "Ara"), link(p.map, "Yol tarifi", true), link(web, "Web sitesi", true),
           p.page ? link("/is/" + encodeURIComponent(p.page), "Sayfasını aç") : null].filter(Boolean)),
         p.address ? el("p", { class: "small", text: p.address }) : null,
-        p.claimable && p.claim === "none" ? ownerCall(((p.starts.find((s) => s.when) || {}).when || {}).hold, () => { setRole("owner"); box.scrollTop = 0; }) : null,
+        p.claimable && p.claim === "none" ? ownerCall((p.when || (p.starts.find((s) => s.when) || {}).when || {}).hold, () => { setRole("owner"); box.scrollTop = 0; }) : null,
         reviewsBox(rv) || el("p", { class: "muted small gw-norate", text: "Henüz puanı yok. Puanı ve yorumu yalnız bu işletmeyle burada iş tamamlayan bırakır." }),
         el("p", { class: "muted small", text: `${p.claim === "none" || p.claim === "asked" ? "Platform üyesi değil; bilgiler" : "İletişim bilgileri"} açık veriden (${p.source.replace(/^Kaynak: | \(açık veri\)$/g, "")}).` }),
       ].filter(Boolean));

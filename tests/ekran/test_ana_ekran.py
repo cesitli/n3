@@ -350,7 +350,7 @@ async def test_isletmeden_urun_hizmet_ve_gun_istenir(sayfa):
     assert adi in unquote(await wa.get_attribute("href"))
     ikinci = w.locator(".pa-items .chip").nth(1)
     await ikinci.click()
-    await expect(wa).to_have_attribute("href", re.compile(quote(await ikinci.inner_text(), safe="")))
+    await expect(wa).to_have_attribute("href", re.compile(re.escape(quote(await ikinci.inner_text()))))
     await sayfa.shot("inceleme")
     await w.get_by_role("button", name=re.compile("hizmetlerimi ekle")).click()
     await expect(p.get_by_role("dialog", name=ad).locator(".gw-step")).to_be_visible()
