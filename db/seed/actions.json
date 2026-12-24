@@ -60,6 +60,7 @@
    "typed": true, "counterpart": "kişilerden",
    "hint": "kiralamak/kiraya vermek.",
    "steps": [{"id": "ask", "primitive": "advance", "confirm": "self"},
+             {"id": "days", "primitive": "hold", "dimension": "day_range"},
              {"id": "quotes", "primitive": "advance", "confirm": "counterpart",
               "options": [{"id": "today", "label": "Bugün"}, {"id": "this_week", "label": "Bu hafta"}, {"id": "next_week", "label": "Gelecek hafta"}, {"id": "later", "label": "Daha sonra"}]},
              {"id": "close", "primitive": "advance", "confirm": "self"}],

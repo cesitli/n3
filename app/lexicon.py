@@ -67,6 +67,11 @@ def _load(name: str) -> dict:
     return data
 
 
+def seed_json(name: str) -> dict:
+    """Baska modullerin okudugu tohum dosyasi (or. places/ask.py)."""
+    return _load(name)
+
+
 # ---------------------------------------------------------------------------
 # Hassas konular ve yerel kartlar
 # ---------------------------------------------------------------------------

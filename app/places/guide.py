@@ -80,10 +80,24 @@ async def _mine(conn: AsyncConnection, node_id: UUID) -> dict | None:
         return None
 
 
+async def _offers(conn: AsyncConnection, n: dict, t: catalog.Type | None, listing_id: str | None) -> dict:
+    """Urun ve hizmetler (13.18 g). own: isletmenin kendi sayfasina yazdiklari ve sayfada yapilabilenler; yoksa items:
+    turunde sik sunulanlar (isletmenin listesi degildir, musteri isaretleyip sorar)."""
+    from app.agent.match import public_listing
+    from app.places import ask as ask_place
+
+    page = await public_listing(conn, UUID(listing_id)) if listing_id else None
+    biz = (page or {}).get("business") or {}
+    if biz.get("offerings"):
+        return {"own": {"items": biz["offerings"][:30], "calls": [k for k in biz.get("capabilities") or [] if page.get(k)]}}
+    return {"items": ask_place.usual(t, n)["items"], **({"own": {"items": [], "calls": [k for k in biz.get("capabilities") or [] if page.get(k)]}} if biz else {})}
+
+
 async def view(conn: AsyncConnection, node_id: UUID, type_key: str | None, owner_id: UUID | None) -> dict:
     """Pencerenin verisi (oturum gerekmez): isletmenin kendi yayimladigi bilgiler, turunun islemleri, puani, ustlenme durumu."""
     from app import directory, equation
     from app.agent import reviews
+    from app.places import ask as ask_place
     from app.places.search import ATTRIBUTION
 
     n = await _node(conn, node_id)
@@ -103,7 +117,8 @@ async def view(conn: AsyncConnection, node_id: UUID, type_key: str | None, owner
         "address": n["address"], "tel": f"tel:{e164}" if e164 else None, "phone": e164, "website": web,
         "map": "https://www.google.com/maps/search/?api=1&query=" + quote(f"{n['name']}, {where}"),
         "type": t.key if t else None,
-        "starts": [{**s, "result": res.get(s["journey"])} for s in directory.starts(t, n["city"], n["district"])]
+        **await _offers(conn, n, t, x["listing_id"] if x else None),
+        "starts": [{**s, "result": res.get(s["journey"]), "when": ask_place.options(t, n, s["journey"])["when"]} for s in directory.starts(t, n["city"], n["district"])]
         if t and n["city"] else [],
         "reviews": await reviews.public(conn, node_id),
         "claimable": x is not None,      # 103 kurulu degilse sahip tarafi gosterilmez
@@ -207,14 +222,22 @@ async def show(conn: AsyncConnection, node_id: UUID, hidden: bool) -> dict:
     return {"ok": True, "hidden": hidden}
 
 
-async def want(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, node_id: UUID) -> dict:
+async def want(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, node_id: UUID, ask=None,
+               type_key: str | None = None) -> dict:
     """Is bu isletmenin penceresinden basladi: oneri listesinde ilk o gelir ve yalniz o secili olur."""
     n = await _node(conn, node_id)
     cur = await conn.execute(
         """UPDATE core.intents SET constraints = constraints || jsonb_build_object('wanted_place', %s::text)
-            WHERE id = %s AND owner_id = %s AND state <> ALL(%s) RETURNING id""", (str(node_id), intent_id, owner_id, list(DONE)))
-    if await cur.fetchone() is None:
+            WHERE id = %s AND owner_id = %s AND state <> ALL(%s) RETURNING coalesce(constraints ->> 'route', kind) AS kind, constraints""", (str(node_id), intent_id, owner_id, list(DONE)))
+    if (r := await cur.fetchone()) is None:
         raise FlowError("iş bulunamadı", 404)
+    if ask is not None and not (r["constraints"] or {}).get("sensitive_flag"):      # pencerede isaretledikleri de ise yazilir
+        from app.places import ask as ask_place
+
+        # Is baska bir isleme donduyse ve o islemde yer ayirtilmiyorsa gun sorusu duser
+        opt = ask_place.options(type_of(n, type_key), n, r["kind"])
+        keep = ask if opt["when"] else ask.model_copy(update={"day": None})
+        await ask_place.save(conn, owner_id, intent_id, node_id, ask_place.clean(keep, opt))
     return {"ok": True, "name": n["name"]}
 
 

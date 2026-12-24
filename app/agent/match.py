@@ -26,6 +26,7 @@ from app.catalog import local_trade
 from app.config import get_settings
 from app.llm.redact import redact
 from app.places import areas as tr_areas
+from app.places import ask as ask_place
 from app.places import guide
 from app.places import search as places
 from app.places.tr import IL, is_mobile, phone_e164
@@ -681,7 +682,8 @@ async def place_detail(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, n
     r = await _intent(conn, owner_id, intent_id)
     cur = await conn.execute(
         """SELECT id, name, city, district, attributes ->> 'phone' AS phone, attributes ->> 'address' AS address,
-                  attributes ->> 'website' AS website, extensions.st_y(geom::extensions.geometry) AS lat,
+                  attributes ->> 'website' AS website, attributes ->> 'category' AS category, attributes -> 'categories' AS cats,
+                  extensions.st_y(geom::extensions.geometry) AS lat,
                   extensions.st_x(geom::extensions.geometry) AS lon
              FROM core.nodes WHERE id = %s AND kind = 'provider' AND source = 'overture'
               AND visibility = 'public' AND status = 'active'""", (node_id,))
@@ -693,16 +695,35 @@ async def place_detail(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, n
     where = ", ".join(dict.fromkeys(x for x in (n["address"], n["district"], n["city"]) if x))
     spot = f"{n['name']}, {where}"
     can_ask = r["phase"] in OPEN_PHASES
+    x = (await guide.info(conn, [node_id])).get(str(node_id)) or {}
+    c = r["constraints"] or {}
+    # Urun, hizmet ve randevu (13.18 g): sayfasi varsa oradan (istemci /v1/listings'ten alir), yoksa turunde sik sunulanlar
+    offer = {"page": x.get("listing_id"), "claim": ("other" if x["claimed"] else "none") if x else None}
+    if not (c.get("sensitive_flag") or r["role_sensitive"]):
+        t = guide.type_of(n, c.get("type"))
+        opt, ask = ask_place.options(t, n, c.get("route") or r["kind"]), ask_place.saved(c, node_id)
+        have = {y["name"] for y in opt["items"]}      # giris sayfasindaki pencerede (baska turle) isaretledigi de gorunur
+        opt = {**opt, "items": opt["items"] + [{"name": y, "goods": False} for y in ask.get("items") or [] if y not in have]}
+        offer |= {"type": t.key if t else None, "options": opt, "ask": ask}
     return {"node_id": str(n["id"]), "name": n["name"], "city": n["city"], "district": n["district"], "address": n["address"],
             "website": web, "phone": e164, "tel": f"tel:{e164}" if e164 else None,
-            "wa_link": "https://wa.me/" + e164[1:] + "?text=" + quote(await _hello(conn, owner_id, r)) if e164 and is_mobile(e164) else None,
+            "wa_link": "https://wa.me/" + e164[1:] + "?text=" + quote(await _hello(conn, owner_id, r, offer.get("ask"))) if e164 and is_mobile(e164) else None,
             "map": "https://www.google.com/maps/search/?api=1&query=" + quote(spot),
-            "rating": ((await guide.info(conn, [node_id])).get(str(node_id)) or {}).get("rating"),
+            "rating": x.get("rating"), **offer,
             "can_ask": can_ask and bool(e164), "asked": str(n["id"]) in await places.asked_places(conn, owner_id, intent_id),
             "source": places.ATTRIBUTION}
 
 
-async def _hello(conn: AsyncConnection, owner_id: UUID, r: dict) -> str:
+async def place_ask(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, node_id: UUID, body: ask_place.AskIn) -> dict:
+    """Bu isletmeden istenen urun, hizmet ve gun (13.18 g): hazir mesaj ve teklif baglantisi bunlarla kurulur."""
+    p = await place_detail(conn, owner_id, intent_id, node_id)
+    if "options" not in p:
+        raise FlowError("Bu işte seçim yapılamaz.", 409)
+    await ask_place.save(conn, owner_id, intent_id, node_id, ask_place.clean(body, p["options"]))
+    return await place_detail(conn, owner_id, intent_id, node_id)
+
+
+async def _hello(conn: AsyncConnection, owner_id: UUID, r: dict, ask: dict | None = None) -> str:
     c = r["constraints"] or {}
     if c.get("sensitive_flag") or r["role_sensitive"]:
         return "Merhaba, bir konuda bilgi almak istiyorum."
@@ -714,6 +735,7 @@ async def _hello(conn: AsyncConnection, owner_id: UUID, r: dict) -> str:
     else:
         lines = [f"Merhaba, {'ilanım' if side_of(kind) == 'supply' else 'talebim'}: {_title(r)}."]
         lines += [f"{f['label']}: {f['value']}" for f in preview(r)["fields"][:6]]
+    lines += ask_place.lines(ask)
     if live := await _listing(conn, owner_id, r):
         lines.append(share_url(live["id"]))
     return "\n".join([*lines, "Uygun olur musunuz?"])[:900]

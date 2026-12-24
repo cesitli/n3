@@ -374,6 +374,8 @@ async def pick_providers(conn: AsyncConnection, owner_id: UUID, role_edge_id: UU
     share = [{"label": a["label"][:80], "value": a["value"][:200]} for a in answers if a.get("shared")]
     text = shared_text(answers, intent["goal_summary"])
 
+    from app.places import ask as ask_place
+
     try:
         picked = []
         if contacts:
@@ -385,8 +387,10 @@ async def pick_providers(conn: AsyncConnection, owner_id: UUID, role_edge_id: UU
         req_id = await run_tool(ctx, "create_quote_request", {"share_fields": share})
         out = []
         for p in picked:
+            want = "; ".join(ask_place.lines(ask_place.saved(cons, p.get("place_id"))))      # yalniz bu isletmeden istenen (13.18 g)
             link = await run_tool(ctx, "generate_magic_link", {
-                "provider_node_id": p["node_id"], "quote_request_id": req_id, "shared_text": text, "route": j.key})
+                "provider_node_id": p["node_id"], "quote_request_id": req_id, "shared_text": text, "route": j.key,
+                **({"want": want} if want else {})})
             if p.get("mobile", True):
                 wa = await run_tool(ctx, "build_wa_link", {"phone_e164": p["phone_e164"], "name": p["name"],
                                                           "link": link, "route": j.key})
