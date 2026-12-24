@@ -23,7 +23,7 @@ davranışı onaylayınca aynı PR'da buraya bir satır ve denemesi eklenir.
 - `ana-oneri-is`: Ana ekranda süren her işin kendi önerileri vardır: iş başına en çok 6 kayıt, en çok 3'ü sponsorlu ve etiketli; görmek için yana kaydırmak gerekmez. (PR 190)
 - `ana-gezinme`: "faturalarım", "işlerim" gibi kısa istekler iş açmaz, ilgili ekrana götürür. (PR 79, 118)
 
-- `aydinlatma-pencere`: Aydınlatma metni sayfanın içinde yer kaplamaz, pencerede açılır; metin kendi içinde kayar, onay kutusu ve düğme hep görünür. Kapatan kişi sayfada kalır, metin okunmadan yazdığı gönderilmez, iş başlatırken yeniden sorulur. (Aydınlatma penceresi)
+- `aydinlatma-pencere`: Aydınlatma metni sayfanın içinde yer kaplamaz, pencerede açılır; metin kendi içinde kayar, onay kutusu ve düğme hep görünür. Kapatan kişi sayfada kalır, metin okunmadan yazdığı gönderilmez, iş başlatırken yeniden sorulur. (PR 192)
 
 ## Giriş sayfaları (il, ilçe, tür)
 
