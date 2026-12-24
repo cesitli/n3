@@ -1,7 +1,7 @@
 """Ana ekran onerileri: suren islere uyan, platformda yayindaki kayitlar (ilan, isletme sayfasi).
 
-Her suren is icin konu benzerligiyle (match.suggestions) birkac kayit secilir; once kullanicidan cevap bekleyen
-isler. Kaydin yayindaki kampanyasi (063) varsa etikette yazilir.
+Her suren is icin konu benzerligiyle (match.suggestions) birkac kayit ve rehberden yakin isletme secilir; once
+kullanicidan cevap bekleyen isler. Kaydin yayindaki kampanyasi (063) varsa etikette yazilir.
 
 Sponsorlu yer (066, app.sponsor; Anayasa 7.4): bir ise konu olarak uyan, bugun suren sponsorlugu olan en cok bir
 kayit listenin basina "sponsored": true ve nedeniyle eklenir. Organik liste ayni kalir (ayni kayit iki kez
@@ -16,72 +16,74 @@ from psycopg import AsyncConnection
 from app import promos, sponsor
 from app.agent import match
 from app.agent.booking import open_attrs
-from app.agent.jobs import CLOSED, job_title
+from app.agent.jobs import _ARCHIVED, CLOSED, _draft_params, job_title
 
-_SKIP_KINDS = ("unknown", "offer_booking")
-
-
-LOCAL_PER_JOB = 3
+MAX_JOBS = 20     # oneri aranan suren is
+MAX_CARDS = 12    # sponsorlu haric
+PER_JOB = 3
 
 
 async def _jobs(conn: AsyncConnection, owner_id: UUID) -> list[dict]:
+    """Oneri aranabilecek suren islerin hepsi; Arsiv'dekiler (uzun suredir dokunulmayan taslak) haric."""
     cur = await conn.execute(
-        """SELECT id, kind, state, goal_summary, constraints, role_edge_id FROM core.intents
-            WHERE owner_id = %s AND state <> ALL(%s) AND ttl_expires_at > now() AND kind <> ALL(%s)
-            ORDER BY (state = 'awaiting_user') DESC, updated_at DESC LIMIT 4""",
-        (owner_id, list(CLOSED), list(_SKIP_KINDS)))
-    return await cur.fetchall()
+        f"""SELECT i.id, i.kind, i.state, i.goal_summary, i.constraints, i.role_edge_id FROM core.intents i
+             WHERE i.owner_id = %(me)s AND i.state <> ALL(%(closed)s) AND i.ttl_expires_at > now() AND NOT {_ARCHIVED}
+             ORDER BY (i.state = 'awaiting_user') DESC, i.updated_at DESC LIMIT 60""",
+        {"me": owner_id, "closed": list(CLOSED), **_draft_params()})
+    return [r for r in await cur.fetchall() if match.searchable(r)][:MAX_JOBS]
 
 
-async def local(conn: AsyncConnection, owner_id: UUID, limit: int = 6) -> list[dict]:
-    """Suren islere uyan yerel isletmeler (acik veri): platformda kayit azken de oneri bos kalmasin. Yeri bilinen
-    isler icin; uye olmadiklari ekranda yazar, siralama koddadir (places.search)."""
-    out: list[dict] = []
-    seen: set[str] = set()
-    for r in await _jobs(conn, owner_id):
-        found = await match._local(conn, owner_id, r) or {}
-        n = 0
-        for x in found.get("items", []):
-            if x["node_id"] in seen or n >= LOCAL_PER_JOB or len(out) >= limit:
-                continue
-            seen.add(x["node_id"])
-            n += 1
-            out.append({"title": x["name"], "label": x["label"], "where": x["district"] or x["city"],
-                        "for": job_title(r["constraints"] or {}, r["goal_summary"]), "for_id": str(r["id"])})
-    return out
+async def _for_job(conn: AsyncConnection, owner_id: UUID, r: dict) -> tuple[list[dict], bool]:
+    """Bir isin adaylari: once yayindaki kayitlar, sonra rehberdeki isletmeler (uye olmadiklari ekranda yazar;
+    siralama places.search'te). Ikinci deger: isletme aramak icin isin yeri eksik mi."""
+    try:
+        async with conn.transaction():
+            found = await match.suggestions(conn, owner_id, r, limit=PER_JOB + 1)   # biri sponsorlu ya da kopya cikabilir
+    except Exception:  # noqa: BLE001  oneri istege bagli; bir isin aramasi digerlerini durdurmaz
+        found = []
+    near = await match._local(conn, owner_id, r) or {}
+    return ([{"listing_id": s["listing_id"], "title": s["title"], "booking": s.get("booking", False),
+              "match": s.get("match", False)} for s in found]
+            + [{"node_id": x["node_id"], "title": x["name"], "label": x["label"], "where": x["district"] or x["city"]}
+               for x in near.get("items", [])]), bool(near.get("needs_place"))
 
 
-async def home(conn: AsyncConnection, owner_id: UUID, limit: int = 6) -> list[dict]:
+async def home(conn: AsyncConnection, owner_id: UUID, limit: int = MAX_CARDS) -> dict:
+    """Butun suren islerin onerileri. Yer sirayla dagitilir: her isten birer kart, sonra ikinciler; tek is listeyi
+    doldurmaz. items: yayindaki kayitlar, local: rehberdeki isletmeler (n: ortak sira), waiting: onerisi cikmayan isler."""
     jobs = await _jobs(conn, owner_id)
-    out: list[dict] = []
-    seen: set[str] = set()
     paid = await _sponsored(conn, jobs)
+    seen: set[str] = set()
     if paid:
-        seen.update((paid["listing_id"], " ".join(paid["title"].lower().split())))
+        seen.update((paid["listing_id"], _name(paid["title"])))
+    queues, waiting = [], []
     for r in jobs:
-        try:
-            async with conn.transaction():
-                found = await match.suggestions(conn, owner_id, r, limit=4 if paid else 3)   # sponsorlu kayit organikte de cikabilir
-        except Exception:  # noqa: BLE001  oneri istege bagli; bir isin aramasi digerlerini durdurmaz
-            found = []
-        title = job_title(r["constraints"] or {}, r["goal_summary"])
-        for s in found:
-            name = " ".join(str(s["title"]).lower().split())
-            if s["listing_id"] in seen or name in seen:   # ayni adli iki kayit (kopya ilan) bir kez
+        rows, needs_place = await _for_job(conn, owner_id, r)
+        head = {"for": job_title(r["constraints"] or {}, r["goal_summary"]), "for_id": str(r["id"])}
+        if rows:
+            queues.append((head, iter(rows)))
+        else:
+            waiting.append({**head, **({"needs_place": True} if needs_place else {})})
+    items, near, n = [], [], 0
+    for _ in range(PER_JOB):
+        for head, rows in queues:
+            # ayni kayit, ayni isletme ya da ayni adli kopya bir kez
+            x = next((x for x in rows if not {x.get("listing_id") or x["node_id"], _name(x["title"])} & seen), None)
+            if x is None or n >= limit:
                 continue
-            seen.update((s["listing_id"], name))
-            live = await promos.live(conn, s["listing_id"])   # yalniz su an gecerli kampanyalar
-            out.append({"listing_id": s["listing_id"], "title": s["title"], "for": title,
-                        "for_id": str(r["id"]), "booking": s.get("booking", False),
-                        "match": s.get("match", False),
-                        **({"promo": promos.describe(live[0])} if live else {})})
-            if len(out) >= limit:
-                return _with(paid, out)
-    return _with(paid, out)
+            seen.update((x.get("listing_id") or x["node_id"], _name(x["title"])))
+            if "listing_id" in x:
+                live = await promos.live(conn, x["listing_id"])   # yalniz su an gecerli kampanyalar
+                items.append({**x, **head, "n": n, **({"promo": promos.describe(live[0])} if live else {})})
+            else:
+                near.append({**{k: v for k, v in x.items() if k != "node_id"}, **head, "n": n})
+            n += 1
+    return {"items": [paid, *items] if paid else items, **({"local": near} if near else {}),
+            **({"waiting": waiting} if waiting else {})}
 
 
-def _with(paid: dict | None, out: list[dict]) -> list[dict]:
-    return [paid, *out] if paid else out
+def _name(title: str) -> str:
+    return " ".join(str(title).lower().split())
 
 
 async def _sponsored(conn: AsyncConnection, jobs: list[dict]) -> dict | None:

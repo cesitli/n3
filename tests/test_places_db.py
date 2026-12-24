@@ -138,7 +138,8 @@ async def test_finds_while_questions_continue(client, places):  # noqa: F811
     ilk = (await cl.post("/v1/chat", json={"message": "Evimi boyatmak istiyorum"})).json()["intent_id"]
     f = (await cl.get(f"/v1/jobs/{ilk}/finds")).json()["finds"]
     assert f["local"]["needs_place"]                                # yer bilinmiyor: sorulur, uydurulmaz
-    assert (await cl.get("/v1/home/suggestions")).json() == {"items": []}
+    assert (await cl.get("/v1/home/suggestions")).json() == {
+        "items": [], "waiting": [{"for": "Evimi boyatmak istiyorum", "for_id": ilk, "needs_place": True}]}
     r = await cl.post(f"/v1/jobs/{ilk}/place", json={"city": "Samsun", "district": "Testköy"})
     assert r.status_code == 200, r.text
     f = (await cl.get(f"/v1/jobs/{ilk}/finds")).json()["finds"]
@@ -156,6 +157,26 @@ async def test_finds_while_questions_continue(client, places):  # noqa: F811
 
     baska = await _guest(client)                                     # baskasinin isi gorunmez
     assert (await baska.get(f"/v1/jobs/{ilk}/finds")).status_code == 404
+
+
+async def test_home_covers_every_job(client, places):  # noqa: F811
+    """Ana ekran onerileri tek ise yigilmaz: her isten once birer kart; onerisi olmayan is de soylenir."""
+    cl = await _guest(client)
+    isler = {}
+    for m in ("Evimi boyatmak istiyorum", "Arabamı tamir ettirmek istiyorum", "Dükkanımı boyatmak istiyorum",
+              "Bisikletimi satmak istiyorum", "Arabamı satmak istiyorum", "Ofisimi boyatmak istiyorum"):
+        iid = (await cl.post("/v1/chat", json={"message": m, "new": True})).json()["intent_id"]
+        await cl.post(f"/v1/jobs/{iid}/place", json={"city": "Samsun", "district": "Testköy"})
+        isler[m] = iid
+    r = (await cl.get("/v1/home/suggestions")).json()
+    kart = sorted([*r["items"], *r["local"]], key=lambda x: x["n"])
+    onerili = {x["for_id"] for x in kart}
+    assert {isler["Evimi boyatmak istiyorum"], isler["Arabamı tamir ettirmek istiyorum"]} <= onerili    # en eski iki is de
+    ilk = [x["for_id"] for x in kart][:len(onerili)]
+    assert len(set(ilk)) == len(ilk)                                 # ikinci kart ancak herkes birer kart alinca
+    assert len({x["title"] for x in kart}) == len(kart) <= 12
+    bekleyen = {x["for_id"] for x in r.get("waiting", [])}
+    assert not bekleyen & onerili and bekleyen | onerili == set(isler.values())
 
 
 def test_business_named_after_the_job_comes_first():

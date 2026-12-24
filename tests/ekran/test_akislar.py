@@ -140,3 +140,26 @@ async def test_onceki_isin_yeri_sorulmadan_kullanilmaz(sayfa):
     await expect(yerel.get_by_role("button", name=re.compile("teklif bağlantısı hazırla"))).to_be_visible()
     with psycopg.connect(isler.ADMIN) as c:
         assert c.execute("SELECT constraints #>> '{place,district}' FROM core.intents WHERE id = %s", (iid,)).fetchone()[0] == "Durağan"
+
+
+async def test_ana_ekran_onerileri_butun_isleri_kapsar(sayfa):
+    """Oneriler tek satirda durur, altindaki denklemi itmez; hepsi acilabilir, onerisi olmayan is adiyla yazar."""
+    no = uuid4().int % 10 ** 7
+    for i in range(5):
+        isler.isletme_ekle("Sinop", "Dikmen", f"Deneme Öneri {no} {i}", f"+90555{(no + i) % 10 ** 7:07d}", "Çarşı Cad. 5")
+    await sayfa.guest()
+    cumle = next(iter(directory.sentences(isler.rehber_turu()).values()))
+    for m in (cumle, "Evimi satmak istiyorum", cumle):
+        iid = (await sayfa.api.post("/v1/chat", json={"message": m, "new": True})).json()["intent_id"]
+        assert (await sayfa.api.post(f"/v1/jobs/{iid}/place", json={"city": "Sinop", "district": "Dikmen"})).status_code == 200
+    p = await sayfa.open("/")
+    kutu = p.locator("#home-sugg")
+    kart = kutu.locator(".hs-card")
+    await expect(kart.nth(3)).to_be_attached()
+    ust = await kart.evaluate_all("l => l.map((x) => Math.round(x.getBoundingClientRect().top))")
+    assert len(set(ust)) == 1, "oneriler tek satirda degil"
+    assert await p.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), "sayfa yana tasiyor"
+    await expect(kutu.get_by_role("link", name="Evimi satmak istiyorum")).to_be_visible()
+    await sayfa.shot("tek-satir")
+    await kutu.get_by_role("button", name="Hepsini göster").click()
+    assert await kart.evaluate_all("l => l.every((x) => x.getBoundingClientRect().right <= innerWidth)"), "acilinca kart disarida kaliyor"

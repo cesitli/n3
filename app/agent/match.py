@@ -574,15 +574,19 @@ async def match_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> 
     }
 
 
+def searchable(r: dict) -> bool:
+    """Bu iste baskasi aranir mi: konusu belli; sayfa kurulumu, plan ya da belge degil."""
+    from app.agent.jobs import undecided
+
+    kind = (r["constraints"] or {}).get("route") or r["kind"]
+    return not (undecided(kind) or actions.is_setup(kind) or actions.is_plan(kind) or actions.is_record(kind))
+
+
 async def finds(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict | None:
     """Is baslar baslamaz gorunen oneriler (sorular surerken de): uyan isletme sayfalari, yayindaki kayitlar ve yerel
     isletmeler. Konusu belli olmayan, sayfa kurulumu, plan ve belge islerinde None."""
-    from app.agent.jobs import undecided
-
     r = await _intent(conn, owner_id, intent_id)
-    kind = (r["constraints"] or {}).get("route") or r["kind"]
-    if r["phase"] not in ("collect", "confirm", *OPEN_PHASES) or undecided(kind) or actions.is_setup(kind) \
-            or actions.is_plan(kind) or actions.is_record(kind):
+    if r["phase"] not in ("collect", "confirm", *OPEN_PHASES) or not searchable(r):
         return None
     return {"side": side_of(r["kind"], ((r["constraints"] or {}).get("matrix") or {}).get("action")),
             "suggestions": await suggestions(conn, owner_id, r),
