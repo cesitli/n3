@@ -101,7 +101,7 @@ def said(text: str) -> tuple[str, catalog.Type] | None:
 def starts(t: catalog.Type, city: str, district: str | None) -> list[dict]:
     """Isi baslatan dugmeler: turun cumleleri (sentences), konum basta. Dugme adi yolun tanimindan."""
     # Virgulsuz tek cumle: cok isli mesaj gibi bolunmez (split.py); ek uyumu gerekmesin diye "bolgesinde"
-    where = f"{city} {district}" if district else city
+    where = city if not district else district if district.startswith(city + " ") else f"{city} {district}"   # "Iğdır Merkez" ili de soyler
     js = catalog.current().journeys
     return [{"journey": k, "label": js[k].start_label or js[k].label, "text": f"{where} bölgesinde {text}"}
             for k, text in sentences(t).items()]
@@ -197,7 +197,7 @@ GUIDE_LIMIT = 12
 async def guide_rows(conn: AsyncConnection, city: str, district: str | None, t: catalog.Type) -> list[dict]:
     """Rehberdeki (acik veri, Overture) uye olmayan isletmeler: ad, tur adi, ilce ve isletmenin kendi yayimladigi
     telefon, adres ve web sitesi (proje sahibi istedi: iletisimsiz liste ise yaramaz, sahte sanilir; v1.26).
-    Puan gosterilmez, sayfa bagi yoktur (sayfa acmadilar). Siralama koddadir, model secmez (places.search)."""
+    Satira dokununca pencere acilir (places/guide.py, v1.31). Puan yalniz burada tamamlanan isten gelir. Siralama koddadir, model secmez (places.search)."""
     from app.places import search
     from app.places.trades import by_key
 
@@ -222,7 +222,8 @@ async def guide_rows(conn: AsyncConnection, city: str, district: str | None, t: 
     for x in items:
         e = extra.get(x["node_id"]) or {}
         web = e.get("website") or None
-        out.append({"name": x["name"], "label": x["label"], "district": x["district"], "phone": e.get("phone"),
+        out.append({"id": x["node_id"], "rating": x.get("rating"), "claimed": bool(x.get("claimed")), "listing_id": x.get("listing_id"),
+                    "name": x["name"], "label": x["label"], "district": x["district"], "phone": e.get("phone"),
                     "address": e.get("address"),
                     "website": web if web and web.startswith(("https://", "http://")) else None})
     return out
@@ -278,10 +279,11 @@ async def page_data(conn: AsyncConnection, city: str, district: str | None, t: c
     from app import equation
 
     res = {x["key"]: x["result"] for x in (await equation.rows(conn))["journeys"]}
+    shown = {str(r["id"]) for r in rows}   # sahibi sayfasini acmis isletme bir kez listelenir: sayfasiyla
     return {"city": city, "district": district, "type": t, "items": items,
             "starts": [{**x, "result": res.get(x["journey"])} for x in starts(t, city, district)],
             "posts": await post_rows(conn, city, district, t.key),
-            "guide": await guide_rows(conn, city, district, t),
+            "guide": [g for g in await guide_rows(conn, city, district, t) if g["listing_id"] not in shown],
             "path": path(city, district, t.key), "nearby": await nearby(conn, city, district, t)}
 
 
@@ -400,11 +402,13 @@ def render(d: dict) -> str:
                 e(x["address"]) if x["address"] else None,
                 f"<a href=\"{e(x['website'])}\" rel=\"nofollow ugc noopener\" target=\"_blank\">web sitesi</a>"
                 if x["website"] else None) if v)
-            out.append(f"<li>{e(x['name'])}" + (f"<br><small>{e(sub)}</small>" if sub else "")
+            star = f" <span class=\"g-star\">★ {x['rating']['avg']:.1f} ({x['rating']['count']})</span>".replace(".", ",", 1) if x.get("rating") else ""
+            out.append(f"<li data-place=\"{e(x['id'])}\"><button type=\"button\" class=\"g-name\">{e(x['name'])}</button>{star}"
+                       + (f"<br><small>{e(sub)}</small>" if sub else "")
                        + (f"<br><small>{reach}</small>" if reach else "") + "</li>")
-        out.append("</ul><p class=\"small\">Bu işletmeler henüz sayfa açmadı; bilgiler açık veriden: "
-                   "Overture Maps Foundation (CDLA Permissive 2.0). İşi başlatınca onlara da sorabilirsin. "
-                   "İşletme senin mi? <button type=\"button\" class=\"linkish\" "
+        out.append("</ul><p class=\"small\">Bir işletmeye dokun: onunla iş başlat ya da işletme seninse üzerine al. "
+                   "Bilgiler açık veriden: Overture Maps Foundation (CDLA Permissive 2.0); puan yalnız burada tamamlanan işten gelir. "
+                   "İşletmen listede yok mu? <button type=\"button\" class=\"linkish\" "
                    "data-start=\"İşletmem için sayfa kurmak istiyorum\">Sayfanı aç</button> ya da "
                    "<a href=\"/iletisim\">kaldırılmasını iste</a>.</p>")
     if fields := [f.label for f in catalog.fields_for(t.key)][:8]:

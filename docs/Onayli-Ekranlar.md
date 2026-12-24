@@ -30,6 +30,9 @@ davranışı onaylayınca aynı PR'da buraya bir satır ve denemesi eklenir.
 - `giris-ilk-ziyaret`: Aramadan ilk kez gelen kişi sayfayı görür; düğmeye dokununca aydınlatma metni sorulur ve iş başlar. (PR 167, 181)
 - `giris-kabuk`: Sayfanın içeriği uygulamanın üstüne taşmaz: ana ekranın içinde, denklemin altında durur; tür denklemde seçili gelir. (PR 175)
 - `giris-isletmeler`: Rehberdeki işletmeler adı, telefonu ve adresiyle listelenir. (PR 175)
+- `giris-isletme-pencere`: Listedeki işletmeye dokununca pencere açılır: rol, işlem ve sonuç görünür; ilk kez gelen de oradan o işletmeyle iş başlatır. (PR 193)
+- `isletme-ustlen`: İşletmenin sahibi aynı pencerede telefonuyla kaydolup işletmeyi üzerine alır, sayfasını kurar, rehber satırını gizleyebilir. (PR 193)
+- `isletme-puan`: Rehberdeki işletmeyle tamamlanan iş puan ve yorum bırakır; puan listede ve pencerede görünür. (PR 193)
 
 ## İşin yürümesi
 

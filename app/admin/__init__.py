@@ -33,7 +33,8 @@ ACTIONS = {"report.remove": "Kaldırıldı", "report.dismiss": "Şikayet yerinde
            "type.archive": "Tür arşivlendi",
            "signal.activate": "Ön süzgeç sinyali açıldı", "signal.archive": "Ön süzgeç sinyali kapatıldı",
            "action.activate": "İşlem açıldı", "action.edit": "İşlem düzenlendi", "badge.accept": "Kurum doğrulaması onaylandı",
-           "badge.reject": "Kurum doğrulaması reddedildi", "badge.revoke": "Kurum rozeti geri alındı", "action.archive": "İşlem kapatıldı", "template.approve": "Şablon sorusu onaylandı", "template.archive": "Şablon sorusu kapatıldı",
+           "badge.reject": "Kurum doğrulaması reddedildi", "badge.revoke": "Kurum rozeti geri alındı", "claim.accept": "İşletme sahibine verildi",
+           "claim.reject": "İşletme başvurusu reddedildi", "claim.revoke": "İşletme hesaptan geri alındı", "action.archive": "İşlem kapatıldı", "template.approve": "Şablon sorusu onaylandı", "template.archive": "Şablon sorusu kapatıldı",
            "template.add": "Şablona soru eklendi", "template.edit": "Şablon sorusu düzenlendi", "seed.activate": "Veri tohumu açıldı", "seed.archive": "Veri tohumu kapatıldı", "admin.grant": "Yönetici eklendi", "admin.revoke": "Yönetici çıkarıldı",
            "admin.update": "Yönetici yetkisi değişti", "admin.lookup": "Yönetici eklemek için kişi arandı",
            "price.propose": "Fiyat önerildi", "price.activate": "Fiyat onaylandı ve açıldı",
@@ -162,6 +163,8 @@ def _err(e: Exception) -> FlowError:
     if isinstance(e, errors.ProgramLimitExceeded):
         return FlowError("Bugün için şikayet sınırına ulaştın.", 429)
     if isinstance(e, errors.UniqueViolation):
+        if "isletme baska hesapta" in msg:
+            return FlowError("Bu işletme başka bir hesapta. Önce o hesaptan geri al.", 409)
         if "baska bir kurumda" in msg:
             return FlowError("Bu kayıt başka bir kurumda doğrulanmış; önce oradaki rozeti incele.", 409)
         if "sablon sorusu" in msg:
@@ -283,6 +286,12 @@ async def overview(conn: AsyncConnection) -> dict:
                 if b["badge"] == "detsis":
                     b["registry_match"] = await _registry_match(conn, b["value"])
         except FlowError as e:   # 042 kurulmamis
+            if e.status != 503:
+                raise
+        try:
+            out["claims"] = [{**x, "id": str(x["id"]), "place_id": str(x["place_id"]), "created_at": x["created_at"].isoformat()}
+                             for x in await _q(conn, "SELECT * FROM core.admin_claims(50)")]
+        except FlowError as e:   # 103 kurulmamis
             if e.status != 503:
                 raise
     if "catalog" in rs:
@@ -409,6 +418,12 @@ async def _action_edit(conn: AsyncConnection, key: str, body: ActionIn) -> None:
 async def badge_decide(conn: AsyncConnection, badge_id: UUID, body: BadgeDecideIn) -> dict:
     """Kurum dogrulamasi: onay (gerekirse kurumu acar), red ya da etkin rozeti geri alma."""
     rows = await _q(conn, "SELECT core.admin_badge_decide(%s, %s, %s) AS st", (badge_id, body.action, body.reason))
+    return {"ok": True, "status": rows[0]["st"]}
+
+
+async def claim_decide(conn: AsyncConnection, claim_id: UUID, body: BadgeDecideIn) -> dict:
+    """Rehberdeki isletme basvurusu (103): listedeki numara arandi, kod soruldu; ver, reddet ya da geri al."""
+    rows = await _q(conn, "SELECT core.admin_claim_decide(%s, %s, %s) AS st", (claim_id, body.action, body.reason))
     return {"ok": True, "status": rows[0]["st"]}
 
 

@@ -1380,9 +1380,9 @@
   /* Telefon doğrulaması (SMS kodu, bir kez). Doğrulanınca şifre belirlenir; true döner, vazgeçilirse false.
    * Numara başka bir hesaba aitse o hesaba geçmek sorulur (şifremi unuttum yolu da budur). */
   let phoneOpen = null;
-  function verifyPhone(title) {
+  function verifyPhone(title, host) {   // host: açık bir pencerenin içindeki adım (rehberdeki işletme); yoksa kendi penceresi
     if (phoneOpen) return phoneOpen;
-    const d = dialog(title || "Telefonunu doğrula", "Numaranı bir kez SMS koduyla doğrularsın, sonra şifreyle girersin. " +
+    const d = host || dialog(title || "Telefonunu doğrula", "Numaranı bir kez SMS koduyla doğrularsın, sonra şifreyle girersin. " +
       "Numaran kimseyle paylaşılmaz; işlerin kalıcı olur ve başka cihazdan da devam edersin.");
     phoneOpen = d.done.then((v) => { phoneOpen = null; return v === "login" ? loginDialog({ stay: true }) : v; });
     const phone = el("input", { type: "tel", maxlength: 24, placeholder: "05xx xxx xx xx", "aria-label": "Cep numaran", autocomplete: "tel" });
@@ -1824,6 +1824,208 @@
     pendingStart = b.dataset.start;
     showNotice();
   });
+  /* ---------- Rehberdeki işletme penceresi (Anayasa 13.18) ----------
+     Klasik firma sayfası değil, denklemin hazır hali: kim, ne ve nerede bellidir; kişi yalnız rolünü seçer. Müşteriyse
+     işlemi seçip bu işletmeyle işi başlatır; işletmenin sahibiyse aynı pencerede kaydolup üzerine alır. İşlemler ve
+     sonuçları sunucudan (sözlükten) gelir. Oturum istemez: ilk kez gelen de görür, metin ilk adımda sorulur. */
+  const KEY_PLACE = "n3_isletme";   // üstlenirken hesap değişti, sayfa yenilendi: pencere kaldığı yerden açılır
+  let wanted = null;                // iş bu işletmenin penceresinden başladı: { id, name, text }
+  async function sendWanted(intentId) {
+    const w = wanted;
+    if (!w) return null;
+    wanted = null;
+    try { await api("POST", `/v1/jobs/${encodeURIComponent(intentId)}/wanted`, { place: w.id }); return w.name; }
+    catch (_) { return null; }     // iş yine başlar; işletme listeden elle seçilir
+  }
+  document.addEventListener("click", (ev) => {
+    const row = ev.target.closest && ev.target.closest("#ssr li[data-place]");
+    if (row && !ev.target.closest("a")) openPlace(row.dataset.place, "customer", row.querySelector(".g-name"));
+  });
+
+  async function openPlace(id, role, back) {
+    if (document.querySelector(".gw")) return;
+    const tur = ($("ssr") || {}).dataset ? $("ssr").dataset.type : "";
+    const path = "/v1/guide/" + encodeURIComponent(id);
+    const fetchPlace = () => api("GET", path + (tur ? "?tur=" + encodeURIComponent(tur) : ""));
+    const d = dialog("İşletme", null, "Kapat");
+    const box = d.body.parentElement, wrap = box.parentElement, title = box.querySelector("h3");
+    wrap.classList.add("gw");
+    box.append(el("button", { type: "button", class: "icon-btn gw-x", "aria-label": "İşletme penceresini kapat", text: "×", onclick: () => d.close(false) }));
+    const keys = (e) => {
+      const all = document.querySelectorAll(".pv-wrap");
+      if (all[all.length - 1] !== wrap) return;      // üstte başka pencere (aydınlatma metni, giriş) açık
+      if (e.key === "Escape") return d.close(false);
+      if (e.key !== "Tab") return;
+      const f = [...box.querySelectorAll("a[href], button, input")].filter((x) => !x.disabled && x.offsetParent);
+      const edge = e.shiftKey ? f[0] : f[f.length - 1], at0 = document.activeElement;
+      if (at0 === edge || at0 === box || !box.contains(at0)) { e.preventDefault(); (e.shiftKey ? f[f.length - 1] : f[0]).focus(); }
+    };
+    document.addEventListener("keydown", keys);
+    d.done.then(() => { document.removeEventListener("keydown", keys); if (back && back.isConnected) back.focus({ preventScroll: true }); });
+    box.tabIndex = -1;
+    box.focus();
+    d.body.append(working("Bilgileri getiriyorum…"));
+    let v;
+    try { v = await fetchPlace(); } catch (e) { d.body.replaceChildren(); return d.err(e.message); }
+    if (!wrap.isConnected) return;
+    const p = v.place, where = [p.district, p.city].filter(Boolean).join(" / ");
+    title.textContent = p.name;
+    box.setAttribute("aria-label", p.name);
+    const row = (k, ...kids) => el("div", { class: "eq-row" }, [el("span", { class: "eq-k", text: k }), el("div", { class: "eq-v" }, kids)]);
+    const pane = el("div", { class: "gw-pane" });
+    const roles = [["customer", "Müşterisiyim"], ["owner", "İşletme benim"]].filter(([k]) => k === "customer" || p.claimable)
+      .map(([k, text]) => el("button", { type: "button", class: "chip eq-c", "data-rol": k, text, onclick: () => setRole(k) }));
+    const rv = p.reviews;
+    d.body.replaceChildren(
+      el("p", { class: "muted small" }, [el("span", { text: [p.label, where].filter(Boolean).join(" · ") }),
+        rv ? el("span", { class: "g-star", text: ` ★ ${String(rv.avg).replace(".", ",")} (${rv.count})` }) : null]),
+      row("Rol", ...roles), pane);
+
+    function setRole(k) {
+      for (const b of roles) { const on = b.dataset.rol === k; b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); }
+      d.clear();
+      (k === "owner" ? ownerPane : customerPane)();
+    }
+
+    function customerPane() {
+      const web = /^https?:\/\//.test(p.website || "") ? p.website : null;
+      const tel = /^tel:\+90\d{7,10}$/.test(p.tel || "") ? p.tel : null;
+      const link = (href, text, out) => (href ? el("a", { class: "btn", href, text, ...(out ? { target: "_blank", rel: "noopener noreferrer nofollow" } : {}) }) : null);
+      const res = el("span", { class: "eq-res" });
+      let act = p.starts[0] || null;
+      const acts = p.starts.map((s) => el("button", { type: "button", class: "chip eq-c", text: s.label, onclick: () => { act = s; paint(); } }));
+      const paint = () => { acts.forEach((b, i) => { const on = p.starts[i] === act; b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); });
+        res.textContent = act.result || "Karar"; };
+      if (act) paint();
+      const go = el("button", { type: "button", class: "btn primary eq-go", text: act ? "Bu işletmeyle başlat" : "Ne istediğini yaz", onclick: () => {
+        wanted = { id: p.id, name: p.name, text: act ? act.text : null };
+        back = null;
+        d.close(true);
+        if (!act) { $("ask-input").focus(); $("ask-input").scrollIntoView({ block: "center" }); return; }
+        if (read(KEY_NOTICE) === NOTICE_VERSION) return startFromPage(act.text);
+        pendingStart = act.text;
+        showNotice();
+      } });
+      pane.replaceChildren(...[
+        acts.length ? row("İşlem", ...acts) : null,
+        act ? row("Sonuç", res) : null,
+        go,
+        el("p", { class: "muted small", text: "Birkaç soruyla işini netleştiririm; bu işletme listede ilk sırada ve seçili gelir. İstersen başkalarına da sorarsın." }),
+        el("div", { class: "actions" }, [link(tel, "Ara"), link(p.map, "Yol tarifi", true), link(web, "Web sitesi", true),
+          p.page ? link("/is/" + encodeURIComponent(p.page), "Sayfasını aç") : null].filter(Boolean)),
+        p.address ? el("p", { class: "small", text: p.address }) : null,
+        reviewsBox(rv) || el("p", { class: "muted small gw-norate", text: "Henüz puanı yok. Puanı ve yorumu yalnız bu işletmeyle burada iş tamamlayan bırakır." }),
+        el("p", { class: "muted small", text: `${p.claim === "none" || p.claim === "asked" ? "Platform üyesi değil; bilgiler" : "İletişim bilgileri"} açık veriden (${p.source.replace(/^Kaynak: | \(açık veri\)$/g, "")}).` }),
+      ].filter(Boolean));
+    }
+
+    /* Sahibi: kayıt (telefon) ve kanıt aynı pencerede. Kanıt, listedeki numaranın sahibi olmaktır; kararı çekirdek verir. */
+    function ownerPane() {
+      const step = el("div", { class: "iform gw-step" });
+      const say1 = (t) => el("p", { class: "small", text: t });
+      const btn = (text, onclick, cls) => { const b = el("button", { type: "button", class: "btn" + (cls ? " " + cls : ""), text, onclick: async () => { b.disabled = true; try { await onclick(); } finally { b.disabled = false; } } }); return b; };
+      const head = (t, op) => pane.replaceChildren(row("İşlem", el("span", { class: "chip eq-c on", text: op || "Üzerime al" })),
+        row("Sonuç", el("span", { class: "eq-res", text: t })), step);
+      const host = () => {      // telefon doğrulaması ayrı pencere açmaz, bu adımın içinde ilerler
+        let done; const p1 = new Promise((r) => { done = r; });
+        d.done.then(() => done(false));
+        return { body: step, msg: d.msg, err: d.err, clear: d.clear, close: done, done: p1 };
+      };
+      async function claim(way) {
+        d.clear();
+        let r;
+        try { r = await api("POST", path + "/claim", { ...(way ? { way } : {}), ...(p.type ? { tur: p.type } : {}) }, true); }
+        catch (e) { d.err(e.message); return; }
+        if (!wrap.isConnected) return;
+        if (r.status === "active") {
+          back = null;
+          d.close(true);
+          loadRail();
+          startedHere(r.job, `${p.name} artık senin hesabında. Bildiklerimi sayfana yazdım; telefonun ve adresin, sen işaretlersen görünür.`);
+        } else if (r.status === "code") codeStep({ ...host(), close: () => {} }, r, true, () => claim("code"), () => ways(r0));
+        else if (r.status === "asked") asked(r.ref);
+        else ways(r);
+      }
+      let r0 = null;
+      function ways(r) {
+        r0 = r;
+        d.clear();
+        step.replaceChildren(...[
+          say1("Numaran listedekiyle aynı değil. İşletmenin senin olduğunu şöyle gösterebilirsin:"),
+          r.sms ? btn(`${r.sms} numarasına kod gönder`, () => claim("sms"), "primary") : null,
+          btn(r.phone ? "O numaraya ulaşamıyorum, ekip baksın" : "Ekip doğrulasın", () => claim("review"), r.sms ? "" : "primary"),
+          el("p", { class: "muted small", text: r.phone ? "Ekip listedeki numarayı arar ve sana vereceğimiz kodu sorar." : "Listede numara yok; ekip adresinden ya da web sitesinden doğrular." }),
+        ].filter(Boolean));
+      }
+      function asked(ref) {
+        head("Başvurun bizde");
+        step.replaceChildren(...[el("p", {}, [el("span", { text: "Başvuru kodun: " }), el("b", { class: "gw-ref", text: ref })]),
+          say1(p.phone ? "Ekip listedeki numarayı arayıp bu kodu soracak. Telefona bakan kişiye kodu söyle." : "Ekip işletmeyi doğrulayınca burada açılır."),
+          p.claim === "asked" && p.phone ? btn("Başka bir yolla doğrula", async () => ways(await api("POST", path + "/claim", {}, true))) : null].filter(Boolean));
+      }
+      async function register() {
+        if (read(KEY_NOTICE) !== NOTICE_VERSION) {
+          if (!await noticeDialog({ title: "Kaydolmadan önce", go: "Devam et", cancel: "Şimdi değil" })) return;
+          noticeRead();
+          v = await fetchPlace().catch(() => v);
+          if (v.verified) return claim();
+        }
+        const drop = () => { try { sessionStorage.removeItem(KEY_PLACE); } catch (_) { /* yok */ } };
+        try { sessionStorage.setItem(KEY_PLACE, JSON.stringify([p.id, location.pathname])); } catch (_) { /* yenilenince elle açılır */ }
+        d.done.then(drop);     // pencereyi kapatan vazgeçti: sayfa yenilenince kendiliğinden açılmaz
+        const lead = say1("Cep numaranla kaydol. Listedeki numarayla aynıysa işletme hemen senin olur.");
+        step.before(lead);
+        const ok = await verifyPhone(null, host());
+        lead.remove();
+        if (!wrap.isConnected) return;
+        drop();
+        if (ok) claim(); else ownerPane();
+      }
+
+      if (p.claim === "mine") {
+        head("İşletme senin hesabında", "Yönet");
+        const seen = () => (p.hidden ? "Rehberde yeniden göster" : "Rehberden gizle");
+        const hide = btn(seen(), async () => {
+          try { p.hidden = (await api("POST", path + "/hidden", { hidden: !p.hidden })).hidden; hide.textContent = seen(); }
+          catch (e) { d.err(e.message); }
+        });
+        step.replaceChildren(btn(p.page ? "Sayfamı yönet" : "Sayfamı kur", () => claim(), "primary"), hide);
+        const prev = afterAct;
+        d.done.then(() => { afterAct = prev; });
+        afterAct = async () => { try { p.inbox = (await fetchPlace()).place.inbox; } catch (_) { return; } if (wrap.isConnected) ownerPane(); };
+        const inbox = ownerReviews(p.inbox);
+        if (inbox) step.append(inbox);
+        return;
+      }
+      if (p.claim === "other") {
+        head("Bu işletmenin sahibi var");
+        step.replaceChildren(el("p", { class: "small" }, [el("span", { text: "Başka bir hesap bu işletmeyi doğrulayarak üzerine aldı. Bir yanlışlık varsa " }), el("a", { href: "/iletisim", text: "bize yaz" }), el("span", { text: "." })]));
+        return;
+      }
+      if (p.claim === "asked") return asked(p.ref);
+      head("İşletme senin hesabında");
+      if (v.verified) {
+        step.replaceChildren(btn("Üzerime al", () => claim(), "primary"),
+          el("p", { class: "muted small", text: "Doğruladığın numara listedekiyle aynıysa hemen senin olur; değilse nasıl göstereceğini sorarım." }));
+      } else if (read(KEY_NOTICE) === NOTICE_VERSION) {
+        register();
+      } else {
+        step.replaceChildren(btn("Kaydol ve üzerime al", register, "primary"));
+      }
+      pane.append(el("p", { class: "muted small", text: "Üzerine alınca bilgilerini düzeltir, sayfanı açar, gelen işleri ve puanları yanıtlarsın. Ücretsizdir. " +
+        "Yalnız listeden çıkmak istersen üzerine alıp gizleyebilir ya da İletişim'den yazabilirsin." }));
+    }
+
+    setRole(role === "owner" && p.claimable || p.claim === "mine" ? "owner" : "customer");
+    if (role === "owner" && v.verified && p.claim === "none") (pane.querySelector(".gw-step .btn") || { click() {} }).click();
+  }
+  /* Hesap değişince sayfa yenilendi: üstlenme kaldığı yerden sürer */
+  function resumePlace() {
+    let s = null;
+    try { s = JSON.parse(sessionStorage.getItem(KEY_PLACE)); sessionStorage.removeItem(KEY_PLACE); } catch (_) { /* yok */ }
+    if (s && s[1] === location.pathname) openPlace(s[0], "owner");
+  }
+
   function takeStarts(r) {
     if (!r || !r.starts) return;
     // örnekler her açılışta karışık gelir; sayfa açıkken yenilenen listede ekran oynamasın diye ilk gelen kalır
@@ -1898,6 +2100,8 @@
     const turns = talk ? Number(box.dataset.turns || 0) : 0;   // ekranda görünen işsiz sohbet mesajları
     box.querySelectorAll(".chips").forEach((x) => x.remove());
     const wait = working("Anlamaya çalışıyorum…");
+    if (wanted && wanted.text !== null && wanted.text !== text) wanted = null;   // kişi başka bir şey yazdı
+    const mineFirst = async (id) => { const n = await sendWanted(id); if (n) box.append(say(`${n} listede ilk sırada ve seçili gelecek.`)); };
     if (talk) box.append(say(text, "me"), wait); else box.replaceChildren(say(text, "me"), wait);
     $("ask-go").disabled = true;
     mood("dusun");
@@ -1915,6 +2119,7 @@
         const id = r.resume.intent_id;
         try { await api("POST", `/v1/jobs/${encodeURIComponent(id)}/restore`, {}); } catch (_) { /* arşivde değilse gerekmez */ }
         wait.remove();
+        await mineFirst(id);
         if (r.resume.edit) try { sessionStorage.setItem(KEY_EDIT, id); } catch (_) { /* form elle açılır */ }
         startedHere(id, r.reply);
         return;
@@ -1928,6 +2133,7 @@
           el("button", { type: "button", class: "chip", text: r.resume.page ? "Sayfama git" : "Oradan devam edelim", onclick: async () => {
             try { await api("POST", `/v1/jobs/${encodeURIComponent(id)}/restore`, {}); } catch (_) { /* arşivde değilse gerekmez */ }
             box.querySelectorAll(".chips").forEach((x) => x.remove());
+            if (!r.resume.page) await mineFirst(id);
             if (r.resume.page) { box.replaceChildren(); go("/is/" + id); } else startedHere(id);
           } }),
           el("button", { type: "button", class: "chip" + (r.resume.page ? "" : " esc"), text: r.resume.page ? "Yeni iş aç" : "Hayır, yeni iş aç", onclick: () => ask({ text, fresh: true }) }),
@@ -1937,6 +2143,7 @@
       if (r.intent_id) {
         wait.remove();
         if (r.notice) box.append(say(r.notice));
+        await mineFirst(r.intent_id);
         if (Flow.embed) pending = r;
         startedHere(r.intent_id, r.reply);
         return;
@@ -3049,6 +3256,23 @@
            el("button", { type: "button", class: "btn", text: "Reddet", onclick: run(row, `/v1/admin/badges/${b.id}`, body("reject")) })]));
       return row;
     }) : [el("p", { class: "muted small", text: "Bekleyen doğrulama yok." })]));
+    if (v.claims) parts.push(section("İşletme başvuruları", v.claims.length ? v.claims.map((c) => {
+      const live = c.status === "active";
+      const why = reason(live ? "Geri alma gerekçesi" : "Gerekçe (örn: numara arandı, kod doğru)");
+      const tel = /^\+90\d{7,10}$/.test(c.phone || "") ? c.phone : null;
+      const row = el("div", { class: "card group" + (live ? "" : " hot") }, [
+        el("span", { class: "rhead" }, [el("b", { text: c.name }), el("span", { class: "tag" + (live ? " shared" : ""), text: live ? "sahibinde" : "onay bekliyor" })]),
+        el("span", { class: "small", text: [c.address, c.district, c.city].filter(Boolean).join(", ") }),
+        live ? el("span", { class: "muted small", text: { phone: "Kanıt: listedeki numara kendi numarası", code: "Kanıt: listedeki numaraya giden kod" }[c.proof] || "Kanıt: ekip doğruladı" })
+          : el("span", { class: "small" }, [el("span", { text: tel ? "Listedeki numarayı ara, kodu sor: " : "Listede numara yok; web sitesi ya da adresinden doğrula. Kod: " }), el("b", { text: c.ref })]),
+        tel && !live ? el("a", { class: "btn", href: "tel:" + tel, text: "Ara: " + tel }) : null, why]);
+      const body = (action) => () => ({ action, reason: why.value.trim() });
+      row.append(el("div", { class: "actions" }, live
+        ? [el("button", { type: "button", class: "chip esc", text: "Hesaptan geri al", onclick: run(row, `/v1/admin/claims/${c.id}`, body("revoke")) })]
+        : [el("button", { type: "button", class: "btn primary", text: "İşletmeyi ver", onclick: run(row, `/v1/admin/claims/${c.id}`, body("accept")) }),
+           el("button", { type: "button", class: "btn", text: "Reddet", onclick: run(row, `/v1/admin/claims/${c.id}`, body("reject")) })]));
+      return row;
+    }) : [el("p", { class: "muted small", text: "Bekleyen başvuru yok." })]));
     if (v.reports) parts.push(section("Şikayetler", v.reports.length ? v.reports.map((r) => {
       const why = reason(r.reason === "appeal" ? "Kararın gerekçesi (sahibe gösterilir)" : "Gerekçe (sahibe gösterilir)");
       const row = el("div", { class: "card group" + (r.reason === "appeal" ? " hot" : "") }, [
@@ -4420,7 +4644,8 @@
       el("h3", { text: p.name }), el("p", { class: "muted small", text: [label, [p.district, p.city].filter(Boolean).join(" / "), r.place && r.place.km ? `yaklaşık ${r.place.km} km` : null].filter(Boolean).join(" · ") }),
       el("div", { class: "actions rv-acts" }, [choose, link(wa, "WhatsApp'tan yaz", "wa", true), link(tel, "Ara"), link(p.map, "Yol tarifi", "", true), link(web, "Web sitesi", "", true)].filter(Boolean)),
       el("ul", { class: "flist rv-info" }, [row("Telefon", String(p.phone || "").replace(/^\+90(\d{3})(\d{3})(\d{2})(\d{2})$/, "0$1 $2 $3 $4")), row("Adres", p.address), row("Web", web ? el("a", { href: web, target: "_blank", rel: "noopener noreferrer nofollow", text: web.replace(/^https?:\/\/(www\.)?|\/$/g, "") }) : null),
-        row("Neden burada", label ? `İşin için ${label} aradım; ${r.place && r.place.km ? "yakınında olmadığı için en yakın illerden" : "işinin yerindekilerden"} biri.` : null)].filter(Boolean)),
+        row("Puan", p.rating ? `★ ${String(p.rating.avg).replace(".", ",")} (${p.rating.count} doğrulanmış yorum)` : null),
+        row("Neden burada", r.place && r.place.wanted ? "Bu işi onun penceresinden başlattın." : label ? `İşin için ${label} aradım; ${r.place && r.place.km ? "yakınında olmadığı için en yakın illerden" : "işinin yerindekilerden"} biri.` : null)].filter(Boolean)),
       p.asked ? el("p", { class: "small", text: "Bu işletme için teklif bağlantısı hazırladın." })
         : !here || !p.can_ask ? el("p", { class: "small muted" }, [el("span", { text: p.can_ask ? "Fiyatını yazacağı bir teklif bağlantısı için " : p.phone ? "İşin bilgileri tamamlanınca fiyatını yazacağı bir teklif bağlantısı da hazırlarım. " : "" }), p.phone && !here ? jobLink("işi aç") : null].filter(Boolean)) : null,
       wa ? el("p", { class: "muted small", text: "WhatsApp mesajı işinin bilgileriyle hazır gelir; istediğin gibi değiştirip sen gönderirsin." }) : null,
@@ -4552,11 +4777,12 @@
     const checks = [];
     picks.clear();
     let pre = 0;
+    const want = items.some((x) => x.wanted && x.reach && !x.asked);   // iş bir işletmenin penceresinden başladı: yalnız o seçili gelir
     for (const x of items) {
       const can = !!x.reach && !x.asked;
       const cb = el("input", { type: "checkbox", "aria-label": x.name });
       cb.disabled = !can;
-      if (can && pre < MAX) { cb.checked = true; pre++; }
+      if (can && pre < MAX && (!want || x.wanted)) { cb.checked = true; pre++; }
       cb.addEventListener("change", () => {
         if (checks.filter((c) => c.cb.checked).length > MAX) { cb.checked = false; box.append(say(`En çok ${MAX} işletme seçebilirsin.`, "err")); }
       });
@@ -4565,7 +4791,7 @@
       const how = x.asked ? "bağlantı hazırlandı" : x.reach === "whatsapp" ? "WhatsApp" : x.reach === "phone" ? "sabit hat" : "telefon yok";
       box.append(el("label", { class: "sugg check local-row" }, [cb, el("span", { class: "lr-text" }, [
         el("b", { text: x.name }),
-        el("span", { class: "muted small", text: [x.label, spot(x), how].filter(Boolean).join(" · ") }),
+        el("span", { class: "muted small", text: [x.wanted ? "senin seçtiğin" : null, x.label, spot(x), how, x.rating ? `★ ${String(x.rating.avg).replace(".", ",")} (${x.rating.count})` : null].filter(Boolean).join(" · ") }),
       ]), lookAt(intentId, x.node_id, x.name)]));
     }
     const go = el("button", { type: "button", class: "btn primary", text: "Bunlara teklif bağlantısı hazırla", onclick: async () => {
@@ -5027,6 +5253,9 @@
           inp.focus();
         } }),
       ]),
+      // Puan sonuçtan doğar: rehberden seçilen işletmeyle tamamlanan iş (13.18)
+      d.review && d.review.can ? reviewButton("match", d.intent_id, `★ ${d.review.name} için puan ver`) : null,
+      d.review && d.review.done ? el("span", { class: "dc-s", text: `${d.review.name} için puanını verdin.` }) : null,
     ]);
   }
 
@@ -5917,9 +6146,13 @@
     if (orv) parts.push(orv);
     const inq = interestsBox(v.inquiries || []);
     if (inq) parts.push(inq);
+    // Rehberden üstlenilen işletme (13.18): gizlediyse buradan geri açar
+    const kayit = v.guide && el("div", { class: "card group" }, [el("span", { class: "small", text: v.guide.hidden ? "Rehberdeki kaydın gizli; arayanlar görmüyor." : "Rehberdeki kaydın bu sayfaya bağlı." }),
+      el("div", { class: "actions" }, [el("button", { type: "button", class: "btn", text: "Rehberdeki kaydım", onclick: (ev) => openPlace(v.guide.id, "owner", ev.target) })])]);
     const form = bookingForm(d, v);
     if (v.published) parts.unshift(draftBar(d, v, form));
     parts.push(form);
+    if (kayit) parts.push(kayit);
     now.replaceChildren(...parts);
     if (v.saved) pagePreview(d, v.setup);
     if (v.published) {
@@ -9081,9 +9314,9 @@
   }
 
   /* Doğrulanmış yorum: yalnız tamamlanmış iş için, bir kez. Kimliğin sayfada görünmez. */
-  function reviewButton(source, id) {
+  function reviewButton(source, id, label) {
     const wrap = el("div", { class: "rv-box" });
-    const open = el("button", { type: "button", class: "chip", text: "★ Puan ver", onclick: () => {
+    const open = el("button", { type: "button", class: "chip", text: label || "★ Puan ver", onclick: () => {
       let rating = 0;
       const stars = el("div", { class: "stars", role: "radiogroup", "aria-label": "Puan" });
       const paint = () => stars.replaceChildren(...[1, 2, 3, 4, 5].map((n) => el("button", { type: "button", class: "star" + (n <= rating ? " on" : ""),
@@ -9117,7 +9350,7 @@
         r.note ? el("span", { text: r.note }) : null,
         r.reply ? el("span", { class: "muted small", text: "İşletmenin yanıtı: " + r.reply }) : null,
       ])),
-      el("p", { class: "muted small", text: "Yalnız onaylanmış randevu ya da teslim edilmiş sipariş sonrası, iş başına bir yorum." }),
+      el("p", { class: "muted small", text: "Yalnız onaylanmış randevu, teslim edilmiş sipariş ya da iki tarafın onayladığı iş sonrası, iş başına bir yorum." }),
     ]);
   }
 
@@ -9140,6 +9373,7 @@
         } });
         row.append(el("div", { class: "row add-svc" }, [t, b]));
       }
+      row.append(reportBox("review", r.id));     // silemez; haksızsa yöneticiye şikayet eder (13.5)
       return row;
     }), el("p", { class: "muted small", text: "Yorumu yalnız işi tamamlanan müşteri bırakır; sen silemezsin, bir kez yanıt yazabilirsin." })]);
   }
@@ -9173,11 +9407,14 @@
       if (!noticeOpen) pendingStart = null;
       return;
     }
+    noticeRead();
+    if (pendingStart) { const t = pendingStart; pendingStart = null; startFromPage(t); }
+  }
+  function noticeRead() {
     document.body.classList.remove("on-notice");
     $("notice").hidden = true;
     landingTo("home");
     route();
-    if (pendingStart) { const t = pendingStart; pendingStart = null; startFromPage(t); }
   }
   $("notice-open").addEventListener("click", askNotice);
   $("ask-form").addEventListener("submit", (e) => { e.preventDefault(); followNow(); ask(); });
@@ -9312,4 +9549,5 @@
 
   consentBar();
   route();
+  resumePlace();
 })();

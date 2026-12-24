@@ -899,17 +899,21 @@ def offer_draft(draft: dict, caps: list[str] | None, items: list[str] | None) ->
 
 async def start(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None, text: str,
                 place: dict | None = None, *, role: dict | None = None, caps: list[str] | None = None,
-                items: list[str] | None = None, hint: str | None = None) -> dict:
-    """Sayfa isini acar. Rol verilmezse 'İşletme' olarak onerilir/eslesir (isletme cumlesinden: tur katalogda
+                items: list[str] | None = None, hint: str | None = None, known: dict | None = None) -> dict:
+    """Sayfa isini acar. known: rehberden ustlenilen isletme (tur, ad, telefon, adres); tur sorulmaz, model cagrilmaz. Rol verilmezse 'İşletme' olarak onerilir/eslesir (isletme cumlesinden: tur katalogda
     yoksa tek model cagrisi). Rol verilirse (panelden "Sayfam") o rolun sayfasi olur; hassas rolde model cagrilmaz."""
     s = get_settings()
     r = role or await resolve_role(conn, owner_id, "İşletme", personal_edge=role_edge_id)
     if role is None:
-        bt = await resolve_type(conn, owner_id, text, hint)
+        bt = known["type"] if known else await resolve_type(conn, owner_id, text, hint)
         if bt == OTHER_TYPE and not says_trade(text):
             caps = items = None   # cumle ne yapildigini soylemiyor: modelin yazdigi hizmetler tahmindir, forma girmez
         await pagelearn.warm(conn, [bt])
         draft = offer_draft(defaults(text, place, bt), caps, items)
+        if known:
+            from app.places.guide import known_draft
+
+            draft = known_draft(draft, known)
     else:
         bt = await role_type(conn, owner_id, role)
         await pagelearn.warm(conn, [bt])
@@ -1137,6 +1141,7 @@ async def owner_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> 
     bt = setup.get("business_type")
     from app.agent.orders import business_orders
     from app.agent.reviews import for_business
+    from app.places import guide
     from app.screens.setup import setup_steps
 
     if not edit:   # taslakta stok draft_stock ile geldi
@@ -1189,6 +1194,7 @@ async def owner_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> 
         "orders": await business_orders(conn, owner_id, UUID(str(live["id"])) if live else None)
         if live or c.get("listing_id") else [],
         "delivery_kinds": [{"kind": k, "label": v} for k, v in DELIVERY_LABELS.items()],
+        "guide": await guide.of_job(conn, intent_id),
         "reviews": await for_business(conn, owner_id, UUID(str(live["id"])) if live else None),
         "area_source": tr_areas.SOURCE if tr_areas.available() else None,
         # yonetim kaldirdiysa gerekce ve itiraz durumu (017)

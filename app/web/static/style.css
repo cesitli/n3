@@ -358,6 +358,24 @@ input[type=range] { width: 100%; accent-color: var(--brand); }
 .ssr .crumb { margin: 0 0 8px; font-size: 13px; }
 .ssr ul.dir { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 12px; }
 .ssr ul.dir a { font-weight: 600; }
+/* Rehberdeki işletme: satır dokunulur, penceresi açılır (chat.js openPlace) */
+.ssr ul.guide { gap: 8px; }
+.ssr ul.guide li { position: relative; padding: 10px 34px 10px 12px; border: 1px solid var(--line); border-radius: 12px; cursor: pointer; }
+.ssr ul.guide li:hover { border-color: var(--line2); background: var(--soft); }
+.ssr ul.guide li::after { content: "›"; position: absolute; right: 14px; top: 8px; font-size: 22px; color: var(--muted); }
+.g-name { background: none; border: 0; padding: 4px 0; min-height: 32px; font: inherit; font-weight: 600; color: var(--ink); text-align: left; cursor: pointer; }
+.g-star { color: #9a6700; font-weight: 600; font-size: 14px; white-space: nowrap; }
+.gw .pv-box { position: relative; max-width: 480px; max-height: calc(100dvh - 32px); overflow-y: auto; overscroll-behavior: contain; }
+.gw .pv-box:focus { outline: none; }
+.gw h3 { padding-right: 40px; }
+.gw-x { position: absolute; top: 10px; right: 10px; font-size: 22px; }
+.gw-pane, .gw-step { display: flex; flex-direction: column; gap: 8px; }
+.gw .eq-res { font-size: 14px; }
+.gw-ref { font-size: 20px; letter-spacing: .12em; }
+@media (max-width: 560px) {
+  .pv-wrap.gw { align-items: flex-end; padding: 0; }
+  .gw .pv-box { max-width: none; max-height: 92dvh; border-radius: 18px 18px 0 0; }
+}
 #eq.eq { display: block; width: 100%; max-width: 640px; margin: 12px auto 0; background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 10px 12px; }
 .eq-row { display: grid; grid-template-columns: 56px 1fr; gap: 8px; align-items: start; padding: 6px 0; }
 .eq-k { font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); padding-top: 9px; }

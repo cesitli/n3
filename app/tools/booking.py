@@ -13,7 +13,7 @@ from psycopg import errors
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.tools.registry import Level, ToolContext, register
+from app.tools.registry import Level, PhoneRequired, ToolContext, register
 
 
 class _In(BaseModel):
@@ -173,7 +173,7 @@ async def cancel_order(ctx: ToolContext, a: OrderIn) -> str:
 # Dogrulanmis yorum araclari (db/migrations/013_reviews.sql)
 # ---------------------------------------------------------------------------
 class ReviewIn(_In):
-    source: Literal["booking", "order"]
+    source: Literal["booking", "order", "match"]
     source_id: UUID
     rating: Annotated[int, Field(ge=1, le=5)]
     note: Annotated[str | None, Field(max_length=200)] = None
@@ -191,11 +191,15 @@ async def _review_call(ctx: ToolContext, sql: str, args: tuple):
         async with ctx.conn.transaction():
             cur = await ctx.conn.execute(sql, args)
             return (await cur.fetchone())["r"]
+    except errors.InsufficientPrivilege as e:
+        if "numarani" in str(e.diag.message_primary):
+            raise PhoneRequired("Puan vermek için telefonunu bir kez doğrula.") from e
+        raise db_error(e) from e
     except errors.Error as e:
         raise db_error(e) from e
 
 
-@register("leave_review", Level.L1, ReviewIn, "dogrulanmis yorum: yalniz tamamlanmis randevu/siparis musterisi, bir kez")
+@register("leave_review", Level.L1, ReviewIn, "dogrulanmis yorum: yalniz tamamlanmis randevu, siparis ya da iki tarafca onaylanmis isin musterisi, bir kez")
 async def leave_review(ctx: ToolContext, a: ReviewIn) -> UUID:
     return await _review_call(ctx, "SELECT core.leave_review(%s, %s, %s, %s) AS r",
                               (a.source, a.source_id, a.rating, a.note))
