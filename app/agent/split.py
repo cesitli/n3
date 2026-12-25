@@ -33,6 +33,7 @@ from app.lexicon import HINTS, LOCAL
 from app.llm.client import BudgetExceeded, call_json
 from app.llm.redact import has_sensitive, redact
 from app.llm.transfer import special_data_allowed, transfer_basis
+from app.places.tr import fold
 
 SPLIT_VERSION = "split/v3"
 MIN_SEGMENTS = 3
@@ -103,6 +104,31 @@ def sensitive_category(seg: str) -> str | None:
     if has_sensitive(seg):
         return "health"
     return next((s.category for s in LOCAL.sensitive if s.rx.search(seg)), None)
+
+
+# Kisi kendi isini sunuyor (birinci sahis): "randevu vermek istiyorum", "sayfa açalım", "hasta kabul ediyoruz",
+# "hastalarım randevu alabilsin". Baskasinin isi ("dişçim randevu vermiyor") bunlara uymaz.
+_WANT = r"(?:mak|mek) (?:ist(?:iyorum|iyoruz|erim|eriz)|icin)"
+_I_DO = r"(?:iyorum|iyoruz|uyorum|uyoruz|[ae]cagim|[ae]cegim|[ae]cagiz|[ae]cegiz|[ae]yim|[ae]lim|ebil(?:eyim|elim|mek))"
+_OFFERS = re.compile(rf"\b(?:randevu\w* (?:\w+ )?ver(?:{_WANT}|{_I_DO})"
+                     rf"|sayfa\w* (?:\w+ )?(?:ac|kur|olustur|hazirla|ekle)(?:{_WANT}|{_I_DO}|y{_I_DO})"
+                     rf"|(?:hasta|danisan|musteri)\w* kabul (?:et{_WANT}|ed{_I_DO})"
+                     r"|(?:hastalarim|danisanlarim|musterilerim)\w* (?:\w+ ){0,3}randevu\w* al(?:sin|abilsin)"
+                     rf"|hizmet\w* (?:ver|sun)(?:{_WANT}|{_I_DO}))")
+
+
+def own_practice(text: str) -> bool:
+    """Saglik isletmesinin sahibi kendi isini mi sunuyor ("Diş kliniğim var, hastalarıma randevu vermek istiyorum")?
+    Meslek adi kisinin saglik bilgisi degildir: riza sorulmaz, sayfa kurulumu acilir. Isletme ve musteri adlari
+    cikinca geriye baska hassas sozcuk kaliyorsa (kendi hastaligi, bir hastanin tedavisi) cumle yine rizaya gider."""
+    if sensitive_category(text) != "health" or not _OFFERS.search(fold(text)):
+        return False
+    return _only_practice(text)
+
+
+def _only_practice(seg: str) -> bool:
+    return any(s.category == "health" and s.practice is not None and sensitive_category(s.rest(seg)) is None
+               for s in LOCAL.sensitive)
 
 
 def when_of(seg: str) -> tuple[str | None, int]:
@@ -291,9 +317,12 @@ async def split_message(conn: AsyncConnection, owner_id: UUID, personal_edge: UU
     parts = _parts(text)
     segs = [p for p, _ in parts]
     pending, plain = [], []
+    own = own_practice(text)
     ctx: dict[int, str] = {}  # cumle no -> o cumledeki rol baglami (meclis/dernek)
     for i, (seg, si) in enumerate(parts):
         cat = sensitive_category(seg)
+        if cat == "health" and own and _only_practice(seg):
+            cat = None   # kendi isletmesinden soz ediyor
         if cat in ("council", "association"):
             ctx[si] = cat
         elif cat is None and si in ctx:

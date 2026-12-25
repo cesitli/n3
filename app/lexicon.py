@@ -80,6 +80,11 @@ class Sensitive:
     category: str
     rx: Words
     role: str | None = None   # model yokken onerilen rol adi
+    practice: re.Pattern | None = None   # bu konuda calisan isletme / meslek adlari ve musterisine verdigi ad
+
+    def rest(self, text: str) -> str:
+        """Isletme, meslek ve musteri adlari (ekleriyle) cikarilinca kalan metin."""
+        return self.practice.sub(" ", lower_tr(text)) if self.practice else text
 
 
 def _component(c, shared: dict, where: str) -> dict:
@@ -125,7 +130,9 @@ def load_local(name: str = "local_cards.json") -> LocalCards:
         if not re.fullmatch(r"[a-z][a-z_]{1,29}", cat):
             raise ValueError(f"{name}: sensitive[{i}] kategori adi gecersiz")
         skip = _words(s["skip"], f"{name}: {cat} skip") if s.get("skip") else ()
-        sens.append(Sensitive(cat, words_rx(_words(s.get("words"), f"{name}: {cat}"), skip), s.get("role") or None))
+        own = [w for k in ("practice", "clients") if s.get(k) for w in _words(s[k], f"{name}: {cat} {k}")]
+        sens.append(Sensitive(cat, words_rx(_words(s.get("words"), f"{name}: {cat}"), skip), s.get("role") or None,
+                              re.compile(r"\b(?:" + _alt(tuple(own)) + r")\w*") if own else None))
     if not sens:
         raise ValueError(f"{name}: hassas konu listesi bos olamaz")
     cards = tuple((words_rx(_words(c.get("words"), f"{name}: cards[{i}]")), _card(c, shared, f"{name}: cards[{i}]"))

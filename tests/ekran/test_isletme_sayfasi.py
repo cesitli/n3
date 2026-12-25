@@ -42,3 +42,14 @@ async def test_musteri_onay_istenmeden_gorur_ve_kalemden_forma_gider(sayfa, site
     await expect(form).to_be_in_viewport()
     await expect(form.locator("[aria-pressed=true], .on, :checked").filter(has_text=kalem).first).to_be_visible()
     await ctx.close()
+
+
+async def test_dis_klinigi_sahibi_cumlesiyle_sayfa_kurar(sayfa):
+    """Klinik sahibinin cumlesi saglik bilgisi sayilmaz: riza karti yerine sayfa kurulumu acilir."""
+    await sayfa.guest()
+    p = await sayfa.open("/")
+    await p.fill("#ask-input", "Diş kliniğim var, hastalarıma randevu vermek istiyorum")
+    await p.keyboard.press("Enter")
+    kurulum = p.locator("iframe").first.content_frame.locator("body")
+    await expect(kurulum).to_contain_text(re.compile("Sayfa"), timeout=15000)
+    await expect(p.get_by_text("özel nitelikli bilgi içeriyor")).to_have_count(0)
