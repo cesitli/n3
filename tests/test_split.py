@@ -32,6 +32,22 @@ def test_sensitive_categories_without_false_positives():
         assert sensitive_category(t) is None, t
 
 
+def test_health_business_owner_is_not_a_patient():
+    """Saglik isletmesinin sahibi kendi isini sunuyorsa cumle saglik bilgisi degildir; hastaninki riza ister."""
+    from app.agent.split import own_practice
+
+    for t in ("Diş kliniğim var, hastalarıma randevu vermek istiyorum", "Diş hekimiyim, hasta kabul ediyorum",
+              "Ağız ve diş polikliniğimiz için sayfa açmak istiyorum", "Psikoloğum, danışanlarıma randevu vereceğim",
+              "DİŞ KLİNİĞİM VAR, HASTALARIM ONLİNE RANDEVU ALABİLSİN", "Özel hastanemiz için sayfa oluşturalım"):
+        assert own_practice(t), t
+    for t in ("Diş kliniğinden randevu almak istiyorum", "Dişçim randevu vermiyor, başka dişçi arıyorum",
+              "Hasta kabul eden diş hekimi arıyorum", "annem dişçiden randevu alsın",
+              "Diş tedavim için sayfa açmak istiyorum", "Kuaförüm, randevu vermek istiyorum",
+              "Diş kliniğim var ama kanser hastalığım için doktor arıyorum, randevu vermek istiyorum",
+              "Derneğimizin sayfasını açalım"):
+        assert not own_practice(t), t
+
+
 def test_local_cards_for_sensitive_topics():
     from app.agent.local_cards import local_draft
     d = local_draft("kızımın dişleri ile ilgili bir durum var")

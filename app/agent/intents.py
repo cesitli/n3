@@ -30,6 +30,7 @@ from app.agent.split import (
     create_intent,
     is_multi,
     multi_reply,
+    own_practice,
     sensitive_category,
     single_pending,
     split_message,
@@ -936,7 +937,9 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
         return ChatResult(intent_id=intent_id if intent_id else None, card=None, reply=chitchat.CRISIS_REPLY)
     text = redact(message.strip())[:1000]
     # Ozel nitelikli veri: rizasiz kaydedilmez; modele yalniz riza + aktarim dayanagiyla gider (Anayasa 8.2)
-    sensitive = sensitive_category(text) is not None  # saglik, siyasi gorev, dernek
+    # Saglik isletmesinin sahibi kendi isini sunuyorsa bu onun saglik bilgisi degildir (split.own_practice)
+    own = own_practice(text)
+    sensitive = not own and sensitive_category(text) is not None  # saglik, siyasi gorev, dernek
 
     # Suren bir talebe ek bilgi mi? (kullanici kart yerine yazmayi secti)
     intent = await _open_intent(conn, intent_id) if intent_id else None
@@ -1001,7 +1004,7 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
             return await _shown(conn, owner_id, text, None, scr, dest)
 
     # Isletme sahibi mi (randevu/siparis/teklif almak isteyen)? Karar modelindir; kural yalniz model yokken yedek.
-    page = booking.asks_page(text)
+    page = own or booking.asks_page(text)
     offer = page or booking.is_offer_booking(text) or actions.is_setup(stored.guess(text))
 
     remembered = await recall(conn, owner_id, role_edge_id)

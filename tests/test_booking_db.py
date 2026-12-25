@@ -180,6 +180,35 @@ async def test_salon_offers_bookable_appointments(client):  # noqa: F811
         assert slug not in (await bot.get("/sitemap.xml")).text
 
 
+async def test_clinic_owner_gets_a_page_and_patients_book(client):  # noqa: F811
+    """Diş kliniğinin sahibi hasta sanilmaz: riza karti cikmaz, sayfa kurulur, yayinlanir, hasta randevu ister.
+    Hastanin kendi cumlesi riza istemeye devam eder."""
+    await _new_guest(client)
+    r = (await client.post("/v1/chat", json={"message": "Dişim ağrıyor, diş kliniğinden randevu almak istiyorum"})).json()
+    assert r["intent_id"] is None and r["multi"]["pending"][0]["category"] == "health"
+
+    await _new_guest(client)
+    r = (await client.post("/v1/chat", json={"message": "Diş kliniğim var, hastalarıma randevu vermek istiyorum"})).json()
+    assert r["multi"] is None and r["intent_id"], r
+    jid = r["intent_id"]
+    d = (await client.get(f"/v1/jobs/{jid}")).json()
+    assert d["route"] == "offer_booking" and d["phase"] == "setup"
+    svc = "Kanal tedavisi"
+    setup = {**SETUP, "business_name": "Deneme Diş Kliniği", "business_type": "diger", "services": [{"name": svc, "minutes": 30}]}
+    r = await client.post(f"/v1/jobs/{jid}/booking", json={"setup": setup, "publish": True, "accept_terms": True})
+    assert r.status_code == 200, r.text
+    lid = r.json()["listing_id"]
+
+    await _new_guest(client)
+    s = (await client.get(f"/v1/listings/{lid}/slots", params={"services": svc})).json()
+    day = next(x["date"] for x in s["days"] if x["free"])
+    s = (await client.get(f"/v1/listings/{lid}/slots", params={"services": svc, "day": day})).json()
+    r = await client.post(f"/v1/listings/{lid}/book", json={
+        "services": [svc], "day": day, "time": next(x["time"] for x in s["slots"] if x["free"]), "name": "Ayşe",
+        "phone": "0532 111 22 33", "note": "", "consent": True})
+    assert r.status_code == 200, r.text
+
+
 async def test_search_consent_controls_indexing(client):  # noqa: F811
     """Arama onayi (13.13): sahibi kapatirsa sayfa acik kalir ama dizine kapanir ve site haritasindan cikar."""
     from app import seo
