@@ -242,7 +242,7 @@ class Alert(_B):
 class Data(_B):
     """Panelin veri bloklari: tarayicidaki hazir ciziciyle gosterilir (tip adi neyi cizecegini soyler)."""
     type: Literal["roles", "guest_save", "account", "profile", "jobs_summary", "my_bookings", "my_orders", "memories", "usage", "privacy", "workspaces", "customers",
-                  "work_week", "leaves", "stock_levels", "orgs", "acting", "results_pending"]
+                  "work_week", "leaves", "stock_levels", "orgs", "acting", "results_pending", "my_waits"]
     data: Any = None
 
 

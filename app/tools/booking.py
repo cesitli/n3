@@ -20,6 +20,12 @@ class _In(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class HoldOpts(_In):
+    party: Annotated[int, Field(ge=1, le=50)] = 1
+    extras: Annotated[list[Annotated[str, Field(min_length=1, max_length=40)]], Field(max_length=5)] = []
+    series: UUID | None = None
+
+
 class HoldIn(_In):
     listing_id: UUID
     services: Annotated[list[Annotated[str, Field(min_length=1, max_length=40)]], Field(min_length=1, max_length=5)]
@@ -28,6 +34,7 @@ class HoldIn(_In):
     intent_id: UUID | None = None
     resource: Annotated[str | None, Field(pattern=r"^[a-z0-9_]{1,40}$")] = None
     moves: UUID | None = None   # saat degisikligi: yerine gecmek istedigi kendi randevusu (104)
+    opts: HoldOpts | None = None   # kisi sayisi, ek hizmetler, tekrar (105)
 
 
 @register("create_hold", Level.L2, HoldIn, "randevu istegi: saati isletme cevaplayana kadar (en cok 24 saat) tutar")
@@ -37,7 +44,11 @@ async def create_hold(ctx: ToolContext, a: HoldIn) -> UUID:
     await require_form(ctx.conn, a.listing_id)
     try:
         async with ctx.conn.transaction():
-            if a.moves is not None:
+            if a.opts is not None:
+                cur = await ctx.conn.execute("SELECT core.request_booking(%s, %s, %s, %s, %s, %s, %s, %s) AS id",
+                                             (a.listing_id, Jsonb(a.services), a.starts_at, Jsonb(a.contact),
+                                              a.intent_id, a.resource, a.moves, Jsonb(a.opts.model_dump(mode="json", exclude_none=True))))
+            elif a.moves is not None:
                 cur = await ctx.conn.execute("SELECT core.request_booking(%s, %s, %s, %s, %s, %s, %s) AS id",
                                              (a.listing_id, Jsonb(a.services), a.starts_at, Jsonb(a.contact),
                                               a.intent_id, a.resource, a.moves))
@@ -128,6 +139,7 @@ class OwnBookingIn(_In):
     starts_at: datetime
     contact: dict
     resource: Annotated[str | None, Field(pattern=r"^[a-z0-9_]{1,40}$")] = None
+    party: Annotated[int, Field(ge=1, le=50)] = 1
 
 
 @register("add_booking", Level.L1, OwnBookingIn, "isletmenin kendi takvimine elle yazdigi randevu (telefonla gelen, toplanti)")
@@ -136,10 +148,59 @@ async def add_booking(ctx: ToolContext, a: OwnBookingIn) -> UUID:
 
     try:
         async with ctx.conn.transaction():
-            cur = await ctx.conn.execute("SELECT core.add_booking(%s, %s, %s, %s, %s) AS id",
-                                         (a.listing_id, Jsonb([s.model_dump(exclude_none=True) for s in a.services]), a.starts_at,
-                                          Jsonb(a.contact), a.resource))
+            args = (a.listing_id, Jsonb([s.model_dump(exclude_none=True) for s in a.services]), a.starts_at, Jsonb(a.contact), a.resource)
+            cur = await ctx.conn.execute("SELECT core.add_booking(%s, %s, %s, %s, %s, %s) AS id", (*args, a.party)) if a.party > 1 \
+                else await ctx.conn.execute("SELECT core.add_booking(%s, %s, %s, %s, %s) AS id", args)
             return (await cur.fetchone())["id"]
+    except errors.Error as e:
+        raise db_error(e) from e
+
+
+class WaitIn(_In):
+    listing_id: UUID
+    services: Annotated[list[Annotated[str, Field(min_length=1, max_length=40)]], Field(min_length=1, max_length=5)]
+    day: date
+    contact: dict
+    resource: Annotated[str | None, Field(pattern=r"^[a-z0-9_]{1,40}$")] = None
+    party: Annotated[int, Field(ge=1, le=50)] = 1
+
+
+class WaitOutIn(_In):
+    wait_id: UUID
+
+
+async def _wait(ctx: ToolContext, sql: str, args: tuple):
+    from app.agent.booking import db_error
+
+    try:
+        async with ctx.conn.transaction():
+            return (await (await ctx.conn.execute(sql, args)).fetchone())["r"]
+    except errors.Error as e:
+        raise db_error(e) from e
+
+
+@register("join_waitlist", Level.L2, WaitIn, "dolu gune bekleme listesi (saat tutmaz; musteri her an cikar)")
+async def join_waitlist(ctx: ToolContext, a: WaitIn) -> UUID:
+    return await _wait(ctx, "SELECT core.join_wait(%s, %s::text[], %s, %s, %s, %s) AS r",
+                       (a.listing_id, a.services, a.day, Jsonb(a.contact), a.resource, a.party))
+
+
+@register("leave_waitlist", Level.L1, WaitOutIn, "bekleme listesinden cikma (musteri ya da isletme)")
+async def leave_waitlist(ctx: ToolContext, a: WaitOutIn) -> bool:
+    return await _wait(ctx, "SELECT core.leave_wait(%s) AS r", (a.wait_id,))
+
+
+class DepositIn(BookingIn):
+    paid: bool
+
+
+@register("mark_deposit", Level.L1, DepositIn, "isletme: kapora hesabima geldi isareti (para platformdan gecmez)")
+async def mark_deposit(ctx: ToolContext, a: DepositIn) -> None:
+    from app.agent.booking import db_error
+
+    try:
+        async with ctx.conn.transaction():
+            await ctx.conn.execute("SELECT core.deposit_paid(%s, %s)", (a.booking_id, a.paid))
     except errors.Error as e:
         raise db_error(e) from e
 

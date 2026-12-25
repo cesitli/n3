@@ -209,6 +209,7 @@ def panel_screen(p: dict) -> dict:
         *loose,
         *([{"type": "my_bookings", "id": "my_bookings", "title": "Randevularım", "data": p["bookings"]}]
           if p.get("bookings") else []),
+        *([{"type": "my_waits", "id": "my_waits", "title": "Beklediğin günler", "data": p["waits"]}] if p.get("waits") else []),   # bekleme listesi (105)
         *([{"type": "my_orders", "id": "my_orders", "title": "Siparişlerim", "data": p["orders"]}]
           if p.get("orders") else []),
         *([{"type": "links", "id": "interests", "title": "Kayıtlarına ilgi", "items": [

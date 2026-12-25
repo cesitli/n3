@@ -2051,7 +2051,7 @@ async def booking_convert(intent_id: UUID, me: Me) -> dict:
 
 @router.get("/v1/listings/{listing_id}/slots")
 async def booking_slots(listing_id: UUID, request: Request, services: str, day: str | None = None,
-                        resource: str | None = None) -> dict:
+                        resource: str | None = None, extras: str = "", party: Annotated[int, Query(ge=1, le=booking.MAX_SEATS)] = 1) -> dict:
     """Musaitlik (oturum gerekmez): secilen hizmet(ler)in suresine gore gunler ve saatler. Kim aldi gorunmez."""
     await ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
     names = [x for x in (n.strip() for n in services.split("|")) if x][:5]
@@ -2061,7 +2061,25 @@ async def booking_slots(listing_id: UUID, request: Request, services: str, day: 
         raise HTTPException(422, "tarih geçersiz") from e
     try:
         async with anon_tx() as conn:
-            return await booking.availability(conn, listing_id, names, d, resource or None)
+            return await booking.availability(conn, listing_id, names, d, resource or None, extras=_names(extras), party=party)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+def _names(v: str) -> list[str]:
+    return [x for x in (n.strip() for n in v.split("|")) if x][:5]
+
+
+@router.get("/v1/listings/{listing_id}/repeat")
+async def booking_repeat(listing_id: UUID, request: Request, services: str, day: date, time: Annotated[str, Query(pattern=r"^\d{2}:\d{2}$")],
+                         every: int, count: int, resource: str | None = None, extras: str = "",
+                         party: Annotated[int, Query(ge=1, le=booking.MAX_SEATS)] = 1) -> dict:
+    """Duzenli randevu: ayni saat sonraki haftalarda bos mu (oturum gerekmez)."""
+    await ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
+    try:
+        async with anon_tx() as conn:
+            return await booking.repeat_view(conn, listing_id, _names(services), day, time, every, count, resource=resource or None,
+                                             extras=_names(extras), party=party)
     except FlowError as e:
         raise _flow_error(e) from e
 
@@ -2069,6 +2087,12 @@ async def booking_slots(listing_id: UUID, request: Request, services: str, day: 
 class AnswerIn(_In):
     q: Annotated[str, Field(min_length=1, max_length=80)]
     a: Annotated[str, Field(max_length=120)]
+
+
+class RepeatIn(_In):
+    """Duzenli randevu: kac gunde bir, toplam kac randevu."""
+    every: Literal[booking.REPEAT_EVERY]  # type: ignore[valid-type]
+    count: Annotated[int, Field(ge=2, le=12)]
 
 
 class BookIn(_In):
@@ -2081,6 +2105,9 @@ class BookIn(_In):
     intent_id: UUID | None = None
     resource: Annotated[str | None, Field(pattern=r"^[a-z0-9_]{1,40}$")] = None   # ekipten secilen; yoksa farketmez
     answers: Annotated[list[AnswerIn], Field(max_length=5)] = []   # isletmenin sorularinin cevaplari (104)
+    party: Annotated[int, Field(ge=1, le=booking.MAX_SEATS)] = 1   # grup hizmetinde kac kisi (105)
+    extras: Annotated[list[Annotated[str, Field(min_length=1, max_length=40)]], Field(max_length=5)] = []
+    repeat: RepeatIn | None = None
     consent: Literal[True]
 
 
@@ -2097,7 +2124,44 @@ async def booking_request(listing_id: UUID, body: BookIn, me: Me) -> dict:
             return await booking.request(conn, me.owner_id, verified=me.verified, listing_id=listing_id,
                                          services=body.services, day=body.day, hhmm=body.time, name=body.name,
                                          phone_e164=phone, note=body.note, intent_id=body.intent_id,
-                                         resource=body.resource, answers=[a.model_dump() for a in body.answers])
+                                         resource=body.resource, answers=[a.model_dump() for a in body.answers],
+                                         party=body.party, extras=body.extras, repeat=body.repeat.model_dump() if body.repeat else None)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+class WaitIn(_In):
+    services: Annotated[list[Annotated[str, Field(min_length=1, max_length=40)]], Field(min_length=1, max_length=5)]
+    day: date
+    name: Annotated[str, Field(min_length=2, max_length=60)]
+    phone: Annotated[str, Field(min_length=7, max_length=24)]
+    resource: Annotated[str | None, Field(pattern=r"^[a-z0-9_]{1,40}$")] = None
+    party: Annotated[int, Field(ge=1, le=booking.MAX_SEATS)] = 1
+    consent: Literal[True]
+
+
+@router.post("/v1/listings/{listing_id}/wait")
+async def booking_wait(listing_id: UUID, body: WaitIn, me: Me) -> dict:
+    """Dolu gune bekleme listesi: ad ve numara yalniz isletmeye gider."""
+    await ratelimit.check("link", str(me.owner_id), get_settings().rate_link_per_min)
+    try:
+        phone = normalize_tr_mobile(body.phone)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await booking.join_wait(conn, me.owner_id, verified=me.verified, listing_id=listing_id, services=body.services, day=body.day,
+                                           name=body.name, phone_e164=phone, resource=body.resource, party=body.party)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.delete("/v1/waits/{wait_id}")
+async def booking_wait_leave(wait_id: UUID, me: Me) -> dict:
+    """Musteri siradan cikar ya da isletme listeden cikarir."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await booking.leave_wait(conn, me.owner_id, wait_id)
     except FlowError as e:
         raise _flow_error(e) from e
 
@@ -2146,20 +2210,38 @@ class DecideIn(_In):
 
 
 @router.post("/v1/bookings/{booking_id}/decide")
-async def booking_decide(booking_id: UUID, body: DecideIn, me: Me) -> dict:
-    """Isletme: randevuyu onayla (L3, kullanicinin acik dokunusu) ya da reddet."""
+async def booking_decide(booking_id: UUID, body: DecideIn, me: Me, series: bool = False) -> dict:
+    """Isletme: randevuyu onayla (L3, kullanicinin acik dokunusu) ya da reddet. series: duzenli randevunun hepsi."""
     try:
         async with owner_tx(me.owner_id) as conn:
+            if series:
+                return await booking.decide_series(conn, me.owner_id, booking_id, accept=body.accept, verified=me.verified)
             return await booking.decide(conn, me.owner_id, booking_id, accept=body.accept, verified=me.verified)
     except FlowError as e:
         raise _flow_error(e) from e
 
 
 @router.post("/v1/bookings/{booking_id}/cancel")
-async def booking_cancel(booking_id: UUID, me: Me) -> dict:
+async def booking_cancel(booking_id: UUID, me: Me, series: bool = False) -> dict:
     try:
         async with owner_tx(me.owner_id) as conn:
+            if series:
+                return await booking.cancel_series(conn, me.owner_id, booking_id)
             return await booking.cancel(conn, me.owner_id, booking_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+class DepositPaidIn(_In):
+    paid: bool
+
+
+@router.post("/v1/bookings/{booking_id}/deposit")
+async def booking_deposit(booking_id: UUID, body: DepositPaidIn, me: Me) -> dict:
+    """Isletme: kapora hesabima geldi (platform odemeyi gormez, isareti parayi alan koyar)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await booking.deposit_paid(conn, me.owner_id, booking_id, body.paid)
     except FlowError as e:
         raise _flow_error(e) from e
 
@@ -2265,6 +2347,7 @@ async def bookings_mine(me: Me) -> dict:
     async with owner_tx(me.owner_id) as conn:
         return {"bookings": await booking.my_bookings(conn, me.owner_id),
                 "requests": await booking.business_bookings(conn, me.owner_id, None),
+                "waits": await booking.waits(conn, me.owner_id),
                 "orders": await orders.my_orders(conn, me.owner_id)}
 
 
