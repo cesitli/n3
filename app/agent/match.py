@@ -99,7 +99,7 @@ async def _intent(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dic
     r = await cur.fetchone()
     if not r or r["state"] in _CLOSED:
         raise FlowError("iş bulunamadı", 404)
-    await fetch_type(conn, (r["constraints"] or {}).get("type"))   # turun kisitlari (106) bellekten okunur
+    await fetch_type(conn, (r["constraints"] or {}).get("type"))   # turun kisitlari (107) bellekten okunur
     return {**r, "photos": await photos.ids(conn, intent_id)}
 
 
@@ -169,7 +169,7 @@ def _blocked(r: dict) -> str | None:
     c = r["constraints"] or {}
     if c.get("sensitive_flag") or r["role_sensitive"]:
         return "Bu iş özel nitelikli bilgi içerdiği için herkese görünür yapılamaz. Rehberinden seçtiğin kişilere sorabilirsin."
-    if no := limits.no_quotes(r):      # bu meslekte teklif ve ilan yok (106)
+    if no := limits.no_quotes(r):      # bu meslekte teklif ve ilan yok (107)
         return no["text"]
     if r["phase"] == "fulfil":
         return "Bu işte biriyle devam ediyorsun; yeniden yayınlamak için önce ondan vazgeç."
@@ -382,6 +382,7 @@ async def _event(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | None, 
         (owner_id, intent_id, kind, Jsonb(payload)))
 
 
+RANKED = 40        # olcutlere gore siralanan aday (find.rank)
 _TOPIC_MIN = 0.5   # konu benzerligi esigi (pg_trgm word_similarity, iki yonun buyugu)
 
 
@@ -396,7 +397,7 @@ async def suggestions(conn: AsyncConnection, owner_id: UUID, r: dict, limit: int
     await conn.execute("SELECT set_config('pg_trgm.word_similarity_threshold', %s, true)", (str(_TOPIC_MIN),))
     cur = await conn.execute(
         """WITH cand AS (
-             SELECT n.id, n.name, n.attributes, n.created_at,
+             SELECT n.id, n.owner_id, n.name, n.attributes, n.created_at,
                     greatest(extensions.word_similarity(%(q)s::text, coalesce(n.attributes ->> 'topic', n.name)),
                              extensions.word_similarity(coalesce(n.attributes ->> 'topic', n.name), %(q)s::text))
                       AS score
@@ -408,11 +409,17 @@ async def suggestions(conn: AsyncConnection, owner_id: UUID, r: dict, limit: int
            SELECT * FROM cand WHERE score >= %(min)s
             ORDER BY (attributes ->> 'side' <> %(side)s) DESC, score DESC, created_at DESC
             LIMIT %(lim)s""",
-        {"q": q, "terms": terms, "min": _TOPIC_MIN, "me": owner_id, "side": mine, "lim": limit},
+        {"q": q, "terms": terms, "min": _TOPIC_MIN, "me": owner_id, "side": mine, "lim": max(limit, RANKED) if mine == "demand" else limit},
     )
     from app.agent.booking import open_attrs
 
     rows = await cur.fetchall()
+    if mine == "demand" and rows:
+        # Arayanin cumlesindeki olcutler (renk, tutar, yer): tutanlar once. Yalniz sira degisir; hicbir kayit elenmez.
+        from app.agent import find
+
+        off = find.rank(rows, _first(r))
+        rows = [x for _, x in sorted(zip(off, rows, strict=True), key=lambda p: ((p[1]["attributes"] or {}).get("side") == mine, p[0]))][:limit]
     cur = await conn.execute(
         """SELECT payload ->> 'listing_id' AS lid FROM core.events
             WHERE owner_id = %s AND kind = 'interest_sent'""", (owner_id,))
@@ -665,7 +672,7 @@ async def sponsored(conn: AsyncConnection, r: dict, limit: int = sponsor.PER_LIS
     """Bu ise konu olarak uyan sponsorlu kayitlar (066): etiketli ve nedenli; yoksa bos, yeri organik onerilere kalir."""
     from app.agent.booking import open_attrs
 
-    if "sponsor" in limits.job_closed(r):      # bu meslege para karsiligi yonlendirme yapilmaz (106)
+    if "sponsor" in limits.job_closed(r):      # bu meslege para karsiligi yonlendirme yapilmaz (107)
         return []
     q = _topic_of(r)
     terms = [w for w in q.split() if len(w) >= 3][:8] + [q]
@@ -700,7 +707,7 @@ async def place_detail(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, n
     web = n["website"] if (n["website"] or "").startswith(("https://", "http://")) else None
     where = ", ".join(dict.fromkeys(x for x in (n["address"], n["district"], n["city"]) if x))
     spot = f"{n['name']}, {where}"
-    closed = "quote" in limits.job_closed(r)      # teklif baglantisi hazirlanmaz (106); kisi kendisi arar ya da yazar
+    closed = "quote" in limits.job_closed(r)      # teklif baglantisi hazirlanmaz (107); kisi kendisi arar ya da yazar
     can_ask = r["phase"] in OPEN_PHASES and not closed
     x = (await guide.info(conn, [node_id])).get(str(node_id)) or {}
     c = r["constraints"] or {}

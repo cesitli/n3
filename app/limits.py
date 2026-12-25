@@ -1,4 +1,4 @@
-"""Meslek kisitlari (106, Anayasa 7.19): kanunun ucret duyurusunu, reklami ve musteri yonlendirmeyi kisitladigi mesleklerde
+"""Meslek kisitlari (107, Anayasa 7.19): kanunun ucret duyurusunu, reklami ve musteri yonlendirmeyi kisitladigi mesleklerde
 kapali yuzeyler.
 
 Hangi turde neyin kapali oldugu katalogdadir (type.closed, ustten miras; app/catalog.py closed_in): kodda meslek adi yoktur,
@@ -95,7 +95,7 @@ def without_prices(attrs: dict) -> dict:
 
 
 async def of_node(conn: AsyncConnection, node_id: UUID | str) -> frozenset[str]:
-    """Yayindaki kaydin ya da rehberdeki isletmenin kapali yuzeyleri. 106 kurulmadiysa bos."""
+    """Yayindaki kaydin ya da rehberdeki isletmenin kapali yuzeyleri. 107 kurulmadiysa bos."""
     try:
         async with conn.transaction():
             r = await (await conn.execute("SELECT core.listing_closed(%s) AS c", (node_id,))).fetchone()

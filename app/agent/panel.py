@@ -284,7 +284,7 @@ async def _reviewable(conn: AsyncConnection, owner_id: UUID, work: dict) -> None
     from app.agent.reviews import mark_reviewable, reviewed
 
     mark_reviewable(work.get("bookings", []), work.get("orders", []), await reviewed(conn, owner_id))
-    for b in work.get("bookings", []):      # puan alinmayan meslek (106)
+    for b in work.get("bookings", []):      # puan alinmayan meslek (107)
         if b["can_review"] and b.get("listing_id"):
             b["can_review"] = "review" not in await limits.of_node(conn, b["listing_id"])
 

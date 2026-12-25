@@ -283,7 +283,7 @@ def _business(x: dict, biz: dict, own: bool) -> Screen:
     if (tel := (biz.get("contact") or {}).get("phone")):
         calls.append({"label": "Ara", "tel": tel})
     # Her kalemin yaninda onu isteyebilecegi ilk islem: randevu, siparis, kiralama; hicbiri yoksa mesaj
-    lic, no_price = biz.get("license"), "price" in (biz.get("closed") or [])      # meslek kisiti (106)
+    lic, no_price = biz.get("license"), "price" in (biz.get("closed") or [])      # meslek kisiti (107)
     offers = [{**o, **({"no_price": True} if no_price else {}), **({"call": c} if (c := next((c for names, c in serves if o.get("name") in names), None)) else {})}
               for o in biz.get("offerings") or []]
     head = [

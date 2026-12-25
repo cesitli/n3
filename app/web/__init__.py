@@ -44,7 +44,7 @@ _ASSET = re.compile(r'((?:src|srcset|href)="/static/[\w.-]+\.(?:js|css|svg|png))
 SITE = "Çeşitli İlanlar"
 DEFAULT_META = {
     "title": SITE,
-    "description": "Ne halletmemi istersin? Bir cümle yaz; usta, alıcı veya satıcıdan teklifleri senin için toplayayım.",
+    "description": seo.SITE_SUMMARY,
 }
 
 
@@ -219,11 +219,11 @@ def home_json_ld() -> str:
 
 @router.get("/", include_in_schema=False)
 async def index() -> HTMLResponse:
-    """Ana sayfa: baslik, aciklama ve duz HTML hali N3 denkleminden (equation.py); elle yazilmis tanitim yok."""
+    """Ana sayfa: baslik ve aciklama sitenin tek tanimi (seo.py), duz HTML hali N3 denkleminden (equation.py)."""
     from app import equation
 
     d = await _equation()
-    meta = {"title": equation.title(), "description": equation.description(d), "url": seo.base() + "/"}
+    meta = {"title": equation.title(), "description": equation.description(), "url": seo.base() + "/"}
     return page("index.html", IN_WINDOW, meta=meta, robots="index, follow",
                 head=home_json_ld(), marks={"<!--home-intro-->": equation.render(d)})
 

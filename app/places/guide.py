@@ -122,7 +122,7 @@ async def view(conn: AsyncConnection, node_id: UUID, type_key: str | None, owner
         "starts": [{**s, "result": res.get(s["journey"]), "when": ask_place.options(t, n, s["journey"])["when"]} for s in directory.starts(t, n["city"], n["district"])]
         if t and n["city"] else [],
         "reviews": await reviews.public(conn, node_id),
-        **({"closed": sorted(shut)} if (shut := catalog.closed_in(t.key if t else None)) else {}),      # meslek kisiti (106)
+        **({"closed": sorted(shut)} if (shut := catalog.closed_in(t.key if t else None)) else {}),      # meslek kisiti (107)
         "claimable": x is not None,      # 103 kurulu degilse sahip tarafi gosterilmez
         "claim": ("mine" if own else "asked" if mine else "other" if x and x["claimed"] else "none"),
         **({"ref": mine["ref"], "hidden": mine["hidden"], "job": str(mine["intent_id"]) if mine["intent_id"] else None} if mine else {}),

@@ -122,7 +122,7 @@ async def pages(conn: AsyncConnection, owner_id: UUID) -> list[dict]:
             ORDER BY created_at LIMIT 10""", (owner_id,))
     out = []
     for r in await cur.fetchall():
-        if "price" in await limits.of_node(conn, r["id"]):      # meslek kisiti (106): fiyat yok, indirim de yok
+        if "price" in await limits.of_node(conn, r["id"]):      # meslek kisiti (107): fiyat yok, indirim de yok
             continue
         its = items_of(r["attributes"] or {})
         if any(i["price_try"] for i in its):

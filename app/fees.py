@@ -26,7 +26,7 @@ from app.cashbook import tl
 from app.payments import settings as pay_settings
 from app.places.tr import tr_lower
 
-CLOSED_NOTE = "Bu meslekten ücret almıyoruz."      # turun kisiti (106)
+CLOSED_NOTE = "Bu meslekten ücret almıyoruz."      # turun kisiti (107)
 FREE_NOTE = "Şu an ücretsiz; bu adımda ödeme alınmaz."
 
 

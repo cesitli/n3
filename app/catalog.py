@@ -28,7 +28,7 @@ kalem adindan ("Slim fit gömlek") turu bulan kokler (talep yonlendirmesindeki w
 Arama motoru tipi (schema_org, 051): isletme sayfasinin yapilandirilmis verisindeki schema.org alt tipi
 ("HairSalon", "Plumber"). Turun kendisinde yoksa ustlerinden gelir, hicbirinde yoksa LocalBusiness (app/seo.py).
 
-Meslek kisitlari (closed, 106; Anayasa 7.19): kanunun ucret duyurusunu ya da reklami yasakladigi mesleklerde hangi
+Meslek kisitlari (closed, 107; Anayasa 7.19): kanunun ucret duyurusunu ya da reklami yasakladigi mesleklerde hangi
 yuzeylerin kapali oldugu turun kaydindadir; ustteki kisit alt turde de gecerlidir (closed_in). `closed_why`: sahibine
 gosterilen neden, `license`: yayindan once istenen sicil numarasi ({label, hint}). Meslek adi kodda gecmez.
 
@@ -42,7 +42,7 @@ import json
 import logging
 import re
 from collections import OrderedDict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import psycopg
@@ -75,7 +75,7 @@ MAX_FIELD_OPTIONS = 24
 #   consent  sahibi yayinlarken acikca isaretlerse acilir (kisinin kendini ya da evini anlatan talepler)
 #   never    hic acilmaz; giris sayfasi da yoktur (saglik, siyasi gorev, dernek gibi ozel nitelikli turler)
 SEARCH_POLICIES = ("default", "consent", "never")
-# Turun kapatabildigi yuzeyler (106): teklif toplamak ve ilan vermek, fiyat yazmak (indirim ve kapora dahil), sponsorlu
+# Turun kapatabildigi yuzeyler (107): teklif toplamak ve ilan vermek, fiyat yazmak (indirim ve kapora dahil), sponsorlu
 # yer ve tanitim, puan ve yorum, platformun bu meslekten ucret almasi. core.type_closed ile ayni liste.
 CLOSABLE = ("quote", "price", "sponsor", "review", "fee")
 SCHEMA_ORG_RE = re.compile(r"^[A-Z][A-Za-z]{2,40}$")   # schema.org tip adi (051; core.catalog_check ile ayni)
@@ -134,7 +134,7 @@ class Type:
     # Ilanin yuzu (097), ustlerden miras (listing_for): face (kaydin duzeni: "product"), name (adin basina gelen alanlar),
     # fields (yalniz ilanda sorulan ek alanlar; isletme sayfasindaki kaleme girmez), nouns (genel ad yerine sorulan urun adlari), options (alicinin sececegi alanlar), condition (durum alani + schema.org)
     listing: dict = field(default_factory=dict, hash=False)
-    closed: frozenset[str] = frozenset()   # bu meslekte kapali yuzeyler (106); miras icin closed_in
+    closed: frozenset[str] = frozenset()   # bu meslekte kapali yuzeyler (107); miras icin closed_in
     closed_why: str | None = None          # neden (sahibine gosterilir)
     license: dict = field(default_factory=dict, hash=False)   # {"label": "Baro sicil numarası", "hint": "..."}; miras icin license_for
 
@@ -167,6 +167,8 @@ class Journey:
     # giris sayfasindan baslatilmaz.
     start: str | None = None
     start_label: str | None = None
+    # Arama basligi ve aciklamasi: {order, verbs, ask, line} (bkz. _search_words). Yoksa dugme adi kullanilir.
+    search: dict = field(default_factory=dict)
 
 
 _JOURNEY_FIELDS = ("label", "confirm_label", "consequence", "pick_title", "pick_purpose", "wa_text",
@@ -353,13 +355,29 @@ def _schema_org(v) -> str | None:
     return v if isinstance(v, str) and SCHEMA_ORG_RE.match(v) else None
 
 
+def _search_words(v) -> dict:
+    """Yolun Google'daki sozleri (seed journey.search): verbs baslikta ("randevu al"), ask aciklamanin sorusu
+    ("{yerde} {tur} {mi} arıyorsun?"), line ne yapilacagi. Bozuk parca yok sayilir."""
+    if not isinstance(v, dict):
+        return {}
+    out: dict = {"verbs": [x[:30] for x in _strs(v.get("verbs"))[:4]]} if isinstance(v.get("verbs"), list) else {}
+    if isinstance(v.get("order"), int):
+        out["order"] = v["order"]
+    if isinstance(v.get("ask"), str) and not re.sub(r"\{(yerde|tur|mi)\}", "", v["ask"]).count("{"):
+        out["ask"] = v["ask"].strip()[:80]
+    if isinstance(v.get("line"), str) and v["line"].strip():
+        out["line"] = v["line"].strip()[:100]
+    return out
+
+
 def _journey(key: str, a: dict) -> Journey:
     missing = [f for f in _JOURNEY_FIELDS if not a.get(f)]
     if missing:
         raise ValueError(f"eksik alan: {missing}")
     start = str(a["start"]).strip()[:80] if a.get("start") and "{tur}" in str(a["start"]) else None
     return Journey(key, *(str(a[f]) for f in _JOURNEY_FIELDS), note=a.get("note") or None,
-                   start=start, start_label=str(a["start_label"]).strip()[:30] if start and a.get("start_label") else None)
+                   start=start, start_label=str(a["start_label"]).strip()[:30] if start and a.get("start_label") else None,
+                   search=_search_words(a.get("search")))
 
 
 def build(rows: dict[str, list[tuple[str, dict]]], source: str, fallback: Catalog | None = None) -> Catalog:
@@ -378,6 +396,9 @@ def build(rows: dict[str, list[tuple[str, dict]]], source: str, fallback: Catalo
     journeys = {j.key: j for j in each("journey", _journey)}
     cats = {k: str(a.get("label")) for k, a in rows.get("place_category", []) if a.get("label")}
     if fallback:
+        # arama sozleri kayitta yoksa tohumdan (eski kurulum: ayrica migration gerekmez, kayittaki deger ezilmez)
+        journeys = {k: replace(j, search=fallback.journeys[k].search)
+                    if not j.search and k in fallback.journeys else j for k, j in journeys.items()}
         journeys = {**fallback.journeys, **journeys}
         cats = {**fallback.cat_labels, **cats}
     return Catalog(types, journeys, cats, source)

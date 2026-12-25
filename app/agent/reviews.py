@@ -81,7 +81,7 @@ async def public(conn: AsyncConnection, listing_id: UUID, limit: int = 10) -> di
             rows = await cur.fetchall()
     except errors.UndefinedFunction:   # 013 kurulmamis
         return None
-    if not rows or "review" in await limits.of_node(conn, listing_id):      # kisit sonradan konduysa eski puan da gorunmez (106)
+    if not rows or "review" in await limits.of_node(conn, listing_id):      # kisit sonradan konduysa eski puan da gorunmez (107)
         return None
     return {"avg": float(rows[0]["avg"]), "count": rows[0]["n"],
             "items": [{"rating": r["rating"], "note": r["note"], "reply": r["reply"],

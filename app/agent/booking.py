@@ -92,7 +92,7 @@ DAY_LONG = ["Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi"
 # Isletme turu ve hazir hizmet listesi katalogdadir (kind='type', capabilities: booking; bkz. app/catalog.py).
 # Kullanici secer, suresini degistirir, listede olmayani ekler. Cumleden tur cikmazsa model turu o anda kurar
 # (app/agent/typebuild.py) ve tur bu isletme icin hemen calisir. Model saglik gibi ozel nitelikli alanlarda tur acmaz
-# (Anayasa 8.2); o meslekler katalogda kisitlariyla hazirdir (106, app/limits.py).
+# (Anayasa 8.2); o meslekler katalogda kisitlariyla hazirdir (107, app/limits.py).
 OTHER_LABEL = "Diğer"
 
 
@@ -640,7 +640,7 @@ class Setup(_M):
     contact: Contact | None = None
     logo: ImageId | None = None       # sayfanin gorselleri (086); kalemlerinki Service.photo
     cover: ImageId | None = None
-    license_no: Annotated[str | None, Field(max_length=60)] = None    # turun istedigi sicil numarasi (106); sayfada gorunur
+    license_no: Annotated[str | None, Field(max_length=60)] = None    # turun istedigi sicil numarasi (107); sayfada gorunur
     # Arama motorlarinda gorunsun mu (Anayasa 13.13): yayinla adiminda ayri satir, isaretli gelir; ozel nitelikli rolde yok sayilir
     search: bool = True
     # Arama basligi ve aciklamasi (13.13): model onerir, sahibi gorur ve onaylar; bossa kuralla kurulur
@@ -785,7 +785,7 @@ class Setup(_M):
                 raise ValueError("ekipten hiç kimse randevulu hizmetleri vermiyor")
 
     def limit(self) -> None:
-        """Turun kisitlari (106, app/limits.py): fiyatin kapali oldugu meslekte fiyat alanlari kayda girmez, metinde de
+        """Turun kisitlari (107, app/limits.py): fiyatin kapali oldugu meslekte fiyat alanlari kayda girmez, metinde de
         yazilamaz; sicil numarasi yalniz isteyen turde durur. Kaydeden ve gosteren her yol buradan gecer."""
         if self.business_type == OTHER_TYPE:
             self.business_type = limits.find_type(self.business_name, [s.name for s in self.services]) or OTHER_TYPE
@@ -2133,7 +2133,7 @@ async def item_kind(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, name
 
 
 def _told_caps(setup: Setup) -> list[str]:
-    """Metin onerisinde anilan yetenekler: teklif toplanmayan meslekte (106) teklif sozu gecmez."""
+    """Metin onerisinde anilan yetenekler: teklif toplanmayan meslekte (107) teklif sozu gecmez."""
     return [c for c in setup.capabilities if c != "quote" or "quote" not in closed_in(setup.business_type)]
 
 

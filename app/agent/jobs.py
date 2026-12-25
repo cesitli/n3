@@ -191,7 +191,7 @@ def plan_steps(phase: str | None, links: int, quotes: int, route: str, *, listed
                interests: int = 0, answered: set[str] | None = None, linked: bool = False,
                free: bool = False, closed: bool = False) -> list[dict]:
     """Vekilin plani. status: done | now | next. Tamamen cekirdek kurali. free: ucretli adimin fiyati acik degil.
-    closed: teklif toplanmayan meslek (106); isin sonraki adimi bir sayfadan randevu istemektir."""
+    closed: teklif toplanmayan meslek (107); isin sonraki adimi bir sayfadan randevu istemektir."""
     if actions.solo(route):
         return steps_plan(route, phase, answered or set(), linked=linked)
     if closed:
@@ -410,7 +410,7 @@ def _summary_row(r: dict) -> dict:
                            linked=bool(cons.get("poll")), free=bool(r.get("step_free")))
         status = status_line(r["phase"], links, quotes, route=key, listed=listed, interests=ints,
                              fee_waiting=bool(r.get("fee_waiting")))
-        if limits.no_quotes(r) and not listed and not links:      # teklif toplanmayan meslek (106)
+        if limits.no_quotes(r) and not listed and not links:      # teklif toplanmayan meslek (107)
             steps = plan_steps(r["phase"], links, quotes, key, closed=True)
             status = CLOSED_STATUS if r["phase"] == "pick_providers" else status
     return {"intent_id": str(r["id"]), "title": job_title(cons, r["goal_summary"]), "phase": r["phase"],

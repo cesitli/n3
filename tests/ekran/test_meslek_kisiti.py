@@ -1,4 +1,4 @@
-"""Meslek kisitlari ekranda (106, docs/Onayli-Ekranlar.md): kisitli meslegin sahibi ve musterisi."""
+"""Meslek kisitlari ekranda (107, docs/Onayli-Ekranlar.md): kisitli meslegin sahibi ve musterisi."""
 import re
 
 from playwright.async_api import expect

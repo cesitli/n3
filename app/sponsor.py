@@ -108,7 +108,7 @@ async def overview(conn: AsyncConnection, owner_id: UUID) -> dict:
               AND NOT attributes ? 'unlisted' AND (attributes ->> 'expires_at')::timestamptz > now()
             ORDER BY created_at DESC LIMIT 20""", (owner_id,))
     rows = await cur.fetchall()
-    shut = {r["id"] for r in rows if "sponsor" in await limits.of_node(conn, r["id"])}      # meslek kisiti (106)
+    shut = {r["id"] for r in rows if "sponsor" in await limits.of_node(conn, r["id"])}      # meslek kisiti (107)
     rows = [r for r in rows if r["id"] not in shut]
     cur = await conn.execute(
         """SELECT listing_id, max(ends_on) AS last FROM core.sponsorships

@@ -1,5 +1,5 @@
 -- =============================================================================
--- 106 — Meslek kısıtları türün tanımından (Anayasa 7.19).
+-- 107 — Meslek kısıtları türün tanımından (Anayasa 7.19).
 --
 -- Kanunun ücret duyurusunu, reklamı ve müşteri yönlendirmeyi kısıtladığı mesleklerde (avukatlık, sağlık) sayfa,
 -- randevu ve listede görünme açıktır; bazı yüzeyler kapalıdır. Hangi türde neyin kapalı olduğu koda yazılmaz:
@@ -18,8 +18,8 @@
 -- Tohum: db/seed/catalog.json'daki hukuk ve sağlık türleri eklenir. Aynı anahtarla modelin kurduğu tür varsa tohumla
 -- birleşir (sayfaları ve kullanım sayısı yerinde kalır). Modelin kurduğu hukuk türleri "Hukuk" üst türüne bağlanır.
 --
--- Çalıştırma (depo kökünden, 103'ten sonra; tekrar çalıştırılabilir):
---   sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/106_type_limits.sql
+-- Çalıştırma (depo kökünden, 106'dan sonra; tekrar çalıştırılabilir):
+--   sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/107_type_limits.sql
 -- =============================================================================
 \set ON_ERROR_STOP on
 \set catalog `cat db/seed/catalog.json`

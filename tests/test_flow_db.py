@@ -837,6 +837,9 @@ async def test_landing_lists_guide_businesses_without_contact(client):
     t = (await client.get("/sinop/boyabat/elektrik")).text
     assert f"Işık Elektrik {n}" in t and "rehberdeki işletmeler" in t and "Overture Maps Foundation" in t
     assert f'href="tel:+90555{int(n, 16) % 10**7:07d}"' in t and "Cumhuriyet Cad. 12" in t
+    desc = t.split('<meta name="description" content="')[1].split('"')[0]   # Google: firma adi var, telefon ve adres yok
+    assert f"Işık Elektrik {n}" in desc and "+90" not in desc and "Cumhuriyet" not in desc
+    assert t.count("tel:+90") == t.count('<span data-nosnippet><a href="tel:+90')
     assert 'href="/iletisim"' in t and "Sayfanı aç" in t
 
 

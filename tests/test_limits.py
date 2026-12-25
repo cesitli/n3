@@ -1,4 +1,4 @@
-"""Meslek kisitlari (106, Anayasa 7.19): kisit turun kaydindan okunur, ustten miras alir; kodda meslek adi yoktur."""
+"""Meslek kisitlari (107, Anayasa 7.19): kisit turun kaydindan okunur, ustten miras alir; kodda meslek adi yoktur."""
 from __future__ import annotations
 
 import re
@@ -87,3 +87,18 @@ def test_directory_keeps_only_the_appointment_sentence():
 
     got = directory.sentences(by_key("avukat"))
     assert got and all(actions.hold(k) for k in got)
+
+
+def test_search_and_titles_do_not_promise_prices():
+    from datetime import datetime
+
+    from app.agent import find
+    from app.agent.booking import KIND
+
+    row = {"id": "x", "owner_id": None, "created_at": datetime.now(), "name": "Örnek Büro", "attributes": {
+        "kind": KIND, "type": "avukat", "place": PLACE, "offerings": [{"name": "Danışma", "price_try": 500, "minutes": 30}],
+        "booking": {"services": [{"name": "Danışma", "price_try": 500, "minutes": 30}]}, "capabilities": ["booking"]}}
+    assert all(r.price is None and not r.price_text for r in find.records(row))
+    for t in catalog.current().trades:
+        if catalog.closed_in(t.key):
+            assert "iyat" not in directory.country_title(t) and "eklif" not in directory.country_title(t), t.key

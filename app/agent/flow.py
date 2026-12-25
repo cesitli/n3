@@ -175,7 +175,7 @@ async def answer_card(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID 
 
         await fetch_type(conn, constraints.get("type"))
         if no := limits.no_quotes({**intent, "constraints": constraints}):
-            # Bu meslekte teklif toplanmaz (106): kisi secimi ve yayin yok, is uyan sayfalari listeler
+            # Bu meslekte teklif toplanmaz (107): kisi secimi ve yayin yok, is uyan sayfalari listeler
             constraints.pop("current_card_id", None)
             await _set_phase(conn, card.intent_id, "pick_providers", constraints, state="awaiting_user")
             return AnswerResult(card=None, reply=f"Özet tamam. {no['text']}")

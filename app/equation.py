@@ -200,18 +200,17 @@ def examples(limit: int = 4, rng: random.Random | None = None) -> list[str]:
 
 
 def title() -> str:
-    """Ana sayfa basligi islemlerden: "Teklif topla, randevu al, sat, kirala – tek yerden"."""
-    acts = [x["start"] for x in journeys() if x["start"]]
-    return (", ".join(acts[:5]) + " – tek yerden") if acts else "Çeşitli İlanlar"
-
-
-def description(d: dict) -> str:
+    """Ana sayfa basligi. Islem adi saymaz; sozluge islem eklenince eksik ya da eski kalmaz."""
     from app import seo
 
-    who = ", ".join(x["label"].lower() for x in d["actors"]) or "kişi ve işletmeler"
-    acts = ", ".join(x["label"].lower() for x in d["journeys"])
-    return seo._cut(f"{who[:1].upper() + who[1:]} aynı ekrandan iş başlatır: {acts}. Ne istediğini seç ya da bir cümle "
-                    "yaz; model önerir, sen seçersin, iş bir sonuçla kapanır.", seo.DESC_MAX)
+    return seo.SITE_TITLE
+
+
+def description() -> str:
+    """Ana sayfa aciklamasi: sitenin tek tanimi (seo.SITE_SUMMARY). Aktorler ve islemler sayfanin icindedir (render)."""
+    from app import seo
+
+    return seo.SITE_SUMMARY
 
 
 def render(d: dict) -> str:

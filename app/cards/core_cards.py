@@ -77,7 +77,7 @@ def confirm_card(intent_id: UUID, role_scope: str, summary: list[dict], ttl: tim
                  journey: Journey | None = None, *, solo: bool = False, closed: bool = False) -> CardEnvelope:
     """summary: [{"label":..., "value":..., "shared": bool}]. Metinler cekirdekten (Anayasa 5.3).
     solo: karsi tarafi olmayan is (belge, 061): hicbir bilgi kimseye gitmez, "paylasilir" isareti yok.
-    closed: teklif toplanmayan meslek (106): is, sayfalari listeler; hicbir bilgi kimseye gitmez."""
+    closed: teklif toplanmayan meslek (107): is, sayfalari listeler; hicbir bilgi kimseye gitmez."""
     j = journey or journey_for(None)
     if solo or closed:
         summary = [{**x, "shared": False} for x in summary]

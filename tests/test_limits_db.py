@@ -1,4 +1,4 @@
-"""Meslek kisitlari uctan uca (106): sayfa acilir, randevu alinir, listede cikar; teklif, fiyat, sponsorlu yer, kampanya,
+"""Meslek kisitlari uctan uca (107): sayfa acilir, randevu alinir, listede cikar; teklif, fiyat, sponsorlu yer, kampanya,
 puan ve ucret kapalidir. Calistirma: test_flow_db.py ile ayni (N3_TEST_ADMIN_URL)."""
 import psycopg
 import pytest
