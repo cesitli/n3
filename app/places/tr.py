@@ -31,6 +31,35 @@ def tr_title(s: str | None) -> str:
     return " ".join(out)
 
 
+_HARD = "fstkçşhp"   # sert unsuz: -ta/-te
+
+
+def _last_vowel(s: str) -> str:
+    return next((c for c in reversed(tr_lower(s)) if c in "aıoueiöüâîû"), "e")
+
+
+def locative(name: str) -> str:
+    """Ozel adin bulunma hali: "Samsun'da", "Gaziantep'te", "İzmir'de"."""
+    last = tr_lower(name.strip())[-1:]
+    return f"{name}'{'t' if last in _HARD else 'd'}{'a' if _last_vowel(name) in 'aıouâû' else 'e'}"
+
+
+def question(word: str) -> str:
+    """Soru eki: "kuaför" -> "mü", "temizlik firması" -> "mı"."""
+    return {"a": "mı", "ı": "mı", "â": "mı", "o": "mu", "u": "mu", "û": "mu", "ö": "mü", "ü": "mü"}.get(_last_vowel(word), "mi")
+
+
+def capital(s: str) -> str:
+    """Listede tek basina duran ad: yalniz ilk harf buyuk ("ilaçlama" -> "İlaçlama", "boyacı" -> "Boyacı")."""
+    return {"i": "İ", "ı": "I"}.get(s[:1], s[:1].upper()) + s[1:]
+
+
+def heading(s: str) -> str:
+    """Baslik yazimi: her sozcugun ilk harfi buyuk, gerisi yazildigi gibi ("camcı / PVC" -> "Camcı / PVC")."""
+    return " ".join(w if w in ("ve", "ya", "da", "ile") else capital(w)
+                    for w in s.split())
+
+
 IL = {
     1: "Adana", 2: "Adıyaman", 3: "Afyonkarahisar", 4: "Ağrı", 5: "Amasya", 6: "Ankara", 7: "Antalya",
     8: "Artvin", 9: "Aydın", 10: "Balıkesir", 11: "Bilecik", 12: "Bingöl", 13: "Bitlis", 14: "Bolu",

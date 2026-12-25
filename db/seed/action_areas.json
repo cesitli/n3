@@ -1,0 +1,13 @@
+{
+  "_note": "Kendiliginden acilmayan islem alanlari (108, Anayasa 6.7): modelin kurdugu islem bu alanlardan birine giriyorsa kaydedilir ama yurumez ve kimseye acilmaz; hukuki gorusten sonra yonetim listesinden tek tek ya da buradan satir silinerek acilir. hint: modele giden tek satirlik tanim. words: islemin adinda ya da taniminda gecen kokler (sade harf). reply: kullaniciya soylenen.",
+  "areas": [
+    {"key": "ise_alim", "label": "İşe alım",
+     "hint": "birini calisan olarak ise almak, personel ya da eleman aramak, is aramak, ise yerlestirmek",
+     "words": ["ise alim", "ise alma", "personel ara", "personel bul", "eleman ara", "eleman bul", "calisan ara", "calisan bul", "is arama", "is bulma", "is basvuru", "ise yerles", "istihdam"],
+     "reply": "İşe alım işlemlerini şimdilik açamıyorum; hukuki inceleme sürüyor. Başka bir iş için aşağıdan seçebilirsin."},
+    {"key": "bagis", "label": "Bağış toplama",
+     "hint": "baskalarindan bagis, yardim parasi ya da esya toplamak, yardim kampanyasi acmak",
+     "words": ["bagis topla", "bagis iste", "bagis kampanya", "yardim topla", "yardim kampanya", "zekat topla"],
+     "reply": "Bağış ve yardım toplama işlemlerini şimdilik açamıyorum; izin gerektiren bir alan ve hukuki inceleme sürüyor. Başka bir iş için aşağıdan seçebilirsin."}
+  ]
+}

@@ -7,6 +7,7 @@ from urllib.parse import unquote
 import httpx
 import psycopg
 
+from app import actions
 from tests.test_flow_db import (  # noqa: F401  (fikstur ve atlama kurali)
     ADMIN,
     _guest,
@@ -102,7 +103,11 @@ async def test_pick_quote_starts_match_and_both_sides_close_it(client):
         assert r.status_code == 200, r.text and "iş kapandı" in r.json()["message"]
         assert (await esnaf.get(f"/q/{mtoken}")).json()["match"]["closed"] is True
 
-    assert (await cl.get(f"/v1/jobs/{intent_id}")).status_code == 404
+    # sonuclanan is salt okunur acilir: sonuc, denklem; kart ve plan yok
+    d = (await cl.get(f"/v1/jobs/{intent_id}")).json()
+    assert d["closed"] is True and d["card"] is None and d["plan"] == []
+    assert d["result"]["outcome"] == "quote_selected" and d["result"]["matched"] is True
+    assert d["equation"]["result"] == d["result"]["label"] == actions.get("get_service").result
     with psycopg.connect(ADMIN) as c:
         state, result = c.execute("SELECT state, result FROM core.intents WHERE id = %s", (intent_id,)).fetchone()
         assert state == "closed" and result["outcome"] == "quote_selected" and result["declared_by"] == "both"
@@ -149,6 +154,16 @@ async def test_outcome_card_and_close_write_result(client):
     b = r.json()["intent_id"]
     assert a and b and a != b
 
+    # denklem: islem ve sonuc adlari sozluklerden gelir; misafir giris/kayit dugmelerini gorur
+    eq = (await cl.get(f"/v1/jobs/{a}")).json()["equation"]
+    assert eq["action"] == "Hizmet almak" and "Vazgeçtim" in eq["outcomes"] and "Platform dışında hallettim" in eq["outcomes"]
+    r = (await cl.get("/v1/jobs")).json()
+    assert r["viewer"] == {"verified": False} and r["done"] == []
+    # "Ne yapalim?" fiilleri islem sozlugunden (yalniz sohbetten acilan talep yollari), ornekler veriden
+    verbs = [x["label"] for x in r["starts"]["actions"]]
+    assert "Hizmet almak" in verbs and "Plan yapmak" in verbs and "İşletme sayfası kurmak" not in verbs
+    assert r["starts"]["examples"]
+
     r = await cl.get(f"/v1/jobs/{a}/outcome")
     assert r.status_code == 200, r.text
     card = r.json()["card"]
@@ -170,6 +185,21 @@ async def test_outcome_card_and_close_write_result(client):
     assert r.status_code == 200, r.text
     assert (await cl.post(f"/v1/jobs/{b}/close", json={})).status_code == 404
 
+    # sol kenardaki "Sonuçlandı": kapanan isler sonucun sozlukteki adiyla, en yenisi ustte
+    r = (await cl.get("/v1/jobs")).json()
+    assert [(d["intent_id"], d["label"]) for d in r["done"]] == [(b, "Vazgeçtim"), (a, "Platform dışında hallettim")]
+    assert {j["intent_id"] for j in r["jobs"]}.isdisjoint({a, b})
+    assert "done" not in (await cl.get("/v1/jobs?archived=true")).json()
+
+    # sonuclanan is salt okunur acilir; sohbeti silinen is bulunmaz
+    d = (await cl.get(f"/v1/jobs/{a}")).json()
+    assert d["closed"] is True and d["result"]["label"] == "Platform dışında hallettim"
+    assert d["equation"]["action"] == "Hizmet almak" and d["equation"]["result"] == "Platform dışında hallettim"
+    r = await cl.post(f"/v1/jobs/{b}/erase", json={})
+    assert r.status_code == 200, r.text
+    assert (await cl.get(f"/v1/jobs/{b}")).status_code == 404
+    assert [d["intent_id"] for d in (await cl.get("/v1/jobs")).json()["done"]] == [a]
+
     with psycopg.connect(ADMIN) as c:
         rows = dict(c.execute("SELECT id::text, state || ':' || (result ->> 'outcome') FROM core.intents WHERE id IN (%s, %s)",
                               (a, b)).fetchall())
@@ -177,3 +207,20 @@ async def test_outcome_card_and_close_write_result(client):
         kinds = [k for (k,) in c.execute("SELECT payload ->> 'outcome' FROM core.events WHERE kind = 'intent_closed' "
                                          "AND intent_id IN (%s, %s) ORDER BY created_at", (a, b)).fetchall()]
         assert kinds == ["agreed_offline", "gave_up"]
+
+
+async def test_success_carries_the_name_of_the_action(client):  # noqa: F811
+    cl = await _guest(client)
+    # basarili kapanis islemin kendi adini tasir (109): kartta ve kayitta "Satıldı", baska islemin genel cumlesi degil
+    own = actions.get("sell_asset").result
+    r = await cl.post("/v1/chat", json={"message": "Kanepemi satmak istiyorum"})
+    s = r.json()["intent_id"]
+    outs = (await cl.get(f"/v1/jobs/{s}")).json()["equation"]["outcomes"]
+    assert outs[0] == own and len(outs) == len(set(outs))
+    card = (await cl.get(f"/v1/jobs/{s}/outcome")).json()["card"]
+    opts = {o["id"]: o["label"] for o in next(c for c in card["components"] if c["id"] == "outcome")["options"]}
+    assert opts["agreed_platform"] == own and opts["agreed_offline"] == "Platform dışında hallettim"
+    r = await cl.post("/v1/cards/answer", json={"card_id": card["card_id"], "answers": {"outcome": {"value": "agreed_platform"}}})
+    assert r.status_code == 200 and r.json()["result"]["label"] == own, r.text
+    d = (await cl.get(f"/v1/jobs/{s}")).json()
+    assert d["result"] == {**d["result"], "outcome": "agreed_platform", "label": own} and d["equation"]["result"] == own

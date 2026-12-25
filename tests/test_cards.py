@@ -6,7 +6,7 @@ from uuid import uuid4
 import pytest
 
 from app.cards.schema import CardAnswer, Provenance
-from app.cards.validate import (AnswerInvalid, CardInvalid, build_envelope, fallback_draft,
+from app.cards.validate import (AnswerInvalid, CardInvalid, build_envelope,
                                 parse_model_draft, validate_answers)
 
 GOOD = {
@@ -54,7 +54,15 @@ def test_two_text_fields_rejected():
 
 
 def test_required_text_rejected():
-    _bad(lambda d: d["components"][3].update(required=True))
+    from pydantic import ValidationError
+
+    from app.cards.schema import ModelCardDraft
+
+    d = copy.deepcopy(GOOD)
+    d["components"][3].update(required=True)
+    with pytest.raises(ValidationError):
+        ModelCardDraft.model_validate(d)          # sozlesme: serbest metin zorunlu olamaz
+    assert parse_model_draft(d).components[3].required is False   # modelin karti duzeltilir, yedege dusmez
 
 
 def test_too_many_questions_rejected():
@@ -79,10 +87,6 @@ def test_prefill_must_reference_component():
 
 def test_too_many_options_rejected():
     _bad(lambda d: d["components"][1].update(options=[{"id": f"o{i}", "label": str(i)} for i in range(9)]))
-
-
-def test_fallback_card_is_valid():
-    assert fallback_draft().components[0].type == "single_select"
 
 
 def _env():
@@ -113,16 +117,6 @@ def test_answer_for_other_card_rejected():
     card = _env()
     with pytest.raises(AnswerInvalid):
         validate_answers(card, CardAnswer.model_validate({"card_id": str(uuid4()), "answers": {}}))
-
-
-def test_fallback_preselects_category_from_message():
-    from app.cards.validate import guess_category
-    assert guess_category("Evimi boyatmak istiyorum") == "get_service"
-    assert guess_category("Arabamı satmak istiyorum") == "sell"
-    assert guess_category("Abime hediye almak istiyorum") == "buy"
-    assert guess_category("Merhaba") is None
-    assert fallback_draft("Evimi boyatmak istiyorum").prefill == {"category": "get_service"}
-    assert fallback_draft().prefill == {}
 
 
 def test_page_assets_are_versioned():

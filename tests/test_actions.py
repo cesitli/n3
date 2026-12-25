@@ -47,9 +47,25 @@ def test_seed_keeps_todays_behaviour():
     assert {k: actions.counterpart(k) for k in journeys.routes()} == {
         "get_service": "ustalardan", "sell_asset": "alıcılardan", "create_listing": "alıcılardan",
         "buy": "satıcılardan", "rent": "kişilerden", "booking": "işletmelerden", "plan_event": "katılanlarla"}
-    assert journeys.kinds() == set(journeys.routes()) | {"smalltalk", "unclear", "offer_booking", "manage"}
+    assert journeys.kinds() == set(journeys.routes()) | {"smalltalk", "answer", "unclear", "offer_booking", "manage", "new_action"}
     assert side_of("sell_asset") == "supply" and side_of("buy") == "demand" and side_of("offer_booking") == "demand"
-    assert prompts.converse_version() == "converse/v22"
+    assert prompts.converse_version() == "converse/v34"
+
+
+def test_side_of_the_job_comes_from_the_dictionary():
+    """Isin tarafini (satan mi arayan mi) koddaki sozcukler degil islem kaydi belirler; yeni islem kendi sozcugunu getirir."""
+    assert side_of("get_service", "satmak") == "supply" and side_of("rent", "kiraya vermek") == "supply"
+    assert side_of("rent", "kiralamak") == "demand" and side_of("buy", "almak") == "demand"
+    assert side_of("buy", "satın almak") == "demand"          # "sat" gecse de alan taraf
+    assert side_of("get_service", "takas etmek") == "demand"
+    rows = [(k, {"label": x.label, "side": x.side, "entry": list(x.entry), "flow": x.flow, "side_words": list(x.side_words)})
+            for k, x in actions.current().items.items()]
+    rows.append(("swap", {"label": "Takas", "side": "supply", "entry": ["chat"], "flow": "listing", "side_words": ["takas"]}))
+    actions.set_current(actions.build(rows, "db"))
+    try:
+        assert side_of("get_service", "takas etmek") == "supply"
+    finally:
+        actions.set_current(None)
 
 
 def test_seed_matches_other_dictionaries():
@@ -73,13 +89,16 @@ def test_new_action_is_data_only():
     assert ModelOut.model_validate({"reply": "Tamam", "kind": "cilingir", "goal_summary": "Kapıda kaldım"}).kind == "cilingir"
     system = prompts.converse_system()
     assert "- cilingir: kapida kaldim, kilit acma, anahtar." in system and "<ISLEMLER>" not in system
-    assert "| cilingir |" in system and prompts.converse_version().startswith("converse/v22+")
+    assert "| cilingir |" in system and prompts.converse_version().startswith("converse/v34+")
     assert journeys.journey_for("cilingir").key == "get_service"          # metni yok: akisinin metni
     assert journeys.kind_label("cilingir") == "Çilingir çağırmak"
     assert journeys.is_local("cilingir") and not actions.is_typed("cilingir")
     steps = jobs.plan_steps("pick_providers", 0, 0, "cilingir")
     assert "çilingirlerden teklif iste" in steps[3]["label"]
     assert actions.outcomes_for("cilingir") == {"agreed_offline", "gave_up"}
+    # ana ekrandaki "Ne yapalim?" fiillerine de kendiliginden girer (sozluk sirasiyla); sayfadan acilan girmez
+    starts = [x["key"] for x in actions.starts()]
+    assert starts[:2] == ["get_service", "cilingir"] and "order" not in starts and "offer_booking" not in starts
 
 
 def test_archived_action_leaves_routes_and_prompt():

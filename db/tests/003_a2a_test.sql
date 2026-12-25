@@ -257,50 +257,15 @@ BEGIN
   RAISE NOTICE 'OK 9b: iki tarafli onay ve tamamlama, ucuncu kisi goremez';
 END $$;
 
--- 10. Kredi defteri
+-- 10. Kredi defteri: 055 ile yeniden kuruldu (eski taslak fonksiyonlar kaldirildi). Kurallarin tamami:
+--     db/tests/055_credit_test.sql. Burada yalniz uygulamanin deftere dogrudan yazamadigi denetlenir.
 DO $$
 BEGIN
-  PERFORM pg_temp.expect_error($q$SELECT core.credit_spend(10, 'quote_request', 'k0')$q$, 'yetersiz kredi', 'bakiyesiz harcama');
-  PERFORM pg_temp.expect_error(format($q$SELECT core.credit_topup(%L, 100, 'psp-x')$q$, current_setting('t.a')),
-    'permission denied', 'uygulama kredi yukleyemez');
-  PERFORM pg_temp.expect_error(format($q$INSERT INTO core.credit_ledger (owner_id, entry_kind, amount, idempotency_key)
-    VALUES (%L, 'adjust', 1000, 'hile')$q$, current_setting('t.a')), 'permission denied', 'dogrudan defter yazimi');
-END $$;
-
-RESET ROLE;
-SET LOCAL ROLE n3_worker;
-SELECT core.credit_topup(:'a', 100, 'psp-001') AS t1 \gset
-SELECT core.credit_topup(:'a', 100, 'psp-001') AS t1_again \gset
-RESET ROLE;
-DO $$
-BEGIN
-  PERFORM pg_temp.expect_error(format($q$SELECT core.credit_topup(%L, 100, 'psp-001')$q$, current_setting('t.b')),
-    'baska kullaniciya ait', 'ayni odeme baska kullaniciya');
-END $$;
-SET LOCAL ROLE n3_app;
-SELECT set_config('app.owner_id', :'a', true);
-SELECT core.credit_spend(30, 'quote_request', 'k1', :'intent_a') AS s1 \gset
-SELECT core.credit_spend(30, 'quote_request', 'k1', :'intent_a') AS s1_again \gset
-SELECT core.credit_spend(20, 'match_fee', 'k2', :'intent_a', true) AS hold1 \gset
-SELECT core.credit_release(:'hold1') AS r1 \gset
-SELECT core.credit_release(:'hold1') AS r1_again \gset
-DO $$
-BEGIN
-  ASSERT (SELECT balance FROM core.credit_balances) = 70, 'bakiye 100 - 30 - 20 + 20 = 70 olmali';
-  ASSERT (SELECT count(*) FROM core.credit_ledger WHERE entry_kind = 'topup') = 1, 'ayni odeme tek kredi';
-  ASSERT (SELECT count(*) FROM core.credit_ledger WHERE entry_kind = 'release') = 1, 'blokaj bir kez cozulur';
-  PERFORM pg_temp.expect_error($q$UPDATE core.credit_ledger SET amount = 1000$q$, 'permission denied|yalnizca eklenebilir', 'defter guncelleme');
-END $$;
-SELECT (:'t1' = :'t1_again' AND :'s1' = :'s1_again' AND :'r1' = :'r1_again') AS same \gset
-\if :same
-\else
-  SELECT 1/0 AS "BASARISIZ: idempotent kredi islemi tekrarlandi";
-\endif
-SELECT set_config('app.owner_id', :'b', true);
-DO $$
-BEGIN
-  ASSERT (SELECT count(*) FROM core.credit_ledger) = 0, 'B, A nin defterini gormemeli';
-  RAISE NOTICE 'OK 10: kredi yalniz isciyle yuklenir, tekrar yukleme/harcama/cozme tek kayit, defter degismez';
+  PERFORM pg_temp.expect_error(format($q$INSERT INTO core.credit_ledger (owner_id, op_id, lot_id, entry_kind, amount_kurus)
+    VALUES (%L, uuidv7(), uuidv7(), 'adjust', 1000)$q$, current_setting('t.a')), 'permission denied', 'dogrudan defter yazimi');
+  ASSERT NOT EXISTS (SELECT 1 FROM pg_proc WHERE pronamespace = 'core'::regnamespace
+                      AND proname IN ('credit_spend', 'credit_topup', 'credit_release')), 'eski kredi taslagi kaldirilmali';
+  RAISE NOTICE 'OK 10: defter yalniz cekirdek fonksiyonlariyla yazilir (ayrinti 055 testinde)';
 END $$;
 
 -- 11. Ajan araması: konum, görünürlük

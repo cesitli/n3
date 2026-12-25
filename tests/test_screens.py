@@ -26,7 +26,7 @@ def _types(blocks):
 def test_business_screen_order_and_emphasis():
     s = listing_screen(BIZ)
     Screen.model_validate(s)
-    assert _types(s["head"]) == ["header", "rating", "offerings", "facts", "notice"]
+    assert _types(s["head"]) == ["header", "rating", "calls", "offerings", "facts", "notice"]
     # sahibinin sirasi korunur, mesaj sona; ilk yapilabilecek one cikar
     assert _types(s["blocks"]) == ["rental", "booking", "message", "reviews", "links", "action"]
     assert s["blocks"][0]["emphasis"] == "primary"
@@ -42,9 +42,25 @@ def test_closed_or_missing_parts_do_not_show():
     assert [r["k"] for r in s["head"][-2]["rows"]] == ["Çalışma günleri", "Konum"]
 
 
-def test_own_page_has_no_actions():
-    s = listing_screen(BIZ, own=True)
-    assert "booking" not in _types(s["blocks"]) and "message" not in _types(s["blocks"])
+def test_own_page_looks_like_the_customers_and_leads_to_the_job():
+    job = "00000000-0000-0000-0000-0000000000d1"
+    s, seen = listing_screen({**BIZ, "own_intent_id": job}, own=True), listing_screen(BIZ)
+    assert s["head"][0]["items"][0]["href"] == "/is/" + job
+    assert s["head"][1:] == seen["head"] and s["blocks"] == seen["blocks"]
+
+
+def test_page_calls_come_from_the_open_modules():
+    """Dugmeler sahibinin actigi islemlerden gelir: her kalem onu isteyebilecegi ilk module, hicbiri yoksa mesaja gider."""
+    biz = {**BIZ["business"], "capabilities": ["quote", "order", "booking"], "contact": {"phone": "+903621234567"},
+           "offerings": [{"name": "Saç kesimi", "minutes": 30}, {"name": "Bal", "price_try": 200}, {"name": "Danışma"}]}
+    s = listing_screen({**BIZ, "business": biz, "order": {"items": [{"name": "Bal · 1 kg"}], "delivery": []}})
+    calls = next(b for b in s["head"] if b["type"] == "calls")["items"]
+    assert calls == [{"label": "Sipariş ver", "to": "order"}, {"label": "Randevu al", "to": "booking"},
+                     {"label": "Mesaj bırak", "to": "message"}, {"label": "Ara", "tel": "+903621234567"}]
+    offers = next(b for b in s["head"] if b["type"] == "offerings")["items"]
+    assert [o["call"]["to"] for o in offers] == ["booking", "order", "message"] and offers[2]["call"]["label"] == "Bilgi iste"
+    shut = listing_screen({**BIZ, "ended": True, "booking": None, "rental": None, "business": {**biz, "capabilities": [], "contact": None}})
+    assert "calls" not in _types(shut["head"]) and "call" not in str(shut["head"])
 
 
 def test_single_listing_screen():
@@ -53,6 +69,17 @@ def test_single_listing_screen():
     s = listing_screen(x)
     assert _types(s["head"]) == ["header", "facts"]
     assert s["blocks"][0] == {**s["blocks"][0], "type": "message", "button": "İlgileniyorum", "emphasis": "primary"}
+
+
+def test_owner_sees_the_same_listing_with_a_way_back():
+    x = {"listing_id": "x", "title": "Kombi tamiri", "side": "demand", "fields": [{"label": "İlçe", "value": "Atakum"}],
+         "until": None, "age_days": 0, "role_label": "Kişisel", "own_intent_id": None}
+    job = "0b8f7a52-3c1d-4e6f-8a9b-1c2d3e4f5a6b"
+    own, seen = listing_screen({**x, "own_intent_id": job}, own=True), listing_screen(x)
+    assert own["head"][0]["items"][0] == {**own["head"][0]["items"][0], "href": f"/is/{job}", "label": "Talebini yönet"}
+    assert own["head"][1:] == seen["head"]                       # herkesin gordugu
+    assert "message" not in _types(own["blocks"])                # kendine ilgi bildirmez
+    assert listing_screen({**x, "side": "supply", "own_intent_id": job}, own=True)["head"][0]["items"][0]["label"] == "İlanını yönet"
 
 
 def test_unknown_or_bad_blocks_are_dropped():
@@ -123,8 +150,19 @@ def test_panel_tabs_and_business_tools_inside_business_role():
 
 
 def test_starters_follow_open_modules():
-    from app.screens.compose import DEFAULT_STARTERS, starters
+    from app import actions
+    from app.screens.compose import starters
 
-    assert starters(set()) == list(DEFAULT_STARTERS)
+    assert starters(set()) == actions.examples()
     own = starters({"order", "quote"})
     assert own[0] == "Sayfam nasıl gidiyor?" and "Siparişler geldi mi?" in own and "Bekleyen randevularım" not in own
+
+
+def test_tools_of_lists_only_tools_with_data_and_counts_waiting():
+    """Sol kenardaki Araclar panelle ayni kurala uyar: yalniz verisi olan arac; bekleyen varsa sayisi."""
+    from app.screens.compose import tools_of
+
+    t = tools_of({"stock": {"tracked": 3, "low": 1, "low_items": ["Bal · 1 kg", "Tarhana"]},
+                  "hrm": {"team": 2, "pending": 1, "off_today": 0}, "crm": None})
+    assert [(x["id"], x["href"], x["badge"]) for x in t] == [("hrm", "/izinler", 1), ("stock", "/stok", 2)]
+    assert tools_of({}) == []

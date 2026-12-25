@@ -25,6 +25,13 @@ type: text | number | choice (tek) | multi (cok). options yalniz oneridir: islet
 yazar. Bilinmeyen tur icin alanlari model onerir (typebuild), cekirdek denetler. item_words: sayfadaki
 kalem adindan ("Slim fit gömlek") turu bulan kokler (talep yonlendirmesindeki words'ten ayri).
 
+Arama motoru tipi (schema_org, 051): isletme sayfasinin yapilandirilmis verisindeki schema.org alt tipi
+("HairSalon", "Plumber"). Turun kendisinde yoksa ustlerinden gelir, hicbirinde yoksa LocalBusiness (app/seo.py).
+
+Meslek kisitlari (closed, 107; Anayasa 7.19): kanunun ucret duyurusunu ya da reklami yasakladigi mesleklerde hangi
+yuzeylerin kapali oldugu turun kaydindadir; ustteki kisit alt turde de gecerlidir (closed_in). `closed_why`: sahibine
+gosterilen neden, `license`: yayindan once istenen sicil numarasi ({label, hint}). Meslek adi kodda gecmez.
+
 Okuma: acilista ve her REFRESH_SECONDS saniyede bir seed+shared turler bellege yuklenir; emerging turler
 ihtiyac aninda tek tek okunur (`fetch`) ve sinirli bir onbellekte tutulur. Senkron kod (`trade_for`,
 `guess_type`) bellekteki kopyayi kullanir. Veritabaninda katalog yoksa `db/seed/catalog.json` kullanilir.
@@ -35,13 +42,13 @@ import json
 import logging
 import re
 from collections import OrderedDict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import psycopg
 from psycopg import AsyncConnection, errors
 
-from app.places.tr import fold
+from app.places.tr import fold, tr_lower
 
 log = logging.getLogger("n3.catalog")
 
@@ -63,6 +70,15 @@ FIELD_ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,29}$")
 MAX_FIELDS = 12          # bir turun kendi alanlari
 MAX_ALL_FIELDS = 16      # mirasla birlikte
 MAX_FIELD_OPTIONS = 24
+# Arama motorlarinda gorunurluk (094, Anayasa 13.13): turun tanimindan gelir, koda sabitlenmez.
+#   default  yayindaki kayit sahibine ayrica sorulmadan dizine acilir
+#   consent  sahibi yayinlarken acikca isaretlerse acilir (kisinin kendini ya da evini anlatan talepler)
+#   never    hic acilmaz; giris sayfasi da yoktur (saglik, siyasi gorev, dernek gibi ozel nitelikli turler)
+SEARCH_POLICIES = ("default", "consent", "never")
+# Turun kapatabildigi yuzeyler (107): teklif toplamak ve ilan vermek, fiyat yazmak (indirim ve kapora dahil), sponsorlu
+# yer ve tanitim, puan ve yorum, platformun bu meslekten ucret almasi. core.type_closed ile ayni liste.
+CLOSABLE = ("quote", "price", "sponsor", "review", "fee")
+SCHEMA_ORG_RE = re.compile(r"^[A-Z][A-Za-z]{2,40}$")   # schema.org tip adi (051; core.catalog_check ile ayni)
 
 
 @dataclass(frozen=True)
@@ -89,6 +105,11 @@ class Type:
     near: tuple[str, ...] = ()             # Overture: genis kategoriler, yalniz adda name_words gecerse
     name_words: tuple[str, ...] = ()
     avoid: tuple[str, ...] = ()            # adda geciyorsa elenir
+    places_set: bool = False               # isletme kategorisi belirlenmis ("uyan yok" da olabilir; agent/typeplaces.py)
+    # Isleme ozel kategoriler ve listede gorunen ad: rent -> (("car_rental_service",), "oto kiralama")
+    route_places: dict[str, tuple[tuple[str, ...], str | None]] = field(default_factory=dict, hash=False)
+    cat_names: dict[str, str] = field(default_factory=dict, hash=False)   # kategorinin gorunen adi (karsi taraf, 102)
+    places_by_model: bool = False          # kategoriyi model secti: alt turun kendi secimini engellemez
     routes: frozenset[str] = SERVICE_ROUTES
     search_label: str | None = None        # yerel isletme listesinde gorunen ad ("kuaför / berber")
     business_words: tuple[str, ...] = ()   # isletme sahibinin cumlesinden tur tahmini
@@ -100,6 +121,25 @@ class Type:
     audience: str | None = None            # sayfaya gelenlerin adi ("Vatandaslar", "Uyeler"); yoksa genel ad
     fields: tuple[FieldDef, ...] = ()      # kalem alanlari (yalniz kendi; miras icin fields_for)
     item_words: tuple[str, ...] = ()       # kalem adindan tur bulma kokleri (katlanmis)
+    units: dict[str, str] = field(default_factory=dict, hash=False)   # hazir sunulanin birimi: katlanmis ad -> birim (083)
+    unit: str | None = None                # bu turden bir kalemin birimi (083): zeytinyagi -> litre
+    goods: dict[str, bool] = field(default_factory=dict, hash=False)  # hazir sunulan urun mu (084): katlanmis ad -> evet/hayir
+    by_model: bool = False                 # turu model tanimladi: kokleri insan denetiminden gecmedi (kind_for)
+    schema_org: str | None = None          # arama motoru (schema.org) alt tipi: "HairSalon", "Plumber" (051)
+    search: str | None = None              # arama motorlari: default | consent | never; yoksa ustten (094)
+    # Islem basina dogal cumle (095): {"buy": "Ev almak istiyorum", "sell_asset": "Evimi satmak istiyorum"}. Tur adi
+    # ile islemin kalibi her turde dogru cumle kurmaz ("Konaklama satmak"); alim, satim ve kiralama ornegi ve giris
+    # sayfasi dugmesi yalniz burada cumlesi olan islem icin cikar.
+    say: dict[str, str] = field(default_factory=dict, hash=False)
+    # Ilanin yuzu (097), ustlerden miras (listing_for): face (kaydin duzeni: "product"), name (adin basina gelen alanlar),
+    # fields (yalniz ilanda sorulan ek alanlar; isletme sayfasindaki kaleme girmez), nouns (genel ad yerine sorulan urun adlari), options (alicinin sececegi alanlar), condition (durum alani + schema.org)
+    listing: dict = field(default_factory=dict, hash=False)
+    closed: frozenset[str] = frozenset()   # bu meslekte kapali yuzeyler (107); miras icin closed_in
+    closed_why: str | None = None          # neden (sahibine gosterilir)
+    license: dict = field(default_factory=dict, hash=False)   # {"label": "Baro sicil numarası", "hint": "..."}; miras icin license_for
+    # Giris sayfasi kurali (111): "content" -> sayfa acilir, Google'a yalniz icerik gelince girer; tur listelerinde
+    # gorunmez (resmi sozlukten gelen turler). Yoksa sayfa her zaman dizindedir.
+    pages: str | None = None
 
     @property
     def services(self) -> tuple[tuple[str, int], ...]:
@@ -126,6 +166,12 @@ class Journey:
     price_label: str
     when_label: str
     note: str | None = None  # onay kartinda ek bilgi
+    # Giris sayfasi (094): isi baslatan cumle ("{tur} arıyorum") ve dugme adi ("Teklif topla"). Yoksa bu yol
+    # giris sayfasindan baslatilmaz.
+    start: str | None = None
+    start_label: str | None = None
+    # Arama basligi ve aciklamasi: {order, verbs, ask, line} (bkz. _search_words). Yoksa dugme adi kullanilir.
+    search: dict = field(default_factory=dict)
 
 
 _JOURNEY_FIELDS = ("label", "confirm_label", "consequence", "pick_title", "pick_purpose", "wa_text",
@@ -164,6 +210,38 @@ def _strs(v) -> tuple[str, ...]:
 
 def _folded(v) -> tuple[str, ...]:
     return tuple(fold(w) for w in _strs(v) if fold(w))
+
+
+MONEY_UNITS = frozenset({"tl", "try", "lira"})
+UNIT_MAX = 12
+_UNIT = re.compile(r"(?:[1-9]\d{0,3} )?[^\W\d_]{1,10}[²³]?(?: [^\W\d_]{1,8})?")
+
+
+def clean_unit(v, known=()) -> str | None:
+    """Fiyat birimi: "KG" -> "kg", "m2" -> "m²", "yarım gün", "100 gr". Bilinen birimin yazimi kullanilir. Para birimi,
+    baglanti ve uzun yazi birim olamaz (None). Kural core.unit_ok (031) ile ayni."""
+    t = " ".join(tr_lower(str(v or "")).split()).lstrip("/ ")
+    t = re.sub(r"^(\d+)(?=[^\W\d_])", r"\1 ", re.sub(r"\b(k?m|cm)([23])\b", lambda m: m[1] + "²³"[int(m[2]) - 2], t))
+    if not t or len(t) > UNIT_MAX or not _UNIT.fullmatch(t) or set(fold(t).split()) & MONEY_UNITS:
+        return None
+    return next((u for u in known if u == t or fold(u) == fold(t) and u[-1] not in "²³" and t[-1] not in "²³"), t)
+
+
+def unit_words_match(name: str | None, words: dict[str, tuple[str, ...]]) -> str | None:
+    """Kalem adindaki sozcuge gore birim (islem kaydindaki setup.unit_words, 083); en uzun kok kazanir."""
+    t = f" {fold(name)} "
+    hits = [(len(w), u) for u, ws in words.items() for w in ws if _stem_in(w, t)]
+    return max(hits, key=lambda h: h[0])[1] if hits else None
+
+
+def offering_units(v) -> dict[str, str]:
+    """Hazir sunulanlarin birimleri (083): katlanmis ad -> birim."""
+    return {fold(s["name"]): u for s in v or [] if (u := clean_unit(s.get("unit")))}
+
+
+def offering_goods(v) -> dict[str, bool]:
+    """Hazir sunulan alinip satilan bir sey mi, yapilan is mi (084); yazilmamissa kayitta yoktur."""
+    return {fold(s["name"]): s["goods"] for s in v or [] if isinstance(s.get("goods"), bool)}
 
 
 def offerings_of(v) -> tuple[tuple[str, int], ...]:
@@ -227,21 +305,83 @@ def make_type(key: str, a: dict) -> Type:
     return Type(
         key=key, label=str(a["label"]).strip(), parents=tuple(p for p in _strs(a.get("parents")) if p != key),
         words=_folded(a.get("words")), cats=_strs(o.get("cats")), near=_strs(o.get("near")),
-        name_words=_folded(o.get("name_words")), avoid=_folded(o.get("avoid")),
+        name_words=_folded(o.get("name_words")), avoid=_folded(o.get("avoid")), places_set="overture" in a, places_by_model=o.get("by") == "model",
+        route_places={str(k): (_strs(v.get("cats")), str(v["label"]) if v.get("label") else None)
+                      for k, v in (o.get("routes") or {}).items() if _strs(v.get("cats"))},
         routes=frozenset(_strs(a.get("routes"))) or SERVICE_ROUTES,
         search_label=str(a["search_label"]) if a.get("search_label") else None,
         business_words=_folded(a.get("business_words")), offerings=offerings_of(a.get("offerings")),
+        units=offering_units(a.get("offerings")), unit=clean_unit(a.get("unit")),
+        goods=offering_goods(a.get("offerings")), by_model=(a.get("origin") or {}).get("by") == "model",
         capabilities=frozenset(_strs(a.get("capabilities"))), guess_rank=int(a.get("guess_rank", 1000)),
         business_order=int(bo) if bo is not None else None, tier=str(a.get("tier") or "seed"),
         audience=str(a["audience"]).strip()[:30] if a.get("audience") else None,
-        fields=fields_of(a.get("fields")), item_words=_folded(a.get("item_words")))
+        fields=fields_of(a.get("fields")), item_words=_folded(a.get("item_words")),
+        schema_org=_schema_org(a.get("schema_org")),
+        search=a["search"] if a.get("search") in SEARCH_POLICIES else None,
+        say={str(k): str(v).strip()[:80] for k, v in (a.get("say") or {}).items()
+             if isinstance(v, str) and v.strip()} if isinstance(a.get("say"), dict) else {},
+        listing=_listing_face(a.get("listing")),
+        closed=frozenset(x for x in _strs(a.get("closed")) if x in CLOSABLE),
+        closed_why=str(a["closed_why"]).strip()[:200] or None if a.get("closed_why") else None,
+        license=_license(a.get("license")),
+        pages="content" if a.get("pages") == "content" else None)
+
+
+def _license(v) -> dict:
+    """Sicil numarasi alani; etiketi olmayan tanim yok sayilir."""
+    if not isinstance(v, dict) or not str(v.get("label") or "").strip():
+        return {}
+    return {k: str(v[k]).strip()[:60] for k in ("label", "hint") if v.get(k)}
+
+
+FACES = ("product",)
+
+
+def _listing_face(v) -> dict:
+    """Ilan yuzu tanimi; bozuk parca yok sayilir (ilan bugunku genel duzeninde gorunur)."""
+    if not isinstance(v, dict):
+        return {}
+    out: dict = {k: _strs(v[k])[:10] for k in ("name", "options", "nouns") if isinstance(v.get(k), list)}
+    if v.get("face") in FACES:
+        out["face"] = v["face"]
+    if f := fields_of(v.get("fields")):
+        out["fields"] = f
+    c = v.get("condition")
+    if isinstance(c, dict) and isinstance(c.get("field"), str) and isinstance(c.get("schema"), dict):
+        out["condition"] = {"field": c["field"], "schema": {fold(str(k)): str(x) for k, x in c["schema"].items()
+                                                              if SCHEMA_ORG_RE.match(str(x))}}
+    return out
+
+
+def _schema_org(v) -> str | None:
+    """schema.org yerel isletme alt tipi; bicimi bozuksa yok sayilir (ustten ya da LocalBusiness)."""
+    return v if isinstance(v, str) and SCHEMA_ORG_RE.match(v) else None
+
+
+def _search_words(v) -> dict:
+    """Yolun Google'daki sozleri (seed journey.search): verbs baslikta ("randevu al"), ask aciklamanin sorusu
+    ("{yerde} {tur} {mi} arıyorsun?"), line ne yapilacagi. Bozuk parca yok sayilir."""
+    if not isinstance(v, dict):
+        return {}
+    out: dict = {"verbs": [x[:30] for x in _strs(v.get("verbs"))[:4]]} if isinstance(v.get("verbs"), list) else {}
+    if isinstance(v.get("order"), int):
+        out["order"] = v["order"]
+    if isinstance(v.get("ask"), str) and not re.sub(r"\{(yerde|tur|mi)\}", "", v["ask"]).count("{"):
+        out["ask"] = v["ask"].strip()[:80]
+    if isinstance(v.get("line"), str) and v["line"].strip():
+        out["line"] = v["line"].strip()[:100]
+    return out
 
 
 def _journey(key: str, a: dict) -> Journey:
     missing = [f for f in _JOURNEY_FIELDS if not a.get(f)]
     if missing:
         raise ValueError(f"eksik alan: {missing}")
-    return Journey(key, *(str(a[f]) for f in _JOURNEY_FIELDS), note=a.get("note") or None)
+    start = str(a["start"]).strip()[:80] if a.get("start") and "{tur}" in str(a["start"]) else None
+    return Journey(key, *(str(a[f]) for f in _JOURNEY_FIELDS), note=a.get("note") or None,
+                   start=start, start_label=str(a["start_label"]).strip()[:30] if start and a.get("start_label") else None,
+                   search=_search_words(a.get("search")))
 
 
 def build(rows: dict[str, list[tuple[str, dict]]], source: str, fallback: Catalog | None = None) -> Catalog:
@@ -260,6 +400,9 @@ def build(rows: dict[str, list[tuple[str, dict]]], source: str, fallback: Catalo
     journeys = {j.key: j for j in each("journey", _journey)}
     cats = {k: str(a.get("label")) for k, a in rows.get("place_category", []) if a.get("label")}
     if fallback:
+        # arama sozleri kayitta yoksa tohumdan (eski kurulum: ayrica migration gerekmez, kayittaki deger ezilmez)
+        journeys = {k: replace(j, search=fallback.journeys[k].search)
+                    if not j.search and k in fallback.journeys else j for k, j in journeys.items()}
         journeys = {**fallback.journeys, **journeys}
         cats = {**fallback.cat_labels, **cats}
     return Catalog(types, journeys, cats, source)
@@ -280,20 +423,29 @@ def load_seed(path: Path = SEED_PATH) -> Catalog:
 _SEED = load_seed()
 _current: Catalog = _SEED
 _extra: OrderedDict[str, Type] = OrderedDict()   # veritabanindan tek tek okunan emerging turler
+_revision = 0                                    # bellekteki tek tur degisince artar (tam yenileme _current'i degistirir)
 
 
 def current() -> Catalog:
     return _current
 
 
+def stamp() -> tuple[Catalog, int]:
+    """Katalogdan turetilen onbelleklerin (or. directory.said) gecerlilik damgasi."""
+    return _current, _revision
+
+
 def set_current(c: Catalog | None) -> None:
     """Testler icin: None tohuma doner (onbellek de bosalir)."""
-    global _current
+    global _current, _revision
     _current = c or _SEED
+    _revision += 1
     _extra.clear()
 
 
 def remember(t: Type) -> Type:
+    global _revision
+    _revision += 1
     _extra[t.key] = t
     _extra.move_to_end(t.key)
     while len(_extra) > _EXTRA_MAX:
@@ -306,6 +458,35 @@ def get(key: str | None) -> Type | None:
     if not key:
         return None
     return _current.types.get(key) or _extra.get(key)
+
+
+def search_policy(key: str | None) -> str:
+    """Turun arama politikasi: kendisinde yoksa en yakin ustunden. Hicbirinde yoksa ve turun ya da ustlerinin
+    adi ozel nitelikli bir konuya isaret ediyorsa (saglik, siyasi gorev, dernek; split.sensitive_category) never:
+    yonetici sonradan "Psikolog" gibi bir tur eklerse acikca default demeden aramaya acilmaz. Gerisi default."""
+    from app.agent.split import sensitive_category  # dongusel ice aktarmayi onler
+
+    ks = path(key)
+    for k in ks:
+        if (t := get(k)) is not None and t.search:
+            return t.search
+    if any((t := get(k)) is not None and sensitive_category(t.label) for k in ks):
+        return "never"
+    return "default"
+
+
+def closed_in(key: str | None) -> frozenset[str]:
+    """Turun kapali yuzeyleri: kendisininki ve butun ustlerininki (alt tur ustun kisitini kaldiramaz)."""
+    return frozenset().union(*(t.closed for k in path(key) if (t := get(k)) is not None))
+
+
+def closed_why(key: str | None) -> str | None:
+    return next((t.closed_why for k in path(key) if (t := get(k)) is not None and t.closed_why), None)
+
+
+def license_for(key: str | None) -> dict:
+    """Yayindan once istenen sicil numarasinin adi ve ornegi; istenmiyorsa bos."""
+    return next((t.license for k in path(key) if (t := get(k)) is not None and t.license), {})
 
 
 def path(key: str | None) -> list[str]:
@@ -333,17 +514,81 @@ def fields_for(key: str | None) -> list[FieldDef]:
     return list(out.values())[:MAX_ALL_FIELDS]
 
 
+def listing_for(key: str | None) -> dict:
+    """Turun ilan yuzu, ustlerden miras: cocugun yazdigi parca ustunkini ezer. face_label: yuzu tanimlayan turun adi."""
+    out: dict = {}
+    for k in reversed(path(key)):
+        if t := get(k):
+            out |= {**t.listing, **({"fields": tuple({f.id: f for f in (*out.get("fields", ()), *t.listing["fields"])}.values())}
+                                    if t.listing.get("fields") else {})}
+            if t.listing.get("face"):
+                out["face_label"] = t.label
+    return out
+
+
+def listing_fields(key: str | None) -> list[FieldDef]:
+    """Ilanda sorulan alanlar: turun kalem alanlari, sonra yalniz ilana ait olanlar (or. teslimat)."""
+    out = {f.id: f for f in fields_for(key)}
+    for f in listing_for(key).get("fields", ()):
+        out.setdefault(f.id, f)
+    return list(out.values())[:MAX_ALL_FIELDS]
+
+
+# Kisa kokten sonra gelebilen cekim ekleri (katlanmis): cogul, iyelik, hal. "montlar", "odasi", "bagin" evet;
+# "montaj", "odak", "baglanti" hayir.
+_INFLECT = re.compile(r"(?:l[ae]r)?(?:[iu]?m(?:[iu]z)?|[iu]?n(?:[iu]z)?|s?[iu])?(?:n?[iu]n|[nysd]?[aeiu]|n?[dt][ae]n?|y?l[ae])?")
+SHORT_STEM = 4      # bu uzunluga kadar olan kokte yalniz cekim eki kabul edilir
+
+
+def _stem_in(stem: str, t: str, *, strict: bool = False) -> bool:
+    """Katlanmis metinde (basi sonu bosluklu) kok bir sozcugun basinda mi? Kisa kok (ya da strict) yalniz cekim
+    ekiyle uzayabilir: "mont" -> "montlar" evet, "montaj" hayir."""
+    i = t.find(f" {stem}")
+    while i >= 0:
+        rest = t[i + 1 + len(stem):].split(" ", 1)[0]
+        if not rest or (len(stem) > SHORT_STEM and not strict) or _INFLECT.fullmatch(rest):
+            return True
+        i = t.find(f" {stem}", i + 1)
+    return False
+
+
+def matches(text: str | None) -> list[Type]:
+    """Metne uyan turler (model cagrilmaz): talep kokleri, isletme kokleri ya da turun adi; en uzun kok once."""
+    t = f" {fold(text)} "
+    out = []
+    for ty in {**_extra, **_current.types}.values():
+        stems = [s for s in {*ty.words, *ty.business_words, fold(ty.label)} if s and _stem_in(s, t)]
+        if stems:
+            out.append((-max(map(len, stems)), ty.guess_rank, ty.key, ty))
+    return [x[3] for x in sorted(out, key=lambda x: x[:3])]
+
+
+def is_service(name: str | None) -> bool:
+    """Kalem bir seye yapilan is mi ("Kombi bakım montaj", "Araba yıkama")? Sozcukler sektorden bagimsizdir ve
+    veridedir (db/seed/chat_hints.json, service_words). Hizmette stok, kiralik adet ve urunun alanlari sorulmaz."""
+    from app.lexicon import HINTS
+
+    t = f" {fold(name)} "
+    return any(_stem_in(fold(w), t, strict=True) for w in HINTS.service_words)
+
+
 def kind_for(name: str | None) -> Type | None:
     """Sayfadaki kalemin adindan tur (model cagrilmaz): item_words kokleri ya da turun adi; en uzun kok
-    kazanir. Yalniz alani olan turler aday. "Slim fit gömlek" -> giyim, "3+1 daire" -> konut."""
+    kazanir. Yalniz alani olan turler aday. "Slim fit gömlek" -> giyim, "3+1 daire" -> konut. Hizmet adinda
+    satilabilen turler aday degildir: "Araba yıkama" bir otomobil degildir. Modelin tanimladigi turde kok ancak
+    turun adiyla ortak sozcugu varsa sayilir: "tırnak" koku yazilmis "Kalıcı oje" turu "Protez tırnak"i ustlenmez."""
     t = f" {fold(name)} "
     if not t.strip():
         return None
+    service = is_service(name)
     best, best_t = None, None
     for ty in [*_current.types.values(), *_extra.values()]:
-        stems = list(ty.item_words) + [fold(ty.label)]
+        if service and "sell_asset" in ty.routes:
+            continue
+        own = fold(ty.label)
+        stems = [w for w in ty.item_words if not ty.by_model or set(w.split()) & set(own.split())] + [own]
         for stem in stems:
-            if stem and f" {stem}" in t:
+            if stem and _stem_in(stem, t):
                 score = len(stem)
                 if (best is None or score > best) and fields_for(ty.key):
                     best, best_t = score, ty
@@ -423,6 +668,22 @@ async def fetch(conn: AsyncConnection, key: str | None) -> Type | None:
                 continue
             want += list(t.parents)
     return get(key)
+
+
+async def reload(conn: AsyncConnection, key: str) -> Type | None:
+    """Tek turu veritabanindan yeniden okur ve bellekteki kaydi degistirir (tam yenilemeyi beklemeden)."""
+    global _revision
+    try:
+        async with conn.transaction():
+            r = await (await conn.execute(_ONE, ([key],))).fetchone()
+        t = make_type(r["name"], r["attributes"] or {}) if r else None
+    except (psycopg.Error, ValueError, KeyError, TypeError):
+        return None
+    if t and key in _current.types:
+        _current.types[key] = t
+        _revision += 1
+        return t
+    return remember(t) if t else None
 
 
 def refresh_sync(database_url: str) -> Catalog:

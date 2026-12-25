@@ -5,6 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
 <title>Çeşitli İlanlar</title>
+<link rel="icon" href="/static/simge.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.ico" sizes="32x32">
+<link rel="apple-touch-icon" href="/static/simge-180.png">
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
@@ -12,7 +15,7 @@
   <button type="button" id="rail-toggle" class="icon-btn" aria-label="Roller ve işler" aria-controls="rail" aria-expanded="false">
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"/></svg>
   </button>
-  <a class="brand" href="/">çeşitli<span class="dot">.</span></a>
+  <a class="brand" href="/"><picture><source media="(max-width: 899px)" srcset="/static/logo-kisa.svg"><img src="/static/logo.svg" alt="Çeşitli İlanlar" height="42"></picture></a>
   <span class="top-r">
     <button type="button" id="to-home" class="link-btn" hidden>İşlerim</button>
     <button type="button" id="to-panel" class="link-btn" hidden>Panelim</button>
@@ -20,27 +23,26 @@
 </header>
 
 <!--ssr-->
+<!-- Aydınlatma metni sayfanın içinde yer kaplamaz: pencerede gösterilir (chat.js, noticeDialog). Pencere kapatılırsa
+     bu küçük kart kalır ve onu yeniden açar. -->
 <section id="notice" class="notice" hidden>
   <h2>Başlamadan önce</h2>
-  <p>Yazdıklarınız ve seçimleriniz, isteğinizi anlamak ve size uygun kişilerden teklif toplamak için işlenir.
-     Telefon numarası gibi iletişim bilgileri yapay zekâ modeline gönderilmez. Karşı tarafa yalnızca sizin onayladığınız
-     bilgiler gider. Sağlık, siyasi görev, dernek gibi özel nitelikli bilgiler yalnız ayrıca açık rıza verirseniz
-     kaydedilir ve işlenir. Misafir oturumunuz 30 gün sonra kendiliğinden sona erer.</p>
-  <p>Sohbetlerinizi istediğiniz an silebilirsiniz (işin sayfasında “Bu sohbeti sil”, Panelim'de “Tüm sohbet
-     geçmişimi sil”); silinen sohbet kayıtlarınızdan tamamen kalkar. Sistemin Türkçe istekleri daha iyi anlaması için
-     silinen ya da süresi dolan sohbetlerin anonim bir kopyası öğrenme veri setinde kalabilir: ad, telefon, e-posta,
-     adres, kimlik ve kart numarası, kesin tarih ve hesap/iş bilgisi çıkarılır, zaman yalnız ay, konum yalnız il
-     olarak tutulur. Bu kopya kimseyle eşleştirilemediği için sonradan silinemez; özel nitelikli bilgi içeren
-     sohbetler veri setine hiç girmez. İstemezseniz Panelim'den kapatabilirsiniz. Saklama süreleri: işe dönüşmeyen
-     sohbet 30 gün, kapanmış işin sohbeti 12 ay, sona eren misafir oturumunun verisi 7 gün sonra silinir.</p>
-  <label class="check"><input type="checkbox" id="notice-ok"> Aydınlatma metnini okudum.</label>
-  <button type="button" id="notice-go" class="btn primary" disabled>Başla</button>
+  <span class="small muted">Devam etmek için kısa aydınlatma özetini okuman yeterli.</span>
+  <button type="button" id="notice-open" class="btn primary">Özeti oku ve başla</button>
+  <div id="notice-text" hidden>
+  <!-- Kısa özet (katmanlı aydınlatma, KVKK rehberi): ayrıntının hepsi /gizlilik-ve-kvkk sayfasındadır (app/legal/metinler) -->
+  <p>Yazdıkların, isteğini anlamak ve sana uygun kişilerden teklif toplamak için işlenir. Telefonun ve adresin yapay zekâ modeline gönderilmez.</p>
+  <p>Karşı tarafa yalnız senin onayladığın bilgiler gider.</p>
+  <p>Sohbetini istediğin an silebilirsin. Kimliğin çıkarılmış anonim bir kopyası sistemin öğrenmesi için kalabilir; istemezsen Panelim'den kapatabilirsin.</p>
+  <p><!--veri-sorumlusu--></p>
+  <p class="notice-more small"><a href="/gizlilik-ve-kvkk">Aydınlatma metninin tamamı</a></p>
+  </div>
 </section>
 
 <div class="shell">
 <nav id="rail" class="rail" aria-label="Roller ve işler">
   <div class="rail-head">
-    <a class="brand" href="/">çeşitli<span class="dot">.</span></a>
+    <a class="brand" href="/"><img src="/static/logo.svg" alt="Çeşitli İlanlar" height="46"></a>
     <button type="button" id="rail-hide" class="icon-btn" aria-label="Sol şeridi gizle">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg>
     </button>
@@ -52,9 +54,11 @@
   </div>
   <div class="rsec">Rollerim</div>
   <div id="rail-roles" class="rail-roles"></div>
-  <div class="rsec">Son işler</div>
   <div id="rail-list" class="rail-list"></div>
-  <a class="rail-foot" href="/panelim"><span class="ava" aria-hidden="true">S</span><span>Sen · Panelim</span></a>
+  <div id="rail-tools" class="rgrp" hidden></div>
+  <div id="rail-foot" class="rail-foot-box">
+    <a class="rail-foot" href="/panelim"><span class="ava" aria-hidden="true">S</span><span>Sen · Panelim</span></a>
+  </div>
 </nav>
 <div id="rail-scrim" class="scrim" hidden></div>
 
@@ -63,24 +67,52 @@
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg>
   </button>
 
+<div class="topline">
+  <!-- Ana ekranda süren işler: tek satırlık şerit (rol özeti + işler); dokununca işe gidilir -->
+  <nav id="home-feed" class="topstrip" aria-label="Süren işler"></nav>
+  <div id="authbar" class="authbar" hidden>
+    <a id="ab-prices" class="link-btn" href="/fiyatlar">Fiyatlar</a>
+    <button type="button" id="ab-biz" class="link-btn">İşletmeni ekle</button>
+    <span class="ab-sep" aria-hidden="true"></span>
+    <button type="button" id="ab-login" class="btn">Giriş yap</button>
+    <button type="button" id="ab-signup" class="btn dark">Kayıt ol</button>
+  </div>
+</div>
+
 <main id="home" class="view home" hidden>
-  <div id="home-feed" class="home-feed thread" aria-live="polite"></div>
-  <h1 class="hero">Ne halletmemi istersin?</h1>
-  <p class="lead">Bir cümle yeter. Gerisini ben yürütürüm, yalnız onay gereken yerde sana sorarım.</p>
-  <div id="starters" class="chips starters"></div>
+  <h1 class="hero">Birlikte yapacağımız işi söyle</h1>
   <div id="home-say" class="say" aria-live="polite"></div>
   <section id="jobs-box" class="jobs" hidden>
     <h2>Süren işlerin</h2>
     <div id="jobs"></div>
   </section>
   <form id="ask-form" class="ask">
-    <textarea id="ask-input" maxlength="1000" rows="1" placeholder="Örn: Evimi boyatmak istiyorum, Kadıköy, 3 oda bir salon" aria-label="Ne halletmemi istersin?"></textarea>
+    <!-- Logodaki adam: yazma kutusunun arkasından bakar. Süs; hali data-mood ile değişir (chat.js, mood) -->
+    <svg class="adam" viewBox="-38 -36 76 48" width="76" height="48" aria-hidden="true" focusable="false">
+      <clipPath id="adam-kenar"><rect x="-38" y="-36" width="76" height="36"/></clipPath>
+      <g clip-path="url(#adam-kenar)"><g class="adam-kafa">
+        <circle cx="0" cy="-10" r="23"/>
+        <g class="adam-goz"><g class="adam-bak"><ellipse cx="-8.5" cy="-16" rx="4" ry="5.7"/><ellipse cx="8.5" cy="-16" rx="4" ry="5.7"/></g></g>
+        <path class="adam-gul" d="M-13.1 -13.5q4.6 -7 9.2 0M3.9 -13.5q4.6 -7 9.2 0"/>
+      </g></g>
+      <g class="adam-el"><rect x="-36.5" y="-7" width="10.4" height="19" rx="5.2"/><rect x="26.1" y="-7" width="10.4" height="19" rx="5.2"/></g>
+    </svg>
+    <!-- Konuşma sürerken kutudaki vekil: ana ekrandaki adamın yüzü -->
+    <svg class="ava-v" viewBox="-18 -18 36 36" width="36" height="36" aria-hidden="true" focusable="false"><circle r="18"/><g class="adam-goz"><g class="adam-bak"><ellipse cx="-6.4" cy="-2" rx="3.1" ry="4.5"/><ellipse cx="6.4" cy="-2" rx="3.1" ry="4.5"/></g></g><path class="adam-gul" d="M-10 0q3.6 -5.6 7.2 0M2.8 0q3.6 -5.6 7.2 0"/></svg>
+    <textarea id="ask-input" maxlength="1000" rows="1" placeholder="Örn: Evimi boyatmak istiyorum, Kadıköy, 3 oda bir salon" aria-label="Birlikte yapacağımız işi söyle"></textarea>
     <div class="ask-row">
-      <button type="button" id="ask-mic" class="btn mic" hidden>Sesle söyle</button>
-      <button type="submit" id="ask-go" class="btn primary go">Hallet</button>
+      <select id="ask-role" class="ask-role" aria-label="Hangi rolünle yazıyorsun" hidden></select>
+      <button type="button" id="ask-mic" class="btn mic" aria-label="Sesle söyle" hidden>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg><span class="lbl">Sesle söyle</span></button>
+      <button type="submit" id="ask-go" class="btn primary go"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg><span class="lbl">Hallet</span></button>
     </div>
   </form>
-
+  <!-- Süren işlere uyan öneriler (yayındaki kayıtlar); iş yokken örnek cümleler -->
+  <section id="home-sugg" class="home-sugg" aria-label="Öneriler" hidden></section>
+  <div id="starters" class="chips starters"></div>
+  <!-- N3 denklemi: yazınca ya da örneğe dokununca belirir (chat.js Eq) -->
+  <section id="eq" class="eq" aria-label="İşin denklemi: kim, rol, ne, işlem, sonuç" aria-live="polite" hidden></section>
+  <!--home-intro-->
 </main>
 
 <main id="job" class="view job" hidden>
@@ -98,6 +130,10 @@
   <section id="now" class="now" aria-live="polite"></section>
   <form id="add-form" class="add" hidden>
     <div class="composer">
+      <svg class="ava-v" viewBox="-18 -18 36 36" width="36" height="36" aria-hidden="true" focusable="false"><circle r="18"/><g class="adam-goz"><g class="adam-bak"><ellipse cx="-6.4" cy="-2" rx="3.1" ry="4.5"/><ellipse cx="6.4" cy="-2" rx="3.1" ry="4.5"/></g></g><path class="adam-gul" d="M-10 0q3.6 -5.6 7.2 0M2.8 0q3.6 -5.6 7.2 0"/></svg>
+      <button type="button" id="add-flow" class="cbtn" aria-label="Başka bir işlem başlat" title="Başka bir işlem başlat">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span class="lbl" aria-hidden="true">Başka bir işlem</span>
+      </button>
       <input id="add-input" type="text" maxlength="1000" autocomplete="off" placeholder="Vekiline yaz…" aria-label="Vekiline yaz">
       <button type="button" id="add-mic" class="cbtn" aria-label="Sesle söyle" hidden>
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg>
@@ -109,8 +145,9 @@
   </form>
 </main>
 
-<div id="panel-ask" class="home panel-ask" hidden aria-label="Panelde sohbet"></div>
 <section id="panel" class="panel view" hidden aria-label="Panelim"></section>
+<div id="panel-ask" class="home panel-ask" hidden aria-label="Panelde sohbet"></div>
+<!--site-foot-->
 </div>
 
 <aside id="board" class="board" aria-label="Yan panel">
@@ -153,6 +190,8 @@
 <script src="/static/cards.js"></script>
 <script src="/static/live.js"></script>
 <script src="/static/room.js"></script>
+<script src="/static/takvim.js"></script>
+<script src="/static/flow.js"></script>
 <script src="/static/chat.js"></script>
 </body>
 </html>

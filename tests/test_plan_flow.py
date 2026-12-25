@@ -10,9 +10,8 @@ import psycopg
 import pytest
 
 from app import actions
-from app.agent import intents, jobs, journeys, prompts, split
+from app.agent import intents, jobs, journeys, prompts, split, stored
 from app.agent.jobs import similar_titles
-from app.cards.validate import fallback_draft
 from app.llm.fake import FakeProvider
 from tests.test_flow_db import ADMIN, _guest, client  # noqa: F401  (fixture)
 
@@ -114,9 +113,10 @@ def test_fallback_for_plan_never_offers_commercial_categories():
     assert d is not None and d.components[0].id == "when" and d.title == "Tarih / saat?"
     assert intents._steps_draft("plan_event", [{"id": q["id"]} for q in actions.questions("plan_event")]) is None
     assert intents._steps_draft("get_service", []) is None
-    # genel yedek kartta da plan secilebilir (sozlukten)
-    opts = [o.id for o in fallback_draft("x", more=intents._fallback_options()).components[0].options]
-    assert "plan_event" in opts
+    # gorulup bos birakilan soru yeniden sorulmaz
+    assert intents._steps_draft("plan_event", [], ["who"]).components[0].id == "when"
+    # yol kartinda da plan secilebilir (sozlukten)
+    assert "plan_event" in [o.id for o in stored.route_draft("x").components[0].options]
 
 
 async def test_fake_model_asks_plan_questions_by_id():
@@ -144,7 +144,7 @@ def test_multi_reply_mentions_reused_jobs():
 
 def test_migrations_know_plan_flow():
     m31 = (ROOT / "db/migrations/031_actions.sql").read_text(encoding="utf-8")
-    assert "NOT IN ('quote', 'listing', 'plan', 'page_setup')" in m31
+    assert "NOT IN ('quote', 'listing', 'plan', 'record', 'page_setup')" in m31
     assert "plan_made" in (ROOT / "db/migrations/030_outcomes.sql").read_text(encoding="utf-8")
     m32 = (ROOT / "db/migrations/032_plan_flow.sql").read_text(encoding="utf-8")
     assert "\\ir 030_outcomes.sql" in m32 and "\\ir 031_actions.sql" in m32
@@ -219,7 +219,8 @@ async def test_plan_flow_poll_and_finalize_without_quotes(client):  # noqa: F811
                                                    AND e.kind IN ('quote_request_created', 'magic_link_created'))
                                    FROM core.intents i WHERE id = %s""", (iid,)).fetchone()
         assert st == "closed" and n == 0
-        assert (await cl.get(f"/v1/jobs/{iid}")).status_code == 404
+        d = (await cl.get(f"/v1/jobs/{iid}")).json()
+        assert d["closed"] is True and d["result"]["outcome"] == "plan_made"
         # kesinlesen plana yanit degismez
         client.cookies.clear()
         assert (await client.post(f"/v1/oy/{token}", json={"voter": "voter-dddd4", "attend": True,
@@ -279,7 +280,8 @@ async def test_greeting_refusal_and_resume_are_answered_by_the_model(client):  #
 def test_navigation_words_match_only_short_clear_requests():
     from app.agent import navigate
     for t, key in (("işlerim", "isler"), ("İşlerimi göster", "isler"), ("ilanlarıma bak", "ilanlar"),
-                   ("Hesabım", "hesap"), ("rollerim neler", "roller"), ("şifrem", "hesap")):
+                   ("Hesabım", "hesap"), ("rollerim neler", "roller"), ("şifrem", "hesap"),
+                   ("faturalarım", "kredi"), ("Faturalarımı göster", "kredi"), ("kredim", "kredi")):
         assert (navigate.match(t) or {}).get("key") == key, t
     for t in ("bal stoğum bitti", "Bekleyen randevularım", "Arabamı satmak istiyorum", "merhaba"):
         assert navigate.match(t) is None, t
@@ -307,6 +309,10 @@ async def test_chat_works_as_navigation(client):  # noqa: F811
         r = (await cl.post("/v1/chat", json={"message": "Hesabım", "talk": 2})).json()
         assert r["screen"]["place"] == "chat" and any(b["type"] in ("profile", "account", "guest_save")
                                                       for b in r["screen"]["blocks"])
+        # faturalar: is acilmaz, Kredim'e gidilir (fatura orada)
+        r = (await cl.post("/v1/chat", json={"message": "faturalarım", "talk": 3})).json()
+        assert r["intent_id"] is None and r["card"] is None
+        assert any(b.get("href") == "/kredim" for b in r["screen"]["blocks"])
         assert calls() == before
     # belirsiz istek: model listeden secer
     r = (await cl.post("/v1/chat", json={"message": "Rollerimi görmek istiyorum"})).json()
@@ -327,11 +333,12 @@ async def test_daily_model_limit_degrades_instead_of_blocking(client, monkeypatc
         assert r.status_code == 200 and "hakkın doldu" in r.json()["notice"] and r.json()["reply"]
         r = (await cl.post("/v1/chat", json={"message": "Evimi boyatmak istiyorum"})).json()
         assert r["intent_id"] and "hakkın doldu" in r["reply"] and "Tam anlayamadım" not in r["reply"]
-        # acik istek modelsiz de dogru yola gider: kategori yeniden sorulmaz, zaman sorulur, sonra yer
-        assert [c["id"] for c in r["card"]["components"]] == ["when", "detail"]
+        # acik istek modelsiz de dogru yola gider: yol yeniden sorulmaz; kayitli soru yoksa uydurulmaz, tek ayrinti
+        # kutusu gelir. Bos birakilinca ayni kart yinelenmez, yere gecilir.
+        assert [c["id"] for c in r["card"]["components"]] == ["detail"]
         assert (await cl.get(f"/v1/jobs/{r['intent_id']}")).json()["route"] == "get_service"
         nxt = await cl.post("/v1/cards/answer", json={"card_id": r["card"]["card_id"], "action": "submit",
-                                                      "answers": {"when": {"value": "this_week"}}})
+                                                      "answers": {}})
         assert nxt.status_code == 200 and nxt.json()["card"]["components"][0]["type"] == "location"
         # gercekten belirsizse kategori sorulur
         r = (await cl.post("/v1/chat", json={"message": "Casio saat"})).json()

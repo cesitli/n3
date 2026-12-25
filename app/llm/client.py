@@ -11,6 +11,7 @@ from uuid import UUID
 from psycopg import AsyncConnection
 
 from app.config import get_settings
+from app.db.pool import detached
 from app.llm.base import LLMError, LLMProvider
 from app.llm.fake import FakeProvider
 
@@ -28,10 +29,12 @@ BUDGET_NOTICE = ("Bugünkü yapay zekâ kullanım hakkın doldu; yarına kadar s
 offline: ContextVar[bool] = ContextVar("n3_llm_offline", default=False)
 
 
-# Sistemin kendi basina yaptigi arka plan cagrilari (ekran kurma, SEO metni, baglanti denemesi).
+# Sistemin kendi basina yaptigi arka plan cagrilari (ekran kurma, SEO metni, baglanti denemesi, ilan sahnesi,
+# ilan metni onerisi).
 # Kullanicinin "gunluk model kullanimi"ndan sayilmaz; kendi ayri tavanlari vardir ve tavan dolunca
 # kural tabanli yola dusulur (kullaniciya hata gosterilmez).
-BACKGROUND_PURPOSES: tuple[str, ...] = ("screen", "seo_text", "check")
+BACKGROUND_PURPOSES: tuple[str, ...] = ("screen", "seo_text", "check", "scene", "listing_text", "type_places",
+                                       "counterpart")
 
 
 def get_provider() -> LLMProvider:
@@ -87,13 +90,16 @@ async def daily_limit(conn: AsyncConnection, owner_id: UUID) -> int:
 
 async def check_budget(conn: AsyncConnection, owner_id: UUID, purpose: str | None = None) -> None:
     s = get_settings()
+    if purpose == "scene":
+        return      # sahne kisinin degil turundur, ilan sahibinin payindan dusmez; tavani scene_daily_max (088, scene_claim)
     if purpose in BACKGROUND_PURPOSES:
         cur = await conn.execute(
             """SELECT count(*) AS n FROM core.llm_calls
                 WHERE owner_id = %s AND created_at > now() - interval '1 day' AND purpose = %s""",
             (owner_id, purpose),
         )
-        if (await cur.fetchone())["n"] >= s.background_daily_llm_calls:
+        cap = s.listing_text_daily_llm_calls if purpose == "listing_text" else s.background_daily_llm_calls
+        if (await cur.fetchone())["n"] >= cap:
             raise BudgetExceeded("Arka plan model siniri doldu; kural tabanli yola dusulur.")
         return
     limit = await daily_limit(conn, owner_id)
@@ -111,8 +117,9 @@ async def call_json(
     prompt_version: str,
     system: str,
     user: str,
+    **options: Any,
 ) -> tuple[dict[str, Any] | None, str | None]:
-    """Modeli cagirir, JSON nesnesi dondurur. Her cagri llm_calls'a yazilir.
+    """Modeli cagirir, JSON nesnesi dondurur. Her cagri llm_calls'a yazilir. options: image, max_tokens, timeout_s (base.py).
     Donus: (veri, hata). Ham girdi/cikti (io) varsayilan olarak SAKLANMAZ."""
     if offline.get():
         return None, "model bu istekte kapali (gunluk hak doldu)"
@@ -124,9 +131,12 @@ async def call_json(
     status = "ok"
     res = None
     try:
-        res = await p.complete_json(system, user, purpose=purpose)
+        # Model cevap verirken veritabani baglantisi havuza doner (app/db/pool.py: detached); butce denetimi
+        # yukarida, ayni islemde yapildi, boylece hak dolunca istek eskisi gibi tamamen geri alinir.
+        res = await detached(conn, lambda: p.complete_json(system, user, purpose=purpose, **options))
         try:
-            data = json.loads(res.text)
+            # Nesneden sonra yazilan fazlalik ve metin icindeki ham satir sonu cevabi gecersiz kilmaz
+            data, _ = json.JSONDecoder(strict=False).raw_decode(res.text.strip())
             if not isinstance(data, dict):
                 raise ValueError("nesne degil")
         except ValueError as e:

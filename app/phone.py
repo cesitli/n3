@@ -46,6 +46,12 @@ def _masked(e164: str) -> str:
     return f"0{e164[3:6]} *** ** {e164[-2:]}"
 
 
+def place_text(code: str) -> str:
+    """Rehberdeki isletmenin cebine giden kod (103): alan kisi neye izin verdigini bilsin. ASCII."""
+    b = get_settings().sms_brand
+    return f"{b}: isletmenizi rehberde uzerine almak icin kod: {code}. Bu istegi siz yapmadiysaniz kodu kimseye vermeyin."
+
+
 def sms_text(code: str) -> str:
     """Netgsm OTP hatti Turkce karakter kabul etmez: metin ASCII. Son satir tarayicinin
     kodu kendiliginden doldurmasi icindir (WebOTP: "@alan-adi #kod")."""
@@ -61,8 +67,9 @@ async def _is_verified(conn, owner_id: UUID) -> bool:
     return await cur.fetchone() is not None
 
 
-async def start(owner_id: UUID, raw_phone: str, ip: str, login_for: UUID | None = None) -> dict:
-    """login_for: iki asamali giriste kodun ait oldugu hesap (kod bu tarayicinin misafir oturumuna baglanir)."""
+async def start(owner_id: UUID, raw_phone: str, ip: str, login_for: UUID | None = None, place: UUID | None = None) -> dict:
+    """login_for: iki asamali giriste kodun ait oldugu hesap (kod bu tarayicinin misafir oturumuna baglanir).
+    place: kod, rehberdeki isletmenin kendi cebine gider; numara hesaba baglanmaz, yalniz ustlenmeye kanittir (103)."""
     s = get_settings()
     provider = get_sms_provider()
     if provider is None:
@@ -72,20 +79,20 @@ async def start(owner_id: UUID, raw_phone: str, ip: str, login_for: UUID | None 
     except ValueError:
         raise PhoneError("Geçerli bir cep numarası yaz (05xx xxx xx xx).", 422) from None
     ph = phone_hmac(e164).hex()
-    ratelimit.check("otp_ip", ip, s.rate_otp_per_min)
-    ratelimit.check("otp_phone", ph, s.rate_otp_phone_per_hour, window_s=3600)
+    await ratelimit.check("otp_ip", ip, s.rate_otp_per_min)
+    await ratelimit.check("otp_phone", ph, s.rate_otp_phone_per_hour, window_s=3600)
 
     remote = getattr(provider, "remote_code", False)   # kodu saglayici uretir ve dogrular (Twilio Verify)
     code = f"{secrets.randbelow(10 ** 6):06d}"
     async with owner_tx(owner_id) as conn:
-        if login_for is None and await _is_verified(conn, owner_id):
+        if login_for is None and place is None and await _is_verified(conn, owner_id):
             raise PhoneError("Telefonun zaten doğrulanmış.", 409)
         cur = await conn.execute(
             """SELECT count(*) AS n,
-                      extract(epoch FROM now() - max(created_at))::int AS since
+                      extract(epoch FROM now() - max(created_at) FILTER (WHERE used_at IS NULL OR NOT %s))::int AS since
                  FROM core.auth_tokens
                 WHERE owner_id = %s AND token_type = 'otp' AND created_at > now() - interval '1 day'""",
-            (owner_id,))
+            (place is not None, owner_id))
         row = await cur.fetchone()
         if row["n"] >= s.otp_daily_per_owner:
             raise PhoneError("Bugün için kod sınırına ulaştın. Yarın tekrar dene.", 429)
@@ -101,13 +108,20 @@ async def start(owner_id: UUID, raw_phone: str, ip: str, login_for: UUID | None 
                VALUES (%s, %s, 'otp', %s, %s, now() + %s) RETURNING id""",
             (owner_id, hashlib.sha256(secrets.token_bytes(32)).digest(),
              Jsonb({"phone": ph, **({"remote": True} if remote else {"code": _code_mac(owner_id, ph, code)}),
-                    **({"login": str(login_for)} if login_for else {})}),
+                    **({"login": str(login_for)} if login_for else {}), **({"place": str(place)} if place else {})}),
              s.otp_max_attempts, timedelta(seconds=s.otp_ttl_s)))
         otp_id = (await cur.fetchone())["id"]
 
+    # Platform geneli gunluk SMS tavani (masraf ve kotuye kullanim; N3_SMS_DAILY_MAX). Dolunca kod gitmez.
+    if not await ratelimit.allow("sms_day", "all", s.sms_daily_max, window_s=86400):
+        log.error("gunluk SMS tavani (%s) doldu; kod gonderilmedi", s.sms_daily_max)
+        async with owner_tx(owner_id) as conn:
+            await conn.execute("UPDATE core.auth_tokens SET revoked_at = now() WHERE id = %s", (otp_id,))
+        raise PhoneError("SMS şu an gönderilemedi. Biraz sonra tekrar dene.", 503)
+
     # SMS islem disinda gider: saglayici yavaslarsa veritabani baglantisi tutulmaz.
     try:
-        ref = await provider.send(e164, sms_text(code))
+        ref = await provider.send(e164, place_text(code) if place else sms_text(code))
     except SmsError as e:
         log.error("OTP SMS gonderilemedi (%s): %s", provider.name, e)
         async with owner_tx(owner_id) as conn:
@@ -190,6 +204,8 @@ async def verify(owner_id: UUID, code: str, session_token: str | None = None, re
         else:
             await conn.execute("UPDATE core.auth_tokens SET used_at = now(), attempts = attempts + 1 WHERE id = %s",
                                (row["id"],))
+            if row["meta"].get("place"):   # isletmenin numarasi: hesaba baglanmaz, core.guide_claim kullanir
+                return {"ok": True, "status": "place"}
             if row["meta"].get("login"):   # iki asamali girisin ikinci adimi
                 token = secrets.token_urlsafe(32)
                 cur = await conn.execute("SELECT core.login_2fa(%s, %s) AS acc",
@@ -226,7 +242,7 @@ async def switch(owner_id: UUID, old_token: str | None, merge: bool = True) -> t
     async with owner_tx(owner_id) as conn:
         cur = await conn.execute(
             """SELECT meta ->> 'phone' AS ph FROM core.auth_tokens
-                WHERE owner_id = %s AND token_type = 'otp' AND revoked_at IS NULL
+                WHERE owner_id = %s AND token_type = 'otp' AND revoked_at IS NULL AND NOT meta ? 'place'
                   AND used_at > now() - interval '10 minutes'
                 ORDER BY used_at DESC LIMIT 1""",
             (owner_id,))

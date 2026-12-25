@@ -32,10 +32,12 @@ _ACTS = """
          (SELECT string_agg(s ->> 'name', ' + ') FROM jsonb_array_elements(b.services) s) AS what,
          CASE WHEN NOT EXISTS (SELECT 1 FROM jsonb_array_elements(b.services) s WHERE s ->> 'price_try' IS NULL)
               THEN (SELECT sum((s ->> 'price_try')::int) FROM jsonb_array_elements(b.services) s) END AS amount
-    FROM core.bookings b WHERE b.owner_id = %(me)s
+    FROM core.bookings b WHERE b.owner_id = %(me)s AND b.customer_id IS NOT NULL
   UNION ALL
   SELECT o.customer_id, o.created_at, o.created_at, o.status, o.contact, 'order',
-         (SELECT string_agg((i ->> 'qty') || ' × ' || (i ->> 'name'), ', ') FROM jsonb_array_elements(o.items) i),
+         (SELECT string_agg((i ->> 'qty') || CASE WHEN i ->> 'unit' ~ '^[^0-9]' THEN ' ' || (i ->> 'unit') || ' '
+                                           ELSE ' × ' || coalesce((i ->> 'unit') || ' ', '') END || (i ->> 'name'), ', ')
+            FROM jsonb_array_elements(o.items) i),
          o.total_try
     FROM core.shop_orders o WHERE o.owner_id = %(me)s
 """

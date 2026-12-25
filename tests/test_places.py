@@ -85,7 +85,10 @@ def test_etl_transform_and_finalize():
     rows = [t(_ov(i)) for i in range(3)]
     rows.append(t(_ov(9, addresses=[{"locality": "TERME", "postcode": None, "region": None, "country": "TR"}])))
     rows.append(t(_ov(10, addresses=[{"locality": "Terme, Samsun", "postcode": "", "region": None, "country": "TR"}])))
-    assert t(_ov(4, taxonomy={"primary": "cafe"})) is None and st["kategori_disi"] == 1
+    # Hangi kategorinin alinacagi bir listede yazmaz: alinmayan dallar disinda hepsi
+    assert t(_ov(4, taxonomy={"primary": "cafe", "hierarchy": ["food_and_drink", "cafe"]}))
+    assert t(_ov(4, taxonomy={"primary": "cardiology", "hierarchy": ["health_care", "cardiology"]})) is None
+    assert t(_ov(4, taxonomy={"primary": None})) is None and st["kategori_disi"] == 2
     assert t(_ov(5, confidence=0.1)) is None and st["dusuk_guven"] == 1
     assert t(_ov(6, names={"primary": "Boya\u202eUsta"})) is None and st["ad_gecersiz"] == 1
     assert t(_ov(7, addresses=[{"locality": "Sofia", "country": "BG"}])) is None
@@ -98,3 +101,28 @@ def test_etl_transform_and_finalize():
     assert {r["city"] for r in out} == {"Samsun"}                 # 'TERME' -> il ilceden bulundu
     assert {r["district"] for r in out} == {"Terme"}               # 'TERME', 'Terme, Samsun' birlesti
     assert etl.finalize(rows, {"Ordu"}, collections.Counter()) == []
+    # resmi ilce tek isletmeyle de kalir, resmi olmayan ad (semt, yazim hatasi) ancak yeterince gecerse
+    az = [t(_ov(20)), t(_ov(21, addresses=[{"locality": "Uydurmakent", "postcode": "55600", "region": None, "country": "TR"}]))]
+    assert [r["district"] for r in etl.finalize(az, None, st, min_district=3)] == ["Terme", ""]
+
+
+def test_etl_stops_before_download_when_file_is_not_writable(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(etl, "latest_release", lambda *a: pytest.fail("indirme basladi"), raising=False)
+    with pytest.raises(SystemExit) as e:
+        etl.main(["--seed-catalog", "--csv", str(tmp_path / "yok" / "isletmeler.csv")])
+    assert e.value.code and "yazilamiyor" in capsys.readouterr().err
+
+
+def test_etl_reads_raw_rows_from_disk(tmp_path):
+    """Milyonlarca satir bellekte tutulmaz: diskten okununca sonuc aynidir."""
+    import csv
+
+    st = collections.Counter()
+    rows = [etl.transform(_ov(i), release="r", run="x", min_conf=0.2, stats=st) for i in range(4)]
+    rows.append(etl.transform(_ov(9, addresses=[{"locality": "TERME", "country": "TR"}]), release="r", run="x", min_conf=0.2, stats=st))
+    with open(tmp_path / "ham.csv", "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=etl.CSV_FIELDS)
+        w.writeheader()
+        w.writerows(rows)
+    disk = list(etl.settle(etl.Spool(str(tmp_path / "ham.csv")), None, collections.Counter(), min_votes=3))
+    assert disk == etl.finalize(rows, None, collections.Counter(), min_votes=3) and {r["city"] for r in disk} == {"Samsun"}

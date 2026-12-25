@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import html
 import json
-from datetime import date
+import re
+import time
+from datetime import date, datetime
 from typing import Annotated, Literal
 from uuid import UUID
 from xml.sax.saxutils import escape as xml_escape
@@ -15,31 +17,52 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app import (
     a2a,
+    actions,
     admin,
+    agenda,
     cashbook,
+    catalog,
+    credit,
     crm,
     directory,
+    equation,
     hrm,
+    images,
     orgs,
     ratelimit,
     seo,
+    promos,
     stock,
     workorders,
     workspace,
 )
+from app import attribution
+from app.admin import psp as admin_psp
+from app.credit import transfer as credit_transfer
+from app.admin import packages as admin_packages
+from app.admin import settings as admin_settings
+from app.admin import templates as admin_templates
+from app import documents
+from app import legal
 from app import packages as pkgs
+from app import results
+from app import scenes
+from app import sponsor
 from app.orgs import agent as org_agent
 from app.orgs import agent_page as org_agent_page
 from app import rooms
 from app import auth, profile
 from app import phone as otp
-from app.agent import booking, orders, outcomes, plan, reviews
-from app.agent.flow import FlowError, answer_card, outcome_card, pick_providers, quotes_card
+from app.agent import booking, listing_face, listing_text, orders, outcomes, photos, plan, reviews
+from app.agent.flow import (FlowError, answer_card, document_draft, document_from_draft, outcome_card,
+                            pick_providers, quotes_card)
 from app.agent.intents import chat_turn, renew_card
-from app.agent.jobs import close_job, job_detail, list_jobs, restore_job
+from app.agent.jobs import attach, close_job, job_detail, list_done, list_jobs, restore_job
 from app.agent.match import (
     express_interest,
     match_view,
+    pay_view,
+    prepare_payment,
     public_listing,
     set_place,
     set_visibility,
@@ -54,16 +77,19 @@ from app.agent.timeline import job_timeline
 from app.cards.schema import CardAnswer, CardEnvelope
 from app.cards.validate import AnswerInvalid, validate_answers
 from app.config import get_settings
-from app.db.pool import anon_tx, owner_tx, set_actor
-from app.identity import Principal, act_as, resolve, start_guest
+from app.db.pool import anon_tx, owner_tx, set_actor, set_touch
+from app.identity import Principal, act_as, note_notice, resolve, start_guest
 from app.llm.client import BudgetExceeded
 from app.llm.client import offline as llm_offline
 from app.places import areas as tr_areas
+from app.places import guide
+from app.places.ask import AskIn
 from app.places.search import areas
+from app.places.tr import IL
 from app.tools.dilim1 import Contact, normalize_tr_mobile
 from app.tools.registry import PhoneRequired
 from app.version import RUNNING_COMMIT
-from app.web import NO_STORE_PAGE, page, render_ssr, wants_html
+from app.web import IN_WINDOW, NO_STORE_PAGE, page, render_ssr, wants_html
 
 router = APIRouter()
 NO_STORE = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex"}
@@ -82,6 +108,7 @@ PERSON_ONLY = ("/v1/session/", "/v1/phone/", "/v1/me/devices", "/v1/me/profile",
 
 async def principal(request: Request) -> Principal:
     set_actor(None)
+    set_touch(attribution.read(request))   # kaynak (056): yalniz izin verildiyse; cekirdek kampanyayi yeniden denetler
     p = await resolve(request.cookies.get(get_settings().session_cookie))
     if p is None:
         raise HTTPException(401, "Oturum yok veya süresi doldu.")
@@ -122,10 +149,16 @@ class GuestIn(_In):
 
 @router.post("/v1/session/guest")
 async def guest(body: GuestIn, request: Request, response: Response) -> dict:
-    ratelimit.check("guest", ratelimit.client_ip(request), get_settings().rate_guest_per_min)
+    await ratelimit.check("guest", ratelimit.client_ip(request), get_settings().rate_guest_per_min)
     s = get_settings()
+    # Gecerli oturum varken yenisi acilmaz: aydinlatma metni yenilenince ya da tarayici yerel kaydini silince uye
+    # metni yeniden onaylar; hesabindan dusup misafir olmaz, telefonu yeniden sorulmaz.
+    if (p := await resolve(request.cookies.get(s.session_cookie))) is not None:
+        await note_notice(p.owner_id, body.notice_version)
+        return {"ok": True, "level": int(p.verified)}
     token, owner = await start_guest(body.notice_version)
     await auth.tag_session(owner, token, request.headers.get("user-agent"))
+    await attribution.note(owner, "guest", request)   # kazanim hunisi (056): ilk dokunus, izin varsa
     response.set_cookie(s.session_cookie, token, httponly=True, secure=s.cookie_secure, samesite="lax",
                         max_age=s.guest_ttl_days * 86400, path="/")
     return {"ok": True, "level": 0}
@@ -174,7 +207,7 @@ async def phone_start(body: PhoneStartIn, request: Request, me: Me) -> dict:
 async def phone_verify(body: PhoneVerifyIn, request: Request, response: Response, me: Me) -> dict:
     """status: linked (bu hesap dogrulandi) | exists (numara baska hesapta; /v1/phone/switch ile gecilir)
     | login (iki asamali giris tamamlandi)."""
-    ratelimit.check("otp_verify", str(me.owner_id), 10)
+    await ratelimit.check("otp_verify", str(me.owner_id), 10)
     tok = request.cookies.get(get_settings().session_cookie, "")
     try:
         r = await otp.verify(me.owner_id, body.code, session_token=tok, remember=body.remember)
@@ -182,6 +215,7 @@ async def phone_verify(body: PhoneVerifyIn, request: Request, response: Response
         raise _phone_error(e) from e
     if r["status"] == "linked":
         _session_cookie(response, tok)
+        await attribution.note(me.owner_id, "registered", request)   # kayit: telefon dogrulandi (056)
     elif r["status"] == "login":
         _keep_guest(request, response, me)
         tok = r.pop("token")
@@ -302,7 +336,7 @@ async def me_profile_save(body: dict, me: Me) -> dict:
         raise HTTPException(403, "Önce numaranı doğrula.", headers={"X-N3-Need": "phone"})
     if not isinstance(body, dict) or len(json.dumps(body)) > 8000:
         raise HTTPException(422, "Gönderilen bilgi kabul edilmedi.")
-    ratelimit.check("profile", str(me.owner_id), 20)
+    await ratelimit.check("profile", str(me.owner_id), 20)
     try:
         async with owner_tx(me.owner_id) as conn:
             return {"ok": True, "values": await profile.save(conn, me.owner_id, body)}
@@ -331,7 +365,7 @@ async def me_password(body: PasswordIn, request: Request, me: Me) -> dict:
     """Sifre belirle / degistir. Degistirirken mevcut sifre ya da son 15 dk icinde SMS koduyla giris gerekir."""
     if not me.verified:
         raise HTTPException(403, "Önce numaranı doğrula.", headers={"X-N3-Need": "phone"})
-    ratelimit.check("password", str(me.owner_id), 10)
+    await ratelimit.check("password", str(me.owner_id), 10)
     try:
         await auth.set_password(me.owner_id, request.cookies.get(get_settings().session_cookie), body.password,
                                 body.current)
@@ -350,7 +384,7 @@ async def me_two_factor(body: TwoFactorIn, me: Me) -> dict:
     """Iki asamali giris (sifre + SMS kodu) ac/kapat; sifre ister."""
     if not me.verified:
         raise HTTPException(403, "Önce numaranı doğrula.", headers={"X-N3-Need": "phone"})
-    ratelimit.check("password", str(me.owner_id), 10)
+    await ratelimit.check("password", str(me.owner_id), 10)
     try:
         await auth.set_two_factor(me.owner_id, body.on, body.password)
     except otp.PhoneError as e:
@@ -371,6 +405,14 @@ class ChatIn(_In):
     # Ekranda bu mesajdan once gorunen, is acmamis sohbet mesaji sayisi (iki kademeli sohbet: kapi aralama ve
     # modelin onceki sohbeti gormesi yalniz kullanicinin gordugu sohbete gore)
     talk: int = Field(default=0, ge=0, le=50)
+    # Bir isin sohbetinden baska bir islem baslatiliyor: o isin kimligi. Yeni is bagimsizdir, yalniz nereden
+    # basladigi yazilir (parent_intent_id)
+    parent: UUID | None = None
+    # Kisi isi dugmeyle baslatti ("Bu işi başlat", giris sayfasinin dugmesi): cumle liste istegi sayilmaz
+    start: bool = False
+    # Ekranda duran liste (Results.q ve drop): "dizel olsun" gibi kisa bir ek onu daraltir
+    after: str | None = Field(default=None, max_length=600)
+    drop: list[Annotated[str, Field(pattern=r"^(w\d{1,3}|b\d{1,3}|place|sort)$")]] = Field(default=[], max_length=20)
 
 
 async def _offline(fn):
@@ -388,13 +430,20 @@ def _card(c) -> dict | None:
 
 @router.post("/v1/chat")
 async def chat(body: ChatIn, me: Me) -> dict:
-    ratelimit.check("chat", str(me.owner_id), get_settings().rate_chat_per_min)
+    await ratelimit.check("chat", str(me.owner_id), get_settings().rate_chat_per_min)
     async def turn():
         async with owner_tx(me.owner_id) as conn:
             edge = await role_edge(conn, me.owner_id, body.role, me.role_edge_id) if body.role else None
-            return await chat_turn(conn, me.owner_id, edge or me.role_edge_id, body.message, body.intent_id,
-                                   force_new=body.new, role_fixed=edge is not None, talk=body.talk,
-                                   verified=me.verified)
+            r = await chat_turn(conn, me.owner_id, edge or me.role_edge_id, body.message, body.intent_id,
+                                force_new=body.new, role_fixed=edge is not None, talk=body.talk,
+                                verified=me.verified, start=body.start, after=body.after, drop=set(body.drop))
+            # Ozeti onaylanmis isin sohbetine yazilan yeni istek de ayri is olur: ust is o sohbetin isidir
+            parent = body.parent or body.intent_id
+            born = [str(r.intent_id)] if r.intent_id else [x["intent_id"] for x in (r.multi or {}).get("items") or []]
+            if parent:
+                for iid in born:
+                    await attach(conn, me.owner_id, UUID(iid), parent)
+            return r
     try:
         r = await turn()
     except BudgetExceeded as e:
@@ -407,7 +456,25 @@ async def chat(body: ChatIn, me: Me) -> dict:
             r.notice = " ".join(x for x in (r.notice, str(e)) if x)
     return {"intent_id": str(r.intent_id) if r.intent_id else None, "card": _card(r.card),
             "reply": r.reply, "suggestions": r.suggestions, "notice": r.notice, "multi": r.multi,
-            "screen": r.screen, "resume": r.resume, "closed": r.closed, "ask_close": r.ask_close}
+            "screen": r.screen, "resume": r.resume, "closed": r.closed, "ask_close": r.ask_close,
+            "spawned": r.spawned}
+
+
+class FindIn(_In):
+    q: str = Field(min_length=1, max_length=600)
+    drop: list[Annotated[str, Field(pattern=r"^(w\d{1,3}|b\d{1,3}|place|sort)$")]] = Field(default=[], max_length=20)
+
+
+@router.post("/v1/search")
+async def find_again(body: FindIn, me: Me) -> dict:
+    """Sohbetteki listeden bir olcut cikarildi: ayni arama onsuz (app/agent/find.py). Model cagrilmaz, kayit yazilmaz."""
+    from app.agent import find
+    from app.screens.compose import chat_screen
+
+    await ratelimit.check("chat", str(me.owner_id), get_settings().rate_chat_per_min)
+    async with owner_tx(me.owner_id) as conn:
+        b = await find.search(conn, me.owner_id, body.q, set(body.drop), strict=False)
+    return {"reply": find.reply(b) if b else "Buna uyan kayıt kalmadı.", "screen": chat_screen([b]) if b else None}
 
 
 class PlanIn(_In):
@@ -455,6 +522,19 @@ async def job_outcome(intent_id: UUID, me: Me) -> dict:
     return {"card": _card(card)}
 
 
+@router.post("/v1/jobs/{intent_id}/edit")
+async def job_edit(intent_id: UUID, me: Me) -> dict:
+    """Onaylanmis (yayindaki) isin bilgilerini duzenleme karti: cevaplar secili gelir, cevabi /v1/cards/answer alir."""
+    from app.agent.edit import start
+
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            card = await start(conn, me.owner_id, me.role_edge_id, intent_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+    return {"card": _card(card)}
+
+
 class ProvidersIn(_In):
     contacts: Annotated[list[Contact], Field(max_length=5)] = []
     places: Annotated[list[UUID], Field(max_length=5)] = []  # yerel isletme (acik veri) dugumleri
@@ -496,9 +576,35 @@ async def jobs(me: Me, archived: bool = False) -> dict:
     archived=true: uzun suredir dokunulmayan taslaklar (Arsiv)."""
     async with owner_tx(me.owner_id) as conn:
         out = {"jobs": await list_jobs(conn, me.owner_id, limit=50 if archived else 30, archived=archived)}
+        if not archived:  # sol kenarda "Sonuclandi": son kapanan isler ve sonuclari
+            out["done"] = await list_done(conn, me.owner_id)
+    if not archived:
+        # Ana ekran: "Ne yapalim?" fiilleri islem sozlugunden; ornekler islemlerin kaydindan ve tur x islemden (equation)
+        out["starts"] = {"actions": actions.starts(), "examples": equation.examples()}   # her acilista karisik
+    # Misafir mi: arayuz giris / kayit dugmelerini her ekranda gosterir
+    out["viewer"] = {"verified": me.verified}
     if me.org:   # kurum adina calisiliyor (039): arayuz ustte kimin adina calisildigini gosterir
         out["acting"] = {"id": me.org["id"], "name": me.org["name"], "role_label": me.org.get("role_label")}
     return out
+
+
+@router.get("/v1/home/suggestions")
+async def home_suggestions(me: Me, rol: str | None = Query(None, pattern=r"^[a-z][a-z0-9_]{1,39}$")) -> dict:
+    """Ana ekran: suren islere uyan yayindaki kayitlar (kampanyasi olan isaretli; is basina en cok uc "Sponsorlu", 066).
+    rol: yalniz o rolun isleri; yoksa butun roller."""
+    from app.agent import suggest
+
+    async with owner_tx(me.owner_id) as conn:
+        return await suggest.home(conn, me.owner_id, role=rol)
+
+
+@router.get("/v1/home/suggestions/{intent_id}")
+async def home_suggestions_one(intent_id: UUID, me: Me) -> dict:
+    """Tek isin onerileri: karsi tarafi henuz bilinmiyorsa simdi bulunur (ana ekran bunu beklemez)."""
+    from app.agent import suggest
+
+    async with owner_tx(me.owner_id) as conn:
+        return {"group": await suggest.one(conn, me.owner_id, intent_id)}
 
 
 @router.post("/v1/jobs/{intent_id}/restore")
@@ -580,7 +686,7 @@ async def job_room(intent_id: UUID, room: UUID, me: Me) -> dict:
 @router.post("/v1/jobs/{intent_id}/rooms/{room}/messages")
 async def job_room_post(intent_id: UUID, room: UUID, body: rooms.MessageIn, me: Me, request: Request) -> dict:
     """Mesaj yaz. Iletisim bilgisi varsa once 409 + uyari doner; `confirm_contact: true` ile gonderilir."""
-    ratelimit.check("room", str(me.owner_id), get_settings().rate_chat_per_min)
+    await ratelimit.check("room", str(me.owner_id), get_settings().rate_chat_per_min)
     try:
         async with owner_tx(me.owner_id) as conn:
             return await rooms.post(conn, intent_id, room, body)
@@ -644,10 +750,11 @@ async def job_room_summary(intent_id: UUID, room: UUID, me: Me) -> dict:
 
 @router.get("/v1/jobs/{intent_id}")
 async def job(intent_id: UUID, me: Me) -> dict:
-    """Is karti: bilinenler, cekirdegin kurdugu plan adimlari ve (varsa) bekleyen kart."""
+    """Is karti: bilinenler, cekirdegin kurdugu plan adimlari ve (varsa) bekleyen kart. Sonuclanmis is
+    salt okunur doner (closed: true, result, denklem); sonucsuz kapanan ya da sohbeti silinen 404."""
     try:
         async with owner_tx(me.owner_id) as conn:
-            return await job_detail(conn, me.owner_id, intent_id)
+            return await job_detail(conn, me.owner_id, intent_id, closed_ok=True)
     except FlowError as e:
         raise _flow_error(e) from e
 
@@ -666,7 +773,7 @@ async def plan_view(intent_id: UUID, me: Me) -> dict:
 @router.post("/v1/jobs/{intent_id}/plan/link")
 async def plan_relink(intent_id: UUID, me: Me) -> dict:
     """Yeni katilim baglantisi (eskisi gecersiz olur). Token yalniz bu yanitta doner."""
-    ratelimit.check("plan_link", str(me.owner_id), 10)
+    await ratelimit.check("plan_link", str(me.owner_id), 10)
     try:
         async with owner_tx(me.owner_id) as conn:
             return {"poll": await plan.relink(conn, me.owner_id, intent_id)}
@@ -687,7 +794,7 @@ async def plan_finalize(intent_id: UUID, body: plan.FinalIn, me: Me) -> dict:
 @router.get("/v1/oy/{token}")
 async def plan_peek(token: Annotated[str, Path(max_length=64)], request: Request) -> dict:
     """Katilimci (oturumsuz): plan basligi, paylasilan satirlar, secenekler ve oy sayilari."""
-    ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
+    await ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
     try:
         async with anon_tx() as conn:
             return await plan.peek(conn, token)
@@ -698,7 +805,7 @@ async def plan_peek(token: Annotated[str, Path(max_length=64)], request: Request
 @router.post("/v1/oy/{token}")
 async def plan_vote(token: Annotated[str, Path(max_length=64)], body: plan.VoteIn, request: Request) -> dict:
     """Katilimci yaniti: katiliyorum / katilamiyorum ve (varsa) secenegi. Ayni tarayicinin son yaniti gecerli."""
-    ratelimit.check("poll", ratelimit.client_ip(request), get_settings().rate_link_per_min)
+    await ratelimit.check("poll", ratelimit.client_ip(request), get_settings().rate_link_per_min)
     try:
         async with anon_tx() as conn:
             return await plan.vote(conn, token, body)
@@ -736,7 +843,7 @@ async def job_screen(intent_id: UUID, body: ScreenIn, me: Me) -> dict:
     cekirdek denetler (app/screens/live.py). Durum degismedikce kayitli ekran doner."""
     from app.screens.live import compose
 
-    ratelimit.check("screen", str(me.owner_id), get_settings().rate_chat_per_min)
+    await ratelimit.check("screen", str(me.owner_id), get_settings().rate_chat_per_min)
     try:
         async with owner_tx(me.owner_id) as conn:
             return await compose(conn, me.owner_id, intent_id, fresh=body.fresh)
@@ -759,11 +866,36 @@ async def job_split(intent_id: UUID, me: Me) -> dict:
 
 
 @router.get("/v1/jobs/{intent_id}/match")
-async def job_match(intent_id: UUID, me: Me) -> dict:
-    """Kimlere soralim: gorunurluk durumu (ne gorunecek, sartlar), platform onerileri, gelen ilgiler."""
+async def job_match(intent_id: UUID, me: Me, bekle: bool = True) -> dict:
+    """Kimlere soralim: gorunurluk durumu (ne gorunecek, sartlar), platform onerileri, gelen ilgiler. bekle=false: modeli beklemez."""
     try:
         async with owner_tx(me.owner_id) as conn:
-            return await match_view(conn, me.owner_id, intent_id)
+            return await match_view(conn, me.owner_id, intent_id, ask=bekle)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.get("/v1/jobs/{intent_id}/finds")
+async def job_finds(intent_id: UUID, me: Me, bekle: bool = True) -> dict:
+    """Sorular surerken de gorunen oneriler: uyan sayfalar, yayindaki kayitlar, yerel isletmeler. bekle=false: modeli beklemez."""
+    from app.agent import match
+
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return {"finds": await match.finds(conn, me.owner_id, intent_id, ask=bekle)}
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.get("/v1/jobs/{intent_id}/places/{node_id}")
+async def job_place_detail(intent_id: UUID, node_id: UUID, me: Me) -> dict:
+    """Onerilen isletmenin acik verideki bilgileri: adres, telefon, site, yol tarifi ve gonderilmeye hazir mesaj."""
+    from app.agent import match
+
+    await ratelimit.check("place", str(me.owner_id), get_settings().rate_place_per_min)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return {"place": await match.place_detail(conn, me.owner_id, intent_id, node_id)}
     except FlowError as e:
         raise _flow_error(e) from e
 
@@ -780,6 +912,82 @@ async def job_place(intent_id: UUID, body: PlaceIn, me: Me) -> dict:
     try:
         async with owner_tx(me.owner_id) as conn:
             return await set_place(conn, me.owner_id, intent_id, body.city, body.district, body.neighborhood)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/jobs/{intent_id}/places/{node_id}/ask")
+async def job_place_ask(intent_id: UUID, node_id: UUID, body: AskIn, me: Me) -> dict:
+    """Bu isletmeden istenen urun, hizmet ve gun; donen hazir mesaj bunlari tasir. Platform gondermez."""
+    from app.agent import match
+
+    await ratelimit.check("place", str(me.owner_id), get_settings().rate_place_per_min)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return {"place": await match.place_ask(conn, me.owner_id, intent_id, node_id, body)}
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+class WantedIn(_In):
+    place: UUID
+    ask: AskIn | None = None     # pencerede isaretlenen urun, hizmet ve gun
+    tur: Annotated[str | None, Field(max_length=60)] = None     # pencerenin acildigi tur: secenekler onundur
+
+
+@router.post("/v1/jobs/{intent_id}/wanted")
+async def job_wanted(intent_id: UUID, body: WantedIn, me: Me) -> dict:
+    """Is, rehberdeki bir isletmenin penceresinden basladi: teklif istenecekler listesinde ilk o gelir."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await guide.want(conn, me.owner_id, intent_id, body.place, body.ask, body.tur)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+# --- Rehberdeki isletme (103, Anayasa 13.18) ---------------------------------
+@router.get("/v1/guide/{node_id}")
+async def guide_view(node_id: UUID, request: Request, tur: Annotated[str | None, Query(max_length=60)] = None) -> dict:
+    """Rehberdeki isletmenin penceresi (oturum gerekmez): kendi yayimladigi bilgiler, turunun islemleri, puani, sahibi var mi."""
+    await ratelimit.check("place", ratelimit.client_ip(request), get_settings().rate_place_per_min)
+    me = None
+    if request.cookies.get(get_settings().session_cookie):
+        try:
+            me = await principal(request)
+        except (HTTPException, psycopg.Error):   # oturumu dusmus ziyaretci de gorur
+            me = None
+    try:
+        async with (owner_tx(me.owner_id) if me else anon_tx()) as conn:
+            return {"place": await guide.view(conn, node_id, tur, me.owner_id if me else None), "verified": bool(me and me.verified)}
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+class GuideClaimIn(_In):
+    way: Literal["sms", "code", "review"] | None = None
+    tur: Annotated[str | None, Field(max_length=60)] = None     # pencerenin acildigi tur: sayfa onunla kurulur
+
+
+@router.post("/v1/guide/{node_id}/claim")
+async def guide_claim(node_id: UUID, body: GuideClaimIn, request: Request, me: Me) -> dict:
+    """"Isletme benim": telefonu dogrulanmis kisi (ya da kurumu) isletmeyi uzerine alir; kanit listedeki numaradir."""
+    await ratelimit.check("link", str(me.owner_id), get_settings().rate_link_per_min)
+    try:
+        return await guide.claim(me, node_id, body.way, ratelimit.client_ip(request), body.tur)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+class GuideShowIn(_In):
+    hidden: bool
+
+
+@router.post("/v1/guide/{node_id}/hidden")
+async def guide_hidden(node_id: UUID, body: GuideShowIn, me: Me) -> dict:
+    """Isletmeyi ustlenen, rehber satirini gizler ya da geri acar."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await guide.show(conn, node_id, body.hidden)
     except FlowError as e:
         raise _flow_error(e) from e
 
@@ -814,7 +1022,7 @@ class LocateIn(_In):
 @router.post("/v1/places/locate")
 async def place_locate(body: LocateIn, me: Me) -> dict:
     """Konumumu bul: tarayicinin verdigi nokta -> il / ilce / mahalle. Koordinat saklanmaz, kaydedilmez."""
-    ratelimit.check("link", str(me.owner_id), get_settings().rate_link_per_min)
+    await ratelimit.check("link", str(me.owner_id), get_settings().rate_link_per_min)
     hit = tr_areas.locate(body.lat, body.lon)
     if hit is None:
         raise HTTPException(404, "Bu konuma yakın bir mahalle bulamadım. Listeden seçebilirsin.")
@@ -824,6 +1032,7 @@ async def place_locate(body: LocateIn, me: Me) -> dict:
 class VisibilityIn(_In):
     on: bool
     accept_terms: bool = False
+    expected_kurus: int | None = Field(default=None, gt=0, le=100_000_000)   # ekranda gorulen ucret (varsa)
 
 
 @router.post("/v1/jobs/{intent_id}/visibility")
@@ -831,7 +1040,84 @@ async def job_visibility(intent_id: UUID, body: VisibilityIn, me: Me) -> dict:
     """Rizayla gorunurluk (Anayasa 13.11): sartlar rol basina bir kez onaylanir; her an kapatilir."""
     try:
         async with owner_tx(me.owner_id) as conn:
-            return await set_visibility(conn, me.owner_id, intent_id, on=body.on, accept_terms=body.accept_terms)
+            return await set_visibility(conn, me.owner_id, intent_id, on=body.on, accept_terms=body.accept_terms,
+                                        expected_kurus=body.expected_kurus)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+class ListingTextIn(_In):
+    """op: suggest (oneri), again (onayli metni yeniden yaz), use (gorulen oneriyi onayla), write (kendi metni),
+    off / on (metin olmasin / geri gelsin), answer (eksik bilgi; value yoksa gecildi), place (il, ilce)."""
+    op: Literal["suggest", "again", "use", "write", "off", "on", "answer", "place"]
+    text: Annotated[str, Field(max_length=1200)] = ""
+    field: Annotated[str, Field(max_length=64)] = ""
+    value: str | float | list[str] | None = None
+    city: Annotated[str, Field(max_length=40)] = ""
+    district: Annotated[str, Field(max_length=80)] | None = None
+
+
+@router.post("/v1/jobs/{intent_id}/text")
+async def job_text(intent_id: UUID, body: ListingTextIn, me: Me) -> dict:
+    """Ilan ve talep metni (Anayasa 13.15): model verilen bilgilerden onerir, sahibi onaylar ya da kendi yazar."""
+    if body.op in ("suggest", "again"):
+        await ratelimit.check("listing_text", str(me.owner_id), 12)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            args = (conn, me.owner_id, intent_id)
+            if body.op == "use":
+                return await listing_text.use(*args, body.text)
+            if body.op == "write":
+                return await listing_text.write(*args, body.text)
+            if body.op == "answer":
+                return await listing_text.answer(*args, body.field, body.value)
+            if body.op == "place":
+                return await listing_text.set_place(*args, body.city, body.district)
+            if body.op in ("off", "on"):
+                return await listing_text.turn_off(*args, body.op == "off")
+            return await listing_text.suggest(*args, again=body.op == "again")
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+class ProductIn(_In):
+    """Urun ilaninin adi (noun: listeden, own: kendi yazdigi) ya da fiyati (TL)."""
+    noun: Annotated[str, Field(max_length=40)] | None = None
+    own: Annotated[str, Field(max_length=200)] | None = None
+    price: Annotated[float, Field(gt=0, allow_inf_nan=False)] | None = None
+
+
+@router.post("/v1/jobs/{intent_id}/product")
+async def job_product(intent_id: UUID, body: ProductIn, me: Me) -> dict:
+    """Urun ilani (Anayasa 13.16): ad ve fiyat yayin adiminda duzeltilir; yayindaki ilan da degisir."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await listing_face.edit(conn, me.owner_id, intent_id, noun=body.noun, own=body.own, price=body.price)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.get("/v1/jobs/{intent_id}/pay")
+async def job_pay_view(intent_id: UUID, me: Me) -> dict:
+    """Ilan ucretini odeme ekrani (076): yayinlanacak onizleme, ucret, bekleyen havale, son fatura bilgisi."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await pay_view(conn, me.owner_id, intent_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/jobs/{intent_id}/pay")
+async def job_pay(intent_id: UUID, body: credit.PayIn, me: Me, request: Request) -> dict:
+    """Paket almadan yalniz bu isin ucretini ode; odeme gelince ilan yayina girer. `method` yoksa ozet ve odeme sekilleri
+    (/v1/credit/topup ile ayni yanit). Kredi, ucret ve yayin yalniz odeme dogrulaninca yazilir."""
+    await ratelimit.check("topup" if body.method else "topup_preview", str(me.owner_id), 6 if body.method else 12)
+
+    async def prepare(conn):
+        return await prepare_payment(conn, me.owner_id, intent_id, accept_terms=body.accept_visibility,
+                                     expected_kurus=body.amount_kurus)
+    try:
+        return await credit.topup_start(me.owner_id, body, ratelimit.client_ip(request), prepare)
     except FlowError as e:
         raise _flow_error(e) from e
 
@@ -846,7 +1132,7 @@ class InterestIn(_In):
 @router.post("/v1/listings/{listing_id}/interest")
 async def interest(listing_id: UUID, body: InterestIn, me: Me) -> dict:
     """Ilgileniyorum: kullanici kendi numarasini yalniz kayit sahibine birakir (karsilikli iletisim)."""
-    ratelimit.check("link", str(me.owner_id), get_settings().rate_link_per_min)
+    await ratelimit.check("link", str(me.owner_id), get_settings().rate_link_per_min)
     try:
         phone = normalize_tr_mobile(body.phone)
     except ValueError as e:
@@ -863,7 +1149,7 @@ async def interest(listing_id: UUID, body: InterestIn, me: Me) -> dict:
 async def listing_ask(listing_id: UUID, body: org_agent_page.AskIn, request: Request) -> dict:
     """Kurumun vekiline sor (048, Anayasa 13.14e): oturum gerekmez. Vekil yalniz sayfada yayimli bilgiyle,
     kuralla cevaplar (model yok); soru saklanmaz, kayda konu ve sonuc gecer."""
-    ratelimit.check("ask", ratelimit.client_ip(request), get_settings().rate_link_per_min)   # sayfa gorme sayacindan ayri
+    await ratelimit.check("ask", ratelimit.client_ip(request), get_settings().rate_link_per_min)   # sayfa gorme sayacindan ayri
     async with anon_tx() as conn:
         x = await public_listing(conn, listing_id)
         ag = await org_agent_page.page_agent(conn, listing_id) if x and x.get("business") else None
@@ -891,13 +1177,27 @@ async def job_close(intent_id: UUID, me: Me) -> dict:
 
 @router.post("/v1/jobs/{intent_id}/erase")
 async def job_erase(intent_id: UUID, me: Me) -> dict:
-    """Isin sohbetini siler (034). Acik is once "Vazgectim" sonucuyla kapanir. Kisisel icerik kalmaz;
-    kimseyle iliskilendirilemeyen anonim ornek veri setine alinabilir (Anayasa 16.3)."""
+    """Isin sohbetini siler; is ve kayitlari (ilan, teklif, randevu, belge) durur ve is surer (085). Henuz is dogmamis
+    taslak sohbetiyle birlikte silinir (kept: false). Anonim ornek veri setine alinabilir (Anayasa 16.3)."""
     from app import privacy
 
     try:
         async with owner_tx(me.owner_id) as conn:
-            r = await privacy.erase_job(conn, me.owner_id, intent_id)
+            r = await privacy.erase_talk(conn, me.owner_id, intent_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+    return {"ok": True, "events": r["events"], "kept": r["kept"]}
+
+
+@router.post("/v1/jobs/{intent_id}/erase-record")
+async def job_erase_record(intent_id: UUID, me: Me) -> dict:
+    """Kapanmis isin kaydini siler (034): baslik, cevaplar, teklifler. Acik iste 409. Randevu, siparis, belge ve
+    defter kendi kaydidir, silinmez."""
+    from app import privacy
+
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            r = await privacy.erase_record(conn, me.owner_id, intent_id)
     except FlowError as e:
         raise _flow_error(e) from e
     return {"ok": True, "events": r["events"]}
@@ -1136,7 +1436,7 @@ async def orgs_badge_claim(org_id: UUID, body: orgs.BadgeIn, me: Me) -> dict:
 @router.post("/v1/orgs/{org_id}/badges/{badge_id}/check")
 async def orgs_badge_check(org_id: UUID, badge_id: UUID, me: Me) -> dict:
     """Alan adi: sitedeki dogrulama dosyasina simdi bak (dakikada en cok 5)."""
-    ratelimit.check("badge_check", str(me.owner_id), 5)
+    await ratelimit.check("badge_check", str(me.owner_id), 5)
     try:
         async with owner_tx(me.owner_id) as conn:
             return await orgs.badge_check(conn, org_id, badge_id)
@@ -1419,6 +1719,16 @@ async def me_panel(me: Me) -> dict:
         return await panel(conn, me.owner_id, me.role_edge_id, me.verified, org=me.org)
 
 
+@router.get("/v1/me/tools")
+async def me_tools(me: Me) -> dict:
+    """Sol kenardaki Araclar: yalniz verisi olan isletme araclari, adres ve bekleyen sayisiyla (L0).
+    Kurum adina calisirken kurumun araclari (owner_id kurumdur)."""
+    from app.agent.panel import tools
+
+    async with owner_tx(me.owner_id) as conn:
+        return {"tools": await tools(conn, me.owner_id)}
+
+
 class MemoryIn(_In):
     accept: bool
 
@@ -1445,8 +1755,8 @@ async def me_forget(memory_id: UUID, me: Me) -> dict:
 
 @router.post("/v1/me/chats/erase")
 async def me_chats_erase(me: Me) -> dict:
-    """Tum sohbet gecmisi: ise baglanmamis sohbet ve kapanmis islerin sohbetleri silinir (Anayasa 8.4).
-    Acik islere dokunulmaz; onlar kendi sayfasindan silinir."""
+    """Tum sohbet gecmisi: ise baglanmamis sohbet ve islerin sohbetleri silinir (Anayasa 8.4). Isler, ilanlar,
+    teklifler ve oteki kayitlar durur (085)."""
     from app import privacy
 
     try:
@@ -1485,22 +1795,183 @@ class BookingSetupIn(_In):
     setup: dict
     publish: bool = False
     accept_terms: bool = False
+    # yayindaki sayfada: degisiklik taslaga yazilir, canli sayfa "Yayina al"a kadar degismez
+    draft: bool = False
+    # ekranda gorulup onaylanan ucretler: {fiyat kalemi: kurus} (082)
+    fees: Annotated[dict[Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{1,39}$")], Annotated[int, Field(gt=0, le=100_000_000)]],
+                    Field(max_length=4)] = {}
+
+
+def _setup_or_422(raw: dict) -> booking.Setup:
+    try:
+        return booking.Setup.model_validate(raw)
+    except ValueError as e:
+        errs = getattr(e, "errors", list)()
+        msg = "; ".join(dict.fromkeys(booking.setup_error(x, raw) for x in errs[:3])) or str(e)
+        raise HTTPException(422, msg) from e
 
 
 @router.post("/v1/jobs/{intent_id}/booking")
 async def booking_save(intent_id: UUID, body: BookingSetupIn, me: Me) -> dict:
-    try:
-        setup = booking.Setup.model_validate(body.setup)
-    except ValueError as e:
-        errs = getattr(e, "errors", list)()
-        msg = "; ".join(str(x.get("msg", "")).removeprefix("Value error, ") for x in errs[:3]) or str(e)
-        raise HTTPException(422, msg) from e
+    setup = _setup_or_422(body.setup)
     try:
         async with owner_tx(me.owner_id) as conn:
             return await booking.save(conn, me.owner_id, intent_id, setup, publish=body.publish,
-                                      accept_terms=body.accept_terms)
+                                      accept_terms=body.accept_terms, draft=body.draft, expected=body.fees)
     except FlowError as e:
         raise _flow_error(e) from e
+
+
+@router.get("/v1/jobs/{intent_id}/booking/fees")
+async def booking_fees(intent_id: UUID, me: Me, type: Annotated[str | None, Query(pattern=r"^[a-z][a-z0-9_]{1,63}$")] = None) -> dict:
+    """Yayin adimindaki ucretler (sayfa ve randevu formu), formda secili ture gore."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await booking.quote_fees(conn, me.owner_id, intent_id, type)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+class OpenFormIn(_In):
+    expected_kurus: int | None = Field(default=None, gt=0, le=100_000_000)
+
+
+@router.post("/v1/jobs/{intent_id}/booking/form")
+async def booking_open_form(intent_id: UUID, body: OpenFormIn, me: Me) -> dict:
+    """Yayindaki sayfanin randevu formunu acar; ucreti varsa krediden duser (082)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await booking.open_form(conn, me.owner_id, intent_id, body.expected_kurus)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/jobs/{intent_id}/booking/renew")
+async def booking_renew(intent_id: UUID, body: OpenFormIn, me: Me) -> dict:
+    """Sayfanin yayin suresini uzatir; suresi bittiyse ayni adreste yeniden acar (084)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await booking.renew(conn, me.owner_id, intent_id, body.expected_kurus)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/jobs/{intent_id}/booking/discard")
+async def booking_discard(intent_id: UUID, me: Me) -> dict:
+    """Yayindaki sayfanin bekleyen taslagini atar (canli sayfa zaten degismemisti)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await booking.discard(conn, me.owner_id, intent_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+class BookingPreviewIn(_In):
+    setup: dict
+
+
+@router.post("/v1/jobs/{intent_id}/booking/preview")
+async def booking_preview(intent_id: UUID, body: BookingPreviewIn, me: Me) -> dict:
+    """Musterinin gorecegi sayfa, formdaki (kaydedilmemis) haliyle. Hicbir sey yazilmaz."""
+    setup = _setup_or_422(body.setup)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await booking.preview(conn, me.owner_id, intent_id, setup)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/jobs/{intent_id}/booking/image")
+async def booking_image(intent_id: UUID, request: Request, me: Me, kind: Literal[images.KINDS]) -> dict:  # type: ignore[valid-type]
+    """Sayfa gorseli yukler (086). Govde JPEG'in kendisidir; tarayici kirpip kucultur, cekirdek yapisini denetler ve ust
+    verisini atar. Kaydedilip yayina girene kadar yalniz sahibi gorur."""
+    data = await _jpeg_body(request, me)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await booking.add_image(conn, intent_id, kind, data)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+async def _jpeg_body(request: Request, me: Principal) -> bytes:
+    """Yuklenen gorselin govdesi: tur ve boy siniri, hiz siniri. Yapisi app/images.py'de denetlenir."""
+    await ratelimit.check("image", str(me.owner_id), get_settings().rate_image_per_min)
+    if request.headers.get("content-type", "").split(";")[0].strip().lower() != "image/jpeg":
+        raise HTTPException(415, images.BAD)
+    data = bytearray()
+    async for part in request.stream():   # boyu bildirilmemis govde de sinirda kesilir
+        data += part
+        if len(data) > images.MAX_BYTES:
+            raise HTTPException(413, "Görsel çok büyük.")
+    return bytes(data)
+
+
+@router.get("/v1/jobs/{intent_id}/photos")
+async def job_photos(intent_id: UUID, me: Me) -> dict:
+    """Ilanin ya da talebin resimleri (093): kimlikleri sirasiyla, ilki kapak."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await photos.view(conn, me.owner_id, intent_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/jobs/{intent_id}/photos")
+async def job_photo_add(intent_id: UUID, request: Request, me: Me) -> dict:
+    """Ise bir resim ekler; govde JPEG'in kendisidir. Konum gibi ust veri saklanmadan atilir. Is yayindaysa ilanda
+    hemen gorunur, degilse yalniz sahibi gorur."""
+    data = await _jpeg_body(request, me)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await photos.add(conn, me.owner_id, intent_id, data)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+class PhotosIn(_In):
+    ids: Annotated[list[UUID], Field(max_length=photos.MAX_PHOTOS)]
+
+
+@router.put("/v1/jobs/{intent_id}/photos")
+async def job_photos_set(intent_id: UUID, body: PhotosIn, me: Me) -> dict:
+    """Resimlerin sirasi; listede olmayan silinir."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await photos.arrange(conn, me.owner_id, intent_id, body.ids)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.get("/gorsel/{name}.jpg", include_in_schema=False)
+async def page_image(name: str, request: Request) -> Response:
+    """Sayfa gorseli ve ilan resmi: yayindaki kayitta kullanilani herkes, digerini yalniz sahibi acar. Adres yalniz
+    kimlik ya da <ne oldugu>-<kimlik>; ad degisince eski adres de acilir."""
+    if (image_id := images.parse_name(name)) is None:
+        raise HTTPException(404, "Görsel bulunamadı.")
+    head = {"X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'"}
+    async with anon_tx() as conn:
+        cur = await conn.execute("SELECT core.page_image(%s) AS body", (image_id,))
+        body = (await cur.fetchone())["body"]
+    if body is not None:   # bir saat: sayfa kaldirilinca gorsel de kisa surede kapanir
+        return Response(bytes(body), media_type="image/jpeg", headers={**head, "Cache-Control": "public, max-age=3600"})
+    if (viewer := await _viewer(request)) is not None:
+        async with owner_tx(viewer.owner_id) as conn:
+            cur = await conn.execute("SELECT body FROM core.page_images WHERE id = %s AND owner_id = %s", (image_id, viewer.owner_id))
+            if row := await cur.fetchone():
+                return Response(bytes(row["body"]), media_type="image/jpeg", headers={**head, "Cache-Control": "private, no-store"})
+    raise HTTPException(404, "Görsel bulunamadı.")
+
+
+@router.get("/sahne/{scene_id}.svg", include_in_schema=False)
+async def scene_picture(scene_id: UUID, duran: bool = False) -> Response:
+    """Ilan sahnesi (088): tur x islem cizimi; kisisel veri icermez, herkese acik. duran: hareketsiz hali."""
+    async with anon_tx() as conn:
+        body = await scenes.svg(conn, scene_id, moving=not duran)
+    if body is None:
+        raise HTTPException(404, "Görsel bulunamadı.")
+    return Response(body, media_type="image/svg+xml", headers={
+        "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'",
+        "Cache-Control": "public, max-age=3600"})   # bir saat: kapatilan sahne kisa surede kaybolur
 
 
 class SeoSuggestIn(_In):
@@ -1521,6 +1992,21 @@ async def booking_seo(intent_id: UUID, body: SeoSuggestIn, me: Me) -> dict:
         raise _flow_error(e) from e
 
 
+@router.post("/v1/jobs/{intent_id}/booking/intro")
+async def booking_intro(intent_id: UUID, body: SeoSuggestIn, me: Me) -> dict:
+    """Sayfanin tanitim yazisi onerisi (formdaki kaydedilmemis sayfa uzerinden; hicbir sey yazilmaz)."""
+    await ratelimit.check("listing_text", str(me.owner_id), 12)
+    try:
+        setup = booking.Setup.model_validate({**body.setup, "intro": None, "seo_title": None, "seo_description": None})
+    except ValueError as e:
+        raise HTTPException(422, "Önce sayfanın adını, türünü, sunduklarını ve konumunu doldur.") from e
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await booking.intro_suggest(conn, me.owner_id, intent_id, setup)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
 class ItemKindIn(_In):
     name: Annotated[str, Field(min_length=2, max_length=40)]
 
@@ -1531,6 +2017,39 @@ async def booking_item_kind(intent_id: UUID, body: ItemKindIn, me: Me) -> dict:
     try:
         async with owner_tx(me.owner_id) as conn:
             return await booking.item_kind(conn, me.owner_id, intent_id, body.name)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+class PageTypeIn(_In):
+    name: Annotated[str, Field(max_length=80)] = ""
+    intro: Annotated[str, Field(max_length=300)] = ""
+    own: Annotated[str, Field(max_length=40)] = ""     # isletmenin kendi yazdigi tur adi
+    items: Annotated[list[Annotated[str, Field(max_length=40)]], Field(max_length=30)] = []   # sayfada sunulanlar
+
+
+@router.post("/v1/jobs/{intent_id}/booking/types")
+async def booking_types(intent_id: UUID, body: PageTypeIn, me: Me) -> dict:
+    """Sayfanin adina ve tanitimina gore isletme turu onerileri (katalogdan; uyan yoksa model tanimlar)."""
+    await ratelimit.check("page_type", str(me.owner_id), get_settings().rate_chat_per_min)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await booking.type_suggest(conn, me.owner_id, intent_id, body.name, body.intro, body.own,
+                                              body.items)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+class SearchIn(_In):
+    on: bool
+
+
+@router.post("/v1/jobs/{intent_id}/booking/search")
+async def booking_search(intent_id: UUID, body: SearchIn, me: Me) -> dict:
+    """Arama motorlarinda gorunsun mu (13.13): yayindaki sayfada tek dokunusla ac/kapat."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await booking.set_search(conn, me.owner_id, intent_id, body.on)
     except FlowError as e:
         raise _flow_error(e) from e
 
@@ -1557,9 +2076,9 @@ async def booking_convert(intent_id: UUID, me: Me) -> dict:
 
 @router.get("/v1/listings/{listing_id}/slots")
 async def booking_slots(listing_id: UUID, request: Request, services: str, day: str | None = None,
-                        resource: str | None = None) -> dict:
+                        resource: str | None = None, extras: str = "", party: Annotated[int, Query(ge=1, le=booking.MAX_SEATS)] = 1) -> dict:
     """Musaitlik (oturum gerekmez): secilen hizmet(ler)in suresine gore gunler ve saatler. Kim aldi gorunmez."""
-    ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
+    await ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
     names = [x for x in (n.strip() for n in services.split("|")) if x][:5]
     try:
         d = date.fromisoformat(day) if day else None
@@ -1567,9 +2086,38 @@ async def booking_slots(listing_id: UUID, request: Request, services: str, day: 
         raise HTTPException(422, "tarih geçersiz") from e
     try:
         async with anon_tx() as conn:
-            return await booking.availability(conn, listing_id, names, d, resource or None)
+            return await booking.availability(conn, listing_id, names, d, resource or None, extras=_names(extras), party=party)
     except FlowError as e:
         raise _flow_error(e) from e
+
+
+def _names(v: str) -> list[str]:
+    return [x for x in (n.strip() for n in v.split("|")) if x][:5]
+
+
+@router.get("/v1/listings/{listing_id}/repeat")
+async def booking_repeat(listing_id: UUID, request: Request, services: str, day: date, time: Annotated[str, Query(pattern=r"^\d{2}:\d{2}$")],
+                         every: int, count: int, resource: str | None = None, extras: str = "",
+                         party: Annotated[int, Query(ge=1, le=booking.MAX_SEATS)] = 1) -> dict:
+    """Duzenli randevu: ayni saat sonraki haftalarda bos mu (oturum gerekmez)."""
+    await ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
+    try:
+        async with anon_tx() as conn:
+            return await booking.repeat_view(conn, listing_id, _names(services), day, time, every, count, resource=resource or None,
+                                             extras=_names(extras), party=party)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+class AnswerIn(_In):
+    q: Annotated[str, Field(min_length=1, max_length=80)]
+    a: Annotated[str, Field(max_length=120)]
+
+
+class RepeatIn(_In):
+    """Duzenli randevu: kac gunde bir, toplam kac randevu."""
+    every: Literal[booking.REPEAT_EVERY]  # type: ignore[valid-type]
+    count: Annotated[int, Field(ge=2, le=12)]
 
 
 class BookIn(_In):
@@ -1581,13 +2129,17 @@ class BookIn(_In):
     note: Annotated[str, Field(max_length=280)] = ""
     intent_id: UUID | None = None
     resource: Annotated[str | None, Field(pattern=r"^[a-z0-9_]{1,40}$")] = None   # ekipten secilen; yoksa farketmez
+    answers: Annotated[list[AnswerIn], Field(max_length=5)] = []   # isletmenin sorularinin cevaplari (104)
+    party: Annotated[int, Field(ge=1, le=booking.MAX_SEATS)] = 1   # grup hizmetinde kac kisi (105)
+    extras: Annotated[list[Annotated[str, Field(min_length=1, max_length=40)]], Field(max_length=5)] = []
+    repeat: RepeatIn | None = None
     consent: Literal[True]
 
 
 @router.post("/v1/listings/{listing_id}/book")
 async def booking_request(listing_id: UUID, body: BookIn, me: Me) -> dict:
     """Randevu istegi: ad ve numara yalniz isletmeye gider; isletme onaylayana kadar saat tutulur."""
-    ratelimit.check("link", str(me.owner_id), get_settings().rate_link_per_min)
+    await ratelimit.check("link", str(me.owner_id), get_settings().rate_link_per_min)
     try:
         phone = normalize_tr_mobile(body.phone)
     except ValueError as e:
@@ -1597,7 +2149,44 @@ async def booking_request(listing_id: UUID, body: BookIn, me: Me) -> dict:
             return await booking.request(conn, me.owner_id, verified=me.verified, listing_id=listing_id,
                                          services=body.services, day=body.day, hhmm=body.time, name=body.name,
                                          phone_e164=phone, note=body.note, intent_id=body.intent_id,
-                                         resource=body.resource)
+                                         resource=body.resource, answers=[a.model_dump() for a in body.answers],
+                                         party=body.party, extras=body.extras, repeat=body.repeat.model_dump() if body.repeat else None)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+class WaitIn(_In):
+    services: Annotated[list[Annotated[str, Field(min_length=1, max_length=40)]], Field(min_length=1, max_length=5)]
+    day: date
+    name: Annotated[str, Field(min_length=2, max_length=60)]
+    phone: Annotated[str, Field(min_length=7, max_length=24)]
+    resource: Annotated[str | None, Field(pattern=r"^[a-z0-9_]{1,40}$")] = None
+    party: Annotated[int, Field(ge=1, le=booking.MAX_SEATS)] = 1
+    consent: Literal[True]
+
+
+@router.post("/v1/listings/{listing_id}/wait")
+async def booking_wait(listing_id: UUID, body: WaitIn, me: Me) -> dict:
+    """Dolu gune bekleme listesi: ad ve numara yalniz isletmeye gider."""
+    await ratelimit.check("link", str(me.owner_id), get_settings().rate_link_per_min)
+    try:
+        phone = normalize_tr_mobile(body.phone)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await booking.join_wait(conn, me.owner_id, verified=me.verified, listing_id=listing_id, services=body.services, day=body.day,
+                                           name=body.name, phone_e164=phone, resource=body.resource, party=body.party)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.delete("/v1/waits/{wait_id}")
+async def booking_wait_leave(wait_id: UUID, me: Me) -> dict:
+    """Musteri siradan cikar ya da isletme listeden cikarir."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await booking.leave_wait(conn, me.owner_id, wait_id)
     except FlowError as e:
         raise _flow_error(e) from e
 
@@ -1605,7 +2194,7 @@ async def booking_request(listing_id: UUID, body: BookIn, me: Me) -> dict:
 @router.get("/v1/listings/{listing_id}/rental")
 async def rental_days(listing_id: UUID, request: Request, item: str) -> dict:
     """Kiralik bir sey icin bos gunler (oturum gerekmez). Kim kiraladi gorunmez."""
-    ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
+    await ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
     try:
         async with anon_tx() as conn:
             return await booking.rental_days(conn, listing_id, item.strip()[:40])
@@ -1627,7 +2216,7 @@ class RentIn(_In):
 @router.post("/v1/listings/{listing_id}/rent")
 async def rental_request(listing_id: UUID, body: RentIn, me: Me) -> dict:
     """Kiralama istegi: ad ve numara yalniz isletmeye gider; isletme onaylayana kadar gunler tutulur."""
-    ratelimit.check("link", str(me.owner_id), get_settings().rate_link_per_min)
+    await ratelimit.check("link", str(me.owner_id), get_settings().rate_link_per_min)
     try:
         phone = normalize_tr_mobile(body.phone)
     except ValueError as e:
@@ -1646,20 +2235,134 @@ class DecideIn(_In):
 
 
 @router.post("/v1/bookings/{booking_id}/decide")
-async def booking_decide(booking_id: UUID, body: DecideIn, me: Me) -> dict:
-    """Isletme: randevuyu onayla (L3, kullanicinin acik dokunusu) ya da reddet."""
+async def booking_decide(booking_id: UUID, body: DecideIn, me: Me, series: bool = False) -> dict:
+    """Isletme: randevuyu onayla (L3, kullanicinin acik dokunusu) ya da reddet. series: duzenli randevunun hepsi."""
     try:
         async with owner_tx(me.owner_id) as conn:
+            if series:
+                return await booking.decide_series(conn, me.owner_id, booking_id, accept=body.accept, verified=me.verified)
             return await booking.decide(conn, me.owner_id, booking_id, accept=body.accept, verified=me.verified)
     except FlowError as e:
         raise _flow_error(e) from e
 
 
 @router.post("/v1/bookings/{booking_id}/cancel")
-async def booking_cancel(booking_id: UUID, me: Me) -> dict:
+async def booking_cancel(booking_id: UUID, me: Me, series: bool = False) -> dict:
     try:
         async with owner_tx(me.owner_id) as conn:
+            if series:
+                return await booking.cancel_series(conn, me.owner_id, booking_id)
             return await booking.cancel(conn, me.owner_id, booking_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+class DepositPaidIn(_In):
+    paid: bool
+
+
+@router.post("/v1/bookings/{booking_id}/deposit")
+async def booking_deposit(booking_id: UUID, body: DepositPaidIn, me: Me) -> dict:
+    """Isletme: kapora hesabima geldi (platform odemeyi gormez, isareti parayi alan koyar)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await booking.deposit_paid(conn, me.owner_id, booking_id, body.paid)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+# --- Saat degistirme ve takvim (104) ---------------------------------------------
+ResKey = Annotated[str | None, Query(pattern=r"^[a-z0-9_]{1,40}$")]
+
+
+@router.get("/v1/bookings/{booking_id}/slots")
+async def booking_move_slots(booking_id: UUID, me: Me, day: date | None = None, resource: ResKey = None) -> dict:
+    """Musteri saatini degistirirken secebilecegi gunler ve saatler (kendi saati bos sayilir)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await booking.move_slots(conn, me.owner_id, booking_id, day, resource)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+class MoveIn(_In):
+    day: date
+    time: Annotated[str, Field(pattern=r"^\d{2}:\d{2}$")]
+    resource: Annotated[str | None, Field(pattern=r"^[a-z0-9_]{1,40}$")] = None
+
+
+@router.post("/v1/bookings/{booking_id}/move")
+async def booking_move(booking_id: UUID, body: MoveIn, me: Me) -> dict:
+    """Isletme: saati hemen degistirir. Musteri: yeni saati ister; isletme onaylayana kadar eski randevusu durur."""
+    await ratelimit.check("link", str(me.owner_id), get_settings().rate_link_per_min)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await booking.move(conn, me.owner_id, booking_id, day=body.day, hhmm=body.time, resource=body.resource, verified=me.verified)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+ICS = "text/calendar; charset=utf-8"
+
+
+@router.get("/v1/bookings/{booking_id}/takvim.ics")
+async def booking_ics(booking_id: UUID, me: Me) -> Response:
+    """Tek randevu, takvime eklemek icin (hatirlatmasiyla)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            _, text = await agenda.one(conn, me.owner_id, booking_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+    return Response(text, media_type=ICS, headers={"Content-Disposition": 'attachment; filename="randevu.ics"', "Cache-Control": "no-store"})
+
+
+@router.get("/takvim/{token}.ics", include_in_schema=False)
+async def calendar_feed(token: str, request: Request) -> Response:
+    """Isletmenin takvim uygulamasinin okudugu adres (oturumsuz; anahtar adreste, numara hic yok)."""
+    await ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
+    text = None
+    if re.fullmatch(r"[A-Za-z0-9_-]{40,60}", token):
+        async with anon_tx() as conn:
+            text = await agenda.feed(conn, token)
+    if text is None:
+        raise HTTPException(404, "Bu takvim bağlantısı kapatılmış.")
+    return Response(text, media_type=ICS, headers={"Cache-Control": "private, max-age=600", "X-Robots-Tag": "noindex"})
+
+
+@router.get("/v1/calendar")
+async def calendar_view(me: Me, start: date, end: date, listing_id: UUID | None = None) -> dict:
+    """Isletmenin randevu takvimi: araliktaki kayitlar, sayfanin saatleri ve ozet sayilar."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await agenda.view(conn, me.owner_id, start, end, listing_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/calendar")
+async def calendar_add(body: agenda.AddIn, me: Me) -> dict:
+    """Isletme kendi takvimine elle randevu yazar."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await agenda.add(conn, me.owner_id, body, verified=me.verified)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+class CalendarLinkIn(_In):
+    listing_id: UUID
+    on: bool = True
+    names: bool = False   # musterinin adi da takvime gitsin mi (numara hicbir zaman gitmez)
+
+
+@router.post("/v1/calendar/link")
+async def calendar_link(body: CalendarLinkIn, me: Me) -> dict:
+    """Google, Apple ya da Outlook takvimine baglanacak adres. Yenisi eskisini kapatir; adres bir kez gosterilir."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            if not body.on:
+                return await agenda.link_off(conn, me.owner_id, body.listing_id)
+            return await agenda.link_new(conn, me.owner_id, body.listing_id, names=body.names)
     except FlowError as e:
         raise _flow_error(e) from e
 
@@ -1669,6 +2372,7 @@ async def bookings_mine(me: Me) -> dict:
     async with owner_tx(me.owner_id) as conn:
         return {"bookings": await booking.my_bookings(conn, me.owner_id),
                 "requests": await booking.business_bookings(conn, me.owner_id, None),
+                "waits": await booking.waits(conn, me.owner_id),
                 "orders": await orders.my_orders(conn, me.owner_id)}
 
 
@@ -1848,6 +2552,78 @@ async def membership_leave_decide(member_id: UUID, leave_id: UUID, body: DecideI
 
 
 # --- Stok ve tedarik (020) ---------------------------------------------------
+@router.get("/v1/sponsored")
+async def sponsored_view(me: Me) -> dict:
+    """Sahip: sponsorlu yer gun fiyati (aciksa), yayindaki kayitlari, kredisi, sponsorluklari ve sayilari (066)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await sponsor.overview(conn, me.owner_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/sponsored")
+async def sponsored_buy(body: sponsor.BuyIn, me: Me) -> dict:
+    """Gun satin al (onayli harcama; gun fiyati ekranda gosterilenle ayni olmali, degistiyse 409)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await sponsor.buy(conn, me.owner_id, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+class SeenIn(_In):
+    ids: Annotated[list[UUID], Field(min_length=1, max_length=sponsor.PER_LIST)]
+
+
+@router.post("/v1/sponsored/seen")
+async def sponsored_seen(body: SeenIn, me: Me) -> dict:
+    """Ekrana gelen sponsorlu kayitlarin gosterimi sayilir (kisiye baglanmaz; sahibininki haric)."""
+    async with owner_tx(me.owner_id) as conn:
+        await sponsor.seen(conn, [str(i) for i in body.ids])
+    return {"ok": True}
+
+
+@router.post("/v1/sponsored/{sponsorship_id}/click")
+async def sponsored_click(sponsorship_id: UUID, me: Me) -> dict:
+    """Sponsorlu oneriye tiklama sayilir (kisiye baglanmaz); kaydin adresi doner."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await sponsor.click(conn, sponsorship_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.get("/v1/promos")
+async def promos_view(me: Me) -> dict:
+    """Sahip: kampanyalar (getirisiyle), fiyatli sayfalar ve kalemleri (063)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await promos.overview(conn, me.owner_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/promos")
+async def promos_create(body: promos.PromoIn, me: Me) -> dict:
+    """Kampanya ac: sayfa, yuzde ya da tutar, kalemler (bos: hepsi), sure."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await promos.create(conn, me.owner_id, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/promos/{promo_id}")
+async def promos_set(promo_id: UUID, body: promos.PromoSetIn, me: Me) -> dict:
+    """Kampanyayi duraklat, surdur ya da bitir (bitmis kampanya degismez)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await promos.set_state(conn, me.owner_id, promo_id, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
 @router.get("/v1/stock")
 async def stock_view(me: Me) -> dict:
     """Sahip: kalemler, az kalanlar, son hareketler, tedarikciler."""
@@ -1864,6 +2640,67 @@ async def stock_move(body: stock.MoveIn, me: Me) -> dict:
     try:
         async with owner_tx(me.owner_id) as conn:
             return await stock.move(conn, me.owner_id, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/stock/transfers")
+async def stock_transfer(body: stock.TransferIn, me: Me) -> dict:
+    """Yerler arasi transfer: kaynagin stogu hemen duser; hedef teslim alinca artar (060)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await stock.transfer(conn, me.owner_id, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/stock/depots")
+async def stock_depot_add(body: stock.DepotIn, me: Me) -> dict:
+    """Depo ekle: musteriye gorunmeyen stok yeri (060)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await stock.add_depot(conn, me.owner_id, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/stock/depots/{depot_id}/archive")
+async def stock_depot_archive(depot_id: UUID, me: Me) -> dict:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await stock.archive_depot(conn, me.owner_id, depot_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/stock/depots/{depot_id}/moves")
+async def stock_depot_move(depot_id: UUID, body: stock.DepotMoveIn, me: Me) -> dict:
+    """Depoda mal geldi, fire ya da sayim. Hareket yalniz eklenir."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await stock.depot_move(conn, me.owner_id, depot_id, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.put("/v1/stock/depots/{depot_id}/items")
+async def stock_depot_item(depot_id: UUID, body: stock.DepotItemIn, me: Me) -> dict:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await stock.set_depot_item(conn, me.owner_id, depot_id, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+class TransferCloseIn(_In):
+    receive: bool   # true: teslim alindi; false: geri al (mal kaynaga doner)
+
+
+@router.post("/v1/stock/transfers/{transfer_id}/close")
+async def stock_transfer_close(transfer_id: UUID, body: TransferCloseIn, me: Me) -> dict:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await stock.close_transfer(conn, me.owner_id, transfer_id, receive=body.receive)
     except FlowError as e:
         raise _flow_error(e) from e
 
@@ -1953,6 +2790,166 @@ async def cashbook_export(me: Me, listing_id: UUID | None = None, month: str | N
         raise _flow_error(e) from e
     return Response(body, media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
+
+
+# --- Hizmet kredisi (055; Anayasa 7) ------------------------------------------
+# Genel bir "harca" ucu yoktur: harcama, kullanicinin onayladigi isin kendi ucunda credit.charge ile yapilir.
+@router.get("/v1/credit")
+async def credit_view(me: Me, paket: int | None = Query(None, ge=1, le=100_000_000)) -> dict:
+    """Kredim: bakiye, partiler, paket haklari, acik blokajlar, hareketler, odemeler, tanitim yetkileri ve fiyatlar."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await credit.overview(conn, paket)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.get("/v1/credit/statement")
+async def credit_statement(me: Me, before: datetime | None = None, limit: int = Query(50, ge=1, le=200)) -> dict:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return {"items": await credit.statement(conn, before, limit)}
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/credit/topup")
+async def credit_topup(body: credit.TopupIn, me: Me, request: Request) -> dict:
+    """Kredi yukle. `method` yoksa ozet ve acik odeme sekilleri; varsa odeme kaydini acar ve kurulusun formunun adresini
+    dondurur. Kredi yalniz imzali bildirimle yazilir."""
+    await ratelimit.check("topup" if body.method else "topup_preview", str(me.owner_id), 6 if body.method else 12)
+    try:
+        return await credit.topup_start(me.owner_id, body, ratelimit.client_ip(request))
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.get("/v1/credit/payments/{merchant_oid}")
+async def credit_payment(me: Me, merchant_oid: str = Path(pattern=r"^[A-Za-z0-9]{8,64}$")) -> dict:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await credit.payment_status(conn, merchant_oid)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/credit/payments/{merchant_oid}/havale")
+async def credit_transfer_mark(body: credit_transfer.MarkIn, me: Me, merchant_oid: str = Path(pattern=r"^[A-Za-z0-9]{8,64}$")) -> dict:
+    """Bekleyen havale siparisi: "gonderdim" ya da "vazgectim". Kredi yazmaz; onu finans yoneticisinin onayi yazar."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await credit_transfer.mark(conn, merchant_oid, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.get("/v1/credit/payments/{merchant_oid}/fatura")
+async def credit_invoice(me: Me, merchant_oid: str = Path(pattern=r"^[A-Za-z0-9]{8,64}$")):
+    """Kesilmis faturanin PDF'i: entegratorun baglantisina yonlendirir (yalniz odemenin sahibi)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            link = await credit.invoice_link(conn, merchant_oid)
+    except FlowError as e:
+        raise _flow_error(e) from e
+    return RedirectResponse(link, status_code=303)
+
+
+@router.post("/v1/credit/lots/{lot_id}/refund")
+async def credit_refund(lot_id: UUID, me: Me) -> dict:
+    """Kullanilmamis kredinin karta iadesi (iade penceresi ve aylik sinir cekirdekte)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await credit.refund_request(conn, lot_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/credit/mandates")
+async def credit_mandate_set(body: credit.MandateIn, me: Me) -> dict:
+    """Kalici onay (L3): kalemin kural surumu ve aylik butce. Kural degisirse yeniden onay gerekir."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await credit.mandate_set(conn, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.delete("/v1/credit/mandates/{price_key}")
+async def credit_mandate_end(me: Me, price_key: str = Path(pattern=r"^[a-z][a-z0-9_]{1,39}$")) -> dict:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await credit.mandate_end(conn, price_key)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/payments/callback/{psp}", include_in_schema=False)
+async def payment_callback(request: Request, psp: str = Path(pattern=r"^[a-z][a-z0-9_]{1,19}$")) -> Response:
+    """Odeme kurulusunun bildirimi (oturumsuz). Dogrulanamazsa hicbir sey yazilmaz. Sunucudan gelen bildirime duz
+    metin yanit; kullanicinin tarayicisiyla gelen sonuca (iyzico) donus sayfasina yonlendirme."""
+    form = {k: v for k, v in (await request.form()).items() if isinstance(v, str)}
+    browser = credit.browser_callback(psp)
+    try:
+        cb = await credit.handle_callback(psp, form, request.headers)
+    except credit.CallbackRejected as e:
+        if browser:
+            return RedirectResponse("/odeme-sonuc/dogrulanamadi", status_code=303, headers=NO_STORE)
+        return Response(str(e), status_code=e.status, media_type="text/plain", headers=NO_STORE)
+    if browser:
+        return RedirectResponse(f"/odeme-sonuc/{cb.merchant_oid}", status_code=303, headers=NO_STORE)
+    return Response(cb.ack, media_type="text/plain", headers=NO_STORE)
+
+
+# Deneme odeme sayfasi (yalniz N3_PSP=fake): gercek kurulus sayfasi yerine. Bildirimi sunucu imzalar ve
+# ayni bildirim ucundan gecirir; kredi yazma yolu gercekle aynidir.
+def _fake_adapter():
+    if (get_settings().psp or "").lower() != "fake":
+        raise HTTPException(404, "Bulunamadı.")
+    from app.payments.fake import FakeAdapter
+    ad = credit.payments.adapter("fake")
+    assert isinstance(ad, FakeAdapter)
+    return ad
+
+
+@router.get("/odeme/deneme/{merchant_oid}", include_in_schema=False)
+async def fake_checkout(me: Me, merchant_oid: str = Path(pattern=r"^[A-Za-z0-9]{8,64}$")) -> Response:
+    _fake_adapter()
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            st = await credit.payment_status(conn, merchant_oid)
+    except FlowError as e:
+        raise _flow_error(e) from e
+    oid = html.escape(merchant_oid)
+    body = (f"<!doctype html><html lang=tr><meta charset=utf-8><meta name=viewport content='width=device-width'>"
+            f"<title>Deneme ödeme</title><body style='font-family:system-ui;max-width:28rem;margin:3rem auto;padding:1rem'>"
+            f"<h1>Deneme ödeme sayfası</h1><p>Bu gerçek bir ödeme değildir (geliştirme ortamı).</p>"
+            f"<p>Tutar: <b>{html.escape(st['amount'])}</b> · Durum: {html.escape(st['status_label'])}</p>"
+            f"<form method=post><button name=status value=success>Ödendi</button> "
+            f"<button name=status value=failed>Ödeme başarısız</button></form>"
+            f"<p><a href='/odeme-sonuc/{oid}'>Vazgeç</a></p></body></html>")
+    return Response(body, media_type="text/html; charset=utf-8", headers=NO_STORE)
+
+
+@router.post("/odeme/deneme/{merchant_oid}", include_in_schema=False)
+async def fake_checkout_post(me: Me, request: Request,
+                             merchant_oid: str = Path(pattern=r"^[A-Za-z0-9]{8,64}$")) -> Response:
+    ad = _fake_adapter()
+    status = (await request.form()).get("status")
+    if status not in ("success", "failed"):
+        raise HTTPException(400, "Geçersiz istek.")
+    try:
+        async with owner_tx(me.owner_id) as conn:   # yalniz kendi odemesi (RLS)
+            row = await (await conn.execute("SELECT amount_kurus FROM core.payments WHERE merchant_oid = %s",
+                                            (merchant_oid,))).fetchone()
+    except psycopg.Error as e:
+        raise HTTPException(400, "Geçersiz istek.") from e
+    if not row:
+        raise HTTPException(404, "Ödeme bulunamadı.")
+    try:
+        await credit.handle_callback("fake", ad.signed_form(merchant_oid, status, row["amount_kurus"]), {})
+    except credit.CallbackRejected as e:
+        raise HTTPException(e.status, str(e)) from e
+    return RedirectResponse(f"/odeme-sonuc/{merchant_oid}", status_code=303)
 
 
 @router.get("/v1/memberships/{member_id}/cashbook")
@@ -2062,6 +3059,84 @@ async def workorder_approve(token: Annotated[str, Path(max_length=64)], body: wo
     try:
         async with anon_tx() as conn:
             return await workorders.approve(conn, token, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+# --- Belgeler (062) -------------------------------------------------------------
+# Belge akisindaki islerin sonucu. Kesilen belge degismez; yalniz iptal edilir.
+class VoidIn(BaseModel):
+    reason: Annotated[str | None, Field(max_length=120)] = None
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
+@router.get("/v1/documents")
+async def documents_view(me: Me) -> dict:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await documents.overview(conn, me.owner_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+    except psycopg.errors.UndefinedTable:
+        return {"documents": []}
+
+
+@router.get("/v1/documents/{doc_id}")
+async def document_view(doc_id: UUID, me: Me) -> dict:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await documents.get(conn, doc_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/documents/{doc_id}/void")
+async def document_void(doc_id: UUID, body: VoidIn, me: Me) -> dict:
+    """Iptal: belge silinmez, 'iptal' olarak gorunur; geri alinamaz."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await documents.void(conn, doc_id, body.reason or None)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/documents/{doc_id}/link")
+async def document_link(doc_id: UUID, me: Me) -> dict:
+    """Yeni okuma baglantisi (eskisi gecersiz olur). Platform gondermez; sahibi paylasir."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await documents.relink(conn, doc_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.get("/v1/jobs/{intent_id}/document-draft")
+async def document_draft_view(intent_id: UUID, me: Me) -> dict:
+    """Belge taslagi (064): taraflar, kalemler, sayfadaki fiyatli kalemler. Hesap kesilirken cekirdekte."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await document_draft(conn, me.owner_id, intent_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/jobs/{intent_id}/document")
+async def document_issue(intent_id: UUID, body: documents.DraftIn, me: Me) -> dict:
+    """Taslaktan belge kes; is sonucla kapanir."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            r = await document_from_draft(conn, me.owner_id, intent_id, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+    return {"card": None, "reply": r.reply, "result": r.result}
+
+
+@router.get("/v1/b/{token}")
+async def document_peek(token: Annotated[str, Path(max_length=64)]) -> dict:
+    """Baglantiyla okuma (oturumsuz). Sahibin kimligi donmez."""
+    try:
+        async with anon_tx() as conn:
+            return await documents.peek(conn, token)
     except FlowError as e:
         raise _flow_error(e) from e
 
@@ -2213,7 +3288,7 @@ async def a2a_platform_card() -> dict:
 @router.get("/a2a/is/{listing_id}/.well-known/agent-card.json")
 async def a2a_card(listing_id: UUID, request: Request) -> dict:
     """Isletme sayfasinin ajan karti (yetenekler sayfada acik modullerden). Oturum gerekmez."""
-    ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
+    await ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
     try:
         async with anon_tx() as conn:
             return a2a.card(await a2a._listing(conn, listing_id))
@@ -2224,7 +3299,7 @@ async def a2a_card(listing_id: UUID, request: Request) -> dict:
 @router.post("/a2a/is/{listing_id}")
 async def a2a_rpc(listing_id: UUID, request: Request) -> dict:
     """JSON-RPC 2.0 message/send. Yalniz veri parcasi; baglayici is yapilmaz, insanin baglantisi doner."""
-    ratelimit.check("a2a", ratelimit.client_ip(request), get_settings().rate_link_per_min)
+    await ratelimit.check("a2a", ratelimit.client_ip(request), get_settings().rate_link_per_min)
     raw = await request.body()
     if len(raw) > A2A_MAX_BODY:
         return a2a._err(None, a2a.INVALID_REQUEST, "İstek çok büyük")
@@ -2249,6 +3324,108 @@ async def report_content(body: admin.ReportIn, me: Me) -> dict:
         raise _flow_error(e) from e
 
 
+# --- Kaynak izni ve sonuc onayi (056) ---------------------------------------------------------------------
+class AttributionConsentIn(_In):
+    accept: bool
+    query: Annotated[str, Field(max_length=2000)] = ""   # izin verilen sayfanin adres sorgusu (location.search)
+    referrer: Annotated[str, Field(max_length=2000)] = ""   # sayfaya gelinen adres (document.referrer); yalniz etiketi kalir
+
+
+@router.post("/v1/attribution/consent")
+async def attribution_consent(body: AttributionConsentIn, request: Request, response: Response) -> dict:
+    """Izin seridi: "Kabul et" kaynak cerezlerini yazar; "Reddet" yalniz tercihi hatirlar (oturum gerekmez)."""
+    await ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
+    attribution.set_consent(response, body.accept)
+    if body.accept and (t := attribution.touch_from(body.query.lstrip("?"), body.referrer or None,
+                                                    attribution.own_host())):
+        attribution.write(response, t, first_exists=attribution.verify(request.cookies.get(attribution.FIRST)) is not None)
+    return {"ok": True, "consent": body.accept}
+
+
+@router.get("/v1/results/pending")
+async def results_pending(me: Me) -> dict:
+    """Cevabimi bekleyen sonuclar (isletme ya da musteri olarak)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return {"items": await results.pending(conn)}
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/results/{result_id}/attest")
+async def results_attest(result_id: UUID, body: results.AttestIn, me: Me) -> dict:
+    """Oldu / olmadi (L3: kullanicinin kendi dokunusu). Ekip uyesi isletme adina member_id ile cevaplar."""
+    await ratelimit.check("link", str(me.owner_id), get_settings().rate_link_per_min)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await results.attest(conn, result_id, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.get("/v1/campaigns")
+async def campaigns_mine(me: Me) -> dict:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return {"campaigns": await results.my_campaigns(conn)}
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/campaigns/{campaign_id}/accept")
+async def campaigns_accept(campaign_id: UUID, me: Me) -> dict:
+    """Sponsor kampanya sartlarini onaylar (L3). Tanitim ucretinin kredi yetkisi 055 ile buna eklenir."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await results.accept_campaign(conn, campaign_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/admin/results/{result_id}/decide")
+async def admin_result_decide(result_id: UUID, body: results.DisputeDecideIn, me: Me) -> dict:
+    """Celiskili sonuc: guven yoneticisi gerekceli karar verir; iki tarafa bildirilir."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await results.dispute_decide(conn, result_id, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/admin/campaigns")
+async def admin_campaign_create(body: results.CampaignIn, me: Me) -> dict:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await results.campaign_create(conn, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/admin/campaigns/{campaign_id}")
+async def admin_campaign_set(campaign_id: UUID, body: results.CampaignSetIn, me: Me) -> dict:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await results.campaign_set(conn, campaign_id, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.get("/v1/admin/funnel")
+async def admin_funnel(me: Me, date_from: Annotated[date, Query(alias="from")],
+                       date_to: Annotated[date, Query(alias="to")], format: Literal["json", "csv"] = "json"):
+    """Kampanya hunisi (yalniz sayilar). format=csv: tablo programi icin."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            f = await results.funnel(conn, date_from, date_to)
+    except FlowError as e:
+        raise _flow_error(e) from e
+    if format == "csv":
+        return Response(results.funnel_csv(f), media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="huni-{f["from"]}-{f["to"]}.csv"',
+                                 **NO_STORE})
+    return f
+
+
 @router.get("/v1/admin/whoami")
 async def admin_whoami(me: Me) -> dict:
     """Kendi hesap kimligin (ilk yoneticiyi veritabanindan eklerken gerekir); yalniz dogrulanmis hesapta."""
@@ -2261,7 +3438,12 @@ async def admin_whoami(me: Me) -> dict:
 async def admin_overview(me: Me) -> dict:
     try:
         async with owner_tx(me.owner_id) as conn:
-            return await admin.overview(conn)
+            out = await admin.overview(conn)
+            out.update(await results.admin_section(conn, out["roles"]))   # 056: celiskiler, kampanyalar, huni
+            out["settings_waiting"] = await admin_settings.waiting(conn)   # 069: onayimi bekleyen fiyat/politika/odeme ayari
+            if "catalog" in out["roles"]:
+                out["templates_waiting"] = await admin_templates.waiting(conn)   # 080: yalniz yoneticinin acabilecegi sorular
+            return out
     except FlowError as e:
         raise _flow_error(e) from e
 
@@ -2281,6 +3463,16 @@ async def admin_badge(badge_id: UUID, body: admin.BadgeDecideIn, me: Me) -> dict
     try:
         async with owner_tx(me.owner_id) as conn:
             return await admin.badge_decide(conn, badge_id, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/admin/claims/{claim_id}")
+async def admin_claim(claim_id: UUID, body: admin.BadgeDecideIn, me: Me) -> dict:
+    """Rehberdeki isletmeyi ustlenme basvurusu (103): guven yoneticisi karar verir; gerekce zorunlu."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await admin.claim_decide(conn, claim_id, body)
     except FlowError as e:
         raise _flow_error(e) from e
 
@@ -2343,9 +3535,220 @@ async def admin_signal(key: Annotated[str, Path(pattern=r"^[a-z][a-z0-9_]{1,39}$
         raise _flow_error(e) from e
 
 
+# --- Yonetim: sablonlar (080) --------------------------------------------------
+@router.get("/v1/admin/templates")
+async def admin_templates_view(me: Me, show: admin_templates.Show = "all", q: Annotated[str | None, Query(max_length=60)] = None,
+                               offset: Annotated[int, Query(ge=0, le=10_000)] = 0) -> dict:
+    """Tur x islem sablonlari (catalog): sayilar, karar bekleyenler once."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await admin_templates.overview(conn, show, q, offset)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.get("/v1/admin/templates/questions")
+async def admin_template_questions(me: Me, action: Annotated[str, Query(pattern=r"^[a-z][a-z0-9_]{1,39}$")],
+                                   type_key: Annotated[str | None, Query(pattern=r"^[a-z][a-z0-9_]{1,39}$")] = None) -> dict:
+    """Bir sablonun sorulari ve kac kisinin yanitladigi."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await admin_templates.questions(conn, type_key, action)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.get("/v1/admin/templates/types")
+async def admin_template_types(me: Me, q: Annotated[str, Query(min_length=2, max_length=60)]) -> dict:
+    """Yeni soru icin tur arama."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await admin_templates.types(conn, q)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/admin/templates")
+async def admin_template_add(body: admin_templates.AddIn, me: Me) -> dict:
+    """Sablona soru ekle: hemen herkese acilir."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await admin_templates.add(conn, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/admin/templates/{question_id}")
+async def admin_template_change(question_id: UUID, body: admin_templates.ChangeIn, me: Me) -> dict:
+    """Soruyu onayla, duzenle ya da kapat."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await admin_templates.change(conn, question_id, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+# --- Yonetim: kullanicilar ve ayarlar (069) -----------------------------------
+@router.get("/v1/admin/settings")
+async def admin_settings_view(me: Me) -> dict:
+    """Yoneticiler (owner), fiyatlar ve kredi politikasi (finance), bekleyen oneriler."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await admin_settings.overview(conn)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/admin/people/lookup")
+async def admin_people_lookup(body: admin_settings.LookupIn, me: Me) -> dict:
+    """Tam numara ya da hesap kimligiyle tek kisi (owner). Her arama denetim izine yazilir."""
+    await ratelimit.check("admin_lookup", str(me.owner_id), 10)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await admin_settings.lookup(conn, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/admin/people/{node_id}/roles")
+async def admin_people_roles(node_id: UUID, body: admin_settings.RolesIn, me: Me) -> dict:
+    """Yonetici ekle, rollerini degistir; bos liste yoneticiligi kaldirir (owner; kendine uygulanmaz)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await admin_settings.set_roles(conn, node_id, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/admin/prices/{key}/propose")
+async def admin_price_propose(key: Annotated[str, Path(pattern=r"^[a-z][a-z0-9_]{1,39}$")],
+                              body: admin_settings.PriceProposeIn, me: Me) -> dict:
+    """Fiyat onerisi (055): baska bir finans yoneticisi onaylayinca acilir."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await admin_settings.price_propose(conn, key, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/admin/prices/{key}/decide")
+async def admin_price_decide(key: Annotated[str, Path(pattern=r"^[a-z][a-z0-9_]{1,39}$")],
+                             body: admin_settings.SettingDecideIn, me: Me) -> dict:
+    """Bekleyen fiyat onerisini onayla ya da reddet; oneren kendi onerisine karar veremez."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await admin_settings.decide(conn, "price", key, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/admin/prices/{key}/close")
+async def admin_price_close(key: Annotated[str, Path(pattern=r"^[a-z][a-z0-9_]{1,39}$")],
+                            body: admin_settings.CloseIn, me: Me) -> dict:
+    """Acik fiyati kapat: yeni ucret alinmaz (tek finans yoneticisi yeter)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await admin_settings.price_close(conn, key, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/admin/credit-policy/propose")
+async def admin_policy_propose(body: admin_settings.PolicyProposeIn, me: Me) -> dict:
+    """Kredi politikasi onerisi."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await admin_settings.policy_propose(conn, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/admin/credit-packages/propose")
+async def admin_packages_propose(body: admin_packages.PackagesProposeIn, me: Me) -> dict:
+    """Kredi paketleri onerisi (075): tutar, sira, aciklama, acik/kapali. Karari credit-policy/decide verir."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await admin_packages.propose(conn, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/admin/credit-policy/decide")
+async def admin_policy_decide(body: admin_settings.SettingDecideIn, me: Me) -> dict:
+    """Bekleyen politika onerisini onayla ya da reddet."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await admin_settings.decide(conn, "credit_policy", "default", body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/admin/payments/propose")
+async def admin_payments_propose(body: admin_psp.PaymentProposeIn, me: Me) -> dict:
+    """Odeme kurulusu ayari onerisi (073): asil, yedek, acik/kapali, test modu, odeme sekilleri."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await admin_psp.propose(conn, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/admin/payments/decide")
+async def admin_payments_decide(body: admin_settings.SettingDecideIn, me: Me) -> dict:
+    """Bekleyen odeme ayari onerisini onayla ya da reddet; oneren kendi onerisine karar veremez."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await admin_psp.decide(conn, body.seen, body.accept, body.reason)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/admin/payments/{key}/close")
+async def admin_payments_close(key: Annotated[str, Path(pattern=r"^[a-z][a-z0-9_]{1,19}$")],
+                               body: admin_settings.CloseIn, me: Me) -> dict:
+    """Acik kurulusu hemen kapat (tek finans yoneticisi yeter); baslamis odemelerin sonucu ve iadesi surer."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await admin_psp.close(conn, key, body.reason)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/admin/payments/{key}/check")
+async def admin_payments_check(key: Annotated[str, Path(pattern=r"^[a-z][a-z0-9_]{1,19}$")], me: Me) -> dict:
+    """Kurulusun anahtarlarini sina (finance). Odeme ve siparis olusmaz; veritabani islemi disaridaki cagridan once biter."""
+    await ratelimit.check("admin_psp_check", str(me.owner_id), 10)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            await admin_psp.need_finance(conn)
+        return await admin_psp.check(key)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/admin/transfers/{payment_id}/decide")
+async def admin_transfer_decide(payment_id: UUID, body: credit_transfer.DecideIn, me: Me) -> dict:
+    """Bekleyen havale (074): para hesaba gecti (kredi yuklenir) ya da gelmedi (siparis kapanir). Kendi siparisi olmaz."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await credit_transfer.decide(conn, payment_id, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/admin/transfers/refunds/{op_id}")
+async def admin_transfer_refund(op_id: UUID, body: credit_transfer.RefundIn, me: Me) -> dict:
+    """Havaleyle yuklenen kredinin iadesi: bankadan gonderildi ya da yapilamadi (kredi geri yazilir)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await credit_transfer.refund(conn, op_id, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
 # --- Dogrulanmis yorum (013) -------------------------------------------------
 class ReviewBody(_In):
-    source: Literal["booking", "order"]
+    source: Literal["booking", "order", "match"]
     source_id: UUID
     rating: Annotated[int, Field(ge=1, le=5)]
     note: Annotated[str, Field(max_length=200)] = ""
@@ -2353,8 +3756,8 @@ class ReviewBody(_In):
 
 @router.post("/v1/reviews")
 async def review_leave(body: ReviewBody, me: Me) -> dict:
-    """Yalniz tamamlanmis randevu/teslim edilmis siparis icin, bir kez."""
-    ratelimit.check("link", str(me.owner_id), get_settings().rate_link_per_min)
+    """Yalniz tamamlanmis randevu, teslim edilmis siparis ya da iki tarafca onaylanmis is icin, bir kez."""
+    await ratelimit.check("link", str(me.owner_id), get_settings().rate_link_per_min)
     try:
         async with owner_tx(me.owner_id) as conn:
             return await reviews.leave(conn, me.owner_id, body.source, body.source_id, body.rating, body.note)
@@ -2394,7 +3797,7 @@ class OrderBody(_In):
 @router.post("/v1/listings/{listing_id}/order")
 async def order_request(listing_id: UUID, body: OrderBody, me: Me) -> dict:
     """Siparis istegi: ad ve numara yalniz isletmeye gider; isletme onaylayana kadar adet tutulur."""
-    ratelimit.check("link", str(me.owner_id), get_settings().rate_link_per_min)
+    await ratelimit.check("link", str(me.owner_id), get_settings().rate_link_per_min)
     try:
         phone = normalize_tr_mobile(body.phone)
     except ValueError as e:
@@ -2433,9 +3836,9 @@ async def _viewer(request: Request) -> Principal | None:
 async def _listing(listing_id: UUID, viewer: Principal | None) -> dict | None:
     if viewer is not None:
         async with owner_tx(viewer.owner_id) as conn:
-            return await public_listing(conn, listing_id, viewer.owner_id)
+            return await public_listing(conn, listing_id, viewer.owner_id, ended=True)
     async with anon_tx() as conn:  # RLS: yalniz visibility='public' dugumler gorunur
-        return await public_listing(conn, listing_id)
+        return await public_listing(conn, listing_id, ended=True)
 
 
 @router.get("/v1/modules")
@@ -2449,7 +3852,7 @@ async def modules_list() -> dict:
 @router.get("/v1/listings/{listing_id}")
 async def listing_public(listing_id: UUID, request: Request) -> dict:
     """Yayindaki kayit (oturum gerekmez). Kimlik/iletisim yok; yalniz sahibinin onayladigi alanlar."""
-    ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
+    await ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
     item = await _listing(listing_id, await _viewer(request))
     if item is None:
         raise HTTPException(404, "Bu kayıt artık yayında değil.")
@@ -2467,8 +3870,30 @@ async def _by_short(short: str) -> UUID | None:
     return rows[0]["id"] if len(rows) == 1 else None
 
 
+async def _ended_target(lid: UUID) -> str | None:
+    """Aramaya acik yayinlanmis ama suresi bitmis/kapanmis ilan ya da talep: turunun ve yerinin giris sayfasi.
+    Isletme sayfasi bunun disindadir (kendi bitis sayfasi var)."""
+    try:
+        async with anon_tx() as conn:
+            cur = await conn.execute(
+                """SELECT attributes FROM core.nodes WHERE id = %s AND kind = 'listing' AND visibility = 'public'""",
+                (lid,))
+            r = await cur.fetchone()
+    except psycopg.Error:
+        return None
+    a = (r or {}).get("attributes") or {}
+    if not r or seo.is_business(a) or not a.get("search_terms") or a.get("unlisted"):
+        return None
+    area = a.get("area") or {}
+    t = next((k for k in catalog.path(a.get("type")) if directory.resolve(directory.part(area.get("city")), None,
+                                                                          directory.part(k))), None)
+    if not area.get("city") or t is None:
+        return None
+    return directory.path(area["city"], area.get("district"), t)
+
+
 def _gone_page() -> Response:
-    return page("index.html", meta={"title": "Bu sayfa yayında değil"}, status=404)
+    return page("index.html", IN_WINDOW, meta={"title": "Bu sayfa yayında değil"}, status=404)
 
 
 @router.get("/is/{item_id}", include_in_schema=False)
@@ -2492,10 +3917,12 @@ async def item_page(item_id: str, request: Request):
             item = await _listing(lid, None)
     except psycopg.Error:  # veritabani yoksa da sayfa acilir (onizlemesiz)
         item = None
+    if item is None and lid is not None and (to := await _ended_target(lid)):
+        return RedirectResponse(to, status_code=301)   # suresi biten ilan/talep: arama trafigi giris sayfasina
     if short and item is None:
         return _gone_page()
     if item is None:
-        return page("index.html", meta={})
+        return page("index.html", IN_WINDOW, meta={})
     path = item["url"][len(seo.base()):]
     if path != f"/is/{item_id}":   # eski ya da ad degismis adres: kalici yonlendirme (sorgu korunur)
         q = request.url.query
@@ -2505,51 +3932,108 @@ async def item_page(item_id: str, request: Request):
     tail = ". İlgileniyorsan aç, sahibine haber ver."
     if item.get("booking"):
         what, tail = "Randevu", ". Hizmetini ve saatini seç, randevu iste."
+    if item.get("ended"):
+        what, tail = "İşletme sayfası", ". Bu sayfanın yayın süresi doldu."
     meta = {"title": item["title"], "url": item["url"],
             "description": " · ".join(x for x in (what, facts) if x) + tail}
+    if pics := seo.photos(item):   # paylasim onizlemesi: ilk resim; isletmede kapak, logo ya da ilk kalem gorseli
+        meta |= {"image": seo.base() + pics[0]["src"], "image_alt": pics[0]["alt"]}
     head = f'<meta name="n3-listing" content="{item["listing_id"]}">'
     robots = "noindex"
     if item.get("indexable") and item.get("business"):
-        meta = {"title": seo.title(item), "url": item["url"], "description": seo.description(item)}
+        meta |= {"title": seo.title(item), "description": seo.description(item)}
         head += f'\n<script type="application/ld+json">{seo.json_ld(item)}</script>'
+        robots = "index, follow"
+    elif item.get("indexable") and not item.get("ended"):   # ilan/talep (13.13 v1.25)
+        meta |= {"title": seo.listing_title(item), "description": seo.listing_description(item)}
+        head += f'\n<script type="application/ld+json">{seo.listing_json_ld(item)}</script>'
         robots = "index, follow"
     body = render_ssr(item.get("screen") or {})
     biz = item.get("business") or {}
-    p, tkey = biz.get("place") or {}, (item.get("schema") or {}).get("key")
-    if robots.startswith("index") and body and p.get("city") and p.get("district") and tkey:
-        crumb = (f'<p class="crumb"><a href="{directory.path(p["city"], p["district"], tkey)}">'
-                 f'{html.escape(p["district"])} {html.escape(biz.get("type_label") or "")}</a></p>')
+    p, tkey = biz.get("place") or item.get("area") or {}, (item.get("schema") or {}).get("key") or item.get("type")
+    t = catalog.get(tkey) if tkey else None
+    if robots.startswith("index") and body and p.get("city") and p.get("district") and t:
+        crumb = (f'<p class="crumb"><a href="{directory.path(p["city"], p["district"], t.key)}">'
+                 f'{html.escape(p["district"])} {html.escape(biz.get("type_label") or t.label)}</a></p>')
         body = body.replace('<article id="ssr" class="ssr">', '<article id="ssr" class="ssr">' + crumb, 1)
-    return page("index.html", meta=meta, robots=robots, head=head, body=body)
+    return page("index.html", IN_WINDOW, meta=meta, robots=robots, head=head, body=body)
 
 
-@router.get("/sitemap.xml", include_in_schema=False)
-async def sitemap() -> Response:
-    """Site haritasi: ana sayfa ve sahibinin arama onayi verdigi, yayindaki isletme sayfalari (13.13)."""
+async def _sitemap_urls() -> list[str]:
+    """Site haritasi (13.13): ana sayfa, giris sayfalari, arama onayli isletme sayfalari ve aramaya acik
+    yayindaki ilan/talepler; resimleri image:image ile."""
     rows: list = []
     try:
         async with anon_tx() as conn:
             cur = await conn.execute(
                 """SELECT id, name, attributes, updated_at FROM core.nodes
                     WHERE kind = 'listing' AND visibility = 'public' AND status = 'active'
-                      AND attributes ->> 'kind' = %s AND attributes ->> 'search' = 'true'
+                      AND (attributes ->> 'kind' = %s AND attributes ->> 'search' = 'true' OR attributes ? 'search_terms')
                       AND NOT attributes ? 'unlisted'
                       AND (attributes ->> 'expires_at')::timestamptz > now()
-                    ORDER BY updated_at DESC LIMIT 45000""", (seo.BUSINESS,))
+                    ORDER BY updated_at DESC LIMIT 40000""", (seo.BUSINESS,))
             rows = await cur.fetchall()
             dirs = await directory.sitemap_paths(conn)
     except psycopg.Error:
         rows, dirs = [], []
     urls = [f"<url><loc>{xml_escape(seo.base() + '/')}</loc></url>"]
+    urls += [f"<url><loc>{xml_escape(seo.base() + '/' + slug)}</loc></url>" for slug in legal.PAGES]
     urls += [f"<url><loc>{xml_escape(seo.base() + p)}</loc></url>" for p in dirs]
     for r in rows:
         if not seo.indexable(r["attributes"]):
             continue
-        urls.append(f"<url><loc>{xml_escape(seo.url_for(r['id'], r['name'], r['attributes']))}</loc>"
-                    f"<lastmod>{r['updated_at'].date().isoformat()}</lastmod></url>")
+        a = r["attributes"] or {}
+        pics = seo.photo_urls({"photos": a.get("photos"), "title": r["name"] or "", "business": a})
+        urls.append(f"<url><loc>{xml_escape(seo.url_for(r['id'], r['name'], a))}</loc>"
+                    f"<lastmod>{r['updated_at'].date().isoformat()}</lastmod>"
+                    + "".join(f"<image:image><image:loc>{xml_escape(u)}</image:loc></image:image>" for u in pics)
+                    + "</url>")
+    return urls
+
+
+SITEMAP_CHUNK = 40000   # Google: bir haritada en cok 50.000 adres
+_SITEMAP: tuple[float, list[str]] | None = None
+
+
+async def _sitemap_cached() -> list[str]:
+    global _SITEMAP
+    if _SITEMAP and time.monotonic() - _SITEMAP[0] < 900:
+        return _SITEMAP[1]
+    urls = await _sitemap_urls()
+    _SITEMAP = (time.monotonic(), urls)
+    return urls
+
+
+def _urlset(urls: list[str]) -> Response:
     body = ('<?xml version="1.0" encoding="UTF-8"?>\n'
-            '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' + "".join(urls) + "</urlset>")
+            '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" '
+            'xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">' + "".join(urls) + "</urlset>")
     return Response(body, media_type="application/xml", headers={"Cache-Control": "public, max-age=900"})
+
+
+@router.get("/sitemap.xml", include_in_schema=False)
+async def sitemap() -> Response:
+    """Site haritasi (13.13). 40.000 adresi asarsa harita dizini olur: /sitemap/1.xml, /sitemap/2.xml ...
+    Harita her istekte yeniden kurulur; parcalar ayni kurulumu 15 dk kullanir."""
+    global _SITEMAP
+    urls = await _sitemap_urls()
+    _SITEMAP = (time.monotonic(), urls)
+    if len(urls) <= SITEMAP_CHUNK:
+        return _urlset(urls)
+    n = (len(urls) + SITEMAP_CHUNK - 1) // SITEMAP_CHUNK
+    body = ('<?xml version="1.0" encoding="UTF-8"?>\n<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+            + "".join(f"<sitemap><loc>{xml_escape(seo.base())}/sitemap/{k}.xml</loc></sitemap>" for k in range(1, n + 1))
+            + "</sitemapindex>")
+    return Response(body, media_type="application/xml", headers={"Cache-Control": "public, max-age=900"})
+
+
+@router.get("/sitemap/{n}.xml", include_in_schema=False)
+async def sitemap_part(n: int) -> Response:
+    urls = await _sitemap_cached()
+    part = urls[(n - 1) * SITEMAP_CHUNK: n * SITEMAP_CHUNK] if n >= 1 else []
+    if not part:
+        raise HTTPException(404)
+    return _urlset(part)
 
 
 # --- Magic link (saglayici yuzu) ---------------------------------------------
@@ -2597,7 +4081,7 @@ async def link_view(token: str, request: Request, response: Response):
     Donus: `room` (is sohbeti, 038), teklif verilebiliyorsa `card`, eslesme baglantisiysa `match` (035)."""
     if wants_html(request.headers.get("accept")):
         return page("esnaf.html", NO_STORE_PAGE)
-    ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
+    await ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
     out: dict = {}
     try:
         out["card"] = (await _peek(token)).model_dump(mode="json", by_alias=True)
@@ -2637,7 +4121,7 @@ _STEP_MSG = {
 async def link_step(token: str, body: StepIn, request: Request, response: Response) -> dict:
     """Esnaf: sirasi gelen adimi onaylar ya da (ilk adim onaylanmadan) eslesmeyi reddeder.
     Adim baglantisi (035) ya da ayni kisinin oda baglantisi (038) olabilir."""
-    ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
+    await ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
     if len(token) > 200:
         raise _BAD_LINK
     try:
@@ -2668,7 +4152,7 @@ class QuoteIn(_In):
 
 @router.post("/q/{token}")
 async def link_submit(token: str, body: QuoteIn, request: Request, response: Response) -> dict:
-    ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
+    await ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
     via_room = False
     try:
         card = await _peek(token)
@@ -2706,7 +4190,7 @@ async def link_submit(token: str, body: QuoteIn, request: Request, response: Res
 
 # --- Is sohbeti: karsi tarafin baglantisi (038) ----------------------------------
 async def _link_room_call(token: str, request: Request, fn, *args) -> dict:
-    ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
+    await ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
     if len(token) > 200:
         raise _BAD_LINK
     try:
@@ -2725,7 +4209,7 @@ async def _link_room_call(token: str, request: Request, fn, *args) -> dict:
 @router.post("/q/{token}/messages")
 async def link_room_post(token: str, body: rooms.MessageIn, request: Request, response: Response) -> dict:
     """Karsi taraf mesaj yazar (hesapsiz, baglantiyla). Iletisim bilgisi varsa once 409 + uyari."""
-    ratelimit.check("room", ratelimit.client_ip(request), get_settings().rate_chat_per_min)
+    await ratelimit.check("room", ratelimit.client_ip(request), get_settings().rate_chat_per_min)
     response.headers.update(NO_STORE)
     return await _link_room_call(token, request, rooms.link_post, body)
 
@@ -2752,10 +4236,27 @@ async def link_room_report(token: str, body: rooms.ReportIn, request: Request, r
     return await _link_room_call(token, request, rooms.link_report, body)
 
 
-@router.get("/{il}/{ilce}/{tur}", include_in_schema=False)
-async def directory_page(il: str, ilce: str, tur: str):
-    """Isletme dizini: /samsun/ilkadim/kuafor (13.13). Yalniz arama onayli isletmeler; en az 3 yoksa noindex."""
-    if not all(len(x) <= 60 for x in (il, ilce, tur)) or (r := directory.resolve(il, ilce, tur)) is None:
+@router.get("/v1/equation")
+async def equation_rows() -> dict:
+    """N3 denkleminin satirlari (sozlukten): aktor turleri, turler, islemler ve sonuclari."""
+    try:
+        async with anon_tx() as conn:
+            return await equation.rows(conn)
+    except psycopg.Error:
+        return await equation.rows(None)
+
+
+@router.get("/v1/equation/guess")
+async def equation_guess(request: Request, text: str = Query("", max_length=300)) -> dict:
+    """Yazarken canli ipucu: model cagrilmaz, metin kaydedilmez; yalniz oneri (karar chat_turn'undur)."""
+    await ratelimit.check("guess", ratelimit.client_ip(request), get_settings().rate_link_per_min * 4)
+    return equation.guess(text)
+
+
+async def _landing(il: str, ilce: str | None, tur: str):
+    """Giris sayfasi (13.13): tur ve konum hazir, is tek dokunusla baslar. Kayit olmasa da acilir;
+    ilce sayfasi kayit yoksa dizine girmez (directory.indexable)."""
+    if not all(len(x) <= 60 for x in (il, ilce or "", tur)) or (r := directory.resolve(il, ilce, tur)) is None:
         return page("index.html", meta={"title": "Sayfa bulunamadı"}, status=404)
     city, district, t = r
     try:
@@ -2763,10 +4264,50 @@ async def directory_page(il: str, ilce: str, tur: str):
             d = await directory.page_data(conn, city, district, t)
     except psycopg.Error:
         return page("index.html", meta={"title": "Sayfa bulunamadı"}, status=404)
-    if not d["items"]:
-        return page("index.html", meta={"title": "Sayfa bulunamadı"}, status=404)
-    ok = len(d["items"]) >= directory.MIN_INDEX
     meta = {"title": directory.title(d), "description": directory.description(d), "url": seo.base() + d["path"]}
-    head = f'<script type="application/ld+json">{directory.json_ld(d)}</script>' if ok else ""
-    return page("index.html", meta=meta, robots="index, follow" if ok else "noindex", head=head,
-                body=directory.render(d))
+    head = f'<script type="application/ld+json">{directory.json_ld(d)}</script>'
+    return page("index.html", meta=meta, robots="index, follow" if directory.indexable(d) else "noindex, follow",
+                head=head, marks={HOME_SLOT: directory.render(d)})
+
+
+@router.get("/{il}/{ilce}/{tur}", include_in_schema=False)
+async def directory_page(il: str, ilce: str, tur: str):
+    """Ilce giris sayfasi: /samsun/ilkadim/elektrik."""
+    return await _landing(il, ilce, tur)
+
+
+# Iki parcali adres (/samsun/elektrik) baska sayfalarin adresleriyle cakismasin diye en son eklenir (main.py).
+tail_router = APIRouter()
+# Giris sayfalarinin icerigi ana ekranin icinde, denklemin altinda durur (uygulamanin ustune tasmaz).
+HOME_SLOT = "<!--home-intro-->"
+
+
+@tail_router.get("/turkiye/{tur}", include_in_schema=False)
+async def country_hub(tur: str):
+    """Turun ulke sayfasi: /turkiye/elektrik. Il belirtmeyen arama icin; 81 ilin giris sayfasina baglanir."""
+    t = next((x for x in directory.page_types() if directory.part(x.key) == tur), None) if len(tur) <= 60 else None
+    if t is None:
+        raise HTTPException(404)
+    return page("index.html", meta={"title": directory.country_title(t), "url": seo.base() + directory.country_path(t.key),
+                                    "description": directory.country_description(t)},
+                robots="noindex, follow" if t.pages == "content" else "index, follow",   # sozluk turu (111): icerik il/ilcede
+                marks={HOME_SLOT: directory.render_country(t)})
+
+
+@tail_router.get("/{il}/{tur}", include_in_schema=False)
+async def city_page(il: str, tur: str):
+    """Il giris sayfasi: /samsun/elektrik. Uymayan adres genel 404'e duser (/v1/... JSON kalir)."""
+    if len(il) > 60 or len(tur) > 60 or directory.resolve(il, None, tur) is None:
+        raise HTTPException(404)
+    return await _landing(il, None, tur)
+
+
+@tail_router.get("/{il}", include_in_schema=False)
+async def city_hub(il: str):
+    """Il sayfasi: /samsun. Denklemin konumu hazir hali: turler o ilin giris sayfalarina, ilceler listelenir."""
+    city = next((c for c in IL.values() if directory.part(c) == il), None) if len(il) <= 40 else None
+    if city is None:
+        raise HTTPException(404)
+    return page("index.html", meta={"title": f"{city}: " + equation.title(), "url": f"{seo.base()}/{il}",
+                                    "description": f"{city} ve ilçelerinde iş başlat: tür ve konum hazır gelir."},
+                robots="noindex, follow", marks={HOME_SLOT: directory.render_city(city)})   # gecis sayfasi: 81 benzer sayfa dizine girmez

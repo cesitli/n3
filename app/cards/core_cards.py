@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID, uuid4
 
+from app import actions
 from app.agent.journeys import Journey, journey_for
 from app.cards.schema import CardEnvelope, Provenance
 
@@ -36,7 +37,7 @@ def describe_answer(component, ans: dict) -> str:
     if state == "unknown":
         return "Bilmiyorum"
     if state == "skipped":
-        return "Geçildi"
+        return getattr(component, "later_label", None) or "Geçildi"
     if state == "other":
         return f"Diğer: {ans.get('other_text') or '-'}"
     v = ans.get("value")
@@ -52,32 +53,48 @@ def describe_answer(component, ans: dict) -> str:
             return f"{v['from']}{unit}"
         return f"{v['from']} - {v['to']}{unit}"
     if t == "number":
-        return f"{v}{' ' + component.unit if component.unit else ''}"
+        n = int(v) if isinstance(v, float) and v.is_integer() else v
+        return f"{n}{' ' + component.unit if component.unit else ''}"
     if t == "location":
         place = f"{v['area_id']} / {v['district']}" if v.get("district") else v["area_id"]
         if v.get("neighborhood"):
             place += f" / {v['neighborhood']}"
-        return f"{place} ({v['radius']} km)"
+        return f"{place} ({v['radius']} km)" if v.get("radius") else place
     if t == "photo_upload":
         return f"{len(v)} fotoğraf"
     return str(v)
 
 
+SOLO_CONSEQUENCE = ("Onaylarsan belgeyi hazırlarım; kontrol edip kesersin, kesilen belge numaralanır. "
+                    "Kimseye bir şey gönderilmez; paylaşmak istersen sen paylaşırsın.")
+
+
+PAGES_CONSEQUENCE = ("Onaylarsan işine uyan sayfaları gösteririm; birini açıp randevu ister ya da mesaj bırakırsın. "
+                     "Kimseye teklif isteği gönderilmez.")
+
+
 def confirm_card(intent_id: UUID, role_scope: str, summary: list[dict], ttl: timedelta,
-                 journey: Journey | None = None) -> CardEnvelope:
-    """summary: [{"label":..., "value":..., "shared": bool}]. Metinler cekirdekten (Anayasa 5.3)."""
+                 journey: Journey | None = None, *, solo: bool = False, closed: bool = False) -> CardEnvelope:
+    """summary: [{"label":..., "value":..., "shared": bool}]. Metinler cekirdekten (Anayasa 5.3).
+    solo: karsi tarafi olmayan is (belge, 061): hicbir bilgi kimseye gitmez, "paylasilir" isareti yok.
+    closed: teklif toplanmayan meslek (107): is, sayfalari listeler; hicbir bilgi kimseye gitmez."""
     j = journey or journey_for(None)
+    if solo or closed:
+        summary = [{**x, "shared": False} for x in summary]
     comps: list[dict] = []
     if j.note:
         comps.append({"type": "info", "id": "note", "label": "Bilgi", "text": j.note})
     comps.append({
-        "type": "confirm", "id": "ok", "label": j.confirm_label,
-        "required": True, "summary_fields": summary, "consequence": j.consequence,
+        "type": "confirm", "id": "ok", "label": "Bu bilgilerle hazırlayalım mı?" if solo else "Bu bilgilerle bakalım mı?" if closed else j.confirm_label,
+        "required": True, "summary_fields": summary,
+        # belge isi: katalogdaki eski metin ("ozet belge ... teklif istenmez, ilan acilmaz") yerine cekirdekten
+        "consequence": SOLO_CONSEQUENCE if solo else PAGES_CONSEQUENCE if closed else j.consequence,
     })
     return _env(
         intent_id, "requester", role_scope, ttl,
         title="Özet: doğru mu?",
-        subtitle="Yalnızca 'paylaşılır' işaretli bilgiler karşı tarafa gider.",
+        subtitle="Bu bilgiler yalnız sende kalır; kimseye gönderilmez." if solo or closed
+        else "Yalnızca 'paylaşılır' işaretli bilgiler karşı tarafa gider.",
         components=comps,
         actions=[
             {"id": "confirm", "kind": "confirm", "label": "Onayla"},
@@ -116,7 +133,7 @@ def contact_pick_card(intent_id: UUID, role_scope: str, ttl: timedelta,
 
 
 def provider_quote_card(intent_id: UUID, shared_text: str, ttl: timedelta,
-                        journey: Journey | None = None) -> CardEnvelope:
+                        journey: Journey | None = None, kind: str | None = None) -> CardEnvelope:
     """Magic link ile acilan saglayici karti: en cok 3 bilesen (Sozlesmeler 4)."""
     j = journey or journey_for(None)
     return _env(
@@ -129,19 +146,10 @@ def provider_quote_card(intent_id: UUID, shared_text: str, ttl: timedelta,
              "min": 0, "max": 100_000_000, "unit": "TL"},
             {"type": "single_select", "id": "when", "label": j.when_label,
              "required": True, "allow_other": False,
-             "options": [
-                 {"id": "today", "label": "Bugün"},
-                 {"id": "this_week", "label": "Bu hafta"},
-                 {"id": "next_week", "label": "Gelecek hafta"},
-                 {"id": "later", "label": "Daha sonra"},
-             ]},
+             "options": actions.when_options(kind)},
         ],
         actions=[{"id": "submit", "kind": "submit", "label": "Teklifi gönder"}],
     )
-
-
-# Baslama zamani sirasi (submit_quote'un "when" secenekleri); bilinmeyen en sona.
-WHEN_RANK = {"today": 0, "this_week": 1, "next_week": 2, "later": 3}
 
 
 def _num(v: Any) -> float | None:
@@ -171,7 +179,7 @@ def recommend_quote(quotes: list[dict], *, urgent: bool) -> tuple[list[dict], st
         return [], None, None
 
     def key(q: dict) -> tuple:
-        p, w = _num(q.get("price")), WHEN_RANK.get(q.get("when_key") or "", 9)
+        p, w = _num(q.get("price")), actions.when_rank(q.get("when_key"))
         price = (p is None, p or 0.0)
         tail = (not q.get("verified"), q.get("received_at") or "")
         return (w, *price, *tail) if urgent else (*price, w, *tail)
@@ -184,7 +192,7 @@ def recommend_quote(quotes: list[dict], *, urgent: bool) -> tuple[list[dict], st
     nxt = ranked[1]
     bits = []
     tp, np_ = _num(top.get("price")), _num(nxt.get("price"))
-    tw, nw = WHEN_RANK.get(top.get("when_key") or "", 9), WHEN_RANK.get(nxt.get("when_key") or "", 9)
+    tw, nw = actions.when_rank(top.get("when_key")), actions.when_rank(nxt.get("when_key"))
     if urgent and tw < nw:
         bits.append(f"en erken başlayan ({str(top.get('when')).lower()})")
     if tp is not None and (np_ is None or tp < np_):
@@ -204,7 +212,7 @@ def recommend_quote(quotes: list[dict], *, urgent: bool) -> tuple[list[dict], st
 
 
 def comparison_card(intent_id: UUID, role_scope: str, quotes: list[dict], ttl: timedelta, *,
-                    urgent: bool = False) -> CardEnvelope:
+                    urgent: bool = False, steps: bool = True) -> CardEnvelope:
     comps: list[dict] = [
         {"type": "info", "id": "note", "label": "Uyarı",
          "text": "Teklifler doğrulanmamıştır. Kabul etmeden önce esnafın telefonunu doğrulayın. Platform ödeme almaz ve aracılık etmez."},
@@ -228,7 +236,8 @@ def comparison_card(intent_id: UUID, role_scope: str, quotes: list[dict], ttl: t
     return _env(
         intent_id, "requester", role_scope, ttl,
         title="Teklifler geldi" if len(ranked) > 1 else "Teklif geldi",
-        subtitle="Devam dersen sonuç kaydedilir ve iş kapanır. Başkasını seçmek istersen hepsini görebilirsin.",
+        subtitle=("Devam dersen seçimin kaydedilir; iş, adımları iki taraf da onaylayınca kapanır." if steps
+                  else "Devam dersen sonuç kaydedilir ve iş kapanır.") + " Başkasını seçmek istersen hepsini görebilirsin.",
         components=comps,
         actions=[{"id": "confirm", "kind": "confirm", "label": label if len(label) <= 30 else "Önerilenle devam"}],
     )

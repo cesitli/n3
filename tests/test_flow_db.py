@@ -7,6 +7,7 @@ Ortam degiskeni yoksa test atlanir. Test sonunda kendi verisini silmez (yalnizca
 benzersiz misafir kullanicilar olusturur); ayri bir test veritabani kullanin.
 """
 import os
+import re
 
 import httpx
 import psycopg
@@ -46,6 +47,7 @@ async def client(monkeypatch):
     from app.main import app
     ratelimit.reset()
     llm.set_provider(None)
+    await pool.close_pool()   # onceki bir testin (baska adres ya da dongu) havuzu kullanilmasin
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://test") as cl:
         yield cl
     await pool.close_pool()
@@ -53,6 +55,7 @@ async def client(monkeypatch):
 
 
 async def _guest(cl):
+    cl.cookies.clear()      # baska bir kisi: gecerli oturum varken uc yeni misafir acmaz
     r = await cl.post("/v1/session/guest", json={"privacy_notice_ack": True, "notice_version": "v1"})
     assert r.status_code == 200, r.text
     return cl
@@ -173,7 +176,7 @@ async def test_full_dilim1_flow(client):
     assert r.json()["intent_id"] is None and r.json()["reply"]
     r = await cl.post(f"/v1/jobs/{intent_id}/close", json={})
     assert r.status_code == 200, r.text
-    assert (await cl.get(f"/v1/jobs/{intent_id}")).status_code == 404
+    assert (await cl.get(f"/v1/jobs/{intent_id}")).json()["result"]["label"] == "Vazgeçtim"   # salt okunur
     assert all(j["intent_id"] != intent_id for j in (await cl.get("/v1/jobs")).json()["jobs"])
     assert (await cl.post(f"/v1/jobs/{intent_id}/close", json={})).status_code == 404
 
@@ -253,6 +256,11 @@ async def test_conversation_turns(client):
     r = await cl.post("/v1/cards/answer", json={"card_id": card2["card_id"], "answers": {
         "urgency": {"state": "unknown"}, "area": {"value": {"area_id": "Samsun", "district": "Atakum", "radius": 10}}}})
     assert r.status_code == 200, r.text
+    # kalan ayrintilar (turun alanlari ve fiyat, 072) bir kez sorulur, sonra ozet
+    det = r.json()["card"]
+    assert det["components"][-1]["id"] == "fiyat"
+    r = await cl.post("/v1/cards/answer", json={"card_id": det["card_id"], "answers": {"fiyat": {"value": 900000}}})
+    assert r.status_code == 200, r.text
     b = r.json()
     ok = next(c for c in b["card"]["components"] if c["type"] == "confirm")
     assert "ilan" in ok["label"] and b["reply"]   # satista ana yol ilan (021)
@@ -266,9 +274,13 @@ async def test_conversation_turns(client):
     # tekrar cevap -> ozet -> onay -> kisi secimi basligi satis yoluna gore
     r = await cl.post("/v1/cards/answer", json={"card_id": again["card_id"], "answers": {
         "urgency": {"value": "this_week"}, "area": {"value": {"area_id": "Samsun", "district": "Atakum", "radius": 25}}}})
+    det = r.json()["card"]
+    assert det["prefill"]["fiyat"] == 900000   # Duzelt: onceki ayrintilar on-dolu gelir
+    r = await cl.post("/v1/cards/answer", json={"card_id": det["card_id"], "answers": {"fiyat": {"value": 850000}}})
     conf = r.json()["card"]
     summary = next(c for c in conf["components"] if c["type"] == "confirm")["summary_fields"]
     assert {f["id"]: f["value"] for f in summary}["urgency"] == "Bu hafta"
+    assert next(f["value"] for f in summary if f["label"] == "Fiyat") == "850.000 TL"
     r = await cl.post("/v1/cards/answer", json={"card_id": conf["card_id"], "action": "confirm",
                                                  "answers": {"ok": {"value": True}}})
     assert r.status_code == 200, r.text
@@ -365,11 +377,20 @@ async def _to_pick(cl, message):
     iid, card = b["intent_id"], b["card"]
     r = await cl.post("/v1/cards/answer", json={"card_id": card["card_id"], "answers": {
         "urgency": {"value": "this_week"}, "area": {"value": {"area_id": "Samsun", "district": "Atakum", "radius": 25}}}})
-    conf = r.json()["card"]
+    conf = await _past_details(cl, r.json()["card"])
     r = await cl.post("/v1/cards/answer", json={"card_id": conf["card_id"], "action": "confirm",
                                                  "answers": {"ok": {"value": True}}})
     assert r.status_code == 200, r.text
     return iid
+
+
+async def _past_details(cl, card, answers=None):
+    """Satan tarafta ozetten once kalan ayrintilar karti (listing_card.details_draft): bos birakilabilir."""
+    if any(c["type"] == "confirm" for c in card["components"]):
+        return card
+    r = await cl.post("/v1/cards/answer", json={"card_id": card["card_id"], "answers": answers or {}})
+    assert r.status_code == 200, r.text
+    return r.json()["card"]
 
 
 async def test_visibility_suggestions_and_interest(client):
@@ -496,7 +517,7 @@ async def test_fallback_card_is_replaced_when_model_returns(client):
     assert old["provenance"]["source"] == "fallback"
 
     # model yokken bile acik istegin yolu ucuz katmanda bulunur: kategori sorulmaz
-    assert [c["id"] for c in old["components"]] == ["when", "detail"]
+    assert [c["id"] for c in old["components"]] == ["detail"]
 
     llm.set_provider(Back())
     d = (await cl.get(f"/v1/jobs/{intent_id}")).json()
@@ -600,10 +621,10 @@ def test_location_gate_rules():
     assert needs_place("get_service", []) and needs_place("booking", [{"raw": {"area_id": "Samsun", "radius": 5}}])
     assert not needs_place("get_service", [{"raw": {"area_id": "Samsun", "district": "Terme", "radius": 5}}])
     assert not needs_place("sell_asset", [])
-    d = _local_place(parse_model_draft(_card()), "get_service", ["Konum: Samsun / Terme"])
+    d = _local_place(parse_model_draft(_card()), "get_service", {"area_id": "Samsun", "district": "Terme"})
     loc = next(c for c in d.components if c.type == "location")
     assert loc.require_district and d.prefill["area"] == {"area_id": "Samsun", "district": "Terme"}
-    assert not next(c for c in _local_place(parse_model_draft(_card()), "rent", []).components
+    assert not next(c for c in _local_place(parse_model_draft(_card()), "rent", None).components
                     if c.type == "location").require_district
 
 
@@ -671,10 +692,14 @@ async def test_published_listing_has_path_url_and_preview(client):
     assert own["own_intent_id"] == sid
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://test") as bot:
         # Onizleme botu: oturum yok, sayfa sunucuda baslik ve ozetle gelir
+        # aramaya acik yeni kayit (13.13 v1.25): kimlikli adres okunur adrese kalici yonlenir
         r = await bot.get(f"/is/{lid}")
+        assert r.status_code == 301 and r.headers["location"].startswith("/is/arabami-satmak-istiyorum-")
+        path = r.headers["location"]
+        r = await bot.get(path)
         assert r.status_code == 200
-        assert '<meta property="og:title" content="Arabamı satmak istiyorum">' in r.text
-        assert f'<meta property="og:url" content="https://test/is/{lid}">' in r.text
+        assert '<meta property="og:title" content="Arabamı satmak istiyorum – İlan' in r.text
+        assert f'<meta property="og:url" content="https://test{path}">' in r.text
         pub = (await bot.get(f"/v1/listings/{lid}")).json()["listing"]
         assert pub["own_intent_id"] is None and "owner_id" not in pub and "+90" not in str(pub)
         # sahibin is sayfasi (niyet kimligi) ve bilinmeyen kimlik: genel sayfa, ozel bilgi yok
@@ -684,3 +709,231 @@ async def test_published_listing_has_path_url_and_preview(client):
         await seller.post(f"/v1/jobs/{sid}/visibility", json={"on": False})
         assert (await bot.get(f"/v1/listings/{lid}")).status_code == 404
         assert "Arabamı" not in (await bot.get(f"/is/{lid}")).text
+
+
+async def test_unrouted_job_never_becomes_a_quote_request(client):
+    """Sozlukteki hicbir yola baglanmayan is ("fatura kesmek") ozete ve "ustalardan teklif"e gitmez:
+    yol yeniden sorulur, "Diger" yoktur; kullanici yol secince is o yolla surer."""
+    from app.llm import client as llm
+    from app.llm.base import LLMError
+
+    class Broken:
+        name, tier = "broken", 3
+
+        async def complete_json(self, system, user, *, purpose):
+            raise LLMError("broken: HTTP 503")
+
+    llm.set_provider(Broken())
+    try:
+        await _unrouted(client)
+    finally:
+        llm.set_provider(None)
+
+
+async def _unrouted(client):
+    cl = await _guest(client)
+    r = (await cl.post("/v1/chat", json={"message": "Bir şey lazım"})).json()
+    iid, card = r["intent_id"], r["card"]
+    assert any(c["id"] == "category" for c in card["components"])
+    r = await cl.post("/v1/cards/answer", json={"card_id": card["card_id"], "answers": {
+        "category": {"state": "other", "other_text": "Fatura kesmek"}}})
+    assert r.status_code == 200, r.text
+    out = r.json()
+    cat = next(c for c in out["card"]["components"] if c["id"] == "category")
+    assert out["card"]["title"] != "Özet: doğru mu?" and cat.get("allow_other") is False
+    assert "bağlayamadım" in out["reply"]
+    d = (await cl.get(f"/v1/jobs/{iid}")).json()
+    assert d["phase"] == "collect" and d["route"] == "unknown"
+    # kullanici yolu secer: is o yolla ilerler
+    r = await cl.post("/v1/cards/answer", json={"card_id": out["card"]["card_id"], "answers": {
+        "category": {"value": "get_service"}}})
+    assert r.status_code == 200, r.text
+    assert (await cl.get(f"/v1/jobs/{iid}")).json()["route"] == "get_service"
+
+
+async def test_llms_live_from_dictionaries(client):
+    """llms metni sabit degil: resmi meslek kollari, belgeler ve urun siniflari veritabanindan, sayilar canli."""
+    from app import llms
+    llms._cache.clear()
+    idx = (await client.get("/llms.txt")).text
+    full = await client.get("/llms-full.txt")
+    mes = (await client.get("/llms/meslekler.txt")).text
+    assert (await client.get("/llms/yok.txt")).status_code == 404
+    assert "/llms/urunler.txt" in idx and re.search(r"meslekler\.txt\): \d+ kayıt", idx)
+    assert full.status_code == 200 and len(full.text.split()) > 20000
+    assert "Kerestecilik" in mes and "Kereste imalatı" in mes
+    llms._cache.clear()
+
+
+async def test_equation_roles_from_occupation_dictionary(client):
+    """Rol satirinin secenekleri resmi meslek sozlugunden: sektor ve altinda meslek kollari (kodda liste yok)."""
+    from app import equation
+    equation._cache.clear()
+    d = (await client.get("/v1/equation")).json()
+    kids = {k["label"] for s in d["roles"] for k in s["kids"]}
+    assert len(d["roles"]) >= 10 and "Kerestecilik" in kids
+    equation._cache.clear()
+
+
+async def test_equation_life_roles_and_shared_roles(client):
+    """Meslek olmayan roller sozlukten (096); en az 5 kiside kabul edilen rol ortak listeye girer, ozel nitelikli
+    rol (dernek) ve esik alti rol girmez; kimin oldugu donmez."""
+    from uuid import uuid4
+
+    from app import equation
+
+    def add(label: str, key: str, n: int, sensitive: bool = False) -> None:
+        with psycopg.connect(ADMIN, autocommit=True) as c:
+            c.execute("SET ROLE n3_admin")
+            for _ in range(n):
+                o = uuid4()
+                c.execute("""INSERT INTO core.nodes (id, owner_id, kind, name, attributes, source)
+                             VALUES (%s, %s, 'person', 'Test', '{}', 'system')""", (o, o))
+                r = c.execute("""INSERT INTO core.nodes (owner_id, kind, name, attributes, source)
+                                 VALUES (%s, 'role', %s, %s, 'test') RETURNING id""",
+                              (o, key, psycopg.types.json.Jsonb({"label": label, "sensitive": sensitive}))).fetchone()[0]
+                c.execute("""INSERT INTO core.edges (owner_id, source_id, target_id, role, status)
+                             VALUES (%s, %s, %s, 'holds_role', 'active')""", (o, o, r))
+
+    n = uuid4().hex[:6]   # ayni veritabaninda tekrar calisabilsin: her calismada yeni rol adlari
+    ev, tekne = f"Ev arkadaşı {n}", f"Tekne sahibi {n}"
+    add(ev, f"ev_arkadasi_{n}", 5)
+    add(f"Dernek üyesi {n}", f"dernek_uyesi_{n}", 6)
+    add(tekne, f"tekne_sahibi_{n}", 4)
+    equation._cache.clear()
+    d = (await client.get("/v1/equation")).json()
+    groups = {g["label"]: [k["label"] for k in g["kids"]] for g in d["roles"]}
+    assert "Ev sahibi" in groups["Ev ve aile"] and "Öğrenci" in groups["Eğitim"]
+    shared = groups.get("Kullanıcıların rolleri", [])
+    assert ev in shared and f"Dernek üyesi {n}" not in shared and tekne not in shared
+    assert list(groups)[-1] != "Kullanıcıların rolleri"   # meslek sektorleri sonda
+    equation._cache.clear()
+
+
+async def test_landing_content_sits_inside_home_under_equation(client):
+    """Giris sayfasinin icerigi uygulamanin ustune tasmaz: ana ekranin icinde, denklemin altinda; tur ve konum
+    denkleme data-* ile gelir."""
+    t = (await client.get("/samsun/elektrik")).text
+    assert t.index('id="eq"') < t.index('<article id="ssr"') < t.index('<main id="job"')
+    assert 'data-type="elektrik" data-city="Samsun"' in t
+
+
+async def test_landing_lists_guide_businesses_without_contact(client):
+    """Rehberdeki (acik veri) uye olmayan isletmeler giris sayfasinda: ad, tur, isletmenin yayimladigi telefon ve
+    adres; kaynak ve lisans yazilir, sahibi sayfasini acabilir ya da kaldirilmasini ister."""
+    from uuid import uuid4
+    n = uuid4().hex[:6]
+    with psycopg.connect(ADMIN, autocommit=True) as c:
+        c.execute("SET ROLE n3_admin")
+        src = c.execute("""SELECT id FROM core.nodes WHERE owner_id IS NULL AND kind = 'data_source'
+                            AND name = 'overture_places'""").fetchone()[0]
+        c.execute("""INSERT INTO core.nodes (owner_id, kind, name, visibility, status, source, source_ref,
+                                             source_confidence, city, district, attributes)
+                     VALUES (%s, 'provider', %s, 'public', 'active', 'overture', %s, 0.9, 'Sinop', 'Boyabat', %s)""",
+                  (src, f"Işık Elektrik {n}", f"ov-{n}",
+                   psycopg.types.json.Jsonb({"category": "electrician", "categories": ["electrician"],
+                                             "phone": f"+90555{int(n, 16) % 10**7:07d}", "phone_mobile": True,
+                                             "address": "Cumhuriyet Cad. 12"})))
+    t = (await client.get("/sinop/boyabat/elektrik")).text
+    assert f"Işık Elektrik {n}" in t and "rehberdeki işletmeler" in t and "Overture Maps Foundation" in t
+    assert f'href="tel:+90555{int(n, 16) % 10**7:07d}"' in t and "Cumhuriyet Cad. 12" in t
+    desc = t.split('<meta name="description" content="')[1].split('"')[0]   # Google: firma adi var, telefon ve adres yok
+    assert f"Işık Elektrik {n}" in desc and "+90" not in desc and "Cumhuriyet" not in desc
+    assert t.count("tel:+90") == t.count('<span data-nosnippet><a href="tel:+90')
+    assert 'href="/iletisim"' in t and "Sayfanı aç" in t
+
+
+async def test_guide_district_page_is_indexed_and_in_sitemap(client):
+    """Rehberde isletmesi olan ilce sayfasi gercek icerik sayilir: dizine girer ve site haritasindadir (v1.26)."""
+    from uuid import uuid4
+
+    from app import directory
+    n = uuid4().hex[:6]
+    with psycopg.connect(ADMIN, autocommit=True) as c:
+        c.execute("SET ROLE n3_admin")
+        src = c.execute("""SELECT id FROM core.nodes WHERE owner_id IS NULL AND kind = 'data_source'
+                            AND name = 'overture_places'""").fetchone()[0]
+        c.execute("""INSERT INTO core.nodes (owner_id, kind, name, visibility, status, source, source_ref,
+                                             source_confidence, city, district, attributes)
+                     VALUES (%s, 'provider', %s, 'public', 'active', 'overture', %s, 0.9, 'Kars', 'Sarıkamış', %s)""",
+                  (src, f"Sarıkamış Elektrik {n}", f"ov-{n}",
+                   psycopg.types.json.Jsonb({"category": "electrician", "categories": ["electrician"]})))
+        c.execute("REFRESH MATERIALIZED VIEW core.place_pages")   # rehber yuklenince places_apply yeniler (110)
+    directory._GUIDE_PATHS = None
+    t = (await client.get("/kars/sarikamis/elektrik")).text
+    assert '<meta name="robots" content="index, follow">' in t
+    sm = (await client.get("/sitemap.xml")).text
+    assert "/kars/sarikamis/elektrik</loc>" in sm
+    directory._GUIDE_PATHS = None
+
+
+async def test_sitemap_reads_the_guide_once(client, monkeypatch):
+    """Sunucu yeni acildiginda harita tur basina ayri tarama yapmaz; ayni anda gelen istekler tek okumayi paylasir.
+    Ozet (110) yoksa rehber bir kez okunur, liste ayni kalir."""
+    import asyncio
+
+    from app import directory
+    from app.db.pool import anon_tx
+    types, seen = {t.key for t in directory.page_types()}, []
+    real = directory.AsyncConnection.execute
+
+    async def spy(self, q, *a, **k):
+        if "place_pages" in str(q) or "jsonb_array_elements_text(n.attributes" in str(q):
+            seen.append(str(q))
+        return await real(self, q, *a, **k)
+
+    async def once():
+        async with anon_tx() as conn:
+            return await directory.guide_paths(conn, types)
+
+    with psycopg.connect(ADMIN, autocommit=True) as c:
+        c.execute("REFRESH MATERIALIZED VIEW core.place_pages")
+    monkeypatch.setattr(directory.AsyncConnection, "execute", spy)
+    directory._GUIDE_PATHS = None
+    got = await asyncio.gather(once(), once(), once())
+    assert len(seen) == 1 and got[0] == got[1] == got[2]
+    directory._GUIDE_PATHS = None
+    monkeypatch.setattr(directory, "_PAGES", directory._PAGES.replace("place_pages", "place_pages_yok"))
+    assert await once() == got[0]
+    directory._GUIDE_PATHS = None
+
+
+async def test_sitemap_splits_into_index_when_large(client, monkeypatch):
+    """Google bir haritada en cok 50.000 adres alir: sinir asilinca /sitemap.xml harita dizini olur."""
+    from app.api import routes
+    monkeypatch.setattr(routes, "SITEMAP_CHUNK", 1000)
+    idx = (await client.get("/sitemap.xml")).text
+    assert "<sitemapindex" in idx and "/sitemap/1.xml</loc>" in idx
+    one = await client.get("/sitemap/1.xml")
+    assert one.status_code == 200 and one.text.count("<url>") == 1000
+    assert (await client.get("/sitemap/999.xml")).status_code == 404
+
+
+async def test_dictionary_types_open_pages_but_stay_out_of_lists(client):
+    """Resmi meslek kollari ve urun siniflari tur (111): sayfasi acilir ama icerik yokken dizine ve site haritasina
+    girmez, ana ekranin tur listelerinde kalabalik yapmaz; yazinca bulunur."""
+    from app import catalog, directory, equation
+    from app.db.pool import anon_tx
+    async with anon_tx() as conn:
+        await catalog.refresh(conn)      # sunucu acilista katalogu veritabanindan okur (main._load_catalog)
+    try:
+        await _dictionary_types_checks(client, catalog, directory, equation)
+    finally:
+        catalog._current = catalog._SEED
+        equation._cache.clear()
+
+
+async def _dictionary_types_checks(client, catalog, directory, equation):
+    keys = {t.key for t in directory.page_types()}
+    assert "manavlik" in keys and "manavlik" not in {t.key for t in directory.listed_types()}
+    assert any(t.key == "manavlik" for t in catalog.matches("mahallede iyi bir manav arıyorum"))
+    r = await client.get("/samsun/manavlik")
+    assert r.status_code == 200 and "noindex, follow" in r.text and 'data-type-label="Manavlık"' in r.text
+    c = await client.get("/turkiye/manavlik")
+    assert c.status_code == 200 and "noindex, follow" in c.text
+    sm = (await client.get("/sitemap.xml")).text
+    assert "/samsun/manavlik<" not in sm and "/turkiye/manavlik<" not in sm and "/samsun/elektrik</loc>" in sm
+    equation._cache.clear()
+    d = (await client.get("/v1/equation")).json()
+    assert "manavlik" not in {t["key"] for t in d["all_types"]}
+    assert "/turkiye/manavlik" not in (await client.get("/")).text

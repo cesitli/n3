@@ -52,12 +52,17 @@ async def outcome_types(conn: AsyncConnection, kind: str | None = None) -> list[
     cur = await conn.execute(
         """SELECT name AS key, attributes ->> 'label' AS label, attributes ->> 'needs' AS needs,
                   attributes ->> 'state' AS state,
-                  coalesce((attributes ->> 'matched')::boolean, false) AS matched
+                  coalesce((attributes ->> 'matched')::boolean, false) AS matched,
+                  coalesce((attributes ->> 'on_platform')::boolean, false) AS on_platform
              FROM core.nodes
             WHERE owner_id IS NULL AND kind = 'outcome' AND status = 'active'
             ORDER BY (attributes ->> 'order')::numeric NULLS LAST, name""")
     rows = list(await cur.fetchall())
     allowed = actions.outcomes_for(kind) if kind else None
+    if (a := actions.get(kind)) and a.result:      # islemin kendi sonucu (108, 109): platformdaki basarili kapanis bu adla gorunur
+        for r in rows:
+            if r["state"] == "closed" and r["on_platform"]:
+                r["label"] = a.result
     return [r for r in rows if allowed is None or r["key"] in allowed or r["state"] == "cancelled"]
 
 
@@ -100,7 +105,9 @@ async def close_intent(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, o
         raise OutcomeError(text, status) from e
     from app.agent.match import archive_for_intent  # dongusel ice aktarmayi onler
     await archive_for_intent(conn, owner_id, intent_id)
-    return row["r"]
+    # Islemin kendi sonuc adini yazan tetikleyici (108) kayittadir: kullaniciya donen de o addir
+    now = await (await conn.execute("SELECT result FROM core.intents WHERE id = %s", (intent_id,))).fetchone()
+    return (now or {}).get("result") or row["r"]
 
 
 async def _sql(conn: AsyncConnection, q: str, args: tuple) -> dict | None:

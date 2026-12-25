@@ -4,7 +4,7 @@ from datetime import date, datetime, timedelta
 import pytest
 from pydantic import ValidationError
 
-from app.agent.booking import TZ, Setup, grid, guess_type, is_offer_booking
+from app.agent.booking import TZ, Setup, changes, draft_stock, grid, guess_type, is_offer_booking
 from app.places import areas
 
 
@@ -87,7 +87,7 @@ def test_business_page_offerings_variants_and_capabilities():
         Setup.model_validate({**BASE, "services": [{"name": "Boya", "minutes": 30,
                                                     "variants": [{"name": "Uzun"}, {"name": "uzun"}]}]})
     with pytest.raises(ValidationError):
-        Setup.model_validate({**BASE, "services": [{"name": "Boya", "minutes": 30, "unit": "ton"}]})
+        Setup.model_validate({**BASE, "services": [{"name": "Boya", "minutes": 30, "unit": "100 TL"}]})
 
     attrs = {"kind": "offer_booking", "offerings": quote_only.offerings(), "capabilities": ["quote"],
              "hours": {"days": [1, 2, 3, 4, 5], "open": "09:00", "close": "18:00"}, "type_label": "Nakliyat"}
@@ -132,7 +132,7 @@ def test_role_page_form_follows_role():
     assert d["capabilities"] == ["quote"] and d["services"] and d["services"][0]["name"] == "İmar ve ruhsat"
     types = page_types("meclis_uyesi", role=True)
     assert [t["key"] for t in types] == ["meclis_uyesi", "diger"]           # kuafor listesi yok
-    assert "kuafor" in [t["key"] for t in page_types("kuafor", role=False)]
+    assert [t["key"] for t in page_types("kuafor", role=False)] == ["kuafor", "diger"]
     assert page_types("diger", role=True) == []
     p = page_profile(True, "Meclis üyeliği", "meclis_uyesi")
     assert p["audience"] == "Vatandaşlar" and "Meclis üyeliği" in p["name_hint"] and "Kuaför" not in p["name_hint"]
@@ -224,3 +224,26 @@ def test_book_in_takes_resource():
                                "phone": "05321112233", "consent": True, "resource": "ayse"})
     assert b.resource == "ayse"
     assert "resource" not in InterestIn.model_fields
+
+
+def test_changes_lists_what_the_customer_will_see_differently():
+    old = {"business_name": "A", "capabilities": ["booking"], "days": [1, 2], "open": "09:00", "close": "18:00",
+           "services": [{"name": "Kesim", "minutes": 30, "price_try": 400}, {"name": "Krem", "price_try": 100, "stock": 5}],
+           "place": {"city": "Samsun", "district": "Atakum"}}
+    new = {**old, "capabilities": ["booking", "order"], "days": [1, 2, 3],
+           "services": [{"name": "Kesim", "minutes": 45, "price_try": 400}, {"name": "Fön", "minutes": 30}]}
+    ch = changes(old, new)
+    assert {"op": "~", "label": "Kesim", "detail": "30 dk → 45 dk"} in ch
+    assert {"op": "+", "label": "Fön", "detail": "30 dk"} in ch
+    assert {"op": "-", "label": "Krem", "detail": "sayfadan kalkacak"} in ch
+    assert any(c["label"] == "Ne sunuyorsun" and c["op"] == "+" for c in ch)
+    assert any(c["label"] == "Çalışma saatleri" for c in ch)
+    assert changes(old, dict(old)) == []
+
+
+def test_draft_keeps_owner_stock_but_follows_orders_elsewhere():
+    base = {"services": [{"name": "Krem", "stock": 5}, {"name": "Şampuan", "stock": 9}]}
+    edit = {"services": [{"name": "Krem", "stock": 20}, {"name": "Şampuan", "stock": 9}]}
+    live = {"order": {"items": [{"name": "Krem", "stock": 4}, {"name": "Şampuan", "stock": 7}]}}
+    out = {s["name"]: s["stock"] for s in draft_stock(edit, base, live)["services"]}
+    assert out == {"Krem": 20, "Şampuan": 7}   # elle yazilan korunur, dokunulmayan siparislerle dusen stok

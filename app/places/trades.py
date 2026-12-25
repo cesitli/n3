@@ -8,9 +8,9 @@ Overture `taxonomy.primary` kategorilerine baglanir. Iki kume vardir:
 `avoid`: adda geciyorsa elenir ("Oto Kaporta Boya" boya isi icin aday degildir).
 
 Turler kodda degil, veritabanindadir (kind='type' platform dugumleri, bkz. app/catalog.py ve
-db/seed/catalog.json). Ayni tablo ETL'de hangi kategorilerin aktarilacagini da belirler (all_categories).
-Katalogda uyan tur yoksa model turu o anda kurar (app/agent/typebuild.py); Overture kategorisini yalniz
-var olan listeden secebilir.
+db/seed/catalog.json). Rehbere butun kategoriler aktarilir (etl.wanted). Katalogda uyan tur yoksa model
+turu o anda kurar (app/agent/typebuild.py); kategorisi yazilmamis turun kategorisini model rehberde bulunanlardan
+secer (app/agent/typeplaces.py).
 """
 from __future__ import annotations
 
@@ -35,17 +35,26 @@ def all_categories() -> frozenset[str]:
 _SOFT = {"k": "g", "p": "b", "t": "d", "c": "c"}  # unsuz yumusamasi: musluk -> muslugum, dolap -> dolabi
 
 
-def _hits(stem: str, text: str, toks: list[str]) -> bool:
+def _starts(text: str) -> frozenset[str]:
+    """Metindeki sozcuklerin butun baslangiclari: "klima" -> k, kl, ... klima. Kok aramasi tek bakista biter."""
+    return frozenset(w[:n] for w in text.split() for n in range(1, len(w) + 1))
+
+
+def _hits(stem: str, text: str, starts: frozenset[str]) -> bool:
     if " " in stem or not stem.isalpha():
         return f" {stem}" in f" {text}"
-    alts = (stem, stem[:-1] + _SOFT[stem[-1]]) if stem[-1] in _SOFT else (stem,)
-    return any(w.startswith(alts) for w in toks)
+    return stem in starts or (stem[-1] in _SOFT and stem[:-1] + _SOFT[stem[-1]] in starts)
 
 
 def trade_for(text: str, route: str | None = None) -> Trade | None:
-    """Talep metninden is turu. En uzun/en cok kok eslesmesi kazanir; esitlikte tablodaki sira."""
+    """Talep metninden is turu. Platformun kendi cumlesiyse turu bellidir; degilse en uzun/en cok kok eslesmesi
+    kazanir, esitlikte tablodaki sira."""
+    from app import directory   # dongusel ice aktarmayi onler
+
+    if (own := directory.said(text)) and route in (None, own[0]) and own[1].cats and own[1] in current().trades:
+        return own[1]
     t = fold(text)
-    toks = t.split()
+    toks = _starts(t)
     best, best_score = None, 0
     for tr in current().trades:
         if route and route not in tr.routes:
@@ -58,5 +67,5 @@ def trade_for(text: str, route: str | None = None) -> Trade | None:
 
 def name_has(name: str, stems: tuple[str, ...]) -> bool:
     t = fold(name)
-    toks = t.split()
+    toks = _starts(t)
     return any(_hits(s, t, toks) for s in stems)

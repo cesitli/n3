@@ -53,7 +53,8 @@ async def test_salon_offers_bookable_appointments(client):  # noqa: F811
     assert d["route"] == "offer_booking" and d["phase"] == "setup" and d["suggest_offer_booking"] is False
     v = (await cl.get(f"/v1/jobs/{jid}/booking")).json()
     assert v["setup"]["business_type"] == "kuafor" and not v["published"] and v["terms_needed"]
-    assert any(c["key"] == "berber" for c in v["catalog"])
+    # sabit liste yok: yalniz bu isletmenin turu, addan bulunanlar ve Diger
+    assert [c["key"] for c in v["catalog"]] == ["kuafor", "diger"]
     # Ayni cumle tekrar yazilirsa ayni is acilir
     assert (await cl.post("/v1/chat", json={"message": "Kuaför salonum için randevu vereceğim"})).json()["intent_id"] == jid
 
@@ -133,6 +134,8 @@ async def test_salon_offers_bookable_appointments(client):  # noqa: F811
     assert req["status"] == "pending" and req["contact"]["phone"] == "+905321112233" and req["price_try"] == 400
     assert "1 randevu isteği" in (await cl.get(f"/v1/jobs/{jid}")).json()["plan"][-1]["label"]
     assert (await cl.get("/v1/me")).json()["booking_requests"] == 1
+    me, rol = (await cl.get("/v1/me")).json(), next(j for j in (await cl.get("/v1/jobs")).json()["jobs"] if j["intent_id"] == jid)["role_key"]
+    assert me["starters"] and set(me["role_starters"]) == {rol}      # hizli isler sayfanin rolundedir
     r = await cl.post(f"/v1/bookings/{bid}/decide", json={"accept": True})
     assert r.status_code == 200 and r.json()["status"] == "confirmed"
     assert (await cl.post(f"/v1/bookings/{bid}/decide", json={"accept": False})).status_code == 409
@@ -175,6 +178,35 @@ async def test_salon_offers_bookable_appointments(client):  # noqa: F811
         gone = await bot.get(slug)   # kapanan sayfanin okunur adresi: bulunamadi, dizinden duser
         assert gone.status_code == 404 and "noindex" in gone.headers.get("x-robots-tag", "")
         assert slug not in (await bot.get("/sitemap.xml")).text
+
+
+async def test_clinic_owner_gets_a_page_and_patients_book(client):  # noqa: F811
+    """Diş kliniğinin sahibi hasta sanilmaz: riza karti cikmaz, sayfa kurulur, yayinlanir, hasta randevu ister.
+    Hastanin kendi cumlesi riza istemeye devam eder."""
+    await _new_guest(client)
+    r = (await client.post("/v1/chat", json={"message": "Dişim ağrıyor, diş kliniğinden randevu almak istiyorum"})).json()
+    assert r["intent_id"] is None and r["multi"]["pending"][0]["category"] == "health"
+
+    await _new_guest(client)
+    r = (await client.post("/v1/chat", json={"message": "Diş kliniğim var, hastalarıma randevu vermek istiyorum"})).json()
+    assert r["multi"] is None and r["intent_id"], r
+    jid = r["intent_id"]
+    d = (await client.get(f"/v1/jobs/{jid}")).json()
+    assert d["route"] == "offer_booking" and d["phase"] == "setup"
+    svc = "Kanal tedavisi"
+    setup = {**SETUP, "business_name": "Deneme Diş Kliniği", "business_type": "diger", "services": [{"name": svc, "minutes": 30}]}
+    r = await client.post(f"/v1/jobs/{jid}/booking", json={"setup": setup, "publish": True, "accept_terms": True})
+    assert r.status_code == 200, r.text
+    lid = r.json()["listing_id"]
+
+    await _new_guest(client)
+    s = (await client.get(f"/v1/listings/{lid}/slots", params={"services": svc})).json()
+    day = next(x["date"] for x in s["days"] if x["free"])
+    s = (await client.get(f"/v1/listings/{lid}/slots", params={"services": svc, "day": day})).json()
+    r = await client.post(f"/v1/listings/{lid}/book", json={
+        "services": [svc], "day": day, "time": next(x["time"] for x in s["slots"] if x["free"]), "name": "Ayşe",
+        "phone": "0532 111 22 33", "note": "", "consent": True})
+    assert r.status_code == 200, r.text
 
 
 async def test_search_consent_controls_indexing(client):  # noqa: F811
@@ -270,7 +302,8 @@ async def test_booking_page_reaches_customer_in_other_district(client):  # noqa:
 
 
 async def test_directory_page_lists_only_consented_pages(client):  # noqa: F811
-    """Isletme dizini (13.13): /samsun/<ilce>/kuafor yalniz arama onayli sayfalari listeler; 3'ten azsa noindex."""
+    """Giris sayfasi (13.13): kayit olmasa da acilir ve isi baslatir; yalniz arama onayli sayfalari listeler.
+    Ilce sayfasi kayit yokken dizine girmez, bir kayitla girer; il sayfasi her zaman dizindedir."""
     import uuid
 
     from app.main import app
@@ -291,23 +324,103 @@ async def test_directory_page_lists_only_consented_pages(client):  # noqa: F811
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://test") as bot:
         assert (await bot.get("/samsun/yokboyle/kuafor")).status_code == 404
         assert (await bot.get("/samsun/atakum/yokboyle")).status_code == 404
-        before = await bot.get("/samsun/atakum/kuafor")
-        n0 = before.text.count('<li><a href="/is/')
+        # hic kayit yok: sayfa yine acilir, isi baslatan dugmeler vardir, dizine girmez ama baglantilari izlenir
+        empty = await bot.get("/sinop/gerze/elektrik")
+        assert empty.status_code == 200 and '<meta name="robots" content="noindex, follow">' in empty.text
+        assert 'data-start="Sinop Gerze bölgesinde elektrikçi için teklif almak istiyorum"' in empty.text
+        assert 'href="/sinop/elektrik"' in empty.text
+        city = await bot.get("/sinop/elektrik")
+        assert city.status_code == 200 and '<meta name="robots" content="index, follow">' in city.text
+        assert 'href="/sinop/gerze/elektrik"' in city.text and '"@type": "Service"' in city.text
+        # iki parcali adres baska sayfalari ezmez
+        assert (await bot.get("/robots.txt")).status_code == 200
+
         await biz(f"Gizli {tag}", search=False)
+        page = await bot.get("/samsun/atakum/kuafor")
+        assert f"Gizli {tag}" not in page.text
         await biz(f"Bir {tag}")
         page = await bot.get("/samsun/atakum/kuafor")
-        assert page.status_code == 200 and f"Bir {tag}" in page.text and f"Gizli {tag}" not in page.text
-        if n0 + 1 < 3:
-            assert '<meta name="robots" content="noindex">' in page.text
-        await biz(f"İki {tag}")
-        await biz(f"Üç {tag}")
-        page = await bot.get("/samsun/atakum/kuafor")
+        assert page.status_code == 200 and f"Bir {tag}" in page.text
         assert '<meta name="robots" content="index, follow">' in page.text
         assert '"@type": "ItemList"' in page.text and '<link rel="canonical" href="https://test/samsun/atakum/kuafor">' in page.text
-        assert page.text.count('<li><a href="/is/') == n0 + 3
-        assert "/samsun/atakum/kuafor" in (await bot.get("/sitemap.xml")).text
-        # ust tur de dizin sayfasidir (kuafor -> kisisel bakim)
-        assert f"Üç {tag}" in (await bot.get("/samsun/atakum/kisisel-bakim")).text
-        # isletme sayfasindan dizine baglanti
+        assert 'data-journey="booking"' in page.text
+        smap = (await bot.get("/sitemap.xml")).text
+        assert "/samsun/atakum/kuafor<" in smap and "/sinop/elektrik<" in smap and "/sinop/gerze/elektrik<" not in smap
+        # ust tur de giris sayfasidir (kuafor -> kisisel bakim) ve il sayfasi ilcedekileri de listeler
+        assert f"Bir {tag}" in (await bot.get("/samsun/atakum/kisisel-bakim")).text
+        assert f"Bir {tag}" in (await bot.get("/samsun/kuafor")).text
+        # isletme sayfasindan giris sayfasina baglanti
         one = await bot.get(made[-1].removeprefix("https://test"))
         assert 'href="/samsun/atakum/kuafor"' in one.text
+
+
+async def test_live_page_edits_go_to_draft_until_published(client):  # noqa: F811
+    """Yayindaki sayfada degisiklik once taslaga yazilir: musteri yayina alinana kadar eski sayfayi gorur."""
+    cl = client
+    await _new_guest(cl)
+    jid = (await cl.post("/v1/chat", json={"message": "Kuaför salonum için randevu vereceğim"})).json()["intent_id"]
+    setup = {**SETUP, "business_name": "Taslak Kuaför"}
+    r = await cl.post(f"/v1/jobs/{jid}/booking", json={"setup": setup, "publish": True, "accept_terms": True})
+    assert r.status_code == 200, r.text
+    lid = r.json()["listing_id"]
+    assert (await cl.get(f"/v1/jobs/{jid}/booking")).json()["draft"] is None
+
+    edit = {**setup, "services": [{"name": "Saç kesimi", "minutes": 30, "price_try": 450}, {"name": "Fön", "minutes": 30},
+                                  {"name": "Boya", "minutes": 60, "price_try": 900}]}
+    r = await cl.post(f"/v1/jobs/{jid}/booking", json={"setup": edit, "draft": True})
+    assert r.status_code == 200, r.text
+    ch = r.json()["draft"]["changes"]
+    assert {"op": "~", "label": "Saç kesimi", "detail": "400 TL → 450 TL"} in ch
+    assert {"op": "+", "label": "Boya", "detail": "60 dk · 900 TL"} in ch
+    # canli sayfa degismedi; sahibin formu taslakla dolar
+    live = (await cl.get(f"/v1/listings/{lid}")).json()["listing"]["business"]["offerings"]
+    assert [(o["name"], o.get("price_try")) for o in live] == [("Saç kesimi", 400), ("Fön", None)]
+    v = (await cl.get(f"/v1/jobs/{jid}/booking")).json()
+    assert [s["name"] for s in v["setup"]["services"]] == ["Saç kesimi", "Fön", "Boya"] and len(v["draft"]["changes"]) == 2
+
+    # onizleme: formdaki hal, yayindaki yoldan kurulur; hicbir sey yazilmaz
+    r = await cl.post(f"/v1/jobs/{jid}/booking/preview", json={"setup": edit})
+    assert r.status_code == 200, r.text
+    x = r.json()["listing"]
+    assert x["preview"] is True and x["screen"]["blocks"]
+    assert [(o["name"], o.get("price_try")) for o in x["business"]["offerings"]][2] == ("Boya", 900)
+
+    # vazgec: taslak atilir
+    assert (await cl.post(f"/v1/jobs/{jid}/booking/discard", json={})).status_code == 200
+    v = (await cl.get(f"/v1/jobs/{jid}/booking")).json()
+    assert v["draft"] is None and len(v["setup"]["services"]) == 2
+
+    # yayina al: taslak canliya gecer, taslak kapanir
+    await cl.post(f"/v1/jobs/{jid}/booking", json={"setup": edit, "draft": True})
+    r = await cl.post(f"/v1/jobs/{jid}/booking", json={"setup": edit, "publish": True})
+    assert r.status_code == 200, r.text
+    live = (await cl.get(f"/v1/listings/{lid}")).json()["listing"]["business"]["offerings"]
+    assert [o["name"] for o in live] == ["Saç kesimi", "Fön", "Boya"]
+    assert (await cl.get(f"/v1/jobs/{jid}/booking")).json()["draft"] is None
+
+
+async def test_owner_can_open_search_with_one_tap(client):  # noqa: F811
+    """Onaysiz yayindaki sayfa (13.13): panelde uyari, sayfada tek dokunusla acilir ve site haritasina girer."""
+    from app import seo
+    from app.main import app
+    cl = client
+    await _new_guest(cl)
+    jid = (await cl.post("/v1/chat", json={"message": "Kuaför salonum için randevu vereceğim"})).json()["intent_id"]
+    setup = {**SETUP, "business_name": "Sonra Açan Kuaför", "search": False}
+    r = await cl.post(f"/v1/jobs/{jid}/booking", json={"setup": setup, "publish": True, "accept_terms": True})
+    assert r.status_code == 200, r.text
+    lid = r.json()["listing_id"]
+    assert (await cl.get(f"/v1/jobs/{jid}/booking")).json()["search_on"] is False
+    screen = (await cl.get("/v1/me")).json()["screen"]
+    alert = next(b for b in screen["blocks"] if b["id"].startswith("a_search_"))
+    assert "Google'da görünmüyor" in alert["text"] and alert["href"] == f"/is/{jid}"
+    r = await cl.post(f"/v1/jobs/{jid}/booking/search", json={"on": True})
+    assert r.status_code == 200 and r.json()["search"] is True
+    assert (await cl.get(f"/v1/jobs/{jid}/booking")).json()["search_on"] is True
+    assert not any(b["id"].startswith("a_search_") for b in (await cl.get("/v1/me")).json()["screen"]["blocks"])
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://test") as bot:
+        path = f"/is/sonra-acan-kuafor-ilkadim-samsun-{seo.short_id(lid)}"
+        assert '<meta name="robots" content="index, follow">' in (await bot.get(path)).text
+        assert path in (await bot.get("/sitemap.xml")).text
+        await cl.post(f"/v1/jobs/{jid}/booking/search", json={"on": False})
+        assert '<meta name="robots" content="noindex">' in (await bot.get(path)).text

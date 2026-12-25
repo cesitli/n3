@@ -11,21 +11,26 @@ from uuid import UUID
 
 from psycopg import AsyncConnection, errors
 
+from app import limits
 from app.agent.flow import FlowError
 from app.cards.schema import _check_text
 from app.llm.redact import redact
 from app.tools.registry import ToolContext, ToolDenied, run_tool
 
-SOURCE_LABELS = {"booking": "randevu", "order": "sipariş"}
+SOURCE_LABELS = {"booking": "randevu", "order": "sipariş", "match": "tamamlanan iş"}
 WINDOW = timedelta(days=30)
 
 
 def db_error(e: Exception) -> FlowError:
     msg = str(getattr(getattr(e, "diag", None), "message_primary", "") or "")
     if isinstance(e, errors.UniqueViolation):
-        return FlowError("Bu iş için zaten yorum bıraktın.", 409)
+        return FlowError("Bu iş ya da işletme için zaten yorum bıraktın.", 409)
+    if isinstance(e, errors.InsufficientPrivilege) and "meslek" in msg:
+        return FlowError("Bu meslekte puan ve yorum alınmıyor.", 409)
+    if isinstance(e, errors.InsufficientPrivilege) and "kendi" in msg:
+        return FlowError("Kendi işletmene puan veremezsin.", 403)
     if isinstance(e, errors.NoDataFound):
-        return FlowError("Yorum yalnız tamamlanmış randevu ya da teslim edilmiş sipariş için bırakılır.", 404)
+        return FlowError("Yorum yalnız tamamlanmış randevu, teslim edilmiş sipariş ya da iki tarafın onayladığı iş için bırakılır.", 404)
     if isinstance(e, errors.InvalidParameterValue):
         if "suresi" in msg:
             return FlowError("Bu iş için yorum süresi (30 gün) geçti.", 409)
@@ -76,7 +81,7 @@ async def public(conn: AsyncConnection, listing_id: UUID, limit: int = 10) -> di
             rows = await cur.fetchall()
     except errors.UndefinedFunction:   # 013 kurulmamis
         return None
-    if not rows:
+    if not rows or "review" in await limits.of_node(conn, listing_id):      # kisit sonradan konduysa eski puan da gorunmez (107)
         return None
     return {"avg": float(rows[0]["avg"]), "count": rows[0]["n"],
             "items": [{"rating": r["rating"], "note": r["note"], "reply": r["reply"],
@@ -90,11 +95,18 @@ async def for_business(conn: AsyncConnection, owner_id: UUID, listing_id: UUID |
         return []
     try:
         async with conn.transaction():
-            cur = await conn.execute(
-                """SELECT id, rating, note, reply, source, created_at FROM core.reviews
-                    WHERE owner_id = %s AND listing_id = %s AND status = 'visible'
-                    ORDER BY created_at DESC LIMIT 30""", (owner_id, listing_id))
+            cur = await conn.execute("SELECT * FROM core.my_place_reviews(%s)", (listing_id,))   # rehberdeki kaydinin yorumlari dahil (103)
             rows = await cur.fetchall()
+    except errors.UndefinedFunction:   # 103 kurulmamis
+        rows = None
+    try:
+        if rows is None:
+            async with conn.transaction():
+                cur = await conn.execute(
+                    """SELECT id, rating, note, reply, source, created_at FROM core.reviews
+                        WHERE owner_id = %s AND listing_id = %s AND status = 'visible'
+                        ORDER BY created_at DESC LIMIT 30""", (owner_id, listing_id))
+                rows = await cur.fetchall()
     except errors.UndefinedTable:
         return []
     return [{"id": str(r["id"]), "rating": r["rating"], "note": r["note"], "reply": r["reply"],
@@ -110,6 +122,21 @@ async def reviewed(conn: AsyncConnection, owner_id: UUID) -> set[str]:
             return {str(r["source_id"]) for r in await cur.fetchall()}
     except errors.UndefinedTable:
         return set()
+
+
+async def for_job(conn: AsyncConnection, intent_id: UUID, done: set[str]) -> dict | None:
+    """Kapanan isin puan verilebilecek isletmesi: rehberden secilmis ve sonucu iki tarafca onaylanmissa (103)."""
+    try:
+        async with conn.transaction():
+            cur = await conn.execute(
+                """SELECT n.id, n.name, m.done_at FROM core.match_place(%s) m JOIN core.nodes n ON n.id = m.place_id""", (intent_id,))
+            r = await cur.fetchone()
+    except (errors.UndefinedFunction, errors.InsufficientPrivilege):
+        return None
+    if r is None or "review" in await limits.of_node(conn, r["id"]):
+        return None
+    return {"name": r["name"], "done": str(intent_id) in done,
+            "can": str(intent_id) not in done and datetime.now(timezone.utc) - r["done_at"] < WINDOW}
 
 
 def mark_reviewable(bookings: list[dict], orders: list[dict], done: set[str], now: datetime | None = None) -> None:

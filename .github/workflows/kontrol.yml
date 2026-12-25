@@ -1,0 +1,51 @@
+# Her PR'da: bütün testler ve onaylı ekranlar gerçek tarayıcıda (docs/Onayli-Ekranlar.md).
+# Depo herkese açık olduğu sürece GitHub Actions ücretsizdir. Gizli anahtar kullanılmaz; model çağrılmaz.
+name: Kontrol
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: kontrol-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  ekranlar:
+    name: Testler ve onaylı ekranlar
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: PostgreSQL 18, pgvector, PostGIS
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSo /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt noble-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update -q
+          echo "create_main_cluster = false" | sudo tee -a /etc/postgresql-common/createcluster.conf
+          sudo apt-get install -y -q postgresql-18 postgresql-18-pgvector postgresql-18-postgis-3
+      - name: Uygulama ve tarayıcı
+        run: |
+          pip install -q -e '.[dev,ekran]'
+          playwright install --with-deps chromium
+      - name: Kontrol
+        env:
+          N3_EKRAN_KAYIT: ${{ runner.temp }}/ekranlar
+        run: scripts/kontrol.sh
+      - name: Ekran görüntüleri
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ekranlar
+          path: ${{ runner.temp }}/ekranlar
+          retention-days: 14
+          if-no-files-found: ignore

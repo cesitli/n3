@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 
+from app import actions
 from app.llm.base import LLMResult
 
 _RULES = [
@@ -79,6 +80,20 @@ _DECIDE = {"sell": "sell_asset", "buy": "buy", "fix": "get_service",
            "satmak": "sell_asset", "almak": "buy", "tamir ettirmek": "get_service"}
 
 
+def _question(text: str) -> tuple[list[dict]] | None:
+    """Soru cumlesi -> okunacak kaynaklar (gercek modelde anlam; burada test icin kaba kural)."""
+    low = text.lower()
+    if "ücretli mi" in low or "neler yapabiliyorsun" in low:
+        return ([{"kaynak": "platform"}],)
+    if "teklif geldi mi" in low or low.strip() == "hakkımda":
+        return ([{"kaynak": "kayitlarim"}],)
+    if low.rstrip(" ?").endswith((" var mı", " kim var")):
+        return ([{"kaynak": "arama", "ne": text.rstrip(" ?").removesuffix(" var mı").removesuffix(" kim var")}],)
+    if low.startswith(("neden ", "nasıl ", "arasındaki fark")) and low.endswith("?") and "nasılsın" not in low:
+        return ([],)
+    return None
+
+
 def _decide_card(obj: str) -> dict:
     return {"title": f"{obj.capitalize()} için ne yapmak istiyorsun?",
             "actions": [{"id": "next", "kind": "submit", "label": "Devam"}],
@@ -113,7 +128,10 @@ def _type_build(ctx: dict) -> dict:
              for i, w in enumerate((ctx.get("ipucu") or ctx.get("cumle") or "").split())]
     words = [w for w in words if w.lower() not in _STOP][:2]
     label = " ".join(words).capitalize() or "Yeni tür"
-    return {"label": label, "parent": None, "words": [label.lower()], "overture": [],
+    near = ctx.get("adaylar") or []   # isletme sayfasi: katalogdaki en yakin aday (yoksa yeni tur)
+    if near:
+        label = near[0]["label"]
+    return {"existing": near[0]["key"] if near else None, "label": label, "parent": None, "words": [label.lower()], "overture": [],
             "offerings": [{"name": f"{label} hizmeti", "minutes": 60}] if ctx.get("isletme") else [],
             "fields": [{"id": "marka", "label": "Marka", "type": "text"},
                        {"id": "durum", "label": "Durumu", "type": "choice", "options": ["Sıfır", "İkinci el"]}]
@@ -124,7 +142,7 @@ class FakeProvider:
     name = "fake"
     tier = 0
 
-    async def complete_json(self, system: str, user: str, *, purpose: str) -> LLMResult:
+    async def complete_json(self, system: str, user: str, *, purpose: str, **_: object) -> LLMResult:
         if purpose == "converse":
             try:
                 ctx = json.loads(user.split("\n\nOnceki", 1)[0])
@@ -141,15 +159,28 @@ class FakeProvider:
                 low = prior
                 text = prior
             jobs = ctx.get("acik_isler") or []
-            if (ctx.get("yeni_mesaj") or not ctx.get("niyet")) and len(low) < 40 and any(w in low for w in _NO):
+            other = next((k for words, k in _RULES if any(w in low for w in words)), None)
+            if ctx.get("niyet") not in (None, "unknown") and ctx.get("yeni_mesaj") and low.startswith("bir de ") and other:
+                # suren isten baska bir islem basliyor (gercek modelde anlam; burada "bir de ..." kurali)
+                rest = text[len("bir de "):].strip(" .!?")
+                out = {"reply": "Onu ayrı bir işlem olarak başlattım; bu iş olduğu gibi duruyor.", "kind": ctx["niyet"],
+                       "ready": False, "card": None, "also": [{"kind": other, "title": (rest[:1].upper() + rest[1:])[:60]}]}
+            elif (ctx.get("yeni_mesaj") or not ctx.get("niyet")) and len(low) < 40 and any(w in low for w in _NO):
                 # vazgecme: is acilmaz, ayni isle ilgili soru sorulmaz
                 out = {"reply": "Tamam, açmıyorum.", "kind": "smalltalk", "ready": False, "card": None,
                        "vazgec": True, "suggestions": []}
+            elif want := _question(text):
+                # soru: is acilmaz; kaynagi varsa cekirdek okur, yoksa dogrudan cevaplanir
+                out = {"reply": "Bakıyorum." if want[0] else f"Kısa cevap: {text}", "kind": "answer", "ready": False, "card": None,
+                       "oku": want[0], "suggestions": ["Biraz daha anlat"]}
             elif not ctx.get("niyet") and any(w in low for w in ("görmek", "nereden", "nerede")) and \
                     (go := next((g["key"] for g in ctx.get("gidilecekler") or []
                                  if g["ad"].lower()[:max(4, len(g["ad"]) - 2)] in low), None)):
                 # gezinme: kullanici bir yerini gormek istiyor
                 out = {"reply": "İşte burada.", "kind": "smalltalk", "ready": False, "card": None, "git": go}
+            elif not ctx.get("niyet") and jobs and "düzenle" in low:
+                out = {"reply": "Açıyorum.", "kind": "smalltalk", "ready": False, "card": None, "duzenle": True,
+                       "devam": next((j["no"] for j in jobs if j.get("bu_sayfa")), 1)}
             elif not ctx.get("niyet") and jobs and "devam" in low:
                 out = {"reply": "Hemen açıyorum.", "kind": "smalltalk", "ready": False, "card": None, "devam": 1}
             elif not ctx.get("niyet") and any(w in low for w in _SAD):
@@ -186,8 +217,11 @@ class FakeProvider:
                 card = _card()
                 # Sorulari islem sozlugunde olan is (or. plan): siradaki cevaplanmamis soru, ayni id ile
                 said = {c.get("id") for c in ctx.get("cevaplar") or []}
-                ask = [q for q in (ctx.get("adimlar") or {}).get(kind) or [] if q["id"] not in said]
-                if (ctx.get("adimlar") or {}).get(kind):
+                steps = (ctx.get("adimlar") or {}).get(kind) or []
+                if actions.is_listing(kind):
+                    steps = []   # satan taraf: tutari ve kalan alanlari ozetten once cekirdek sorar (listing_card)
+                ask = [q for q in steps if q["id"] not in said]
+                if steps:
                     done = not ask and not ctx.get("duzelt")
                     # Mekan / secenekler: birden cok secilebilir (katilimcilar oylar)
                     comp = {"type": "multi_select", "id": ask[0]["id"], "label": ask[0]["soru"], "required": True,
@@ -213,8 +247,20 @@ class FakeProvider:
                                object=head.split()[-1], action="satmak",
                                also=[{"kind": "buy", "title": f"{(obj or 'Bir şey').capitalize()} almak",
                                       "object": obj, "action": "almak"}])
+        elif purpose == "answer":
+            # Okunanin ilk satirlari (gercek modelde soruya gore yazilmis cevap)
+            read = json.loads(user.split("\n\nOnceki", 1)[0])["okunan"]
+            out = {"reply": " ".join(str(r.get("metin") or json.dumps(r, ensure_ascii=False)) for r in read)[:600] or "Bilgi yok.",
+                   "suggestions": ["Biraz daha anlat"]}
         elif purpose == "type_build":
             out = _type_build(json.loads(user))
+        elif purpose == "listing_text":
+            # Kaynagiyla tek cumle: "Satılık daire, Oda sayısı 3+1." (gercek modelde dogal cumleler)
+            c = json.loads(user)
+            fs = [f for f in c.get("bilgiler") or [] if f["id"] != "baslik"][:3]
+            out = {"cumleler": [{"metin": f"{c.get('baslik') or 'İlan'}: " + ", ".join(f"{f['soru'].rstrip('?')} {f['cevap']}" for f in fs) + ".",
+                                 "kaynak": [f["id"] for f in fs]}] if fs else [],
+                   "sor": [x["id"] for x in c.get("eksikler") or []][:2]}
         elif purpose == "seo_text":
             c = json.loads(user)
             where = c.get("ilce") or c.get("il") or ""

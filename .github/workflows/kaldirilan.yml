@@ -1,0 +1,32 @@
+# PR neyi kaldırıyor (scripts/pr_denetimi.py). Açıklama düzeltilince de yeniden bakar; bütün testleri yeniden koşmaz.
+name: Kaldırılan
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+permissions:
+  contents: read
+  pull-requests: read
+# Koşular birbirini iptal etmez: gönderim ile açıklama düzeltmesi aynı anda gelince iptal edilen koşu, zorunlu kontrolü
+# "geçmedi" gösterip birleştirmeyi kilitliyordu.
+
+jobs:
+  kaldirilan:
+    name: Kaldırılan var mı
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Sessizce kaybolan özellik, deneme ya da uç
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NO: ${{ github.event.pull_request.number }}
+          TABAN: ${{ github.event.pull_request.base.sha }}
+          PR: ${{ github.event.pull_request.head.sha }}
+        # Açıklama olaydan değil o andaki halinden okunur; yeniden başlatılan koşu da son açıklamaya bakar.
+        run: |
+          PR_ACIKLAMASI="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NO" --jq '.body // ""')"
+          export PR_ACIKLAMASI
+          python3 scripts/pr_denetimi.py "$(git merge-base "$TABAN" "$PR")" "$PR"

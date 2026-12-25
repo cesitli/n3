@@ -12,6 +12,8 @@ from uuid import UUID
 from psycopg import AsyncConnection
 
 from app.agent.flow import FlowError
+from app.agent.jobs import nice_value
+from app.cards.core_cards import tl
 
 # Arac/olay -> iz metni. Listede olmayan ic olaylar sohbete girmez.
 TRACE = {
@@ -31,6 +33,7 @@ EVENT_TRACE = {
     "consent_given": "Şartları onayladın",
     "booking_requested": "Randevu isteği geldi",
 }
+SAVE_EDIT = "save_edit"   # edit.SAVE
 _STATE = {"skipped": "Geçtim", "unknown": "Bilmiyorum"}
 KINDS = ("chat_message", "chat_reply", "card_rendered", "card_answered", "tool_called", *EVENT_TRACE)
 
@@ -40,7 +43,12 @@ def _labels(card: dict) -> dict:
     out = {}
     for c in card.get("components") or []:
         opts = {o.get("id"): o.get("label") for o in (c.get("options") or c.get("slots") or []) if isinstance(o, dict)}
-        out[c.get("id")] = (c.get("label") or "", opts, c.get("type"))
+        label = c.get("short") or c.get("label") or ""
+        if c.get("type") == "comparison":   # secilen teklif kimligiyle degil, sahibi ve tutariyla okunur
+            opts = {q.get("id"): " · ".join(x for x in (q.get("provider"), tl(q["price"]) if q.get("price") else None) if x)
+                    for q in c.get("quotes") or []}
+            label = "Seçtiğim teklif"
+        out[c.get("id")] = (label, opts, c.get("type"), c.get("unit"), c.get("later_label"))
     return out
 
 
@@ -52,7 +60,7 @@ def _value(v: object, opts: dict, ctype: str | None) -> str:
     if isinstance(v, list):
         return ", ".join(_value(x, opts, None) for x in v if x is not None)
     if isinstance(v, dict):
-        parts = [v.get(k) for k in ("il", "ilce", "district", "city", "label", "name", "min", "max") if v.get(k)]
+        parts = [v.get(k) for k in ("il", "ilce", "area_id", "district", "city", "label", "name", "min", "max") if v.get(k)]
         return " ".join(str(p) for p in parts)[:80]
     if isinstance(v, bool):
         return "Evet" if v else "Hayır"
@@ -65,11 +73,13 @@ def answer_text(card: dict | None, answers: dict, action: str | None) -> str:
     for cid, a in (answers or {}).items():
         if not isinstance(a, dict):
             continue
-        label, opts, ctype = labels.get(cid, ("", {}, None))
+        label, opts, ctype, unit, later = labels.get(cid, ("", {}, None, None, None))
         if a.get("state") == "other":
             val = a.get("other_text") or ""
         elif a.get("state") in _STATE:
-            val = _STATE[a["state"]]
+            val = later if later and a["state"] == "skipped" else _STATE[a["state"]]
+        elif ctype == "number" and a.get("value") is not None:
+            val = nice_value(f"{a['value']} {unit or ''}".strip())
         else:
             val = _value(a.get("value"), opts, ctype)
         if val:
@@ -101,7 +111,9 @@ async def job_timeline(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, l
 
     out: list[dict] = []
     cards: dict[str, dict] = {}
-    first = ((intent["constraints"] or {}).get("first_message") or "").strip()
+    cons = intent["constraints"] or {}
+    # Sohbeti silinen is (085): konusma yok, adim izleri (teklif geldi, ilgi, baglanti) durur
+    first = "" if cons.get("talk_erased_at") else (cons.get("first_message") or "").strip()
     if first and not any(r["kind"] == "chat_message" for r in rows):
         out.append({"who": "me", "text": first, "at": _at(intent["created_at"])})
     last_card_title = None
@@ -113,6 +125,8 @@ async def job_timeline(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, l
             out.append({"who": "ai", "text": p["text"], "at": at})
         elif k == "card_rendered":
             cards[str(p.get("card_id"))] = p
+            if (p.get("actions") or [{}])[0].get("id") == SAVE_EDIT:
+                continue   # duzenleme formunu acmak bir sey soylemez; kaydedince cevap ve yanit yazilir
             title = p.get("title")
             if title and title != last_card_title:  # ayni kart yenilenince tekrar yazma
                 out.append({"who": "ai", "text": title, "sub": p.get("subtitle"), "card_id": p.get("card_id"), "at": at})

@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from psycopg import AsyncConnection
+from psycopg import AsyncConnection, errors
 
 from app.agent.flow import FlowError
 
@@ -35,6 +35,22 @@ async def job_outputs(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) ->
                     # vekilin onerisi icin (core_cards.recommend_quote); ekrana degil kurala gider
                     "rank": {"id": str(r["id"]), "price": r["price"], "when_key": r["when_key"],
                              "verified": bool(r["verified"]), "received_at": r["created_at"].isoformat()}})
+
+    # Belge akisinin sonucu (062): kesilen belge
+    try:
+        async with conn.transaction():
+            cur = await conn.execute(
+                """SELECT id, title, year, seq, total_kurus, voided_at, created_at FROM core.documents
+                    WHERE owner_id = %s AND intent_id = %s""", (owner_id, intent_id))
+            d = await cur.fetchone()
+    except errors.UndefinedTable:
+        d = None
+    if d:
+        from app.documents import number_of, tl
+        out.append({"kind": "document", "title": f"{d['title']} · No {number_of(d['year'], d['seq'])}",
+                    "sub": tl(d["total_kurus"]) or "", "status": "İptal" if d["voided_at"] else "Kesildi",
+                    "tone": "off" if d["voided_at"] else "ok", "source": "yalnız sen",
+                    "href": f"/belgeler/{d['id']}", "at": d["created_at"].isoformat()})
 
     cid = (intent["constraints"] or {}).get("listing_id")
     if cid:

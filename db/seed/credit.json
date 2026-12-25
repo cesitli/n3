@@ -1,0 +1,73 @@
+{
+  "source": {
+    "version": "2026-12-22",
+    "note": "Hizmet kredisi tohumu. Tutar yok: fiyatlar ve politika 'proposed' yüklenir; iki finans yöneticisi açar (Anayasa 6.2, 7.9)."
+  },
+  "policy": {
+    "packages_kurus": [
+      10000,
+      25000,
+      50000,
+      100000
+    ],
+    "max_topup_kurus": 500000,
+    "daily_topup_kurus": 1000000,
+    "monthly_topup_kurus": 2500000,
+    "max_balance_kurus": 2500000,
+    "refund_window_days": 14,
+    "refunds_per_month": 3,
+    "lot_valid_days": null,
+    "vat_rate": 0.2,
+    "terms_version": "taslak-1",
+    "payment_ttl_minutes": 30,
+    "hold_default_hours": 720
+  },
+  "prices": {
+    "promo_result": {
+      "label": "Sonuç başına tanıtım",
+      "description": "Reklamdan gelen yeni kişiyle iş iki taraflı doğrulanınca alınır; gelmezse ayrılan kredi geri döner.",
+      "hold_ttl_hours": 720,
+      "mandate": true,
+      "basis": ["value", "type_key", "source", "resource"]
+    },
+    "listing_fee": {
+      "label": "İlan kayıt ücreti",
+      "unit": "ilan yayını",
+      "description": "İlanın yayına alınması.",
+      "hold_ttl_hours": 72,
+      "mandate": false,
+      "basis": ["type_key"]
+    },
+    "page_publish": {
+      "label": "Sayfa yayını",
+      "unit": "sayfa yayını",
+      "description": "İşletme ya da rol sayfasının yayına alınması.",
+      "hold_ttl_hours": 72,
+      "mandate": false,
+      "basis": ["type_key"]
+    },
+    "booking_form": {
+      "label": "Randevu formu",
+      "unit": "randevu formu",
+      "description": "Sayfada müşterinin gün ve saat seçip randevu ya da kiralama isteği gönderdiği form.",
+      "hold_ttl_hours": 72,
+      "mandate": false,
+      "basis": ["type_key"]
+    },
+    "sponsored_slot_day": {
+      "label": "Sponsorlu yer (gün)",
+      "unit": "gün sponsorlu yer",
+      "description": "Arama ve listelerde “Sponsorlu” etiketli yer, gün başına. Organik sonucu yerinden çıkarmaz.",
+      "hold_ttl_hours": 72,
+      "mandate": false,
+      "basis": ["type_key"]
+    },
+    "match_fee": {
+      "label": "Başarılı eşleşme ücreti",
+      "description": "Eşleşme iki taraflı doğrulanınca alınır; doğrulanmazsa ayrılan kredi geri döner.",
+      "hold_ttl_hours": 720,
+      "mandate": true,
+      "basis": ["value", "type_key", "source", "resource"]
+    }
+  }
+}

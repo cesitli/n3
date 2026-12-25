@@ -20,17 +20,20 @@ from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from app.agent.journeys import routes
+from app.agent.journeys import DEFAULT_ROUTE, routes
 from app.agent.roles import (
     PERSONAL_LABEL,
     model_safe_role_labels,
     resolve_role,
     slugify,
 )
+from app.agent.stored import guess
 from app.config import get_settings
+from app.lexicon import HINTS, LOCAL
 from app.llm.client import BudgetExceeded, call_json
 from app.llm.redact import has_sensitive, redact
 from app.llm.transfer import special_data_allowed, transfer_basis
+from app.places.tr import fold
 
 SPLIT_VERSION = "split/v3"
 MIN_SEGMENTS = 3
@@ -44,16 +47,8 @@ _SENT_RX = re.compile(
 )
 _STRIP = " ,.-\t"
 
-# Parca bazli hassas kategori (kaba ilk suzgec; eslesirse modele gitmez)
-_HEALTH = re.compile(r"\b(diş|dişçi|dişleri|disci|doktor|hastane|muayene|tedavi|ilaç|ilac|sağlık|saglik|hastal|"
-                     r"ameliyat|psikolo|terapi)", re.IGNORECASE)
-_COUNCIL = re.compile(r"\b(meclis|muhtar|parti üye|milletvekil|siyasi)", re.IGNORECASE)
-_ASSOC = re.compile(r"\b(dernek|vakıf|vakif|sendika|cemaat)", re.IGNORECASE)
-
-# Model yokken rol ve zaman tahmini (yalniz oneri; kullanici duzeltir)
-_BUSINESS = re.compile(r"\b(personel|işe alım|ise alim|eleman|kargo|teslimat|tedarik|hammadde|üretim|uretim|"
-                       r"pazarlama|reklam|müşteri|musteri|mutabakat|fatura|iş yemeği|is yemegi|şirket|sirket|"
-                       r"tedarikçi|tedarikci|bayi|stok)", re.IGNORECASE)
+# Parca bazli hassas kategori (kaba ilk suzgec; eslesirse modele gitmez) ve model yokken isletme rolu
+# ipucu: sozcukler kodda degil db/seed/local_cards.json ve chat_hints.json icinde (app/lexicon.py).
 # Model yokken (veya hassas parcada) rol ADI onerisi icin kaba ipuclari; liste degil, yedek yoldur.
 _PARENT = re.compile(r"\b(kız[ıi]m|kızım[ıi]n|kızıma|kızımı|oğlum|oğlumun|oğluma|oğlumu|çocu[ğg]um|çocuklar[ıi]m|"
                      r"çocu[ğg]umun|çocuklar[ıi]m[ıi]n)", re.IGNORECASE)
@@ -70,19 +65,16 @@ def family_role(seg: str) -> str | None:
 
 def rule_role(seg: str, category: str | None = None) -> str:
     """Model kullanilamadiginda rol adi onerisi (yalniz yedek)."""
-    if category == "council":
-        return "Meclis üyeliği"
-    if category == "association":
-        return "Dernek yönetimi"
-    if _BUSINESS.search(seg):
-        return "İşletme"
+    role = next((s.role for s in LOCAL.sensitive if s.category == category and s.role), None)
+    if role:
+        return role
+    if HINTS.business_rx.search(seg):
+        return HINTS.business_role
     return family_role(seg) or PERSONAL_LABEL
 
 
 _WHEN = [("bu akşam", 1), ("bu aksam", 1), ("bugün", 1), ("bugun", 1), ("yarın", 2), ("yarin", 2),
          ("hafta sonu", 3), ("bu hafta", 3), ("gelecek hafta", 4), ("bu ay", 5)]
-_KIND = [(("sat",), "sell_asset"), (("kirala", "kira"), "rent"), (("randevu", "rezervasyon", "yemek", "takıl"), "booking"),
-         (("alacağım", "alacagim", "almak", "al "), "buy")]
 
 
 def _parts(text: str) -> list[tuple[str, int]]:
@@ -109,13 +101,34 @@ def is_multi(text: str) -> bool:
 
 
 def sensitive_category(seg: str) -> str | None:
-    if _HEALTH.search(seg) or has_sensitive(seg):
+    if has_sensitive(seg):
         return "health"
-    if _COUNCIL.search(seg):
-        return "council"
-    if _ASSOC.search(seg):
-        return "association"
-    return None
+    return next((s.category for s in LOCAL.sensitive if s.rx.search(seg)), None)
+
+
+# Kisi kendi isini sunuyor (birinci sahis): "randevu vermek istiyorum", "sayfa açalım", "hasta kabul ediyoruz",
+# "hastalarım randevu alabilsin". Baskasinin isi ("dişçim randevu vermiyor") bunlara uymaz.
+_WANT = r"(?:mak|mek) (?:ist(?:iyorum|iyoruz|erim|eriz)|icin)"
+_I_DO = r"(?:iyorum|iyoruz|uyorum|uyoruz|[ae]cagim|[ae]cegim|[ae]cagiz|[ae]cegiz|[ae]yim|[ae]lim|ebil(?:eyim|elim|mek))"
+_OFFERS = re.compile(rf"\b(?:randevu\w* (?:\w+ )?ver(?:{_WANT}|{_I_DO})"
+                     rf"|sayfa\w* (?:\w+ )?(?:ac|kur|olustur|hazirla|ekle)(?:{_WANT}|{_I_DO}|y{_I_DO})"
+                     rf"|(?:hasta|danisan|musteri)\w* kabul (?:et{_WANT}|ed{_I_DO})"
+                     r"|(?:hastalarim|danisanlarim|musterilerim)\w* (?:\w+ ){0,3}randevu\w* al(?:sin|abilsin)"
+                     rf"|hizmet\w* (?:ver|sun)(?:{_WANT}|{_I_DO}))")
+
+
+def own_practice(text: str) -> bool:
+    """Saglik isletmesinin sahibi kendi isini mi sunuyor ("Diş kliniğim var, hastalarıma randevu vermek istiyorum")?
+    Meslek adi kisinin saglik bilgisi degildir: riza sorulmaz, sayfa kurulumu acilir. Isletme ve musteri adlari
+    cikinca geriye baska hassas sozcuk kaliyorsa (kendi hastaligi, bir hastanin tedavisi) cumle yine rizaya gider."""
+    if sensitive_category(text) != "health" or not _OFFERS.search(fold(text)):
+        return False
+    return _only_practice(text)
+
+
+def _only_practice(seg: str) -> bool:
+    return any(s.category == "health" and s.practice is not None and sensitive_category(s.rest(seg)) is None
+               for s in LOCAL.sensitive)
 
 
 def when_of(seg: str) -> tuple[str | None, int]:
@@ -166,8 +179,8 @@ def merged_hint(title: str) -> bool:
 
 
 def _rule_item(i: int, seg: str) -> dict:
-    low = seg.lower()
-    kind = next((k for words, k in _KIND if any(w in low for w in words)), "get_service")
+    g = guess(seg)
+    kind = g if g in routes() else DEFAULT_ROUTE
     w, _ = when_of(seg)
     return {"i": i, "kind": kind, "title": clean_title(seg), "role": rule_role(seg), "when": w,
             "object": None, "action": None, "need": None}
@@ -291,9 +304,10 @@ def _pending_role(p: dict, roles_out: dict) -> None:
                           "status": "needs_consent" if p["category"] != "health" else "proposed"}
 
 
-def single_pending(text: str) -> dict:
-    """Tek cumlelik hassas mesaj: kaydetmeden once riza istenir (coklu mesajla ayni kart)."""
-    p = _pending(text, sensitive_category(text) or "health")
+def single_pending(text: str, topic: str | None = None) -> dict:
+    """Tek cumlelik hassas mesaj: kaydetmeden once riza istenir (coklu mesajla ayni kart). topic: cumlenin baglandigi
+    onceki hassas konu; cumlenin kendisi konuyu soylemiyorsa kategori ondan gelir."""
+    p = _pending(text, sensitive_category(text) or topic or "health")
     roles_out: dict[str, dict] = {}
     _pending_role(p, roles_out)
     return {"items": [], "roles": list(roles_out.values()), "pending": [p]}
@@ -304,9 +318,12 @@ async def split_message(conn: AsyncConnection, owner_id: UUID, personal_edge: UU
     parts = _parts(text)
     segs = [p for p, _ in parts]
     pending, plain = [], []
+    own = own_practice(text)
     ctx: dict[int, str] = {}  # cumle no -> o cumledeki rol baglami (meclis/dernek)
     for i, (seg, si) in enumerate(parts):
         cat = sensitive_category(seg)
+        if cat == "health" and own and _only_practice(seg):
+            cat = None   # kendi isletmesinden soz ediyor
         if cat in ("council", "association"):
             ctx[si] = cat
         elif cat is None and si in ctx:

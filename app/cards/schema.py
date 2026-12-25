@@ -50,6 +50,7 @@ class _Base(_Strict):
     label: Annotated[str, Field(min_length=1, max_length=80)]
     required: bool = False
     help: Annotated[str, Field(max_length=140)] | None = None
+    short: Annotated[str, Field(max_length=40)] | None = None   # ozette ve ilanda soru yerine gorunen kisa ad
 
 
 def _unique_options(opts: list[Option]) -> list[Option]:
@@ -132,6 +133,8 @@ class Number(_Base):
     min: float | None = None
     max: float | None = None
     unit: Annotated[str, Field(max_length=12)] | None = None
+    # Tek kacis (or. "Fiyatı sonra konuşalım"): doluysa "Bilmiyorum" / "Gec" yerine bu gosterilir
+    later_label: Annotated[str, Field(max_length=40)] | None = None
 
 
 class DateC(_Base):
@@ -160,6 +163,7 @@ class CapacityPicker(_Base):
 
 class Location(_Base):
     type: Literal["location"]
+    # Bos liste: yaricap sorulmaz (satan / sunan taraf; kaydin yeri bellidir)
     radius_options: Annotated[list[int], Field(max_length=6)] = [5, 10, 25]
     # Yerel hizmette il + ilce zorunlu (cekirdek koyar): cevapta district dolu olmali, Bilmiyorum/Gec yok.
     require_district: bool = False

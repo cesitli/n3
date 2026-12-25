@@ -17,6 +17,7 @@ from uuid import UUID
 from psycopg.types.json import Jsonb
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
+from app import actions
 from app.agent.journeys import journey_for, routes
 from app.cards import core_cards
 from app.cards.schema import CardEnvelope
@@ -269,16 +270,13 @@ async def place_pick(ctx: ToolContext, a: PlacePickIn) -> list[dict]:
                 (ctx.owner_id, name, Jsonb({"phone_hmac": h, **link,
                                             "consent": {"purpose": a.purpose, "by": "user_selected_place"}})))
             node_id = (await cur.fetchone())["id"]
-        out.append({"node_id": node_id, "name": name, "phone_e164": e164, "mobile": is_mobile(e164)})
+        out.append({"node_id": node_id, "name": name, "phone_e164": e164, "mobile": is_mobile(e164), "place_id": str(pid)})
     return out
 
 
 class CompareQuotesIn(_In):
     quotes: list[dict]
     role_scope: str = "personal"
-
-
-_WHEN = {"today": "Bugün", "this_week": "Bu hafta", "next_week": "Gelecek hafta", "later": "Daha sonra"}
 
 
 @register("compare_quotes", Level.L1, CompareQuotesIn,
@@ -293,14 +291,23 @@ async def compare_quotes(ctx: ToolContext, a: CompareQuotesIn) -> CardEnvelope:
             "id": str(q["id"]),
             "provider": q.get("provider_name") or "Bilinmeyen",
             "price": price, "currency": "TRY",
-            "when": _WHEN.get(when, "-"), "when_key": when if when in _WHEN else None,
+            "when": actions.when_label(when) or "-", "when_key": when if actions.when_label(when) else None,
             "verified": bool(q["verified"]),
             "label": "doğrulanmış" if q["verified"] else "doğrulanmamış",
             "received_at": q["created_at"].isoformat(),
         })
     return core_cards.comparison_card(ctx.intent_id, a.role_scope, items,
                                       timedelta(hours=get_settings().card_ttl_hours),
-                                      urgent=await _urgent(ctx))
+                                      urgent=await _urgent(ctx), steps=await _has_steps(ctx))
+
+
+async def _has_steps(ctx: ToolContext) -> bool:
+    """Secimden sonra iki tarafin onaylayacagi adim var mi (islem sozlugu); yoksa secim isi hemen kapatir."""
+    cur = await ctx.conn.execute(
+        "SELECT coalesce(constraints ->> 'route', kind) AS k FROM core.intents WHERE owner_id = %s AND id = %s",
+        (ctx.owner_id, ctx.intent_id))
+    r = await cur.fetchone()
+    return bool(r and actions.after_steps(r["k"]))
 
 
 async def _urgent(ctx: ToolContext) -> bool:
@@ -356,6 +363,7 @@ class MagicLinkIn(_In):
     quote_request_id: UUID
     shared_text: Annotated[str, Field(max_length=280)]
     route: Route = "get_service"
+    want: Annotated[str, Field(max_length=700)] = ""      # yalniz bu kisiden istenen urun, hizmet ve gun (places/ask.py)
 
 
 @register("generate_magic_link", Level.L2, MagicLinkIn, "tek kullanimlik, sureli, niyete kapsamli baglanti")
@@ -363,13 +371,13 @@ async def generate_magic_link(ctx: ToolContext, a: MagicLinkIn) -> str:
     s = get_settings()
     ttl = timedelta(hours=s.magic_link_ttl_hours)
     token = secrets.token_urlsafe(32)  # 256 bit (Anayasa 14.3a: >= 128)
-    card = core_cards.provider_quote_card(ctx.intent_id, a.shared_text, ttl, journey_for(a.route))
+    card = core_cards.provider_quote_card(ctx.intent_id, f"{a.want}; {a.shared_text}" if a.want else a.shared_text, ttl, journey_for(a.route), a.route)
     await ctx.conn.execute(
         """INSERT INTO core.auth_tokens (owner_id, intent_id, token_hash, token_type, scopes, meta, expires_at)
            VALUES (%s,%s,%s,'magic_link',ARRAY['submit_quote'],%s,%s)""",
         (ctx.owner_id, ctx.intent_id, token_hash(token),
          Jsonb({"card": card.model_dump(mode="json", by_alias=True),
-                "provider_node_id": str(a.provider_node_id),
+                "provider_node_id": str(a.provider_node_id), **({"want": a.want} if a.want else {}),
                 "quote_request_id": str(a.quote_request_id)}),
          datetime.now(timezone.utc) + ttl),
     )

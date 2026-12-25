@@ -1,4 +1,6 @@
 """Web arayuzu: sayfalar ve statik dosyalar (veritabani gerekmez)."""
+import re
+
 import httpx
 import pytest
 
@@ -19,10 +21,18 @@ async def test_index_page(cl):
     assert "/static/chat.js" in r.text
 
 
-@pytest.mark.parametrize("name", ["style.css", "cards.js", "chat.js", "esnaf.js"])
+@pytest.mark.parametrize("name", ["style.css", "cards.js", "flow.js", "chat.js", "esnaf.js"])
 async def test_static(cl, name):
     r = await cl.get(f"/static/{name}")
     assert r.status_code == 200 and r.content
+
+
+async def test_only_window_pages_can_be_framed_and_only_by_us(cl):
+    """Islem penceresi (flow.js) ana ekrani ve is sayfasini kendi sayfamizin icinde acar; digerleri cercevelenemez."""
+    csp = (await cl.get("/")).headers["content-security-policy"]
+    assert "frame-ancestors 'self'" in csp and "script-src 'self'" in csp
+    for path in ("/panelim", "/kredim", "/izinler", "/yonetim"):
+        assert "frame-ancestors 'none'" in (await cl.get(path)).headers["content-security-policy"], path
 
 
 async def test_provider_link_html_for_browser(cl):
@@ -39,3 +49,17 @@ def test_no_inline_script():
     for f in STATIC_DIR.glob("*.html"):
         s = f.read_text(encoding="utf-8")
         assert "<script>" not in s and "onclick=" not in s and "style=" not in s, f.name
+
+
+async def test_job_list_is_asked_together_with_the_page(cl):
+    """Oturumu olan ziyaretcide is listesi sayfayla birlikte istenir; adres betigin ilk istegiyle aynidir. Oturumsuzda ve
+    jetonlu sayfada istenmez."""
+    from app.config import get_settings
+    from app.web import FIRST_JOBS, STATIC_DIR
+
+    url = re.search(r'href="([^"]+)"', FIRST_JOBS).group(1)
+    assert f'"{url}"' in (STATIC_DIR / "chat.js").read_text(encoding="utf-8")
+    cookie = {"cookie": f"baska=1; {get_settings().session_cookie}=x"}
+    assert FIRST_JOBS in (await cl.get("/panelim", headers=cookie)).text
+    assert FIRST_JOBS not in (await cl.get("/panelim")).text
+    assert FIRST_JOBS not in (await cl.get("/ie/" + "a" * 24, headers=cookie)).text

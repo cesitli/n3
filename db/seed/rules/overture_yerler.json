@@ -1,0 +1,5 @@
+{
+  "not": "Rehbere alinmayan Overture dallari (taxonomy: ust dal ya da tek kategori). Geri kalan her kategori alinir; hangi turun hangi kategoriye baktigi burada degil tur kaydindadir. Alinmayanlar: ozel nitelikli bilgi (saglik, inanc, siyasi gorus; Anayasa 8.2), isletme olmayan yerler (dag, plaj, tarihi alan, resmi daire) ve yetiskinlere ozel ya da ruhsata bagli satis.",
+  "skip": ["health_care", "cultural_and_historic", "geographic_entities", "community_and_government", "religious_school",
+           "spiritual_advising", "adult_entertainment_venue", "adult_store", "casino", "gun_and_ammo_store"]
+}

@@ -1,32 +1,51 @@
 """Platform yonetimi (plan adimi G; veritabani: 017_admin.sql).
 
 Yonetici ayri bir roldur ve kullanici verisini varsayilan olarak gormez: yalniz core.admin_* fonksiyonlariyla,
-kendi yetki alaninda (trust: sikayet/kaldirma/itiraz, catalog: turler, finance: maliyet, owner: denetim izi)
-calisir. Her eylem degistirilemez denetim izine yazilir; her kararin gerekcesi zorunludur ve icerik sahibine
+kendi yetki alaninda (trust: sikayet/kaldirma/itiraz, catalog: turler, finance: maliyet, fiyat ve kredi politikasi,
+owner: yoneticiler ve denetim izi) calisir. Yoneticiler, fiyatlar ve politika: app/admin/settings.py (069). Her eylem degistirilemez denetim izine yazilir; her kararin gerekcesi zorunludur ve icerik sahibine
 bildirilir. Toplu isler (bir kullanicinin tum sayfalarini kaldirma) iki ayri yoneticinin onayiyla calisir.
 Model yonetici karari veremez; bu modulde model cagrilmaz.
 """
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
 from psycopg import AsyncConnection, errors
+from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app import actions, modules
 from app.agent.flow import FlowError
 from app.cards.schema import _check_text
+from app.catalog import clean_unit
 
 REASONS = {"misleading": "Yanıltıcı bilgi", "fake": "Sahte / gerçek değil", "inappropriate": "Uygunsuz içerik",
            "fraud": "Dolandırıcılık şüphesi", "other": "Diğer", "appeal": "İtiraz"}
-ROLE_LABELS = {"trust": "Güven ve güvenlik", "catalog": "Katalog", "finance": "Maliyet", "owner": "Denetim"}
+ROLE_LABELS = {"trust": "Güven ve güvenlik", "catalog": "Katalog", "finance": "Finans", "owner": "Sahip"}
+ROLE_HELP = {"trust": "Şikayet, itiraz, kurum doğrulama", "catalog": "Türler, işlemler, şablonlar, veri tohumları",
+             "finance": "Fiyat ve kredi politikası önerir, başkasının önerisini onaylar; maliyeti görür",
+             "owner": "Yönetici ekler ve çıkarır, denetim izini görür"}
 ACTIONS = {"report.remove": "Kaldırıldı", "report.dismiss": "Şikayet yerinde görülmedi", "report.restore": "İtiraz kabul, geri açıldı",
            "request.open": "Dört göz isteği açıldı", "request.execute": "Dört göz: onaylandı ve uygulandı",
            "request.reject": "Dört göz: reddedildi", "type.share": "Tür ortak listeye alındı",
            "type.archive": "Tür arşivlendi",
            "signal.activate": "Ön süzgeç sinyali açıldı", "signal.archive": "Ön süzgeç sinyali kapatıldı",
-           "action.activate": "İşlem açıldı", "badge.accept": "Kurum doğrulaması onaylandı",
-           "badge.reject": "Kurum doğrulaması reddedildi", "badge.revoke": "Kurum rozeti geri alındı", "action.archive": "İşlem kapatıldı", "seed.activate": "Veri tohumu açıldı", "seed.archive": "Veri tohumu kapatıldı", "admin.grant": "Yönetici eklendi", "admin.revoke": "Yönetici çıkarıldı"}
+           "action.activate": "İşlem açıldı", "action.edit": "İşlem düzenlendi", "badge.accept": "Kurum doğrulaması onaylandı",
+           "badge.reject": "Kurum doğrulaması reddedildi", "badge.revoke": "Kurum rozeti geri alındı", "claim.accept": "İşletme sahibine verildi",
+           "claim.reject": "İşletme başvurusu reddedildi", "claim.revoke": "İşletme hesaptan geri alındı", "action.archive": "İşlem kapatıldı", "template.approve": "Şablon sorusu onaylandı", "template.archive": "Şablon sorusu kapatıldı",
+           "template.add": "Şablona soru eklendi", "template.edit": "Şablon sorusu düzenlendi", "seed.activate": "Veri tohumu açıldı", "seed.archive": "Veri tohumu kapatıldı", "admin.grant": "Yönetici eklendi", "admin.revoke": "Yönetici çıkarıldı",
+           "admin.update": "Yönetici yetkisi değişti", "admin.lookup": "Yönetici eklemek için kişi arandı",
+           "price.propose": "Fiyat önerildi", "price.activate": "Fiyat onaylandı ve açıldı",
+           "price.reject": "Fiyat önerisi reddedildi", "price.close": "Fiyat kapatıldı",
+           "credit_policy.propose": "Kredi politikası önerildi", "credit_packages.propose": "Kredi paketleri önerildi",
+           "credit_policy.activate": "Kredi politikası ve paketleri onaylandı ve açıldı",
+           "credit_policy.reject": "Kredi politikası ya da paket önerisi reddedildi", "credit.refund": "Harcama krediye iade edildi",
+           "payment_policy.propose": "Ödeme kuruluşu ayarı önerildi", "payment_policy.activate": "Ödeme kuruluşu ayarı onaylandı ve açıldı",
+           "payment_policy.reject": "Ödeme kuruluşu önerisi reddedildi", "payment_policy.close": "Ödeme kuruluşu kapatıldı",
+           "transfer.confirm": "Havale onaylandı, kredi yüklendi", "transfer.reject": "Havale hesaba geçmedi, sipariş kapatıldı",
+           "transfer.refund_sent": "Havale iadesi gönderildi", "transfer.refund_failed": "Havale iadesi yapılamadı, kredi geri yazıldı"}
 
 
 class _Reason(BaseModel):
@@ -79,8 +98,40 @@ class SignalIn(_Reason):
     reason: Annotated[str | None, Field(max_length=300)] = None
 
 
+Word = Annotated[str, Field(min_length=2, max_length=40)]
+_HHMM = r"^(?:[01]\d|2[0-3]):[0-5]\d$"
+
+
+class SetupHours(BaseModel):
+    """Bos formun gun ve saatleri; gerisi (aralik, kisi, ileri gun) kayittaki gibi kalir."""
+    model_config = ConfigDict(extra="forbid")
+    days: Annotated[list[Annotated[int, Field(ge=1, le=7)]], Field(min_length=1, max_length=7)]
+    open: Annotated[str, Field(pattern=_HHMM)]
+    close: Annotated[str, Field(pattern=_HHMM)]
+
+
+class SetupEdit(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    units: Annotated[list[Annotated[str, Field(min_length=1, max_length=12)]], Field(min_length=1, max_length=30)]
+    hours: SetupHours
+    module_words: dict[Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{1,39}$")], Annotated[list[Word], Field(max_length=40)]]
+    unit_words: Annotated[dict[Annotated[str, Field(min_length=1, max_length=12)], Annotated[list[Word], Field(max_length=40)]] | None,
+                          Field(max_length=30)] = None   # hangi sozcukteki kaleme hangi birim onerilir (083)
+
+
+class ActionEdit(BaseModel):
+    """Islem kaydinda yoneticinin degistirebildikleri (081). Akis, risk, adim ve sonuclar buradan degismez."""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    choice: Annotated[str | None, Field(min_length=1, max_length=60)] = None
+    words: Annotated[list[Word] | None, Field(min_length=1, max_length=40)] = None
+    examples: Annotated[list[Annotated[str, Field(min_length=3, max_length=80)]] | None, Field(min_length=1, max_length=6)] = None
+    setup: SetupEdit | None = None
+
+
 class ActionIn(_Reason):
-    action: Literal["activate", "archive"]
+    action: Literal["activate", "archive", "edit"]
+    seen: datetime | None = None
+    edit: ActionEdit | None = None
     reason: Annotated[str | None, Field(max_length=300)] = None
 
 
@@ -91,9 +142,17 @@ class SeedIn(_Reason):
 
 def _err(e: Exception) -> FlowError:
     msg = str(getattr(getattr(e, "diag", None), "message_primary", "") or "")
+    if getattr(e, "sqlstate", None) == "N3A01":
+        return FlowError("Öneri bu arada değişti. Güncel hâlini görüp yeniden karar ver.", 409)
+    if getattr(e, "sqlstate", None) == "N3A02":
+        return FlowError("Bu kişi önce telefonunu doğrulamalı; sonra yönetici yapabilirsin.", 422)
+    if getattr(e, "sqlstate", None) == "N3A03":
+        return FlowError("Kredi politikasında başka bir yöneticinin bekleyen önerisi var. Önce o öneri onaylansın ya da reddedilsin, sonra seninkini gönder.", 409)
     if isinstance(e, errors.InsufficientPrivilege):
         if "itirazi kaldiran" in msg:
             return FlowError("Bu sayfayı sen kaldırdın; itirazı başka bir yönetici incelemeli.", 403)
+        if "kendi yetkini" in msg:
+            return FlowError("Kendi yetkini değiştiremezsin; bunu başka bir sahip yetkili yapmalı.", 403)
         if "ikinci onay" in msg:
             return FlowError("İkinci onay başka bir yöneticiden gelmeli.", 403)
         if "kendi" in msg:
@@ -104,14 +163,36 @@ def _err(e: Exception) -> FlowError:
     if isinstance(e, errors.ProgramLimitExceeded):
         return FlowError("Bugün için şikayet sınırına ulaştın.", 429)
     if isinstance(e, errors.UniqueViolation):
+        if "isletme baska hesapta" in msg:
+            return FlowError("Bu işletme başka bir hesapta. Önce o hesaptan geri al.", 409)
         if "baska bir kurumda" in msg:
             return FlowError("Bu kayıt başka bir kurumda doğrulanmış; önce oradaki rozeti incele.", 409)
+        if "sablon sorusu" in msg:
+            return FlowError("Bu soru şablonda zaten var (kapalıysa oradan yeniden açabilirsin).", 409)
         return FlowError("Bu iş için bekleyen bir istek zaten var.", 409)
     if isinstance(e, (errors.InvalidParameterValue, errors.CheckViolation)):
+        if "havale tutari" in msg:
+            return FlowError("Bankada gördüğün tutar siparişin tutarıyla aynı değil. Farklı tutar geldiyse onaylama; parayı gönderene bankadan iade et ve siparişi “Gelmedi” ile kapat.", 422)
         if "kendi icerigini" in msg:
             return FlowError("Kendi içeriğini şikayet edemezsin.", 422)
         if "itiraz" in msg:
             return FlowError("İtiraz yalnız kaldırılan kendi sayfan için.", 422)
+        if "bu temele gore" in msg:
+            return FlowError("Bu kalem böyle fiyatlanamaz; ekrandaki seçeneklerden birini kullan.", 422)
+        if "paket tek yukleme" in msg:
+            return FlowError("Açık paketlerden biri “tek yüklemede en çok” sınırını aşıyor; o paket satın alınamaz.", 422)
+        if "kredi paketi" in msg:
+            return FlowError("Paketlerden biri geçersiz; tutarları ve maddeleri kontrol et.", 422)
+        if "odeme ayari" in msg:
+            return FlowError("Ödeme ayarı geçersiz; sayfayı yenileyip yeniden dene.", 422)
+        if "islemin kendi sorusu" in msg:
+            return FlowError("Bu soru işlemin kendi tanımında; şablondan kapatılamaz.", 422)
+        if "katalog alani" in msg:
+            return FlowError("Bu sorunun tanımı katalogda; buradan yalnız açılıp kapatılabilir.", 422)
+        if "sablon dolu" in msg:
+            return FlowError("Bu şablona en çok 20 soru ekleyebilirsin; önce birini kapat ya da düzenle.", 422)
+        if msg.startswith("islem:"):
+            return FlowError("İşlem kaydı bu bilgilerle geçerli değil; birimleri ve sözcükleri kontrol et.", 422)
         if "gerekce" in msg:
             return FlowError("Gerekçe yazmalısın.", 422)
         return FlowError("Bilgiler kabul edilmedi.", 422)
@@ -223,6 +304,12 @@ async def overview(conn: AsyncConnection) -> dict:
         except FlowError as e:   # 042 kurulmamis
             if e.status != 503:
                 raise
+        try:
+            out["claims"] = [{**x, "id": str(x["id"]), "place_id": str(x["place_id"]), "created_at": x["created_at"].isoformat()}
+                             for x in await _q(conn, "SELECT * FROM core.admin_claims(50)")]
+        except FlowError as e:   # 103 kurulmamis
+            if e.status != 503:
+                raise
     if "catalog" in rs:
         out["types"] = [{**t, "created_at": t["created_at"].isoformat()}
                         for t in await _q(conn, "SELECT * FROM core.admin_types(50)")]
@@ -233,7 +320,8 @@ async def overview(conn: AsyncConnection) -> dict:
             if e.status != 503:
                 raise
         try:
-            out["actions"] = [{**x, "supporters": int(x["supporters"]), "updated_at": x["updated_at"].isoformat()}
+            out["actions"] = [{**{k: v for k, v in x.items() if k not in ("attrs", "edited")}, "supporters": int(x["supporters"]),
+                               "updated_at": x["updated_at"].isoformat(), "edit": _editable(x)}
                               for x in await _q(conn, "SELECT * FROM core.admin_actions()")]
         except FlowError as e:   # 031 kurulmamis
             if e.status != 503:
@@ -244,10 +332,43 @@ async def overview(conn: AsyncConnection) -> dict:
         except FlowError as e:   # 049 kurulmamis
             if e.status != 503:
                 raise
+    if "catalog" in rs or "owner" in rs:
+        try:   # 052: anonim ogrenme veri setinin sayilari (Bilge 1. asama); ornek metni gelmez
+            L = (await _q(conn, "SELECT core.admin_learning() AS x"))[0]["x"]
+            for k in L.get("kinds") or []:
+                k["label"] = a.label if (a := actions.get(k["kind"])) else k["kind"]
+            out["learning"] = L
+        except FlowError as e:   # 052 kurulmamis
+            if e.status != 503:
+                raise
     if "owner" in rs:
-        out["log"] = [{**x, "label": ACTIONS.get(x["action"], x["action"]), "created_at": x["created_at"].isoformat()}
-                      for x in await _q(conn, "SELECT * FROM core.admin_log_tail(30)")]
+        try:
+            log = await _q(conn, "SELECT * FROM core.admin_log_view(30)")
+        except FlowError as e:   # 069 kurulmamis
+            if e.status != 503:
+                raise
+            log = await _q(conn, "SELECT * FROM core.admin_log_tail(30)")
+        out["log"] = [{**x, "label": ACTIONS.get(x["action"], x["action"]), "created_at": x["created_at"].isoformat(),
+                       "roles": [ROLE_LABELS.get(r, r) for r in x.get("roles") or []]} for x in log]
     return out
+
+
+def _editable(x: dict) -> dict | None:
+    """Yonetim formunun dolu hali: yalniz bu islemde anlamli olan alanlar (081 kurulmamissa None)."""
+    a = x.get("attrs")
+    if a is None:
+        return None
+    out: dict = {"mine": x.get("edited") or []}
+    if "chat" in (x["entry"] or []):
+        out |= {"choice": a.get("choice") or a.get("label"), "words": a.get("words") or []}
+        if x["flow"] != "page_setup":
+            out["examples"] = a.get("examples") or []
+    if s := a.get("setup"):
+        out["setup"] = {"units": s["units"], "hours": {k: s["hours"][k] for k in ("days", "open", "close")},
+                        "module_words": [{"key": m.key, "label": m.label, "words": s["module_words"].get(m.key) or []}
+                                         for m in modules.page_modules() if not m.last],
+                        **({"unit_words": s["unit_words"]} if "unit_words" in s else {})}
+    return out if len(out) > 1 else None
 
 
 async def decide(conn: AsyncConnection, report_id: UUID, body: DecideIn) -> dict:
@@ -272,13 +393,53 @@ async def type_decide(conn: AsyncConnection, key: str, body: TypeIn) -> dict:
 
 async def action_decide(conn: AsyncConnection, key: str, body: ActionIn) -> dict:
     """Islem sozlugu (031): islemi ac ya da kapat; uygulama en gec katalog yenilemesinde alir."""
+    if body.action == "edit":
+        await _action_edit(conn, key, body)
+        return {"ok": True}
     await _q(conn, "SELECT core.admin_action_decide(%s, %s, %s)", (key, body.action, body.reason))
     return {"ok": True}
+
+
+async def _action_edit(conn: AsyncConnection, key: str, body: ActionIn) -> None:
+    """Yalniz gonderilen alanlar degisir (081). Sayfa kurulumunda formda olmayan ayarlar kayittaki gibi kalir."""
+    if body.edit is None or body.seen is None:
+        raise FlowError("Değişen bir şey yok.", 422)
+    patch = body.edit.model_dump(exclude_none=True)
+    for x in [patch.get("choice") or "", *(patch.get("examples") or []), *(patch.get("words") or [])]:
+        try:
+            _check_text(x)
+        except ValueError as e:
+            raise FlowError("Yazıda bağlantı ya da kod olamaz.", 422) from e
+    if "setup" in patch:
+        row = next((r for r in await _q(conn, "SELECT * FROM core.admin_actions()") if r["key"] == key), None)
+        if row is None or row["flow"] != "page_setup":
+            raise FlowError("Bu işlemin sayfa kurulumu yok.", 422)
+        old, new = row["attrs"].get("setup") or actions.page_setup_seed(), patch["setup"]
+        words = {k: v for k, v in new["module_words"].items() if v}
+        if set(words) - {m.key for m in modules.page_modules()}:
+            raise FlowError("Böyle bir sayfa özelliği yok.", 422)
+        if new["hours"]["open"] >= new["hours"]["close"]:
+            raise FlowError("Kapanış, açılıştan sonra olmalı.", 422)
+        units = [clean_unit(u) for u in new["units"]]
+        by_unit = {clean_unit(u): v for u, v in (new.get("unit_words") or {}).items() if v}
+        if None in units or None in by_unit:
+            raise FlowError("Birim kısa bir sözcük olmalı (örn: kg, tabak, yarım gün).", 422)
+        patch["setup"] = {**old, "units": list(dict.fromkeys(units)), "module_words": words,
+                          **({"unit_words": by_unit} if new.get("unit_words") is not None else {}),
+                          "hours": {**old["hours"], **new["hours"], "days": sorted(set(new["hours"]["days"]))}}
+    if patch:
+        await _q(conn, "SELECT core.admin_action_edit(%s, %s, %s, %s)", (key, Jsonb(patch), body.seen, body.reason))
 
 
 async def badge_decide(conn: AsyncConnection, badge_id: UUID, body: BadgeDecideIn) -> dict:
     """Kurum dogrulamasi: onay (gerekirse kurumu acar), red ya da etkin rozeti geri alma."""
     rows = await _q(conn, "SELECT core.admin_badge_decide(%s, %s, %s) AS st", (badge_id, body.action, body.reason))
+    return {"ok": True, "status": rows[0]["st"]}
+
+
+async def claim_decide(conn: AsyncConnection, claim_id: UUID, body: BadgeDecideIn) -> dict:
+    """Rehberdeki isletme basvurusu (103): listedeki numara arandi, kod soruldu; ver, reddet ya da geri al."""
+    rows = await _q(conn, "SELECT core.admin_claim_decide(%s, %s, %s) AS st", (claim_id, body.action, body.reason))
     return {"ok": True, "status": rows[0]["st"]}
 
 

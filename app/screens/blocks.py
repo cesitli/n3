@@ -9,6 +9,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app import images
 from app.cards.schema import _check_text
 
 SCREEN_VERSION = "1"
@@ -16,6 +17,10 @@ MAX_BLOCKS = 24
 
 Short = Annotated[str, Field(max_length=200)]
 Long = Annotated[str, Field(max_length=1000)]
+
+
+ImageId = Annotated[str, Field(pattern=images.ID_PATTERN)]
+ImageSrc = Annotated[str, Field(pattern=images.PATH_PATTERN)]
 
 
 class _B(BaseModel):
@@ -37,6 +42,41 @@ class Header(_B):
     type: Literal["header"]
     text: Short
     subtitle: Short | None = None
+    meta: Short | None = None
+    logo: ImageId | None = None      # isletmenin yukledigi gorseller (086); adresi cizici kurar
+    cover: ImageId | None = None
+    logo_src: ImageSrc | None = None     # gorselin okunur adresi ve aciklamasi (13.13, seo.pictures); yoksa kimlikten kurulur
+    logo_alt: Short | None = None
+    cover_src: ImageSrc | None = None
+    cover_alt: Short | None = None
+    sign: bool = False               # ad, logodaki adamin tasidigi tabelada durur (tekil ilan)
+    scene: ImageId | None = None     # tabelanin ustundeki sahne (088); yoksa adam tabelanin arkasindan bakar
+
+
+class Photos(_B):
+    """Tekil ilanin resimleri (093); ilki buyuk gorunur. alt: resmi goremeyen icin ilanin adi."""
+    type: Literal["photos"]
+    items: Annotated[list[ImageId], Field(min_length=1, max_length=8)]
+    alt: Short
+
+
+class Choice(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: Annotated[str, Field(pattern=r"^[a-z0-9_]{1,40}$")]
+    label: Short
+    values: Annotated[list[Short], Field(min_length=1, max_length=12)]
+
+
+class Product(_B):
+    """Urun ilaninin basi (13.16): ad, fiyat, alicinin sececegi secenekler. Secim, birakilan nota yazilir."""
+    type: Literal["product"]
+    text: Short
+    tag: Short
+    price: Short | None = None       # sahibinin yazdigi tutar ya da "Fiyatı sonra konuşalım"; yoksa cizici soyler
+    amount: bool = False             # price bir tutar mi (buyuk yazilir)
+    options: Annotated[list[Choice], Field(max_length=6)] = []
+    pick: bool = True                # kaydin sahibi secim yapmaz
+    button: Short | None = None      # "İlgileniyor musun?" kutusunu acar
     meta: Short | None = None
 
 
@@ -64,8 +104,37 @@ class Facts(_B):
     rows: Annotated[list[Fact], Field(max_length=20)]
 
 
+class ContactInfo(_B):
+    """Isletmenin sayfasinda actigi iletisim (13.13): aranabilir numara ve acik adres."""
+    type: Literal["contact"]
+    title: Short = "İletişim"
+    phone: Annotated[str | None, Field(pattern=r"^(\+90\d{10}|444\d{4})$")] = None
+    phone_text: Short | None = None
+    address: Short | None = None
+
+
+class Call(BaseModel):
+    """Musterinin yapabilecegi bir is: sayfadaki forma goturur (to: blok tipi) ya da numarayi arar (tel)."""
+    model_config = ConfigDict(extra="forbid")
+    label: Short
+    to: Annotated[str | None, Field(pattern=r"^[a-z_]{1,20}$")] = None
+    tel: Annotated[str | None, Field(pattern=r"^(\+90\d{10}|444\d{4})$")] = None
+
+    @model_validator(mode="after")
+    def _one(self) -> Call:
+        if (self.to is None) == (self.tel is None):
+            raise ValueError("to ya da tel")
+        return self
+
+
+class Calls(_B):
+    """Sayfanin basindaki dugmeler: sahibinin actigi islemler, ilki one cikar; telefonda ekranin altinda sabit durur."""
+    type: Literal["calls"]
+    items: Annotated[list[Call], Field(min_length=1, max_length=6)]
+
+
 class Offerings(_B):
-    """Sunulanlar: ad, sure, fiyat ve birimi, secenekler (fiyati yalniz isletme yazar)."""
+    """Sunulanlar: ad, sure, fiyat ve birimi, secenekler (fiyati yalniz isletme yazar); `call`: kalemin dugmesi (Call)."""
     type: Literal["offerings"]
     items: Annotated[list[dict[str, Any]], Field(max_length=60)]
 
@@ -86,6 +155,20 @@ class Links(_B):
     """Site ici baglanti listesi (ayni rolun diger kayitlari...)."""
     type: Literal["links"]
     items: Annotated[list[Link], Field(max_length=20)]
+
+
+class GuideItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    place: Annotated[str, Field(pattern=r"^[0-9a-f-]{36}$")]
+    name: Short
+    sub: Short | None = None
+
+
+class Guide(_B):
+    """Sorulan yerdeki rehber isletmeleri; dokununca isletmenin penceresi acilir (13.18). Organik sira, sponsorlu yer yok."""
+    type: Literal["guide"]
+    trade: Annotated[str, Field(pattern=r"^[a-z0-9_]{1,60}$")]
+    items: Annotated[list[GuideItem], Field(max_length=12)]
 
 
 class Action(_B):
@@ -175,17 +258,58 @@ class Alert(_B):
     label: Short | None = None
 
 
+class Criterion(BaseModel):
+    """Listenin bir olcutu; dokununca cikar. fixed: aranan seyin kendisi, cikarilamaz."""
+    model_config = ConfigDict(extra="forbid")
+    key: Annotated[str, Field(pattern=r"^(w\d{1,3}|b\d{1,3}|place|sort)$")]
+    label: Annotated[str | None, Field(max_length=60)] = None
+    value: Annotated[str, Field(max_length=60)]
+    fixed: bool = False
+
+
+class Found(BaseModel):
+    """Listedeki kayit: yalniz yayindaki yuzunde yazanlar. why: tutmayan ya da yazmayan olcutler ("Renk yazmıyor")."""
+    model_config = ConfigDict(extra="forbid")
+    listing_id: Annotated[str, Field(pattern=r"^[0-9a-f-]{36}$")]
+    title: Annotated[str, Field(max_length=120)]
+    sub: Annotated[str | None, Field(max_length=80)] = None
+    page: Annotated[str | None, Field(max_length=80)] = None        # kalemin bulundugu isletme sayfasi
+    price: Annotated[str | None, Field(max_length=60)] = None
+    facts: Annotated[list[Annotated[str, Field(max_length=100)]], Field(max_length=4)] = []
+    where: Annotated[str | None, Field(max_length=120)] = None
+    photo: ImageId | None = None
+    own: bool = False
+    why: Annotated[list[Annotated[str, Field(max_length=80)]], Field(max_length=4)] = []
+
+
+class Results(_B):
+    """Cumleyle arama (app/agent/find.py): olcutlere uyan kayitlar sirali, yakin olanlar nedeniyle ayri.
+    q ve drop: ekrandaki aramanin kendisi; olcut cikarma ve sonraki kisa ek ("dizel olsun") bunlarla surer."""
+    type: Literal["results"]
+    q: Annotated[str, Field(max_length=600)]
+    drop: Annotated[list[Annotated[str, Field(max_length=6)]], Field(max_length=20)] = []
+    chips: Annotated[list[Criterion], Field(max_length=40)] = []
+    items: Annotated[list[Found], Field(max_length=30)] = []
+    near: Annotated[list[Found], Field(max_length=6)] = []
+    total: int = 0
+    more: bool = False                                              # aday siniri doldu: sayi en az budur
+    order: Annotated[str, Field(max_length=100)]
+    side: Literal["supply", "demand"] = "supply"
+    start: Annotated[str, Field(max_length=300)]                    # "Bu aramayla iş başlat": isin ilk cumlesi
+    missed: Annotated[list[Annotated[str, Field(max_length=40)]], Field(max_length=3)] = []
+
+
 class Data(_B):
     """Panelin veri bloklari: tarayicidaki hazir ciziciyle gosterilir (tip adi neyi cizecegini soyler)."""
     type: Literal["roles", "guest_save", "account", "profile", "jobs_summary", "my_bookings", "my_orders", "memories", "usage", "privacy", "workspaces", "customers",
-                  "work_week", "leaves", "stock_levels", "orgs", "acting"]
+                  "work_week", "leaves", "stock_levels", "orgs", "acting", "results_pending", "my_waits"]
     data: Any = None
 
 
-Block = Annotated[Header | Rating | Text | Facts | Offerings | Notice | Links | Action | Booking | Rental | Order | Message | Ask | Reviews
-              | BookingRequests | OrderRequests | OwnerReviews | Plan | Alert | Data, Field(discriminator="type")]
-BLOCK_TYPES = ("header", "rating", "text", "facts", "offerings", "notice", "links", "action", "booking", "rental",
-               "order", "message", "ask", "reviews", "booking_requests", "order_requests", "owner_reviews", "plan", "alert", "roles", "guest_save", "account", "profile", "jobs_summary", "my_bookings", "my_orders",
+Block = Annotated[Header | Photos | Product | Rating | Text | Facts | ContactInfo | Calls | Offerings | Notice | Links | Guide | Action | Booking | Rental | Order | Message | Ask | Reviews
+              | BookingRequests | OrderRequests | OwnerReviews | Plan | Alert | Results | Data, Field(discriminator="type")]
+BLOCK_TYPES = ("header", "photos", "product", "rating", "text", "facts", "contact", "calls", "offerings", "notice", "links", "guide", "action", "booking", "rental",
+               "order", "message", "ask", "reviews", "booking_requests", "order_requests", "owner_reviews", "plan", "alert", "results", "roles", "guest_save", "account", "profile", "jobs_summary", "my_bookings", "my_orders",
                "memories", "usage", "privacy")
 
 

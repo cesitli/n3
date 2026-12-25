@@ -19,7 +19,15 @@ def _order(x: dict) -> list[dict]:
     return [{"type": "order", "id": "order", "title": "Sipariş ver", "data": o}] if o else []
 
 
+def _names(key: str, part: str):
+    """Modulun sayfadaki kalemleri: secenekli kalem ("Kesim · Uzun saç") ana adiyla sayilir."""
+    return lambda x: {i["name"].split(" · ")[0] for i in (x.get(key) or {}).get(part) or []}
+
+
 def _quote(x: dict) -> list[dict]:
+    if "quote" in ((x.get("business") or {}).get("closed") or []):      # teklif toplanmayan meslek (107): yalniz mesaj
+        return [{"type": "message", "id": "message", "title": "Mesaj bırak",
+                 "help": "Ne istediğini kısaca yaz, numaranı yalnız bu sayfanın sahibine bırak. Sahibi sana döner."}]
     return [{"type": "message", "id": "message", "title": "Mesaj bırak ya da teklif iste",
              "help": "Ne istediğini kısaca yaz, numaranı yalnız bu sayfanın sahibine bırak. Sahibi sana döner."}]
 
@@ -29,12 +37,12 @@ MODULES = (
            summary="saat secip randevu: kuafor, klinik, ders, servis",
            form_label="Randevu alınsın", role_form_label="Görüşme randevusu isteyebilsin",
            examples=("salonum icin randevu verecegim", "hastalarim online randevu alsin"),
-           tools=("create_hold", "confirm_booking", "decline_booking", "cancel_booking"),
-           migrations=("005_bookings.sql", "011_booking_resources.sql"), public=_booking,
-           setup=("hours", "booking", "team"),
+           tools=("create_hold", "confirm_booking", "decline_booking", "cancel_booking", "add_booking", "move_booking",
+                  "join_waitlist", "leave_waitlist", "mark_deposit"),
+           migrations=("005_bookings.sql", "011_booking_resources.sql", "104_booking_tools.sql", "105_booking_more.sql"), public=_booking,
+           call="Randevu al", serves=_names("booking", "services"),
+           setup=("hours",),
            perms=(("booking.read", "Randevuları görür"), ("booking.write", "Randevuları onaylar / reddeder")),
-           fits=("randevu", "seans", "kuafor", "berber", "klinik", "ders", "kurs", "masaj", "guzellik", "diyet", "psikolog",
-                 "veteriner", "fotograf", "studyo", "halisaha", "spor"),
            faces=(Face("booking.availability", "Müsaitlik", "secilen hizmet(ler) icin bos gunler ve saatler (ekipli sayfada kisi secilebilir)",
                        example='{"services": ["Kesim"], "date": "2026-12-24", "resource": null}'),
                   Face("booking.request", "Randevu isteği", "randevu istegi hazirlar; gondermek insanin dokunusuyla", kind="request",
@@ -45,10 +53,9 @@ MODULES = (
            form_label="Sipariş verilebilsin", role_form_label="Sipariş verilebilsin",
            examples=("pasta siparisi aliyorum", "evde bal uretiyorum, satmak istiyorum"),
            tools=("create_order", "accept_order", "decline_order", "fulfill_order", "cancel_order"),
-           migrations=("012_orders.sql",), public=_order, setup=("delivery",),
+           migrations=("012_orders.sql",), public=_order, setup=("delivery",), goods=True,
+           call="Sipariş ver", serves=_names("order", "items"),
            perms=(("order.read", "Siparişleri görür"),),
-           fits=("siparis", "satiyor", "satmak", "satis", "urun", "pasta", "firin", "kek", "kurabiye", "tatli", "yemek",
-                 "bal", "recel", "tursu", "zeytin", "peynir", "magaza", "butik", "dukkan", "el yapimi", "orgu", "toptan"),
            faces=(Face("order.availability", "Ürünler ve stok", "kalemler, isletmenin yazdigi fiyat ve su an alinabilecek adet; teslim sekilleri"),
                   Face("order.request", "Sipariş isteği", "siparis istegi hazirlar; gondermek insanin dokunusuyla", kind="request",
                        example='{"items": [{"name": "Bal · 1 kg", "qty": 2}], "delivery": "pickup"}')),
@@ -61,9 +68,8 @@ MODULES = (
            form_label="Gün seçip kiralayabilsin", role_form_label="Gün seçip kiralayabilsin",
            examples=("karavanimi kiraya veriyorum", "gelinlik kiraliyorum"),
            tools=("create_rental",), migrations=("014_rentals.sql",), public=_rental,
+           setup=("rental",), goods=True, call="Kirala", serves=_names("rental", "items"),
            perms=(("booking.read", "Randevuları görür"), ("booking.write", "Randevuları onaylar / reddeder")),
-           fits=("kirali", "kiraya", "kiralama", "karavan", "tekne", "gelinlik", "bungalov", "ekipman", "iskele",
-                 "jenerator", "kamp", "abiye", "kostum"),
            faces=(Face("rental.days", "Boş günler", "kiralik bir sey icin bos gunler", example='{"item": "Karavan"}'),
                   Face("rental.request", "Kiralama isteği", "kiralama istegi hazirlar; gondermek insanin dokunusuyla", kind="request",
                        example='{"item": "Karavan", "date_from": "2027-01-10", "date_to": "2027-01-12"}')),
@@ -72,6 +78,7 @@ MODULES = (
            summary="mesaj ya da teklif istegi: usta, nakliye, organizasyon, danisman",
            form_label="Mesaj / teklif isteği bıraksın", role_form_label="Mesaj / istek bırakabilsin",
            examples=("boyaciyim, is ariyorum", "dugun fotografi cekiyorum"), public=_quote,
+           call="Mesaj bırak", item_call="Bilgi iste", serves=lambda x: {o["name"] for o in (x.get("business") or {}).get("offerings") or []},
            faces=(Face("quote.request", "Mesaj / teklif isteği", "isletmeye mesaj ya da teklif istegi; gondermek insanin dokunusuyla",
                        kind="request"),)),
     Module(key="reviews", label="Doğrulanmış yorumlar", kind="business", order=100,
@@ -102,7 +109,7 @@ MODULES = (
                               ("start", "ilk gun, YYYY-MM-DD (bugun/yarin tarihe cevrilmis)"),
                               ("days", "kac gun, 1-61; yoksa 1"),
                               ("kind", "annual (yillik), excuse (mazeret) ya da other; kapali gun icin bos"))))),
-    Module(key="stock", label="Stok ve tedarik", kind="business", order=96,
+    Module(key="stock", label="Stok ve depolar", kind="business", order=96,
            summary="stok hareketleri (siparis, mal gelisi, fire, sayim), az kalan uyarisi, tedarikci defteri",
            form_label="Stok ve tedarik", role_form_label="Stok ve tedarik", interactive=False,
            migrations=("020_stock.sql",),

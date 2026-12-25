@@ -13,11 +13,17 @@ from psycopg import errors
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.tools.registry import Level, ToolContext, register
+from app.tools.registry import Level, PhoneRequired, ToolContext, register
 
 
 class _In(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+
+class HoldOpts(_In):
+    party: Annotated[int, Field(ge=1, le=50)] = 1
+    extras: Annotated[list[Annotated[str, Field(min_length=1, max_length=40)]], Field(max_length=5)] = []
+    series: UUID | None = None
 
 
 class HoldIn(_In):
@@ -27,15 +33,26 @@ class HoldIn(_In):
     contact: dict
     intent_id: UUID | None = None
     resource: Annotated[str | None, Field(pattern=r"^[a-z0-9_]{1,40}$")] = None
+    moves: UUID | None = None   # saat degisikligi: yerine gecmek istedigi kendi randevusu (104)
+    opts: HoldOpts | None = None   # kisi sayisi, ek hizmetler, tekrar (105)
 
 
 @register("create_hold", Level.L2, HoldIn, "randevu istegi: saati isletme cevaplayana kadar (en cok 24 saat) tutar")
 async def create_hold(ctx: ToolContext, a: HoldIn) -> UUID:
-    from app.agent.booking import db_error
+    from app.agent.booking import db_error, require_form
 
+    await require_form(ctx.conn, a.listing_id)
     try:
         async with ctx.conn.transaction():
-            if a.resource is None:   # 011 kurulmamis olsa da calisir
+            if a.opts is not None:
+                cur = await ctx.conn.execute("SELECT core.request_booking(%s, %s, %s, %s, %s, %s, %s, %s) AS id",
+                                             (a.listing_id, Jsonb(a.services), a.starts_at, Jsonb(a.contact),
+                                              a.intent_id, a.resource, a.moves, Jsonb(a.opts.model_dump(mode="json", exclude_none=True))))
+            elif a.moves is not None:
+                cur = await ctx.conn.execute("SELECT core.request_booking(%s, %s, %s, %s, %s, %s, %s) AS id",
+                                             (a.listing_id, Jsonb(a.services), a.starts_at, Jsonb(a.contact),
+                                              a.intent_id, a.resource, a.moves))
+            elif a.resource is None:   # 011 kurulmamis olsa da calisir
                 cur = await ctx.conn.execute("SELECT core.request_booking(%s, %s, %s, %s, %s) AS id",
                                              (a.listing_id, Jsonb(a.services), a.starts_at, Jsonb(a.contact),
                                               a.intent_id))
@@ -60,8 +77,9 @@ class RentalIn(_In):
 @register("create_rental", Level.L2, RentalIn,
           "kiralama istegi: gun araligini isletme cevaplayana kadar (en cok 24 saat) tutar")
 async def create_rental(ctx: ToolContext, a: RentalIn) -> UUID:
-    from app.agent.booking import db_error
+    from app.agent.booking import db_error, require_form
 
+    await require_form(ctx.conn, a.listing_id)
     try:
         async with ctx.conn.transaction():
             cur = await ctx.conn.execute("SELECT core.request_rental(%s, %s, %s, %s, %s, %s) AS id",
@@ -105,6 +123,100 @@ async def cancel_booking(ctx: ToolContext, a: BookingIn) -> str:
         async with ctx.conn.transaction():
             cur = await ctx.conn.execute("SELECT core.cancel_booking(%s) AS st", (a.booking_id,))
             return (await cur.fetchone())["st"]
+    except errors.Error as e:
+        raise db_error(e) from e
+
+
+class OwnServiceIn(_In):
+    name: Annotated[str, Field(min_length=1, max_length=80)]
+    minutes: Annotated[int, Field(ge=5, le=480)]
+    price_try: Annotated[int | None, Field(ge=0, le=1_000_000)] = None
+
+
+class OwnBookingIn(_In):
+    listing_id: UUID
+    services: Annotated[list[OwnServiceIn], Field(min_length=1, max_length=5)]
+    starts_at: datetime
+    contact: dict
+    resource: Annotated[str | None, Field(pattern=r"^[a-z0-9_]{1,40}$")] = None
+    party: Annotated[int, Field(ge=1, le=50)] = 1
+
+
+@register("add_booking", Level.L1, OwnBookingIn, "isletmenin kendi takvimine elle yazdigi randevu (telefonla gelen, toplanti)")
+async def add_booking(ctx: ToolContext, a: OwnBookingIn) -> UUID:
+    from app.agent.booking import db_error
+
+    try:
+        async with ctx.conn.transaction():
+            args = (a.listing_id, Jsonb([s.model_dump(exclude_none=True) for s in a.services]), a.starts_at, Jsonb(a.contact), a.resource)
+            cur = await ctx.conn.execute("SELECT core.add_booking(%s, %s, %s, %s, %s, %s) AS id", (*args, a.party)) if a.party > 1 \
+                else await ctx.conn.execute("SELECT core.add_booking(%s, %s, %s, %s, %s) AS id", args)
+            return (await cur.fetchone())["id"]
+    except errors.Error as e:
+        raise db_error(e) from e
+
+
+class WaitIn(_In):
+    listing_id: UUID
+    services: Annotated[list[Annotated[str, Field(min_length=1, max_length=40)]], Field(min_length=1, max_length=5)]
+    day: date
+    contact: dict
+    resource: Annotated[str | None, Field(pattern=r"^[a-z0-9_]{1,40}$")] = None
+    party: Annotated[int, Field(ge=1, le=50)] = 1
+
+
+class WaitOutIn(_In):
+    wait_id: UUID
+
+
+async def _wait(ctx: ToolContext, sql: str, args: tuple):
+    from app.agent.booking import db_error
+
+    try:
+        async with ctx.conn.transaction():
+            return (await (await ctx.conn.execute(sql, args)).fetchone())["r"]
+    except errors.Error as e:
+        raise db_error(e) from e
+
+
+@register("join_waitlist", Level.L2, WaitIn, "dolu gune bekleme listesi (saat tutmaz; musteri her an cikar)")
+async def join_waitlist(ctx: ToolContext, a: WaitIn) -> UUID:
+    return await _wait(ctx, "SELECT core.join_wait(%s, %s::text[], %s, %s, %s, %s) AS r",
+                       (a.listing_id, a.services, a.day, Jsonb(a.contact), a.resource, a.party))
+
+
+@register("leave_waitlist", Level.L1, WaitOutIn, "bekleme listesinden cikma (musteri ya da isletme)")
+async def leave_waitlist(ctx: ToolContext, a: WaitOutIn) -> bool:
+    return await _wait(ctx, "SELECT core.leave_wait(%s) AS r", (a.wait_id,))
+
+
+class DepositIn(BookingIn):
+    paid: bool
+
+
+@register("mark_deposit", Level.L1, DepositIn, "isletme: kapora hesabima geldi isareti (para platformdan gecmez)")
+async def mark_deposit(ctx: ToolContext, a: DepositIn) -> None:
+    from app.agent.booking import db_error
+
+    try:
+        async with ctx.conn.transaction():
+            await ctx.conn.execute("SELECT core.deposit_paid(%s, %s)", (a.booking_id, a.paid))
+    except errors.Error as e:
+        raise db_error(e) from e
+
+
+class MoveIn(BookingIn):
+    starts_at: datetime
+    resource: Annotated[str | None, Field(pattern=r"^[a-z0-9_]{1,40}$")] = None
+
+
+@register("move_booking", Level.L3, MoveIn, "isletmenin onayli randevunun saatini degistirmesi (musteri gorur, iptal edebilir; acik onay)")
+async def move_booking(ctx: ToolContext, a: MoveIn) -> None:
+    from app.agent.booking import db_error
+
+    try:
+        async with ctx.conn.transaction():
+            await ctx.conn.execute("SELECT core.move_booking(%s, %s, %s)", (a.booking_id, a.starts_at, a.resource))
     except errors.Error as e:
         raise db_error(e) from e
 
@@ -171,7 +283,7 @@ async def cancel_order(ctx: ToolContext, a: OrderIn) -> str:
 # Dogrulanmis yorum araclari (db/migrations/013_reviews.sql)
 # ---------------------------------------------------------------------------
 class ReviewIn(_In):
-    source: Literal["booking", "order"]
+    source: Literal["booking", "order", "match"]
     source_id: UUID
     rating: Annotated[int, Field(ge=1, le=5)]
     note: Annotated[str | None, Field(max_length=200)] = None
@@ -189,11 +301,15 @@ async def _review_call(ctx: ToolContext, sql: str, args: tuple):
         async with ctx.conn.transaction():
             cur = await ctx.conn.execute(sql, args)
             return (await cur.fetchone())["r"]
+    except errors.InsufficientPrivilege as e:
+        if "numarani" in str(e.diag.message_primary):
+            raise PhoneRequired("Puan vermek için telefonunu bir kez doğrula.") from e
+        raise db_error(e) from e
     except errors.Error as e:
         raise db_error(e) from e
 
 
-@register("leave_review", Level.L1, ReviewIn, "dogrulanmis yorum: yalniz tamamlanmis randevu/siparis musterisi, bir kez")
+@register("leave_review", Level.L1, ReviewIn, "dogrulanmis yorum: yalniz tamamlanmis randevu, siparis ya da iki tarafca onaylanmis isin musterisi, bir kez")
 async def leave_review(ctx: ToolContext, a: ReviewIn) -> UUID:
     return await _review_call(ctx, "SELECT core.leave_review(%s, %s, %s, %s) AS r",
                               (a.source, a.source_id, a.rating, a.note))

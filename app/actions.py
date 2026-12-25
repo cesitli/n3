@@ -11,13 +11,17 @@ Yonetici bir islemi kapatirsa o islem yeni islerde secilemez (model istemine de 
 """
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import logging
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from psycopg import AsyncConnection, errors
+
+from app.places.tr import fold
 
 log = logging.getLogger("n3.actions")
 
@@ -25,11 +29,35 @@ SEED_PATH = Path(__file__).resolve().parent.parent / "db" / "seed" / "actions.js
 # Kodun bildigi sohbet akislari. Model yalniz bu akislardan birini kullanan islemi secebilir (talep yolu).
 #   quote: kisilerden teklif/yanit toplanir · listing: ilan yayinlanir
 #   plan:  kimlerle / ne zaman / nerede toplanir; onayla is sonucla kapanir (teklif ve ilan yok, 032)
-ROUTE_FLOWS = ("quote", "listing", "plan")
+#   record: islemin sorulariyla bilgi toplanir, ozet belge hazirlanir, is 'Hazirlandi' ile kapanir (061)
+ROUTE_FLOWS = ("quote", "listing", "plan", "record")
 FLOWS = (*ROUTE_FLOWS, "page_setup")
 # Yolu metni (catalog journey) olmayan yeni islem, akisinin varsayilan metnini kullanir.
-FLOW_JOURNEY = {"quote": "get_service", "listing": "create_listing", "plan": "plan_event"}
+FLOW_JOURNEY = {"quote": "get_service", "listing": "create_listing", "plan": "plan_event", "record": "record"}
 DEFAULT_COUNTERPART = "kişilerden"
+
+
+@dataclass(frozen=True)
+class PageSetup:
+    """Sayfa kurulumunun verisi (081): kodda birim, saat, adim sirasi ya da sektor sozcugu yoktur."""
+    steps: tuple[str, ...]
+    units: tuple[str, ...]
+    hours: dict                      # days, open, close, step, capacity, horizon_days, min_notice
+    item_minutes: int
+    words: dict[str, tuple[str, ...]]   # modul -> onu oneren kokler (katlanmis)
+    unit_words: dict[str, tuple[str, ...]] = field(default_factory=dict)   # birim -> kalem adindaki kokler (083)
+
+
+_HOURS = ("days", "open", "close", "step", "capacity", "horizon_days", "min_notice")
+
+
+def _page_setup(d: dict) -> PageSetup:
+    hours = {k: d["hours"][k] for k in _HOURS}
+    if not d["steps"] or not d["units"] or not hours["days"] or hours["open"] >= hours["close"]:
+        raise ValueError("sayfa kurulumu eksik")
+    return PageSetup(tuple(str(x) for x in d["steps"]), tuple(str(x) for x in d["units"]), hours, int(d["item_minutes"]),
+                     {str(k): tuple(fold(w) for w in v) for k, v in (d.get("module_words") or {}).items()},
+                     {str(k): tuple(fold(w) for w in v) for k, v in (d.get("unit_words") or {}).items()})
 
 
 @dataclass(frozen=True)
@@ -50,6 +78,15 @@ class Action:
     actors: tuple[str, ...] = ()
     risk: str = "normal"
     order: float = 1000
+    doc: str | None = None          # belge akisinda belgenin adi (062; or. "Fatura")
+    result: str | None = None       # basarili kapanisin adi (108; or. "Aidat toplandı"); yoksa 030 sozlugundeki ad
+    doc_parts: tuple[str, ...] = ()  # belgenin parcalari (064): issuer | recipient | items
+    choice: str | None = None       # "Ne yapmak istiyorsun?" kartindaki metin (078); yoksa label
+    words: tuple[str, ...] = ()     # model yokken cumleden bu islemi bulan kokler (078)
+    weak_words: tuple[str, ...] = ()  # yalniz guclu kok yoksa sayilan kokler ("almak")
+    side_words: tuple[str, ...] = ()  # isin eyleminde gecince isi bu islemin tarafina koyan kokler (100; "sat" -> supply)
+    examples: tuple[str, ...] = ()  # ana ekranda dokunulan ornek cumleler (081)
+    setup: PageSetup | None = None  # sayfa kurulumu (081; yalniz page_setup akisi)
 
     @property
     def route(self) -> bool:
@@ -75,6 +112,15 @@ def make(key: str, a: dict) -> Action | None:
             requirements=tuple(str(r) for r in a.get("requirements") or ()),
             actors=tuple(str(r) for r in a.get("actors") or ()),
             risk=str(a.get("risk") or "normal"), order=float(a.get("order") or 1000),
+            result=str(a["result"]) if a.get("result") else None,
+            doc=str(a["doc"]) if flow == "record" and a.get("doc") else None,
+            doc_parts=tuple(str(x) for x in a.get("doc_parts") or ()) if flow == "record" else (),
+            choice=a.get("choice") or None,
+            words=tuple(str(x) for x in a.get("words") or ()),
+            weak_words=tuple(str(x) for x in a.get("weak_words") or ()),
+            side_words=tuple(str(x) for x in a.get("side_words") or ()),
+            examples=tuple(str(x) for x in a.get("examples") or ()),
+            setup=_page_setup(a["setup"]) if flow == "page_setup" and a.get("setup") else None,
         )
     except (KeyError, TypeError, ValueError):
         return None
@@ -84,6 +130,9 @@ def make(key: str, a: dict) -> Action | None:
 class ActionSet:
     items: dict[str, Action]
     source: str                      # seed | db
+    # Onerilen (henuz acilmamis) islemler (061): yol listesine, model istemine ve "Ne yapalim?"a girmez;
+    # yalniz isi zaten bu islemde olanlar (oneren kullanici) kullanir.
+    proposed: dict[str, Action] = field(default_factory=dict)
 
     def ordered(self) -> list[Action]:
         return sorted(self.items.values(), key=lambda x: (x.order, x.key))
@@ -122,7 +171,20 @@ def set_current(s: ActionSet | None) -> None:
 
 
 def get(kind: str | None) -> Action | None:
-    return _current.items.get(kind or "")
+    return _current.items.get(kind or "") or _current.proposed.get(kind or "")
+
+
+def is_proposed(kind: str | None) -> bool:
+    """Onerilmis ama herkese acilmamis islem (061)."""
+    return bool(kind) and kind not in _current.items and kind in _current.proposed
+
+
+def adopt(key: str, attrs: dict) -> Action | None:
+    """Bu islemde onaylanan oneri bellege alinir (bir sonraki yenilemeye kadar; yenileme veritabanindan okur)."""
+    x = make(key, attrs)
+    if x is not None and key not in _current.items:
+        _current.proposed[key] = x
+    return x
 
 
 def routes() -> tuple[str, ...]:
@@ -155,17 +217,74 @@ def is_plan(kind: str | None) -> bool:
     return flow(kind) == "plan"
 
 
+def is_record(kind: str | None) -> bool:
+    """Belge akisi (061): bilgiler toplanir, onayla ozet belge hazirlanir ve is kapanir; karsi taraf yok."""
+    return flow(kind) == "record"
+
+
+def solo(kind: str | None) -> bool:
+    """Karsi tarafsiz akis (plan, belge): teklif ve ilan adimi, eslesme gorunumu yok."""
+    return flow(kind) in ("plan", "record")
+
+
 def questions(kind: str | None) -> list[dict]:
     """Islemin kullaniciya sorulan adimlari: etiketi '?' ile bitenler ({"id", "label"}, sozluk sirasiyla).
     Model bu sorulari ayni id ile sorar; model yokken yedek kart bunlardan kurulur."""
     x = get(kind)
-    return [{"id": str(s["id"]), "label": str(s["label"])} for s in (x.steps if x else ())
-            if str(s.get("label") or "").rstrip().endswith("?") and s.get("id")]
+    return [{"id": str(s["id"]), "label": str(s["label"]), **{k: s[k] for k in ("measure", "short", "later") if s.get(k)}}
+            for s in (x.steps if x else ()) if str(s.get("label") or "").rstrip().endswith("?") and s.get("id")]
+
+
+def supply(kind: str | None) -> bool:
+    """Satan / sunan taraf mi (sozlukteki `side`)."""
+    x = get(kind)
+    return bool(x and x.side == "supply")
+
+
+def side_from(text: str | None) -> str | None:
+    """Isin eyleminden ("satmak", "kiraya vermek") taraf: demand | supply; hicbir kok gecmiyorsa None. En uzun kok kazanir:
+    "satın almak" alan taraftir. Kokler islemin kaydindan (100 kurulmamissa tohumdan)."""
+    t = (text or "").lower()
+    hits = [(len(w), x.side) for x in _current.ordered() for w in (x.side_words or getattr(_SEED.items.get(x.key), "side_words", ()))
+            if w in t]
+    return max(hits, key=lambda h: h[0])[1] if hits else None
+
+
+def money_question(kind: str | None) -> dict | None:
+    """Islemin tutar sorusu (measure = money); yoksa None. Tutari yalniz kullanici yazar."""
+    return next((q for q in questions(kind) if q.get("measure") == "money"), None)
+
+
+def paid_step(kind: str | None) -> dict | None:
+    """Yayindan onceki ucretli adim (072): {"id", "label", "price": fiyat sozlugundeki kalem}. Ucret kodda degil, tutar da
+    burada degil."""
+    x = get(kind)
+    return next((s for s in (x.steps if x else ()) if s.get("price") and not s.get("opens")), None)
+
+
+def opening_step(kind: str | None) -> dict | None:
+    """Yayini degil sayfadaki bir formu acan ucretli adim (082): `opens` = formu acilan moduller (or. randevu, kiralama)."""
+    x = get(kind)
+    return next((s for s in (x.steps if x else ()) if s.get("price") and s.get("opens")), None)
+
+
+def priced_step(price_key: str | None) -> tuple[str, dict] | None:
+    """Fiyat kaleminin kullanildigi ilk islem ve adimi."""
+    return next(((x.key, s) for x in _current.ordered() for s in x.steps if price_key and s.get("price") == price_key), None)
 
 
 def typed_routes() -> tuple[str, ...]:
     """Tur baglanan etkin islemler (sozluk sirasiyla)."""
     return tuple(x.key for x in _current.ordered() if x.typed)
+
+
+def hold(kind: str | None) -> str | None:
+    """Islemin yer ayirtma adiminin boyutu: slot (gun ve saat) | day_range (gun araligi) | ...; yoksa None. Veritabanindaki
+    kayit bu adimi henuz tasimiyorsa tohumdan okunur."""
+    for x in (get(kind), _SEED.items.get(kind or "")):
+        if x and (d := next((s.get("dimension") for s in x.steps if s.get("primitive") == "hold"), None)):
+            return str(d)
+    return None
 
 
 def after_steps(kind: str | None) -> tuple[dict, ...]:
@@ -201,6 +320,112 @@ def labels() -> dict[str, str]:
     return {x.key: x.label for x in _current.ordered()}
 
 
+def starts() -> list[dict]:
+    """Ana ekrandaki "Ne yapalim?" fiilleri: sohbetten acilan talep yollari, sozluk sirasiyla. Yeni bir islem
+    sozluge eklenince burada kendiliginden gorunur (kodda islem adi yok)."""
+    return [{"key": x.key, "label": x.label} for x in _current.ordered() if x.route]
+
+
+def choices(first: str | None = None, *, limit: int = 8) -> list[dict]:
+    """"Ne yapmak istiyorsun?" kartinin secenekleri: sohbetten acilan butun etkin islemler (sayfa kurmak dahil), sozluk
+    sirasiyla. first: tahmin edilen islem, liste sinirina takilmasin diye her zaman listede kalir."""
+    xs = [x for x in _current.ordered() if "chat" in x.entry and x.flow]
+    keep = {x.key for x in xs if x.key == first or x.flow == "page_setup"}
+    room = limit - len(keep)
+    out = []
+    for x in xs:
+        if x.key not in keep:
+            if room <= 0:
+                continue
+            room -= 1
+        out.append({"id": x.key, "label": x.choice or x.label})
+    return out
+
+
+def is_setup(kind: str | None) -> bool:
+    """Sayfa kurma akisi: karti yoktur, kurulum formu acilir."""
+    return flow(kind) == "page_setup"
+
+
+def page_setup() -> PageSetup:
+    """Sayfa kurulumunun etkin tanimi; kayitta yoksa (081 kurulmamis) tohumunki."""
+    return next(x.setup for s in (_current, _SEED) for x in s.ordered() if x.setup)
+
+
+@functools.cache
+def page_setup_seed() -> dict:
+    """Tohumdaki kurulumun ham hali (081'den once kurulmus kayit duzenlenirken eksik ayarlar buradan)."""
+    data = json.loads(SEED_PATH.read_text(encoding="utf-8"))
+    return next(a["setup"] for a in data["actions"] if a.get("setup"))
+
+
+def examples(limit: int = 4) -> list[str]:
+    """Ana ekrandaki ornek cumleler: her islemden sirayla birer tane, islemlerin kaydindan."""
+    lists = [x.examples for x in _current.ordered() if x.route and x.examples] \
+        or [x.examples for x in _SEED.ordered() if x.examples]
+    turns = [xs[i] for i in range(max(map(len, lists), default=0)) for xs in lists if i < len(xs)]
+    return list(dict.fromkeys(turns))[:limit]
+
+
+def when_options(kind: str | None = None) -> list[dict]:
+    """Karsi tarafa sorulan "Ne zaman?" secenekleri, en yakindan uzaga: islemin karsi taraf adimindan; yoksa ayni akistaki
+    ilk islemden, o da yoksa tohumdan."""
+    xs = [get(kind), *_current.ordered(), *_SEED.ordered()]
+    return next([{"id": str(o["id"]), "label": str(o["label"])} for o in s["options"]]
+                for x in xs if x for s in x.steps if s.get("options") and s.get("confirm") == "counterpart")
+
+
+def _when() -> dict[str, tuple[int, str]]:
+    out: dict[str, tuple[int, str]] = {}
+    for x in (*_current.ordered(), *_SEED.ordered()):
+        for s in x.steps:
+            for i, o in enumerate(s.get("options") or ()):
+                out.setdefault(str(o["id"]), (i, str(o["label"])))
+    return out
+
+
+def when_label(key: str | None) -> str | None:
+    """Teklifte kayitli zaman anahtarinin gorunen adi (anahtar hicbir islemde yoksa None)."""
+    return _when().get(key or "", (0, None))[1]
+
+
+def when_rank(key: str | None) -> int:
+    """Zaman seceneginin sirasi (0 en yakin); bilinmeyen en sona."""
+    return _when().get(key or "", (9, ""))[0]
+
+
+_VERB_END = re.compile(r"m[ae]k$")
+
+
+def _stems(x: Action) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Islemin (guclu, zayif) kokleri. Kayitta yoksa (078 kurulmamis) tohumunki; tohumda da olmayan islemde
+    adinin sozcukleri birlikte aranir ("Fatura kesmek" -> "fatura" ve "kes")."""
+    for a in (x, _SEED.items.get(x.key)):
+        if a is not None and (a.words or a.weak_words):
+            return a.words, a.weak_words
+    return (), ()
+
+
+def guess(text: str) -> tuple[str, bool] | None:
+    """Model yokken cumleden islem: (anahtar, kesin mi). Guclu kok zayifi, uzun kok kisayi yener; esitlikte sozluk
+    sirasi. Kokler sozcuk basindan eslesir, harf farki (ı/i, ş/s) sayilmaz."""
+    t = f" {fold(text)} "
+    best: tuple[tuple[int, int], str] | None = None
+    for x in _current.ordered():
+        if "chat" not in x.entry or not x.flow:
+            continue
+        strong, weak = _stems(x)
+        score = max([(2, len(w)) for w in map(fold, strong) if f" {w}" in t]
+                    + [(1, len(w)) for w in map(fold, weak) if f" {w}" in t], default=None)
+        if score is None and not strong and not weak:
+            own = [_VERB_END.sub("", w) for w in fold(x.label).split() if len(w) > 2]
+            if len(own) > 1 and all(f" {w}" in t for w in own):
+                score = (2, sum(map(len, own)))
+        if score is not None and (best is None or score > best[0]):
+            best = (score, x.key)
+    return (best[1], best[0][0] == 2) if best else None
+
+
 def prompt_lines() -> str:
     """Modelin istemindeki talep yollari: '- get_service: usta, tamir ...' (sozluk sirasiyla)."""
     return "\n".join(f"- {x.key}: {' '.join(x.hint.split())}" for x in _current.ordered() if x.route and x.hint)
@@ -232,6 +457,7 @@ async def refresh(conn: AsyncConnection) -> ActionSet:
         log.warning("islem sozlugu okunamadi, tohum kullaniliyor: %s", e)
         return _current
     s = build(rows, "db")
+    s.proposed.update(await _proposals(conn))
     if not any(x.route for x in s.items.values()):
         if rows:
             log.warning("veritabaninda etkin talep yolu yok; tohum kullaniliyor")
@@ -239,3 +465,14 @@ async def refresh(conn: AsyncConnection) -> ActionSet:
         return _current
     _current = s
     return _current
+
+
+async def _proposals(conn: AsyncConnection) -> dict[str, Action]:
+    """Onerilen islemlerin tanimi (061). Fonksiyon yoksa (061 kurulmamis) bos."""
+    try:
+        async with conn.transaction():
+            cur = await conn.execute("SELECT name, attributes FROM core.action_proposals()")
+            rows = [(r["name"], r["attributes"]) if isinstance(r, dict) else (r[0], r[1]) for r in await cur.fetchall()]
+    except (errors.UndefinedFunction, errors.InsufficientPrivilege):
+        return {}
+    return {k: x for k, a in rows if (x := make(k, a or {}))}

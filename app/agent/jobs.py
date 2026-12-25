@@ -11,13 +11,14 @@ from uuid import UUID
 
 from psycopg import AsyncConnection
 
-from app import actions
+from app import actions, limits
 from app.agent.flow import FlowError, load_card
 from app.agent.journeys import OFFER_BOOKING, journey_for, routes
 from app.agent.roles import display
 from app.cards.schema import CardEnvelope
 from app.config import get_settings
 from app.llm.client import get_provider
+from app.llm.transfer import may_send, special_data_allowed
 
 CLOSED = ("closed", "failed", "expired", "cancelled")
 LIVE_CARD_PHASES = ("collect", "confirm", "pick_providers")
@@ -29,6 +30,10 @@ DRAFT_PHASES = ("collect", "confirm")
 _ARCHIVED = """((i.phase = ANY(%(drafts)s) AND i.updated_at < now() - make_interval(hours => %(draft_h)s))
   OR (i.phase = 'collect' AND coalesce(i.constraints -> 'answers', '[]'::jsonb) = '[]'::jsonb
       AND i.updated_at < now() - make_interval(mins => %(empty_m)s)))"""
+
+
+# Kapanis ani: sonuca yazilan tarih. updated_at sonradan degisebilir (or. sohbeti silinince, 085).
+_DONE_AT = "coalesce((i.result ->> 'at')::timestamptz, i.updated_at)"
 
 
 def card_is_stale(card: CardEnvelope, phase: str) -> bool:
@@ -48,6 +53,8 @@ _COUNTS = """
     WHERE e.owner_id = i.owner_id AND e.intent_id = i.id AND e.kind = 'booking_requested') AS booking_requests,
   (SELECT count(*) FROM core.events e
     WHERE e.owner_id = i.owner_id AND e.intent_id = i.id AND e.kind = 'interest_received') AS interests,
+  CASE WHEN i.phase = 'booking_live' THEN (SELECT (n.attributes ->> 'expires_at')::timestamptz FROM core.nodes n
+    WHERE n.id = (i.constraints ->> 'listing_id')::uuid AND n.owner_id = i.owner_id AND n.status = 'active') END AS page_until,
   CASE WHEN i.phase = 'fulfil' THEN core.match_view(i.id) END AS match_state
 """
 
@@ -55,7 +62,9 @@ _ROLE = """
   (SELECT r.name FROM core.edges e JOIN core.nodes r ON r.id = e.target_id
     WHERE e.id = i.role_edge_id AND e.owner_id = i.owner_id) AS role_name,
   (SELECT r.attributes ->> 'label' FROM core.edges e JOIN core.nodes r ON r.id = e.target_id
-    WHERE e.id = i.role_edge_id AND e.owner_id = i.owner_id) AS role_label
+    WHERE e.id = i.role_edge_id AND e.owner_id = i.owner_id) AS role_label,
+  (SELECT coalesce((r.attributes ->> 'sensitive')::boolean, false) FROM core.edges e JOIN core.nodes r ON r.id = e.target_id
+    WHERE e.id = i.role_edge_id AND e.owner_id = i.owner_id) AS role_sensitive
 """
 
 # Asama -> kullaniciya gorunen durum cumlesi (vekilin agzindan)
@@ -64,11 +73,33 @@ _STATUS = {
     "confirm": "Hazır. Özete bir bakıp onaylaman yeterli.",
     "pick_providers": "Özet hazır. Talebini yayınla; istersen tanıdıklarına da sor.",
     "awaiting_quotes": "Bağlantılar hazır. Teklifleri bekliyorum.",
-    "setup": "İşletme sayfanı kurmamız gerekiyor.",
-    "booking_live": "İşletme sayfan yayında.",
+    "setup": "Sayfanı kurmamız gerekiyor.",
+    "booking_live": "Sayfan yayında.",
 }
 
 
+PAGE_LIVE = "booking_live"
+PAGE_RESULT = "Sayfan yayında"
+
+
+PAGE_ENDED = "Sayfanın yayın süresi doldu. Yenilersen iletişim bilgilerin ve formların yeniden açılır."
+
+
+def page_renew(until: datetime | None) -> dict | None:
+    """Sayfanin suresi doldu mu, dolmasina az mi kaldi; baska zamanda None."""
+    from app.agent.booking import RENEW_DAYS
+
+    left = until - datetime.now(timezone.utc) if until else None
+    if left is None or left.days >= RENEW_DAYS:
+        return None
+    return {"ended": left.total_seconds() <= 0, "days_left": max(0, left.days)}
+
+
+def _page_caps(cons: dict) -> list[str]:
+    return (cons.get("booking") or cons.get("booking_draft") or {}).get("capabilities") or []
+
+
+CLOSED_STATUS = "Uygun sayfalara bak; birinden randevu iste."
 UNDECIDED_STATUS = "Ne yapmak istediğini netleştirelim."
 UNDECIDED_NOTE = "Niyetin netleştiğinde önizleme ve adımlar burada oluşacak."
 
@@ -90,32 +121,42 @@ def undecided(kind: str | None) -> bool:
 
 def _route(kind: str | None) -> str:
     """Isin yolu: etkin bir talep yoluysa kendisi; degilse (eski/kontrol turu) yol metninin anahtari."""
-    return kind if kind and kind in routes() else journey_for(kind).key
+    return kind if kind and (kind in routes() or actions.is_proposed(kind)) else journey_for(kind).key
 
 
-def booking_plan(phase: str | None, pending: int) -> list[dict]:
-    """Isletme sayfasi plani."""
-    live = phase == "booking_live"
+def booking_plan(phase: str | None, pending: int, caps: list[str] | None = None) -> list[dict]:
+    """Sayfa plani (isletme, kisi ya da rol). caps: sayfada acik yetenekler; saatler yalniz randevu varsa anilir."""
+    live = phase == PAGE_LIVE
+    what = "sundukların, çalışma saatleri, konum" if "booking" in (caps or []) else "sundukların, konum"
     steps = [
-        ("İsteğini anladım: müşterilerin sana ulaşabilsin", True, False),
-        ("İşletme sayfanı kur: sundukların, fiyatlar, çalışma saatleri, konum", live, not live),
+        ("İsteğini anladım: sana buradan ulaşılsın", True, False),
+        (f"Sayfanı kur: {what}", live, not live),
         ("Yayınla ve bağlantını paylaş", live, False),
         (f"{pending} randevu isteği onayını bekliyor" if pending else "Gelen istekleri yanıtla", False, live),
     ]
     return [{"label": label, "status": "done" if done else ("now" if now else "next")} for label, done, now in steps]
 
 
-def listing_plan(phase: str | None, listed: bool, interests: int, links: int, quotes: int) -> list[dict]:
-    """Satan/sunan icin plan: ana yol ilan. Tanidiklara teklif baglantisi isteğe bağlı bir yan yol."""
+def listing_plan(phase: str | None, listed: bool, interests: int, links: int, quotes: int,
+                 paid: dict | None = None, free: bool = False) -> list[dict]:
+    """Satan/sunan icin plan: ana yol ilan. Tanidiklara teklif baglantisi isteğe bağlı bir yan yol.
+    paid: islemin ucretli adimi (actions.paid_step), yayindan once; free: kalemin fiyati acik degil ya da hesabin ucretsiz hakki var (090)."""
     order = ["collect", "confirm", "pick_providers", "awaiting_quotes"]
     at = order.index(phase) if phase in order else 0
     out_ = listed or links > 0
     got = interests + quotes
+    due = bool(paid) and not free
+    short = (paid or {}).get("short") or (paid or {}).get("label")
+    fee = [] if not paid else [(f"{short}: şu an ücretsiz" if free else short if listed else paid["label"],
+                                listed or (free and at >= 2), due and at >= 2 and not out_)]
+    if fee and links > 0 and not listed:
+        fee = []   # yalniz tanidiklara gonderildi: ilan yok, ucret de yok
     steps = [
         ("İsteğini anladım", True, False),
         ("Eksik bilgileri tamamlayalım", at > 0, at == 0),
         ("Özeti onayla", at > 1, at == 1),
-        ("İlanını yayınla (istersen tanıdıklarına da gönder)", out_, at >= 2 and not out_),
+        *fee,
+        ("İlanını yayınla (istersen tanıdıklarına da gönder)", out_, at >= 2 and not out_ and not due),
         (f"{got} ilgi ve teklif geldi, değerlendir" if got else "İlgilenenleri ve teklifleri değerlendir",
          False, out_),
     ]
@@ -150,12 +191,19 @@ def steps_plan(route: str, phase: str | None, answered: set[str], *, linked: boo
 
 
 def plan_steps(phase: str | None, links: int, quotes: int, route: str, *, listed: bool = False,
-               interests: int = 0, answered: set[str] | None = None, linked: bool = False) -> list[dict]:
-    """Vekilin plani. status: done | now | next. Tamamen cekirdek kurali."""
-    if actions.is_plan(route):
+               interests: int = 0, answered: set[str] | None = None, linked: bool = False,
+               free: bool = False, closed: bool = False) -> list[dict]:
+    """Vekilin plani. status: done | now | next. Tamamen cekirdek kurali. free: ucretli adimin fiyati acik degil.
+    closed: teklif toplanmayan meslek (107); isin sonraki adimi bir sayfadan randevu istemektir."""
+    if actions.solo(route):
         return steps_plan(route, phase, answered or set(), linked=linked)
+    if closed:
+        n = ("collect", "confirm").index(phase) if phase in ("collect", "confirm") else 2
+        return [{"label": x, "status": "done" if i <= n else "now" if i == n + 1 else "next"}
+                for i, x in enumerate(("İsteğini anladım", "Eksik bilgileri tamamlayalım", "Özeti onayla",
+                                       "Listeden birini seç, sayfasından randevu iste"))]
     if actions.is_listing(route):
-        return listing_plan(phase, listed, interests, links, quotes)
+        return listing_plan(phase, listed, interests, links, quotes, actions.paid_step(route), free)
     who = actions.counterpart(route)   # islem sozlugunden: "ustalardan", "işletmelerden" ...
     order = ["collect", "confirm", "pick_providers", "awaiting_quotes"]
     at = order.index(phase) if phase in order else 0
@@ -213,18 +261,24 @@ def match_status(state: dict | None, quote: dict | None) -> str:
 
 
 def status_line(phase: str | None, links: int, quotes: int, *, route: str = "", listed: bool = False,
-                interests: int = 0) -> str:
+                interests: int = 0, fee_waiting: bool = False) -> str:
     if quotes:
         return f"{quotes} teklif geldi."
     if actions.is_plan(route):
         return {"collect": "Planı birlikte kuruyoruz.", "confirm": "Plan hazır. Bir bakıp onaylaman yeterli.",
                 "gathering": "Katılımcıların yanıtı bekleniyor; sonucu sen kesinleştirirsin."}.get(
             phase or "", "Plan üzerinde çalışıyorum.")
+    if actions.is_record(route):
+        return {"collect": "Bilgileri birlikte topluyoruz.", "confirm": "Belge hazır. Bir bakıp onaylaman yeterli.",
+                "doc_draft": "Taslak hazır. Eksik bilgileri yazıp belgeyi kesmen yeterli."}.get(
+            phase or "", "Belge üzerinde çalışıyorum.")
     if actions.is_listing(route) and phase in ("pick_providers", "awaiting_quotes"):
         if interests:
             return f"{interests} kişi ilanınla ilgilendi."
         if listed:
             return "İlanın yayında. İlgilenenleri bekliyorum."
+        if fee_waiting:
+            return "Havalen bekleniyor. Onaylanınca ilanın yayına girer."
         return "Hazır. İlanını yayınlaman yeterli."
     if phase in ("pick_providers", "awaiting_quotes"):
         if interests:
@@ -233,6 +287,8 @@ def status_line(phase: str | None, links: int, quotes: int, *, route: str = "", 
             return "Talebin yayında. İlgilenen ya da teklif gelince burada görünür."
     if phase == "awaiting_quotes" and links:
         return f"{links} bağlantı hazırlandı. Teklifleri bekliyorum."
+    if phase == "setup" and fee_waiting:
+        return "Havalen bekleniyor. Onaylanınca sayfan yayına girer."
     return _STATUS.get(phase or "", "Üzerinde çalışıyorum.")
 
 
@@ -259,7 +315,7 @@ def _known(constraints: dict) -> list[dict]:
     out = []
     said = [_norm(constraints.get("first_message") or "")]
     for a in constraints.get("answers", []) or []:
-        if a.get("value") in (None, ""):
+        if a.get("value") in (None, "") or a.get("type") == "photo_upload":   # resimlerin kendisi gorunur (photos.py)
             continue
         said.append(_norm(a.get("label", "")) + " " + _norm(a["value"]))
         out.append({"label": str(a.get("label", ""))[:80], "value": nice_value(a["value"])[:200],
@@ -337,10 +393,15 @@ def _summary_row(r: dict) -> dict:
     cons = r["constraints"] or {}
     route = cons.get("route") or r["kind"]
     links, quotes = int(r["links"]), int(r["quotes"])
+    renew = None
     if r["kind"] == "offer_booking":
         n = int(r.get("booking_requests") or 0)
-        steps = booking_plan(r["phase"], 0)
-        status = status_line(r["phase"], 0, 0) + (f" {n} randevu isteği geldi." if n else "")
+        steps = booking_plan(r["phase"], 0, _page_caps(cons))
+        if renew := page_renew(r.get("page_until")):
+            renew["name"] = (cons.get("booking") or {}).get("business_name")
+        status = PAGE_ENDED if renew and renew["ended"] else status_line(r["phase"], 0, 0) + (
+            f" Süresi {renew['days_left']} gün sonra bitiyor." if renew and renew["days_left"] else " Süresi bugün bitiyor." if renew else "") + (
+            f" {n} randevu isteği geldi." if n else "")
     elif undecided(route):
         steps, status = [], UNDECIDED_STATUS
     elif r["phase"] == "fulfil" and cons.get("match"):
@@ -349,16 +410,22 @@ def _summary_row(r: dict) -> dict:
     else:
         key, listed, ints = _route(route), bool(cons.get("listing_id")), int(r.get("interests") or 0)
         steps = plan_steps(r["phase"], links, quotes, key, listed=listed, interests=ints, answered=_answered(cons),
-                           linked=bool(cons.get("poll")))
-        status = status_line(r["phase"], links, quotes, route=key, listed=listed, interests=ints)
+                           linked=bool(cons.get("poll")), free=bool(r.get("step_free")))
+        status = status_line(r["phase"], links, quotes, route=key, listed=listed, interests=ints,
+                             fee_waiting=bool(r.get("fee_waiting")))
+        if not listed and not links and limits.no_quotes(r):      # teklif toplanmayan meslek (107)
+            steps = plan_steps(r["phase"], links, quotes, key, closed=True)
+            status = CLOSED_STATUS if r["phase"] == "pick_providers" else status
     return {"intent_id": str(r["id"]), "title": job_title(cons, r["goal_summary"]), "phase": r["phase"],
             "status": status, "progress": _progress(steps),
             "links": links, "quotes": quotes, "updated_at": r["updated_at"].isoformat(),
             "role": display(r.get("role_name"), r.get("role_label")), "when": cons.get("when"),
             "role_key": r.get("role_name") or "personal",
+            "sensitive": {"job": not may_send(cons), "role": bool(r.get("role_sensitive")) and not special_data_allowed()},
             "matrix": cons.get("matrix") or {},
+            "page_renew": renew,       # sayfanin suresi doldu ya da dolmak uzere (084)
             "supply": actions.is_listing(_route(route)) if r["kind"] != "offer_booking" else False,
-            "planning": actions.is_plan(_route(route)) if r["kind"] != "offer_booking" else False,
+            "planning": actions.solo(_route(route)) if r["kind"] != "offer_booking" else False,
             "undecided": r["kind"] != "offer_booking" and undecided(route),
             "listed": bool(cons.get("listing_id")),
             "has_card": bool(cons.get("current_card_id")), "archived": bool(r.get("archived")),
@@ -366,7 +433,8 @@ def _summary_row(r: dict) -> dict:
             "match": ({"quote": cons["match"].get("quote"), **(r.get("match_state") or {})}
                       if r["phase"] == "fulfil" and cons.get("match") else None),
             # Isin urettikleri (teklif, baglanti, ilan, ilgilenen): rozet sayisi; ayrinti /v1/jobs/{id}/outputs
-            "outputs": quotes + links + int(r.get("interests") or 0) + (1 if cons.get("listing_id") else 0)}
+            "outputs": quotes + links + int(r.get("interests") or 0) + (1 if cons.get("listing_id") else 0)
+                       + (1 if cons.get("document_id") else 0)}
 
 
 def _answered(cons: dict) -> set[str]:
@@ -376,6 +444,13 @@ def _answered(cons: dict) -> set[str]:
 def _draft_params() -> dict:
     s = get_settings()
     return {"drafts": list(DRAFT_PHASES), "draft_h": s.draft_ttl_hours, "empty_m": s.empty_draft_minutes}
+
+
+def model_rows(jobs: list[dict]) -> list[tuple[int, dict]]:
+    """Modele adi verilebilecek isler (liste sirasi, is). Rizasi ya da aktarim dayanagi olmayan is modele hic gitmez,
+    hassas rolun adi yazilmaz (Anayasa 8.2)."""
+    return [(n, {**j, "role": None if j["sensitive"]["role"] else j["role"]})
+            for n, j in enumerate(jobs, 1) if not j["sensitive"]["job"]]
 
 
 async def list_jobs(conn: AsyncConnection, owner_id: UUID, limit: int = 10, *, archived: bool = False) -> list[dict]:
@@ -390,7 +465,148 @@ async def list_jobs(conn: AsyncConnection, owner_id: UUID, limit: int = 10, *, a
              LIMIT %(lim)s""",
         {"me": owner_id, "closed": list(CLOSED), "archived": archived, "lim": limit, **_draft_params()},
     )
-    return [_summary_row(r) for r in await cur.fetchall()]
+    return [_summary_row(r) for r in await _mark_free(conn, await cur.fetchall())]
+
+
+async def attach(conn: AsyncConnection, owner_id: UUID, child: UUID, parent: UUID) -> bool:
+    """Bir sohbetten baslayan islem (ust is -> alt is). Bag yalniz bilgidir: iki is de kendi basina yasar, birinin
+    kapanmasi ya da silinmesi otekini etkilemez. Yalniz simdi acilan is baglanir (zaten suren bir ise donulduyse o
+    bu sohbetten baslamamistir); ust is kullanicinin kendi isi ve alt isten eski olmali (dongu olmaz)."""
+    cur = await conn.execute(
+        """UPDATE core.intents c SET parent_intent_id = p.id
+             FROM core.intents p
+            WHERE c.id = %s AND c.owner_id = %s AND c.parent_intent_id IS NULL
+              AND c.created_at > now() - interval '3 minutes'
+              AND p.id = %s AND p.owner_id = c.owner_id AND p.id < c.id
+           RETURNING c.id""", (child, owner_id, parent))
+    return await cur.fetchone() is not None
+
+
+async def family(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict:
+    """Bu sohbetten baslayan islemler (children: baslik, durum, asama) ve bu isi baslatan is (parent)."""
+    cur = await conn.execute(
+        f"""SELECT i.id, i.kind, i.phase, i.state, i.goal_summary, i.constraints, i.result, i.updated_at,
+                   {_ARCHIVED} AS archived, {_ROLE}, {_COUNTS}
+              FROM core.intents i
+             WHERE i.owner_id = %(me)s AND i.parent_intent_id = %(id)s
+               AND NOT coalesce((i.constraints ->> 'erased')::boolean, false)
+               AND (i.state <> ALL(%(closed)s) OR i.result ? 'outcome')
+             ORDER BY i.id LIMIT 20""",
+        {"me": owner_id, "id": intent_id, "closed": list(CLOSED), **_draft_params()})
+    kids = []
+    for r in await _mark_free(conn, await cur.fetchall()):
+        row, res = _summary_row(r), r["result"] or {}
+        over = r["state"] in CLOSED
+        kids.append({**{k: row[k] for k in ("intent_id", "title", "phase", "status", "progress", "quotes", "listed",
+                                            "supply", "planning", "undecided", "page_renew")},
+                     **({"closed": True, "status": res.get("label") or "Sonuçlandı", "progress": 100,
+                         "result": {"label": res.get("label") or "Sonuçlandı", "matched": bool(res.get("matched"))}}
+                        if over else {})})
+    cur = await conn.execute(
+        """SELECT p.id, p.goal_summary, p.constraints FROM core.intents i
+             JOIN core.intents p ON p.id = i.parent_intent_id AND p.owner_id = i.owner_id
+            WHERE i.id = %s AND i.owner_id = %s AND NOT coalesce((p.constraints ->> 'erased')::boolean, false)""",
+        (intent_id, owner_id))
+    p = await cur.fetchone()
+    return {"children": kids,
+            "parent": {"intent_id": str(p["id"]), "title": job_title(p["constraints"] or {}, p["goal_summary"])} if p else None}
+
+
+async def _mark_free(conn: AsyncConnection, rows: list[dict]) -> list[dict]:
+    """Ucretli adimi olan islerde kalemin fiyati acik degilse adim planda "şu an ücretsiz" gorunur (072)."""
+    from app import fees
+
+    out, seen = [], {}                      # ayni islem ve tur icin fiyat bir kez okunur
+    for r in rows:
+        c = r["constraints"] or {}
+        k = (c.get("route") or r["kind"], c.get("type"))
+        if actions.paid_step(k[0]) and k not in seen:
+            seen[k] = (await fees.quote(conn, k[0], c))["amount_kurus"] is None
+        out.append({**r, "step_free": seen.get(k, False)})
+    paying = [r["id"] for r in rows if (r["constraints"] or {}).get("on_payment")]      # odeme baslatilmis isler
+    waiting_fee = await fees.waiting_for(conn, paying) if paying else set()
+    for r in out:
+        r["fee_waiting"] = str(r["id"]) in waiting_fee
+    return out
+
+
+async def list_done(conn: AsyncConnection, owner_id: UUID, limit: int = 8, days: int = 60) -> list[dict]:
+    """Son sonuclanan isler (denklemin "= Sonuc" tarafi): baslik ve sonucun sozlukteki adi.
+    Sonuc yalniz core.close_intent ile yazilir (030); sonucsuz kapananlar (eski yol) listede yoktur."""
+    cur = await conn.execute(
+        f"""SELECT i.id, i.goal_summary, i.constraints, i.result, {_DONE_AT} AS done_at
+             FROM core.intents i
+            WHERE i.owner_id = %(me)s AND i.state = ANY(%(closed)s) AND i.result ? 'outcome'
+              AND NOT coalesce((i.constraints ->> 'erased')::boolean, false)   -- kaydi silinen is listede yok
+              AND {_DONE_AT} > now() - make_interval(days => %(days)s)
+            ORDER BY done_at DESC
+            LIMIT %(lim)s""",
+        {"me": owner_id, "closed": list(CLOSED), "days": days, "lim": limit},
+    )
+    out = []
+    for r in await cur.fetchall():
+        res = r["result"] or {}
+        out.append({"intent_id": str(r["id"]), "title": job_title(r["constraints"] or {}, r["goal_summary"]),
+                    "outcome": res.get("outcome"), "label": res.get("label") or "Sonuçlandı",
+                    "matched": bool(res.get("matched")), "at": r["done_at"].isoformat()})
+    return out
+
+
+async def equation(conn: AsyncConnection, r: dict, route: str) -> dict:
+    """Isin denklemi (Rol x Tur x Islem = Sonuc): adlar sozluklerden gelir (islem sozlugu, katalog, sonuc
+    sozlugu); kodda sektor ya da islem adi yoktur. Aktor istemcide bilinir (kim olarak calisildigi)."""
+    from app import catalog
+    from app.agent.outcomes import outcome_types
+
+    cons = r["constraints"] or {}
+    # isletme sayfasinda tur, sayfanin kendi turudur (kurulumdan)
+    t = catalog.get(cons.get("type") or (cons.get("booking") or cons.get("booking_draft") or {}).get("business_type"))
+    known = route != "unknown"
+    try:
+        outs = list(dict.fromkeys(o["label"] for o in await outcome_types(conn, route) if o["label"])) if known else []
+    except Exception:  # noqa: BLE001  sozluk yoksa denklem yine cizilir, yalniz sonuc listesi bos kalir
+        outs = []
+    # Sayfa kurulumu yayinla sonuclanir; is acik kalir (istekler buraya duser) ama sonucu bellidir
+    a, page = actions.get(route), {}
+    if a and a.flow == "page_setup":
+        live = r.get("phase") == PAGE_LIVE
+        done = a.result or PAGE_RESULT
+        outs, page = ([] if live else [done, *outs]), ({"result": done} if live else {})
+    return {"role": display(r.get("role_name"), r.get("role_label")),
+            "type": t.label if t else None,
+            # onerilen islem (061) de adiyla gorunur (sozluk listesinde yok, isin kendisinde var)
+            "action": (actions.labels().get(route) or (a.label if a else None)) if known else None,
+            "outcomes": outs, **page}
+
+
+def _chat_state(cons: dict, work: bool) -> dict:
+    """Islem sohbetten bagimsiz (085). work: sohbet silinince is durur mu; talk_erased: sohbeti silinmis mi."""
+    return {"work": work, "talk_erased": bool(cons.get("talk_erased_at"))}
+
+
+async def closed_detail(conn: AsyncConnection, r: dict) -> dict:
+    """Sonuclanmis is: salt okunur ozet (baslik, sonuc, denklem). Kart, plan ve yazma yoktur. Sonucsuz kapanan
+    (eski yol) ya da kaydi silinen is bulunmaz sayilir."""
+    cons, res = r["constraints"] or {}, r.get("result") or {}
+    if "outcome" not in res or cons.get("erased"):
+        raise FlowError("iş bulunamadı", 404)
+    kind = cons.get("route") or r["kind"]
+    route = "offer_booking" if r["kind"] == "offer_booking" else "unknown" if undecided(kind) else _route(kind)
+    label = res.get("label") or "Sonuçlandı"
+    from app.privacy import has_work  # dongusel ice aktarmayi onler
+
+    eq = await equation(conn, r, route)
+    rv = None
+    if res.get("matched"):
+        from app.agent import reviews
+
+        rv = await reviews.for_job(conn, r["id"], await reviews.reviewed(conn, r["owner_id"]))
+    return {"intent_id": str(r["id"]), "title": job_title(cons, r["goal_summary"]), "closed": True, **({"review": rv} if rv else {}),
+            "phase": r["phase"], "route": route, "role": eq["role"], "role_key": r.get("role_name") or "personal",
+            "updated_at": r["updated_at"].isoformat(), "plan": [], "card": None, "known": [],
+            "result": {"outcome": res.get("outcome"), "label": label, "matched": bool(res.get("matched")),
+                       "at": res.get("at") or r["updated_at"].isoformat()},
+            **_chat_state(cons, await has_work(conn, r["id"])), **await family(conn, r["owner_id"], r["id"]), "equation": {**eq, "result": label}}
 
 
 async def count_archived(conn: AsyncConnection, owner_id: UUID) -> int:
@@ -462,17 +678,23 @@ async def restore_job(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) ->
         raise FlowError("iş bulunamadı", 404)
 
 
-async def job_detail(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict:
+async def job_detail(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, *, closed_ok: bool = False) -> dict:
+    """closed_ok: sonuclanmis is salt okunur ozetiyle doner (is sayfasi); yoksa kapali is bulunmaz sayilir."""
     cur = await conn.execute(
-        f"""SELECT i.id, i.kind, i.phase, i.state, i.goal_summary, i.constraints, i.updated_at,
+        f"""SELECT i.id, i.owner_id, i.kind, i.phase, i.state, i.goal_summary, i.constraints, i.result, i.updated_at,
                    {_ARCHIVED} AS archived, {_ROLE}, {_COUNTS}
               FROM core.intents i
              WHERE i.id = %(id)s AND i.owner_id = %(me)s""",
         {"id": intent_id, "me": owner_id, **_draft_params()},
     )
     r = await cur.fetchone()  # RLS: baskasinin niyeti hic gorunmez
-    if not r or r["state"] in CLOSED:
+    if not r:
         raise FlowError("iş bulunamadı", 404)
+    if r["state"] in CLOSED:
+        if not closed_ok:
+            raise FlowError("iş bulunamadı", 404)
+        return await closed_detail(conn, r)
+    r = (await _mark_free(conn, [r]))[0]
     cons = r["constraints"] or {}
     open_kind = cons.get("route") or r["kind"]
     unsure = r["kind"] != "offer_booking" and undecided(open_kind)
@@ -480,7 +702,9 @@ async def job_detail(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> 
     links, quotes = int(r["links"]), int(r["quotes"])
     steps = [] if unsure else plan_steps(
         r["phase"], links, quotes, route, listed=bool(cons.get("listing_id")),
-        interests=int(r.get("interests") or 0), answered=_answered(cons), linked=bool(cons.get("poll")))
+        interests=int(r.get("interests") or 0), answered=_answered(cons), linked=bool(cons.get("poll")),
+        free=bool(r.get("step_free")),
+        closed=limits.no_quotes(r) is not None and not cons.get("listing_id") and not links)
     if r["phase"] == "fulfil" and cons.get("match"):
         steps = match_plan(r.get("match_state"), cons["match"].get("quote"))
     if r["kind"] == "offer_booking":
@@ -489,7 +713,7 @@ async def job_detail(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> 
         route = KIND
         lid = cons.get("listing_id")
         pending = [b for b in await business_bookings(conn, owner_id, UUID(lid)) if b["status"] == "pending"] if lid else []
-        steps = booking_plan(r["phase"], len(pending))
+        steps = booking_plan(r["phase"], len(pending), _page_caps(cons))
 
     card, stale = None, False
     cid = cons.get("current_card_id")
@@ -504,7 +728,12 @@ async def job_detail(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> 
             card = env.model_dump(mode="json", by_alias=True)
 
     from app.agent.booking import suggests_offer
+    from app.agent.edit import editable
+    from app.privacy import has_work  # dongusel ice aktarmayi onler
 
     known = _known(cons) if r["kind"] != "offer_booking" else []
     return {**_summary_row(r), "route": route, "known": known, "plan": steps, "progress": _progress(steps),
-            "card": card, "card_stale": stale, "suggest_offer_booking": suggests_offer(r)}
+            "card": card, "card_stale": stale, "suggest_offer_booking": suggests_offer(r),
+            "editable": editable(r["kind"], r["phase"], cons),   # onayli bilgiler degistirilebilir (edit.py)
+            **_chat_state(cons, await has_work(conn, intent_id)), **await family(conn, owner_id, intent_id),
+            "equation": await equation(conn, r, route)}

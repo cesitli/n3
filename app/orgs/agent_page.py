@@ -64,6 +64,7 @@ def public_facts(x: dict) -> dict:
                  + (f" (ara {br['from']}–{br['to']})" if isinstance(br, dict) and br.get("from") else ""))
     caps = set(biz.get("capabilities") or [])
     return {"name": x.get("title") or "", "items": items[:60], "hours": hours,
+            "address": (biz.get("contact") or {}).get("address"),
             "where": " / ".join(v for v in (p.get("city"), p.get("district"), p.get("neighborhood")) if v),
             "booking": "booking" in caps and bool(x.get("booking")), "rental": "rental" in caps and bool(x.get("rental")),
             "order": "order" in caps and bool(x.get("order")), "message": "quote" in caps}
@@ -130,7 +131,9 @@ def answer(f: dict, *, topic: str | None, question: str | None, risks: dict, sig
     elif t == "hours" and f["hours"]:
         return {"text": f"Çalışma saatleri: {f['hours']}.", "topic": t, "outcome": "answered", "next": None}
     elif t == "where" and f["where"]:
-        return {"text": f"{f['where']}. Açık adresi işletme randevu ya da mesajdan sonra paylaşır.", "topic": t,
+        text = f"{f['address']}, {f['where']}." if f.get("address") else \
+            f"{f['where']}. Açık adresi işletme randevu ya da mesajdan sonra paylaşır."
+        return {"text": text, "topic": t,
                 "outcome": "answered", "next": None}
     elif t == "booking" and (f["booking"] or f["rental"]):
         what = "Hizmeti, günü ve saati" if f["booking"] else "Günleri"

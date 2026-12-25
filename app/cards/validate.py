@@ -25,9 +25,64 @@ class AnswerInvalid(Exception):
     pass
 
 
+_ID_OK = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
+
+
+def _slug(raw: Any, fallback: str, taken: set[str]) -> str:
+    from app.places.tr import fold
+
+    k = fold(str(raw or "")).replace(" ", "_")[:40] or fallback
+    if not k[0].isalpha():
+        k = ("s_" + k)[:40]
+    base, n = k, 2
+    while k in taken:
+        k = f"{base[:36]}_{n}"
+        n += 1
+    taken.add(k)
+    return k
+
+
+def mend_draft(data: Any) -> Any:
+    """Modelin kartindaki bicim hatalarini anlam degistirmeden duzeltir (kart yedek yola dusmesin diye):
+    kurala uymayan bilesen / secenek id'si ("KDV_%20", "Hizmet bedeli") addan turetilir, prefill buna gore
+    tasinir; serbest metin alani zorunlu yazildiysa istege bagli olur. Icerige (soru, secenek metni) dokunmaz."""
+    if not isinstance(data, dict) or not isinstance(data.get("components"), list):
+        return data
+    data = {**data, "components": [dict(c) if isinstance(c, dict) else c for c in data["components"]]}
+    prefill = dict(data["prefill"]) if isinstance(data.get("prefill"), dict) else None
+    comp_ids: set[str] = {c["id"] for c in data["components"] if isinstance(c, dict) and _ID_OK.match(str(c.get("id")))}
+    for i, c in enumerate(data["components"]):
+        if not isinstance(c, dict):
+            continue
+        cid = c.get("id")
+        if not _ID_OK.match(str(cid)):
+            c["id"] = _slug(cid or c.get("label"), f"soru_{i + 1}", comp_ids)
+            if prefill is not None and isinstance(cid, str) and cid in prefill:
+                prefill[c["id"]] = prefill.pop(cid)
+        if c.get("type") == "text" and c.get("required") is True:
+            c["required"] = False
+        if isinstance(c.get("options"), list):
+            taken = {o["id"] for o in c["options"] if isinstance(o, dict) and _ID_OK.match(str(o.get("id")))}
+            moved: dict[str, str] = {}
+            opts = []
+            for j, o in enumerate(c["options"]):
+                if isinstance(o, dict) and not _ID_OK.match(str(o.get("id"))):
+                    o = {**o, "id": _slug(o.get("id") or o.get("label"), f"secenek_{j + 1}", taken)}
+                    if isinstance(c["options"][j].get("id"), str):
+                        moved[c["options"][j]["id"]] = o["id"]
+                opts.append(o)
+            c["options"] = opts
+            if prefill is not None and moved and c["id"] in prefill:
+                v = prefill[c["id"]]
+                prefill[c["id"]] = [moved.get(x, x) for x in v] if isinstance(v, list) else moved.get(v, v)
+    if prefill is not None:
+        data["prefill"] = prefill
+    return data
+
+
 def parse_model_draft(data: Any) -> ModelCardDraft:
     try:
-        return ModelCardDraft.model_validate(data)
+        return ModelCardDraft.model_validate(mend_draft(data))
     except ValidationError as e:
         # Modele geri verilecek kisa, yapilandirilmis hata ozeti
         msgs = [f"{'.'.join(str(x) for x in err['loc'])}: {err['msg']}" for err in e.errors()[:10]]
@@ -58,55 +113,6 @@ def build_envelope(
     )
 
 
-# Model yokken bile yedek kartin ilk secimi mesajdan kuralla tahmin edilir (yalniz on secim; kullanici degistirir).
-_GUESS = [
-    ("rent", ("kirala", "kiraya", "kiralık", "kiralik")),
-    ("booking", ("randevu", "rezervasyon", "masa ayırt", "yer ayırt")),
-    ("sell", ("satmak", "satıyorum", "satacağım", "satılık", "elden çıkar")),
-    ("buy", ("almak", "alacağım", "satın al", "arıyorum", "hediye")),
-    ("get_service", ("yaptır", "boya", "tamir", "usta", "tesisat", "temizlik", "taşın", "nakliye", "montaj",
-                     "kurulum", "bakım", "arıza", "arızalı", "damlat", "bozuk", "tadilat", "döşe")),
-]
-
-
-def guess_category(text: str) -> str | None:
-    t = (text or "").replace("I", "ı").replace("İ", "i").lower()
-    return next((cid for cid, words in _GUESS if any(w in t for w in words)), None)
-
-
-def fallback_draft(text: str = "", more: list[dict] | None = None) -> ModelCardDraft:
-    """Yedek kart (model yokken): single_select (niyet kategorisi) + istege bagli text (Sozlesmeler 5.3).
-    Mesajdan tahmin edilebiliyorsa kategori on secili gelir. more: islem sozlugunden ek yollar
-    ({"id": yol anahtari, "label"}; or. Plan yapmak), ticari olmayan isler de secilebilsin diye."""
-    guess = guess_category(text)
-    return ModelCardDraft.model_validate(
-        {
-            "title": "Size nasıl yardımcı olalım?",
-            "prefill": {"category": guess} if guess else {},
-            "components": [
-                {
-                    "type": "single_select", "id": "category", "label": "Ne yapmak istiyorsunuz?",
-                    "required": True, "allow_other": True, "decides": True,
-                    "options": [
-                        {"id": "get_service", "label": "Usta / hizmet bulmak"},
-                        {"id": "sell", "label": "Bir şey satmak"},
-                        {"id": "buy", "label": "Bir şey almak"},
-                        {"id": "rent", "label": "Kiralamak"},
-                        {"id": "booking", "label": "Randevu / rezervasyon"},
-                        *(more or [])[:3],
-                    ],
-                },
-                {"type": "text", "id": "detail", "label": "Eklemek istediğiniz (isteğe bağlı)",
-                 "required": False, "max_len": 280},
-            ],
-            "actions": [{"id": "next", "kind": "submit", "label": "Devam"}],
-        }
-    )
-
-
-# ---------------------------------------------------------------------------
-# Cevap dogrulama: sunucuda, gonderilen kartin semasina gore (Sozlesmeler 5.4)
-# ---------------------------------------------------------------------------
 def _num(v: Any, name: str) -> float:
     if isinstance(v, bool) or not isinstance(v, (int, float)):
         raise AnswerInvalid(f"{name}: sayı bekleniyor")
@@ -201,7 +207,9 @@ def validate_answers(card: CardEnvelope, ans: CardAnswer) -> dict[str, dict]:
         elif t == "location":
             if not isinstance(v, dict) or not isinstance(v.get("area_id"), str) or len(v["area_id"]) > 64:
                 raise AnswerInvalid(f"{c.id}: {{area_id, radius}} bekleniyor")
-            if v.get("radius") not in c.radius_options:
+            if not c.radius_options:
+                v.pop("radius", None)   # yaricap sorulmadi
+            elif v.get("radius") not in c.radius_options:
                 raise AnswerInvalid(f"{c.id}: geçersiz yarıçap")
             d = v.get("district")
             if d is not None and (not isinstance(d, str) or len(d) > 80):

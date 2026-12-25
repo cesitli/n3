@@ -12,7 +12,8 @@ import logging
 
 from pydantic import TypeAdapter, ValidationError
 
-from app import modules
+from app import actions, modules, seo
+from app.promos import MONTHS
 from app.screens.blocks import Block, Screen
 
 log = logging.getLogger(__name__)
@@ -52,20 +53,64 @@ def listing_screen(x: dict, *, own: bool = False) -> dict:
     return (_business(x, biz, own) if biz is not None else _single(x, own)).model_dump(exclude_none=True)
 
 
-DEFAULT_STARTERS = ("Evimi boyatmak istiyorum", "Mutfak musluğum damlatıyor", "Klimam soğutmuyor",
-                    "Arabamı satmak istiyorum")
-
-
 def starters(caps: set[str]) -> list[str]:
-    """Ana ekrandaki dokunulacak cumleler: isletmesi olana acik modullerinin eylemleri, digerine ornek isler."""
+    """Ana ekrandaki dokunulacak cumleler: isletmesi olana acik modullerinin eylemleri, digerine islemlerin kaydindaki
+    ornek cumleler (081)."""
     acts = [a for a in modules.actions_for(caps) if a.say] if caps else []
     if not acts:
-        return list(DEFAULT_STARTERS)
+        return actions.examples()
     # once sayfanin durumu, sonra acik yeteneklerin isleri (randevu, siparis), sonra isletme araclari
     keys = set(modules.page_keys())
     rank = {a.name: (0 if a.name.startswith("page.") else 1 if a.name.split(".")[0] in keys else 2) for a in acts}
     own = [a.say for a in sorted(acts, key=lambda a: rank[a.name])]
-    return (own + list(DEFAULT_STARTERS))[:4]
+    return (own + actions.examples())[:4]
+
+
+def tools_of(p: dict) -> list[dict]:
+    """Isletme araclari (panel ozetinden): yalniz verisi olan arac. badge: bekleyen sayisi (az kalan, izin istegi,
+    geciken is, deftere yazilmayi bekleyen, yenilemesi yaklasan); yoksa 0."""
+    tools = {
+        "calendar": ("Randevu takvimi", "/takvim",
+                     f"Bugün {p['calendar']['today']} randevu" if p["calendar"].get("today") else "Bugün randevu yok",
+                     "Gün, hafta ve ay; elle randevu yaz, saat değiştir, takvimine bağla") if p.get("calendar") else None,
+        "workorders": ("İş emirleri", "/is-emirleri", f"{p['workorders']['open']} açık iş",
+                       (f"{p['workorders']['done']} iş teslim bekliyor · " if p["workorders"].get("done") else "")
+                       + "Kalemler, tutar, müşteri onayı; teslim edilen iş deftere") if p.get("workorders") else None,
+        "packages": ("Abonelik ve paket", "/paketler", f"{p['packages']['active']} geçerli paket",
+                     (f"{p['packages']['low']} müşterinin son hakkı · " if p["packages"].get("low") else "")
+                     + "Sat, kullanım düş, yenile; satış deftere") if p.get("packages") else None,
+        "crm": ("Müşteri defteri", "/musteriler", f"{p['crm']['count']} müşteri",
+                "Randevu ve siparişlerden kendiliğinden oluşur; not ve takip ekle") if p.get("crm") else None,
+        "hrm": ("İzin ve çalışma planı", "/izinler", "Bu hafta kim çalışıyor",
+                (f"Bugün {p['hrm']['off_today']} kişi izinli · " if p["hrm"].get("off_today") else "")
+                + "İzin ekle, kapalı gün koy; o günler müşteriye kapanır") if p.get("hrm") else None,
+        "stock": ("Stok ve depolar", "/stok", f"{p['stock']['tracked']} kalemin stoğu tutuluyor",
+                  "Mal geldi, fire, sayım, transfer; depolar ve tedarikçilerin") if p.get("stock") else None,
+        "documents": ("Belgelerim", "/belgeler", f"{p['documents']['count']} belge",
+                      "Kesilen belgeler; yazdır, bağlantıyla paylaş, iptal et") if p.get("documents") else None,
+        "promos": ("Kampanyalar", "/kampanyalar",
+                   f"{p['promos']['live']} kampanya yayında" if (p.get("promos") or {}).get("live") else "Yayında kampanya yok",
+                   "Sayfandaki fiyatlara süreli indirim; kaç sipariş getirdiğini gör") if p.get("promos") else None,
+        "sponsor": ("Öne çıkar", "/one-cikar",
+                    f"{p['sponsor']['live']} sponsorlu yer yayında" if (p.get("sponsor") or {}).get("live")
+                    else "Sponsorlu yer yok",
+                    "Kaydın, işine uyan kişilere “Sponsorlu” etiketiyle görünür; gün başına kredi") if p.get("sponsor") else None,
+        "cashbook": ("Gelir-gider defteri", "/gelir-gider",
+                     f"{p['cashbook']['month_label']}: net {p['cashbook']['net']}",
+                     f"Gelir {p['cashbook']['income']} · gider {p['cashbook']['expense']}") if p.get("cashbook") else None,
+    }
+    badge = {
+        "calendar": (p.get("calendar") or {}).get("pending", 0),
+        "workorders": (p.get("workorders") or {}).get("overdue", 0) + (p.get("workorders") or {}).get("due_today", 0),
+        "packages": (p.get("packages") or {}).get("renew_soon", 0),
+        "hrm": (p.get("hrm") or {}).get("pending", 0),
+        "stock": len((p.get("stock") or {}).get("low_items") or []) if (p.get("stock") or {}).get("low") else 0,
+        "cashbook": (p.get("cashbook") or {}).get("pending", 0),
+        "promos": (p.get("promos") or {}).get("ending", 0),
+        "sponsor": (p.get("sponsor") or {}).get("ending", 0),
+    }
+    return [{"id": k, "title": t, "href": h, "label": lb, "sub": sb, "badge": int(badge.get(k) or 0)}
+            for k, v in tools.items() if v for (t, h, lb, sb) in (v,)]
 
 
 def panel_screen(p: dict) -> dict:
@@ -77,6 +122,18 @@ def panel_screen(p: dict) -> dict:
         alerts.append({"type": "alert", "id": "a_booking", "emphasis": "primary",
                        "text": f"{p['booking_requests']} randevu / kiralama isteği onayını bekliyor.",
                        "ask": "Bekleyen randevularım", "label": "Göster"})
+    if rp := p.get("results_pending"):
+        alerts.append({"type": "results_pending", "id": "results_pending", "title": "Gerçekleşti mi?",
+                       "emphasis": "primary", "data": rp})
+    for i, pg in enumerate(p.get("page_renew") or []):
+        alerts.append({"type": "alert", "id": f"a_page_{i}", "emphasis": "primary",
+                       "text": f"“{(pg.get('name') or pg['title'])[:60]}” sayfanın " + ("süresi doldu: iletişim bilgilerin ve formların kapalı." if pg["ended"]
+                               else f"süresi {pg['days_left']} gün sonra bitiyor." if pg["days_left"] else "süresi bugün bitiyor."),
+                       "href": f"/is/{pg['intent_id']}", "label": "Yenile"})
+    for i, pg in enumerate(p.get("search_off") or []):
+        alerts.append({"type": "alert", "id": f"a_search_{i}",
+                       "text": f"“{(pg.get('name') or 'Sayfan')[:60]}” Google'da görünmüyor. Müşteriler seni aramada bulsun mu?",
+                       "href": f"/is/{pg['intent_id']}", "label": "Aç"})
     if p.get("order_requests"):
         alerts.append({"type": "alert", "id": "a_order", "emphasis": "primary",
                        "text": f"{p['order_requests']} sipariş isteği onayını bekliyor.",
@@ -110,34 +167,17 @@ def panel_screen(p: dict) -> dict:
                        "text": f"{cb['pending']} iş gelir-gider defterine yazılmayı bekliyor.", "href": "/gelir-gider",
                        "label": "Defter"})
     if ad := p.get("admin"):
-        n, q = ad.get("reports_open") or 0, ad.get("requests_pending") or 0
-        alerts.append({"type": "alert", "id": "a_admin", "emphasis": "primary" if n or q else None,
+        n, q, w = ad.get("reports_open") or 0, ad.get("requests_pending") or 0, ad.get("settings_waiting") or 0
+        alerts.append({"type": "alert", "id": "a_admin", "emphasis": "primary" if n or q or w else None,
                        "text": "Yönetim: " + (", ".join(x for x in (f"{n} açık şikayet" if n else "",
-                                                                     f"{q} onay bekleyen toplu iş" if q else "") if x)
+                                                                     f"{q} onay bekleyen toplu iş" if q else "",
+                                                                     f"{w} fiyat önerisi onayını bekliyor" if w else "") if x)
                                               or "bekleyen iş yok") + ".",
-                       "href": "/yonetim", "label": "Yönetim"})
+                       "href": "/yonetim/ayarlar" if w and not (n or q) else "/yonetim", "label": "Yönetim"})
     roles = [dict(r) for r in p.get("roles") or []]
     # Isletme araclari (izin ve calisma plani, musteri defteri, stok ...) yalniz isletme rolunun akordeonunda
     # durur: sayfasi olan rol (etkinse o, degilse ilki). Sayfali rol yoksa Rollerim sekmesinde ayri bloklardir.
-    tools = {
-        "workorders": ("İş emirleri", "/is-emirleri", f"{p['workorders']['open']} açık iş",
-                       (f"{p['workorders']['done']} iş teslim bekliyor · " if p["workorders"].get("done") else "")
-                       + "Kalemler, tutar, müşteri onayı; teslim edilen iş deftere") if p.get("workorders") else None,
-        "packages": ("Abonelik ve paket", "/paketler", f"{p['packages']['active']} geçerli paket",
-                     (f"{p['packages']['low']} müşterinin son hakkı · " if p["packages"].get("low") else "")
-                     + "Sat, kullanım düş, yenile; satış deftere") if p.get("packages") else None,
-        "crm": ("Müşteri defteri", "/musteriler", f"{p['crm']['count']} müşteri",
-                "Randevu ve siparişlerden kendiliğinden oluşur; not ve takip ekle") if p.get("crm") else None,
-        "hrm": ("İzin ve çalışma planı", "/izinler", "Bu hafta kim çalışıyor",
-                (f"Bugün {p['hrm']['off_today']} kişi izinli · " if p["hrm"].get("off_today") else "")
-                + "İzin ekle, kapalı gün koy; o günler müşteriye kapanır") if p.get("hrm") else None,
-        "stock": ("Stok ve tedarik", "/stok", f"{p['stock']['tracked']} kalemin stoğu tutuluyor",
-                  "Mal geldi, fire, sayım; az kalanlar ve tedarikçilerin") if p.get("stock") else None,
-        "cashbook": ("Gelir-gider defteri", "/gelir-gider",
-                     f"{p['cashbook']['month_label']}: net {p['cashbook']['net']}",
-                     f"Gelir {p['cashbook']['income']} · gider {p['cashbook']['expense']}") if p.get("cashbook") else None,
-    }
-    tools = {k: v for k, v in tools.items() if v}
+    tools = {t["id"]: (t["title"], t["href"], t["label"], t["sub"]) for t in tools_of(p)}
     biz = next((r for r in roles if r.get("page") and r.get("active")), None) or \
         next((r for r in roles if r.get("page")), None)
     business = any(r.get("active") and r.get("page") for r in roles)
@@ -152,6 +192,9 @@ def panel_screen(p: dict) -> dict:
             else p.get("level")},
            # Kurum adina calisirken: kim adina calistigin ve kendi hesabina donus her zaman ustte (039)
            *([{"type": "acting", "id": "acting", "data": acting}] if acting else []), *alerts]
+    if p.get("unavailable"):   # bir bolum okunamadi (agent/panel.py `_part`): panel yine gelir, eksik oldugu soylenir
+        raw.append({"type": "notice", "id": "unavailable", "emphasis": "quiet",
+                    "text": "Panelin bazı bölümleri şu an gösterilemiyor. Biraz sonra sayfayı yenileyip tekrar bak."})
     if p.get("guest_save"):   # misafir: kisa hatirlatma sekmelerin ustunde; kaydetme Bilgilerim & Guvenlik'te
         raw.append({"type": "alert", "id": "a_guest", "emphasis": "primary",
                     "text": f"Misafirsin: işlerin yalnız bu tarayıcıda duruyor ve {p['guest_save'].get('days', 30)} gün "
@@ -166,6 +209,7 @@ def panel_screen(p: dict) -> dict:
         *loose,
         *([{"type": "my_bookings", "id": "my_bookings", "title": "Randevularım", "data": p["bookings"]}]
           if p.get("bookings") else []),
+        *([{"type": "my_waits", "id": "my_waits", "title": "Beklediğin günler", "data": p["waits"]}] if p.get("waits") else []),   # bekleme listesi (105)
         *([{"type": "my_orders", "id": "my_orders", "title": "Siparişlerim", "data": p["orders"]}]
           if p.get("orders") else []),
         *([{"type": "links", "id": "interests", "title": "Kayıtlarına ilgi", "items": [
@@ -180,6 +224,11 @@ def panel_screen(p: dict) -> dict:
         *([{"type": "profile", "id": "profile", "title": "Bilgilerim",
             "emphasis": "primary" if not p["profile"].get("name") else "normal", "data": p["profile"]}]
           if p.get("profile") is not None else []),
+        *([{"type": "links", "id": "credit", "title": "Hizmet kredisi", "items": [
+            {"href": "/kredim", "label": f"Bakiye {p['credit']['available']}" if p["credit"].get("available") else "Kredi yükle",
+             "sub": (f"{p['credit']['held']} ayrıldı · " if p["credit"].get("held") else "")
+             + "İlan, sponsorlu yer ve tanıtım için; yükle, hareketler, fatura, iade"}]}]
+          if p.get("credit") else []),
         *([{"type": "account", "id": "account", "title": "Giriş ve güvenlik",
             "emphasis": "primary" if not p["account"].get("has_password") else "normal", "data": p["account"]}]
           if p.get("account") else []),
@@ -215,37 +264,66 @@ def _business(x: dict, biz: dict, own: bool) -> Screen:
     dl = biz.get("dealers") or {}
     seal = ("Doğrulanmış kurum" if any(b["official"] for b in bd)
             else "Doğrulanmış işletme" if any(b["reviewed"] for b in bd) else None)
+    priced = any(y.get("price_try") is not None for o in biz.get("offerings") or [] for y in (o, *(o.get("variants") or [])))
+    note = " ".join(s for s in ("Fiyatları sayfanın sahibi kendisi yazdı." if priced else None,
+                                None if x.get("ended") else "İstekleri o yanıtlar." if priced else "İstekleri sayfanın sahibi yanıtlar.") if s)
+    mods = [m for c in biz.get("capabilities", []) if (m := modules.get(c)) and m.public]
+    mods = [m for m in mods if not m.last] + [m for m in mods if m.last]   # mesaj her zaman sona yakin
+    acts, calls, serves = [], [], []
+    for m in mods:
+        if not (made := m.public(x)):
+            continue
+        acts += made
+        if m.call:
+            calls.append({"label": m.call, "to": made[0]["type"]})
+            serves.append((m.serves(x) if m.serves else set(), {"label": m.item_call or m.call, "to": made[0]["type"]}))
+    for b in acts:   # ilk yapilabilecek one cikar; mesaj tek basinaysa o
+        b["emphasis"] = "primary"
+        break
+    if (tel := (biz.get("contact") or {}).get("phone")):
+        calls.append({"label": "Ara", "tel": tel})
+    # Her kalemin yaninda onu isteyebilecegi ilk islem: randevu, siparis, kiralama; hicbiri yoksa mesaj
+    lic, no_price = biz.get("license"), "price" in (biz.get("closed") or [])      # meslek kisiti (107)
+    offers = [{**o, **({"photo_src": pic["src"], "photo_alt": pic["alt"]} if (pic := seo.offer_picture(x["title"], biz, o)) else {}),
+               **({"no_price": True} if no_price else {}), **({"call": c} if (c := next((c for names, c in serves if o.get("name") in names), None)) else {})}
+              for o in biz.get("offerings") or []]
     head = [
+        # Sahibi musterinin gordugunu gorur; yonetime tek dokunusla doner
+        *([{"type": "links", "id": "own", "items": [{"href": "/is/" + x["own_intent_id"], "label": "Sayfanı yönet",
+                                                     "sub": "Bu senin sayfan; müşterilerin böyle görüyor."}]}]
+          if own and x.get("own_intent_id") else []),
         {"type": "header", "id": "head", "text": x["title"],
          "subtitle": " · ".join(v for v in (biz.get("type_label"), f"{br['name']} şubesi" if br else None, where)
                                 if v) or None,
-         **({"meta": "✓ " + seal} if seal else {})},
+         **({"meta": "✓ " + seal} if seal else {}), **(biz.get("images") or {}),
+         **{f"{k}_{f}": pic[f] for k, pic in seo.pictures(x["title"], biz).items() for f in ("src", "alt")}},
         *([{"type": "rating", "id": "rating", "avg": rv["avg"], "count": rv["count"]}] if rv.get("count") else []),
         *([{"type": "text", "id": "intro", "text": biz["intro"]}] if biz.get("intro") else []),
-        *([{"type": "offerings", "id": "offerings", "items": biz["offerings"]}] if biz.get("offerings") else []),
+        # Kampanya (063): isletmenin kendi indirimi; fiyatlar zaten kampanyali yazilir, liste fiyati yaninda
+        *([{"type": "notice", "id": "promo", "emphasis": "primary",
+            "text": "Kampanya · " + " | ".join(f"{p['title']}: {p['text']}, {p['until']} tarihine kadar"
+                                               for p in x["promos"][:3])}] if x.get("promos") else []),
+        *([{"type": "calls", "id": "calls", "items": calls}] if calls else []),
+        *([{"type": "offerings", "id": "offerings", "items": offers}] if offers else []),
         {"type": "facts", "id": "facts", "rows": [r for r in (
             {"k": "Çalışma günleri", "v": biz.get("days_text")}, {"k": "Saatler", "v": _hours(biz)},
             {"k": "Konum", "v": _place(p)},
+            {"k": lic["label"] if lic else "", "v": lic["no"] if lic else None},
             {"k": "Doğrulama", "v": ", ".join(b["label"] + (f" ({b['shown']})" if b.get("shown") else "") for b in bd)},
             {"k": "Yetkili bayisi", "v": ", ".join(dl.get("brands") or [])})
             if r["v"]]},
-        {"type": "notice", "id": "price_note", "emphasis": "quiet",
-         "text": "Fiyatları sayfanın sahibi kendisi yazdı. İstekleri o yanıtlar."},
+        *([{"type": "notice", "id": "price_note", "emphasis": "quiet", "text": note}] if note else []),
     ]
-    mods = [m for c in biz.get("capabilities", []) if (m := modules.get(c)) and m.public]
-    mods = [m for m in mods if not m.last] + [m for m in mods if m.last]   # mesaj her zaman sona yakin
-    acts: list[dict] = []
-    if not own:
-        for m in mods:
-            acts += m.public(x)
-        for b in acts:   # ilk yapilabilecek one cikar; mesaj tek basinaysa o
-            b["emphasis"] = "primary"
-            break
     ask = []
-    if not own and (ag := biz.get("agent")):
+    if ag := biz.get("agent"):
         ask.append({"type": "ask", "id": "ask", "title": "Sorunuz mu var?", "agent": ag["name"],
                     "topics": ag.get("topics") or [],
                     "help": "Yapay zekâ vekili. Yalnız bu sayfada yazılı bilgiyle cevap verir; söz vermez, pazarlık yapmaz."})
+    # Musteri isletmeye ulassin: iletisim, yapilabileceklerin ustunde; sure bitince yerinde nedeni yazar
+    reach = [{"type": "contact", "id": "contact", **biz["contact"]}] if biz.get("contact") else []
+    if x.get("ended"):
+        reach = [{"type": "notice", "id": "ended", "emphasis": "primary",
+                  "text": "Bu sayfanın yayın süresi doldu. İletişim bilgileri ve istek formları şu an kapalı."}]
     tail = []
     if rv.get("count"):
         tail.append({"type": "reviews", "id": "reviews", "title": "Yorumlar", "data": rv})
@@ -260,23 +338,43 @@ def _business(x: dict, biz: dict, own: bool) -> Screen:
              "sub": " · ".join(v for v in (o["title"], o.get("where")) if v)} for o in br["others"]]})
     if biz.get("listings"):
         tail.append({"type": "links", "id": "listings", "title": "İlanları", "items": [
-            {"href": "/is/" + li["listing_id"], "label": li["title"],
-             "sub": "Sunuyor" if li.get("side") == "supply" else "Arıyor"} for li in biz["listings"]]})
+            {"href": "/is/" + li["listing_id"], "label": li["title"]} for li in biz["listings"]]})
     tail.append({"type": "action", "id": "home", "label": "Ben de bir şey halletmek istiyorum", "href": "/"})
-    return Screen(screen="listing.business", head=_valid(head), blocks=_valid(ask + acts + tail))
+    return Screen(screen="listing.business", head=_valid(head), blocks=_valid(reach + ask + acts + tail))
 
 
 def _single(x: dict, own: bool) -> Screen:
     until = (x.get("until") or "")[:10]
+    mine = "İlanını" if x.get("side") == "supply" else "Talebini"
+    pics = x.get("photos") or []
+    pr = x.get("product")
+    rows = (pr.get("facts") if pr else x.get("fields")) or []
+    until_t = ""
+    if until:
+        until_t = f"{int(until[8:])} {MONTHS[int(until[5:7]) - 1]} tarihine kadar yayında"
+    who = [x.get("role_label"), f"{x['age_days']} gün önce" if x.get("age_days") else "bugün"]
     head = [
-        {"type": "header", "id": "head", "text": x["title"],
-         "subtitle": ("İlan" if x.get("side") == "supply" else "Talep") + (f" · {until} tarihine kadar yayında" if until else ""),
-         "meta": " · ".join(v for v in (x.get("role_label"),
-                                        f"{x['age_days']} gün önce" if x.get("age_days") else "bugün") if v)},
+        # Sahibi de ilanini herkesin gordugu gibi gorur; isine tek dokunusla doner
+        *([{"type": "links", "id": "own", "items": [{"href": "/is/" + x["own_intent_id"], "label": f"{mine} yönet",
+                                                     "sub": "Bu senin kaydın; başkaları böyle görüyor."}]}]
+          if own and x.get("own_intent_id") else []),
+        # Sahibinin resmi varsa cizilen sahnenin yerini alir: gercek urun, turun genel ciziminden cok sey anlatir
+        *([{"type": "photos", "id": "photos", "items": pics, "alt": x["title"]}] if pics else []),
+        # Urun ilani (13.16): tabela yerine ad, fiyat ve secenekler
+        {"type": "product", "id": "product", "text": x["title"], "tag": pr["tag"], "price": (pr.get("price") or {}).get("value"),
+         "amount": bool((pr.get("price") or {}).get("amount")), "options": pr.get("options") or [], "pick": not own, "button": None if own else "Satıcıya yaz",
+         "meta": " · ".join(v for v in ("/".join(p for p in ((x.get("area") or {}).get("district"), (x.get("area") or {}).get("city")) if p),
+                                        *who, until_t) if v)}
+        if pr else
+        {"type": "header", "id": "head", "text": x["title"], "sign": True, "scene": None if pics else x.get("scene"),
+         "subtitle": " · ".join(v for v in ("İlan" if x.get("side") == "supply" else "Talep", until_t) if v),
+         "meta": " · ".join(v for v in who if v)},
+        *([{"type": "text", "id": "text", "text": x["text"]}] if x.get("text") else []),   # sahibinin onayladigi metin
         {"type": "facts", "id": "fields", "rows": [{"k": f.get("label", ""), "v": str(f.get("value", ""))}
-                                                     for f in x.get("fields") or [] if f.get("label")]}
-        if x.get("fields") else {"type": "notice", "id": "fields", "text": "Ayrıntı paylaşılmamış."},
+                                                     for f in rows if f.get("label")]}
+        if rows else None if pr else {"type": "notice", "id": "fields", "text": "Ayrıntı paylaşılmamış."},
     ]
+    head = [b for b in head if b]
     acts = [] if own else [{"type": "message", "id": "message", "title": "İlgileniyor musun?", "emphasis": "primary",
                             "help": "Numaranı ve kısa notunu yalnız kayıt sahibine bırakırsın. Sahibi isterse WhatsApp'tan sana döner.",
                             "button": "İlgileniyorum"}]

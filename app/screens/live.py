@@ -37,10 +37,11 @@ from app.cards.core_cards import recommend_quote
 from app.cards.schema import _check_text
 from app.llm.client import BudgetExceeded, call_json, get_provider
 from app.llm.redact import redact
+from app.places.tr import fold
 from app.tools.dilim1 import intent_urgent
 
 log = logging.getLogger(__name__)
-PROMPT_VERSION = "live-2"
+PROMPT_VERSION = "live-3"
 MAX_INLINE = 3
 MAX_STAGE = 6
 
@@ -173,6 +174,7 @@ class Button(_X):
     label: S
     say: M | None = None      # vekile soylenecek cumle (sohbetle ayni yol)
     href: Href | None = None  # site ici sayfa
+    do: Literal["edit"] | None = None   # ekranda acilan form: isin bilgilerini duzenleme (edit.py)
     primary: bool = False
 
 
@@ -220,11 +222,13 @@ checklist {title?, items[{text, done}]}
 board {title?, columns[{title, items[]}]}
 listing {title?}                            - kullanicinin kendi kaydinin onizlemesi (yayindaysa ya da yayinlanabilirse)
 note {text, tone: info|warn|ok}
-actions {buttons[{label, say? | href?, primary?}]} - say: vekile soylenecek cumle; href: yalniz baglamdaki site ici adres
+actions {buttons[{label, say? | href? | do?, primary?}]} - say: vekile soylenecek cumle; href: yalniz baglamdaki site ici
+  adres; do: yalniz "edit", kullanicinin verdigi bilgileri degistirdigi formu acar (yalniz is.duzenlenebilir = true ise)
 
 Kurallar:
 - Fiyat, ucret, tutar UYDURMA. Tutar yalniz baglamdaki tekliflerde gecer; yoksa "teklif bekleniyor" yaz.
 - Kisi, isletme, teklif UYDURMA; yalniz baglamdaki ref'leri kullan. Bos liste icin blok koyma.
+- Dugmenin metni ile yaptigi ayni olsun: kendi_kaydi.url yalniz kaydi GOSTERIR ("Kaydı aç"); duzenleme icin do = "edit".
 - Bir dugme hicbir seyi kendi yapmaz; baglayici adim (teklif kabul, yayinlama, numara paylasma) vekil
   tarafinda ayrica onaylanir. Dugme metni bunu vaat etmesin ("Kabul edildi" degil, "Bunu kabul etmek istiyorum").
 - Ayni ekrani tekrar etme: is ilerledikce ekran degissin (yeni teklif geldiyse karsilastirma, bekliyorsa akis).
@@ -260,7 +264,7 @@ async def job_context(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) ->
     try:
         # Planlama isinde eslesme, gorunurluk ve ilan onizlemesi yok ("... aranıyor" gibi ticari kayit kurulmaz)
         # Turu henuz belli olmayan iste de yok: niyet secilmeden ticari/usta varsayimi uretilmez
-        mv = {} if actions.is_plan(d.get("route")) or d.get("undecided") else await match_view(conn, owner_id, intent_id)
+        mv = {} if actions.solo(d.get("route")) or d.get("undecided") else await match_view(conn, owner_id, intent_id)
     except FlowError:
         mv = {}
     refs: dict[str, dict] = {}
@@ -289,7 +293,7 @@ async def job_context(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) ->
     vis = mv.get("visibility") or {}
     sensitive = bool(vis.get("blocked")) and "özel nitelikli" in (vis.get("blocked") or "")
     listing = None
-    if vis.get("preview"):
+    if vis.get("preview") and not vis.get("closed") and (vis.get("on") or d.get("phase") != "fulfil"):   # karsi taraf secildi: gorunurluk konusu kapandi
         p = vis["preview"]
         listing = {"title": p.get("title"), "side": p.get("side"), "role": p.get("role_label"),
                    "fields": [{"label": f["label"], "value": f["value"]} for f in p.get("fields") or []][:8],
@@ -302,7 +306,7 @@ async def job_context(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) ->
                "yol": d.get("route"), "ilerleme": d.get("progress"),
                "plan": [{"adim": p["label"], "durum": p["status"]} for p in d.get("plan") or []],
                "bilinenler": [{"k": k["label"], "v": _clip(k["value"])} for k in d.get("known") or []],
-               "bekleyen_soru": bool(d.get("card"))},
+               "bekleyen_soru": bool(d.get("card")), "duzenlenebilir": bool(d.get("editable"))},
         "sohbet": chat,
         "kayitlar": refs,
         # Vekilin onerisi cekirdegin acik kuralidir (Sozlesmeler compare_quotes); model secmez, yalniz soyleyebilir.
@@ -323,7 +327,7 @@ async def _recommended(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, r
 
 def fingerprint(ctx: dict) -> str:
     """Durumun parmak izi: ayni durumda ekran yeniden kurulmaz."""
-    keep = {"is": ctx["is"], "son": ctx["sohbet"][-4:], "kayitlar": {k: {kk: vv for kk, vv in v.items() if kk != "at"}
+    keep = {"v": PROMPT_VERSION, "is": ctx["is"], "son": ctx["sohbet"][-4:], "kayitlar": {k: {kk: vv for kk, vv in v.items() if kk != "at"}
                                                                     for k, v in ctx["kayitlar"].items()},
             "kendi": ctx["kendi_kaydi"], "onerim": ctx.get("onerim")}
     return hashlib.sha256(json.dumps(keep, ensure_ascii=False, sort_keys=True, default=str).encode()).hexdigest()[:20]
@@ -356,11 +360,29 @@ def _walk(v: Any, allowed: set[str]) -> Any:
     return v
 
 
+_EDIT = re.compile(r"\bduzenle(?!n)")   # "Talebi düzenle", "Bilgileri düzenlemek istiyorum"; "düzenleniyor" degil
+
+
 def _hrefs(ctx: dict) -> set[str]:
     out = {r["href"] for r in ctx["kayitlar"].values() if r.get("href")}
     if (k := ctx.get("kendi_kaydi")) and k.get("url"):
         out.add(k["url"])
     return out | {"/", "/panelim"}
+
+
+def _button(x: dict, ctx: dict) -> dict | None:
+    """Dugmenin yaptigi, yazdigiyla ayni olmali: "düzenle" yazan dugme duzenleme formunu acar, kullanicinin kendi
+    kaydina giden dugme kaydi acar. Hedefi olmayan dugme duser."""
+    edit = bool(ctx["is"].get("duzenlenebilir"))
+    if x.get("do") or _EDIT.search(fold(x["label"])):
+        if edit:
+            return {"label": x["label"], "do": "edit", "primary": x.get("primary", False)}
+        x = {k: v for k, v in x.items() if k != "do"}
+    if x.get("href") not in _hrefs(ctx):
+        x = {k: v for k, v in x.items() if k != "href"}
+    elif x["href"] == (ctx.get("kendi_kaydi") or {}).get("url"):
+        x = {**x, "label": "Kaydı aç"}
+    return x if x.get("say") or x.get("href") else None
 
 
 def _resolve(b: dict, ctx: dict) -> dict | None:
@@ -388,11 +410,7 @@ def _resolve(b: dict, ctx: dict) -> dict | None:
             return None
         b["data"] = {x: k.get(x) for x in ("title", "side", "role", "fields", "on", "url", "blocked")}
     elif b["type"] == "actions":
-        ok = _hrefs(ctx)
-        btns = [x for x in b["buttons"] if (x.get("say") or (x.get("href") in ok))]
-        for x in btns:
-            if x.get("href") not in ok:
-                x.pop("href", None)
+        btns = [x for raw in b["buttons"] if (x := _button(raw, ctx))]
         if not btns:
             return None
         b["buttons"] = btns
@@ -479,7 +497,7 @@ def rules_screen(ctx: dict) -> dict:
         blocks.append({"type": "steps", "title": "Plan", "items": steps})
     if job["bilinenler"]:
         inline.append({"type": "facts", "title": "Bildiklerim", "rows": job["bilinenler"][:6]})
-    if qs:
+    if qs and job.get("asama") != "fulfil":   # secim yapildiysa yeniden secmeye cagirmaz
         inline.append({"type": "actions", "buttons": [
             {"label": "En uygun teklifi birlikte seçelim", "say": "Teklifleri karşılaştır, hangisini seçmeliyim?",
              "primary": True}]})

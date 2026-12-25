@@ -116,7 +116,9 @@
     },
 
     actions(b, ctx) {
-      return box(b, [el("div", { class: "lv-acts" }, b.buttons.map((x) => x.href
+      return box(b, [el("div", { class: "lv-acts" }, b.buttons.map((x) => x.do === "edit"
+        ? el("button", { type: "button", class: "lv-btn" + (x.primary ? " pri" : ""), text: x.label, onclick: () => ctx.edit && ctx.edit() })
+        : x.href
         ? el("a", { class: "lv-btn" + (x.primary ? " pri" : ""), href: x.href, text: x.label })
         : el("button", { type: "button", class: "lv-btn" + (x.primary ? " pri" : ""), text: x.label, onclick: () => ctx.say(x.say) })))], "wide");
     },

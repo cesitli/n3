@@ -1,0 +1,90 @@
+# Onaylı ekranlar ve özellikler
+
+Buradaki her satır, proje sahibinin onayladığı ve çalışır durumda kalması gereken bir şeydir. Her satırın en az bir otomatik
+denemesi vardır (`@onayli("kimlik")`); denemeler her PR'da telefon ve bilgisayar boyutunda, gerçek tarayıcıda çalışır.
+
+**Eklemek serbesttir.** Yeni alan, tür, işlem, soru, düğme ya da daha zengin metin hiçbir satırı bozmaz. Denemeler "şu var ve
+çalışıyor" diye bakar; birebir metin, tam sayı, piksel ya da ekran görüntüsü karşılaştırmaz. Tür ve işlem adı da yazmaz, sözlükten seçer.
+
+**Bir satırı kaldırmak ya da değiştirmek** yalnız proje sahibinin onayıyla olur: aynı PR'da bu dosya ve denemesi güncellenir,
+PR açıklamasındaki "Kaldırılan" satırında kimliği yazılır (`scripts/pr_denetimi.py` denetler). Proje sahibi yeni bir ekranı ya da
+davranışı onaylayınca aynı PR'da buraya bir satır ve denemesi eklenir.
+
+## Ana ekran
+
+- `ana-denklem`: Boş ekranda denklemin bütün satırları açık durur: Kim, Rol, Ne, İşlem, Sonuç. Kim satırında yapay zekâ vekili dahil bütün aktörler vardır. (PR 170, 172)
+- `ana-dokunarak`: Tür ve işlem yazmadan, dokunarak seçilir; cümle kutuya gelir, "Bu işi başlat" işi başlatır. (PR 172)
+- `ana-rol`: Rol satırında kullanıcının rolü, yaygın roller ve meslekler seçilebilir. (PR 174)
+- `ana-ipucu`: Yazarken işlem ve tür kendiliğinden önerilir, dokununca seçim olur. (PR 170)
+- `ana-tanitim-yok`: Ana ekranda "nasıl çalışır" gibi klasik tanıtım metni yoktur. (PR 170)
+- `ana-butun-turler`: "Bütün türler, işlemler ve iller" bölümü görünür; tür sayfalarına ve 81 ile bağlanır. (PR 173, 174)
+
+- `ana-oneri`: Süren işe uyan yayındaki sayfa ve ilanlar yazma kutusunun altında önerilir, kampanyası olan işaretlidir. (PR 127)
+- `ana-oneri-is`: Ana ekranda süren her işin kendi önerileri vardır: iş başına en çok 6 kayıt, en çok 3'ü sponsorlu ve etiketli; görmek için yana kaydırmak gerekmez. (PR 190)
+- `ana-rol-icerik`: Soldan rol seçilince ana ekrandaki öneriler, hızlı işler ve denklemdeki rol o rolünkidir; "Tümü"nde bütün rollerinki bir aradadır. (PR 196)
+- `ana-gezinme`: "faturalarım", "işlerim" gibi kısa istekler iş açmaz, ilgili ekrana götürür. (PR 79, 118)
+- `ana-arama`: "Sadece mavi renkli bmw 500000 e kadar" gibi bir cümle iş açmaz; uyan yayındaki kayıtlar sohbette sıralanır (tutar verildiyse ucuzdan pahalıya), yakın olanlar neyi tutmadığıyla ayrı durur. Her türde aynı çalışır. (PR 205)
+- `ana-arama-daralt`: Ölçüte dokununca o ölçüt çıkar, "450 bine kadar" gibi kısa bir ek aynı listeyi değiştirir; kayıt pencerede incelenir, iş yalnız "Bu aramayla iş başlat" denince başlar. (PR 205)
+- `rol-degisince-orta`: Bir iş ya da ilan açıkken soldan başka rol seçilince ortada o rolün ana ekranı açılır; geri tuşu kayda döner. "Tümü" kaydı kapatmaz. (PR 195)
+
+- `aydinlatma-pencere`: Aydınlatma metni sayfanın içinde yer kaplamaz, pencerede kısa bir özet ve tam metnin bağlantısı olarak açılır; özet sığmazsa kendi içinde kayar, bağlantı, onay kutusu ve düğme hep görünür. Kapatan kişi sayfada kalır, metin okunmadan yazdığı gönderilmez, iş başlatırken yeniden sorulur. (PR 192, 200)
+
+## Giriş sayfaları (il, ilçe, tür)
+
+- `giris-ilk-ziyaret`: Aramadan ilk kez gelen kişi sayfayı görür; düğmeye dokununca aydınlatma metni sorulur ve iş başlar. (PR 167, 181)
+- `giris-kabuk`: Sayfanın içeriği uygulamanın üstüne taşmaz: ana ekranın içinde, denklemin altında durur; tür denklemde seçili gelir. (PR 175)
+- `giris-isletmeler`: Rehberdeki işletmeler adı, telefonu ve adresiyle listelenir. (PR 175)
+- `giris-isletme-pencere`: Listedeki işletmeye dokununca pencere açılır: rol, işlem ve sonuç görünür; ilk kez gelen de oradan o işletmeyle iş başlatır. (PR 193)
+- `isletme-ustlen`: İşletmenin sahibi aynı pencerede telefonuyla kaydolup işletmeyi üzerine alır, sayfasını kurar, rehber satırını gizleyebilir. (PR 193)
+- `isletme-puan`: Rehberdeki işletmeyle tamamlanan iş puan ve yorum bırakır; puan listede ve pencerede görünür. (PR 193)
+- `isletme-urun-hizmet`: İşletme penceresinde türüne göre ürün ve hizmetler, yer ayırtılan işlerde gün işaretlenir; seçilenler işe ve hazır mesaja yazılır. Listesi olmayan işletmenin sahibine "ekle" çağrısı görünür. (PR 194)
+- `isletme-kendi-listesi`: Sahibi sayfasını açtıysa pencerede kendi ürün, hizmet ve fiyatları görünür, randevu oradan istenir. (PR 194)
+
+## İşin yürümesi
+
+- `is-pencere`: Ana ekrandan başlayan iş açılır pencerede ilerler, sohbet arkada kalır, aşamalar görünür. (PR 150, 154)
+- `is-bastan-yayina`: Bir cümleden yayın adımına kadar bütün kartlar dokunarak ilerler ve ilan yayınlanır. (PR 136)
+
+- `teklif-usta`: Teklif istenen kişi hesap açmadan, bağlantısından teklif verir ve aynı yerde yazışır. (PR 2, 86)
+- `is-inceleme`: İş ekranında en çok 10 kayıt (en çok 3'ü sponsorlu) görünür; her biri açılan pencerede incelenir, oradan da teklif istenecekler seçilir. (PR 190)
+- `teklif-secim`: Teklif gelince vekil gerekçesiyle tek öneri getirir; seçince iş iki tarafın onaylayacağı adımlarla sürer. (PR 78, 82)
+- `plan-oylama`: Plan bağlantısını alan kişi kayıt olmadan katılır ve seçenek oylar; sonucu sahibi kesinleştirir. (PR 71, 72)
+- `is-sonuclandi`: Kapanan iş sonucuyla salt okunur açılır, benzeri başlatılabilir. (PR 116)
+- `islem-kendiliginden`: Sözlükte olmayan işlem proje sahibine sorulmadan açılır ve isteyen kişinin işi yürür; 5 farklı kişi isteyince herkese açılır, kendi sonucuyla kapanır. İşe alım, bağış ve sağlık yönetici onayını bekler, nedeni kullanıcıya söylenir. (PR 208)
+
+## Yayın adımı
+
+- `yayin-resim-ustte`: Resim ekleme alanı ilan metninin ve bilgilerin üstündedir. (PR 177)
+- `yayin-resim`: Birden çok resim eklenir, kapak seçilir, resim kaldırılır. (PR 168)
+- `yayin-urun`: Ürün ilanında ad, fiyat ve alıcının seçeceği seçenekler görünür; ad ve fiyat orada düzeltilir. (PR 178)
+- `yayin-metin`: İlan metni önerilir, eksik bilgi sorulur, "Bunu kullan" denmeden yayına girmez. (PR 176)
+- `yayin-google`: "Google'da böyle görünür" kutusu vardır, il eklenebilir. (PR 180)
+- `ilan-bilgi-kaybolmaz`: Verilen her cevap ilanda görünür ve ilan metnine gider; hiçbiri sessizce düşmez. (PR 180)
+
+## Yayındaki ilan
+
+- `ilan-sayfasi`: İlk kez gelen kişi resimleri, adı, fiyatı, bütün bilgileri ve onaylı metni görür; sahibine not bırakabilir. (PR 168, 176, 178)
+- `ilan-secenek`: Alıcının seçtiği seçenekler bıraktığı nota yazılır. (PR 178)
+- `ilan-arama`: Google'a giden sayfada ad, resim, bilgiler ve metin vardır; açıklama fiyatla başlar. (PR 169, 179)
+
+## İşletme sayfası
+
+- `sayfa-musteri`: Müşteri sayfayı onay istenmeden görür; düğmeler ilgili forma götürür, kalemden gelince kalem seçilidir. (PR 151)
+- `sayfa-sahibi`: Sahibi sayfasını müşterinin gördüğü gibi görür, "Sayfanı yönet" bağlantısı vardır. (PR 151)
+
+- `sayfa-kurulum`: Sayfa kurulumu adım adım ilerler; adını yazıp "İleri" demek tek dokunuşta yeter. (PR 38, 131)
+
+- `randevu-kendiliginden`: İşletme isterse randevu ayarından açar, boş saate gelen randevu hemen onaylanır. Kapalı gelir; açılmadıkça her isteği işletme onaylar. (PR 197)
+- `randevu-kapora`: İşletme isterse kapora ister. Müşteri işletmenin hesabını yalnız randevusu onaylanınca görür ve parayı doğrudan oraya gönderir; işletme gelince işaretler. (PR 199)
+- `meslek-sayfasi`: Avukat ve sağlık meslekleri sayfa açar ve randevu verir; formda ve sayfada fiyat, indirim ve kapora olmaz. Avukattan baro sicil numarası istenir ve sayfasında görünür. (PR 207)
+- `meslek-musteri`: Bu mesleklerden birini arayan teklif toplamaz; işine uyan sayfaları görür, birinden randevu ister. Bu mesleklerde sponsorlu yer ve puan yoktur. (PR 207)
+
+## İşletme araçları ve yönetim
+
+- `arac-ekranlari`: Stok, iş emirleri, paketler, gelir-gider, kampanyalar, izinler, müşteri defteri, belgeler, Kredim, öne çıkar ve Panelim açılır, girilen kaydı gösterir. (PR 41-43, 60-62, 109, 120, 123, 124, 128)
+- `arac-listesi`: Üyenin sol kenarında verisi olan araçları listelenir. (PR 115)
+- `yonetim-ekranlari`: Yönetim, ayarlar ve şablonlar ekranları yetkili kişiye açılır. (PR 40, 133, 145)
+
+## Bütün site
+
+- `site-acilir`: Bütün sayfalar telefonda ve bilgisayarda hatasız açılır, yana taşmaz; sunucunun düz hali uygulamanın üstünde kalmaz. (PR 151, 175)

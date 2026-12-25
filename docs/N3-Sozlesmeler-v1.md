@@ -9,12 +9,30 @@ Kullanıcı "BMW'mi satmak istiyorum" gibi **tek cümle** söyler (yazarak veya 
 1. **Ön doldurma.** Kullanıcının cümlesinden ve hafızadan çıkarılan her bilgi karta hazır gelir; yalnızca eksik olan sorulur ("BMW" söylendiyse marka sorulmaz).
 2. **Dokunuşla cevap.** Her soru seçenek, aralık, kaydırıcı, takvim, harita veya fotoğraf bileşeni ile cevaplanır. Sayısal değerler (kilometre, fiyat, yıl) tam sayı yazdırmak yerine aralık/kaydırıcı ile alınır; kesin değer gerekirse sonraki adımda ve isteğe bağlı sorulur.
 3. **Yazım bütçesi.** Bir kartta en çok **1** serbest metin alanı olabilir ve her zaman isteğe bağlıdır. Bir niyet boyunca zorunlu serbest metin istenmez. İstisna: iş sohbetinde (§3l) taraflar arası mesaj serbest yazıdır; yine de yazı kutusunun üstünde hazır cevaplar durur.
-4. **Kaçış seçenekleri.** Her seçim bileşeninde `Diğer`, `Bilmiyorum` ve `Geç` bulunur (bilinmeyen/atlanan cevaplar kabul edilir; sonraki adımda ya da sağlayıcı tarafında netleşir). İki istisna: (a) Seçeneklerde zaten `Diğer` / `Başka bir şey` varsa kartın kendi `Diğer` kaçışı eklenmez (`allow_other` kendiliğinden kapanır). (b) İşin yolunu belirleyen niyet ayrımı sorusu (`single_select`, `decides: true`; ör. satmak mı, almak mı, tamir mi?) zorunludur ve `Bilmiyorum` / `Geç` içermez; bu alanı çekirdek işaretler (yedek kategori kartı ve tür belli değilken modelin ilk tek seçimi).
+4. **Kaçış seçenekleri.** Her seçim bileşeninde `Diğer`, `Bilmiyorum` ve `Geç` bulunur (bilinmeyen/atlanan cevaplar kabul edilir; sonraki adımda ya da sağlayıcı tarafında netleşir). İki istisna: (a) Seçeneklerde zaten `Diğer` / `Başka bir şey` varsa kartın kendi `Diğer` kaçışı eklenmez (`allow_other` kendiliğinden kapanır). (b) İşin yolunu belirleyen niyet ayrımı sorusu (`single_select`, `decides: true`; ör. satmak mı, almak mı, tamir mi?) zorunludur ve `Bilmiyorum` / `Geç` içermez; bu alanı çekirdek işaretler (kayıtlardan kurulan yol kartı ve tür belli değilken modelin ilk tek seçimi).
 5. **Küçük turlar.** Bir kartta en çok 5 soru, bir niyette en çok 4 tur. Daha fazlası gerekiyorsa model önceliklendirir, kalanını işlem sürerken sorar.
 6. **Her tur sonunda özet.** Son adım, toplanan bilgiyi gösteren `confirm` kartıdır; onay (L3) bu kartla verilir.
 7. **Aynı niyet, aynı kart.** Başarıyla tamamlanan kart yapısı reçete olur (Anayasa 16.2); benzer niyette tutarlı soru sırası korunur.
 8. **Sohbet modelindir.** Kullanıcıya dönük sohbet cümlelerini (selam, hal hatır, vazgeçme, süren işe dönme, iş açmayı teklif etme) model kurar; model süren işlerin başlıklarını (`acik_isler`) görür, `devam` ile birine döner, `vazgec` ile akışı bırakır. Kartlar ve adımlar sohbetin yan ürünüdür. Model yanıt veremediğinde önce yanıt havuzuna bakılır (041: modelin benzer mesajlara daha önce verdiği anonim yanıtlar); kodda sabit cümle yalnız şu üç durumda kullanılır: model yanıt veremediğinde ve havuzda benzeri yokken yedek olarak, kendine zarar belirtisinde (112 yönlendirmesi; modele gitmez) ve özel nitelikli veride rıza sorusunda (rızasız modele gitmez). Aynı mesajın çift gönderimi ve benzer yarım iş denetimi modelden sonra, yalnız model yeni iş açmak istediğinde çekirdek koruması olarak çalışır. Aynı sohbet kutusu Panelim'de de bulunur.
-9. **Sohbet aynı zamanda gezinmedir.** "İşlerim", "hesabım", "rollerim", "ilanlarım" gibi isteklerde ilgili bloklar sohbetin içine konur; menüde aramak gerekmez. Hedefler gezinme sözlüğündedir (`db/seed/destinations.json`: ad, sözcükler, kaynak `jobs` | `panel` | `page`, boş durum metni, gerekirse açık modül); yeni hedef yalnız oraya eklenir. Kısa ve açık istek kural katmanında eşleşir, model çağrılmaz; belirsiz istekte model `gidilecekler` listesinden `git` seçer, ekranı çekirdek kurar (`app/agent/navigate.py`). Gösterilecek bir şey yoksa (modül kapalı, kayıt yok) istek sohbet olarak modele kalır. Gezinme iş açmaz.
+9. **Sohbet aynı zamanda gezinmedir.** "İşlerim", "hesabım", "rollerim", "ilanlarım" gibi isteklerde ilgili bloklar sohbetin içine konur; menüde aramak gerekmez. Hedefler gezinme sözlüğündedir (`db/seed/destinations.json`: ad, sözcükler, kaynak `jobs` | `panel` | `page`, boş durum metni, gerekirse açık modül); yeni hedef yalnız oraya eklenir. Kısa ve açık istek kural katmanında eşleşir, model çağrılmaz; belirsiz istekte model `gidilecekler` listesinden `git` seçer, ekranı çekirdek kurar (`app/agent/navigate.py`). Gösterilecek bir şey yoksa (modül kapalı, kayıt yok) neden boş olduğu kişinin kayıtlarından söylenir; "açıyorum" deyip boş bırakılmaz. Sitenin herkese açık sayfaları ("hakkımızda", "iletişim", "fiyatlar") sayfa listesinden (`legal.PAGES`) kendiliğinden hedef olur: yalnız adı yazılınca sayfanın içeriğiyle cevaplanır, düğmesi altında durur. Gezinme iş açmaz.
+10. **Arama da bir cümledir.** "Sadece mavi renkli BMW, 500000'e kadar" yazınca uyan yayındaki kayıtlar sohbette sıralı liste olarak gelir (`app/agent/find.py`, blok `results`); arama formu, filtre paneli ve kategori yoktur, iş açılmaz, model çağrılmaz.
+    - **Ölçütler her türde aynı yoldan çıkar.** Sınır ve sıralama sözcükleri `db/seed/search_words.json`'dadır; hangi sözcüğün hangi özellik olduğu türün kendi alanlarından (katalog) ve kayıtlarda yazandan anlaşılır. Kodda tür, marka ya da işlem adı yazmaz; yeni tür tanımlanınca arama kendiliğinden çalışır. İlan, talep ("... arayanlar") ve işletme sayfasındaki ürün ya da hizmet aynı listededir.
+    - **Uyan ve yakın ayrı durur.** Uyan kayıtta cümledeki her ölçüt yazıyordur. Bir ölçütü tutmayan ya da yazmayan kayıt "yakın" başlığı altında nedeniyle gösterilir ("Renk yazmıyor"). Başka marka, başka tür gösterilmez.
+    - **Sıra.** Tutar sınırı verildiyse ucuzdan pahalıya, yoksa yeniden eskiye; kişi "en düşük kilometre", "en ucuz" derse ona göre. Ödeme sırayı değiştirmez, listede sponsorlu yer yoktur (Anayasa 17.4). Kişinin kendi kaydı en sonda ve işaretlidir.
+    - **Daraltma sohbetle.** Anlaşılan her ölçüt listenin üstünde yazar, dokununca çıkar (`POST /v1/search`). "Siyah olsun", "600 bine kadar" gibi kısa bir ek ekrandaki listeyi değiştirir (`/v1/chat` alanları `after`, `drop`).
+    - **İşe çevirme kişinindir.** "Bu aramayla iş başlat" cümleyi iş yapar (`start: true`); "Bu işi başlat" ve giriş sayfası düğmeleri de aramaya takılmadan iş açar. Uyan ya da yakın hiçbir kayıt yoksa cümle eskisi gibi iş olur ve yayında uyan ilan olmadığı söylenir. Cümle arama mı iş mi belli değilse (yalnız "BMW almak istiyorum", "satılık mavi BMW 485000 TL") karar eskisi gibi modelindir.
+    - Süren alım işinin önerileri de ilk cümledeki ölçütlere uyana göre sıralanır; hiçbir öneri elenmez.
+11. **Cevap da bir sonuçtur.** Kullanıcı her şeyi yazabilir ve her mesajın bir karşılığı vardır. Bilgi, neden / nasıl, karşılaştırma, hesap, fikir, çeviri, kısa metin, site ve kayıt soruları `answer` türündedir: iş, kart ve form açılmaz, cevap sohbette kalır (`app/agent/answers.py`).
+    - **Kaynaktan cevap.** Modelin bilemeyeceği şey (sitenin sayfaları, işlemler ve ücretleri, yayındaki kayıtlar ve rehber, kişinin kendi kayıtları) `oku` ile istenir; çekirdek yalnız L0 araçlarla okur ve model cevabı okunandan yazar. Bir mesajda en çok iki model çağrısı olur. Kaynaklar `answers.SOURCES`'tadır; yeni kaynak oraya eklenir, istemdeki tanımı kendiliğinden gelir. Konu, tür ya da cümle adı kodda yazmaz.
+    - **Fiyat tahmini yok.** Okunanda ya da kişinin yazdığında geçmeyen tutarı söyleyen cümle gösterilmez (Anayasa 17.1). Kişi kendi sayısıyla hesap isterse sonuç yazılır.
+    - **İşin içinde de sorulur.** Süren işte yazılan soru cevaplanır; işin yolu, türü ve bekleyen kartı değişmez.
+    - **Yerdeki işletmeler.** "... var mı", "... kimler" sorusunda rehberdeki işletmeler `guide` bloğuyla sıralanır (organik sıra, sponsorlu yer yok, telefon modele gitmez); dokununca işletmenin penceresi açılır.
+    - **Model yanıt vermezse** okunan kaynağın kendi özeti ve düğmesi gösterilir.
+    - **Tek başına yazılan genel başlık** ("Hizmetler", "Ürünler") göz atmaktır: o başlıkta neler olduğu söylenir, iş açılmaz. Yalnız bir eşya ya da konu ("Casio saat", "yemek") yazılırsa yayında ne olduğu söylenir, onunla yapılabilecekler öneri olarak durur.
+    - **Önce karşılık, sonra seçenek.** Kısa ya da belirsiz yazılana en olası karşılık verilir, öteki olasılıklar öneri olur; karşılık vermeden geri sorulmaz. Kişi kendini ya da durumunu sorarsa ("hakkımda") vekil bildiğini anlatır: rolleri, sayfaları, süren işleri, sırada ne olduğu.
+    - **Modele gitmeyen kayıt.** Rızası ya da aktarım dayanağı olmayan iş, rol ve randevunun adı modele verilmez; yalnız sayısı söylenir (Anayasa 8.2).
+    - **Hassas konuda genel soru.** Kimseyi anlatmayan sağlık, siyaset, dernek sorusu cevaplanır; kişisel ya da şüpheli cümle rızaya gider (Anayasa 13.12, `app/agent/general.py`, sözcükler `db/seed/general_question.json`).
+    - **Ekran sorudan başlar.** Uzun cevap başından görünür, sayfa sonuna kaymaz.
 
 ## 2. Kart zarfı (CardEnvelope)
 
@@ -58,18 +76,24 @@ Ortak alanlar: `id` (kartta benzersiz), `type`, `label` (<= 80), `required` (boo
 | `single_select` | Tek seçim (çip) | `options[{id,label}]` (<= 8), `allow_other` | option id |
 | `multi_select` | Çoklu seçim | `options` (<= 10), `max_select` | option id listesi |
 | `range` | Aralık seçimi (kaydırıcı veya basamaklı aralıklar) | `min`, `max`, `step`, `unit`, `buckets` (opsiyonel) | `{from,to}` |
-| `number` | Kesin sayı (yalnızca gerekince) | `min`, `max`, `unit` | sayı |
+| `number` | Kesin sayı (yalnızca gerekince; satan tarafta tek tutar) | `min`, `max`, `unit`, `later_label` (opsiyonel tek kaçış, ör. "Fiyatı sonra konuşalım") | sayı |
 | `date` | Tek gün | `min`, `max` | tarih |
 | `date_range` | Gün aralığı | `min`, `max` | `{from,to}` |
 | `slot_picker` | Saat/zaman dilimi seçimi | `slots` (çekirdekten gelir), `multi` | slot id listesi |
 | `capacity_picker` | Kişi/adet kapasitesi (rezervasyon) | `min`, `max` | sayı |
-| `location` | Konum/semt (harita veya liste) | `radius_options` | `{area_id, radius}` |
+| `location` | Konum/semt (harita veya liste) | `radius_options` (boş liste: yarıçap sorulmaz; satan / sunan taraf) | `{area_id, radius}` |
 | `photo_upload` | Kamera veya galeri | `max_files` (<= 8), `hint` | dosya referansları |
 | `text` | Serbest metin (kartta en çok 1, opsiyonel) | `max_len` (<= 280) | metin |
 | `contact_pick` | Rehberden tek tek kişi seçimi | `max_contacts` (<= 5), `purpose` | kişi referansları |
 | `comparison` | Vekilin tek önerisi; tüm teklifler "Hepsini göster" altında | `quotes` (çekirdekten, öneri ilk), `highlight` (önerilen teklif id), `reason` (≤200, çekirdeğin gerekçesi) | seçilen teklif id (öneri seçili gelir) |
 | `confirm` | Son özet ve onay | `summary_fields` (çekirdekten), `consequence` | `confirmed: bool` |
 | `market_signal` | Değer/fiyat bilgisini gösterme (yalnızca gösterim) | `signal` (çekirdekten: aralık, örnek sayısı, tarih, kaynak türü, güven) | cevap almaz; "Teklif topla" eylemi sunabilir |
+
+`photo_upload` dosyayı karta koymaz: resim işe eklenir (093), kart yalnız duran kimlikleri bildirir. Uçlar: `GET /v1/jobs/{id}/photos` → `{photos, max, blocked}`; `POST` (gövde JPEG, en çok 400 KB, uzun kenar 1600) sona ekler; `PUT {ids}` sırayı yazar, listede olmayanı siler. Yayındaki kaydın `photos` alanı her değişiklikte güncellenir. Resim her tür ve işlemde yayın adımında da eklenir; cevap özetinde ve teklif bağlantısında yer almaz.
+
+İlan metni (Anayasa 13.15): `POST /v1/jobs/{id}/text` `{op, text, field, value}`; op: `suggest` (öneri; aynı bilgilerle model ikinci kez çağrılmaz), `again` (onaylı metni yeniden yaz; yenisi onaylanana kadar eskisi yayında kalır), `use` (ekranda görülen metin aynen geri gönderilir, uyuşmazsa 409), `write`, `off`, `on`, `answer` (eksik bilgi; `value` yoksa geçildi ve bir daha sorulmaz), `place` (`city`, `district`; listede olmayan il 422). Yanıt ve `GET /v1/jobs/{id}/match` › `visibility.text`: `{state: none|draft|on|off, text, lines, by, want, gaps, note, redo, search: {title, description, place}}`; `search` arama sonucundaki görünümdür; `want` doğruysa tarayıcı `suggest` ister, `gaps` kart bileşenidir (`single_select`, `multi_select`, `number`). Sayfa tanıtımı: `POST /v1/jobs/{id}/booking/intro` `{setup}` → `{text, lines}`, hiçbir şey yazmaz.
+
+Ürün ilanı (Anayasa 13.16): türün `listing` kaydı `{face, name[], nouns[], options[], fields[], condition{field, schema}}` (097, üstten miras). `preview.product` ve yayındaki kaydın `product` alanı: `{tag, act, price{value, amount?}, options[{id, label, values[]}], facts[], condition?}`; `visibility.product` yalnız sahibine: `{nouns[], price{label, amount}}`. `POST /v1/jobs/{id}/product` `{noun | own, price}` adı ya da fiyatı değiştirir, yayındaki ilan da güncellenir; yanıt `{preview, product, text}`. Ekran bloğu `product` `{text, tag, price, amount, options[], pick, button, meta}`, bu düzende `header` yerine gelir.
 
 Salt gösterim için `info` (kısa metin, düğmesiz) kullanılabilir; cevap almaz.
 
@@ -85,14 +109,14 @@ Soru kartı dışındaki ekranları da sunucu kurar, tarayıcı yalnız çizer (
   "blocks": [ { "type": "booking", "id": "booking", "title": "Randevu al", "emphasis": "primary", "data": { } } ] }
 ```
 
-Blok tipleri: `header`, `rating`, `text`, `facts`, `offerings`, `notice`, `links`, `action`, `booking`, `rental`, `order`, `message`, `reviews`. Ortak alanlar: `id`, `title`, `emphasis` (primary | normal | quiet).
+Blok tipleri: `header` (istenirse `logo` ve `cover`: yüklenen görselin kimliği, yanında `logo_src`/`cover_src` okunur adresi `/gorsel/<ne olduğu>-<kimlik>.jpg` ve `logo_alt`/`cover_alt` açıklaması; `sign`: ad tabelada durur, `scene`: tabelanın üstündeki tür × işlem sahnesi, `/sahne/<kimlik>.svg`), `photos` (tekil ilanın resimleri: `items` görsel kimlikleri, en çok 8, ilki kapak; `alt` ilanın adı; varsa sahnenin yerini alır), `rating`, `text`, `facts`, `contact` (işletmenin açtığı telefon ve adres), `calls` (sayfanın başındaki düğmeler: açık modüllerin `call` sözü ve varsa arama), `offerings` (kalemin `call` alanı: onu isteyebileceği ilk modülün düğmesi; `photo`: kalemin görseli, `photo_src` ve `photo_alt` onun adresi ve açıklaması), `notice`, `links`, `guide` (rehberdeki işletmeler; dokununca penceresi açılır), `action`, `booking`, `rental`, `order`, `message`, `reviews`. Ortak alanlar: `id`, `title`, `emphasis` (primary | normal | quiet).
 
 Kurallar:
 1. Katalog dışı tip, fazla alan veya site dışı bağlantı içeren blok ekrana girmez (yalnız o blok düşer).
 2. Hangi bloğun görüneceğine ve sırasına ekranı kuran katman (`compose.py`) karar verir: olmayan bölüm görünmez, sahibinin yetenek sırası korunur, ilk yapılabilecek öne çıkar, mesaj sona yakın gelir. İleride model yalnız bu listeden sıra/vurgu önerebilir.
 3. Yetenekler modüldür (`modules.py`): yeni bir yetenek kendi bloklarını üretir; tarayıcıya yeni blok tipi gerekmedikçe kod eklenmez.
 4. Blok verisi yalnız herkese açık alanları taşır (kimlik ve iletişim yok).
-5. Panelim de bir ekrandır (`place: "panel"`, `GET /v1/me` → `screen`): seni bekleyenler (`alert`) en üstte, yalnız içeriği olan bölümler; etkin rol işletmeyse işletme bölümleri, değilse kendi işlerin önce. Ana ekrandaki dokunulacak cümleler (`starters`) açık modüllerin eylemlerinden gelir (`Act.say`).
+5. Panelim de bir ekrandır (`place: "panel"`, `GET /v1/me` → `screen`): seni bekleyenler (`alert`) en üstte, yalnız içeriği olan bölümler; etkin rol işletmeyse işletme bölümleri, değilse kendi işlerin önce. Ana ekrandaki dokunulacak cümleler (`starters`) açık modüllerin eylemlerinden gelir (`Act.say`); `role_starters` aynı cümleleri sayfanın rolüne göre verir. Ana ekran seçili rolün cümlelerini ve önerilerini gösterir (`GET /v1/home/suggestions?rol=`); rol verilmezse ("Tümü") hepsi gelir.
 6. Panel blokları (`roles`, `jobs_summary`, `my_bookings`, `my_orders`, `memories`, `usage`, `guest_save`) yalnız sahibine döner; herkese açık sayfada kullanılmaz.
 
 ## 3c. Modül kaydı
@@ -133,12 +157,19 @@ Bu kayıttan üretilir, başka yerde sabit liste tutulmaz: sayfa yetenekleri (`S
 
 Yönetici ayrı bir roldür; kullanıcı verisini varsayılan olarak görmez (`db/migrations/017_admin.sql`, `app/admin`, `/yonetim`).
 
-1. Yetki alanları: `trust` (şikayet, kaldırma, itiraz, dört göz), `catalog` (yeni türler), `finance` (model maliyeti), `owner` (denetim izi). Ekran yalnız yöneticinin alanlarındaki bölümleri gösterir; denetimi veritabanı yapar (`core.admin_need`). Yönetici yalnız veritabanından eklenir.
+1. Yetki alanları: `trust` (şikayet, kaldırma, itiraz, dört göz), `catalog` (yeni türler), `finance` (model maliyeti, fiyat ve kredi politikası), `owner` (yöneticiler, denetim izi). Ekran yalnız yöneticinin alanlarındaki bölümleri gösterir; denetimi veritabanı yapar (`core.admin_need`). İlk yönetici yalnız veritabanından eklenir; sonrakileri `owner` ekrandan ekler (madde 7).
 2. Şikayet: numarası doğrulanmış kullanıcı herkese açık sayfayı ya da yorumu nedeniyle şikayet eder (günde en çok 10; kendi içeriğini değil). Şikayet edenin kimliği içerik sahibine gösterilmez.
 3. Karar: kaldır / yerinde değil / (itirazda) geri aç. Gerekçe zorunlu, içerik sahibine bildirilir. Kaldırılan sayfa yeniden yayınlanamaz; sahibi itiraz eder. İtirazı, kaldıran yönetici inceleyemez. Kendi içeriğinde ya da kendi şikayetinde karar verilemez.
 4. Dört göz: toplu ve geri dönüşü zor işler (bir kişinin tüm sayfalarını kaldırma) biri isteyip başka bir yönetici onaylayınca çalışır.
 5. Denetim izi (`core.admin_log`) yalnız eklenir; süper kullanıcı dışında kimse (n3_admin ve SECURITY DEFINER fonksiyonlar dahil) değiştiremez.
 6. Model yönetici kararı vermez; bu modülde model çağrılmaz.
+7. Kullanıcılar ve ayarlar (069, `/yonetim/ayarlar`): `owner` yönetici ekler, yetkisini değiştirir, çıkarır; kendi yetkisine dokunamaz, gerekçe zorunludur, yeni yetki yalnız telefonu doğrulanmış kişiye verilir. Kişi yalnız tam numara ya da hesap kimliğiyle bulunur; ada göre arama ve kullanıcı listesi yoktur, her arama kayda geçer. Fiyat ve kredi politikasını bir `finance` önerir, başka bir `finance` onaylar ya da gerekçeyle reddeder; onay yalnız ekranda görülen öneriye geçerlidir (öneri değiştiyse 409). Fiyat kalemleri sözlükten gelir. Türe göre fiyatta üst türün tutarı alt türlere geçer, en yakın tür kazanır; hiçbirine uymayan ve "listede olmayanlar" tutarı da yazılmamış tür için kalem satışa kapalıdır (070). Kalemin neye göre fiyatlanabileceği de sözlüktedir (`basis`).
+8. Ödeme kuruluşu ayarı (073, `/yonetim/ayarlar`): asıl ve yedek kuruluş, açık/kapalı, test modu ve ödeme şekilleri veridir; iki finans yöneticisiyle açılır, tek finans yöneticisiyle kapatılır. Kuruluş ve şekil adları `db/seed/payments.json` sözlüğünden gelir. Okuma tek yerdendir: `core.payment_settings()` (gizli bilgi içermez; onaylı ayar yoksa `NULL`, o zaman `.env`). Anahtarlar yalnız `.env`'dedir; ekran değerini değil, tanımlı olup olmadığını gösterir. Test modundaki kuruluş yalnız yöneticiye açılır. Doğrudan havale (074, Anayasa 7.14): aynı ayarın isteğe bağlı `transfer` bölümü `{enabled, iban, holder, bank, wait_days, qr}` şirketin banka hesabıdır; `core.payment_settings()` karekodu vermez, hesabı siparişi açan ekran `core.transfer_account()` ile okur. Ödeme adımındaki şekilde `direct: true` "kuruluş formu yok" demektir; sipariş yanıtı `{merchant_oid, checkout: {kind: "transfer"}, transfer: {holder, iban, bank, amount, code, until, sent, qr, closed}}` olur ve kredi yalnız `core.admin_transfer_decide` ile yazılır.
+9. Kredi paketleri (075, `/yonetim/ayarlar`): kredi politikasının `packages` dizisi `[{amount_kurus, open, notes}]`; en çok 8 paket, pakette en çok 6 düz metin madde (2-80 harf), tutarlar farklı, en az biri açık. Sıra dizinin sırasıdır. `packages_kurus` bundan üretilir ve satıştaki paketlerin tek okuma yeridir; paketin kimliği tutarıdır. Paketler ve koşullar ayrı parçalar olarak önerilir, onay `credit-policy/decide` ile aynıdır. İade ve geçerlilik süresi madde olarak yazılmaz, politikadan okunur. Hediye kredi (077, Anayasa 7.15): pakette isteğe bağlı `bonus_kurus` (0 ile tutar arası). Siparişte `core.payments.bonus_kurus` olarak saptanır, ödeme geçerli olunca defterde ayrı `bonus` partisi olur; istemci hediye tutarı göndermez.
+10. Ücretli adımı doğrudan ödeme (076, Anayasa 7.5 "yükle ve hemen harca"): kredi yetmezse kullanıcı paket seçmez, `POST /v1/jobs/{id}/pay` ile yalnız adımın tutarını öder. İstek yükleme isteğiyle aynıdır, ek olarak `accept_visibility` taşır; tutar güncel değilse, kredi yetiyorsa ya da iş zaten yayındaysa 409 döner. Yöntem verilmezse yalnız özet döner, hiçbir şey yazılmaz. Ödeme geçerli olunca ücret ve yayın aynı işlemde yapılır; yapılamazsa tutar kredi olarak kalır. `GET /v1/credit/payments/{sipariş}` bu ödemelerde `intent_id` ve `published` verir. Aynı ücret krediden ve ödemeden iki kez alınmaz (tek defter anahtarı).
+11. İlk X yayın ücretsiz (090, Anayasa 7.16): her fiyat kuralında isteğe bağlı `free_first` (1-1000 tam sayı). Yalnız bir işlemin ücretli adımında kullanılan kalemde önerilebilir (ekranda `free_quota: true`), yoksa 422. Yayın adımının ücret görünümünde hak varsa `state: "free"`, `free_first`, `free_left` ve `note` gelir, tutar gelmez. Yayınla aynı işlemde `core.fee_waive` hakkı yazar (`core.fee_waivers`: hesap, kalem, iş, alınmayan tutar, sürüm); hak o arada bittiyse 409. Hakla yayınlanan iş süresi içinde `state: "paid", waived: true` görünür ve yeniden yayında hak harcamaz.
+12. Paketin içeriği ve satış koşulları (091, Anayasa 7.17): `packages` öğesinde isteğe bağlı `name` (2-40), `intro` (2-120), `badge` (2-24), `highlight`, `hidden`, `first` (yalnız `true` yazılır; öne çıkan paket tektir), `from`, `until` (YYYY-AA-GG, iki gün de dahil), `for` (`["person"]` ya da `["org"]`), `limit` (1-100, hesap başına), `stock` (1-100000, toplam), `rights` (`[{price_key, count}]`, count 1-1000) ve `rights_days` (1-3650). Hakkı verilebilen kalemler `core.fee_right_units()`'tan gelir, başkası 422. Koşula uymayan sipariş 409 (N3K08). `GET /v1/credit?paket=<kuruş>` yalnız bağlantıyla satılan paketi de getirir; pakette `rights`, `terms`, `block` (alınamıyorsa nedeni), kökte `rights` (kalan haklarım) bulunur. Hak yayın adımında `free_left` olarak görünür; `POST /v1/sponsored` hakla gelecek günü `expected_free` olarak geri gönderir, o arada değiştiyse 409. Yüklemede `refund` iade edilecek tutar, `rights_used` düşülen bedeldir.
+13. Hakkın fiyat sınırı (092, Anayasa 7.17 h): `rights` öğesinde isteğe bağlı `max_kurus`; aynı kalem farklı sınırlarla yazılabilir (en çok 12 satır). Fiyatı türe göre değişen kalemde sınırsız ya da hiçbir türü kapsamayan öneri 422. Yayın adımında kullanılabilir hak `free_left` sayılır; hak var ama ücret sınırı aşıyorsa `state: "due"` ile `limit_note` gelir. `GET /v1/sponsored` sayfa başına `free_days` verir (kökteki `free_days` kalktı). Yönetim görünümünde hak seçenekleri `varies` ve `types` (tür, kuruş) taşır; sınırsız kalmış açık uçlu pakette `warn` gelir.
 
 ## 3h. Müşteri defteri (CRM)
 
@@ -198,6 +229,17 @@ Talep eden ile karşı taraf işin içinde yazışır (`db/migrations/038_rooms.
 | `POST .../block` | `POST /q/{token}/block` | Odayı kapat |
 | `POST .../nudge`, `POST .../summary` | `POST /q/{token}/step` | Haber ver, özet · adım onayı |
 
+## 3m. İşlem penceresi
+
+Bir işin sohbetinden başlayan başka işlem, sohbetten çıkmadan açılır pencerede ilerler (`app/web/static/flow.js`; Anayasa 1.7).
+
+1. Ana ekrandaki (ve Panelim'deki) sohbetten başlayan her iş de pencerede açılır: sohbet arkada yerinde kalır, işin kartı durumu ile sohbette görünür. Bir işin kendi sohbetinde başlatma üç yolla olur: sohbete yazılan başka bir istek (model `also` doldurur, çekirdek işi açar, yanıtta `spawned`), yazma kutusundaki "+" ve Bağlam'daki "Başka bir işlem başlat" (`POST /v1/chat` + `parent`). Benzeri zaten açıksa kopyası açılmaz, o iş pencerede açılır.
+2. Pencerenin içi ayrı bir ekran değildir: aynı iş sayfasıdır (`/is/{id}?pencere=1`, yeni işlemde `/?pencere=1&ust={iş}`). Kartlar, onaylar, L2/L3 kapıları aynı kodla çalışır; yeni işlem türü pencere için ek iş istemez.
+3. Pencerenin başlığı çekirdeğin plan adımlarını gösterir ("Aşama 2/6 · Eksik bilgileri tamamlayalım"); adım ilerleyince kendiliğinden yenilenir, dokununca adımların tamamı açılır. İş kapanınca sonucu yazar.
+4. Açık pencere adreste durur (`?islem={id}`): yenilemede geri gelir, tarayıcının geri tuşu pencereyi kapatır. İçeride başlayan üçüncü işlem aynı pencerede öne gelir, geri düğmesi öncekine döner. Arka plana dokunmak kapatmaz.
+5. İki sayfa `postMessage` ile konuşur; yalnız aynı kaynaktan ve yalnız açık pencereden gelen ileti işlenir. Ana ekran ve `/is/...` `frame-ancestors 'self'` ile döner, diğer sayfalar `'none'`; ödeme ve panel pencerede açılmaz, tam sayfaya geçilir.
+6. İş sayfasında "Buradan başlayan işlemler" (`children`) kendi durumlarıyla listelenir; kapanan işlemin sonucu orada kalır.
+
 ## 4. İki yüzlü kart
 
 Her niyetin bir **talep eden** ve bir **sağlayıcı** yüzü olabilir.
@@ -211,9 +253,15 @@ Her niyetin bir **talep eden** ve bir **sağlayıcı** yüzü olabilir.
 
 1. Çekirdek zarfı şemaya karşı doğrular: sürüm, tip, uzunluk, benzersiz `id`, katalog içi tip, seçenek sayısı, serbest metin bütçesi, URL/HTML yasağı.
 2. Geçersizse **bir kez** model hata mesajıyla yeniden dener.
-3. Yine geçersizse sabit **yedek kart** gösterilir: tek `single_select` (niyet kategorisi) + isteğe bağlı bir `text`. Kullanıcı hiçbir zaman boş ekranla karşılaşmaz.
+3. Yine geçersizse kart **kayıtlardan** kurulur (`app/agent/stored.py`); kodda seçenek, soru ya da tür listesi yoktur. Kullanıcı hiçbir zaman boş ekranla karşılaşmaz:
+   - Yol belli değilse tek `single_select` (`category`, `decides`): seçenekler etkin işlemlerdir (`kind='action'`; görünen metin `choice`, yoksa `label`). Ön seçim işlemin kendi köklerinden (`words`, `weak_words`), yoksa cümledeki türden bulunur.
+   - Yol belliyse işin şablonundaki sorular (§6.1), türünün kayıtlı seçim alanları ve aynı türde başka kullanıcıların en çok verdiği cevaplar sorulur (en çok 2). Kayıt yoksa soru uydurulmaz: tek, isteğe bağlı bir ayrıntı kutusu gösterilir.
 4. Cevaplar sunucuda, gönderilen kartın şemasına göre yeniden doğrulanır (istemciye güvenilmez).
 5. Bir niyette tur sayısı ve model maliyeti Anayasa 9'daki bütçeyle sınırlıdır.
+
+6. **Dayanak.** Modelin "bunu biliyorum" dediği değer (`facts`, `prefill`) yalnız kullanıcının yazdığı metinde, verdiği cevapta ya da onayladığı hafızada geçiyorsa bilgi sayılır (`app/agent/settle.py`). Geçmiyorsa soru yine sorulur; değer en çok ön dolgu olur ve modele "bilinen" diye geri gitmez. Tutar yalnız para birimiyle yazıldıysa cümleden alınır.
+7. **Tekrar soru yok.** Cevaplanan, gösterilip geçilen ya da kullanıcının cümlede açıkça söylediği soru ikinci kez gösterilmez; aynı seçeneklerle başka sözcüklerle sorulan soru da aynı sorudur. Cümleden alınan cevap (`stated`) özette görünür ve "Düzelt" ile değişir. Kartta yeni soru kalmadıysa model bir kez uyarılır, yine yoksa özete geçilir. Konum yalnız il ve ilçe birlikte yazıldıysa cümleden alınır; yalnız ilçe yazıldıysa ön dolu sorulur.
+8. **Yol değişimi.** Yolu belli olmayan işte kullanıcı kendi işini sunduğunu söylerse (kartta seçerek ya da yazarak) aynı iş sayfa kurulumuna geçer; yol sorusu başa dönmez. Yolu belli işte kart cevabı yolu değiştirmez, yalnız kullanıcının yeni mesajı değiştirebilir.
 
 ## 6. Seçenekler nereden gelir
 
@@ -223,6 +271,41 @@ Seçenekleri modelin hafızasından üretmek hatalı seçenek riski taşır (ör
 2. **Fiyat ve piyasa değeri** modelin tahmini olarak gösterilmez (Anayasa 17). Değer yalnızca `price_signal` aracından gelir ve `market_signal` bileşeniyle, aralık, örnek sayısı, tarih, kaynak türü ve güvenle gösterilir. Yeterli veri yoksa kart "yeterli veri yok" der ve **teklif toplamayı** önerir (fiyat keşfi gerçek tekliflerle yapılır). Kullanıcıya yalnızca kendi beklenti aralığı sorulur.
 2a. **Deneyimsiz kullanıcı.** Kullanıcı işlemi uzun süredir yapmadığını veya ilk kez yaptığını belirtirse (veya hafıza `proposed` sinyal verirse) kart akışına kısa `info` kontrol listeleri ve güvenlik uyarıları eklenir (Anayasa 17.5-17.6). Bu kartlar hukuki/vergisel kesin ifade içermez ve resmî kaynağa yönlendirir.
 3. Serbest metin yalnızca seçeneklerin ifade edemediği ayrıntı (örn. "hasar kaydı açıklaması") için ve isteğe bağlıdır.
+
+### 6.1 Şablonlar (tür × işlem)
+
+Bir işin soruları kodda ya da tohumda yazmaz; kullanımla oluşur (`core.template_fields`, `core.template_use`, 079; `app/agent/templates.py`).
+
+1. **Oluşma.** Model bir soru önerir, kullanıcı kartı yanıtlayınca soru o türün ve işlemin şablonuna yazılır. Cevabın kendisi yazılmaz. Tür bağlanmayan işlemde (plan, belge) şablon işlemindir. Üst türün şablonu alt türde de geçerlidir. Aynı soru başka kimlikle gelirse şablondaki kimliği alır.
+2. **Kullanım.** Model bu tür ve işlemin sorularını `sablon` anahtarında görür ve önce onlardan sorar; model yokken kart doğrudan şablondan kurulur.
+3. **Görünürlük.** Yeni soru (`proposed`) yalnız onu kendi kartında görmüş kullanıcıya şablon olarak döner. 5 farklı kullanıcı yanıtlayınca herkese açılır (`active`).
+4. **Öğrenme.** İşi sonuca ulaştıran ve en çok yanıtlanan soru öne geçer. En az 5 kişinin gördüğü ve %20'den azının yanıtladığı soru düşer; katalog alanıysa özetten önceki ayrıntı kartında da sorulmaz.
+5. **Uydurma denetimi.** Soru biçimi izin listesindendir (seçim, sayı, aralık, tarih, kişi sayısı, metin). Kişisel bilgi ve özel nitelikli konu soran soru karttan çıkarılır, kayda girmez. Tutar ve hukuk soruları ile riski `normal` olmayan işlemlerin soruları kanıtla açılmaz, yönetici onayı bekler. Sözcükler `db/seed/question_guard.json` dosyasındadır.
+
+6. **Yönetim** (080, `/yonetim/sablonlar`, katalog yetkisi). Yönetici soruları ve kaç kişinin yanıtladığını görür; kimin yanıtladığını ve cevapları görmez. Modelin önerisi onaylanana kadar "Model önerdi, doğrulanmadı" yazar. *Onay* soruyu herkese açar, öğrenme sürer. *Düzenleme* ve *ekleme* soruyu yöneticinin yapar: kayıttaki hâliyle sorulur, öne geçer, kullanımla değişmez. *Kapatma* soruyu şablondan, katalogdan ve modelin kartından çıkarır; aynı soru yeniden açılmaz. Yöneticinin sorusu da 5. maddedeki kişisel bilgi denetiminden geçer. İşlemin kendi sorusu buradan değişmez. Her karar denetim izine yazılır; migration ve tohumların yeniden çalışması kararı değiştirmez.
+
+### 6.2 Sayfa kurulumu ve işlem seçenekleri
+
+Kurulumun adımları ve seçenekleri kodda yazmaz; sayfa kurma işleminin kaydındadır (`db/seed/actions.json`, 081; `actions.page_setup`).
+
+1. **Kayıt.** `setup`: adım sırası, fiyat birimleri, boş formun gün ve saatleri, hangi sözcükte hangi modülün önerileceği. `examples`: işlemin ana ekrandaki örnek cümleleri. Adımın `options` alanı: karşı tarafa sorulan zamanın seçenekleri. Biçimi veritabanı denetler.
+2. **Öğrenme.** Yayınlanan sayfanın türü, açık yetenekleri, saatleri, birimleri ve sunduklarının adları işletme başına bir kayıt olur (`core.setup_use`). Bir değer aynı türde 5 farklı işletmede görülünce o türde yeni sayfa kuranlara önerilir. Yetenek için ayrıca işletmelerin yarısından çoğunun açmış olması gerekir. Yeterli kayıt yoksa katalog ve işlem kaydı kullanılır.
+3. **Sınır.** Fiyat, işletme adı, konum ve kişi bilgisi öğrenmeye yazılmaz. Özel nitelikli rolün sayfası kaydedilmez. Öğrenilen değer yalnız öneridir; işletme formda değiştirir.
+4. **Yönetim** (`/yonetim`, İşlemler, katalog yetkisi). Yönetici görünen adı, tanıma sözcüklerini, örnek cümleleri ve kurulumu düzenler. Akış, risk, adım ve sonuçlar buradan değişmez. Düzenlenen alan tohum yeniden çalışınca korunur ve denetim izine yazılır. Değişiklik en geç 5 dakikada devreye girer.
+5. **Birim** (083). Birim serbest kısa metindir: "kg", "tabak", "yarım gün", "100 gr" (en çok 12 karakter; para birimi olamaz). Listedeki birimler öneridir, işletme kendi birimini yazar. Kaleme önerilen birim sırasıyla: aynı türde 5 işletmenin o kalemde kullandığı, türün kaydı (`offerings[].unit`, `unit`; yeni türde model yazar), kurulum kaydındaki sözcükler (`unit_words`). Hiçbiri yoksa fiyat toplamdır.
+6. **Hizmet ya da ürün** (084). Hepsi hizmet olan sayfaya stok, sipariş ve kiralama adımları sorulmaz. Sıra: işletmenin kendi işareti, hizmet sözcükleri, türün kaydı (`offerings[].goods`; yeni türde model yazar), kalemin kendi türü, ürün satmayan bir türün hazır sunulanı. Hiçbiri söylemiyorsa işletme işaretler. Modelin tanımladığı türde kök, türün adıyla ortak sözcük taşımıyorsa kalemi o türe bağlamaz.
+7. **Özellikler.** Seçenekli alanda birden çok değer birlikte seçilebilir (uzun ve kısa, mavi ve kırmızı); listede olmayanı işletme yazar. Yalnız sayı alanı tek değerdir.
+8. **İletişim** (Anayasa 13.11, 13.13). `setup.contact`: `phone`, `address`, `show_phone`, `show_address`. İşletme yazar ve neyin görüneceğini seçer. Yalnız açılan bilgi sayfanın kaydına (`attributes.contact`) girer; gizlenen formda kalır. Özel nitelikli rolün sayfasında sorulmaz. Ajan yüzlerine ve modele gitmez.
+
+### 6.3 Sayfanın ücretleri
+
+1. **İki kalem** (082): sayfa yayını (`page_publish`) ve randevu formu (`booking_form`). Tutar fiyat sözlüğündedir; fiyat açılana kadar ikisi de ücretsizdir. Ücret 90 günü kapsar.
+2. **Sayfa yayını** yayından önce ödenir. Yayındaki sayfayı düzenlemek yeni ücret istemez.
+3. **Randevu formu** ödenmeden de sayfa yayına girer; müşteri sayfayı görür, gün ve saat seçemez. Hangi yeteneklerin formu olduğu işlem kaydındaki adımın `opens` alanındadır (randevu, kiralama). Süresi biten form kapanır, sayfa kalır.
+4. **Ödeme.** Kredi yetiyorsa kullanıcının gördüğü tutar krediden düşer. Yetmiyorsa paket almadan yalnız o ücret ödenir ve form ya da sayfa ödeme gelince kendiliğinden açılır. Tutar değiştiyse ya da başka bir ücretin parası geldiyse açılmaz; para kredi olarak kalır.
+5. **Açık olan kapanmaz.** Fiyat açılmadan yayına girmiş sayfanın formu, o yayının süresi bitene kadar açık kalır.
+6. **Süre bitince** (084). İletişim bilgisi ve istek formları kapanır; sayfa 30 gün daha bağlantısıyla açılır, dizinde ve eşleşmede çıkmaz. Sahibine son 14 günde ve bittikten sonra yenileme önerilir. Yenileme aynı kaydı uzatır (adres ve yorumlar kalır); yayın ücreti açıksa o ücret alınır, değilse ücretsizdir. Bekleyen taslak yenilemeyle yayına girmez.
+7. **Aynı cümle.** Kullanıcı yayındaki sayfasını kurarken yazdığı cümleyi yeniden yazarsa sayfaya sorulmadan götürülmez; sayfasına gitmeyi ya da yeni işe başlamayı seçer.
 
 ## 7. Örnek akış: "BMW'mi satmak istiyorum"
 
@@ -279,7 +362,11 @@ Her araç: kimlik, eylem seviyesi (Anayasa 3), girdi şeması, çıktı, limit. 
 |---|---|---|---|---|
 | `memory_query` | L0 | rol kapsamı, sorgu | ilgili hafıza kayıtları | `owner_id` ve rol kilitli |
 | `reference_lookup` | L0 | alan (marka/model/kasa/şehir...), filtre | seçenek listesi + kaynak | doğrulanabilir seçenekler |
-| `place_lookup` | L0 | iş türü, il, ilçe | işletme listesi (yalnızca gösterim; işletme telefonu istemciye gitmez) | saklama kaynağın şartına bağlı (Anayasa 13.1): açık veri (Overture, CDLA-Permissive-2.0) kaynak ve sürüm etiketiyle saklanır, yeni sürümde olmayan arşivlenir; şartı kısıtlı kaynakta yalnızca `place_id` |
+| `place_lookup` | L0 | iş türü, il, ilçe | işletme listesi (yalnızca gösterim; listede işletme telefonu yoktur, tek işletmenin ayrıntısı istenince kendi yayımladığı telefon, adres ve site gelir: `GET /v1/jobs/{id}/places/{node}`, Anayasa 13.17) | saklama kaynağın şartına bağlı (Anayasa 13.1): açık veri (Overture, CDLA-Permissive-2.0) kaynak ve sürüm etiketiyle saklanır, yeni sürümde olmayan arşivlenir; şartı kısıtlı kaynakta yalnızca `place_id` |
+| `site_page` | L0 | sayfa anahtarı | herkese açık kurumsal sayfanın metni + sayfayı açan düğme | §1.11 |
+| `platform_info` | L0 | yok | işlemler, sonuçları, ücretleri, türler, araçlar | ücret ücret kaydından gelir; §1.11 |
+| `market_lookup` | L0 | aranan, il, ilçe | yayındaki kayıtlar, işletme sayfaları, rehberdeki işletmeler | yalnızca gösterim, organik sıra; telefon modele gitmez; §1.11 |
+| `my_records` | L0 | yok | kişinin rolleri, sayfaları, işleri ve sırada ne olduğu, teklifleri, randevuları, siparişleri, kredisi | yalnız kendi kayıtları (RLS); karşı tarafın adı modele gitmez; §1.11 |
 | `price_signal` | L0 | nesne tipi, öznitelikler, bölge | `{range, n, as_of, source_types, confidence}` veya `insufficient_data` | yalnızca platform teklifleri/işlemleri, izinli dış kaynak, kullanıcı beyanı; model tahmini yok |
 | `render_card` | L1 | CardEnvelope | doğrulanmış kart | Bölüm 5 doğrulaması |
 | `propose_memory` | L1 | rol, içerik, kaynak niyet | `proposed` hafıza kaydı | etkinleşmez |
@@ -297,18 +384,25 @@ Her araç: kimlik, eylem seviyesi (Anayasa 3), girdi şeması, çıktı, limit. 
 | `room_report` | L1 | iş, oda, sebep | 017 kuyruğuna `message` şikâyeti | kanıt yalnız karşı tarafın mesajlarının kopyası |
 | `room_block` | L1 | iş, oda | oda kapanır | açık teklif bağlantısı düşer, süren eşleşme bırakılır |
 | `room_relink` | L2 | iş, oda | yeni oda bağlantısı | gönderen kullanıcıdır (wa.me, L3 kullanıcı eylemi); saatte en çok 3 |
-| `create_hold` | L2 | slot veya adet, TTL | kısa süreli tutma | çifte rezervasyonu çekirdek engeller |
-| `confirm_booking` | L3 | tutma, kullanıcı onayı | kesinleşmiş kayıt | OTP doğrulanmış kullanıcı |
+| `create_hold` | L2 | slot veya adet, TTL | kısa süreli tutma | çifte rezervasyonu çekirdek engeller; `opts` (105): kişi sayısı (yalnız grup hizmetinde), en çok 5 ek hizmet, düzenli randevunun ortak kimliği (sayısını sayfa sınırlar). Fiyat ve süre sayfadan okunur, istemciden alınmaz |
+| `confirm_booking` | L3 | tutma, kullanıcı onayı | kesinleşmiş kayıt | OTP doğrulanmış kullanıcı; işletme "kendiliğinden onay" ayarını açtıysa çekirdek onaylar (Anayasa 3, v1.33) |
 | `decline_booking` | L1 | tutma | işletmenin reddi; saat boşa çıkar | yalnız sayfa sahibi |
 | `cancel_booking` | L1 | randevu | gelecekteki randevunun iptali | iki taraf da; karşı tarafa olay düşer |
+| `add_booking` | L1 | sayfa, iş + süre, saat, kime, kimin takvimi | işletmenin elle yazdığı randevu; saati tutar | yalnız sayfa sahibi; müşteri hesabı yoktur, kampanya ve sonuç kaydı doğurmaz |
+| `move_booking` | L3 | randevu, yeni saat, kimde | onaylı randevunun yeni saati | yalnız sayfa sahibi; müşteri eski ve yeni saati görür, süreye bakılmadan iptal edebilir. Müşterinin saat isteği `create_hold`'dur (`moves`): onaylanınca eski saat boşa çıkar |
+| `join_waitlist` | L2 | sayfa, hizmet, dolu gün, ad ve numara | bekleme kaydı | sayfa sahibi açtıysa; saat tutmaz, söz vermez; sayfada en çok 3 gün; ad ve numara yalnız işletmeye; randevu alınınca kendiliğinden kapanır |
+| `leave_waitlist` | L1 | bekleme kaydı | kayıt kapanır | müşteri vazgeçer ya da işletme listeden çıkarır |
+| `mark_deposit` | L1 | randevu, geldi / gelmedi | kaporanın işareti | yalnız sayfa sahibi (Anayasa 7.18); para platformdan geçmez, işaret doğrulama değildir |
 | `create_order` | L2 | sayfa, kalem + adet, teslim şekli, iletişim | sipariş isteği; adet en çok 24 saat tutulur | stok ve fiyatı çekirdek sayfanın listesinden denetler; ödeme/adres platform dışı |
 | `create_rental` | L2 | sayfa, kiralık kalem, ilk ve son gün, iletişim | kiralama isteği; günler en çok 24 saat tutulur | adet, gün sınırı ve günlük fiyatı çekirdek sayfanın listesinden denetler; ödeme platform dışı |
 | `accept_order` | L3 | sipariş isteği | onaylı sipariş; adet stoktan düşer | yalnız sayfa sahibi, açık onay |
 | `decline_order` | L1 | sipariş isteği | ret; adet boşa çıkar | yalnız sayfa sahibi |
 | `fulfill_order` | L1 | onaylı sipariş | teslim edildi | yalnız sayfa sahibi |
 | `cancel_order` | L1 | sipariş | iptal; onaylıysa adet stoğa döner | iki taraf da; karşı tarafa olay düşer |
-| `leave_review` | L1 | randevu/sipariş, puan 1-5, kısa not | doğrulanmış yorum | yalnız onaylı ve bitmiş randevu ya da teslim edilmiş siparişin müşterisi, iş başına bir kez, 30 gün içinde; yazanın kimliği sayfada görünmez; model yorum üretmez |
-| `reply_review` | L1 | yorum, kısa yanıt | işletme yanıtı | yalnız sayfa sahibi, bir kez; işletme yorumu silemez |
+| `leave_review` | L1 | randevu/sipariş/iş (`match`), puan 1-5, kısa not | doğrulanmış yorum | yalnız onaylı ve bitmiş randevu ya da teslim edilmiş siparişin müşterisi ya da rehberdeki işletmeyle iki tarafça onaylanıp kapanan işin sahibi (103; telefonu doğrulanmış, işletme başına tek puan, kendi işletmesine değil), iş başına bir kez, 30 gün içinde; yazanın kimliği sayfada görünmez; model yorum üretmez |
+| `reply_review` | L1 | yorum, kısa yanıt | işletme yanıtı | yalnız sayfa sahibi ya da rehberdeki işletmeyi üstlenen, bir kez; işletme yorumu silemez |
+| `POST /v1/guide/{id}/claim` | L2 | rehberdeki işletme, yol (`sms`, `code`, `review` ya da boş) | `active` + sayfa işi, `choose`, `code` ya da `asked` + başvuru kodu | 13.18; araç değildir, model çağıramaz; doğrulanmış telefon ister; kanıtı çekirdek denetler (`core.guide_claim`); pencere verisi `GET /v1/guide/{id}` oturumsuz, gizleme `POST /v1/guide/{id}/hidden`, istenen işletme `POST /v1/jobs/{id}/wanted` (isteğe bağlı `ask`: seçilen ürün, hizmet, gün) |
+| `POST /v1/jobs/{id}/places/{node}/ask` | L1 | işin rehberdeki işletmesi, gösterilen seçeneklerden en çok 8 ürün ya da hizmet, gün (`slot`: günün bölümü, `day_range`: kaç gün) | güncel hazır mesaj | 13.18 g; araç değildir, model çağıramaz; serbest metin alınmaz, platform göndermez; yalnız o işletmenin teklif bağlantısında görünür |
 | `publish_listing` | L3 | ilan taslağı | yayınlanmış ilan | doğrulanmış kullanıcı, ücret kuralı |
 | `charge_credit` | L3 | kalem, tutar | `spend` defter kaydı | model önerir, çekirdek düşer |
 | `start_guest_session` | sistem | - | misafir kimliği | Anayasa 15.1 |
