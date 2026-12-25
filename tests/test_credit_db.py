@@ -247,10 +247,55 @@ async def test_approved_settings_open_methods(client, monkeypatch):
         rules["providers"]["paytr"] |= {"enabled": True, "test_mode": False}
         put("active", {**prev[1], "rules": rules})
         cb = CallbackResult(merchant_oid="N3YOKYOKYOK", ok=True, paid_kurus=1, psp_ref="x", test_mode=True)
-        with pytest.raises(credit.CallbackRejected):
-            await credit.settle("paytr", cb)
+        assert await credit.settle("paytr", cb) == "test_ignored:not_found"     # kredi yok, kurulusa OK
         rules["providers"]["paytr"]["test_mode"] = True
         put("active", {**prev[1], "rules": rules})
         assert await credit.settle("paytr", cb) == "not_found"
     finally:
         put(*prev)
+
+
+async def test_test_payment_in_live_mode_closes_without_credit(client, monkeypatch):
+    """Kurulusun test odemesi canli ayarda: imzasi gecerliyse OK donulur (kurulus yeniden denemez, PayTR canli moda
+    gecisi bunu bekler), siparis basarisiz kapanir, kredi ve fatura olusmaz. Imzasi tutmayan yine reddedilir."""
+    import base64
+    import hashlib
+    import hmac
+    from app.config import get_settings
+    key, salt = "AbCdEfGhIjKlMnOp", "QrStUvWxYz012345"
+    monkeypatch.setenv("N3_PAYTR_MERCHANT_ID", "123456")
+    monkeypatch.setenv("N3_PAYTR_MERCHANT_KEY", key)
+    monkeypatch.setenv("N3_PAYTR_MERCHANT_SALT", salt)
+    monkeypatch.setenv("N3_PSP_TEST_MODE", "false")
+    get_settings.cache_clear()
+    cl = client
+    await _verified(cl)
+    r = await cl.post("/v1/credit/topup", json={"amount_kurus": 10000, "billing": BILL, "phone": PH, "accept_terms": True,
+                                                "method": "card"})
+    assert r.status_code == 200, r.text
+    oid = r.json()["merchant_oid"]
+
+    def form(status, total="10000", test="1"):
+        h = base64.b64encode(hmac.new(key.encode(), (oid + salt + status + total).encode(), hashlib.sha256).digest()).decode()
+        return {"merchant_oid": oid, "status": status, "total_amount": total, "hash": h, "test_mode": test,
+                "payment_type": "card", "currency": "TL", "payment_amount": total}
+    bad = {**form("success"), "hash": "x" * 44}
+    r = await cl.post("/v1/payments/callback/paytr", data=bad)
+    assert r.status_code == 400                                    # imza tutmuyor: reddedilir, yazilmaz
+    assert (await cl.get(f"/v1/credit/payments/{oid}")).json()["status"] == "created"
+    for _ in range(2):                                             # kurulusun tekrari da OK alir
+        r = await cl.post("/v1/payments/callback/paytr", data=form("success"))
+        assert r.status_code == 200 and r.text == "OK"
+    assert (await cl.get(f"/v1/credit/payments/{oid}")).json()["status"] == "failed"
+    v = (await cl.get("/v1/credit")).json()
+    assert v["available_kurus"] == 0 and v["lots"] == [] and v["statement"] == []
+    with psycopg.connect(ADMIN) as c:
+        row = c.execute("""SELECT p.failure, p.invoice_status,
+                                  (SELECT count(*) FROM core.jobs j WHERE j.job_type = 'invoice_issue'
+                                    AND j.payload ->> 'payment_id' = p.id::text)
+                             FROM core.payments p WHERE p.merchant_oid = %s""", (oid,)).fetchone()
+    assert row[0].startswith("test odemesi") and row[1] == "none" and row[2] == 0
+    # ayni siparise sonradan "canli" bildirim gelse de (olmamali) kredi yazilmaz: siparis kapandi
+    r = await cl.post("/v1/payments/callback/paytr", data=form("success", test="0"))
+    assert r.status_code == 200 and r.text == "OK"
+    assert (await cl.get("/v1/credit")).json()["available_kurus"] == 0

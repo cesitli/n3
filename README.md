@@ -503,7 +503,10 @@ verir. Bu yanıta ve işlem penceresinin
   Sonucu kullanıcının tarayıcısı `.../callback/iyzico` adresine getirir; bu imzasızdır, sonuç her zaman
   iyzico'ya sunucudan sorularak (`checkoutform/auth/ecom/detail`) yazılır. iyzico alıcı için TCKN alanı ister;
   platform TCKN toplamaz, `N3_IYZICO_IDENTITY_NUMBER` yer tutucudur (canlıdan önce iyzico ile teyit edilmeli).
-- Deneme ortamı: `N3_PSP_TEST_MODE=true` (kuruluşun test modu). Canlıda `false`: test bildirimi reddedilir.
+- Deneme ortamı: `N3_PSP_TEST_MODE=true` (kuruluşun test modu). Canlıda `false`: imzası geçerli test bildirimine düz `OK`
+  dönülür ama kredi ve fatura oluşmaz, sipariş "başarısız" kapanır (günlükte `canli modda test bildirimi`). PayTR'nin
+  canlı moda geçişi test ödemesinin bildirimine `OK` dönülmesini bekler; mutabakat sorgusu da test ödemesini krediye çevirmez.
+  İmzası tutmayan bildirim her zaman 400 ile reddedilir.
 
 **Kurumsal ve yasal sayfalar (ödeme kuruluşu başvurusu).** Oturum açmadan, betiksiz, sunucuda kurulan ve dizine açık
 sayfalar: `/fiyatlar` (satın alınabilir kredi paketleri, KDV ayrımı, "Satın al" → `/kredim?paket=<kuruş>`; paket orada seçili
