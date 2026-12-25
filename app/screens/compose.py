@@ -12,7 +12,7 @@ import logging
 
 from pydantic import TypeAdapter, ValidationError
 
-from app import actions, modules
+from app import actions, modules, seo
 from app.promos import MONTHS
 from app.screens.blocks import Block, Screen
 
@@ -284,7 +284,8 @@ def _business(x: dict, biz: dict, own: bool) -> Screen:
         calls.append({"label": "Ara", "tel": tel})
     # Her kalemin yaninda onu isteyebilecegi ilk islem: randevu, siparis, kiralama; hicbiri yoksa mesaj
     lic, no_price = biz.get("license"), "price" in (biz.get("closed") or [])      # meslek kisiti (107)
-    offers = [{**o, **({"no_price": True} if no_price else {}), **({"call": c} if (c := next((c for names, c in serves if o.get("name") in names), None)) else {})}
+    offers = [{**o, **({"photo_src": pic["src"], "photo_alt": pic["alt"]} if (pic := seo.offer_picture(x["title"], biz, o)) else {}),
+               **({"no_price": True} if no_price else {}), **({"call": c} if (c := next((c for names, c in serves if o.get("name") in names), None)) else {})}
               for o in biz.get("offerings") or []]
     head = [
         # Sahibi musterinin gordugunu gorur; yonetime tek dokunusla doner
@@ -294,7 +295,8 @@ def _business(x: dict, biz: dict, own: bool) -> Screen:
         {"type": "header", "id": "head", "text": x["title"],
          "subtitle": " · ".join(v for v in (biz.get("type_label"), f"{br['name']} şubesi" if br else None, where)
                                 if v) or None,
-         **({"meta": "✓ " + seal} if seal else {}), **(biz.get("images") or {})},
+         **({"meta": "✓ " + seal} if seal else {}), **(biz.get("images") or {}),
+         **{f"{k}_{f}": pic[f] for k, pic in seo.pictures(x["title"], biz).items() for f in ("src", "alt")}},
         *([{"type": "rating", "id": "rating", "avg": rv["avg"], "count": rv["count"]}] if rv.get("count") else []),
         *([{"type": "text", "id": "intro", "text": biz["intro"]}] if biz.get("intro") else []),
         # Kampanya (063): isletmenin kendi indirimi; fiyatlar zaten kampanyali yazilir, liste fiyati yaninda

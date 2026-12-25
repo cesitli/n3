@@ -6,6 +6,9 @@ atilir. Goruntu acilmaz (decode edilmez); olcu ve boyut sinirlari vardir. Ek kut
 """
 from __future__ import annotations
 
+import re
+from uuid import UUID
+
 KINDS = ("logo", "cover", "item")
 MAX_BYTES = 400 * 1024          # core.page_images ile ayni
 MAX_SIDE, MIN_SIDE = 1600, 32
@@ -16,8 +19,19 @@ _SOF = {0xC0, 0xC1, 0xC2}       # baseline, extended, progressive (tarayicilarin
 _KEEP = _SOF | {0xC4, 0xDB, 0xDD, 0xDA}   # Huffman, nicemleme, yeniden baslatma araligi, tarama
 
 
-def path(image_id: str) -> str:
-    return f"/gorsel/{image_id}.jpg"
+# Adres: /gorsel/<ne oldugu>-<kimlik>.jpg. Kaydi bulan yalniz sondaki kimliktir; bastaki sozcukler arama motoru icindir (13.13).
+PATH_PATTERN = rf"^/gorsel/(?:[a-z0-9]+-)*{ID_PATTERN[1:-1]}\.jpg$"
+_NAMED = re.compile(rf"(?:[a-z0-9]+-)*({ID_PATTERN[1:-1]})")
+
+
+def path(image_id: str, slug: str = "") -> str:
+    return f"/gorsel/{slug + '-' if slug else ''}{image_id}.jpg"
+
+
+def parse_name(name: str) -> UUID | None:
+    """Adresteki dosya adindan (uzantisiz) gorsel kimligi; uymuyorsa None."""
+    m = _NAMED.fullmatch(name)
+    return UUID(m.group(1)) if m else None
 
 
 def clean_jpeg(data: bytes) -> bytes:

@@ -20,6 +20,7 @@ Long = Annotated[str, Field(max_length=1000)]
 
 
 ImageId = Annotated[str, Field(pattern=images.ID_PATTERN)]
+ImageSrc = Annotated[str, Field(pattern=images.PATH_PATTERN)]
 
 
 class _B(BaseModel):
@@ -44,6 +45,10 @@ class Header(_B):
     meta: Short | None = None
     logo: ImageId | None = None      # isletmenin yukledigi gorseller (086); adresi cizici kurar
     cover: ImageId | None = None
+    logo_src: ImageSrc | None = None     # gorselin okunur adresi ve aciklamasi (13.13, seo.pictures); yoksa kimlikten kurulur
+    logo_alt: Short | None = None
+    cover_src: ImageSrc | None = None
+    cover_alt: Short | None = None
     sign: bool = False               # ad, logodaki adamin tasidigi tabelada durur (tekil ilan)
     scene: ImageId | None = None     # tabelanin ustundeki sahne (088); yoksa adam tabelanin arkasindan bakar
 

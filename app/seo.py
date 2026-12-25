@@ -159,12 +159,49 @@ def description(x: dict) -> str:
     return _cut(". ".join(s.rstrip(".") for s in parts[:3] if s) + ". " + (parts[3] or ""), DESC_MAX)
 
 
-def photo_urls(x: dict) -> list[str]:
-    """Kaydin resimleri (ilki kapak); isletmede kapak ve logo."""
+def photos(x: dict) -> list[dict]:
+    """Kaydin resimleri (ilki kapak); isletmede kapak, logo ve sunduklarinin gorselleri."""
     if x.get("photos"):
-        return [base() + images.path(p) for p in x["photos"]]
-    im = (x.get("business") or {}).get("images") or {}
-    return [base() + images.path(v) for k in ("cover", "logo") if (v := im.get(k))]
+        return [{"src": images.path(p), "alt": x.get("title") or ""} for p in x["photos"]]
+    biz = x.get("business") or {}
+    pics = pictures(x["title"], biz)
+    all_ = [pics.get("cover"), pics.get("logo"), *(offer_picture(x["title"], biz, o) for o in biz.get("offerings") or [])]
+    return list({p["src"]: p for p in reversed(all_) if p}.values())[::-1]     # ayni gorsel bir kez
+
+
+def photo_urls(x: dict) -> list[str]:
+    return [base() + p["src"] for p in photos(x)]
+
+
+# Gorselin adi ve aciklamasi (13.13): yalniz sahibinin sayfasinda yazdiklarindan kurulur. Resmin icerigine bakilmaz;
+# aciklama resmin sayfada neyin resmi oldugunu soyler, sozcuk yigmaz.
+ALT_MAX = 120
+
+
+def _picture(image_id: str, slug: str, alt: str) -> dict:
+    return {"src": images.path(image_id, slug), "alt": _cut(alt, ALT_MAX)}
+
+
+def pictures(name: str, biz: dict) -> dict[str, dict]:
+    """Sayfanin kapagi ve logosu: {"cover": {"src", "alt"}, "logo": ...}; yuklenmemis olan yok."""
+    im, p = biz.get("images") or {}, biz.get("place") or {}
+    kind = biz.get("type_label")
+    if not kind or kind == OTHER_LABEL or fold(kind) in fold(name):   # "Nail art, Nail art" tekrari olmasin
+        kind = None
+    alt = {"cover": ", ".join(v for v in (name, kind, _where(p)) if v), "logo": f"{name} logosu"}
+    slug = {"cover": slugify(name, kind, p.get("district"), p.get("city")), "logo": slugify(name, "logo")}
+    return {k: _picture(im[k], slug[k], alt[k]) for k in ("cover", "logo") if im.get(k)}
+
+
+def offer_picture(name: str, biz: dict, offer: dict) -> dict | None:
+    """Kalemin gorseli: "Protez tırnak, Selin Nail Art, İlkadım/Samsun"."""
+    if not offer.get("photo"):
+        return None
+    # Ayni gorsel iki kalemde kullanildiysa adresi tek kalir (ilk kalemin adiyla); aciklamasi kalemin kendisinindir
+    first = next((o for o in biz.get("offerings") or [] if o.get("photo") == offer["photo"]), offer)
+    p = biz.get("place") or {}
+    return _picture(offer["photo"], slugify(first.get("name"), name, p.get("district"), p.get("city")),
+                    ", ".join(v for v in (offer.get("name"), name, _where(p)) if v))
 
 
 def _where(p: dict) -> str:
@@ -286,7 +323,7 @@ def json_ld(x: dict) -> str:
     """LocalBusiness (alt tipi turden). Telefon ve acik adres yalniz sahibi sayfasinda actiysa; e-posta ve kisi adi yok."""
     biz = x.get("business") or {}
     ct = biz.get("contact") or {}
-    pics = biz.get("images") or {}
+    pics = pictures(x["title"], biz)
     sc = x.get("schema") or {}
     p = biz.get("place") or {}
     d: dict = {
@@ -296,7 +333,7 @@ def json_ld(x: dict) -> str:
                     **({"addressLocality": p["district"]} if p.get("district") else {}),
                     **({"streetAddress": ct["address"]} if ct.get("address") else {})},
         **({"telephone": ct["phone"]} if ct.get("phone") else {}),
-        **({k: base() + images.path(pics[v]) for k, v in (("image", "cover"), ("logo", "logo")) if pics.get(v)}),
+        **({k: base() + pics[v]["src"] for k, v in (("image", "cover"), ("logo", "logo")) if pics.get(v)}),
     }
     if p.get("district") or p.get("city"):
         d["areaServed"] = {"@type": "AdministrativeArea", "name": ", ".join(v for v in (p.get("district"), p.get("city")) if v)}
@@ -309,6 +346,9 @@ def json_ld(x: dict) -> str:
         if not o.get("name"):
             continue
         item: dict = {"@type": "Offer", "itemOffered": {"@type": "Service", "name": o["name"]}}
+        if pic := offer_picture(x["title"], biz, o):
+            item["itemOffered"]["image"] = {"@type": "ImageObject", "contentUrl": base() + pic["src"], "url": base() + pic["src"],
+                                            "caption": pic["alt"]}
         if isinstance(o.get("price_try"), int | float) and o["price_try"] > 0:   # yalniz isletmenin yazdigi fiyat
             item.update({"price": o["price_try"], "priceCurrency": "TRY"})
         offers.append(item)

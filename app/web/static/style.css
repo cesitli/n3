@@ -625,6 +625,7 @@ body.on-visit .view.job[data-listing] { padding-top: 16px; }
 .photo-list img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); }
 .photo-list .tag { margin-left: 0; }
 .sugg-foto { width: 100%; max-width: 220px; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 10px; margin-bottom: 4px; }
+.ssr .of-photo { display: block; margin: 6px 0; }
 .of-photo { width: 84px; height: 63px; object-fit: cover; border-radius: 10px; }
 .summary.offerings li.has-photo { align-items: center; justify-content: flex-start; }
 .summary.offerings li.has-photo > .v { margin-left: auto; }

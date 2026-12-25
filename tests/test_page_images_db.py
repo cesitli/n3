@@ -1,10 +1,11 @@
 """Sayfa gorselleri (086): dosya denetimi, ust verinin atilmasi, kimin gordugu, misafirin isiyle birlikte tasinmasi."""
 import base64
+import json
 import uuid
 
 import pytest
 
-from app import images
+from app import images, seo
 from app.agent import booking
 from app.web import render_ssr
 from tests.test_booking_db import SETUP
@@ -66,6 +67,36 @@ def test_plain_page_shows_only_site_images():
     i = str(uuid.uuid4())
     html = render_ssr({"head": [{"type": "header", "id": "h", "text": "Ad", "cover": i}]})
     assert f'<img class="biz-cover" src="/gorsel/{i}.jpg" alt="">' in html
+    html = render_ssr({"head": [{"type": "offerings", "id": "o", "items": [{"name": "Kesim", "photo": i, "photo_alt": '"><script>'}]}]})
+    assert f'<img class="of-photo" src="/gorsel/{i}.jpg" alt="&quot;&gt;&lt;script&gt;" loading="lazy">Kesim' in html
+
+
+# --- arama bilgisi: dosya adi, aciklama, yapilandirilmis veri (13.13) ---------------------------
+def test_images_are_named_and_described_from_the_page():
+    a, b, c = (str(uuid.uuid4()) for _ in range(3))
+    biz = {"images": {"cover": a, "logo": b}, "place": {"city": "Samsun", "district": "İlkadım"}, "type_label": "Güzellik salonu",
+           "offerings": [{"name": "Protez tırnak", "photo": c}, {"name": "Kalıcı oje", "photo": c}, {"name": "Bakım"}]}
+    x = {"title": "Selin Nail Art", "url": "u", "business": biz}
+    assert seo.photos(x) == [
+        {"src": f"/gorsel/selin-nail-art-guzellik-salonu-ilkadim-samsun-{a}.jpg", "alt": "Selin Nail Art, Güzellik salonu, İlkadım/Samsun"},
+        {"src": f"/gorsel/selin-nail-art-logo-{b}.jpg", "alt": "Selin Nail Art logosu"},
+        {"src": f"/gorsel/protez-tirnak-selin-nail-art-ilkadim-samsun-{c}.jpg", "alt": "Protez tırnak, Selin Nail Art, İlkadım/Samsun"}]
+    second = seo.offer_picture("Selin Nail Art", biz, biz["offerings"][1])       # ayni gorselin adresi tek, aciklamasi kalemin
+    assert second["src"] == seo.photos(x)[2]["src"] and second["alt"].startswith("Kalıcı oje, ")
+    ld = json.loads(seo.json_ld(x))
+    assert ld["image"].endswith(f"-samsun-{a}.jpg") and ld["logo"].endswith(f"-logo-{b}.jpg")
+    first, _, bare = (o["itemOffered"] for o in ld["makesOffer"])
+    assert first["image"]["caption"] == "Protez tırnak, Selin Nail Art, İlkadım/Samsun" and "image" not in bare
+    same = seo.pictures("Nail art", {"images": {"cover": a}, "type_label": "Nail art"})["cover"]
+    assert same == {"src": f"/gorsel/nail-art-{a}.jpg", "alt": "Nail art"}        # tekrar yok
+
+
+def test_image_address_is_found_by_its_id():
+    i = str(uuid.uuid4())
+    for name in (i, f"kuafor-{i}", f"protez-tirnak-samsun-{i}"):
+        assert str(images.parse_name(name)) == i
+    for bad in ("", "kuafor", f"-{i}", f"Kuafor-{i}", f"{i}-x", f"a--{i}", f"../{i}", i[:-1]):
+        assert images.parse_name(bad) is None
 
 
 # --- uctan uca ----------------------------------------------------------------------------------
@@ -103,7 +134,15 @@ async def test_image_is_private_until_published_and_closes_with_the_page(client)
     r = await cl.get(pic["url"])
     assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg" and r.headers["x-content-type-options"] == "nosniff"
     page = (await cl.get("/" + x["url"].split("://", 1)[1].partition("/")[2])).text
-    assert f'property="og:image" content="' in page and page.count(pic["url"]) >= 3   # onizleme, JSON-LD, sayfa
+    src, item_src = head["header"]["cover_src"], head["offerings"]["items"][0]["photo_src"]
+    assert src != pic["url"] and src.endswith(f"-{pic['id']}.jpg") and page.count(src) >= 3   # onizleme, JSON-LD, sayfa
+    assert pic["url"] not in page and page.count(item_src) >= 2 and f'alt="{head["offerings"]["items"][0]["photo_alt"]}"' in page
+    assert f'property="og:image:alt" content="{head["header"]["cover_alt"]}"' in page
+    named = await cl.get(src)
+    assert named.status_code == 200 and named.content == r.content               # eski adres de, okunur adres de acilir
+    assert (await cl.get(f"/gorsel/x-{uuid.uuid4()}.jpg")).status_code == (await cl.get("/gorsel/x.jpg")).status_code == 404
+    smap = (await cl.get("/sitemap.xml")).text
+    assert f"{src}</image:loc>" in smap and f"{item_src}</image:loc>" in smap
     for k, v in mine.items():
         cl.cookies.set(k, v)
     await cl.post(f"/v1/jobs/{iid}/booking/off", json={})
