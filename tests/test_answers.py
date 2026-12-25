@@ -132,3 +132,57 @@ async def test_page_is_still_answered_when_the_model_is_silent(client, monkeypat
     monkeypatch.setattr(answers, "call_json", silent)
     r = (await cl.post("/v1/chat", json={"message": "iletişim"})).json()
     assert r["reply"] == legal.PAGES["iletisim"]["description"] and r["screen"]["blocks"][0]["href"] == "/iletisim"
+
+
+def test_vague_message_without_an_object_opens_no_job():
+    """Ortada nesne yoksa kart sorulmaz: kartin secenekleri sohbette oneri olur."""
+    from types import SimpleNamespace as N
+
+    from app.agent.intents import Turn, _no_intent, _offered
+
+    card = N(components=[N(options=[N(label="Bir şey satmak"), N(label="Usta bulmak")])])
+    turn = Turn(out=TurnOut(reply="Sorun değil.", kind="unclear", need="öneri", ready=False), draft=card)
+    assert _no_intent(turn) and _offered(turn) == ["Bir şey satmak", "Usta bulmak"]
+    assert not _no_intent(Turn(out=TurnOut(reply="Ne yapalım?", kind="unclear", object="saat", ready=False), draft=None))
+
+
+@db
+async def test_agent_tells_what_it_knows_about_me(client):  # noqa: F811
+    cl = await _guest(client)
+    await cl.post("/v1/chat", json={"message": "Evimi boyatmak istiyorum"})
+    await cl.post("/v1/chat", json={"message": "Kuaför salonum için randevu vereceğim"})
+    r = (await cl.post("/v1/chat", json={"message": "Hakkımda"})).json()
+    assert r["intent_id"] is None and "Kişisel" in r["reply"] and "boyatmak" in r["reply"] and "kisiyi_bekliyor" in r["reply"]
+    assert any(b["type"] == "links" and len(b["items"]) == 2 for b in r["screen"]["blocks"])
+
+
+@db
+async def test_sensitive_job_and_role_names_never_reach_the_model(client, monkeypatch):  # noqa: F811
+    from app.agent import intents, jobs
+    from app.llm import transfer
+
+    sent, real = [], intents.call_json
+
+    async def spy(conn, **kw):
+        sent.append(kw["user"])
+        return await real(conn, **kw)
+
+    cl = await _guest(client)
+    a = (await cl.post("/v1/chat", json={"message": "Evimi boyatmak istiyorum"})).json()["intent_id"]
+    b = (await cl.post("/v1/chat", json={"message": "Telefonumu satmak istiyorum"})).json()["intent_id"]
+    with psycopg.connect(ADMIN) as c:
+        me = c.execute("SELECT owner_id FROM core.intents WHERE id = %s", (a,)).fetchone()[0]
+        role = c.execute("""INSERT INTO core.nodes (owner_id, kind, name, attributes)
+                            VALUES (%s, 'role', 'meclis_uyesi', '{"label": "Meclis üyeliği", "sensitive": true}') RETURNING id""", (me,)).fetchone()[0]
+        edge = c.execute("""INSERT INTO core.edges (owner_id, source_id, target_id, role, status)
+                            VALUES (%s, %s, %s, 'holds_role', 'active') RETURNING id""", (me, me, role)).fetchone()[0]
+        c.execute("""UPDATE core.intents SET constraints = constraints || '{"sensitive_flag": true}' WHERE id = %s""", (a,))   # rizasi yok
+        c.execute("UPDATE core.intents SET role_edge_id = %s WHERE id = %s", (edge, b))
+    monkeypatch.setattr(intents, "call_json", spy)
+    monkeypatch.setattr(answers, "call_json", spy)
+    monkeypatch.setattr(jobs, "special_data_allowed", lambda: False)
+    monkeypatch.setattr(transfer, "special_data_allowed", lambda: False)
+    r = (await cl.post("/v1/chat", json={"message": "Hakkımda"})).json()
+    assert len(sent) == 2 and all("Telefonumu" in s for s in sent)
+    assert not any("boyatmak" in s or "Meclis" in s for s in sent) and '"adi_verilmeyen_kayit": 1' in sent[1]
+    assert len(next(x for x in r["screen"]["blocks"] if x["type"] == "links")["items"]) == 2       # kisi kendi listesinde gorur

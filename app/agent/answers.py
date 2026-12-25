@@ -169,6 +169,8 @@ async def market_lookup(ctx: ToolContext, a: MarketIn) -> Read:
     place = place_from_text(where or a.ne, [])
     data: dict = {"aranan": a.ne, "yer": " ".join(filter(None, (place["city"], place.get("district")))) if place else None}
     blocks: list[dict] = []
+    if place is None:
+        data["kapsam"] = "yayındaki kayıtlar bütün Türkiye'de arandı"
     say = []
     async with ctx.conn.transaction():
         hit = await find.search(ctx.conn, ctx.owner_id, f"{where} {a.ne}".strip(), strict=False)
@@ -211,14 +213,20 @@ class RecordsIn(_In):
     pass
 
 
-@register("my_records", Level.L0, RecordsIn, "kisinin kendi isleri, gelen teklifleri, randevulari, siparisleri ve kredisi")
+@register("my_records", Level.L0, RecordsIn, "kisinin kendisi: rolleri, sayfalari, isleri ve sirada ne oldugu, teklifleri, randevulari, siparisleri, kredisi")
 async def my_records(ctx: ToolContext, a: RecordsIn) -> Read:
-    """Yalniz kisinin kendi kayitlari (RLS). Karsi tarafin adi ve iletisim bilgisi modele gitmez."""
+    """Yalniz kisinin kendi kayitlari (RLS). Karsi tarafin adi ve iletisim bilgisi modele gitmez; rizasiz ya da aktarim
+    dayanagi olmayan is, rol ve randevu da gitmez, yalniz kac tane oldugu soylenir (Anayasa 8.2)."""
     from app import credit
     from app.agent.booking import my_bookings
-    from app.agent.jobs import list_jobs
+    from app.agent.chitchat import waiting
+    from app.agent.jobs import job_title, list_jobs, model_rows
     from app.agent.orders import my_orders
     from app.agent.outputs import job_outputs
+    from app.agent.roles import model_safe_role_labels
+    from app.agent.split import sensitive_category
+    from app.assistant.actions import owner_pages
+    from app.llm.transfer import may_send
 
     conn, me = ctx.conn, ctx.owner_id
     jobs, parked = await list_jobs(conn, me, limit=20), await list_jobs(conn, me, limit=10, archived=True)
@@ -226,29 +234,37 @@ async def my_records(ctx: ToolContext, a: RecordsIn) -> Read:
         """SELECT goal_summary, constraints, result ->> 'label' AS label, updated_at::date AS day FROM core.intents
             WHERE owner_id = %s AND state = 'closed' AND result ? 'outcome'
               AND NOT coalesce((constraints ->> 'erased')::boolean, false) ORDER BY updated_at DESC LIMIT 10""", (me,))
-    from app.agent.jobs import job_title
-
     over = [{"baslik": job_title(r["constraints"] or {}, r["goal_summary"]), "sonuc": r["label"], "tarih": str(r["day"])}
-            for r in await cur.fetchall()]
+            for r in await cur.fetchall() if may_send(r["constraints"])]
     open_ = []
-    for j in jobs:
-        row = {"baslik": j["title"], "durum": j["status"], "rol": j["role"], "son_degisiklik": j["updated_at"][:10], "gelen_teklif": j["quotes"]}
+    for _, j in model_rows(jobs):
+        row = {"baslik": j["title"], "durum": j["status"], **({"rol": j["role"]} if j["role"] else {}),
+               "son_degisiklik": j["updated_at"][:10], "gelen_teklif": j["quotes"], **({"kisiyi_bekliyor": True} if waiting(j) else {})}
         if j["quotes"]:
             row["teklifler"] = [{"tutar": o.get("amount"), "geldi": o["at"][:10]}
                                 for o in await job_outputs(conn, me, UUID(j["intent_id"])) if o["kind"] == "quote"][:10]
         open_.append(row)
     book, order = await my_bookings(conn, me, 10), await my_orders(conn, me, 10)
-    data = {"suren_isler": open_, "arsiv": [{"baslik": j["title"], "durum": j["status"]} for j in parked], "sonuclananlar": over,
-            "randevularim": [{k: str(b[k]) for k in ("business", "services", "starts_at", "status") if b.get(k)} for b in book],
+    seen = [b for b in book if not sensitive_category(f"{b.get('business') or ''} {b.get('services') or ''}")]
+    roles = await model_safe_role_labels(conn, me)
+    pages = [{"ad": p.name, "yayinda": p.listing_id is not None, "sunulan_sayisi": len(p.items),
+              "araclar": [m.label for m in modules.page_modules() if m.key in p.caps]} for p in await owner_pages(conn, me)]
+    hidden = len(jobs) - len(open_) + len(book) - len(seen)
+    data = {"rolleri": roles, "sayfalari": pages, "suren_isler": open_,
+            **({"adi_verilmeyen_kayit": hidden} if hidden else {}),
+            "arsiv": [{"baslik": j["title"], "durum": j["status"]} for _, j in model_rows(parked)], "sonuclananlar": over,
+            "randevularim": [{k: str(b[k]) for k in ("business", "services", "starts_at", "status") if b.get(k)} for b in seen],
             "siparislerim": [{k: str(o[k]) for k in ("business", "status", "created_at") if o.get(k)} for o in order],
             "kredi": await credit.summary(conn) or "kredi yüklenmemiş"}
     blocks = [{"type": "links", "id": "my_jobs", "title": "İşlerin", "items": [
         {"href": "/is/" + j["intent_id"], "label": j["title"][:80], "sub": j["status"][:80]} for j in jobs[:SHOWN]]}] if jobs else []
     blocks += [{"type": "my_bookings", "id": "my_bookings", "title": "Randevularım", "data": book}] if book else []
     blocks += [{"type": "my_orders", "id": "my_orders", "title": "Siparişlerim", "data": order}] if order else []
-    n = sum(j["quotes"] for j in jobs)
-    return Read(data, blocks=blocks, say=(f"Süren {len(jobs)} işin var" if jobs else "Süren bir işin yok")
-                + (f", {n} teklif gelmiş." if n else "."))
+    n, mine = sum(j["quotes"] for j in jobs), [j["title"] for j in jobs if waiting(j)]
+    return Read(data, blocks=blocks, say=" ".join(filter(None, (
+        f"Rollerin: {', '.join(roles)}." if len(roles) > 1 else "",
+        (f"Süren {len(jobs)} işin var" if jobs else "Süren bir işin yok") + (f", {n} teklif gelmiş." if n else "."),
+        f"Seni bekleyen: {', '.join(mine[:3])}." if mine else ""))))
 
 
 # ---------------------------------------------------------------------------
@@ -275,8 +291,9 @@ SOURCES: dict[str, Source] = {
     "arama": Source("market_lookup", lambda: '{"kaynak": "arama", "ne": "<aranan sey ya da meslek>", "il": "<il | null>", "ilce": "<ilce | null>"}: '
                     "yayindaki ilanlar, isletme sayfalari ve rehberdeki isletmeler (\"... var mi\", \"kac tane ...\", \"... goster\", "
                     "bir seyin fiyati soruldugunda yayindaki gercek fiyatlar)"),
-    "kayitlarim": Source("my_records", lambda: '{"kaynak": "kayitlarim"}: kullanicinin kendi isleri, gelen teklifleri, randevulari, '
-                         "siparisleri, kredisi (durum, sayi, tarih sorulari)"),
+    "kayitlarim": Source("my_records", lambda: '{"kaynak": "kayitlarim"}: kullanicinin kendisi hakkinda bilinenler: rolleri, sayfalari, '
+                         "isleri ve sirada ne oldugu, gelen teklifleri, randevulari, siparisleri, kredisi. Kendisini, durumunu ya da "
+                         "sirada ne yapacagini sordugunda da budur"),
 }
 
 
