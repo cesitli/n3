@@ -502,6 +502,47 @@ input[type=range] { width: 100%; accent-color: var(--brand); }
 .slot.on { background: var(--brand); border-color: var(--brand); color: var(--brand-ink); }
 .slot:disabled { background: var(--chip); color: var(--muted); text-decoration: line-through; cursor: default; }
 .svc-row:not(.on) .price { display: none; }
+/* Müşterinin adım adım randevu formu */
+.bk-crail .bk-bar { flex-direction: column; justify-content: center; gap: 6px; font: inherit; font-size: 13px; color: var(--muted); }
+.bk-crail .bk-bar:disabled { cursor: default; }
+.bk-crail .bk-bar.on { color: var(--ink); font-weight: 600; }
+.bk-crail .bk-bar > span { display: none; }
+.bk-picked { display: flex; flex-wrap: wrap; gap: 6px; }
+.bk-pk { font: inherit; font-size: 14px; min-height: 34px; padding: 4px 12px; border: 0; border-radius: 17px; background: var(--ok-bg); color: var(--ok); cursor: pointer; text-align: left; }
+.bk-step legend:focus { outline: none; }
+.bk-svcs { display: grid; gap: 8px; }
+.chip.bk-svc { width: 100%; min-height: 56px; padding: 8px 14px; border-radius: 14px; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 12px; text-align: left; white-space: normal; }
+.chip.bk-svc:has(img) { grid-template-columns: auto minmax(0, 1fr) auto; }
+.bk-svc img { width: 44px; height: 44px; border-radius: 10px; object-fit: cover; grid-row: 1 / span 2; }
+.bk-svc b { font-weight: 600; overflow-wrap: anywhere; }
+.bk-svc > span { grid-column: 1; font-size: 14px; opacity: .75; }
+.bk-svc::after { content: ""; grid-column: -2; grid-row: 1 / span 2; width: 22px; height: 22px; border-radius: 50%; border: 1.5px solid var(--line2); }
+.bk-svc:has(img) > :is(b, span) { grid-column: 2; }
+.bk-svc.on::after { content: "✓"; border-color: currentColor; display: grid; place-items: center; font-size: 13px; }
+.bk-opts, .bk-opt { display: grid; gap: 14px; }
+.bk-when { display: grid; gap: 18px; }
+.days.bk-cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; overflow: visible; padding: 0; align-content: start; }
+.bk-cal-h { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; min-height: 32px; }
+.bk-cal-h .btn { min-height: 40px; width: 44px; padding: 0; font-size: 20px; }
+.bk-wd { text-align: center; font-size: 13px; color: var(--muted); }
+.bk-cal > .chip, .bk-nd { height: 46px; min-height: 0; padding: 0; border-radius: 12px; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.bk-cal > .chip b, .bk-nd b { font-weight: 600; }
+.bk-cal small { font-size: 11px; }
+.bk-nd { color: var(--muted); opacity: .55; }
+.bk-nd b { font-weight: 400; }
+.bk-slots { display: grid; gap: 8px; align-content: start; }
+.bk-slots > .btn { justify-self: start; }
+.bk-step .bk-rev { margin: 4px 0 8px; }
+.bk-foot { display: flex; align-items: center; gap: 8px; border-top: 1px solid var(--line); padding: 12px 0; margin-bottom: -4px; }
+.bk-foot.stick { position: sticky; bottom: 0; z-index: 2; background: var(--card); }
+.bk-foot > .help { flex: 1 1 auto; }
+.bk-foot > .btn { flex: none; width: auto; min-width: 96px; }
+@media (min-width: 700px) {
+  .bk-crail .bk-bar { height: 44px; }
+  .bk-crail .bk-bar > span { display: block; }
+  .bk-when { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); }
+}
+@media (max-width: 640px) { .view.job[data-listing] .bk-foot.stick { bottom: 66px; } }
 
 /* Telefon doğrulama penceresi */
 .pv-wrap { position: fixed; inset: 0; background: rgba(17, 19, 24, .45); display: flex; align-items: center; justify-content: center; z-index: 50; padding: 16px; }

@@ -1,5 +1,7 @@
 """Randevu takvimi ve randevunun geri kalani (104): isletme ve musteri, telefon ve bilgisayar."""
+import os
 import re
+import tempfile
 
 import psycopg
 from playwright.async_api import expect
@@ -36,6 +38,12 @@ async def _yaz(api, lid, day, t, ad, **k):
     r = await api.post("/v1/calendar", json={"listing_id": lid, "services": [{"name": "Saç kesimi", "minutes": 30, "price_try": 400}], "day": day, "time": t, "name": ad, **k})
     assert r.status_code == 200, r.text
     return r.json()["booking_id"]
+
+
+def _kayit() -> str:
+    yol = os.environ.get("N3_EKRAN_KAYIT") or tempfile.gettempdir()
+    os.makedirs(yol, exist_ok=True)
+    return yol
 
 
 async def _tasma_yok(p):
@@ -118,6 +126,7 @@ async def test_musteri_soruyu_cevaplar_saatini_degistirir_takvime_ekler(sayfa, s
     form = p.locator("[data-block=booking]")
     await form.get_by_role("button", name=re.compile("Saç kesimi")).click()
     await expect(form).to_contain_text("400 TL")
+    await form.get_by_role("button", name="İleri").click()
     await form.get_by_role("button", name="Ayşe").click()
     await expect(form.locator(".help", has_text="Toplam")).to_contain_text("550 TL")     # kisinin kendi fiyati
     await form.locator(".chips.days .chip:not([disabled])").nth(1).click()
@@ -206,6 +215,7 @@ async def test_kendiliginden_onay_isletme_acinca_olur(sayfa, site):
         await p.goto(f"{site}/is/{lid}", wait_until="networkidle")
         form = p.locator("[data-block=booking]")
         await form.locator("fieldset").first.get_by_role("button").first.click()
+        await form.get_by_role("button", name="İleri").click()
         await form.locator(".chips.days .chip:not([disabled])").nth(1).click()
         await form.locator(".slot:not([disabled])").first.click()
         await form.get_by_label("Adın").fill("Elif")
@@ -219,3 +229,76 @@ async def test_kendiliginden_onay_isletme_acinca_olur(sayfa, site):
     await ctx.close()
     durum = [b["status"] for b in (await sayfa.api.get(f"/v1/jobs/{jid}/booking")).json()["requests"]]
     assert sorted(durum) == ["confirmed", "pending"]
+
+
+async def test_musteri_formu_adim_adim(sayfa, site):
+    """Hizmet, kaydındaki secenekleri, kisi, takvimden gun ve saat, bilgiler. Hicbir adim bos durmaz; isaretlenen isletmeye gider."""
+    renk = [{"label": "Renk", "v": ["kırmızı", "pembe", "nude"]}, {"label": "Şekil", "v": ["badem", "kare"]}, {"label": "Marka", "v": "tek"}]
+    jid, lid = await _kur(sayfa, {**ZENGIN, "questions": [], "horizon_days": 60, "services": [
+        {"name": "Tasarım", "minutes": 60, "price_try": 700, "specs": renk},
+        {"name": "Bakım", "minutes": 45, "variants": [{"name": "kısa", "price_try": 300}, {"name": "uzun", "price_try": 500}]},
+        {"name": "Danışma", "minutes": 30}], "resources": [{"name": "Ayşe"}, {"name": "Can", "skills": ["Danışma"]}]})
+    ctx = await sayfa.page.context.browser.new_context(locale="tr-TR", timezone_id="Europe/Istanbul", viewport=sayfa.page.viewport_size, device_scale_factor=2 if os.environ.get("N3_EKRAN_KAYIT") else 1)
+    p = await ctx.new_page()
+    p.set_default_timeout(8000)
+    hata = []
+    p.on("pageerror", lambda e: hata.append(str(e)))
+    await p.goto(f"{site}/is/{lid}", wait_until="networkidle")
+    form = p.locator("[data-block=booking]")
+    ileri, geri = form.get_by_role("button", name="İleri"), form.get_by_role("button", name="Geri")
+
+    async def kare(ad):
+        await _tasma_yok(p)
+        await form.evaluate("(e) => e.scrollIntoView({ block: 'start' })")
+        await p.screenshot(path=f"{_kayit()}/form-{sayfa.size}-{ad}.png")
+    await expect(ileri).to_be_disabled()
+    await kare("1-hizmet")
+    # secenekli kalem: yanindaki dugme yalniz kendi seceneklerini gosterir, digerleri tek dokunusla gelir
+    await p.locator(".offerings li", has_text="Bakım").get_by_role("button").first.click()
+    await expect(form.locator(".bk-svc:visible")).to_have_count(2)
+    await form.get_by_role("button", name="Bütün hizmetleri göster").click()
+    await expect(form.locator(".bk-svc:visible")).to_have_count(4)
+    # kalemin yanindaki dugme: secili gelir, sonraki adim acilir
+    await p.locator(".offerings li", has_text="Tasarım").get_by_role("button").first.click()
+    await expect(form.locator("legend:visible")).to_have_text("Nasıl olsun?")
+    await expect(form.get_by_role("group", name="Marka")).to_have_count(0)            # tek degerli olan secenek degildir
+    await form.get_by_role("button", name="pembe").click()
+    await form.get_by_role("button", name="badem").click()
+    await kare("2-secenek")
+    await ileri.click()
+    await expect(form.get_by_role("button", name="Can")).to_have_count(0)             # bu isi yapmiyor
+    await kare("3-kisi")
+    await form.get_by_role("button", name="Ayşe").click()
+    await expect(form.locator(".slot").first).to_be_visible()
+    await expect(form.get_by_role("button", name="Sonraki")).to_be_enabled()
+    await form.get_by_role("button", name="Sonraki").click()
+    await expect(form.get_by_role("button", name="Sonraki")).to_be_disabled()
+    await form.get_by_role("button", name="Önceki").click()
+    await form.locator(".chips.days .chip:not([disabled])").nth(2).click()
+    await expect(form.locator(".chips.days .chip.on")).to_have_count(1)
+    await kare("4-saat")
+    await form.locator(".slot:not([disabled])").nth(2).click()
+    await expect(form.locator(".bk-rev")).to_contain_text("Renk: pembe, Şekil: badem")
+    await expect(form.locator(".bk-rev")).to_contain_text("700 TL")
+    # geri donulur, secilenler durur
+    await geri.click()
+    await expect(form.locator(".slot.on")).to_have_count(1)
+    await form.locator(".bk-pk", has_text="Tasarım").click()
+    await expect(form.locator(".bk-svc[aria-pressed=true]:visible")).to_contain_text("Tasarım")
+    await form.locator(".bk-bar").last.click()
+    await form.get_by_role("button", name="Randevu iste").click()
+    await expect(form).to_contain_text("Adını yaz.")
+    await form.get_by_label("Adın").fill("Elif")
+    await form.get_by_label("Telefonun").fill("0532 111 22 33")
+    await form.get_by_label("Not").fill("Çiçek de olabilir")
+    await form.locator("input[type=checkbox]").check()
+    await kare("5-bilgi")
+    await form.get_by_role("button", name="Randevu iste").click()
+    await p.locator("#notice-ok").check()
+    await p.locator("#notice-go").click()
+    await expect(form).to_contain_text("İsteğin iletildi")
+    await kare("6-bitti")
+    assert not hata, hata
+    await ctx.close()
+    o = await sayfa.open(f"/is/{jid}")
+    await expect(o.locator(".bk-req", has_text="Elif")).to_contain_text("Renk: pembe, Şekil: badem. Çiçek de olabilir")
