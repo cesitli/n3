@@ -227,3 +227,31 @@ def test_clean_domain(raw, clean):
     from app.orgs import clean_domain
 
     assert clean_domain(raw) == clean
+
+
+async def test_public_body_badge_shows_tuik_public_sector_match(client):
+    """Kurumu acan rozette yonetici kurum adinin TUIK kamu sektoru listesindeki karsiligini gorur (049
+    classification, 050 classification_search); yalniz bilgi, karar yine yoneticinin."""
+    import json
+    import random
+
+    doc = {"source": {"key": "test_kamu_listesi", "label": "Deneme", "publisher": "Test", "version": "1",
+                      "license": "CC0", "use": "test", "retention": "test", "official": True},
+           "records": [{"kind": "classification", "key": "kamusektor_9_9_9_1", "scheme": "kamusektor",
+                        "code": "9.9.9.1", "level": 1, "label": "Zümrütova Belediyesi"}]}
+    _q("SELECT core.seed_apply(%s::jsonb)", json.dumps(doc))
+    try:
+        cl = client
+        await _account(cl)
+        oid = (await cl.post("/v1/orgs", json={"type": "belediye", "name": "Zümrütova Belediyesi"})).json()["org"]["id"]
+        no = str(random.randint(10_000_000, 99_999_999))
+        bid = (await cl.post(f"/v1/orgs/{oid}/badges", json={"badge": "detsis", "value": no})).json()["id"]
+        await _account(cl)
+        _admin(await _person(cl))
+        row = next(b for b in (await cl.get("/v1/admin")).json()["badges"] if b["id"] == bid)
+        assert row["activates"] and row["public_list"][0]["label"] == "Zümrütova Belediyesi"
+        assert row["public_list"][0]["key"] == "kamusektor_9_9_9_1" and row["public_list"][0]["score"] >= 0.6
+        assert _q("SELECT status FROM core.nodes WHERE id = %s", oid)[0][0] == "proposed"   # kendiliginden acilmaz
+    finally:
+        _q("DELETE FROM core.nodes WHERE owner_id IS NULL AND (source = 'test_kamu_listesi' OR "
+           "(kind = 'data_source' AND name = 'test_kamu_listesi'))")

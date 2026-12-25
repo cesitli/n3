@@ -1,0 +1,36 @@
+{
+ "_note": "TUIK siniflamasi AB-FTS (2026-2028) (TÜİK sürüm 1686) (049 veri tohumu, kind=classification). Uretici: python -m app.seeds.tuik --hepsi (ayarlar db/seed/rules/tuik_siniflamalar.json). Elle duzenlenmez.",
+ "source": {
+  "key": "tuik_abfts",
+  "label": "TÜİK: AB-FTS (2026-2028)",
+  "publisher": "Türkiye İstatistik Kurumu (TÜİK); sınıflamanın sahibi: T.C. Cumhurbaşkanlığı Strateji ve Bütçe Başkanlığı",
+  "title": "Analitik Bütçe - Finansman Tipi Sınıflandırma",
+  "url": "https://siniflama.tuik.gov.tr/",
+  "license": "Kamu kurumunun herkese açık resmî istatistik sınıflaması; yalnız kod, düzey, üst kod ve adlar alınır.",
+  "attribution": "Kaynak: TÜİK Sınıflama Sunucusu",
+  "official": true,
+  "group": "Diğer sınıflamalar",
+  "use": "Resmî sınıflama sözlüğü: tür, rol, işletme ya da kurum kaydı resmî bir koda bağlanabilsin diye adres verir; kendiliğinden hiçbir şeyi açmaz, onaylamaz.",
+  "retention": "Yeni sürümde paket yeniden üretilir; sürümden düşen kod arşivlenir.",
+  "stored": "Kod, düzey, üst kod, Türkçe ve (varsa) İngilizce ad",
+  "version": "AB-FTS (2026-2028) (TÜİK sürüm 1686)"
+ },
+ "records": [
+{"kind":"classification","key":"abfts_01","scheme":"abfts","code":"01","level":1,"label":"Genel Bütçeli İdareler"},
+{"kind":"classification","key":"abfts_02","scheme":"abfts","code":"02","level":1,"label":"Özel Bütçeli İdareler"},
+{"kind":"classification","key":"abfts_03","scheme":"abfts","code":"03","level":1,"label":"Düzenleyici ve Denetleyici Kurumlar"},
+{"kind":"classification","key":"abfts_04","scheme":"abfts","code":"04","level":1,"label":"Sosyal Güvenlik Kurumları"},
+{"kind":"classification","key":"abfts_05","scheme":"abfts","code":"05","level":1,"label":"Mahalli İdareler"},
+{"kind":"classification","key":"abfts_06","scheme":"abfts","code":"06","level":1,"label":"Özel Ödenekler"},
+{"kind":"classification","key":"abfts_07","scheme":"abfts","code":"07","level":1,"label":"Dış Proje Kredileri"},
+{"kind":"classification","key":"abfts_08","scheme":"abfts","code":"08","level":1,"label":"Şartlı Bağış ve Yardımlar"},
+{"kind":"classification","key":"abfts_09","scheme":"abfts","code":"09","level":1,"label":"Yatırım İzleme ve Koordinasyon Başkanlıkları"},
+{"kind":"classification","key":"abfts_10","scheme":"abfts","code":"10","level":1,"label":"Döner Sermayeler"},
+{"kind":"classification","key":"abfts_11","scheme":"abfts","code":"11","level":1,"label":"Fonlar"},
+{"kind":"classification","key":"abfts_12","scheme":"abfts","code":"12","level":1,"label":"Özel Hesaplar"},
+{"kind":"classification","key":"abfts_13","scheme":"abfts","code":"13","level":1,"label":"Yükseköğretim Öz Gelirleri"},
+{"kind":"classification","key":"abfts_14","scheme":"abfts","code":"14","level":1,"label":"Hizmet Sunumu Karşılığı Merkezi Yönetim Bütçesi Kapsamındaki İdarelerden Aktarılan Kaynaklar"},
+{"kind":"classification","key":"abfts_15","scheme":"abfts","code":"15","level":1,"label":"Hizmet Sunumu Karşılığı Merkezi Yönetim Bütçesi Dışından Aktarılan Kaynaklar"},
+{"kind":"classification","key":"abfts_16","scheme":"abfts","code":"16","level":1,"label":"İl Özel İdareleri Aracılığıyla Gerçekleştirilen Yatırımlara İlişkin Kaynaklar"}
+ ]
+}

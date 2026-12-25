@@ -20,6 +20,11 @@
 -- 3) Kamu birimi (kind='public_body', DETSİS): kurum DETSİS rozeti isteyince güven yöneticisi numaranın resmî
 --    kayıttaki adını ve yolunu görür (core.public_body_lookup). Karar yine yöneticinindir.
 --
+-- 4) Resmî sınıflamalar (kind='classification', TÜİK: NACE, ISCO, ISCED, ICD, GTİP, COICOP, İBBS, kamu sektörü
+--    ...): bir kodun adı ve yolu (core.classification_lookup) ve bir sınıflamada adla arama
+--    (core.classification_search). Yalnız okur; hangi kaydın hangi koda bağlanacağına kural ya da kullanıcı karar
+--    verir.
+--
 -- Çalıştırma (depo kökünden, 049'dan sonra; tekrar çalıştırılabilir):
 --   sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/050_seed_use.sql
 -- =============================================================================
@@ -210,6 +215,51 @@ $$;
 CREATE INDEX IF NOT EXISTS nodes_public_body_code_idx ON core.nodes ((attributes ->> 'code'))
   WHERE owner_id IS NULL AND kind = 'public_body';
 
+-- ---------------------------------------------------------------------------
+-- 4) Resmî sınıflamalar: kod -> ad ve yol (en üstten). Sınıflamada yoksa NULL.
+CREATE OR REPLACE FUNCTION core.classification_lookup(p_scheme text, p_code text) RETURNS jsonb
+LANGUAGE sql STABLE SET search_path = core, pg_catalog AS $$
+  WITH RECURSIVE b AS (
+    SELECT n.name, n.attributes AS a FROM core.nodes n
+     WHERE n.owner_id IS NULL AND n.kind = 'classification' AND n.status = 'active'
+       AND n.name = core.seed_code_key(jsonb_build_object('scheme', lower(btrim(coalesce(p_scheme, ''))),
+                                                          'code', btrim(coalesce(p_code, ''))))
+  ), up AS (
+    SELECT b.a ->> 'parent' AS parent, b.a ->> 'label' AS label, 0 AS d FROM b
+    UNION ALL
+    SELECT p.attributes ->> 'parent', p.attributes ->> 'label', up.d + 1
+      FROM up JOIN core.nodes p ON p.owner_id IS NULL AND p.kind = 'classification' AND p.name = up.parent
+     WHERE up.d < 8
+  )
+  SELECT jsonb_strip_nulls(jsonb_build_object(
+           'key', b.name, 'scheme', b.a ->> 'scheme', 'code', b.a ->> 'code', 'label', b.a ->> 'label',
+           'label_en', b.a ->> 'label_en', 'level', (b.a ->> 'level')::integer,
+           'path', (SELECT string_agg(label, ' › ' ORDER BY d DESC) FROM up)))
+    FROM b
+$$;
+
+-- Bir sınıflamada adla arama: aranan metnin adda ne kadar geçtiği (pg_trgm word_similarity, Türkçe katlamayla);
+-- 0.3 ve altı gösterilmez. Eşitlikte daha alt (ayrıntılı) düzey önce. En çok 50.
+CREATE OR REPLACE FUNCTION core.classification_search(p_scheme text, p_text text, p_limit integer DEFAULT 10)
+RETURNS TABLE (key text, code text, label text, level integer, score numeric)
+LANGUAGE sql STABLE SET search_path = core, extensions, pg_catalog AS $$
+  WITH q AS (SELECT core.tr_fold(left(btrim(coalesce(p_text, '')), 120)) AS t)
+  SELECT n.name, n.attributes ->> 'code', n.attributes ->> 'label', (n.attributes ->> 'level')::integer,
+         round(extensions.word_similarity(q.t, core.tr_fold(n.attributes ->> 'label'))::numeric, 2)
+    FROM core.nodes n, q
+   WHERE n.owner_id IS NULL AND n.kind = 'classification' AND n.status = 'active'
+     AND n.attributes ->> 'scheme' = lower(btrim(coalesce(p_scheme, ''))) AND length(q.t) >= 2
+     AND extensions.word_similarity(q.t, core.tr_fold(n.attributes ->> 'label')) > 0.3
+   ORDER BY 5 DESC, 4 DESC, 3
+   LIMIT least(greatest(coalesce(p_limit, 10), 1), 50)
+$$;
+CREATE INDEX IF NOT EXISTS nodes_classification_scheme_idx ON core.nodes ((attributes ->> 'scheme'))
+  WHERE owner_id IS NULL AND kind = 'classification';
+
+REVOKE ALL ON FUNCTION core.classification_lookup(text, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION core.classification_search(text, text, integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION core.classification_lookup(text, text) TO n3_app, n3_worker;
+GRANT EXECUTE ON FUNCTION core.classification_search(text, text, integer) TO n3_app, n3_worker;
 REVOKE ALL ON FUNCTION core.qualification_suggest(text, integer) FROM PUBLIC;
 REVOKE ALL ON FUNCTION core.role_set_qualifications(text, text[]) FROM PUBLIC;
 REVOKE ALL ON FUNCTION core.product_class_path(text) FROM PUBLIC;

@@ -5,9 +5,13 @@ uygulamanin katlama kuralina uyar (kullanicinin sectigi "Fiat" ile tohumdaki ayn
 """
 import json
 import re
+import shutil
+import subprocess
+
+import pytest
 
 from app.agent.options import key
-from app.seeds import SOURCES, detsis, gpc, kesif, label, myk, option, rules, title, tsb, tuik, wikidata
+from app.seeds import ROOT, SOURCES, detsis, gpc, kesif, label, myk, option, rules, title, tsb, tuik, wikidata
 
 _SRC_REQ = ("key", "label", "publisher", "version", "license", "use", "retention")
 
@@ -28,9 +32,15 @@ def test_packages_are_well_formed():
         assert recs and len({(r["kind"], r["key"]) for r in recs}) == len(recs), name
         keys = {r["key"] for r in recs}
         for r in recs:
-            assert r["kind"] in ("actor_type", "option", "qualification", "product_class", "public_body")
+            assert r["kind"] in ("actor_type", "option", "qualification", "product_class", "public_body", "classification")
             assert not any(re.search(r"fiyat|price|deger_try|kasko", k) for k in r), r
-            if r["kind"] in ("qualification", "product_class", "public_body"):
+            if r["kind"] == "classification":       # 049: anahtar 60, ad 200 karakter
+                assert r["key"] == myk.key_of(r["scheme"], r["code"]) and re.match(r"^[a-z][a-z0-9_]{1,59}$", r["key"])
+                assert re.match(r"^[0-9A-Za-z][0-9A-Za-z./_-]{0,29}$", r["code"]) and 1 <= len(r["label"]) <= 200
+                assert 1 <= r["level"] <= 8 and (r["level"] == 1) == ("parent" not in r)
+                assert r.get("parent") is None or r["parent"] in keys, r
+                assert not tuik.HIDDEN.search(json.dumps(r, ensure_ascii=False)), r
+            elif r["kind"] in ("qualification", "product_class", "public_body"):
                 # 049 core.seed_code_key: scheme_kod
                 assert r["key"] == myk.key_of(r["scheme"], r["code"]) and re.match(r"^[a-z][a-z0-9_]{1,39}$", r["key"])
                 assert 1 <= len(r["label"]) <= 120
@@ -237,6 +247,56 @@ def test_tuik_package_is_official_tree():
     assert by["10.82.2"]["label"] == "Çikolata ve şekerlemeler"
 
 
+def test_tuik_lists_build_keeps_hierarchy():
+    """Genel siniflama: tekrar eden kod, kendini ust gosteren satir, sonda noktali ust kod, farkli tire, gorunmez
+    karakter, eksik ara duzey; kurum adlari bas harf buyuk, Ingilizce sutunu kullanilmayan liste."""
+    def row(kod, up, duzey, tanim, en=""):
+        return {"kod": kod, "ust_kod": up, "duzey": duzey, "tanim": tanim, "tanim_en": en}
+
+    rows = [row("1", None, 1, "GENEL YÖNETİM", "5018 sayılı Kanun kapsamındaki idareler"),
+            row("1.5.3.", "1", 2, "BELEDİYELER"), row("1.5.3.1", "1.5.3", 3, "Ankara - Çankaya Belediyesi"),
+            row("1.5.3.1", "1.5.3", 3, "Ankara - Çankaya Belediyesi (eski kayıt)"),
+            row("1A03", "1", 2, "Escherichia coli\u200b enfeksiyonları", "-"), row("1A03.0", "1A03.0", 3, "Enteropatojenik"),
+            row("612.90", "612.9", 3, "Deri eşya"), row("612", "1", 2, "Deri"),
+            row("Block\u20111", "1", 2, "Blok"), row("x1", "Block-1", 3, "Blok altı"),
+            row("9.9", "9", 2, "Ustu yok"), row("bad code", "1", 2, "Bozuk kod"), row("2", None, 9, "Düzey yok")]
+    cfg = {"kind": "classification", "scheme": "kamu", "case": "title", "duplicates": "suffix", "label_en": False}
+    recs = {r["code"]: r for r in tuik.build(rows, cfg)}
+    assert set(recs) == {"1", "1.5.3", "1.5.3.1", "1.5.3.1-2", "1A03", "1A03.0", "612.90", "612", "Block-1", "x1"}
+    assert recs["1"] == {"kind": "classification", "key": "kamu_1", "scheme": "kamu", "code": "1", "level": 1,
+                         "label": "Genel Yönetim"}                                     # Ingilizce sutun alinmadi
+    assert recs["1.5.3"]["label"] == "Belediyeler" and recs["1.5.3.1"]["parent"] == "kamu_1_5_3"
+    assert recs["1.5.3.1-2"]["key"] == "kamu_1_5_3_1_2" and recs["1.5.3.1-2"]["parent"] == "kamu_1_5_3"
+    assert recs["1A03"]["label"] == "Escherichia coli enfeksiyonları" and recs["1A03.0"]["parent"] == "kamu_1a03"
+    assert recs["612.90"]["parent"] == "kamu_612"                                       # 612.9 yok: 612
+    assert recs["x1"]["parent"] == "kamu_block_1"
+    first = tuik.build(rows, {"kind": "classification", "scheme": "kamu"})          # varsayilan: ilk kayit, cumle
+    assert {r["code"] for r in first} == set(recs) - {"1.5.3.1-2"}
+    assert next(r for r in first if r["code"] == "1")["label"] == "Genel yönetim"
+    long = tuik.build([row("A", None, 1, "Ad " * 120)], {"kind": "classification", "scheme": "k"})[0]
+    assert len(long["label"]) <= 200 and long["description"].startswith("Ad Ad")
+
+
+def test_tuik_list_packages_cover_every_rule():
+    cfg = rules("tuik_siniflamalar")
+    schemes = [x["scheme"] for x in cfg["lists"]]
+    assert len(schemes) == len(set(schemes)) and len({x["surum"] for x in cfg["lists"]}) == len(schemes)
+    assert all(str(x["tur"]) in cfg["groups"] for x in cfg["lists"])
+    pk = _packages()
+    for x in cfg["lists"]:
+        doc = pk[f"tuik_{x['scheme']}"]
+        assert doc["source"]["official"] is True and doc["source"]["group"] == cfg["groups"][str(x["tur"])]
+        assert f"TÜİK sürüm {x['surum']})" in doc["source"]["version"]
+        assert {r["kind"] for r in doc["records"]} == {"classification"} and {r["scheme"] for r in doc["records"]} == {x["scheme"]}
+    by = {s: {r["code"]: r for r in pk[f"tuik_{s}"]["records"]} for s in ("nace", "isco", "kamusektor", "icd11")}
+    assert by["nace"]["43.34"]["label"] == "Boya ve cam işleri" and by["nace"]["43.34"]["parent"] == "nace_43_3"
+    assert by["isco"]["5120"]["label"] == "Aşçılar"
+    assert sum(r["label"].endswith("Belediyesi") for r in by["kamusektor"].values()) > 1000
+    assert by["icd11"]["1A03.0"]["parent"] == "icd11_1a03"                             # kendini ust gosteren satir
+    text = (SOURCES / "tuik_nace.json").read_text(encoding="utf-8")
+    assert text.count("\n") < len(by["nace"]) + 40                                     # kayit basina bir satir
+
+
 def test_kesif_report_lists_forms_links_and_services():
     page = """<html><title> DETSİS  Sorgu </title><form action="/Ara.do"><input name="kurumAdi"><select name="il">
     </select></form><a href="/Kurum/Detay?id=5">x</a><script src="/main.js"></script>
@@ -285,3 +345,57 @@ def test_detsis_names_and_crawl():
                                 "status": "Merkez", "hierarchy": "İçişleri"}
     assert recs["22222222"]["parent"] == "detsis_11111111" and recs["22222222"]["label"] == "Ankara Valiliği"
     assert recs["44444444"]["level"] == 2 and "status" not in recs["44444444"]   # numara satirda: kunye istenmez
+
+
+def test_detsis_browser_script_feeds_builder(tmp_path):
+    """detsis_tarayici.js sahte servisle node'da calisir; indirdigi dosyadan --dosya ayni kayitlari uretir."""
+    js = (ROOT / "app" / "seeds" / "detsis_tarayici.js").read_text(encoding="utf-8")
+    cfg = rules("detsis_kurumlar")
+    for k in ("api", "top", "children", "detail"):
+        assert f'{k}: "{cfg[k]}"' in js
+    for k in ("only_main", "max_depth", "page_size", "gap_seconds", "max_requests"):
+        assert f"{k}: {json.dumps(cfg[k])}," in js
+    if not shutil.which("node"):
+        pytest.skip("node yok")
+    harness = r"""
+const units = {1: [{id: 2, birimAdi: "ANKARA VALİLİĞİ", anaKurumMu: true}, {id: 9, birimAdi: "DESTEK", anaKurumMu: false},
+                   {id: 3, birimAdi: "İZMİR VALİLİĞİ", anaKurumMu: true, detsisNo: "44444444", logoByteArray: "x".repeat(5000)}],
+               2: [{id: 5, birimAdi: "ÇANKAYA KAYMAKAMLIĞI", anaKurumMu: true}, {id: 3, birimAdi: "İZMİR VALİLİĞİ", anaKurumMu: true}],
+               5: [{id: 6, birimAdi: "DÖRDÜNCÜ", anaKurumMu: true}], 6: [{id: 7, birimAdi: "BEŞİNCİ", anaKurumMu: true}]};
+const nos = {1: 11111111, 2: 22222222, 5: 55555555, 6: 66666666};
+globalThis.calls = [];
+globalThis.fetch = async (url) => {
+  const u = new URL(url); calls.push(u.pathname + u.search);
+  if (u.searchParams.get("pageSize") === null && /\/topmenu\//.test(u.pathname))
+    return {ok: true, status: 200, json: async () => ({data: [{id: 1, birimAdi: "İÇİŞLERİ BAKANLIĞI", ingilizceAdi: "Ministry of Interior"}]})};
+  if (u.pathname.endsWith("/unauthorizedaccessdata/birimler")) {
+    const no = nos[u.searchParams.get("birimId")];
+    return {ok: true, status: 200, json: async () => ({data: no ? [{detsisNo: no, statuAdi: "Merkez", kurumHiyerarsisi: "İçişleri"}] : []})};
+  }
+  const id = u.pathname.split("/").pop(), size = +u.searchParams.get("pageSize"), page = +u.searchParams.get("page");
+  const all = units[id] || [];
+  return {ok: true, status: 200, json: async () => ({data: all.slice((page - 1) * size, page * size), totalCount: all.length})};
+};
+globalThis.window = globalThis;
+globalThis.Blob = class { constructor(p) { this.t = p.join(""); } };
+URL.createObjectURL = (b) => b.t;
+globalThis.document = {body: {appendChild() {}}, createElement: () => ({click() { process.stdout.write(this.href); }, remove() {}})};
+console.log = () => {};
+"""
+    page_size = cfg["page_size"]
+    script = tmp_path / "run.js"
+    script.write_text(harness + js.replace(f"gap_seconds: {cfg['gap_seconds']}", "gap_seconds: 0")
+                      .replace(f"page_size: {page_size},", "page_size: 2,"), encoding="utf-8")
+    out = subprocess.run(["node", str(script)], capture_output=True, text=True, timeout=60, check=True).stdout
+    doc = json.loads(out)
+    assert doc["kaynak"] == "detsis" and re.fullmatch(r"\d{4}-\d{2}-\d{2}", doc["tarih"])
+    assert all("logoByteArray" not in json.dumps(v) for v in doc["ham"].values())   # buyuk alan yazilmaz
+    f = tmp_path / "detsis_ham.json"
+    f.write_text(out, encoding="utf-8")
+    replay = detsis.Replay(str(f))
+    recs = {r["code"]: r for r in detsis.crawl(cfg | {"page_size": 2}, replay, day=replay.day)}
+    assert replay.missing == 0                         # betik ve uretici ayni istekleri yapar
+    assert set(recs) == {"11111111", "22222222", "44444444", "55555555", "66666666"}   # 5. duzey ve ana olmayan yok
+    assert recs["11111111"]["label_en"] == "Ministry of Interior" and recs["11111111"]["status"] == "Merkez"
+    assert recs["44444444"]["parent"] == "detsis_11111111" and recs["44444444"]["level"] == 2   # ilk (en ust) yeri
+    assert recs["66666666"]["level"] == 4 and recs["66666666"]["parent"] == "detsis_55555555"

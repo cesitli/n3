@@ -221,6 +221,20 @@ async def _registry_match(conn: AsyncConnection, value: str | None) -> dict | No
         return None
 
 
+async def _public_list_match(conn: AsyncConnection, name: str | None) -> list[dict]:
+    """Kurumun adina en cok benzeyen TUIK kamu sektoru kayitlari (049 classification, 050 classification_search);
+    liste ya da 050 yoksa bos. Yalniz bilgi: yonetici resmi kayda yine kendisi bakar."""
+    if not name:
+        return []
+    try:
+        async with conn.transaction():
+            cur = await conn.execute("SELECT key, code, label, score FROM core.classification_search('kamusektor', %s, 3)"
+                                     " WHERE score >= 0.6", (name,))
+            return [{**r, "score": float(r["score"])} for r in await cur.fetchall()]
+    except errors.Error:
+        return []
+
+
 async def roles(conn: AsyncConnection) -> list[str]:
     """Oturumdaki kisinin yonetici alanlari (yonetici degilse ya da 017 kurulmamissa bos)."""
     try:
@@ -282,9 +296,11 @@ async def overview(conn: AsyncConnection) -> dict:
                               **({"proof_url": f"https://{b['value']}/.well-known/cesitliilanlar-dogrulama.txt"}
                                  if b["method"] == "domain" else {})}
                              for b in await _q(conn, "SELECT * FROM core.admin_badges(50)")]
-            for b in out["badges"]:   # DETSIS: numaranin resmi kayittaki adi (049 public_body, 050); bilgi icin
+            for b in out["badges"]:   # resmi listelerle eslesme (049, 050); yalniz bilgi icin
                 if b["badge"] == "detsis":
                     b["registry_match"] = await _registry_match(conn, b["value"])
+                if b["activates"]:   # kurumu acan rozet (kamu): adi TUIK kamu sektoru listesinde var mi
+                    b["public_list"] = await _public_list_match(conn, b["org_name"])
         except FlowError as e:   # 042 kurulmamis
             if e.status != 503:
                 raise

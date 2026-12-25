@@ -10,6 +10,11 @@ alinir. DETSIS numarasi liste satirinda yoksa birimin kunye kaydindan (birimler?
 
   python -m app.seeds.detsis             # indirir, paketi yazar
   python -m app.seeds.detsis --deneme    # yalniz ilk birkac istegi yapar, ham cevaplari kesif/detsis_ham/'a yazar
+  python -m app.seeds.detsis --dosya detsis_ham.json   # servise gitmez, tarayicida toplanan cevaplardan uretir
+
+Servis yurt disi sunuculardan acilmaz (baglanti zaman asimina ugrar). O zaman app/seeds/detsis_tarayici.js
+www.detsis.gov.tr sayfasinda tarayici konsoluna yapistirilir; ayni gezintiyi yapip detsis_ham.json indirir, bu
+betik --dosya ile o dosyadan ayni paketi uretir.
 
 Ilk calismada servis cevaplarinin bicimi beklenenden farkliysa betik durur ve ham cevaplari birakir:
 kesif/detsis_ham.tar.gz dosyasini gonderin.
@@ -132,8 +137,29 @@ class Client:
         return json.loads(body)
 
 
-def crawl(cfg: dict, client: Client, limit_pages: int | None = None) -> list[dict]:
-    day = time.strftime("%Y-%m-%d")
+class Replay:
+    """Tarayicida toplanan cevaplar (detsis_tarayici.js): anahtar 'yol?parametreler', deger servis cevabi."""
+
+    def __init__(self, path: str):
+        with open(path, encoding="utf-8") as f:
+            doc = json.load(f)
+        if not isinstance(doc, dict) or not isinstance(doc.get("ham"), dict):
+            raise SystemExit(f"{path}: detsis_tarayici.js ciktisi degil")
+        self.ham, self.day = doc["ham"], str(doc.get("tarih") or "")
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", self.day):
+            raise SystemExit(f"{path}: tarih alani yok")
+        self.n = self.missing = 0
+
+    def get(self, path: str, params: dict | None = None, kind: str = ""):
+        self.n += 1
+        key = path.lstrip("/") + ("?" + urllib.parse.urlencode(params) if params else "")
+        if key not in self.ham:
+            self.missing += 1
+        return self.ham.get(key)
+
+
+def crawl(cfg: dict, client, limit_pages: int | None = None, day: str | None = None) -> list[dict]:
+    day = day or time.strftime("%Y-%m-%d")
     top, _ = items(client.get(cfg["top"].format(date=day), kind="ust_menu"))
     if not top:
         raise SystemExit("ust menu bos geldi; kesif/detsis_ham icindeki cevaba bakin")
@@ -141,12 +167,14 @@ def crawl(cfg: dict, client: Client, limit_pages: int | None = None) -> list[dic
     max_depth, page_size = int(cfg["max_depth"]), int(cfg["page_size"])
     queue = [(x, 1, None) for x in top]
     out: dict[str, dict] = {}
+    seen: set[str] = set()
     pages = 0
     while queue:
         x, depth, parent = queue.pop(0)
         uid = pick(x, "id", "birimId")
-        if uid is None:
+        if uid is None or str(uid) in seen:          # ayni birim iki ustun altinda: ilk (en ust) yeri
             continue
+        seen.add(str(uid))
         label = tr_title(pick(x, "birimAdi", "adi", "ad") or "")
         code = code_of(x)
         info = {}
@@ -200,12 +228,22 @@ def pack_raw() -> str:
 
 def main(argv: list[str]) -> None:
     cfg = rules("detsis_kurumlar")
+    if "--dosya" in argv:
+        i = argv.index("--dosya")
+        if i + 1 >= len(argv):
+            raise SystemExit("--dosya detsis_ham.json")
+        replay = Replay(argv[i + 1])
+        recs = crawl(cfg, replay, day=replay.day)
+        print(f"{len(recs)} birim, {replay.n} cevap okundu, {replay.missing} cevap dosyada yok")
+        return finish(cfg, recs, replay.day.replace("-", "."))
     trial = "--deneme" in argv
     client = Client(cfg, keep_raw=trial)
     try:
         recs = crawl(cfg, client, limit_pages=5 if trial else None)
     except (SystemExit, OSError, ValueError, KeyError, TypeError) as e:
         print(f"durdu: {e}")
+        if "timed out" in str(e) or isinstance(e, TimeoutError):
+            print("servis bu sunucudan acilmiyor: app/seeds/detsis_tarayici.js ile tarayicidan toplayin (README)")
         if RAW.exists():
             print(f"ham cevaplar: {pack_raw()} (bu dosyayi gonderin)")
         raise SystemExit(1) from None
@@ -217,8 +255,13 @@ def main(argv: list[str]) -> None:
         return
     if len(recs) < int(cfg["min_records"]):
         print(f"ham cevaplar: {pack_raw()} (bu dosyayi gonderin)")
+    finish(cfg, recs, time.strftime("%Y.%m.%d"))
+
+
+def finish(cfg: dict, recs: list[dict], version: str) -> None:
+    if len(recs) < int(cfg["min_records"]):
         raise SystemExit(f"liste beklenenden kisa ({len(recs)} birim)")
-    src = SOURCE | {"version": time.strftime("%Y.%m.%d")}
+    src = SOURCE | {"version": version}
     out = write(src, recs, "DETSIS kamu birimleri (049 veri tohumu, kind=public_body). Uretici: python -m "
                 "app.seeds.detsis (ayarlar db/seed/rules/detsis_kurumlar.json). Elle duzenlenmez.")
     levels = {lv: sum(1 for r in recs if r["level"] == lv) for lv in sorted({r["level"] for r in recs})}

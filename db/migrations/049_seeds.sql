@@ -28,6 +28,12 @@
 --                 bağlı label_en, level (1 en üst), parent (üst birimin anahtarı), status (statü adı), hierarchy
 --                 (kurum hiyerarşisi metni). Kurum doğrulamasında güven yöneticisine "DETSİS'te kayıtlı adı" olarak
 --                 gösterilir (050); kendiliğinden onay vermez.
+--     classification  Resmî bir istatistik sınıflamasının düğümü (TÜİK Sınıflama Sunucusu: NACE faaliyet, ISCO
+--                 meslek, ISCED eğitim, ICD sağlık, GTİP dış ticaret, COICOP amaç, İBBS bölge, kamu sektörü...):
+--                 scheme, code, level (1..8, 1 en üst), label, isteğe bağlı label_en, description (kısaltılan
+--                 adın tamamı), parent (aynı sınıflamada üst düğümün anahtarı; en üst düzeyde yok). Üst düğüm aynı
+--                 pakette ya da sözlükte olmalı. Kayıtlar (tür, rol, işletme, kurum) resmî koda bağlanabilsin diye
+--                 adres verir (050 classification_lookup / classification_search); kendiliğinden bir şey açmaz.
 --
 -- Durum: resmî liste (official=true) 'active' + 'public' yüklenir; değilse 'proposed' + 'private' (uygulama
 -- görmez), katalog yöneticisi /yonetim › Veri tohumları'ndan kaynağın önerilenlerini açar ya da kaynağı kapatır
@@ -55,7 +61,9 @@ CREATE INDEX IF NOT EXISTS nodes_option_type_idx ON core.nodes ((attributes ->> 
 
 -- Tohumun yazabileceği sözlük türleri (yeni bir tür ancak burada denetim kuralıyla birlikte eklenir).
 CREATE OR REPLACE FUNCTION core.seed_kinds() RETURNS text[]
-LANGUAGE sql IMMUTABLE AS $$ SELECT ARRAY['actor_type', 'option', 'qualification', 'product_class', 'public_body'] $$;
+LANGUAGE sql IMMUTABLE AS $$
+  SELECT ARRAY['actor_type', 'option', 'qualification', 'product_class', 'public_body', 'classification']
+$$;
 
 -- Kaynak kaydı (Anayasa 14.1): kullanım şartı, saklama ve etiket olmadan kaynak yüklenmez.
 CREATE OR REPLACE FUNCTION core.seed_source_check(p_src jsonb) RETURNS void
@@ -172,6 +180,22 @@ BEGIN
     IF p_key IS DISTINCT FROM core.seed_code_key(p_attrs) THEN
       RAISE EXCEPTION 'tohum: kamu birimi anahtari % olmali', core.seed_code_key(p_attrs) USING ERRCODE = '22023';
     END IF;
+  ELSIF p_kind = 'classification' THEN
+    IF coalesce(p_attrs ->> 'scheme', '') !~ '^[a-z][a-z0-9]{1,19}$'
+       OR coalesce(p_attrs ->> 'code', '') !~ '^[0-9A-Za-z][0-9A-Za-z./_-]{0,29}$'
+       OR length(btrim(coalesce(p_attrs ->> 'label', ''))) NOT BETWEEN 1 AND 200
+       OR (p_attrs ? 'label_en' AND length(btrim(coalesce(p_attrs ->> 'label_en', ''))) NOT BETWEEN 1 AND 200)
+       OR (p_attrs ? 'description' AND length(btrim(coalesce(p_attrs ->> 'description', ''))) NOT BETWEEN 1 AND 1000)
+       OR jsonb_typeof(p_attrs -> 'level') IS DISTINCT FROM 'number'
+       OR (p_attrs ->> 'level')::numeric NOT IN (1, 2, 3, 4, 5, 6, 7, 8)
+       OR ((p_attrs ->> 'level')::numeric = 1) <> (coalesce(p_attrs ->> 'parent', '') = '')
+       OR (p_attrs ? 'parent' AND (p_attrs ->> 'parent') !~ ('^' || (p_attrs ->> 'scheme') || '_[a-z0-9_]{1,40}$')) THEN
+      RAISE EXCEPTION 'tohum: siniflama dugumu % icin scheme, code, level, label (ust duzey disinda parent) gerekir', p_key
+        USING ERRCODE = '22023';
+    END IF;
+    IF p_key IS DISTINCT FROM core.seed_code_key(p_attrs) OR p_key !~ '^[a-z][a-z0-9_]{1,59}$' THEN
+      RAISE EXCEPTION 'tohum: siniflama anahtari % olmali', core.seed_code_key(p_attrs) USING ERRCODE = '22023';
+    END IF;
   ELSE  -- option
     IF coalesce(p_attrs ->> 'type', '') !~ '^[a-z][a-z0-9_]{1,39}$'
        OR coalesce(p_attrs ->> 'field', '') !~ '^[a-z][a-z0-9_]{0,39}$'
@@ -254,17 +278,18 @@ BEGIN
                                                           '', r #>> '{attrs,under_k}'))) THEN
     RAISE EXCEPTION 'tohum: % icinde ust degeri olmayan bagli secenek var', v_key USING ERRCODE = '22023';
   END IF;
-  -- Ürün sınıfı: üst düğüm aynı pakette ya da sözlükte (arşivde olmayan) bulunmalı.
-  -- (Ağaç binlerce düğüm olabilir: anahtarlar bir kez çıkarılır, eşleşme hash ile yapılır.)
+  -- Ürün sınıfı ve sınıflama düğümü: üst düğüm (aynı türde) aynı pakette ya da sözlükte (arşivde olmayan) bulunmalı.
+  -- (Ağaç on binlerce düğüm olabilir: anahtarlar bir kez çıkarılır; paket içinde bulunmayan üstler EXCEPT ile
+  -- (hash/sıralama) ayrılır. İç içe döngülü karşılaştırma 30 bin düğümde dakikalar sürüyordu.)
   IF EXISTS (WITH pc AS MATERIALIZED (
-               SELECT r ->> 'key' AS k, r #>> '{attrs,parent}' AS p FROM jsonb_array_elements(v_rows) r
-                WHERE r ->> 'kind' = 'product_class')
-             SELECT 1 FROM pc
-              WHERE coalesce(pc.p, '') <> ''
-                AND NOT EXISTS (SELECT 1 FROM pc s WHERE s.k = pc.p)
-                AND NOT EXISTS (SELECT 1 FROM core.nodes n WHERE n.owner_id IS NULL AND n.kind = 'product_class'
-                                   AND n.status <> 'archived' AND n.name = pc.p)) THEN
-    RAISE EXCEPTION 'tohum: % icinde ust sinifi olmayan urun sinifi var', v_key USING ERRCODE = '22023';
+               SELECT r ->> 'kind' AS kd, r ->> 'key' AS k, r #>> '{attrs,parent}' AS p
+                 FROM jsonb_array_elements(v_rows) r
+                WHERE r ->> 'kind' IN ('product_class', 'classification')),
+             out_of_pkg AS (SELECT kd, p FROM pc WHERE coalesce(p, '') <> '' EXCEPT SELECT kd, k FROM pc)
+             SELECT 1 FROM out_of_pkg m
+              WHERE NOT EXISTS (SELECT 1 FROM core.nodes n WHERE n.owner_id IS NULL AND n.kind = m.kd
+                                   AND n.status <> 'archived' AND n.name = m.p)) THEN
+    RAISE EXCEPTION 'tohum: % icinde ust sinifi olmayan sinif var', v_key USING ERRCODE = '22023';
   END IF;
   -- Anahtar başka bir kaynağın (ya da çekirdek tohumun) kaydıysa dokunulmaz.
   IF EXISTS (SELECT 1 FROM core.nodes n, jsonb_array_elements(v_rows) r
