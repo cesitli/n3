@@ -928,9 +928,11 @@ async def _shown(conn: AsyncConnection, owner_id: UUID, text: str, reply: str | 
 
 async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None, message: str,
                     intent_id: UUID | None = None, *, force_new: bool = False,
-                    role_fixed: bool = False, talk: int = 0, verified: bool = False) -> ChatResult:
+                    role_fixed: bool = False, talk: int = 0, verified: bool = False,
+                    start: bool = False, after: str | None = None, drop: set[str] | None = None) -> ChatResult:
     """role_fixed: kullanici sol seritte rolu acikca secti; yeni is o role acilir (model rol degistirmez) ve
-    benzer yarim is yalniz o rolde aranir. talk: ekranda bu mesajdan once gorunen issiz (sohbet) mesaj sayisi."""
+    benzer yarim is yalniz o rolde aranir. talk: ekranda bu mesajdan once gorunen issiz (sohbet) mesaj sayisi.
+    start: isi kisi dugmeyle baslatti, cumle arama sayilmaz. after, drop: ekrandaki liste (find.narrow)."""
     s = get_settings()
     if chitchat.crisis(message):
         # Kriz belirtisi (kendine zarar): modele gitmez, metni kaydedilmez, is acilmaz; acil yardima yonlendirilir
@@ -980,6 +982,24 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
         return ChatResult(intent_id=intent["id"], card=None, reply=turn.out.reply,
                           suggestions=turn.out.suggestions)
 
+    # Cumleyle arama ("sadece mavi renkli bmw 500000 e kadar"): uyan yayindaki kayitlar sohbette siralanir, is acilmaz.
+    # Virgullu cumle de tek aramadir, bu yuzden cok isli mesaj ayrimindan once bakilir; hassas mesajda aranmaz.
+    # Olcutler cekirdekte cikar, model cagrilmaz (Anayasa 9.2). Uyan yoksa cumle asagida bugunku gibi is olur.
+    from app.agent import (
+        booking,  # dongusel ice aktarmayi onler (booking -> flow -> intents)
+        navigate,
+    )
+    empty = False
+    if not (force_new or start or sensitive or navigate.match(text)):
+        from app.agent import find
+        from app.screens.compose import chat_screen
+
+        hit, empty = await find.look(conn, owner_id, text)
+        if hit is None and after:
+            hit = await find.narrow(conn, owner_id, redact(after), text, drop)
+        if hit is not None and (scr := chat_screen([hit])) is not None:
+            return await _shown(conn, owner_id, text, find.reply(hit), scr, {"key": "find", "label": "Liste"})
+
     if is_multi(text):
         # Cok isli mesaj: once yerelde bolunur, hassas parcalar modele gitmez ve kaydedilmez (split.py).
         # Tam metin bu yuzden chat_message olarak da kaydedilmez.
@@ -991,10 +1011,6 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
         # Tek cumlelik hassas mesaj: once acik riza (KVKK md.6); kaydedilmez, modele gitmez.
         return ChatResult(intent_id=None, card=None, reply=CONSENT_REPLY, multi=single_pending(text))
 
-    from app.agent import (
-        booking,  # dongusel ice aktarmayi onler (booking -> flow -> intents)
-        navigate,
-    )
     from app.agent.jobs import list_jobs
 
     if (dest := navigate.match(text)) is not None:
@@ -1185,7 +1201,10 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
     )
     intent = await cur.fetchone()
     await _log_message(conn, owner_id, intent["id"], text)
-    return await advance(conn, owner_id, role_edge_id, intent, turn)
+    out = await advance(conn, owner_id, role_edge_id, intent, turn)
+    if empty and (actions.get(kind) is None or actions.get(kind).side == "demand"):
+        out.notice = " ".join(x for x in (find.EMPTY, out.notice) if x)
+    return out
 
 
 _BAR_MANAGE = {MANAGE: "suren bir isin icindeyiz: kind manage olamaz, bu isin islemini yaz"}

@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 import os
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 
 import psycopg
 
@@ -10,6 +12,7 @@ from app import actions, catalog
 from app.agent import listing_card
 from app.agent.flow import answer_row
 from app.agent.match import side_of
+from app.places.tr import fold
 
 ADMIN = os.environ.get("N3_TEST_ADMIN_URL")
 
@@ -128,3 +131,55 @@ def rehber_turu():
     from app import directory
 
     return next(t for t in directory.page_types() if t.parents and t.cats and directory.sentences(t))
+
+
+@dataclass(frozen=True)
+class Aranan:
+    """Cumleyle aranabilen bir tur ve islem: secenekli bir ozelligi ve tutari var."""
+    tur: str
+    islem: str
+    ozellik: str
+    secenek: tuple[str, ...]
+
+    @property
+    def ad(self) -> str:
+        return catalog.get(self.tur).label.split(" / ")[0]
+
+    @property
+    def on(self) -> str:
+        return "kiralık " if actions.hold(self.islem) == "day_range" else ""
+
+    def cumle(self, tutar: int, soz: str = "") -> str:
+        """soz: yalniz bu denemenin kayitlarinin adinda gecen sozcuk (veritabaninda baska denemelerin kayitlari da vardir)."""
+        return " ".join(f"sadece {self.on}{self.secenek[0]} {soz} {self.ad} {tutar} e kadar".split())
+
+    def kayit(self, secenek: str, tutar: int, ad: str = "") -> dict:
+        """Yayindaki kaydin yuzu (match.publish'in yazdigi alanlar)."""
+        son = datetime.now(timezone.utc) + timedelta(days=5)
+        return {"name": (self.on or "Satılık ").capitalize() + self.ad + ad, "attributes": {
+            "side": "supply", "kind": self.islem, "type": self.tur, "topic": self.ad.lower(), "area": {"city": "Samsun", "district": "Atakum"},
+            "expires_at": son.isoformat(), "role_label": "Kişisel", "title": self.ad,
+            "fields": [{"label": self.ozellik, "value": secenek},
+                       {"label": actions.money_question(self.islem)["label"], "value": f"{tutar:,} TL".replace(",", ".")}]}}
+
+
+def aranabilir() -> list[Aranan]:
+    out = []
+    for key, kind in sunan_isler():
+        for f in catalog.listing_fields(key):
+            ops = tuple(o for o in f.options if o.isalpha() and fold(o) not in ("evet", "hayir", "var", "yok", "diger"))
+            if f.type in ("choice", "multi") and len(ops) > 1:
+                out.append(Aranan(key, kind, f.label, ops))
+                break
+    return out
+
+
+async def yayindakiler(ekran_api, kayitlar: list[dict]) -> list[str]:
+    """Baska bir kisinin yayindaki kayitlari (dogrudan veritabanina); donus kayit kimlikleri, verilen sirada."""
+    r = await ekran_api.post("/v1/chat", json={"message": "Evimi boyatmak istiyorum", "new": True})
+    assert r.status_code == 200, r.text
+    with psycopg.connect(ADMIN, autocommit=True) as c:
+        sahip = c.execute("SELECT owner_id FROM core.intents WHERE id = %s", (r.json()["intent_id"],)).fetchone()[0]
+        return [str(c.execute("""INSERT INTO core.nodes (owner_id, kind, name, visibility, status, source, attributes)
+                                 VALUES (%s,'listing',%s,'public','active','user',%s) RETURNING id""",
+                              (sahip, k["name"], json.dumps(k["attributes"]))).fetchone()[0]) for k in kayitlar]

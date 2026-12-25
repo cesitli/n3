@@ -239,6 +239,47 @@ class Alert(_B):
     label: Short | None = None
 
 
+class Criterion(BaseModel):
+    """Listenin bir olcutu; dokununca cikar. fixed: aranan seyin kendisi, cikarilamaz."""
+    model_config = ConfigDict(extra="forbid")
+    key: Annotated[str, Field(pattern=r"^(w\d{1,3}|b\d{1,3}|place|sort)$")]
+    label: Annotated[str | None, Field(max_length=60)] = None
+    value: Annotated[str, Field(max_length=60)]
+    fixed: bool = False
+
+
+class Found(BaseModel):
+    """Listedeki kayit: yalniz yayindaki yuzunde yazanlar. why: tutmayan ya da yazmayan olcutler ("Renk yazmıyor")."""
+    model_config = ConfigDict(extra="forbid")
+    listing_id: Annotated[str, Field(pattern=r"^[0-9a-f-]{36}$")]
+    title: Annotated[str, Field(max_length=120)]
+    sub: Annotated[str | None, Field(max_length=80)] = None
+    page: Annotated[str | None, Field(max_length=80)] = None        # kalemin bulundugu isletme sayfasi
+    price: Annotated[str | None, Field(max_length=60)] = None
+    facts: Annotated[list[Annotated[str, Field(max_length=100)]], Field(max_length=4)] = []
+    where: Annotated[str | None, Field(max_length=120)] = None
+    photo: ImageId | None = None
+    own: bool = False
+    why: Annotated[list[Annotated[str, Field(max_length=80)]], Field(max_length=4)] = []
+
+
+class Results(_B):
+    """Cumleyle arama (app/agent/find.py): olcutlere uyan kayitlar sirali, yakin olanlar nedeniyle ayri.
+    q ve drop: ekrandaki aramanin kendisi; olcut cikarma ve sonraki kisa ek ("dizel olsun") bunlarla surer."""
+    type: Literal["results"]
+    q: Annotated[str, Field(max_length=600)]
+    drop: Annotated[list[Annotated[str, Field(max_length=6)]], Field(max_length=20)] = []
+    chips: Annotated[list[Criterion], Field(max_length=40)] = []
+    items: Annotated[list[Found], Field(max_length=30)] = []
+    near: Annotated[list[Found], Field(max_length=6)] = []
+    total: int = 0
+    more: bool = False                                              # aday siniri doldu: sayi en az budur
+    order: Annotated[str, Field(max_length=100)]
+    side: Literal["supply", "demand"] = "supply"
+    start: Annotated[str, Field(max_length=300)]                    # "Bu aramayla iş başlat": isin ilk cumlesi
+    missed: Annotated[list[Annotated[str, Field(max_length=40)]], Field(max_length=3)] = []
+
+
 class Data(_B):
     """Panelin veri bloklari: tarayicidaki hazir ciziciyle gosterilir (tip adi neyi cizecegini soyler)."""
     type: Literal["roles", "guest_save", "account", "profile", "jobs_summary", "my_bookings", "my_orders", "memories", "usage", "privacy", "workspaces", "customers",
@@ -247,9 +288,9 @@ class Data(_B):
 
 
 Block = Annotated[Header | Photos | Product | Rating | Text | Facts | ContactInfo | Calls | Offerings | Notice | Links | Action | Booking | Rental | Order | Message | Ask | Reviews
-              | BookingRequests | OrderRequests | OwnerReviews | Plan | Alert | Data, Field(discriminator="type")]
+              | BookingRequests | OrderRequests | OwnerReviews | Plan | Alert | Results | Data, Field(discriminator="type")]
 BLOCK_TYPES = ("header", "photos", "product", "rating", "text", "facts", "contact", "calls", "offerings", "notice", "links", "action", "booking", "rental",
-               "order", "message", "ask", "reviews", "booking_requests", "order_requests", "owner_reviews", "plan", "alert", "roles", "guest_save", "account", "profile", "jobs_summary", "my_bookings", "my_orders",
+               "order", "message", "ask", "reviews", "booking_requests", "order_requests", "owner_reviews", "plan", "alert", "results", "roles", "guest_save", "account", "profile", "jobs_summary", "my_bookings", "my_orders",
                "memories", "usage", "privacy")
 
 

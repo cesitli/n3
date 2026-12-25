@@ -378,6 +378,7 @@ async def _event(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | None, 
         (owner_id, intent_id, kind, Jsonb(payload)))
 
 
+RANKED = 40        # olcutlere gore siralanan aday (find.rank)
 _TOPIC_MIN = 0.5   # konu benzerligi esigi (pg_trgm word_similarity, iki yonun buyugu)
 
 
@@ -392,7 +393,7 @@ async def suggestions(conn: AsyncConnection, owner_id: UUID, r: dict, limit: int
     await conn.execute("SELECT set_config('pg_trgm.word_similarity_threshold', %s, true)", (str(_TOPIC_MIN),))
     cur = await conn.execute(
         """WITH cand AS (
-             SELECT n.id, n.name, n.attributes, n.created_at,
+             SELECT n.id, n.owner_id, n.name, n.attributes, n.created_at,
                     greatest(extensions.word_similarity(%(q)s::text, coalesce(n.attributes ->> 'topic', n.name)),
                              extensions.word_similarity(coalesce(n.attributes ->> 'topic', n.name), %(q)s::text))
                       AS score
@@ -404,11 +405,17 @@ async def suggestions(conn: AsyncConnection, owner_id: UUID, r: dict, limit: int
            SELECT * FROM cand WHERE score >= %(min)s
             ORDER BY (attributes ->> 'side' <> %(side)s) DESC, score DESC, created_at DESC
             LIMIT %(lim)s""",
-        {"q": q, "terms": terms, "min": _TOPIC_MIN, "me": owner_id, "side": mine, "lim": limit},
+        {"q": q, "terms": terms, "min": _TOPIC_MIN, "me": owner_id, "side": mine, "lim": max(limit, RANKED) if mine == "demand" else limit},
     )
     from app.agent.booking import open_attrs
 
     rows = await cur.fetchall()
+    if mine == "demand" and rows:
+        # Arayanin cumlesindeki olcutler (renk, tutar, yer): tutanlar once. Yalniz sira degisir; hicbir kayit elenmez.
+        from app.agent import find
+
+        off = find.rank(rows, _first(r))
+        rows = [x for _, x in sorted(zip(off, rows, strict=True), key=lambda p: ((p[1]["attributes"] or {}).get("side") == mine, p[0]))][:limit]
     cur = await conn.execute(
         """SELECT payload ->> 'listing_id' AS lid FROM core.events
             WHERE owner_id = %s AND kind = 'interest_sent'""", (owner_id,))

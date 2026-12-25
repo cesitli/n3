@@ -1,0 +1,81 @@
+"""Cumleyle arama ekranda (Sozlesmeler 1.10). Tur ve islem sozlukten secilir."""
+import re
+
+import psycopg
+import pytest
+from playwright.async_api import expect
+
+from tests.ekran import isler
+
+
+@pytest.fixture
+def temiz():
+    yield
+    with psycopg.connect(isler.ADMIN, autocommit=True) as c:
+        c.execute("DELETE FROM core.nodes WHERE kind = 'listing' AND attributes ->> 'topic' = ANY(%s)", ([x.ad.lower() for x in isler.aranabilir()],))
+
+
+SOZ = "Zerdalik"     # yalniz bu dosyanin kayitlarinda gecer
+
+
+async def _kur(e):
+    """Uyan iki kayit, tutari asan bir kayit; sahibi baska biri. Donus: aranan ve adlari ucuzdan pahaliya."""
+    x = isler.aranabilir()[0]
+    r = await e.api.post("/v1/session/guest", json={"privacy_notice_ack": True, "notice_version": "v1"})
+    assert r.status_code == 200, r.text
+    await isler.yayindakiler(e.api, [x.kayit(x.secenek[0], 480_000, f" {SOZ} A"), x.kayit(x.secenek[0], 410_000, f" {SOZ} B"), x.kayit(x.secenek[0], 560_000, f" {SOZ} C")])
+    e.api.cookies.clear()
+    return x
+
+
+async def _sigar(p):
+    assert await p.evaluate("() => document.documentElement.scrollWidth <= innerWidth + 1"), "Sayfa yana tasiyor"
+
+
+async def test_ilk_ziyaretci_cumleyle_arar(sayfa, temiz):
+    """Metni okumadan yazan kisi: okuyunca aramasi suruyor; en uygun kayit ekranda, is acilmiyor."""
+    x = await _kur(sayfa)
+    p = await sayfa.open("/")
+    await p.locator(".modal, dialog, [role=dialog]").get_by_role("button", name="Şimdi değil").click()
+    await p.fill("#ask-input", x.cumle(500_000, SOZ))
+    await p.click("#ask-go")
+    await p.check("#notice-ok")
+    await p.click("#notice-go")
+    uyan = p.locator(".fd-list:not(.near) .fd-item")
+    await expect(uyan).to_have_count(2)
+    await expect(uyan.first).to_contain_text("410.000")
+    await expect(uyan.first).to_be_in_viewport()
+    await expect(p.locator(".fd-list.near .fd-item")).to_have_count(1)
+    await expect(p.locator(".fd-list.near .fd-why")).to_be_visible()
+    await expect(p.locator(".flow-box")).to_have_count(0)
+    await _sigar(p)
+
+
+async def test_olcut_cikar_daralt_incele_ise_cevir(sayfa, temiz):
+    x = await _kur(sayfa)
+    await sayfa.guest()
+    p = await sayfa.open("/")
+    await p.fill("#ask-input", x.cumle(500_000, SOZ))
+    await p.click("#ask-go")
+    uyan = p.locator(".fd-list:not(.near) .fd-item")
+    await expect(uyan).to_have_count(2)
+    # olcut cikar: tutar siniri kalkinca ucu de uyar
+    await p.locator("button.fd-chip", has_text=re.compile(r"500\.000")).click()
+    await expect(uyan).to_have_count(3)
+    # kisa ek ekrandaki listeyi degistirir; ikinci liste birikmez
+    await p.fill("#ask-input", "450 bine kadar")
+    await p.click("#ask-go")
+    await expect(uyan).to_have_count(1)
+    await expect(p.locator(".fd")).to_have_count(1)
+    # kayda dokununca inceleme penceresi; kapaninca liste yerinde
+    await uyan.first.click()
+    pencere = p.locator(".rv-box")
+    await expect(pencere.locator(".rv-view")).to_contain_text("410.000")
+    await expect(pencere.get_by_role("link", name="Sayfasını aç")).to_have_attribute("href", re.compile(r"^/is/[0-9a-f-]{36}$"))
+    await _sigar(p)
+    await p.keyboard.press("Escape")
+    await expect(pencere).to_have_count(0)
+    # is yalniz kisi isteyince baslar
+    await expect(p.locator(".flow-box")).to_have_count(0)
+    await p.get_by_role("button", name=re.compile("iş başlat")).click()
+    await expect(p.locator(".flow-box")).to_be_visible()
