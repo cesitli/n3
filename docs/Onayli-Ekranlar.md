@@ -48,6 +48,7 @@ davranışı onaylayınca aynı PR'da buraya bir satır ve denemesi eklenir.
 - `teklif-secim`: Teklif gelince vekil gerekçesiyle tek öneri getirir; seçince iş iki tarafın onaylayacağı adımlarla sürer. (PR 78, 82)
 - `plan-oylama`: Plan bağlantısını alan kişi kayıt olmadan katılır ve seçenek oylar; sonucu sahibi kesinleştirir. (PR 71, 72)
 - `is-sonuclandi`: Kapanan iş sonucuyla salt okunur açılır, benzeri başlatılabilir. (PR 116)
+- `islem-kendiliginden`: Sözlükte olmayan işlem proje sahibine sorulmadan açılır ve isteyen kişinin işi yürür; 5 farklı kişi isteyince herkese açılır, kendi sonucuyla kapanır. İşe alım, bağış ve sağlık yönetici onayını bekler, nedeni kullanıcıya söylenir. (PR 208)
 
 ## Yayın adımı
 

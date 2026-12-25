@@ -91,8 +91,8 @@ def is_greeting(text: str) -> bool:
 MAX_ROUNDS = 4  # Sozlesmeler 1.5: bir niyette en cok 4 tur
 FALLBACK_REPLY = "Tam anlayamadım, birkaç seçenekle ilerleyelim."
 DONE_REPLY = "Teşekkürler, gereken bilgileri topladık. Bir göz atın:"
-NEW_ACTION_WAIT_REPLY = ("Bu işlemi platforma eklenmek üzere kaydettim; para ya da hukukla ilgili olduğu için önce "
-                         "bir yönetici bakacak. Şimdilik aşağıdakilerden biriyle ilerleyebiliriz.")
+NEW_ACTION_WAIT_REPLY = ("Bu işlemi platforma eklenmek üzere kaydettim; önce bir yönetici bakacak. "
+                         "Şimdilik aşağıdakilerden biriyle ilerleyebiliriz.")
 UNROUTED_REPLY = ("Bunu yürütebileceğim işlerden birine bağlayamadım. Aşağıdakilerden biri mi? "
                   "Hiçbiri değilse bu işi kapatabilirsin; burada yapamadığım bir şey için kimseye teklif göndermem.")
 PLACE_REPLY = "Son bir şey: iş nerede? İl ve ilçe yeter, açık adres sormam."
@@ -563,10 +563,14 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
                    VALUES (%s,%s,'system','app','internal','action_need_refused',%s)""",
                 (owner_id, intent_id, Jsonb({"reason": got.reason, "status": got.status})))
             if got.waiting:   # oneri kaydedildi, yonetici onayi bekleniyor: yol secimi cekirdek kartiyla
-                turn.draft, turn.out.reply = None, NEW_ACTION_WAIT_REPLY
+                turn.draft, turn.out.reply = None, got.reply or NEW_ACTION_WAIT_REPLY
             # Degilse modelin karti (cogu zaman "ne yapmak istiyorsun?") kalir: is netlesince model yeniden onerir
         else:
             c["new_action"] = {"key": got.key, "status": got.status}
+            from app import limits
+
+            if not c.get("type") and (t := limits.counterpart_type(got.key)):
+                c["type"] = t      # karsi taraf kisitli bir meslekse (107) islem de o meslegin kurallarina girer
             if got.doc:   # belge akisi: belgenin adi ve hangi cevabin tutar / adet / oran oldugu (062)
                 c["doc_spec"] = got.doc
     if kind == NEW_ACTION:

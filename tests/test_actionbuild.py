@@ -32,7 +32,10 @@ def test_proposer_rule():
     assert actionbuild.runs_for_proposer("active", {"flow": "quote", "risk": "money"})
     assert actionbuild.runs_for_proposer("proposed", {"flow": "record", "risk": "legal"})
     assert actionbuild.runs_for_proposer("proposed", {"flow": "quote", "risk": "normal"})
-    assert not actionbuild.runs_for_proposer("proposed", {"flow": "quote", "risk": "money"})
+    # Proje sahibinin karari (25 Aralik 2026): para ve hukuk da sorulmadan yurur; saglik ve kapali alan bekler
+    assert actionbuild.runs_for_proposer("proposed", {"flow": "quote", "risk": "money"})
+    assert not actionbuild.runs_for_proposer("proposed", {"flow": "quote", "risk": "health"})
+    assert not actionbuild.runs_for_proposer("proposed", {"flow": "quote", "risk": "normal", "area": "ise_alim"})
     assert not actionbuild.runs_for_proposer("archived", {"flow": "record", "risk": "normal"})
 
 
@@ -43,3 +46,29 @@ def test_model_nulls_do_not_throw_away_the_turn():
     t = TurnOut.model_validate({"reply": "Tamam.", "kind": "new_action", "vazgec": None, "care": None,
                                 "ready": None, "facts": None, "suggestions": None, "card": None})
     assert (t.vazgec, t.care, t.ready, t.facts, t.suggestions, t.card) == (False, False, False, {}, [], None)
+
+
+def test_result_name_is_the_models_but_checked():
+    base = {"label": "Aidat toplamak", "akis": "plan", "sorular": ["Kimlerden?"], "risk": "money"}
+    assert actionbuild.build({**base, "sonuc": "aidat toplandı."})[1]["result"] == "Aidat toplandı"
+    for bad in (None, "", "ok", "500 TL alındı", "x" * 41, "a@b.com"):
+        assert "result" not in actionbuild.build({**base, "sonuc": bad})[1], bad
+
+
+def test_closed_areas_come_from_data():
+    job = {"akis": "listing", "sorular": ["Ne?"], "risk": "legal"}
+    assert actionbuild.build({**job, "label": "Personel bulmak"})[1]["area"] == "ise_alim"
+    assert actionbuild.build({**job, "label": "Kampanya açmak", "alan": "bagis"})[1]["area"] == "bagis"      # model isaretledi
+    assert "area" not in actionbuild.build({**job, "label": "Kayıp ilanı vermek", "alan": "uydurma"})[1]
+    assert "area" not in actionbuild.build({**job, "label": "İş aracı kiralamak"})[1]
+    assert "area" not in actionbuild.build({**job, "label": "İş başvuru mektubu yazmak", "akis": "record"})[1]    # kendi belgesi
+
+
+def test_model_made_action_never_charges():
+    for flow in actionbuild.FLOWS:
+        a = actionbuild.build({"label": "Deneme işi", "akis": flow, "sorular": ["Ne?"], "risk": "money"})[1]
+        assert not [x for x in a["steps"] if x["primitive"] == "ledger" or x.get("price")], flow
+
+
+def test_name_with_contact_is_refused():
+    assert isinstance(actionbuild.build({"label": "0532 111 22 33 aramak", "akis": "record", "sorular": ["Ne?"]}), str)
