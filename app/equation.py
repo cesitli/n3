@@ -213,7 +213,7 @@ def description(d: dict) -> str:
 
     who = [lower_tr(x["label"]) for x in d["actors"]] or ["kişi", "işletme", "kurum"]
     names = " ve ".join(v for v in (", ".join(who[:-1]), who[-1]) if v)
-    return seo._cut(f"{seo.SITE_SUMMARY} {names[:1].replace('i', 'İ').upper() + names[1:]} için tek ekran.", seo.DESC_MAX)
+    return seo._cut(f"{seo.SITE_SUMMARY} {names[:1].replace('i', 'İ').upper() + names[1:]} için.", seo.DESC_MAX)
 
 
 def render(d: dict) -> str:

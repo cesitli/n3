@@ -835,7 +835,7 @@ async def test_landing_lists_guide_businesses_without_contact(client):
                                              "phone": f"+90555{int(n, 16) % 10**7:07d}", "phone_mobile": True,
                                              "address": "Cumhuriyet Cad. 12"})))
     t = (await client.get("/sinop/boyabat/elektrik")).text
-    assert f"Işık Elektrik {n}" in t and "rehberdeki işletmeler" in t and "Overture Maps Foundation" in t
+    assert f"Işık Elektrik {n}" in t and "rehberdeki işletmeler" in t.split("<div data-nosnippet>")[1] and "Overture Maps Foundation" in t
     assert f'href="tel:+90555{int(n, 16) % 10**7:07d}"' in t and "Cumhuriyet Cad. 12" in t
     assert 'href="/iletisim"' in t and "Sayfanı aç" in t
 

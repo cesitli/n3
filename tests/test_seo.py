@@ -223,12 +223,66 @@ def test_site_description_is_the_equation():
     from app import equation, seo
     actors = [{"label": x} for x in ("Kişi", "İşletme", "Yarı kurum", "Kurum", "Yapay zekâ vekili")]
     d = equation.description({"actors": actors, "journeys": equation.journeys()})
-    assert "kişi, işletme, yarı kurum, kurum ve yapay zekâ vekili" in d.lower() and "sonuç" in d
+    assert "kişi, işletme, yarı kurum, kurum ve yapay zekâ vekili" in d.lower() and "sonuca" in d
     assert len(d) <= seo.DESC_MAX and not d.endswith("…") and "\u0307" not in d
     said = (equation.title() + " " + d).lower()
     assert not [x["start"] for x in equation.journeys() if x["start"] and x["start"].lower() in said]
     assert len(f"{equation.title()} · Çeşitli İlanlar") <= seo.TITLE_MAX
     assert "…" not in equation.description({"actors": [], "journeys": []})
+
+
+def _landing(city, district, key):
+    from app import catalog
+    return {"city": city, "district": district, "type": catalog.get(key), "items": [], "posts": []}
+
+
+def test_landing_words_follow_the_intent():
+    """Giris sayfasinin basligi ve aciklamasi turun yollarindaki fiillerle: hizmette fiyat, kuaforde randevu,
+    konutta alim, satim ve kira; hicbiri ortadan kesilmez."""
+    from app import directory
+    from app.places.tr import IL
+    title = lambda k: directory.title(_landing("Sakarya", None, k)).lower()
+    assert "fiyat al" in title("temizlik") and "randevu" not in title("temizlik")
+    assert title("kuafor").index("randevu al") < title("kuafor").index("fiyat al")
+    assert "satın al" in title("konut") and "kirala" in title("konut") and "randevu" not in title("konut")
+    assert "alıcı bul" in directory.description(_landing("Samsun", None, "otomobil"))
+    assert directory.description(_landing("Gaziantep", None, "temizlik")).startswith("Gaziantep'te temizlik firması mı arıyorsun?")
+    for t in directory.page_types():
+        texts = [(directory.country_title(t), directory.country_description(t))]
+        texts += [(directory.title(d), directory.description(d)) for d in (_landing(c, None, t.key) for c in IL.values())]
+        for head, desc in texts:
+            assert len(head) <= seo.TITLE_MAX and len(desc) <= seo.DESC_MAX and "…" not in head + desc, (head, desc)
+
+
+def test_new_action_brings_its_own_words():
+    """Fiil listesi kodda degil: sozluge eklenen islemin sozleri basliga girer; sozu yoksa dugme adi kullanilir,
+    eski veritabani kaydinda yoksa tohumdan gelir."""
+    import dataclasses
+
+    from app import catalog, directory
+    cur = catalog.current()
+    base = cur.journeys["get_service"]
+    hire = dataclasses.replace(base, key="hire", start="{tur} arıyorum", start_label="Eleman ara", search={"order": 0, "verbs": ["aday bul", "işe al"]})
+    t = dataclasses.replace(cur.types["temizlik"], routes=frozenset({"hire"}), say={"hire": "temizlikçi arıyorum"})
+    try:
+        catalog.set_current(dataclasses.replace(cur, journeys={**cur.journeys, "hire": hire}))
+        d = {**_landing("Samsun", None, "temizlik"), "type": t}
+        assert directory.title(d).endswith("Aday Bul, İşe Al")
+        catalog.set_current(dataclasses.replace(cur, journeys={**cur.journeys, "hire": dataclasses.replace(hire, search={})}))
+        assert directory.title(d).endswith("Eleman Ara")
+    finally:
+        catalog.set_current(None)
+    old = {f: getattr(base, f) for f in catalog._JOURNEY_FIELDS} | {"start": base.start, "start_label": "Teklif topla"}
+    assert catalog.build({"journey": [("get_service", old)]}, "db", fallback=cur).journeys["get_service"].search == base.search
+    own = old | {"search": {"verbs": ["usta bul"]}}
+    assert catalog.build({"journey": [("get_service", own)]}, "db", fallback=cur).journeys["get_service"].search == {"verbs": ["usta bul"]}
+
+
+def test_turkish_suffixes():
+    from app.places.tr import locative, question
+    assert [locative(x) for x in ("Samsun", "Gaziantep", "İzmir", "Muş", "Bingöl", "Iğdır")] == \
+        ["Samsun'da", "Gaziantep'te", "İzmir'de", "Muş'ta", "Bingöl'de", "Iğdır'da"]
+    assert [question(x) for x in ("kuaför", "temizlik firması", "konut", "elektrikçi")] == ["mü", "mı", "mu", "mi"]
 
 
 def test_equation_rows_come_from_dictionaries():
