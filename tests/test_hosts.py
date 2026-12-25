@@ -37,3 +37,19 @@ async def test_page_moves_to_one_host(monkeypatch, taban, url, hedef):
 ])
 async def test_other_requests_pass(monkeypatch, url, method):
     assert (await _iste(monkeypatch, "https://ornek.com", url, method)).status_code == 200
+
+
+@pytest.mark.parametrize("url,hedef", [
+    ("https://ornek.com/samsun/elektrik/", "/samsun/elektrik"),
+    ("https://ornek.com/samsun/?a=1", "/samsun?a=1"),
+    ("https://ornek.com//baska.com/", "/baska.com"),
+])
+async def test_trailing_slash_moves_permanently(monkeypatch, url, hedef):
+    """Sondaki bolu kalici yonlenir (307 degil 301): arama motoru iki adresi ayri sayfa saymaz."""
+    r = await _iste(monkeypatch, "https://ornek.com", url)
+    assert r.status_code == 301 and r.headers["location"] == hedef
+
+
+async def test_trailing_slash_on_twin_host_is_one_hop(monkeypatch):
+    r = await _iste(monkeypatch, "https://ornek.com", "https://www.ornek.com/samsun/")
+    assert r.status_code == 301 and r.headers["location"].startswith("https://ornek.com/")

@@ -35,7 +35,19 @@ PAGE_HEADERS = {
 }
 
 router = APIRouter()
-static = StaticFiles(directory=STATIC_DIR)
+class _Static(StaticFiles):
+    """Surumlu dosya (?v=commit) hic degismez: tarayici bir yil tutar, her sayfada yeniden sormaz (sayfa hizi).
+    Surumsuz istek her seferinde dogrulanir."""
+
+    async def get_response(self, path, scope):
+        r = await super().get_response(path, scope)
+        if r.status_code == 200:
+            r.headers["Cache-Control"] = ("public, max-age=31536000, immutable" if b"v=" in (scope.get("query_string") or b"")
+                                          else "no-cache")
+        return r
+
+
+static = _Static(directory=STATIC_DIR)
 
 
 _ASSET = re.compile(r'((?:src|srcset|href)="/static/[\w.-]+\.(?:js|css|svg|png))"')
@@ -86,6 +98,8 @@ def page(name: str, extra: dict | None = None, meta: dict | None = None, *, robo
         doc = doc.replace(_SSR_MARK, body, 1)
     for mark, frag in (marks or {}).items():   # sunucuda kurulmus sabit parcalar (ana sayfa tanitimi)
         doc = doc.replace(mark, frag, 1)
+    if "<h1" in body or any("<h1" in f for f in (marks or {}).values()):   # sayfanin kendi basligi var: tek h1 kalsin
+        doc = _HERO_H1.sub(r"<p\1</p>", doc, 1)
     doc = doc.replace(_FOOT_MARK, legal.footer_html(), 1)   # kurumsal ve yasal sayfa baglantilari, unvan
     doc = doc.replace(_CONTROLLER_MARK, f'Veri sorumlusu: {_e(legal.company()["unvan"])}', 1)   # aydinlatma ozetinde kimlik
     hdr = {**PAGE_HEADERS, **(extra or {})}
@@ -95,6 +109,7 @@ def page(name: str, extra: dict | None = None, meta: dict | None = None, *, robo
 
 
 _SSR_MARK = "<!--ssr-->"
+_HERO_H1 = re.compile(r'<h1( class="hero"[^>]*>.*?)</h1>', re.DOTALL)
 _FOOT_MARK = "<!--site-foot-->"
 _CONTROLLER_MARK = "<!--veri-sorumlusu-->"
 
