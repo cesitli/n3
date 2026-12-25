@@ -907,3 +907,33 @@ async def test_sitemap_splits_into_index_when_large(client, monkeypatch):
     one = await client.get("/sitemap/1.xml")
     assert one.status_code == 200 and one.text.count("<url>") == 1000
     assert (await client.get("/sitemap/999.xml")).status_code == 404
+
+
+async def test_dictionary_types_open_pages_but_stay_out_of_lists(client):
+    """Resmi meslek kollari ve urun siniflari tur (111): sayfasi acilir ama icerik yokken dizine ve site haritasina
+    girmez, ana ekranin tur listelerinde kalabalik yapmaz; yazinca bulunur."""
+    from app import catalog, directory, equation
+    from app.db.pool import anon_tx
+    async with anon_tx() as conn:
+        await catalog.refresh(conn)      # sunucu acilista katalogu veritabanindan okur (main._load_catalog)
+    try:
+        await _dictionary_types_checks(client, catalog, directory, equation)
+    finally:
+        catalog._current = catalog._SEED
+        equation._cache.clear()
+
+
+async def _dictionary_types_checks(client, catalog, directory, equation):
+    keys = {t.key for t in directory.page_types()}
+    assert "manavlik" in keys and "manavlik" not in {t.key for t in directory.listed_types()}
+    assert any(t.key == "manavlik" for t in catalog.matches("mahallede iyi bir manav arıyorum"))
+    r = await client.get("/samsun/manavlik")
+    assert r.status_code == 200 and "noindex, follow" in r.text and 'data-type-label="Manavlık"' in r.text
+    c = await client.get("/turkiye/manavlik")
+    assert c.status_code == 200 and "noindex, follow" in c.text
+    sm = (await client.get("/sitemap.xml")).text
+    assert "/samsun/manavlik<" not in sm and "/turkiye/manavlik<" not in sm and "/samsun/elektrik</loc>" in sm
+    equation._cache.clear()
+    d = (await client.get("/v1/equation")).json()
+    assert "manavlik" not in {t["key"] for t in d["all_types"]}
+    assert "/turkiye/manavlik" not in (await client.get("/")).text

@@ -131,7 +131,7 @@ def type_tree() -> list[dict]:
     """Ust turler ve alt turleri (giris sayfasi olanlar)."""
     from app import directory
 
-    page = {t.key: t for t in directory.page_types()}
+    page = {t.key: t for t in directory.listed_types()}
     tops = [t for t in page.values() if not t.parents]
     return [{"key": t.key, "label": capital(t.label),
              "kids": [{"key": k.key, "label": capital(k.label)} for k in page.values() if t.key in k.parents]} for t in tops]
@@ -162,7 +162,7 @@ async def rows(conn: AsyncConnection | None, *, cache: bool = True) -> dict:
     d = {"actors": actors_, "journeys": journeys(outs), "types": type_tree(), "roles": roles_,
          # giris sayfasi olan butun turler (alt turun alti dahil): sayfadan gelen tur denklemde bulunur
          "all_types": [{"key": t.key, "label": capital(t.label), "journeys": list(directory.sentences(t))}
-                       for t in directory.page_types()]}
+                       for t in directory.listed_types()]}
     if cache and conn is not None:
         _cache["rows"] = (time.monotonic(), d)
     return d
@@ -204,7 +204,7 @@ def examples(limit: int = 4, rng: random.Random | None = None) -> list[str]:
     for a in actions.current().ordered():
         if a.route:
             by.setdefault(a.key, []).extend(a.examples)
-    for t in directory.page_types():
+    for t in directory.listed_types():
         if not t.parents:
             continue
         for k, text in directory.sentences(t).items():

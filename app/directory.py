@@ -52,6 +52,12 @@ def page_types() -> list[catalog.Type]:
             if t.tier in ("seed", "shared") and not t.by_model and catalog.search_policy(t.key) != "never"]
 
 
+def listed_types() -> list[catalog.Type]:
+    """Tur listelerinde (ana ekran, ilgili isler, alt turler) gorunen turler: sayfa kurali "content" olan sozluk turleri
+    (111) yuzlercedir, listede kalabalik yapar; onlar yazinca bulunur, sayfaya baglanti icerik gelince olur."""
+    return [t for t in page_types() if t.pages != "content"]
+
+
 def resolve(il: str, ilce: str | None, tur: str) -> tuple[str, str | None, catalog.Type] | None:
     """Adres parcalarini il, ilce ve katalog turune cevirir; uymayan adres None (404). ilce None: il sayfasi."""
     city = next((c for c in IL.values() if part(c) == il), None)
@@ -72,7 +78,7 @@ def _lower(text: str) -> str:
 
 
 def children(t: catalog.Type) -> list[catalog.Type]:
-    return [x for x in page_types() if t.key in x.parents]
+    return [x for x in listed_types() if t.key in x.parents]
 
 
 def sentences(t: catalog.Type) -> dict[str, str]:
@@ -193,7 +199,7 @@ async def nearby(conn: AsyncConnection, city: str, district: str | None, t: cata
     ds = [d for d in tr_areas.districts(city) if d != district]
     ds.sort(key=lambda d: -n(d, t.key))
     kids = children(t)
-    sibs = [x for x in page_types() if x.key != t.key and set(x.parents) & set(t.parents)] if t.parents else []
+    sibs = [x for x in listed_types() if x.key != t.key and set(x.parents) & set(t.parents)] if t.parents else []
     rel = sorted(kids + sibs, key=lambda x: -n(district, x.key))[:16]
     return {
         "districts": [{"href": path(city, d, t.key), "label": d, "n": n(d, t.key)} for d in ds],
@@ -308,8 +314,12 @@ async def page_data(conn: AsyncConnection, city: str, district: str | None, t: c
 
 def indexable(d: dict) -> bool:
     """Il sayfasi her zaman; ilce sayfasi yalniz o ilcede gercek icerik varsa: canli, aramaya acik bir kayit
-    (isletme, ilan, talep) ya da rehberdeki isletme (acik veri; v1.26, proje sahibi istedi)."""
-    return d["district"] is None or bool(d["items"]) or bool(d.get("posts")) or bool(d.get("guide"))
+    (isletme, ilan, talep) ya da rehberdeki isletme (acik veri; v1.26, proje sahibi istedi). Sozluk turunde (pages
+    "content", 111) il sayfasi da yalniz icerikle girer: bos ve birbirine benzeyen binlerce sayfa siteyi zayiflatir."""
+    content = bool(d["items"]) or bool(d.get("posts")) or bool(d.get("guide"))
+    if getattr(d.get("type"), "pages", None) == "content":
+        return content
+    return d["district"] is None or content
 
 
 def _where(d: dict) -> str:
@@ -406,7 +416,8 @@ def json_ld(d: dict) -> str:
 async def sitemap_paths(conn: AsyncConnection) -> list[str]:
     """Dizine girecek giris sayfalari: her il x tur; ilce x tur yalniz canli, aramaya acik kayit varsa."""
     types = {t.key for t in page_types()}
-    out = [country_path(k) for k in sorted(types)] + [path(c, None, k) for c in IL.values() for k in sorted(types)]
+    always = sorted(t.key for t in listed_types())     # sozluk turunun (111) il sayfasi yalniz icerikle girer
+    out = [country_path(k) for k in always] + [path(c, None, k) for c in IL.values() for k in always]
     cur = await conn.execute(
         f"""SELECT DISTINCT city, district, attributes FROM core.nodes
              WHERE {_LIVE} AND city IS NOT NULL AND district IS NOT NULL""", {"kind": seo.BUSINESS})
@@ -425,7 +436,12 @@ async def sitemap_paths(conn: AsyncConnection) -> list[str]:
             for k in set(catalog.path(a.get("type"))) & types:
                 seen.add(path(a["area"]["city"], a["area"]["district"], k))
     seen |= await guide_paths(conn, types)
-    return out + sorted(seen)
+    gated = types - set(always)
+    for p in list(seen):     # icerikli ilce sayfasi olan sozluk turunun il sayfasi da icerik tasir (ilcelerden)
+        parts = p.strip("/").split("/")
+        if len(parts) == 3 and parts[2] in {part(k) for k in gated}:
+            seen.add(f"/{parts[0]}/{parts[2]}")
+    return out + sorted(set(seen) - set(out))
 
 
 def render(d: dict) -> str:
@@ -491,11 +507,20 @@ def render(d: dict) -> str:
             out.append(f"<h2>{e(head)}</h2><ul class=\"links\">" + "".join(
                 f"<li><a href=\"{e(x['href'])}\">{e(x['label'])}</a></li>" for x in links) + "</ul>")
     # data-*: ana ekrandaki denklem bu sayfanin turu ve konumuyla hazir gelir (chat.js Eq.preset)
-    return (f'<article id="ssr" class="ssr" data-type="{e(t.key)}" data-city="{e(d["city"])}"'
+    return (f'<article id="ssr" class="ssr" data-type="{e(t.key)}"{_type_data(t)} data-city="{e(d["city"])}"'
             + (f' data-district="{e(d["district"])}"' if d["district"] else "") + ">" + "".join(out) + "</article>")
 
 
 COUNTRY = "turkiye"   # turun ulke sayfasi: /turkiye/<tur> (il adlarindan biri olamaz)
+
+
+def _type_data(t: catalog.Type) -> str:
+    """Tur listelerinde olmayan turun (111) adi ve islemleri: denklem sayfanin turunu bunlardan kurar (chat.js Eq.preset)."""
+    from html import escape as e
+
+    if t.pages != "content":
+        return ""
+    return f' data-type-label="{e(tr.capital(t.label))}" data-journeys="{e(" ".join(sentences(t)))}"'
 
 
 def country_path(type_key: str) -> str:
@@ -525,11 +550,11 @@ def render_country(t: catalog.Type) -> str:
            + "".join(f"<li><a href=\"{e(path(c, None, t.key))}\">{e(c)} {e(_lower(t.label))}</a></li>"
                      for c in sorted(IL.values(), key=lambda c: c.replace("İ", "I")))
            + "</ul>"]
-    kids = [k for k in children(t) if k.key in {x.key for x in page_types()}]
+    kids = children(t)
     if kids:
         out.append("<h2>Alt türler</h2><ul class=\"links\">" + "".join(
             f"<li><a href=\"{e(country_path(k.key))}\">{e(tr.capital(k.label))}</a></li>" for k in kids) + "</ul>")
-    return f'<article id="ssr" class="ssr" data-type="{e(t.key)}">' + "".join(out) + "</article>"
+    return f'<article id="ssr" class="ssr" data-type="{e(t.key)}"{_type_data(t)}>' + "".join(out) + "</article>"
 
 
 def render_city(city: str) -> str:

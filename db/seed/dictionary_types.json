@@ -1,0 +1,8034 @@
+{
+ "_note": "app/seeds/dictypes.py uretir; elle duzenlenmez. 111 yukler.",
+ "types": [
+  {
+   "key": "ikinci_el_esya_ticareti",
+   "attributes": {
+    "label": "İkinci el eşya ticareti",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "A.01"
+    },
+    "words": [],
+    "parents": [
+     "ev_hizmetleri"
+    ]
+   }
+  },
+  {
+   "key": "kerestecilik",
+   "attributes": {
+    "label": "Kerestecilik",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "A.02"
+    },
+    "words": [
+     "kereste"
+    ],
+    "parents": [
+     "ev_hizmetleri"
+    ]
+   }
+  },
+  {
+   "key": "mobilya_boyaciligi",
+   "attributes": {
+    "label": "Mobilya boyacılığı",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "A.04"
+    },
+    "words": [
+     "mobilya boya"
+    ],
+    "parents": [
+     "ev_hizmetleri"
+    ]
+   }
+  },
+  {
+   "key": "mobilya_dosemeciligi",
+   "attributes": {
+    "label": "Mobilya döşemeciliği",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "A.05"
+    },
+    "words": [
+     "mobilya doseme"
+    ],
+    "parents": [
+     "ev_hizmetleri"
+    ]
+   }
+  },
+  {
+   "key": "mobilya_imalati",
+   "attributes": {
+    "label": "Mobilya imalatı",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "A.06"
+    },
+    "words": [
+     "mobilya"
+    ],
+    "parents": [
+     "ev_hizmetleri"
+    ]
+   }
+  },
+  {
+   "key": "mobilya_ticareti",
+   "attributes": {
+    "label": "Mobilya ticareti",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "A.07"
+    },
+    "words": [],
+    "parents": [
+     "ev_hizmetleri"
+    ]
+   }
+  },
+  {
+   "key": "yakacak_imalati",
+   "attributes": {
+    "label": "Yakacak imalatı, ticareti",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "A.08"
+    },
+    "words": [
+     "yakacak"
+    ],
+    "parents": [
+     "ev_hizmetleri"
+    ]
+   }
+  },
+  {
+   "key": "ajans",
+   "attributes": {
+    "label": "Ajans",
+    "official_label": "Ajans, organizasyon faaliyetleri",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "B.01"
+    },
+    "words": [
+     "ajans"
+    ],
+    "parents": [
+     "etkinlik"
+    ]
+   }
+  },
+  {
+   "key": "dugun_salonu_isletmeciligi",
+   "attributes": {
+    "label": "Düğün salonu işletmeciliği",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "B.02"
+    },
+    "words": [],
+    "parents": [
+     "etkinlik"
+    ]
+   }
+  },
+  {
+   "key": "eglence_yerleri_isletmeciligi",
+   "attributes": {
+    "label": "Eğlence yerleri işletmeciliği",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "B.03"
+    },
+    "words": [
+     "eglence yerleri"
+    ],
+    "parents": [
+     "etkinlik"
+    ]
+   }
+  },
+  {
+   "key": "gazinoculuk",
+   "attributes": {
+    "label": "Gazinoculuk",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "B.04"
+    },
+    "words": [
+     "gazino"
+    ],
+    "parents": [
+     "etkinlik"
+    ]
+   }
+  },
+  {
+   "key": "kahvehanecilik",
+   "attributes": {
+    "label": "Kahvehanecilik",
+    "official_label": "Kahvehanecilik, kıraathanecilik",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "B.05"
+    },
+    "words": [
+     "kahvehane"
+    ],
+    "parents": [
+     "etkinlik"
+    ]
+   }
+  },
+  {
+   "key": "lokal_isletmeciligi",
+   "attributes": {
+    "label": "Lokal işletmeciliği",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "B.06"
+    },
+    "words": [],
+    "parents": [
+     "etkinlik"
+    ]
+   }
+  },
+  {
+   "key": "otel",
+   "attributes": {
+    "label": "Otel",
+    "official_label": "Otel, pansiyon, yurt işletmeciliği",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "B.07"
+    },
+    "words": [],
+    "parents": [
+     "etkinlik"
+    ]
+   }
+  },
+  {
+   "key": "oyun_salonu",
+   "attributes": {
+    "label": "Oyun salonu",
+    "official_label": "Oyun salonu, internet kafe işletmeciliği",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "B.08"
+    },
+    "words": [],
+    "parents": [
+     "etkinlik"
+    ]
+   }
+  },
+  {
+   "key": "ses",
+   "attributes": {
+    "label": "Ses, sahne sanatçılığı",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "B.09"
+    },
+    "words": [
+     "sahne sanat"
+    ],
+    "parents": [
+     "etkinlik"
+    ]
+   }
+  },
+  {
+   "key": "sans_oyunlari_bayiligi",
+   "attributes": {
+    "label": "Şans oyunları bayiliği",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "B.10"
+    },
+    "words": [
+     "sans oyun"
+    ],
+    "parents": [
+     "etkinlik"
+    ]
+   }
+  },
+  {
+   "key": "asansor_2",
+   "attributes": {
+    "label": "Asansör",
+    "official_label": "Asansör, yürüyen merdiven kurulumu, bakımı, onarımı",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "C.01"
+    },
+    "words": [],
+    "parents": [
+     "teknik_servis"
+    ]
+   }
+  },
+  {
+   "key": "beyaz_esya_onarimi",
+   "attributes": {
+    "label": "Beyaz eşya onarımı",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "C.02"
+    },
+    "words": [
+     "onarimi"
+    ],
+    "parents": [
+     "teknik_servis"
+    ]
+   }
+  },
+  {
+   "key": "beyaz_esya_ticareti",
+   "attributes": {
+    "label": "Beyaz eşya ticareti",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "C.03"
+    },
+    "words": [],
+    "parents": [
+     "teknik_servis"
+    ]
+   }
+  },
+  {
+   "key": "bilgisayar_kurulumu",
+   "attributes": {
+    "label": "Bilgisayar kurulumu",
+    "official_label": "Bilgisayar kurulumu, onarımı, programlama, veri kurtarma",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "C.04"
+    },
+    "words": [
+     "bilgisayar kurulumu"
+    ],
+    "parents": [
+     "teknik_servis"
+    ]
+   }
+  },
+  {
+   "key": "elektrik_makineleri_imalati",
+   "attributes": {
+    "label": "Elektrik makineleri imalatı",
+    "official_label": "Elektrik makineleri imalatı, kurulumu, onarımı",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "C.05"
+    },
+    "words": [],
+    "parents": [
+     "teknik_servis"
+    ]
+   }
+  },
+  {
+   "key": "elektrik_malzemeleri_imalati",
+   "attributes": {
+    "label": "Elektrik malzemeleri imalatı",
+    "official_label": "Elektrik malzemeleri imalatı, ticareti",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "C.06"
+    },
+    "words": [],
+    "parents": [
+     "teknik_servis"
+    ]
+   }
+  },
+  {
+   "key": "elektrik_sistemleri_imalati",
+   "attributes": {
+    "label": "Elektrik sistemleri imalatı",
+    "official_label": "Elektrik sistemleri imalatı, kurulumu, onarımı",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "C.07"
+    },
+    "words": [
+     "elektrik sistem"
+    ],
+    "parents": [
+     "teknik_servis"
+    ]
+   }
+  },
+  {
+   "key": "elektrik_tesisatciligi",
+   "attributes": {
+    "label": "Elektrik tesisatçılığı",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "C.08"
+    },
+    "words": [
+     "elektrik tesisat"
+    ],
+    "parents": [
+     "teknik_servis"
+    ]
+   }
+  },
+  {
+   "key": "elektrikli_ev_aletleri_imalati",
+   "attributes": {
+    "label": "Elektrikli ev aletleri imalatı",
+    "official_label": "Elektrikli ev aletleri imalatı, onarımı",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "C.09"
+    },
+    "words": [
+     "elektrikli"
+    ],
+    "parents": [
+     "teknik_servis"
+    ]
+   }
+  },
+  {
+   "key": "elektronik_urun_imalati",
+   "attributes": {
+    "label": "Elektronik ürün imalatı",
+    "official_label": "Elektronik ürün imalatı, onarımı",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "C.11"
+    },
+    "words": [],
+    "parents": [
+     "teknik_servis"
+    ]
+   }
+  },
+  {
+   "key": "elektronik_urun_ticareti",
+   "attributes": {
+    "label": "Elektronik ürün ticareti",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "C.12"
+    },
+    "words": [],
+    "parents": [
+     "teknik_servis"
+    ]
+   }
+  },
+  {
+   "key": "e_ticaret",
+   "attributes": {
+    "label": "E-ticaret",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "C.13"
+    },
+    "words": [],
+    "parents": [
+     "teknik_servis"
+    ]
+   }
+  },
+  {
+   "key": "guvenlik_sistemleri_hizmetleri",
+   "attributes": {
+    "label": "Güvenlik sistemleri hizmetleri",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "C.14"
+    },
+    "words": [
+     "guven sistem"
+    ],
+    "parents": [
+     "teknik_servis"
+    ]
+   }
+  },
+  {
+   "key": "kayitli_medyalarin_imalati",
+   "attributes": {
+    "label": "Kayıtlı medyaların imalatı",
+    "official_label": "Kayıtlı medyaların imalatı, kiralanması, ticareti",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "C.15"
+    },
+    "words": [
+     "kayitli medya"
+    ],
+    "parents": [
+     "teknik_servis"
+    ]
+   }
+  },
+  {
+   "key": "aktar_urunleri_imalati",
+   "attributes": {
+    "label": "Aktar ürünleri imalatı",
+    "official_label": "Aktar ürünleri imalatı, ticareti",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "D.01"
+    },
+    "words": [
+     "aktar"
+    ],
+    "parents": [
+     "urun"
+    ]
+   }
+  },
+  {
+   "key": "aricilik",
+   "attributes": {
+    "label": "Arıcılık",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "D.02"
+    },
+    "words": [
+     "arici"
+    ],
+    "parents": [
+     "urun"
+    ]
+   }
+  },
+  {
+   "key": "bakkallik",
+   "attributes": {
+    "label": "Bakkallık, bayilik, büfecilik",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "D.03"
+    },
+    "words": [
+     "bakkal bayi"
+    ],
+    "parents": [
+     "urun"
+    ]
+   }
+  },
+  {
+   "key": "balikcilik",
+   "attributes": {
+    "label": "Balıkçılık",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "D.04"
+    },
+    "words": [
+     "balik"
+    ],
+    "parents": [
+     "urun"
+    ]
+   }
+  },
+  {
+   "key": "besicilik",
+   "attributes": {
+    "label": "Besicilik, celeplik",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "D.05"
+    },
+    "words": [
+     "besi celep"
+    ],
+    "parents": [
+     "urun"
+    ]
+   }
+  },
+  {
+   "key": "borekcilik",
+   "attributes": {
+    "label": "Börekçilik",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "D.07"
+    },
+    "words": [
+     "borek"
+    ],
+    "parents": [
+     "urun"
+    ]
+   }
+  },
+  {
+   "key": "cesitli_gidalarin_imalati",
+   "attributes": {
+    "label": "Çeşitli gıdaların imalatı",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "D.08"
+    },
+    "words": [],
+    "parents": [
+     "urun"
+    ]
+   }
+  },
+  {
+   "key": "degirmencilik",
+   "attributes": {
+    "label": "Değirmencilik, zahirecilik",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "D.09"
+    },
+    "words": [
+     "degirmen zahire"
+    ],
+    "parents": [
+     "urun"
+    ]
+   }
+  },
+  {
+   "key": "dondurmacilik",
+   "attributes": {
+    "label": "Dondurmacılık",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "D.10"
+    },
+    "words": [
+     "dondurma"
+    ],
+    "parents": [
+     "urun"
+    ]
+   }
+  },
+  {
+   "key": "evcil_hayvan_bakimi",
+   "attributes": {
+    "label": "Evcil hayvan bakımı, ticareti",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "D.11"
+    },
+    "words": [],
+    "parents": [
+     "urun"
+    ]
+   }
+  },
+  {
+   "key": "firincilik",
+   "attributes": {
+    "label": "Fırıncılık",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "D.12"
+    },
+    "words": [],
+    "parents": [
+     "urun"
+    ]
+   }
+  },
+  {
+   "key": "kantincilik",
+   "attributes": {
+    "label": "Kantincilik",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "D.14"
+    },
+    "words": [
+     "kantin"
+    ],
+    "parents": [
+     "urun"
+    ]
+   }
+  },
+  {
+   "key": "kasaplik",
+   "attributes": {
+    "label": "Kasaplık",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "D.15"
+    },
+    "words": [
+     "kasap"
+    ],
+    "parents": [
+     "urun"
+    ]
+   }
+  },
+  {
+   "key": "kuruyemis_imalati",
+   "attributes": {
+    "label": "Kuruyemiş imalatı, ticareti",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "D.16"
+    },
+    "words": [
+     "kuruyemis"
+    ],
+    "parents": [
+     "urun"
+    ]
+   }
+  },
+  {
+   "key": "lokantacilik",
+   "attributes": {
+    "label": "Lokantacılık",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "D.17"
+    },
+    "words": [
+     "lokanta"
+    ],
+    "parents": [
+     "urun"
+    ]
+   }
+  },
+  {
+   "key": "manavlik",
+   "attributes": {
+    "label": "Manavlık",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "D.18"
+    },
+    "words": [
+     "manav"
+    ],
+    "parents": [
+     "urun"
+    ]
+   }
+  },
+  {
+   "key": "mesrubat_imalati",
+   "attributes": {
+    "label": "Meşrubat imalatı, ticareti",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "D.19"
+    },
+    "words": [
+     "mesrubat"
+    ],
+    "parents": [
+     "urun"
+    ]
+   }
+  },
+  {
+   "key": "pastanecilik",
+   "attributes": {
+    "label": "Pastanecilik, tatlıcılık",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "D.20"
+    },
+    "words": [
+     "pastane tatli"
+    ],
+    "parents": [
+     "urun"
+    ]
+   }
+  },
+  {
+   "key": "sarkuteri_urunleri_imalati",
+   "attributes": {
+    "label": "Şarküteri ürünleri imalatı",
+    "official_label": "Şarküteri ürünleri imalatı, ticareti",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "D.21"
+    },
+    "words": [
+     "sarkuteri"
+    ],
+    "parents": [
+     "urun"
+    ]
+   }
+  },
+  {
+   "key": "sekercilik",
+   "attributes": {
+    "label": "Şekercilik, çikolatacılık",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "D.22"
+    },
+    "words": [
+     "seker cikolata"
+    ],
+    "parents": [
+     "urun"
+    ]
+   }
+  },
+  {
+   "key": "tavukculuk",
+   "attributes": {
+    "label": "Tavukçuluk",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "D.23"
+    },
+    "words": [
+     "tavuk"
+    ],
+    "parents": [
+     "urun"
+    ]
+   }
+  },
+  {
+   "key": "yas_sebze",
+   "attributes": {
+    "label": "Yaş sebze, meyve ticareti",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "D.24"
+    },
+    "words": [
+     "sebze meyve"
+    ],
+    "parents": [
+     "urun"
+    ]
+   }
+  },
+  {
+   "key": "yufkacilik",
+   "attributes": {
+    "label": "Yufkacılık, kadayıfçılık",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "D.25"
+    },
+    "words": [
+     "yufka kadayif"
+    ],
+    "parents": [
+     "urun"
+    ]
+   }
+  },
+  {
+   "key": "ayakkabicilik",
+   "attributes": {
+    "label": "Ayakkabıcılık",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "E.01"
+    },
+    "words": [
+     "ayakkabi"
+    ],
+    "parents": [
+     "giyim_tekstil"
+    ]
+   }
+  },
+  {
+   "key": "camasirhane",
+   "attributes": {
+    "label": "Çamaşırhane",
+    "official_label": "Çamaşırhane, kuru temizleme, ütücülük hizmetleri",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "E.02"
+    },
+    "words": [
+     "camasirhane"
+    ],
+    "parents": [
+     "giyim_tekstil"
+    ]
+   }
+  },
+  {
+   "key": "deri_aksesuar_imalati",
+   "attributes": {
+    "label": "Deri aksesuar imalatı",
+    "official_label": "Deri aksesuar imalatı, ticareti",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "E.03"
+    },
+    "words": [
+     "deri aksesuar"
+    ],
+    "parents": [
+     "giyim_tekstil"
+    ]
+   }
+  },
+  {
+   "key": "deri_giyim_esyasi_imalati",
+   "attributes": {
+    "label": "Deri giyim eşyası imalatı",
+    "official_label": "Deri giyim eşyası imalatı, onarımı",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "E.04"
+    },
+    "words": [
+     "deri giyim"
+    ],
+    "parents": [
+     "giyim_tekstil"
+    ]
+   }
+  },
+  {
+   "key": "deri_giyim_esyasi_ticareti",
+   "attributes": {
+    "label": "Deri giyim eşyası ticareti",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "E.05"
+    },
+    "words": [],
+    "parents": [
+     "giyim_tekstil"
+    ]
+   }
+  },
+  {
+   "key": "dericilik",
+   "attributes": {
+    "label": "Dericilik",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "E.06"
+    },
+    "words": [],
+    "parents": [
+     "giyim_tekstil"
+    ]
+   }
+  },
+  {
+   "key": "dokumacilik",
+   "attributes": {
+    "label": "Dokumacılık",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "E.07"
+    },
+    "words": [
+     "dokuma"
+    ],
+    "parents": [
+     "giyim_tekstil"
+    ]
+   }
+  },
+  {
+   "key": "ev_tekstil_urunleri_imalati",
+   "attributes": {
+    "label": "Ev tekstil ürünleri imalatı",
+    "official_label": "Ev tekstil ürünleri imalatı, ticareti",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "E.08"
+    },
+    "words": [
+     "tekstil"
+    ],
+    "parents": [
+     "giyim_tekstil"
+    ]
+   }
+  },
+  {
+   "key": "hali_yikama_hizmetleri",
+   "attributes": {
+    "label": "Halı yıkama hizmetleri",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "E.09"
+    },
+    "words": [
+     "hali yikama"
+    ],
+    "parents": [
+     "giyim_tekstil"
+    ]
+   }
+  },
+  {
+   "key": "halicilik",
+   "attributes": {
+    "label": "Halıcılık, kilimcilik",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "E.10"
+    },
+    "words": [
+     "hali kilim"
+    ],
+    "parents": [
+     "giyim_tekstil"
+    ]
+   }
+  },
+  {
+   "key": "konfeksiyonculuk",
+   "attributes": {
+    "label": "Konfeksiyonculuk",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "E.12"
+    },
+    "words": [
+     "konfeksiyon"
+    ],
+    "parents": [
+     "giyim_tekstil"
+    ]
+   }
+  },
+  {
+   "key": "tasarim_faaliyetleri",
+   "attributes": {
+    "label": "Tasarım faaliyetleri",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "E.13"
+    },
+    "words": [
+     "tasarim"
+    ],
+    "parents": [
+     "giyim_tekstil"
+    ]
+   }
+  },
+  {
+   "key": "tekstil_baskiciligi",
+   "attributes": {
+    "label": "Tekstil baskıcılığı",
+    "official_label": "Tekstil baskıcılığı, boyacılığı",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "E.14"
+    },
+    "words": [
+     "tekstil baski"
+    ],
+    "parents": [
+     "giyim_tekstil"
+    ]
+   }
+  },
+  {
+   "key": "tuhafiye_imalati",
+   "attributes": {
+    "label": "Tuhafiye imalatı, ticareti",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "E.16"
+    },
+    "words": [
+     "tuhafiye"
+    ],
+    "parents": [
+     "giyim_tekstil"
+    ]
+   }
+  },
+  {
+   "key": "arzuhalcilik",
+   "attributes": {
+    "label": "Arzuhalcilik",
+    "official_label": "Arzuhalcilik, danışmanlık, bilgi hizmetleri",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "F.01"
+    },
+    "words": [
+     "arzuhal"
+    ]
+   }
+  },
+  {
+   "key": "basin",
+   "attributes": {
+    "label": "Basın, yayım, iletişim",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "F.02"
+    },
+    "words": [
+     "basin yayim"
+    ]
+   }
+  },
+  {
+   "key": "cesitli_mallarin_ticareti",
+   "attributes": {
+    "label": "Çeşitli malların ticareti",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "F.04"
+    },
+    "words": [
+     "mallarin"
+    ]
+   }
+  },
+  {
+   "key": "cicekcilik",
+   "attributes": {
+    "label": "Çiçekçilik",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "F.05"
+    },
+    "words": [
+     "cicek"
+    ]
+   }
+  },
+  {
+   "key": "fotokopicilik",
+   "attributes": {
+    "label": "Fotokopicilik, tez yazımı",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "F.08"
+    },
+    "words": [
+     "fotokopi"
+    ]
+   }
+  },
+  {
+   "key": "hediyelik_esya_imalati",
+   "attributes": {
+    "label": "Hediyelik eşya imalatı",
+    "official_label": "Hediyelik eşya imalatı, ticareti",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "F.09"
+    },
+    "words": [
+     "hediye"
+    ]
+   }
+  },
+  {
+   "key": "kagit",
+   "attributes": {
+    "label": "Kağıt",
+    "official_label": "Kağıt, kağıt ürünleri imalatı, ticareti",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "F.10"
+    },
+    "words": [
+     "kagit"
+    ]
+   }
+  },
+  {
+   "key": "kaucuk",
+   "attributes": {
+    "label": "Kauçuk",
+    "official_label": "Kauçuk, plastik ürünlerin imalatı, ticareti",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "F.11"
+    },
+    "words": [
+     "kaucuk"
+    ]
+   }
+  },
+  {
+   "key": "kirtasiye_imalati",
+   "attributes": {
+    "label": "Kırtasiye imalatı, ticareti",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "F.12"
+    },
+    "words": [
+     "kirtasiye"
+    ]
+   }
+  },
+  {
+   "key": "kitapcilik",
+   "attributes": {
+    "label": "Kitapçılık",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "F.13"
+    },
+    "words": [
+     "kitap"
+    ]
+   }
+  },
+  {
+   "key": "kres_isletmeciligi",
+   "attributes": {
+    "label": "Kreş işletmeciliği",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "F.14"
+    },
+    "words": []
+   }
+  },
+  {
+   "key": "kurs_isletmeciligi",
+   "attributes": {
+    "label": "Kurs işletmeciliği",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "F.15"
+    },
+    "words": []
+   }
+  },
+  {
+   "key": "matbaacilik",
+   "attributes": {
+    "label": "Matbaacılık",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "F.16"
+    },
+    "words": [
+     "matbaa"
+    ]
+   }
+  },
+  {
+   "key": "muzik_aletleri_imalati",
+   "attributes": {
+    "label": "Müzik aletleri imalatı",
+    "official_label": "Müzik aletleri imalatı, onarımı, ticareti",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "F.17"
+    },
+    "words": [
+     "muzik"
+    ]
+   }
+  },
+  {
+   "key": "oyuncak_imalati",
+   "attributes": {
+    "label": "Oyuncak imalatı, ticareti",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "F.18"
+    },
+    "words": [
+     "oyuncak"
+    ]
+   }
+  },
+  {
+   "key": "reklamcilik",
+   "attributes": {
+    "label": "Reklamcılık, tabelacılık",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "F.19"
+    },
+    "words": [
+     "reklam tabela"
+    ]
+   }
+  },
+  {
+   "key": "sanat_eseri",
+   "attributes": {
+    "label": "Sanat eseri, antika ticareti",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "F.20"
+    },
+    "words": [
+     "sanat eseri"
+    ]
+   }
+  },
+  {
+   "key": "tercumanlik",
+   "attributes": {
+    "label": "Tercümanlık",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "F.21"
+    },
+    "words": [
+     "tercuman"
+    ]
+   }
+  },
+  {
+   "key": "zuccaciye_imalati",
+   "attributes": {
+    "label": "Züccaciye imalatı, ticareti",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "F.22"
+    },
+    "words": [
+     "zuccaciye"
+    ]
+   }
+  },
+  {
+   "key": "cenaze_hizmetleri",
+   "attributes": {
+    "label": "Cenaze hizmetleri",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "G.02"
+    },
+    "words": [
+     "cenaze"
+    ],
+    "parents": [
+     "kisisel_bakim"
+    ]
+   }
+  },
+  {
+   "key": "dovme_salonu_isletmeciligi",
+   "attributes": {
+    "label": "Dövme salonu işletmeciliği",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "G.04"
+    },
+    "words": [
+     "dovme"
+    ],
+    "parents": [
+     "kisisel_bakim"
+    ]
+   }
+  },
+  {
+   "key": "erkek_berberligi",
+   "attributes": {
+    "label": "Erkek berberliği",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "G.05"
+    },
+    "words": [],
+    "parents": [
+     "kisisel_bakim"
+    ]
+   }
+  },
+  {
+   "key": "genel_temizlik",
+   "attributes": {
+    "label": "Genel temizlik",
+    "official_label": "Genel temizlik, haşere kontrol faaliyetleri",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "G.06"
+    },
+    "words": [
+     "temiz"
+    ],
+    "parents": [
+     "kisisel_bakim"
+    ]
+   }
+  },
+  {
+   "key": "guzellik_salonu_isletmeciligi",
+   "attributes": {
+    "label": "Güzellik salonu işletmeciliği",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "G.07"
+    },
+    "words": [
+     "guzel"
+    ],
+    "parents": [
+     "kisisel_bakim"
+    ]
+   }
+  },
+  {
+   "key": "hasta_bakiciligi",
+   "attributes": {
+    "label": "Hasta bakıcılığı",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "G.08"
+    },
+    "words": [
+     "hasta baki"
+    ],
+    "parents": [
+     "kisisel_bakim"
+    ]
+   }
+  },
+  {
+   "key": "kadin_kuaforlugu",
+   "attributes": {
+    "label": "Kadın kuaförlüğü",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "G.09"
+    },
+    "words": [],
+    "parents": [
+     "kisisel_bakim"
+    ]
+   }
+  },
+  {
+   "key": "kaplica",
+   "attributes": {
+    "label": "Kaplıca, hamam işletmeciliği",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "G.10"
+    },
+    "words": [
+     "kaplica hamam"
+    ],
+    "parents": [
+     "kisisel_bakim"
+    ]
+   }
+  },
+  {
+   "key": "kozmetik_imalati",
+   "attributes": {
+    "label": "Kozmetik imalatı, ticareti",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "G.11"
+    },
+    "words": [
+     "kozmetik"
+    ],
+    "parents": [
+     "kisisel_bakim"
+    ]
+   }
+  },
+  {
+   "key": "optik_urunlerin_imalati",
+   "attributes": {
+    "label": "Optik ürünlerin imalatı",
+    "official_label": "Optik ürünlerin imalatı, ticareti",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "G.12"
+    },
+    "words": [
+     "optik urun"
+    ],
+    "parents": [
+     "kisisel_bakim"
+    ]
+   }
+  },
+  {
+   "key": "spor_malzemeleri_imalati",
+   "attributes": {
+    "label": "Spor malzemeleri imalatı",
+    "official_label": "Spor malzemeleri imalatı, ticareti",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "G.13"
+    },
+    "words": [],
+    "parents": [
+     "kisisel_bakim"
+    ]
+   }
+  },
+  {
+   "key": "spor_tesisi_isletmeciligi",
+   "attributes": {
+    "label": "Spor tesisi işletmeciliği",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "G.14"
+    },
+    "words": [
+     "spor tesisi"
+    ],
+    "parents": [
+     "kisisel_bakim"
+    ]
+   }
+  },
+  {
+   "key": "temizlik_malzemeleri_imalati",
+   "attributes": {
+    "label": "Temizlik malzemeleri imalatı",
+    "official_label": "Temizlik malzemeleri imalatı, ticareti",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "G.15"
+    },
+    "words": [],
+    "parents": [
+     "kisisel_bakim"
+    ]
+   }
+  },
+  {
+   "key": "tibbi_malzemelerin_imalati",
+   "attributes": {
+    "label": "Tıbbi malzemelerin imalatı",
+    "official_label": "Tıbbi malzemelerin imalatı, ticareti",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "G.16"
+    },
+    "words": [
+     "tibbi malzeme"
+    ],
+    "parents": [
+     "kisisel_bakim"
+    ]
+   }
+  },
+  {
+   "key": "tuvalet_isletmeciligi",
+   "attributes": {
+    "label": "Tuvalet işletmeciliği",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "G.17"
+    },
+    "words": [
+     "tuvalet"
+    ],
+    "parents": [
+     "kisisel_bakim"
+    ]
+   }
+  },
+  {
+   "key": "aluminyum_urun_imalati",
+   "attributes": {
+    "label": "Alüminyum ürün imalatı",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "H.01"
+    },
+    "words": [
+     "aluminyum"
+    ],
+    "parents": [
+     "teknik_servis"
+    ]
+   }
+  },
+  {
+   "key": "at_arabasi_imalati",
+   "attributes": {
+    "label": "At arabası imalatı, onarımı",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "H.02"
+    },
+    "words": [
+     "arabasi"
+    ],
+    "parents": [
+     "teknik_servis"
+    ]
+   }
+  },
+  {
+   "key": "bakircilik",
+   "attributes": {
+    "label": "Bakırcılık",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "H.03"
+    },
+    "words": [
+     "bakir"
+    ],
+    "parents": [
+     "teknik_servis"
+    ]
+   }
+  },
+  {
+   "key": "demir",
+   "attributes": {
+    "label": "Demir",
+    "official_label": "Demir, çelik eşya imalatı, ticareti",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "H.05"
+    },
+    "words": [
+     "demir"
+    ],
+    "parents": [
+     "teknik_servis"
+    ]
+   }
+  },
+  {
+   "key": "deniz_tasitlari_imalati",
+   "attributes": {
+    "label": "Deniz taşıtları imalatı",
+    "official_label": "Deniz taşıtları imalatı, onarımı, ticareti",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "H.06"
+    },
+    "words": [
+     "deniz tasit"
+    ],
+    "parents": [
+     "teknik_servis"
+    ]
+   }
+  },
+  {
+   "key": "dokumculuk",
+   "attributes": {
+    "label": "Dökümcülük",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "H.07"
+    },
+    "words": [
+     "dokum"
+    ],
+    "parents": [
+     "teknik_servis"
+    ]
+   }
+  },
+  {
+   "key": "ev_aletleri_imalati",
+   "attributes": {
+    "label": "Ev aletleri imalatı",
+    "official_label": "Ev aletleri imalatı, onarımı, ticareti",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "H.08"
+    },
+    "words": [],
+    "parents": [
+     "teknik_servis"
+    ]
+   }
+  },
+  {
+   "key": "hurdacilik",
+   "attributes": {
+    "label": "Hurdacılık",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "H.09"
+    },
+    "words": [
+     "hurda"
+    ],
+    "parents": [
+     "teknik_servis"
+    ]
+   }
+  },
+  {
+   "key": "iklimlendirme",
+   "attributes": {
+    "label": "İklimlendirme",
+    "official_label": "İklimlendirme, soğutma sistemi imalatı, kurulumu, onarımı",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "H.10"
+    },
+    "words": [
+     "iklimlendirme"
+    ],
+    "parents": [
+     "teknik_servis"
+    ]
+   }
+  },
+  {
+   "key": "kalaycilik",
+   "attributes": {
+    "label": "Kalaycılık, kaplamacılık",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "H.11"
+    },
+    "words": [
+     "kalay kaplama"
+    ],
+    "parents": [
+     "teknik_servis"
+    ]
+   }
+  },
+  {
+   "key": "karoser_imalati",
+   "attributes": {
+    "label": "Karoser imalatı, kaportacılık",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "H.12"
+    },
+    "words": [
+     "karoser"
+    ],
+    "parents": [
+     "teknik_servis"
+    ]
+   }
+  },
+  {
+   "key": "kuyumculuk",
+   "attributes": {
+    "label": "Kuyumculuk",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "H.13"
+    },
+    "words": [
+     "kuyum"
+    ],
+    "parents": [
+     "teknik_servis"
+    ]
+   }
+  },
+  {
+   "key": "makine_kurulumu",
+   "attributes": {
+    "label": "Makine kurulumu, onarımı",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "H.14"
+    },
+    "words": [
+     "makine kurulumu"
+    ],
+    "parents": [
+     "teknik_servis"
+    ]
+   }
+  },
+  {
+   "key": "makine",
+   "attributes": {
+    "label": "Makine, yedek parça ticareti",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "H.15"
+    },
+    "words": [
+     "makine yedek"
+    ],
+    "parents": [
+     "teknik_servis"
+    ]
+   }
+  },
+  {
+   "key": "motosiklet",
+   "attributes": {
+    "label": "Motosiklet",
+    "official_label": "Motosiklet, bisiklet imalatı, onarımı",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "H.16"
+    },
+    "words": [
+     "motosiklet"
+    ],
+    "parents": [
+     "teknik_servis"
+    ]
+   }
+  },
+  {
+   "key": "motosiklet_2",
+   "attributes": {
+    "label": "Motosiklet, bisiklet ticareti",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "H.17"
+    },
+    "words": [
+     "motosiklet bisiklet"
+    ],
+    "parents": [
+     "teknik_servis"
+    ]
+   }
+  },
+  {
+   "key": "oto_bakim_servisciligi",
+   "attributes": {
+    "label": "Oto bakım servisçiliği",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "H.18"
+    },
+    "words": [
+     "bakim servis"
+    ],
+    "parents": [
+     "teknik_servis"
+    ]
+   }
+  },
+  {
+   "key": "oto_boyacilik",
+   "attributes": {
+    "label": "Oto boyacılık",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "H.19"
+    },
+    "words": [],
+    "parents": [
+     "teknik_servis"
+    ]
+   }
+  },
+  {
+   "key": "oto_dosemecilik",
+   "attributes": {
+    "label": "Oto döşemecilik",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "H.20"
+    },
+    "words": [
+     "doseme"
+    ],
+    "parents": [
+     "teknik_servis"
+    ]
+   }
+  },
+  {
+   "key": "oto_elektrikcilik",
+   "attributes": {
+    "label": "Oto elektrikçilik",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "H.21"
+    },
+    "words": [],
+    "parents": [
+     "teknik_servis"
+    ]
+   }
+  },
+  {
+   "key": "oto_lastik_onarimi",
+   "attributes": {
+    "label": "Oto lastik onarımı",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "H.22"
+    },
+    "words": [
+     "lastik onarimi"
+    ],
+    "parents": [
+     "teknik_servis"
+    ]
+   }
+  },
+  {
+   "key": "oto_lastik_ticareti",
+   "attributes": {
+    "label": "Oto lastik ticareti",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "H.23"
+    },
+    "words": [],
+    "parents": [
+     "teknik_servis"
+    ]
+   }
+  },
+  {
+   "key": "oto_lpg_montaji",
+   "attributes": {
+    "label": "Oto LPG montajı",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "H.24"
+    },
+    "words": [
+     "montaji"
+    ],
+    "parents": [
+     "teknik_servis"
+    ]
+   }
+  },
+  {
+   "key": "oto_yedek_parca_imalati",
+   "attributes": {
+    "label": "Oto yedek parça imalatı",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "H.25"
+    },
+    "words": [
+     "yedek parca"
+    ],
+    "parents": [
+     "teknik_servis"
+    ]
+   }
+  },
+  {
+   "key": "oto_yedek_parca_ticareti",
+   "attributes": {
+    "label": "Oto yedek parça ticareti",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "H.26"
+    },
+    "words": [],
+    "parents": [
+     "teknik_servis"
+    ]
+   }
+  },
+  {
+   "key": "oto_yikama",
+   "attributes": {
+    "label": "Oto yıkama, yağlama",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "H.27"
+    },
+    "words": [
+     "yikama yaglama"
+    ],
+    "parents": [
+     "teknik_servis"
+    ]
+   }
+  },
+  {
+   "key": "saatcilik",
+   "attributes": {
+    "label": "Saatçilik",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "H.28"
+    },
+    "words": [],
+    "parents": [
+     "teknik_servis"
+    ]
+   }
+  },
+  {
+   "key": "soba",
+   "attributes": {
+    "label": "Soba",
+    "official_label": "Soba, banyo kazanı, şofben imalatı, onarımı, ticareti",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "H.29"
+    },
+    "words": [],
+    "parents": [
+     "teknik_servis"
+    ]
+   }
+  },
+  {
+   "key": "tenekecilik",
+   "attributes": {
+    "label": "Tenekecilik",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "H.30"
+    },
+    "words": [
+     "teneke"
+    ],
+    "parents": [
+     "teknik_servis"
+    ]
+   }
+  },
+  {
+   "key": "tornacilik",
+   "attributes": {
+    "label": "Tornacılık",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "H.31"
+    },
+    "words": [
+     "torna"
+    ],
+    "parents": [
+     "teknik_servis"
+    ]
+   }
+  },
+  {
+   "key": "tup_gaz_bayiligi",
+   "attributes": {
+    "label": "Tüp gaz bayiliği",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "H.32"
+    },
+    "words": [],
+    "parents": [
+     "teknik_servis"
+    ]
+   }
+  },
+  {
+   "key": "pazarda_ayakkabi",
+   "attributes": {
+    "label": "Pazarda ayakkabı",
+    "official_label": "Pazarda ayakkabı, tekstil ürünleri ticareti",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "I.01"
+    },
+    "words": [
+     "pazarda ayakkabi"
+    ],
+    "parents": [
+     "urun"
+    ]
+   }
+  },
+  {
+   "key": "pazarda_bitki",
+   "attributes": {
+    "label": "Pazarda bitki",
+    "official_label": "Pazarda bitki, hayvan, su ürünleri ticareti",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "I.02"
+    },
+    "words": [
+     "pazarda bitki"
+    ],
+    "parents": [
+     "urun"
+    ]
+   }
+  },
+  {
+   "key": "pazarda_sebze",
+   "attributes": {
+    "label": "Pazarda sebze, meyve ticareti",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "I.04"
+    },
+    "words": [
+     "pazarda sebze"
+    ],
+    "parents": [
+     "urun"
+    ]
+   }
+  },
+  {
+   "key": "pazarda_yiyecek",
+   "attributes": {
+    "label": "Pazarda yiyecek",
+    "official_label": "Pazarda yiyecek, içecek ticareti",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "I.05"
+    },
+    "words": [
+     "pazarda yiyecek"
+    ],
+    "parents": [
+     "urun"
+    ]
+   }
+  },
+  {
+   "key": "seyyar_saticilik",
+   "attributes": {
+    "label": "Seyyar satıcılık",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "I.06"
+    },
+    "words": [
+     "seyyar sati"
+    ],
+    "parents": [
+     "urun"
+    ]
+   }
+  },
+  {
+   "key": "akaryakit_ticareti",
+   "attributes": {
+    "label": "Akaryakıt ticareti",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "J.01"
+    },
+    "words": [
+     "akaryakit"
+    ],
+    "parents": [
+     "tasimacilik"
+    ]
+   }
+  },
+  {
+   "key": "durak",
+   "attributes": {
+    "label": "Durak, otopark işletmeciliği",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "J.02"
+    },
+    "words": [
+     "durak otopark"
+    ],
+    "parents": [
+     "tasimacilik"
+    ]
+   }
+  },
+  {
+   "key": "faytonculuk",
+   "attributes": {
+    "label": "Faytonculuk",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "J.03"
+    },
+    "words": [
+     "fayton"
+    ],
+    "parents": [
+     "tasimacilik"
+    ]
+   }
+  },
+  {
+   "key": "is_makinesi_isletmeciligi",
+   "attributes": {
+    "label": "İş makinesi işletmeciliği",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "J.04"
+    },
+    "words": [
+     "makinesi"
+    ],
+    "parents": [
+     "tasimacilik"
+    ]
+   }
+  },
+  {
+   "key": "kara_yolu_ile_yuk_tasimaciligi",
+   "attributes": {
+    "label": "Kara yolu ile yük taşımacılığı",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "J.05"
+    },
+    "words": [
+     "kara yolu"
+    ],
+    "parents": [
+     "tasimacilik"
+    ]
+   }
+  },
+  {
+   "key": "minibusculuk",
+   "attributes": {
+    "label": "Minibüsçülük",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "J.06"
+    },
+    "words": [
+     "minibus"
+    ],
+    "parents": [
+     "tasimacilik"
+    ]
+   }
+  },
+  {
+   "key": "nakliyat_komisyonculugu",
+   "attributes": {
+    "label": "Nakliyat komisyonculuğu",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "J.07"
+    },
+    "words": [
+     "nakliyat komisyon"
+    ],
+    "parents": [
+     "tasimacilik"
+    ]
+   }
+  },
+  {
+   "key": "oto_galericilik",
+   "attributes": {
+    "label": "Oto galericilik, oto kiralama",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "J.08"
+    },
+    "words": [
+     "galeri"
+    ],
+    "parents": [
+     "tasimacilik"
+    ]
+   }
+  },
+  {
+   "key": "oto_kurtaricilik",
+   "attributes": {
+    "label": "Oto kurtarıcılık",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "J.09"
+    },
+    "words": [
+     "kurtari"
+    ],
+    "parents": [
+     "tasimacilik"
+    ]
+   }
+  },
+  {
+   "key": "otobusculuk",
+   "attributes": {
+    "label": "Otobüsçülük",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "J.10"
+    },
+    "words": [
+     "otobus"
+    ],
+    "parents": [
+     "tasimacilik"
+    ]
+   }
+  },
+  {
+   "key": "ozel_ambulans_isletmeciligi",
+   "attributes": {
+    "label": "Özel ambulans işletmeciliği",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "J.11"
+    },
+    "words": [
+     "ozel ambulans"
+    ],
+    "parents": [
+     "tasimacilik"
+    ]
+   }
+  },
+  {
+   "key": "servis_araci_isletmeciligi",
+   "attributes": {
+    "label": "Servis aracı işletmeciliği",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "J.12"
+    },
+    "words": [
+     "servis araci"
+    ],
+    "parents": [
+     "tasimacilik"
+    ]
+   }
+  },
+  {
+   "key": "su_yolu_tasimaciligi",
+   "attributes": {
+    "label": "Su yolu taşımacılığı",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "J.13"
+    },
+    "words": [
+     "yolu tasima"
+    ],
+    "parents": [
+     "tasimacilik"
+    ]
+   }
+  },
+  {
+   "key": "taksicilik",
+   "attributes": {
+    "label": "Taksicilik",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "J.14"
+    },
+    "words": [
+     "taksi"
+    ],
+    "parents": [
+     "tasimacilik"
+    ]
+   }
+  },
+  {
+   "key": "trafik_musavirligi",
+   "attributes": {
+    "label": "Trafik müşavirliği",
+    "official_label": "Trafik müşavirliği, iş takipçiliği",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "J.15"
+    },
+    "words": [
+     "trafik musavir"
+    ],
+    "parents": [
+     "tasimacilik"
+    ]
+   }
+  },
+  {
+   "key": "camcilik",
+   "attributes": {
+    "label": "Camcılık",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "K.03"
+    },
+    "words": [
+     "camci"
+    ],
+    "parents": [
+     "ev_hizmetleri"
+    ]
+   }
+  },
+  {
+   "key": "cevre_duzenleme",
+   "attributes": {
+    "label": "Çevre düzenleme",
+    "official_label": "Çevre düzenleme, peyzaj faaliyetleri",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "K.04"
+    },
+    "words": [
+     "cevre duzenleme"
+    ],
+    "parents": [
+     "ev_hizmetleri"
+    ]
+   }
+  },
+  {
+   "key": "hirdavatcilik",
+   "attributes": {
+    "label": "Hırdavatçılık",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "K.06"
+    },
+    "words": [
+     "hirdavat"
+    ],
+    "parents": [
+     "ev_hizmetleri"
+    ]
+   }
+  },
+  {
+   "key": "insaat_malzemeleri_imalati",
+   "attributes": {
+    "label": "İnşaat malzemeleri imalatı",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "K.07"
+    },
+    "words": [],
+    "parents": [
+     "ev_hizmetleri"
+    ]
+   }
+  },
+  {
+   "key": "insaat_malzemeleri_ticareti",
+   "attributes": {
+    "label": "İnşaat malzemeleri ticareti",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "K.08"
+    },
+    "words": [],
+    "parents": [
+     "ev_hizmetleri"
+    ]
+   }
+  },
+  {
+   "key": "insaatcilik",
+   "attributes": {
+    "label": "İnşaatçılık",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "K.09"
+    },
+    "words": [],
+    "parents": [
+     "ev_hizmetleri"
+    ]
+   }
+  },
+  {
+   "key": "mermer",
+   "attributes": {
+    "label": "Mermer, taş, kum ocakçılığı",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "K.10"
+    },
+    "words": [
+     "mermer"
+    ],
+    "parents": [
+     "ev_hizmetleri"
+    ]
+   }
+  },
+  {
+   "key": "prefabrik_yapilarin_imalati",
+   "attributes": {
+    "label": "Prefabrik yapıların imalatı",
+    "official_label": "Prefabrik yapıların imalatı, kurulumu, ticareti",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "K.11"
+    },
+    "words": [
+     "prefabrik yapi"
+    ],
+    "parents": [
+     "ev_hizmetleri"
+    ]
+   }
+  },
+  {
+   "key": "pvc_urun_imalati",
+   "attributes": {
+    "label": "PVC ürün imalatı",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "K.12"
+    },
+    "words": [],
+    "parents": [
+     "ev_hizmetleri"
+    ]
+   }
+  },
+  {
+   "key": "pvc_urun_ticareti",
+   "attributes": {
+    "label": "PVC ürün ticareti",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "K.13"
+    },
+    "words": [],
+    "parents": [
+     "ev_hizmetleri"
+    ]
+   }
+  },
+  {
+   "key": "sihhi_tesisatcilik",
+   "attributes": {
+    "label": "Sıhhi tesisatçılık",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "K.14"
+    },
+    "words": [
+     "sihhi tesisat"
+    ],
+    "parents": [
+     "ev_hizmetleri"
+    ]
+   }
+  },
+  {
+   "key": "sondajcilik",
+   "attributes": {
+    "label": "Sondajcılık",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "esnaf_meslek",
+     "code": "K.15"
+    },
+    "words": [],
+    "parents": [
+     "ev_hizmetleri"
+    ]
+   }
+  },
+  {
+   "key": "celtik",
+   "attributes": {
+    "label": "Çeltik",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "01.12"
+    },
+    "words": [
+     "celtik"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "sebze_ve_kavun_karpuz",
+   "attributes": {
+    "label": "Sebze ve kavun-karpuz",
+    "official_label": "Sebze ve kavun-karpuz, kök ve yumrular",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "01.13"
+    },
+    "words": [
+     "sebze"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "seker_kamisi",
+   "attributes": {
+    "label": "Şeker kamışı",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "01.14"
+    },
+    "words": [
+     "seker kamisi"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "tutun",
+   "attributes": {
+    "label": "Tütün, işlenmemiş",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "01.15"
+    },
+    "words": [
+     "tutun"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "lifli_bitkiler",
+   "attributes": {
+    "label": "Lifli bitkiler",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "01.16"
+    },
+    "words": [
+     "lifli bitki"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "tek_yillik_bitkisel_urunler",
+   "attributes": {
+    "label": "Tek yıllık bitkisel ürünler",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "01.19"
+    },
+    "words": [
+     "yillik bitkisel"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "uzum",
+   "attributes": {
+    "label": "Üzüm, taze",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "01.21"
+    },
+    "words": [],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "turuncgiller",
+   "attributes": {
+    "label": "Turunçgiller, taze",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "01.23"
+    },
+    "words": [
+     "turuncgil"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "yagli_meyveler",
+   "attributes": {
+    "label": "Yağlı meyveler",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "01.26"
+    },
+    "words": [
+     "yagli meyve"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "cok_yillik_bitkisel_urunler",
+   "attributes": {
+    "label": "Çok yıllık bitkisel ürünler",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "01.29"
+    },
+    "words": [],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "at_ve_ata_benzer_hayvanlar",
+   "attributes": {
+    "label": "At ve ata benzer hayvanlar",
+    "official_label": "At ve ata benzer hayvanlar, canlı",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "01.43"
+    },
+    "words": [
+     "benzer hayvan"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "deve_ve_devegiller",
+   "attributes": {
+    "label": "Deve ve devegiller, canlı",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "01.44"
+    },
+    "words": [],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "koyun_ve_keci",
+   "attributes": {
+    "label": "Koyun ve keçi, canlı",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "01.45"
+    },
+    "words": [
+     "koyun"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "domuz",
+   "attributes": {
+    "label": "Domuz, canlı",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "01.46"
+    },
+    "words": [
+     "domuz canli"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "hayvanlar_ve_hayvansal_urunler",
+   "attributes": {
+    "label": "Hayvanlar ve hayvansal ürünler",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "01.48"
+    },
+    "words": [
+     "hayvan"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "islenmemis_odun",
+   "attributes": {
+    "label": "İşlenmemiş odun",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "02.20"
+    },
+    "words": [],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "linyit",
+   "attributes": {
+    "label": "Linyit",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "05.20"
+    },
+    "words": [
+     "linyit"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "ham_petrol",
+   "attributes": {
+    "label": "Ham petrol",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "06.10"
+    },
+    "words": [
+     "petrol"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "dogal_gaz",
+   "attributes": {
+    "label": "Doğal gaz",
+    "official_label": "Doğal gaz, sıvılaştırılmış veya gaz halde",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "06.20"
+    },
+    "words": [
+     "dogal"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "demir_cevherleri",
+   "attributes": {
+    "label": "Demir cevherleri",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "07.10"
+    },
+    "words": [
+     "demir cevher"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "uranyum_ve_toryum_cevherleri",
+   "attributes": {
+    "label": "Uranyum ve toryum cevherleri",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "07.21"
+    },
+    "words": [
+     "uranyum"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "susleme_ve_yapi_taslari",
+   "attributes": {
+    "label": "Süsleme ve yapı taşları",
+    "official_label": "Süsleme ve yapı taşları, kireçtaşı, alçıtaşı, tebeşir ve kayağantaşı",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "08.11"
+    },
+    "words": [
+     "susleme"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "cakil",
+   "attributes": {
+    "label": "Çakıl, kum, kil ve kaolin",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "08.12"
+    },
+    "words": [
+     "cakil"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "turba",
+   "attributes": {
+    "label": "Turba",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "08.92"
+    },
+    "words": [
+     "turba"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "tuz_ve_saf_sodyum_klorur",
+   "attributes": {
+    "label": "Tuz ve saf sodyum klorür",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "08.93"
+    },
+    "words": [
+     "sodyum klorur"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "islenmis_ve_korunmus_etler",
+   "attributes": {
+    "label": "İşlenmiş ve korunmuş etler",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "10.11"
+    },
+    "words": [
+     "korunmus etler"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "kumes_hayvanlari_etleri",
+   "attributes": {
+    "label": "Kümes hayvanları etleri",
+    "official_label": "Kümes hayvanları etleri, işlenmiş ve korunmuş",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "10.12"
+    },
+    "words": [
+     "kumes hayvan"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "patates",
+   "attributes": {
+    "label": "Patates, işlenmiş ve korunmuş",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "10.31"
+    },
+    "words": [
+     "patates"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "meyve_ve_sebze_sulari",
+   "attributes": {
+    "label": "Meyve ve sebze suları",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "10.32"
+    },
+    "words": [
+     "meyve"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "sivi_ve_kati_yaglar",
+   "attributes": {
+    "label": "Sıvı ve katı yağlar",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "10.41"
+    },
+    "words": [],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "sut_ve_peynir_urunleri",
+   "attributes": {
+    "label": "Süt ve peynir ürünleri",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "10.51"
+    },
+    "words": [
+     "peynir"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "ogutulmus_tahil_urunleri",
+   "attributes": {
+    "label": "Öğütülmüş tahıl ürünleri",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "10.61"
+    },
+    "words": [
+     "ogutulmus tahil"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "nisasta_ve_nisastali_urunler",
+   "attributes": {
+    "label": "Nişasta ve nişastalı ürünler",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "10.62"
+    },
+    "words": [
+     "nisasta"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "ekmek",
+   "attributes": {
+    "label": "Ekmek",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "10.71"
+    },
+    "words": [
+     "ekmek"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "peksimet_ve_biskuviler",
+   "attributes": {
+    "label": "Peksimet ve bisküviler",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "10.72"
+    },
+    "words": [
+     "peksimet"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "seker",
+   "attributes": {
+    "label": "Şeker",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "10.81"
+    },
+    "words": [
+     "seker"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "kakao",
+   "attributes": {
+    "label": "Kakao, çikolata ve şekerleme",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "10.82"
+    },
+    "words": [
+     "kakao cikolata"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "islenmis_cay_ve_kahve",
+   "attributes": {
+    "label": "İşlenmiş çay ve kahve",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "10.83"
+    },
+    "words": [
+     "kahve"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "baharatlar_ve_cesniler",
+   "attributes": {
+    "label": "Baharatlar ve çeşniler",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "10.84"
+    },
+    "words": [
+     "baharat"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "hazir_yemekler",
+   "attributes": {
+    "label": "Hazır yemekler",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "10.85"
+    },
+    "words": [
+     "hazir yemek"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "gida_urunleri",
+   "attributes": {
+    "label": "Gıda ürünleri",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "10.89"
+    },
+    "words": [],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "hazir_yemler",
+   "attributes": {
+    "label": "Hazır yemler",
+    "official_label": "Hazır yemler, çiftlik hayvanları için",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "10.91"
+    },
+    "words": [
+     "hazir yemler"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "uzum_sarabi",
+   "attributes": {
+    "label": "Üzüm şarabı",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "11.02"
+    },
+    "words": [
+     "uzum sarabi"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "mayali_icecekler",
+   "attributes": {
+    "label": "Mayalı içecekler",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "11.03"
+    },
+    "words": [
+     "mayali icecek"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "damitilmamis_mayali_icecekler",
+   "attributes": {
+    "label": "Damıtılmamış mayalı içecekler",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "11.04"
+    },
+    "words": [
+     "damitilmamis mayali"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "malt",
+   "attributes": {
+    "label": "Malt",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "11.06"
+    },
+    "words": [],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "tekstil_iplik_ve_elyaflari",
+   "attributes": {
+    "label": "Tekstil iplik ve elyafları",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "13.10"
+    },
+    "words": [
+     "tekstil iplik"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "dokumalar",
+   "attributes": {
+    "label": "Dokumalar",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "13.20"
+    },
+    "words": [],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "tekstil_terbiye_hizmetleri",
+   "attributes": {
+    "label": "Tekstil terbiye hizmetleri",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "13.30"
+    },
+    "words": [
+     "tekstil terbiye"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "orgu_ve_tig_isi_kumaslar",
+   "attributes": {
+    "label": "Örgü ve tığ işi kumaşlar",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "13.91"
+    },
+    "words": [],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "hali_ve_kilim",
+   "attributes": {
+    "label": "Halı ve kilim",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "13.93"
+    },
+    "words": [],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "halat",
+   "attributes": {
+    "label": "Halat, urgan, kınnap ve ağ",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "13.94"
+    },
+    "words": [
+     "halat urgan"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "tekstil_urunleri",
+   "attributes": {
+    "label": "Tekstil ürünleri",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "13.99"
+    },
+    "words": [],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "giyim_esyasi",
+   "attributes": {
+    "label": "Giyim eşyası",
+    "official_label": "Giyim eşyası, örgü veya tığ işi",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "14.10"
+    },
+    "words": [
+     "giyim esyasi"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "dis_giyim",
+   "attributes": {
+    "label": "Dış giyim",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "14.21"
+    },
+    "words": [],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "ic_giyim_veya_tig_isi_haric",
+   "attributes": {
+    "label": "İç giyim veya tığ işi hariç)",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "14.22"
+    },
+    "words": [],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "is_giysisi",
+   "attributes": {
+    "label": "İş giysisi",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "14.23"
+    },
+    "words": [
+     "giysisi"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "giyim_esyalari_ve_aksesuarlar",
+   "attributes": {
+    "label": "Giyim eşyaları ve aksesuarlar",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "14.29"
+    },
+    "words": [],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "ayakkabi",
+   "attributes": {
+    "label": "Ayakkabı",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "15.20"
+    },
+    "words": [],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "islenmis_ve_bitirilmis_ahsap",
+   "attributes": {
+    "label": "İşlenmiş ve bitirilmiş ahşap",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "16.12"
+    },
+    "words": [
+     "bitirilmis ahsap"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "ahsap_konteynerler",
+   "attributes": {
+    "label": "Ahşap konteynerler",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "16.24"
+    },
+    "words": [
+     "ahsap konteyner"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "agac_urunleri",
+   "attributes": {
+    "label": "Ağaç ürünleri",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "16.28"
+    },
+    "words": [],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "kagit_ve_mukavva",
+   "attributes": {
+    "label": "Kağıt ve mukavva",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "17.12"
+    },
+    "words": [],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "kagittan_ev_esyalari",
+   "attributes": {
+    "label": "Kağıttan ev eşyaları",
+    "official_label": "Kağıttan ev eşyaları, sıhhi eşyalar ve tuvalet gereçleri",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "17.22"
+    },
+    "words": [
+     "kagittan"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "kagit_kirtasiye_urunleri",
+   "attributes": {
+    "label": "Kağıt kırtasiye ürünleri",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "17.23"
+    },
+    "words": [
+     "kagit kirtasiye"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "duvar_kagidi",
+   "attributes": {
+    "label": "Duvar kağıdı",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "17.24"
+    },
+    "words": [
+     "duvar kagidi"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "gazete_basim_hizmetleri",
+   "attributes": {
+    "label": "Gazete basım hizmetleri",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "18.11"
+    },
+    "words": [
+     "gazete basim"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "basim_hizmetleri",
+   "attributes": {
+    "label": "Basım hizmetleri",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "18.12"
+    },
+    "words": [
+     "basim"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "ciltcilik_ve_ilgili_hizmetler",
+   "attributes": {
+    "label": "Ciltçilik ve ilgili hizmetler",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "18.14"
+    },
+    "words": [],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "kok_firini_urunleri",
+   "attributes": {
+    "label": "Kok fırını ürünleri",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "19.10"
+    },
+    "words": [
+     "firini"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "sanayi_gazlari",
+   "attributes": {
+    "label": "Sanayi gazları",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "20.11"
+    },
+    "words": [
+     "sanayi gazlari"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "boya_maddeleri_ve_pigmentler",
+   "attributes": {
+    "label": "Boya maddeleri ve pigmentler",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "20.12"
+    },
+    "words": [
+     "boya madde"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "inorganik_temel_kimyasallar",
+   "attributes": {
+    "label": "İnorganik temel kimyasallar",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "20.13"
+    },
+    "words": [
+     "inorganik temel"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "organik_temel_kimyasallar",
+   "attributes": {
+    "label": "Organik temel kimyasallar",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "20.14"
+    },
+    "words": [
+     "organik temel"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "gubre_ve_azot_bilesikleri",
+   "attributes": {
+    "label": "Gübre ve azot bileşikleri",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "20.15"
+    },
+    "words": [
+     "gubre"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "plastik",
+   "attributes": {
+    "label": "Plastik, birincil formda",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "20.16"
+    },
+    "words": [
+     "plastik birincil"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "sentetik_kaucuklar",
+   "attributes": {
+    "label": "Sentetik kauçuklar",
+    "official_label": "Sentetik kauçuklar, birincil formda",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "20.17"
+    },
+    "words": [
+     "sentetik kaucuk"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "sabun_ve_deterjanlar",
+   "attributes": {
+    "label": "Sabun ve deterjanlar",
+    "official_label": "Sabun ve deterjanlar, temizleme ve cilalama ürünleri",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "20.41"
+    },
+    "words": [
+     "sabun"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "kimyasal_urunler",
+   "attributes": {
+    "label": "Kimyasal ürünler",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "20.59"
+    },
+    "words": [
+     "kimyasal"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "suni_ve_sentetik_elyaflar",
+   "attributes": {
+    "label": "Suni ve sentetik elyaflar",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "20.60"
+    },
+    "words": [],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "kaucuk_dis_ve_ic_lastik",
+   "attributes": {
+    "label": "Kauçuk dış ve iç lastik",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "22.11"
+    },
+    "words": [],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "kaucuk_urunler",
+   "attributes": {
+    "label": "Kauçuk ürünler",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "22.12"
+    },
+    "words": [],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "plastik_levhalar",
+   "attributes": {
+    "label": "Plastik levhalar",
+    "official_label": "Plastik levhalar, tabakalar, tüpler ve profiller",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "22.21"
+    },
+    "words": [
+     "plastik levha"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "plastikten_insaat_malzemeleri",
+   "attributes": {
+    "label": "Plastikten inşaat malzemeleri",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "22.24"
+    },
+    "words": [
+     "plastikten insaat"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "plastik_urunler",
+   "attributes": {
+    "label": "Plastik ürünler",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "22.26"
+    },
+    "words": [
+     "plastik"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "duz_cam",
+   "attributes": {
+    "label": "Düz cam",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "23.11"
+    },
+    "words": [],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "duz_cam_2",
+   "attributes": {
+    "label": "Düz cam",
+    "official_label": "Düz cam, şekillendirilmiş ve işlemden geçirilmiş",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "23.12"
+    },
+    "words": [],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "cukur_cam",
+   "attributes": {
+    "label": "Çukur cam",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "23.13"
+    },
+    "words": [
+     "cukur"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "cam_elyaf",
+   "attributes": {
+    "label": "Cam elyaf",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "23.14"
+    },
+    "words": [
+     "elyaf"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "islenmis_camlar",
+   "attributes": {
+    "label": "İşlenmiş camlar",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "23.15"
+    },
+    "words": [
+     "camlar"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "atese_dayanikli_urunler",
+   "attributes": {
+    "label": "Ateşe dayanıklı ürünler",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "23.20"
+    },
+    "words": [
+     "atese dayanikli"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "seramik_sihhi_urunler",
+   "attributes": {
+    "label": "Seramik sıhhi ürünler",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "23.42"
+    },
+    "words": [
+     "seramik sihhi"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "teknik_seramik_urunler",
+   "attributes": {
+    "label": "Teknik seramik ürünler",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "23.44"
+    },
+    "words": [
+     "teknik seramik"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "seramik_urunler",
+   "attributes": {
+    "label": "Seramik ürünler",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "23.45"
+    },
+    "words": [],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "cimento",
+   "attributes": {
+    "label": "Çimento",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "23.51"
+    },
+    "words": [
+     "cimento"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "kirec_ve_alci",
+   "attributes": {
+    "label": "Kireç ve alçı",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "23.52"
+    },
+    "words": [
+     "kirec"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "betondan_urunler",
+   "attributes": {
+    "label": "Betondan ürünler",
+    "official_label": "Betondan ürünler, inşaat amaçlı",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "23.61"
+    },
+    "words": [
+     "betondan"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "alcidan_urunler",
+   "attributes": {
+    "label": "Alçıdan ürünler, inşaat amaçlı",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "23.62"
+    },
+    "words": [
+     "alcidan"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "hazir_beton",
+   "attributes": {
+    "label": "Hazır beton",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "23.63"
+    },
+    "words": [
+     "hazir beton"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "harclar",
+   "attributes": {
+    "label": "Harçlar",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "23.64"
+    },
+    "words": [],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "tas",
+   "attributes": {
+    "label": "Taş",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "23.70"
+    },
+    "words": [],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "asindirici_urunler",
+   "attributes": {
+    "label": "Aşındırıcı ürünler",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "23.91"
+    },
+    "words": [
+     "asindirici"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "barlar",
+   "attributes": {
+    "label": "Barlar, soğuk çekilmiş",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "24.31"
+    },
+    "words": [
+     "barlar soguk"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "dar_seritler",
+   "attributes": {
+    "label": "Dar şeritler, soğuk çekilmiş",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "24.32"
+    },
+    "words": [
+     "serit soguk"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "tel",
+   "attributes": {
+    "label": "Tel, soğuk çekilmiş",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "24.34"
+    },
+    "words": [
+     "soguk cekilmis"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "degerli_metaller",
+   "attributes": {
+    "label": "Değerli metaller",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "24.41"
+    },
+    "words": [
+     "degerli metal"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "aluminyum",
+   "attributes": {
+    "label": "Alüminyum",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "24.42"
+    },
+    "words": [],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "kursun",
+   "attributes": {
+    "label": "Kurşun, çinko ve kalay",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "24.43"
+    },
+    "words": [
+     "kursun cinko"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "bakir",
+   "attributes": {
+    "label": "Bakır",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "24.44"
+    },
+    "words": [],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "demir_disi_metaller",
+   "attributes": {
+    "label": "Demir dışı metaller",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "24.45"
+    },
+    "words": [
+     "demir disi"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "dogal_uranyum_ve_bilesikleri",
+   "attributes": {
+    "label": "Doğal uranyum ve bileşikleri",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "24.46"
+    },
+    "words": [
+     "dogal uranyum"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "demir_dokum_hizmetleri",
+   "attributes": {
+    "label": "Demir döküm hizmetleri",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "24.51"
+    },
+    "words": [
+     "demir dokum"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "celik_dokum_hizmetleri",
+   "attributes": {
+    "label": "Çelik döküm hizmetleri",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "24.52"
+    },
+    "words": [
+     "celik dokum"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "kilit_ve_mentese",
+   "attributes": {
+    "label": "Kilit ve menteşe",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "25.62"
+    },
+    "words": [],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "el_aletleri",
+   "attributes": {
+    "label": "El aletleri",
+    "official_label": "El aletleri, takım tezgahları uçları, testere ağızları vb. ürünler",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "25.63"
+    },
+    "words": [],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "tel_urunler",
+   "attributes": {
+    "label": "Tel ürünler",
+    "official_label": "Tel ürünler, zincirler ve yaylar",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "25.93"
+    },
+    "words": [],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "fabrikasyon_metal_urunler",
+   "attributes": {
+    "label": "Fabrikasyon metal ürünler",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "25.99"
+    },
+    "words": [
+     "fabrikasyon metal"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "elektronik_bilesenler",
+   "attributes": {
+    "label": "Elektronik bileşenler",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "26.11"
+    },
+    "words": [
+     "elektronik bilesen"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "iletisim_ekipmanlari",
+   "attributes": {
+    "label": "İletişim ekipmanları",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "26.30"
+    },
+    "words": [
+     "iletisim ekipman"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "tuketici_elektronigi_urunleri",
+   "attributes": {
+    "label": "Tüketici elektroniği ürünleri",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "26.40"
+    },
+    "words": [
+     "tuketici elektronigi"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "kol_saatleri",
+   "attributes": {
+    "label": "Kol saatleri",
+    "official_label": "Kol saatleri, masa ve duvar saatleri",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "26.52"
+    },
+    "words": [],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "optik_aletler",
+   "attributes": {
+    "label": "Optik aletler",
+    "official_label": "Optik aletler, manyetik ve optik ortamlar ve fotoğrafçıkla ilgili ekipmanlar",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "26.70"
+    },
+    "words": [
+     "optik alet"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "elektrik_motoru",
+   "attributes": {
+    "label": "Elektrik motoru",
+    "official_label": "Elektrik motoru, jeneratör ve transformatörler",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "27.11"
+    },
+    "words": [
+     "elektrik motoru"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "pil_ve_akumulatorler",
+   "attributes": {
+    "label": "Pil ve akümülatörler",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "27.20"
+    },
+    "words": [
+     "akumulator"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "fiber_optik_kablolar",
+   "attributes": {
+    "label": "Fiber optik kablolar",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "27.31"
+    },
+    "words": [
+     "fiber optik"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "kablolama_gerecleri",
+   "attributes": {
+    "label": "Kablolama gereçleri",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "27.33"
+    },
+    "words": [
+     "kablolama gerec"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "aydinlatma_ekipmanlari",
+   "attributes": {
+    "label": "Aydınlatma ekipmanları",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "27.40"
+    },
+    "words": [
+     "aydinlatma ekipman"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "elektrikli_ev_aletleri",
+   "attributes": {
+    "label": "Elektrikli ev aletleri",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "27.51"
+    },
+    "words": [],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "elektriksiz_ev_aletleri",
+   "attributes": {
+    "label": "Elektriksiz ev aletleri",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "27.52"
+    },
+    "words": [
+     "elektriksiz"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "elektrikli_aletler",
+   "attributes": {
+    "label": "Elektrikli aletler",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "27.90"
+    },
+    "words": [
+     "elektrikli alet"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "motor_ve_turbinler",
+   "attributes": {
+    "label": "Motor ve türbinler",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "28.11"
+    },
+    "words": [
+     "motor"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "pompa_ve_kompresorler",
+   "attributes": {
+    "label": "Pompa ve kompresörler",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "28.13"
+    },
+    "words": [
+     "pompa"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "musluk_ve_valfler",
+   "attributes": {
+    "label": "Musluk ve valfler",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "28.14"
+    },
+    "words": [],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "kaldirma_ve_tasima_ekipmanlari",
+   "attributes": {
+    "label": "Kaldırma ve taşıma ekipmanları",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "28.22"
+    },
+    "words": [
+     "kaldirma"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "buro_makineleri_ve_ekipmanlari",
+   "attributes": {
+    "label": "Büro makineleri ve ekipmanları",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "28.23"
+    },
+    "words": [],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "motorlu_el_aletleri",
+   "attributes": {
+    "label": "Motorlu el aletleri",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "28.24"
+    },
+    "words": [
+     "motorlu"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "iklimlendirme_donanimlari",
+   "attributes": {
+    "label": "İklimlendirme donanımları",
+    "official_label": "İklimlendirme donanımları, evde kullanılanlar hariç",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "28.25"
+    },
+    "words": [
+     "iklimlendirme donanim"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "genel_amacli_makineler",
+   "attributes": {
+    "label": "Genel amaçlı makineler",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "28.29"
+    },
+    "words": [
+     "amacli makine"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "tarim_ve_ormancilik_makineleri",
+   "attributes": {
+    "label": "Tarım ve ormancılık makineleri",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "28.30"
+    },
+    "words": [
+     "tarim"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "takim_tezgahlari",
+   "attributes": {
+    "label": "Takım tezgahları",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "28.42"
+    },
+    "words": [
+     "takim tezgah"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "plastik_ve_kaucuk_makineleri",
+   "attributes": {
+    "label": "Plastik ve kauçuk makineleri",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "28.96"
+    },
+    "words": [],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "ozel_amacli_makineler",
+   "attributes": {
+    "label": "Özel amaçlı makineler",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "28.99"
+    },
+    "words": [
+     "ozel amacli"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "motorlu_kara_tasitlari",
+   "attributes": {
+    "label": "Motorlu kara taşıtları",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "29.10"
+    },
+    "words": [
+     "motorlu kara"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "sivil_gemiler_ve_yuzen_yapilar",
+   "attributes": {
+    "label": "Sivil gemiler ve yüzen yapılar",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "30.11"
+    },
+    "words": [
+     "sivil gemi"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "motosikletler",
+   "attributes": {
+    "label": "Motosikletler",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "30.91"
+    },
+    "words": [],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "ulasim_ekipmanlari",
+   "attributes": {
+    "label": "Ulaşım ekipmanları",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "30.99"
+    },
+    "words": [
+     "ulasim ekipman"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "mobilya",
+   "attributes": {
+    "label": "Mobilya",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "31.00"
+    },
+    "words": [],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "madeni_paralar",
+   "attributes": {
+    "label": "Madeni paralar",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "32.11"
+    },
+    "words": [
+     "madeni para"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "mucevherat_ve_ilgili_esyalar",
+   "attributes": {
+    "label": "Mücevherat ve ilgili eşyalar",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "32.12"
+    },
+    "words": [
+     "mucevherat"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "muzik_aletleri",
+   "attributes": {
+    "label": "Müzik aletleri",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "32.20"
+    },
+    "words": [],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "spor_malzemesi",
+   "attributes": {
+    "label": "Spor malzemesi",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "32.30"
+    },
+    "words": [
+     "spor malzemesi"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "oyunlar_ve_oyuncaklar",
+   "attributes": {
+    "label": "Oyunlar ve oyuncaklar",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "32.40"
+    },
+    "words": [],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "supurge_ve_fircalar",
+   "attributes": {
+    "label": "Süpürge ve fırçalar",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "32.91"
+    },
+    "words": [
+     "supurge"
+    ],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  },
+  {
+   "key": "mamul_urunler",
+   "attributes": {
+    "label": "Mamul ürünler",
+    "tier": "seed",
+    "pages": "content",
+    "guess_rank": 5000,
+    "origin": {
+     "by": "dictionary",
+     "scheme": "cpa",
+     "code": "32.99"
+    },
+    "words": [],
+    "parents": [
+     "urun"
+    ],
+    "routes": [
+     "buy",
+     "rent",
+     "sell_asset",
+     "create_listing"
+    ]
+   }
+  }
+ ],
+ "covered": [
+  {
+   "scheme": "esnaf_meslek",
+   "code": "A.03",
+   "label": "Marangozluk",
+   "type": "marangoz"
+  },
+  {
+   "scheme": "esnaf_meslek",
+   "code": "E.15",
+   "label": "Terzilik",
+   "type": "terzi"
+  },
+  {
+   "scheme": "esnaf_meslek",
+   "code": "F.07",
+   "label": "Fotoğrafçılık",
+   "type": "fotograf"
+  },
+  {
+   "scheme": "esnaf_meslek",
+   "code": "H.04",
+   "label": "Çilingirlik",
+   "type": "cilingir"
+  },
+  {
+   "scheme": "esnaf_meslek",
+   "code": "K.01",
+   "label": "Boya",
+   "type": "boya"
+  },
+  {
+   "scheme": "esnaf_meslek",
+   "code": "K.02",
+   "label": "Boya",
+   "type": "boya"
+  },
+  {
+   "scheme": "esnaf_meslek",
+   "code": "K.05",
+   "label": "Emlakçılık",
+   "type": "emlak"
+  }
+ ],
+ "left_out": [
+  {
+   "scheme": "esnaf_meslek",
+   "code": "C.10",
+   "label": "Elektrikli ev aletleri ticareti",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "esnaf_meslek",
+   "code": "C.16",
+   "label": "Telekomünikasyon cihazları onarımı",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "esnaf_meslek",
+   "code": "C.17",
+   "label": "Telekomünikasyon cihazları ticareti",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "esnaf_meslek",
+   "code": "D.06",
+   "label": "Bitkisel ürünlerle ilgili faaliyetler",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "esnaf_meslek",
+   "code": "D.13",
+   "label": "Gübre, zirai ilaç imalatı, ticareti",
+   "why": "ozel nitelikli"
+  },
+  {
+   "scheme": "esnaf_meslek",
+   "code": "E.11",
+   "label": "İkinci el tekstil ürünleri ticareti",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "esnaf_meslek",
+   "code": "F.03",
+   "label": "Bireysel sanatkârlık faaliyetleri",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "esnaf_meslek",
+   "code": "F.06",
+   "label": "Fatura tahsilat bürosu işletmeciliği",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "esnaf_meslek",
+   "code": "G.01",
+   "label": "Alternatif tedavi merkezi işletmeciliği",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "esnaf_meslek",
+   "code": "G.03",
+   "label": "Diş laboratuvarlarının faaliyetleri",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "esnaf_meslek",
+   "code": "I.03",
+   "label": "Pazarda çeşitli malların ticareti",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "esnaf_meslek",
+   "code": "J.16",
+   "label": "Yük taşımacılığını destekleyici faaliyetler",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "01.11",
+   "label": "Tahıllar, baklagiller ve yağlı tohumlar",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "01.22",
+   "label": "Tropikal ve subtropikal meyveler, taze",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "01.24",
+   "label": "Yumuşak çekirdekli meyveler ve sert çekirdekli meyveler, taze",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "01.25",
+   "label": "Ağaç ve çalı meyveleri ile sert kabuklu meyveler",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "01.27",
+   "label": "İçecek üretiminde kullanılan bitkisel ürünler",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "01.28",
+   "label": "Baharatlık, aromatik, uyuşturucu nitelikte ve eczacılıkla ilgili bitkisel ürünler",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "01.30",
+   "label": "Dikim bitkileri: Canlı bitkiler, soğanlı bitkiler, yumrular ve kökler, aşı kalemi ve çelikler",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "01.41",
+   "label": "Süt sığırları ve bunlardan elde edilen işlenmemiş süt",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "01.42",
+   "label": "Sığır, manda ve bizonlar, canlı ve bunların spermaları",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "01.47",
+   "label": "Canlı kümes hayvanları ve yumurtalar",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "01.61",
+   "label": "Bitkisel üretim için destekleyici hizmetler",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "01.62",
+   "label": "Hayvansal üretim destek hizmetleri",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "01.63",
+   "label": "Hasat sonrası mahsul hizmetleri ve tohum işleme hizmetleri",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "01.70",
+   "label": "Avcılık, tuzakla avlanma ve ilgili hizmetler",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "02.10",
+   "label": "Orman ağaçları ve fidanlık hizmetleri",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "02.30",
+   "label": "Yabani yetişen odun dışı ürünler",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "02.40",
+   "label": "Ormancılık için destekleyici hizmetler",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "03.00",
+   "label": "Balık ve diğer balıkçılık ürünleri",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "05.10",
+   "label": "Taş kömürü ve diğer kömür türleri",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "07.29",
+   "label": "Demir dışı metal cevherleri ve konsantreleri",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "08.91",
+   "label": "Kimyasal mineraller ve gübre mineralleri",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "08.99",
+   "label": "Madencilik ve taş ocakçılığı ürünleri",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "09.10",
+   "label": "Petrol ve doğal gaz çıkarımı için destekleyici hizmetler",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "09.90",
+   "label": "Madencilik ve taş ocakçılığı için destekleyici hizmetler",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "10.13",
+   "label": "Et, sakatat veya kan konserveleri ve müstahzarları",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "10.20",
+   "label": "Balıklar, kabuklular ve yumuşakçalar",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "10.39",
+   "label": "İşlenmiş ve korunmuş meyve ve sebzeler",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "10.42",
+   "label": "Margarin ve benzeri yenilebilir katı yağlar",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "10.52",
+   "label": "Dondurma ve diğer yenilebilir buzlar",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "10.73",
+   "label": "Makarna, şehriye, kuskus ve benzeri unlu mamuller",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "10.86",
+   "label": "Homojenize gıda müstahzarları ve diyetetik gıdalar",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "10.92",
+   "label": "Ev hayvanları için hazır gıdalar",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "11.01",
+   "label": "Damıtılmış, rektifiye edilmiş ve harmanlanmış alkollü içkiler",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "11.05",
+   "label": "Bira ve bira imalatı sırasında elde edilen posalar",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "11.07",
+   "label": "Alkolsüz içecekler ve şişelenmiş sular",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "12.00",
+   "label": "Tütün ürünleri",
+   "why": "ayarlarda disarida"
+  },
+  {
+   "scheme": "cpa",
+   "code": "13.92",
+   "label": "Ev tekstili ve hazır mobilya ürünleri",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "13.95",
+   "label": "Dokusuz kumaşlar ve dokusuz kumaştan yapılan ürünler",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "13.96",
+   "label": "Teknik ve endüstriyel tekstiller",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "14.24",
+   "label": "Deri kıyafetler ve kürk giysiler",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "15.11",
+   "label": "Tabaklanmış, işlenmiş, boyanmış deri ve kürk",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "15.12",
+   "label": "Her türlü malzemeden yapılmış bavullar, el çantaları, saraçlık ve koşum takımları",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "16.11",
+   "label": "Kereste, biçilmiş ve planyalanmış",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "16.21",
+   "label": "Ahşap kaplama plakaları ve ahşap esaslı paneller",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "16.22",
+   "label": "Birleştirilmiş parke yer döşemeleri",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "16.23",
+   "label": "İnşaat doğrama ve marangozluk ürünleri",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "16.25",
+   "label": "Pencereler, pencereli kapılar ve bunların kasaları ile kapılar ve bunların kasaları ve eşikleri",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "16.26",
+   "label": "Bitkisel biyokütleden elde edilen katı yakıtlar",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "16.27",
+   "label": "Ahşap ürünlerin bitirilmesi hizmetleri",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "17.11",
+   "label": "Ağaçtan veya diğer lifli selülozik malzemeden kağıt hamuru",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "17.21",
+   "label": "Oluklu kağıt ve mukavvalar ile kağıt ve mukavva kutular",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "17.25",
+   "label": "Kağıt ve mukavvadan diğer ürünler",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "18.13",
+   "label": "Basım ve yayım öncesi hizmetler",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "18.20",
+   "label": "Ses, görüntü, yazılım ve benzeri kayıtlı medyanın çoğaltılması hizmetleri",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "19.20",
+   "label": "Rafine edilmiş petrol ve fosil yakıt ürünleri",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "20.20",
+   "label": "Haşere ilaçları, dezenfektanlar ve diğer zirai kimyasal ürünler",
+   "why": "ozel nitelikli"
+  },
+  {
+   "scheme": "cpa",
+   "code": "20.30",
+   "label": "Boya, vernik ve benzeri kaplayıcı maddeler ile matbaa mürekkepleri ve macunlar",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "20.42",
+   "label": "Parfümler, kozmetikler ve bakım ürünleri",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "20.51",
+   "label": "Sıvı biyoyakıtlar",
+   "why": "ayarlarda disarida"
+  },
+  {
+   "scheme": "cpa",
+   "code": "21.10",
+   "label": "Temel eczacılık ürünleri",
+   "why": "ayarlarda disarida"
+  },
+  {
+   "scheme": "cpa",
+   "code": "21.20",
+   "label": "Eczacılık müstahzarları",
+   "why": "ayarlarda disarida"
+  },
+  {
+   "scheme": "cpa",
+   "code": "22.22",
+   "label": "Torba, çanta, poşet, çuval, kutu, damacana, şişe, makara vb. paketleme malzemesi, plastikten",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "22.23",
+   "label": "Kapı, pencere ve bunların kasaları ile pervazları ve kapı eşikleri",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "22.25",
+   "label": "Plastik ürünlerin işlenmesi ve bitirilmesi hizmetleri",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "23.31",
+   "label": "Seramik karo ve kaldırım taşları",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "23.32",
+   "label": "Tuğla, karo ve inşaat malzemesi, fırınlanmış kilden",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "23.41",
+   "label": "Seramik ev eşyaları ve süsleme ürünleri",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "23.43",
+   "label": "Seramik yalıtkanlar ve yalıtım bağlantı parçaları",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "23.65",
+   "label": "Lifli çimentodan yapılmış ürünler",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "23.66",
+   "label": "Beton, çimento ve alçıdan yapılmış diğer ürünler",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "23.99",
+   "label": "Metalik olmayan diğer mineral ürünler",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "24.10",
+   "label": "Ana demir-çelik ve ferro alaşımlar",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "24.20",
+   "label": "Tüp, boru, içi boş profiller ve ilgili bağlantı parçaları, demir veya çelikten",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "24.33",
+   "label": "Soğuk şekillendirilmiş veya katlanmış ürünler",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "24.53",
+   "label": "Hafif metallerin döküm hizmetleri",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "24.54",
+   "label": "Bakır, çinko ve diğer demir dışı metallerin döküm hizmetleri",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "25.11",
+   "label": "Metal yapılar ve yapı parçaları",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "25.12",
+   "label": "Kapılar, pencereler ve bunların kasaları ile kapı eşikleri, metalden",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "25.21",
+   "label": "Merkezi ısıtma için radyatörler",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "25.22",
+   "label": "Tanklar, rezervuarlar ve konteynerler",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "25.30",
+   "label": "Silah ve mühimmat",
+   "why": "ilan konusu olamaz"
+  },
+  {
+   "scheme": "cpa",
+   "code": "25.40",
+   "label": "Metal dövme ve şekillendirme hizmetleri",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "25.51",
+   "label": "Metallerin kaplanması hizmetleri",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "25.52",
+   "label": "Metallerin ısıl işlem hizmetleri",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "25.53",
+   "label": "Metallerin makinede işlenmesi hizmetleri",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "25.61",
+   "label": "Çatal-bıçak takımı ve diğer kesici aletler",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "25.91",
+   "label": "Çelik variller ve benzeri muhafazalar",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "25.92",
+   "label": "Hafif metalden paketleme malzemesi",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "25.94",
+   "label": "Bağlantı malzemesi ve vida makinesi ürünleri",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "26.12",
+   "label": "Yüklü elektronik devre kartları",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "26.20",
+   "label": "Bilgisayar ve bilgisayar çevre birimleri",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "26.51",
+   "label": "Ölçme, test ve seyrüsefer amaçlı alet ve cihazlar",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "26.60",
+   "label": "Işınlama, elektromedikal ve elektroterapi ile ilgili cihazlar",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "27.12",
+   "label": "Elektrik dağıtım ve kontrol cihazları",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "27.32",
+   "label": "Elektronik ve elektrik telleri ile kabloları",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "28.12",
+   "label": "Akışkan gücü ile çalışan ekipmanlar",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "28.15",
+   "label": "Rulman, dişli, dişli takımı ve tahrik tertibatı elemanları",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "28.21",
+   "label": "Fırınlar, sobalar ve sabit ev tipi ısıtma ekipmanlarının imalatı",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "28.41",
+   "label": "Metal işleme makineleri ve metal işleme tezgahları",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "28.91",
+   "label": "Metalürji makineleri ve bunların parçaları",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "28.92",
+   "label": "Maden, taş ocağı ve inşaat makineleri",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "28.93",
+   "label": "Gıda, içecek ve tütün işleme makineleri",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "28.94",
+   "label": "Tekstil, giyim eşyası ve deri üretiminde kullanılan makineler",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "28.95",
+   "label": "Kağıt ve mukavva üretiminde kullanılan makineler ve bunların parçaları",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "28.97",
+   "label": "Katmanlı imalat makineleri imalatı",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "29.20",
+   "label": "Motorlu kara taşıtlarının karoserleri",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "29.31",
+   "label": "Elektrik ve elektronik donanımlar, motorlu kara taşıtları için",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "29.32",
+   "label": "Motorlu kara taşıtları için diğer parça ve aksesuarlar",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "30.12",
+   "label": "Eğlence ve spor amaçlı tekneler",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "30.13",
+   "label": "Askeri gemiler ve tekneler",
+   "why": "ilan konusu olamaz"
+  },
+  {
+   "scheme": "cpa",
+   "code": "30.20",
+   "label": "Demir yolu lokomotifleri ve vagonları",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "30.31",
+   "label": "Sivil hava ve uzay araçları ve ilgili makineler",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "30.32",
+   "label": "Askeri hava ve uzay araçları ve ilgili makineleri",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "30.40",
+   "label": "Askeri savaş araçları",
+   "why": "ayarlarda disarida"
+  },
+  {
+   "scheme": "cpa",
+   "code": "30.92",
+   "label": "Bisikletler ve engelli araçları",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "32.13",
+   "label": "İmitasyon takılar ve ilgili eşyalar",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "32.50",
+   "label": "Tıbbi ve dişçiliğe ait araç ve gereçler",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "33.11",
+   "label": "Fabrikasyon metal ürünlerin onarım ve bakım hizmetleri",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "33.12",
+   "label": "Makinelerin onarım ve bakım hizmetleri",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "33.13",
+   "label": "Elektronik ve optik ekipmanların onarım ve bakım hizmetleri",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "33.14",
+   "label": "Elektrikli ekipmanların onarım ve bakım hizmetleri",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "33.15",
+   "label": "Sivil gemilerin ve teknelerin onarım ve bakım hizmetleri",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "33.16",
+   "label": "Sivil hava taşıtları ve uzay araçlarının onarım ve bakım hizmetleri",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "33.17",
+   "label": "Sivil ulaşım ekipmanlarının onarım ve bakım hizmetleri",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "33.18",
+   "label": "Askeri savaş araçlarının, gemilerin, teknelerin, hava ve uzay araçlarının onarım ve bakım hizmetleri",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "33.19",
+   "label": "Ekipmanların onarım ve bakım hizmetleri",
+   "why": "sayfa basligina sigmayan ad"
+  },
+  {
+   "scheme": "cpa",
+   "code": "33.20",
+   "label": "Sanayi makinelerinin ve ekipmanlarının kurulum hizmetleri",
+   "why": "sayfa basligina sigmayan ad"
+  }
+ ]
+}
