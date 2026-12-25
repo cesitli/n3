@@ -552,14 +552,15 @@ async def equation(conn: AsyncConnection, r: dict, route: str) -> dict:
     t = catalog.get(cons.get("type") or (cons.get("booking") or cons.get("booking_draft") or {}).get("business_type"))
     known = route != "unknown"
     try:
-        outs = [o["label"] for o in await outcome_types(conn, route if known else None) if o["label"]] if known else []
+        outs = list(dict.fromkeys(o["label"] for o in await outcome_types(conn, route) if o["label"])) if known else []
     except Exception:  # noqa: BLE001  sozluk yoksa denklem yine cizilir, yalniz sonuc listesi bos kalir
         outs = []
     # Sayfa kurulumu yayinla sonuclanir; is acik kalir (istekler buraya duser) ama sonucu bellidir
     a, page = actions.get(route), {}
     if a and a.flow == "page_setup":
         live = r.get("phase") == PAGE_LIVE
-        outs, page = ([] if live else [PAGE_RESULT, *outs]), ({"result": PAGE_RESULT} if live else {})
+        done = a.result or PAGE_RESULT
+        outs, page = ([] if live else [done, *outs]), ({"result": done} if live else {})
     return {"role": display(r.get("role_name"), r.get("role_label")),
             "type": t.label if t else None,
             # onerilen islem (061) de adiyla gorunur (sozluk listesinde yok, isin kendisinde var)

@@ -427,7 +427,7 @@ def render(d: dict) -> str:
     t = d["type"]
     # Denklemin "Ne" ve "Nerede" satiri hazir; kisi islemi secer, sonucu islemin tanimindan gorur
     out = [f"<h1>{e(d['district'] or d['city'])} {e(_lower(t.label))}</h1>",
-           (f"<dl class=\"eq-fix\"><dt>Ne</dt><dd>{e(t.label)}</dd><dt>Nerede</dt><dd>{e(_where(d))}</dd>"
+           (f"<dl class=\"eq-fix\"><dt>Ne</dt><dd>{e(tr.capital(t.label))}</dd><dt>Nerede</dt><dd>{e(_where(d))}</dd>"
             "<dt>İşlem</dt><dd>aşağıdan seç</dd></dl>")]
     if d["starts"]:
         out.append("<ul class=\"starts\">" + "".join(
@@ -507,7 +507,7 @@ def render_country(t: catalog.Type) -> str:
     """Turun ulke sayfasi (/turkiye/elektrik): il belirtmeyen arama icin; 81 ilin giris sayfasina baglanir."""
     from html import escape as e
 
-    label = t.label[:1].upper() + t.label[1:]
+    label = tr.capital(t.label)
     says = list(sentences(t).values())
     out = [f"<h1>{e(label)} – Türkiye</h1>",
            f"<p class=\"muted\">{e(label)}: ilini seç; tür ve konum hazır gelir, işlemi sen seçersin"
@@ -519,7 +519,7 @@ def render_country(t: catalog.Type) -> str:
     kids = [k for k in children(t) if k.key in {x.key for x in page_types()}]
     if kids:
         out.append("<h2>Alt türler</h2><ul class=\"links\">" + "".join(
-            f"<li><a href=\"{e(country_path(k.key))}\">{e(k.label)}</a></li>" for k in kids) + "</ul>")
+            f"<li><a href=\"{e(country_path(k.key))}\">{e(tr.capital(k.label))}</a></li>" for k in kids) + "</ul>")
     return f'<article id="ssr" class="ssr" data-type="{e(t.key)}">' + "".join(out) + "</article>"
 
 
@@ -531,7 +531,7 @@ def render_city(city: str) -> str:
 
     out = [f"<h1>{e(city)}</h1>",
            f"<p class=\"muted\">{e(city)} için ne yapmak istiyorsun? Türü seç; konum hazır gelir, işlemi sen seçersin.</p>"]
-    for top in equation.type_tree():
+    for top in equation.type_list(equation.type_tree()):
         kids = top["kids"] or [top]
         out.append(f"<h2>{e(top['label'])}</h2><ul class=\"links\">" + "".join(
             f"<li><a href=\"{e(path(city, None, k['key']))}\">{e(k['label'])}</a></li>" for k in kids) + "</ul>")
