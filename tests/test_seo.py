@@ -388,3 +388,19 @@ def test_title_skips_other_and_repeated_type():
     other = {**b, "type_label": "Diğer", "offerings": [{"name": "Dijital ajans"}]}
     assert seo.title({"title": "Çeşitli Ajans", "business": other}) == "Çeşitli Ajans – Dijital ajans, İlkadım/Samsun"
     assert seo.title({"title": "ilkadım berber", "business": {**b, "type_label": "Berber"}}).startswith("İlkadım berber –")
+
+
+def test_page_with_own_heading_keeps_one_h1():
+    """Sayfanin kendi basligi varsa ana ekran sloganı h1 olmaz: sayfada tek h1 kalir."""
+    from app.web import page
+    own = page("index.html", body="<article><h1>Samsun elektrikçi</h1></article>").body.decode()
+    assert own.count("<h1") == 1 and 'class="hero"' in own
+    bare = page("index.html").body.decode()
+    assert bare.count("<h1") == 1
+
+
+async def test_versioned_static_is_cached_long(cl):
+    r = await cl.get("/static/chat.js?v=abc")
+    assert r.status_code == 200 and "immutable" in r.headers["cache-control"]
+    r = await cl.get("/static/chat.js")
+    assert "immutable" not in r.headers.get("cache-control", "")
