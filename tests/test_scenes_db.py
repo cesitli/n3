@@ -144,6 +144,15 @@ async def test_dull_picture_is_not_published(client):  # noqa: F811
     assert await worker.run() == {"ready": 1} and not a.sees
 
 
+async def test_owners_daily_share_does_not_close_a_scene(client, monkeypatch):  # noqa: F811
+    from app.config import get_settings
+
+    await _publish(client)
+    monkeypatch.setattr(get_settings(), "background_daily_llm_calls", 0)     # sahibin arka plan payi bitmis
+    llm.set_provider(Artist("net", "net"))
+    assert await worker.run() == {"ready": 1}
+
+
 async def test_app_role_cannot_touch_the_table(client):  # noqa: F811
     from app.db.pool import anon_tx
 

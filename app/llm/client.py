@@ -90,6 +90,8 @@ async def daily_limit(conn: AsyncConnection, owner_id: UUID) -> int:
 
 async def check_budget(conn: AsyncConnection, owner_id: UUID, purpose: str | None = None) -> None:
     s = get_settings()
+    if purpose == "scene":
+        return      # sahne kisinin degil turundur, ilan sahibinin payindan dusmez; tavani scene_daily_max (088, scene_claim)
     if purpose in BACKGROUND_PURPOSES:
         cur = await conn.execute(
             """SELECT count(*) AS n FROM core.llm_calls

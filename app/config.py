@@ -68,6 +68,7 @@ class Settings(BaseSettings):
     listing_text_daily_llm_calls: int = 80   # ilan metni ve sayfa tanitimi onerisi (kisi basina); dolunca oneri gelmez, kullanici kendi yazar
     # Ilan sahneleri (088; gorev: python -m app.scenes.worker): 24 saatte en cok kac sahne uretilir; 0 = kapali.
     # Bir sahne tur x islem icin bir kez uretilir: 4-12 model cagrisi, ortalama 1-5 dakika.
+    # Sahne kisiye degil ture aittir: ilan sahibinin background_daily_llm_calls payindan dusmez, tavani yalniz budur.
     scene_daily_max: int = 40
 
     # Hiz siniri. memory: surec ici (tek isci). db: sayac PostgreSQL'de (053), birden cok isci/sunucu icin ZORUNLU;
