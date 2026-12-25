@@ -254,6 +254,18 @@ def test_landing_words_follow_the_intent():
             assert len(head) <= seo.TITLE_MAX and len(desc) <= seo.DESC_MAX and "…" not in head + desc, (head, desc)
 
 
+def test_landing_description_names_the_firms_without_phones():
+    """Aciklamada sayfadaki firmalarin adi vardir: once kendi sayfasini acan; telefon yazili ad atlanir, cumle kesilmez."""
+    from app import directory
+    d = {**_landing("Gaziantep", None, "temizlik"), "items": [{"name": "Pırıl Temizlik"}],
+         "guide": [{"name": n, "phone": "+905364279849"} for n in ("Halıcı 0536 427 98 49", "Duru Halı Yıkama", "Asil Halı")]}
+    t = directory.description(d)
+    assert "Pırıl Temizlik, Duru Halı Yıkama" in t and "0536" not in t and "+90" not in t and "fiyat iste" in t
+    d["guide"] = [{"name": "Uzun " * 40}]
+    d["items"] = []
+    assert directory.description(d) == directory.description(_landing("Gaziantep", None, "temizlik"))
+
+
 def test_new_action_brings_its_own_words():
     """Fiil listesi kodda degil: sozluge eklenen islemin sozleri basliga girer; sozu yoksa dugme adi kullanilir,
     eski veritabani kaydinda yoksa tohumdan gelir."""

@@ -25,7 +25,7 @@ DESC_MAX = 155
 # Sitenin kendi tanimi (N3 denklemi): islem, tur ya da sektor adi saymaz. Ana sayfa, baglanti onizlemesi
 # (paylasim.png'deki yazi dahil) ve ajan karti ayni cumleyi kullanir.
 SITE_TITLE = "Niyetini Söyle, Sonuca Ulaş"
-SITE_SUMMARY = "Niyetini söyle; doğru kişi ve firmaları bulalım, fiyatları karşılaştır, işin sonuca ulaşsın."
+SITE_SUMMARY = "Form yok, filtre yok: niyetini yaz, doğru kişi ve firmaları bulalım, işin sonuca ulaşsın."
 MIN_REVIEWS = 3         # puan yapilandirilmis veriye en az bu kadar dogrulanmis yorumla girer
 BUSINESS = "offer_booking"   # booking.KIND (dongusel import olmasin diye burada)
 

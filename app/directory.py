@@ -17,6 +17,7 @@ Organik siralama ucretli gorunurlukten bagimsizdir (17.4). Model cagrilmaz.
 from __future__ import annotations
 
 import json
+import re
 from uuid import UUID
 
 from psycopg import AsyncConnection
@@ -322,16 +323,33 @@ def _verbs(t: catalog.Type, room: int) -> str:
     return tr.heading(", ".join(out) or "iş başlat")
 
 
-def _pitch(t: catalog.Type, where: str, found: str = "") -> str:
-    """Aciklama: soru, her niyet icin ne yapilacagi, bolgede ne var, sonuc. Sozler yolun tanimindan; sigmayan cumle hic yazilmaz,
-    cumle ortadan kesilmez. Firma adi ve telefon girmez."""
+def _names(d: dict, room: int) -> str:
+    """"Listede Duru Halı Yıkama, Asil Halı var.": sayfadaki firma adlari, sayfa sirasiyla, en cok uc ad (proje
+    sahibi istedi). Uzun ilk ad yeri tek basina doldurursa siradaki addan baslanir; kendi sayfasini acan firma
+    varsa hep ondan baslanir. Adin icinde telefon varsa o ad yazilmaz."""
+    names = dict.fromkeys(" ".join(str(x.get("name") or "").split()) for x in [*d["items"], *(d.get("guide") or [])])
+    ok = [n for n in names if n and not re.search(r"\d(?:[\s().-]*\d){6}", n)]
+    best: list[str] = []
+    for i in range(1 if d["items"] else len(ok)):
+        out: list[str] = []
+        for n in ok[i:]:
+            if len(out) < 3 and len(f"Listede {', '.join([*out, n])} var.") <= room:
+                out.append(n)
+        best = out if len(out) > len(best) else best
+    return f"Listede {', '.join(best)} var." if best else ""
+
+
+def _pitch(t: catalog.Type, where: str, found: str = "", d: dict | None = None) -> str:
+    """Aciklama: soru, firma adlari, her niyet icin ne yapilacagi, bolgede ne var, sonuc. Sozler yolun tanimindan; sigmayan cumle hic yazilmaz,
+    cumle ortadan kesilmez. Telefon ve adres girmez."""
     js = _search_journeys(t)
     name = _lower(t.label.split(" / ")[0])   # "Özel ders / kurs" cumlede "özel ders"
     ask = next((j.search["ask"] for j in js if j.search.get("ask")), None)
     head = (ask.format(yerde=where, tur=name, mi=tr.question(name)) if ask else f"{where} {name}: {_lower(_verbs(t, 60))}.")
     lines = [j.search["line"] for j in js if j.search.get("line")]
     out = seo._cut(head, seo.DESC_MAX)
-    for x in (*lines, found, "İş bir sonuçla kapansın."):
+    names = _names(d, seo.DESC_MAX - len(out) - 2 - len(lines[0] if lines else "")) if d else ""   # ilk is cumlesine yer kalir
+    for x in (names, *lines, found, "İş bir sonuçla kapansın."):
         if x and len(f"{out} {x}") <= seo.DESC_MAX:
             out = f"{out} {x}"
     return out
@@ -347,7 +365,7 @@ def title(d: dict) -> str:
 def description(d: dict) -> str:
     n, m = len(d["items"]), len(d.get("posts") or [])
     found = ", ".join(v for v in (f"{n} işletme sayfası" if n else None, f"{m} ilan ve talep" if m else None) if v)
-    return _pitch(d["type"], _place(d["city"], d["district"], tr.locative), f"Bölgede {found} var." if found else "")
+    return _pitch(d["type"], _place(d["city"], d["district"], tr.locative), f"Bölgede {found} var." if found else "", d)
 
 
 def json_ld(d: dict) -> str:
@@ -431,10 +449,10 @@ def render(d: dict) -> str:
         out.append("</ul>")
     if d.get("guide"):
         # Uye olmayan isletmeler: kaynak ve lisans yazilir; sahibi sayfasini acabilir ya da kaldirilmasini ister
-        # data-nosnippet: Google aciklama yerine buradaki ad ve telefonlari alintilamaz (sayfa ve liste dizinde kalir)
-        out.append(f"<div data-nosnippet><h2>{e(_where(d))} içinde rehberdeki işletmeler</h2><ul class=\"dir guide\">")
+        out.append(f"<h2>{e(_where(d))} içinde rehberdeki işletmeler</h2><ul class=\"dir guide\">")
         for x in d["guide"]:
             sub = " · ".join(v for v in (x["label"], x["district"] if not d["district"] else None) if v)
+            # data-nosnippet: telefon ve adres sayfada durur, Google aciklamasina alinmaz; firma adi alinabilir
             reach = " · ".join(v for v in (
                 f"<a href=\"tel:{e(x['phone'])}\">{e(x['phone'])}</a>" if x["phone"] else None,
                 e(x["address"]) if x["address"] else None,
@@ -443,12 +461,12 @@ def render(d: dict) -> str:
             star = f" <span class=\"g-star\">★ {x['rating']['avg']:.1f} ({x['rating']['count']})</span>".replace(".", ",", 1) if x.get("rating") else ""
             out.append(f"<li data-place=\"{e(x['id'])}\"><button type=\"button\" class=\"g-name\">{e(x['name'])}</button>{star}"
                        + (f"<br><small>{e(sub)}</small>" if sub else "")
-                       + (f"<br><small>{reach}</small>" if reach else "") + "</li>")
+                       + (f"<br><small><span data-nosnippet>{reach}</span></small>" if reach else "") + "</li>")
         out.append("</ul><p class=\"small\">Bir işletmeye dokun: onunla iş başlat ya da işletme seninse üzerine al. "
                    "Bilgiler açık veriden: Overture Maps Foundation (CDLA Permissive 2.0); puan yalnız burada tamamlanan işten gelir. "
                    "İşletmen listede yok mu? <button type=\"button\" class=\"linkish\" "
                    "data-start=\"İşletmem için sayfa kurmak istiyorum\">Sayfanı aç</button>. "
-                   "Listede görünmek istemiyor musun? <a href=\"/iletisim\">Kaldırılmasını iste</a>.</p></div>")
+                   "Listede görünmek istemiyor musun? <a href=\"/iletisim\">Kaldırılmasını iste</a>.</p>")
     if fields := [f.label for f in catalog.fields_for(t.key)][:8]:
         out.append(f"<p>Sana soracaklarımız: {e(', '.join(fields))}.</p>")
     if offers := [n for n, _ in t.offerings][:10]:
