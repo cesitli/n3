@@ -4399,8 +4399,8 @@
     b.meta ? el("span", { class: "muted small", text: b.meta }) : null].filter(Boolean));
   const BLOCKS = {
     header: (b) => (b.sign ? signHead(b) : el("div", {}, [
-      b.cover ? el("img", { class: "biz-cover", src: picUrl(b.cover), alt: "" }) : null,
-      b.logo ? el("img", { class: "biz-logo" + (b.cover ? " on-cover" : ""), src: picUrl(b.logo), alt: b.text + " logosu" }) : null,
+      b.cover ? el("img", { class: "biz-cover", src: b.cover_src || picUrl(b.cover), alt: b.cover_alt || "" }) : null,
+      b.logo ? el("img", { class: "biz-logo" + (b.cover ? " on-cover" : ""), src: b.logo_src || picUrl(b.logo), alt: b.logo_alt || b.text + " logosu" }) : null,
       el("div", { class: "jc-head" }, [el("h1", { class: "jc-title", text: b.text }),
         b.subtitle ? el("span", { class: "jc-status", text: b.subtitle }) : null].filter(Boolean)),
       b.meta ? el("span", { class: b.meta.startsWith("✓ ") ? "tag shared seal" : "muted small", text: b.meta }) : null].filter(Boolean))),
@@ -6353,7 +6353,7 @@
   function offeringList(list) {
     if (!(list || []).length) return null;
     return el("ul", { class: "summary offerings" }, list.map((o) => el("li", { class: [o.call ? "has-call" : "", o.photo ? "has-photo" : ""].join(" ").trim() }, [
-      o.photo ? el("img", { class: "of-photo", src: picUrl(o.photo), alt: o.name, loading: "lazy" }) : null,
+      o.photo ? el("img", { class: "of-photo", src: o.photo_src || picUrl(o.photo), alt: o.photo_alt || o.name, loading: "lazy" }) : null,
       el("span", { class: "k", text: o.name }),
       el("span", { class: "v" }, o.price_try == null && !o.minutes ? (o.no_price ? [] : ["Fiyat sorulur"]) : [
         priceNode(o, o.unit ? ` / ${o.unit}` : ""), o.price_try != null && o.minutes ? " · " : null, o.minutes ? `${o.minutes} dk` : null].filter(Boolean)),

@@ -1942,9 +1942,12 @@ async def job_photos_set(intent_id: UUID, body: PhotosIn, me: Me) -> dict:
         raise _flow_error(e) from e
 
 
-@router.get("/gorsel/{image_id}.jpg", include_in_schema=False)
-async def page_image(image_id: UUID, request: Request) -> Response:
-    """Sayfa gorseli ve ilan resmi: yayindaki kayitta kullanilani herkes, digerini yalniz sahibi acar."""
+@router.get("/gorsel/{name}.jpg", include_in_schema=False)
+async def page_image(name: str, request: Request) -> Response:
+    """Sayfa gorseli ve ilan resmi: yayindaki kayitta kullanilani herkes, digerini yalniz sahibi acar. Adres yalniz
+    kimlik ya da <ne oldugu>-<kimlik>; ad degisince eski adres de acilir."""
+    if (image_id := images.parse_name(name)) is None:
+        raise HTTPException(404, "Görsel bulunamadı.")
     head = {"X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'"}
     async with anon_tx() as conn:
         cur = await conn.execute("SELECT core.page_image(%s) AS body", (image_id,))
@@ -3933,8 +3936,8 @@ async def item_page(item_id: str, request: Request):
         what, tail = "İşletme sayfası", ". Bu sayfanın yayın süresi doldu."
     meta = {"title": item["title"], "url": item["url"],
             "description": " · ".join(x for x in (what, facts) if x) + tail}
-    if pics := seo.photo_urls(item):
-        meta["image"] = pics[0]   # paylasim onizlemesi: ilk resim (kapak) ya da isletmenin kapagi/logosu
+    if pics := seo.photos(item):   # paylasim onizlemesi: ilk resim; isletmede kapak, logo ya da ilk kalem gorseli
+        meta |= {"image": seo.base() + pics[0]["src"], "image_alt": pics[0]["alt"]}
     head = f'<meta name="n3-listing" content="{item["listing_id"]}">'
     robots = "noindex"
     if item.get("indexable") and item.get("business"):
@@ -3980,7 +3983,7 @@ async def _sitemap_urls() -> list[str]:
         if not seo.indexable(r["attributes"]):
             continue
         a = r["attributes"] or {}
-        pics = seo.photo_urls({"photos": a.get("photos"), "business": {"images": a.get("images")}})
+        pics = seo.photo_urls({"photos": a.get("photos"), "title": r["name"] or "", "business": a})
         urls.append(f"<url><loc>{xml_escape(seo.url_for(r['id'], r['name'], a))}</loc>"
                     f"<lastmod>{r['updated_at'].date().isoformat()}</lastmod>"
                     + "".join(f"<image:image><image:loc>{xml_escape(u)}</image:loc></image:image>" for u in pics)

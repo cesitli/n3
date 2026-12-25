@@ -61,6 +61,7 @@ def _meta_tags(meta: dict) -> str:
             f'<meta name="description" content="{e(meta["description"])}">',
             f'<meta property="og:image" content="{e(meta.get("image") or seo.base() + "/static/paylasim.png")}">',
             *([] if meta.get("image") else ['<meta property="og:image:width" content="1200">', '<meta property="og:image:height" content="630">']),
+            *([f'<meta property="og:image:alt" content="{e(meta["image_alt"])}">'] if meta.get("image_alt") else []),
             '<meta name="twitter:card" content="summary_large_image">']
     if meta.get("url"):
         tags.append(f'<meta property="og:url" content="{e(meta["url"])}">')
@@ -110,7 +111,9 @@ def _offer_line(o: dict) -> str:
     tail = " · ".join(b for b in bits if b)
     vs = ", ".join(v["name"] for v in o.get("variants") or [] if v.get("name"))
     sp = " · ".join(spec_text(x) for x in o.get("specs") or [] if isinstance(x, dict) and x.get("label"))
-    return (_e(o.get("name", "")) + (f" <small>{_e(tail)}</small>" if tail else "") + (f" <small>({_e(vs)})</small>" if vs else "")
+    pic = (f'<img class="of-photo" src="{_e(o.get("photo_src") or images.path(o["photo"]))}" alt="{_e(o.get("photo_alt") or o.get("name", ""))}"'
+           ' loading="lazy">') if o.get("photo") else ""
+    return (pic + _e(o.get("name", "")) + (f" <small>{_e(tail)}</small>" if tail else "") + (f" <small>({_e(vs)})</small>" if vs else "")
             + (f"<br><small>{_e(sp)}</small>" if sp else ""))
 
 
@@ -133,7 +136,7 @@ def render_ssr(screen: dict) -> str:
         if t == "header":
             if b.get("scene"):
                 out.append(f'<img class="sahne" src="{scenes.path(_e(b["scene"]))}" alt="">')
-            out += [f'<img class="biz-{k}" src="{images.path(_e(b[k]))}" alt="">' for k in ("cover", "logo") if b.get(k)]
+            out += [f'<img class="biz-{k}" src="{_e(b.get(k + "_src") or images.path(b[k]))}" alt="{_e(b.get(k + "_alt") or "")}">' for k in ("cover", "logo") if b.get(k)]
             out.append(f"<h1>{_e(b['text'])}</h1>")
             if b.get("subtitle"):
                 out.append(f"<p class=\"muted\">{_e(b['subtitle'])}</p>")
