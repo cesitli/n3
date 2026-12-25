@@ -17,7 +17,7 @@ from psycopg import AsyncConnection
 
 from app import actions, catalog
 from app.places import areas as tr_areas
-from app.places.tr import IL
+from app.places.tr import IL, capital
 
 _TTL = 300
 _cache: dict[str, tuple[float, dict]] = {}
@@ -95,7 +95,10 @@ async def _outcomes(conn: AsyncConnection) -> dict[str, dict]:
 
 
 def _result(a: actions.Action, outs: dict[str, dict]) -> str | None:
-    """Islemin ilk olumlu, platformda gerceklesen sonucu ("Gelen bir teklifi seçtim", "Plan yapıldı")."""
+    """Islemin sonucu: kendi adi ("Satıldı", "Kiralandı"; islemin kaydindaki result). Adi yoksa ilk olumlu, platformda
+    gerceklesen sonuc turunun adi. Sayfa kurulumu sonuc turuyle degil yayinla biter: adi dogrudan kayittan."""
+    if a.flow == "page_setup":
+        return a.result
     for k in a.outcomes or ():
         o = outs.get(k)
         if o and o["state"] not in _NEGATIVE and o["on_platform"]:
@@ -105,8 +108,9 @@ def _result(a: actions.Action, outs: dict[str, dict]) -> str | None:
 
 def _results(a: actions.Action, outs: dict[str, dict]) -> list[str]:
     """Islemin platformda gerceklesen butun olumlu sonuclari (bos ekranda Sonuc satiri)."""
-    out = [o["label"] for k in a.outcomes or () if (o := outs.get(k)) and o["state"] not in _NEGATIVE and o["on_platform"]]
-    return [a.result, *out[1:]] if a.result and out else out
+    if a.result:      # platformdaki her basarili kapanis islemin kendi adini tasir (109)
+        return [a.result] if _result(a, outs) else []
+    return [o["label"] for k in a.outcomes or () if (o := outs.get(k)) and o["state"] not in _NEGATIVE and o["on_platform"]]
 
 
 def journeys(outs: dict[str, dict] | None = None) -> list[dict]:
@@ -129,8 +133,21 @@ def type_tree() -> list[dict]:
 
     page = {t.key: t for t in directory.page_types()}
     tops = [t for t in page.values() if not t.parents]
-    return [{"key": t.key, "label": t.label,
-             "kids": [{"key": k.key, "label": k.label} for k in page.values() if t.key in k.parents]} for t in tops]
+    return [{"key": t.key, "label": capital(t.label),
+             "kids": [{"key": k.key, "label": capital(k.label)} for k in page.values() if t.key in k.parents]} for t in tops]
+
+
+def type_list(tree: list[dict]) -> list[dict]:
+    """Agacin duz listesi: iki ust ture bagli tur (giyim: tekstil ve urun) yalniz ilk ustunun altinda yazilir. Denklemde
+    dokunarak secerken iki yoldan da bulunur (type_tree)."""
+    seen: set[str] = set()
+    out = []
+    for top in tree:
+        kids = [k for k in top["kids"] if k["key"] not in seen]
+        seen |= {k["key"] for k in kids}
+        if kids or not top["kids"]:
+            out.append({**top, "kids": kids})
+    return out
 
 
 async def rows(conn: AsyncConnection | None, *, cache: bool = True) -> dict:
@@ -144,7 +161,7 @@ async def rows(conn: AsyncConnection | None, *, cache: bool = True) -> dict:
     from app import directory
     d = {"actors": actors_, "journeys": journeys(outs), "types": type_tree(), "roles": roles_,
          # giris sayfasi olan butun turler (alt turun alti dahil): sayfadan gelen tur denklemde bulunur
-         "all_types": [{"key": t.key, "label": t.label, "journeys": list(directory.sentences(t))}
+         "all_types": [{"key": t.key, "label": capital(t.label), "journeys": list(directory.sentences(t))}
                        for t in directory.page_types()]}
     if cache and conn is not None:
         _cache["rows"] = (time.monotonic(), d)
@@ -169,7 +186,7 @@ def guess(text: str) -> dict:
     if j and (a := actions.get(j)) is not None and "chat" in a.entry:
         out["journey"] = {"key": j, "label": a.label}
     if tr is not None and catalog.search_policy(tr.key) != "never":
-        out["type"] = {"key": tr.key, "label": tr.label}
+        out["type"] = {"key": tr.key, "label": capital(tr.label)}
         out["journeys"] = [x["key"] for x in journeys() if x["key"] in tr.routes]
     known = [{"city": c, "district": d, "n": 1} for c in tr_areas.cities() for d in tr_areas.districts(c)]
     if known and (p := resolve_place(t, known)):
@@ -229,7 +246,7 @@ def render(d: dict) -> str:
     if d["actors"]:
         out.append("<h2>Kim</h2>" + chips(e(x["label"]) for x in d["actors"]))
     out.append("<h2>Ne</h2>")
-    for top in d["types"]:
+    for top in type_list(d["types"]):
         # tur adi turun ulke sayfasina baglanir (/turkiye/elektrik): il belirtmeyen arama icin
         out.append(f"<h3>{e(top['label'])}</h3>" + chips(
             f"<a href=\"{e(directory.country_path(k['key']))}\">{e(k['label'])}</a>" for k in top["kids"] or [top]))

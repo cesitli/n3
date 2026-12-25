@@ -49,9 +49,14 @@ def question(word: str) -> str:
     return {"a": "mı", "ı": "mı", "â": "mı", "o": "mu", "u": "mu", "û": "mu", "ö": "mü", "ü": "mü"}.get(_last_vowel(word), "mi")
 
 
+def capital(s: str) -> str:
+    """Listede tek basina duran ad: yalniz ilk harf buyuk ("ilaçlama" -> "İlaçlama", "boyacı" -> "Boyacı")."""
+    return {"i": "İ", "ı": "I"}.get(s[:1], s[:1].upper()) + s[1:]
+
+
 def heading(s: str) -> str:
     """Baslik yazimi: her sozcugun ilk harfi buyuk, gerisi yazildigi gibi ("camcı / PVC" -> "Camcı / PVC")."""
-    return " ".join(w if w in ("ve", "ya", "da", "ile") else {"i": "İ", "ı": "I"}.get(w[:1], w[:1].upper()) + w[1:]
+    return " ".join(w if w in ("ve", "ya", "da", "ile") else capital(w)
                     for w in s.split())
 
 

@@ -59,11 +59,10 @@ async def outcome_types(conn: AsyncConnection, kind: str | None = None) -> list[
             ORDER BY (attributes ->> 'order')::numeric NULLS LAST, name""")
     rows = list(await cur.fetchall())
     allowed = actions.outcomes_for(kind) if kind else None
-    if (a := actions.get(kind)) and a.result:      # islemin kendi sonucu (108): basarili kapanis bu adla gorunur
-        by = {r["key"]: r for r in rows}
-        main = next((by[k] for k in a.outcomes or () if k in by and by[k]["state"] == "closed" and by[k]["on_platform"]), None)
-        if main:
-            main["label"] = a.result
+    if (a := actions.get(kind)) and a.result:      # islemin kendi sonucu (108, 109): platformdaki basarili kapanis bu adla gorunur
+        for r in rows:
+            if r["state"] == "closed" and r["on_platform"]:
+                r["label"] = a.result
     return [r for r in rows if allowed is None or r["key"] in allowed or r["state"] == "cancelled"]
 
 

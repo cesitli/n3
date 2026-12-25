@@ -295,14 +295,32 @@ def test_turkish_suffixes():
 
 
 def test_equation_rows_come_from_dictionaries():
-    from app import equation
-    js = {x["key"]: x for x in equation.journeys({"quote_selected": {"label": "Gelen bir teklifi seçtim", "state": "closed",
-                                                                       "on_platform": True}})}
-    assert js["get_service"]["result"] == "Gelen bir teklifi seçtim" and js["get_service"]["start"] == "Teklif topla"
+    from app import actions, equation
+    on = {"state": "closed", "on_platform": True}
+    js = {x["key"]: x for x in equation.journeys({"quote_selected": {"label": "Gelen bir teklifi seçtim", **on},
+                                                  "agreed_platform": {"label": "Platformdan biriyle anlaştım", **on},
+                                                  "plan_made": {"label": "Plan yapıldı", **on}})}
+    assert js["get_service"]["start"] == "Teklif topla"
+    # her islem kendi sonucunu gosterir: hicbiri bos ya da baskasiyla ayni degil, hepsi islemin kaydindan
+    assert len({x["result"] for x in js.values()}) == len(js) and None not in {x["result"] for x in js.values()}
+    assert all(x["result"] == actions.get(k).result and x["results"] == [x["result"]] for k, x in js.items())
     assert "offer_booking" in js and "order" not in js          # yalniz sohbetten baslayan islemler
     tops = {x["key"]: x for x in equation.type_tree()}
     assert "ev_hizmetleri" in tops and "elektrik" in {k["key"] for k in tops["ev_hizmetleri"]["kids"]}
     assert "kamu_sivil" not in tops
+    assert next(k["label"] for k in tops["ev_hizmetleri"]["kids"] if k["key"] == "ilaclama") == "İlaçlama"   # Turkce buyuk harf
+
+
+def test_type_is_written_once_in_the_flat_list():
+    """Iki ust ture bagli tur (giyim) duz listede bir kez yazilir; dokunarak secerken iki yoldan da bulunur."""
+    from app import directory, equation
+    tree = equation.type_tree()
+    both = [k["key"] for t in tree for k in t["kids"]]
+    assert len(both) > len(set(both))
+    flat = [k["key"] for t in equation.type_list(tree) for k in t["kids"]]
+    assert len(flat) == len(set(flat)) and set(flat) == set(both)
+    html = equation.render({"actors": [], "types": tree, "journeys": []})
+    assert all(html.count(f'href="{directory.country_path(k)}"') == 1 for k in flat)
 
 
 def test_live_guess_is_a_hint_without_model():

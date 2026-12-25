@@ -1,7 +1,7 @@
 """Sozlukte olmayan islem (061): model tanimlar, cekirdek denetler, oneren kullanicinin isi hemen yurur.
 
 "fatura kesmek" artik teklif istegine dusmez ve sonucsuz da kalmaz: model islemi belge akisiyla (record) onerir,
-is modelin sorulariyla ilerler, ozet onaylaninca belge hazirlanir ve is 'Hazırlandı' sonucuyla kapanir.
+is modelin sorulariyla ilerler, ozet onaylaninca belge hazirlanir ve is belgenin adiyla ('Fatura hazırlandı') kapanir.
 """
 import json
 
@@ -73,7 +73,7 @@ async def test_unknown_action_is_built_and_closes_with_a_document(client):  # no
             "items": [{"name": "Danışmanlık", "qty": 1, "price": 1200, "rate": 20}]})
         assert r.status_code == 200, r.text
         res = r.json()["result"]
-        assert res["outcome"] == "prepared" and res["label"] == "Hazırlandı"
+        assert res["outcome"] == "prepared" and res["label"] == "Fatura hazırlandı"
         assert res["doc"]["recipient"]["name"] == "Deniz Market" and res["doc"]["total"] == "1.200 TL"
         assert [c["label"] for c in res["doc"]["calc"]] == ["Ara toplam", "KDV %20", "Toplam"]
         assert res["doc"]["number"] and res["doc"]["url"]

@@ -45,6 +45,7 @@ MAX_KNOWN = 80           # ayni anlamda islem aranirken modele gosterilen en cok
 _TAIL_FROM = {"quote": "get_service", "listing": "create_listing", "plan": "plan_event"}
 _RECORD_TAIL = ({"id": "close", "primitive": "advance", "confirm": "self", "label": "Belgeyi hazırla"},)
 _RECORD_OUTCOMES = ("prepared", "gave_up")
+_DOC_VERB = re.compile(r"\s+\S+m[ae]k$")
 _HINT_BAD = re.compile(r"[^0-9A-Za-z ,.;:/()'\"!?+-]")
 # Belge akisinda sorunun cevabi belgede nasil kullanilir (062; hesabi cekirdek yapar, core.doc_calc).
 # Modelin yazdigi "tur" -> adimin measure'u. Oranin yonu: "ekle" (KDV gibi) ya da "dus" (stopaj, indirim gibi).
@@ -194,6 +195,8 @@ def build(proposal: dict | None) -> tuple[str, dict] | str:
         except ValueError:
             pass
         raw = proposal.get("belge_bolumleri")
+        if "result" not in attrs and (done := _result(f"{attrs.get('doc') or _DOC_VERB.sub('', label)} hazırlandı")):
+            attrs["result"] = done      # "Fatura kesmek" -> "Fatura hazırlandı" (109 eski kayitlara ayni adi yazar)
         parts = [PARTS[k] for k in (fold(str(x)).strip() for x in (raw if isinstance(raw, list) else [])) if k in PARTS]
         if parts:
             attrs["doc_parts"] = list(dict.fromkeys(parts))
