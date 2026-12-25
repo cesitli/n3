@@ -49,6 +49,7 @@ class AddIn(BaseModel):
     phone: Annotated[str, Field(max_length=24)] = ""
     note: Annotated[str, Field(max_length=280)] = ""
     resource: Annotated[str | None, Field(pattern=r"^[a-z0-9_]{1,40}$")] = None
+    party: Annotated[int, Field(ge=1, le=booking.MAX_SEATS)] = 1
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
 
@@ -68,7 +69,8 @@ def _page(n: dict) -> dict:
     a = n["attributes"] or {}
     b = a.get("booking") or {}
     return {"listing_id": str(n["id"]), "name": n["name"], "live": n["live"], "slots": bool(b),
-            "services": [{k: s[k] for k in ("name", "minutes", "price_try") if k in s} for s in b.get("services") or []],
+            "services": [{k: s[k] for k in ("name", "minutes", "price_try", "seats") if k in s} for s in b.get("services") or []],
+            "special": b.get("special") or [], "waitlist": bool(b.get("waitlist")),
             "rentals": [x["name"] for x in (a.get("rental") or {}).get("items") or []],
             "resources": [{k: r[k] for k in ("key", "name", "days", "open", "close", "off", "prices") if r.get(k)} for r in b.get("resources") or []],
             "days": b.get("days") or [], "open": b.get("open"), "close": b.get("close"), "step": b.get("step", 30), "off": b.get("off") or [],
@@ -97,7 +99,7 @@ async def view(conn: AsyncConnection, owner_id: UUID, start: date, end: date, li
     if listing_id and page is None:
         raise FlowError("Bu sayfa bulunamadı.", 404)
     out = {"pages": [{"listing_id": str(p["id"]), "name": p["name"]} for p in pages], "page": _page(page) if page else None,
-           "today": datetime.now(TZ).date().isoformat(), "from": start.isoformat(), "to": end.isoformat(), "rows": [], "summary": None, "link": None}
+           "today": datetime.now(TZ).date().isoformat(), "from": start.isoformat(), "to": end.isoformat(), "rows": [], "summary": None, "link": None, "waits": []}
     if page is None:
         return out
     lo, hi = datetime.combine(start, time(0), TZ), datetime.combine(end + timedelta(days=1), time(0), TZ)
@@ -107,7 +109,7 @@ async def view(conn: AsyncConnection, owner_id: UUID, start: date, end: date, li
                AND NOT (b.status = 'cancelled' AND EXISTS (SELECT 1 FROM core.bookings x WHERE x.moves = b.id AND x.status <> 'cancelled'))
              ORDER BY b.starts_at, b.id LIMIT %s""", (owner_id, page["id"], hi, lo, MAX_ROWS))
     rows = [booking._row(b, owner_id) for b in await cur.fetchall()]
-    return {**out, "rows": rows, "summary": summary(rows), "link": await link_state(conn, owner_id, page["id"])}
+    return {**out, "rows": rows, "summary": summary(rows), "waits": await booking.waits(conn, owner_id, listing_id=page["id"]), "link": await link_state(conn, owner_id, page["id"])}
 
 
 async def summary_today(conn: AsyncConnection, owner_id: UUID) -> dict | None:
@@ -140,7 +142,8 @@ async def add(conn: AsyncConnection, owner_id: UUID, body: AddIn, *, verified: b
     bid = await run_tool(ctx, "add_booking", {
         "listing_id": body.listing_id, "services": [s.model_dump() for s in body.services],
         "starts_at": datetime.combine(body.day, time(*map(int, body.time.split(":"))), TZ),
-        "contact": {"name": " ".join(body.name.split()), "phone": phone, "note": redact(body.note)}, "resource": body.resource})
+        "contact": {"name": " ".join(body.name.split()), "phone": phone, "note": redact(body.note)}, "resource": body.resource,
+        **({"party": body.party} if body.party > 1 else {})})
     return {"ok": True, "booking_id": str(bid)}
 
 
