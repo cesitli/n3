@@ -2,7 +2,7 @@
 from playwright.async_api import expect
 
 OLCU = """(kutu) => { const r = document.querySelector(kutu).getBoundingClientRect(); const y = document.querySelector(kutu + " :is(textarea, input)").getBoundingClientRect();
-  return {alt: innerHeight - r.bottom, yazi: y.width / r.width, boy: r.height}; }"""
+  return {alt: innerHeight - r.bottom, yazi: y.width / r.width, boy: r.height, genis: innerWidth}; }"""
 GORUNUR = "x => { const r = x.getBoundingClientRect(); return r.top < innerHeight && r.bottom > 0; }"
 
 
@@ -17,7 +17,18 @@ async def _yaz(p, metin):
 async def _altta(p, kutu="#ask-form"):
     o = await p.evaluate(OLCU, kutu)
     assert 0 <= o["alt"] < 90, "yazma kutusu ekranin altinda degil"      # telefonda is ekraninda altinda pano seridi olabilir
-    assert o["yazi"] > 0.55 and o["boy"] < 100, "yazi yeri dar: ornek metin satir satir kiriliyor"
+    assert o["yazi"] > 0.5 and o["boy"] < (80 if o["genis"] < 900 else 160), "yazi yeri dar: ornek metin satir satir kiriliyor"
+    await _tek_cerceve(p, kutu)
+
+
+async def _tek_cerceve(p, kutu):
+    """Odaklaninca yalniz distaki kutu cercevelenir, dugmeler kutunun disina tasmaz."""
+    yazi = p.locator(kutu).locator("textarea, input")
+    await yazi.focus()
+    c = await yazi.evaluate("x => { const s = getComputedStyle(x); return [s.borderTopWidth, s.boxShadow, s.outlineStyle]; }")
+    assert c == ["0px", "none", "none"], f"kutunun icinde ikinci cerceve: {c}"
+    assert await p.locator(kutu).evaluate("""k => { const r = k.getBoundingClientRect();
+      return [...k.querySelectorAll("button, select, textarea, input")].filter((x) => x.offsetParent).every((x) => { const b = x.getBoundingClientRect(); return b.left >= r.left && b.right <= r.right; }); }"""), "dugme kutudan tasiyor"
 
 
 async def test_konusma_ustten_baslar_kutu_altta_alt_bilgi_ekran_disinda(sayfa):
@@ -68,3 +79,19 @@ async def test_gizlenen_sol_serit_sohbette_geri_acilir(sayfa):
     await _yaz(p, "merhaba")
     await p.click("#rail-show")
     await expect(p.locator("#rail")).to_be_visible()
+
+
+async def test_kutuda_hangi_rolle_yazildigi_gorunur_ve_degisir(sayfa):
+    """Birden cok rolu olan, bos ana ekranda kutudan rolunu secer; ekran o role gecer."""
+    await sayfa.guest()
+    for m in ("Evimi satmak istiyorum", "İşletmem için sayfa kurmak istiyorum"):
+        assert (await sayfa.api.post("/v1/chat", json={"message": m, "new": True})).status_code == 200
+    rol = next(j for j in (await sayfa.api.get("/v1/jobs")).json()["jobs"] if j["role_key"] != "personal")
+    p = await sayfa.open("/")
+    kutu = p.locator("#ask-role")
+    await expect(kutu).to_be_visible()
+    await _tek_cerceve(p, "#ask-form")
+    await kutu.select_option(rol["role_key"])
+    await expect(p.locator("#eq .eq-row").nth(1).locator(".chip.on")).to_have_text(rol["role"])
+    assert f"rol={rol['role_key']}" in p.url
+    await sayfa.shot("rol")

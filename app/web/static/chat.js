@@ -184,7 +184,7 @@
   function talkFace() {
     const panel = !$("panel-ask").hidden, talking = !$("home").hidden && $("home").classList.contains("talking");
     document.body.classList.toggle("talking", talking);
-    const hint = panel || talking ? "Vekiline yaz…" : ASK_HINT;
+    const hint = !panel && !talking ? ASK_HINT : isPhone() ? "Vekiline yaz…" : "Vekiline yaz: iş başlat, soru sor, işini takip et…";
     if ($("ask-input").placeholder !== hint) $("ask-input").placeholder = hint;
     if (!talking && !panel) return;
     const over = talking ? $("home-say").getBoundingClientRect().top + scrollY : talkTop() + 16;
@@ -267,6 +267,14 @@
     const qs = q.toString();
     history.replaceState(null, "", "/" + (qs ? "?" + qs : "") + location.hash);
   }
+  /* Yazma kutusunda kişinin hangi rolüyle yazdığı durur; oradan da değişir (tek rolü olana gösterilmez) */
+  function paintAskRole() {
+    const box = $("ask-role");
+    box.hidden = roleNames.size < 2;
+    box.replaceChildren(...[...roleNames.entries()].map(([k, label]) => el("option", { value: k, text: label + " olarak" })), el("option", { value: ALL, text: "Bütün rollerimle" }));
+    box.value = roleFilter;
+  }
+  $("ask-role").addEventListener("change", (ev) => setRole(ev.target.value));
   function setRole(key) {
     roleFilter = key || "personal";
     roleChosen = true;
@@ -303,6 +311,7 @@
     $("rail-roles").replaceChildren(...[...counts.entries()].map(([k, n]) => btn(k, roleName(k), n)),
       btn(ALL, "Tümü", railJobs.length));
     $("rail-list").replaceChildren(...railGroups());
+    paintAskRole();
     paintSuggestions();   // rol değiştiyse loadSuggestions o rolünkini getirir (paintHomeFeed)
     Eq.role();
     if (lastTools) paintTools(lastTools);   // açık aracın işareti adresle güncel kalır

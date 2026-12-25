@@ -1463,16 +1463,37 @@ body:not(.on-home):not(.rail-off) .topline:has(> .authbar[hidden]) { display: no
    altında, ekranın dışındadır (kaydırınca görünür). --ust: chat.js talkFace. */
 #home.talking { gap: 16px; min-height: 0; padding-top: 20px; }
 #home.talking #home-say, .panel-ask > .say { min-height: calc(100dvh - var(--ust, 180px)); }
-#home.talking .ask, .panel-ask > .ask { z-index: 3; bottom: calc(16px + env(safe-area-inset-bottom)); margin-top: 0; margin-bottom: 16px; padding: 6px 6px 6px 18px; border: 1px solid var(--line2);
-  box-shadow: 0 2px 14px rgba(31, 30, 27, .06), 0 20px 0 4px var(--bg); }
-#home.talking .ask:focus-within, .panel-ask > .ask:focus-within { border-color: #BDB7AB; }
+#home.talking .ask, .panel-ask > .ask { z-index: 3; bottom: calc(16px + env(safe-area-inset-bottom)); margin-top: 0; margin-bottom: 16px; }
 .ask textarea:focus { box-shadow: none; }   /* çerçeve dıştaki kutunundur; kutu içinde kutu görünmez */
 :is(#home.talking, .panel-ask) .ask .btn { width: 44px; height: 44px; padding: 0; border-radius: 22px; }
-:is(#home.talking, .panel-ask) .ask .mic:not(.on) { border-color: transparent; background: transparent; color: var(--muted); }
 :is(#home.talking, .panel-ask) .ask .btn svg { display: block; }
 :is(#home.talking, .panel-ask) .ask .lbl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.ask .btn { display: inline-flex; align-items: center; justify-content: center; }
+.ask .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
 .ask .btn svg { display: none; }
+/* Yazma kutusu ekranın ana alanıdır, arama çubuğu değil: koyu çerçeve, vekilin yüzü, büyük yazı, altta rol ve düğmeler.
+   Ana ekran, sohbet, Panelim ve iş içinde aynı kutu. Telefonda konuşurken tek satıra iner. */
+.home .ask, .composer { flex-wrap: wrap; align-items: center; gap: 8px 12px; border: 1.5px solid var(--ink); border-radius: 24px; padding: 14px 14px 12px 18px;
+  box-shadow: 0 10px 32px rgba(31, 30, 27, .13), 0 22px 0 2px var(--bg); transition: box-shadow .15s; }
+#home:not(.talking) .ask { box-shadow: 0 10px 32px rgba(31, 30, 27, .13); }
+.home .ask:focus-within, .composer:focus-within, #home:not(.talking) .ask:focus-within { border-color: var(--ink);
+  box-shadow: 0 0 0 4px rgba(228, 54, 43, .16), 0 10px 32px rgba(31, 30, 27, .15), 0 22px 0 2px var(--bg); }
+#home:not(.talking) .ask:focus-within { box-shadow: 0 0 0 4px rgba(228, 54, 43, .16), 0 10px 32px rgba(31, 30, 27, .15); }
+.ava-v { flex: none; width: 36px; height: 36px; border-radius: 18px; fill: var(--logo); }
+.ava-v .adam-bak { transform-origin: 0 -2px; }
+.ask:focus-within .ava-v .adam-goz { transform: translate(0, 1.5px); }
+#home:not(.talking) .ava-v { display: none; }   /* boş ana ekranda adamın kendisi kutunun üstündedir */
+.home .ask textarea, .composer input[type=text] { flex: 1 1 calc(100% - 60px); font-size: 17px; }
+#home:not(.talking) .ask textarea { flex-basis: 100%; font-size: 18px; }
+.home .ask-row { flex: 1 1 100%; justify-content: flex-end; }
+.ask-role { margin-right: auto; max-width: 60%; width: auto; min-height: 36px; padding: 4px 30px 4px 14px; border-radius: 18px; border-color: transparent; appearance: none; color: var(--ink);
+  background: var(--chip) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='none' stroke='%2375716A' stroke-width='2'%3E%3Cpath d='M2 4l4 4 4-4'/%3E%3C/svg%3E") no-repeat right 12px center; font-size: 14px; font-weight: 500; text-overflow: ellipsis; }
+.home .ask .btn { min-height: 40px; border-radius: 20px; white-space: nowrap; }
+:is(#home.talking, .panel-ask) .ask .mic:not(.on) { border-color: transparent; background: transparent; color: var(--muted); }
+.home .ask .btn.go, .cbtn.send, .cbtn.send:hover { background: #D6301F; border-color: #D6301F; color: #fff; }
+.home .ask .btn.go { padding: 6px 20px; font-size: 15px; }
+.composer input[type=text] { order: 1; }
+.composer .cbtn { order: 2; width: 44px; height: 44px; }
+.composer #add-flow { width: auto; margin: 0 auto 0 0; padding: 0 14px 0 10px; gap: 6px; border-radius: 22px; background: var(--chip); color: var(--ink); font: 500 14px Inter, system-ui, sans-serif; }
 /* Aynı işler sol şeritte durur; konuşurken yalnız sohbet kalır. Bilgisayarda sol şerit gizlenmişse üst şerit yerindedir. */
 body.talking:not(.rail-off) .topstrip { display: none; }
 @media (max-width: 899px) { body.talking .topstrip { display: none; } }
@@ -1481,7 +1502,17 @@ body.talking:not(.rail-off) .topline:has(> .authbar[hidden]) { display: none; }
 #home-say .bubble.sys { max-width: 92%; padding: 2px 0; background: none; border: 0; line-height: 1.6; }
 .msg.ai { font-family: inherit; font-size: inherit; }
 @media (max-width: 899px) {
-  :is(#home.talking, .panel-ask) .ask textarea { font-size: 16px; }   /* 16 pikselin altında iPhone sayfayı yakınlaştırır */
+  #home:not(.talking) .ask textarea { flex-basis: auto; }
+  /* Boş ana ekranda rol, mikrofon ve düğme tek satıra sığar: mikrofon simge olur */
+  #home:not(.talking) .ask .mic { width: 44px; padding: 0; }
+  #home:not(.talking) .ask .mic svg { display: block; }
+  #home:not(.talking) .ask .mic .lbl { display: none; }
+  .composer .ava-v { display: none; }
+  :is(#home.talking, .panel-ask) .ask, .composer { flex-wrap: nowrap; gap: 6px; padding: 7px 7px 7px 11px; border-radius: 30px; }
+  :is(#home.talking, .panel-ask) .ask textarea, .composer input[type=text] { flex: 1 1 0; font-size: 16px; }   /* 16 pikselin altında iPhone sayfayı yakınlaştırır */
+  :is(#home.talking, .panel-ask) .ask .ask-row { flex: none; gap: 2px; }
+  :is(#home.talking, .panel-ask) .ask .ask-role, .composer #add-flow .lbl { display: none; }
+  .composer #add-flow { order: 0; width: 40px; margin: 0; padding: 0; }
   body.has-board :is(#home.talking, .panel-ask) .ask { bottom: 64px; }
 }
 /* Logodaki adam yazma kutusunun üst kenarından bakar. Konuşma sürerken kutunun arkasına iner, yalnız düşünürken
@@ -1709,7 +1740,6 @@ body.pencere #home:not(.talking) { min-height: calc(100dvh - 40px); }
 .say .kid { background: var(--card); }
 .kid-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .kid-t b { font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.composer #add-flow { margin-left: -10px; }
 
 /* İlan metni: önizlemenin içinde vekilin önerisi; eksik bilgi metindeki boşluktur */
 .anl { display: flex; flex-direction: column; gap: 10px; margin: 8px 0; padding: 12px 14px; border-radius: 14px; background: var(--card); border: 1px dashed var(--line2); }
