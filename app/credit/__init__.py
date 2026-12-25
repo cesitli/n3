@@ -537,8 +537,16 @@ async def settle(psp: str, cb: payments.CallbackResult) -> str:
     kabul edilir."""
     async with payments_tx() as conn:
         if cb.test_mode and psp != "fake" and not (await pay_settings.load(conn)).test_mode(psp):
-            log.error("canli modda test bildirimi geldi psp=%s oid=%s", psp, cb.merchant_oid)
-            raise CallbackRejected(400, "test bildirimi")
+            # Kurulusun test odemesi (magaza test modunda ya da canli modda deneme): para cekilmedi, kredi ve
+            # fatura YAZILMAZ. Siparis "basarisiz" kapanir ve kurulusa OK donulur: yoksa kurulus dakikada bir
+            # yeniden dener ve entegrasyonu "bildirim sorunu" sayar (PayTR canli moda gecisi test odemesinin
+            # OK almasini bekler). Imza zaten dogrulandi; imzasi tutmayan bildirim buraya gelmez.
+            cur = await conn.execute("SELECT core.payment_settle(%s, false, NULL, %s, %s) AS r",
+                                     (cb.merchant_oid, cb.psp_ref, "test odemesi: kredi yazilmadi (canli mod)"))
+            res = (await cur.fetchone())["r"]
+            log.warning("canli modda test bildirimi: kredi yazilmadi, siparis kapandi psp=%s oid=%s sonuc=%s",
+                        psp, cb.merchant_oid, res)
+            return "test_ignored:" + res
         cur = await conn.execute("SELECT core.payment_settle(%s, %s, %s, %s, %s) AS r",
                                  (cb.merchant_oid, cb.ok, cb.paid_kurus, cb.psp_ref, cb.failure))
         res = (await cur.fetchone())["r"]
