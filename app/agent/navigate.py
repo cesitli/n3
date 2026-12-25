@@ -1,7 +1,8 @@
 """Sohbetle gezinme (Sozlesmeler 1.9): "islerim", "hesabim", "rollerim", "ilanlarim" denince ilgili bloklar
 sohbetin icine konur; menude aramaya gerek kalmaz.
 
-Hedefler kodda degil, sozlukte durur (db/seed/destinations.json). Kisa ve acik istek kural katmaninda eslesir,
+Hedefler kodda degil, sozlukte durur (db/seed/destinations.json); sitenin herkese acik sayfalari (Hakkımızda, İletişim,
+Fiyatlar ...) sayfa listesinden (legal.PAGES) kendiliginden hedef olur ve icerigiyle cevaplanir (answers.py). Kisa ve acik istek kural katmaninda eslesir,
 model cagrilmaz (Anayasa 9.2: once ucuz yol); belirsizse model listeden "git" secer, cekirdek ekrani kurar.
 """
 
@@ -42,8 +43,23 @@ def by_key(key: str | None) -> dict | None:
 
 
 def for_model() -> list[dict]:
-    """Modele giden liste: yalniz anahtar ve ad."""
-    return [{"key": d["key"], "ad": d["label"]} for d in destinations()]
+    """Modele giden liste: anahtar, ad ve (yazildiysa) orada ne yapildigi."""
+    return [{"key": d["key"], "ad": d["label"], **({"ne": d["about"]} if d.get("about") else {})} for d in destinations()]
+
+
+@lru_cache(maxsize=1)
+def _pages() -> dict[str, str]:
+    """Sitenin herkese acik sayfalari: sayfanin adi, basligi ve adresi -> anahtari. Yeni sayfa kendiliginden girer."""
+    from app import legal
+
+    return {_fold(w): k for k, p in legal.PAGES.items() for w in (p["title"], p["short"], k)}
+
+
+def page_of(text: str) -> str | None:
+    """Yalniz bir site sayfasinin adini yazan kisa istek ("hakkımızda", "iletişim sayfası"): sayfanin anahtari."""
+    said = _fold(text)
+    rest = " ".join(w for w in said.split() if w not in _book()["_filler"])
+    return _pages().get(said) or _pages().get(rest)
 
 
 def match(text: str) -> dict | None:

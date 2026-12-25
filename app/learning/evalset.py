@@ -2,7 +2,7 @@
 
   id        benzersiz ("n001")
   text      kullanicinin ilk mesaji (sentetik; kisisel veri yok)
-  kind      beklenen is yolu: islem sozlugundeki talep yollari | offer_booking | smalltalk | unclear
+  kind      beklenen is yolu: islem sozlugundeki talep yollari | offer_booking | smalltalk | answer | unclear
   also_ok   kabul edilen diger yollar (gercekten iki okunusu olan mesajlar icin)
   type      beklenen katalog turu (istege bagli); type_ok kabul edilen diger turler
   sensitive health | council | association (hassas konu; bu mesaj dis modele gonderilmez)
@@ -19,7 +19,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 DEFAULT_SET = ROOT / "evals" / "niyet_v1.jsonl"
-CHAT_KINDS = ("offer_booking", "smalltalk", "unclear")
+CHAT_KINDS = ("offer_booking", "smalltalk", "answer", "unclear")
 
 
 @dataclass(frozen=True)

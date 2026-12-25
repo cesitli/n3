@@ -1,5 +1,5 @@
 {
-  "_aciklama": "Sohbetle gezinme sozlugu (Sozlesmeler 1.9). Kullanici 'islerim', 'hesabim' gibi bir yerini sorunca ilgili bloklar sohbetin icine konur. Kisa ve acik istek kural katmaninda (words) eslesir, model cagrilmaz; belirsizse model listeden 'git' secer. Yeni hedef yalniz buraya eklenir. source: panel (Panelim ekranindan sekme ya da blok), jobs (isler; filter: supply | planning, archived), page (site ici sayfa; needs: paneldeki modul). words: kucuk harf, Turkce; sonuna en cok 3 harflik ek gelebilir (islerime, ilanlarimi).",
+  "_aciklama": "Sohbetle gezinme sozlugu (Sozlesmeler 1.9). Kullanici 'islerim', 'hesabim' gibi bir yerini sorunca ilgili bloklar sohbetin icine konur. Kisa ve acik istek kural katmaninda (words) eslesir, model cagrilmaz; belirsizse model listeden 'git' secer. Yeni hedef yalniz buraya eklenir. source: panel (Panelim ekranindan sekme ya da blok), jobs (isler; filter: supply | planning, archived), page (site ici sayfa; needs: paneldeki modul). about: orada ne yapildigi (modele gider). Sitenin herkese acik sayfalari buraya yazilmaz, sayfa listesinden kendiliginden gelir (app/legal). words: kucuk harf, Turkce; sonuna en cok 3 harflik ek gelebilir (islerime, ilanlarimi).",
   "filler": ["benim", "bana", "goster", "göster", "gösterir", "misin", "mısın", "ac", "aç", "bak", "nerede", "nerde", "listele", "git", "hani", "tum", "tüm", "butun", "bütün", "lutfen", "lütfen", "sayfasi", "sayfası", "sayfam", "ekrani", "ekranı", "neler", "ne", "durumu", "var", "mi", "mı"],
   "destinations": [
     {"key": "isler", "label": "İşlerim", "words": ["işlerim", "işler", "süren işlerim", "taleplerim"], "source": "jobs",
@@ -12,10 +12,10 @@
      "empty": "Arşivde iş yok."},
     {"key": "roller", "label": "Rollerim", "words": ["rollerim", "roller", "rolüm"], "source": "panel", "tab": "rollerim"},
     {"key": "hesap", "label": "Hesabım", "words": ["hesabım", "hesap", "bilgilerim", "profilim", "güvenlik", "şifrem", "giriş ayarlarım"],
-     "source": "panel", "tab": "bilgilerim"},
+     "source": "panel", "tab": "bilgilerim", "about": "telefon, giriş, şifre, ad ve iletişim bilgileri"},
     {"key": "hatirladiklarim", "label": "Hatırladıklarım ve sohbetlerim", "words": ["hatırladıkların", "hatırladıklarım", "sohbetlerim", "verilerim", "hafıza"],
-     "source": "panel", "tab": "hatirladiklarim"},
-    {"key": "kullanim", "label": "Kullanım", "words": ["kullanımım", "kullanım", "kotam"], "source": "panel", "tab": "kullanim"},
+     "source": "panel", "tab": "hatirladiklarim", "about": "hatırlanan bilgileri görüp silmek, sohbet geçmişini silmek, verinin öğrenmede kullanılmasını kapatmak"},
+    {"key": "kullanim", "label": "Kullanım", "words": ["kullanımım", "kullanım", "kotam"], "source": "panel", "tab": "kullanim", "about": "bugünkü yapay zekâ kullanım hakkı; ücret ya da fiyat değildir"},
     {"key": "randevularim", "label": "Randevularım", "words": ["randevularım", "randevum"], "source": "panel", "blocks": ["my_bookings"]},
     {"key": "siparislerim", "label": "Siparişlerim", "words": ["siparişlerim", "siparişim"], "source": "panel", "blocks": ["my_orders"]},
     {"key": "isletmeler", "label": "Çalıştığın işletmeler", "words": ["işletmelerim", "çalıştığım işletmeler", "ekibim"], "source": "panel", "blocks": ["workspaces"]},

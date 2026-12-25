@@ -12,14 +12,16 @@ from __future__ import annotations
 from app import actions
 from app.catalog import Journey, current
 
-__all__ = ["CHAT_ONLY", "OFFER_BOOKING", "ROUTES", "Journey", "is_local", "journey_for", "kind_label",
+__all__ = ["ANSWER", "CHAT_ONLY", "OFFER_BOOKING", "ROUTES", "Journey", "is_local", "journey_for", "kind_label",
            "kind_labels", "kinds", "routes"]
 
 # Tohumdaki talep yollari (tip ipuclari icin). Calisirken etkin yollar: routes().
 ROUTES: tuple[str, ...] = actions.SEED_ROUTES
 DEFAULT_ROUTE = "get_service"
+# answer: soruya cevap (bilgi, karsilastirma, hesap, kisa metin, site ya da kayit sorusu; answers.py). Cevap sonuctur.
+ANSWER = "answer"
 # Talep olusturmayan niyetler: sohbet yaniti verilir, niyet kaydi acilmaz.
-CHAT_ONLY = {"smalltalk"}
+CHAT_ONLY = {"smalltalk", ANSWER}
 # offer_booking: isletme sahibi randevu VERIR (arz). Talep yolu yoktur; cekirdek randevu sayfasi kurar (booking.py).
 OFFER_BOOKING = "offer_booking"
 # Yol olmayan kontrol turleri: model bunlari da secebilir.
