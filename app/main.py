@@ -17,7 +17,7 @@ from app.db.pool import ConcurrentChange, anon_tx, close_pool, open_pool
 from app.hosts import OneHostMiddleware
 from app.llm.client import get_provider
 from app.web import router as web_router
-from app.web import not_found, static, wants_html
+from app.web import FirstJobsMiddleware, not_found, static, wants_html
 
 # Uygulama gunlukleri (n3.*) systemd/journalctl'de gorunsun
 _log = logging.getLogger("n3")
@@ -73,6 +73,7 @@ async def lifespan(_: FastAPI):
 
 # API belgesi (/docs, /redoc, /openapi.json) herkese acik degil; semaya kodda app.openapi() ile bakilir.
 app = FastAPI(title="N3 API", version="0.1.0", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+app.add_middleware(FirstJobsMiddleware)   # sayfa acilirken sol taraftaki is listesi bekletilmez
 app.add_middleware(LandingMiddleware)   # kampanya inisleri: anonim sayac + izinliyse kaynak cerezi (056)
 app.add_middleware(OneHostMiddleware)   # www'li ve www'siz ad tek adreste birlesir (oturum bolunmesin)
 

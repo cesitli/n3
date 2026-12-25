@@ -102,21 +102,30 @@ def sentences(t: catalog.Type) -> dict[str, str]:
     return out
 
 
-_phrase_cache: tuple[tuple, list[tuple[str, str, catalog.Type]]] | None = None
+_kept: dict[str, tuple[tuple, list]] = {}
+
+
+def _keep(name: str, make) -> list:
+    """Katalogdan kurulan liste: yuzlerce turle kurmak birkac milisaniye surer ve her sayfa acilisinda istenir (is
+    listesi, ana ekran ornekleri); katalog ya da islem sozlugu degisene kadar bellekte durur."""
+    acts = actions.current()
+    cat, rev = catalog.stamp()
+    was = _kept.get(name)
+    if was and was[0][0] is cat and was[0][1] is acts and was[0][2:] == (rev, len(acts.proposed)):
+        return was[1]
+    out = make()
+    _kept[name] = ((cat, acts, rev, len(acts.proposed)), out)
+    return out
 
 
 def _phrases() -> list[tuple[str, str, catalog.Type]]:
-    """Butun turlerin cumleleri (katlanmis), islemi ve turu. Yuzlerce turun cumlesini kurmak birkac milisaniye surer ve is
-    listesi bunu is basina ister (limits.no_quotes); katalog ya da islem sozlugu degisene kadar bellekte durur."""
-    global _phrase_cache
-    acts = actions.current()
-    cat, rev = catalog.stamp()
-    was = _phrase_cache
-    if was and was[0][0] is cat and was[0][1] is acts and was[0][2:] == (rev, len(acts.proposed)):
-        return was[1]
-    out = [(fold(v), k, x) for x in page_types() for k, v in sentences(x).items()]
-    _phrase_cache = ((cat, acts, rev, len(acts.proposed)), out)
-    return out
+    """Butun turlerin cumleleri (katlanmis), islemi ve turu."""
+    return _keep("phrases", lambda: [(fold(v), k, x) for x in page_types() for k, v in sentences(x).items()])
+
+
+def example_sentences() -> list[tuple[str, str]]:
+    """Listelerde gorunen alt turlerin (islem, cumle) ciftleri: ana ekran ornekleri (equation.examples)."""
+    return _keep("examples", lambda: [(k, v) for t in listed_types() if t.parents for k, v in sentences(t).items()])
 
 
 def said(text: str) -> tuple[str, catalog.Type] | None:

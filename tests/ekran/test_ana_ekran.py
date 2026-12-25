@@ -422,7 +422,7 @@ async def test_sol_taraf_arsivi_beklemez(sayfa):
     r = await sayfa.api.post("/v1/chat", json={"message": "Evimi boyatmak istiyorum"})
     assert r.status_code == 200, r.text
     p, bekleyen, istek = sayfa.page, [], []
-    p.on("request", lambda x: istek.append(x.url) if x.url.endswith("/v1/jobs") else None)
+    p.on("request", lambda x: istek.append(x.url) if x.url.endswith(("/v1/jobs", "/v1/jobs?ilk=1")) else None)
 
     async def tut(route):
         bekleyen.append(route)

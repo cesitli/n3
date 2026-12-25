@@ -991,8 +991,11 @@
     route();
   }
 
+  let opened = false;   // sayfa açıldı mı: ilk iş listesi isteği sayfanın başındaki ön istekle (app/web FIRST_JOBS) aynıdır
   function route() {
     let cu;
+    const jobsUrl = opened ? "/v1/jobs" : "/v1/jobs?ilk=1";
+    opened = true;
     const old = /^#is-([0-9a-fA-F-]{36})$/.exec(location.hash);
     if (old) history.replaceState(null, "", "/is/" + old[1]);
     else if (location.hash === "#panelim") history.replaceState(null, "", "/panelim");
@@ -1007,7 +1010,7 @@
     if (bt) { show("panel"); openDocumentPublic(bt[1]); return; }
     if (read(KEY_NOTICE) !== NOTICE_VERSION) return SSR_PAGE && location.pathname === SSR_PAGE.path ? openVisit(SSR_PAGE.id) : showNotice();
     document.body.classList.remove("on-visit");
-    const jobs = api("GET", "/v1/jobs");   // sol taraf ve ana ekran aynı listeyi kullanır: tek istek
+    const jobs = api("GET", jobsUrl);   // sol taraf ve ana ekran aynı listeyi kullanır: tek istek
     loadRail(jobs);
     const m = /^\/is\/([0-9a-fA-F-]{36})$/.exec(location.pathname)
       || (SSR_PAGE && location.pathname === SSR_PAGE.path ? [null, SSR_PAGE.id] : null);
