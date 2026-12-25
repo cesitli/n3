@@ -1,4 +1,6 @@
 """Web arayuzu: sayfalar ve statik dosyalar (veritabani gerekmez)."""
+import re
+
 import httpx
 import pytest
 
@@ -47,3 +49,17 @@ def test_no_inline_script():
     for f in STATIC_DIR.glob("*.html"):
         s = f.read_text(encoding="utf-8")
         assert "<script>" not in s and "onclick=" not in s and "style=" not in s, f.name
+
+
+async def test_job_list_is_asked_together_with_the_page(cl):
+    """Oturumu olan ziyaretcide is listesi sayfayla birlikte istenir; adres betigin ilk istegiyle aynidir. Oturumsuzda ve
+    jetonlu sayfada istenmez."""
+    from app.config import get_settings
+    from app.web import FIRST_JOBS, STATIC_DIR
+
+    url = re.search(r'href="([^"]+)"', FIRST_JOBS).group(1)
+    assert f'"{url}"' in (STATIC_DIR / "chat.js").read_text(encoding="utf-8")
+    cookie = {"cookie": f"baska=1; {get_settings().session_cookie}=x"}
+    assert FIRST_JOBS in (await cl.get("/panelim", headers=cookie)).text
+    assert FIRST_JOBS not in (await cl.get("/panelim")).text
+    assert FIRST_JOBS not in (await cl.get("/ie/" + "a" * 24, headers=cookie)).text

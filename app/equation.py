@@ -204,11 +204,8 @@ def examples(limit: int = 4, rng: random.Random | None = None) -> list[str]:
     for a in actions.current().ordered():
         if a.route:
             by.setdefault(a.key, []).extend(a.examples)
-    for t in directory.listed_types():
-        if not t.parents:
-            continue
-        for k, text in directory.sentences(t).items():
-            by.setdefault(k, []).append(text[:1].replace("i", "İ").upper() + text[1:])
+    for k, text in directory.example_sentences():
+        by.setdefault(k, []).append(text[:1].replace("i", "İ").upper() + text[1:])
     keys = [k for k, v in by.items() if v]
     r.shuffle(keys)
     out = [r.choice(by[k]) for k in keys[:limit]]

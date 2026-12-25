@@ -35,11 +35,15 @@ def all_categories() -> frozenset[str]:
 _SOFT = {"k": "g", "p": "b", "t": "d", "c": "c"}  # unsuz yumusamasi: musluk -> muslugum, dolap -> dolabi
 
 
-def _hits(stem: str, text: str, toks: list[str]) -> bool:
+def _starts(text: str) -> frozenset[str]:
+    """Metindeki sozcuklerin butun baslangiclari: "klima" -> k, kl, ... klima. Kok aramasi tek bakista biter."""
+    return frozenset(w[:n] for w in text.split() for n in range(1, len(w) + 1))
+
+
+def _hits(stem: str, text: str, starts: frozenset[str]) -> bool:
     if " " in stem or not stem.isalpha():
         return f" {stem}" in f" {text}"
-    alts = (stem, stem[:-1] + _SOFT[stem[-1]]) if stem[-1] in _SOFT else (stem,)
-    return any(w.startswith(alts) for w in toks)
+    return stem in starts or (stem[-1] in _SOFT and stem[:-1] + _SOFT[stem[-1]] in starts)
 
 
 def trade_for(text: str, route: str | None = None) -> Trade | None:
@@ -50,7 +54,7 @@ def trade_for(text: str, route: str | None = None) -> Trade | None:
     if (own := directory.said(text)) and route in (None, own[0]) and own[1].cats and own[1] in current().trades:
         return own[1]
     t = fold(text)
-    toks = t.split()
+    toks = _starts(t)
     best, best_score = None, 0
     for tr in current().trades:
         if route and route not in tr.routes:
@@ -63,5 +67,5 @@ def trade_for(text: str, route: str | None = None) -> Trade | None:
 
 def name_has(name: str, stems: tuple[str, ...]) -> bool:
     t = fold(name)
-    toks = t.split()
+    toks = _starts(t)
     return any(_hits(s, t, toks) for s in stems)

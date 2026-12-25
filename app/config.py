@@ -10,7 +10,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="N3_", env_file=".env", extra="ignore")
 
     database_url: str = "postgresql://n3_api@127.0.0.1:5436/n3_dev"
-    db_pool_min: int = 1
+    db_pool_min: int = 4      # sayfa acilisinda birkac istek ayni anda gelir; baglanti hazir dursun
     db_pool_max: int = 10
 
     hmac_key: str = Field(default="", description="Telefon HMAC anahtari")

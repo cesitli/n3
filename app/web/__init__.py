@@ -9,6 +9,7 @@ import asyncio
 import html
 import json
 import re
+from contextvars import ContextVar
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
@@ -17,6 +18,7 @@ from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
 from app import images, legal, scenes, seo
+from app.config import get_settings
 from app.version import RUNNING_COMMIT
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -48,6 +50,30 @@ class _Static(StaticFiles):
 
 
 static = _Static(directory=STATIC_DIR)
+
+
+# Sol taraftaki is listesi sayfayla birlikte istenir: tarayici betigin inip calismasini beklemez (sayfa hizi).
+# Adres chat.js route() icindeki ilk istekle ayni olmali; sonraki istekler /v1/jobs'tur, eski cevap kullanilmaz.
+FIRST_JOBS = '<link rel="preload" as="fetch" crossorigin="anonymous" href="/v1/jobs?ilk=1">'
+_with_session: ContextVar[bool] = ContextVar("n3_page_session", default=False)
+_NO_RAIL = ("/v1/", "/static/", "/ie/", "/pk/", "/oy/", "/b/")   # jetonlu sayfalarda sol taraf yok
+
+
+class FirstJobsMiddleware:
+    """Oturum cerezi olan ziyaretcinin sayfasina is listesi on istegini yazdirir (`page`). Cerez yalniz var mi diye
+    bakilir; yetkiyi /v1/jobs kendisi denetler."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            has = False
+            if scope["method"] == "GET" and not scope.get("path", "").startswith(_NO_RAIL):
+                name = get_settings().session_cookie.encode() + b"="
+                has = any(c.strip().startswith(name) for k, v in scope.get("headers", []) if k == b"cookie" for c in v.split(b";"))
+            _with_session.set(has)
+        await self.app(scope, receive, send)
 
 
 _ASSET = re.compile(r'((?:src|srcset|href)="/static/[\w.-]+\.(?:js|css|svg|png))"')
@@ -94,6 +120,8 @@ def page(name: str, extra: dict | None = None, meta: dict | None = None, *, robo
         title = m["title"] if m["title"] == SITE else f"{m['title']} · {SITE}"
         doc = doc.replace(f"<title>{SITE}</title>",
                           f"<title>{html.escape(title)}</title>\n{_meta_tags(m)}" + (f"\n{head}" if head else ""), 1)
+    if name == "index.html" and _with_session.get():
+        doc = doc.replace("<head>", "<head>\n" + FIRST_JOBS, 1)
     if body:
         doc = doc.replace(_SSR_MARK, body, 1)
     for mark, frag in (marks or {}).items():   # sunucuda kurulmus sabit parcalar (ana sayfa tanitimi)

@@ -413,7 +413,7 @@ def _summary_row(r: dict) -> dict:
                            linked=bool(cons.get("poll")), free=bool(r.get("step_free")))
         status = status_line(r["phase"], links, quotes, route=key, listed=listed, interests=ints,
                              fee_waiting=bool(r.get("fee_waiting")))
-        if limits.no_quotes(r) and not listed and not links:      # teklif toplanmayan meslek (107)
+        if not listed and not links and limits.no_quotes(r):      # teklif toplanmayan meslek (107)
             steps = plan_steps(r["phase"], links, quotes, key, closed=True)
             status = CLOSED_STATUS if r["phase"] == "pick_providers" else status
     return {"intent_id": str(r["id"]), "title": job_title(cons, r["goal_summary"]), "phase": r["phase"],
