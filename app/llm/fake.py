@@ -80,6 +80,20 @@ _DECIDE = {"sell": "sell_asset", "buy": "buy", "fix": "get_service",
            "satmak": "sell_asset", "almak": "buy", "tamir ettirmek": "get_service"}
 
 
+def _question(text: str) -> tuple[list[dict]] | None:
+    """Soru cumlesi -> okunacak kaynaklar (gercek modelde anlam; burada test icin kaba kural)."""
+    low = text.lower()
+    if "ücretli mi" in low or "neler yapabiliyorsun" in low:
+        return ([{"kaynak": "platform"}],)
+    if "teklif geldi mi" in low:
+        return ([{"kaynak": "kayitlarim"}],)
+    if low.rstrip(" ?").endswith((" var mı", " kim var")):
+        return ([{"kaynak": "arama", "ne": text.rstrip(" ?").removesuffix(" var mı").removesuffix(" kim var")}],)
+    if low.startswith(("neden ", "nasıl ", "arasındaki fark")) and low.endswith("?") and "nasılsın" not in low:
+        return ([],)
+    return None
+
+
 def _decide_card(obj: str) -> dict:
     return {"title": f"{obj.capitalize()} için ne yapmak istiyorsun?",
             "actions": [{"id": "next", "kind": "submit", "label": "Devam"}],
@@ -155,6 +169,10 @@ class FakeProvider:
                 # vazgecme: is acilmaz, ayni isle ilgili soru sorulmaz
                 out = {"reply": "Tamam, açmıyorum.", "kind": "smalltalk", "ready": False, "card": None,
                        "vazgec": True, "suggestions": []}
+            elif want := _question(text):
+                # soru: is acilmaz; kaynagi varsa cekirdek okur, yoksa dogrudan cevaplanir
+                out = {"reply": "Bakıyorum." if want[0] else f"Kısa cevap: {text}", "kind": "answer", "ready": False, "card": None,
+                       "oku": want[0], "suggestions": ["Biraz daha anlat"]}
             elif not ctx.get("niyet") and any(w in low for w in ("görmek", "nereden", "nerede")) and \
                     (go := next((g["key"] for g in ctx.get("gidilecekler") or []
                                  if g["ad"].lower()[:max(4, len(g["ad"]) - 2)] in low), None)):
@@ -229,6 +247,11 @@ class FakeProvider:
                                object=head.split()[-1], action="satmak",
                                also=[{"kind": "buy", "title": f"{(obj or 'Bir şey').capitalize()} almak",
                                       "object": obj, "action": "almak"}])
+        elif purpose == "answer":
+            # Okunanin ilk satirlari (gercek modelde soruya gore yazilmis cevap)
+            read = json.loads(user.split("\n\nOnceki", 1)[0])["okunan"]
+            out = {"reply": " ".join(str(r.get("metin") or json.dumps(r, ensure_ascii=False)) for r in read)[:600] or "Bilgi yok.",
+                   "suggestions": ["Biraz daha anlat"]}
         elif purpose == "type_build":
             out = _type_build(json.loads(user))
         elif purpose == "listing_text":

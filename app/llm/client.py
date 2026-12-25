@@ -135,7 +135,8 @@ async def call_json(
         # yukarida, ayni islemde yapildi, boylece hak dolunca istek eskisi gibi tamamen geri alinir.
         res = await detached(conn, lambda: p.complete_json(system, user, purpose=purpose, **options))
         try:
-            data = json.loads(res.text)
+            # Nesneden sonra yazilan fazlalik ve metin icindeki ham satir sonu cevabi gecersiz kilmaz
+            data, _ = json.JSONDecoder(strict=False).raw_decode(res.text.strip())
             if not isinstance(data, dict):
                 raise ValueError("nesne degil")
         except ValueError as e:

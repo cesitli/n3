@@ -2184,6 +2184,13 @@
     if (ms) moodTimer = setTimeout(mood, ms);
   }
 
+  /* Cevabı gelen soru işaretlenir: ekran sayfanın sonuna değil, soruya ve cevabının başına bakar (follow). */
+  function answered(box, on) {
+    box.querySelectorAll("[data-asked]").forEach((x) => delete x.dataset.asked);
+    const q = on && [...box.querySelectorAll(".me")].pop();
+    if (q) q.dataset.asked = "1";
+  }
+
   async function ask(opts = {}) {
     const text = (opts.text || $("ask-input").value).trim();
     if (!text) return;
@@ -2195,6 +2202,7 @@
     const talk = box.dataset.chat === "1";
     const turns = talk ? Number(box.dataset.turns || 0) : 0;   // ekranda görünen işsiz sohbet mesajları
     box.querySelectorAll(".chips").forEach((x) => x.remove());
+    answered(box, false);
     const shown = [...box.querySelectorAll(".fd, .kid")].pop();   // ekrandaki liste: "dizel olsun" gibi kısa bir ek onu daraltır
     const wait = working("Anlamaya çalışıyorum…");
     if (wanted && wanted.text !== null && wanted.text !== text) wanted = null;   // kişi başka bir şey yazdı
@@ -2259,6 +2267,7 @@
       // Selamlaşma / sohbet ya da işletmeni yönetme: talep açılmaz, Pano açılmaz; yanıt ve (varsa) asistanın blokları
       $("home").classList.add("talking");
       wait.remove();
+      if (r.reply && !(r.screen && r.screen.blocks.some((b) => b.type === "results"))) answered(box, true);
       if (r.notice) box.append(say(r.notice));
       if (r.reply) box.append(say(r.reply));
       if (r.screen) {
@@ -4411,6 +4420,9 @@
       b.address ? el("span", { class: "small", text: b.address }) : null].filter(Boolean)),
     links: (b) => el("div", { class: "card group" }, [b.title ? el("h3", { text: b.title }) : null,
       ...b.items.map((l) => el("a", { class: "plink", href: l.href }, [el("span", { text: l.label }), l.sub ? el("span", { class: "muted small", text: l.sub }) : null].filter(Boolean)))].filter(Boolean)),
+    guide: (b) => el("div", { class: "card group", "data-guide": b.trade }, [b.title ? el("h3", { text: b.title }) : null,
+      ...b.items.map((x) => el("button", { type: "button", class: "plink tap", onclick: (ev) => openPlace(x.place, "customer", ev.currentTarget, b.trade) },
+        [el("span", { text: x.name }), x.sub ? el("span", { class: "muted small", text: x.sub }) : null].filter(Boolean)))].filter(Boolean)),
     action: (b) => el("a", { class: "btn" + (b.emphasis === "primary" ? " primary" : ""), href: b.href, text: b.label }),
     booking: (b, c) => titled(bookingCustomer({ ...c.x, booking: b.data }, c.tid), b.title),
     rental: (b, c) => titled(rentalCustomer({ ...c.x, rental: b.data }, c.tid), b.title),
@@ -6247,6 +6259,15 @@
       // Kart değişmese de (konu dışı söz) yanıt sohbete düşer, bekleyen kart yerinde kalır
       const edit = !!(r.resume && r.resume.edit), id = current;
       await refresh(r.card ? r : { reply: r.reply, notice: r.notice });
+      if (id === current && !r.card) {   // sorunun cevabı: okunan kayıtlar ve hazır sorular sohbette, bekleyen kart yerinde
+        const more = [...(r.screen ? renderBlocks(r.screen.blocks, { x: {}, tid: id }) : []),
+          (r.suggestions || []).length ? el("div", { class: "chips" }, r.suggestions.slice(0, 4).map((t) =>
+            el("button", { type: "button", class: "chip", text: t, onclick: () => { $("add-input").value = t; addInfo(); } }))) : null].filter(Boolean);
+        const last = [...$("thread").querySelectorAll(".msg.ai")].pop();
+        if (last && more.length) last.after(...more);
+        answered($("thread"), true);
+        followNow();
+      }
       if (edit) openEdit(id);
     } catch (e) {
       wait.remove();
@@ -9946,7 +9967,9 @@
       const send = inJob && $("now").querySelector(":scope > .sendnow");      // gönderilmeyi bekleyen bağlantılar altındakilerden önce gelir
       // Alana sığmayan uzun blok (belge formu, teklif tablosu) başından gösterilir; yoksa sayfanın sonuna inilir
       const found = !inJob && !!last && last.classList.contains("fd") && (last.previousElementSibling || last);   // arama listesi: en uygun kayıt ekranda kalsın
-      const to = Math.max(0, found ? Math.min(end, found.getBoundingClientRect().top + scrollY - 84) : send ? Math.min(end, send.getBoundingClientRect().top + scrollY - top - 12) : last && last.offsetHeight > innerHeight - top - foot
+      // Soru ve cevabı: uzun cevap başından okunur, sayfanın sonuna inilmez
+      const asked = [...$(inJob ? "thread" : "home-say").querySelectorAll("[data-asked]")].pop();
+      const to = Math.max(0, asked ? Math.min(end, asked.getBoundingClientRect().top + scrollY - Math.max(top, 62) - 22) : found ? Math.min(end, found.getBoundingClientRect().top + scrollY - 84) : send ? Math.min(end, send.getBoundingClientRect().top + scrollY - top - 12) : last && last.offsetHeight > innerHeight - top - foot
         ? Math.min(end, last.getBoundingClientRect().top + scrollY - top - 12)
         // Altındaki öneriler soruyu ekrandan itmez: soru görünür kalır, önerilerin başı ucundan görünür
         : extra ? Math.min(end, last.getBoundingClientRect().top + scrollY - top - 12, last.getBoundingClientRect().bottom + scrollY + foot + 120 - innerHeight) : end);

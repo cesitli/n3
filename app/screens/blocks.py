@@ -152,6 +152,20 @@ class Links(_B):
     items: Annotated[list[Link], Field(max_length=20)]
 
 
+class GuideItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    place: Annotated[str, Field(pattern=r"^[0-9a-f-]{36}$")]
+    name: Short
+    sub: Short | None = None
+
+
+class Guide(_B):
+    """Sorulan yerdeki rehber isletmeleri; dokununca isletmenin penceresi acilir (13.18). Organik sira, sponsorlu yer yok."""
+    type: Literal["guide"]
+    trade: Annotated[str, Field(pattern=r"^[a-z0-9_]{1,60}$")]
+    items: Annotated[list[GuideItem], Field(max_length=12)]
+
+
 class Action(_B):
     """Tek dugme ya da baglanti (site ici)."""
     type: Literal["action"]
@@ -287,9 +301,9 @@ class Data(_B):
     data: Any = None
 
 
-Block = Annotated[Header | Photos | Product | Rating | Text | Facts | ContactInfo | Calls | Offerings | Notice | Links | Action | Booking | Rental | Order | Message | Ask | Reviews
+Block = Annotated[Header | Photos | Product | Rating | Text | Facts | ContactInfo | Calls | Offerings | Notice | Links | Guide | Action | Booking | Rental | Order | Message | Ask | Reviews
               | BookingRequests | OrderRequests | OwnerReviews | Plan | Alert | Results | Data, Field(discriminator="type")]
-BLOCK_TYPES = ("header", "photos", "product", "rating", "text", "facts", "contact", "calls", "offerings", "notice", "links", "action", "booking", "rental",
+BLOCK_TYPES = ("header", "photos", "product", "rating", "text", "facts", "contact", "calls", "offerings", "notice", "links", "guide", "action", "booking", "rental",
                "order", "message", "ask", "reviews", "booking_requests", "order_requests", "owner_reviews", "plan", "alert", "results", "roles", "guest_save", "account", "profile", "jobs_summary", "my_bookings", "my_orders",
                "memories", "usage", "privacy")
 

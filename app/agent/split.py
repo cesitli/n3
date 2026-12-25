@@ -304,9 +304,10 @@ def _pending_role(p: dict, roles_out: dict) -> None:
                           "status": "needs_consent" if p["category"] != "health" else "proposed"}
 
 
-def single_pending(text: str) -> dict:
-    """Tek cumlelik hassas mesaj: kaydetmeden once riza istenir (coklu mesajla ayni kart)."""
-    p = _pending(text, sensitive_category(text) or "health")
+def single_pending(text: str, topic: str | None = None) -> dict:
+    """Tek cumlelik hassas mesaj: kaydetmeden once riza istenir (coklu mesajla ayni kart). topic: cumlenin baglandigi
+    onceki hassas konu; cumlenin kendisi konuyu soylemiyorsa kategori ondan gelir."""
+    p = _pending(text, sensitive_category(text) or topic or "health")
     roles_out: dict[str, dict] = {}
     _pending_role(p, roles_out)
     return {"items": [], "roles": list(roles_out.values()), "pending": [p]}
