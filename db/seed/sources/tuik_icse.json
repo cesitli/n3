@@ -1,0 +1,37 @@
+{
+ "_note": "TUIK siniflamasi ICSE-1993 (TÜİK sürüm 178) (049 veri tohumu, kind=classification). Uretici: python -m app.seeds.tuik --hepsi (ayarlar db/seed/rules/tuik_siniflamalar.json). Elle duzenlenmez.",
+ "source": {
+  "key": "tuik_icse",
+  "label": "TÜİK: ICSE-1993",
+  "publisher": "Türkiye İstatistik Kurumu (TÜİK); sınıflamanın sahibi: ILO",
+  "title": "Uluslararası İşteki Durum Sınıflaması,1993",
+  "url": "https://siniflama.tuik.gov.tr/",
+  "license": "Kamu kurumunun herkese açık resmî istatistik sınıflaması; yalnız kod, düzey, üst kod ve adlar alınır.",
+  "attribution": "Kaynak: TÜİK Sınıflama Sunucusu",
+  "official": true,
+  "group": "Diğer sınıflamalar",
+  "use": "Resmî sınıflama sözlüğü: tür, rol, işletme ya da kurum kaydı resmî bir koda bağlanabilsin diye adres verir; kendiliğinden hiçbir şeyi açmaz, onaylamaz.",
+  "retention": "Yeni sürümde paket yeniden üretilir; sürümden düşen kod arşivlenir.",
+  "stored": "Kod, düzey, üst kod, Türkçe ve (varsa) İngilizce ad",
+  "version": "ICSE-1993 (TÜİK sürüm 178)"
+ },
+ "records": [
+{"kind":"classification","key":"icse_1","scheme":"icse","code":"1","level":1,"label":"Ücretli çalışanlar","label_en":"Paid employees"},
+{"kind":"classification","key":"icse_1_1","scheme":"icse","code":"1.1","level":2,"label":"Düzenli ücretli çalışanlar","label_en":"Regular employee","parent":"icse_1"},
+{"kind":"classification","key":"icse_1_2","scheme":"icse","code":"1.2","level":2,"label":"Yevmiyeli (gündelik) çalışanlar","label_en":"Casual employee","parent":"icse_1"},
+{"kind":"classification","key":"icse_1_3","scheme":"icse","code":"1.3","level":2,"label":"Mevsimlik çalışanlar","label_en":"Seasonal employee","parent":"icse_1"},
+{"kind":"classification","key":"icse_1_4","scheme":"icse","code":"1.4","level":2,"label":"Çıraklar, kursiyerler ve stajyerler (Ücretle çalışanlar)","label_en":"Apprentices, trainees and interns (Paid)","parent":"icse_1"},
+{"kind":"classification","key":"icse_2","scheme":"icse","code":"2","level":1,"label":"İşverenler","label_en":"Employers"},
+{"kind":"classification","key":"icse_2_0","scheme":"icse","code":"2.0","level":2,"label":"İşverenler","label_en":"Employers","parent":"icse_2"},
+{"kind":"classification","key":"icse_3","scheme":"icse","code":"3","level":1,"label":"Kendi hesabına çalışanlar","label_en":"Own account worker"},
+{"kind":"classification","key":"icse_3_0","scheme":"icse","code":"3.0","level":2,"label":"Kendi hesabına çalışanlar","label_en":"Own account worker","parent":"icse_3"},
+{"kind":"classification","key":"icse_4","scheme":"icse","code":"4","level":1,"label":"Üretici kooperatifi üyeleri","label_en":"Members of producers’ cooperatives"},
+{"kind":"classification","key":"icse_4_0","scheme":"icse","code":"4.0","level":2,"label":"Üretici kooperatifi üyeleri","label_en":"Members of producers’ cooperatives","parent":"icse_4"},
+{"kind":"classification","key":"icse_5","scheme":"icse","code":"5","level":1,"label":"Ücretsiz aile çalışanları","label_en":"Unpaid family worker"},
+{"kind":"classification","key":"icse_5_0","scheme":"icse","code":"5.0","level":2,"label":"Ücretsiz aile çalışanları","label_en":"Unpaid family worker","parent":"icse_5"},
+{"kind":"classification","key":"icse_6","scheme":"icse","code":"6","level":1,"label":"Durumlarına göre sınıflandırılamayan çalışanlar","label_en":"Workers not classifiable by status"},
+{"kind":"classification","key":"icse_6_1","scheme":"icse","code":"6.1","level":2,"label":"Çıraklar, kursiyerler ve stajyerler (Ücretsiz çalışanlar)","label_en":"Apprentices, trainees and interns (Unpaid)","parent":"icse_6"},
+{"kind":"classification","key":"icse_6_2","scheme":"icse","code":"6.2","level":2,"label":"Herhangi bir ücret almaksızın gönüllü kuruluşlarda çalışanlar","label_en":"Workers of voluntary organizations without any fee","parent":"icse_6"},
+{"kind":"classification","key":"icse_6_3","scheme":"icse","code":"6.3","level":2,"label":"Durumları belli olmayan diğer çalışanlar","label_en":"Other forms of employees not elsewhere classified","parent":"icse_6"}
+ ]
+}

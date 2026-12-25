@@ -2035,6 +2035,9 @@
         b.badge === "detsis" ? (b.registry_match
           ? el("span", { class: "small", text: `DETSİS listesinde: ${b.registry_match.path || b.registry_match.label}` + (b.registry_match.status ? ` · ${b.registry_match.status}` : "") })
           : el("span", { class: "muted small", text: "Bu numara yüklü DETSİS listesinde yok (liste eksik olabilir); resmî kayda bak." })) : null,
+        b.activates ? (b.public_list && b.public_list.length
+          ? el("span", { class: "small", text: "TÜİK kamu sektörü listesinde benzer ad: " + b.public_list.map((m) => m.label).join(" · ") })
+          : el("span", { class: "muted small", text: "Kurum adı TÜİK kamu sektörü listesinde bulunamadı." })) : null,
         b.method === "domain" ? el("a", { class: "small", href: b.proof_url, target: "_blank", rel: "noopener noreferrer", text: "Doğrulama dosyasını aç" })
           : reg.url ? el("a", { class: "small", href: reg.url, target: "_blank", rel: "noopener noreferrer", text: `Resmî kayıtta bak: ${reg.label || reg.url}` })
           : reg.label ? el("span", { class: "muted small", text: `Bakılacak kayıt: ${reg.label}` }) : null,

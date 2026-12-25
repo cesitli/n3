@@ -32,9 +32,15 @@ def test_packages_are_well_formed():
         assert recs and len({(r["kind"], r["key"]) for r in recs}) == len(recs), name
         keys = {r["key"] for r in recs}
         for r in recs:
-            assert r["kind"] in ("actor_type", "option", "qualification", "product_class", "public_body")
+            assert r["kind"] in ("actor_type", "option", "qualification", "product_class", "public_body", "classification")
             assert not any(re.search(r"fiyat|price|deger_try|kasko", k) for k in r), r
-            if r["kind"] in ("qualification", "product_class", "public_body"):
+            if r["kind"] == "classification":       # 049: anahtar 60, ad 200 karakter
+                assert r["key"] == myk.key_of(r["scheme"], r["code"]) and re.match(r"^[a-z][a-z0-9_]{1,59}$", r["key"])
+                assert re.match(r"^[0-9A-Za-z][0-9A-Za-z./_-]{0,29}$", r["code"]) and 1 <= len(r["label"]) <= 200
+                assert 1 <= r["level"] <= 8 and (r["level"] == 1) == ("parent" not in r)
+                assert r.get("parent") is None or r["parent"] in keys, r
+                assert not tuik.HIDDEN.search(json.dumps(r, ensure_ascii=False)), r
+            elif r["kind"] in ("qualification", "product_class", "public_body"):
                 # 049 core.seed_code_key: scheme_kod
                 assert r["key"] == myk.key_of(r["scheme"], r["code"]) and re.match(r"^[a-z][a-z0-9_]{1,39}$", r["key"])
                 assert 1 <= len(r["label"]) <= 120
@@ -239,6 +245,56 @@ def test_tuik_package_is_official_tree():
     by = {r["code"]: r for r in recs}
     assert by["A"]["label"] == "Tarım, ormancılık ve balıkçılık ürünleri"
     assert by["10.82.2"]["label"] == "Çikolata ve şekerlemeler"
+
+
+def test_tuik_lists_build_keeps_hierarchy():
+    """Genel siniflama: tekrar eden kod, kendini ust gosteren satir, sonda noktali ust kod, farkli tire, gorunmez
+    karakter, eksik ara duzey; kurum adlari bas harf buyuk, Ingilizce sutunu kullanilmayan liste."""
+    def row(kod, up, duzey, tanim, en=""):
+        return {"kod": kod, "ust_kod": up, "duzey": duzey, "tanim": tanim, "tanim_en": en}
+
+    rows = [row("1", None, 1, "GENEL YÖNETİM", "5018 sayılı Kanun kapsamındaki idareler"),
+            row("1.5.3.", "1", 2, "BELEDİYELER"), row("1.5.3.1", "1.5.3", 3, "Ankara - Çankaya Belediyesi"),
+            row("1.5.3.1", "1.5.3", 3, "Ankara - Çankaya Belediyesi (eski kayıt)"),
+            row("1A03", "1", 2, "Escherichia coli\u200b enfeksiyonları", "-"), row("1A03.0", "1A03.0", 3, "Enteropatojenik"),
+            row("612.90", "612.9", 3, "Deri eşya"), row("612", "1", 2, "Deri"),
+            row("Block\u20111", "1", 2, "Blok"), row("x1", "Block-1", 3, "Blok altı"),
+            row("9.9", "9", 2, "Ustu yok"), row("bad code", "1", 2, "Bozuk kod"), row("2", None, 9, "Düzey yok")]
+    cfg = {"kind": "classification", "scheme": "kamu", "case": "title", "duplicates": "suffix", "label_en": False}
+    recs = {r["code"]: r for r in tuik.build(rows, cfg)}
+    assert set(recs) == {"1", "1.5.3", "1.5.3.1", "1.5.3.1-2", "1A03", "1A03.0", "612.90", "612", "Block-1", "x1"}
+    assert recs["1"] == {"kind": "classification", "key": "kamu_1", "scheme": "kamu", "code": "1", "level": 1,
+                         "label": "Genel Yönetim"}                                     # Ingilizce sutun alinmadi
+    assert recs["1.5.3"]["label"] == "Belediyeler" and recs["1.5.3.1"]["parent"] == "kamu_1_5_3"
+    assert recs["1.5.3.1-2"]["key"] == "kamu_1_5_3_1_2" and recs["1.5.3.1-2"]["parent"] == "kamu_1_5_3"
+    assert recs["1A03"]["label"] == "Escherichia coli enfeksiyonları" and recs["1A03.0"]["parent"] == "kamu_1a03"
+    assert recs["612.90"]["parent"] == "kamu_612"                                       # 612.9 yok: 612
+    assert recs["x1"]["parent"] == "kamu_block_1"
+    first = tuik.build(rows, {"kind": "classification", "scheme": "kamu"})          # varsayilan: ilk kayit, cumle
+    assert {r["code"] for r in first} == set(recs) - {"1.5.3.1-2"}
+    assert next(r for r in first if r["code"] == "1")["label"] == "Genel yönetim"
+    long = tuik.build([row("A", None, 1, "Ad " * 120)], {"kind": "classification", "scheme": "k"})[0]
+    assert len(long["label"]) <= 200 and long["description"].startswith("Ad Ad")
+
+
+def test_tuik_list_packages_cover_every_rule():
+    cfg = rules("tuik_siniflamalar")
+    schemes = [x["scheme"] for x in cfg["lists"]]
+    assert len(schemes) == len(set(schemes)) and len({x["surum"] for x in cfg["lists"]}) == len(schemes)
+    assert all(str(x["tur"]) in cfg["groups"] for x in cfg["lists"])
+    pk = _packages()
+    for x in cfg["lists"]:
+        doc = pk[f"tuik_{x['scheme']}"]
+        assert doc["source"]["official"] is True and doc["source"]["group"] == cfg["groups"][str(x["tur"])]
+        assert f"TÜİK sürüm {x['surum']})" in doc["source"]["version"]
+        assert {r["kind"] for r in doc["records"]} == {"classification"} and {r["scheme"] for r in doc["records"]} == {x["scheme"]}
+    by = {s: {r["code"]: r for r in pk[f"tuik_{s}"]["records"]} for s in ("nace", "isco", "kamusektor", "icd11")}
+    assert by["nace"]["43.34"]["label"] == "Boya ve cam işleri" and by["nace"]["43.34"]["parent"] == "nace_43_3"
+    assert by["isco"]["5120"]["label"] == "Aşçılar"
+    assert sum(r["label"].endswith("Belediyesi") for r in by["kamusektor"].values()) > 1000
+    assert by["icd11"]["1A03.0"]["parent"] == "icd11_1a03"                             # kendini ust gosteren satir
+    text = (SOURCES / "tuik_nace.json").read_text(encoding="utf-8")
+    assert text.count("\n") < len(by["nace"]) + 40                                     # kayit basina bir satir
 
 
 def test_kesif_report_lists_forms_links_and_services():

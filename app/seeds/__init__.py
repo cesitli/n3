@@ -65,13 +65,15 @@ def option(type_key: str, field: str, field_label: str, value_label: str, *, und
 
 
 def write(source: dict, records: list[dict], note: str) -> Path:
-    """Paketi yaz (anahtarlar tekil, sirali). Kayit yoksa yazmaz."""
+    """Paketi yaz (anahtarlar tekil, sirali; her kayit tek satir: buyuk paketler kucuk kalir, farklar okunur).
+    Kayit yoksa yazmaz."""
     if not records:
         raise SystemExit("kayit yok, paket yazilmadi")
     seen: dict[tuple[str, str], dict] = {}
     for r in records:
         seen.setdefault((r["kind"], r["key"]), r)
     out = SOURCES / f"{source['key']}.json"
-    doc = {"_note": note, "source": source, "records": list(seen.values())}
-    out.write_text(json.dumps(doc, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    head = json.dumps({"_note": note, "source": source}, ensure_ascii=False, indent=1)[:-2]
+    body = ",\n".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")) for r in seen.values())
+    out.write_text(f'{head},\n "records": [\n{body}\n ]\n}}\n', encoding="utf-8")   # kayit basina bir satir
     return out

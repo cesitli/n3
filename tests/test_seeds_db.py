@@ -236,3 +236,36 @@ def test_public_body_records_and_lookup(db):
     assert c.execute("SELECT core.public_body_lookup('12')").fetchone()[0] is None
     assert "kamu birimi" in _err(c, _doc([top | {"code": "abc", "key": "detsis_abc"}], key="k6"))
     assert "anahtari" in _err(c, _doc([top | {"key": "detsis_1"}], key="k6"))
+
+
+def test_classification_records_lookup_and_search(db):
+    """Resmi siniflama dugumu (049 classification, TUIK): agac denetimi, koddan ad ve yol, sinflamada adla arama."""
+    c = db
+
+    def cl(code, level, label, parent=None, **kw):
+        r = {"kind": "classification", "key": "dnm_" + code.lower().replace(".", "_").replace("-", "_"), "scheme": "dnm",
+             "code": code, "level": level, "label": label, **kw}
+        return r | ({"parent": "dnm_" + parent.lower().replace(".", "_")} if parent else {})
+
+    recs = [cl("F", 1, "İnşaat", label_en="Construction"), cl("43", 2, "Özel inşaat faaliyetleri", "F"),
+            cl("43.34", 3, "Boya ve cam işleri", "43"), cl("43.34.01", 4, "Bina boyama ve badana işleri", "43.34"),
+            cl("43.34.01-2", 4, "Bina boyama (eski kayıt)", "43.34")]
+    assert _apply(c, _doc(recs, key="k9", official=True))[1] == 5
+    assert _st(c, "classification", "dnm_43_34") == ("active", "public", "k9")
+    m = c.execute("SELECT core.classification_lookup('DNM', ' 43.34.01 ')").fetchone()[0]
+    assert m["label"] == "Bina boyama ve badana işleri" and m["level"] == 4
+    assert m["path"] == "İnşaat › Özel inşaat faaliyetleri › Boya ve cam işleri › Bina boyama ve badana işleri"
+    assert c.execute("SELECT core.classification_lookup('dnm', '99')").fetchone()[0] is None
+    found = c.execute("SELECT key, score FROM core.classification_search('dnm', 'boya badana', 5)").fetchall()
+    assert found[0][0] == "dnm_43_34_01" and found[0][1] > 0.5
+    assert c.execute("SELECT count(*) FROM core.classification_search('baska', 'boya', 5)").fetchone()[0] == 0
+
+    # Ust dugum pakette ya da sozlukte olmali; anahtar kuraldan; ust duzeyde parent olmaz
+    assert "ust sinifi olmayan" in _err(c, _doc([cl("43.39", 3, "Yetim", "43.3")], key="k10"))
+    assert _apply(c, _doc([cl("43.39", 3, "Diğer bitirme işleri", "43")], key="k10"))[1] == 1   # ustu sozlukte
+    assert "siniflama anahtari" in _err(c, _doc([cl("F2", 1, "X") | {"key": "dnm_x"}], key="k11"))
+    assert "siniflama dugumu" in _err(c, _doc([cl("F3", 1, "X", "F")], key="k11"))
+    assert "siniflama dugumu" in _err(c, _doc([cl("F4", 9, "X", "F")], key="k11"))
+    # Listeden dusen arsivlenir, yol aramasi ve adla arama onu gostermez
+    assert _apply(c, _doc(recs[:4], key="k9", official=True))[3] == 1
+    assert c.execute("SELECT core.classification_lookup('dnm', '43.34.01-2')").fetchone()[0] is None

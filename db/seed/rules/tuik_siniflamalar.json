@@ -1,0 +1,280 @@
+{
+ "_note": "TUIK siniflamalari (app/seeds/tuik.py --hepsi). Kaynak TUIK Siniflama Sunucusu'nun (siniflama.tuik.gov.tr) kendi sayfasinin kullandigi satir listesi. Her siniflamanin en guncel surumu alinir; birinin icinde tamami bulunan liste (NACE Rev.2.1 -> NACE altili, HS ve CN -> GTIP) ve yerine yenisi gelen eski surumler alinmaz. TUIK'te satiri olmayan listeler (ICD-O, Odemeler Dengesi) yok. surum: TUIK surum numarasi; tur: TUIK'in grup numarasi (groups); scheme: kayit anahtarinin oneki (049 seed_code_key); case: title = kurum ve yer adlari bas harf buyuk, yoksa cumle bicimi; duplicates: suffix = tekrar eden kodlar -2, -3 ile ayri kayit (yoksa ilki); label_en: false = sunucunun Ingilizce sutununda Ingilizce ad yok (kamu sektorunde Turkce aciklama var). Yeni liste ya da yeni surum yalniz buraya yazilir. min_share: satirlarin en az bu kadari kayit olmali (bicim degisti mi).",
+ "rows_url": "https://siniflama.tuik.gov.tr/Classifications/GetSiniflamaSatir?surumId={surum}&seviye=0&kod=0",
+ "catalog_url": "https://siniflama.tuik.gov.tr/Classifications/GetSiniflamalarSahibi?tur={tur}&searchname=null",
+ "gap_seconds": 1,
+ "min_share": 0.8,
+ "groups": {
+  "1": "Faaliyet sınıflamaları",
+  "2": "Ürün sınıflamaları",
+  "3": "Dış ticaret sınıflamaları",
+  "5": "Amaca göre sınıflamalar",
+  "6": "Diğer sınıflamalar",
+  "7": "Coğrafi sınıflamalar",
+  "38": "Çevre sınıflamaları",
+  "39": "Eğitim sınıflamaları",
+  "40": "Sağlık sınıflamaları",
+  "41": "Meslek sınıflamaları",
+  "47": "Ulusal hesaplar"
+ },
+ "lists": [
+  {
+   "surum": 1709,
+   "tur": 1,
+   "scheme": "nace"
+  },
+  {
+   "surum": 1661,
+   "tur": 2,
+   "scheme": "cpc"
+  },
+  {
+   "surum": 1720,
+   "tur": 2,
+   "scheme": "prodtr"
+  },
+  {
+   "surum": 1281,
+   "tur": 2,
+   "scheme": "taorba"
+  },
+  {
+   "surum": 214,
+   "tur": 2,
+   "scheme": "nst"
+  },
+  {
+   "surum": 26,
+   "tur": 2,
+   "scheme": "its"
+  },
+  {
+   "surum": 353,
+   "tur": 2,
+   "scheme": "jq1"
+  },
+  {
+   "surum": 1707,
+   "tur": 3,
+   "scheme": "gtip"
+  },
+  {
+   "surum": 205,
+   "tur": 3,
+   "scheme": "sitc"
+  },
+  {
+   "surum": 219,
+   "tur": 3,
+   "scheme": "bec"
+  },
+  {
+   "surum": 1332,
+   "tur": 5,
+   "scheme": "coicop"
+  },
+  {
+   "surum": 1677,
+   "tur": 5,
+   "scheme": "ecoicop"
+  },
+  {
+   "surum": 62,
+   "tur": 5,
+   "scheme": "cofog"
+  },
+  {
+   "surum": 65,
+   "tur": 5,
+   "scheme": "copni"
+  },
+  {
+   "surum": 67,
+   "tur": 5,
+   "scheme": "copp"
+  },
+  {
+   "surum": 1693,
+   "tur": 6,
+   "scheme": "abekosgelir"
+  },
+  {
+   "surum": 1691,
+   "tur": 6,
+   "scheme": "abekosgider"
+  },
+  {
+   "surum": 1687,
+   "tur": 6,
+   "scheme": "abfs"
+  },
+  {
+   "surum": 1686,
+   "tur": 6,
+   "scheme": "abfts"
+  },
+  {
+   "surum": 1690,
+   "tur": 6,
+   "scheme": "abks",
+   "case": "title"
+  },
+  {
+   "surum": 75,
+   "tur": 6,
+   "scheme": "clusters"
+  },
+  {
+   "surum": 94,
+   "tur": 6,
+   "scheme": "corine"
+  },
+  {
+   "surum": 1469,
+   "tur": 6,
+   "scheme": "csa"
+  },
+  {
+   "surum": 1288,
+   "tur": 6,
+   "scheme": "ford"
+  },
+  {
+   "surum": 1678,
+   "tur": 6,
+   "scheme": "icatus"
+  },
+  {
+   "surum": 1124,
+   "tur": 6,
+   "scheme": "iccs"
+  },
+  {
+   "surum": 178,
+   "tur": 6,
+   "scheme": "icse"
+  },
+  {
+   "surum": 1541,
+   "tur": 6,
+   "scheme": "icvac"
+  },
+  {
+   "surum": 970,
+   "tur": 6,
+   "scheme": "imalatteknoloji"
+  },
+  {
+   "surum": 238,
+   "tur": 6,
+   "scheme": "locarno",
+   "duplicates": "suffix"
+  },
+  {
+   "surum": 199,
+   "tur": 6,
+   "scheme": "migs"
+  },
+  {
+   "surum": 212,
+   "tur": 6,
+   "scheme": "nabs"
+  },
+  {
+   "surum": 242,
+   "tur": 6,
+   "scheme": "serbestbolge",
+   "case": "title"
+  },
+  {
+   "surum": 1284,
+   "tur": 7,
+   "scheme": "cografigrup"
+  },
+  {
+   "surum": 1285,
+   "tur": 7,
+   "scheme": "ekonomikgrup",
+   "duplicates": "suffix"
+  },
+  {
+   "surum": 164,
+   "tur": 7,
+   "scheme": "ibbs",
+   "case": "title"
+  },
+  {
+   "surum": 1279,
+   "tur": 7,
+   "scheme": "ulke"
+  },
+  {
+   "surum": 1364,
+   "tur": 7,
+   "scheme": "unm49"
+  },
+  {
+   "surum": 99,
+   "tur": 38,
+   "scheme": "cepa"
+  },
+  {
+   "surum": 989,
+   "tur": 38,
+   "scheme": "ewc"
+  },
+  {
+   "surum": 161,
+   "tur": 39,
+   "scheme": "foet"
+  },
+  {
+   "surum": 237,
+   "tur": 39,
+   "scheme": "isced"
+  },
+  {
+   "surum": 987,
+   "tur": 39,
+   "scheme": "iscedf"
+  },
+  {
+   "surum": 1289,
+   "tur": 40,
+   "scheme": "codsl"
+  },
+  {
+   "surum": 98,
+   "tur": 40,
+   "scheme": "icd10"
+  },
+  {
+   "surum": 1587,
+   "tur": 40,
+   "scheme": "icd11"
+  },
+  {
+   "surum": 1681,
+   "tur": 40,
+   "scheme": "icf",
+   "duplicates": "suffix"
+  },
+  {
+   "surum": 210,
+   "tur": 41,
+   "scheme": "isco"
+  },
+  {
+   "surum": 1708,
+   "tur": 47,
+   "scheme": "kamusektor",
+   "case": "title",
+   "label_en": false
+  },
+  {
+   "surum": 1675,
+   "tur": 47,
+   "scheme": "ebops"
+  }
+ ]
+}
