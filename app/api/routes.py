@@ -4290,7 +4290,8 @@ async def country_hub(tur: str):
         raise HTTPException(404)
     return page("index.html", meta={"title": directory.country_title(t), "url": seo.base() + directory.country_path(t.key),
                                     "description": directory.country_description(t)},
-                robots="index, follow", marks={HOME_SLOT: directory.render_country(t)})
+                robots="noindex, follow" if t.pages == "content" else "index, follow",   # sozluk turu (111): icerik il/ilcede
+                marks={HOME_SLOT: directory.render_country(t)})
 
 
 @tail_router.get("/{il}/{tur}", include_in_schema=False)

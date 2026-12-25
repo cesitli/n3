@@ -1863,6 +1863,10 @@
     // işlemi kişi seçer. Değerler sunucunun sayfasından (data-*), adres metninden değil.
     function preset() {
       const d = ($("ssr") || {}).dataset || {};
+      // listede olmayan tür (resmî sözlükten): adı ve işlemleri sayfanın kendisinde gelir
+      if (d.type && !typeOf(d.type) && d.typeLabel && rows) {
+        (rows.all_types = rows.all_types || []).push({ key: d.type, label: d.typeLabel, journeys: (d.journeys || "").split(" ").filter(Boolean) });
+      }
       if (d.type && typeOf(d.type)) pick.type = d.type;
       if (d.city) hint.place = { city: d.city, ...(d.district ? { district: d.district } : {}) };
     }

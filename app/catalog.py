@@ -137,6 +137,9 @@ class Type:
     closed: frozenset[str] = frozenset()   # bu meslekte kapali yuzeyler (107); miras icin closed_in
     closed_why: str | None = None          # neden (sahibine gosterilir)
     license: dict = field(default_factory=dict, hash=False)   # {"label": "Baro sicil numarası", "hint": "..."}; miras icin license_for
+    # Giris sayfasi kurali (111): "content" -> sayfa acilir, Google'a yalniz icerik gelince girer; tur listelerinde
+    # gorunmez (resmi sozlukten gelen turler). Yoksa sayfa her zaman dizindedir.
+    pages: str | None = None
 
     @property
     def services(self) -> tuple[tuple[str, int], ...]:
@@ -321,7 +324,8 @@ def make_type(key: str, a: dict) -> Type:
         listing=_listing_face(a.get("listing")),
         closed=frozenset(x for x in _strs(a.get("closed")) if x in CLOSABLE),
         closed_why=str(a["closed_why"]).strip()[:200] or None if a.get("closed_why") else None,
-        license=_license(a.get("license")))
+        license=_license(a.get("license")),
+        pages="content" if a.get("pages") == "content" else None)
 
 
 def _license(v) -> dict:
