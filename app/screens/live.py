@@ -293,7 +293,7 @@ async def job_context(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) ->
     vis = mv.get("visibility") or {}
     sensitive = bool(vis.get("blocked")) and "özel nitelikli" in (vis.get("blocked") or "")
     listing = None
-    if vis.get("preview") and (vis.get("on") or d.get("phase") != "fulfil"):   # karsi taraf secildi: gorunurluk konusu kapandi
+    if vis.get("preview") and not vis.get("closed") and (vis.get("on") or d.get("phase") != "fulfil"):   # karsi taraf secildi: gorunurluk konusu kapandi
         p = vis["preview"]
         listing = {"title": p.get("title"), "side": p.get("side"), "role": p.get("role_label"),
                    "fields": [{"label": f["label"], "value": f["value"]} for f in p.get("fields") or []][:8],

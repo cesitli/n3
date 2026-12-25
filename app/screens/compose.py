@@ -283,7 +283,8 @@ def _business(x: dict, biz: dict, own: bool) -> Screen:
     if (tel := (biz.get("contact") or {}).get("phone")):
         calls.append({"label": "Ara", "tel": tel})
     # Her kalemin yaninda onu isteyebilecegi ilk islem: randevu, siparis, kiralama; hicbiri yoksa mesaj
-    offers = [{**o, **({"call": c} if (c := next((c for names, c in serves if o.get("name") in names), None)) else {})}
+    lic, no_price = biz.get("license"), "price" in (biz.get("closed") or [])      # meslek kisiti (107)
+    offers = [{**o, **({"no_price": True} if no_price else {}), **({"call": c} if (c := next((c for names, c in serves if o.get("name") in names), None)) else {})}
               for o in biz.get("offerings") or []]
     head = [
         # Sahibi musterinin gordugunu gorur; yonetime tek dokunusla doner
@@ -305,6 +306,7 @@ def _business(x: dict, biz: dict, own: bool) -> Screen:
         {"type": "facts", "id": "facts", "rows": [r for r in (
             {"k": "Çalışma günleri", "v": biz.get("days_text")}, {"k": "Saatler", "v": _hours(biz)},
             {"k": "Konum", "v": _place(p)},
+            {"k": lic["label"] if lic else "", "v": lic["no"] if lic else None},
             {"k": "Doğrulama", "v": ", ".join(b["label"] + (f" ({b['shown']})" if b.get("shown") else "") for b in bd)},
             {"k": "Yetkili bayisi", "v": ", ".join(dl.get("brands") or [])})
             if r["v"]]},

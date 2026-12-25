@@ -20,6 +20,7 @@ from app.agent.memory import learn
 from app.cards import core_cards
 from app.cards.schema import CardAnswer, CardEnvelope
 from app.cards.validate import AnswerInvalid, validate_answers
+from app.catalog import fetch as fetch_type
 from app.config import get_settings
 from app.db.pool import watch
 from app.tools.registry import ToolContext, ToolDenied, run_tool
@@ -170,6 +171,14 @@ async def answer_card(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID 
             return await _start_plan(conn, owner_id, intent, constraints)
         if actions.is_record(constraints.get("route") or intent["kind"]):
             return await _finish_record(conn, owner_id, intent, constraints)
+        from app import limits   # dongusel ice aktarmayi onler
+
+        await fetch_type(conn, constraints.get("type"))
+        if no := limits.no_quotes({**intent, "constraints": constraints}):
+            # Bu meslekte teklif toplanmaz (107): kisi secimi ve yayin yok, is uyan sayfalari listeler
+            constraints.pop("current_card_id", None)
+            await _set_phase(conn, card.intent_id, "pick_providers", constraints, state="awaiting_user")
+            return AnswerResult(card=None, reply=f"Özet tamam. {no['text']}")
         j = journey_for(constraints.get("route") or intent["kind"])
         nxt = core_cards.contact_pick_card(card.intent_id, card.role_scope, ttl, j)
         constraints["current_card_id"] = str(nxt.card_id)
@@ -365,6 +374,11 @@ async def pick_providers(conn: AsyncConnection, owner_id: UUID, role_edge_id: UU
     intent = await load_intent(conn, intent_id)
     if intent["phase"] not in ("pick_providers", "awaiting_quotes"):
         raise FlowError("önce özeti onaylayın", 409)
+    from app import limits
+
+    await fetch_type(conn, (intent["constraints"] or {}).get("type"))
+    if no := limits.no_quotes(intent):
+        raise FlowError(no["text"], 409)
 
     ctx = ToolContext(conn=conn, owner_id=owner_id, role_edge_id=role_edge_id, intent_id=intent_id,
                       verified=verified, actor="user", max_steps=16)

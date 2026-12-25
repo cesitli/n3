@@ -22,7 +22,7 @@ from uuid import UUID
 
 from psycopg import AsyncConnection
 
-from app import catalog, seo
+from app import actions, catalog, seo
 from app.agent.booking import open_attrs
 from app.places import areas as tr_areas
 from app.places import tr
@@ -80,8 +80,11 @@ def sentences(t: catalog.Type) -> dict[str, str]:
     için teklif almak istiyorum"). Alim, satim, kiralama kalibi her turde dogru cumle kurmadigi ("konaklama
     satmak") icin yalniz turun tanimindaki cumleyle cikar. Randevu yalniz hazir hizmeti olan turde."""
     out: dict[str, str] = {}
+    closed = "quote" in catalog.closed_in(t.key)
     for j in catalog.current().journeys.values():
         if j.key not in t.routes or not j.start:
+            continue
+        if closed and not actions.hold(j.key):   # teklif toplanmayan meslekte yalniz yer ayirtilan islem (randevu) kalir (107)
             continue
         if own := t.say.get(j.key):
             out[j.key] = _lower(own)
@@ -308,7 +311,8 @@ def _search_journeys(t: catalog.Type) -> list[catalog.Journey]:
     """Sayfanin basligina giren yollar, yolun tanimindaki siraya gore (journey.search.order). Cumlesi kurulamayan
     turde ("camcı / PVC") turun yollari; randevu yalniz cumlesi varsa (hazir hizmeti olan tur)."""
     js = catalog.current().journeys
-    keys = list(sentences(t)) or [k for k in js if k in t.routes and js[k].start and k != "booking"]
+    keys = list(sentences(t)) or [k for k in js if k in t.routes and js[k].start and k != "booking"
+                                  and "quote" not in catalog.closed_in(t.key)]      # teklif toplanmayan meslek (107)
     return sorted((js[k] for k in keys), key=lambda j: j.search.get("order", 99))
 
 

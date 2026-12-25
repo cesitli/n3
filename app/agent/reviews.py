@@ -11,6 +11,7 @@ from uuid import UUID
 
 from psycopg import AsyncConnection, errors
 
+from app import limits
 from app.agent.flow import FlowError
 from app.cards.schema import _check_text
 from app.llm.redact import redact
@@ -24,6 +25,8 @@ def db_error(e: Exception) -> FlowError:
     msg = str(getattr(getattr(e, "diag", None), "message_primary", "") or "")
     if isinstance(e, errors.UniqueViolation):
         return FlowError("Bu iş ya da işletme için zaten yorum bıraktın.", 409)
+    if isinstance(e, errors.InsufficientPrivilege) and "meslek" in msg:
+        return FlowError("Bu meslekte puan ve yorum alınmıyor.", 409)
     if isinstance(e, errors.InsufficientPrivilege) and "kendi" in msg:
         return FlowError("Kendi işletmene puan veremezsin.", 403)
     if isinstance(e, errors.NoDataFound):
@@ -78,7 +81,7 @@ async def public(conn: AsyncConnection, listing_id: UUID, limit: int = 10) -> di
             rows = await cur.fetchall()
     except errors.UndefinedFunction:   # 013 kurulmamis
         return None
-    if not rows:
+    if not rows or "review" in await limits.of_node(conn, listing_id):      # kisit sonradan konduysa eski puan da gorunmez (107)
         return None
     return {"avg": float(rows[0]["avg"]), "count": rows[0]["n"],
             "items": [{"rating": r["rating"], "note": r["note"], "reply": r["reply"],
@@ -130,7 +133,7 @@ async def for_job(conn: AsyncConnection, intent_id: UUID, done: set[str]) -> dic
             r = await cur.fetchone()
     except (errors.UndefinedFunction, errors.InsufficientPrivilege):
         return None
-    if r is None:
+    if r is None or "review" in await limits.of_node(conn, r["id"]):
         return None
     return {"name": r["name"], "done": str(intent_id) in done,
             "can": str(intent_id) not in done and datetime.now(timezone.utc) - r["done_at"] < WINDOW}

@@ -502,6 +502,9 @@ input[type=range] { width: 100%; accent-color: var(--brand); }
 .slot.on { background: var(--brand); border-color: var(--brand); color: var(--brand-ink); }
 .slot:disabled { background: var(--chip); color: var(--muted); text-decoration: line-through; cursor: default; }
 .svc-row:not(.on) .price { display: none; }
+.no-price .pr { display: none !important; }
+.bk-limits { display: grid; gap: 8px; }
+.bk-limits:empty { display: none; }
 /* Müşterinin adım adım randevu formu */
 .bk-crail .bk-bar { flex-direction: column; justify-content: center; gap: 6px; font: inherit; font-size: 13px; color: var(--muted); }
 .bk-crail .bk-bar:disabled { cursor: default; }

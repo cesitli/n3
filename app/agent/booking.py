@@ -32,7 +32,7 @@ from psycopg import AsyncConnection, errors
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app import actions, fees, images, modules, seo
+from app import actions, fees, images, limits, modules, seo
 from app.agent import pagelearn
 from app.agent.flow import FlowError
 from app.agent.orders import DELIVERY_LABELS, overlay_stock
@@ -40,10 +40,11 @@ from app.agent.roles import PERSONAL, display, resolve_role
 from app.agent.typebuild import build_type, is_generic, item_unit, offer_goods, offers_for
 from app.agent.typebuild import use as use_type
 from app.cards.schema import _check_text
-from app.catalog import KEY_RE, MINUTES, OTHER_TYPE, Type, clean_unit, fields_for, is_service, kind_for, local_trade, matches
+from app.catalog import KEY_RE, MINUTES, OTHER_TYPE, Type, clean_unit, closed_in, fields_for, is_service, kind_for, local_trade, matches
 from app.catalog import current as current_catalog
 from app.catalog import fetch as fetch_type
 from app.catalog import get as get_type
+from app.catalog import license_for as catalog_license
 from app.catalog import path as type_path
 from app.config import get_settings
 from app.llm.redact import redact
@@ -90,8 +91,8 @@ DAY_LONG = ["Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi"
 
 # Isletme turu ve hazir hizmet listesi katalogdadir (kind='type', capabilities: booking; bkz. app/catalog.py).
 # Kullanici secer, suresini degistirir, listede olmayani ekler. Cumleden tur cikmazsa model turu o anda kurar
-# (app/agent/typebuild.py) ve tur bu isletme icin hemen calisir. Saglik gibi ozel nitelikli alanlar tur
-# olarak acilmaz (Anayasa 8.2).
+# (app/agent/typebuild.py) ve tur bu isletme icin hemen calisir. Model saglik gibi ozel nitelikli alanlarda tur acmaz
+# (Anayasa 8.2); o meslekler katalogda kisitlariyla hazirdir (107, app/limits.py).
 OTHER_LABEL = "Diğer"
 
 
@@ -639,6 +640,7 @@ class Setup(_M):
     contact: Contact | None = None
     logo: ImageId | None = None       # sayfanin gorselleri (086); kalemlerinki Service.photo
     cover: ImageId | None = None
+    license_no: Annotated[str | None, Field(max_length=60)] = None    # turun istedigi sicil numarasi (107); sayfada gorunur
     # Arama motorlarinda gorunsun mu (Anayasa 13.13): yayinla adiminda ayri satir, isaretli gelir; ozel nitelikli rolde yok sayilir
     search: bool = True
     # Arama basligi ve aciklamasi (13.13): model onerir, sahibi gorur ve onaylar; bossa kuralla kurulur
@@ -671,6 +673,17 @@ class Setup(_M):
         _check_text(v)
         if redact(v) != v:
             raise ValueError("tanıtımda telefon veya e-posta olamaz")
+        return v
+
+    @field_validator("license_no")
+    @classmethod
+    def _license(cls, v: str | None) -> str | None:
+        v = " ".join((v or "").split())
+        if not v:
+            return None
+        _check_text(v)
+        if not re.search(r"\d", v) or not re.fullmatch(r"[\w .,/()-]{2,60}", v):
+            raise ValueError("sicil numarasında en az bir sayı olmalı")
         return v
 
     @field_validator("meet_url")
@@ -771,6 +784,30 @@ class Setup(_M):
             if not any(r.can([n]) for r in self.resources for n in items):
                 raise ValueError("ekipten hiç kimse randevulu hizmetleri vermiyor")
 
+    def limit(self) -> None:
+        """Turun kisitlari (107, app/limits.py): fiyatin kapali oldugu meslekte fiyat alanlari kayda girmez, metinde de
+        yazilamaz; sicil numarasi yalniz isteyen turde durur. Kaydeden ve gosteren her yol buradan gecer."""
+        if self.business_type == OTHER_TYPE:
+            self.business_type = limits.find_type(self.business_name, [s.name for s in self.services]) or OTHER_TYPE
+        if not catalog_license(self.business_type):
+            self.license_no = None
+        if "price" not in closed_in(self.business_type):
+            return
+        for s in self.services:
+            s.price_try = None
+            for v in s.variants:
+                v.price_try = None
+        for e in self.extras:
+            e.price_try = None
+        for r in self.resources:
+            r.prices = {}
+        for d in self.delivery:
+            d.fee_try = None
+        self.rates, self.deposit, self.deposit_account = [], None, None
+        if bad := limits.money_text(self.business_name, self.intro, self.seo_title, self.seo_description, *(x.name for s in self.services for x in (s, *s.variants)),
+                                    *(e.name for e in self.extras)):
+            raise FlowError(f"{limits.NO_PRICE} Şu yazıyı değiştir: “{bad[:80]}”", 422)
+
     def bookable(self) -> list[dict]:
         return [x for s in self.services for x in s.bookable()]
 
@@ -818,7 +855,7 @@ class Setup(_M):
         if "booking" not in self.capabilities:
             return None
         # Kayit herkese acik dugumde durur: gizlenen iletisim ve gorseller buraya girmez, acilanlar kendi alanindadir
-        return {**{k: v for k, v in self.config().items() if k not in ("contact", "logo", "cover", "meet_url", "deposit_account")}, "services": self.bookable()}
+        return {**{k: v for k, v in self.config().items() if k not in ("contact", "logo", "cover", "meet_url", "deposit_account", "license_no")}, "services": self.bookable()}
 
     def config(self) -> dict:
         """Kurulum formunun kaydi (formu yeniden doldurur)."""
@@ -828,6 +865,7 @@ class Setup(_M):
             "days": self.days, "open": self.open, "close": self.close, "step": self.step,
             "capacity": len(self.resources) if self.resources else self.capacity,
             "horizon_days": self.horizon_days, "min_notice": self.min_notice, "search": self.search,
+            **({"license_no": self.license_no} if self.license_no else {}),
             **({"seo_title": self.seo_title} if self.seo_title else {}),
             **({"seo_description": self.seo_description} if self.seo_description else {}),
         }
@@ -870,7 +908,7 @@ _FIELD_TR = {"business_name": "Sayfa adı", "intro": "Tanıtım", "services": "S
              "contact": "İletişim", "phone": "telefon", "address": "açık adres", "name": "ad", "minutes": "süre", "unit": "birim",
              "price_try": "fiyat", "stock": "stok", "rent_units": "kiralık adedi", "variants": "seçenekler", "specs": "özellikler",
              "label": "özellik adı", "v": "değer", "fee_try": "teslim ücreti", "title": "unvan", "skills": "yaptığı işler",
-             "seo_title": "Arama başlığı", "seo_description": "Arama açıklaması", "logo": "Logo", "cover": "Kapak görseli", "photo": "görsel",
+             "license_no": "Sicil numarası", "seo_title": "Arama başlığı", "seo_description": "Arama açıklaması", "logo": "Logo", "cover": "Kapak görseli", "photo": "görsel",
              "questions": "Müşteriye sorular", "options": "seçenekler", "meet_url": "Görüşme bağlantısı", "online": "Çevrim içi hizmetler",
              "prices": "kişinin fiyatı", "extras": "Ek hizmetler", "special": "Özel günler", "rates": "Saate göre fiyat", "percent": "yüzde",
              "seats": "kişi sayısı", "date": "tarih", "from": "başlangıç", "to": "bitiş", "gap": "Randevu arası", "repeat_max": "Düzenli randevu", "deposit": "Kapora", "value": "tutar",
@@ -976,7 +1014,7 @@ def type_choice(t: Type, text: str = "") -> dict:
     return {"key": t.key, **({"hours": hours} if hours else {}), "label": ({"i": "İ", "ı": "I"}.get(t.label[:1]) or t.label[:1].upper()) + t.label[1:],
             "services": [{"name": n, "minutes": m, **({} if (s := item_nature(n, kind_for(n), t)) is None else {"service": s}),
                           **({"unit": u} if (u := item_unit(n, t, kind_for(n))) else {})} for n, m in offers_for(t)],
-            "suggested": suggested_caps(t.key, text)}
+            "suggested": suggested_caps(t.key, text), **({"limits": x} if (x := limits.of_type(t.key)) else {})}
 
 
 def suggested_caps(bt: str | None, text: str = "") -> list[str]:
@@ -1661,6 +1699,7 @@ async def save(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, setup: Se
     # cikmaz (attributes.unlisted). Model cagrilmaz (tur secimi yalniz katalogdan).
     if setup.business_type != OTHER_TYPE and not await fetch_type(conn, setup.business_type):
         raise FlowError("işletme türü bulunamadı", 422)
+    setup.limit()
     await check_specs(conn, setup)
     await check_images(conn, owner_id, intent_id, setup)
     c = dict(r["constraints"] or {})
@@ -1681,6 +1720,8 @@ async def save(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, setup: Se
         await _republish_ok(conn, c)
 
     if publish or live:
+        if (lic := catalog_license(setup.business_type)) and not setup.license_no:
+            raise FlowError(f"Yayınlamak için {lic['label'][:1].lower() + lic['label'][1:]} gerekli. “Sayfa” adımında yaz.", 422)
         await _accept_terms(conn, owner_id, r, accept_terms)
         attrs = _listing_attrs(setup, r, live)
         want = expected or {}
@@ -1766,6 +1807,9 @@ async def preview(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, setup:
     if r["kind"] != KIND:
         raise FlowError("bu iş bir işletme sayfası değil", 409)
     c = r["constraints"] or {}
+    if setup.business_type != OTHER_TYPE:
+        await fetch_type(conn, setup.business_type)
+    setup.limit()
     live = await _live_listing(conn, owner_id, c)
     attrs = _listing_attrs(setup, r, live)
     if live and not (await form_until(conn, intent_id, c, attrs, live))[0]:
@@ -2088,6 +2132,11 @@ async def item_kind(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, name
             "unit": item_unit(name, get_type(bt), t)}
 
 
+def _told_caps(setup: Setup) -> list[str]:
+    """Metin onerisinde anilan yetenekler: teklif toplanmayan meslekte (107) teklif sozu gecmez."""
+    return [c for c in setup.capabilities if c != "quote" or "quote" not in closed_in(setup.business_type)]
+
+
 async def seo_suggest(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, setup: Setup) -> dict:
     """Arama basligi ve aciklamasi onerisi (13.13). Modele yalniz sayfanin herkese acik alanlari gider; oneri
     cekirdek denetiminden gecmezse ya da model yoksa kuralla kurulur. Yayina girmesi sahibinin onayiyla olur."""
@@ -2103,7 +2152,7 @@ async def seo_suggest(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, se
     t = get_type(setup.business_type)
     hours = (f"{days_text(setup.days)} {setup.open}-{setup.close}" if "booking" in setup.capabilities else None)
     ctx = seo.suggestion_context(setup.business_name, t.label if t else None, setup.place.model_dump(exclude_none=True),
-                                 [x.name for x in setup.services], setup.capabilities, hours, setup.intro)
+                                 [x.name for x in setup.services], _told_caps(setup), hours, setup.intro)
     if has_sensitive(json.dumps(ctx, ensure_ascii=False)):
         return seo.rule_text(ctx)
     try:
@@ -2138,7 +2187,7 @@ async def intro_suggest(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, 
     hours = f"{days_text(setup.days)} {setup.open}-{setup.close}" if "booking" in setup.capabilities else None
     ctx = seo.suggestion_context(setup.business_name, t.label if t and t.key != OTHER_TYPE else None,
                                  setup.place.model_dump(exclude_none=True), [x.name for x in setup.services],
-                                 setup.capabilities, hours, None)
+                                 _told_caps(setup), hours, None)
     rows = [(lt.TITLE, "Sayfanın adı", ctx["ad"]), ("tur", "Ne yapıyor", ctx["tur"]),
             (lt.PLACE, "Yer", ", ".join(v for v in (ctx["ilce"], ctx["il"]) if v)),
             ("sunulan", "Sunulanlar", ", ".join(ctx["sunulanlar"])),
@@ -2200,6 +2249,7 @@ def _listing_attrs(setup: Setup, r: dict, live: dict | None) -> dict:
         **({"images": pics} if not r["role_sensitive"] and (pics := setup.images()) else {}),
         "capabilities": setup.capabilities, "role_ref": role_ref(r["role_edge_id"]),
         **({"intro": setup.intro} if setup.intro else {}),
+        **({"license": {"label": catalog_license(setup.business_type)["label"], "no": setup.license_no}} if setup.license_no else {}),
         **({"unlisted": True} if r["role_sensitive"] else {}),
         # isletmenin yazip actigi iletisim (13.13); gizledigi bilgi kayda girmez, ozel nitelikli rolde hic yoktur
         **({"contact": shown} if not r["role_sensitive"] and setup.contact and (shown := setup.contact.shown()) else {}),
@@ -2280,7 +2330,9 @@ def public_business(attrs: dict) -> dict | None:
         "days_text": days_text(h.get("days") or [1]) if h.get("days") else None,
         "open": h.get("open"), "close": h.get("close"), "break": h.get("break"),
         "type_label": attrs.get("type_label"), "place": attrs.get("place"), "intro": attrs.get("intro"),
-        "role_label": attrs.get("role_label"), **({"images": pics} if (pics := attrs.get("images")) else {}),
+        "role_label": attrs.get("role_label"), **({"license": lic} if (lic := attrs.get("license")) else {}),
+        **({"closed": x["closed"]} if (x := limits.of_type(attrs.get("type"))) and x["closed"] else {}),
+        **({"images": pics} if (pics := attrs.get("images")) else {}),
         **({"contact": {**ct, **({"phone_text": phone_text(ct["phone"])} if ct.get("phone") else {})}} if (ct := attrs.get("contact")) else {}),
     }
 
@@ -2951,10 +3003,11 @@ async def pages_for_intent(conn: AsyncConnection, owner_id: UUID, r: dict, limit
     from app.places.search import intent_type
 
     c = r.get("constraints") or {}
-    if r.get("kind") == KIND or c.get("sensitive_flag"):
+    if r.get("kind") == KIND:
         return []
     trade = await intent_type(conn, r)
-    if not trade:
+    # Hassas iste (hasta) yalniz teklifin kapali oldugu meslegin sayfalari listelenir: baska yolu yoktur ve kimseye bilgi gitmez
+    if not trade or c.get("sensitive_flag") and "quote" not in closed_in(trade.key):
         return []
     place = c.get("place") or _answer_place(c.get("answers", [])) or {}
     city, district = place.get("city"), place.get("district")
@@ -2969,10 +3022,10 @@ async def pages_for_intent(conn: AsyncConnection, owner_id: UUID, r: dict, limit
         {"me": owner_id, "trade": trade.key, "city": city, "district": district, "lim": limit})
     out = []
     for n in await cur.fetchall():
-        a = n["attributes"] or {}
+        a = limits.without_prices(n["attributes"] or {})
         b = public_business(a) or {}
         p = a.get("place") or {}
-        out.append({"listing_id": str(n["id"]), "name": n["name"], "type_label": a.get("type_label"),
+        out.append({**({"closed": b["closed"]} if b.get("closed") else {}), "listing_id": str(n["id"]), "name": n["name"], "type_label": a.get("type_label"),
                     "where": " / ".join(x for x in (p.get("district"), p.get("neighborhood")) if x) or n["city"],
                     "services": b.get("offerings", [])[:8], "capabilities": b.get("capabilities", []),
                     "days_text": b.get("days_text"), "hours": f"{b.get('open')}-{b.get('close')}",

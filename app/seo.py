@@ -149,7 +149,7 @@ def description(x: dict) -> str:
     offers = [o.get("name") for o in biz.get("offerings") or [] if o.get("name")]
     caps = biz.get("capabilities") or []
     can = [w for c, w in (("booking", "online randevu"), ("order", "sipariş"), ("rental", "kiralama"),
-                          ("quote", "teklif isteği")) if c in caps]
+                          ("quote", "mesaj" if "quote" in (biz.get("closed") or []) else "teklif isteği")) if c in caps]
     parts = [
         f"{x['title']}{' (' + where + ')' if where else ''}",
         biz.get("intro") or (", ".join(offers[:4]) if offers else None),

@@ -22,7 +22,7 @@ from uuid import UUID
 
 from psycopg import AsyncConnection, errors
 
-from app import actions, catalog, directory
+from app import actions, catalog, directory, limits
 from app.agent.wants import (
     YEARS,
     Bound,
@@ -96,7 +96,7 @@ def records(row: dict, me: UUID | None = None) -> list[Record]:
     """Yayindaki kayit -> karsilastirilacak kalemler: ilan ve talep tektir, isletme sayfasinda her sunulan ayri."""
     from app.agent.booking import KIND, public_business
 
-    a = row["attributes"] or {}
+    a = limits.without_prices(row["attributes"] or {})      # fiyatin kapali oldugu meslek (107)
     base = {"id": str(row["id"]), "own": me is not None and row["owner_id"] == me, "at": row["created_at"]}
     if a.get("kind") != KIND:
         fields = [(str(f.get("label") or ""), str(f.get("value") or "")) for f in a.get("fields") or []]
