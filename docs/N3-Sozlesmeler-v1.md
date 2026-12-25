@@ -28,6 +28,8 @@ Kullanıcı "BMW'mi satmak istiyorum" gibi **tek cümle** söyler (yazarak veya 
     - **İşin içinde de sorulur.** Süren işte yazılan soru cevaplanır; işin yolu, türü ve bekleyen kartı değişmez.
     - **Yerdeki işletmeler.** "... var mı", "... kimler" sorusunda rehberdeki işletmeler `guide` bloğuyla sıralanır (organik sıra, sponsorlu yer yok, telefon modele gitmez); dokununca işletmenin penceresi açılır.
     - **Model yanıt vermezse** okunan kaynağın kendi özeti ve düğmesi gösterilir.
+    - **Tek başına yazılan genel başlık** ("Hizmetler", "Ürünler") göz atmaktır: o başlıkta neler olduğu söylenir, iş açılmaz. Belli bir eşya ("Casio saat") yazılırsa ne yapılacağı sorulur.
+    - **Hassas konuda genel soru.** Kimseyi anlatmayan sağlık, siyaset, dernek sorusu cevaplanır; kişisel ya da şüpheli cümle rızaya gider (Anayasa 13.12, `app/agent/general.py`, sözcükler `db/seed/general_question.json`).
     - **Ekran sorudan başlar.** Uzun cevap başından görünür, sayfa sonuna kaymaz.
 
 ## 2. Kart zarfı (CardEnvelope)

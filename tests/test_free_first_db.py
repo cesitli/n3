@@ -3,6 +3,7 @@ icinde yeniden yayin hak harcamaz; sayfa yayininda da ayni kural islere bakmadan
 import psycopg
 import pytest
 
+from app import legal
 from tests.test_admin_settings_db import _as, _person, restore  # noqa: F401
 from tests.test_credit_db import client  # noqa: F401
 from tests.test_flow_db import ADMIN, _guest
@@ -50,6 +51,7 @@ async def test_admin_sets_the_free_quota(client, ready):  # noqa: F811
     assert p["pending"]["view"]["text"] == "30 TL, her hesaba ilk 3 ücretsiz"
     r = await cl.post("/v1/admin/prices/listing_fee/decide", json={"accept": True, "seen": p["pending"]["seen"]})
     assert r.status_code == 200 and r.json()["status"] == "active", r.text
+    legal._CACHE.update(at=0.0, val=None)      # sayfa kosullari bir dakika bellekte tutar; onceki deneme doldurmus olabilir
     assert "her hesaba ilk 3 ücretsiz" in (await cl.get("/fiyatlar")).text
 
 

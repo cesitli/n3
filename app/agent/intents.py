@@ -21,6 +21,7 @@ from app import actions, modules, signals
 from app.agent import answers, listing_card, options, prompts, settle, stored, templates
 from app.agent import chitchat
 from app.agent import actionbuild
+from app.agent.general import about_someone, follows_up, general_question, points_back
 from app.agent.journeys import ANSWER, CHAT_ONLY, NEW_ACTION, OFFER_BOOKING, is_local, journey_for, kinds, routes
 from app.agent.local_cards import LOCAL_REPLY, local_draft
 from app.agent.memory import place_from, recall
@@ -902,11 +903,28 @@ async def _recent_chat(conn: AsyncConnection, owner_id: UUID, n: int) -> list[di
               AND e.created_at > now() - interval '30 minutes'
               AND e.created_at > coalesce((SELECT max(i.created_at) FROM core.intents i WHERE i.owner_id = %(me)s),
                                           '-infinity'::timestamptz)
-            ORDER BY e.created_at DESC LIMIT %(n)s""",
+            ORDER BY e.created_at DESC, e.id DESC LIMIT %(n)s""",
         {"me": owner_id, "n": 2 * min(n, 4)},
     )
     return [{"kim": "kullanici" if r["kind"] == "chat_message" else "asistan", "metin": r["t"]}
             for r in reversed(await cur.fetchall()) if r["t"]]
+
+
+def _unlinked(prior: list[dict], text: str) -> list[dict]:
+    """Genel bir saglik / dernek sorusu yalniz devam sorusuna baglam olur. Kisi kendinden ya da birinden soz ediyorsa
+    ("bende de var") ya da baska bir is istiyorsa o soru baglamdan cikar: ikisi birlikte kisinin saglik bilgisi
+    olurdu ve modele rizasiz giderdi (Anayasa 8.2)."""
+    if follows_up(text):
+        return prior
+    # Kisisel cumlede yanitlara da bakilir: soru pencerenin disinda kalmis, yalniz devami gorunuyor olabilir
+    own = about_someone(text)
+    at = next((n for n, m in enumerate(prior)
+               if (own or m["kim"] == "kullanici") and sensitive_category(m["metin"])), None)
+    if at is None:
+        return prior
+    while at and prior[at]["kim"] == "asistan":      # yanitin sorusu da gider
+        at -= 1
+    return prior[:at]                                # sonrasi da o konunun devamidir
 
 
 async def _chitchat(conn: AsyncConnection, owner_id: UUID, text: str, reply: str | None,
@@ -990,6 +1008,8 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
     # Saglik isletmesinin sahibi kendi isini sunuyorsa bu onun saglik bilgisi degildir (split.own_practice)
     own = own_practice(text)
     sensitive = not own and sensitive_category(text) is not None  # saglik, siyasi gorev, dernek
+    # Kimseyi anlatmayan bilgi sorusu ("dernek nasıl kurulur") kisisel veri degildir: yalniz cevaplanir, ondan is acilmaz
+    general = sensitive and general_question(text)
 
     from app.agent import navigate
 
@@ -998,7 +1018,7 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
     if intent is not None:
         await _log_message(conn, owner_id, intent["id"], text)
         c = intent["constraints"] or {}
-        if not may_send(c) or (sensitive and not c.get("sensitive_flag") and get_provider().tier >= 3):
+        if not may_send(c) or (sensitive and not general and not c.get("sensitive_flag") and get_provider().tier >= 3):
             # riza/aktarim dayanagi yok: yazilan bilgi modele gitmez, suren kart yerinde kalir (8.2)
             return ChatResult(intent_id=intent["id"], card=None, notice=SENSITIVE_NOTICE)
         c = settle.note(c, text)
@@ -1006,7 +1026,10 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
         ctx = _model_context(intent, c.get("first_message", ""), text,
                              remembered=await recall(conn, owner_id, intent.get("role_edge_id")),
                              **await _learned(conn, intent["kind"], c))
-        if talked := await _job_chat(conn, owner_id, intent["id"], text):
+        talked = await _job_chat(conn, owner_id, intent["id"], text)
+        if not c.get("sensitive_flag"):      # rizali iste konu zaten aciktir
+            talked = _unlinked(talked, text)
+        if talked:
             ctx["onceki_sohbet"] = talked
         turn = None
         if (page := navigate.page_of(text)) is None:
@@ -1028,6 +1051,9 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
                 (owner_id, intent["id"], Jsonb({"text": a.reply})))
             return ChatResult(intent_id=intent["id"], card=None, reply=a.reply, suggestions=a.suggestions,
                               screen=chat_screen(a.blocks))
+        if general and not c.get("sensitive_flag"):
+            # Cevap yazilamadi: konu ise islenmez, suren kart yerinde kalir
+            return ChatResult(intent_id=intent["id"], card=None, notice=SENSITIVE_NOTICE)
         if turn is not None and turn.out.vazgec:
             # Kullanici bu isi istemiyor: akis birakilir. Bos (cevapsiz) is kapatilir; ilerlemesi olan isi
             # kapatmak geri alinamaz, kullanici onaylar.
@@ -1078,7 +1104,7 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
         reply = multi_reply(out)
         return ChatResult(intent_id=None, card=None, reply=reply, multi=out)
 
-    if sensitive:
+    if sensitive and not general:
         # Tek cumlelik hassas mesaj: once acik riza (KVKK md.6); kaydedilmez, modele gitmez.
         return ChatResult(intent_id=None, card=None, reply=CONSENT_REPLY, multi=single_pending(text))
 
@@ -1097,7 +1123,13 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
     remembered = await recall(conn, owner_id, role_edge_id)
     mctx = _model_context(None, text, None, remembered=remembered, **await _first_learned(conn, text))
     # Iki kademeli sohbet: is acmamis son mesajlar baglamdir; niyet onlarla birlikte dogabilir ("evet, ac")
-    prior = await _recent_chat(conn, owner_id, talk)
+    recent = await _recent_chat(conn, owner_id, talk)
+    prior = _unlinked(recent, text)
+    if len(prior) < len(recent) and points_back(text):
+        # "bende bunların hepsi var": saglik sorusuna baglanan kisisel soz. Baglamsiz anlasilmaz, baglamla kisinin
+        # saglik bilgisidir; tek cumlelik hassas mesaj gibi once riza istenir.
+        topic = next((k for m in recent if (k := sensitive_category(m["metin"]))), None)
+        return ChatResult(intent_id=None, card=None, reply=CONSENT_REPLY, multi=single_pending(text, topic))
     # Bu isi doguran sohbette kullanicinin yazdiklari da dayanaktir (settle.py); asistanin yanitlari degil
     spoken = [m["metin"] for m in prior if m["kim"] == "kullanici"]
     if prior:
@@ -1131,6 +1163,10 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
         mctx.update(assistant.model_calendar(pages))   # izin eylemi icin: bugunun tarihi ve ekipteki kisiler
     turn = await _converse(conn, owner_id, None, mctx, need_card=True,
                            seen={"first_message": text, "said": spoken})
+    asked = [text] if general else [m["metin"] for m in prior if m["kim"] == "kullanici" and sensitive_category(m["metin"])]
+    if asked and (turn is None or turn.out.kind not in CHAT_ONLY):
+        # Hassas konudan is, riza olmadan dogmaz (Anayasa 8.1): genel soru cevaplanir, istek rizaya gider
+        return ChatResult(intent_id=None, card=None, reply=CONSENT_REPLY, multi=single_pending(asked[-1]))
     if turn is not None and turn.out.kind not in (OFFER_BOOKING, ANSWER) and not turn.out.vazgec and (
             page or turn.out.kind == NEW_ACTION and booking.asks_page(str((turn.out.yeni_islem or {}).get("label") or ""))):
         # Acik sayfa kurma istegi: model onu yeni bir islem (belge) ya da belirsiz sansa da sayfa kurulumu acilir
