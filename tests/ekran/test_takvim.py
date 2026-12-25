@@ -2,10 +2,12 @@
 import os
 import re
 import tempfile
+from datetime import datetime, timedelta
 
 import psycopg
 from playwright.async_api import expect
 
+from app.agent.booking import TZ, _day_label
 from tests.onayli import onayli
 from tests.test_booking_db import SETUP as KUAFOR
 from tests.test_flow_db import ADMIN
@@ -154,12 +156,18 @@ async def test_musteri_soruyu_cevaplar_saatini_degistirir_takvime_ekler(sayfa, s
     ben = p.locator(".psec", has=p.get_by_role("heading", name="Randevularım"))
     await expect(ben.get_by_role("link", name="Takvime ekle")).to_be_visible()
     await ben.get_by_role("button", name="Saatini değiştir").click()
+    # yarin: bugunun saatleri aksam azalir, gece gun listeden cikar; deneme gunun saatine bagli olmasin
+    gun = ben.locator(".chips.days .chip", has_text=_day_label(datetime.now(TZ).date() + timedelta(days=1)))
+    await gun.click()
+    await expect(gun).to_have_class(re.compile(r"\bon\b"))
     await ben.locator(".slot:not([disabled])").nth(6).click()
     await ben.get_by_role("button", name="Bu saati iste").click()
     await expect(ben).to_contain_text("randevun durur")
     await expect(ben.locator(".plink")).to_have_count(2)
     await ctx.close()
     o = await sayfa.open("/takvim")
+    await o.get_by_role("button", name="Gün", exact=True).click()
+    await o.get_by_role("button", name="Sonraki", exact=True).click()      # istenen gun: yarin
     await expect(o.locator(".phead .tag")).to_contain_text("1 istek bekliyor")
 
 
