@@ -16,11 +16,12 @@ Organik siralama ucretli gorunurlukten bagimsizdir (17.4). Model cagrilmaz.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from uuid import UUID
 
-from psycopg import AsyncConnection
+from psycopg import AsyncConnection, errors
 
 from app import actions, catalog, seo
 from app.agent.booking import open_attrs
@@ -240,34 +241,42 @@ async def guide_rows(conn: AsyncConnection, city: str, district: str | None, t: 
 
 
 _GUIDE_PATHS: tuple[float, set[str]] | None = None
+_GUIDE_LOCK = asyncio.Lock()
+_PAGES = "SELECT city, district, key FROM core.place_pages WHERE key = ANY(%s::text[])"
+_PAGES_SCAN = """SELECT DISTINCT n.city, n.district, c.key
+                   FROM core.nodes n, LATERAL jsonb_array_elements_text(n.attributes -> 'categories') AS c(key)
+                  WHERE n.kind = 'provider' AND n.source = 'overture' AND n.status = 'active' AND n.visibility = 'public'
+                    AND n.city IS NOT NULL AND n.district IS NOT NULL AND c.key = ANY(%s::text[])"""
 
 
 async def guide_paths(conn: AsyncConnection, types: set[str]) -> set[str]:
-    """Rehberde (acik veri) o turden isletmesi olan ilce sayfalari; tur basina tek sorgu, 1 saat onbellek."""
+    """Rehberde (acik veri) o turden isletmesi olan ilce sayfalari; 1 saat onbellek. Hazir ozetten okunur (110): rehberi
+    tur tur taramak, sunucu yeni acildiginda site haritasini dakikalarca bekletiyordu. Ayni anda gelen istekler tek okumayi bekler."""
     import time
 
     from app.places.trades import by_key
 
     global _GUIDE_PATHS
-    if _GUIDE_PATHS and time.monotonic() - _GUIDE_PATHS[0] < 3600:
-        return _GUIDE_PATHS[1]
-    out: set[str] = set()
-    try:
-        async with conn.transaction():
-            for k in sorted(types):
-                trade = by_key(k)
-                if trade is None or not trade.cats:
-                    continue
-                cur = await conn.execute(
-                    """SELECT DISTINCT city, district FROM core.nodes
-                        WHERE kind = 'provider' AND source = 'overture' AND status = 'active' AND visibility = 'public'
-                          AND city IS NOT NULL AND district IS NOT NULL
-                          AND (attributes -> 'categories') ?| %s::text[]""", (list(trade.cats),))
-                out |= {path(r["city"], r["district"], k) for r in await cur.fetchall()}
-    except Exception:   # noqa: BLE001
-        return set()
-    _GUIDE_PATHS = (time.monotonic(), out)
-    return out
+    async with _GUIDE_LOCK:
+        if _GUIDE_PATHS and time.monotonic() - _GUIDE_PATHS[0] < 3600:
+            return _GUIDE_PATHS[1]
+        of: dict[str, list[str]] = {}          # kategori -> turler
+        for k in sorted(types):
+            for c in (t.cats if (t := by_key(k)) else ()):
+                of.setdefault(c, []).append(k)
+        rows = None
+        for q in (_PAGES, _PAGES_SCAN):      # ozet (110) yoksa rehber bir kez okunur
+            try:
+                async with conn.transaction():
+                    rows = await (await conn.execute(q, (list(of),))).fetchall()
+                break
+            except errors.UndefinedTable:
+                continue
+            except Exception:   # noqa: BLE001
+                return set()
+        out = {path(r["city"], r["district"], k) for r in rows or () for k in of[r["key"]]}
+        _GUIDE_PATHS = (time.monotonic(), out)
+        return out
 
 
 async def page_data(conn: AsyncConnection, city: str, district: str | None, t: catalog.Type) -> dict:
