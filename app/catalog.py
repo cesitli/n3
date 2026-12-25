@@ -38,7 +38,7 @@ import json
 import logging
 import re
 from collections import OrderedDict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import psycopg
@@ -157,6 +157,8 @@ class Journey:
     # giris sayfasindan baslatilmaz.
     start: str | None = None
     start_label: str | None = None
+    # Arama basligi ve aciklamasi: {order, verbs, ask, line} (bkz. _search_words). Yoksa dugme adi kullanilir.
+    search: dict = field(default_factory=dict)
 
 
 _JOURNEY_FIELDS = ("label", "confirm_label", "consequence", "pick_title", "pick_purpose", "wa_text",
@@ -333,13 +335,29 @@ def _schema_org(v) -> str | None:
     return v if isinstance(v, str) and SCHEMA_ORG_RE.match(v) else None
 
 
+def _search_words(v) -> dict:
+    """Yolun Google'daki sozleri (seed journey.search): verbs baslikta ("randevu al"), ask aciklamanin sorusu
+    ("{yerde} {tur} {mi} arıyorsun?"), line ne yapilacagi. Bozuk parca yok sayilir."""
+    if not isinstance(v, dict):
+        return {}
+    out: dict = {"verbs": [x[:30] for x in _strs(v.get("verbs"))[:4]]} if isinstance(v.get("verbs"), list) else {}
+    if isinstance(v.get("order"), int):
+        out["order"] = v["order"]
+    if isinstance(v.get("ask"), str) and not re.sub(r"\{(yerde|tur|mi)\}", "", v["ask"]).count("{"):
+        out["ask"] = v["ask"].strip()[:80]
+    if isinstance(v.get("line"), str) and v["line"].strip():
+        out["line"] = v["line"].strip()[:100]
+    return out
+
+
 def _journey(key: str, a: dict) -> Journey:
     missing = [f for f in _JOURNEY_FIELDS if not a.get(f)]
     if missing:
         raise ValueError(f"eksik alan: {missing}")
     start = str(a["start"]).strip()[:80] if a.get("start") and "{tur}" in str(a["start"]) else None
     return Journey(key, *(str(a[f]) for f in _JOURNEY_FIELDS), note=a.get("note") or None,
-                   start=start, start_label=str(a["start_label"]).strip()[:30] if start and a.get("start_label") else None)
+                   start=start, start_label=str(a["start_label"]).strip()[:30] if start and a.get("start_label") else None,
+                   search=_search_words(a.get("search")))
 
 
 def build(rows: dict[str, list[tuple[str, dict]]], source: str, fallback: Catalog | None = None) -> Catalog:
@@ -358,6 +376,9 @@ def build(rows: dict[str, list[tuple[str, dict]]], source: str, fallback: Catalo
     journeys = {j.key: j for j in each("journey", _journey)}
     cats = {k: str(a.get("label")) for k, a in rows.get("place_category", []) if a.get("label")}
     if fallback:
+        # arama sozleri kayitta yoksa tohumdan (eski kurulum: ayrica migration gerekmez, kayittaki deger ezilmez)
+        journeys = {k: replace(j, search=fallback.journeys[k].search)
+                    if not j.search and k in fallback.journeys else j for k, j in journeys.items()}
         journeys = {**fallback.journeys, **journeys}
         cats = {**fallback.cat_labels, **cats}
     return Catalog(types, journeys, cats, source)

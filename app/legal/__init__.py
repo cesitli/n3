@@ -40,7 +40,8 @@ PAGES: dict[str, dict] = {
                  "description": "İşletmeler için hizmet kredisi paketleri ve platform hizmetlerinin fiyatları. "
                                 "Kredi ödeme onaylanınca anında hesabınıza tanımlanır; fiziksel ürün yoktur."},
     "hakkimizda": {"title": "Hakkımızda", "short": "Hakkımızda",
-                   "description": "Çeşitli İlanlar: ihtiyacınızı bir cümleyle yazın, uygun esnaf ve işletmelerden teklif toplayalım."},
+                   "description": "Çeşitli İlanlar kişisel asistanınızdır: kişi, işletme, yarı kurum, kurum ve yapay zekâ vekili aynı ekrandan iş yapar; "
+                                  "her iş bir sonuçla kapanır."},
     "iletisim": {"title": "İletişim ve şirket bilgileri", "short": "İletişim",
                  "description": "Şirket unvanı, adres, telefon, e-posta ve vergi bilgileri."},
     "mesafeli-satis-sozlesmesi": {"title": "Mesafeli satış sözleşmesi", "short": "Mesafeli satış sözleşmesi",

@@ -4264,8 +4264,7 @@ async def country_hub(tur: str):
     if t is None:
         raise HTTPException(404)
     return page("index.html", meta={"title": directory.country_title(t), "url": seo.base() + directory.country_path(t.key),
-                                    "description": seo._cut(f"{t.label}: Türkiye'nin 81 ilinde iş başlat; tür ve konum "
-                                                            "hazır gelir, işlemi sen seçersin.", seo.DESC_MAX)},
+                                    "description": directory.country_description(t)},
                 robots="index, follow", marks={HOME_SLOT: directory.render_country(t)})
 
 

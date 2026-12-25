@@ -22,6 +22,11 @@ from app.places.tr import fold
 SHORT_ID = 12           # adresteki kisa kimlik: kayit kimliginin ilk 12 onaltilik hanesi (48 bit)
 TITLE_MAX = 60
 DESC_MAX = 155
+# Sitenin kendi tanimi (proje sahibinin cumlesi): asistan, takip, sonuc; islem, tur ya da sektor adi saymaz. Ana sayfa, baglanti onizlemesi
+# (paylasim.png'deki yazi dahil) ve ajan karti ayni cumleyi kullanir.
+SITE_TITLE = "Kişisel Asistanınla İşlerini Bitir"
+SITE_SUMMARY = ("Çeşitli İlanlar kişisel asistanın: işlerini ve müşterilerini takip eder, doğru kişiyi bulur, "
+                "fiyat karşılaştırır, sonuca ulaştırır. Form yok, filtre yok.")
 MIN_REVIEWS = 3         # puan yapilandirilmis veriye en az bu kadar dogrulanmis yorumla girer
 BUSINESS = "offer_booking"   # booking.KIND (dongusel import olmasin diye burada)
 

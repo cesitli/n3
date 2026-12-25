@@ -17,6 +17,7 @@ Organik siralama ucretli gorunurlukten bagimsizdir (17.4). Model cagrilmaz.
 from __future__ import annotations
 
 import json
+import re
 from uuid import UUID
 
 from psycopg import AsyncConnection
@@ -24,6 +25,7 @@ from psycopg import AsyncConnection
 from app import catalog, seo
 from app.agent.booking import open_attrs
 from app.places import areas as tr_areas
+from app.places import tr
 from app.places.tr import IL, fold
 
 MAX_ITEMS = 50
@@ -98,10 +100,15 @@ def said(text: str) -> tuple[str, catalog.Type] | None:
     return max(hits, key=lambda h: h[0])[1:] if hits else None
 
 
+def _place(city: str, district: str | None, form=str) -> str:
+    """"Samsun", "Samsun İlkadım"; "Iğdır Merkez" ili de soyler. form: hal eki (tr.locative)."""
+    return form(city if not district else district if district.startswith(city + " ") else f"{city} {district}")
+
+
 def starts(t: catalog.Type, city: str, district: str | None) -> list[dict]:
     """Isi baslatan dugmeler: turun cumleleri (sentences), konum basta. Dugme adi yolun tanimindan."""
     # Virgulsuz tek cumle: cok isli mesaj gibi bolunmez (split.py); ek uyumu gerekmesin diye "bolgesinde"
-    where = city if not district else district if district.startswith(city + " ") else f"{city} {district}"   # "Iğdır Merkez" ili de soyler
+    where = _place(city, district)
     js = catalog.current().journeys
     return [{"journey": k, "label": js[k].start_label or js[k].label, "text": f"{where} bölgesinde {text}"}
             for k, text in sentences(t).items()]
@@ -297,20 +304,68 @@ def _where(d: dict) -> str:
     return f"{d['district']}/{d['city']}" if d["district"] else d["city"]
 
 
+def _search_journeys(t: catalog.Type) -> list[catalog.Journey]:
+    """Sayfanin basligina giren yollar, yolun tanimindaki siraya gore (journey.search.order). Cumlesi kurulamayan
+    turde ("camcı / PVC") turun yollari; randevu yalniz cumlesi varsa (hazir hizmeti olan tur)."""
+    js = catalog.current().journeys
+    keys = list(sentences(t)) or [k for k in js if k in t.routes and js[k].start and k != "booking"]
+    return sorted((js[k] for k in keys), key=lambda j: j.search.get("order", 99))
+
+
+def _verbs(t: catalog.Type, room: int) -> str:
+    """"Randevu Al, Fiyat Al": once her yolun ilk fiili, yer kalirsa ikincileri. Fiiller yolun tanimindan
+    (journey.search.verbs; yoksa dugme adi): yeni bir islem eklenince basligi da kendiliginden dogru cikar."""
+    vs = [j.search.get("verbs") or [_lower(j.start_label or j.label)] for j in _search_journeys(t)]
+    out: list[str] = []
+    for v in [v[0] for v in vs] + [x for v in vs for x in v[1:]]:
+        if v not in out and (not out or len(", ".join([*out, v])) <= room):
+            out.append(v)
+    return tr.heading(", ".join(out) or "iş başlat")
+
+
+def _names(d: dict, room: int) -> str:
+    """"Listede Duru Halı Yıkama, Asil Halı var.": sayfadaki firma adlari, sayfa sirasiyla, en cok uc ad (proje
+    sahibi istedi). Uzun ilk ad yeri tek basina doldurursa siradaki addan baslanir; kendi sayfasini acan firma
+    varsa hep ondan baslanir. Adin icinde telefon varsa o ad yazilmaz."""
+    names = dict.fromkeys(" ".join(str(x.get("name") or "").split()) for x in [*d["items"], *(d.get("guide") or [])])
+    ok = [n for n in names if n and not re.search(r"\d(?:[\s().-]*\d){6}", n)]
+    best: list[str] = []
+    for i in range(1 if d["items"] else len(ok)):
+        out: list[str] = []
+        for n in ok[i:]:
+            if len(out) < 3 and len(f"Listede {', '.join([*out, n])} var.") <= room:
+                out.append(n)
+        best = out if len(out) > len(best) else best
+    return f"Listede {', '.join(best)} var." if best else ""
+
+
+def _pitch(t: catalog.Type, where: str, found: str = "", d: dict | None = None) -> str:
+    """Aciklama: soru, firma adlari, her niyet icin ne yapilacagi, bolgede ne var, sonuc. Sozler yolun tanimindan; sigmayan cumle hic yazilmaz,
+    cumle ortadan kesilmez. Telefon ve adres girmez."""
+    js = _search_journeys(t)
+    name = _lower(t.label.split(" / ")[0])   # "Özel ders / kurs" cumlede "özel ders"
+    ask = next((j.search["ask"] for j in js if j.search.get("ask")), None)
+    head = (ask.format(yerde=where, tur=name, mi=tr.question(name)) if ask else f"{where} {name}: {_lower(_verbs(t, 60))}.")
+    lines = [j.search["line"] for j in js if j.search.get("line")]
+    out = seo._cut(head, seo.DESC_MAX)
+    names = _names(d, seo.DESC_MAX - len(out) - 2 - len(lines[0] if lines else "")) if d else ""   # ilk is cumlesine yer kalir
+    for x in (names, *lines, found, "İş bir sonuçla kapansın."):
+        if x and len(f"{out} {x}") <= seo.DESC_MAX:
+            out = f"{out} {x}"
+    return out
+
+
 def title(d: dict) -> str:
-    """"İlkadım elektrikçi – teklif topla · Samsun", "Samsun konut – satın al, kirala, sat": islemler turun yollarindan."""
-    acts = ", ".join(_lower(s["label"]) for s in d["starts"]) or "iş başlat"
-    return seo._cut(f"{d['district'] or d['city']} {_lower(d['type'].label)} – {acts}"
-                    + (f" · {d['city']}" if d["district"] else ""), seo.TITLE_MAX)
+    """"Sakarya Kuaför: Randevu Al, Fiyat Al", "İlkadım Elektrikçi: Fiyat Al, Teklif Karşılaştır · Samsun"."""
+    head = tr.heading(f"{d['district'] or d['city']} {d['type'].label}")
+    tail = f" · {d['city']}" if d["district"] else ""
+    return seo._cut(f"{head}: {_verbs(d['type'], seo.TITLE_MAX - len(head) - len(tail) - 2)}{tail}", seo.TITLE_MAX)
 
 
 def description(d: dict) -> str:
-    t, n, m = d["type"], len(d["items"]), len(d.get("posts") or [])
-    acts = ", ".join(_lower(s["label"]) for s in d["starts"])
-    head = f"{_where(d)} {_lower(t.label)}: " + (f"{acts}. " if acts else "")
+    n, m = len(d["items"]), len(d.get("posts") or [])
     found = ", ".join(v for v in (f"{n} işletme sayfası" if n else None, f"{m} ilan ve talep" if m else None) if v)
-    tail = f"Bölgede {found}. " if found else ""
-    return seo._cut(head + tail + "Tür ve konum hazır; işlemi seç, iş bir sonuçla kapansın.", seo.DESC_MAX)
+    return _pitch(d["type"], _place(d["city"], d["district"], tr.locative), f"Bölgede {found} var." if found else "", d)
 
 
 def json_ld(d: dict) -> str:
@@ -397,6 +452,7 @@ def render(d: dict) -> str:
         out.append(f"<h2>{e(_where(d))} içinde rehberdeki işletmeler</h2><ul class=\"dir guide\">")
         for x in d["guide"]:
             sub = " · ".join(v for v in (x["label"], x["district"] if not d["district"] else None) if v)
+            # data-nosnippet: telefon ve adres sayfada durur, Google aciklamasina alinmaz; firma adi alinabilir
             reach = " · ".join(v for v in (
                 f"<a href=\"tel:{e(x['phone'])}\">{e(x['phone'])}</a>" if x["phone"] else None,
                 e(x["address"]) if x["address"] else None,
@@ -405,7 +461,7 @@ def render(d: dict) -> str:
             star = f" <span class=\"g-star\">★ {x['rating']['avg']:.1f} ({x['rating']['count']})</span>".replace(".", ",", 1) if x.get("rating") else ""
             out.append(f"<li data-place=\"{e(x['id'])}\"><button type=\"button\" class=\"g-name\">{e(x['name'])}</button>{star}"
                        + (f"<br><small>{e(sub)}</small>" if sub else "")
-                       + (f"<br><small>{reach}</small>" if reach else "") + "</li>")
+                       + (f"<br><small><span data-nosnippet>{reach}</span></small>" if reach else "") + "</li>")
         out.append("</ul><p class=\"small\">Bir işletmeye dokun: onunla iş başlat ya da işletme seninse üzerine al. "
                    "Bilgiler açık veriden: Overture Maps Foundation (CDLA Permissive 2.0); puan yalnız burada tamamlanan işten gelir. "
                    "İşletmen listede yok mu? <button type=\"button\" class=\"linkish\" "
@@ -434,10 +490,13 @@ def country_path(type_key: str) -> str:
 
 
 def country_title(t: catalog.Type) -> str:
-    """"Elektrikçi – 81 ilde teklif topla": islemler turun yollarindan."""
-    js = catalog.current().journeys
-    acts = ", ".join(_lower(js[k].start_label or js[k].label) for k in sentences(t)) or "iş başlat"
-    return seo._cut(f"{t.label[:1].upper() + t.label[1:]} – 81 ilde {acts}", seo.TITLE_MAX)
+    """"Elektrikçi: 81 İlde Fiyat Al, Teklif Karşılaştır": fiiller yolun tanimindan."""
+    head = f"{tr.heading(t.label)}: 81 İlde "
+    return seo._cut(head + _verbs(t, seo.TITLE_MAX - len(head)), seo.TITLE_MAX)
+
+
+def country_description(t: catalog.Type) -> str:
+    return _pitch(t, "81 ilde")
 
 
 def render_country(t: catalog.Type) -> str:
