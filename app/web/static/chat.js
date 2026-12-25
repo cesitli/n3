@@ -122,8 +122,9 @@
     button.hidden = false;
     let rec = null;
     const icon = button.classList.contains("cbtn"); // ikonlu düğme: yazı yerine durum sınıfı
-    const label = icon ? button.getAttribute("aria-label") : button.textContent;
-    const setLabel = (t) => { if (icon) button.setAttribute("aria-label", t); else button.textContent = t; };
+    const text = button.querySelector(".lbl") || button;
+    const label = icon ? button.getAttribute("aria-label") : text.textContent;
+    const setLabel = (t) => { if (icon) button.setAttribute("aria-label", t); else text.textContent = t; };
     button.addEventListener("click", () => {
       if (rec) { rec.stop(); return; }
       rec = new SR();
@@ -158,7 +159,7 @@
     $("job").hidden = view !== "job";
     document.body.classList.toggle("panel-only", view === "panel");
     $("panel").hidden = view !== "panel";
-    // Panelim'de de aynı sohbet: sohbet kutusu ve yanıtlar panelin üstüne taşınır (işler sohbetle de yürür)
+    // Panelim'de de aynı sohbet: konuşma panelin sonuna eklenir, yazma kutusu her ekrandaki gibi altta durur
     const talkHere = view === "panel" && location.pathname === "/panelim";
     $("panel-ask").hidden = !talkHere;
     if (talkHere && $("ask-form").parentElement !== $("panel-ask")) {
@@ -169,12 +170,33 @@
       $("jobs-box").before($("home-say"));
       $("jobs-box").after($("ask-form"));
     }
+    talkFace();
     $("to-home").hidden = false;
     $("to-panel").hidden = view === "panel";
     if (view !== "job") { stopPoll(); current = null; boardReset(); setAccent(null); }
     railOpen(false);
     window.scrollTo(0, 0);
   }
+
+  /* Sohbet yüzü: konuşma başlayınca ekranda yalnız konuşma ve altta yazma kutusu kalır. Tür listesi ve alt bilgi silinmez,
+     ekranın altında durur. Konuşma alanı, üstündekiler ve kutu düşülünce ekranı tam dolduracak kadar yüksektir (--ust). */
+  const ASK_HINT = $("ask-input").placeholder;
+  function talkFace() {
+    const panel = !$("panel-ask").hidden, talking = !$("home").hidden && $("home").classList.contains("talking");
+    document.body.classList.toggle("talking", talking);
+    const hint = panel || talking ? "Vekiline yaz…" : ASK_HINT;
+    if ($("ask-input").placeholder !== hint) $("ask-input").placeholder = hint;
+    if (!talking && !panel) return;
+    const over = talking ? $("home-say").getBoundingClientRect().top + scrollY : talkTop() + 16;
+    $("home-say").style.setProperty("--ust", Math.round(over + 16 + $("ask-form").offsetHeight + 16) + "px");
+  }
+  // Sayfa kayarken üstte sabit duran çubuğun yüksekliği (telefonda logo, bilgisayarda üyelik düğmeleri)
+  const talkTop = () => Math.max(...[...document.querySelectorAll(".top, .topline")].map((x) => (getComputedStyle(x).position === "sticky" ? x.offsetHeight : 0)));
+  // Konuşmanın bittiği yer (yazma kutusunun altı); sayfanın sonu değil, onun altında alt bilgi vardır
+  const talkEnd = () => $("home-say").getBoundingClientRect().bottom + scrollY + 16 + $("ask-form").offsetHeight + 16;
+  new MutationObserver(talkFace).observe($("home"), { attributes: true, attributeFilter: ["class"] });
+  const faces = new ResizeObserver(talkFace);
+  for (const x of [$("ask-form"), ...document.querySelectorAll(".top, .topline")]) faces.observe(x);
 
   /* ---------- Sol şerit: roller ve o roldeki açık işler (Claude/ChatGPT'deki proje listesi gibi) ---------- */
   const KEY_RAIL = "n3_rail_off";
@@ -2474,7 +2496,7 @@
     // Belge formu (065): modelin canlı ekranı ("hazırladım, onaylıyor musun?") formla yarışmasın
     if (d.route !== "offer_booking" && d.phase !== "doc_draft") liveScreen(d);
     $("add-form").hidden = false;
-    $("add-input").placeholder = d.phase === "collect" ? "Vekiline yaz: bir şey ekle ya da düzelt…" : "Vekiline yaz…";
+    $("add-input").placeholder = d.phase === "collect" && !isPhone() ? "Vekiline yaz: bir şey ekle ya da düzelt…" : "Vekiline yaz…";
     const now = $("now");
     now.replaceChildren();
     if (d.route === "offer_booking") {
@@ -9922,8 +9944,9 @@
   let moving = 0;     // bizim başlattığımız kaydırma şu ana kadar sürebilir (ms)
   let settling = 0;   // yeni blok geldi: içeriği yerleşene kadar (geç gelen ekran, tablo) boy değişimi de izlenir
   const page = document.documentElement;
-  const atBottom = () => innerHeight + scrollY >= page.scrollHeight - 160;
-  const chatting = () => (!$("job").hidden && !$("job").dataset.listing) || ($("home").classList.contains("talking") && !$("home").hidden);
+  const atBottom = () => innerHeight + scrollY >= ($("job").hidden && chatting() ? talkEnd() : page.scrollHeight) - 160;
+  const chatting = () => (!$("job").hidden && !$("job").dataset.listing) || ($("home").classList.contains("talking") && !$("home").hidden)
+    || (!$("panel-ask").hidden && !!$("home-say").childElementCount);
   /* Bağ yalnız kullanıcı yukarı çıkınca kopar. İçerik uzayınca, kısalınca ya da biz kaydırırken gelen olaylar koparmaz. */
   addEventListener("scroll", () => {
     const up = scrollY < lastY - 2, shrunk = page.scrollHeight < lastH;
@@ -9940,9 +9963,9 @@
       const extra = !!last && last.classList.contains("finds") && !!last.previousElementSibling;
       if (extra) last = last.previousElementSibling;
       // Ekranda kalan alan: üstte iş çubuğu, altta yazma kutusu
-      const top = inJob ? $("jobbar").offsetHeight : 0, form = inJob ? $("add-form") : $("ask-form");
+      const top = inJob ? $("jobbar").offsetHeight : talkTop(), form = inJob ? $("add-form") : $("ask-form");
       const foot = form.offsetHeight + (parseFloat(getComputedStyle(form).bottom) || 0);   // telefonda altında pano şeridi olabilir
-      const end = page.scrollHeight - innerHeight;
+      const end = Math.min(page.scrollHeight, inJob ? Infinity : talkEnd()) - innerHeight;
       const send = inJob && $("now").querySelector(":scope > .sendnow");      // gönderilmeyi bekleyen bağlantılar altındakilerden önce gelir
       // Alana sığmayan uzun blok (belge formu, teklif tablosu) başından gösterilir; yoksa sayfanın sonuna inilir
       const found = !inJob && !!last && last.classList.contains("fd") && (last.previousElementSibling || last);   // arama listesi: en uygun kayıt ekranda kalsın

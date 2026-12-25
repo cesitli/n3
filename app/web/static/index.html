@@ -99,8 +99,9 @@
     </svg>
     <textarea id="ask-input" maxlength="1000" rows="1" placeholder="Örn: Evimi boyatmak istiyorum, Kadıköy, 3 oda bir salon" aria-label="Birlikte yapacağımız işi söyle"></textarea>
     <div class="ask-row">
-      <button type="button" id="ask-mic" class="btn mic" hidden>Sesle söyle</button>
-      <button type="submit" id="ask-go" class="btn primary go">Hallet</button>
+      <button type="button" id="ask-mic" class="btn mic" hidden>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/></svg><span class="lbl">Sesle söyle</span></button>
+      <button type="submit" id="ask-go" class="btn primary go"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg><span class="lbl">Hallet</span></button>
     </div>
   </form>
   <!-- Süren işlere uyan öneriler (yayındaki kayıtlar); iş yokken örnek cümleler -->
@@ -140,8 +141,8 @@
   </form>
 </main>
 
-<div id="panel-ask" class="home panel-ask" hidden aria-label="Panelde sohbet"></div>
 <section id="panel" class="panel view" hidden aria-label="Panelim"></section>
+<div id="panel-ask" class="home panel-ask" hidden aria-label="Panelde sohbet"></div>
 <!--site-foot-->
 </div>
 
