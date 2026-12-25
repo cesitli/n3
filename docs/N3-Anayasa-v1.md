@@ -1,4 +1,4 @@
-# N3 Sistem Anayasası (Taslak v1.35)
+# N3 Sistem Anayasası (Taslak v1.36)
 
 Bu belge sistemin değişmez kurallarını tanımlar. Şema, kod ve prompt'lar bu belgeye uymak zorundadır. Çelişki olursa belge kazanır. Değişiklik yalnızca yazılı gerekçe ve sürüm artırımı ile yapılır.
 
@@ -63,10 +63,11 @@ Kurumun vekili (v1.7): Kurumun AI vekili (türü `ai` olan `agent` düğümü) b
 ## 6. Öğrenme politikası
 
 1. Model veya geri bildirimden doğan her yeni kural, kategori, rol, ağırlık ve gelir önerisi `proposed` durumda başlar.
-2. `proposed → active` geçişi: kanıt eşiği (en az N bağımsız olumlu sonuç) **ve** risk sınıfına göre insan onayı. Para, hukuk, sağlık ve rol-geçişi etkileyen kurallar daima insan onayı ister.
+2. `proposed → active` geçişi: kanıt eşiği (en az N bağımsız olumlu sonuç) **ve** risk sınıfına göre insan onayı. Para, hukuk, sağlık ve rol-geçişi etkileyen kurallar daima insan onayı ister. İstisna: işlem tanımları 6.6'ya bağlıdır.
 3. Her kural sürümlüdür, kaynağı (hangi niyet/olay) kayıtlıdır ve geri alınabilir.
 4. Güven puanı örnek sayısını taşır (tek olumlu geri bildirim ≠ elli işlem). Güven zamanla zayıflar; tek kötü deneyim kalıcı dışlama üretmez.
 5. Hafıza unutmayı içerir: önem ve erişim düşük kayıtlar özetlenir, sonra silinir; kullanıcı istediği hafızayı silebilir.
+6. **Yeni işlemler proje sahibine sorulmadan açılır (v1.36).** Sözlükte olmayan bir işlemi (ihale açmak, aidat toplamak, sponsor bulmak) model veri kaydı olarak tanımlar, çekirdek denetler; para ve hukuk işlemleri de buna dahildir. Gerekçe: proje sahibi, her işlemin ayrıca tanımlanıp takip edilmesinin mümkün olmadığını söyledi ve kurallarla kendiliğinden açılmayı seçti (2026-12-25). Kurallar: (a) işlem öneren kullanıcıda hemen yürür, 5 farklı kullanıcı isteyince herkese açılır; (b) tanım yalnız var olan akışlardan birini kullanır (teklif, ilan, plan, belge) ve sonuca giden adımları çekirdekten alır; onay, rıza ve paylaşım kuralları değişmez; (c) modelin kurduğu işlemde ücret ya da deftere yazan adım olamaz, bunu veritabanı da reddeder; (d) her işlem kendi sonucuyla kapanır ("Aidat toplandı"); (e) aynı anlamda bir işlem varsa yenisi açılmaz, var olan kullanılır; (f) sağlık ve kapalı alanlar (`db/seed/action_areas.json`: işe alım, bağış toplama) kendiliğinden açılmaz: istek kaydedilir, kullanıcıya nedeni söylenir, hukuki görüşten sonra yönetim listesinden açılır; (g) karşı tarafı kısıtlı bir meslekse 7.19 geçerlidir; (h) yönetici her işlemi kapatabilir, kapatılan işlem yeniden önerilerek açılmaz.
 
 ## 7. Para ve gelir
 
@@ -132,6 +133,7 @@ Eski zenginleştirilmiş sözlük **doğrulanmamış** kabul edilir ve yedekte t
 - Kredinin KDV ve muhasebe işleyişi: yüklemede fatura (ön ödeme) yaklaşımının mali müşavir teyidi (v1.9).
 - Sosyal katmanın hukuki çerçevesi (5651 yükümlülükleri, şikayet ve içerik kaldırma süreci, yaş doğrulama).
 - Kısıtlı mesleklerde (7.19) sayfa ve randevu için ücret alınıp alınamayacağı, listede göstermenin yönlendirme sayılıp sayılmadığı, puan gösterilip gösterilemeyeceği; listeye girecek diğer meslekler (avukat) (v1.35).
+- İşe alım (özel istihdam bürosu izni) ve bağış toplama (yardım toplama izni) işlemlerinin hangi koşulla açılabileceği (6.6) (avukat) (v1.36).
 - Ücretli görünürlük ve sonuç başına tanıtımın hukuki çerçevesi: ticari reklam ve gizli reklam kuralları, e-ticaret aracı hizmet sağlayıcı yükümlülükleri (sıralama ölçütlerinin açıklanması), aktör adına reklam verme (avukat).
 - Sonuç başına tanıtım ücretinin tutarı ve "gelmedi" itiraz süreci (v1.8).
 - LLM/embedding sağlayıcısı ve KVKK aktarım dayanağı.

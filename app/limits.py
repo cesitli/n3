@@ -64,6 +64,15 @@ def no_quotes(r: dict) -> dict | None:
                                                          "vermiyor. Sayfası olanlardan birini seçip randevu isteyebilir ya da mesaj bırakabilirsin."}
 
 
+def counterpart_type(kind: str) -> str | None:
+    """Modelin kurdugu islemin karsi tarafi kisitli bir meslekse ("avukatlardan") o tur."""
+    from app import actions
+
+    a = actions.get(kind)
+    t = trade_for(a.counterpart) if a and a.counterpart else None
+    return t.key if t and catalog.closed_in(t.key) else None
+
+
 def quoteless(text: str) -> str | None:
     """Metindeki meslekte teklif toplanmiyorsa adi: sohbet modeli teklif ya da fiyat sozu vermesin diye bilir."""
     t = trade_for(text)

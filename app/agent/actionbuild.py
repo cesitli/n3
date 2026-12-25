@@ -6,15 +6,19 @@ yazmak", "aidat toplamak") model islemi bir JSON kaydi olarak onerir. Cekirdek y
   - ad (mastar, kisa), modele giden tek satirlik tanim, kullaniciya sorulacak 1-6 soru,
   - sonucun nasil uretilecegi: var olan dort akistan biri (quote: kisilerden teklif toplanir, listing: ilan,
     plan: katilim / oylama, record: ozet belge hazirlanir). Akislar cekirdektedir; islemler veride.
+  - sonuc: isin basariyla nasil bittigi ("Aidat toplandı"). Sonuc turu (030) akisindir; bu yalniz adidir (108).
   - risk (normal | money | legal | health). Ozel nitelikli alan (health) islem olarak acilmaz (Anayasa 8.2).
+  - kapali alan (db/seed/action_areas.json: ise alim, bagis toplama): kaydedilir, yurumez; hukuki gorusu bekler.
 
 Anahtar modelden alinmaz, addan turetilir ("Fatura kesmek" -> fatura_kesmek): ayni islem iki kez acilmaz.
-Kayit `core.action_need` ile onerilir (031 kurallari; kanit esigi ve yonetici onayi aynen gecerli) ve oneren
-kullanicinin isi kayitli tanimla hemen yurur. Baskasina karsi taraf olarak giden akis (quote, listing) para ya da
-hukuk riskliyse yonetici onayina kadar yurumez: oneri kaydedilir, kullaniciya durum soylenir.
+Ayni anlamda baska adli bir islem varsa ("aidat almak" / "aidat toplamak") yenisi acilmaz, o kullanilir (same).
+Kayit `core.action_need` ile onerilir ve oneren kullanicinin isi hemen yurur; para ve hukuk islemleri de proje
+sahibine sorulmadan, ayni kurallarla (108, Anayasa 6.6). 5 farkli kullanici isteyince islem herkese acilir. Modelin
+kurdugu islemde ucret ya da deftere yazan adim olmaz: ucretli yollar yalniz tohumdaki islemlerdedir.
 """
 from __future__ import annotations
 
+import json
 import logging
 import re
 from dataclasses import dataclass
@@ -23,9 +27,11 @@ from uuid import UUID
 from psycopg import AsyncConnection, errors
 from psycopg.types.json import Jsonb
 
-from app import actions
+from app import actions, lexicon
+from app.agent import prompts
 from app.cards.schema import _check_text
-from app.llm.redact import has_sensitive
+from app.llm.client import call_json
+from app.llm.redact import has_sensitive, redact
 from app.places.tr import fold
 
 log = logging.getLogger("n3.actions")
@@ -33,6 +39,7 @@ log = logging.getLogger("n3.actions")
 FLOWS = ("quote", "listing", "plan", "record")
 RISKS = ("normal", "money", "legal", "health")
 MAX_QUESTIONS = 6
+MAX_KNOWN = 80           # ayni anlamda islem aranirken modele gosterilen en cok kayit
 # Akisin soru olmayan adimlari (karsi tarafin onayi, kapanis) tohumdaki ornek islemden alinir; belge akisinin
 # tek adimi kapanistir.
 _TAIL_FROM = {"quote": "get_service", "listing": "create_listing", "plan": "plan_event"}
@@ -53,7 +60,45 @@ class Need:
     status: str | None = None  # active | proposed | archived (veritabaninin cevabi)
     reason: str | None = None  # yurumediyse kisa neden (kayit icin)
     waiting: bool = False      # oneri kaydedildi, yonetici onayi bekleniyor
+    reply: str | None = None   # kapali alan: kullaniciya soylenecek (action_areas.json)
     doc: dict | None = None    # belge akisi: {"name": belgenin adi, "measures": {soru id: measure}} (062)
+
+
+@dataclass(frozen=True)
+class Area:
+    key: str
+    label: str
+    hint: str
+    words: tuple[str, ...]
+    reply: str
+
+
+def _areas() -> tuple[Area, ...]:
+    return tuple(Area(a["key"], a["label"], a["hint"], tuple(fold(w) for w in a["words"]), a["reply"])
+                 for a in lexicon.seed_json("action_areas.json")["areas"])
+
+
+AREAS = _areas()
+
+
+def area_of(proposal: dict, label: str, hint: str) -> Area | None:
+    """Kendiliginden acilmayan alan: modelin isaretledigi ya da adinda / taniminda koku gecen (ikisinden biri yeter).
+    Belge akisi yalniz kullanicinin kendi bilgisini ozetler, baskasina bir sey gitmez: alan kurali ona islemez."""
+    told = str(proposal.get("alan") or "")
+    text = f" {fold(label)} {fold(hint)}"
+    return next((a for a in AREAS if a.key == told or any(f" {w}" in text for w in a.words)), None)
+
+
+def _result(raw: object) -> str | None:
+    """Basarili kapanisin adi: kisa, rakamsiz, iletisimsiz; uygun degilse akisin kendi sonuc adi kullanilir."""
+    t = " ".join(str(raw or "").split()).rstrip(".")
+    if not 3 <= len(t) <= 40 or re.search(r"[0-9@/<>]", t):
+        return None
+    try:
+        t = _check_text(t)
+    except ValueError:
+        return None
+    return t[:1].replace("i", "İ").upper() + t[1:]
 
 
 def key_of(label: str) -> str | None:
@@ -117,6 +162,8 @@ def build(proposal: dict | None) -> tuple[str, dict] | str:
         risk = "legal"   # bilinmeyen risk: en temkinlisi gibi (yonetici onayi), sonra denetlenir
     if risk == "health" or has_sensitive(label):
         return "ozel nitelikli alan"
+    if redact(label) != label:
+        return "ad kisisel bilgi iceriyor"
     qs = _questions(proposal.get("sorular") or proposal.get("questions"), record=flow == "record")
     if not qs:
         return "soru yok"
@@ -127,12 +174,18 @@ def build(proposal: dict | None) -> tuple[str, dict] | str:
         tail, outs, base = _RECORD_TAIL, _RECORD_OUTCOMES, None
     else:
         base = actions.get(_TAIL_FROM[flow])
-        tail = tuple(s for s in (base.steps if base else ()) if not str(s.get("label") or "").rstrip().endswith("?"))
+        # sorular isleme ozeldir; ucret adimi (deftere yazan) yalniz tohumdaki islemlerindir
+        tail = tuple(s for s in (base.steps if base else ()) if not str(s.get("label") or "").rstrip().endswith("?")
+                     and s.get("primitive") != "ledger")
         outs = base.outcomes if base and base.outcomes else ("gave_up",)
     ids = {q["id"] for q in qs}
     steps = qs + [dict(s) for s in tail if s.get("id") not in ids]
     attrs = {"label": label, "side": "supply" if flow == "listing" else "demand", "entry": ["chat"], "flow": flow,
              "hint": hint, "steps": steps, "outcomes": list(outs), "risk": risk, "order": 900}
+    if done := _result(proposal.get("sonuc")):
+        attrs["result"] = done
+    if flow != "record" and (area := area_of(proposal, label, hint)):
+        attrs["area"] = area.key
     if flow == "record":
         name = " ".join(str(proposal.get("belge") or "").split())[:40]
         try:
@@ -152,22 +205,48 @@ def build(proposal: dict | None) -> tuple[str, dict] | str:
             attrs["counterpart"] = _check_text(who)
         except ValueError:
             pass
-    elif base and base.counterpart:
-        attrs["counterpart"] = base.counterpart
+    if base and base.counterpart and "counterpart" not in attrs:
+        attrs["counterpart"] = "kişilerden"      # tohumdaki ornegin karsi tarafi ("ustalardan", "alıcılardan") bu isleme uymaz
     if base and base.after and flow == "quote":
         attrs["after"] = [dict(a) for a in base.after]
     return key, attrs
 
 
 def runs_for_proposer(status: str, attrs: dict) -> bool:
-    """Oneren kullanicinin isi bu tanimla hemen yurur mu? Acik islem her zaman. Onerilen islem: karsi tarafa giden
-    akis (teklif, ilan) para / hukuk riskliyse yonetici onayina kadar yurumez; plan ve belge yalniz kullanicinin
-    kendi bilgisini toplar ve ozetler, her zaman yurur."""
+    """Oneren kullanicinin isi bu tanimla hemen yurur mu? Acik islem her zaman. Onerilen islem de, para ve hukuk dahil
+    (108); yalniz saglik ve kapali alan (ise alim, bagis) yonetici onayini bekler. Kapatilan islem yurumez."""
     if status == "active":
         return True
-    if status != "proposed":
-        return False
-    return attrs.get("flow") in ("plan", "record") or attrs.get("risk") == "normal"
+    return status == "proposed" and attrs.get("risk") != "health" and not attrs.get("area")
+
+
+async def _known(conn: AsyncConnection) -> dict[str, dict]:
+    """Ayni anlam aranacak islemler: henuz herkese acilmamis oneriler (en yenisi once), sonra acik islemler."""
+    try:
+        async with conn.transaction():
+            cur = await conn.execute("SELECT name, attributes FROM core.action_proposals()")
+            out = {r["name"]: r["attributes"] or {} for r in await cur.fetchall()}
+    except (errors.UndefinedFunction, errors.InsufficientPrivilege):
+        out = {}
+    return out | {a.key: {"label": a.label, "hint": a.hint} for a in actions.current().ordered() if a.route}
+
+
+async def same(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, key: str, attrs: dict) -> str | None:
+    """Ayni anlamda baska adli islem varsa onun anahtari. Model yalniz listeden numara secer; cevap yoksa yeni islem acilir."""
+    known = await _known(conn)
+    if key in known:
+        return key
+    if not known:
+        return None
+    words = set(key.split("_")) | set(str(attrs.get("hint") or "").split())
+    rows = sorted(known.items(), key=lambda kv: -len(words & (set(kv[0].split("_")) | set(fold(str(kv[1].get("hint") or "")).split()))))[:MAX_KNOWN]
+    msg = json.dumps({"yeni": {"ad": attrs["label"], "tanim": attrs["hint"], "sonuc": attrs.get("result")},
+                      "var": [{"no": n, "ad": a.get("label"), "tanim": a.get("hint"), **({"sonuc": a["result"]} if a.get("result") else {})}
+                              for n, (_, a) in enumerate(rows, 1)]}, ensure_ascii=False)
+    data, _err = await call_json(conn, owner_id=owner_id, intent_id=intent_id, purpose="action_same",
+                                 prompt_version=prompts.SAME_ACTION_VERSION, system=prompts.SAME_ACTION_SYSTEM, user=msg)
+    n = (data or {}).get("ayni")
+    return rows[n - 1][0] if type(n) is int and 1 <= n <= len(rows) else None
 
 
 def doc_spec(stored: dict, built: dict | None) -> dict | None:
@@ -190,14 +269,27 @@ async def need(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, proposal:
     if isinstance(b, str):
         return Need(None, reason=b)
     key, attrs = b
+    if key not in actions.current().items and (twin := await same(conn, owner_id, intent_id, key, attrs)) and twin != key:
+        await conn.execute(
+            """INSERT INTO core.events (owner_id, intent_id, actor_kind, channel, direction, kind, payload)
+               VALUES (%s,%s,'system','app','internal','action_same',%s)""",
+            (owner_id, intent_id, Jsonb({"asked": key, "used": twin})))
+        key = twin
     if key in actions.current().items:   # zaten acik (model listedeki islemi yeniden tanimladi)
         a = actions.get(key)
         known = {"flow": a.flow, "doc": a.doc, "doc_parts": list(a.doc_parts), "steps": list(a.steps)} if a else {}
         return Need(key, status="active", doc=doc_spec(known, attrs))
-    try:
+    async def ask(a: dict) -> dict | None:
         async with conn.transaction():
-            cur = await conn.execute("SELECT * FROM core.action_need(%s, %s)", (key, Jsonb(attrs)))
-            row = await cur.fetchone()
+            return await (await conn.execute("SELECT * FROM core.action_need(%s, %s)", (key, Jsonb(a)))).fetchone()
+
+    try:
+        try:
+            row = await ask(attrs)
+        except errors.InvalidParameterValue as e:
+            if "bilinmeyen alan" not in str(e) or "area" in attrs:
+                raise
+            row = await ask({k: v for k, v in attrs.items() if k != "result"})      # 108 kurulu degil
     except (errors.UndefinedFunction, errors.InsufficientPrivilege) as e:
         log.warning("islem onerisi kaydedilemedi (061 kurulu degil?): %s", e)
         return Need(None, reason="sozluk kapali")
@@ -212,8 +304,9 @@ async def need(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, proposal:
         (owner_id, intent_id, Jsonb({"key": key, "status": status, "flow": stored.get("flow"),
                                      "risk": stored.get("risk")})))
     if not status or not runs_for_proposer(status, stored):
+        area = next((a for a in AREAS if a.key == stored.get("area")), None)
         return Need(None, status=status, reason="yonetici onayi bekleniyor" if status == "proposed" else "kapali",
-                    waiting=status == "proposed")
+                    waiting=status == "proposed", reply=area.reply if area else None)
     if actions.adopt(key, stored) is None:
         return Need(None, status=status, reason="kayit okunamadi")
     return Need(key, status=status, doc=doc_spec(stored, attrs))

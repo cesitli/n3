@@ -79,6 +79,7 @@ class Action:
     risk: str = "normal"
     order: float = 1000
     doc: str | None = None          # belge akisinda belgenin adi (062; or. "Fatura")
+    result: str | None = None       # basarili kapanisin adi (108; or. "Aidat toplandı"); yoksa 030 sozlugundeki ad
     doc_parts: tuple[str, ...] = ()  # belgenin parcalari (064): issuer | recipient | items
     choice: str | None = None       # "Ne yapmak istiyorsun?" kartindaki metin (078); yoksa label
     words: tuple[str, ...] = ()     # model yokken cumleden bu islemi bulan kokler (078)
@@ -111,6 +112,7 @@ def make(key: str, a: dict) -> Action | None:
             requirements=tuple(str(r) for r in a.get("requirements") or ()),
             actors=tuple(str(r) for r in a.get("actors") or ()),
             risk=str(a.get("risk") or "normal"), order=float(a.get("order") or 1000),
+            result=str(a["result"]) if a.get("result") else None,
             doc=str(a["doc"]) if flow == "record" and a.get("doc") else None,
             doc_parts=tuple(str(x) for x in a.get("doc_parts") or ()) if flow == "record" else (),
             choice=a.get("choice") or None,

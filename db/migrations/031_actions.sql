@@ -38,9 +38,12 @@
 --     risk         normal | money | legal | health;  order  sıralama
 --   }
 --
--- Açılış kuralı (19 Aralık 2026 kararı):
---   - Para, hukuk ve sağlık (risk <> normal) her zaman katalog yöneticisinin onayıyla açılır.
---   - Diğerleri kanıt eşiğiyle açılır: model yeni bir işlem önerir (core.action_propose), kayıt
+--     result       (108) başarılı kapanışın adı ("Aidat toplandı"); yoksa sonuç sözlüğündeki ad
+--     area         (108) kendiliğinden açılmayan alan (db/seed/action_areas.json: işe alım, bağış)
+--
+-- Açılış kuralı (19 Aralık 2026 kararı; para ve hukuk için 25 Aralık 2026'da değişti, 108, Anayasa 6.6):
+--   - Sağlık ve kapalı alanlar (area) her zaman katalog yöneticisinin onayıyla açılır.
+--   - Diğerleri, para ve hukuk dahil, kanıt eşiğiyle açılır: model yeni bir işlem önerir (core.action_propose), kayıt
 --     'proposed' + 'private' durur ve uygulama görmez; 5 farklı kullanıcı aynı işleme ihtiyaç duyunca
 --     çekirdek açar. Önerilen işlem yalnız sohbetten açılır ve var olan bir akışı (quote | listing | plan |
 --     record) kullanır. Öneren kullanıcının kendi işi öneriyle hemen yürür (061, core.action_need); başkalarına
@@ -170,7 +173,7 @@ BEGIN
   SELECT string_agg(k, ', ') INTO v_bad FROM jsonb_object_keys(p_attrs) k
    WHERE k NOT IN ('label', 'side', 'entry', 'flow', 'local', 'typed', 'counterpart', 'hint', 'steps',
                    'outcomes', 'requirements', 'actors', 'risk', 'order', 'after', 'doc', 'doc_parts',
-                   'choice', 'words', 'weak_words', 'side_words', 'examples', 'setup');
+                   'choice', 'words', 'weak_words', 'side_words', 'examples', 'setup', 'result', 'area');
   IF v_bad IS NOT NULL THEN
     RAISE EXCEPTION 'islem: bilinmeyen alan: %', v_bad USING ERRCODE = '22023';
   END IF;
@@ -199,6 +202,10 @@ BEGIN
     -- 078: yol kartindaki metin ve modelsiz tahminin kokleri
     WHEN p_attrs ? 'choice' AND (jsonb_typeof(p_attrs -> 'choice') IS DISTINCT FROM 'string'
                                 OR length(btrim(p_attrs ->> 'choice')) NOT BETWEEN 1 AND 60) THEN 'choice'
+    -- 108: başarılı kapanışın adı ve kendiliğinden açılmayan alan
+    WHEN p_attrs ? 'result' AND (jsonb_typeof(p_attrs -> 'result') IS DISTINCT FROM 'string'
+                                OR length(btrim(p_attrs ->> 'result')) NOT BETWEEN 3 AND 40 OR (p_attrs ->> 'result') ~ '[0-9@/<>]') THEN 'result'
+    WHEN p_attrs ? 'area' AND coalesce(p_attrs ->> 'area', '') !~ '^[a-z][a-z0-9_]{1,29}$' THEN 'area'
     WHEN NOT core.action_words_ok(p_attrs -> 'words') THEN 'words'
     WHEN NOT core.action_words_ok(p_attrs -> 'weak_words') THEN 'weak_words'
     WHEN NOT core.action_words_ok(p_attrs -> 'side_words') THEN 'side_words'
@@ -314,8 +321,9 @@ ALTER TABLE core.action_support ENABLE ROW LEVEL SECURITY;
 ALTER TABLE core.action_support FORCE ROW LEVEL SECURITY;
 
 -- Uygulama: model yeni bir işlem önerir; çekirdek karar verir. Dönüş: işlemin durumu
--- ('active' | 'proposed' | 'archived'). Risksiz öneri 5 farklı kullanıcıya ulaşınca kendiliğinden açılır;
--- para / hukuk / sağlık önerisi hep yöneticiyi bekler. Kullanıcı başına günde en çok 20 öneri.
+-- ('active' | 'proposed' | 'archived'). Öneri 5 farklı kullanıcıya ulaşınca kendiliğinden açılır; sağlık ve kapalı
+-- alan (area) önerisi hep yöneticiyi bekler. Deftere yazan (ücret, para) adım öneride olamaz: parayla ilgili yol
+-- yalnız çekirdekte ve tohumdadır. Kullanıcı başına günde en çok 20 öneri.
 CREATE OR REPLACE FUNCTION core.action_propose(p_key text, p_attrs jsonb) RETURNS text
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = core, extensions, pg_catalog AS $$
 DECLARE
@@ -336,6 +344,9 @@ BEGIN
     IF p_attrs -> 'entry' <> '["chat"]'::jsonb OR p_attrs ->> 'flow' NOT IN ('quote', 'listing', 'plan', 'record') THEN
       RAISE EXCEPTION 'islem: oneri yalniz sohbetten acilan quote/listing/plan/record akisi olabilir' USING ERRCODE = '22023';
     END IF;
+    IF jsonb_path_exists(p_attrs, '$.steps[*] ? (@.primitive == "ledger")') THEN
+      RAISE EXCEPTION 'islem: oneri deftere yazan adim iceremez' USING ERRCODE = '22023';
+    END IF;
     SELECT count(*) INTO v_n FROM core.action_support WHERE owner_id = v_me AND created AND at > now() - interval '1 day';
     IF v_n >= 20 THEN
       RAISE EXCEPTION 'islem: gunluk oneri siniri' USING ERRCODE = '54000';
@@ -348,7 +359,8 @@ BEGIN
     INSERT INTO core.action_support (action_id, owner_id) VALUES (v_row.id, v_me) ON CONFLICT DO NOTHING;
   END IF;
   SELECT count(*) INTO v_n FROM core.action_support WHERE action_id = v_row.id;
-  IF v_n >= 5 AND v_row.attributes ->> 'risk' = 'normal' THEN
+  IF v_n >= 5 AND v_row.attributes ->> 'risk' <> 'health' AND NOT v_row.attributes ? 'area'
+     AND NOT jsonb_path_exists(v_row.attributes, '$.steps[*] ? (@.primitive == "ledger")') THEN   -- eski önerilerde ücret adımı kalmış olabilir
     PERFORM core.action_check(v_row.name, v_row.attributes);
     PERFORM core.action_refs_check(v_row.name, v_row.attributes);
     UPDATE core.nodes SET status = 'active', visibility = 'public' WHERE id = v_row.id;

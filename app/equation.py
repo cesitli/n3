@@ -99,13 +99,14 @@ def _result(a: actions.Action, outs: dict[str, dict]) -> str | None:
     for k in a.outcomes or ():
         o = outs.get(k)
         if o and o["state"] not in _NEGATIVE and o["on_platform"]:
-            return o["label"]
+            return a.result or o["label"]
     return None
 
 
 def _results(a: actions.Action, outs: dict[str, dict]) -> list[str]:
     """Islemin platformda gerceklesen butun olumlu sonuclari (bos ekranda Sonuc satiri)."""
-    return [o["label"] for k in a.outcomes or () if (o := outs.get(k)) and o["state"] not in _NEGATIVE and o["on_platform"]]
+    out = [o["label"] for k in a.outcomes or () if (o := outs.get(k)) and o["state"] not in _NEGATIVE and o["on_platform"]]
+    return [a.result, *out[1:]] if a.result and out else out
 
 
 def journeys(outs: dict[str, dict] | None = None) -> list[dict]:

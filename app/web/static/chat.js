@@ -3418,7 +3418,7 @@
       const risk = { normal: "", money: " · para", legal: " · hukuk", health: " · sağlık" };
       const where = (e) => (e || []).map((x) => (x === "chat" ? "sohbet" : "sayfa")).join(" + ");
       parts.push(section("İşlemler (hangi işler yapılabilir)", [
-        el("p", { class: "muted small", text: "Her işlem bir veri kaydıdır; kod değişmeden açılır ya da kapanır. Para, hukuk ve sağlık işlemleri yalnız buradan açılır; diğer öneriler 5 farklı kişi ihtiyaç duyunca kendiliğinden açılır. Kapatılan sohbet işlemi yeni işlerde seçilemez ve modelin listesinden çıkar. Sayfa işlemleri (sipariş, kiralama…) şimdilik modül kaydından açılır; buradaki kayıt onların tanımıdır. Değişiklik en geç 5 dakikada devreye girer." }),
+        el("p", { class: "muted small", text: "Her işlem bir veri kaydıdır; kod değişmeden açılır ya da kapanır. Sözlükte olmayan işlemi model kurar: isteyen kişi hemen kullanır, 5 farklı kişi isteyince herkese açılır. Sağlık ve kapalı alanlar (işe alım, bağış toplama) yalnız buradan açılır. Kapatılan sohbet işlemi yeni işlerde seçilemez ve modelin listesinden çıkar. Sayfa işlemleri (sipariş, kiralama…) şimdilik modül kaydından açılır; buradaki kayıt onların tanımıdır. Değişiklik en geç 5 dakikada devreye girer." }),
         ...(v.actions.length ? v.actions.map((x) => {
           const row = el("div", { class: "bk-sum" }, [el("span", { class: "rhead" }, [el("b", { text: x.label || x.key }),
             el("span", { class: "muted small", text: `${stat[x.status] || x.status} · ${x.key} · ${where(x.entry)}${risk[x.risk] || ""}${x.supporters ? ` · ${x.supporters} kişi istedi` : ""}` })])]);
