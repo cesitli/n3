@@ -23,6 +23,8 @@ davranışı onaylayınca aynı PR'da buraya bir satır ve denemesi eklenir.
 - `ana-oneri-is`: Ana ekranda süren her işin kendi önerileri vardır: iş başına en çok 6 kayıt, en çok 3'ü sponsorlu ve etiketli; görmek için yana kaydırmak gerekmez. (PR 190)
 - `ana-rol-icerik`: Soldan rol seçilince ana ekrandaki öneriler, hızlı işler ve denklemdeki rol o rolünkidir; "Tümü"nde bütün rollerinki bir aradadır. (PR 196)
 - `ana-gezinme`: "faturalarım", "işlerim" gibi kısa istekler iş açmaz, ilgili ekrana götürür. (PR 79, 118)
+- `ana-arama`: "Sadece mavi renkli bmw 500000 e kadar" gibi bir cümle iş açmaz; uyan yayındaki kayıtlar sohbette sıralanır (tutar verildiyse ucuzdan pahalıya), yakın olanlar neyi tutmadığıyla ayrı durur. Her türde aynı çalışır. (PR 205)
+- `ana-arama-daralt`: Ölçüte dokununca o ölçüt çıkar, "450 bine kadar" gibi kısa bir ek aynı listeyi değiştirir; kayıt pencerede incelenir, iş yalnız "Bu aramayla iş başlat" denince başlar. (PR 205)
 - `rol-degisince-orta`: Bir iş ya da ilan açıkken soldan başka rol seçilince ortada o rolün ana ekranı açılır; geri tuşu kayda döner. "Tümü" kaydı kapatmaz. (PR 195)
 
 - `aydinlatma-pencere`: Aydınlatma metni sayfanın içinde yer kaplamaz, pencerede kısa bir özet ve tam metnin bağlantısı olarak açılır; özet sığmazsa kendi içinde kayar, bağlantı, onay kutusu ve düğme hep görünür. Kapatan kişi sayfada kalır, metin okunmadan yazdığı gönderilmez, iş başlatırken yeniden sorulur. (PR 192, 200)

@@ -6,6 +6,7 @@ import pytest
 from playwright.async_api import expect
 
 from tests.ekran import isler
+from tests.onayli import onayli
 
 
 @pytest.fixture
@@ -32,6 +33,7 @@ async def _sigar(p):
     assert await p.evaluate("() => document.documentElement.scrollWidth <= innerWidth + 1"), "Sayfa yana tasiyor"
 
 
+@onayli("ana-arama")
 async def test_ilk_ziyaretci_cumleyle_arar(sayfa, temiz):
     """Metni okumadan yazan kisi: okuyunca aramasi suruyor; en uygun kayit ekranda, is acilmiyor."""
     x = await _kur(sayfa)
@@ -51,6 +53,7 @@ async def test_ilk_ziyaretci_cumleyle_arar(sayfa, temiz):
     await _sigar(p)
 
 
+@onayli("ana-arama-daralt")
 async def test_olcut_cikar_daralt_incele_ise_cevir(sayfa, temiz):
     x = await _kur(sayfa)
     await sayfa.guest()

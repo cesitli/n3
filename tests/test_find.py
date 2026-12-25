@@ -4,6 +4,7 @@ import pytest
 from app.agent import find
 from app.agent.wants import interval, parse
 from tests.ekran import isler
+from tests.onayli import onayli
 
 
 def _r(name="Satılık araba", type_="otomobil", price="485.000 TL", rid="a", side="supply", area=("Samsun", "Atakum"), **fields):
@@ -77,6 +78,7 @@ def test_sonradan_soylenen_gecerli_ve_cikarilinca_eski_donmez():
     assert set(_bul(text, ARABALAR, drop={siyah})[0]) == {"siyah", "renksiz", "ucuz", "pahali"}
 
 
+@onayli("ana-arama")
 def test_her_turde_ayni_yoldan():
     """Sozlukteki her sunan tur ve islem: bir ozelligi ve tutariyla aranan kayit bulunur, sinir altinda kalinca bulunmaz."""
     aranan = isler.aranabilir()
