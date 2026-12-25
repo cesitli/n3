@@ -48,6 +48,12 @@ def test_model_nulls_do_not_throw_away_the_turn():
     assert (t.vazgec, t.care, t.ready, t.facts, t.suggestions, t.card) == (False, False, False, {}, [], None)
 
 
+def test_document_action_is_named_after_its_document():
+    base = {"label": "Fatura kesmek", "akis": "record", "sorular": ["Kime?"]}
+    assert actionbuild.build(base)[1]["result"] == "Fatura hazırlandı"
+    assert actionbuild.build({**base, "label": "Dilekçe yazmak", "belge": "İtiraz dilekçesi"})[1]["result"] == "İtiraz dilekçesi hazırlandı"
+
+
 def test_result_name_is_the_models_but_checked():
     base = {"label": "Aidat toplamak", "akis": "plan", "sorular": ["Kimlerden?"], "risk": "money"}
     assert actionbuild.build({**base, "sonuc": "aidat toplandı."})[1]["result"] == "Aidat toplandı"

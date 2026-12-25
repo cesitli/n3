@@ -7,6 +7,7 @@ from urllib.parse import unquote
 import httpx
 import psycopg
 
+from app import actions
 from tests.test_flow_db import (  # noqa: F401  (fikstur ve atlama kurali)
     ADMIN,
     _guest,
@@ -106,7 +107,7 @@ async def test_pick_quote_starts_match_and_both_sides_close_it(client):
     d = (await cl.get(f"/v1/jobs/{intent_id}")).json()
     assert d["closed"] is True and d["card"] is None and d["plan"] == []
     assert d["result"]["outcome"] == "quote_selected" and d["result"]["matched"] is True
-    assert d["equation"]["result"] == d["result"]["label"]
+    assert d["equation"]["result"] == d["result"]["label"] == actions.get("get_service").result
     with psycopg.connect(ADMIN) as c:
         state, result = c.execute("SELECT state, result FROM core.intents WHERE id = %s", (intent_id,)).fetchone()
         assert state == "closed" and result["outcome"] == "quote_selected" and result["declared_by"] == "both"
@@ -206,3 +207,20 @@ async def test_outcome_card_and_close_write_result(client):
         kinds = [k for (k,) in c.execute("SELECT payload ->> 'outcome' FROM core.events WHERE kind = 'intent_closed' "
                                          "AND intent_id IN (%s, %s) ORDER BY created_at", (a, b)).fetchall()]
         assert kinds == ["agreed_offline", "gave_up"]
+
+
+async def test_success_carries_the_name_of_the_action(client):  # noqa: F811
+    cl = await _guest(client)
+    # basarili kapanis islemin kendi adini tasir (109): kartta ve kayitta "Satıldı", baska islemin genel cumlesi degil
+    own = actions.get("sell_asset").result
+    r = await cl.post("/v1/chat", json={"message": "Kanepemi satmak istiyorum"})
+    s = r.json()["intent_id"]
+    outs = (await cl.get(f"/v1/jobs/{s}")).json()["equation"]["outcomes"]
+    assert outs[0] == own and len(outs) == len(set(outs))
+    card = (await cl.get(f"/v1/jobs/{s}/outcome")).json()["card"]
+    opts = {o["id"]: o["label"] for o in next(c for c in card["components"] if c["id"] == "outcome")["options"]}
+    assert opts["agreed_platform"] == own and opts["agreed_offline"] == "Platform dışında hallettim"
+    r = await cl.post("/v1/cards/answer", json={"card_id": card["card_id"], "answers": {"outcome": {"value": "agreed_platform"}}})
+    assert r.status_code == 200 and r.json()["result"]["label"] == own, r.text
+    d = (await cl.get(f"/v1/jobs/{s}")).json()
+    assert d["result"] == {**d["result"], "outcome": "agreed_platform", "label": own} and d["equation"]["result"] == own

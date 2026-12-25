@@ -8,6 +8,7 @@ import psycopg
 from playwright.async_api import expect
 
 from app import actions, catalog, directory, equation
+from app.places.tr import capital
 from tests.ekran import isler
 from tests.onayli import onayli
 from tests.test_guide_db import _finish
@@ -45,8 +46,8 @@ async def test_is_dokunarak_kurulur_ve_pencerede_baslar(sayfa):
                            if t.parents and not catalog.get(t.parents[0]).parents for k in directory.sentences(t))
     git = p.locator("#eq .eq-go")
     await expect(git).to_be_disabled()
-    await _satir(p, "Ne").get_by_role("button", name=ust.label, exact=True).click()
-    await _satir(p, "Ne").get_by_role("button", name=alt.label, exact=True).click()
+    await _satir(p, "Ne").get_by_role("button", name=capital(ust.label), exact=True).click()
+    await _satir(p, "Ne").get_by_role("button", name=capital(alt.label), exact=True).click()
     await _satir(p, "İşlem").get_by_role("button", name=actions.get(islem).label, exact=True).click()
     assert alt.label.lower()[:4] in (await p.input_value("#ask-input")).lower()
     await git.click()
@@ -195,7 +196,7 @@ async def test_giris_sayfasi_uygulamanin_icinde(sayfa):
           return { kutu: y('#ask-form').top, eq: y('#eq').bottom, sayfa: y('#ssr').top, ic: document.querySelector('#home').contains(document.querySelector('#ssr')) }; }""")
         assert yer["ic"] and yer["kutu"] < yer["eq"] <= yer["sayfa"], f"{yol}: sayfa uygulamanin ustune tasiyor {yer}"
         await expect(p.locator("#ask-form")).to_be_in_viewport()
-        await expect(_satir(p, "Ne").locator(".chip.on")).to_have_text(t.label)
+        await expect(_satir(p, "Ne").locator(".chip.on")).to_have_text(capital(t.label))
         await _satir(p, "İşlem").locator(".chip").first.click()
         assert ("İlkadım" in await p.input_value("#ask-input")) == konum
 
