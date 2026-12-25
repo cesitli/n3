@@ -299,15 +299,16 @@ async def _bookings(conn: AsyncConnection, owner_id: UUID) -> dict:
     005_bookings.sql yuklu degilse bos (panel bozulmaz)."""
     from psycopg import errors
 
-    from app.agent.booking import business_bookings, my_bookings
+    from app.agent.booking import business_bookings, my_bookings, waits
 
     try:
         async with conn.transaction():
             mine = await my_bookings(conn, owner_id)
             biz = await business_bookings(conn, owner_id, None)
+            wait = await waits(conn, owner_id)
     except (errors.UndefinedTable, errors.UndefinedFunction):
         return {"bookings": [], "booking_requests": 0}
-    return {"bookings": mine, "booking_requests": sum(1 for b in biz if b["status"] == "pending")}
+    return {"bookings": mine, "waits": wait, "booking_requests": sum(1 for b in biz if b["status"] == "pending")}
 
 
 async def _results(conn: AsyncConnection) -> dict:

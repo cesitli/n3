@@ -537,7 +537,7 @@ class Rate(_M):
 
 
 class Deposit(_M):
-    """Kapora: sabit tutar ya da bedelin yuzdesi. Dogrudan isletmenin hesabina odenir (Anayasa 7.17)."""
+    """Kapora: sabit tutar ya da bedelin yuzdesi. Dogrudan isletmenin hesabina odenir (Anayasa 7.18)."""
     kind: Literal["try", "percent"]
     value: Annotated[int, Field(ge=1, le=100_000)]
 
@@ -2721,6 +2721,8 @@ def _taken(e: FlowError) -> FlowError:
 
 
 def db_error(e: Exception) -> FlowError:
+    if isinstance(e, errors.UndefinedFunction):   # 105 henuz calistirilmamis
+        return FlowError("Bu seçenek henüz açılmadı. Seçeneksiz bir randevu iste ya da işletmeyi ara.", 503)
     if isinstance(e, errors.ExclusionViolation):
         if "tarih" in str(getattr(e.diag, "message_primary", "") or ""):
             return FlowError("Seçtiğin günlerden biri dolu. Başka günler seç.", 409)

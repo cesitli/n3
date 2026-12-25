@@ -1834,6 +1834,17 @@ body.pencere #home:not(.talking) { min-height: calc(100dvh - 40px); }
 .bk-more > .cal-f > input, .bk-more > .cal-f > div:not(.chips) { width: 100%; }
 .bk-price { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 14px; }
 .bk-price input { flex: 0 1 130px; width: auto; }
+/* Randevunun eklenenleri (105) */
+.bk-q .row > :is(input, select) { flex: 1 1 110px; min-width: 0; }
+.bk-more > .cal-f > div:not(.chips) { min-width: 0; }
+.bk-cal > .chip.full { color: var(--muted); text-decoration: line-through; }
+.slot small { display: block; font-size: 11px; line-height: 1.1; opacity: .8; }
+.bk-wait, .bk-rep, .bk-dep { display: grid; gap: 8px; }
+.bk-wait > .btn { justify-self: start; }
+.bk-dep { background: var(--bg); border-radius: 12px; padding: 10px 12px; margin: 6px 0; }
+.bk-depnote { margin: 0; background: var(--bg); border-radius: 12px; padding: 10px 12px; }
+.cal-wait { display: grid; gap: 4px; padding: 10px 0; border-top: 1px solid var(--line); }
+.cal-wait:first-of-type { border-top: 0; }
 @media (max-width: 640px) {
   .cal-bar > .btn { margin-left: 0; width: 100%; }
   .cal-filters > select { flex: 1 1 40%; max-width: none; }

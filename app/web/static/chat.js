@@ -1284,6 +1284,7 @@
     },
     results_pending: (b) => resultsPending(b.data, b.title),
     my_bookings: (b) => myBookings(b.data),
+    my_waits: (b) => window.N3Calendar.waits(b.data, api, () => loadPanel()),
     my_orders: (b) => myOrders(b.data),
     memories: (b) => section(b.title || "Hatırladıklarım", memoryList(b.data)),
     orgs: (b) => orgsBlock(b),
@@ -6422,7 +6423,7 @@
       const row = el("div", { class: "sugg bk-req" }, [
         el("span", { class: "rhead" }, [el("b", { text: bkWhen(b) }),
           el("span", { class: "tag" + (b.status === "confirmed" ? " shared" : b.status === "pending" ? " unverified" : ""), text: STATUS_TR[b.status] || b.status })]),
-        el("span", { text: b.services.join(" + ") + (b.resource ? ` · ${b.resource}` : "") + (b.kind === "rental" ? " · kiralama" : ` · ${b.minutes} dk`) + (b.price_try != null ? ` · ${TL.format(b.price_try)} TL` : "") }),
+        el("span", { text: b.services.join(" + ") + (b.resource ? ` · ${b.resource}` : "") + (b.kind === "rental" ? " · kiralama" : ` · ${b.minutes} dk`) + (b.party > 1 ? ` · ${b.party} kişi` : "") + (b.price_try != null ? ` · ${TL.format(b.price_try)} TL` : "") }),
         b.contact ? el("span", { class: "muted small", text: [b.contact.name, b.contact.note ? "“" + b.contact.note + "”" : ""].filter(Boolean).join(" · ") }) : null,
         ...window.N3Calendar.extras(b),
       ]);
@@ -6435,6 +6436,9 @@
       if (b.status === "pending") {
         if (opt.decide !== null) acts.append(act("Onayla", decidePath(b.id), { accept: true }, "primary"),
           act("Reddet", decidePath(b.id), { accept: false }));
+        const kin = b.series && !opt.decide ? list.filter((z) => z.series === b.series && z.status === "pending").length : 0;   // düzenli randevu: tek dokunuşla hepsi
+        if (kin > 1) acts.append(act(`Hepsini onayla (${kin})`, decidePath(b.id) + "?series=true", { accept: true }));
+        if (kin > 1) acts.append(act("Hepsini reddet", decidePath(b.id) + "?series=true", { accept: false }));
       } else if (b.can_cancel) {
         acts.append(act("İptal et", `/v1/bookings/${encodeURIComponent(b.id)}/cancel`, {}));
       }
@@ -8344,7 +8348,7 @@
     // 3) Sunduklarım: hizmet ya da ürün; birim, isteğe bağlı fiyat, seçenekler (varyant), randevu için süre
     const chosen = new Map((s.services || []).map((x) => [x.name, { minutes: x.minutes ?? null, unit: x.unit || null,
       price_try: x.price_try ?? null, stock: x.stock ?? null, rent_units: x.rent_units ?? null, variants: (x.variants || []).map((y) => ({ ...y })),
-      kind: x.kind || null, service: x.service ?? null, photo: x.photo || null, specs: (x.specs || []).map((y) => ({ ...y, v: Array.isArray(y.v) ? [...y.v] : y.v })) }]));
+      kind: x.kind || null, service: x.service ?? null, photo: x.photo || null, specs: (x.specs || []).map((y) => ({ ...y, v: Array.isArray(y.v) ? [...y.v] : y.v })), seats: x.seats ?? null, when: x.when || null }]));
     const stockInput = (label, val) => {
       const i = el("input", { type: "number", min: 0, max: 100000, step: 1, inputmode: "numeric", placeholder: "Stok", "aria-label": label,
         title: "Boş bırakırsan sınırsız" });
@@ -8545,7 +8549,7 @@
         const old = chosen.get(nameText);
         if (cb.checked) chosen.set(nameText, { minutes: old ? old.minutes : minutes, unit: (unit.value === OWN ? lastUnit : unit.value) || null,
           price_try: num(price.value), stock: old ? old.stock : null, rent_units: old ? old.rent_units : null, variants, kind: kindKey, specs,
-          service: old ? old.service ?? null : null, photo });
+          service: old ? old.service ?? null : null, photo, seats: old ? old.seats ?? null : null, when: old ? old.when ?? null : null });
         else chosen.delete(nameText);
         row.classList.toggle("on", cb.checked);
         price.disabled = unit.disabled = addVar.disabled = !cb.checked;
@@ -8753,6 +8757,10 @@
       el("span", { class: "help", text: "Hangileri çevrim içi? Bağlantın sayfada görünmez; yalnız onayladığın randevunun müşterisi görür." }), el("div", { class: "cal-f" }, [onlineBox, meet])]);
     onlineSec.addEventListener("toggle", paintOnline);
 
+    // 5a) Randevunun eklenenleri (105): grup, ek hizmet, özel gün, saate göre fiyat, kapora; ortak ayarlar "Randevu ayarları"nda
+    const plus = window.N3Calendar.setup(s, { names: () => [...new Set(lines().filter(minOf).map((l) => l.name))], svc: (n) => chosen.get(n) || {}, open: () => open.value, close: () => close.value });
+    bookingSec.append(...plus.base);
+
     // 5b) Ekip ve kaynaklar (yalnız randevu açıkken): randevuda seçilebilir; her biri aynı saatte tek randevu
     const team = (s.resources || []).map((r) => ({ ...r, skills: [...(r.skills || [])], days: [...(r.days || [])] }));
     const teamList = el("div", { class: "team" });
@@ -8762,7 +8770,7 @@
       if (capRow) capRow.hidden = !!team.length;
       if (capHelp) capHelp.hidden = !!team.length;
       const svcNames = [...chosen.keys()];
-      paintOnline();
+      paintOnline(); plus.paint();
       teamList.replaceChildren(...team.map((r, i) => {
         const nm = el("input", { type: "text", maxlength: 40, placeholder: "Ad (örn: Ayşe, Saha 1, Oda 2)", "aria-label": "Ad", value: r.name || "" });
         const tt = el("input", { type: "text", maxlength: 40, placeholder: "Görevi / uzmanlığı (isteğe bağlı)", "aria-label": "Görevi", value: r.title || "" });
@@ -8811,7 +8819,7 @@
     const teamSec = P.team === false && !team.length ? null : el("details", { class: "bk-more", open: team.length > 0 }, [el("summary", { text: "Ekip ve kaynaklar (isteğe bağlı)" }),
       el("span", { class: "help", text: "Randevuda seçilebilsin: usta, uzman, saha, oda, araç… Her biri aynı saatte tek randevu alır. Eklemezsen randevu ayarlarındaki kişi sayısı geçerli." }),
       teamList, addTeam]);
-    SEC.hours = sec(P.hours_title, null, [...hoursKids, bookingSec, teamSec, askSec, onlineSec].filter(Boolean));
+    SEC.hours = sec(P.hours_title, null, [...hoursKids, bookingSec, teamSec, ...plus.nodes, askSec, onlineSec].filter(Boolean));
     paintTeam();
     // Saatler yalnız randevu açıkken sorulur; mesaj/istek sayfasında çalışma saati gerekmez
     function paintCaps() { startValues(); paintSuggest(); layout(); }
@@ -8924,6 +8932,7 @@
           ...(hasOrder() && x.stock != null && !x.variants.filter((y) => y.name).length ? { stock: x.stock } : {}),
           ...(hasRental() && x.rent_units ? { rent_units: x.rent_units } : {}), ...(x.service != null ? { service: x.service } : {}),
           ...(x.kind ? { kind: x.kind } : {}), ...(x.photo ? { photo: x.photo } : {}),
+          ...(hasBooking() && x.seats > 1 ? { seats: x.seats } : {}), ...(hasBooking() && x.when ? { when: x.when } : {}),
           ...((x.specs || []).filter((y) => y.label && (Array.isArray(y.v) ? y.v.length : String(y.v ?? "").trim())).length
             ? { specs: x.specs.filter((y) => y.label && (Array.isArray(y.v) ? y.v.length : String(y.v ?? "").trim())).map((y) => ({ ...y })) } : {}),
           ...(x.variants.filter((y) => y.name).length ? { variants: x.variants.filter((y) => y.name).map((y) => ({ name: y.name,
@@ -8935,7 +8944,7 @@
         resources: hasBooking() ? team.filter((r) => r.name).map((r) => ({ ...(r.key ? { key: r.key } : {}), name: r.name,
           ...(r.title ? { title: r.title } : {}), skills: r.skills.filter((n) => chosen.has(n)), days: [...r.days].sort(),
           ...(r.open && r.close ? { open: r.open, close: r.close } : {}), ...(Object.keys(r.prices || {}).length ? { prices: r.prices } : {}) })) : [],
-        ...(hasBooking() ? { cancel_notice: Number(leave1.get() || 0), auto: auto.checked,
+        ...(hasBooking() ? { cancel_notice: Number(leave1.get() || 0), auto: auto.checked, ...plus.get(),
           questions: asks.filter((q) => q.label).map((q) => ({ label: q.label, required: q.required, options: q.options.split(",").map((o) => o.trim().replace(/\s+/g, " ")).filter(Boolean) })),
           ...(online.size ? { online: [...online] } : {}), ...(meet.value.trim() ? { meet_url: meet.value.trim() } : {}) } : {}),
         step: Number(step.get() || 30), capacity: cap, horizon_days: Number(horizon.get() || 14), min_notice: Number(notice.get() ?? 60),
@@ -9188,9 +9197,15 @@
     const offer = (n) => ((x.business || {}).offerings || []).find((o) => n === o.name || n.startsWith(o.name + " · ")) || {};
     const optsOf = (n) => (offer(n).specs || []).filter((o) => Array.isArray(o.v) && o.v.length > 1)
       .map((o) => ({ label: o.label, values: o.v.map((t) => t + (o.unit ? ` ${o.unit}` : "")) }));
+    /* Grup hizmetinde kaç kişi, hizmete eklenen küçük işler (105): ikisi de "Seçenekler" adımında */
+    let party = 1, rate = 0;
+    const adds = new Set(), EXTRAS = b.extras || [];
+    const group = () => b.services.find((z) => sel.has(z.name) && z.seats > 1) || null;
+    const extrasOf = () => EXTRAS.filter((e) => !(e.only || []).length || [...sel].some((n) => e.only.includes(n) || e.only.includes(n.split(" · ")[0])));
+    const added = () => extrasOf().filter((e) => adds.has(e.name));
     const optNodes = new Map();
     const optBox = el("div", { class: "bk-opts" });
-    const steps = () => [{ id: "svc", t: "Hizmet" }, [...sel].some((n) => optsOf(n).length) && { id: "opt", t: "Seçenekler" },
+    const steps = () => [{ id: "svc", t: "Hizmet" }, sel.size && ([...sel].some((n) => optsOf(n).length) || group() || extrasOf().length) && { id: "opt", t: "Seçenekler" },
       RES.length && { id: "who", t: "Kiminle?" }, { id: "day", t: "Gün ve saat" }, { id: "me", t: "Bilgilerin" }].filter(Boolean);
     const canOpen = (id) => id === "svc" || (sel.size > 0 && (id === "opt" || id === "who" || ((!RES.length || RES.some(canDo)) && (id === "day" || !!slot))));
     const next = (d) => { const l = steps(); return l[l.findIndex((z) => z.id === cur) + d]; };
@@ -9209,7 +9224,7 @@
       cur = id;
       if (id === "opt") paintOpts();
       if (id === "day" && !slotsBox.childElementCount) loadSlots();
-      if (id === "me") review.replaceChildren(...reviewRows());
+      if (id === "me") { review.replaceChildren(...reviewRows()); paintRepeat(); }
       if (moved) msg.replaceChildren();
       paintSteps();
       if (moved) { rail.scrollIntoView({ block: "nearest" }); const l = pages[id].querySelector("legend"); l.tabIndex = -1; l.focus({ preventScroll: true }); }
@@ -9238,9 +9253,17 @@
         if (!optNodes.has(n)) optNodes.set(n, productOptions(optsOf(n), (t) => { if (t) picks.set(n, t); else picks.delete(n); }));
         return el("div", { class: "bk-opt" }, [own.length > 1 ? el("b", { text: n }) : null, optNodes.get(n)].filter(Boolean));
       }));
+      const g = group(), changed = () => { reset(); paintSum(); paintOpts(); paintSteps(); };
+      if (g) {
+        const turn = (d, text, label) => el("button", { type: "button", class: "chip", text, "aria-label": label, disabled: party + d < 1 || party + d > g.seats, onclick: () => { party += d; changed(); } });
+        optBox.prepend(el("div", { class: "bk-opt" }, [el("b", { text: "Kaç kişisiniz?" }), el("div", { class: "stepper" }, [turn(-1, "−", "Azalt"), el("b", { class: "cap-val", text: String(party), "aria-live": "polite" }), turn(1, "+", "Artır")])]));
+      }
+      if (extrasOf().length) optBox.append(el("div", { class: "bk-opt" }, [el("b", { text: "Eklemek istediğin var mı?" }), el("div", { class: "bk-svcs" }, extrasOf().map((e) => el("button", { type: "button", class: "chip bk-svc" + (adds.has(e.name) ? " on" : ""),
+        "aria-pressed": String(adds.has(e.name)), disabled: !adds.has(e.name) && added().length >= 5, onclick: () => { if (adds.has(e.name)) adds.delete(e.name); else adds.add(e.name); changed(); } },
+      [el("b", { text: e.name }), el("span", { text: [e.minutes ? `+${e.minutes} dk` : null, e.price_try === 0 ? "ücretsiz" : e.price_try != null ? `${TL.format(e.price_try)} TL` : null].filter(Boolean).join(" · ") })])))]));
     }
     const optText = () => { const l = [...sel].filter((n) => picks.has(n)); return l.map((n) => (l.length > 1 ? `${n}: ` : "") + picks.get(n)).join(" · "); };
-    const reviewRows = () => [["Hizmet", [...sel].join(" + ")], ["Seçenekler", optText()],
+    const reviewRows = () => [["Hizmet", [...sel].join(" + ")], ["Kişi", group() ? String(party) : ""], ["Ek hizmet", added().map((e) => e.name).join(" + ")], ["Seçenekler", optText()],
       ["Kiminle", RES.length ? (who ? RES.find((z) => z.key === who).name : "Farketmez") : ""], ["Gün ve saat", whenText()],
       ["Süre", `${mins} dk`], ["Tutar", priceText()]].filter(([, v]) => v)
       .map(([k, v]) => el("li", {}, [el("span", { class: "k", text: k }), el("span", { class: "v", text: v })]));
@@ -9262,7 +9285,7 @@
         ...ok.map((r) => row(r.key, r.name, [r.title, r.days_text, cost(r)].filter(Boolean).join(" · "))));
       if (sel.size && !ok.length) whoBox.append(el("p", { class: "muted small", text: "Seçtiğin hizmetlerin hepsini birlikte yapan kimse yok; birini çıkar." }));
     }
-    const reset = () => { day = null; slot = null; page = null; asking++; daysBox.replaceChildren(); slotsBox.replaceChildren(); };   // seçim değişti: saatler yeniden sorulur
+    const reset = () => { rate = 0; day = null; slot = null; page = null; asking++; daysBox.replaceChildren(); slotsBox.replaceChildren(); };   // seçim değişti: saatler yeniden sorulur
     const total = el("span", { class: "help", text: "Bir veya birkaç hizmet seç." });
     // Kişinin kendi fiyatı varsa (işletme yazar) toplam ona göre; kimse seçilmediyse fiyatın değişebileceği yazar
     const priceOf = (z) => { const r = who && RES.find((y) => y.key === who); return r && r.prices && r.prices[z.name] != null ? r.prices[z.name] : z.price_try; };
@@ -9271,19 +9294,25 @@
     const svc = el("div", { class: "bk-svcs" }, b.services.map((s) => {
       const pic = offer(s.name).photo;
       const c = el("button", { type: "button", class: "chip bk-svc", "aria-pressed": "false", onclick: () => {
-        if (sel.has(s.name)) sel.delete(s.name); else if (sel.size < 5) sel.add(s.name);
-        c.classList.toggle("on", sel.has(s.name)); c.setAttribute("aria-pressed", sel.has(s.name) ? "true" : "false");
+        if (sel.has(s.name)) sel.delete(s.name);
+        else { if (s.seats > 1 || group()) sel.clear(); if (sel.size < 5) sel.add(s.name); }   // grup hizmeti tek başına alınır
+        party = 1;
+        b.services.forEach((z, i) => { const on = sel.has(z.name), n = svc.children[i]; n.classList.toggle("on", on); n.setAttribute("aria-pressed", String(on)); });
         reset(); paintWho(); paintSum(); paintSteps();
       } }, [pic ? el("img", { src: picUrl(pic), alt: "", loading: "lazy" }) : null, el("b", { text: s.name }),
-        el("span", { text: svcText({ ...s, name: null }) + (isOnline(s.name) ? " · çevrim içi" : "") })].filter(Boolean));
+        el("span", { text: svcText({ ...s, name: null }) + (isOnline(s.name) ? " · çevrim içi" : "") + (s.seats > 1 ? ` · en çok ${s.seats} kişi` : "") + (s.when_text ? ` · ${s.when_text}` : "") })].filter(Boolean));
       return c;
     }));
     const chosen = () => b.services.filter((z) => sel.has(z.name));
-    const priceText = () => (chosen().every((z) => priceOf(z) != null) ? `${TL.format(chosen().reduce((a, z) => a + priceOf(z), 0))} TL`
+    // Veritabanındaki hesapla aynı (core.booking_price): hizmete saat farkı, sonra kişi sayısı; ek hizmete saat farkı yok
+    const known = () => chosen().every((z) => priceOf(z) != null) && added().every((e) => e.price_try != null);
+    const cost = () => (chosen().reduce((a, z) => a + Math.round(priceOf(z) * (100 + rate) / 100), 0) + added().reduce((a, e) => a + e.price_try, 0)) * party;
+    const rateText = (n) => (n > 0 ? `%${n} fazla` : `%${-n} indirimli`);
+    const priceText = () => (known() ? `${TL.format(cost())} TL` + (rate ? ` (bu saatte ${rateText(rate)})` : "")
       + (varies() ? " (kişiye göre değişebilir)" : "") : "İşletme söyler");
     function paintSum() {
-      mins = chosen().reduce((a, z) => a + z.minutes, 0);
-      const price = chosen().every((z) => priceOf(z) != null);
+      mins = chosen().reduce((a, z) => a + z.minutes, 0) + added().reduce((a, e) => a + (e.minutes || 0), 0);
+      const price = known();
       total.textContent = sel.size ? `Toplam ${mins} dk` + (price ? ` · ${priceText()}` : varies() ? " · fiyat seçtiğin kişiye göre değişebilir" : "") : "Bir veya birkaç hizmet seç.";
     }
     const every = el("button", { type: "button", class: "link-btn small", text: "Bütün hizmetleri göster", hidden: true, onclick: () => only(null) });
@@ -9320,9 +9349,9 @@
         const t = start + k * DAY, dd = by.get(iso(t)), no = new Date(t).getUTCDate();
         const kids = () => [el("b", { text: String(no) }), k === 0 || no === 1 ? el("small", { text: name(t, { month: "short" }) }) : null].filter(Boolean);
         if (!dd) return el("span", { class: "bk-nd" }, kids());
-        return el("button", { type: "button", class: "chip" + (dd.date === day ? " on" : ""), disabled: !dd.free, "aria-pressed": String(dd.date === day),
+        return el("button", { type: "button", class: "chip" + (dd.date === day ? " on" : "") + (dd.free ? "" : " full"), disabled: !dd.free && !b.waitlist, "aria-pressed": String(dd.date === day),
           "aria-label": `${dd.label}, ${dd.free ? dd.free + " boş saat" : "dolu"}`, title: dd.free ? `${dd.free} boş saat` : "Dolu",
-          onclick: () => { day = dd.date; slot = null; paintDays(list); paintSteps(); loadSlots(); } }, kids());
+          onclick: () => { day = dd.date; slot = null; rate = 0; paintDays(list); paintSteps(); loadSlots(); } }, kids());
       }));
     }
     async function loadSlots() {
@@ -9330,7 +9359,8 @@
       const mine = ++asking;
       slotsBox.replaceChildren(working("Boş saatlere bakıyorum…"));
       try {
-        const q = "services=" + encodeURIComponent([...sel].join("|")) + (day ? "&day=" + day : "") + (who ? "&resource=" + encodeURIComponent(who) : "");
+        const q = "services=" + encodeURIComponent([...sel].join("|")) + (day ? "&day=" + day : "") + (who ? "&resource=" + encodeURIComponent(who) : "")
+          + (added().length ? "&extras=" + encodeURIComponent(added().map((e) => e.name).join("|")) : "") + (party > 1 ? "&party=" + party : "");
         const r = await api("GET", `/v1/listings/${encodeURIComponent(x.listing_id)}/slots?` + q);
         if (mine !== asking) return;   // bu arada başka gün, kişi ya da hizmet seçildi
         day = r.date;
@@ -9340,23 +9370,75 @@
         slotsBox.replaceChildren();
         if (free) slotsBox.append(el("b", { class: "small", text: `${dayText} · ${free} boş saat` }));
         else slotsBox.append(el("p", { class: "muted small", text: r.days.some((d) => d.free) ? "Bu gün için boş saat kalmadı. Takvimden başka bir gün seç." : "Yakın günlerde boş saat yok." }),
+          ...(b.waitlist && day && r.slots.length ? [waitForm(day, dayText)] : []),
           ...(who && RES.filter(canDo).length > 1 ? [el("button", { type: "button", class: "btn", text: "Başka kişilere de bak", onclick: () => { who = null; reset(); paintWho(); paintSum(); paintSteps(); loadSlots(); } })] : []));
         for (const [title, lo, hi] of free ? [["Sabah", 0, 12], ["Öğleden sonra", 12, 17], ["Akşam", 17, 24]] : []) {
           const part = r.slots.filter((t) => parseInt(t.time, 10) >= lo && parseInt(t.time, 10) < hi);
           if (!part.length) continue;
           slotsBox.append(el("span", { class: "help", text: title }), el("div", { class: "slots" }, part.map((t) => {
             const c = el("button", { type: "button", class: "slot" + (t.time === slot ? " on" : ""), text: t.time, disabled: !t.free,
-              "aria-label": t.free ? t.time + " boş" : t.time + " dolu", onclick: () => {
+              "aria-label": t.free ? t.time + " boş" + (t.left ? `, ${t.left} yer` : "") + (t.rate ? `, ${rateText(t.rate)}` : "") : t.time + " dolu", onclick: () => {
+                rate = t.rate || 0; paintSum();
                 slot = t.time; for (const o of slotsBox.querySelectorAll(".slot")) o.classList.toggle("on", o === c);
                 const wn = who ? (RES.find((z) => z.key === who) || {}).name : null;
                 summary.textContent = `${[...sel].join(" + ")}${wn ? " · " + wn : ""} · ${dayText} · ${slot}`;
                 go("me");
               } });
+            if (t.free && (t.left || t.rate)) c.append(el("small", { text: [t.left ? `${t.left} yer` : null, t.rate ? `${t.rate > 0 ? "+" : "−"}%${Math.abs(t.rate)}` : null].filter(Boolean).join(" · ") }));
             return c;
           })));
         }
       } catch (e) { if (mine === asking) slotsBox.replaceChildren(say(e.message, "err")); }
     }
+
+    /* Dolu güne bekleme listesi: saat tutmaz, yer açılınca iki taraf da görür */
+    function waitForm(d, label) {
+      const box1 = el("div", { class: "bk-wait" }), out = el("div", { class: "say" });
+      const a = el("input", { type: "text", maxlength: 60, "aria-label": "Sıraya girecek kişinin adı", autocomplete: "given-name" }), t = el("input", { type: "tel", maxlength: 24, placeholder: "05xx xxx xx xx", "aria-label": "Sıraya girecek kişinin telefonu", autocomplete: "tel" });
+      a.value = nm.value; t.value = phone.value;
+      const yes = el("input", { type: "checkbox" });
+      const btn = el("button", { type: "button", class: "btn primary", text: "Sıraya gir", onclick: async () => {
+        out.replaceChildren();
+        if (a.value.trim().length < 2) { a.focus(); return out.append(say("Adını yaz.", "err")); }
+        if (!t.value.trim()) { t.focus(); return out.append(say("Telefonunu yaz.", "err")); }
+        if (!yes.checked) return out.append(say("Adının ve numaranın işletmeye gitmesini onaylaman gerekiyor.", "err"));
+        btn.disabled = true;
+        try {
+          await api("POST", `/v1/listings/${encodeURIComponent(x.listing_id)}/wait`, { services: [...sel], day: d, name: a.value.trim(), phone: t.value.trim(), ...(who ? { resource: who } : {}), ...(party > 1 ? { party } : {}), consent: true });
+          box1.replaceChildren(el("b", { text: "Sıradasın" }), el("p", { class: "small", text: `${label} için yer açılınca Panelim'deki “Beklediğin günler”de görürsün; işletme isterse WhatsApp'tan da yazar.` }), el("a", { class: "btn", href: "/panelim", text: "Beklediğim günler" }));
+          loadPanel();
+        } catch (e) { btn.disabled = false; out.append(say(e.message, "err")); }
+      } });
+      const f = el("div", { class: "iform", hidden: true }, [named("Adın", a), named("Telefonun", t), el("label", { class: "check small" }, [yes, document.createTextNode(" Adım ve numaram yalnız bu işletmeye gösterilsin.")]), btn, out]);
+      const open1 = el("button", { type: "button", class: "btn", text: "Bu gün için sıraya gir", onclick: () => { open1.hidden = true; f.hidden = false; a.focus(); } });
+      box1.append(open1, f);
+      return box1;
+    }
+
+    /* Düzenli randevu: aynı saat, sonraki haftalarda. Hangi günün dolu olduğu istemeden önce görünür. */
+    let every1 = 0, times1 = 0;
+    const repDays = el("div", { class: "bk-rep" });
+    const counts = [2, 3, 4, 6, 8, 10, 12].filter((n) => n <= (b.repeat_max || 0));
+    const repN = counts.length ? chips(counts.map((n) => ({ id: n, label: `${n} randevu` })), false, Math.min(4, b.repeat_max), null, () => paintRepeat(), true) : null;
+    const repE = chips([[0, "Bir kez"], [7, "Her hafta"], [14, "2 haftada bir"], [28, "4 haftada bir"]].map(([id, label]) => ({ id, label })), false, 0, null, () => paintRepeat(), true);
+    async function paintRepeat() {
+      if (!repN) return;
+      every1 = repE.get(); times1 = repN.get(); repN.node.hidden = !every1;
+      if (!every1 || !slot) return repDays.replaceChildren();
+      const key = [day, slot, every1, times1].join();
+      repDays.dataset.key = key; repDays.replaceChildren(working("Sonraki günlere bakıyorum…"));
+      try {
+        const q = new URLSearchParams({ services: [...sel].join("|"), day, time: slot, every: every1, count: times1, party, ...(who ? { resource: who } : {}), ...(added().length ? { extras: added().map((e) => e.name).join("|") } : {}) });
+        const r = await api("GET", `/v1/listings/${encodeURIComponent(x.listing_id)}/repeat?` + q);
+        if (repDays.dataset.key !== key) return;
+        const n = r.days.filter((d) => d.free).length;
+        repDays.replaceChildren(el("div", { class: "chips" }, r.days.map((d) => el("span", { class: "tag" + (d.free ? " shared" : ""), text: d.label + (d.free ? "" : " · dolu") }))),
+          el("span", { class: "help", text: n < r.days.length ? `${n} randevu istenir, dolu günler atlanır.` : `${n} randevunun hepsi boş, saat ${slot}.` }));
+      } catch (e) { if (repDays.dataset.key === key) repDays.replaceChildren(say(e.message, "err")); }
+    }
+    const repBox = repN ? el("div", { class: "cal-f" }, [el("span", { class: "help", text: "Düzenli gelmek ister misin?" }), repE.node, repN.node, repDays]) : null;
+    if (repN) repN.node.hidden = true;
+    const depText = !b.deposit ? null : `Randevun onaylanınca ${b.deposit.kind === "percent" ? `bedelin %${b.deposit.value} kadarı` : `${TL.format(b.deposit.value)} TL`} kapora istenir. Doğrudan işletmenin hesabına gönderirsin; site parayı tutmaz. Hesap bilgisini onaydan sonra “Randevularım”da görürsün.`;
 
     const summary = el("b", { class: "small" });
     const nm = el("input", { type: "text", maxlength: 60, placeholder: "Adın", "aria-label": "Adın", autocomplete: "given-name" });
@@ -9385,10 +9467,12 @@
         const answers = asked.map((a) => ({ q: a.q.label, a: a.get() })).filter((a) => a.a);
         const done = await api("POST", `/v1/listings/${encodeURIComponent(x.listing_id)}/book`, { services: [...sel], day, time: slot,
           name: nm.value.trim(), phone: phone.value.trim(), note: said, intent_id: intentId || null,
-          ...(who ? { resource: who } : {}), ...(answers.length ? { answers } : {}), consent: true });
-        const sure = done.status === "confirmed";
+          ...(who ? { resource: who } : {}), ...(answers.length ? { answers } : {}), ...(party > 1 ? { party } : {}),
+          ...(added().length ? { extras: added().map((e) => e.name) } : {}), ...(every1 ? { repeat: { every: every1, count: times1 } } : {}), consent: true });
+        const sure = done.status === "confirmed" && !done.waiting;
         box.replaceChildren(el("h3", { text: sure ? "Randevun onaylandı" : "İsteğin iletildi" }),
           el("p", { class: "small", text: sure ? `${summary.textContent}. Takvimine eklemek, saatini değiştirmek ya da iptal etmek için “Randevularım”ı aç.` : `${summary.textContent}. ${x.title} onaylayınca Panelim'deki “Randevularım” bölümünde görürsün; işletme isterse WhatsApp'tan da yazar.` }),
+          done.count ? el("p", { class: "small", text: `${done.count} randevu alındı.` + (done.missed.length ? ` Dolu olduğu için atlanan: ${done.missed.map((d) => d.label).join(", ")}.` : "") }) : "",
           el("ul", { class: "summary bk-rev" }, reviewRows()),
           el("a", { class: "btn", href: "/panelim", text: "Randevularım" }));
         box.scrollIntoView({ block: "nearest" });
@@ -9399,8 +9483,8 @@
       }
     } });
     const named = (text, i) => el("label", { class: "cal-f" }, [el("span", { class: "help", text }), i]);
-    formBox.append(review, named("Adın", nm), named("Telefonun", phone), ...asked.map((a) => a.node), named("Notun (isteğe bağlı)", note),
-      el("label", { class: "check small" }, [ok, document.createTextNode(" Adım ve numaram yalnız bu işletmeye gösterilsin.")]), send);
+    formBox.append(review, ...(repBox ? [repBox] : []), named("Adın", nm), named("Telefonun", phone), ...asked.map((a) => a.node), named("Notun (isteğe bağlı)", note),
+      el("label", { class: "check small" }, [ok, document.createTextNode(" Adım ve numaram yalnız bu işletmeye gösterilsin.")]), ...(depText ? [el("p", { class: "small bk-depnote", text: depText })] : []), send);
     paintWho();
     Object.assign(pages, { svc: sec("Hangi hizmet?", "Birden çok hizmet seçebilirsin.", [svc, every]),
       opt: sec("Nasıl olsun?", "İstediklerini işaretle. Kararsızsan boş geç.", [optBox]),
@@ -9632,7 +9716,7 @@
     if (!(list || []).length) return null;
     return section("Randevularım", list.map((b) => el("div", { class: "plink" }, [
       el("span", { text: `${b.business || "İşletme"} · ${bkWhen(b)}` }),
-      el("span", { class: "muted small", text: b.services.join(" + ") + (b.resource ? ` · ${b.resource}` : "") + " · " + (STATUS_TR[b.status] || b.status) }),
+      el("span", { class: "muted small", text: b.services.join(" + ") + (b.party > 1 ? ` · ${b.party} kişi` : "") + (b.resource ? ` · ${b.resource}` : "") + " · " + (STATUS_TR[b.status] || b.status) }),
       b.can_cancel ? el("button", { type: "button", class: "chip esc", text: "İptal et", onclick: async (ev) => {
         ev.target.disabled = true;
         try { await api("POST", `/v1/bookings/${encodeURIComponent(b.id)}/cancel`, {}); loadPanel(); } catch (_) { ev.target.disabled = false; }

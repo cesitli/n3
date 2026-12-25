@@ -12,7 +12,7 @@
 --     repeat_max         düzenli randevu: bir kerede en çok kaç randevu (0: kapalı); hepsi aynı bookings.series
 --     waitlist           dolu güne bekleme listesi
 --     deposit            {"kind": "try" | "percent", "value"} kapora. Doğrudan işletmenin kendi hesabına ödenir; platform parayı tutmaz,
---                        ödemeyi görmez (Anayasa 7.17). IBAN ve alıcı adı herkese açık kayıtta DURMAZ: işin kaydındadır
+--                        ödemeyi görmez (Anayasa 7.18). IBAN ve alıcı adı herkese açık kayıtta DURMAZ: işin kaydındadır
 --                        (intents.constraints.booking.deposit_account), yalnız onaylı randevuya yazılır (bookings.deposit).
 --   Sıra: kampanya (063) hizmetin fiyatına uygulanır, sonra saat farkı, sonra kişi sayısı. Ek hizmete kampanya uygulanmaz.
 --   Bekleme listesi (core.booking_waits) saat tutmaz ve söz vermez: yer açılınca müşteri "Randevularım"da, işletme takvimde görür.
