@@ -885,10 +885,15 @@ async def _log_message(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | 
 
 
 def _no_intent(turn: Turn) -> bool:
-    """Model 'unclear' dedi ama ortada ne nesne ne eylem ne ihtiyac var (or. "selam kanka naber"): bu bir is
-    degildir; kayit acilmaz. Nesnesi olan belirsiz mesaj ("Casio saat") ise acilir ve ne yapilacagi sorulur."""
-    o = turn.out
-    return o.kind == "unclear" and not (o.object or o.action or o.need)
+    """Model 'unclear' dedi ama ortada bir nesne yok (or. "selam kanka naber", "fikrim yok"): bu bir is degildir; kayit
+    acilmaz. Kartta sorulacak secenekler sohbette oneri olur. Nesnesi olan belirsiz istek acilir ve ne yapilacagi sorulur."""
+    return turn.out.kind == "unclear" and not turn.out.object
+
+
+def _offered(turn: Turn) -> list[str]:
+    """Acilmayan isin kartindaki ilk secim sorusunun secenekleri; dokununca o cumle gonderilir."""
+    q = next((c for c in turn.draft.components if getattr(c, "options", None)), None) if turn.draft else None
+    return [o.label for o in q.options][:4] if q else []
 
 
 async def _recent_chat(conn: AsyncConnection, owner_id: UUID, n: int) -> list[dict]:
@@ -1108,7 +1113,7 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
         # Tek cumlelik hassas mesaj: once acik riza (KVKK md.6); kaydedilmez, modele gitmez.
         return ChatResult(intent_id=None, card=None, reply=CONSENT_REPLY, multi=single_pending(text))
 
-    from app.agent.jobs import list_jobs
+    from app.agent.jobs import list_jobs, model_rows
 
     if (dest := navigate.match(text)) is not None:
         # Kisa ve acik gezinme istegi ("islerim", "hesabimi goster"): model cagrilmaz, bloklar sohbete konur
@@ -1145,9 +1150,9 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
     if here and all(j["intent_id"] != here for j in open_jobs):
         open_jobs += [j for j in await list_jobs(conn, owner_id, limit=50) if j["intent_id"] == here]
     if open_jobs:
-        mctx["acik_isler"] = [{"no": n, "baslik": j["title"], "durum": j["status"], "rol": j.get("role") or "Kişisel",
+        mctx["acik_isler"] = [{"no": n, "baslik": j["title"], "durum": j["status"], **({"rol": j["role"]} if j["role"] else {}),
                                **({"bu_sayfa": True} if j["intent_id"] == here else {})}
-                              for n, j in enumerate(open_jobs, 1)]
+                              for n, j in model_rows(open_jobs)]
     # Katman 0 (Anayasa 16.1): modelsiz Turkce kelime ipuclari; karar degil, modele ipucu ve olcum kaydi
     found = signals.detect(text)
     if found:
@@ -1236,7 +1241,7 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
                 conn, owner_id, text, turn.out.reply, turn.out.suggestions, version=prompts.converse_version(),
                 kind="vazgec" if turn.out.vazgec else "care" if turn.out.care else "smalltalk",
                 titles=[j["title"] for j in open_jobs])
-        return await _chitchat(conn, owner_id, text, turn.out.reply, turn.out.suggestions, talk=talk,
+        return await _chitchat(conn, owner_id, text, turn.out.reply, turn.out.suggestions or _offered(turn), talk=talk,
                                care=turn.out.care or turn.out.vazgec)
 
     offering = turn.out.kind == OFFER_BOOKING if turn is not None else offer

@@ -18,6 +18,7 @@ from app.agent.roles import display
 from app.cards.schema import CardEnvelope
 from app.config import get_settings
 from app.llm.client import get_provider
+from app.llm.transfer import may_send, special_data_allowed
 
 CLOSED = ("closed", "failed", "expired", "cancelled")
 LIVE_CARD_PHASES = ("collect", "confirm", "pick_providers")
@@ -61,7 +62,9 @@ _ROLE = """
   (SELECT r.name FROM core.edges e JOIN core.nodes r ON r.id = e.target_id
     WHERE e.id = i.role_edge_id AND e.owner_id = i.owner_id) AS role_name,
   (SELECT r.attributes ->> 'label' FROM core.edges e JOIN core.nodes r ON r.id = e.target_id
-    WHERE e.id = i.role_edge_id AND e.owner_id = i.owner_id) AS role_label
+    WHERE e.id = i.role_edge_id AND e.owner_id = i.owner_id) AS role_label,
+  (SELECT coalesce((r.attributes ->> 'sensitive')::boolean, false) FROM core.edges e JOIN core.nodes r ON r.id = e.target_id
+    WHERE e.id = i.role_edge_id AND e.owner_id = i.owner_id) AS role_sensitive
 """
 
 # Asama -> kullaniciya gorunen durum cumlesi (vekilin agzindan)
@@ -418,6 +421,7 @@ def _summary_row(r: dict) -> dict:
             "links": links, "quotes": quotes, "updated_at": r["updated_at"].isoformat(),
             "role": display(r.get("role_name"), r.get("role_label")), "when": cons.get("when"),
             "role_key": r.get("role_name") or "personal",
+            "sensitive": {"job": not may_send(cons), "role": bool(r.get("role_sensitive")) and not special_data_allowed()},
             "matrix": cons.get("matrix") or {},
             "page_renew": renew,       # sayfanin suresi doldu ya da dolmak uzere (084)
             "supply": actions.is_listing(_route(route)) if r["kind"] != "offer_booking" else False,
@@ -440,6 +444,13 @@ def _answered(cons: dict) -> set[str]:
 def _draft_params() -> dict:
     s = get_settings()
     return {"drafts": list(DRAFT_PHASES), "draft_h": s.draft_ttl_hours, "empty_m": s.empty_draft_minutes}
+
+
+def model_rows(jobs: list[dict]) -> list[tuple[int, dict]]:
+    """Modele adi verilebilecek isler (liste sirasi, is). Rizasi ya da aktarim dayanagi olmayan is modele hic gitmez,
+    hassas rolun adi yazilmaz (Anayasa 8.2)."""
+    return [(n, {**j, "role": None if j["sensitive"]["role"] else j["role"]})
+            for n, j in enumerate(jobs, 1) if not j["sensitive"]["job"]]
 
 
 async def list_jobs(conn: AsyncConnection, owner_id: UUID, limit: int = 10, *, archived: bool = False) -> list[dict]:

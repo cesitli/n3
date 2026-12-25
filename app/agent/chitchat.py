@@ -63,18 +63,23 @@ def hello(text: str, now: datetime | None = None) -> str:
         else "Merhaba"
 
 
+def waiting(j: dict) -> bool:
+    """Is, kisinin bir adimini mi bekliyor (kart, kurulum)?"""
+    return j.get("phase") in _WAITS and bool(j.get("has_card") or j.get("phase") == "setup")
+
+
 def greeting(text: str, jobs: list[dict], pages: list, *, seed: str = "", now: datetime | None = None) -> str:
     """Ilk selamin yaniti: kayitlardan (bekleyen is, teklif, sayfa). Fiyat ya da tahmin yok."""
     hi = hello(text, now)
     ask = _ASK[zlib.crc32(f"{seed}:{(now or datetime.now(TZ)).date()}".encode()) % len(_ASK)]
     quotes = sum(int(j.get("quotes") or 0) for j in jobs)
-    waiting = [j for j in jobs if j.get("phase") in _WAITS and (j.get("has_card") or j.get("phase") == "setup")]
+    mine = [j for j in jobs if waiting(j)]
     if quotes:
         return f"{hi}! İşlerine {quotes} teklif gelmiş; istersen birlikte bakalım. Ya da yeni bir şey söyle."
-    if len(waiting) == 1:
-        return f"{hi}! “{waiting[0]['title']}” işin seni bekliyor; oradan devam edebiliriz ya da yeni bir şey söyleyebilirsin."
-    if waiting:
-        return f"{hi}! {len(waiting)} işin seni bekliyor, en yenisi “{waiting[0]['title']}”. Oradan mı devam edelim?"
+    if len(mine) == 1:
+        return f"{hi}! “{mine[0]['title']}” işin seni bekliyor; oradan devam edebiliriz ya da yeni bir şey söyleyebilirsin."
+    if mine:
+        return f"{hi}! {len(mine)} işin seni bekliyor, en yenisi “{mine[0]['title']}”. Oradan mı devam edelim?"
     if pages:
         return f"{hi}! Sayfan açık. Bugün bakmamı istediğin bir şey var mı, randevular, siparişler ya da başka bir iş?"
     if jobs:

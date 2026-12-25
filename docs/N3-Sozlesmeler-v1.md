@@ -28,7 +28,9 @@ Kullanıcı "BMW'mi satmak istiyorum" gibi **tek cümle** söyler (yazarak veya 
     - **İşin içinde de sorulur.** Süren işte yazılan soru cevaplanır; işin yolu, türü ve bekleyen kartı değişmez.
     - **Yerdeki işletmeler.** "... var mı", "... kimler" sorusunda rehberdeki işletmeler `guide` bloğuyla sıralanır (organik sıra, sponsorlu yer yok, telefon modele gitmez); dokununca işletmenin penceresi açılır.
     - **Model yanıt vermezse** okunan kaynağın kendi özeti ve düğmesi gösterilir.
-    - **Tek başına yazılan genel başlık** ("Hizmetler", "Ürünler") göz atmaktır: o başlıkta neler olduğu söylenir, iş açılmaz. Belli bir eşya ("Casio saat") yazılırsa ne yapılacağı sorulur.
+    - **Tek başına yazılan genel başlık** ("Hizmetler", "Ürünler") göz atmaktır: o başlıkta neler olduğu söylenir, iş açılmaz. Yalnız bir eşya ya da konu ("Casio saat", "yemek") yazılırsa yayında ne olduğu söylenir, onunla yapılabilecekler öneri olarak durur.
+    - **Önce karşılık, sonra seçenek.** Kısa ya da belirsiz yazılana en olası karşılık verilir, öteki olasılıklar öneri olur; karşılık vermeden geri sorulmaz. Kişi kendini ya da durumunu sorarsa ("hakkımda") vekil bildiğini anlatır: rolleri, sayfaları, süren işleri, sırada ne olduğu.
+    - **Modele gitmeyen kayıt.** Rızası ya da aktarım dayanağı olmayan iş, rol ve randevunun adı modele verilmez; yalnız sayısı söylenir (Anayasa 8.2).
     - **Hassas konuda genel soru.** Kimseyi anlatmayan sağlık, siyaset, dernek sorusu cevaplanır; kişisel ya da şüpheli cümle rızaya gider (Anayasa 13.12, `app/agent/general.py`, sözcükler `db/seed/general_question.json`).
     - **Ekran sorudan başlar.** Uzun cevap başından görünür, sayfa sonuna kaymaz.
 
@@ -364,7 +366,7 @@ Her araç: kimlik, eylem seviyesi (Anayasa 3), girdi şeması, çıktı, limit. 
 | `site_page` | L0 | sayfa anahtarı | herkese açık kurumsal sayfanın metni + sayfayı açan düğme | §1.11 |
 | `platform_info` | L0 | yok | işlemler, sonuçları, ücretleri, türler, araçlar | ücret ücret kaydından gelir; §1.11 |
 | `market_lookup` | L0 | aranan, il, ilçe | yayındaki kayıtlar, işletme sayfaları, rehberdeki işletmeler | yalnızca gösterim, organik sıra; telefon modele gitmez; §1.11 |
-| `my_records` | L0 | yok | kişinin kendi işleri, teklifleri, randevuları, siparişleri, kredisi | yalnız kendi kayıtları (RLS); karşı tarafın adı modele gitmez; §1.11 |
+| `my_records` | L0 | yok | kişinin rolleri, sayfaları, işleri ve sırada ne olduğu, teklifleri, randevuları, siparişleri, kredisi | yalnız kendi kayıtları (RLS); karşı tarafın adı modele gitmez; §1.11 |
 | `price_signal` | L0 | nesne tipi, öznitelikler, bölge | `{range, n, as_of, source_types, confidence}` veya `insufficient_data` | yalnızca platform teklifleri/işlemleri, izinli dış kaynak, kullanıcı beyanı; model tahmini yok |
 | `render_card` | L1 | CardEnvelope | doğrulanmış kart | Bölüm 5 doğrulaması |
 | `propose_memory` | L1 | rol, içerik, kaynak niyet | `proposed` hafıza kaydı | etkinleşmez |

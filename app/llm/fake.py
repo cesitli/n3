@@ -85,7 +85,7 @@ def _question(text: str) -> tuple[list[dict]] | None:
     low = text.lower()
     if "ücretli mi" in low or "neler yapabiliyorsun" in low:
         return ([{"kaynak": "platform"}],)
-    if "teklif geldi mi" in low:
+    if "teklif geldi mi" in low or low.strip() == "hakkımda":
         return ([{"kaynak": "kayitlarim"}],)
     if low.rstrip(" ?").endswith((" var mı", " kim var")):
         return ([{"kaynak": "arama", "ne": text.rstrip(" ?").removesuffix(" var mı").removesuffix(" kim var")}],)
