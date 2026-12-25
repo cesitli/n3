@@ -423,20 +423,29 @@ def load_seed(path: Path = SEED_PATH) -> Catalog:
 _SEED = load_seed()
 _current: Catalog = _SEED
 _extra: OrderedDict[str, Type] = OrderedDict()   # veritabanindan tek tek okunan emerging turler
+_revision = 0                                    # bellekteki tek tur degisince artar (tam yenileme _current'i degistirir)
 
 
 def current() -> Catalog:
     return _current
 
 
+def stamp() -> tuple[Catalog, int]:
+    """Katalogdan turetilen onbelleklerin (or. directory.said) gecerlilik damgasi."""
+    return _current, _revision
+
+
 def set_current(c: Catalog | None) -> None:
     """Testler icin: None tohuma doner (onbellek de bosalir)."""
-    global _current
+    global _current, _revision
     _current = c or _SEED
+    _revision += 1
     _extra.clear()
 
 
 def remember(t: Type) -> Type:
+    global _revision
+    _revision += 1
     _extra[t.key] = t
     _extra.move_to_end(t.key)
     while len(_extra) > _EXTRA_MAX:
@@ -663,6 +672,7 @@ async def fetch(conn: AsyncConnection, key: str | None) -> Type | None:
 
 async def reload(conn: AsyncConnection, key: str) -> Type | None:
     """Tek turu veritabanindan yeniden okur ve bellekteki kaydi degistirir (tam yenilemeyi beklemeden)."""
+    global _revision
     try:
         async with conn.transaction():
             r = await (await conn.execute(_ONE, ([key],))).fetchone()
@@ -671,6 +681,7 @@ async def reload(conn: AsyncConnection, key: str) -> Type | None:
         return None
     if t and key in _current.types:
         _current.types[key] = t
+        _revision += 1
         return t
     return remember(t) if t else None
 

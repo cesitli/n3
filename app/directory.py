@@ -102,11 +102,28 @@ def sentences(t: catalog.Type) -> dict[str, str]:
     return out
 
 
+_phrase_cache: tuple[tuple, list[tuple[str, str, catalog.Type]]] | None = None
+
+
+def _phrases() -> list[tuple[str, str, catalog.Type]]:
+    """Butun turlerin cumleleri (katlanmis), islemi ve turu. Yuzlerce turun cumlesini kurmak birkac milisaniye surer ve is
+    listesi bunu is basina ister (limits.no_quotes); katalog ya da islem sozlugu degisene kadar bellekte durur."""
+    global _phrase_cache
+    acts = actions.current()
+    cat, rev = catalog.stamp()
+    was = _phrase_cache
+    if was and was[0][0] is cat and was[0][1] is acts and was[0][2:] == (rev, len(acts.proposed)):
+        return was[1]
+    out = [(fold(v), k, x) for x in page_types() for k, v in sentences(x).items()]
+    _phrase_cache = ((cat, acts, rev, len(acts.proposed)), out)
+    return out
+
+
 def said(text: str) -> tuple[str, catalog.Type] | None:
     """Metinde platformun kendi cumlesi (dugme, giris sayfasi, ana ekran ornegi) geciyorsa islemi ve turu bellidir:
     "elektrikçi için teklif almak istiyorum" -> (get_service, elektrik). En uzun cumle kazanir."""
     t = f" {fold(text)} "
-    hits = [(len(s), k, x) for x in page_types() for k, s in ((k, fold(v)) for k, v in sentences(x).items()) if f" {s} " in t]
+    hits = [(len(s), k, x) for s, k, x in _phrases() if f" {s} " in t]
     return max(hits, key=lambda h: h[0])[1:] if hits else None
 
 

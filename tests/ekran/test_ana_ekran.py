@@ -414,3 +414,22 @@ async def test_sayfasi_olan_isletmenin_kendi_listesi_ve_randevusu(sayfa):
         await p.wait_for_timeout(700)
     await expect(form.locator(".slot").first).to_be_visible()
     await sayfa.shot("randevu")
+
+
+async def test_sol_taraf_arsivi_beklemez(sayfa):
+    """Sol liste kendi istegiyle dolar: Arsiv sayisi gelmese de isler gorunur; acilista is listesi bir kez istenir."""
+    await sayfa.guest()
+    r = await sayfa.api.post("/v1/chat", json={"message": "Evimi boyatmak istiyorum"})
+    assert r.status_code == 200, r.text
+    p, bekleyen, istek = sayfa.page, [], []
+    p.on("request", lambda x: istek.append(x.url) if x.url.endswith("/v1/jobs") else None)
+
+    async def tut(route):
+        bekleyen.append(route)
+    await p.route("**/v1/jobs?archived=true", tut)
+    await p.goto(str(sayfa.api.base_url).rstrip("/") + "/", wait_until="load")
+    await expect(p.locator(f"#rail-list a[href='/is/{r.json()['intent_id']}']")).to_have_count(1)
+    assert bekleyen and len(istek) == 1, istek
+    for x in bekleyen:   # sayi sonradan gelince eklenir
+        await x.fulfill(json={"jobs": [{}, {}]})
+    await expect(p.locator("#board-jobs summary", has_text="Taslakta kalan · 2")).to_have_count(1)

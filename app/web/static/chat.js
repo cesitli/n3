@@ -834,16 +834,19 @@
 
   let archivedCount = 0;
   let railLoaded = false;
-  async function loadRail() {
+  /* jobs: aynı açılışta zaten istenmiş /v1/jobs (route); verilmezse yeniden istenir. */
+  async function loadRail(jobs) {
+    // Arşiv yalnız "Taslakta kalan" sayısı içindir: sol taraf onu beklemez, gelince sayı eklenir
+    api("GET", "/v1/jobs?archived=true").then((a) => ((a && a.jobs) || []).length, () => 0)
+      .then((n) => { if (n !== archivedCount) { archivedCount = n; paintJobsPanel(); } });
     try {
-      const [r, a] = await Promise.all([api("GET", "/v1/jobs"), api("GET", "/v1/jobs?archived=true").catch(() => null)]);
+      const r = await (jobs || api("GET", "/v1/jobs"));
       railJobs = (r && r.jobs) || [];
       railDone = (r && r.done) || [];
       takeStarts(r);
       paintViewer(r && r.viewer);
       if (r && r.viewer && r.viewer.verified && !toolsAsked) { toolsAsked = true; api("GET", "/v1/me/tools").then(paintTools, () => paintTools(null)); }
       paintActing(r && r.acting);
-      archivedCount = ((a && a.jobs) || []).length;
       railLoaded = true;
       for (const k of Object.keys(outCache)) delete outCache[k]; // sayılar değişmiş olabilir
     } catch (_) { return; }
@@ -1004,7 +1007,8 @@
     if (bt) { show("panel"); openDocumentPublic(bt[1]); return; }
     if (read(KEY_NOTICE) !== NOTICE_VERSION) return SSR_PAGE && location.pathname === SSR_PAGE.path ? openVisit(SSR_PAGE.id) : showNotice();
     document.body.classList.remove("on-visit");
-    loadRail();
+    const jobs = api("GET", "/v1/jobs");   // sol taraf ve ana ekran aynı listeyi kullanır: tek istek
+    loadRail(jobs);
     const m = /^\/is\/([0-9a-fA-F-]{36})$/.exec(location.pathname)
       || (SSR_PAGE && location.pathname === SSR_PAGE.path ? [null, SSR_PAGE.id] : null);
     const inv = /^\/davet\/([A-Za-z0-9_-]{20,64})$/.exec(location.pathname);
@@ -1032,7 +1036,7 @@
     else if ((cu = /^\/belgeler\/([0-9a-fA-F-]{36})$/.exec(location.pathname))) { show("panel"); openDocument(cu[1]); }
     else if ((cu = /^\/musteriler\/([0-9a-fA-F-]{36})$/.exec(location.pathname))) { show("panel"); openCustomer(cu[1]); }
     else if (location.pathname === "/panelim") { show("panel"); loadPanel(); }
-    else openHome();
+    else openHome(jobs);
   }
 
   /* Her rolün tek sayfası: "Sayfam" (varsa açar, yoksa kurar). Özel nitelikli rolde sayfa yalnız bağlantıyla açılır. */
@@ -2166,7 +2170,7 @@
     if (!same) paintStarters();
   }
 
-  async function openHome() {
+  async function openHome(jobs) {
     current = null;
     show("home");
     roleUrl();
@@ -2178,13 +2182,13 @@
     // Boş ekranda denklemin bütün satırları açık: kim, rol, ne, işlem, sonuç (sözlükten). Sunucunun düz HTML
     // bölümü (.eq-ssr, "Bütün türler, işlemler ve iller") herkese görünür, kapalı durur; gizlenmez.
     Eq.show();
-    await openHomeLists();
+    await openHomeLists(jobs);
     loadSuggestions();
   }
 
-  async function openHomeLists() {
+  async function openHomeLists(asked) {
     try {
-      const r = await api("GET", "/v1/jobs");
+      const r = await (asked || api("GET", "/v1/jobs"));
       const jobs = (r && r.jobs) || [];
       takeStarts(r);
       $("jobs-box").hidden = !jobs.length;
