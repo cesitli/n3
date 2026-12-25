@@ -395,5 +395,8 @@ async def test_sayfasi_olan_isletmenin_kendi_listesi_ve_randevusu(sayfa):
     await expect(w.get_by_role("button", name=re.compile("hizmetlerimi ekle"))).to_have_count(0)
     form = w.locator("[data-block=booking]")
     await form.locator(".chip", has_text=hizmet).first.click()
+    while not await form.locator(".slot").first.is_visible() and await form.get_by_role("button", name="İleri").is_enabled():
+        await form.get_by_role("button", name="İleri").click()
+        await p.wait_for_timeout(700)
     await expect(form.locator(".slot").first).to_be_visible()
     await sayfa.shot("randevu")
