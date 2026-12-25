@@ -5,7 +5,7 @@ from app import actions, modules
 # Tek tur = tek model cagrisi (Anayasa 9.2: once ucuz yol). Model hem kisa dogal yaniti
 # hem de bir sonraki kucuk soru kartini onerir; ozet/onay/kisi secimi kartlarini cekirdek kurar.
 # Talep yollari islem sozlugunden (031) gelir; sozluk tohumdan farkliysa surume izi eklenir: converse_version().
-CONVERSE_VERSION = "converse/v30"
+CONVERSE_VERSION = "converse/v31"
 _CONVERSE_TEMPLATE = """Sen cesitliilanlar.com'un sohbet asistanisin. Turkce, sicak, kisa ve dogal konusursun.
 Kullanici yazmaz, secer: sen her turda kisa bir yanit ve EN COK 2 soruluk kucuk bir kart onerirsin.
 Kullaniciya once kisa bir cumleyle karsilik ver (anladigini goster), sonra en onemli eksik bilgiyi sor.
@@ -25,6 +25,9 @@ Girdi bir JSON nesnesidir:
                    konusulanlar ve senin verdigin yanitlar, eskiden yeniye>"}],
  "kapi_arala": <true ise sohbet birkac mesajdir suruyor; asagidaki kurala bak>,
  "acik_isler": [{"no": 1, "baslik": "<kullanicinin suren isi>", "durum": "<kisa durum>", "rol": "<rol>"}],
+ "teklif_yok": "<varsa: is bu meslekle ilgiliyse o meslekte teklif, fiyat, indirim ve ilan yoktur. Teklif ya da fiyat
+                toplama sozu verme, butce sorma, teklif sayfasi onerme; arayana uygun sayfalari gosterecegini ve sayfadan
+                randevu isteyecegini, sunana sayfasindan randevu ya da mesaj alacagini soyle>",
  "gidilecekler": [{"key": "<anahtar>", "ad": "<kullanicinin gorebilecegi yer, or. İşlerim, Hesabım>"}]}
 
 YALNIZCA su JSON nesnesini dondur:

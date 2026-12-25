@@ -73,6 +73,8 @@ davranışı onaylayınca aynı PR'da buraya bir satır ve denemesi eklenir.
 
 - `randevu-kendiliginden`: İşletme isterse randevu ayarından açar, boş saate gelen randevu hemen onaylanır. Kapalı gelir; açılmadıkça her isteği işletme onaylar. (PR 197)
 - `randevu-kapora`: İşletme isterse kapora ister. Müşteri işletmenin hesabını yalnız randevusu onaylanınca görür ve parayı doğrudan oraya gönderir; işletme gelince işaretler. (PR 199)
+- `meslek-sayfasi`: Avukat ve sağlık meslekleri sayfa açar ve randevu verir; formda ve sayfada fiyat, indirim ve kapora olmaz. Avukattan baro sicil numarası istenir ve sayfasında görünür. (PR 204)
+- `meslek-musteri`: Bu mesleklerden birini arayan teklif toplamaz; işine uyan sayfaları görür, birinden randevu ister. Bu mesleklerde sponsorlu yer ve puan yoktur. (PR 204)
 
 ## İşletme araçları ve yönetim
 

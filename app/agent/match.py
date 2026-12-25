@@ -18,10 +18,11 @@ from uuid import UUID
 from psycopg import AsyncConnection, errors
 from psycopg.types.json import Jsonb
 
-from app import actions, fees, promos, seo, sponsor
+from app import actions, fees, limits, promos, seo, sponsor
 from app.agent import counterparts, photos, typeplaces
 from app.agent.flow import FlowError
 from app.agent.roles import display
+from app.catalog import fetch as fetch_type
 from app.catalog import local_trade
 from app.config import get_settings
 from app.llm.redact import redact
@@ -98,6 +99,7 @@ async def _intent(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dic
     r = await cur.fetchone()
     if not r or r["state"] in _CLOSED:
         raise FlowError("iş bulunamadı", 404)
+    await fetch_type(conn, (r["constraints"] or {}).get("type"))   # turun kisitlari (106) bellekten okunur
     return {**r, "photos": await photos.ids(conn, intent_id)}
 
 
@@ -167,6 +169,8 @@ def _blocked(r: dict) -> str | None:
     c = r["constraints"] or {}
     if c.get("sensitive_flag") or r["role_sensitive"]:
         return "Bu iş özel nitelikli bilgi içerdiği için herkese görünür yapılamaz. Rehberinden seçtiğin kişilere sorabilirsin."
+    if no := limits.no_quotes(r):      # bu meslekte teklif ve ilan yok (106)
+        return no["text"]
     if r["phase"] == "fulfil":
         return "Bu işte biriyle devam ediyorsun; yeniden yayınlamak için önce ondan vazgeç."
     if r["phase"] not in OPEN_PHASES:
@@ -477,7 +481,7 @@ async def listing_face(conn: AsyncConnection, n: dict, viewer: UUID | None = Non
     kullanir: taslak nitelikler yayindaki kayitla ayni yoldan cizilir (booking.preview)."""
     from app.agent.booking import open_attrs, public_booking, public_business, public_rental
 
-    a = open_attrs(n["attributes"] or {})      # suresi biten form gorunmez (082)
+    a = limits.without_prices(open_attrs(n["attributes"] or {}))      # suresi biten form gorunmez (082)
     out = {
         "listing_id": str(n["id"]), "title": n["name"], "role_label": a.get("role_label"),
         "side": a.get("side"), "kind": a.get("kind"),
@@ -563,7 +567,7 @@ async def match_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, *, 
             "until": listing["expires_at"] if listing else None,
             "listing_id": str(listing["id"]) if listing else None,
             "url": share_url(listing["id"]) if listing else None,
-            "blocked": _blocked(r),
+            "blocked": _blocked(r), "closed": limits.no_quotes(r),
             "terms_needed": not _terms_ok(r),
             "terms": TERMS,
             "role_label": display(r["role_name"] or "personal", r["role_label"]),
@@ -661,6 +665,8 @@ async def sponsored(conn: AsyncConnection, r: dict, limit: int = sponsor.PER_LIS
     """Bu ise konu olarak uyan sponsorlu kayitlar (066): etiketli ve nedenli; yoksa bos, yeri organik onerilere kalir."""
     from app.agent.booking import open_attrs
 
+    if "sponsor" in limits.job_closed(r):      # bu meslege para karsiligi yonlendirme yapilmaz (106)
+        return []
     q = _topic_of(r)
     terms = [w for w in q.split() if len(w) >= 3][:8] + [q]
     side = job_side(r)
@@ -694,7 +700,8 @@ async def place_detail(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, n
     web = n["website"] if (n["website"] or "").startswith(("https://", "http://")) else None
     where = ", ".join(dict.fromkeys(x for x in (n["address"], n["district"], n["city"]) if x))
     spot = f"{n['name']}, {where}"
-    can_ask = r["phase"] in OPEN_PHASES
+    closed = "quote" in limits.job_closed(r)      # teklif baglantisi hazirlanmaz (106); kisi kendisi arar ya da yazar
+    can_ask = r["phase"] in OPEN_PHASES and not closed
     x = (await guide.info(conn, [node_id])).get(str(node_id)) or {}
     c = r["constraints"] or {}
     # Urun, hizmet ve randevu (13.18 g): sayfasi varsa oradan (istemci /v1/listings'ten alir), yoksa turunde sik sunulanlar
@@ -710,7 +717,7 @@ async def place_detail(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, n
             "wa_link": "https://wa.me/" + e164[1:] + "?text=" + quote(await _hello(conn, owner_id, r, offer.get("ask"))) if e164 and is_mobile(e164) else None,
             "map": "https://www.google.com/maps/search/?api=1&query=" + quote(spot),
             "rating": x.get("rating"), **offer,
-            "can_ask": can_ask and bool(e164), "asked": str(n["id"]) in await places.asked_places(conn, owner_id, intent_id),
+            "can_ask": can_ask and bool(e164), **({"no_quote": True} if closed else {}), "asked": str(n["id"]) in await places.asked_places(conn, owner_id, intent_id),
             "source": places.ATTRIBUTION}
 
 

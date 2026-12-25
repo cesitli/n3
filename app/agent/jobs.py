@@ -11,7 +11,7 @@ from uuid import UUID
 
 from psycopg import AsyncConnection
 
-from app import actions
+from app import actions, limits
 from app.agent.flow import FlowError, load_card
 from app.agent.journeys import OFFER_BOOKING, journey_for, routes
 from app.agent.roles import display
@@ -96,6 +96,7 @@ def _page_caps(cons: dict) -> list[str]:
     return (cons.get("booking") or cons.get("booking_draft") or {}).get("capabilities") or []
 
 
+CLOSED_STATUS = "Uygun sayfalara bak; birinden randevu iste."
 UNDECIDED_STATUS = "Ne yapmak istediğini netleştirelim."
 UNDECIDED_NOTE = "Niyetin netleştiğinde önizleme ve adımlar burada oluşacak."
 
@@ -188,10 +189,16 @@ def steps_plan(route: str, phase: str | None, answered: set[str], *, linked: boo
 
 def plan_steps(phase: str | None, links: int, quotes: int, route: str, *, listed: bool = False,
                interests: int = 0, answered: set[str] | None = None, linked: bool = False,
-               free: bool = False) -> list[dict]:
-    """Vekilin plani. status: done | now | next. Tamamen cekirdek kurali. free: ucretli adimin fiyati acik degil."""
+               free: bool = False, closed: bool = False) -> list[dict]:
+    """Vekilin plani. status: done | now | next. Tamamen cekirdek kurali. free: ucretli adimin fiyati acik degil.
+    closed: teklif toplanmayan meslek (106); isin sonraki adimi bir sayfadan randevu istemektir."""
     if actions.solo(route):
         return steps_plan(route, phase, answered or set(), linked=linked)
+    if closed:
+        n = ("collect", "confirm").index(phase) if phase in ("collect", "confirm") else 2
+        return [{"label": x, "status": "done" if i <= n else "now" if i == n + 1 else "next"}
+                for i, x in enumerate(("İsteğini anladım", "Eksik bilgileri tamamlayalım", "Özeti onayla",
+                                       "Listeden birini seç, sayfasından randevu iste"))]
     if actions.is_listing(route):
         return listing_plan(phase, listed, interests, links, quotes, actions.paid_step(route), free)
     who = actions.counterpart(route)   # islem sozlugunden: "ustalardan", "işletmelerden" ...
@@ -403,6 +410,9 @@ def _summary_row(r: dict) -> dict:
                            linked=bool(cons.get("poll")), free=bool(r.get("step_free")))
         status = status_line(r["phase"], links, quotes, route=key, listed=listed, interests=ints,
                              fee_waiting=bool(r.get("fee_waiting")))
+        if limits.no_quotes(r) and not listed and not links:      # teklif toplanmayan meslek (106)
+            steps = plan_steps(r["phase"], links, quotes, key, closed=True)
+            status = CLOSED_STATUS if r["phase"] == "pick_providers" else status
     return {"intent_id": str(r["id"]), "title": job_title(cons, r["goal_summary"]), "phase": r["phase"],
             "status": status, "progress": _progress(steps),
             "links": links, "quotes": quotes, "updated_at": r["updated_at"].isoformat(),
@@ -681,7 +691,8 @@ async def job_detail(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, *, 
     steps = [] if unsure else plan_steps(
         r["phase"], links, quotes, route, listed=bool(cons.get("listing_id")),
         interests=int(r.get("interests") or 0), answered=_answered(cons), linked=bool(cons.get("poll")),
-        free=bool(r.get("step_free")))
+        free=bool(r.get("step_free")),
+        closed=limits.no_quotes(r) is not None and not cons.get("listing_id") and not links)
     if r["phase"] == "fulfil" and cons.get("match"):
         steps = match_plan(r.get("match_state"), cons["match"].get("quote"))
     if r["kind"] == "offer_booking":

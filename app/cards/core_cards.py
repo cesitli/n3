@@ -69,26 +69,31 @@ SOLO_CONSEQUENCE = ("Onaylarsan belgeyi hazırlarım; kontrol edip kesersin, kes
                     "Kimseye bir şey gönderilmez; paylaşmak istersen sen paylaşırsın.")
 
 
+PAGES_CONSEQUENCE = ("Onaylarsan işine uyan sayfaları gösteririm; birini açıp randevu ister ya da mesaj bırakırsın. "
+                     "Kimseye teklif isteği gönderilmez.")
+
+
 def confirm_card(intent_id: UUID, role_scope: str, summary: list[dict], ttl: timedelta,
-                 journey: Journey | None = None, *, solo: bool = False) -> CardEnvelope:
+                 journey: Journey | None = None, *, solo: bool = False, closed: bool = False) -> CardEnvelope:
     """summary: [{"label":..., "value":..., "shared": bool}]. Metinler cekirdekten (Anayasa 5.3).
-    solo: karsi tarafi olmayan is (belge, 061): hicbir bilgi kimseye gitmez, "paylasilir" isareti yok."""
+    solo: karsi tarafi olmayan is (belge, 061): hicbir bilgi kimseye gitmez, "paylasilir" isareti yok.
+    closed: teklif toplanmayan meslek (106): is, sayfalari listeler; hicbir bilgi kimseye gitmez."""
     j = journey or journey_for(None)
-    if solo:
+    if solo or closed:
         summary = [{**x, "shared": False} for x in summary]
     comps: list[dict] = []
     if j.note:
         comps.append({"type": "info", "id": "note", "label": "Bilgi", "text": j.note})
     comps.append({
-        "type": "confirm", "id": "ok", "label": "Bu bilgilerle hazırlayalım mı?" if solo else j.confirm_label,
+        "type": "confirm", "id": "ok", "label": "Bu bilgilerle hazırlayalım mı?" if solo else "Bu bilgilerle bakalım mı?" if closed else j.confirm_label,
         "required": True, "summary_fields": summary,
         # belge isi: katalogdaki eski metin ("ozet belge ... teklif istenmez, ilan acilmaz") yerine cekirdekten
-        "consequence": SOLO_CONSEQUENCE if solo else j.consequence,
+        "consequence": SOLO_CONSEQUENCE if solo else PAGES_CONSEQUENCE if closed else j.consequence,
     })
     return _env(
         intent_id, "requester", role_scope, ttl,
         title="Özet: doğru mu?",
-        subtitle="Bu bilgiler yalnız sende kalır; kimseye gönderilmez." if solo
+        subtitle="Bu bilgiler yalnız sende kalır; kimseye gönderilmez." if solo or closed
         else "Yalnızca 'paylaşılır' işaretli bilgiler karşı tarafa gider.",
         components=comps,
         actions=[

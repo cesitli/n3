@@ -20,12 +20,13 @@ from uuid import UUID
 
 from psycopg import AsyncConnection
 
-from app import actions, credit
+from app import actions, catalog, credit
 from app.agent.flow import FlowError
 from app.cashbook import tl
 from app.payments import settings as pay_settings
 from app.places.tr import tr_lower
 
+CLOSED_NOTE = "Bu meslekten ücret almıyoruz."      # turun kisiti (106)
 FREE_NOTE = "Şu an ücretsiz; bu adımda ödeme alınmaz."
 
 
@@ -112,6 +113,10 @@ async def quote(conn: AsyncConnection, kind: str | None, constraints: dict | Non
         return None
     out = {"label": s.get("label") or "Ücreti öde", "short": s.get("short") or "Ücret", "price_key": s["price"], "amount_kurus": None,
            "amount": None, "words": words(kind, s), "note": FREE_NOTE, "priced": False}
+    key = basis(constraints)["type_key"]
+    await catalog.fetch(conn, key)
+    if "fee" in catalog.closed_in(key):
+        return out | {"note": CLOSED_NOTE}
     rule = (await open_rules(conn)).get(s["price"])
     if rule is not None:
         try:

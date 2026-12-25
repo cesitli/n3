@@ -21,7 +21,7 @@ from uuid import UUID
 
 from psycopg import AsyncConnection
 
-from app import catalog, seo
+from app import actions, catalog, seo
 from app.agent.booking import open_attrs
 from app.places import areas as tr_areas
 from app.places.tr import IL, fold
@@ -78,8 +78,11 @@ def sentences(t: catalog.Type) -> dict[str, str]:
     için teklif almak istiyorum"). Alim, satim, kiralama kalibi her turde dogru cumle kurmadigi ("konaklama
     satmak") icin yalniz turun tanimindaki cumleyle cikar. Randevu yalniz hazir hizmeti olan turde."""
     out: dict[str, str] = {}
+    closed = "quote" in catalog.closed_in(t.key)
     for j in catalog.current().journeys.values():
         if j.key not in t.routes or not j.start:
+            continue
+        if closed and not actions.hold(j.key):   # teklif toplanmayan meslekte yalniz yer ayirtilan islem (randevu) kalir (106)
             continue
         if own := t.say.get(j.key):
             out[j.key] = _lower(own)

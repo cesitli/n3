@@ -16,6 +16,7 @@ from psycopg import AsyncConnection, errors
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app import limits
 from app.agent.flow import FlowError
 from app.cards.schema import _check_text
 
@@ -121,6 +122,8 @@ async def pages(conn: AsyncConnection, owner_id: UUID) -> list[dict]:
             ORDER BY created_at LIMIT 10""", (owner_id,))
     out = []
     for r in await cur.fetchall():
+        if "price" in await limits.of_node(conn, r["id"]):      # meslek kisiti (106): fiyat yok, indirim de yok
+            continue
         its = items_of(r["attributes"] or {})
         if any(i["price_try"] for i in its):
             out.append({"listing_id": str(r["id"]), "name": r["name"], "items": its})
@@ -190,6 +193,8 @@ async def summary(conn: AsyncConnection, owner_id: UUID) -> dict | None:
 
 def _err(e: Exception) -> FlowError:
     msg = str(getattr(getattr(e, "diag", None), "message_primary", "") or e)
+    if "meslek kisiti" in msg:
+        return FlowError(limits.NO_PRICE, 409)
     if "baslamis" in msg:
         return FlowError("Başlamış kampanyanın indirimi değişmez; bitirip yenisini aç.", 409)
     if "bitmis" in msg:
@@ -236,7 +241,8 @@ async def create(conn: AsyncConnection, owner_id: UUID, body: PromoIn) -> dict:
                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
                 (owner_id, body.listing_id, body.title, body.kind, body.value, items, start, end))
             pid = (await cur.fetchone())["id"]
-    except (errors.CheckViolation, errors.InvalidParameterValue, errors.ForeignKeyViolation) as e:
+    except (errors.CheckViolation, errors.InvalidParameterValue, errors.ForeignKeyViolation,
+            errors.InsufficientPrivilege) as e:
         raise _err(e) from e
     await _event(conn, owner_id, "promo_created", {"promo_id": str(pid), "listing_id": str(body.listing_id),
                                                    "kind": body.kind, "value": body.value})

@@ -529,7 +529,7 @@
       min.addEventListener("change", () => { x.minutes = Number(min.value); });
       const only = names.length > 1 ? chips(names.map((n) => ({ id: n, label: n })), true, x.only, null, () => { x.only = only.get(); }) : null;
       return [el("div", { class: "row" }, [input({ type: "text", maxlength: 40, placeholder: "Ad (örn: bakım maskesi)", "aria-label": "Ek hizmetin adı" }, x.name, (v) => { x.name = v.trim().replace(/\s+/g, " "); }), off]),
-        el("div", { class: "row" }, [input({ type: "number", min: 0, max: 1000000, step: 1, inputmode: "numeric", placeholder: "TL", "aria-label": "Ek hizmetin fiyatı" }, x.price_try, (v) => { x.price_try = intOf(v); }), min]),
+        el("div", { class: "row" }, [input({ type: "number", min: 0, max: 1000000, step: 1, inputmode: "numeric", class: "pr", placeholder: "TL", "aria-label": "Ek hizmetin fiyatı" }, x.price_try, (v) => { x.price_try = intOf(v); }), min]),
         only ? el("span", { class: "help", text: "Hangi hizmetle alınsın? (seçmezsen hepsiyle)" }) : null, only && only.node];
     });
     const exSec = more("Ek hizmetler (isteğe bağlı)", "Müşteri randevu alırken yanına ekler; süresi ve fiyatı randevuya eklenir. Ücretsizse 0 yaz.", exRows.kids, ex.length);
@@ -568,7 +568,7 @@
       for (const i of [a, b, kind]) i.addEventListener("change", keep);
       return [el("div", { class: "row" }, [a, el("span", { class: "unit", text: "–" }), b, off]), el("div", { class: "row" }, [el("span", { class: "unit", text: "%" }), n, kind]), el("span", { class: "help", text: "Hangi günler? (seçmezsen her gün)" }), d.node];
     });
-    more("Saate göre fiyat (isteğe bağlı)", "Yoğun saat daha pahalı, sakin saat daha ucuz olabilir. Müşteri farkı saati seçerken görür.", rtRows.kids, rt.length);
+    more("Saate göre fiyat (isteğe bağlı)", "Yoğun saat daha pahalı, sakin saat daha ucuz olabilir. Müşteri farkı saati seçerken görür.", rtRows.kids, rt.length).classList.add("pr");
 
     const dep = s.deposit || {}, acc = s.deposit_account || {};
     const depN = el("input", { type: "number", min: 1, max: 100000, step: 1, inputmode: "numeric", placeholder: "Tutar", "aria-label": "Kapora tutarı" }); if (dep.value) depN.value = String(dep.value);
@@ -578,15 +578,15 @@
     const kind = chips([["", "Yok"], ["try", "Sabit tutar (TL)"], ["percent", "Bedelin yüzdesi"]].map(([id, label]) => ({ id, label })), false, dep.kind || "", null, () => paintDep(), true);
     const paintDep = () => { depBox.hidden = !kind.get(); depN.placeholder = kind.get() === "percent" ? "% kaç?" : "Kaç TL?"; };
     paintDep();
-    more("Kapora (isteğe bağlı)", "Para doğrudan senin hesabına gelir; site parayı tutmaz ve ödemeyi görmez. IBAN'ın sayfanda görünmez, yalnız randevusunu onayladığın müşteri görür. Gelince takvimde işaretlersin.", [kind.node, depBox], dep.kind);
+    more("Kapora (isteğe bağlı)", "Para doğrudan senin hesabına gelir; site parayı tutmaz ve ödemeyi görmez. IBAN'ın sayfanda görünmez, yalnız randevusunu onayladığın müşteri görür. Gelince takvimde işaretlersin.", [kind.node, depBox], dep.kind).classList.add("pr");
 
     exSec.addEventListener("toggle", exRows.paint); grpSec.addEventListener("toggle", paintGrp); paintGrp();
     return { base, nodes, paint: () => { exRows.paint(); paintGrp(); },
-      get: () => ({ gap: gap.get(), repeat_max: rep.get(), waitlist: wait.checked,
-        extras: ex.filter((x) => x.name).map((x) => ({ name: x.name, minutes: x.minutes || 0, only: x.only, ...(x.price_try != null ? { price_try: x.price_try } : {}) })),
-        special: sp.filter((x) => x.date), rates: rt.filter((x) => x.percent),
-        ...(kind.get() ? { deposit: { kind: kind.get(), value: intOf(depN.value) || 0 } } : {}),
-        ...(iban.value.trim() ? { deposit_account: { iban: iban.value.trim(), holder: holder.value.trim() } } : {}) }) };
+      get: (noPrice) => ({ gap: gap.get(), repeat_max: rep.get(), waitlist: wait.checked,
+        extras: ex.filter((x) => x.name).map((x) => ({ name: x.name, minutes: x.minutes || 0, only: x.only, ...(x.price_try != null && !noPrice ? { price_try: x.price_try } : {}) })),
+        special: sp.filter((x) => x.date), rates: noPrice ? [] : rt.filter((x) => x.percent),
+        ...(kind.get() && !noPrice ? { deposit: { kind: kind.get(), value: intOf(depN.value) || 0 } } : {}),
+        ...(iban.value.trim() && !noPrice ? { deposit_account: { iban: iban.value.trim(), holder: holder.value.trim() } } : {}) }) };
   }
 
   /* ---------- Bekleme listesi ---------- */

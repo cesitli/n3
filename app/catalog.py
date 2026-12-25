@@ -28,6 +28,10 @@ kalem adindan ("Slim fit gömlek") turu bulan kokler (talep yonlendirmesindeki w
 Arama motoru tipi (schema_org, 051): isletme sayfasinin yapilandirilmis verisindeki schema.org alt tipi
 ("HairSalon", "Plumber"). Turun kendisinde yoksa ustlerinden gelir, hicbirinde yoksa LocalBusiness (app/seo.py).
 
+Meslek kisitlari (closed, 106; Anayasa 7.19): kanunun ucret duyurusunu ya da reklami yasakladigi mesleklerde hangi
+yuzeylerin kapali oldugu turun kaydindadir; ustteki kisit alt turde de gecerlidir (closed_in). `closed_why`: sahibine
+gosterilen neden, `license`: yayindan once istenen sicil numarasi ({label, hint}). Meslek adi kodda gecmez.
+
 Okuma: acilista ve her REFRESH_SECONDS saniyede bir seed+shared turler bellege yuklenir; emerging turler
 ihtiyac aninda tek tek okunur (`fetch`) ve sinirli bir onbellekte tutulur. Senkron kod (`trade_for`,
 `guess_type`) bellekteki kopyayi kullanir. Veritabaninda katalog yoksa `db/seed/catalog.json` kullanilir.
@@ -71,6 +75,9 @@ MAX_FIELD_OPTIONS = 24
 #   consent  sahibi yayinlarken acikca isaretlerse acilir (kisinin kendini ya da evini anlatan talepler)
 #   never    hic acilmaz; giris sayfasi da yoktur (saglik, siyasi gorev, dernek gibi ozel nitelikli turler)
 SEARCH_POLICIES = ("default", "consent", "never")
+# Turun kapatabildigi yuzeyler (106): teklif toplamak ve ilan vermek, fiyat yazmak (indirim ve kapora dahil), sponsorlu
+# yer ve tanitim, puan ve yorum, platformun bu meslekten ucret almasi. core.type_closed ile ayni liste.
+CLOSABLE = ("quote", "price", "sponsor", "review", "fee")
 SCHEMA_ORG_RE = re.compile(r"^[A-Z][A-Za-z]{2,40}$")   # schema.org tip adi (051; core.catalog_check ile ayni)
 
 
@@ -127,6 +134,9 @@ class Type:
     # Ilanin yuzu (097), ustlerden miras (listing_for): face (kaydin duzeni: "product"), name (adin basina gelen alanlar),
     # fields (yalniz ilanda sorulan ek alanlar; isletme sayfasindaki kaleme girmez), nouns (genel ad yerine sorulan urun adlari), options (alicinin sececegi alanlar), condition (durum alani + schema.org)
     listing: dict = field(default_factory=dict, hash=False)
+    closed: frozenset[str] = frozenset()   # bu meslekte kapali yuzeyler (106); miras icin closed_in
+    closed_why: str | None = None          # neden (sahibine gosterilir)
+    license: dict = field(default_factory=dict, hash=False)   # {"label": "Baro sicil numarası", "hint": "..."}; miras icin license_for
 
     @property
     def services(self) -> tuple[tuple[str, int], ...]:
@@ -306,7 +316,17 @@ def make_type(key: str, a: dict) -> Type:
         search=a["search"] if a.get("search") in SEARCH_POLICIES else None,
         say={str(k): str(v).strip()[:80] for k, v in (a.get("say") or {}).items()
              if isinstance(v, str) and v.strip()} if isinstance(a.get("say"), dict) else {},
-        listing=_listing_face(a.get("listing")))
+        listing=_listing_face(a.get("listing")),
+        closed=frozenset(x for x in _strs(a.get("closed")) if x in CLOSABLE),
+        closed_why=str(a["closed_why"]).strip()[:200] or None if a.get("closed_why") else None,
+        license=_license(a.get("license")))
+
+
+def _license(v) -> dict:
+    """Sicil numarasi alani; etiketi olmayan tanim yok sayilir."""
+    if not isinstance(v, dict) or not str(v.get("label") or "").strip():
+        return {}
+    return {k: str(v[k]).strip()[:60] for k in ("label", "hint") if v.get(k)}
 
 
 FACES = ("product",)
@@ -419,6 +439,20 @@ def search_policy(key: str | None) -> str:
     if any((t := get(k)) is not None and sensitive_category(t.label) for k in ks):
         return "never"
     return "default"
+
+
+def closed_in(key: str | None) -> frozenset[str]:
+    """Turun kapali yuzeyleri: kendisininki ve butun ustlerininki (alt tur ustun kisitini kaldiramaz)."""
+    return frozenset().union(*(t.closed for k in path(key) if (t := get(k)) is not None))
+
+
+def closed_why(key: str | None) -> str | None:
+    return next((t.closed_why for k in path(key) if (t := get(k)) is not None and t.closed_why), None)
+
+
+def license_for(key: str | None) -> dict:
+    """Yayindan once istenen sicil numarasinin adi ve ornegi; istenmiyorsa bos."""
+    return next((t.license for k in path(key) if (t := get(k)) is not None and t.license), {})
 
 
 def path(key: str | None) -> list[str]:

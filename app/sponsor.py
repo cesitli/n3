@@ -17,7 +17,7 @@ from uuid import UUID
 from psycopg import AsyncConnection, errors
 from pydantic import BaseModel, ConfigDict, Field
 
-from app import credit, fees
+from app import credit, fees, limits
 from app.agent.flow import FlowError
 from app.cashbook import tl
 
@@ -108,6 +108,8 @@ async def overview(conn: AsyncConnection, owner_id: UUID) -> dict:
               AND NOT attributes ? 'unlisted' AND (attributes ->> 'expires_at')::timestamptz > now()
             ORDER BY created_at DESC LIMIT 20""", (owner_id,))
     rows = await cur.fetchall()
+    shut = {r["id"] for r in rows if "sponsor" in await limits.of_node(conn, r["id"])}      # meslek kisiti (106)
+    rows = [r for r in rows if r["id"] not in shut]
     cur = await conn.execute(
         """SELECT listing_id, max(ends_on) AS last FROM core.sponsorships
             WHERE owner_id = %s AND ends_on >= %s GROUP BY listing_id""", (owner_id, _today()))
@@ -131,12 +133,15 @@ async def overview(conn: AsyncConnection, owner_id: UUID) -> dict:
     bal = await credit._one(conn, "SELECT core.credit_balance() AS b")
     avail = int((bal or {}).get("b", {}).get("available_kurus") or 0)
     return {"open": selling, "installed": True, "pages": pages, "items": items,
-            "available_kurus": avail, "available": tl(avail), "days": list(DAY_CHOICES), "rules": RULES}
+            "available_kurus": avail, "available": tl(avail), "days": list(DAY_CHOICES), "rules": RULES,
+            **({"closed": limits.NO_SPONSOR} if shut and not pages else {})}
 
 
 async def buy(conn: AsyncConnection, owner_id: UUID, body: BuyIn) -> dict:
     if not await installed(conn):
         raise FlowError("Sponsorlu yer henüz kurulmadı.", 503)
+    if "sponsor" in await limits.of_node(conn, body.listing_id):
+        raise FlowError(limits.NO_SPONSOR, 409)
     args = (body.listing_id, body.days, body.expected_day_kurus, body.key)
     try:
         if body.expected_free:

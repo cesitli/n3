@@ -280,9 +280,13 @@ async def _caps(conn: AsyncConnection, owner_id: UUID) -> dict[str, set[str]]:
 
 async def _reviewable(conn: AsyncConnection, owner_id: UUID, work: dict) -> None:
     """Yorum birakilabilecek isleri isaretler (013 kurulu degilse hicbiri)."""
+    from app import limits
     from app.agent.reviews import mark_reviewable, reviewed
 
     mark_reviewable(work.get("bookings", []), work.get("orders", []), await reviewed(conn, owner_id))
+    for b in work.get("bookings", []):      # puan alinmayan meslek (106)
+        if b["can_review"] and b.get("listing_id"):
+            b["can_review"] = "review" not in await limits.of_node(conn, b["listing_id"])
 
 
 async def _orders(conn: AsyncConnection, owner_id: UUID) -> dict:

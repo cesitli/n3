@@ -247,6 +247,10 @@ async def _converse(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | Non
                     need_card: bool, bar: dict[str, str] | None = None, seen: dict | None = None) -> Turn | None:
     """bar: bu turda secilemeyen turler ve nedeni (modele hata olarak doner). seen: isin kayitlari; butun sorulari
     zaten bilinen kart modele bir kez geri verilir, yine yeni soru yoksa bilgi tamam sayilir (advance)."""
+    from app import limits
+
+    if job := limits.quoteless(f"{ctx.get('ilk_cumle') or ''} {ctx.get('yeni_mesaj') or ''}"):      # meslek kisiti (106)
+        ctx = {**ctx, "teklif_yok": job}
     user = json.dumps(ctx, ensure_ascii=False)
     err: str | None = None
     stale: Turn | None = None
@@ -699,7 +703,10 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
         # Ucretli adim varsa tutari onaydan once ozette gorunur (072)
         fee = fees.summary_row(await fees.quote(conn, kind, c))
         rows = (_summary(answers) or _goal_row(goal)) + ([fee] if fee else [])
-        card = core_cards.confirm_card(intent_id, "personal", rows, ttl, j, solo=actions.is_record(kind))
+        from app import limits
+
+        closed = limits.no_quotes({"kind": kind, "constraints": c, "goal_summary": goal}) is not None      # teklif toplanmayan meslek (106)
+        card = core_cards.confirm_card(intent_id, "personal", rows, ttl, j, solo=actions.is_record(kind), closed=closed)
         phase, state = "confirm", "awaiting_user"
         if turn is None or not turn.out.ready:
             reply = DONE_REPLY
