@@ -858,11 +858,43 @@ async def test_guide_district_page_is_indexed_and_in_sitemap(client):
                      VALUES (%s, 'provider', %s, 'public', 'active', 'overture', %s, 0.9, 'Kars', 'Sarıkamış', %s)""",
                   (src, f"Sarıkamış Elektrik {n}", f"ov-{n}",
                    psycopg.types.json.Jsonb({"category": "electrician", "categories": ["electrician"]})))
+        c.execute("REFRESH MATERIALIZED VIEW core.place_pages")   # rehber yuklenince places_apply yeniler (110)
     directory._GUIDE_PATHS = None
     t = (await client.get("/kars/sarikamis/elektrik")).text
     assert '<meta name="robots" content="index, follow">' in t
     sm = (await client.get("/sitemap.xml")).text
     assert "/kars/sarikamis/elektrik</loc>" in sm
+    directory._GUIDE_PATHS = None
+
+
+async def test_sitemap_reads_the_guide_once(client, monkeypatch):
+    """Sunucu yeni acildiginda harita tur basina ayri tarama yapmaz; ayni anda gelen istekler tek okumayi paylasir.
+    Ozet (110) yoksa rehber bir kez okunur, liste ayni kalir."""
+    import asyncio
+
+    from app import directory
+    from app.db.pool import anon_tx
+    types, seen = {t.key for t in directory.page_types()}, []
+    real = directory.AsyncConnection.execute
+
+    async def spy(self, q, *a, **k):
+        if "place_pages" in str(q) or "jsonb_array_elements_text(n.attributes" in str(q):
+            seen.append(str(q))
+        return await real(self, q, *a, **k)
+
+    async def once():
+        async with anon_tx() as conn:
+            return await directory.guide_paths(conn, types)
+
+    with psycopg.connect(ADMIN, autocommit=True) as c:
+        c.execute("REFRESH MATERIALIZED VIEW core.place_pages")
+    monkeypatch.setattr(directory.AsyncConnection, "execute", spy)
+    directory._GUIDE_PATHS = None
+    got = await asyncio.gather(once(), once(), once())
+    assert len(seen) == 1 and got[0] == got[1] == got[2]
+    directory._GUIDE_PATHS = None
+    monkeypatch.setattr(directory, "_PAGES", directory._PAGES.replace("place_pages", "place_pages_yok"))
+    assert await once() == got[0]
     directory._GUIDE_PATHS = None
 
 

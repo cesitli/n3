@@ -105,6 +105,9 @@ BEGIN
   SELECT count(*) INTO v_cats FROM core.place_categories;
   -- Yenilenen görünüm işlem bitene kadar okunamaz; sık okunan place_areas sona kalır, bekleme kısalır.
   REFRESH MATERIALIZED VIEW core.place_categories;
+  IF to_regclass('core.place_pages') IS NOT NULL THEN   -- 110: site haritasındaki ilçe sayfaları
+    REFRESH MATERIALIZED VIEW core.place_pages;
+  END IF;
   REFRESH MATERIALIZED VIEW core.place_areas;
 
   UPDATE core.nodes t SET attributes = t.attributes - 'overture' - 'search_label'
