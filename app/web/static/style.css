@@ -1531,7 +1531,7 @@ a.link-btn { display: inline-flex; align-items: center; }
 @media (max-width: 379px) { .authbar #ab-prices { display: none; } }   /* logoya yer kalsın; bağlantı alt bilgide de var */
 .legal-top { display: flex; align-items: center; gap: 16px; max-width: 880px; margin: 0 auto; padding: 16px 20px; }
 .legal-nav { margin-left: auto; display: flex; align-items: center; gap: 16px; font-size: 14px; }
-.legal-nav a:not(.btn) { color: var(--ink); text-decoration: none; font-weight: 500; }
+.legal-nav a:not(.btn) { color: var(--ink); text-decoration: none; font-weight: 500; white-space: nowrap; }
 .legal-nav a.btn { text-decoration: none; display: inline-flex; align-items: center; }
 .legal { max-width: 880px; margin: 0 auto; padding: 0 20px 24px; }
 .legal-doc { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 24px 28px; box-shadow: var(--shadow); }

@@ -35,7 +35,17 @@ SEED = HERE.parent.parent / "db" / "seed" / "credit.json"
 TZ = timezone(timedelta(hours=3))
 
 # Ziyaretcinin gordugu sira: alt bilgi ve sayfa basligi bu listeden kurulur.
+# info: tanitim sayfasi; yalniz sitede bugun calisan ozelligi anlatir, listeleri modullerden ve vekil sozlugunden gelir.
 PAGES: dict[str, dict] = {
+    "nasil-calisir": {"title": "Niyetini Söyle, Asistanın Sonuca Götürsün", "short": "Asistan", "info": True,
+                      "description": "Asistanın işini anlar, doğru kişileri bulur, teklif isteğini hazırlar, gelenleri "
+                                     "karşılaştırır; sen seçer ve onaylarsın. Form yok, filtre yok."},
+    "isletme-asistani": {"title": "İşletmenin Hafızası ve Asistanı", "short": "İşletme asistanı", "info": True,
+                         "description": "Müşteri geçmişi, tedarikçi kayıtları, sipariş takibi tek yerde. Çeşitli İlanlar "
+                                        "işletmenin hafızası olur; sohbete yazar, kaydını bulursun."},
+    "ajan": {"title": "Ajanın Pazarlığı Hazırlar, Sen Onaylarsın", "short": "Ajan", "info": True,
+             "description": "Ajanın gelen istekleri toplar, teklifleri karşılaştırır, pazarlıkta karşı teklifi yazar. "
+                            "Göndermek ve onaylamak sende; son sözü hep sen söylersin."},
     "fiyatlar": {"title": "Fiyatlar ve hizmet kredisi paketleri", "short": "Fiyatlar",
                  "description": "İşletmeler için hizmet kredisi paketleri ve platform hizmetlerinin fiyatları. "
                                 "Kredi ödeme onaylanınca anında hesabınıza tanımlanır; fiziksel ürün yoktur."},
@@ -171,6 +181,27 @@ def credits(kurus: int) -> str:
     return f"{lira:,}".replace(",", ".") + (f",{k:02d}" if k else "")
 
 
+def _says_html() -> str:
+    """Isletme asistaninin anladigi hazir cumleler: modullerin kendi tanimindan (Act.say); yeni modul kendiliginden girer."""
+    from app import modules
+
+    mods = sorted((m for m in modules.REGISTRY.values() if any(a.say for a in m.actions)), key=lambda m: m.order)
+    out, seen = [], set()
+    for m in mods:
+        says = [a.say for a in m.actions if a.say and a.say not in seen]   # randevu ve kiralama ayni cumleyi kullanir
+        seen.update(says)
+        if says:
+            out.append(f"<li><b>{html.escape(m.label)}:</b> " + ", ".join(f"“{html.escape(x)}”" for x in says) + "</li>")
+    return "<ul>" + "".join(out) + "</ul>"
+
+
+def _skills_html() -> str:
+    """Vekilin yapabildigi isler: vekil sozlugunden (agent_skills.json)."""
+    raw = json.loads((SEED.parent / "agent_skills.json").read_text(encoding="utf-8"))["skills"]
+    return "<ul>" + "".join(f"<li>{html.escape(x['label'])}</li>"
+                            for x in sorted(raw.values(), key=lambda x: x.get("order", 99))) + "</ul>"
+
+
 def _fields(o: dict) -> dict[str, str]:
     """Metinlerdeki {{alan}} degerleri (kacislanmis) ve {{html_alan}} bloklari."""
     t = o["terms"]
@@ -180,6 +211,8 @@ def _fields(o: dict) -> dict[str, str]:
     days = int(t.get("refund_window_days") or 0)
     f = {k: _v(v) for k, v in c.items()}
     f.update({
+        "html_asistan_cumleleri": _says_html(),
+        "html_vekil_isleri": _skills_html(),
         "site": _v(_site()),
         "psp": PSP_NAMES,
         "kdv": _pct(t.get("vat_rate")),
@@ -250,8 +283,9 @@ def services_html(o: dict) -> str:
 # Sayfalar
 # ---------------------------------------------------------------------------
 def _doc(slug: str, inner: str) -> str:
-    return (f'<article id="legal" class="legal-doc" data-page="{slug}">' + inner
-            + f'<p class="legal-meta">Son güncelleme: {_v(company()["yururluk"])}</p></article>')
+    # yururluk tarihi yasal metinlerindir; tanitim sayfasinda yazilmaz
+    date = "" if PAGES[slug].get("info") else f'<p class="legal-meta">Son güncelleme: {_v(company()["yururluk"])}</p>'
+    return f'<article id="legal" class="legal-doc" data-page="{slug}">' + inner + date + "</article>"
 
 
 def render(slug: str, o: dict) -> str:
