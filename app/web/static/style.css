@@ -649,6 +649,8 @@ body.on-visit .view.job[data-listing] { padding-top: 16px; }
 .notice-wrap .iform { flex: 0 1 auto; min-height: 0; }
 .notice-wrap .notice-text { flex: 0 1 auto; min-height: 80px; max-height: 60vh; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 10px;
   padding: 12px; border: 1px solid var(--line); border-radius: 12px; color: var(--muted); }
+.notice-wrap .notice-more { margin: 0; }
+.notice-wrap .notice-more a { display: inline-block; padding: 6px 0; }
 .notice-wrap .check { min-height: 44px; }
 .notice-wrap .check input { width: 20px; height: 20px; flex: none; }
 .notice-wrap .actions .btn { flex: 1; }

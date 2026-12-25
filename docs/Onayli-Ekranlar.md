@@ -25,7 +25,7 @@ davranışı onaylayınca aynı PR'da buraya bir satır ve denemesi eklenir.
 - `ana-gezinme`: "faturalarım", "işlerim" gibi kısa istekler iş açmaz, ilgili ekrana götürür. (PR 79, 118)
 - `rol-degisince-orta`: Bir iş ya da ilan açıkken soldan başka rol seçilince ortada o rolün ana ekranı açılır; geri tuşu kayda döner. "Tümü" kaydı kapatmaz. (PR 195)
 
-- `aydinlatma-pencere`: Aydınlatma metni sayfanın içinde yer kaplamaz, pencerede açılır; metin kendi içinde kayar, onay kutusu ve düğme hep görünür. Kapatan kişi sayfada kalır, metin okunmadan yazdığı gönderilmez, iş başlatırken yeniden sorulur. (PR 192)
+- `aydinlatma-pencere`: Aydınlatma metni sayfanın içinde yer kaplamaz, pencerede kısa bir özet ve tam metnin bağlantısı olarak açılır; özet sığmazsa kendi içinde kayar, bağlantı, onay kutusu ve düğme hep görünür. Kapatan kişi sayfada kalır, metin okunmadan yazdığı gönderilmez, iş başlatırken yeniden sorulur. (PR 192, 200)
 
 ## Giriş sayfaları (il, ilçe, tür)
 
