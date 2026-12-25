@@ -408,6 +408,11 @@ class ChatIn(_In):
     # Bir isin sohbetinden baska bir islem baslatiliyor: o isin kimligi. Yeni is bagimsizdir, yalniz nereden
     # basladigi yazilir (parent_intent_id)
     parent: UUID | None = None
+    # Kisi isi dugmeyle baslatti ("Bu işi başlat", giris sayfasinin dugmesi): cumle liste istegi sayilmaz
+    start: bool = False
+    # Ekranda duran liste (Results.q ve drop): "dizel olsun" gibi kisa bir ek onu daraltir
+    after: str | None = Field(default=None, max_length=600)
+    drop: list[Annotated[str, Field(pattern=r"^(w\d{1,3}|b\d{1,3}|place|sort)$")]] = Field(default=[], max_length=20)
 
 
 async def _offline(fn):
@@ -431,7 +436,7 @@ async def chat(body: ChatIn, me: Me) -> dict:
             edge = await role_edge(conn, me.owner_id, body.role, me.role_edge_id) if body.role else None
             r = await chat_turn(conn, me.owner_id, edge or me.role_edge_id, body.message, body.intent_id,
                                 force_new=body.new, role_fixed=edge is not None, talk=body.talk,
-                                verified=me.verified)
+                                verified=me.verified, start=body.start, after=body.after, drop=set(body.drop))
             # Ozeti onaylanmis isin sohbetine yazilan yeni istek de ayri is olur: ust is o sohbetin isidir
             parent = body.parent or body.intent_id
             born = [str(r.intent_id)] if r.intent_id else [x["intent_id"] for x in (r.multi or {}).get("items") or []]
@@ -453,6 +458,23 @@ async def chat(body: ChatIn, me: Me) -> dict:
             "reply": r.reply, "suggestions": r.suggestions, "notice": r.notice, "multi": r.multi,
             "screen": r.screen, "resume": r.resume, "closed": r.closed, "ask_close": r.ask_close,
             "spawned": r.spawned}
+
+
+class FindIn(_In):
+    q: str = Field(min_length=1, max_length=600)
+    drop: list[Annotated[str, Field(pattern=r"^(w\d{1,3}|b\d{1,3}|place|sort)$")]] = Field(default=[], max_length=20)
+
+
+@router.post("/v1/search")
+async def find_again(body: FindIn, me: Me) -> dict:
+    """Sohbetteki listeden bir olcut cikarildi: ayni arama onsuz (app/agent/find.py). Model cagrilmaz, kayit yazilmaz."""
+    from app.agent import find
+    from app.screens.compose import chat_screen
+
+    await ratelimit.check("chat", str(me.owner_id), get_settings().rate_chat_per_min)
+    async with owner_tx(me.owner_id) as conn:
+        b = await find.search(conn, me.owner_id, body.q, set(body.drop), strict=False)
+    return {"reply": find.reply(b) if b else "Buna uyan kayıt kalmadı.", "screen": chat_screen([b]) if b else None}
 
 
 class PlanIn(_In):

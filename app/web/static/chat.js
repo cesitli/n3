@@ -1807,7 +1807,7 @@
             const inp = $("ask-input");
             if (!inp.value.trim()) compose();
             else if (pick.role && !built && !inp.value.startsWith("Rolüm: ")) inp.value = `Rolüm: ${pick.role}. ` + inp.value;
-            if (inp.value.trim()) ask();
+            if (inp.value.trim()) ask({ start: true });
           } }),
       );
       box.hidden = false;
@@ -1849,9 +1849,10 @@
   /* Giriş sayfası (/samsun/ilkadim/elektrik): tür, konum ve işlem sunucunun cümlesinde hazır gelir. Düğmeye
      dokunmak kullanıcının kendi isteğidir: cümle sohbete gider, iş başlar. Adresten metin okunmaz. */
   let pendingStart = null;   // aydınlatma metni henüz okunmadıysa: okununca bu cümleyle iş başlar
-  function startFromPage(text) {
+  let pendingTyped = false;  // o cümleyi kişi kendisi yazdıysa düğme sayılmaz: arama da olabilir
+  function startFromPage(text, typed = false) {
     $("ask-input").value = text;
-    ask();
+    ask({ start: !typed });
     $("home-say").scrollIntoView({ block: "start", behavior: "smooth" });
   }
   document.addEventListener("click", (ev) => {
@@ -1859,7 +1860,7 @@
     if (!b) return;
     ev.preventDefault();
     if (read(KEY_NOTICE) === NOTICE_VERSION) return startFromPage(b.dataset.start);
-    pendingStart = b.dataset.start;
+    pendingStart = b.dataset.start; pendingTyped = false;
     showNotice();
   });
   /* ---------- Rehberdeki işletme penceresi (Anayasa 13.18) ----------
@@ -1994,7 +1995,7 @@
         d.close(true);
         if (!act) { $("ask-input").focus(); $("ask-input").scrollIntoView({ block: "center" }); return; }
         if (read(KEY_NOTICE) === NOTICE_VERSION) return startFromPage(act.text);
-        pendingStart = act.text;
+        pendingStart = act.text; pendingTyped = false;
         showNotice();
       } });
       pane.replaceChildren(...[
@@ -2187,13 +2188,14 @@
     const text = (opts.text || $("ask-input").value).trim();
     if (!text) return;
     // Pencereyi kapatıp yazmaya başlayan: metin okunmadan istek gitmez; okununca bu cümleyle iş başlar
-    if (read(KEY_NOTICE) !== NOTICE_VERSION) { pendingStart = text; return showNotice(); }
+    if (read(KEY_NOTICE) !== NOTICE_VERSION) { pendingStart = text; pendingTyped = !opts.start; return showNotice(); }
     const box = $("home-say");
     // Sohbet ekranda birikir. İş doğunca sohbet yerinde kalır, iş açılır pencerede ilerler (Anayasa 1.7);
     // zaten pencerenin içindeysek iş aynı pencerede açılır.
     const talk = box.dataset.chat === "1";
     const turns = talk ? Number(box.dataset.turns || 0) : 0;   // ekranda görünen işsiz sohbet mesajları
     box.querySelectorAll(".chips").forEach((x) => x.remove());
+    const shown = [...box.querySelectorAll(".fd, .kid")].pop();   // ekrandaki liste: "dizel olsun" gibi kısa bir ek onu daraltır
     const wait = working("Anlamaya çalışıyorum…");
     if (wanted && wanted.text !== null && wanted.text !== text) wanted = null;   // kişi başka bir şey yazdı
     const mineFirst = async (id) => { const n = await sendWanted(id); if (n) box.append(say(`${n} listede ilk sırada ve seçili gelecek.`)); };
@@ -2201,7 +2203,8 @@
     $("ask-go").disabled = true;
     mood("dusun");
     try {
-      const r = await api("POST", "/v1/chat", { message: text, ...(opts.fresh ? { new: true } : {}),
+      const r = await api("POST", "/v1/chat", { message: text, ...(opts.fresh ? { new: true } : {}), ...(opts.start ? { start: true } : {}),
+        ...(shown && shown.found ? { after: shown.found.q, drop: shown.found.drop } : {}),
         ...(roleChosen && roleFilter !== ALL ? { role: roleFilter } : {}), ...(turns ? { talk: turns } : {}),
         ...(Flow.from ? { parent: Flow.from } : {}) });
       $("ask-input").value = "";
@@ -2260,6 +2263,7 @@
       if (r.reply) box.append(say(r.reply));
       if (r.screen) {
         afterAct = () => { $("ask-input").value = text; ask(); };
+        if (r.screen.blocks.some((b) => b.type === "results")) box.querySelectorAll(".fd").forEach((x) => x.remove());   // yeni liste eskisinin yerine
         box.append(...renderBlocks(r.screen.blocks, { x: {}, tid: null }));
       }
       if (Array.isArray(r.suggestions) && r.suggestions.length) {
@@ -4397,6 +4401,7 @@
       return wrap;
     },
     offerings: (b) => offeringList(b.items),
+    results: (b) => foundList(b),
     facts: (b) => el("ul", { class: "summary" }, b.rows.map((r) => el("li", {}, [el("span", { class: "k", text: r.k }), el("span", { class: "v", text: r.v })]))),
     notice: (b) => el("p", { class: b.emphasis === "quiet" ? "muted small" : "small", text: b.text }),
     contact: (b, c) => el("div", { class: "card biz-contact" }, [el("h3", { text: b.title }),
@@ -4634,12 +4639,65 @@
       el("button", { type: "button", class: "btn", text: "Pencerede incele", onclick: () => openReview(jobId) })]);
   }
 
+  /* Cümleyle arama ("sadece mavi renkli bmw 500000 e kadar"): anlaşılan ölçütler, uyan kayıtlar sıralı, yakın olanlar
+     neyi tutmadığıyla ayrı. Ölçüte dokununca o ölçüt çıkar; kayda dokununca inceleme penceresi açılır. Hangi ölçüt ve
+     bilginin yazacağını sunucu söyler; burada tür ya da işlem adı yoktur. */
+  const FOUND_FIRST = 5;
+  function foundList(b) {
+    const box = el("section", { class: "fd card group", "aria-label": "Aramana uyan kayıtlar" });
+    box.found = { q: b.q, drop: b.drop };
+    const all = [...b.items, ...b.near];
+    const recs = [];
+    for (const x of all) if (!recs.some((r) => r.id === x.listing_id))
+      recs.push({ id: x.listing_id, name: x.page || x.title, sub: [x.price, ...(x.why || [])].filter(Boolean).join(" · "), photo: x.photo, listing: true });
+    const line = (x) => el("li", {}, [el("button", { type: "button", class: "fd-item", onclick: () => openReview(null, x.listing_id, { recs, title: "Aramana uyan kayıtlar", order: b.order }) }, [
+      x.photo ? el("img", { class: "rv-pic", src: picUrl(x.photo), alt: "", loading: "lazy" }) : el("span", { class: "rv-pic none", "aria-hidden": "true", text: [...x.title][0] || "·" }),
+      el("span", { class: "fd-text" }, [
+        el("span", { class: "fd-top" }, [el("b", { text: x.title }), el("b", { class: x.price ? "fd-price" : "fd-price none", text: x.price || "Fiyat yazmıyor" })]),
+        (x.why || []).length ? el("span", { class: "fd-why", text: x.why.join(" · ") }) : null,
+        x.facts.length ? el("span", { class: "small", text: x.facts.join(" · ") }) : null,
+        el("span", { class: "muted small", text: [x.own ? "Senin kaydın" : null, x.page || x.sub, x.where].filter(Boolean).join(" · ") })].filter(Boolean))])]);
+    const rows = (list, cls) => {
+      const ul = el("ul", { class: "fd-list " + (cls || "") }, list.slice(0, FOUND_FIRST).map(line));
+      const rest = list.slice(FOUND_FIRST);
+      if (!rest.length) return [ul];
+      const more = el("button", { type: "button", class: "link-btn small", text: `${rest.length} kayıt daha göster`, onclick: () => {
+        const at = ul.children.length; ul.append(...rest.map(line)); more.remove(); ul.children[at].firstChild.focus(); } });
+      return [ul, more];
+    };
+    const drop = async (key, btn) => {
+      btn.disabled = true;
+      try {
+        const r = await api("POST", "/v1/search", { q: b.q, drop: [...b.drop, key] });
+        const told = box.previousElementSibling;
+        if (told && told.matches(".bubble.sys")) told.textContent = r.reply;
+        const next = r.screen && renderBlocks(r.screen.blocks, { x: {}, tid: null })[0];
+        if (next) { box.replaceWith(next); (next.querySelector(".fd-chip, .fd-item") || next).focus(); }
+      } catch (e) { btn.disabled = false; msg.replaceChildren(say(e.message, "err")); }
+    };
+    const msg = el("div", {});
+    box.append(...[
+      el("div", { class: "fd-chips", role: "group", "aria-label": "Aradığın özellikler" }, b.chips.map((c) => {
+        const name = c.label ? `${c.label}: ${c.value}` : c.value;
+        return c.fixed ? el("span", { class: "fd-chip on", text: c.value })
+          : el("button", { type: "button", class: "fd-chip", "aria-label": `${name}, bu ölçütü çıkar`, title: "Bu ölçütü çıkar", onclick: (ev) => drop(c.key, ev.currentTarget) },
+            [el("span", { text: c.label && c.label !== "Fiyat" && c.key[0] === "b" || /^(Evet|Hayır)$/.test(c.value) ? name : c.value }), el("span", { class: "fd-x", "aria-hidden": "true", text: "×" })]);
+      })),
+      (b.missed || []).length ? el("p", { class: "muted small", text: `“${b.missed.join("”, “")}” hiçbir kayıtta yazmıyor, listeye katılmadı.` }) : null,
+      ...(b.items.length ? rows(b.items) : []),
+      ...(b.near.length ? [el("p", { class: "fd-h small", text: b.items.length ? "Tam uymayan ama yakın olanlar" : "Yakın olanlar" }), ...rows(b.near, "near")] : []),
+      msg,
+      b.side === "supply" ? el("div", { class: "fd-go" }, [el("span", { class: "muted small", text: "Aradığın burada yoksa isteğini iş olarak başlat; yayına alırsan satan ya da sunanlar görür." }),
+        el("button", { type: "button", class: "btn", text: "Bu aramayla iş başlat", onclick: () => { followNow(); ask({ text: b.start, start: true }); } })]) : null].filter(Boolean));
+    return box;
+  }
+
   /* İnceleme penceresi: solda bütün kayıtlar, sağda seçilenin ayrıntısı ve yapılabilecekler. Yayındaki kaydın sayfası
      sunucunun kurduğu bloklarla (randevu, sipariş, kiralama, mesaj, yorumlar) olduğu gibi gelir; rehberdeki işletmede
      adres, telefon, yol tarifi ve hazır mesaj. Hangi düğmenin çıkacağını kaydın verisi söyler. */
   const picks = new Map();   // panelde teklif istenebilecek işletmeler: node_id → kutucuk (pencere ve panel aynı seçimi gösterir)
   let pickGo = null;
-  async function openReview(jobId, startId) {
+  async function openReview(jobId, startId, given = null) {   // given: işi olmayan liste (cümleyle arama): { recs, title, order }
     document.querySelectorAll(".rv-wrap").forEach((x) => x.remove());
     const back = document.activeElement;
     const list = el("div", { class: "rv-list", role: "listbox", "aria-label": "Kayıtlar" });
@@ -4672,7 +4730,7 @@
     box.focus();
 
     let recs = [], at0 = 0, seq = 0;
-    const here = current === jobId;      // işin ekranındayız: panelin seçimi ve teklif düğmesi pencerede de çalışır
+    const here = !given && current === jobId;      // işin ekranındayız: panelin seçimi ve teklif düğmesi pencerede de çalışır
     const paintFoot = () => {
       const n = [...picks.values()].filter((c) => c.checked).length;
       const can = here && pickGo && pickGo.isConnected && picks.size;
@@ -4696,20 +4754,20 @@
     }
 
     let m = null, g = null;
-    try { m = (await api("GET", `/v1/jobs/${encodeURIComponent(jobId)}/finds`)).finds; } catch (_) { /* aşağıda grup denenir */ }
-    if (!m || !records(m).length) {
+    if (!given) try { m = (await api("GET", `/v1/jobs/${encodeURIComponent(jobId)}/finds`)).finds; } catch (_) { /* aşağıda grup denenir */ }
+    if (!given && (!m || !records(m).length)) {
       try { g = (await api("GET", "/v1/home/suggestions/" + encodeURIComponent(jobId))).group; } catch (_) { /* boş kalır */ }
     }
-    recs = records(m && records(m).length ? m : g || {});
+    recs = given ? given.recs : records(m && records(m).length ? m : g || {});
     if (!wrap.isConnected) return;
     if (!recs.length) return view.replaceChildren(el("p", { class: "muted", text: "Bu iş için şu an gösterecek kayıt kalmamış." }));
     countAds(recs.map((r) => r.ad).filter(Boolean));
     const job = railJobs.find((j) => j.intent_id === jobId);
-    if (job) title.textContent = job.title;
+    if (job || given) title.textContent = given ? given.title : job.title;
     list.replaceChildren(...recs.map((r, i) => el("button", { type: "button", class: "rv-item", role: "option", onclick: () => pick(i, true) }, [
       r.photo ? el("img", { class: "rv-pic", src: picUrl(r.photo), alt: "", loading: "lazy" }) : el("span", { class: "rv-pic none", "aria-hidden": "true", text: [...r.name][0] || "·" }),
       el("span", { class: "lr-text" }, [r.ad ? el("span", { class: "hs-ad", text: "Sponsorlu" }) : null, el("b", { text: r.name }), r.sub ? el("span", { class: "muted small", text: r.sub }) : null].filter(Boolean))])),
-      el("p", { class: "muted small rv-rule", text: "Sponsorlular etiketli ve en çok üçtür. Kalanlar işine uygunluğa ve yakınlığa göre sıralı; ödeme sıralarını değiştirmez." }));
+      el("p", { class: "muted small rv-rule", text: given ? `Aramana uyanlar önce, ${given.order} sıralı. Ödeme bu sırayı değiştirmez.` : "Sponsorlular etiketli ve en çok üçtür. Kalanlar işine uygunluğa ve yakınlığa göre sıralı; ödeme sıralarını değiştirmez." }));
     paintFoot();
     const at1 = recs.findIndex((r) => r.id === startId);
     pick(Math.max(0, at1), at1 >= 0);
@@ -4718,7 +4776,7 @@
     const x = (await api("GET", "/v1/listings/" + encodeURIComponent(r.id))).listing;
     const scr = x.screen || { head: [], blocks: [] }, ctx = { x, tid: jobId };
     return [...(r.ad ? adRow(r.ad) : []), el("div", { class: "pvw-page live" }, [...renderBlocks(scr.head, ctx), ...renderBlocks(scr.blocks.filter((b) => b.type !== "action" || b.href !== "/"), ctx)]),
-      el("div", { class: "actions" }, [el("a", { class: "btn", href: `/is/${encodeURIComponent(r.id)}?talep=${encodeURIComponent(jobId)}`, text: "Sayfasını aç" })])];
+      el("div", { class: "actions" }, [el("a", { class: "btn", href: `/is/${encodeURIComponent(r.id)}${jobId ? "?talep=" + encodeURIComponent(jobId) : ""}`, text: "Sayfasını aç" })])];
   }
   /* Üstlenilmiş işletmenin sayfasından yalnız ürün, hizmet ve yapılabilenler (randevu, kiralama, sipariş, mesaj) */
   function pageParts(x, jobId) {
@@ -9825,7 +9883,7 @@
       return;
     }
     noticeRead();
-    if (pendingStart) { const t = pendingStart; pendingStart = null; startFromPage(t); }
+    if (pendingStart) { const t = pendingStart; pendingStart = null; startFromPage(t, pendingTyped); }
   }
   function noticeRead() {
     document.body.classList.remove("on-notice");
@@ -9865,7 +9923,8 @@
       const end = page.scrollHeight - innerHeight;
       const send = inJob && $("now").querySelector(":scope > .sendnow");      // gönderilmeyi bekleyen bağlantılar altındakilerden önce gelir
       // Alana sığmayan uzun blok (belge formu, teklif tablosu) başından gösterilir; yoksa sayfanın sonuna inilir
-      const to = Math.max(0, send ? Math.min(end, send.getBoundingClientRect().top + scrollY - top - 12) : last && last.offsetHeight > innerHeight - top - foot
+      const found = !inJob && !!last && last.classList.contains("fd") && (last.previousElementSibling || last);   // arama listesi: en uygun kayıt ekranda kalsın
+      const to = Math.max(0, found ? Math.min(end, found.getBoundingClientRect().top + scrollY - 84) : send ? Math.min(end, send.getBoundingClientRect().top + scrollY - top - 12) : last && last.offsetHeight > innerHeight - top - foot
         ? Math.min(end, last.getBoundingClientRect().top + scrollY - top - 12)
         // Altındaki öneriler soruyu ekrandan itmez: soru görünür kalır, önerilerin başı ucundan görünür
         : extra ? Math.min(end, last.getBoundingClientRect().top + scrollY - top - 12, last.getBoundingClientRect().bottom + scrollY + foot + 120 - innerHeight) : end);
