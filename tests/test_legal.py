@@ -165,7 +165,8 @@ def test_vat_split():
 
 
 async def test_retention_periods_match_settings(cl, monkeypatch):
-    """Gizlilik metni, baslangic aydinlatmasi ve ayar ayni sureyi soyler; uyenin is kaydi kendiliginden silinmez (089)."""
+    """Gizlilik metni ve ayar ayni sureyi soyler; uyenin is kaydi kendiliginden silinmez (089). Baslangictaki kisa ozet
+    veri sorumlusunu, onaysiz bilgi gitmedigini ve anonim kopyayi yazar, gerisi icin bu sayfaya baglanir."""
     from app.config import Settings
     from app.web import STATIC_DIR
 
@@ -173,5 +174,9 @@ async def test_retention_periods_match_settings(cl, monkeypatch):
     assert Settings.model_fields["closed_job_retention_days"].default == 3 * 365
     page = " ".join((await cl.get("/gizlilik-ve-kvkk")).text.split())
     notice = " ".join((STATIC_DIR / "index.html").read_text(encoding="utf-8").split())
-    for t in (page, notice):
-        assert "kapanmış işin sohbeti 36 ay" in t and "Üyelerin iş kayıtları" in t
+    assert "kapanmış işin sohbeti 36 ay" in page and "Üyelerin iş kayıtları" in page
+    assert "Misafir oturumu 30 gün" in page and "7 gün sonra silinir" in page and "konumu yalnız il" in page
+    ozet = notice[notice.index('id="notice-text"'):notice.index("</section>", notice.index('id="notice-text"'))]
+    assert 'href="/gizlilik-ve-kvkk"' in ozet and "onayladığın" in ozet and "anonim" in ozet and "Panelim" in ozet
+    home = (await cl.get("/")).text
+    assert "Veri sorumlusu: " in home and "<!--veri-sorumlusu-->" not in home

@@ -127,6 +127,11 @@ async def test_aydinlatma_metni_pencerede_kapatilinca_sayfa_durur(sayfa):
             await p.set_viewport_size({"width": p.viewport_size["width"], "height": boy})
         await expect(d.locator("#notice-ok")).to_be_in_viewport(ratio=1)
         await expect(d.locator("#notice-go")).to_be_in_viewport(ratio=1)
+        await expect(d.locator("a[href='/gizlilik-ve-kvkk']")).to_be_in_viewport(ratio=1)     # tam metnin baglantisi
+        if not boy:                  # ozet kisadir: olagan ekranda kaydirmadan okunur
+            await expect(d.locator(".notice-text")).to_contain_text("Veri sorumlusu")
+            assert await d.locator(".notice-text").evaluate("(x) => x.scrollHeight <= x.clientHeight + 1")
+        await sayfa.shot("aydinlatma")
         assert await d.evaluate("(x) => { const r = x.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight && r.right <= innerWidth }")
     await expect(d.locator("#notice-go")).to_be_disabled()
     await expect(p.locator("#eq .eq-row").first).to_be_visible()     # arkada ana ekran durur
@@ -141,6 +146,14 @@ async def test_aydinlatma_metni_pencerede_kapatilinca_sayfa_durur(sayfa):
     await d.locator("#notice-ok").check()
     await d.locator("#notice-go").click()
     await expect(p.frame_locator(".flow-box iframe").locator("form.card").first).to_be_visible()
+
+
+async def test_uzun_metni_okumus_ziyaretciye_ozet_yeniden_sorulmaz(sayfa):
+    await sayfa.page.add_init_script("if (!localStorage.getItem('n3_notice')) localStorage.setItem('n3_notice', 'v3')")
+    p = await sayfa.open("/")
+    await expect(p.locator("#eq .eq-row").first).to_be_visible()
+    await expect(p.locator("#notice-ok")).to_have_count(0)
+    await expect(p.locator("#notice")).to_be_hidden()
 
 
 @onayli("aydinlatma-pencere")

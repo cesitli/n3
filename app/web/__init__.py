@@ -86,6 +86,7 @@ def page(name: str, extra: dict | None = None, meta: dict | None = None, *, robo
     for mark, frag in (marks or {}).items():   # sunucuda kurulmus sabit parcalar (ana sayfa tanitimi)
         doc = doc.replace(mark, frag, 1)
     doc = doc.replace(_FOOT_MARK, legal.footer_html(), 1)   # kurumsal ve yasal sayfa baglantilari, unvan
+    doc = doc.replace(_CONTROLLER_MARK, f'Veri sorumlusu: {_e(legal.company()["unvan"])}', 1)   # aydinlatma ozetinde kimlik
     hdr = {**PAGE_HEADERS, **(extra or {})}
     if robots.startswith("noindex"):
         hdr.setdefault("X-Robots-Tag", "noindex")
@@ -94,6 +95,7 @@ def page(name: str, extra: dict | None = None, meta: dict | None = None, *, robo
 
 _SSR_MARK = "<!--ssr-->"
 _FOOT_MARK = "<!--site-foot-->"
+_CONTROLLER_MARK = "<!--veri-sorumlusu-->"
 
 
 def _e(v: object) -> str:

@@ -5,7 +5,7 @@
 (function () {
   "use strict";
   const { render, el, chips, placeFields, picUrl, toJpeg, photoField } = window.N3Cards;
-  const NOTICE_VERSION = "v3";
+  const NOTICE_VERSION = "v4";     // v4: pencerede kısa özet; işleme v3 ile aynı, okuyana yeniden sorulmaz
   const KEY_NOTICE = "n3_notice";
   const KEY_MEMBER = "n3_uye";     // bu tarayıcıda bir hesap açıktı (yalnız "1"; numara ya da ad tutulmaz)
   const POLL_MS = 45000;
@@ -23,6 +23,8 @@
 
   function store(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (_) {} }
   function read(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }
+
+  if (read(KEY_NOTICE) === "v3") store(KEY_NOTICE, NOTICE_VERSION);
 
   function errorText(status, body) {
     // Uygulamanın kendi hataları Türkçedir; "Not Found" gibi çerçeve iletileri kullanıcıya gösterilmez.
@@ -1319,7 +1321,7 @@
     autocomplete: auto || "new-password" });
 
   /* Aydınlatma metni penceresi: ilk ziyarette (showNotice) ve yayındaki sayfada istek gönderilirken (sayfayı görmek için
-     sorulmaz). Metin kendi içinde kayar; onay kutusu ve düğme hep görünür. */
+     sorulmaz). Kısa özet kendi içinde kayar; tam metnin bağlantısı, onay kutusu ve düğme hep görünür. */
   const visiting = () => document.body.classList.contains("on-visit") && read(KEY_NOTICE) !== NOTICE_VERSION;
   let noticeOpen = null;
   function noticeDialog(o = {}) {
@@ -1333,10 +1335,11 @@
       catch (e) { d.err(e.message); go.disabled = false; }
     } });
     ok.addEventListener("change", () => { go.disabled = !ok.checked; });
-    const text = el("div", { class: "notice-text small", tabindex: "0", role: "region", "aria-label": "Aydınlatma metni" },
-      [...$("notice-text").querySelectorAll("p")].map((p) => p.cloneNode(true)));
-    for (const a of text.querySelectorAll("a")) { a.target = "_blank"; a.rel = "noopener"; }   // yazılanlar ve pencere yerinde kalır
-    d.body.append(text, el("label", { class: "check small" }, [ok, el("span", { text: "Aydınlatma metnini okudum." })]), go);
+    const text = el("div", { class: "notice-text small", tabindex: "0", role: "region", "aria-label": "Aydınlatma özeti" },
+      [...$("notice-text").querySelectorAll("p:not(.notice-more)")].map((p) => p.cloneNode(true)));
+    const more = $("notice-text").querySelector(".notice-more").cloneNode(true);
+    for (const a of more.querySelectorAll("a")) { a.target = "_blank"; a.rel = "noopener"; }   // yazılanlar ve pencere yerinde kalır
+    d.body.append(text, more, el("label", { class: "check small" }, [ok, el("span", { text: "Aydınlatma özetini okudum." })]), go);
     const box = d.body.parentElement, wrap = box.parentElement;
     wrap.classList.add("notice-wrap");
     const keys = (e) => {
