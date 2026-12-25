@@ -4283,6 +4283,6 @@ async def city_hub(il: str):
     city = next((c for c in IL.values() if directory.part(c) == il), None) if len(il) <= 40 else None
     if city is None:
         raise HTTPException(404)
-    return page("index.html", meta={"title": f"{city}: " + equation.title(), "url": f"{seo.base()}/{il}",
+    return page("index.html", meta={"title": f"{city}: " + directory._lower(equation.title()), "url": f"{seo.base()}/{il}",
                                     "description": f"{city} ve ilçelerinde iş başlat: tür ve konum hazır gelir."},
                 robots="noindex, follow", marks={HOME_SLOT: directory.render_city(city)})   # gecis sayfasi: 81 benzer sayfa dizine girmez

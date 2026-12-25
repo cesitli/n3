@@ -158,7 +158,8 @@ def platform_card() -> dict:
 
     return {
         "protocolVersion": PROTOCOL, "name": SITE,
-        "description": "Türkçe, sohbetle çalışan pazaryeri. Her yayındaki işletme sayfasının kendi ajan kartı vardır: "
+        "description": "Her iş bir denklemdir: Kim × Rol × Ne × İşlem = Sonuç. Kişi, işletme, yarı kurum, kurum ve "
+                       "yapay zekâ vekili aynı ekrandan iş yapar; iş bir sonuçla kapanır. Türkçe. Her yayındaki işletme sayfasının kendi ajan kartı vardır: "
                        "/a2a/is/<sayfa-id>/.well-known/agent-card.json. Bağlayıcı adımlar insan onayıyla yapılır.",
         "url": f"{base()}/a2a", "preferredTransport": "JSONRPC", "version": str(RUNNING_COMMIT or "1"),
         "provider": {"organization": SITE, "url": base()},

@@ -44,7 +44,7 @@ _ASSET = re.compile(r'((?:src|srcset|href)="/static/[\w.-]+\.(?:js|css|svg|png))
 SITE = "Çeşitli İlanlar"
 DEFAULT_META = {
     "title": SITE,
-    "description": "Ne halletmemi istersin? Bir cümle yaz; usta, alıcı veya satıcıdan teklifleri senin için toplayayım.",
+    "description": seo.SITE_SUMMARY,
 }
 
 

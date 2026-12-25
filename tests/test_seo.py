@@ -207,15 +207,28 @@ def test_llms_dictionaries_render():
 
 
 async def test_home_has_intro_title_and_site_data(cl):
-    """Ana sayfa N3 denkleminden: baslik islemlerden, duz HTML hali sozluk satirlari; elle yazilmis tanitim yok."""
+    """Ana sayfa N3 denkleminden: baslik ve aciklama denklemin kendisi, duz HTML hali sozluk satirlari."""
     from app import equation
     r = await cl.get("/")
-    assert f"<title>{equation.title()} · Çeşitli İlanlar</title>" in r.text and "Teklif topla" in equation.title()
+    assert f"<title>{equation.title()} · Çeşitli İlanlar</title>" in r.text
     assert 'class="eq-ssr"' in r.text and "<summary>Bütün türler, işlemler ve iller</summary>" in r.text and 'href="/samsun"' in r.text
     assert "nasıl çalışır" not in r.text.lower() and 'class="home-intro"' not in r.text
     assert '"@type": "WebSite"' in r.text and '"@type": "Organization"' in r.text
     other = await cl.get("/panelim")
     assert 'class="eq-ssr"' not in other.text and '"@type": "WebSite"' not in other.text
+
+
+def test_site_description_is_the_equation():
+    """Tanim islem adi saymaz, sonucu soyler, kesilmez; aktorler sozlukten gelir ve kucuk harfi Turkcedir."""
+    from app import equation, seo
+    actors = [{"label": x} for x in ("Kişi", "İşletme", "Yarı kurum", "Kurum", "Yapay zekâ vekili")]
+    d = equation.description({"actors": actors, "journeys": equation.journeys()})
+    assert "kişi, işletme, yarı kurum, kurum ve yapay zekâ vekili" in d.lower() and "sonuç" in d
+    assert len(d) <= seo.DESC_MAX and not d.endswith("…") and "\u0307" not in d
+    said = (equation.title() + " " + d).lower()
+    assert not [x["start"] for x in equation.journeys() if x["start"] and x["start"].lower() in said]
+    assert len(f"{equation.title()} · Çeşitli İlanlar") <= seo.TITLE_MAX
+    assert "…" not in equation.description({"actors": [], "journeys": []})
 
 
 def test_equation_rows_come_from_dictionaries():
