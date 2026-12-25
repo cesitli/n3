@@ -5,9 +5,9 @@ on:
     types: [opened, synchronize, reopened, edited]
 permissions:
   contents: read
-concurrency:
-  group: kaldirilan-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  pull-requests: read
+# Koşular birbirini iptal etmez: gönderim ile açıklama düzeltmesi aynı anda gelince iptal edilen koşu, zorunlu kontrolü
+# "geçmedi" gösterip birleştirmeyi kilitliyordu.
 
 jobs:
   kaldirilan:
@@ -21,7 +21,12 @@ jobs:
           persist-credentials: false
       - name: Sessizce kaybolan özellik, deneme ya da uç
         env:
-          PR_ACIKLAMASI: ${{ github.event.pull_request.body }}
+          GH_TOKEN: ${{ github.token }}
+          NO: ${{ github.event.pull_request.number }}
           TABAN: ${{ github.event.pull_request.base.sha }}
           PR: ${{ github.event.pull_request.head.sha }}
-        run: python3 scripts/pr_denetimi.py "$(git merge-base "$TABAN" "$PR")" "$PR"
+        # Açıklama olaydan değil o andaki halinden okunur; yeniden başlatılan koşu da son açıklamaya bakar.
+        run: |
+          PR_ACIKLAMASI="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NO" --jq '.body // ""')"
+          export PR_ACIKLAMASI
+          python3 scripts/pr_denetimi.py "$(git merge-base "$TABAN" "$PR")" "$PR"
