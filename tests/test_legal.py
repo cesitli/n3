@@ -147,7 +147,7 @@ async def test_company_file_is_filled(cl, monkeypatch, slug):
     _stub(monkeypatch, ACTIVE, [])
     assert legal.missing() == []
     t = (await cl.get(f"/{slug}")).text
-    assert 'class="ph"' not in t and legal.company()["yururluk"] in t
+    assert 'class="ph"' not in t and (legal.PAGES[slug].get("info") or legal.company()["yururluk"] in t)
 
 
 async def test_footer_on_home_and_links_resolve(cl, monkeypatch):
@@ -180,3 +180,32 @@ async def test_retention_periods_match_settings(cl, monkeypatch):
     assert 'href="/gizlilik-ve-kvkk"' in ozet and "onayladığın" in ozet and "anonim" in ozet and "Panelim" in ozet
     home = (await cl.get("/")).text
     assert "Veri sorumlusu: " in home and "<!--veri-sorumlusu-->" not in home
+
+
+INFO = [k for k, p in legal.PAGES.items() if p.get("info")]
+
+
+@pytest.mark.parametrize("slug", INFO)
+async def test_info_pages_describe_the_assistant(cl, monkeypatch, slug):
+    """Tanitim sayfasi: Google'da kesilmez, yasal tarih tasimaz, sayfalar birbirine ve ana ekrana baglanir."""
+    from app import seo
+    _stub(monkeypatch, ACTIVE, PRICES)
+    t = (await cl.get(f"/{slug}")).text
+    p = legal.PAGES[slug]
+    assert len(p["title"]) <= seo.TITLE_MAX and len(p["description"]) <= seo.DESC_MAX
+    body = t.split('<article id="legal"')[1].split("</article>")[0]
+    assert "Son güncelleme" not in body and 'href="/"' in body and any(f'href="/{o}"' in body for o in INFO if o != slug)
+    assert f'href="/{slug}"' in legal.footer_html()
+
+
+async def test_info_lists_come_from_the_dictionaries(cl, monkeypatch):
+    """Asistanin cumleleri modullerden, vekilin isleri vekil sozlugunden: yeni eklenen kendiliginden gorunur."""
+    import json
+
+    from app import modules
+    _stub(monkeypatch, ACTIVE, PRICES)
+    t = (await cl.get("/isletme-asistani")).text
+    assert all(a.say in t for m in modules.REGISTRY.values() for a in m.actions if a.say)
+    skills = json.loads((legal.SEED.parent / "agent_skills.json").read_text(encoding="utf-8"))["skills"]
+    t = (await cl.get("/ajan")).text
+    assert all(x["label"] in t for x in skills.values())
