@@ -90,7 +90,8 @@ class Product(_B):
     amount: bool = False             # price bir tutar mi (buyuk yazilir)
     options: Annotated[list[Choice], Field(max_length=6)] = []
     pick: bool = True                # kaydin sahibi secim yapmaz
-    button: Short | None = None      # "İlgileniyor musun?" kutusunu acar
+    button: Short | None = None      # "İlgileniyor musun?" kutusunu ya da siparis formunu acar
+    opens: Literal["message", "order"] = "message"
     meta: Short | None = None
     crumbs: Annotated[list[Crumb], Field(max_length=4)] = []      # urunun turunun giris sayfalari, genisten dara
     seller: Seller | None = None
@@ -303,6 +304,8 @@ class Found(BaseModel):
     photo: ImageId | None = None
     own: bool = False
     why: Annotated[list[Annotated[str, Field(max_length=80)]], Field(max_length=4)] = []
+    buy: bool = False                                               # sohbetten kartla satin alinabilir (7.21)
+    picks: Annotated[dict[Annotated[str, Field(max_length=60)], Annotated[str, Field(max_length=60)]], Field(max_length=6)] = {}   # cumledeki secenekler ("M")
 
 
 class Results(_B):

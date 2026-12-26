@@ -24,6 +24,7 @@ from app import (
     catalog,
     credit,
     crm,
+    deals,
     directory,
     equation,
     hrm,
@@ -53,7 +54,7 @@ from app.orgs import agent_page as org_agent_page
 from app import rooms
 from app import auth, profile
 from app import phone as otp
-from app.agent import booking, listing_face, listing_text, orders, outcomes, photos, plan, reviews
+from app.agent import booking, listing_face, listing_text, orders, outcomes, photos, plan, reviews, sellers
 from app.agent.flow import (FlowError, answer_card, document_draft, document_from_draft, outcome_card,
                             pick_providers, quotes_card)
 from app.agent.intents import chat_turn, renew_card
@@ -326,6 +327,31 @@ async def me_profile(me: Me) -> dict:
         fields, _ = await profile.definitions(conn)
         vals = await profile.values(conn, me.owner_id) if me.verified else {}
     return {"verified": me.verified, "values": vals, "fields": profile.public_fields(fields)}
+
+
+@router.get("/v1/me/buyer")
+async def me_buyer(me: Me) -> JSONResponse:
+    """Satin alma kartinda sorulmayacak bilgiler: hesaptaki ad ve e-posta, son siparisin adi ve numarasi. Yalniz kendisi gorur."""
+    async with owner_tx(me.owner_id) as conn:
+        return JSONResponse(await deals.buyer(conn, me.owner_id, me.verified), headers=NO_STORE)
+
+
+@router.get("/v1/me/seller")
+async def me_seller(me: Me) -> dict:
+    """Satici bilgim (7.21): unvan, vergi, iletisim ve dogrulama durumu. Yalniz hesabin kendisi gorur."""
+    async with owner_tx(me.owner_id) as conn:
+        return await sellers.view(conn, me.owner_id)
+
+
+@router.post("/v1/me/seller")
+async def me_seller_save(body: sellers.SellerIn, me: Me) -> dict:
+    """Satici bilgisini kaydeder; kimlik ya da iletisim degistiyse guven yoneticisinin onayina gider."""
+    await ratelimit.check("profile", str(me.owner_id), 20)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await sellers.save(conn, me.owner_id, body, verified=me.verified)
+    except FlowError as e:
+        raise _flow_error(e) from e
 
 
 @router.post("/v1/me/profile")
@@ -1096,6 +1122,16 @@ async def job_product(intent_id: UUID, body: ProductIn, me: Me) -> dict:
     try:
         async with owner_tx(me.owner_id) as conn:
             return await listing_face.edit(conn, me.owner_id, intent_id, noun=body.noun, own=body.own, price=body.price)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/jobs/{intent_id}/order")
+async def job_order_setup(intent_id: UUID, body: sellers.OrderSetupIn, me: Me) -> dict:
+    """Urun ilanindan siparis (13.16 d): ac, kapat, adet, teslim sekli ve kosullar. Yayindaki ilan hemen degisir."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return {"order": await sellers.setup_save(conn, me.owner_id, intent_id, body)}
     except FlowError as e:
         raise _flow_error(e) from e
 
@@ -2923,7 +2959,7 @@ async def fake_checkout(me: Me, merchant_oid: str = Path(pattern=r"^[A-Za-z0-9]{
     _fake_adapter()
     try:
         async with owner_tx(me.owner_id) as conn:
-            st = await credit.payment_status(conn, merchant_oid)
+            st = await deals.status(conn, merchant_oid) or await credit.payment_status(conn, merchant_oid)
     except FlowError as e:
         raise _flow_error(e) from e
     oid = html.escape(merchant_oid)
@@ -2947,7 +2983,7 @@ async def fake_checkout_post(me: Me, request: Request,
     try:
         async with owner_tx(me.owner_id) as conn:   # yalniz kendi odemesi (RLS)
             row = await (await conn.execute("SELECT amount_kurus FROM core.payments WHERE merchant_oid = %s",
-                                            (merchant_oid,))).fetchone()
+                                            (merchant_oid,))).fetchone() or await deals.status(conn, merchant_oid)
     except psycopg.Error as e:
         raise HTTPException(400, "Geçersiz istek.") from e
     if not row:
@@ -3474,6 +3510,16 @@ async def admin_badge(badge_id: UUID, body: admin.BadgeDecideIn, me: Me) -> dict
         raise _flow_error(e) from e
 
 
+@router.post("/v1/admin/sellers/{owner_id}")
+async def admin_seller(owner_id: UUID, body: admin.BadgeDecideIn, me: Me) -> dict:
+    """Satici bilgisi (114): guven yoneticisi dogrular, reddeder ya da geri alir; gerekce zorunlu."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await admin.seller_decide(conn, owner_id, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
 @router.post("/v1/admin/claims/{claim_id}")
 async def admin_claim(claim_id: UUID, body: admin.BadgeDecideIn, me: Me) -> dict:
     """Rehberdeki isletmeyi ustlenme basvurusu (103): guven yoneticisi karar verir; gerekce zorunlu."""
@@ -3827,6 +3873,37 @@ async def order_request(listing_id: UUID, body: OrderBody, me: Me) -> dict:
         raise _flow_error(e) from e
 
 
+@router.get("/v1/listings/{listing_id}/buy")
+async def listing_buy_view(listing_id: UUID, request: Request) -> JSONResponse:
+    """Satin alma karti (oturum gerekmez): urun, fiyat, secenekler, teslim sekilleri, satici ve kosullar. Satisa kapaliysa 409."""
+    await ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
+    try:
+        async with anon_tx() as conn:
+            return JSONResponse(await deals.view(conn, listing_id), headers={**NO_STORE, "X-Robots-Tag": "noindex"})
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/listings/{listing_id}/buy")
+async def listing_buy(listing_id: UUID, body: deals.BuyIn, me: Me, request: Request) -> dict:
+    """Kartla satin al: siparisi ve odemeyi acar, kurulusun formunun adresini dondurur. Siparis yalniz odeme gecince kesinlesir."""
+    await ratelimit.check("topup", str(me.owner_id), 6)
+    try:
+        return await deals.buy(me.owner_id, listing_id, body, ratelimit.client_ip(request), keep=me.verified)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.get("/v1/deals/{ref}")
+async def deal_status(me: Me, ref: str = Path(pattern=r"^[A-Za-z0-9]{8,64}$")) -> dict:
+    """Islem odemesinin durumu (yalniz odeyen). Durum yalniz kurulusun bildiriminden gelir."""
+    async with owner_tx(me.owner_id) as conn:
+        st = await deals.status(conn, ref)
+    if st is None:
+        raise HTTPException(404, "Ödeme bulunamadı.")
+    return st
+
+
 @router.post("/v1/orders/{order_id}/address")
 async def order_address(order_id: UUID, me: Me) -> JSONResponse:
     """Siparisin acik adresi. Alici her zaman, isletme onayladiktan sonra; isletmenin her acisi kayda gecer (POST bu yuzden)."""
@@ -3839,15 +3916,20 @@ async def order_address(order_id: UUID, me: Me) -> JSONResponse:
 
 
 class OrderActIn(_In):
-    action: Literal["accept", "decline", "fulfill", "cancel"]
+    action: Literal["accept", "decline", "fulfill", "cancel", "shipped", "withdraw", "return", "return_drop",
+                    "return_reject", "return_done"]
+    note: Annotated[str, Field(max_length=280)] = ""
+    carrier: Annotated[str, Field(max_length=40)] = ""
+    tracking: Annotated[str, Field(max_length=60)] = ""
 
 
 @router.post("/v1/orders/{order_id}")
 async def order_act(order_id: UUID, body: OrderActIn, me: Me) -> dict:
-    """Isletme: onayla (L3) / reddet / teslim edildi; iki taraf: iptal."""
+    """Isletme: onayla (L3) / reddet / teslim edildi / kargoda / iade; alici: cayma ve iade; iki taraf: iptal."""
     try:
         async with owner_tx(me.owner_id) as conn:
-            return await orders.act(conn, me.owner_id, order_id, body.action, verified=me.verified)
+            return await orders.act(conn, me.owner_id, order_id, body.action, verified=me.verified, note=body.note,
+                                    carrier=body.carrier, tracking=body.tracking)
     except FlowError as e:
         raise _flow_error(e) from e
 

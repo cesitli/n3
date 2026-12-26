@@ -19,7 +19,7 @@ from psycopg import AsyncConnection, errors
 from psycopg.types.json import Jsonb
 
 from app import actions, fees, limits, promos, seo, sponsor
-from app.agent import counterparts, photos, typeplaces
+from app.agent import counterparts, photos, sellers, typeplaces
 from app.agent.flow import FlowError
 from app.agent.roles import display
 from app.catalog import fetch as fetch_type
@@ -113,6 +113,9 @@ def _cap(t: str) -> str:
     return ({"i": "İ", "ı": "I"}.get(t[0]) or t[0].upper()) + t[1:] if t else t
 
 
+RENT = "Kiralık"      # kiralik ilanin ilk sozcugu (listing_title); boyle ilandan siparis alinmaz (7.21)
+
+
 def listing_title(kind: str, m: dict, fallback: str) -> str:
     """Ilan basligi isin nesnesinden ve eyleminden kurulur, kullanicinin cumlesinden degil:
     "bisikletimi satip telefon alacagim" -> "Satılık bisiklet". Nesne yoksa cumle (son care)."""
@@ -122,7 +125,7 @@ def listing_title(kind: str, m: dict, fallback: str) -> str:
     a = str(m.get("action") or "").lower()
     side = side_of(kind, a)
     if "kiraya" in a or ("kirala" in a and side == "supply"):
-        return f"Kiralık {obj}"
+        return f"{RENT} {obj}"
     if "kirala" in a:
         return f"Kiralık {obj} aranıyor"
     if side == "supply":
@@ -228,10 +231,12 @@ def _listing_attrs(r: dict, pv: dict, search_terms: str | None = None) -> dict:
     """Yayinlanan kaydin alanlari (sure haric). search_terms: kayit arama motorlari maddesini iceren sartlarla
     yayinlandi (g3+); yalniz yeni yayinda yazilir, var olan kaydin degeri korunur (eski kayit kendiliginden acilmaz)."""
     from app.agent.booking import role_ref
+    from app.agent.sellers import listing_order
     c = r["constraints"] or {}
     return {**pv, "v": 1, "role_ref": role_ref(r["role_edge_id"]),
             **({"type": c["type"]} if c.get("type") else {}),   # turune gore fiyat (070)
             **({"area": a} if (a := _area(c)) else {}),
+            **({"order": o} if (o := listing_order(r, pv["title"])) else {}),   # ilandan siparis (7.21)
             **({"search_terms": search_terms} if search_terms else {})}
 
 
@@ -276,7 +281,8 @@ async def prepare_payment(conn: AsyncConnection, owner_id: UUID, intent_id: UUID
     fees.check_payable(f, expected_kurus)
     await _accept_terms(conn, owner_id, r, accept_terms)
     pv = preview(r)
-    snap = {"price_key": f["price_key"], "name": pv["title"], "attributes": _listing_attrs(r, pv, TERMS_VERSION),
+    snap = {"price_key": f["price_key"], "name": pv["title"],
+            "attributes": await sellers.keep_stock(conn, owner_id, r, _listing_attrs(r, pv, TERMS_VERSION)),
             "days": VISIBLE_DAYS}
     await conn.execute("UPDATE core.intents SET constraints = constraints || %s WHERE id = %s AND owner_id = %s",
                        (Jsonb({"on_payment": snap}), intent_id, owner_id))
@@ -317,6 +323,7 @@ async def set_visibility(conn: AsyncConnection, owner_id: UUID, intent_id: UUID,
         until = min(until, datetime.fromisoformat(cur_listing["expires_at"]))
     attrs = {**_listing_attrs(r, pv, cur_listing["search_terms"] if cur_listing else TERMS_VERSION),
              "expires_at": until.isoformat()}
+    attrs = await sellers.keep_stock(conn, owner_id, r, attrs)
     if cur_listing:
         await conn.execute(
             "UPDATE core.nodes SET name = %s, attributes = %s WHERE id = %s AND owner_id = %s",
@@ -337,12 +344,15 @@ async def set_visibility(conn: AsyncConnection, owner_id: UUID, intent_id: UUID,
     return {"on": True, "until": until.isoformat()}
 
 
-async def refresh_listing(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> bool:
+async def refresh_listing(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, *, stock: bool = False) -> bool:
     """Isin bilgileri degisince (edit.py) yayindaki kayit da degisir: ayni adres, ayni bitis tarihi, yeni ucret yok.
-    Ucreti odenmeyi bekleyen onizleme de guncellenir. Donus: yayinda bir kayit var miydi."""
+    Ucreti odenmeyi bekleyen onizleme de guncellenir. Donus: yayinda bir kayit var miydi.
+    stock: sahibi adedi simdi yazdi; degilse yayindaki kalan adet korunur."""
     r = await _intent(conn, owner_id, intent_id)
     pv = preview(r)
     attrs = _listing_attrs(r, pv)
+    if not stock:
+        attrs = await sellers.keep_stock(conn, owner_id, r, attrs)
     if (snap := (r["constraints"] or {}).get("on_payment")):
         await conn.execute("UPDATE core.intents SET constraints = constraints || %s WHERE id = %s AND owner_id = %s",
                            (Jsonb({"on_payment": {**snap, "name": pv["title"], "attributes": attrs}}), intent_id, owner_id))
@@ -581,6 +591,8 @@ async def match_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, *, 
             "preview": preview(r),
             "text": None if _blocked(r) else await listing_text.view(conn, r),
             "product": None if _blocked(r) else listing_face.owner_view(r),
+            # Ilandan siparis (7.21): ayari, saticinin durumu, gelen siparisler; urun satisi degilse None
+            "order": None if _blocked(r) and not listing else await sellers.setup_view(conn, owner_id, r),
             # Yayindan onceki ucret adimi (yoksa None): free | paid | due
             "fee": None if listing else await fees.view(conn, r["kind"], intent_id, r["constraints"], VISIBLE_DAYS),
         },

@@ -51,15 +51,20 @@ def site(tmp_path_factory):
         c.execute("""DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='n3_api') THEN
                        CREATE ROLE n3_api LOGIN IN ROLE n3_app; END IF; END $$""")
         c.execute(psycopg.sql.SQL("ALTER ROLE n3_api PASSWORD {}").format(psycopg.sql.Literal(PW)))
+        c.execute("""DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='n3_pay') THEN
+                       CREATE ROLE n3_pay LOGIN IN ROLE n3_payments; END IF; END $$""")
+        c.execute(psycopg.sql.SQL("ALTER ROLE n3_pay PASSWORD {}").format(psycopg.sql.Literal(PW)))
     p = conninfo_to_dict(ADMIN)
     host = p.get("host") or "127.0.0.1"
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
     url = f"http://127.0.0.1:{port}"
+    db = {"host": "127.0.0.1" if host.startswith("/") else host, "port": p.get("port") or "5432", "dbname": p["dbname"], "password": PW}
     env = {**{k: v for k, v in os.environ.items() if not k.startswith("N3_")},
-           "N3_DATABASE_URL": make_conninfo(host="127.0.0.1" if host.startswith("/") else host, port=p.get("port") or "5432",
-                                            dbname=p["dbname"], user="n3_api", password=PW),
+           "N3_DATABASE_URL": make_conninfo(**db, user="n3_api"),
+           # Kartla odeme: deneme kurulusu (para cekilmez); bildirim yolu gercekle ayni
+           "N3_PAYMENTS_DATABASE_URL": make_conninfo(**db, user="n3_pay"), "N3_PSP": "fake", "N3_PSP_FAKE_SECRET": "f" * 48,
            "N3_HMAC_KEY": "t" * 64, "N3_LLM_PROVIDER": "fake", "N3_PUBLIC_BASE_URL": url, "N3_COOKIE_SECURE": "false",
            "N3_DEV_ALLOW_UNVERIFIED_L2": "true", "N3_RATE_GUEST_PER_MIN": "10000", "N3_RATE_LINK_PER_MIN": "10000",
            "N3_RATE_CHAT_PER_MIN": "10000", "N3_RATE_IMAGE_PER_MIN": "10000"}

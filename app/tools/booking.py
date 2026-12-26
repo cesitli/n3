@@ -259,6 +259,11 @@ async def create_order(ctx: ToolContext, a: OrderHoldIn) -> UUID:
                               a.intent_id))
 
 
+@register("start_purchase", Level.L1, OrderHoldIn, "kartla satin almayi baslatir: adedi odeme suresince tutar; odenmeden saticiya bir sey gitmez")
+async def start_purchase(ctx: ToolContext, a: OrderHoldIn) -> UUID:
+    return await create_order(ctx, a)
+
+
 @register("accept_order", Level.L3, OrderIn, "isletmenin siparis onayi (stoktan duser; acik onay)")
 async def accept_order(ctx: ToolContext, a: OrderIn) -> str:
     return await _order_call(ctx, "SELECT core.decide_order(%s, true) AS r", (a.order_id,))

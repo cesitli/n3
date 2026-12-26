@@ -305,6 +305,11 @@ async def overview(conn: AsyncConnection) -> dict:
             if e.status != 503:
                 raise
         try:
+            out["sellers"] = [_seller_row(x) for x in await _q(conn, "SELECT * FROM core.admin_sellers(50)")]
+        except FlowError as e:   # 114 kurulmamis
+            if e.status != 503:
+                raise
+        try:
             out["claims"] = [{**x, "id": str(x["id"]), "place_id": str(x["place_id"]), "created_at": x["created_at"].isoformat()}
                              for x in await _q(conn, "SELECT * FROM core.admin_claims(50)")]
         except FlowError as e:   # 103 kurulmamis
@@ -434,6 +439,21 @@ async def _action_edit(conn: AsyncConnection, key: str, body: ActionIn) -> None:
 async def badge_decide(conn: AsyncConnection, badge_id: UUID, body: BadgeDecideIn) -> dict:
     """Kurum dogrulamasi: onay (gerekirse kurumu acar), red ya da etkin rozeti geri alma."""
     rows = await _q(conn, "SELECT core.admin_badge_decide(%s, %s, %s) AS st", (badge_id, body.action, body.reason))
+    return {"ok": True, "status": rows[0]["st"]}
+
+
+def _seller_row(x: dict) -> dict:
+    """Dogrulanacak satici: resmi kayitla karsilastirilacak bilgi."""
+    from app.agent.sellers import facts
+
+    v, live = x["draft"] or x["live"], x["live"] or {}
+    same = lambda k: k in live and live[k] != v.get(k)      # noqa: E731
+    return {"id": str(x["owner_id"]), "status": x["status"], "live": x["live"] is not None, "title": v["title"], "rows": facts(v)["rows"],
+        "changed": bool(live) and x["draft"] is not None and any(same(k) for k in v), "same_tax": x["same_tax"], "at": x["submitted_at"].isoformat()}
+
+
+async def seller_decide(conn: AsyncConnection, owner_id: UUID, body: BadgeDecideIn) -> dict:
+    rows = await _q(conn, "SELECT core.admin_seller_decide(%s, %s, %s) AS st", (owner_id, body.action, body.reason))
     return {"ok": True, "status": rows[0]["st"]}
 
 

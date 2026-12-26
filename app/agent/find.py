@@ -184,6 +184,7 @@ class Matcher:
 
     def __init__(self, want: Want, recs: Iterable[Record], drop: set[str] = frozenset()):
         self.recs = [r for r in recs if r.side == want.side]
+        self.said = want                                          # cumlenin tamami (kayitta yazmayan "M" da secenek olabilir)
         self.opts = _option_labels()
         self.rent = _rents(want.text)
         verbs = {w for a in actions.current().ordered() if actions.hold(a.key) == "day_range" for w in map(fold, a.words)} if self.rent else set()
@@ -561,11 +562,35 @@ async def look(conn: AsyncConnection, owner_id: UUID, text: str, drop: set[str] 
     if strict and not good and local:
         return None, False                                        # yerinde yapilan iste yakin kayit yerine isin kendisi
     chips = _chips(m)
+    found, close = [_item(f) for f in good[:MAX_ITEMS]], [_item(f) for f in near[:MAX_NEAR]]
+    await _buyable(conn, m, {str(r["id"]): r for r in rows}, [*found, *close])
     whole = not drop and want.parts == 1 and not re.search(r"[,.;:\n]", text)
     return ({"type": "results", "id": "find", "q": text[:600], "drop": sorted(drop), "chips": chips,
-            "items": [_item(f) for f in good[:MAX_ITEMS]], "near": [_item(f) for f in near[:MAX_NEAR]], "total": len(good), **({"more": True} if len(rows) >= POOL else {}), "order": order,
+            "items": found, "near": close, "total": len(good), **({"more": True} if len(rows) >= POOL else {}), "order": order,
             "side": want.side, "start": text[:300] if whole else _sentence(m, chips),
             **({"missed": [w.alts[0][:40] for w in m.unknown][:3]} if m.unknown else {})}, False)
+
+
+async def _buyable(conn: AsyncConnection, m: Matcher, rows: dict[str, dict], items: list[dict]) -> None:
+    """Kartla satilan kayitlara "Satin al" isareti ve cumlede gecen secenekler ("siyah M beden" -> Renk Siyah, Beden M)."""
+    from app.agent import sellers
+
+    shut: dict[UUID, bool] = {}
+    for x in items:
+        r = rows[x["listing_id"]]
+        a = r["attributes"] or {}
+        o = a.get("order") or {}
+        if x.get("own") or "terms" not in o or not o.get("items") or o["items"][0].get("stock") == 0:
+            continue
+        if r["owner_id"] not in shut:
+            shut[r["owner_id"]] = bool(await sellers.closed(conn, await sellers.public(conn, r["id"])))
+        if shut[r["owner_id"]]:
+            continue
+        x["buy"] = True
+        said = [alt for w in m.said.words if not w.neg for alt in w.alts]
+        picks = {p["id"]: [v for v in p["values"] if " ".join(tokens(v)) in said] for p in (a.get("product") or {}).get("options") or []}
+        if picks := {k: v[0] for k, v in picks.items() if len(v) == 1}:
+            x["picks"] = picks
 
 
 def _clear(m: Matcher) -> bool:

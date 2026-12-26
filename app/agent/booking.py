@@ -3053,13 +3053,17 @@ async def pages_for_intent(conn: AsyncConnection, owner_id: UUID, r: dict, limit
     place = c.get("place") or _answer_place(c.get("answers", [])) or {}
     city, district = place.get("city"), place.get("district")
     cur = await conn.execute(
-        """SELECT id, name, attributes, city, district, owner_id = %(me)s AS own FROM core.nodes
+        """SELECT * FROM (
+           SELECT id, name, attributes, city, district, updated_at, owner_id = %(me)s AS own,
+                  row_number() OVER (PARTITION BY owner_id = %(me)s
+                                     ORDER BY (district IS NOT DISTINCT FROM %(district)s) DESC, updated_at DESC) AS nth
+             FROM core.nodes
             WHERE kind = 'listing' AND visibility = 'public' AND status = 'active'
               AND attributes ->> 'kind' = 'offer_booking' AND NOT attributes ? 'unlisted' AND (attributes ->> 'trade' = %(trade)s OR attributes -> 'type_path' ? %(trade)s)
               AND (attributes ->> 'expires_at')::timestamptz > now()
               AND (%(city)s::text IS NULL OR city = %(city)s)
-            ORDER BY (owner_id = %(me)s), (district IS NOT DISTINCT FROM %(district)s) DESC, updated_at DESC
-            LIMIT %(lim)s""",
+           ) s WHERE nth <= %(lim)s      -- kendi sayfasi baskalari cok diye listeden dusmez
+            ORDER BY own, nth""",
         {"me": owner_id, "trade": trade.key, "city": city, "district": district, "lim": limit})
     out = []
     for n in await cur.fetchall():

@@ -138,6 +138,10 @@ def panel_screen(p: dict) -> dict:
         alerts.append({"type": "alert", "id": "a_order", "emphasis": "primary",
                        "text": f"{p['order_requests']} sipariş isteği onayını bekliyor.",
                        "ask": "Siparişler geldi mi?", "label": "Göster"})
+    for i, x in enumerate(p.get("order_jobs") or []):
+        what = " ve ".join(t for t in (f"{x['new']} yeni sipariş" if x["new"] else "", f"{x['back']} iade" if x["back"] else "") if t)
+        alerts.append({"type": "alert", "id": f"a_order_{i}", "emphasis": "primary",
+                       "text": f"“{x['item'][:60]}” ilanında {what} seni bekliyor.", "href": f"/is/{x['intent_id']}", "label": "Aç"})
     if j.get("quotes"):
         alerts.append({"type": "alert", "id": "a_quotes", "text": f"İşlerine {j['quotes']} teklif geldi.",
                        "href": "/", "label": "İşlerim"})
@@ -358,22 +362,30 @@ def _crumbs(x: dict) -> list[dict]:
 
 def _product(x: dict, own: bool, until_t: str, who: list) -> Screen:
     """Urun ilani (13.16): resimler, ad, fiyat, secenekler ve satici tek kartta; bilgiler ve soru kutusu altinda.
-    Saticinin adi ve numarasi gorunmez (13.11), alici not birakir."""
+    Saticinin adi ve numarasi gorunmez (13.11), alici not birakir. Satici siparis almayi actiysa unvani yazar ve ana dugme
+    siparistir (7.21); soru kutusu yine altta durur."""
     pr, area = x["product"], x.get("area") or {}
     price = pr.get("price") or {}
     where = "/".join(p for p in (area.get("district"), area.get("city")) if p)
     ask = "Satıcıya yaz" if price.get("amount") else "Fiyat sor"
+    shop = x.get("order")
+    sold_out = bool(shop) and all(i.get("available") == 0 for i in shop["items"])
     rows = [{"k": f.get("label", ""), "v": str(f.get("value", ""))} for f in pr.get("facts") or [] if f.get("label")]
     head = [
         *([{"type": "photos", "id": "photos", "items": x["photos"], "alt": x["title"]}] if x.get("photos") else []),
         {"type": "product", "id": "product", "text": x["title"], "tag": pr["tag"], "price": price.get("value"),
-         "amount": bool(price.get("amount")), "options": pr.get("options") or [], "pick": not own, "button": None if own else ask,
+         "amount": bool(price.get("amount")), "options": pr.get("options") or [], "pick": not own, "button": None if own else "Satın al" if shop and not sold_out else ask,
+         "opens": "order" if shop and not sold_out else "message",
          "crumbs": _crumbs(x),
-         "seller": {"title": "Satıcı", "sub": " · ".join(v for v in (x.get("role_label"), where) if v) or None,
+         "seller": {"title": "Satıcı: " + shop["seller"]["title"], "sub": where or None,
+                    "note": "Satıcı bilgisi doğrulandı. Adresini, telefonunu ve iade koşulunu sipariş adımında görürsün."
+                            + (" Şu an tükendi." if sold_out else "")}
+         if shop else {"title": "Satıcı", "sub": " · ".join(v for v in (x.get("role_label"), where) if v) or None,
                     "note": "Adı ve numarası burada görünmez. Yazarsan numaranı yalnız o görür, isterse sana döner."},
          "meta": " · ".join(v for v in (*who[1:], until_t) if v)},
     ]
     blocks = [
+        *([{"type": "order", "id": "order", "title": None, "data": shop}] if shop and not own else []),
         *([{"type": "details", "id": "details", "title": "Ürün bilgileri", "text": x.get("text") or None, "rows": rows}]
           if rows or x.get("text") else []),
         *([] if own else [{
