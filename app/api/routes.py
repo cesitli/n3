@@ -52,6 +52,7 @@ from app import sponsor
 from app.orgs import agent as org_agent
 from app.orgs import agent_page as org_agent_page
 from app import rooms
+from app.rooms import work
 from app import auth, profile
 from app import phone as otp
 from app.agent import booking, listing_face, listing_text, orders, outcomes, photos, plan, reviews, sellers
@@ -770,6 +771,37 @@ async def job_room_summary(intent_id: UUID, room: UUID, me: Me) -> dict:
     try:
         async with owner_tx(me.owner_id) as conn:
             return await rooms.summary(conn, me.owner_id, intent_id, room)
+    except rooms.RoomError as e:
+        raise _room_error(e) from e
+
+
+# --- Islemin icinden yazisma: siparis, randevu, kiralama (115) --------------------
+@router.get("/v1/talks/{kind}/{ref}")
+async def talk(kind: work.Kind, ref: UUID, me: Me) -> dict:
+    """Kaydin konusmasi (yalniz iki tarafi): mesajlar, kaydin adimlari, hazir cevaplar; okunmamislar sifirlanir."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await work.view(conn, kind, ref)
+    except rooms.RoomError as e:
+        raise _room_error(e) from e
+
+
+@router.post("/v1/talks/{kind}/{ref}/messages")
+async def talk_post(kind: work.Kind, ref: UUID, body: rooms.MessageIn, me: Me) -> dict:
+    await ratelimit.check("room", str(me.owner_id), get_settings().rate_chat_per_min)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await work.post(conn, kind, ref, body)
+    except rooms.RoomError as e:
+        raise _room_error(e) from e
+
+
+@router.post("/v1/talks/{kind}/{ref}/report")
+async def talk_report(kind: work.Kind, ref: UUID, body: rooms.ReportIn, me: Me) -> dict:
+    """Sikayet: karsi tarafin son mesajlarinin kopyasi yonetici kuyruguna; kayit ve adimlari surer."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await work.report(conn, kind, ref, body)
     except rooms.RoomError as e:
         raise _room_error(e) from e
 

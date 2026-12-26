@@ -122,6 +122,9 @@ def panel_screen(p: dict) -> dict:
         alerts.append({"type": "alert", "id": "a_booking", "emphasis": "primary",
                        "text": f"{p['booking_requests']} randevu / kiralama isteği onayını bekliyor.",
                        "ask": "Bekleyen randevularım", "label": "Göster"})
+    for i, x in enumerate(p.get("talks") or []):
+        alerts.append({"type": "alert", "id": f"a_talk_{i}", "emphasis": "primary", "text": f"{x['name'][:40]} yazdı: “{x['last_text']}”",
+                       "href": f"/panelim?konusma={x['kind']}-{x['ref']}", "label": "Cevapla"})
     if rp := p.get("results_pending"):
         alerts.append({"type": "results_pending", "id": "results_pending", "title": "Gerçekleşti mi?",
                        "emphasis": "primary", "data": rp})

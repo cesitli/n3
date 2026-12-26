@@ -19,6 +19,7 @@ from app.agent.journeys import kind_label
 from app.agent.match import received
 from app.agent.roles import occupation_allowed, user_roles
 from app.config import get_settings
+from app.rooms import work as work_talks
 from app.sms import sms_enabled
 from app.workspace import memberships
 
@@ -102,6 +103,7 @@ async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
     used = await part("usage", lambda: user_calls_today(conn, owner_id), 0)
     work = {**await part("bookings", lambda: _bookings(conn, owner_id), {"bookings": [], "booking_requests": 0}),
             **await part("orders", lambda: _orders(conn, owner_id), {"orders": [], "order_requests": 0}),
+            "talks": await part("talks", lambda: work_talks.inbox(conn), []),       # okunmamis konusmalar (115)
             # "Gerceklesti mi?" (056): sunucuda 056 yoksa bolum bos, panel yine gelir
             **await part("results", lambda: _results(conn), {"results_pending": []})}
     await part("reviewable", lambda: _reviewable(conn, owner_id, work))
