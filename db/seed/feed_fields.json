@@ -12,6 +12,7 @@
     "vat": ["tax", "vat", "kdv", "kdvorani", "vatrate", "taxrate"],
     "image": ["image", "images", "img", "imageurl", "imagelink", "picture", "pictures", "pictureurl", "resim", "resimler", "resimurl", "photo", "gorsel", "picturepath", "imgitem", "path", "url"]
   },
+  "gtin": ["gtin", "gtin13", "ean", "ean13", "eancode", "barcode", "barkod", "barkodno", "upc", "productbarcode", "urunbarkod", "urunbarkodu", "isbn"],
   "variants": ["variant", "variants", "varyant", "varyantlar", "option", "options", "secenek", "secenekler", "subproduct", "subproducts", "altsecenek", "combination", "combinations", "varyasyon"],
   "try": ["", "tl", "try", "trl", "₺", "turklirasi", "0"],
   "banned": {

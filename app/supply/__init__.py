@@ -69,6 +69,12 @@ class SetupIn(_In):
     consent: bool = False                # bayilik sozlesmesi bu sitede satisa ve gorsellere izin veriyor (13.19 a)
 
 
+class SameIn(_In):
+    """Oneriye cevap: yes ayni urun (tek ilan), no farkli urun (ayri ilan; birlesmisse ayrilir)."""
+    yes: Annotated[list[Annotated[str, Field(min_length=1, max_length=80)]], Field(max_length=200)] = []
+    no: Annotated[list[Annotated[str, Field(min_length=1, max_length=80)]], Field(max_length=200)] = []
+
+
 # ---------------------------------------------------------------------------
 # Sohbetten acilis
 # ---------------------------------------------------------------------------
@@ -380,7 +386,59 @@ async def view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict:
             "seller": {k: v for k, v in seller.items() if k != "values"}, "closed": closed, "approved": bool(cfg.get("approved_at")),
             "live": live, "held": [{"why": rule.WAIT.get(k, k), "count": n} for k, n in (st.get("held") or {}).items()] if live is not None else [],
             "jump": st.get("jump") or [], "drop": st.get("drop"), "new_categories": st.get("new_cats") or [],
+            "twins": st.get("twins") or [], "joined": await _joined(conn, f["id"]) if live is not None else [],
             "orders": await orders.job_orders(conn, owner_id, intent_id), "interests": await match.received(conn, owner_id, intent_id)}
+
+
+async def _joined(conn: AsyncConnection, feed_id: UUID) -> list[dict]:
+    """Bu katalogun baska tedarikcisi de olan urunleri: hangi tedarikciler, hangisi satiyor."""
+    cur = await conn.execute("""SELECT s.sku, n.id, n.name, n.attributes #>> '{supply,feed}' = s.feed_id::text AS sells, array_agg(f.host ORDER BY f.host) AS others
+                                  FROM core.supply_sources s JOIN core.nodes n ON n.id = s.listing_id JOIN core.supply_sources o ON o.listing_id = s.listing_id AND o.feed_id <> s.feed_id
+                                  JOIN core.supply_feeds f ON f.id = o.feed_id WHERE s.feed_id = %s GROUP BY 1, 2, 3, 4 ORDER BY n.name LIMIT 100""", (feed_id,))
+    return [{**r, "id": str(r["id"])} for r in await cur.fetchall()]
+
+
+async def suppliers(conn: AsyncConnection, listing_id: UUID) -> list[dict]:
+    """Urunun tedarikcileri: stok, alis, okunma saati; su an satan basta. Yalniz sahibi okuyabilir (RLS)."""
+    cur = await conn.execute("""SELECT f.host, s.sku, s.buy::float AS buy, s.stock, s.read_at, n.attributes #>> '{supply,feed}' = f.id::text AS sells
+                                  FROM core.supply_sources s JOIN core.supply_feeds f ON f.id = s.feed_id JOIN core.nodes n ON n.id = s.listing_id
+                                 WHERE s.listing_id = %s AND f.state <> 'closed' ORDER BY 6 DESC, s.stock = 0, s.cost NULLS LAST""", (listing_id,))
+    return await cur.fetchall()
+
+
+async def answer(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, body: SameIn) -> dict:
+    """Satici "ayni urun mu" onerisini cevapladi; katalog hemen yeniden uygulanir."""
+    f = await row(conn, owner_id, intent_id)
+    if f["state"] != "live":
+        raise FlowError("Katalog yayında değil.", 409)
+    asked = {x["sku"]: x for x in f["stats"].get("twins") or []}
+    cfg = dict(f["config"])
+    if any(s not in asked for s in body.yes):
+        raise FlowError("Bu öneri artık yok. Sayfayı yenile.", 409)
+    no = set(body.no)
+    cfg["same"] = {**{k: v for k, v in (cfg.get("same") or {}).items() if k not in no}, **{s: asked[s]["with"] for s in body.yes if s not in no}}
+    cfg["not_same"] = list(dict.fromkeys([*(x for x in cfg.get("not_same") or [] if x not in cfg["same"]), *body.no]))[-3000:]
+    # Birlesmisi ayirmak: bu tedarikcinin satiri kalkar, urun ayri ilan olur; ortak ilan oteki tedarikciyle surer
+    cur = await conn.execute("""DELETE FROM core.supply_sources s WHERE s.feed_id = %s AND s.sku = ANY(%s)
+                                   AND EXISTS (SELECT 1 FROM core.supply_sources o WHERE o.listing_id = s.listing_id AND o.feed_id <> s.feed_id) RETURNING s.listing_id""", (f["id"], body.no))
+    if ids := [r["listing_id"] for r in await cur.fetchall()]:
+        await conn.execute("""UPDATE core.nodes SET status = 'archived' WHERE id = ANY(%s) AND owner_id = %s AND attributes #>> '{supply,feed}' = %s""", (ids, owner_id, str(f["id"])))
+        await _wake_others(conn, f["id"], ids)
+    left = [x for x in asked.values() if x["sku"] not in no and x["sku"] not in body.yes]
+    await conn.execute("UPDATE core.supply_feeds SET config = %s, stats = stats || %s::jsonb, due_at = now() WHERE id = %s", (Jsonb(cfg), Jsonb({"twins": left}), f["id"]))
+    await event(conn, owner_id, intent_id, "supply_same", {"yes": len(body.yes), "no": len(body.no)})
+    return await view(conn, owner_id, intent_id)
+
+
+async def _wake_others(conn: AsyncConnection, feed_id: UUID, listings: list[UUID]) -> None:
+    """Bu urunleri veren oteki kataloglarin sirasi one alinir: satis onlardan surer."""
+    await conn.execute("""UPDATE core.supply_feeds SET due_at = now() WHERE state = 'live' AND id <> %s
+                             AND id IN (SELECT feed_id FROM core.supply_sources WHERE listing_id = ANY(%s))""", (feed_id, listings))
+
+
+async def due(conn: AsyncConnection, owner_id: UUID) -> list[UUID]:
+    cur = await conn.execute("SELECT id FROM core.supply_feeds WHERE owner_id = %s AND due_at <= clock_timestamp() AND locked_at IS NULL AND state IN ('reading', 'setup', 'live')", (owner_id,))
+    return [r["id"] for r in await cur.fetchall()]
 
 
 async def save(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, body: SetupIn) -> dict:
@@ -446,8 +504,9 @@ async def act(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, action: st
     await conn.execute("UPDATE core.supply_feeds SET config = %s, state = %s, due_at = %s, read_at = CASE WHEN %s THEN NULL ELSE read_at END WHERE id = %s",
                        (Jsonb(cfg), state, None if state == "paused" else now, action in ("drop", "resume", "read"), f["id"]))
     if action == "pause":
-        await conn.execute("""UPDATE core.nodes SET status = 'archived' WHERE kind = 'listing' AND source = 'supply' AND status = 'active'
-                                 AND attributes #>> '{supply,feed}' = %s AND owner_id = %s""", (str(f["id"]), owner_id))
+        cur = await conn.execute("""UPDATE core.nodes SET status = 'archived' WHERE kind = 'listing' AND source = 'supply' AND status = 'active'
+                                       AND attributes #>> '{supply,feed}' = %s AND owner_id = %s RETURNING id""", (str(f["id"]), owner_id))
+        await _wake_others(conn, f["id"], [r["id"] for r in await cur.fetchall()])
     await event(conn, owner_id, intent_id, "supply_" + action, {})
     return await view(conn, owner_id, intent_id)
 
@@ -459,7 +518,7 @@ async def forward(conn: AsyncConnection, owner_id: UUID, order_id: UUID) -> dict
     """Tedarikcinin paneline yapistirilacak bilgi. Adres acildigi icin gorulme kayda gecer (8.7 d)."""
     from app.agent import orders
 
-    cur = await conn.execute("""SELECT o.items, o.terms, o.supply, o.contact, o.status, n.attributes #>> '{supply,feed}' AS feed FROM core.shop_orders o
+    cur = await conn.execute("""SELECT o.items, o.terms, o.supply, o.contact, o.status, coalesce(o.supply ->> 'feed', n.attributes #>> '{supply,feed}') AS feed FROM core.shop_orders o
                                   LEFT JOIN core.nodes n ON n.id = o.listing_id WHERE o.id = %s AND o.owner_id = %s AND o.supply ? 'sku'""", (order_id, owner_id))
     o = await cur.fetchone()
     if o is None or o["status"] != "accepted":

@@ -126,6 +126,7 @@ class Details(_B):
     type: Literal["details"]
     text: Long | None = None
     rows: Annotated[list[Fact], Field(max_length=20)] = []
+    stacked: bool = False                  # uzun degerler: anahtar ustte, deger altinda, tek sutun
 
 
 class ContactInfo(_B):

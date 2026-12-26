@@ -1,12 +1,14 @@
 """Tedarikci dosyasini okuma ve fiyat kurali (116; app/supply/feed.py, rule.py): bicim kodda degil veride, fiyat kuruslu dogru,
 ic aga baglanti yok."""
+import io
 import socket
 
 import pytest
+from PIL import Image
 
 from app import actions, catalog, supply
 from app.agent.jobs import catalog_plan
-from app.supply import feed, rule, talk
+from app.supply import feed, rule, same, talk
 from app.supply import types as kategori
 from app.supply.feed import FeedError, Item
 
@@ -142,6 +144,37 @@ def test_plan_follows_the_catalog():
     kind = actions.catalog_kind()
     adim = lambda phase: [s["status"] for s in catalog_plan(kind, phase)]  # noqa: E731
     assert adim(supply.SETUP)[:2] == ["now", "next"] and adim(supply.READY)[:2] == ["done", "now"] and set(adim(supply.LIVE)) == {"done"}
+
+
+def test_barcode_must_be_real():
+    assert same.gtin("4006381333931") == same.gtin("400638 1333931") == same.gtin("04006381333931") == "4006381333931"
+    assert same.gtin("036000291452") == "0036000291452" and same.gtin("96385074") == "96385074"
+    for x in ("HS123456", "AKYI-037273", "4006381333932", "2012345678900", "0000000000000", "12345", "", None):
+        assert same.gtin(x) is None, x
+    xml = BIR.replace("<brand>", "<barcode>4006381333931</barcode><brand>", 1)
+    xs = _oku(xml)[0]
+    assert [x.gtin for x in xs[:2]] == ["4006381333931", ""] and xs[0].sku == "H0"
+
+
+def test_same_product_by_name_and_picture():
+    n = same.Names({"a": "iPhone 13 Şeffaf Silikon Kılıf", "b": "Çelik Termos 500 ml", "c": "Bardak"})
+    assert n.near("Şeffaf Silikon Kılıf iPhone 13", set())[0] == "a" and n.near("Şeffaf Silikon Kılıf iPhone 13", {"a"}) is None
+    assert n.near("iPhone 14 Şeffaf Silikon Kılıf", set()) is None and n.near("Çelik Termos 750 ml", set()) is None and n.near("Cam vazo", set()) is None
+
+    def resim(boy: int, ters: bool = False) -> bytes:
+        im = Image.new("RGB", (boy, boy), "white")
+        for x in range(boy):
+            for y in range(boy):
+                k = ((x * 9 // boy) * 5 + (y * 8 // boy) * 3) % 7 * 36
+                im.putpixel((x, y), (255 - k if ters else k,) * 3)
+        b = io.BytesIO()
+        im.save(b, "JPEG", quality=85)
+        return b.getvalue()
+    duz = io.BytesIO()
+    Image.new("RGB", (50, 50), "white").save(duz, "JPEG")
+    a = same.mark(resim(270))
+    assert same.alike(a, same.mark(resim(180))) and not same.alike(a, same.mark(resim(270, True)))
+    assert not same.alike(same.mark(duz.getvalue()), same.mark(duz.getvalue()))        # duz zemin bir sey soylemez
 
 
 def test_saved_choices_survive_the_new_category_form():

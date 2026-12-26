@@ -856,12 +856,12 @@ async def _supply(me: Me, intent_id: UUID, change) -> dict:
     try:
         async with owner_tx(me.owner_id) as conn:
             await change(conn)
-            f = await supply.row(conn, me.owner_id, intent_id)
+            due = await supply.due(conn, me.owner_id)      # bu katalog ve satisi devralacak oteki kataloglar
             out = await supply.view(conn, me.owner_id, intent_id)
     except FlowError as e:
         raise _flow_error(e) from e
-    if f["due_at"]:
-        supply_worker.kick(f["id"])
+    for x in due:
+        supply_worker.kick(x)
     return out
 
 
@@ -873,6 +873,11 @@ async def supply_links(intent_id: UUID, body: supply.LinksIn, me: Me) -> dict:
 @router.post("/v1/jobs/{intent_id}/supply")
 async def supply_save(intent_id: UUID, body: supply.SetupIn, me: Me) -> dict:
     return await _supply(me, intent_id, lambda conn: supply.save(conn, me.owner_id, intent_id, body))
+
+
+@router.post("/v1/jobs/{intent_id}/supply/same")
+async def supply_same(intent_id: UUID, body: supply.SameIn, me: Me) -> dict:
+    return await _supply(me, intent_id, lambda conn: supply.answer(conn, me.owner_id, intent_id, body))
 
 
 @router.post("/v1/jobs/{intent_id}/supply/{action}")

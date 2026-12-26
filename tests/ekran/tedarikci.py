@@ -20,6 +20,11 @@ DOSYA = "<Urunler>" + "".join(f"""<Urun><StokKodu>K{i}</StokKodu><UrunAdi>{ad}</
 COK = "<Urunler>" + "".join(f"""<Urun><StokKodu>C{i}</StokKodu><UrunAdi>Deneme ürünü {i}</UrunAdi><Kategori>{ana} &gt;&gt;&gt; Çeşitli ürünler ve aksesuarları &gt;&gt;&gt; {ana} çeşidi {i % 120}</Kategori>
   <AlisFiyati>{50 + i}</AlisFiyati><ParaBirimi>TL</ParaBirimi><Stok>9</Stok><Resim1>https://bayi.ornek-tedarik.com/{i}.png</Resim1></Urun>""" for i in range(240) for ana in [("Mutfak", "Bahçe", "Oyuncak")[i % 3]]) + "</Urunler>"
 
+# Ikinci tedarikci: iki urunu birincide de var (barkodu yok, adi ve resmi ayni)
+OTEKI = "<Urunler>" + "".join(f"""<Urun><StokKodu>T{i}</StokKodu><UrunAdi>{ad}</UrunAdi><Kategori>Yeni sezon</Kategori><AlisFiyati>{alis}</AlisFiyati>
+  <ParaBirimi>TL</ParaBirimi><Stok>15</Stok><Resim1>https://oteki-toptan.com/{i}.png</Resim1></Urun>""" for i, (ad, alis) in enumerate([
+    ("Basic pamuklu tişört", 99), ("Keten yazlık gömlek", 229), ("Bambu kesme tahtası", 75)])) + "</Urunler>"
+
 
 def oku(iid: str, cok: bool = False) -> None:
     """Sunucunun kendi denemesi (ag yok) bitince katalogun sirasini one alir ve gorevi calistirir."""
@@ -40,15 +45,19 @@ def oku(iid: str, cok: bool = False) -> None:
 
 
 async def _main() -> None:
-    from PIL import Image
+    from PIL import Image, ImageDraw
 
     from app.supply import feed, worker
 
     async def fetch(url, limit=feed.MAX_FILE, timeout=90.0):
         if not url.endswith(".png"):
-            return (COK if os.environ.get("TED_COK") else DOSYA).encode()
+            return (OTEKI if "oteki-toptan" in url else COK if os.environ.get("TED_COK") else DOSYA).encode()
         b = io.BytesIO()
-        Image.new("RGB", (900, 900), ["#b9d4e8", "#e8d9b9", "#c9e8b9", "#d5c4ee", "#eec4c4"][int(url[-5]) % 5]).save(b, "PNG")
+        n = int(url[-5]) % 5
+        im = Image.new("RGB", (900, 900), ["#b9d4e8", "#e8d9b9", "#c9e8b9", "#d5c4ee", "#eec4c4"][n])
+        for k in range(7):                     # duz zemin karsilastirilamaz: her urunun kendi deseni var
+            ImageDraw.Draw(im).ellipse([(k * (131 + 40 * n)) % 800, (k * (211 + 30 * n)) % 800, (k * (131 + 40 * n)) % 800 + 170, (k * (211 + 30 * n)) % 800 + 170], fill="#4a5568")
+        im.save(b, "PNG")
         return b.getvalue()
     feed.fetch = fetch
     await worker.main()

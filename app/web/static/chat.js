@@ -4543,7 +4543,7 @@
         b.button ? go() : null,
         b.meta ? el("span", { class: "muted small", text: b.meta }) : null, bar].filter(Boolean));
     },
-    details: (b) => el("section", { class: "card group pr-details" }, [el("h2", { text: b.title }), b.text ? el("p", { text: b.text }) : null,
+    details: (b) => el("section", { class: "card group pr-details" + (b.stacked ? " stacked" : "") }, [el("h2", { text: b.title }), b.text ? el("p", { text: b.text }) : null,
       (b.rows || []).length ? BLOCKS.facts(b) : null].filter(Boolean)),
     photos: (b) => {
       const link = el("a", { class: "foto", target: "_blank", rel: "noopener" }, [el("img", { alt: b.alt })]);
@@ -10462,6 +10462,10 @@
     if (v.jump.length) box.append(el("div", { class: "sugg" }, [el("p", { class: "small", text: "Fiyatı bir anda çok değişen ürünler seni bekliyor:" }),
       el("ul", { class: "flist" }, v.jump.slice(0, 5).map((j) => el("li", {}, [el("span", { class: "k", text: j.name }), el("span", { text: `${TL.format(j.was)} TL yerine ${TL.format(j.now)} TL` })]))),
       btn("Yeni fiyatlarla yayınla", "", (b) => run(b, "/prices"))]));
+    if ((v.twins || []).length) box.append(supplyTwins(v, run, btn));
+    if ((v.joined || []).length) box.append(el("details", {}, [el("summary", { class: "small", text: `${TL.format(v.joined.length)} ürün başka tedarikçinde de var, tek ilan` }),
+      ...v.joined.map((j) => el("div", { class: "ord-row" }, [el("span", { class: "small", text: `${j.name} · ${j.sells ? "bundan satılıyor" : j.others.join(", ") + " üzerinden satılıyor"}` }),
+        btn("Ayır", "", (b) => run(b, "/same", { no: [j.sku] }))]))]));
     if (v.held.length) box.append(el("details", {}, [el("summary", { class: "small", text: `${TL.format(v.held.reduce((t, h) => t + h.count, 0))} ürün yayında değil` }), fieldList(v.held.map((h) => ({ label: h.why, value: TL.format(h.count) })))]));
     if (v.new_categories.length) box.append(el("p", { class: "small", text: `Dosyada yeni kategori var: ${v.new_categories.slice(0, 5).join(", ")}. Satmak istersen “Değiştir” ile seç.` }));
     box.append(el("div", { class: "actions" }, [btn("Değiştir", "", () => supplyOwner(d, { v, edit: true })),
@@ -10471,10 +10475,24 @@
     return box;
   }
 
+  /* Aynı ürün başka tedarikçide de var mı (13.19 k): barkod yoksa satıcı bakar; "aynı" deyince tek ilan olur, "farklı" deyince ayrı. */
+  function supplyTwins(v, run, btn) {
+    const rows = v.twins.map((t) => {
+      const on = el("input", { type: "checkbox", checked: t.pic });
+      return { t, on, node: el("label", { class: "check sup-twin" }, [on, el("span", {}, [el("span", { text: t.name }), el("span", { class: "muted small", text: `Sitedeki: ${t.with_name}` + (t.pic ? " · resmi de aynı" : "") })])]) };
+    });
+    const pick = (yes) => rows.filter((r) => r.on.checked === yes).map((r) => r.t.sku);
+    const box = el("div", { class: "sugg" }, [el("b", { class: "small", text: `${TL.format(rows.length)} ürün başka tedarikçindeki ürünle aynı olabilir` }),
+      el("p", { class: "small", text: "Aynı olanları işaretle: sitede tek ilan olur, stoğu olan en ucuz tedarikçinden satılır. İşaretlemediklerin ayrı ilan olur." }),
+      ...rows.map((r) => r.node), el("div", { class: "actions" }, [btn("Onayla", "primary", (b) => run(b, "/same", { yes: pick(true), no: pick(false) }))])]);
+    return box;
+  }
+
   /* Katalog ürününün siparişi: tedarikçinin paneline girilecek bilgi hazır gelir; iletince işaretlenir (yalnız satıcı görür). */
   function supplyForward(o) {
     if (!o.supply) return null;
     const box = el("div", { class: "ord-seen" });
+    if (o.supply.host) box.append(el("span", { class: "small", text: `Tedarikçi: ${o.supply.host}` }));
     if (o.supply.sent_at) box.append(el("span", { class: "small", text: `Tedarikçiye ilettin (${when(o.supply.sent_at)}).` }));
     if (!o.supply.can_send) return box.childNodes.length ? box : null;
     const open = el("button", { type: "button", class: "btn" + (o.supply.sent_at ? "" : " primary"), text: o.supply.sent_at ? "Sipariş bilgisini aç" : "Tedarikçiye ilet", onclick: async () => {

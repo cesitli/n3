@@ -16,7 +16,8 @@ from app.supply.feed import Item
 JUMP = 0.30            # son yayindaki fiyata gore bu orandan fazla degisen satici onayi bekler
 WAIT = {"loss": "Satış fiyatı alıştan yüksek çıkmıyor", "jump": "Fiyatı bir anda çok değişti",
         "options": "Seçenekleri okunamadı ya da alış fiyatları farklı", "banned": "İlanı verilemeyen ürün", "photo": "Resmi yok ya da açılmadı",
-        "limit": "Ürün sınırı doldu", "stock": "Stoğu az ya da bitti", "category": "Kategorisi seçilmedi", "name": "Adı ilana uygun değil"}
+        "limit": "Ürün sınırı doldu", "stock": "Stoğu az ya da bitti", "category": "Kategorisi seçilmedi", "name": "Adı ilana uygun değil",
+        "twin": "Başka tedarikçindeki ürünle aynı olabilir, sana soruyor"}
 
 
 class Rule(BaseModel):

@@ -157,3 +157,50 @@ async def test_cok_kategoride_sohbetle_secilir(sayfa):
     await expect(kutu.get_by_role("button", name="Kaydedildi")).to_be_visible()
     c = _q("SELECT config FROM core.supply_feeds WHERE intent_id = %s", iid)[0][0]
     assert len(c["categories"]) == 40 and all("Oyuncak" in k for k in c["categories"]) and (c["rule"]["percent"], c["rule"]["add_try"]) == (55, 7)
+
+
+async def test_ayni_urun_iki_tedarikcide_tek_ilan(sayfa):
+    """13.19 k: ikinci tedarikcideki ayni urun sorulur; onaylaninca sitede tek urun kalir, altinda tedarikcileri yazar."""
+    from tests.test_seller_orders_db import SATICI
+
+    await sayfa.guest()
+
+    async def yayinla(url: str) -> str:
+        iid = (await sayfa.api.post("/v1/chat", json={"message": f"{url}?key=gizli{uuid4().hex}"})).json()["intent_id"]
+        tedarikci.oku(iid)
+        if not _q("SELECT 1 FROM core.sellers s JOIN core.intents i ON i.owner_id = s.owner_id WHERE i.id = %s AND s.status = 'active'", iid):
+            assert (await sayfa.api.post("/v1/me/seller", json=SATICI)).status_code == 200
+            _dogrula(iid)
+        v = (await sayfa.api.get(f"/v1/jobs/{iid}/supply")).json()
+        r = await sayfa.api.post(f"/v1/jobs/{iid}/supply", json={"categories": {c["name"]: c["type"] for c in v["categories"]}, "rule": {"percent": 40, "round_to": 5},
+                                                                 "ship_days": 3, "delivery": [{"kind": "cargo", "fee_try": 90}], "publish": True, "consent": True})
+        assert r.status_code == 200, r.text
+        tedarikci.oku(iid)
+        return iid
+    bir = await yayinla("https://bayi.ornek-tedarik.com/urun.xml")
+    iki = await yayinla("https://oteki-toptan.com/urun.xml")
+    p = await sayfa.open(f"/is/{iki}")
+    kutu = p.locator(".supply")
+    await expect(kutu).to_contain_text("2 ürün başka tedarikçindeki ürünle aynı olabilir")
+    await expect(kutu).to_contain_text("1 ürün satışta")
+    await expect(kutu.locator(".sup-twin")).to_have_count(2)
+    await expect(kutu.locator(".sup-twin").first).to_contain_text("resmi de aynı")
+    await expect(kutu.get_by_role("checkbox").first).to_be_checked()
+    await _tasmiyor(p)
+    await sayfa.shot("ayni-mi")
+    await kutu.get_by_role("checkbox").nth(1).uncheck()
+    await kutu.get_by_role("button", name="Onayla").click()
+    tedarikci.oku(iki)
+    p = await sayfa.open(f"/is/{iki}")
+    await expect(kutu).to_contain_text("tek ilan")
+    await expect(kutu).to_contain_text("3 ürün satışta")
+    await expect(kutu.locator(".sup-twin")).to_have_count(0)
+    await kutu.locator("summary", has_text="tek ilan").click()
+    await sayfa.shot("tek-ilan")
+    assert _q("SELECT count(*) FROM core.supply_sources a JOIN core.supply_sources b USING (listing_id) JOIN core.supply_feeds f ON f.id = a.feed_id WHERE f.intent_id = %s AND a.feed_id <> b.feed_id", bir)[0][0] == 1
+    lid = _q("SELECT s.listing_id FROM core.supply_sources s GROUP BY 1 HAVING count(*) > 1 ORDER BY 1 DESC LIMIT 1")[0][0]
+    p = await sayfa.open(f"/is/{lid}")
+    await expect(p.locator("body")).to_contain_text("yalnız sen görürsün")
+    await expect(p.locator("body")).to_contain_text("oteki-toptan.com")
+    await _tasmiyor(p)
+    await sayfa.shot("tedarikcileri")

@@ -270,6 +270,8 @@ def listing_json_ld(x: dict) -> str:
         item["category"] = t.label
     if pics := photo_urls(x):
         item["image"] = pics
+    if x.get("gtin"):                       # barkod: ayni urunu baska sitelerdekiyle eslestirir
+        item["gtin"] = x["gtin"]
     data = {"@context": "https://schema.org", "@type": "Offer" if x.get("side") == "supply" else "Demand",
             "url": x["url"], "name": x["title"], "itemOffered": item, "description": x.get("text") or listing_description(x)}
     pr = x.get("product") or {}

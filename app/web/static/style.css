@@ -692,6 +692,11 @@ body:has(.notice-wrap) .rz-bar { z-index: 40; }   /* çerez tercihi pencerenin d
 .supply .ord-fee input { width: 84px; }
 .sup-cat .check { min-width: 0; flex: 1 1 0; }
 .sup-cat .check span { overflow-wrap: anywhere; }
+.pr-details.stacked .summary { display: flex; }
+.pr-details.stacked .summary li { flex-direction: column; gap: 2px; }
+.pr-details.stacked .summary .k { overflow-wrap: anywhere; }
+.pr-details.stacked .summary .v { text-align: left; }
+.sup-twin > span { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
 @media (max-width: 560px) { .sup-cat { flex-wrap: wrap; } .sup-cat .check, .supply .sup-cat > select { flex: 1 1 100%; } }
 .sup-sample { gap: 10px; }
 .sup-sample li { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
