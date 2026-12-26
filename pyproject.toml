@@ -11,6 +11,7 @@ dependencies = [
   "pydantic-settings>=2.4",
   "httpx>=0.27",
   "pillow>=10",                # ilan sahnesinin goruntu denetimi (app/scenes/picture.py; yalniz arka plan gorevi)
+  "cryptography>=43",          # siparis adresinin sifreli saklanmasi (app/privacy/seal.py)
   "python-multipart>=0.0.9",   # odeme bildirimi (PayTR) form olarak gelir: request.form()
 ]
 

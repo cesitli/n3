@@ -1652,8 +1652,70 @@
   /* Kayıtlı ad (Bilgilerim). Misafirde boş; formları önceden doldurmak için. */
   let nameCache = null;
   function myName() {
-    if (!nameCache) nameCache = api("GET", "/v1/me/profile", null, true).then((r) => (r.values || {}).name || "").catch(() => "");
+    return myProfile().then((p) => p.values.name || "");
+  }
+  function myProfile() {
+    if (!nameCache) nameCache = api("GET", "/v1/me/profile", null, true).then((r) => ({ verified: !!r.verified, values: r.values || {} })).catch(() => ({ verified: false, values: {} }));
     return nameCache;
+  }
+  const addressText = (a) => [a.line, a.postal, [a.district, a.city].filter(Boolean).join(" / ")].filter(Boolean).join(", ");
+
+  /* Teslimat adresi (Anayasa 8.7): kayıtlı adresler dokunarak seçilir, yenisi yazılır ve istenirse hesaba kaydedilir. */
+  function addressFields() {
+    const node = el("div", { class: "iform ord-addr" });
+    let list = [], pick = null, verified = false;
+    const line = el("textarea", { rows: 2, maxlength: 300, placeholder: "Cadde, sokak, bina ve daire no", "aria-label": "Açık adres", autocomplete: "street-address" });
+    const pf = placeFields(null, { label: "Adres", requireDistrict: true });
+    const keep = el("input", { type: "checkbox" });
+    const keepRow = el("label", { class: "check small", hidden: true }, [keep, document.createTextNode(" Bu adresi hesabıma kaydet")]);
+    const fresh = el("div", { class: "iform" }, [line, ...pf.nodes, keepRow]);
+    const paint = () => {
+      const saved = list.length ? chips([...list.map((a, i) => ({ id: String(i), label: a.label || a.line.slice(0, 40) })), { id: "new", label: "Başka adres" }],
+        false, pick == null ? "new" : String(pick), null, () => { const v = saved.get(); pick = v == null || v === "new" ? null : Number(v); paint(); }) : null;
+      fresh.hidden = pick != null;
+      keepRow.hidden = !verified || list.length >= 5;
+      node.replaceChildren(...[saved && saved.node, pick != null ? el("p", { class: "small", text: addressText(list[pick]) }) : null, fresh].filter(Boolean));
+    };
+    paint();
+    myProfile().then((p) => {
+      verified = p.verified;
+      list = (p.values.addresses || []).filter((a) => a.line && a.city && a.district);
+      if (list.length && !line.value.trim()) pick = 0;
+      paint();
+    });
+    return {
+      node,
+      get() {
+        if (pick != null) { const a = list[pick]; return { line: a.line, city: a.city, district: a.district }; }
+        const p = pf.get(), t = line.value.trim(), m = p.neighborhood || "";
+        if (t.length < 10 || !p.city || !p.district) return null;
+        // Listeden seçilen mahalle açık adresin başına yazılır (metinde zaten geçiyorsa bir daha yazılmaz)
+        const own = !m || t.toLocaleLowerCase("tr").includes(m.toLocaleLowerCase("tr"));
+        return { line: (own ? t : `${m}, ${t}`).slice(0, 300), city: p.city, district: p.district };
+      },
+      async save() {
+        if (pick != null || !keep.checked) return;
+        const p = await myProfile(), a = this.get();
+        try { await api("POST", "/v1/me/profile", { addresses: [...(p.values.addresses || []), a] }, true); nameCache = null; } catch (_) { /* sipariş gitti; adres hesaba sonra da eklenir */ }
+      },
+    };
+  }
+
+  /* Siparişin adresi: dokununca açılır. İşletmenin her açışı alıcının kaydına düşer. */
+  function addressButton(o, label) {
+    const box = el("div", { class: "ord-seen" });
+    const b = el("button", { type: "button", class: "btn", text: label, onclick: async () => {
+      b.disabled = true;
+      try {
+        const text = addressText((await api("POST", `/v1/orders/${encodeURIComponent(o.id)}/address`, {})).address);
+        const copy = el("button", { type: "button", class: "chip", text: "Kopyala", onclick: async () => {
+          try { await navigator.clipboard.writeText(text); copy.textContent = "Kopyalandı"; } catch (_) { copy.textContent = "Metni seçip kopyala"; }
+        } });
+        box.replaceChildren(el("p", { text }), copy);
+      } catch (e) { b.disabled = false; box.append(say(e.message, "err")); }
+    } });
+    box.append(b);
+    return box;
   }
 
   /* Kayıttan hemen sonra: kayıt setinde eksik olan (ad soyad, il/ilçe) aynı pencerede istenir. */
@@ -6508,7 +6570,7 @@
   /* "2 kg Bal", "3 × 100 gr Kuruyemiş", birimi yoksa "2 × Kek" */
   const qtyText = (q, unit) => (unit ? (/^\d/.test(unit) ? `${q} × ${unit}` : `${q} ${unit}`) : `${q} ×`);
   const itemsText = (items) => items.map((i) => `${qtyText(i.qty, i.unit)} ${i.name}`).join(", ");
-  const orderSum = (o) => itemsText(o.items) + " · " + o.delivery.label + (o.total_try != null ? ` · ${TL.format(o.total_try)} TL` : "");
+  const orderSum = (o) => itemsText(o.items) + " · " + o.delivery.label + (o.delivery.city ? ` (${[o.delivery.district, o.delivery.city].filter(Boolean).join(" / ")})` : "") + (o.total_try != null ? ` · ${TL.format(o.total_try)} TL` : "");
 
   /* İşletme: gelen sipariş istekleri (onayla → stoktan düşer, reddet, teslim edildi, iptal) */
   function orderRequests(list, opt = {}) {
@@ -6536,11 +6598,13 @@
         acts.append(el("a", { class: "btn wa", target: "_blank", rel: "noopener noreferrer",
           href: "https://wa.me/" + phone.slice(1) + "?text=" + encodeURIComponent(msg), text: "WhatsApp'tan yaz" }));
       }
+      if (o.address === "open") row.append(addressButton(o, "Teslimat adresini göster"));
+      else if (o.address && o.status === "pending") row.append(el("p", { class: "muted small", text: "Açık adresi onayladıktan sonra görürsün." }));
       if (acts.childNodes.length) row.append(acts);
       if (o.result && !opt.readOnly && (o.status === "accepted" || o.status === "fulfilled")) row.append(resultBox(o.result, afterAct));
       box.append(row);
     }
-    box.append(el("p", { class: "muted small", text: "Onayladığın sipariş stoktan düşer. Ödeme ve adresi müşteriyle konuşursun. Onaylamadığın istek 24 saat sonra boşa çıkar." }));
+    box.append(el("p", { class: "muted small", text: "Onayladığın sipariş stoktan düşer. Ödemeyi müşteriyle konuşursun. Adresi yalnız teslimat için kullan. Onaylamadığın istek 24 saat sonra boşa çıkar." }));
     return box;
   }
 
@@ -8983,7 +9047,7 @@
       cb.addEventListener("change", sync); fee.addEventListener("input", sync); sync();
       return el("div", { class: "row dlv-row" }, [el("label", { class: "check" }, [cb, document.createTextNode(" " + k.label)]), fee]);
     });
-    const orderSec = sec("Sipariş ve teslim", "Ödeme ve adresi müşteriyle sen konuşursun.", [stockBox, el("span", { class: "help", text: "Nasıl teslim edersin?" }), ...dlvRows]);
+    const orderSec = sec("Sipariş ve teslim", "Ödemeyi müşteriyle sen konuşursun. Adrese teslim ve kargoda alıcının adresini biz sorarız, sen onaylayınca görürsün.", [stockBox, el("span", { class: "help", text: "Nasıl teslim edersin?" }), ...dlvRows]);
     SEC.delivery = orderSec;
 
     // 6) Konum
@@ -9759,34 +9823,50 @@
       ]);
     });
     const dlv = chips(o.delivery.map((d) => ({ id: d.kind, label: d.label + (d.fee_try ? ` · ${TL.format(d.fee_try)} TL` : "") })), false, kind, null, () => {
-      kind = dlv.get() || kind; paintTotal();
+      kind = dlv.get() || kind; paintTotal(); paintAddr();
     });
+    // Adres yalnız teslim şekli istiyorsa sorulur (hangisinin istediği sunucudaki tanımda)
+    let addr = null;
+    const needs = () => !!(o.delivery.find((d) => d.kind === kind) || {}).needs_address;
+    const addrBox = el("div", { class: "iform" });
+    function paintAddr() {
+      addrBox.hidden = !needs();
+      nm.placeholder = needs() ? "Ad soyad" : "Adın";   // kargo ve adrese teslimde alıcının tam adı gerekir
+      if (!needs() || addr) return;
+      addr = addressFields();
+      addrBox.append(el("b", { class: "small", text: "Teslimat adresin" }), addr.node, el("p", { class: "muted small",
+        text: `Açık adresin şifreli saklanır. ${x.title} şimdi yalnız il ve ilçeyi, siparişi onaylayınca adresin tamamını görür; teslim için kargoya ya da ürünü gönderen tedarikçisine verebilir. Teslimden ${o.address_days || 30} gün sonra sileriz.` }));
+    }
     const nm = el("input", { type: "text", maxlength: 60, placeholder: "Adın", "aria-label": "Adın", autocomplete: "given-name" });
     myName().then((n) => { if (n && !nm.value) nm.value = n; });   // Bilgilerim'den hazır gelir
     const phone = el("input", { type: "tel", maxlength: 24, placeholder: "05xx xxx xx xx", "aria-label": "Telefonun", autocomplete: "tel" });
-    const note = el("input", { type: "text", maxlength: 280, placeholder: "Not (isteğe bağlı; açık adres yazma)", "aria-label": "Not" });
+    const note = el("input", { type: "text", maxlength: 280, placeholder: "Not (isteğe bağlı; adresini buraya yazma)", "aria-label": "Not" });
     const ok = el("input", { type: "checkbox" });
     const msg = el("div", { class: "say" });
     const send = el("button", { type: "button", class: "btn primary", text: "Sipariş iste", onclick: async () => {
       msg.replaceChildren();
       const items = [...qty.entries()].map(([name, q]) => ({ name, qty: q }));
       if (!items.length) return msg.append(say("En az bir kalemden miktar seç.", "err"));
+      const to = needs() ? addr.get() : null;
+      if (needs() && !to) return msg.append(say("Teslimat için açık adresini, ilini ve ilçeni yaz.", "err"));
       if (!ok.checked) return msg.append(say("Adının ve numaranın işletmeye gitmesini onaylaman gerekiyor.", "err"));
       send.disabled = true;
       try {
         await api("POST", `/v1/listings/${encodeURIComponent(x.listing_id)}/order`, { items, delivery: kind, name: nm.value.trim(),
-          phone: phone.value.trim(), note: note.value.trim(), intent_id: intentId || null, consent: true });
+          phone: phone.value.trim(), note: note.value.trim(), intent_id: intentId || null, consent: true, ...(to ? { address: to } : {}) });
+        if (to) addr.save();
         box.replaceChildren(el("h3", { text: "Sipariş isteğin iletildi" }),
-          el("p", { class: "small", text: `${itemsText(items.map((y) => ({ ...y, unit: (o.items.find((z) => z.name === y.name) || {}).unit })))}. ${x.title} onaylayınca Panelim'deki “Siparişlerim” bölümünde görürsün; ödeme ve teslimi seninle telefonda ya da WhatsApp'ta konuşur.` }),
+          el("p", { class: "small", text: `${itemsText(items.map((y) => ({ ...y, unit: (o.items.find((z) => z.name === y.name) || {}).unit })))}. ${x.title} onaylayınca Panelim'deki “Siparişlerim” bölümünde görürsün; ${to ? "ödemeyi" : "ödeme ve teslimi"} seninle telefonda ya da WhatsApp'ta konuşur.` }),
           el("a", { class: "btn", href: "/panelim", text: "Siparişlerim" }));
         loadPanel();
       } catch (e) { send.disabled = false; msg.append(say(e.message, "err")); }
     } });
     paintTotal();
-    box.append(sec("1. Ürünler", null, [...rows, total]), sec("2. Teslim", null, [dlv.node]),
+    box.append(sec("1. Ürünler", null, [...rows, total]), sec("2. Teslim", null, [dlv.node, addrBox]),
       sec("3. Bilgilerin", null, [nm, phone, note,
         el("label", { class: "check small" }, [ok, document.createTextNode(" Adım ve numaram yalnız bu işletmeye gösterilsin.")]), send]), msg,
-      el("p", { class: "muted small", text: "İşletme onaylayana kadar ürünler en çok 24 saat senin için tutulur. Platform ödeme almaz; açık adresi işletmeyle konuşursun." }));
+      el("p", { class: "muted small", text: "İşletme onaylayana kadar ürünler en çok 24 saat senin için tutulur. Platform ödeme almaz." }));
+    paintAddr();
     return box;
   }
 
@@ -9816,6 +9896,7 @@
     return section("Siparişlerim", list.map((o) => el("div", { class: "plink" }, [
       el("span", { text: `${o.business || "İşletme"} · ${when(o.created_at)}` }),
       el("span", { class: "muted small", text: orderSum(o) + " · " + (ORDER_TR[o.status] || o.status) }),
+      o.address ? addressButton(o, "Verdiğim adres") : null,
       o.can_cancel ? el("button", { type: "button", class: "chip esc", text: "İptal et", onclick: async (ev) => {
         ev.target.disabled = true;
         try { await api("POST", `/v1/orders/${encodeURIComponent(o.id)}`, { action: "cancel" }); loadPanel(); } catch (_) { ev.target.disabled = false; }

@@ -58,7 +58,7 @@ PHASE_SETUP, PHASE_LIVE = "setup", "booking_live"
 LIVE_DAYS = 90
 ENDED_DAYS = 30        # suresi biten sayfa bu kadar gun daha baglantisiyla acilir; iletisim ve formlar kapali (084)
 RENEW_DAYS = 14        # bitmesine bu kadar kala sahibine yenileme onerilir
-TERMS_VERSION = "b3"  # b2: isletme sayfasi (randevu + teklif); b3: kendiliginden onay ayari (104)
+TERMS_VERSION = "b5"  # b2: isletme sayfasi (randevu + teklif); b3: kendiliginden onay ayari (104); b5: siparisin adresi (113)
 CAPABILITIES = modules.page_keys()   # sayfa yetenekleri modul kaydindan (app/modules/registry.py)
 DELIVERY = ("pickup", "delivery", "cargo")   # gelip alma, adrese teslim, kargo
 MAX_STOCK = 100_000
@@ -81,8 +81,9 @@ TERMS = [
     "randevular kendiliğinden yalnız sen randevu ayarından açarsan onaylanır, istediğin an kapatırsın.",
     "Onaylanmayan randevu isteği en çok 24 saat o saati tutar, sonra boşa çıkar.",
     "Kiralama isteği gün aralığıyla gelir; onaylayınca o günler o şeyin adedinden düşer.",
-    "Sipariş isteğini onaylayınca adet stoğundan düşer. Ödeme ve adres seninle müşteri arasında konuşulur; "
-    "platform ödeme almaz, müşterinin açık adresini istemez.",
+    "Sipariş isteğini onaylayınca adet stoğundan düşer. Ödeme seninle müşteri arasında konuşulur; platform ödeme almaz.",
+    "Adrese teslim ve kargoda müşterinin açık adresini siparişi onaylayınca görürsün, her görüntüleme kaydedilir. Adresi "
+    "yalnız o siparişin teslimi için kullanırsın; teslimden sonra platformdan silinir, sende kalan kopyasından sen sorumlusun.",
     f"Sayfa {LIVE_DAYS} gün yayında kalır; istediğin an kapatırsın. Süre bitince iletişim bilgilerin ve istek formların "
     "kapanır; sayfanı yenileyince yeniden açılır.",
 ]

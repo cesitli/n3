@@ -110,6 +110,7 @@ bütün sınıflamaları, aşağıda) ve ürün sınıfı (`product_class`; GS1 
 - `db/migrations/109_action_results.sql`: her işlem kendi sonucuyla biter ("Satıldı", "Kiralandı", "Randevu onaylandı"). Ad işlemin kaydındadır (`db/seed/actions.json`, `result`); platformda gerçekleşen her başarılı kapanışta kayda yazılır, ana ekranda, işin denkleminde ve "Bu iş ne oldu?" kartında görünür. 108'den önce modelin kurduğu belge işlemlerine ad ekler, "Sayfa kurmak" ile aynı iş olan "İşletme sayfası kurmak" kaydını kapatır (silmez). 031'i yeniden çalıştırır. 108'den sonra, depo kökünden çalıştırılır; tekrar çalıştırılabilir. Çalıştırılmazsa eski sonuç adları görünür. Test: `tests/test_seo.py`, `tests/test_outcomes_db.py`, `tests/test_actionbuild.py`.
 - `db/migrations/110_place_pages.sql`: site haritasına giren ilçe sayfalarının hazır özeti (`core.place_pages`). Harita sunucu yeniden başlayınca bütün rehberi tür tür taramaz, hemen açılır; özet rehber yüklenince yenilenir (101'i yeniden yükler). Çalıştırılmazsa rehber bir kez okunur: harita ilk açılışta yavaştır, sonuç aynıdır.
 - `db/migrations/111_dictionary_types.sql`: resmî meslek kolları ve ürün sınıfları iş türü olur (`db/seed/dictionary_types.json`, `python -m app.seeds.dictypes` üretir). Sayfaları açılır, yalnız içerik gelince Google'a ve site haritasına girer; ana ekran listelerinde görünmez. Çalıştırılmazsa bu türler yoktur, gerisi aynı çalışır.
+- `db/migrations/113_order_address.sql`: siparişte teslimat adresi (Anayasa 8.7, v1.41; `app/agent/orders.py`, `app/privacy/seal.py`). Hangi teslim şeklinin adres istediği veridedir (sahipsiz `delivery_kind` düğümü, `address`). Adres uygulamada şifrelenir (`N3_SEAL_KEY`, yazılmamışsa `N3_HMAC_KEY`'den türetilir), işletme onayladıktan sonra görür ve her görüntüleme kayda geçer. Ret ve iptalde hemen, teslimden 30 gün sonra gece görevinde silinir. Çalıştırılmazsa sipariş eskisi gibi adressiz alınır. Test: `tests/test_order_address_db.py`.
 - `db/seed/place_offers.json`: rehberdeki işletmenin penceresinde gösterilen "bu türde sık sunulanlar" (Anayasa 13.18 g; `app/places/ask.py`). Veritabanına yüklenmez, göç istemez; yeni tür ya da kategori satır eklenerek gelir, uygulama yeniden başlayınca geçerli olur.
 - `db/roles/create_api_login.sql`: uygulamanın bağlanacağı `n3_api` giriş rolü
 - `db/roles/create_places_login.sql`: rehber yükleyicinin `n3_guide` giriş rolü (yalnız bekleme tabloları ve geçiş fonksiyonu)
@@ -376,11 +377,24 @@ sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/011_booking_resources.s
 Sayfada "Sipariş verilebilsin" açıkken her kaleme (seçenekliyse her seçeneğe) stok yazılabilir; boşsa sınırsız.
 Teslim şekilleri: gelip alma, adrese teslim, kargo (ücretini işletme yazar). Müşteri adet ve teslim şekli seçip
 sipariş İSTEĞİ bırakır; bekleyen istek en çok 24 saat adet tutar, işletme onaylayınca stoktan düşer, onaylı sipariş
-iptal olursa geri gelir. Fiyat ve toplam veritabanında sayfanın kendi listesinden hesaplanır. Platform ödeme almaz,
-açık adres toplamaz: ikisi taraflar arasında (telefon/WhatsApp) konuşulur.
+iptal olursa geri gelir. Fiyat ve toplam veritabanında sayfanın kendi listesinden hesaplanır. Platform ödeme almaz;
+ödeme taraflar arasında (telefon/WhatsApp) konuşulur. Teslimat adresi 113 ile sorulur.
 ```bash
 sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/012_orders.sql && sudo systemctl restart n3
 ```
+
+#### Siparişte teslimat adresi (113)
+
+Adrese teslim ve kargoda alıcıdan açık adres, il ve ilçe istenir; gelip almada sorulmaz. İşletme onaydan önce yalnız il
+ve ilçeyi görür, onaylayınca "Teslimat adresini göster" ile adresin tamamını açar.
+```bash
+pip install -e .    # cryptography eklendi
+sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/113_order_address.sql && sudo systemctl restart n3
+```
+- Anahtar: `.env` içine `N3_SEAL_KEY` (en az 32 karakter) yazmanız önerilir: `python -c "import secrets; print(secrets.token_hex(32))"`.
+  Yazılmamışsa `N3_HMAC_KEY`'den türetilir. Anahtar sonradan değiştirilirse eski adresler okunamaz; yedeğini saklayın.
+- Süreler: teslimden sonra `N3_ORDER_ADDRESS_DAYS=30`, onaylanıp teslim edilmeyende `N3_ORDER_ADDRESS_OPEN_DAYS=180` gün.
+  Silmeyi gece görevi yapar (`python -m app.privacy.retention`, aşağıda); görev kurulu değilse adresler silinmez.
 
 #### Doğrulanmış yorumlar (013)
 

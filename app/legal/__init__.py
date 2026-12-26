@@ -228,6 +228,8 @@ def _fields(o: dict) -> dict[str, str]:
         "sohbet_gun": str(s.loose_chat_retention_days),
         "is_ay": str(max(1, round(s.closed_job_retention_days * 12 / 365))),
         "misafir_gun": str(s.guest_grace_days),
+        "adres_gun": str(s.order_address_days),
+        "adres_acik_gun": str(s.order_address_open_days),
         "misafir_sure": str(s.guest_ttl_days),
         "html_satici": seller_html(),
         "html_paketler": packages_list_html(o),
