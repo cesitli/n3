@@ -433,15 +433,8 @@
     const k = d.role_key || "personal";
     if (k !== roleFilter) { roleNames.set(k, d.role || "Kişisel"); roleFilter = k; store(KEY_ROLE, k); paintRail(); }
   }
-  /* Rol süzgeci çipi: "Tümünü göster" (Tümü yalnız açıkça seçilir) */
-  function roleChipBar() {
-    if (roleFilter === ALL) return el("button", { type: "button", class: "bfilter", onclick: () => setRole("personal") },
-      [el("span", { text: "Tümü" }), el("span", { "aria-hidden": "true", text: "×" })]);
-    return el("button", { type: "button", class: "bfilter", "aria-label": "Tüm rollerdeki işleri göster",
-      onclick: () => setRole(ALL) }, [el("span", { text: roleName(roleFilter) }), el("span", { class: "muted", text: "· Tümünü göster" })]);
-  }
-
   /* Sağ paneldeki İşler: duruma göre gruplar (Seni bekleyenler, İncelemeye hazır, Çalışıyor, Yayında) */
+  const FIND_SAYS = [["you", "Beni bekleyen işler"], ["ready", "Teklif gelen işlerim"], ["live", "Yayındaki işlerim"]];
   const GROUPS = [["you", "Seni bekleyenler"], ["ready", "İncelemeye hazır"], ["run", "Çalışıyor"], ["live", "Yayında"]];
   const groupOpen = {};
   function stateIcon(st) {
@@ -596,13 +589,10 @@
   }
   function paintJobsPanel() {
     if (current && expanded[current] === undefined) expanded[current] = true;
-    const q = ($("jobs-q").value || "").trim().toLocaleLowerCase("tr");
-    const list = railJobs.filter((j) => inRole(j) && (!q || String(j.title).toLocaleLowerCase("tr").includes(q)));
-    const inR = railJobs.filter(inRole).length;
-    $("btab-n").textContent = inR ? String(inR) : "";
-    $("jobs-filter").replaceChildren(roleChipBar());
+    const list = railJobs.filter(inRole);
+    $("btab-n").textContent = list.length ? String(list.length) : "";
     if (!list.length) {
-      $("board-jobs").replaceChildren(el("p", { class: "rail-empty", text: q || (roleFilter !== ALL && railJobs.length) ? "Eşleşen iş yok." : "Henüz işin yok. Ortadaki kutuya bir cümle yaz." }),
+      $("board-jobs").replaceChildren(el("p", { class: "rail-empty", text: roleFilter !== ALL && railJobs.length ? `${roleName(roleFilter)} rolünde süren iş yok.` : "Henüz işin yok. Ortadaki kutuya bir cümle yaz." }),
         ...(archivedCount ? [archiveBox(archivedCount)] : []));
       return;
     }
@@ -2408,6 +2398,26 @@
     paintStarted(card);
     loadRail();
     Flow.open(id);
+  }
+  /* Soldaki "Ara": ayrı bir arama kutusu yok, vekil sohbette sorar. Seçenekler o an var olan durumlardır; dokununca
+     o cümle sohbete yazılmış gibi gider. Bir işin içindeyken o işin sohbetinde, değilse ortadaki sohbette. */
+  function askJobs() {
+    railOpen(false);
+    if (isPhone()) { document.body.classList.remove("board-full"); boardSync(); }
+    const inJob = !!(current && $("add-input").offsetParent);
+    if (!inJob && !$("ask-input").offsetParent) go("/");
+    const box = $(inJob ? "thread" : "home-say"), inp = $(inJob ? "add-input" : "ask-input");
+    if (!inJob) { $("home").classList.add("talking"); box.dataset.chat = "1"; }
+    document.querySelectorAll("[data-find]").forEach((x) => x.remove());
+    const send = (t) => { document.querySelectorAll("[data-find]").forEach((x) => x.remove()); inp.value = t; (inJob ? addInfo : ask)(); };
+    const live = FIND_SAYS.filter(([cls]) => railJobs.some((j) => jobState(j).cls === cls)).map(([, t]) => t);
+    const says = [...(railJobs.length ? [...live, "İşlerim"] : []), ...(archivedCount ? ["Arşivim"] : [])];
+    const q = el("div", { class: inJob ? "msg ai" : "bubble sys", "data-find": "1", text: says.length
+      ? "Hangi işine bakalım? Seç ya da “yayındaki işlerim” gibi yaz." : "Henüz bir işin yok. Ne yapmak istediğini yaz, birlikte başlayalım." });
+    box.append(q);
+    if (says.length) box.append(el("div", { class: "chips", "data-find": "1" }, says.map((t) => el("button", { type: "button", class: "chip", text: t, onclick: () => send(t) }))));
+    followNow();
+    if (!isPhone()) inp.focus({ preventScroll: true });   // telefonda klavye seçenekleri örtmesin
   }
   async function paintStarted(card) {
     try { card.replaceChildren(...kidBody(await api("GET", "/v1/jobs/" + encodeURIComponent(card.dataset.job)))); }
@@ -10520,7 +10530,6 @@
   $("board-open").addEventListener("click", () => boardOpen());
   $("board-peek").addEventListener("click", () => boardOpen("pano"));
   document.querySelectorAll(".btab").forEach((b) => b.addEventListener("click", () => { setTab(b.dataset.tab); boardSync(); }));
-  $("jobs-q").addEventListener("input", paintJobsPanel);
   document.addEventListener("click", (ev) => { if (!$("outmenu").hidden && !ev.target.closest("#outmenu, .obadge")) closeOutputs(); });
   document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") {
     if (Flow.embed && $("outmenu").hidden && !document.querySelector(".pv-wrap")) {
@@ -10528,7 +10537,7 @@
     }
     closeOutputs(); hideHover();
   } });
-  $("rail-search").addEventListener("click", () => { railOpen(false); boardOpen("jobs"); $("jobs-q").focus(); });
+  $("rail-search").addEventListener("click", askJobs);
   $("hovercard").addEventListener("mouseenter", () => clearTimeout(hcTimer));
   $("hovercard").addEventListener("mouseleave", () => { hcTimer = setTimeout(hideHover, 160); });
   window.addEventListener("scroll", hideHover, { passive: true });

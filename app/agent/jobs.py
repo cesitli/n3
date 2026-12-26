@@ -453,6 +453,27 @@ def model_rows(jobs: list[dict]) -> list[tuple[int, dict]]:
             for n, j in enumerate(jobs, 1) if not j["sensitive"]["job"]]
 
 
+def job_groups(j: dict) -> set[str]:
+    """Isin listelerdeki yeri: you (kisiyi bekliyor), ready (teklif geldi), run (calisiyor), live (yayinda, suruyor).
+    Sira ekrandaki rozetle aynidir (chat.js jobState). Teklif gelmis ilan hala yayindadir: ikisinde de sayilir.
+    answers: karsi taraftan yanit bekleniyor."""
+    phase, renew = j["phase"], j.get("page_renew") or {}
+    if phase == "fulfil":
+        return {"live"}
+    out = {"live"} if j.get("listed") and phase in ("pick_providers", "awaiting_quotes") else set()
+    if j.get("quotes"):
+        return out | {"ready"}
+    if out:
+        return out | {"answers"}
+    if j.get("planning") and phase == "gathering":
+        return {"live", "answers"}
+    if phase in ("collect", "confirm", "pick_providers", "setup", "doc_draft") or renew.get("ended"):
+        return {"you"}
+    if phase == "booking_live":
+        return {"live"}
+    return {"run", "answers"} if phase == "awaiting_quotes" else {"run"}
+
+
 async def list_jobs(conn: AsyncConnection, owner_id: UUID, limit: int = 10, *, archived: bool = False) -> list[dict]:
     """Suren isler; archived=True ise Arsiv (uzun suredir dokunulmayan taslaklar)."""
     cur = await conn.execute(

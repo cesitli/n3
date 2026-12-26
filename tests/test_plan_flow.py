@@ -288,6 +288,65 @@ def test_navigation_words_match_only_short_clear_requests():
     assert {d["key"] for d in navigate.destinations()} >= {"isler", "ilanlar", "roller", "hesap"}
 
 
+def test_own_jobs_are_asked_in_words_not_with_a_search_box():
+    from app.agent import navigate
+    for t, state, words in (("yayındaki işlerimi göster", "live", ()), ("Yayında olan ilanlarım", "live", ()),
+                            ("beni bekleyen işler", "you", ()), ("Beni bekleyenler", "you", ()),
+                            ("hangi işlerim beni bekliyor", "you", ()), ("teklif gelen işlerim", "ready", ()),
+                            ("teklif bekleyen işlerim neler", "answers", ()), ("yayındaki boya işlerim", "live", ("boya",)),
+                            ("devam eden işlerim", None, ()), ("boya işimi bul", None, ("boya",)),
+                            ("balkon temizliği işimi göster", None, ("balkon", "temizligi"))):
+        a = navigate.asked_jobs(t)
+        assert a is not None and (a.state or {}).get("is") == state and a.words == words, (t, a)
+    # is acan, herkesin ilanlarini arayan ya da baska bir sey isteyen cumleler
+    for t in ("boya işim var", "Evimi boyatmak istiyorum", "satılık ev ilanları göster", "yayındaki ilanlar", "bana iş bul",
+              "temizlik işi arıyorum", "yayındaki satılık ev ilanları", "işlerim", "merhaba", "Bekleyen randevularım",
+              "işimi büyütmek istiyorum", "boya işleri göster"):
+        assert navigate.asked_jobs(t) is None, t
+
+
+def test_job_groups_follow_the_badge_on_screen():
+    from app.agent.jobs import job_groups
+    for j, want in (({"phase": "collect"}, {"you"}), ({"phase": "fulfil", "quotes": 2}, {"live"}),
+                    ({"phase": "awaiting_quotes"}, {"run", "answers"}), ({"phase": "awaiting_quotes", "quotes": 1}, {"ready"}),
+                    ({"phase": "awaiting_quotes", "listed": True}, {"live", "answers"}),
+                    ({"phase": "awaiting_quotes", "listed": True, "quotes": 1}, {"live", "ready"}),
+                    ({"phase": "booking_live"}, {"live"}), ({"phase": "booking_live", "page_renew": {"ended": True}}, {"you"}),
+                    ({"phase": "gathering", "planning": True}, {"live", "answers"})):
+        assert job_groups(j) == want, j
+
+
+@pytest.mark.skipif(not ADMIN, reason="N3_TEST_ADMIN_URL tanimli degil")
+async def test_own_jobs_are_found_in_chat(client):  # noqa: F811
+    cl = await _guest(client)
+    boya = (await cl.post("/v1/chat", json={"message": "Evimi boyatmak istiyorum"})).json()["intent_id"]
+    yemek = (await cl.post("/v1/chat", json={"message": "Bu akşam iş yemeği"})).json()["intent_id"]
+
+    async def ask(t, **kw):
+        r = (await cl.post("/v1/chat", json={"message": t, **kw})).json()
+        links = [b for b in (r["screen"] or {}).get("blocks", []) if b["id"] == "nav_jobs"]
+        return r, {i["href"].removeprefix("/is/") for b in links for i in b["items"]}
+    with psycopg.connect(ADMIN, autocommit=True) as conn:
+        def calls() -> int:
+            return conn.execute("SELECT count(*) FROM core.llm_calls").fetchone()[0]
+        before = calls()
+        assert (await ask("boya işimi bul"))[1] == {boya}
+        assert (await ask("beni bekleyen işler"))[1] == {boya, yemek}
+        r, ids = await ask("yayındaki işlerim")
+        assert not ids and r["reply"] and r["intent_id"] is None      # yok: nedeni soylenir, is acilmaz
+        # isin icinden de sorulur: o is ve karti yerinde kalir
+        r, ids = await ask("boya işimi göster", intent_id=yemek)
+        assert ids == {boya} and r["intent_id"] == yemek and r["reply"]
+        assert (await ask("işlerim", intent_id=yemek))[1] == {boya, yemek}
+        conn.execute("UPDATE core.intents SET phase = 'awaiting_quotes', constraints = constraints || '{\"listing_id\": \"x\"}' WHERE id = %s", (boya,))
+        assert (await ask("yayındaki işlerimi göster"))[1] == {boya}
+        assert (await ask("beni bekleyen işler"))[1] == {yemek}
+        assert calls() == before
+    assert len((await cl.get("/v1/jobs")).json()["jobs"]) == 2
+    other = await _guest(client)      # baskasinin isi gorunmez
+    assert not (await other.post("/v1/chat", json={"message": "beni bekleyen işler"})).json()["screen"]
+
+
 @pytest.mark.skipif(not ADMIN, reason="N3_TEST_ADMIN_URL tanimli degil")
 async def test_chat_works_as_navigation(client):  # noqa: F811
     cl = await _guest(client)
