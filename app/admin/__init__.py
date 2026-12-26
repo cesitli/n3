@@ -443,13 +443,12 @@ async def badge_decide(conn: AsyncConnection, badge_id: UUID, body: BadgeDecideI
 
 
 def _seller_row(x: dict) -> dict:
-    """Dogrulanacak satici: resmi kayitla ve hesap adiyla karsilastirilacak bilgi. IBAN'in yalniz son dort hanesi gelir."""
+    """Dogrulanacak satici: resmi kayitla karsilastirilacak bilgi."""
     from app.agent.sellers import facts
 
     v, live = x["draft"] or x["live"], x["live"] or {}
     same = lambda k: k in live and live[k] != v.get(k)      # noqa: E731
-    return {"id": str(x["owner_id"]), "status": x["status"], "live": x["live"] is not None, "title": v["title"], "rows": [
-        *facts(v)["rows"], {"k": "Hesap", "v": f"{v['holder']} · IBAN sonu {v['iban'][-4:]}"}],
+    return {"id": str(x["owner_id"]), "status": x["status"], "live": x["live"] is not None, "title": v["title"], "rows": facts(v)["rows"],
         "changed": bool(live) and x["draft"] is not None and any(same(k) for k in v), "same_tax": x["same_tax"], "at": x["submitted_at"].isoformat()}
 
 

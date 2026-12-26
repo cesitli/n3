@@ -1,7 +1,9 @@
-"""Satici bilgisi ve urun ilanindan siparis (Anayasa 7.21, 13.16 d; db/migrations/114_seller_orders.sql).
+"""Satici bilgisi ve urun ilanindan satis (Anayasa 7.21, 13.16 d; db/migrations/114_seller_orders.sql).
 
-- Satici bilgisi hesabindir (kisi ya da kurum): unvan, vergi, iletisim, IBAN. Guven yoneticisi dogrulamadan
-  hicbir ilan siparis almaz. IBAN yalniz siparisi onaylanan aliciya gorunur; ilanda, aramada ve modelde yoktur.
+- Satici bilgisi hesabindir (kisi ya da kurum): unvan, vergi, iletisim. Guven yoneticisi dogrulamadan hicbir ilan
+  satisa acilmaz.
+- Para sitenin sanal POS'una gelir (app/deals.py). Bu yuzden bugun yalniz POS'un sahibi olan sirketin kendi hesabi
+  satar; baska saticinin payini odeme kurulusunun pazaryeri hizmeti dagitir, o acilinca closed() genisler (7.1).
 - Ilanin siparis ayari isin `constraints.order` alanindadir:
     {"on": true, "stock": 3, "delivery": [{"kind": "cargo", "fee_try": 90}], "ship_days": 3, "exempt": null}
   Yayindaki kayda 012'nin bicimiyle yazilir (attributes.order); kalemin adi ve fiyati ilanin kendisinden gelir.
@@ -17,7 +19,7 @@ from psycopg import AsyncConnection, errors
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.admin.psp import iban_ok
+from app import deals, legal
 from app.agent import orders
 from app.agent.flow import FlowError
 from app.cards.schema import _check_text
@@ -27,7 +29,6 @@ from app.lexicon import lower_tr
 PRICE_MAX = 10_000_000
 EXPLAIN = {
     "title": "Unvanını vergi levhasındaki gibi yaz.", "tax_office": "Vergi dairesini yaz.",
-    "holder": "Hesap sahibinin adını bankadaki gibi yaz.",
 }
 
 
@@ -43,8 +44,6 @@ class SellerIn(_In):
     address: Annotated[str, Field(min_length=1, max_length=300)]
     city: Annotated[str, Field(min_length=2, max_length=40)]
     district: Annotated[str, Field(min_length=2, max_length=60)]
-    iban: Annotated[str, Field(max_length=60)]
-    holder: Annotated[str, Field(min_length=2, max_length=160)]
     consent: Literal[True]
 
 
@@ -103,15 +102,12 @@ async def save(conn: AsyncConnection, owner_id: UUID, body: SellerIn, *, verifie
     tax = re.sub(r"\D", "", body.tax_no)
     if len(tax) == 11:
         raise FlowError("T.C. kimlik numaranı yazma. Vergi levhandaki 10 haneli vergi kimlik numarasını yaz.", 422)
-    iban = re.sub(r"[\s.\-]", "", body.iban).upper()
-    if not iban_ok(iban):
-        raise FlowError("IBAN hatalı. TR ile başlayan 26 haneyi bankadaki gibi yaz.", 422)
     cur = await conn.execute("SELECT core.vkn_ok(%s) AS ok", (tax,))
     if not (await cur.fetchone())["ok"]:
         raise FlowError("Vergi kimlik numarası hatalı. Vergi levhandaki 10 haneyi kontrol et.", 422)
     addr = orders.clean_address({"line": body.address, "city": body.city, "district": body.district})
     row = {"title": _text(body.title, "title"), "tax_office": _text(body.tax_office, "tax_office"), "tax_no": tax, "phone": _phone(body.phone),
-           "address": addr["line"], "city": addr["city"], "district": addr["district"], "iban": iban, "holder": _text(body.holder, "holder")}
+           "address": addr["line"], "city": addr["city"], "district": addr["district"]}
     try:
         async with conn.transaction():
             await conn.execute("SELECT core.seller_save(%s)", (Jsonb(row),))
@@ -122,17 +118,25 @@ async def save(conn: AsyncConnection, owner_id: UUID, body: SellerIn, *, verifie
     return await view(conn, owner_id)
 
 
-async def public(conn: AsyncConnection, listing_id: UUID) -> dict:
-    """Alicinin siparisten once gordugu satici: herkese acik kayitta degil, siparis formu acilinca ayrica istenir (13.11)."""
+async def closed(conn: AsyncConnection, seller: dict | None) -> str | None:
+    """Bu satici su an neden satamiyor (sahibine gosterilir); None: satabilir."""
+    if not (seller or {}).get("tax_no"):
+        return "Satıcı bilgin onaylanınca satış açılır."
+    if seller["tax_no"] != legal.company()["vergi_no"]:
+        return ("Kartla gelen para bugün yalnız sitenin kendi şirketinin hesabına geçebiliyor. Başka satıcıya ödeme, "
+                "ödeme kuruluşunun pazaryeri hizmeti açılınca başlayacak.")
+    return None if await deals.ready(conn) else "Kartla ödeme şu an kapalı. Açılınca bu ilan satışa kendiliğinden açılır."
+
+
+async def public(conn: AsyncConnection, listing_id: UUID) -> dict | None:
+    """Yayindaki ilanin dogrulanmis saticisi. Adresi ve telefonu herkese acik kayda girmez; satin alma karti acilinca
+    istenir (deals.view, 13.11)."""
     try:
         async with conn.transaction():
             cur = await conn.execute("SELECT core.seller_public(%s) AS s", (listing_id,))
-            s = (await cur.fetchone())["s"]
-    except errors.UndefinedFunction:
-        s = None
-    if not s:
-        raise FlowError("Satıcı bilgisi yok.", 404)
-    return {"seller": facts(s)}
+            return ((await cur.fetchone()) or {}).get("s")
+    except errors.UndefinedFunction:   # 114 kurulmamis
+        return None
 
 
 def facts(s: dict) -> dict:
@@ -153,7 +157,7 @@ def terms_rows(t: dict) -> list[dict]:
     """Teslim, cayma ve iade kosullari (yalniz urun ilaninda; isletme sayfasinda gonderim suresi yazilmaz)."""
     if t.get("ship_days") is None:
         return []
-    out = [("Kargo", "Onaylandığı gün kargoya verilir." if t["ship_days"] == 0 else f"Onaydan sonra en geç {t['ship_days']} günde kargoya verilir.")]
+    out = [("Kargo", "Ödediğin gün kargoya verilir." if t["ship_days"] == 0 else f"Ödemeden sonra en geç {t['ship_days']} günde kargoya verilir.")]
     if t.get("return_days"):
         out += [("İade", f"Teslimden sonra {t['return_days']} gün içinde gerekçe göstermeden iade edebilirsin." + (f" {t['exempt']}." if t.get("exempt") else "")),
                 ("İade kargosu", "Satıcı öder.")]
@@ -217,13 +221,15 @@ async def setup_view(conn: AsyncConnection, owner_id: UUID, r: dict) -> dict | N
     seller = await view(conn, owner_id)
     if seller["state"] == "closed":
         return None
+    cur = await conn.execute("SELECT live FROM core.sellers WHERE owner_id = %s", (owner_id,))
+    why = await closed(conn, ((await cur.fetchone()) or {}).get("live"))
     o = dict((r["constraints"] or {}).get("order") or {})
     if lid := (r["constraints"] or {}).get("listing_id"):
         cur = await conn.execute("SELECT attributes #> '{order,items,0,stock}' AS n FROM core.nodes WHERE id = %s AND owner_id = %s", (lid, owner_id))
         if o.get("stock") is not None and (n := ((await cur.fetchone()) or {}).get("n")) is not None:
             o["stock"] = n
     kinds = await orders.delivery_kinds(conn)
-    return {"on": bool(o.get("on")), "setup": o or None, "price": _price(r), "seller": {k: v for k, v in seller.items() if k != "values"},
+    return {"on": bool(o.get("on")), "setup": o or None, "price": _price(r), "closed": why, "seller": {k: v for k, v in seller.items() if k != "values"},
             "delivery_kinds": [{"id": k, "label": v["label"]} for k, v in kinds.items()], "exempts": await exempts(conn),
             "orders": await orders.job_orders(conn, owner_id, r["id"])}
 

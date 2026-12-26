@@ -139,7 +139,7 @@ def panel_screen(p: dict) -> dict:
                        "text": f"{p['order_requests']} sipariş isteği onayını bekliyor.",
                        "ask": "Siparişler geldi mi?", "label": "Göster"})
     for i, x in enumerate(p.get("order_jobs") or []):
-        what = " ve ".join(t for t in (f"{x['new']} sipariş isteği" if x["new"] else "", f"{x['back']} iade" if x["back"] else "") if t)
+        what = " ve ".join(t for t in (f"{x['new']} yeni sipariş" if x["new"] else "", f"{x['back']} iade" if x["back"] else "") if t)
         alerts.append({"type": "alert", "id": f"a_order_{i}", "emphasis": "primary",
                        "text": f"“{x['item'][:60]}” ilanında {what} seni bekliyor.", "href": f"/is/{x['intent_id']}", "label": "Aç"})
     if j.get("quotes"):
@@ -374,7 +374,7 @@ def _product(x: dict, own: bool, until_t: str, who: list) -> Screen:
     head = [
         *([{"type": "photos", "id": "photos", "items": x["photos"], "alt": x["title"]}] if x.get("photos") else []),
         {"type": "product", "id": "product", "text": x["title"], "tag": pr["tag"], "price": price.get("value"),
-         "amount": bool(price.get("amount")), "options": pr.get("options") or [], "pick": not own, "button": None if own else "Sipariş ver" if shop and not sold_out else ask,
+         "amount": bool(price.get("amount")), "options": pr.get("options") or [], "pick": not own, "button": None if own else "Satın al" if shop and not sold_out else ask,
          "opens": "order" if shop and not sold_out else "message",
          "crumbs": _crumbs(x),
          "seller": {"title": "Satıcı: " + shop["seller"]["title"], "sub": where or None,

@@ -130,4 +130,6 @@ async def test_return_page_and_frame_policy():
         assert (await c.get("/odeme-sonuc/a%22%3E%3Cb%3E1234")).status_code == 422
         k = (await c.get("/kredim")).headers["content-security-policy"]
         assert "frame-src 'self' https:" in k and "frame-ancestors 'none'" in k
-        assert "frame-src" not in (await c.get("/panelim")).headers["content-security-policy"]
+        home = (await c.get("/")).headers["content-security-policy"]      # sohbetten satin almada form ana ekranda acilir (7.21)
+        assert "frame-src 'self' https:" in home and "frame-ancestors 'self'" in home
+        assert "frame-src" not in (await c.get("/iletisim")).headers["content-security-policy"]

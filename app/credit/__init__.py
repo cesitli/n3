@@ -25,7 +25,7 @@ from uuid import UUID
 from psycopg import AsyncConnection, Rollback, errors
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app import invoices, payments
+from app import deals, invoices, payments
 from app.agent.flow import FlowError
 from app.cards.schema import _check_text
 from app.cashbook import tl
@@ -544,12 +544,16 @@ async def settle(psp: str, cb: payments.CallbackResult) -> str:
             cur = await conn.execute("SELECT core.payment_settle(%s, false, NULL, %s, %s) AS r",
                                      (cb.merchant_oid, cb.psp_ref, "test odemesi: kredi yazilmadi (canli mod)"))
             res = (await cur.fetchone())["r"]
+            if res == "not_found":
+                res = await deals.settle(conn, cb, ok=False, why="test odemesi (canli mod)")
             log.warning("canli modda test bildirimi: kredi yazilmadi, siparis kapandi psp=%s oid=%s sonuc=%s",
                         psp, cb.merchant_oid, res)
             return "test_ignored:" + res
         cur = await conn.execute("SELECT core.payment_settle(%s, %s, %s, %s, %s) AS r",
                                  (cb.merchant_oid, cb.ok, cb.paid_kurus, cb.psp_ref, cb.failure))
         res = (await cur.fetchone())["r"]
+        if res == "not_found":              # kredi degil: bir islemin (siparis) odemesi (114)
+            res = await deals.settle(conn, cb)
     log.info("odeme sonucu psp=%s oid=%s sonuc=%s", psp, cb.merchant_oid, res)
     if res == "not_found":
         # Bizde olmayan siparis: kurulus tekrar denemesin diye yine onaylanir, gunlukte alarm olur.

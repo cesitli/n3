@@ -679,9 +679,6 @@ body:has(.notice-wrap) .rz-bar { z-index: 40; }   /* çerez tercihi pencerenin d
 .ord-row.off { opacity: .5; }
 .ord-name { display: flex; flex-direction: column; min-width: 0; }
 .ord-seen { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin: 6px 0; }
-.ord-pay { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin: 6px 0; padding: 14px 16px; border-radius: 12px; background: var(--chip); }
-.ord-pay p { margin: 0; }
-.ord-iban { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; user-select: all; }
 .ord-seller .summary { margin: 6px 0; }
 .ord-seller .v { overflow-wrap: anywhere; }
 .ord-step { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -2015,3 +2012,14 @@ button.fd-chip:hover { border-color: var(--muted); }
 .fd-h { font-weight: 600; color: var(--muted); }
 .fd-go { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; border-top: 1px solid var(--line); padding-top: 12px; }
 .fd-go span { flex: 1 1 220px; }
+/* Satın al kartı (7.21): sohbette, ilanda ve incelemede aynı */
+.buy { display: flex; flex-direction: column; gap: 14px; }
+.buy > p, .buy .say { margin: 0; }
+.buy .say:empty { display: none; }
+.buy-head { display: flex; align-items: center; gap: 14px; }
+.buy-head .lr-text { display: flex; flex-direction: column; gap: 2px; }
+.buy-head .rv-pic { width: 72px; height: 72px; }
+.buy .ord-sum .small { font-weight: 400; }
+.buy-go { align-self: stretch; justify-content: center; min-height: 48px; font-size: 17px; }
+.fd-list .buy { margin: 0 0 14px; padding: 4px; border: 0; box-shadow: none; background: none; }
+.fd-buy { margin: 0 4px 12px; }

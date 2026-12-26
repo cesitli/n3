@@ -3,7 +3,7 @@ mesafeli satis sozlesmesi, on bilgilendirme formu, teslimat/iade/iptal, gizlilik
 
 Odeme kuruluslarinin (PayTR, iyzico) uye isyeri incelemesi bu sayfalari oturum acmadan gorur. Is modeli tek
 cumledir ve butun metinler bununla tutarlidir: odeme yalniz platform ici hizmet kredisinin satin alinmasi icindir,
-kredi odeme onaylaninca aninda hesaba tanimlanir, fiziksel urun ve kargo yoktur (Anayasa 7).
+kredi odeme onaylaninca aninda hesaba tanimlanir, kargosu yoktur; ilandan satilan urun ayri anlatilir (Anayasa 7, 7.21).
 
 Kaynaklar:
   - Sirket bilgisi `sirket.json` (koseli parantezli deger = doldurulmamis yer tutucu; sayfada isaretli gorunur).
@@ -382,4 +382,4 @@ def footer_html() -> str:
     return ('<footer class="site-foot" aria-label="Site bilgileri"><nav class="sf-links">' + links + "</nav>"
             f'<p class="sf-note">© {year} {_v(c["unvan"])} · {_v(c["adres"])} · {_v(c["eposta"])}</p>'
             f'<p class="sf-note">Ödemeler {PSP_NAMES} altyapısıyla alınır; kart bilgileriniz bize ulaşmaz. '
-            "Satın alınan hizmet kredisi anında hesabınıza tanımlanır; fiziksel ürün gönderimi yoktur.</p></footer>")
+            "Satın alınan hizmet kredisi anında hesabınıza tanımlanır; satın alınan ürünü satıcısı gönderir.</p></footer>")

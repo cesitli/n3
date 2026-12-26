@@ -304,6 +304,8 @@ class Found(BaseModel):
     photo: ImageId | None = None
     own: bool = False
     why: Annotated[list[Annotated[str, Field(max_length=80)]], Field(max_length=4)] = []
+    buy: bool = False                                               # sohbetten kartla satin alinabilir (7.21)
+    picks: Annotated[dict[Annotated[str, Field(max_length=60)], Annotated[str, Field(max_length=60)]], Field(max_length=6)] = {}   # cumledeki secenekler ("M")
 
 
 class Results(_B):

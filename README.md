@@ -111,7 +111,7 @@ bütün sınıflamaları, aşağıda) ve ürün sınıfı (`product_class`; GS1 
 - `db/migrations/110_place_pages.sql`: site haritasına giren ilçe sayfalarının hazır özeti (`core.place_pages`). Harita sunucu yeniden başlayınca bütün rehberi tür tür taramaz, hemen açılır; özet rehber yüklenince yenilenir (101'i yeniden yükler). Çalıştırılmazsa rehber bir kez okunur: harita ilk açılışta yavaştır, sonuç aynıdır.
 - `db/migrations/111_dictionary_types.sql`: resmî meslek kolları ve ürün sınıfları iş türü olur (`db/seed/dictionary_types.json`, `python -m app.seeds.dictypes` üretir). Sayfaları açılır, yalnız içerik gelince Google'a ve site haritasına girer; ana ekran listelerinde görünmez. Çalıştırılmazsa bu türler yoktur, gerisi aynı çalışır.
 - `db/migrations/113_order_address.sql`: siparişte teslimat adresi (Anayasa 8.7, v1.41; `app/agent/orders.py`, `app/privacy/seal.py`). Hangi teslim şeklinin adres istediği veridedir (sahipsiz `delivery_kind` düğümü, `address`). Adres uygulamada şifrelenir (`N3_SEAL_KEY`, yazılmamışsa `N3_HMAC_KEY`'den türetilir), işletme onayladıktan sonra görür ve her görüntüleme kayda geçer. Onaylanmadan biten istekte hemen silinir; onaylanan siparişte 114 ile işlem kaydı kadar (10 yıl) saklanır. Çalıştırılmazsa sipariş eskisi gibi adressiz alınır. Test: `tests/test_order_address_db.py`.
-- `db/migrations/114_seller_orders.sql`: ürün ilanından sipariş (Anayasa 7.21, v1.42; `app/agent/sellers.py`, `app/agent/orders.py`). Doğrulanmış satıcı bilgisi (`core.sellers`), siparişin koşulları, satıcının hesabı, kargo takip numarası, cayma ve iade; iade edilemeyen mal türleri veridir (sahipsiz `return_exempt` düğümü). Onaylanan siparişin adresini 10 yıl saklar. 113'ten sonra çalıştırılır; tekrar çalıştırılabilir. Çalıştırılmazsa ürün ilanı sipariş almaz, işletme sayfası siparişi eskisi gibi çalışır. Test: `tests/test_seller_orders_db.py`, `tests/ekran/test_ilan_siparis.py`.
+- `db/migrations/114_seller_orders.sql`: ürünü sohbetten ya da ilandan kartla satın alma (Anayasa 7.21, v1.42; `app/deals.py`, `app/agent/sellers.py`, `app/agent/orders.py`). Doğrulanmış satıcı bilgisi (`core.sellers`), siparişin koşulları, ödeme kaydı (`core.deal_payments`), kargo takip numarası, cayma, iade ve karta geri ödeme; iade edilemeyen mal türleri veridir (sahipsiz `return_exempt` düğümü). Onaylanan siparişin adresini 10 yıl saklar. 113'ten sonra çalıştırılır; tekrar çalıştırılabilir. Çalıştırılmazsa ürün ilanı satış yapmaz, işletme sayfası siparişi eskisi gibi çalışır. Test: `tests/test_seller_orders_db.py`, `tests/ekran/test_ilan_siparis.py`.
 - `db/seed/place_offers.json`: rehberdeki işletmenin penceresinde gösterilen "bu türde sık sunulanlar" (Anayasa 13.18 g; `app/places/ask.py`). Veritabanına yüklenmez, göç istemez; yeni tür ya da kategori satır eklenerek gelir, uygulama yeniden başlayınca geçerli olur.
 - `db/roles/create_api_login.sql`: uygulamanın bağlanacağı `n3_api` giriş rolü
 - `db/roles/create_places_login.sql`: rehber yükleyicinin `n3_guide` giriş rolü (yalnız bekleme tabloları ve geçiş fonksiyonu)
@@ -402,17 +402,20 @@ sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/113_order_address.sql &
 - Süre (114): onaylanan siparişin adresi `N3_ORDER_ADDRESS_KEEP_DAYS=3653` gün (10 yıl). Onaylanmadan biten istekte hemen silinir.
   Silmeyi gece görevi yapar (`python -m app.privacy.retention`, aşağıda); görev kurulu değilse adresler silinmez.
 
-#### Ürün ilanından sipariş (114)
+#### Ürünü sohbetten satın alma (114)
 
-Satıcı, yayındaki ürün ilanının iş sayfasında "Siparişi aç" ile adet, teslim şekli ve kargoya verme süresini yazar; "Satıcı
-bilgim" ile unvan, vergi numarası, telefon, adres ve IBAN girer. Güven yöneticisi `/yonetim` ekranında doğrulayana kadar
-ilan sipariş almaz; bilgi değişirse eskisi geçerli kalır, yenisi onay bekler. Alıcı siparişten önce satıcıyı, kargo dahil
-toplamı ve iade koşulunu görür; IBAN yalnız onaylanan siparişte alıcıya çıkar. Sonra: ödeme geldi, kargoya verdim (firma ve
-takip no), teslim edildi. İade 14 gün, kargosu satıcıdan; satıcı gerekçesini yazarak reddedebilir. Platform ödeme almaz.
+Alıcı "Siyah M beden tişört istiyorum" yazar; tek eşleşmede satın alma kartı açılır (ürün, seçilen beden ve renk, kargo dahil
+toplam, adres) ve ödeme aynı kartta yapılır. Aynı kart ilanın kendi sayfasında da vardır. Ödeme `/yonetim`'de kayıtlı olan
+mevcut sanal POS'tan geçer, ayrı anahtar istemez. Ödeme bildirimi gelince sipariş kesinleşir; satıcı kargo takip numarasını
+yazar, iptal ve iadede para karta kendiliğinden döner (kredi işçisi yapar, aşağıda; `app/credit/worker.py`).
 ```bash
 sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/114_seller_orders.sql && sudo systemctl restart n3
 ```
-Satıcı bilgisi yılda en az bir kez yeniden doğrulanmalıdır (yönetmelik); bunun hatırlatması henüz yoktur, elle yapılır.
+- Satıcı: ilanın iş sayfasında "Satışa aç" ve "Satıcı bilgim" (unvan, vergi numarası, telefon, adres). Güven yöneticisi
+  `/yonetim` ekranında doğrulayınca ilan satışa açılır; bilgi değişirse eskisi geçerli kalır, yenisi onay bekler.
+- Vergi numarası `app/legal/sirket.json`'daki şirketinkiyle aynı olan satıcı bugünkü POS'la satar. Başka satıcı için ödeme
+  kuruluşunun pazaryeri hizmeti gerekir; açılana kadar ilanında kartla satış açılmaz, nedeni satıcıya yazar.
+- Eksik: alıcıya ürün faturasını satıcı kendisi keser; satıcı bilgisinin yıllık yeniden doğrulanması elle yapılır.
 
 #### Doğrulanmış yorumlar (013)
 

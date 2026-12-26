@@ -69,8 +69,8 @@ davranışı onaylayınca aynı PR'da buraya bir satır ve denemesi eklenir.
 - `ilan-arama`: Google'a giden sayfada ad, resim, bilgiler ve metin vardır; açıklama fiyatla başlar. (PR 169, 179)
 - `ilan-urun-duzen`: Ürün ilanında resim, ad, fiyat, seçenekler ve satıcı kutusu tek karttadır, ürün bilgileri altında kendi kartındadır. Telefonda fiyat ve düğme ekranın altında sabit durur, not kutusu gelince çekilir. (PR 221)
 - `ilan-fiyat-sor`: Fiyatı yazılmamış üründe düğme "Fiyat sor"dur; soru ve seçilenler nota yazılı gelir. (PR 221)
-- `ilan-siparis`: Satıcı ilanında siparişi açar, bilgisi doğrulanınca ilan sipariş alır. Alıcı siparişten önce satıcıyı, kargo dahil toplamı ve iade koşulunu görür; açılmadıkça ilan eskisi gibidir. (PR 222)
-- `siparis-odeme-iade`: Satıcının hesabı alıcıya yalnız onaydan sonra görünür. Satıcı ödemeyi, kargo takip numarasını ve teslimi işaretler; alıcı 14 gün içinde iade eder, satıcı tamamlar ya da gerekçesini yazıp reddeder. (PR 222)
+- `ilan-siparis`: Alıcı ürünü sohbette tek cümleyle ya da ilandan satın alır: ürün, seçenek, toplam ve adres tek karttadır, kartla ödeme aynı yerde açılır, ödeyince "Satın alındı" yazar. Satış açılmadıkça ilan eskisi gibidir. (PR 222)
+- `siparis-odeme-iade`: Ödenen sipariş satıcının önüne kendiliğinden gelir; satıcı kargo takip numarasını yazar. İptalde ve iadede para alıcının kartına kendiliğinden döner; satıcı iadeyi yalnız gerekçesini yazıp reddeder. (PR 222)
 
 ## İşletme sayfası
 

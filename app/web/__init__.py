@@ -131,6 +131,8 @@ def page(name: str, extra: dict | None = None, meta: dict | None = None, *, robo
     doc = doc.replace(_FOOT_MARK, legal.footer_html(), 1)   # kurumsal ve yasal sayfa baglantilari, unvan
     doc = doc.replace(_CONTROLLER_MARK, f'Veri sorumlusu: {_e(legal.company()["unvan"])}', 1)   # aydinlatma ozetinde kimlik
     hdr = {**PAGE_HEADERS, **(extra or {})}
+    if name == "index.html":      # odeme formu sohbetin, ilanin ve Kredim'in icinde acilir (kurulus, 3D Secure'da banka sayfasi)
+        hdr["Content-Security-Policy"] += "; frame-src 'self' https:"
     if robots.startswith("noindex"):
         hdr.setdefault("X-Robots-Tag", "noindex")
     return HTMLResponse(doc, status_code=status, headers=hdr)
@@ -475,8 +477,8 @@ async def cashbook_page() -> HTMLResponse:
 async def credit_page() -> HTMLResponse:
     """Hizmet kredisi: bakiye, yukleme, hareketler, fatura ve iade (yalniz sahibi; veri JSON ile gelir).
     Odeme kurulusunun formu bu sayfada cerceve (iframe) icinde acilir. Kart dogrulamasinda (3D Secure) cerceve
-    kartin bankasinin adresine gider; bankalar onceden bilinemez, bu yuzden yalniz bu sayfada her https adresi acik."""
-    return page("index.html", {**NO_STORE_PAGE, "Content-Security-Policy": CSP + "; frame-src 'self' https:"}, meta={})
+    kartin bankasinin adresine gider; bankalar onceden bilinemez, bu yuzden odeme cercevesi her https adresine acik (sohbet ve ilan sayfasinda da)."""
+    return page("index.html", NO_STORE_PAGE, meta={})
 
 
 @router.get("/odeme-sonuc/{ref}", include_in_schema=False)
