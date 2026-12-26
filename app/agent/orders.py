@@ -264,6 +264,8 @@ def _row(o: dict, me: UUID) -> dict:
         out["contact"] = o["contact"]
         if "ship_days" in (o.get("terms") or {}) and o.get("owner_intent_id"):   # urun ilaninin siparisi: yeri ilanin isi
             out["job_id"] = str(o["owner_intent_id"])
+        if s := o.get("supply"):      # katalog urunu (116): tedarikciye iletilecek
+            out["supply"] = {"sent_at": s.get("sent_at"), "can_send": st == "accepted" and not o.get("shipment")}
     _trade(out, o, st, mine_business)
     return out
 

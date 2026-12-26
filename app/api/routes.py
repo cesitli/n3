@@ -53,6 +53,8 @@ from app.orgs import agent as org_agent
 from app.orgs import agent_page as org_agent_page
 from app import rooms
 from app.rooms import work
+from app import supply
+from app.supply import worker as supply_worker
 from app import auth, profile
 from app import phone as otp
 from app.agent import booking, listing_face, listing_text, orders, outcomes, photos, plan, reviews, sellers
@@ -458,6 +460,15 @@ def _card(c) -> dict | None:
 @router.post("/v1/chat")
 async def chat(body: ChatIn, me: Me) -> dict:
     await ratelimit.check("chat", str(me.owner_id), get_settings().rate_chat_per_min)
+    if supply.takes(body.message):      # tedarikci baglantisi anahtar tasir: sohbete, kayda ve modele gitmez (13.19 g)
+        async with owner_tx(me.owner_id) as conn:
+            iid = await supply.start(conn, me.owner_id, me.role_edge_id, body.message)
+            busy = iid and await supply.row(conn, me.owner_id, iid)
+        if iid:
+            if busy["due_at"]:
+                supply_worker.kick(busy["id"])
+            return {"intent_id": str(iid), "card": None, "reply": None, "suggestions": [], "notice": None, "multi": None, "screen": None,
+                    "resume": None, "closed": False, "ask_close": False, "spawned": [], "said": supply.hidden(body.message)}
     async def turn():
         async with owner_tx(me.owner_id) as conn:
             edge = await role_edge(conn, me.owner_id, body.role, me.role_edge_id) if body.role else None
@@ -815,6 +826,66 @@ async def job(intent_id: UUID, me: Me) -> dict:
             return await job_detail(conn, me.owner_id, intent_id, closed_ok=True)
     except FlowError as e:
         raise _flow_error(e) from e
+
+
+# --- Tedarikci katalogu (116) ---------------------------------------------------
+@router.get("/v1/jobs/{intent_id}/supply")
+async def supply_view(intent_id: UUID, me: Me) -> dict:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await supply.view(conn, me.owner_id, intent_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+async def _supply(me: Me, intent_id: UUID, change) -> dict:
+    """Degisiklikten sonra dosyayi okuma ya da urunleri yazma isi varsa hemen baslar."""
+    await ratelimit.check("supply", str(me.owner_id), 20)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            await change(conn)
+            f = await supply.row(conn, me.owner_id, intent_id)
+            out = await supply.view(conn, me.owner_id, intent_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+    if f["due_at"]:
+        supply_worker.kick(f["id"])
+    return out
+
+
+@router.post("/v1/jobs/{intent_id}/supply/links")
+async def supply_links(intent_id: UUID, body: supply.LinksIn, me: Me) -> dict:
+    return await _supply(me, intent_id, lambda conn: supply.links_save(conn, me.owner_id, intent_id, body.links))
+
+
+@router.post("/v1/jobs/{intent_id}/supply")
+async def supply_save(intent_id: UUID, body: supply.SetupIn, me: Me) -> dict:
+    return await _supply(me, intent_id, lambda conn: supply.save(conn, me.owner_id, intent_id, body))
+
+
+@router.post("/v1/jobs/{intent_id}/supply/{action}")
+async def supply_act(intent_id: UUID, action: Literal["prices", "drop", "pause", "resume", "read"], me: Me) -> dict:
+    return await _supply(me, intent_id, lambda conn: supply.act(conn, me.owner_id, intent_id, action))
+
+
+@router.get("/v1/orders/{order_id}/supplier")
+async def order_supplier(order_id: UUID, me: Me) -> dict:
+    """Satici: siparisi tedarikcinin paneline girmek icin hazir bilgi."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await supply.forward(conn, me.owner_id, order_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/orders/{order_id}/supplier")
+async def order_supplier_sent(order_id: UUID, me: Me) -> dict:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            await supply.sent(conn, order_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+    return {"ok": True}
 
 
 # --- Plan: katilim / oylama baglantisi (033) ------------------------------------

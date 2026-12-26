@@ -505,7 +505,8 @@ async def listing_face(conn: AsyncConnection, n: dict, viewer: UUID | None = Non
         "fields": (a.get("fields") or [])[:MAX_FIELDS],
         **({"photos": a["photos"]} if a.get("photos") else {}), **({"text": a["text"]} if a.get("text") else {}),
         **({"product": a["product"]} if isinstance(a.get("product"), dict) else {}),
-        "until": a.get("expires_at"), "url": seo.url_for(n["id"], n["name"], a),
+        # Katalog urunu her okumada uzar (116): 24 saatlik sure aliciya bitis tarihi gibi gorunmesin
+        "until": None if a.get("supply") else a.get("expires_at"), "url": seo.url_for(n["id"], n["name"], a),
         **({"area": a["area"]} if a.get("area") else {}), **({"type": a["type"]} if a.get("type") else {}),
         "indexable": seo.indexable(a),
         **({"schema": seo.schema(a)} if seo.indexable(a) else {}),
@@ -559,7 +560,7 @@ async def listing_face(conn: AsyncConnection, n: dict, viewer: UUID | None = Non
             "SELECT id FROM core.intents WHERE owner_id = %s AND constraints ->> 'listing_id' = %s LIMIT 1",
             (viewer, str(n["id"])))
         r = await cur.fetchone()
-        out["own_intent_id"] = str(r["id"]) if r else None
+        out["own_intent_id"] = str(r["id"]) if r else (a.get("supply") or {}).get("job")      # katalog urunu: katalogun isi (116)
     if (biz := out.get("business")) and biz.get("agent"):
         from app.orgs.agent_page import public_facts, topics_of
 

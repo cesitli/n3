@@ -1,0 +1,87 @@
+"""Tedarikci dosyasini okuma ve fiyat kurali (116; app/supply/feed.py, rule.py): bicim kodda degil veride, fiyat kuruslu dogru,
+ic aga baglanti yok."""
+import socket
+
+import pytest
+
+from app import supply
+from app.supply import feed, rule
+from app.supply.feed import FeedError, Item
+
+BIR = "<products>" + "".join(f"""<product><product_code>H{i}</product_code><title>Tişört {i}</title><category>Giyim &gt; Kadın</category>
+  <brand>Bayi</brand><sale_price>247,50</sale_price><currency>TL</currency><stock>{i + 5}</stock><image_1>http://x.com/a{i}.jpg</image_1>
+  <description><![CDATA[<p>Güzel &amp; <b>rahat</b></p><script>kod()</script>]]></description>
+  <variants><variant><name1>Renk</name1><value1>Siyah</value1><name2>Beden</name2><value2>M</value2><stock>4</stock></variant>
+  <variant><name1>Renk</name1><value1>Siyah</value1><name2>Beden</name2><value2>L</value2><stock>1</stock></variant></variants></product>""" for i in range(9)) + "</products>"
+IKI = "<root><items>" + "".join(f"""<item><id>{i}</id><model>A-{i}</model><name>Bardak {i}</name><price>1.234,50</price><currency>TRY</currency>
+  <quantity>50</quantity><image1>https://x.com/{i}.jpg</image1><detail>Düz</detail><kategori>Mutfak</kategori></item>""" for i in range(4)) + "</items></root>"
+
+
+def _oku(xml: str) -> tuple[list[Item], int]:
+    els = feed.parse(xml.encode())
+    return feed.items(els, feed.suggest(els)[0])
+
+
+def test_two_formats_are_recognized_without_code():
+    xs, bad = _oku(BIR)
+    a = xs[1]
+    assert (len(xs), bad, a.sku, a.buy, a.stock, a.cat) == (9, 0, "H1", 247.5, 6, "Giyim > Kadın")
+    assert a.text == "Güzel & rahat" and a.images == ["https://x.com/a1.jpg"] and a.brand == ""      # hepsinde ayni: marka degil, tedarikcinin adi
+    assert [o[:2] for o in a.options] == [["Siyah / M", 4], ["Siyah / L", 1]]
+    xs, bad = _oku(IKI)
+    assert (len(xs), xs[0].sku, xs[0].buy, xs[0].cat) == (4, "A-0", 1234.5, "Mutfak")
+    assert supply.unpack(supply.pack(xs)) == xs
+
+
+def test_bad_rows_and_files():
+    xs, bad = _oku(IKI.replace("<currency>TRY</currency>", "<currency>USD</currency>", 1).replace("<name>Bardak 1</name>", "<name></name>"))
+    assert (len(xs), bad) == (2, 2)                                    # doviz ve adsiz urun atlanir, sayisi soylenir
+    for x in ("bozuk", "<a/>", "<!DOCTYPE a [<!ENTITY b 'c'>]>" + IKI):
+        with pytest.raises(FeedError):
+            feed.parse(x.encode())
+
+
+@pytest.mark.parametrize("v,n", [("1.234,56", 1234.56), ("1,234.50", 1234.5), ("12.5", 12.5), ("1.234", 1234), ("0.125", 0.125), ("247 TL", 247), ("yok", None)])
+def test_numbers(v, n):
+    assert feed.number(v) == n
+
+
+@pytest.mark.parametrize("u", ["http://a.com/x.xml", "https://localhost/x", "https://u:p@a.com/x", "https://a.com:8443/x", "ftp://a.com"])
+def test_links_are_checked(u):
+    with pytest.raises(FeedError):
+        feed.clean_url(u)
+
+
+@pytest.mark.parametrize("ip", ["127.0.0.1", "10.0.0.5", "169.254.169.254", "192.168.1.1", "::1", "100.64.0.1"])
+async def test_internal_addresses_are_refused(monkeypatch, ip):
+    import asyncio
+
+    async def info(*a, **k):
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443)), (socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, 443))]
+    monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", info)
+    with pytest.raises(FeedError):
+        await feed.fetch("https://bayi.ornek.com/x.xml")
+
+
+def test_price_rule():
+    r = rule.Rule(percent=30, add_try=10, round_to=5, vat=20)
+    assert rule.price(100, r) == 170                                   # 100 + KDV 120, yuzde 30 ile 156, 10 ekle 166, yukari 170
+    assert rule.price(100, rule.Rule(percent=10, round_to=1)) == 110   # tam cikan yukari kaymaz
+    it = Item(sku="1", name="a", buy=100, stock=20)
+    assert rule.state(it, r) is None and rule.state(it, rule.Rule(percent=0, round_to=1)) == "loss"
+    assert rule.state(it, r, was=100) == "jump" and rule.state(it, r, was=100, agreed=True) is None and rule.state(it, r, was=160) is None
+    assert rule.state(Item(sku="1", name="a", buy=100, stock=2), r) == "stock"
+    sec = Item(sku="1", name="a", buy=100, stock=9, options=[["M", 4, None, None], ["L", 1, None, None], ["XL", 7, None, None]])
+    assert [o[0] for o in rule.options_of(sec, r)] == ["M", "XL"] and rule.stock_of(sec, r) == 4
+    assert rule.state(Item(sku="1", name="a", buy=100, stock=9, options=[["M", 4, 100.0, None], ["L", 5, 120.0, None]]), r) == "options"
+
+
+def test_which_messages_open_a_catalog():
+    link = "https://bayi.ornek.com/urunler.xml?key=abc"
+    assert supply.takes(link) and supply.takes(f"bunları satmak istiyorum {link}") and "abc" not in supply.hidden(link)
+    for x in ("Tişört satmak istiyorum", "https://www.ornek.com/hakkimizda", "Tedarikçi arıyorum", "Evimi boyatmak istiyorum"):
+        assert not supply.takes(x), x
+
+
+def test_banned_goods():
+    assert supply.banned("Elektronik Sigara Likiti") and not supply.banned("Pamuklu tişört")

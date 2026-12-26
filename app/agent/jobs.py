@@ -124,6 +124,12 @@ def _route(kind: str | None) -> str:
     return kind if kind and (kind in routes() or actions.is_proposed(kind)) else journey_for(kind).key
 
 
+def catalog_plan(kind: str, phase: str | None) -> list[dict]:
+    """Tedarikci katalogunun adimlari islemin kaydindan (116); yayina girince hepsi bitmistir."""
+    live = phase == "supply_live"
+    return [{"label": s["label"], "status": "done" if live else "now" if n == 0 else "next"} for n, s in enumerate(actions.get(kind).steps)]
+
+
 def booking_plan(phase: str | None, pending: int, caps: list[str] | None = None) -> list[dict]:
     """Sayfa plani (isletme, kisi ya da rol). caps: sayfada acik yetenekler; saatler yalniz randevu varsa anilir."""
     live = phase == PAGE_LIVE
@@ -264,6 +270,8 @@ def status_line(phase: str | None, links: int, quotes: int, *, route: str = "", 
                 interests: int = 0, fee_waiting: bool = False) -> str:
     if quotes:
         return f"{quotes} teklif geldi."
+    if actions.is_catalog(route):
+        return "Kataloğun yayında." if phase == "supply_live" else "Tedarikçinin ürünlerini birlikte ekliyoruz."
     if actions.is_plan(route):
         return {"collect": "Planı birlikte kuruyoruz.", "confirm": "Plan hazır. Bir bakıp onaylaman yeterli.",
                 "gathering": "Katılımcıların yanıtı bekleniyor; sonucu sen kesinleştirirsin."}.get(
@@ -402,6 +410,8 @@ def _summary_row(r: dict) -> dict:
         status = PAGE_ENDED if renew and renew["ended"] else status_line(r["phase"], 0, 0) + (
             f" Süresi {renew['days_left']} gün sonra bitiyor." if renew and renew["days_left"] else " Süresi bugün bitiyor." if renew else "") + (
             f" {n} randevu isteği geldi." if n else "")
+    elif actions.is_catalog(r["kind"]):
+        steps, status = catalog_plan(r["kind"], r["phase"]), status_line(r["phase"], 0, 0, route=r["kind"])
     elif undecided(route):
         steps, status = [], UNDECIDED_STATUS
     elif r["phase"] == "fulfil" and cons.get("match"):
@@ -427,6 +437,7 @@ def _summary_row(r: dict) -> dict:
             "supply": actions.is_listing(_route(route)) if r["kind"] != "offer_booking" else False,
             "planning": actions.solo(_route(route)) if r["kind"] != "offer_booking" else False,
             "undecided": r["kind"] != "offer_booking" and undecided(route),
+            "catalog": actions.is_catalog(r["kind"]),      # tedarikci katalogu (116): kendi ekrani acilir
             "listed": bool(cons.get("listing_id")),
             "has_card": bool(cons.get("current_card_id")), "archived": bool(r.get("archived")),
             # Eslesme sonrasi adimlar (035): kimle, hangi adimda, kimin onayi bekleniyor
@@ -714,6 +725,9 @@ async def job_detail(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, *, 
         lid = cons.get("listing_id")
         pending = [b for b in await business_bookings(conn, owner_id, UUID(lid)) if b["status"] == "pending"] if lid else []
         steps = booking_plan(r["phase"], len(pending), _page_caps(cons))
+
+    if actions.is_catalog(r["kind"]):      # tedarikci katalogu (116): adimlari islemin kaydindadir
+        steps = catalog_plan(r["kind"], r["phase"])
 
     card, stale = None, False
     cid = cons.get("current_card_id")

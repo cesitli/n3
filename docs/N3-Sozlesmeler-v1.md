@@ -239,6 +239,18 @@ Talep eden ile karşı taraf işin içinde yazışır (`db/migrations/038_rooms.
 
 Sipariş ve randevu satırlarındaki `unread` konuşması olan kayıtta sayıdır (0 da olur), konuşması olmayanda yoktur. Okunmamış mesaj Panelim'de uyarı olarak çıkar ve `/panelim?konusma={tür}-{kimlik}` ile konuşmayı doğrudan açar.
 
+**Tedarikçi kataloğu (116; `app/supply`).** İşlemin akışı `catalog`'dur; kartı yoktur, iş ekranı kendi görünümünü çizer (işte `catalog: true`). XML bağlantısı taşıyan ya da katalog isteyen mesaj (`feed_fields.json` `say`) kaydedilmeden ve modele gitmeden işi açar; cevaptaki `said` mesajın anahtarsız halidir.
+
+| Uç | Ne yapar |
+|---|---|
+| `GET /v1/jobs/{iş}/supply` | `state` (`empty`, `reading`, `setup`, `live`, `paused`), `busy`, `error`; kurulumda kategori, alan, örnek; yayında `live`, `held`, `jump`, `drop`, `orders` |
+| `POST .../supply/links` | Bağlantıları şifreleyip saklar, okumayı başlatır |
+| `POST .../supply` | Kategori, fiyat kuralı, teslim; `publish: true` satıcının onayıdır (`consent` ister) |
+| `POST .../supply/{prices, drop, pause, resume, read}` | Bekleyen fiyatları ya da azalan dosyayı onayla, durdur, sürdür, şimdi oku |
+| `GET, POST /v1/orders/{sipariş}/supplier` | Satıcı: tedarikçiye girilecek hazır bilgi (adresin açılışı kayda geçer) · "ilettim" |
+
+Ürün kaydı: `source = 'supply'`, `source_ref = {katalog}:{stok kodunun özeti}`, `attributes.supply = {feed, job, sku, imgs, sig}`. `supply` ve alış fiyatı yalnız satıcıya döner.
+
 ## 3m. İşlem penceresi
 
 Bir işin sohbetinden başlayan başka işlem, sohbetten çıkmadan açılır pencerede ilerler (`app/web/static/flow.js`; Anayasa 1.7).

@@ -686,6 +686,15 @@ body:has(.notice-wrap) .rz-bar { z-index: 40; }   /* çerez tercihi pencerenin d
 .ord-sum { font-size: 18px; }
 .ord-fee { display: flex; align-items: center; gap: 6px; }
 .ord-fee input { width: 110px; min-width: 0; }
+/* Tedarikçi kataloğu */
+.supply .ord-row > select, .supply label.ord-row > select { flex: 0 1 200px; min-width: 0; }
+.supply .ord-fee { flex: none; }
+.supply .ord-fee input { width: 84px; }
+.sup-cat .check { min-width: 0; flex: 1 1 0; }
+.sup-cat .check span { overflow-wrap: anywhere; }
+.sup-sample { gap: 10px; }
+.sup-sample li { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.sup-sample .k { flex: none; width: auto; max-width: 100%; }
 .vis-sale { display: flex; flex-direction: column; gap: 14px; }
 .card.bk-book[hidden] { display: none; }
 .ord-seen p, .ord-addr p { margin: 0; overflow-wrap: anywhere; }
