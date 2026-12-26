@@ -108,3 +108,45 @@ async def test_katalog_baglanir_satilir_iletilir(sayfa, site):
     await kutu.get_by_role("button", name="Satışı durdur").click()
     await expect(kutu).to_contain_text("durduruldu")
     assert _q("SELECT count(*) FROM core.nodes WHERE source = 'supply' AND status = 'active' AND attributes #>> '{supply,job}' = %s", iid)[0][0] == 0
+
+
+async def test_cok_kategoride_sohbetle_secilir(sayfa):
+    """Yuzlerce kategorili tedarikci: ne satacagini yazar, uyanlar kartta isaretlenir; yazdigi sayilar ve onceki secim durur."""
+    await sayfa.guest()
+    p = await sayfa.open("/")
+    await p.fill("#ask-input", f"https://bayi.ornek-tedarik.com/urun.xml?key=gizli{uuid4().hex}")
+    await p.locator("#ask-input").press("Enter")
+    await expect(p.get_by_role("dialog").frame_locator("iframe").locator("#now .card")).to_contain_text(re.compile("ürün bağlantını", re.I), timeout=15000)
+    iid = str(_q("SELECT intent_id FROM core.supply_feeds ORDER BY created_at DESC LIMIT 1")[0][0])
+    tedarikci.oku(iid, cok=True)
+    p = await sayfa.open(f"/is/{iid}")
+    kutu, satir = p.locator(".supply"), p.locator(".supply .sup-cat")
+    await expect(kutu).to_contain_text("240 ürün okundu")
+    await _tasmiyor(p)
+    await sayfa.shot("ilk")
+    ilk = await satir.count()
+    await kutu.get_by_role("button", name=re.compile("daha göster")).click()
+    assert await satir.count() > ilk
+    await kutu.get_by_role("group", name="Ana başlıklar").get_by_role("button", name=re.compile("Bahçe")).click()
+    await expect(kutu).to_contain_text("40 kategoride 80 ürün seçili")
+    await kutu.get_by_label("Sabit ekleme (TL)").fill("7")
+
+    async def yaz(t: str) -> None:
+        await p.fill("#add-input", t)
+        await p.locator("#add-input").press("Enter")
+    await yaz("mutfak çeşidi 3 ekle")
+    await expect(p.locator("#thread")).to_contain_text("İşaretledim")
+    await expect(kutu).to_contain_text("41 kategoride")
+    await expect(kutu.get_by_label("Sabit ekleme (TL)")).to_have_value("7")
+    await expect(p.locator("#thread .msg").last).to_be_in_viewport()
+    await _tasmiyor(p)
+    await sayfa.shot("sohbetle")
+    await yaz("sadece oyuncakları sat")
+    await expect(kutu).to_contain_text("40 kategoride 80 ürün seçili")
+    await expect(satir.first).to_contain_text("Oyuncak")
+    await yaz("kârı %55 yap")
+    await expect(kutu.get_by_label("Kâr yüzdesi")).to_have_value("55")
+    await kutu.get_by_role("button", name="Taslağı kaydet").click()
+    await expect(kutu.get_by_role("button", name="Kaydedildi")).to_be_visible()
+    c = _q("SELECT config FROM core.supply_feeds WHERE intent_id = %s", iid)[0][0]
+    assert len(c["categories"]) == 40 and all("Oyuncak" in k for k in c["categories"]) and (c["rule"]["percent"], c["rule"]["add_try"]) == (55, 7)

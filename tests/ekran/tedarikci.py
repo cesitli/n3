@@ -16,9 +16,12 @@ DOSYA = "<Urunler>" + "".join(f"""<Urun><StokKodu>K{i}</StokKodu><UrunAdi>{ad}</
   <ParaBirimi>TL</ParaBirimi><Stok>{stok}</Stok><Resim1>https://bayi.ornek-tedarik.com/{i}.png</Resim1></Urun>""" for i, (ad, cat, alis, stok) in enumerate([
     ("Pamuklu basic tişört", "Giyim &gt; Tişört", 129, 40), ("Keten yazlık gömlek", "Giyim &gt; Gömlek", 249, 25), ("Cam saklama kabı üçlü set", "Mutfak &gt; Saklama Kapları", 89, 60),
     ("Kablosuz mini el süpürgesi", "Elektronik &gt; Ev Aletleri", 399, 12), ("Çelik termos 500 ml", "Mutfak &gt; Termos", 179, 1)])) + "</Urunler>"
+# Buyuk tedarikci: 120 kategori, uc ana baslik
+COK = "<Urunler>" + "".join(f"""<Urun><StokKodu>C{i}</StokKodu><UrunAdi>Deneme ürünü {i}</UrunAdi><Kategori>{ana} &gt;&gt;&gt; Çeşitli ürünler ve aksesuarları &gt;&gt;&gt; {ana} çeşidi {i % 120}</Kategori>
+  <AlisFiyati>{50 + i}</AlisFiyati><ParaBirimi>TL</ParaBirimi><Stok>9</Stok><Resim1>https://bayi.ornek-tedarik.com/{i}.png</Resim1></Urun>""" for i in range(240) for ana in [("Mutfak", "Bahçe", "Oyuncak")[i % 3]]) + "</Urunler>"
 
 
-def oku(iid: str) -> None:
+def oku(iid: str, cok: bool = False) -> None:
     """Sunucunun kendi denemesi (ag yok) bitince katalogun sirasini one alir ve gorevi calistirir."""
     p = conninfo_to_dict(ADMIN)
     host = p.get("host") or "127.0.0.1"
@@ -32,7 +35,7 @@ def oku(iid: str) -> None:
             time.sleep(0.1)
         else:
             raise AssertionError("sunucu katalogu birakmadi")
-    env = {**{k: v for k, v in os.environ.items() if not k.startswith("N3_")}, "N3_DATABASE_URL": db, "N3_HMAC_KEY": "t" * 64, "N3_LLM_PROVIDER": "fake"}
+    env = {**{k: v for k, v in os.environ.items() if not k.startswith("N3_")}, "N3_DATABASE_URL": db, "N3_HMAC_KEY": "t" * 64, "N3_LLM_PROVIDER": "fake", "TED_COK": "1" if cok else ""}
     subprocess.run([sys.executable, "-m", "tests.ekran.tedarikci"], cwd=ROOT, env=env, check=True, timeout=60)
 
 
@@ -43,7 +46,7 @@ async def _main() -> None:
 
     async def fetch(url, limit=feed.MAX_FILE, timeout=90.0):
         if not url.endswith(".png"):
-            return DOSYA.encode()
+            return (COK if os.environ.get("TED_COK") else DOSYA).encode()
         b = io.BytesIO()
         Image.new("RGB", (900, 900), ["#b9d4e8", "#e8d9b9", "#c9e8b9", "#d5c4ee", "#eec4c4"][int(url[-5]) % 5]).save(b, "PNG")
         return b.getvalue()

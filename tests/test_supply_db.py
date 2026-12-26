@@ -1,6 +1,7 @@
 """Tedarikci katalogu uctan uca (Anayasa 13.19; 116): baglanti gizli kalir, urunler onaydan sonra ilan olur, stok ve fiyat
 dosyayi izler, supheli degisiklik saticiyi bekler, siparis tedarikciye iletilir, is kapaninca her sey yayindan kalkar."""
 import asyncio
+import json
 import io
 from uuid import uuid4
 
@@ -213,3 +214,48 @@ async def test_catalog_order_goes_to_supplier(client, ted):  # noqa: F811
     await _do(cl, oid, "shipped", carrier="Yurtiçi Kargo", tracking="1234567890")
     await _as(cl, cust)
     assert "supply" not in str((await cl.get("/v1/orders")).json())
+
+
+async def test_seller_picks_categories_by_talking(client, ted):  # noqa: F811
+    """Yazilan cumle kartta isaretlenecek secimi dondurur; hicbir sey kaydedilmez, yayina girmez. Baska bir istek ayri is olur."""
+    from app.llm import client as llm
+    from app.llm.base import LLMResult
+
+    cl = client
+    for i, cat in enumerate(["Telefon > Kılıflar", "Telefon > Kılıflar", "Kadın > Küpe", "Kadın > Kolye", "Mutfak > Termos", "Mutfak > Bardak"]):
+        ted.rows[f"K{i}"]["cat"] = cat
+    _, iid = await _ac(cl, ted)
+    await _bekle(cl, iid)
+
+    async def yaz(t: str) -> dict:
+        r = await cl.post("/v1/chat", json={"message": t, "intent_id": iid})
+        assert r.status_code == 200, r.text
+        return r.json()
+    r = await yaz("telefon kılıflarını ekle")
+    assert r["pick"]["on"] == ["Telefon > Kılıflar"] and "2 ürün" in r["reply"] and r["intent_id"] == iid
+    assert (await yaz("kârı %45 yap"))["pick"]["rule"] == {"percent": 45}
+    assert "fayton" in (await yaz("fayton ekle"))["reply"]
+    assert not any(c["on"] for c in (await _bekle(cl, iid))["categories"])
+    akis = str((await cl.get(f"/v1/jobs/{iid}/timeline")).json())
+    assert "telefon kılıflarını ekle" in akis and "İşaretledim" in akis
+
+    class Model:
+        name, tier, sent = "deneme", 0, ""
+
+        async def complete_json(self, system, user, *, purpose, **_):
+            assert purpose == "catalog"
+            Model.sent = user
+            names = json.loads(user)["kategoriler"]
+            at = [int(n.split(":")[0]) for n in names if "Kadın" in n]
+            return LLMResult(text=json.dumps({"ilgili": True, "ekle": [*at, 999, "x"], "kar_yuzde": 70}), provider="deneme", model="m", input_tokens=1, output_tokens=1, cost_usd=0.0)
+    llm.set_provider(Model())
+    try:
+        p = (await yaz("takıları ekle"))["pick"]
+    finally:
+        llm.set_provider(None)
+    assert sorted(p["on"]) == ["Kadın > Kolye", "Kadın > Küpe"] and p["rule"] == {}      # listede olmayan sira ve soylenmemis yuzde alinmaz
+    assert "tişört" not in Model.sent and "101" not in Model.sent and ANAHTAR not in Model.sent   # urun, fiyat ve anahtar gitmez
+    r = await yaz("Evimi boyatmak istiyorum")
+    assert "pick" not in r
+    await _new_guest(cl)                                                # baskasinin katalogu duyulmaz
+    assert "pick" not in await yaz("telefon kılıflarını ekle")

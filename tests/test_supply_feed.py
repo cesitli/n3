@@ -5,7 +5,7 @@ import socket
 import pytest
 
 from app import supply
-from app.supply import feed, rule
+from app.supply import feed, rule, talk
 from app.supply.feed import FeedError, Item
 
 BIR = "<products>" + "".join(f"""<product><product_code>H{i}</product_code><title>Tişört {i}</title><category>Giyim &gt; Kadın</category>
@@ -86,3 +86,63 @@ def test_which_messages_open_a_catalog():
 
 def test_banned_goods():
     assert supply.banned("Elektronik Sigara Likiti") and not supply.banned("Pamuklu tişört")
+
+
+def test_only_the_banned_goods_wait():
+    """Yasak sozcugu tasiyan serbest urun beklemez; bir sozcugun istisnasi otekini serbest birakmaz."""
+    for x in ("Silikon Mastik Tabanca", "Perçin Tabancası", "Para Saçma Tabancası Parti Oyuncağı", "Paslanmaz Çelik Viski Taşı", "Hava Temizleyici Küllük Sigara Dumanı Filtreli",
+              "Tütün Kolonyası 400 cc", "Haftalık İlaç Kutusu", "Böcek İlacı 450 ml", "Tüfek Temizleme Fırçası", "UV Fener Sahte Para Kontrolü"):
+        assert not supply.banned(x), x
+    for x in ("Kurusıkı Tabanca", "Ses tabancası", "Av Tüfeği Mermi", "Viski 70 cl", "Elektronik sigara kutusu", "Replika çanta bardak hediyeli", "Ağrı kesici ilaç", "Sarma tütün"):
+        assert supply.banned(x), x
+
+
+def test_supplier_names_are_not_personal_data():
+    for x in ("Akıllı Saat Uyku ve Sağlık Takibi", "iPhone 13 Kılıf Hivo Series", "Bisiklet Anahtarı 6 7 8 9 10 11 12 13 14 15 16 17 mm", "Uzatma Kablosu 001 175 610002 05 00", "HDMI 2.0 4K@60Hz Switch"):
+        assert not supply.bad_name(x), x
+    for x in ("Saat 0532 123 45 67", "Saat bilgi@ornek.com", "Saat ornek.com", "Ab", "x" * 81):
+        assert supply.bad_name(x), x
+    assert supply.short_name("Cam Ekran Koruyucu-(5775)") == "Cam Ekran Koruyucu" and supply.short_name("Set (12)") == "Set (12)"
+
+
+def test_category_path_and_type():
+    assert feed.path("Telefon &gt;&gt;&gt; Kılıflar >>> ") == "Telefon > Kılıflar" and feed.path("Ev / Mutfak > Kap") == "Ev / Mutfak > Kap"
+    uzun = feed.path(" > ".join(f"Uzun kategori adı {i}" for i in range(20)))
+    assert len(uzun) <= feed.CAT and uzun.endswith("adı 19")            # ayrinti sondadir: iki uzun yol birbirine karismaz
+    types = supply.product_types()
+    tur = lambda c: supply.type_for(c, types)  # noqa: E731
+    ust = types[0].key
+    assert (tur("Elektronik > Cep Telefonu"), tur("Giyim > Erkek Gömlekleri"), tur("Aksesuar > Kol Saatleri")) == ("cep_telefonu", "gomlek", "kol_saati")
+    assert tur("Telefon > Cep Telefonu Aksesuarları > Kılıflar") == ust  # kilif telefon degildir
+    assert tur("Elektronik > Cep Telefonu > Kılıf") == "elektronik" and tur("Elektronik Çakmak") == ust
+
+
+def test_saved_choices_survive_the_new_category_form():
+    f = supply.tidy({"config": {"categories": {"Giyim >>> Kadın": "giyim"}, "seen_cats": ["Giyim >>> Kadın"]}})
+    assert f["config"] == {"categories": {"Giyim > Kadın": "giyim"}, "seen_cats": ["Giyim > Kadın"]}
+    eski = supply.pack([Item(sku="1", name="a", buy=1, stock=1, cat="Giyim >>> Kadın")])
+    assert supply.unpack(eski)[0].cat == "Giyim > Kadın"
+
+
+AD = ["Telefon > Aksesuar > Kılıflar", "Bilgisayar > Aksesuar > Tablet Kılıfları", "Ev / Mutfak > Termoslar", "Kadın > Küpe", "Kadın > Kolye", "Bahçe Aydınlatması"]
+
+
+@pytest.mark.parametrize("soz,on,off,yalniz", [
+    ("telefon kılıflarını ekle", [0], [], False), ("Kılıfları sat, tablet kılıflarını çıkar", [0], [1], False), ("sadece küpe ve kolye", [3, 4], [], True),
+    ("mutfak ürünlerini satmak istiyorum", [2], [], False), ("hepsini ekle, bahçeyi çıkar", [0, 1, 2, 3, 4], [5], False), ("termosları satmayalım", [], [2], False)])
+def test_categories_are_picked_by_talking(soz, on, off, yalniz):
+    p, lost = talk.local(soz, AD)
+    assert (p["on"], p["off"], p["only"], lost) == ([AD[i] for i in on], [AD[i] for i in off], yalniz, [])
+
+
+def test_price_rule_by_talking():
+    kural = lambda t: talk.local(t, AD)[0]["rule"]  # noqa: E731
+    assert kural("kârı %40 yap") == {"percent": 40} and kural("yüzde 35 kâr koy, 10 TL ekle") == {"percent": 35, "add_try": 10}
+    assert talk.local("kârı %40 yap", AD)[1] == [] and talk.local("sadece kişisel bakım, kâr da yüzde 40", AD)[1]   # ikincisi modele sorulur
+    assert kural("stoğu 5 adetten az olanı satma") == {"min_stock": 5} and talk._allowed({"percent": 900, "add_try": 5}) == {"add_try": 5}
+
+
+def test_other_talk_is_left_alone():
+    for x in ("merhaba", "evimi boyatmak istiyorum", "bu nasıl çalışıyor?", "kargo ne zaman gelir"):
+        assert talk.local(x, AD) is None, x
+    assert talk.local("kadın takılarını ekle", AD)[1]                # adiyla bulunamadi: modele sorulur

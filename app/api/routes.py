@@ -54,6 +54,7 @@ from app.orgs import agent_page as org_agent_page
 from app import rooms
 from app.rooms import work
 from app import supply
+from app.supply import talk as supply_talk
 from app.supply import worker as supply_worker
 from app import auth, profile
 from app import phone as otp
@@ -469,6 +470,13 @@ async def chat(body: ChatIn, me: Me) -> dict:
                 supply_worker.kick(busy["id"])
             return {"intent_id": str(iid), "card": None, "reply": None, "suggestions": [], "notice": None, "multi": None, "screen": None,
                     "resume": None, "closed": False, "ask_close": False, "spawned": [], "said": supply.hidden(body.message)}
+    if body.intent_id:                  # katalog isinin sohbeti: "telefon kılıflarını ekle" kartta isaretlenir
+        async with owner_tx(me.owner_id) as conn:
+            heard = await supply_talk.hear(conn, me.owner_id, body.intent_id, body.message)
+        if heard:
+            return {"intent_id": str(body.intent_id), "card": None, "notice": None, "multi": None, "screen": None, "resume": None,
+                    "closed": False, "ask_close": False, "spawned": [], **heard}
+
     async def turn():
         async with owner_tx(me.owner_id) as conn:
             edge = await role_edge(conn, me.owner_id, body.role, me.role_edge_id) if body.role else None

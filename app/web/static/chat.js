@@ -2591,7 +2591,7 @@
       return;
     }
     // Belge formu (065): modelin canlı ekranı ("hazırladım, onaylıyor musun?") formla yarışmasın
-    if (d.catalog) {   // tedarikçi kataloğu (116): kartı yoktur, kendi ekranı açılır
+    if (d.catalog) {   // tedarikçi kataloğu (116): kartı yoktur, kendi ekranı açılır; ürünler okununca sohbet de açılır (supplyOwner)
       $("add-form").hidden = true;
       afterAct = () => supplyOwner(d);
       return supplyOwner(d);
@@ -6394,6 +6394,15 @@
     try {
       const r = await api("POST", "/v1/chat", { message: text, intent_id: current });
       if (r.said) wait.previousElementSibling.textContent = r.said;
+      if (r.pick) {   // katalog: yazdığı kategoriler kartta işaretlenir, onayı yine kendisi verir
+        const me = wait.previousElementSibling;
+        wait.replaceWith(say(r.reply));
+        await supplyPick(r.pick);
+        pinned = false;      // sonuç kartın başında: sona kaymaz, yazdığı söz ve yanıtın yanına gelir
+        me.style.scrollMarginTop = $("jobbar").offsetHeight + 72 + "px";
+        me.scrollIntoView({ block: "start" });
+        return;
+      }
       if (r.closed) {
         // Vazgeçti, iş henüz boştu ve kapandı: modelin yanıtıyla ana ekrana (penceredeyse pencere kapanır)
         if (Flow.embed) return Flow.tell("close", { say: r.reply });
@@ -10283,7 +10292,7 @@
 
   /* Tedarikçi kataloğu (13.19; 116): bayi bağlantısı bir kez yapıştırılır; kategori, fiyat kuralı ve teslim seçilir, ürünler
      satıcının ilanı olur. Alış fiyatını ve tedarikçiyi yalnız satıcı görür. */
-  let supplyTimer = null;
+  let supplyTimer = null, supplyPick = async () => {};
   async function supplyOwner(d, opt = {}) {
     clearTimeout(supplyTimer);
     const now = $("now"), base = `/v1/jobs/${encodeURIComponent(d.intent_id)}/supply`;
@@ -10305,6 +10314,11 @@
       if (v.state === "reading") poll(8000);
       return;
     }
+    // Ne satacağını sohbete yazar: "telefon kılıflarını ekle". Form açıksa orada, değilse açılıp işaretlenir
+    supplyPick = async (p) => { if (!document.querySelector("#now .supply .sup-cat")) await supplyOwner(d, { edit: true }); const f = document.querySelector("#now .supply"); if (f && f.pick) f.pick(p); };
+    const top = v.categories[0] && v.categories[0].name.split(" > ").pop();
+    $("add-input").placeholder = top && !isPhone() ? `Vekiline yaz: “${top.slice(0, 40)} ekle”` : "Vekiline yaz…";
+    $("add-form").hidden = false;
     if (v.busy && v.state === "setup") { now.replaceChildren(working("Ürünler yeniden okunuyor…")); return poll(2000); }
     if (v.state === "setup" || opt.edit) return now.replaceChildren(supplyForm(d, v, run, btn));
     now.replaceChildren(supplyLive(d, v, run, btn), ...(v.orders.length ? [orderRequests(v.orders, { sale: true })] : []), ...[interestsBox(v.interests)].filter(Boolean));
@@ -10333,12 +10347,28 @@
       const on = el("input", { type: "checkbox", checked: c.on || (!live && v.categories.length === 1), onchange: () => paint() });
       const type = el("select", { "aria-label": `${c.name || "Kategorisiz"}: sitedeki türü` }, v.types.map((t) => el("option", { value: t.id, text: t.label })));
       type.value = c.type || v.types[0].id;
-      return { c, on, type, node: el("div", { class: "ord-row sup-cat" }, [el("label", { class: "check" }, [on, el("span", { text: `${c.name || "Kategorisiz"} (${TL.format(c.count)})` })]), type]) };
+      return { c, on, type, node: el("div", { class: "ord-row sup-cat" }, [el("label", { class: "check" }, [on, el("span", { text: `${c.name || "Kategorisiz"} (${TL.format(c.count)})` })]), type])};
     });
-    const FIRST = 8, list = el("div", {}, cats.slice(0, FIRST).map((c) => c.node));
-    const more = cats.length > FIRST ? el("button", { type: "button", class: "link-btn small", text: `Öbür ${cats.length - FIRST} kategoriyi göster`, onclick: () => { list.append(...cats.slice(FIRST).map((c) => c.node)); more.remove(); } }) : null;
+    // Çok kategoride: ana başlığa dokunmak altındakilerin hepsini seçer, gerisi sohbete yazılır ("telefon kılıflarını ekle")
+    const FIRST = 8, STEP = 100, list = el("div", {});
+    let order = cats, left = 0;
+    const more = el("button", { type: "button", class: "link-btn small", onclick: () => show_(STEP) });
+    const show_ = (n) => { const at = order.length - left; list.append(...order.slice(at, at + n).map((c) => c.node)); left = Math.max(0, left - n); more.hidden = !left; more.textContent = left > STEP ? `${STEP} kategori daha göster` : `Öbür ${left} kategoriyi göster`; };
+    const first = (n, now = new Set()) => { const rank = (c) => (now.has(c.c.name) ? 0 : c.on.checked ? 1 : 2); order = [...cats].sort((a, b) => rank(a) - rank(b)); left = order.length; list.replaceChildren(); show_(Math.max(FIRST, n)); };
+    const roots = Object.entries(cats.reduce((t, c) => { const [k, sub] = c.c.name.split(" > "); if (sub) (t[k] = t[k] || []).push(c); return t; }, {})).filter(([, x]) => x.length > 1)
+      .map(([k, x]) => ({ x, node: el("button", { type: "button", class: "chip", text: `${k} (${TL.format(x.reduce((t, c) => t + c.c.count, 0))})`, onclick: () => { const to = !x.every((c) => c.on.checked); for (const c of x) c.on.checked = to; first(0); paint(); } }) })).slice(0, 14);
+    const many = cats.length > FIRST, picked = el("p", { class: "muted small", "aria-live": "polite" });
     const all = cats.length > 1 ? el("button", { type: "button", class: "link-btn small", onclick: () => { const to = !cats.every((c) => c.on.checked); for (const c of cats) c.on.checked = to; paint(); } }) : null;
-    box.append(...[el("div", { class: "rhead" }, [lab("Hangi kategorileri satacaksın?"), all].filter(Boolean)), list, more].filter(Boolean));
+    box.append(...[el("div", { class: "rhead" }, [lab("Hangi kategorileri satacaksın?"), all].filter(Boolean)),
+      many ? el("p", { class: "small", text: `Aşağıya yaz, ben işaretleyeyim: “${cats[0].c.name.split(" > ").pop()} ekle” ya da “kârı %40 yap”.` }) : null,
+      many && roots.length > 1 ? el("div", { class: "chips", role: "group", "aria-label": "Ana başlıklar" }, roots.map((r) => r.node)) : null, picked, list, more].filter(Boolean));
+    box.pick = (p) => {
+      const on = new Set(p.on), off = new Set(p.off);
+      for (const c of cats) c.on.checked = on.has(c.c.name) || (c.on.checked && !p.only && !off.has(c.c.name));
+      for (const [k, i] of [["percent", pct], ["add_try", add], ["min_stock", least]]) if (p.rule[k] != null) i.value = String(p.rule[k]);
+      first(Math.min(20, on.size), on);
+      paint();
+    };
 
     // Fiyat kuralı: örnekler yazarken değişir; kesin hesabı sunucu aynı kuralla yapar
     const pct = num("Kâr yüzdesi", r.percent, 0, 500), add = num("Sabit ekleme (TL)", r.add_try, 0, 100000), least = num("En az stok", r.min_stock, 1, 1000);
@@ -10398,6 +10428,8 @@
     function paint() {
       const x = rule(), on = cats.filter((c) => c.on.checked), n = on.reduce((t, c) => t + c.c.count, 0);
       if (all) all.textContent = cats.every((c) => c.on.checked) ? "Hiçbiri" : "Hepsini seç";
+      for (const r of roots) { const y = r.x.every((c) => c.on.checked); r.node.classList.toggle("on", y); r.node.setAttribute("aria-pressed", String(y)); }
+      picked.textContent = cats.length > FIRST && on.length ? `${TL.format(on.length)} kategoride ${TL.format(n)} ürün seçili.` : "";
       go.textContent = live ? "Kaydet ve yayınla" : n ? `${TL.format(Math.min(n, v.max))} ürünü yayınla` : "Yayınla";
       samples.replaceChildren(...v.samples.map((i) => {
         const p = price(i.buy, x), cost = i.buy * (100 + x.vat) / 100;
@@ -10405,6 +10437,7 @@
           el("span", {}, [document.createTextNode(`Alış ${money2(i.buy)} TL, satış `), el("b", { text: `${TL.format(p)} TL` }), document.createTextNode(p > cost ? `, aradaki fark ${money2(Math.round((p - cost) * 100) / 100)} TL` : ", alışın altında kalıyor")])]);
       }));
     }
+    first(0);
     paint();
     paintFoot();
     box.append(...[v.count > v.max ? el("p", { class: "muted small", text: `Şimdilik bir katalogda en çok ${TL.format(v.max)} ürün yayında olur.` }) : null, foot].filter(Boolean));

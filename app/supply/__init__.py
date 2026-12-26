@@ -18,6 +18,7 @@ import re
 import zlib
 from collections import Counter
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -39,6 +40,7 @@ from app.supply.rule import Rule
 SETUP, LIVE = "setup", "supply_live"      # isin asamalari
 TTL_DAYS = 90                             # her basarili okumada yenilenir
 SAMPLES = 3
+MAX_CATS = 3000
 _LINK = re.compile(r"https?://\S+", re.I)
 COLS = "id, owner_id, intent_id, host, config, stats, state, error, read_at, due_at, locked_at"
 
@@ -58,7 +60,7 @@ class ShipIn(_In):
 
 class SetupIn(_In):
     map: Annotated[dict[Literal[feed.CHOICES], Annotated[str, Field(max_length=120)]], Field(max_length=8)] | None = None
-    categories: Annotated[dict[Annotated[str, Field(max_length=120)], Annotated[str, Field(max_length=60)]], Field(max_length=500)] = {}
+    categories: Annotated[dict[Annotated[str, Field(max_length=feed.CAT)], Annotated[str, Field(max_length=60)]], Field(max_length=MAX_CATS)] = {}
     rule: Rule = Rule()
     delivery: Annotated[list[ShipIn], Field(max_length=6)] = []
     ship_days: Annotated[int, Field(ge=0, le=30)] = 3
@@ -145,7 +147,17 @@ async def row(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict:
         raise FlowError("Tedarikçi kataloğu henüz kurulmadı.", 503) from e
     if r is None or r["state"] == "closed":
         raise FlowError("iş bulunamadı", 404)
-    return r
+    return tidy(r)
+
+
+def tidy(f: dict) -> dict:
+    """Kaydedilmis kategori adlari dosyadaki bugunku bicime cevrilir (feed.path): eski secimler gecerli kalir."""
+    cfg = f["config"]
+    if cfg.get("categories"):
+        cfg["categories"] = {feed.path(k): v for k, v in cfg["categories"].items()}
+    if cfg.get("seen_cats"):
+        cfg["seen_cats"] = [feed.path(c) for c in cfg["seen_cats"]]
+    return f
 
 
 async def links_save(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, text: str) -> None:
@@ -181,7 +193,11 @@ def pack(items: list[Item]) -> bytes:
 
 
 def unpack(b: bytes | None) -> list[Item]:
-    return [Item(**r) for r in json.loads(zlib.decompress(bytes(b)))] if b else []
+    xs = [Item(**r) for r in json.loads(zlib.decompress(bytes(b)))] if b else []
+    names = {x.cat: feed.path(x.cat) for x in xs}
+    for x in xs:
+        x.cat = names[x.cat]
+    return xs
 
 
 async def items_of(conn: AsyncConnection, feed_id: UUID) -> list[Item]:
@@ -200,18 +216,57 @@ def product_types() -> list[catalog.Type]:
 
 
 def type_for(cat: str, types: list[catalog.Type]) -> str | None:
-    """Tedarikcinin kategori adina uyan tur: en alt duzeyden baslanir. Uyan yoksa en genel urun turu."""
-    keys = {t.key for t in types}
-    for part in reversed(re.split(r"\s*(?:>|/|\||»|,)\s*", cat)):
-        if hit := next((t.key for t in catalog.matches(part) if t.key in keys), None):
-            return hit
+    """Tedarikcinin kategori adina uyan tur: en alt duzeyden baslanir. Ad turle bitmeli: "Cep Telefonu Aksesuarları"
+    telefon degildir. Ust duzeyden yalniz altinda baska tur olan genis tur alinir (Elektronik > Kılıf elektroniktir,
+    Cep Telefonu > Kılıf telefon degildir). Uyan yoksa en genel urun turu."""
+    wide = {k for t in types for k in catalog.path(t.key)[1:]}
+    for i, part in enumerate(reversed(re.split(r"\s*(?:>|/|\||»|,)\s*", cat))):
+        hit = [t for t in types if (i == 0 or t.key in wide) and _ends(fold(part), fold(t.label))]
+        if hit:
+            return max(hit, key=lambda t: len(t.label)).key
     return types[0].key if types else None
 
 
+def _ends(text: str, label: str) -> bool:
+    """Metin bu adla mi bitiyor; cogul eki sayilmaz: "Erkek Gömlekleri" -> gömlek, "Kol Saatleri" -> kol saati."""
+    a, b = text.split(), label.split()
+    if not b or len(a) < len(b) or a[-len(b):-1] != b[:-1]:
+        return False
+    root = b[-1][:-1] if len(b) > 1 and b[-1][-1] in "iu" else b[-1]
+    return re.fullmatch(rf"{re.escape(root)}(?:l[ae]r)?i?u?", a[-1]) is not None
+
+
+@lru_cache(maxsize=1)
+def _bans() -> tuple[re.Pattern, dict[str, re.Pattern | None]]:
+    w = feed.words()["banned"]
+    one = lambda xs: re.compile(r"\b(" + "|".join(re.escape(x) for x in sorted(xs, key=len, reverse=True)) + ")")  # noqa: E731
+    return re.compile(one(w).pattern + r"(?=\b|s[iu]\b)"), {k: one(ok) if ok else None for k, ok in w.items()}
+
+
 def banned(name: str) -> bool:
-    """Internetten satisi yasak ya da izne bagli mal (13.19 e). Liste veridir."""
-    n, w = f" {fold(name)} ", feed.words()
-    return any(f" {b} " in n or f" {b}s" in n for b in w["banned"]) and not any(k in n for k in w["banned_ok"])
+    """Internetten satisi yasak ya da izne bagli mal (13.19 e). Liste veridir; her sozcugun kendi istisnasi vardir."""
+    n, (rx, ok) = fold(name), _bans()
+    return any(ok[m.group(1)] is None or not ok[m.group(1)].search(n) for m in rx.finditer(n))
+
+
+_PHONE = re.compile(r"(?<![\d-])(?:\+?90[\s-]?)?\(?0?5\d{2}\)?[\s-]?\d{3}[\s-]?\d{2}[\s-]?\d{2}(?![\d-])")
+_MAIL = re.compile(r"[\w.+-]+@[\w-]+\.[a-z]", re.I)
+
+
+def bad_name(name: str) -> bool:
+    """Tedarikcinin urun adi ilana yazilabilir mi. Kisinin yazdigi addan farki: olcu ve kod dizileri telefon sayilmaz,
+    "sağlık takipli saat" bir kisinin saglik bilgisi degildir."""
+    from app.agent.listing_face import NAME_MAX, NAME_MIN
+    from app.cards.schema import _check_text
+    from app.seo import LINKISH
+
+    if not NAME_MIN <= len(name) <= NAME_MAX or _MAIL.search(name) or _PHONE.search(name) or LINKISH.search(name.replace("@", " ")):
+        return True
+    try:
+        _check_text(name)
+    except ValueError:
+        return True
+    return False
 
 
 def rule_of(config: dict) -> rule.Rule:
@@ -220,21 +275,18 @@ def rule_of(config: dict) -> rule.Rule:
 
 def why_not(it: Item, config: dict, was: int | None = None) -> str | None:
     """Urun neden yayinda degil; None: yayinlanabilir (resmi ayrica denetlenir)."""
-    from app.agent.listing_face import check_name
-
     if not (config.get("categories") or {}).get(it.cat):
         return "category"
     if banned(it.name):
         return "banned"
-    try:
-        check_name(short_name(it.name))
-    except FlowError:
+    if bad_name(short_name(it.name)):
         return "name"
     return rule.state(it, rule_of(config), was, agreed=bool(config.get("agreed")))
 
 
 def short_name(name: str) -> str:
-    return feed.plain(name, 80)
+    """Ilandaki ad; tedarikcinin sona ekledigi ic kod yazilmaz: "Bardak-(5775)" -> "Bardak"."""
+    return feed.plain(re.sub(r"\s*-\s*\(\d{3,}\)\s*$", "", name), 80)
 
 
 # ---------------------------------------------------------------------------
@@ -242,8 +294,34 @@ def short_name(name: str) -> str:
 # ---------------------------------------------------------------------------
 def _sample(it: Item, r: rule.Rule) -> dict:
     p, c = rule.price(it.buy, r), rule.cost(it.buy, r)
-    return {"name": it.name[:80], "sku": it.sku, "buy": it.buy, "stock": it.stock, "price": p, "left": round(p - float(c), 2),
+    return {"name": short_name(it.name), "sku": it.sku, "buy": it.buy, "stock": it.stock, "price": p, "left": round(p - float(c), 2),
             "options": [o[0] for o in it.options][:12]}
+
+
+_known: dict[UUID, tuple[tuple, tuple]] = {}      # katalog -> (hangi okuma ve secim, sonucu); ekran sik yenilenir
+_one = asyncio.Lock()
+
+
+async def _facts(conn: AsyncConnection, f: dict) -> tuple[int, Counter, int, Counter, list[Item]]:
+    """Ekrandaki sayilar: urun, kategori basina urun, secilen urun, bekleyenler ve ornekler. On binlerce urunde agirdir:
+    dosya ya da secim degismedikce yeniden hesaplanmaz, ayni anda tek katalog acilir."""
+    cfg = {**f["config"], "agreed": True}
+    key = (f["read_at"], json.dumps([cfg.get("categories"), cfg.get("rule")], sort_keys=True))
+    if (hit := _known.get(f["id"])) and hit[0] == key:
+        return hit[1]
+
+    def work(blob: bytes) -> tuple:
+        items, known = unpack(blob), cfg.get("categories") or {}
+        on = [i for i in items if known.get(i.cat)]
+        return (len(items), Counter(i.cat for i in items), len(on), Counter(filter(None, (why_not(i, cfg) for i in on))),
+                sorted(on or items, key=lambda i: not i.images)[:SAMPLES])
+    async with _one:
+        cur = await conn.execute("SELECT snapshot FROM core.supply_feeds WHERE id = %s", (f["id"],))
+        out = await asyncio.to_thread(work, (await cur.fetchone())["snapshot"])
+    if len(_known) >= 200:
+        _known.pop(next(iter(_known)))
+    _known[f["id"]] = (key, out)
+    return out
 
 
 async def view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict:
@@ -255,27 +333,23 @@ async def view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict:
            "max": get_settings().supply_max_items}
     if f["state"] in ("empty", "reading"):
         return out
-    items = await items_of(conn, f["id"])
+    total, count, on, why, pick = await _facts(conn, f)
     types = product_types()
     r = rule_of(cfg)
     known = cfg.get("categories") or {}
-    count = Counter(i.cat for i in items)
-    cats = [{"name": c, "count": n, "type": known.get(c) or type_for(c, types), "on": bool(known.get(c))} for c, n in count.most_common(300)]
+    cats = [{"name": c, "count": n, "type": known.get(c) or type_for(c, types), "on": bool(known.get(c))} for c, n in count.most_common(MAX_CATS)]
     seller = await sellers.view(conn, owner_id)
     cur = await conn.execute("SELECT live FROM core.sellers WHERE owner_id = %s", (owner_id,))
     closed = await sellers.closed(conn, ((await cur.fetchone()) or {}).get("live"))
-    on = [i for i in items if known.get(i.cat)]
-    why = Counter(filter(None, (why_not(i, {**cfg, "agreed": True}) for i in on)))
-    pick = sorted(on or items, key=lambda i: not i.images)[:SAMPLES]
     kinds = await orders.delivery_kinds(conn)
     live = None
     if f["state"] in ("live", "paused"):
         cur = await conn.execute("""SELECT count(*) AS n FROM core.nodes WHERE kind = 'listing' AND source = 'supply' AND attributes #>> '{supply,feed}' = %s
                                      AND owner_id = %s AND status = 'active' AND (attributes ->> 'expires_at')::timestamptz > now()""", (str(f["id"]), owner_id))
         live = (await cur.fetchone())["n"]
-    return {**out, "count": len(items), "unread": st.get("bad", 0), "map": {k: v for k, v in (cfg.get("map") or {}).items() if k in feed.CHOICES},
+    return {**out, "count": total, "unread": st.get("bad", 0), "map": {k: v for k, v in (cfg.get("map") or {}).items() if k in feed.CHOICES},
             "fields": st.get("fields") or [], "categories": cats, "types": [{"id": t.key, "label": t.label} for t in types],
-            "rule": r.model_dump(), "ready": len(on) - sum(why.values()),
+            "rule": r.model_dump(), "ready": on - sum(why.values()),
             "waiting": [{"why": rule.WAIT[k], "count": n} for k, n in why.most_common()],
             "samples": [_sample(i, r) for i in pick], "delivery_kinds": [{"id": k, "label": v["label"]} for k, v in kinds.items()],
             "exempts": await sellers.exempts(conn), "delivery": cfg.get("delivery") or [], "ship_days": cfg.get("ship_days", 3), "exempt": cfg.get("exempt"),
