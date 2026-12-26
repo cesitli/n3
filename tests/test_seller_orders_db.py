@@ -273,6 +273,9 @@ async def test_cancel_and_late_payment_go_back_to_the_card(client):
     z = await _start(cl, lid)
     assert await _pay(cl, z["ref"], kurus=100) == "review" and _state(z["order_id"])[0] == "pending"
     assert any(r["ref"] == z["ref"] for r in await worker.audit())
+    # finans bakti: ortak test veritabaninda acik sorun birakma (sonraki denetim denemeleri temiz baslar)
+    _q("UPDATE core.deal_payments SET status = 'failed' WHERE merchant_oid = %s", z["ref"])
+    assert not any(r["ref"] == z["ref"] for r in await worker.audit())
 
 
 async def test_unpaid_order_expires(client):
