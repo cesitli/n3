@@ -223,3 +223,46 @@ async def test_ilana_ilk_kez_gelen_istegini_pencerede_onaylayip_gonderir(sayfa, 
         await d.locator("#notice-go").click()
     await expect(d).to_have_count(0)
     await ctx.close()
+
+
+@onayli("ilan-urun-duzen")
+async def test_urun_ilani_fiyat_ve_dugme_hep_elde(sayfa, site):
+    """Fiyat, secenek ve satici ilk kartta, bilgiler kendi kartinda. Telefonda fiyat ve dugme ekranin altinda durur, not kutusunu ortmez."""
+    x = await isler.yayin_adimi(sayfa, urun=True)
+    await sayfa.api.post(f"/v1/jobs/{x['id']}/photos", content=RESIM[0]["buffer"], headers={"content-type": "image/jpeg"})
+    lid = await isler.yayinla(sayfa, x["id"])
+    ctx = await sayfa.page.context.browser.new_context(locale="tr-TR", viewport=sayfa.page.viewport_size)
+    p = await ctx.new_page()
+    await p.goto(f"{site}/is/{lid}", wait_until="networkidle")
+    await expect(p.locator("#jobcard .pr-seller")).to_contain_text("Atakum")
+    await expect(p.locator(".pr-details li").first).to_be_visible()
+    fiyat, dugme = p.locator(".pr-money:visible"), p.locator("#jobcard button.primary:visible")
+    await expect(fiyat.last).to_be_in_viewport()
+    await expect(dugme).to_have_count(1)
+    if sayfa.size == "telefon":
+        await expect(dugme).to_be_in_viewport(ratio=1)
+    await dugme.click()
+    mesaj = p.locator("[data-block=message]")
+    await expect(mesaj.locator("input[type=tel]")).to_be_in_viewport(ratio=1)
+    if sayfa.size == "telefon":
+        await expect(p.locator(".pr-bar")).to_be_hidden()
+    assert await p.evaluate("() => document.documentElement.scrollWidth <= innerWidth + 1"), "Sayfa yana tasiyor"
+    # turun giris sayfasina giden yol calisir
+    r = await sayfa.api.get(await p.locator(".pr-crumbs a").last.get_attribute("href"))
+    assert r.status_code == 200
+    await ctx.close()
+
+
+@onayli("ilan-fiyat-sor")
+async def test_fiyati_yazilmamis_urunde_fiyat_sorulur(sayfa):
+    x = await isler.yayin_adimi(sayfa, urun=True, tutar=None)
+    lid = await isler.yayinla(sayfa, x["id"])
+    sayfa.api.cookies.clear()
+    await sayfa.guest()
+    p = await sayfa.open(f"/is/{lid}")
+    secenek = p.locator(".pr-opts button").first
+    ad = await secenek.inner_text()
+    await secenek.click()
+    await p.locator("#jobcard").get_by_role("button", name="Fiyat sor").locator("visible=true").click()
+    not_ = p.locator("[data-block=message]").get_by_label("Not", exact=True)
+    await expect(not_).to_have_value(re.compile(rf"fiyat.*{re.escape(ad)}", re.I))

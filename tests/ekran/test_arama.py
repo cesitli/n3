@@ -82,3 +82,30 @@ async def test_olcut_cikar_daralt_incele_ise_cevir(sayfa, temiz):
     await expect(p.locator(".flow-box")).to_have_count(0)
     await p.get_by_role("button", name=re.compile("iş başlat")).click()
     await expect(p.locator(".flow-box")).to_be_visible()
+
+
+@onayli("ana-arama-resim")
+async def test_resimli_kayit_listede_buyuk_resmiyle(sayfa, temiz):
+    from tests.ekran.test_ilan import RESIM
+
+    await sayfa.guest()
+    x = await isler.yayin_adimi(sayfa, urun=True)
+    r = await sayfa.api.post(f"/v1/jobs/{x['id']}/photos", content=RESIM[0]["buffer"], headers={"content-type": "image/jpeg"})
+    assert r.status_code == 200, r.text
+    lid = await isler.yayinla(sayfa, x["id"])
+    sayfa.api.cookies.clear()
+    ara = await _kur(sayfa)
+    with psycopg.connect(isler.ADMIN, autocommit=True) as c:      # ayni resim aranan kayitlara
+        c.execute("""UPDATE core.nodes SET attributes = attributes || jsonb_build_object('photos',
+                       (SELECT attributes -> 'photos' FROM core.nodes WHERE id = %s)) WHERE kind = 'listing' AND name LIKE %s""", (lid, f"%{SOZ}%"))
+    await sayfa.guest()
+    p = await sayfa.open("/")
+    await p.fill("#ask-input", ara.cumle(500_000, SOZ))
+    await p.click("#ask-go")
+    satir = p.locator(".fd-item").first
+    await expect(satir.locator("img")).to_be_visible()
+    k = await satir.locator("img").bounding_box()
+    assert k["width"] >= 80 and k["height"] >= 80
+    assert await satir.locator("img").evaluate("(i) => i.decode().then(() => i.naturalWidth > 0)")
+    await expect(satir.locator(".fd-price")).to_be_visible()
+    await _sigar(p)
