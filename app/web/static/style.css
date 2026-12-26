@@ -339,6 +339,7 @@ input[type=range] { width: 100%; accent-color: var(--brand); }
 .notice h2 { margin: 0; font-size: 18px; }
 .notice p { margin: 0; color: var(--muted); font-size: 15px; }
 .check { display: flex; gap: 8px; align-items: center; }
+.check > input[type=checkbox] { flex: none; }
 
 .bk-seo { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
 .bk-seo .btn { align-self: flex-start; }
@@ -550,7 +551,8 @@ input[type=range] { width: 100%; accent-color: var(--brand); }
 
 /* Telefon doğrulama penceresi */
 .pv-wrap { position: fixed; inset: 0; background: rgba(17, 19, 24, .45); display: flex; align-items: center; justify-content: center; z-index: 50; padding: 16px; }
-.pv-box { width: 100%; max-width: 420px; display: flex; flex-direction: column; gap: 10px; }
+.pv-box { width: 100%; max-width: 420px; max-height: 100%; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 10px; }
+.pv-box > * { flex-shrink: 0; }
 .pv-box h3 { margin: 0; }
 .pv-box p { margin: 0; }
 .pv-box input { font-size: 18px; letter-spacing: .04em; }
@@ -677,6 +679,18 @@ body:has(.notice-wrap) .rz-bar { z-index: 40; }   /* çerez tercihi pencerenin d
 .ord-row.off { opacity: .5; }
 .ord-name { display: flex; flex-direction: column; min-width: 0; }
 .ord-seen { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin: 6px 0; }
+.ord-pay { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin: 6px 0; padding: 14px 16px; border-radius: 12px; background: var(--chip); }
+.ord-pay p { margin: 0; }
+.ord-iban { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; user-select: all; }
+.ord-seller .summary { margin: 6px 0; }
+.ord-seller .v { overflow-wrap: anywhere; }
+.ord-step { display: flex; flex-wrap: wrap; gap: 8px; }
+.ord-step input { flex: 1 1 160px; min-width: 0; }
+.ord-sum { font-size: 18px; }
+.ord-fee { display: flex; align-items: center; gap: 6px; }
+.ord-fee input { width: 110px; min-width: 0; }
+.vis-sale { display: flex; flex-direction: column; gap: 14px; }
+.card.bk-book[hidden] { display: none; }
 .ord-seen p, .ord-addr p { margin: 0; overflow-wrap: anywhere; }
 .dlv-row input[hidden] { display: none; }
 .dlv-row label.check { flex: 0 0 150px; display: flex; align-items: center; gap: 8px; justify-content: flex-start; }

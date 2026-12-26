@@ -294,8 +294,13 @@ async def _orders(conn: AsyncConnection, owner_id: UUID) -> dict:
     from app.agent.orders import business_orders, my_orders
 
     biz = await business_orders(conn, owner_id, None)
-    return {"orders": await my_orders(conn, owner_id),
-            "order_requests": sum(1 for o in biz if o["status"] == "pending")}
+    jobs: dict[str, dict] = {}        # urun ilaninin siparisi: yeri isletme sayfasi degil, ilanin kendi isi (7.21)
+    for o in biz:
+        if "job_id" in o and (o["status"] == "pending" or o.get("can_reject") or (o.get("can_refund") and "return" not in o)):
+            j = jobs.setdefault(o["job_id"], {"intent_id": o["job_id"], "item": o["items"][0]["name"], "new": 0, "back": 0})
+            j["new" if o["status"] == "pending" else "back"] += 1
+    return {"orders": await my_orders(conn, owner_id), "order_jobs": list(jobs.values())[:6],
+            "order_requests": sum(1 for o in biz if o["status"] == "pending" and "job_id" not in o)}
 
 
 async def _bookings(conn: AsyncConnection, owner_id: UUID) -> dict:

@@ -90,7 +90,8 @@ class Product(_B):
     amount: bool = False             # price bir tutar mi (buyuk yazilir)
     options: Annotated[list[Choice], Field(max_length=6)] = []
     pick: bool = True                # kaydin sahibi secim yapmaz
-    button: Short | None = None      # "İlgileniyor musun?" kutusunu acar
+    button: Short | None = None      # "İlgileniyor musun?" kutusunu ya da siparis formunu acar
+    opens: Literal["message", "order"] = "message"
     meta: Short | None = None
     crumbs: Annotated[list[Crumb], Field(max_length=4)] = []      # urunun turunun giris sayfalari, genisten dara
     seller: Seller | None = None

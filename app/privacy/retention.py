@@ -55,9 +55,9 @@ async def run(limit: int = 500) -> dict:
                 log.warning("saklama: %s %s: %s", r["reason"], r["intent_id"], e)
     try:
         async with anon_tx() as conn:
-            cur = await conn.execute("SELECT core.order_address_purge(%s, %s) AS n", (s.order_address_days, s.order_address_open_days))
+            cur = await conn.execute("SELECT core.order_address_purge(%s) AS n", (s.order_address_keep_days,))
             stats["addresses"] = int((await cur.fetchone())["n"])
-    except errors.UndefinedFunction:   # 113 kurulmamis
+    except errors.UndefinedFunction:   # 114 kurulmamis
         stats["addresses"] = 0
     async with anon_tx() as conn:
         cur = await conn.execute("SELECT core.learning_flush(%s) AS n", (s.learning_batch_min,))

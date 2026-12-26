@@ -110,7 +110,8 @@ bütün sınıflamaları, aşağıda) ve ürün sınıfı (`product_class`; GS1 
 - `db/migrations/109_action_results.sql`: her işlem kendi sonucuyla biter ("Satıldı", "Kiralandı", "Randevu onaylandı"). Ad işlemin kaydındadır (`db/seed/actions.json`, `result`); platformda gerçekleşen her başarılı kapanışta kayda yazılır, ana ekranda, işin denkleminde ve "Bu iş ne oldu?" kartında görünür. 108'den önce modelin kurduğu belge işlemlerine ad ekler, "Sayfa kurmak" ile aynı iş olan "İşletme sayfası kurmak" kaydını kapatır (silmez). 031'i yeniden çalıştırır. 108'den sonra, depo kökünden çalıştırılır; tekrar çalıştırılabilir. Çalıştırılmazsa eski sonuç adları görünür. Test: `tests/test_seo.py`, `tests/test_outcomes_db.py`, `tests/test_actionbuild.py`.
 - `db/migrations/110_place_pages.sql`: site haritasına giren ilçe sayfalarının hazır özeti (`core.place_pages`). Harita sunucu yeniden başlayınca bütün rehberi tür tür taramaz, hemen açılır; özet rehber yüklenince yenilenir (101'i yeniden yükler). Çalıştırılmazsa rehber bir kez okunur: harita ilk açılışta yavaştır, sonuç aynıdır.
 - `db/migrations/111_dictionary_types.sql`: resmî meslek kolları ve ürün sınıfları iş türü olur (`db/seed/dictionary_types.json`, `python -m app.seeds.dictypes` üretir). Sayfaları açılır, yalnız içerik gelince Google'a ve site haritasına girer; ana ekran listelerinde görünmez. Çalıştırılmazsa bu türler yoktur, gerisi aynı çalışır.
-- `db/migrations/113_order_address.sql`: siparişte teslimat adresi (Anayasa 8.7, v1.41; `app/agent/orders.py`, `app/privacy/seal.py`). Hangi teslim şeklinin adres istediği veridedir (sahipsiz `delivery_kind` düğümü, `address`). Adres uygulamada şifrelenir (`N3_SEAL_KEY`, yazılmamışsa `N3_HMAC_KEY`'den türetilir), işletme onayladıktan sonra görür ve her görüntüleme kayda geçer. Ret ve iptalde hemen, teslimden 30 gün sonra gece görevinde silinir. Çalıştırılmazsa sipariş eskisi gibi adressiz alınır. Test: `tests/test_order_address_db.py`.
+- `db/migrations/113_order_address.sql`: siparişte teslimat adresi (Anayasa 8.7, v1.41; `app/agent/orders.py`, `app/privacy/seal.py`). Hangi teslim şeklinin adres istediği veridedir (sahipsiz `delivery_kind` düğümü, `address`). Adres uygulamada şifrelenir (`N3_SEAL_KEY`, yazılmamışsa `N3_HMAC_KEY`'den türetilir), işletme onayladıktan sonra görür ve her görüntüleme kayda geçer. Onaylanmadan biten istekte hemen silinir; onaylanan siparişte 114 ile işlem kaydı kadar (10 yıl) saklanır. Çalıştırılmazsa sipariş eskisi gibi adressiz alınır. Test: `tests/test_order_address_db.py`.
+- `db/migrations/114_seller_orders.sql`: ürün ilanından sipariş (Anayasa 7.21, v1.42; `app/agent/sellers.py`, `app/agent/orders.py`). Doğrulanmış satıcı bilgisi (`core.sellers`), siparişin koşulları, satıcının hesabı, kargo takip numarası, cayma ve iade; iade edilemeyen mal türleri veridir (sahipsiz `return_exempt` düğümü). Onaylanan siparişin adresini 10 yıl saklar. 113'ten sonra çalıştırılır; tekrar çalıştırılabilir. Çalıştırılmazsa ürün ilanı sipariş almaz, işletme sayfası siparişi eskisi gibi çalışır. Test: `tests/test_seller_orders_db.py`, `tests/ekran/test_ilan_siparis.py`.
 - `db/seed/place_offers.json`: rehberdeki işletmenin penceresinde gösterilen "bu türde sık sunulanlar" (Anayasa 13.18 g; `app/places/ask.py`). Veritabanına yüklenmez, göç istemez; yeni tür ya da kategori satır eklenerek gelir, uygulama yeniden başlayınca geçerli olur.
 - `db/roles/create_api_login.sql`: uygulamanın bağlanacağı `n3_api` giriş rolü
 - `db/roles/create_places_login.sql`: rehber yükleyicinin `n3_guide` giriş rolü (yalnız bekleme tabloları ve geçiş fonksiyonu)
@@ -179,6 +180,11 @@ Durum: şema PG18.7 + pgvector üzerinde 8/8 duman testi geçti. Dilim 1 API isk
 | `POST /v1/me/memories/{id}` | Hafıza önerisine karar: `{"accept": true}` hatırla, `false` bir daha önerme |
 | `GET /v1/me/tools` | Sol kenardaki Araçlar: rolün sayfası ("Sayfam") ve verisi olan işletme araçları (müşteri defteri, stok, defter …), adres, tek satır durum ve bekleyen sayısıyla (`badge`). Panelle aynı kural; bozuk bir araç özeti listeyi düşürmez |
 | `GET /is/{id}` | İş sayfası (yol tabanlı adres). Yayındaki bir kayıtsa başlık ve özet Open Graph etiketi olarak sunucuda yazılır (WhatsApp önizlemesi). Eski `#is-<id>` adresleri kendiliğinden çevrilir. |
+| `GET`/`POST /v1/me/seller` | Satıcı bilgim: unvan, vergi, telefon, adres, IBAN; doğrulama durumu |
+| `POST /v1/jobs/{id}/order` | Ürün ilanından siparişi aç, ayarla, kapat: adet, teslim şekli ve ücreti, kargoya verme süresi |
+| `POST /v1/orders/{id}` | Sipariş adımları: onay, ret, ödeme, kargo, teslim, iptal, iade |
+| `GET /v1/listings/{id}/seller` | Sipariş adımında gösterilen satıcı bilgisi (oturumsuz, saklanmaz; IBAN yok) |
+| `POST /v1/admin/sellers/{id}` | Güven yöneticisi: satıcı bilgisini doğrula, reddet, geri al |
 | `GET /v1/listings/{id}` | Yayındaki kaydın herkese açık yüzü (oturum gerekmez; kimlik ve iletişim yok) |
 
 ## Sunucuda çalıştırma
@@ -393,8 +399,20 @@ sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/113_order_address.sql &
 ```
 - Anahtar: `.env` içine `N3_SEAL_KEY` (en az 32 karakter) yazmanız önerilir: `python -c "import secrets; print(secrets.token_hex(32))"`.
   Yazılmamışsa `N3_HMAC_KEY`'den türetilir. Anahtar sonradan değiştirilirse eski adresler okunamaz; yedeğini saklayın.
-- Süreler: teslimden sonra `N3_ORDER_ADDRESS_DAYS=30`, onaylanıp teslim edilmeyende `N3_ORDER_ADDRESS_OPEN_DAYS=180` gün.
+- Süre (114): onaylanan siparişin adresi `N3_ORDER_ADDRESS_KEEP_DAYS=3653` gün (10 yıl). Onaylanmadan biten istekte hemen silinir.
   Silmeyi gece görevi yapar (`python -m app.privacy.retention`, aşağıda); görev kurulu değilse adresler silinmez.
+
+#### Ürün ilanından sipariş (114)
+
+Satıcı, yayındaki ürün ilanının iş sayfasında "Siparişi aç" ile adet, teslim şekli ve kargoya verme süresini yazar; "Satıcı
+bilgim" ile unvan, vergi numarası, telefon, adres ve IBAN girer. Güven yöneticisi `/yonetim` ekranında doğrulayana kadar
+ilan sipariş almaz; bilgi değişirse eskisi geçerli kalır, yenisi onay bekler. Alıcı siparişten önce satıcıyı, kargo dahil
+toplamı ve iade koşulunu görür; IBAN yalnız onaylanan siparişte alıcıya çıkar. Sonra: ödeme geldi, kargoya verdim (firma ve
+takip no), teslim edildi. İade 14 gün, kargosu satıcıdan; satıcı gerekçesini yazarak reddedebilir. Platform ödeme almaz.
+```bash
+sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/114_seller_orders.sql && sudo systemctl restart n3
+```
+Satıcı bilgisi yılda en az bir kez yeniden doğrulanmalıdır (yönetmelik); bunun hatırlatması henüz yoktur, elle yapılır.
 
 #### Doğrulanmış yorumlar (013)
 

@@ -1,5 +1,5 @@
 """Sipariste teslimat adresi (Anayasa 8.7; 113) uctan uca: yalniz gereken teslim seklinde sorulur, sifreli durur,
-isletme onaydan sonra gorur, her acisi kayda gecer, suresi dolunca silinir."""
+isletme onaydan sonra gorur, her acisi kayda gecer, is bitince isletmeye kapanir; kayit kanuni sure (10 yil) durur."""
 import json
 
 import psycopg
@@ -56,7 +56,7 @@ async def test_address_is_asked_sealed_and_shown_after_accept(client):  # noqa: 
     cust = await _new_guest(cl)
     face = (await cl.get(f"/v1/listings/{lid}")).json()["listing"]
     dl = {d["kind"]: d for d in face["order"]["delivery"]}
-    assert dl["cargo"]["needs_address"] is True and "needs_address" not in dl["pickup"] and face["order"]["address_days"] == 30
+    assert dl["cargo"]["needs_address"] is True and "needs_address" not in dl["pickup"]
 
     # kargo adressiz, eksik ya da baglantili adresle olmaz; siparis de yazilmaz
     for bad in (None, {**ADRES, "line": "ev"}, {**ADRES, "line": SATIR + " https://ornek.com"}):
@@ -102,18 +102,23 @@ async def test_address_is_asked_sealed_and_shown_after_accept(client):  # noqa: 
         async with owner_tx(customer) as conn:
             await conn.execute("SELECT value_enc FROM core.order_addresses")
 
-    # teslimden sonra: sure dolmadan durur, dolunca gece gorevi siler
+    # iki taraf da eski siparisin adresini gormeye devam eder; kayit 10 yil durur, sonra gece gorevi siler
     await _as(cl, biz)
     assert (await cl.post(f"/v1/orders/{oid}", json={"action": "fulfill"})).status_code == 200
     from app.privacy import retention
     await retention.run()
     assert _left(oid) == 1
-    _q("UPDATE core.shop_orders SET decided_at = now() - interval '31 days' WHERE id = %s", oid)
+    _q("UPDATE core.shop_orders SET decided_at = now() - interval '400 days' WHERE id = %s", oid)
+    await retention.run()
+    assert _left(oid) == 1 and (await cl.post(f"/v1/orders/{oid}/address")).json()["address"] == ADRES
+    await _as(cl, cust)
+    _q("UPDATE core.shop_orders SET created_at = now() - interval '3600 days' WHERE id = %s", oid)
+    await retention.run()
+    assert (await cl.post(f"/v1/orders/{oid}/address")).json()["address"] == ADRES
+    _q("UPDATE core.shop_orders SET created_at = now() - interval '3660 days' WHERE id = %s", oid)
     assert (await retention.run())["addresses"] >= 1
-    assert _left(oid) == 0
     r = await cl.post(f"/v1/orders/{oid}/address")
-    assert r.status_code == 410 and "silindi" in r.json()["detail"]
-    assert cust
+    assert _left(oid) == 0 and r.status_code == 410 and "silindi" in r.json()["detail"]
 
 
 async def test_pickup_needs_no_address_and_refused_order_forgets_it(client):  # noqa: F811
@@ -132,6 +137,13 @@ async def test_pickup_needs_no_address_and_refused_order_forgets_it(client):  # 
     assert _left(cancelled) == 1
     assert (await cl.post(f"/v1/orders/{cancelled}", json={"action": "cancel"})).status_code == 200
     assert _left(cancelled) == 0
+    # onaylandiktan sonra iptal: islem kaydi olustu, adres durur
+    kept = (await _order(cl, lid, address=ADRES)).json()["order_id"]
+    await _as(cl, biz)
+    assert (await cl.post(f"/v1/orders/{kept}", json={"action": "accept"})).status_code == 200
+    assert (await cl.post(f"/v1/orders/{kept}", json={"action": "cancel"})).status_code == 200
+    assert _left(kept) == 1 and (await cl.post(f"/v1/orders/{kept}/address")).status_code == 200
+    await _as(cl, cust)
     # cevapsiz kalan istek: suresi dolunca gider
     silent = (await _order(cl, lid, address=ADRES)).json()["order_id"]
     _q("UPDATE core.shop_orders SET hold_until = now() - interval '1 minute' WHERE id = %s", silent)

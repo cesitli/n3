@@ -38,8 +38,7 @@ class Settings(BaseSettings):
     loose_chat_retention_days: int = 30      # ise baglanmamis sohbet
     closed_job_retention_days: int = 1095    # kapanmis isin sohbeti (is kaydi kalir, 089)
     guest_grace_days: int = 7                # misafir oturumu bittikten sonra
-    order_address_days: int = Field(default=30, ge=1)        # teslimat adresi teslimden bu kadar gun sonra silinir (8.7)
-    order_address_open_days: int = Field(default=180, ge=1)  # onaylanip teslim edilmeyen sipariste en cok bu kadar durur
+    order_address_keep_days: int = Field(default=3653, ge=1)   # teslimat adresi siparis kaydiyla saklanir (6563 md. 11: 10 yil), sonra silinir (8.7)
     learning_batch_min: int = 20             # veri setine en az bu kadar ornek birlikte, karisik sirayla gecer
 
     # LLM (Anayasa 16.7: saglayici degisimi yapilandirmadir)

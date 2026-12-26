@@ -1578,7 +1578,8 @@
         row("Adresler", v.addresses ? `${v.addresses} kayıtlı` : null), row("Fatura", BILLING_TR[v.billing])]),
       el("p", { class: "muted small", text: "Yalnız sen görürsün. Adresin ve fatura bilgin yalnız ilgili işlemde, onayınla karşı tarafa gider." }),
       el("div", { class: "actions" }, [el("button", { type: "button", class: "btn" + (v.name ? "" : " primary"), text: "Düzenle",
-        onclick: async () => { if (await editProfile()) loadPanel(); } })]),
+        onclick: async () => { if (await editProfile()) loadPanel(); } }),
+        el("button", { type: "button", class: "btn", text: "Satıcı bilgim", onclick: () => sellerEdit() })]),
     ].filter(Boolean));
   }
   BLOCKS_EXTRA.profile = profileBox;
@@ -3471,6 +3472,22 @@
            el("button", { type: "button", class: "btn", text: "Reddet", onclick: run(row, `/v1/admin/badges/${b.id}`, body("reject")) })]));
       return row;
     }) : [el("p", { class: "muted small", text: "Bekleyen doğrulama yok." })]));
+    if (v.sellers) parts.push(section("Satıcı bilgileri", v.sellers.length ? v.sellers.map((x) => {
+      const wait = x.status === "pending";
+      const why = reason(wait ? "Gerekçe (satıcıya gösterilir)" : "Geri alma gerekçesi (satıcıya gösterilir)");
+      const row = el("div", { class: "card group" + (wait ? " hot" : "") }, [
+        el("span", { class: "rhead" }, [el("b", { text: x.title }), el("span", { class: "tag" + (wait ? "" : " shared"), text: wait ? "onay bekliyor" : "doğrulandı" })]),
+        BLOCKS.facts(x),
+        x.changed ? el("span", { class: "small", text: "Değişiklik: onaylanana kadar eski bilgisiyle satışa devam ediyor." }) : null,
+        x.same_tax ? el("span", { class: "small", text: `Aynı vergi numarası ${x.same_tax} başka hesapta da var.` }) : null,
+        wait ? el("span", { class: "muted small", text: "Unvanı ve vergi numarasını Gelir İdaresi'nin vergi kimlik sorgusuyla, hesap adını unvanla karşılaştır; numarayı ara." }) : null, why].filter(Boolean));
+      const body = (action) => () => ({ action, reason: why.value.trim() });
+      row.append(el("div", { class: "actions" }, wait
+        ? [el("button", { type: "button", class: "btn primary", text: "Onayla", onclick: run(row, `/v1/admin/sellers/${x.id}`, body("accept")) }),
+           el("button", { type: "button", class: "btn", text: "Reddet", onclick: run(row, `/v1/admin/sellers/${x.id}`, body("reject")) })]
+        : [el("button", { type: "button", class: "chip esc", text: "Onayı geri al", onclick: run(row, `/v1/admin/sellers/${x.id}`, body("revoke")) })]));
+      return row;
+    }) : [el("p", { class: "muted small", text: "Bekleyen satıcı yok." })]));
     if (v.claims) parts.push(section("İşletme başvuruları", v.claims.length ? v.claims.map((c) => {
       const live = c.status === "active";
       const why = reason(live ? "Geri alma gerekçesi" : "Gerekçe (örn: numara arandı, kod doğru)");
@@ -4474,10 +4491,10 @@
     b.subtitle ? el("span", { class: "jc-status", text: b.subtitle }) : null,
     b.meta ? el("span", { class: "muted small", text: b.meta }) : null].filter(Boolean));
   /* Telefonda altta duran fiyat ve düğme: not kutusu ekrana gelince çekilir, formun üstünü örtmez */
-  function barAway(bar) {
+  function barAway(bar, to) {
     if (!("IntersectionObserver" in window)) return;
     requestAnimationFrame(() => {
-      const m = document.querySelector('[data-block="message"]');
+      const m = document.querySelector(`[data-block="${to || "message"}"]`);
       if (m) new IntersectionObserver((r) => { bar.hidden = r[r.length - 1].isIntersecting; }).observe(m);
     });
   }
@@ -4491,16 +4508,22 @@
     product: (b) => {
       // Seçilenler nota yazılır; tutarı olmayan üründe not fiyat sorusuyla başlar
       const asks = b.amount || !b.button ? "" : "Fiyatı nedir?";
-      const choose = (note) => { const m = document.querySelector('[data-block="message"]'); if (m && m.choose) m.choose([asks, note].filter(Boolean).join(" ")); };
+      const choose = (note, picked) => {
+        const m = document.querySelector('[data-block="message"]'), o = document.querySelector('[data-block="order"]');
+        if (m && m.choose) m.choose([asks, note].filter(Boolean).join(" "));
+        if (o && o.choose && picked) o.choose(picked);
+      };
       const price = () => el("b", { class: b.amount ? "pr-money" : "pr-none", text: b.price || "Fiyat yazılmamış" });
       const go = () => el("button", { type: "button", class: "btn primary", text: b.button, onclick: () => {
+        const o = b.opens === "order" ? document.querySelector('[data-block="order"]') : null;
+        if (o) { o.hidden = false; return o.scrollIntoView({ behavior: "smooth", block: "start" }); }
         const m = document.querySelector('[data-block="message"]');
         if (!m) return;
         if (!m.querySelector(".iform")) { if (asks && !m.chosen()) choose(""); m.querySelector("button").click(); }
         m.scrollIntoView({ behavior: "smooth", block: "center" });
       } });
       const bar = b.button ? el("div", { class: "pr-bar" }, [price(), go()]) : null;
-      if (bar) barAway(bar);
+      if (bar) barAway(bar, b.opens);
       return el("div", { class: "pr-head pr-live" }, [
         (b.crumbs || []).length ? el("nav", { class: "pr-crumbs", "aria-label": "Konum" }, b.crumbs.map((c) => el("a", { href: c.href, text: c.label }))) : null,
         el("span", { class: "tag", text: b.tag }), el("h1", { text: b.text }), price(),
@@ -5311,7 +5334,7 @@
         if (on) chosen.set(o.label, t); else chosen.delete(o.label);
         for (const b of vals) b.setAttribute("aria-pressed", String(on && b === e.currentTarget));
         for (const b of vals) b.classList.toggle("on", on && b === e.currentTarget);
-        onPick([...chosen].map(([k, x]) => `${k}: ${x}`).join(", "));
+        onPick([...chosen].map(([k, x]) => `${k}: ${x}`).join(", "), chosen);
       } }) : el("span", { class: "pr-val", text: t })));
       return el("div", { class: "pr-opt", role: "group", "aria-label": o.label }, [el("span", { class: "pr-k", text: o.label }), el("div", { class: "pr-vals" }, vals)]);
     }));
@@ -5383,6 +5406,10 @@
   }
 
   function visibilityBox(v, d) {
+    const box = visibilityCard(v, d);
+    return v.order ? el("div", { class: "vis-sale" }, [box, saleBox(v.order, d)]) : box;
+  }
+  function visibilityCard(v, d) {
     const supply = (v.preview || {}).side === "supply";
     // Yayındaysa "yayınla" çağrısı gösterilmez; başlık durumu söyler.
     if (v.closed) return el("div", { class: "card group" }, [el("h3", { text: v.closed.title }), el("p", { class: "small", text: v.closed.text }),
@@ -6598,11 +6625,34 @@
   }
 
   const ORDER_TR = { pending: "Onay bekliyor", accepted: "Onaylandı", declined: "Reddedildi", cancelled: "İptal edildi",
-    fulfilled: "Teslim edildi", expired: "Süresi doldu" };
+    fulfilled: "Teslim edildi", returned: "İade edildi", expired: "Süresi doldu" };
+  const orderState = (o) => (o.return && o.status !== "returned" && o.status !== "cancelled" ? (o.return.rejected ? "İade reddedildi" : "İade bekleniyor")
+    : o.shipment && o.status === "accepted" ? "Kargoda" : ORDER_TR[o.status] || o.status);
+  const shipText = (o) => (o.shipment ? el("span", { class: "small", text: `Kargo: ${o.shipment.carrier} · takip no ${o.shipment.no}` }) : null);
+  const RETURN_TR = { withdraw: "Alıcı siparişten caydı", fault: "Alıcı ürünün kusurlu ya da yanlış olduğunu bildirdi" };
   /* "2 kg Bal", "3 × 100 gr Kuruyemiş", birimi yoksa "2 × Kek" */
   const qtyText = (q, unit) => (unit ? (/^\d/.test(unit) ? `${q} × ${unit}` : `${q} ${unit}`) : `${q} ×`);
   const itemsText = (items) => items.map((i) => `${qtyText(i.qty, i.unit)} ${i.name}`).join(", ");
-  const orderSum = (o) => itemsText(o.items) + " · " + o.delivery.label + (o.delivery.city ? ` (${[o.delivery.district, o.delivery.city].filter(Boolean).join(" / ")})` : "") + (o.total_try != null ? ` · ${TL.format(o.total_try)} TL` : "");
+  const orderSum = (o) => itemsText(o.items) + " · " + o.delivery.label + (o.delivery.city ? ` (${[o.delivery.district, o.delivery.city].filter(Boolean).join(" / ")})` : "") + (o.total_try != null ? ` · ${TL.format(o.total_try)} TL` : "") + (o.choice ? ` · ${o.choice}` : "");
+
+  /* Siparişte bilgi isteyen adım (kargo takip numarası, iade reddi gerekçesi): düğmeye dokununca küçük form açılır. */
+  function stepForm(o, label, action, fields, old, done, main) {
+    const box = el("div", { class: "ord-step" });
+    const open = el("button", { type: "button", class: main ? "btn primary" : "btn", text: label, onclick: () => {
+      const ins = fields.map(([k, t, n]) => [k, el("input", { type: "text", maxlength: n, placeholder: t, "aria-label": t, value: old[k] || "" })]);
+      const go = el("button", { type: "button", class: "btn primary", text: "Kaydet", onclick: async () => {
+        const empty = ins.find(([, i]) => !i.value.trim());
+        if (empty) return empty[1].focus();
+        go.disabled = true;
+        try { await api("POST", `/v1/orders/${encodeURIComponent(o.id)}`, { action, ...Object.fromEntries(ins.map(([k, i]) => [k, i.value.trim()])) }); done(); }
+        catch (e) { go.disabled = false; box.append(say(e.message, "err")); }
+      } });
+      box.replaceChildren(...ins.map(([, i]) => i), go);
+      ins[0][1].focus();
+    } });
+    box.append(open);
+    return box;
+  }
 
   /* İşletme: gelen sipariş istekleri (onayla → stoktan düşer, reddet, teslim edildi, iptal) */
   function orderRequests(list, opt = {}) {
@@ -6611,8 +6661,13 @@
     for (const o of list) {
       const row = el("div", { class: "sugg bk-req" }, [
         el("span", { class: "rhead" }, [el("b", { text: when(o.created_at) }),
-          el("span", { class: "tag" + (o.status === "accepted" || o.status === "fulfilled" ? " shared" : o.status === "pending" ? " unverified" : ""), text: ORDER_TR[o.status] || o.status })]),
+          el("span", { class: "tag" + (o.status === "accepted" || o.status === "fulfilled" ? " shared" : o.status === "pending" ? " unverified" : ""), text: orderState(o) })]),
         el("span", { text: orderSum(o) }),
+        o.return ? el("p", { class: "small", text: `${RETURN_TR[o.return.kind]} (${when(o.return.at)}).` + (o.return.note ? ` “${o.return.note}”` : "")
+          + (o.return.rejected ? ` Reddettin: “${o.return.why}”` : o.can_refund ? " Ürün sana ulaşınca 3 iş günü içinde sonuçlandır: parayı geri gönderip işaretle ya da gerekçesini yazıp reddet." : "") }) : null,
+        shipText(o),
+        o.paid != null && o.status !== "returned" ? el("span", { class: "small", text: o.paid ? (o.status === "cancelled" ? (o.refunded ? "Parayı geri gönderdin." : "Ödemesi gelmişti; parayı geri göndermen gerekiyor.") : "Ödemesi geldi.")
+          : o.status === "cancelled" ? "Ödeme işaretlenmemişti." : "Ödemesi bekleniyor." }) : null,
         o.contact ? el("span", { class: "muted small", text: [o.contact.name, o.contact.note ? "“" + o.contact.note + "”" : ""].filter(Boolean).join(" · ") }) : null,
       ]);
       const acts = el("div", { class: "actions" });
@@ -6623,7 +6678,11 @@
       } });
       if (opt.readOnly) { /* üye: yalnız görüntüleme */ }
       else if (o.status === "pending") acts.append(act("Onayla", "accept", "primary"), act("Reddet", "decline"));
-      else if (o.status === "accepted") acts.append(act("Teslim edildi", "fulfill", "primary"), act("İptal et", "cancel"));
+      else if (o.status === "accepted") acts.append(act("Teslim edildi", "fulfill", o.paid === false || o.return || (o.can_ship && !o.shipment) ? null : "primary"), act("İptal et", "cancel"));
+      if (!opt.readOnly && o.can_mark_paid && !o.return) acts.prepend(act(o.paid ? "Ödeme gelmedi" : "Ödeme geldi", o.paid ? "unpaid" : "paid", o.paid ? null : "primary"));
+      if (!opt.readOnly && o.can_refund) acts.prepend(act(o.status === "cancelled" || o.paid === false ? (o.paid ? "Parayı geri gönderdim" : "İade tamamlandı") : "Ürün geldi, parayı geri gönderdim", "refunded", o.return && o.return.rejected ? null : "primary"));
+      if (!opt.readOnly && o.can_ship && !o.return) acts.append(stepForm(o, o.shipment ? "Kargo bilgisini düzelt" : "Kargoya verdim", "shipped", [["carrier", "Kargo firması", 40], ["tracking", "Takip numarası", 40]], o.shipment ? { carrier: o.shipment.carrier, tracking: o.shipment.no } : {}, afterAct, o.paid && !o.shipment));
+      if (!opt.readOnly && o.can_reject) acts.append(stepForm(o, "İadeyi reddet", "return_reject", [["note", "Neden kabul etmiyorsun? Alıcı bunu görür", 280]], {}, afterAct));
       const phone = o.contact && o.contact.phone;
       if (typeof phone === "string" && /^\+905\d{9}$/.test(phone)) {
         const msg = o.status === "accepted" ? `Merhaba, siparişiniz onaylandı: ${itemsText(o.items)}.` : `Merhaba, sipariş isteğiniz hakkında yazıyorum: ${itemsText(o.items)}.`;
@@ -6633,10 +6692,11 @@
       if (o.address === "open") row.append(addressButton(o, "Teslimat adresini göster"));
       else if (o.address && o.status === "pending") row.append(el("p", { class: "muted small", text: "Açık adresi onayladıktan sonra görürsün." }));
       if (acts.childNodes.length) row.append(acts);
-      if (o.result && !opt.readOnly && (o.status === "accepted" || o.status === "fulfilled")) row.append(resultBox(o.result, afterAct));
+      if (o.result && !opt.readOnly && ((o.status === "accepted" && !opt.sale) || o.status === "fulfilled")) row.append(resultBox(o.result, afterAct));
       box.append(row);
     }
-    box.append(el("p", { class: "muted small", text: "Onayladığın sipariş stoktan düşer. Ödemeyi müşteriyle konuşursun. Adresi yalnız teslimat için kullan. Onaylamadığın istek 24 saat sonra boşa çıkar." }));
+    box.append(el("p", { class: "muted small", text: `Onayladığın sipariş stoktan düşer. ${opt.sale ? "IBAN'ın onaydan sonra alıcıya görünür; paranın geldiğini bankandan bakıp işaretle." : "Ödemeyi müşteriyle konuşursun."} Adresi yalnız teslimat için kullan. Onaylamadığın istek 24 saat sonra boşa çıkar.` }));
+    if (!opt.sale && !opt.readOnly) box.append(el("button", { type: "button", class: "link-btn small", text: "Satıcı bilgim ve IBAN'ım", onclick: () => sellerEdit() }));
     return box;
   }
 
@@ -9799,7 +9859,9 @@
     const ok = el("input", { type: "checkbox" });
     const send = el("button", { type: "button", class: "btn primary", text: "Kiralama iste", onclick: async () => {
       msg.replaceChildren();
-      if (!ok.checked) return msg.append(say("Adının ve numaranın işletmeye gitmesini onaylaman gerekiyor.", "err"));
+      const miss = optRows.find((r) => !picks.get(r.p.id));
+      if (miss) return msg.append(say(`${miss.p.label} seç.`, "err"));
+      if (!ok.checked) return msg.append(say(one ? "Koşulları okuyup onaylaman gerekiyor." : "Adının ve numaranın işletmeye gitmesini onaylaman gerekiyor.", "err"));
       send.disabled = true;
       try {
         await api("POST", `/v1/listings/${encodeURIComponent(x.listing_id)}/rent`, { item, date_from: from, date_to: to,
@@ -9828,18 +9890,24 @@
   /* ---------- Sipariş ver (müşteri, yayındaki sayfa) ---------- */
   function orderCustomer(x, intentId) {
     const o = x.order;
+    const one = !!o.terms;            // ürün ilanı: tek ürün, satıcı ve koşullar yazılı, form düğmeyle açılır
+    const who = (o.seller || {}).title || x.title;
     const qty = new Map();
-    const box = el("div", { class: "card bk-book" }, [el("h3", { text: "Sipariş ver" })]);
-    const total = el("span", { class: "help" });
+    const box = el("div", { class: "card bk-book", hidden: one }, [el("h3", { text: "Sipariş ver" })]);
+    const total = el("span", { class: "help" }), sumLine = el("b", { class: "ord-sum" });
     let kind = (o.delivery[0] || {}).kind || "pickup";
     const fee = () => (o.delivery.find((d) => d.kind === kind) || {}).fee_try;
     function paintTotal() {
       const picked = o.items.filter((i) => qty.get(i.name));
-      if (!picked.length) { total.textContent = "Miktar seç."; return; }
+      sumNow = null;
+      if (!picked.length) { total.textContent = sumLine.textContent = "Miktar seç."; return; }
       const priced = picked.every((i) => i.price_try != null);
       const sum = picked.reduce((a, i) => a + (i.price_try || 0) * qty.get(i.name), 0) + (fee() || 0);
+      if (priced) sumNow = sum;
       total.textContent = priced ? `Toplam ${TL.format(sum)} TL` + (fee() ? ` (teslim ${TL.format(fee())} TL dahil)` : "") : "Fiyatı yazılmayan kalem var; tutarı işletme söyler.";
+      sumLine.textContent = total.textContent;
     }
+    let sumNow = null;   // ekranda yazan toplam: sunucu aynı tutarı bulamazsa sipariş oluşmaz
     const add = [];   // sunulanın yanındaki düğme: tek seçenekliyse bir adet eklenir
     box.pick = (name) => {
       const own = add.filter(([n]) => n === name || n.startsWith(name + " · "));
@@ -9873,8 +9941,27 @@
       if (!needs() || addr) return;
       addr = addressFields();
       addrBox.append(el("b", { class: "small", text: "Teslimat adresin" }), addr.node, el("p", { class: "muted small",
-        text: `Açık adresin şifreli saklanır. ${x.title} şimdi yalnız il ve ilçeyi, siparişi onaylayınca adresin tamamını görür; teslim için kargoya ya da ürünü gönderen tedarikçisine verebilir. Teslimden ${o.address_days || 30} gün sonra sileriz.` }));
+        text: `Açık adresin şifreli saklanır. ${who} şimdi yalnız il ve ilçeyi, siparişi onaylayınca adresin tamamını görür; teslim için kargoya ya da ürünü gönderen tedarikçisine verebilir. Sipariş kaydıyla birlikte kanunun istediği süre (10 yıl) saklanır.` }));
     }
+    // Seçenekler (beden, renk): yukarıda seçilen hazır gelir, eksikse sipariş gitmez
+    const picks = new Map();
+    const optRows = (o.options || []).map((p) => {
+      const c = chips(p.values.map((v) => ({ id: v, label: v })), false, null, null, () => { picks.set(p.id, c.get()); });
+      return { p, c, node: el("div", { role: "group", "aria-label": p.label }, [el("span", { class: "pr-k", text: p.label }), c.node]) };
+    });
+    box.choose = (m) => { for (const r of optRows) { const v = m.get(r.p.label); if (v && r.c.get() !== v) [...r.c.node.children][r.p.values.indexOf(v)].click(); } };
+    // Satıcının kim olduğu ve koşullar siparişten önce görünür. Adres ve telefon herkese açık kayıtta değildir, form açılınca gelir
+    const sellerBox = o.seller ? el("div", { class: "ord-seller" }, [el("b", { class: "small", text: o.seller.title })]) : null;
+    const showSeller = async () => {
+      try {
+        const r = await api("GET", `/v1/listings/${encodeURIComponent(x.listing_id)}/seller`, null, true);
+        sellerBox.replaceChildren(BLOCKS.facts(r.seller));
+      } catch (_) { /* unvan yazılı kalır */ }
+    };
+    if (sellerBox && one && "IntersectionObserver" in window) {
+      const io = new IntersectionObserver((r) => { if (r.some((e) => e.isIntersecting)) { io.disconnect(); showSeller(); } });
+      io.observe(box);
+    } else if (sellerBox) showSeller();
     const nm = el("input", { type: "text", maxlength: 60, placeholder: "Adın", "aria-label": "Adın", autocomplete: "given-name" });
     myName().then((n) => { if (n && !nm.value) nm.value = n; });   // Bilgilerim'den hazır gelir
     const phone = el("input", { type: "tel", maxlength: 24, placeholder: "05xx xxx xx xx", "aria-label": "Telefonun", autocomplete: "tel" });
@@ -9885,25 +9972,32 @@
       msg.replaceChildren();
       const items = [...qty.entries()].map(([name, q]) => ({ name, qty: q }));
       if (!items.length) return msg.append(say("En az bir kalemden miktar seç.", "err"));
+      const miss = optRows.find((r) => !r.c.get());
+      if (miss) return msg.append(say(`${miss.p.label} seç.`, "err"));
       const to = needs() ? addr.get() : null;
       if (needs() && !to) return msg.append(say("Teslimat için açık adresini, ilini ve ilçeni yaz.", "err"));
       if (!ok.checked) return msg.append(say("Adının ve numaranın işletmeye gitmesini onaylaman gerekiyor.", "err"));
       send.disabled = true;
       try {
         await api("POST", `/v1/listings/${encodeURIComponent(x.listing_id)}/order`, { items, delivery: kind, name: nm.value.trim(),
-          phone: phone.value.trim(), note: note.value.trim(), intent_id: intentId || null, consent: true, ...(to ? { address: to } : {}) });
+          phone: phone.value.trim(), note: note.value.trim(), intent_id: intentId || null, consent: true, ...(to ? { address: to } : {}),
+          ...(picks.size ? { choice: Object.fromEntries(picks) } : {}), ...(sumNow != null ? { total_try: sumNow } : {}) });
         if (to) addr.save();
         box.replaceChildren(el("h3", { text: "Sipariş isteğin iletildi" }),
-          el("p", { class: "small", text: `${itemsText(items.map((y) => ({ ...y, unit: (o.items.find((z) => z.name === y.name) || {}).unit })))}. ${x.title} onaylayınca Panelim'deki “Siparişlerim” bölümünde görürsün; ${to ? "ödemeyi" : "ödeme ve teslimi"} seninle telefonda ya da WhatsApp'ta konuşur.` }),
+          el("p", { class: "small", text: `${itemsText(items.map((y) => ({ ...y, unit: (o.items.find((z) => z.name === y.name) || {}).unit })))}. ${who} onaylayınca Panelim'deki “Siparişlerim” bölümünde görürsün; ${one ? "ödeme yapacağın hesap da orada çıkar. Onaydan önce kimseye para gönderme." : `${to ? "ödemeyi" : "ödeme ve teslimi"} seninle telefonda ya da WhatsApp'ta konuşur.`}` }),
           el("a", { class: "btn", href: "/panelim", text: "Siparişlerim" }));
         loadPanel();
       } catch (e) { send.disabled = false; msg.append(say(e.message, "err")); }
     } });
     paintTotal();
-    box.append(sec("1. Ürünler", null, [...rows, total]), sec("2. Teslim", null, [dlv.node, addrBox]),
-      sec("3. Bilgilerin", null, [nm, phone, note,
-        el("label", { class: "check small" }, [ok, document.createTextNode(" Adım ve numaram yalnız bu işletmeye gösterilsin.")]), send]), msg,
-      el("p", { class: "muted small", text: "İşletme onaylayana kadar ürünler en çok 24 saat senin için tutulur. Platform ödeme almaz." }));
+    if (one && add.length === 1) add[0][1]();
+    box.append(sec(one ? "1. Ürün" : "1. Ürünler", null, [...rows, ...optRows.map((r) => r.node), total]), sec("2. Teslim", null, [dlv.node, addrBox]),
+      sec("3. Bilgilerin", null, one ? [nm, phone, note] : [nm, phone, note, sellerBox,
+        el("label", { class: "check small" }, [ok, document.createTextNode(" Adım ve numaram yalnız bu işletmeye gösterilsin.")]), send].filter(Boolean)));
+    if (one) box.append(sec("4. Satıcı ve koşullar", null, [sellerBox, BLOCKS.facts({ rows: o.terms }), sumLine,
+      el("label", { class: "check small" }, [ok, document.createTextNode(" Satıcıyı, toplamı ve iade koşulunu gördüm. Satıcı onaylarsa bu tutarı ödeyeceğim. Adım ve numaram satıcıya gösterilsin.")]), send]));
+    box.append(msg, el("p", { class: "muted small", text: one ? "Satıcı onaylayana kadar ürün en çok 24 saat senin için tutulur. Parayı doğrudan satıcıya gönderirsin; platform ödeme almaz."
+      : "İşletme onaylayana kadar ürünler en çok 24 saat senin için tutulur. Platform ödeme almaz." }));
     paintAddr();
     return box;
   }
@@ -9929,18 +10023,158 @@
     ]);
   }
 
+  /* Onaylanan siparişin ödemesi: hesap yalnız burada görünür (Anayasa 7.18, 7.21). Platform parayı görmez, doğrulamaz. */
+  function payBox(o) {
+    const iban = o.pay.iban.replace(/(.{4})/g, "$1 ").trim();
+    const copy = el("button", { type: "button", class: "chip", text: "IBAN'ı kopyala", onclick: async () => {
+      try { await navigator.clipboard.writeText(o.pay.iban); copy.textContent = "Kopyalandı"; } catch (_) { copy.textContent = "Metni seçip kopyala"; }
+    } });
+    return el("div", { class: "ord-pay" }, [el("b", { text: `${TL.format(o.pay.amount_try)} TL gönder` }), el("span", { class: "ord-iban", text: iban }),
+      el("span", { class: "small", text: "Hesap sahibi: " + o.pay.holder }), copy,
+      el("p", { class: "muted small", text: "Bankanda çıkan ad bu adla aynı değilse gönderme. Para doğrudan satıcıya gider; gelince satıcı işaretler." })]);
+  }
+  const sellerFold = (s) => el("details", { class: "ord-seller" }, [el("summary", { class: "small", text: "Satıcı: " + s.title }), BLOCKS.facts({ rows: [...s.rows, ...s.terms] })]);
+
+  /* Alıcı: cayma ve iade siparişin içinden bildirilir; satıcıya hemen gider ve kaydı tutulur (7.21 c). */
+  function returnBox(o) {
+    const box = el("div", { class: "ord-seen" });
+    const send = async (b, action, note) => {
+      b.disabled = true;
+      try { await api("POST", `/v1/orders/${encodeURIComponent(o.id)}`, { action, note: note || "" }); loadPanel(); }
+      catch (e) { b.disabled = false; box.append(say(e.message, "err")); }
+    };
+    if (o.return) {
+      if (o.status === "returned") return el("span", { class: "small", text: o.refunded ? "Satıcı ürünü geri aldığını ve parayı gönderdiğini işaretledi." : "Satıcı iadeyi tamamlandı olarak işaretledi." });
+      if (o.return.rejected) return el("p", { class: "small", text: `Satıcı iadeni kabul etmedi: “${o.return.why}” Haksız buluyorsan ` }, [
+        el("a", { href: "/iletisim", text: "bize yaz" }), document.createTextNode(" ya da tüketici hakem heyetine başvur.")]);
+      if (!o.can_drop_return) return null;
+      box.append(el("p", { class: "small", text: (o.return.kind === "withdraw" ? "Cayma bildirimin" : "İade isteğin") + ` ${when(o.return.at)} satıcıya gitti. Ürünü 14 gün içinde satıcının adresine geri gönder, gönderi belgesini sakla. İade kargosunu satıcı öder.` }),
+        el("button", { type: "button", class: "chip esc", text: "Vazgeçtim, iade etmiyorum", onclick: (e) => send(e.currentTarget, "return_drop") }));
+      return box;
+    }
+    const open = el("button", { type: "button", class: "chip", text: "İade et", onclick: () => {
+      const can = [["withdraw", "Vazgeçtim, geri göndereceğim"], ["return", "Ürün kusurlu ya da yanlış"]].filter(([k]) => o.can_return.includes(k));
+      const why = chips(can.map(([id, label]) => ({ id, label })), false, can.length === 1 ? can[0][0] : null);
+      const note = el("input", { type: "text", maxlength: 280, placeholder: "Not (isteğe bağlı)", "aria-label": "İade notu" });
+      const go = el("button", { type: "button", class: "btn primary", text: "Satıcıya bildir", onclick: () => (why.get() ? send(go, why.get(), note.value.trim()) : box.append(say("Nedenini seç.", "err"))) });
+      box.replaceChildren(el("b", { class: "small", text: "Neden geri veriyorsun?" }), why.node, note, go);
+    } });
+    box.append(open);
+    return box;
+  }
+
+  /* Satıcı bilgim (7.21): unvan, vergi, iletişim ve IBAN bir kez girilir, ekibimiz doğrular. */
+  async function sellerEdit() {
+    let r;
+    const d = dialog("Satıcı bilgim", "Kanun, alıcının siparişten önce kimden aldığını görmesini istiyor. Unvanın ilanda yazar; adresin, telefonun ve vergi numaran sipariş formunda görünür. IBAN'ını yalnız siparişini onayladığın alıcı görür.");
+    try { r = await api("GET", "/v1/me/seller"); } catch (e) { d.err(e.message); return d.done; }
+    if (r.state === "closed") { d.err("Satıcı bilgisi henüz alınamıyor."); return d.done; }
+    const v = r.values || {}, p = r.values ? {} : (await myProfile()).values.billing || {};
+    const inp = (label, value, more) => el("input", { type: "text", maxlength: 160, placeholder: label, "aria-label": label, value: value || "", ...more });
+    const lab = (t) => el("b", { class: "small", text: t });
+    const title = inp("Unvan", v.title || p.company), office = inp("Vergi dairesi", v.tax_office || p.tax_office, { maxlength: 60 });
+    const no = inp("Vergi kimlik no (10 hane)", v.tax_no || p.tax_no, { inputmode: "numeric", maxlength: 13 });
+    const tel = inp("Telefon", v.phone ? "0" + v.phone.slice(3) : "", { type: "tel", maxlength: 24, autocomplete: "tel" });
+    const line = el("textarea", { rows: 2, maxlength: 300, placeholder: "Açık adres (iade de buraya gelir)", "aria-label": "Açık adres" });
+    line.value = v.address || "";
+    const pf = placeFields(v.city ? { city: v.city, district: v.district } : null, { label: "Adres", requireDistrict: true });
+    const iban = inp("IBAN (TR...)", v.iban && v.iban.replace(/(.{4})/g, "$1 ").trim(), { maxlength: 40 });
+    const holder = inp("Hesap sahibi (bankadaki ad)", v.holder);
+    const ok = el("input", { type: "checkbox" });
+    const save = el("button", { type: "button", class: "btn primary", text: "Kaydet ve onaya gönder", onclick: async () => {
+      const a = pf.get();
+      d.clear();
+      if (!title.value.trim() || !office.value.trim() || !no.value.trim() || !tel.value.trim() || !iban.value.trim() || !holder.value.trim()) return d.err("Boş alan kalmasın.");
+      if (line.value.trim().length < 10 || !a.city || !a.district) return d.err("Açık adresi, ili ve ilçeyi yaz.");
+      if (!ok.checked) return d.err("Bilgilerin doğru olduğunu onaylaman gerekiyor.");
+      save.disabled = true;
+      try {
+        const out = await api("POST", "/v1/me/seller", { title: title.value.trim(), tax_office: office.value.trim(), tax_no: no.value.trim(), phone: tel.value.trim(),
+          address: line.value.trim(), city: a.city, district: a.district, iban: iban.value.trim(), holder: holder.value.trim(), consent: true });
+        d.close(out);
+      } catch (e) { save.disabled = false; d.err(e.message); }
+    } });
+    d.body.replaceChildren(...[sellerState(r), lab("İşletme"), title, office, no,
+      el("p", { class: "muted small", text: "Şahıs işletmesiysen vergi levhandaki 10 haneli vergi kimlik numarasını yaz. T.C. kimlik numaranı yazma." }),
+      lab("İletişim"), tel, line, ...pf.nodes, lab("Paranın geleceği hesap"), iban, holder,
+      el("label", { class: "check small" }, [ok, document.createTextNode(" Bilgiler doğru. Alıcıya sipariş adımında gösterilsin. Alıcının ürünü 14 gün içinde iade edebileceğini ve iade kargosunun bana ait olduğunu biliyorum.")]), save].filter(Boolean));
+    return d.done;
+  }
+  function sellerState(r) {
+    const t = r.state === "pending" ? (r.open ? "Değişikliğin inceleniyor. O arada eski bilgin geçerli." : "Bilgin inceleniyor. Onaylanınca ilanların siparişe açılır.")
+      : r.state === "rejected" ? "Onaylanmadı: " + (r.reason || "") : r.state === "revoked" ? "Onay geri alındı: " + (r.reason || "") : r.state === "active" ? "Bilgin doğrulandı." : null;
+    return t ? el("p", { class: "small", text: t }) : null;
+  }
+
+  /* Ürün ilanının sahibi: ilandan sipariş almayı açar, koşulları yazar, gelen siparişleri yönetir (13.16 d). */
+  function saleBox(v, d) {
+    const box = el("div", { class: "card group", id: "siparis" }), o = v.setup || {}, s = v.seller || {};
+    const send = async (b, body) => {
+      b.disabled = true;
+      try { box.replaceWith(saleBox((await api("POST", `/v1/jobs/${encodeURIComponent(d.intent_id)}/order`, body)).order, d)); }
+      catch (e) { b.disabled = false; box.append(say(e.message, "err")); }
+    };
+    const edit = () => {
+      const stock = el("input", { type: "number", min: 0, max: 100000, inputmode: "numeric", placeholder: "Boş: sınırsız", "aria-label": "Satılık adet", value: o.on || o.delivery ? (o.stock == null ? "" : String(o.stock)) : "1" });
+      const day = el("input", { type: "number", min: 0, max: 30, inputmode: "numeric", "aria-label": "Kaç günde kargoya verirsin", value: String(o.ship_days == null ? 3 : o.ship_days) });
+      const ways = v.delivery_kinds.map((k) => {
+        const old = (o.delivery || []).find((x) => x.kind === k.id);
+        const on = el("input", { type: "checkbox", checked: !!old });
+        const fee = el("input", { type: "number", min: 0, max: 100000, inputmode: "numeric", placeholder: "Ücretsiz", "aria-label": k.label + " ücreti (TL)", value: old && old.fee_try ? String(old.fee_try) : "" });
+        return { k, on, fee, node: el("div", { class: "ord-row" }, [el("label", { class: "check" }, [on, document.createTextNode(" " + k.label)]), el("span", { class: "ord-fee" }, [fee, el("span", { class: "unit", text: "TL" })])]) };
+      });
+      const ex = el("select", { "aria-label": "Cayma hakkı" }, [el("option", { value: "", text: "Alıcı cayabilir (çoğu ürün)" }), ...v.exempts.map((e) => el("option", { value: e.id, text: e.label }))]);
+      ex.value = o.exempt || "";
+      const go = el("button", { type: "button", class: "btn primary", text: o.on ? "Kaydet" : "Siparişi aç", onclick: () => send(go, { on: true,
+        stock: stock.value === "" ? null : Number(stock.value), ship_days: Number(day.value) || 0, exempt: ex.value || null,
+        delivery: ways.filter((w) => w.on.checked).map((w) => ({ kind: w.k.id, fee_try: Number(w.fee.value) || 0 })) }) });
+      const lab = (t) => el("b", { class: "small", text: t });
+      box.replaceChildren(el("h3", { text: "İlandan sipariş al" }), el("div", { class: "iform" }, [lab("Satılık adet"), stock, lab("Teslim şekli ve ücreti"), ...ways.map((w) => w.node),
+        lab("Onaydan sonra kaç günde kargoya verirsin?"), day,
+        lab("Bu ürün geri alınabilir mi?"), ex, el("div", { class: "actions" }, [go, el("button", { type: "button", class: "btn", text: "Vazgeç", onclick: () => box.replaceWith(saleBox(v, d)) })])]));
+    };
+    const seller = async () => { const r = await sellerEdit(); if (r) { v.seller = r; box.replaceWith(saleBox(v, d)); } };
+    const acts = el("div", { class: "actions" });
+    box.append(el("h3", { text: "İlandan sipariş al" }));
+    const say1 = (t) => box.append(el("p", { class: "small", text: t }));
+    if (!v.on) {
+      say1("Açarsan alıcı ilanından sipariş isteği bırakır. Sen onaylayınca IBAN'ını görür ve parayı doğrudan sana gönderir. Platform ödeme almaz.");
+      if (v.price == null) say1("Önce ilana tam lira olarak fiyat yaz.");
+      else if (!s.state || s.state === "none") { say1("İlk adım satıcı bilgin: bir kez girersin, bütün ilanların için geçerli olur."); acts.append(el("button", { type: "button", class: "btn primary", text: "Satıcı bilgimi gir", onclick: seller })); }
+      else acts.append(el("button", { type: "button", class: "btn primary", text: "Siparişi aç", onclick: edit }));
+    } else {
+      const ways = (o.delivery || []).map((w) => ((v.delivery_kinds.find((k) => k.id === w.kind) || {}).label || w.kind) + (w.fee_try ? ` ${TL.format(w.fee_try)} TL` : " ücretsiz"));
+      say1(!s.open ? "Ayarın hazır ama ilanın henüz sipariş almıyor." : v.price == null ? "İlanın fiyatı tam lira değil, bu yüzden sipariş almıyor." : "İlanın yayındayken sipariş alır.");
+      box.append(fieldList([{ label: "Kalan adet", value: o.stock == null ? "Sınırsız" : String(o.stock) }, { label: "Teslim", value: ways.join(", ") }, { label: "Kargoya verme", value: o.ship_days ? `En geç ${o.ship_days} gün` : "Aynı gün" }]));
+      acts.append(el("button", { type: "button", class: "btn", text: "Değiştir", onclick: edit }));
+      const off = el("button", { type: "button", class: "btn", text: "Siparişi kapat", onclick: () => send(off, { on: false }) });
+      acts.append(off);
+    }
+    const st = s.state && s.state !== "active" ? sellerState(s) : null;
+    if (st) box.append(st);
+    if (s.state && s.state !== "none") acts.append(el("button", { type: "button", class: "btn", text: "Satıcı bilgim", onclick: seller }));
+    if (acts.childNodes.length) box.append(acts);
+    if ((v.orders || []).length) box.append(orderRequests(v.orders, { sale: true }));
+    return box;
+  }
+
   function myOrders(list) {
     if (!(list || []).length) return null;
     return section("Siparişlerim", list.map((o) => el("div", { class: "plink" }, [
       el("span", { text: `${o.business || "İşletme"} · ${when(o.created_at)}` }),
-      el("span", { class: "muted small", text: orderSum(o) + " · " + (ORDER_TR[o.status] || o.status) }),
+      el("span", { class: "muted small", text: orderSum(o) + " · " + orderState(o) }),
+      o.pay ? payBox(o) : null, shipText(o),
+      o.paid && o.status !== "returned" ? el("span", { class: "small", text: o.status !== "cancelled" ? "Satıcı ödemeni aldığını işaretledi."
+        : o.refunded ? "Satıcı paranı geri gönderdiğini işaretledi." : "Paran satıcıda; geri göndermesi gerekiyor. Göndermezse satıcı bilgisinden ulaş." }) : null,
+      o.seller ? sellerFold(o.seller) : null,
       o.address ? addressButton(o, "Verdiğim adres") : null,
       o.can_cancel ? el("button", { type: "button", class: "chip esc", text: "İptal et", onclick: async (ev) => {
         ev.target.disabled = true;
         try { await api("POST", `/v1/orders/${encodeURIComponent(o.id)}`, { action: "cancel" }); loadPanel(); } catch (_) { ev.target.disabled = false; }
       } }) : null,
+      o.can_return || o.return ? returnBox(o) : null,
       o.can_review ? reviewButton("order", o.id) : null,
-      o.result && (o.status === "accepted" || o.status === "fulfilled") ? resultBox(o.result) : null,
+      o.result && (o.status === "accepted" || o.status === "fulfilled") && !(o.return && !o.return.rejected) ? resultBox(o.result) : null,
     ])));
   }
 

@@ -53,7 +53,7 @@ from app.orgs import agent_page as org_agent_page
 from app import rooms
 from app import auth, profile
 from app import phone as otp
-from app.agent import booking, listing_face, listing_text, orders, outcomes, photos, plan, reviews
+from app.agent import booking, listing_face, listing_text, orders, outcomes, photos, plan, reviews, sellers
 from app.agent.flow import (FlowError, answer_card, document_draft, document_from_draft, outcome_card,
                             pick_providers, quotes_card)
 from app.agent.intents import chat_turn, renew_card
@@ -326,6 +326,24 @@ async def me_profile(me: Me) -> dict:
         fields, _ = await profile.definitions(conn)
         vals = await profile.values(conn, me.owner_id) if me.verified else {}
     return {"verified": me.verified, "values": vals, "fields": profile.public_fields(fields)}
+
+
+@router.get("/v1/me/seller")
+async def me_seller(me: Me) -> dict:
+    """Satici bilgim (7.21): unvan, vergi, iletisim, IBAN, cayma kosulu ve dogrulama durumu. Yalniz hesabin kendisi gorur."""
+    async with owner_tx(me.owner_id) as conn:
+        return await sellers.view(conn, me.owner_id)
+
+
+@router.post("/v1/me/seller")
+async def me_seller_save(body: sellers.SellerIn, me: Me) -> dict:
+    """Satici bilgisini kaydeder; kimlik, iletisim ya da hesap degistiyse guven yoneticisinin onayina gider."""
+    await ratelimit.check("profile", str(me.owner_id), 20)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await sellers.save(conn, me.owner_id, body, verified=me.verified)
+    except FlowError as e:
+        raise _flow_error(e) from e
 
 
 @router.post("/v1/me/profile")
@@ -1096,6 +1114,16 @@ async def job_product(intent_id: UUID, body: ProductIn, me: Me) -> dict:
     try:
         async with owner_tx(me.owner_id) as conn:
             return await listing_face.edit(conn, me.owner_id, intent_id, noun=body.noun, own=body.own, price=body.price)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/jobs/{intent_id}/order")
+async def job_order_setup(intent_id: UUID, body: sellers.OrderSetupIn, me: Me) -> dict:
+    """Urun ilanindan siparis (13.16 d): ac, kapat, adet, teslim sekli ve kosullar. Yayindaki ilan hemen degisir."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return {"order": await sellers.setup_save(conn, me.owner_id, intent_id, body)}
     except FlowError as e:
         raise _flow_error(e) from e
 
@@ -3474,6 +3502,16 @@ async def admin_badge(badge_id: UUID, body: admin.BadgeDecideIn, me: Me) -> dict
         raise _flow_error(e) from e
 
 
+@router.post("/v1/admin/sellers/{owner_id}")
+async def admin_seller(owner_id: UUID, body: admin.BadgeDecideIn, me: Me) -> dict:
+    """Satici bilgisi (114): guven yoneticisi dogrular, reddeder ya da geri alir; gerekce zorunlu."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await admin.seller_decide(conn, owner_id, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
 @router.post("/v1/admin/claims/{claim_id}")
 async def admin_claim(claim_id: UUID, body: admin.BadgeDecideIn, me: Me) -> dict:
     """Rehberdeki isletmeyi ustlenme basvurusu (103): guven yoneticisi karar verir; gerekce zorunlu."""
@@ -3800,6 +3838,8 @@ class OrderAddressBody(_In):
 class OrderBody(_In):
     items: Annotated[list[OrderItemBody], Field(min_length=1, max_length=20)]
     delivery: Literal["pickup", "delivery", "cargo"]
+    choice: Annotated[dict[Annotated[str, Field(max_length=60)], Annotated[str, Field(max_length=60)]], Field(max_length=6)] = {}
+    total_try: Annotated[int, Field(ge=0)] | None = None      # alicinin gordugu toplam; urun ilaninda zorunlu (7.21 b)
     name: Annotated[str, Field(min_length=2, max_length=60)]
     phone: Annotated[str, Field(min_length=7, max_length=24)]
     note: Annotated[str, Field(max_length=280)] = ""
@@ -3822,7 +3862,8 @@ async def order_request(listing_id: UUID, body: OrderBody, me: Me) -> dict:
             return await orders.request(conn, me.owner_id, verified=me.verified, listing_id=listing_id,
                                         items=[i.model_dump() for i in body.items], delivery=body.delivery,
                                         name=body.name, phone_e164=phone, note=body.note, intent_id=body.intent_id,
-                                        address=body.address.model_dump() if body.address else None)
+                                        address=body.address.model_dump() if body.address else None,
+                                        choice=body.choice, seen_total=body.total_try)
     except FlowError as e:
         raise _flow_error(e) from e
 
@@ -3839,15 +3880,20 @@ async def order_address(order_id: UUID, me: Me) -> JSONResponse:
 
 
 class OrderActIn(_In):
-    action: Literal["accept", "decline", "fulfill", "cancel"]
+    action: Literal["accept", "decline", "fulfill", "cancel", "paid", "unpaid", "shipped", "withdraw", "return", "return_drop",
+                    "return_reject", "refunded"]
+    note: Annotated[str, Field(max_length=280)] = ""
+    carrier: Annotated[str, Field(max_length=40)] = ""
+    tracking: Annotated[str, Field(max_length=60)] = ""
 
 
 @router.post("/v1/orders/{order_id}")
 async def order_act(order_id: UUID, body: OrderActIn, me: Me) -> dict:
-    """Isletme: onayla (L3) / reddet / teslim edildi; iki taraf: iptal."""
+    """Isletme: onayla (L3) / reddet / teslim edildi / odeme geldi / kargoda / iade; alici: cayma ve iade; iki taraf: iptal."""
     try:
         async with owner_tx(me.owner_id) as conn:
-            return await orders.act(conn, me.owner_id, order_id, body.action, verified=me.verified)
+            return await orders.act(conn, me.owner_id, order_id, body.action, verified=me.verified, note=body.note,
+                                    carrier=body.carrier, tracking=body.tracking)
     except FlowError as e:
         raise _flow_error(e) from e
 
@@ -3884,6 +3930,18 @@ async def listing_public(listing_id: UUID, request: Request) -> dict:
     if item is None:
         raise HTTPException(404, "Bu kayıt artık yayında değil.")
     return {"listing": item}
+
+
+@router.get("/v1/listings/{listing_id}/seller")
+async def listing_seller(listing_id: UUID, request: Request) -> JSONResponse:
+    """Siparis alan ilanin ya da sayfanin saticisi: unvan, adres, telefon, vergi (7.21 b, 13.11). Siparis formu acilinca
+    istenir; herkese acik kayda, aramaya ve modele girmez."""
+    await ratelimit.check("link", ratelimit.client_ip(request), get_settings().rate_link_per_min)
+    try:
+        async with anon_tx() as conn:
+            return JSONResponse(await sellers.public(conn, listing_id), headers={**NO_STORE, "X-Robots-Tag": "noindex"})
+    except FlowError as e:
+        raise _flow_error(e) from e
 
 
 async def _by_short(short: str) -> UUID | None:
