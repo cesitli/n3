@@ -1,0 +1,393 @@
+"""Tedarikci katalogu (Anayasa 13.19; db/migrations/116_supply_catalog.sql).
+
+Satici bayisi oldugu tedarikcinin urun baglantisini yapistirir; kategori, fiyat kurali ve teslimi secer, ornek fiyatlari
+gorup bir kez onaylar. Katalog tek istir. Her urun sitedeki obur urun ilanlariyla ayni kayittir: ayni sayfa, ayni satin
+alma karti (7.21), ayni siparis ve yazisma. Dosyayi okuyan ve urunleri yazan app/supply/worker.py'dir.
+
+- Baglantida bayi anahtari vardir: sifreli durur, ekranda yalniz sitesinin adi gorunur, sohbete ve kayitlara yazilmaz.
+- Alis fiyatini yalniz satici gorur; herkese acik kayda ve modele gitmez.
+- Kodda tedarikci, sektor ya da tur adi yoktur.
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import hmac
+import json
+import re
+import zlib
+from collections import Counter
+from datetime import datetime, timedelta, timezone
+from typing import Annotated, Literal
+from urllib.parse import urlsplit
+from uuid import UUID
+
+from psycopg import AsyncConnection, errors
+from psycopg.types.json import Jsonb
+from pydantic import BaseModel, ConfigDict, Field
+
+from app import actions, catalog
+from app.agent.flow import FlowError
+from app.config import get_settings
+from app.places.tr import fold
+from app.privacy import seal
+from app.supply import feed, rule
+from app.supply.feed import FeedError, Item
+from app.supply.rule import Rule
+
+SETUP, LIVE = "setup", "supply_live"      # isin asamalari
+TTL_DAYS = 90                             # her basarili okumada yenilenir
+SAMPLES = 3
+_LINK = re.compile(r"https?://\S+", re.I)
+COLS = "id, owner_id, intent_id, host, config, stats, state, error, read_at, due_at, locked_at"
+
+
+class _In(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class LinksIn(_In):
+    links: Annotated[str, Field(min_length=8, max_length=8000)]
+
+
+class ShipIn(_In):
+    kind: Annotated[str, Field(min_length=1, max_length=40)]
+    fee_try: Annotated[int, Field(ge=0, le=100_000)] = 0
+
+
+class SetupIn(_In):
+    map: Annotated[dict[Literal[feed.CHOICES], Annotated[str, Field(max_length=120)]], Field(max_length=8)] | None = None
+    categories: Annotated[dict[Annotated[str, Field(max_length=120)], Annotated[str, Field(max_length=60)]], Field(max_length=500)] = {}
+    rule: Rule = Rule()
+    delivery: Annotated[list[ShipIn], Field(max_length=6)] = []
+    ship_days: Annotated[int, Field(ge=0, le=30)] = 3
+    exempt: Annotated[str, Field(max_length=40)] | None = None
+    publish: bool = False
+    consent: bool = False                # bayilik sozlesmesi bu sitede satisa ve gorsellere izin veriyor (13.19 a)
+
+
+# ---------------------------------------------------------------------------
+# Sohbetten acilis
+# ---------------------------------------------------------------------------
+def asks(text: str) -> bool:
+    """Cumle katalog baglama istegi mi. Sozcukler veridir (feed_fields.json `say`)."""
+    ws = fold(_LINK.sub(" xml " if re.search(r"xml|feed|urun|product|export", text, re.I) else " ", text)).split()
+    return any(all(any(w.startswith(k) for w in ws) for k in group) for group in feed.words()["say"])
+
+
+def takes(text: str) -> bool:
+    """Bu mesaj sohbete gitmeden katalog isi olur mu: XML baglantisi (icinde anahtar olabilir) ya da acik istek."""
+    links = _LINK.findall(text)
+    if any(re.search(r"xml|feed", u, re.I) for u in links):
+        return True
+    return asks(text) and "?" not in _LINK.sub("", text)
+
+
+def hidden(text: str) -> str:
+    """Mesajin ekranda kalan hali: baglantinin icindeki anahtar gorunmez."""
+    return _LINK.sub("(ürün bağlantısı)", text)
+
+
+async def start(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None, text: str) -> UUID | None:
+    """Katalog isini acar; acik katalogu varsa ve yeni baglanti yazilmadiysa ona doner. Kurulu degilse None."""
+    kind = actions.catalog_kind()
+    if kind is None or not await installed(conn):
+        return None
+    links = _LINK.findall(text)
+    if not links:
+        cur = await conn.execute("""SELECT f.intent_id FROM core.supply_feeds f JOIN core.intents i ON i.id = f.intent_id
+                                     WHERE f.owner_id = %s AND f.state <> 'closed' AND i.ttl_expires_at > now()
+                                     ORDER BY f.updated_at DESC LIMIT 1""", (owner_id,))
+        if r := await cur.fetchone():
+            return r["intent_id"]
+    title = (actions.get(kind).label if not links else f"Tedarikçi ürünleri ({_host(links[0])})")[:120]
+    cur = await conn.execute(
+        """INSERT INTO core.intents (owner_id, role_edge_id, kind, state, phase, goal_summary, constraints, ttl_expires_at)
+           VALUES (%s, %s, %s, 'awaiting_user', %s, %s, %s, %s) RETURNING id""",
+        (owner_id, role_edge_id, kind, SETUP, title, Jsonb({"route": kind, "first_message": title, "facts": {}, "answers": [], "round": 0}),
+         datetime.now(timezone.utc) + timedelta(days=TTL_DAYS)))
+    iid = (await cur.fetchone())["id"]
+    await conn.execute("INSERT INTO core.supply_feeds (owner_id, intent_id) VALUES (%s, %s)", (owner_id, iid))
+    await event(conn, owner_id, iid, "supply_started", {})
+    if links:
+        try:
+            async with conn.transaction():
+                await links_save(conn, owner_id, iid, " ".join(links))
+        except FlowError as e:       # is acik kalir, nedeni ekranda yazar
+            await conn.execute("UPDATE core.supply_feeds SET error = %s WHERE intent_id = %s", (str(e)[:300], iid))
+    return iid
+
+
+async def installed(conn: AsyncConnection) -> bool:
+    cur = await conn.execute("SELECT to_regclass('core.supply_feeds') IS NOT NULL AS ok")
+    return (await cur.fetchone())["ok"]
+
+
+async def event(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, kind: str, payload: dict) -> None:
+    await conn.execute("""INSERT INTO core.events (owner_id, intent_id, actor_kind, channel, direction, kind, payload)
+                          VALUES (%s, %s, 'user', 'app', 'inbound', %s, %s)""", (owner_id, intent_id, kind, Jsonb(payload)))
+
+
+# ---------------------------------------------------------------------------
+# Kayit
+# ---------------------------------------------------------------------------
+def _host(url: str) -> str:
+    return (urlsplit(url).hostname or "tedarikçi").removeprefix("www.")[:200]
+
+
+async def row(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict:
+    try:
+        async with conn.transaction():
+            cur = await conn.execute(f"SELECT {COLS} FROM core.supply_feeds WHERE intent_id = %s AND owner_id = %s", (intent_id, owner_id))
+            r = await cur.fetchone()
+    except errors.UndefinedTable as e:
+        raise FlowError("Tedarikçi kataloğu henüz kurulmadı.", 503) from e
+    if r is None or r["state"] == "closed":
+        raise FlowError("iş bulunamadı", 404)
+    return r
+
+
+async def links_save(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, text: str) -> None:
+    """Baglantilar sifrelenip saklanir; dosya arka planda okunur."""
+    f = await row(conn, owner_id, intent_id)
+    if not seal.ready():
+        raise FlowError("Bağlantı şu an güvenle saklanamıyor. Biraz sonra yeniden dene.", 503)
+    try:
+        urls = list(dict.fromkeys(feed.clean_url(u) for u in re.split(r"\s+", text) if u.strip(" ,;")))
+    except FeedError as e:
+        raise FlowError(str(e), 422) from e
+    if not 1 <= len(urls) <= feed.MAX_PARTS:
+        raise FlowError(f"En çok {feed.MAX_PARTS} bağlantı yapıştırabilirsin.", 422)
+    if len({_host(u) for u in urls}) != 1:
+        raise FlowError("Bütün bağlantılar aynı tedarikçinin olmalı. Öteki tedarikçi için ayrı katalog aç.", 422)
+    key = hmac.new(get_settings().hmac_key.encode(), ("supply:" + "\n".join(sorted(urls))).encode(), hashlib.sha256).digest()
+    try:
+        async with conn.transaction():
+            await conn.execute("SELECT core.supply_links_set(%s, %s, %s, %s)",
+                               (f["id"], _host(urls[0]), seal.seal(json.dumps(urls), f"supply:{f['id']}"), key))
+    except errors.UniqueViolation as e:
+        raise FlowError("Bu bağlantı başka bir katalogda kullanılıyor.", 409) from e
+
+
+async def links(conn: AsyncConnection, feed_id: UUID) -> list[str]:
+    cur = await conn.execute("SELECT core.supply_links(%s) AS s", (feed_id,))
+    s = (await cur.fetchone())["s"]
+    return json.loads(seal.unseal(s, f"supply:{feed_id}")) if s else []
+
+
+def pack(items: list[Item]) -> bytes:
+    return zlib.compress(json.dumps([i.row() for i in items], ensure_ascii=False, separators=(",", ":")).encode(), 6)
+
+
+def unpack(b: bytes | None) -> list[Item]:
+    return [Item(**r) for r in json.loads(zlib.decompress(bytes(b)))] if b else []
+
+
+async def items_of(conn: AsyncConnection, feed_id: UUID) -> list[Item]:
+    cur = await conn.execute("SELECT snapshot FROM core.supply_feeds WHERE id = %s", (feed_id,))
+    return await asyncio.to_thread(unpack, (await cur.fetchone())["snapshot"])
+
+
+# ---------------------------------------------------------------------------
+# Kategoriler ve urunun durumu
+# ---------------------------------------------------------------------------
+def product_types() -> list[catalog.Type]:
+    """Urun ilani duzeni olan turler; ilki en genel olani (hepsinin ustu)."""
+    xs = [t for t in catalog.current().types.values() if catalog.listing_for(t.key).get("face") and "quote" not in catalog.closed_in(t.key)]
+    under = Counter(k for t in xs for k in catalog.path(t.key))
+    return sorted(xs, key=lambda t: (-under[t.key], t.label))
+
+
+def type_for(cat: str, types: list[catalog.Type]) -> str | None:
+    """Tedarikcinin kategori adina uyan tur: en alt duzeyden baslanir. Uyan yoksa en genel urun turu."""
+    keys = {t.key for t in types}
+    for part in reversed(re.split(r"\s*(?:>|/|\||»|,)\s*", cat)):
+        if hit := next((t.key for t in catalog.matches(part) if t.key in keys), None):
+            return hit
+    return types[0].key if types else None
+
+
+def banned(name: str) -> bool:
+    """Internetten satisi yasak ya da izne bagli mal (13.19 e). Liste veridir."""
+    n, w = f" {fold(name)} ", feed.words()
+    return any(f" {b} " in n or f" {b}s" in n for b in w["banned"]) and not any(k in n for k in w["banned_ok"])
+
+
+def rule_of(config: dict) -> rule.Rule:
+    return rule.Rule.model_validate(config.get("rule") or {})
+
+
+def why_not(it: Item, config: dict, was: int | None = None) -> str | None:
+    """Urun neden yayinda degil; None: yayinlanabilir (resmi ayrica denetlenir)."""
+    from app.agent.listing_face import check_name
+
+    if not (config.get("categories") or {}).get(it.cat):
+        return "category"
+    if banned(it.name):
+        return "banned"
+    try:
+        check_name(short_name(it.name))
+    except FlowError:
+        return "name"
+    return rule.state(it, rule_of(config), was, agreed=bool(config.get("agreed")))
+
+
+def short_name(name: str) -> str:
+    return feed.plain(name, 80)
+
+
+# ---------------------------------------------------------------------------
+# Ekran
+# ---------------------------------------------------------------------------
+def _sample(it: Item, r: rule.Rule) -> dict:
+    p, c = rule.price(it.buy, r), rule.cost(it.buy, r)
+    return {"name": it.name[:80], "sku": it.sku, "buy": it.buy, "stock": it.stock, "price": p, "left": round(p - float(c), 2),
+            "options": [o[0] for o in it.options][:12]}
+
+
+async def view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict:
+    from app.agent import match, orders, sellers
+
+    f = await row(conn, owner_id, intent_id)
+    cfg, st = f["config"], f["stats"]
+    out = {"state": f["state"], "host": f["host"], "error": f["error"], "read_at": f["read_at"], "busy": f["locked_at"] is not None or (f["due_at"] is not None and f["due_at"] <= datetime.now(timezone.utc)),
+           "max": get_settings().supply_max_items}
+    if f["state"] in ("empty", "reading"):
+        return out
+    items = await items_of(conn, f["id"])
+    types = product_types()
+    r = rule_of(cfg)
+    known = cfg.get("categories") or {}
+    count = Counter(i.cat for i in items)
+    cats = [{"name": c, "count": n, "type": known.get(c) or type_for(c, types), "on": bool(known.get(c))} for c, n in count.most_common(300)]
+    seller = await sellers.view(conn, owner_id)
+    cur = await conn.execute("SELECT live FROM core.sellers WHERE owner_id = %s", (owner_id,))
+    closed = await sellers.closed(conn, ((await cur.fetchone()) or {}).get("live"))
+    on = [i for i in items if known.get(i.cat)]
+    why = Counter(filter(None, (why_not(i, {**cfg, "agreed": True}) for i in on)))
+    pick = sorted(on or items, key=lambda i: not i.images)[:SAMPLES]
+    kinds = await orders.delivery_kinds(conn)
+    live = None
+    if f["state"] in ("live", "paused"):
+        cur = await conn.execute("""SELECT count(*) AS n FROM core.nodes WHERE kind = 'listing' AND source = 'supply' AND attributes #>> '{supply,feed}' = %s
+                                     AND owner_id = %s AND status = 'active' AND (attributes ->> 'expires_at')::timestamptz > now()""", (str(f["id"]), owner_id))
+        live = (await cur.fetchone())["n"]
+    return {**out, "count": len(items), "unread": st.get("bad", 0), "map": {k: v for k, v in (cfg.get("map") or {}).items() if k in feed.CHOICES},
+            "fields": st.get("fields") or [], "categories": cats, "types": [{"id": t.key, "label": t.label} for t in types],
+            "rule": r.model_dump(), "ready": len(on) - sum(why.values()),
+            "waiting": [{"why": rule.WAIT[k], "count": n} for k, n in why.most_common()],
+            "samples": [_sample(i, r) for i in pick], "delivery_kinds": [{"id": k, "label": v["label"]} for k, v in kinds.items()],
+            "exempts": await sellers.exempts(conn), "delivery": cfg.get("delivery") or [], "ship_days": cfg.get("ship_days", 3), "exempt": cfg.get("exempt"),
+            "seller": {k: v for k, v in seller.items() if k != "values"}, "closed": closed, "approved": bool(cfg.get("approved_at")),
+            "live": live, "held": [{"why": rule.WAIT.get(k, k), "count": n} for k, n in (st.get("held") or {}).items()] if live is not None else [],
+            "jump": st.get("jump") or [], "drop": st.get("drop"), "new_categories": st.get("new_cats") or [],
+            "orders": await orders.job_orders(conn, owner_id, intent_id), "interests": await match.received(conn, owner_id, intent_id)}
+
+
+async def save(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, body: SetupIn) -> dict:
+    """Kural kaydedilir (ornek fiyatlar yenilenir); publish: satici gordugunu onayladi, katalog yayina girer."""
+    from app.agent import match, orders, sellers
+
+    f = await row(conn, owner_id, intent_id)
+    if f["state"] in ("empty", "reading"):
+        raise FlowError("Ürünler henüz okunmadı.", 409)
+    cfg = dict(f["config"])
+    keys = {t.key for t in product_types()}
+    if any(v not in keys for v in body.categories.values()):
+        raise FlowError("Bu seçenek artık yok. Sayfayı yenile.", 409)
+    remap = body.map is not None and any((cfg.get("map") or {}).get(k) != v for k, v in body.map.items())
+    if remap:
+        have = {x["key"] for x in f["stats"].get("fields") or []}
+        if any(v and v not in have for v in body.map.values()):
+            raise FlowError("Bu alan dosyada yok. Sayfayı yenile.", 409)
+        cfg["map"] = {**(cfg.get("map") or {}), **body.map}
+    kinds, ex = await orders.delivery_kinds(conn), {e["id"] for e in await sellers.exempts(conn)}
+    if any(d.kind not in kinds for d in body.delivery) or len({d.kind for d in body.delivery}) != len(body.delivery) or (body.exempt and body.exempt not in ex):
+        raise FlowError("Bu seçenek artık yok. Sayfayı yenile.", 409)
+    cfg |= {"categories": body.categories, "rule": body.rule.model_dump(), "delivery": [d.model_dump() for d in body.delivery],
+            "ship_days": body.ship_days, "exempt": body.exempt}
+    state, due = f["state"], f["due_at"]
+    if body.publish:
+        if remap:
+            raise FlowError("Alanları değiştirdin. Önce örnek ürünlere yeniden bak.", 409)
+        if not body.categories:
+            raise FlowError("En az bir kategori seç.", 422)
+        if not body.delivery:
+            raise FlowError("En az bir teslim şekli seç.", 422)
+        if not body.consent:
+            raise FlowError("Satış ve görsel iznini onaylaman gerekiyor.", 422)
+        cur = await conn.execute("SELECT live FROM core.sellers WHERE owner_id = %s", (owner_id,))
+        if why := await sellers.closed(conn, ((await cur.fetchone()) or {}).get("live")):
+            raise FlowError(why, 409)
+        await match._accept_terms(conn, owner_id, await match._intent(conn, owner_id, intent_id), True)
+        cfg |= {"approved_at": datetime.now(timezone.utc).isoformat(), "agreed": True}
+        state, due = "live", datetime.now(timezone.utc)
+        await conn.execute("UPDATE core.intents SET phase = %s WHERE id = %s AND owner_id = %s", (LIVE, intent_id, owner_id))
+        await event(conn, owner_id, intent_id, "supply_approved", {"categories": len(body.categories), "rule": cfg["rule"]})
+    elif f["state"] in ("live", "paused"):
+        raise FlowError("Değişikliği yayınlamak için onayla.", 409)
+    elif remap:
+        due = datetime.now(timezone.utc)
+    await conn.execute("UPDATE core.supply_feeds SET config = %s, state = %s, due_at = %s WHERE id = %s", (Jsonb(cfg), state, due, f["id"]))
+    return await view(conn, owner_id, intent_id)
+
+
+async def act(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, action: str) -> dict:
+    """prices: cok degisen fiyatlar yayinlansin · drop: azalan dosya gecerli · pause / resume · read: simdi oku."""
+    f = await row(conn, owner_id, intent_id)
+    now = datetime.now(timezone.utc)
+    if f["state"] not in ("live", "paused"):
+        raise FlowError("Katalog yayında değil.", 409)
+    cfg = dict(f["config"])
+    if action == "prices":
+        cfg["agreed"] = True
+    elif action == "drop":
+        cfg["drop_ok"] = True
+    state = {"pause": "paused", "resume": "live"}.get(action, f["state"])
+    await conn.execute("UPDATE core.supply_feeds SET config = %s, state = %s, due_at = %s, read_at = CASE WHEN %s THEN NULL ELSE read_at END WHERE id = %s",
+                       (Jsonb(cfg), state, None if state == "paused" else now, action in ("drop", "resume", "read"), f["id"]))
+    if action == "pause":
+        await conn.execute("""UPDATE core.nodes SET status = 'archived' WHERE kind = 'listing' AND source = 'supply' AND status = 'active'
+                                 AND attributes #>> '{supply,feed}' = %s AND owner_id = %s""", (str(f["id"]), owner_id))
+    await event(conn, owner_id, intent_id, "supply_" + action, {})
+    return await view(conn, owner_id, intent_id)
+
+
+# ---------------------------------------------------------------------------
+# Siparisi tedarikciye iletme: ilk adim elle (Bolum 3)
+# ---------------------------------------------------------------------------
+async def forward(conn: AsyncConnection, owner_id: UUID, order_id: UUID) -> dict:
+    """Tedarikcinin paneline yapistirilacak bilgi. Adres acildigi icin gorulme kayda gecer (8.7 d)."""
+    from app.agent import orders
+
+    cur = await conn.execute("""SELECT o.items, o.terms, o.supply, o.contact, o.status, n.attributes #>> '{supply,feed}' AS feed FROM core.shop_orders o
+                                  LEFT JOIN core.nodes n ON n.id = o.listing_id WHERE o.id = %s AND o.owner_id = %s AND o.supply ? 'sku'""", (order_id, owner_id))
+    o = await cur.fetchone()
+    if o is None or o["status"] != "accepted":
+        raise FlowError("Sipariş bulunamadı ya da artık iletilemez.", 404)
+    cur = await conn.execute("SELECT id, host, state FROM core.supply_feeds WHERE id = %s AND owner_id = %s", (o["feed"], owner_id))
+    f = await cur.fetchone()
+    it = next((x for x in await items_of(conn, f["id"]) if x.sku == o["supply"]["sku"]), None) if f and f["state"] != "closed" else None
+    choice = ", ".join(c["value"] for c in (o["terms"] or {}).get("choice") or [])
+    sku = next((x[3] for x in (it.options if it else []) if x[0] == choice and x[3]), None) or o["supply"]["sku"]
+    qty = o["items"][0]["qty"]
+    try:
+        a = (await orders.open_address(conn, order_id))["address"]
+    except FlowError as e:                # elden teslimde adres yoktur
+        if e.status not in (404, 410):
+            raise
+        a = {}
+    rows = [("Ürün", o["items"][0]["name"]), ("Stok kodu", sku), ("Seçenek", choice), ("Adet", str(qty)), ("Alıcı", o["contact"].get("name")),
+            ("Telefon", "0" + str(o["contact"].get("phone") or "")[3:]), ("Adres", a.get("line")), ("İlçe / il", " / ".join(filter(None, (a.get("district"), a.get("city"))))),
+            ("Not", o["contact"].get("note"))]
+    stock = next((x[1] for x in it.options if x[0] == choice), it.stock) if it else None
+    return {"host": f and f["host"], "rows": [{"k": k, "v": v} for k, v in rows if v], "buy": round(it.buy * qty, 2) if it else None,
+            "enough": None if stock is None else stock >= qty, "sent_at": o["supply"].get("sent_at")}
+
+
+async def sent(conn: AsyncConnection, order_id: UUID) -> None:
+    try:
+        async with conn.transaction():
+            await conn.execute("SELECT core.supply_sent(%s)", (order_id,))
+    except errors.NoDataFound as e:
+        raise FlowError("Sipariş bulunamadı ya da artık iletilemez.", 404) from e

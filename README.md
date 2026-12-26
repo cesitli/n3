@@ -113,6 +113,7 @@ bütün sınıflamaları, aşağıda) ve ürün sınıfı (`product_class`; GS1 
 - `db/migrations/113_order_address.sql`: siparişte teslimat adresi (Anayasa 8.7, v1.41; `app/agent/orders.py`, `app/privacy/seal.py`). Hangi teslim şeklinin adres istediği veridedir (sahipsiz `delivery_kind` düğümü, `address`). Adres uygulamada şifrelenir (`N3_SEAL_KEY`, yazılmamışsa `N3_HMAC_KEY`'den türetilir), işletme onayladıktan sonra görür ve her görüntüleme kayda geçer. Onaylanmadan biten istekte hemen silinir; onaylanan siparişte 114 ile işlem kaydı kadar (10 yıl) saklanır. Çalıştırılmazsa sipariş eskisi gibi adressiz alınır. Test: `tests/test_order_address_db.py`.
 - `db/migrations/114_seller_orders.sql`: ürünü sohbetten ya da ilandan kartla satın alma (Anayasa 7.21, v1.42; `app/deals.py`, `app/agent/sellers.py`, `app/agent/orders.py`). Doğrulanmış satıcı bilgisi (`core.sellers`), siparişin koşulları, ödeme kaydı (`core.deal_payments`), kargo takip numarası, cayma, iade ve karta geri ödeme; iade edilemeyen mal türleri veridir (sahipsiz `return_exempt` düğümü). Onaylanan siparişin adresini 10 yıl saklar. 113'ten sonra çalıştırılır; tekrar çalıştırılabilir. Çalıştırılmazsa ürün ilanı satış yapmaz, işletme sayfası siparişi eskisi gibi çalışır. Test: `tests/test_seller_orders_db.py`, `tests/ekran/test_ilan_siparis.py`.
 - `db/migrations/115_work_rooms.sql`: siparişin, randevunun ve kiralamanın içinden yazışma (Anayasa 13.14 i, v1.43; `app/rooms/work.py`). Yeni tablo yok; mesajlar `events` içinde durur.
+- `db/migrations/116_supply_catalog.sql`: tedarikçi kataloğu (Anayasa 13.19; `app/supply`). `core.supply_feeds` bağlantıyı şifreli, dosyanın son halini sıkıştırılmış tutar; ürünler `nodes` içinde sıradan ilandır.
 - `db/seed/place_offers.json`: rehberdeki işletmenin penceresinde gösterilen "bu türde sık sunulanlar" (Anayasa 13.18 g; `app/places/ask.py`). Veritabanına yüklenmez, göç istemez; yeni tür ya da kategori satır eklenerek gelir, uygulama yeniden başlayınca geçerli olur.
 - `db/roles/create_api_login.sql`: uygulamanın bağlanacağı `n3_api` giriş rolü
 - `db/roles/create_places_login.sql`: rehber yükleyicinin `n3_guide` giriş rolü (yalnız bekleme tabloları ve geçiş fonksiyonu)
@@ -425,6 +426,22 @@ Siparişin, randevunun ve kiralamanın iki tarafı "Mesaj yaz" ile o kaydın iç
 ```bash
 sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/115_work_rooms.sql && sudo systemctl restart n3
 ```
+
+#### Tedarikçi kataloğu (116)
+
+Satıcı bayisi olduğu tedarikçinin ürün bağlantısını (XML) sohbete yapıştırır; kategori, fiyat kuralı ve teslimi seçer, örnek
+fiyatları görüp bir kez onaylar. Ürünler onun ilanı olur, stok ve fiyat saatte bir yenilenir (Anayasa 13.19; `app/supply`).
+Sipariş ödenince satıcı "Tedarikçiye ilet" ile hazır bilgiyi tedarikçinin paneline girer.
+```bash
+sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/116_supply_catalog.sql && sudo systemctl restart n3
+# crontab: */10 * * * * cd /home/cesitliilanlar.com/n3 && .venv/bin/python -m app.supply.worker >> /var/log/n3-supply.log 2>&1
+```
+- Görev kurulmazsa katalog ilk yayında dolar ama yenilenmez ve 24 saat sonra ürünler satıştan kalkar.
+- Bağlantı `N3_SEAL_KEY` ile şifreli durur; bu anahtar değişirse satıcı bağlantısını yeniden yapıştırır.
+- Bir katalogda en çok `N3_SUPPLY_MAX_ITEMS` ürün yayında olur (varsayılan 500). Yeni bir dosya biçimi `db/seed/feed_fields.json`'a alan
+  adı eklenerek tanınır.
+- Eksik: siparişin tedarikçiye kendiliğinden iletilmesi, seçenek başına ayrı stok, aynı ürünün satıcılarıyla tek satırda
+  görünmesi (13.19 j) ve ürünlerin Google'a açılması (13.19 f). Katalog yayın ücreti (7.20) için fiyat açılmadı, ücretsizdir.
 
 #### Doğrulanmış yorumlar (013)
 

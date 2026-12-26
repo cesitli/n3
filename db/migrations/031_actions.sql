@@ -184,7 +184,7 @@ BEGIN
          OR EXISTS (SELECT 1 FROM jsonb_array_elements(v_entry) e WHERE e NOT IN ('"chat"', '"page"'))
          OR (SELECT count(DISTINCT e) FROM jsonb_array_elements(v_entry) e) <> jsonb_array_length(v_entry) THEN 'entry'
     WHEN (v_entry ? 'chat') AND coalesce(v_flow, '') NOT IN ('quote', 'listing', 'plan', 'record', 'page_setup') THEN 'flow'
-    WHEN NOT (v_entry ? 'chat') AND p_attrs ? 'flow' THEN 'flow (yalniz sohbetten acilan islemde)'
+    WHEN NOT (v_entry ? 'chat') AND p_attrs ? 'flow' AND v_flow IS DISTINCT FROM 'catalog' THEN 'flow (yalniz sohbetten acilan islemde)'
     WHEN v_flow IN ('quote', 'listing', 'plan', 'record') AND length(btrim(coalesce(p_attrs ->> 'hint', ''))) NOT BETWEEN 3 AND 300 THEN 'hint'
     -- hint modelin istemine girer: tek satir, yalniz harf, rakam ve sade noktalama (talimat sokulamasin diye dar)
     WHEN p_attrs ? 'hint' AND (jsonb_typeof(p_attrs -> 'hint') IS DISTINCT FROM 'string'

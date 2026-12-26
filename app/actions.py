@@ -31,7 +31,9 @@ SEED_PATH = Path(__file__).resolve().parent.parent / "db" / "seed" / "actions.js
 #   plan:  kimlerle / ne zaman / nerede toplanir; onayla is sonucla kapanir (teklif ve ilan yok, 032)
 #   record: islemin sorulariyla bilgi toplanir, ozet belge hazirlanir, is 'Hazirlandi' ile kapanir (061)
 ROUTE_FLOWS = ("quote", "listing", "plan", "record")
-FLOWS = (*ROUTE_FLOWS, "page_setup")
+#   catalog: tedarikcinin urun dosyasi baglanir, urunler ilan olur (116, app/supply). Islem listelerinde
+#   ve modelin seceneklerinde yoktur (entry page): satici baglantisini yapistirinca ya da istegini yazinca acilir
+FLOWS = (*ROUTE_FLOWS, "page_setup", "catalog")
 # Yolu metni (catalog journey) olmayan yeni islem, akisinin varsayilan metnini kullanir.
 FLOW_JOURNEY = {"quote": "get_service", "listing": "create_listing", "plan": "plan_event", "record": "record"}
 DEFAULT_COUNTERPART = "kişilerden"
@@ -345,6 +347,16 @@ def choices(first: str | None = None, *, limit: int = 8) -> list[dict]:
 def is_setup(kind: str | None) -> bool:
     """Sayfa kurma akisi: karti yoktur, kurulum formu acilir."""
     return flow(kind) == "page_setup"
+
+
+def is_catalog(kind: str | None) -> bool:
+    """Tedarikci katalogu (116): karti yoktur, kendi ekrani acilir."""
+    return flow(kind) == "catalog"
+
+
+def catalog_kind() -> str | None:
+    """Tedarikci katalogu baglama islemi (116); kayit yoksa ya da kapaliysa None."""
+    return next((x.key for x in _current.ordered() if x.flow == "catalog"), None)
 
 
 def page_setup() -> PageSetup:

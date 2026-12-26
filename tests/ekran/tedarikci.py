@@ -1,0 +1,56 @@
+"""Deneme tedarikcisi: katalog gorevini (app/supply/worker.py) dosyasi ve resimleri hazir bir tedarikciyle calistirir.
+Ekran denemelerinde sunucu ayri surectir ve ag yoktur; siradaki katalog bu surecle okunur."""
+import asyncio
+import io
+import os
+import subprocess
+import sys
+import time
+
+import psycopg
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
+
+from tests.ekran.conftest import ADMIN, PW, ROOT
+
+DOSYA = "<Urunler>" + "".join(f"""<Urun><StokKodu>K{i}</StokKodu><UrunAdi>{ad}</UrunAdi><Kategori>{cat}</Kategori><AlisFiyati>{alis},90</AlisFiyati>
+  <ParaBirimi>TL</ParaBirimi><Stok>{stok}</Stok><Resim1>https://bayi.ornek-tedarik.com/{i}.png</Resim1></Urun>""" for i, (ad, cat, alis, stok) in enumerate([
+    ("Pamuklu basic tişört", "Giyim &gt; Tişört", 129, 40), ("Keten yazlık gömlek", "Giyim &gt; Gömlek", 249, 25), ("Cam saklama kabı üçlü set", "Mutfak &gt; Saklama Kapları", 89, 60),
+    ("Kablosuz mini el süpürgesi", "Elektronik &gt; Ev Aletleri", 399, 12), ("Çelik termos 500 ml", "Mutfak &gt; Termos", 179, 1)])) + "</Urunler>"
+
+
+def oku(iid: str) -> None:
+    """Sunucunun kendi denemesi (ag yok) bitince katalogun sirasini one alir ve gorevi calistirir."""
+    p = conninfo_to_dict(ADMIN)
+    host = p.get("host") or "127.0.0.1"
+    db = make_conninfo(host="127.0.0.1" if host.startswith("/") else host, port=p.get("port") or "5432", dbname=p["dbname"], password=PW, user="n3_api")
+    with psycopg.connect(ADMIN, autocommit=True) as c:
+        for _ in range(100):
+            if c.execute("SELECT 1 FROM core.supply_feeds WHERE intent_id = %s AND locked_at IS NULL AND due_at > now()", (iid,)).fetchone():
+                time.sleep(0.5)            # sunucu bir kez daha bakip birakir
+                c.execute("UPDATE core.supply_feeds SET due_at = now() - interval '1 second' WHERE intent_id = %s", (iid,))
+                break
+            time.sleep(0.1)
+        else:
+            raise AssertionError("sunucu katalogu birakmadi")
+    env = {**{k: v for k, v in os.environ.items() if not k.startswith("N3_")}, "N3_DATABASE_URL": db, "N3_HMAC_KEY": "t" * 64, "N3_LLM_PROVIDER": "fake"}
+    subprocess.run([sys.executable, "-m", "tests.ekran.tedarikci"], cwd=ROOT, env=env, check=True, timeout=60)
+
+
+async def _main() -> None:
+    from PIL import Image
+
+    from app.supply import feed, worker
+
+    async def fetch(url, limit=feed.MAX_FILE, timeout=90.0):
+        if not url.endswith(".png"):
+            return DOSYA.encode()
+        b = io.BytesIO()
+        Image.new("RGB", (900, 900), ["#b9d4e8", "#e8d9b9", "#c9e8b9", "#d5c4ee", "#eec4c4"][int(url[-5]) % 5]).save(b, "PNG")
+        return b.getvalue()
+    feed.fetch = fetch
+    await worker.main()
+
+
+if __name__ == "__main__":
+    assert os.environ.get("N3_LLM_PROVIDER") == "fake"
+    asyncio.run(_main())

@@ -1,0 +1,20 @@
+{
+  "_note": "Tedarikçi ürün dosyası (116; Anayasa 13.19 h). fields: her bilginin dosyalarda geçen etiket adları, öncelik sırasıyla (küçük harf, yalnız a-z0-9). Yeni bir biçim buraya ad eklenerek tanınır; kodda tedarikçi adı olmaz. say: cümlenin katalog bağlama isteği olduğunu söyleyen sözcük kümeleri (kümedeki her kök cümlede geçmeli). banned: internetten satışı yasak ya da izne bağlı mallar; adında geçen ürün yayına girmez. banned_ok: aynı sözcüğü taşıyan serbest ürünler.",
+  "fields": {
+    "sku": ["sku", "stockcode", "stokkodu", "stokkod", "productcode", "urunkodu", "urunkod", "code", "kod", "model", "productid", "urunid", "id", "barcode", "barkod", "ean", "gtin"],
+    "name": ["title", "name", "productname", "urunadi", "urunismi", "baslik", "adi", "ad", "stokadi", "label"],
+    "price": ["buyingprice", "purchaseprice", "alisfiyati", "bayifiyati", "dealerprice", "bayifiyat", "saleprice", "satisfiyati", "indirimlifiyat", "discountedprice", "price", "fiyat", "fiyati", "price1", "listprice", "listefiyati"],
+    "stock": ["stock", "quantity", "stok", "stokadedi", "stokmiktari", "stockamount", "stockquantity", "miktar", "adet", "qty", "amount"],
+    "currency": ["currency", "parabirimi", "doviz", "currencycode", "currencyabbr", "kur"],
+    "category": ["category", "categorypath", "categoryname", "kategori", "kategoriadi", "producttype", "maincategory", "anakategori", "topcategory", "ustkategori"],
+    "brand": ["brand", "marka", "manufacturer", "uretici", "vendor"],
+    "text": ["detail", "details", "description", "aciklama", "urunaciklamasi", "detay", "longdescription", "icerik"],
+    "vat": ["tax", "vat", "kdv", "kdvorani", "vatrate", "taxrate"],
+    "image": ["image", "images", "img", "imageurl", "imagelink", "picture", "pictures", "pictureurl", "resim", "resimler", "resimurl", "photo", "gorsel", "picturepath", "imgitem", "path", "url"]
+  },
+  "variants": ["variant", "variants", "varyant", "varyantlar", "option", "options", "secenek", "secenekler", "subproduct", "subproducts", "altsecenek", "combination", "combinations", "varyasyon"],
+  "try": ["", "tl", "try", "trl", "₺", "turklirasi", "0"],
+  "banned": ["elektronik sigara", "e sigara", "sigara", "tutun", "puro", "vape", "nargile tutunu", "raki", "votka", "viski", "tabanca", "tufek", "mermi", "fisek", "barut", "sahte", "replika", "recete", "viagra", "uyusturucu"],
+  "banned_ok": ["sigara tabakasi", "sigaralik", "cakmak", "kul tablasi", "tabancasi", "tabanca seti", "oyuncak", "su tabancasi", "silikon tabanca", "boya tabancasi", "bardak", "kadeh"],
+  "say": [["xml", "urun"], ["xml", "bagla"], ["xml", "sat"], ["tedarikci", "urun", "sat"], ["tedarikci", "urun", "bagla"], ["bayi", "urun", "sat"], ["bayi", "katalog"], ["tedarikci", "katalog"], ["dropship"], ["stoksuz", "sat"]]
+}

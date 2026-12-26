@@ -97,7 +97,7 @@ async def _outcomes(conn: AsyncConnection) -> dict[str, dict]:
 def _result(a: actions.Action, outs: dict[str, dict]) -> str | None:
     """Islemin sonucu: kendi adi ("Satıldı", "Kiralandı"; islemin kaydindaki result). Adi yoksa ilk olumlu, platformda
     gerceklesen sonuc turunun adi. Sayfa kurulumu sonuc turuyle degil yayinla biter: adi dogrudan kayittan."""
-    if a.flow == "page_setup":
+    if a.flow in ("page_setup", "catalog"):
         return a.result
     for k in a.outcomes or ():
         o = outs.get(k)
