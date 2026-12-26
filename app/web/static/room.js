@@ -1,6 +1,7 @@
 /* İş sohbeti (038): talep eden ile karşı tarafın aynı işteki konuşması. Tek çizici, iki yüz:
  *  - talep eden (oturumlu): /v1/jobs/<iş>/rooms/<oda>
  *  - karşı taraf (hesapsız, bağlantıyla): /q/<token>
+ *  - kaydın iki tarafı da hesaplı (account; 115): /v1/talks/<order|booking>/<kayıt>, iki tarafa da aynı çizim
  * Akışı sunucu kurar (mesaj, teklif kartı, adımlar, numara paylaşımı, kapanış); burada yalnız çizilir.
  * Kartlardaki tutar ve adımlar çekirdekten gelir; mesaj metni düz metindir (bağlantı tıklanmaz). */
 (function () {
@@ -18,7 +19,7 @@
 
   async function call(opts, method, path, body) {
     const r = await fetch(path, {
-      method, credentials: opts.side === "provider" ? "omit" : "same-origin", cache: "no-store",
+      method, credentials: opts.side === "provider" && !opts.account ? "omit" : "same-origin", cache: "no-store",
       headers: Object.assign({ Accept: "application/json" }, body ? { "Content-Type": "application/json" } : {}),
       body: body ? JSON.stringify(body) : undefined,
     });
@@ -50,7 +51,7 @@
   }
 
   function mount(host, opts) {
-    const side = opts.side;
+    let side = opts.side;
     const who = opts.counterpart || "Karşı taraf";
     let state = null;
     let timer = null;
@@ -88,6 +89,7 @@
       const chips = data.chips || room.chips || [];
       const card = "card" in data ? data.card : (state && state.card) || null;
       state = { room, card };
+      if (opts.account) side = room.side;       // hangi taraf olduğunu kayıt söyler
       drawHead(room);
       drawFeed(room);
       drawExtra(room, card);
@@ -103,12 +105,12 @@
 
     function drawHead(room) {
       const status = room.blocked ? "Kapatıldı" : room.closed ? "İş kapandı" : room.open ? "Açık" : "";
-      const title = side === "requester" ? (room.counterpart || who) : "Müşteri";
-      const sub = side === "requester"
+      const title = side === "requester" || opts.account ? (room.counterpart || who) : "Müşteri";
+      const sub = opts.account ? room.about || "" : side === "requester"
         ? (room.opened ? "Bağlantını açtı · numara gizli" : "Bağlantını henüz açmadı · numara gizli")
         : "Numaran gizli. Müşteriyle buradan yazışabilirsin.";
       const acts = el("div", { class: "room-acts" });
-      if (room.open) {
+      if (room.open && !opts.account) {
         if (side === "requester") {
           acts.append(linkBtn("Özetle", summarize));
           acts.append(linkBtn("Haber ver", nudge));
@@ -117,7 +119,7 @@
       }
       if (!room.blocked) {
         acts.append(linkBtn("Şikâyet et", report));
-        acts.append(linkBtn("Engelle", block));
+        if (!opts.account) acts.append(linkBtn("Engelle", block));
       }
       head.replaceChildren(
         el("div", { class: "room-who" }, [
@@ -141,7 +143,7 @@
       for (const it of room.items || []) {
         if (it.type === "msg") {
           const mine = it.side === side;
-          const meta = when(it.at) + (mine && side === "requester" && it.seen ? " · görüldü" : "");
+          const meta = when(it.at) + (mine && (side === "requester" || opts.account) && it.seen ? " · görüldü" : "");
           nodes.push(el("div", { class: "rmsg " + (mine ? "mine" : "theirs") }, [
             el("div", { class: "rtext", text: it.text }), el("div", { class: "rmeta", text: meta })]));
           if (it.warn) nodes.push(el("div", { class: "room-warn inline", text: it.warn }));
@@ -157,7 +159,7 @@
         } else if (it.type === "contact") {
           nodes.push(el("div", { class: "rsys", text: "Numaranı paylaştın. Karşı taraf da paylaşınca iki numara da görünür." }));
         } else {
-          const t = eventText(it, side, room.counterpart || who);
+          const t = it.type === "record" ? `${it.text} ${when(it.at)}` : eventText(it, side, room.counterpart || who);
           if (t) nodes.push(el("div", { class: "rsys", text: t }));
         }
       }

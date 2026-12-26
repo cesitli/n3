@@ -1159,6 +1159,13 @@ a.lv-p:hover { background: var(--soft); }
 .log .room-feed { max-height: none; overflow: visible; }
 .log .room { min-height: 0; }
 .room-input { min-height: 42px; }
+/* Pencerede (115): akış kayar, yazı alanı hep görünür */
+.pv-box .room { min-height: 0; }
+.pv-box .room-feed { max-height: 46vh; min-height: 120px; }
+.pv-box .room-foot { background: none; }
+.room-who > div:nth-child(2) { min-width: 0; overflow-wrap: anywhere; }
+.room-pill { flex: none; }
+.btn.talk { display: inline-flex; align-items: center; gap: 8px; align-self: flex-start; }
 /* Rolün meslek kolu (037) */
 .occ { display: grid; gap: 6px; }
 .occ-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }

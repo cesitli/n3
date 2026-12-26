@@ -229,6 +229,16 @@ Talep eden ile karşı taraf işin içinde yazışır (`db/migrations/038_rooms.
 | `POST .../block` | `POST /q/{token}/block` | Odayı kapat |
 | `POST .../nudge`, `POST .../summary` | `POST /q/{token}/step` | Haber ver, özet · adım onayı |
 
+**İşlemin içinden yazışma (115; `db/migrations/115_work_rooms.sql`, `app/rooms/work.py`).** İki tarafın da hesabı olan kayıtta oda = (kaydın türü, kaydın kimliği). Tür bugün `order` ya da `booking` (kiralama dahil); yeni kayıt türünün tarafları yalnız `core.work_room` işlevine eklenir. Uçlar iki tarafa aynıdır, kim olduğu oturumdan okunur; taraf olmayana 404 döner.
+
+| Uç | Ne yapar |
+|---|---|
+| `GET /v1/talks/{tür}/{kimlik}` | `room` (`side`, `counterpart`, `about`, `open`, `items`) ve `chips`; okundu işaretler. `items` içinde mesaj `msg`, kaydın adımı `record` |
+| `POST .../messages` | Mesaj (1000 karakter, konuşma başına 300) |
+| `POST .../report` | Şikâyet (017 kuyruğu, karşı tarafın son 10 mesajı) |
+
+Sipariş ve randevu satırlarındaki `unread` konuşması olan kayıtta sayıdır (0 da olur), konuşması olmayanda yoktur. Okunmamış mesaj Panelim'de uyarı olarak çıkar ve `/panelim?konusma={tür}-{kimlik}` ile konuşmayı doğrudan açar.
+
 ## 3m. İşlem penceresi
 
 Bir işin sohbetinden başlayan başka işlem, sohbetten çıkmadan açılır pencerede ilerler (`app/web/static/flow.js`; Anayasa 1.7).

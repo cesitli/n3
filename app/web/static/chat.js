@@ -1211,6 +1211,9 @@
       kids.push(bar, ...panes);
     } else kids.push(...renderBlocks((scr.blocks || []).filter((b) => b.type !== "header"), ctx));
     $("panel").replaceChildren(...kids);
+    // "Cevapla" uyarısı doğrudan konuşmayı açar (115); kapanınca panel yenilenir
+    const talk = /^(order|booking)-([0-9a-f-]{36})$/.exec(new URLSearchParams(location.search).get("konusma") || "");
+    if (talk && location.pathname === "/panelim") { history.replaceState(null, "", "/panelim"); openTalk(talk[1], talk[2]).then(() => loadPanel()); }
   }
   let panelTab = "rollerim";
   const roleOpen = {};   // akordeon: kullanıcının açtığı / kapattığı roller (yoksa yalnız etkin rol açık)
@@ -6696,6 +6699,7 @@
         acts.append(el("a", { class: "btn wa", target: "_blank", rel: "noopener noreferrer",
           href: "https://wa.me/" + phone.slice(1) + "?text=" + encodeURIComponent(msg), text: "WhatsApp'tan yaz" }));
       }
+      if (!opt.readOnly && o.unread != null) acts.append(talkButton("order", o));
       if (o.address === "open") row.append(addressButton(o, "Teslimat adresini göster"));
       else if (o.address && o.status === "pending") row.append(el("p", { class: "muted small", text: "Açık adresi onayladıktan sonra görürsün." }));
       if (acts.childNodes.length) row.append(acts);
@@ -6705,6 +6709,23 @@
     box.append(el("p", { class: "muted small", text: opt.sale ? "Buradaki siparişlerin parası ödendi. İptal eder ya da iadeyi tamamlarsan para alıcının kartına kendiliğinden döner. Adresi yalnız teslimat için kullan."
       : "Onayladığın sipariş stoktan düşer. Ödemeyi müşteriyle konuşursun. Adresi yalnız teslimat için kullan. Onaylamadığın istek 24 saat sonra boşa çıkar." }));
     return box;
+  }
+
+  /* İşlemin içinden yazışma (115): sipariş, randevu ve kiralamanın iki tarafı aynı konuşmayı açar; oda ayrıca kurulmaz. */
+  function openTalk(kind, id) {
+    const d = dialog("Konuşma", null, "Kapat");
+    const host = el("div", { class: "room-host" });
+    d.body.append(host);
+    const room = N3Room.mount(host, { account: true, side: "requester", base: `/v1/talks/${kind}/${encodeURIComponent(id)}` });
+    d.done.then(() => room.stop());
+    return d.done;
+  }
+  function talkButton(kind, x) {
+    if (x.unread == null) return null;
+    const b = el("button", { type: "button", class: "btn talk", onclick: () => { x.unread = 0; paint(); openTalk(kind, x.id); } });
+    const paint = () => b.replaceChildren(document.createTextNode("Mesaj yaz"), ...(x.unread ? [el("span", { class: "room-badge", text: String(x.unread), "aria-label": x.unread + " yeni mesaj" })] : []));
+    paint();
+    return b;
   }
 
   function bookingRequests(list, slots = true, opt = {}) {
@@ -6742,6 +6763,7 @@
         acts.append(el("a", { class: "btn wa", target: "_blank", rel: "noopener noreferrer",
           href: "https://wa.me/" + phone.slice(1) + "?text=" + encodeURIComponent(msg), text: "WhatsApp'tan yaz" }));
       }
+      if (b.unread != null) acts.append(talkButton("booking", b));
       if (acts.childNodes.length) row.append(acts);
       if (b.result && b.status === "confirmed") row.append(resultBox(b.result, afterAct));
       box.append(row);
@@ -10258,6 +10280,7 @@
         ev.target.disabled = true;
         try { await api("POST", `/v1/orders/${encodeURIComponent(o.id)}`, { action: "cancel" }); loadPanel(); } catch (_) { ev.target.disabled = false; }
       } }) : null,
+      talkButton("order", o),
       o.can_return || o.return ? returnBox(o) : null,
       o.can_review ? reviewButton("order", o.id) : null,
       o.result && (o.status === "accepted" || o.status === "fulfilled") && !(o.return && !o.return.rejected) ? resultBox(o.result) : null,
@@ -10309,6 +10332,7 @@
         ev.target.disabled = true;
         try { await api("POST", `/v1/bookings/${encodeURIComponent(b.id)}/cancel`, {}); loadPanel(); } catch (_) { ev.target.disabled = false; }
       } }) : null,
+      talkButton("booking", b),
       ...window.N3Calendar.mine(b, api, () => loadPanel()),
       b.can_review ? reviewButton("booking", b.id) : null,
       b.result && b.status === "confirmed" ? resultBox(b.result) : null,

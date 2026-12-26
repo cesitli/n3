@@ -3028,6 +3028,7 @@ async def my_bookings(conn: AsyncConnection, owner_id: UUID, limit: int = 20) ->
 async def with_results(conn: AsyncConnection, rows: list[dict]) -> list[dict]:
     """Sonuc kaydi (056): kaynak rozeti, yeni musteri, oldu/olmadi cevabi. Karsi tarafin cevabi gelmez."""
     from app import results
+    from app.rooms import work
 
     for src, kind in (("booking", "slot"), ("rental", "rental")):
         ids = [r["id"] for r in rows if r.get("kind", "slot") == kind]
@@ -3035,7 +3036,7 @@ async def with_results(conn: AsyncConnection, rows: list[dict]) -> list[dict]:
         for r in rows:
             if (v := found.get(r["id"])) is not None:
                 r["result"] = v
-    return rows
+    return await work.mark(conn, "booking", rows)
 
 
 async def pages_for_intent(conn: AsyncConnection, owner_id: UUID, r: dict, limit: int = 5) -> list[dict]:

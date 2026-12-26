@@ -59,6 +59,12 @@ async def run(limit: int = 500) -> dict:
             stats["addresses"] = int((await cur.fetchone())["n"])
     except errors.UndefinedFunction:   # 114 kurulmamis
         stats["addresses"] = 0
+    try:
+        async with anon_tx() as conn:
+            cur = await conn.execute("SELECT core.work_room_purge(%s) AS n", (s.closed_job_retention_days,))
+            stats["work_talks"] = int((await cur.fetchone())["n"])
+    except errors.UndefinedFunction:   # 115 kurulmamis
+        stats["work_talks"] = 0
     async with anon_tx() as conn:
         cur = await conn.execute("SELECT core.learning_flush(%s) AS n", (s.learning_batch_min,))
         stats["flushed"] = int((await cur.fetchone())["n"])

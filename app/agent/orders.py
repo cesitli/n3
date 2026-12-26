@@ -378,12 +378,13 @@ async def _with_address(conn: AsyncConnection, rows: list[dict]) -> list[dict]:
 async def _with_results(conn: AsyncConnection, rows: list[dict]) -> list[dict]:
     """Sonuc kaydi (056): kaynak rozeti, yeni musteri, teslim cevabi."""
     from app import results
+    from app.rooms import work
 
     found = await results.views(conn, "order", [r["id"] for r in rows])
     for r in rows:
         if (v := found.get(r["id"])) is not None:
             r["result"] = v
-    return rows
+    return await work.mark(conn, "order", rows)
 
 
 def overlay_stock(setup: dict, live_attrs: dict | None) -> dict:
