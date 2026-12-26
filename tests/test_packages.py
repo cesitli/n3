@@ -77,7 +77,6 @@ async def test_assistant_use_check(monkeypatch):
 # Uctan uca (025 yuklu test veritabani)
 # ---------------------------------------------------------------------------
 SETUP = {
-    "contact": {"phone": "0362 123 45 67"},
     "business_name": "Pilates Stüdyo", "business_type": "kuafor",
     "services": [{"name": "Seans", "minutes": 60, "price_try": 400}],
     "days": [1, 2, 3, 4, 5, 6, 7], "open": "08:00", "close": "20:00", "step": 60, "capacity": 1,

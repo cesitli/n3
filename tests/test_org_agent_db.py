@@ -15,7 +15,7 @@ from tests.test_phone_db import client  # noqa: F401,F811
 from tests.test_phone_db import pytestmark  # noqa: F401
 
 SHOP = {
-    "business_name": "Vekil Kuaför", "business_type": "kuafor", "contact": {"phone": "0362 123 45 67"},
+    "business_name": "Vekil Kuaför", "business_type": "kuafor",
     "services": [{"name": "Saç kesimi", "minutes": 30, "price_try": 450},
                  {"name": "Şampuan", "minutes": 30, "price_try": 120, "stock": 5}],
     "capabilities": ["booking", "order"], "delivery": [{"kind": "pickup"}],

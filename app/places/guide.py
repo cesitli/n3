@@ -273,8 +273,8 @@ async def with_wanted(conn: AsyncConnection, owner_id: UUID, r: dict, local: dic
 
 
 def known_draft(draft: dict, known: dict) -> dict:
-    """Sayfa kurulumunun bilinen alanlari: ad ve iletisim acik veriden gelir. Telefon yazili gelir ama
-    sahibi kurulumda gorup yayinlamadan acilmaz (13.11, booking._contact_gap)."""
+    """Sayfa kurulumunun bilinen alanlari: ad ve iletisim acik veriden gelir. Telefon ve adres yazili ama kapalidir;
+    sayfada gorunmesini sahibi kurulumda isaretler (13.13)."""
     from app.agent.booking import Contact
 
     out = {**draft, "business_name": known["name"]}
@@ -282,7 +282,7 @@ def known_draft(draft: dict, known: dict) -> dict:
     for k in ("phone", "address"):
         try:
             if v := getattr(Contact(**{k: known.get(k)}), k):
-                contact |= {k: v, **({"show_phone": False} if k == "phone" else {})}
+                contact |= {k: v, f"show_{k}": False}
         except ValidationError:      # acik verideki deger formun kuralina uymuyor: sahibi kendisi yazar
             continue
     return {**out, **({"contact": contact} if contact else {})}

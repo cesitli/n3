@@ -22,7 +22,6 @@ pytestmark = pytest.mark.skipif(not ADMIN, reason="N3_TEST_ADMIN_URL tanimli deg
 DAY = 5000   # 50 TL / gun
 
 SETUP = {
-    "contact": {"phone": "0362 123 45 67"},
     "business_name": "Sponsor Kuaför", "business_type": "kuafor", "capabilities": ["booking"],
     "services": [{"name": "Saç kesimi", "minutes": 30, "price_try": 400}],
     "days": [1, 2, 3, 4, 5, 6, 7], "open": "08:00", "close": "22:00", "step": 30, "capacity": 1,

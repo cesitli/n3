@@ -19,7 +19,6 @@ def _needs_005():
 
 
 SETUP = {
-    "contact": {"phone": "0362 123 45 67"},
     "business_name": "Deneme Kuaför", "business_type": "kuafor",
     "services": [{"name": "Saç kesimi", "minutes": 30, "price_try": 400}, {"name": "Fön", "minutes": 30}],
     "days": [1, 2, 3, 4, 5, 6, 7], "open": "08:00", "close": "22:00", "break": {"from": "12:00", "to": "13:00"},
@@ -91,12 +90,12 @@ async def test_salon_offers_bookable_appointments(client):  # noqa: F811
         page = await bot.get(slug)
         assert page.status_code == 200
         assert "Randevu" in page.text and "Deneme Kuaför" in page.text
-        # arama motoru (Anayasa 13.13): onayli sayfa dizine acik, sunucuda duz HTML ve JSON-LD; yalniz sayfadaki telefon
+        # arama motoru (Anayasa 13.13): onayli sayfa dizine acik, sunucuda duz HTML ve JSON-LD; telefon yok
         assert '<meta name="robots" content="index, follow">' in page.text
         assert '<article id="ssr"' in page.text and "<h1>Deneme Kuaför</h1>" in page.text
         assert '"@type": "HairSalon"' in page.text and '"addressLocality": "İlkadım"' in page.text
         assert f'<link rel="canonical" href="https://test{slug}">' in page.text
-        assert "+90" not in page.text.replace("+903621234567", "") and "0532" not in page.text
+        assert "+90" not in page.text and "0532" not in page.text
         assert (await bot.get(f"/is/baska-ad-{seo.short_id(lid)}")).headers["location"] == slug
         assert (await bot.get("/is/yok-000000000000")).status_code == 404
         assert f"https://test{slug}" in (await bot.get("/sitemap.xml")).text

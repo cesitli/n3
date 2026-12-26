@@ -12,7 +12,7 @@ import logging
 
 from pydantic import TypeAdapter, ValidationError
 
-from app import actions, catalog, modules, seo
+from app import actions, modules, seo
 from app.promos import MONTHS
 from app.screens.blocks import Block, Screen
 
@@ -343,79 +343,38 @@ def _business(x: dict, biz: dict, own: bool) -> Screen:
     return Screen(screen="listing.business", head=_valid(head), blocks=_valid(reach + ask + acts + tail))
 
 
-def _crumbs(x: dict) -> list[dict]:
-    """Urunun turunun giris sayfalari, genisten dara ("Giyim" ilde, "Elbise" ilcede). Sayfasi olmayan tur yazilmaz."""
-    from app import directory
-
-    p = x.get("area") or {}
-    if not p.get("city") or not x.get("type"):
-        return []
-    pages = {t.key: t for t in directory.page_types()}
-    line = [pages[k] for k in catalog.path(x["type"]) if k in pages][:3]
-    return [{"label": t.label, "href": directory.path(p["city"], p.get("district") if i == 0 else None, t.key)}
-            for i, t in enumerate(line)][::-1]
-
-
-def _product(x: dict, own: bool, until_t: str, who: list) -> Screen:
-    """Urun ilani (13.16): resimler, ad, fiyat, secenekler ve satici tek kartta; bilgiler ve soru kutusu altinda.
-    Saticinin adi ve numarasi gorunmez (13.11), alici not birakir."""
-    pr, area = x["product"], x.get("area") or {}
-    price = pr.get("price") or {}
-    where = "/".join(p for p in (area.get("district"), area.get("city")) if p)
-    ask = "Satıcıya yaz" if price.get("amount") else "Fiyat sor"
-    rows = [{"k": f.get("label", ""), "v": str(f.get("value", ""))} for f in pr.get("facts") or [] if f.get("label")]
-    head = [
-        *([{"type": "photos", "id": "photos", "items": x["photos"], "alt": x["title"]}] if x.get("photos") else []),
-        {"type": "product", "id": "product", "text": x["title"], "tag": pr["tag"], "price": price.get("value"),
-         "amount": bool(price.get("amount")), "options": pr.get("options") or [], "pick": not own, "button": None if own else ask,
-         "crumbs": _crumbs(x),
-         "seller": {"title": "Satıcı", "sub": " · ".join(v for v in (x.get("role_label"), where) if v) or None,
-                    "note": "Adı ve numarası burada görünmez. Yazarsan numaranı yalnız o görür, isterse sana döner."},
-         "meta": " · ".join(v for v in (*who[1:], until_t) if v)},
-    ]
-    blocks = [
-        *([{"type": "details", "id": "details", "title": "Ürün bilgileri", "text": x.get("text") or None, "rows": rows}]
-          if rows or x.get("text") else []),
-        *([] if own else [{
-            "type": "message", "id": "message", "title": "Sormak istediğin bir şey mi var?",
-            "help": ("Seçimin nota yazılı gelir. " if pr.get("options") else "")
-            + "Numaranı ve notunu yalnız satıcı görür. İsterse WhatsApp'tan sana döner.", "button": ask}]),
-        {"type": "action", "id": "home", "label": "Ben de bir şey halletmek istiyorum", "href": "/"},
-    ]
-    return Screen(screen="listing.single", head=_valid([*_own_link(x, own), *head]), blocks=_valid(blocks))
-
-
-def _own_link(x: dict, own: bool) -> list[dict]:
-    """Sahibi de ilanini herkesin gordugu gibi gorur; isine tek dokunusla doner."""
-    if not own or not x.get("own_intent_id"):
-        return []
-    return [{"type": "links", "id": "own", "items": [{"href": "/is/" + x["own_intent_id"],
-                                                      "label": ("İlanını" if x.get("side") == "supply" else "Talebini") + " yönet",
-                                                      "sub": "Bu senin kaydın; başkaları böyle görüyor."}]}]
-
-
 def _single(x: dict, own: bool) -> Screen:
     until = (x.get("until") or "")[:10]
+    mine = "İlanını" if x.get("side") == "supply" else "Talebini"
     pics = x.get("photos") or []
-    rows = x.get("fields") or []
+    pr = x.get("product")
+    rows = (pr.get("facts") if pr else x.get("fields")) or []
     until_t = ""
     if until:
         until_t = f"{int(until[8:])} {MONTHS[int(until[5:7]) - 1]} tarihine kadar yayında"
     who = [x.get("role_label"), f"{x['age_days']} gün önce" if x.get("age_days") else "bugün"]
-    if x.get("product"):
-        return _product(x, own, until_t, who)
     head = [
-        *_own_link(x, own),
+        # Sahibi de ilanini herkesin gordugu gibi gorur; isine tek dokunusla doner
+        *([{"type": "links", "id": "own", "items": [{"href": "/is/" + x["own_intent_id"], "label": f"{mine} yönet",
+                                                     "sub": "Bu senin kaydın; başkaları böyle görüyor."}]}]
+          if own and x.get("own_intent_id") else []),
         # Sahibinin resmi varsa cizilen sahnenin yerini alir: gercek urun, turun genel ciziminden cok sey anlatir
         *([{"type": "photos", "id": "photos", "items": pics, "alt": x["title"]}] if pics else []),
+        # Urun ilani (13.16): tabela yerine ad, fiyat ve secenekler
+        {"type": "product", "id": "product", "text": x["title"], "tag": pr["tag"], "price": (pr.get("price") or {}).get("value"),
+         "amount": bool((pr.get("price") or {}).get("amount")), "options": pr.get("options") or [], "pick": not own, "button": None if own else "Satıcıya yaz",
+         "meta": " · ".join(v for v in ("/".join(p for p in ((x.get("area") or {}).get("district"), (x.get("area") or {}).get("city")) if p),
+                                        *who, until_t) if v)}
+        if pr else
         {"type": "header", "id": "head", "text": x["title"], "sign": True, "scene": None if pics else x.get("scene"),
          "subtitle": " · ".join(v for v in ("İlan" if x.get("side") == "supply" else "Talep", until_t) if v),
          "meta": " · ".join(v for v in who if v)},
         *([{"type": "text", "id": "text", "text": x["text"]}] if x.get("text") else []),   # sahibinin onayladigi metin
         {"type": "facts", "id": "fields", "rows": [{"k": f.get("label", ""), "v": str(f.get("value", ""))}
                                                      for f in rows if f.get("label")]}
-        if rows else {"type": "notice", "id": "fields", "text": "Ayrıntı paylaşılmamış."},
+        if rows else None if pr else {"type": "notice", "id": "fields", "text": "Ayrıntı paylaşılmamış."},
     ]
+    head = [b for b in head if b]
     acts = [] if own else [{"type": "message", "id": "message", "title": "İlgileniyor musun?", "emphasis": "primary",
                             "help": "Numaranı ve kısa notunu yalnız kayıt sahibine bırakırsın. Sahibi isterse WhatsApp'tan sana döner.",
                             "button": "İlgileniyorum"}]

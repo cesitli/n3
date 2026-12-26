@@ -25,7 +25,6 @@ davranışı onaylayınca aynı PR'da buraya bir satır ve denemesi eklenir.
 - `ana-gezinme`: "faturalarım", "işlerim" gibi kısa istekler iş açmaz, ilgili ekrana götürür. (PR 79, 118)
 - `ana-arama`: "Sadece mavi renkli bmw 500000 e kadar" gibi bir cümle iş açmaz; uyan yayındaki kayıtlar sohbette sıralanır (tutar verildiyse ucuzdan pahalıya), yakın olanlar neyi tutmadığıyla ayrı durur. Her türde aynı çalışır. (PR 205)
 - `ana-arama-daralt`: Ölçüte dokununca o ölçüt çıkar, "450 bine kadar" gibi kısa bir ek aynı listeyi değiştirir; kayıt pencerede incelenir, iş yalnız "Bu aramayla iş başlat" denince başlar. (PR 205)
-- `ana-arama-resim`: Arama listesinde resmi olan kayıt büyük resmiyle görünür, adı ve fiyatı yanındadır. (PR 221)
 - `rol-degisince-orta`: Bir iş ya da ilan açıkken soldan başka rol seçilince ortada o rolün ana ekranı açılır; geri tuşu kayda döner. "Tümü" kaydı kapatmaz. (PR 195)
 
 - `aydinlatma-pencere`: Aydınlatma metni sayfanın içinde yer kaplamaz, pencerede kısa bir özet ve tam metnin bağlantısı olarak açılır; özet sığmazsa kendi içinde kayar, bağlantı, onay kutusu ve düğme hep görünür. Kapatan kişi sayfada kalır, metin okunmadan yazdığı gönderilmez, iş başlatırken yeniden sorulur. (PR 192, 200)
@@ -67,8 +66,6 @@ davranışı onaylayınca aynı PR'da buraya bir satır ve denemesi eklenir.
 - `ilan-sayfasi`: İlk kez gelen kişi resimleri, adı, fiyatı, bütün bilgileri ve onaylı metni görür; sahibine not bırakabilir. (PR 168, 176, 178)
 - `ilan-secenek`: Alıcının seçtiği seçenekler bıraktığı nota yazılır. (PR 178)
 - `ilan-arama`: Google'a giden sayfada ad, resim, bilgiler ve metin vardır; açıklama fiyatla başlar. (PR 169, 179)
-- `ilan-urun-duzen`: Ürün ilanında resim, ad, fiyat, seçenekler ve satıcı kutusu tek karttadır, ürün bilgileri altında kendi kartındadır. Telefonda fiyat ve düğme ekranın altında sabit durur, not kutusu gelince çekilir. (PR 221)
-- `ilan-fiyat-sor`: Fiyatı yazılmamış üründe düğme "Fiyat sor"dur; soru ve seçilenler nota yazılı gelir. (PR 221)
 
 ## İşletme sayfası
 
@@ -76,8 +73,6 @@ davranışı onaylayınca aynı PR'da buraya bir satır ve denemesi eklenir.
 - `sayfa-sahibi`: Sahibi sayfasını müşterinin gördüğü gibi görür, "Sayfanı yönet" bağlantısı vardır. (PR 151)
 
 - `sayfa-kurulum`: Sayfa kurulumu adım adım ilerler; adını yazıp "İleri" demek tek dokunuşta yeter. (PR 38, 131)
-- `sayfa-iletisim`: İşletme sayfası telefonsuz yayınlanmaz, telefonu ve açık adresi müşteriye görünür; evden çalışan adresini il/ilçe düzeyinde tutar. (PR 221)
-- `sayfa-google`: İşletme sayfası Google'a açık yayınlanır, bu yayınla adımında yazar; sahibi sayfasından tek dokunuşla kapatır ve açar. (PR 221)
 
 - `randevu-kendiliginden`: İşletme isterse randevu ayarından açar, boş saate gelen randevu hemen onaylanır. Kapalı gelir; açılmadıkça her isteği işletme onaylar. (PR 197)
 - `randevu-kapora`: İşletme isterse kapora ister. Müşteri işletmenin hesabını yalnız randevusu onaylanınca görür ve parayı doğrudan oraya gönderir; işletme gelince işaretler. (PR 199)

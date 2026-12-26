@@ -47,10 +47,9 @@ async def test_name_price_and_public_page(client):  # noqa: F811
     lid = _cons(iid)["listing_id"]
     await _p(client, iid, price=400)                                     # yayindaki ilan da degisir
     assert _node(lid)["product"]["price"]["amount"] == 400
-    scr = (await client.get(f"/v1/listings/{lid}")).json()["listing"]["screen"]
-    head = {b["type"]: b for b in [*scr["head"], *scr["blocks"]]}
+    head = {b["type"]: b for b in (await client.get(f"/v1/listings/{lid}")).json()["listing"]["screen"]["head"]}
     assert "header" not in head and head["product"]["text"] == "Kadın tişört" and head["product"]["options"][0]["values"] == ["S", "M"]
-    assert "Beden" not in [x["k"] for x in head["details"]["rows"]]
+    assert "Beden" not in [x["k"] for x in head["facts"]["rows"]]
 
 
 async def test_renaming_rewrites_the_draft_text(client):  # noqa: F811

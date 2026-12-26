@@ -58,7 +58,7 @@ PHASE_SETUP, PHASE_LIVE = "setup", "booking_live"
 LIVE_DAYS = 90
 ENDED_DAYS = 30        # suresi biten sayfa bu kadar gun daha baglantisiyla acilir; iletisim ve formlar kapali (084)
 RENEW_DAYS = 14        # bitmesine bu kadar kala sahibine yenileme onerilir
-TERMS_VERSION = "b4"  # b2: isletme sayfasi (randevu + teklif); b3: kendiliginden onay ayari (104); b4: iletisim ve arama (13.11, 13.13 v1.40)
+TERMS_VERSION = "b3"  # b2: isletme sayfasi (randevu + teklif); b3: kendiliginden onay ayari (104)
 CAPABILITIES = modules.page_keys()   # sayfa yetenekleri modul kaydindan (app/modules/registry.py)
 DELIVERY = ("pickup", "delivery", "cargo")   # gelip alma, adrese teslim, kargo
 MAX_STOCK = 100_000
@@ -73,8 +73,7 @@ MAX_SPECS = 16          # bir kalemin ozellikleri (turun alanlari + isletmenin k
 MAX_SPEC_VALUES = 12    # cok secimli alanda en cok deger
 RENT_MAX_DAYS = 30
 TERMS = [
-    "Sayfan platformda herkese açık olur, Google ve diğer arama motorlarında da görünür. Aramada görünmesini yayınlarken ya da "
-    "sonra kapatabilirsin; bağlantıyı istediğin yerde paylaşırsın.",
+    "Sayfan platformda herkese açık olur; bağlantıyı istediğin yerde paylaşabilirsin.",
     "Sayfada yalnız sayfanın adı, sundukların (yazdığın fiyat ve birimle), çalışma saatlerin ve il / ilçe / mahallen "
     "görünür. Telefonunu ve açık adresini yalnız sen yazıp açarsan gösteririz; istediğin an değiştirir ya da kapatırsın. "
     "Diğer işlerin görünmez.",
@@ -87,20 +86,6 @@ TERMS = [
     f"Sayfa {LIVE_DAYS} gün yayında kalır; istediğin an kapatırsın. Süre bitince iletişim bilgilerin ve istek formların "
     "kapanır; sayfanı yenileyince yeniden açılır.",
 ]
-# Isletme sayfasinda iletisim gizlenmez (13.11 v1.40)
-_TERMS_CONTACT = (
-    "Sayfada sayfanın adı, sundukların (yazdığın fiyat ve birimle), çalışma saatlerin, il / ilçe / mahallen, telefonun ve "
-    "açık adresin görünür. Hangi numaranın görüneceğini sen seçersin, istediğin an değiştirirsin. Evden çalışıyorsan açık "
-    "adresin yerine yalnız il / ilçe / mahallen görünür. Diğer işlerin görünmez.")
-# Ozel nitelikli rolun sayfasi yalniz baglantiyla acilir, aramaya hic girmez
-_TERMS_LINK = "Sayfan yalnız paylaştığın bağlantıyla açılır; aramalarda ve Google'da çıkmaz."
-
-
-def page_terms(open_contact: bool, link_only: bool) -> list[str]:
-    """Sahibin onaylayacagi sartlar: isletme sayfasi, rol sayfasi ve yalniz baglantiyla acilan sayfa ayri okur."""
-    return [_TERMS_LINK if link_only else TERMS[0], _TERMS_CONTACT if open_contact else TERMS[1], *TERMS[2:]]
-
-
 DAY_NAMES = ["Pzt", "Sal", "Çar", "Per", "Cum", "Cmt", "Paz"]
 DAY_LONG = ["Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi", "Pazar"]
 
@@ -377,9 +362,8 @@ class Place(_M):
 
 
 class Contact(_M):
-    """Sayfadaki iletisim (13.11, 13.13). Isletme sayfasinda telefon gorunur; show_address kapaliysa isletme evden calisiyordur,
-    adresi il/ilce duzeyinde kalir (v1.40). Rol sayfasinda neyin gorunecegini kisi secer. Gizlenen bilgi yalniz sahibinin
-    formunda durur, sayfanin kaydina yazilmaz (_listing_attrs)."""
+    """Sayfadaki iletisim (13.13, v1.11): isletme kendisi yazar, neyin gorunecegini kendisi secer. Gizlenen bilgi yalniz
+    sahibinin formunda durur, sayfanin kaydina yazilmaz (_listing_attrs)."""
     phone: Annotated[str | None, Field(max_length=24)] = None
     address: Annotated[str | None, Field(max_length=160)] = None
     show_phone: bool = True
@@ -1367,7 +1351,7 @@ async def renewal(conn: AsyncConnection, intent_id: UUID, c: dict, live: dict | 
             "fee": await fees.view(conn, KIND, intent_id, c, LIVE_DAYS, renew=live is not None)}
 
 
-async def renew(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, expected_kurus: int | None, *, accept_terms: bool = False) -> dict:
+async def renew(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, expected_kurus: int | None) -> dict:
     """Sayfanin suresini uzatir. Yayindayken kalan sureye eklenir; bittiyse son kayitli haliyle ayni adreste yeniden acilir.
     Ucreti varsa krediden duser (yetmiyorsa biten sayfanin ucreti tek basina odenebilir: prepare_payment)."""
     r = await _intent(conn, owner_id, intent_id)
@@ -1379,7 +1363,7 @@ async def renew(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, expected
         raise FlowError("Sayfanın süresini uzatmak için henüz erken." if live else "Yenilenecek bir sayfa yok.", 409)
     if ended:
         setup = Setup.model_validate(overlay_stock(c["booking"], ended["attributes"]))
-        out = await save(conn, owner_id, intent_id, setup, publish=True, accept_terms=accept_terms,
+        out = await save(conn, owner_id, intent_id, setup, publish=True, accept_terms=False,
                          expected={(actions.paid_step(KIND) or {}).get("price"): expected_kurus} if expected_kurus else None)
         if c.get("booking_edit"):       # bekleyen degisiklikleri yenileme yayina almaz, atmaz da
             await conn.execute("UPDATE core.intents SET constraints = constraints || %s WHERE id = %s AND owner_id = %s",
@@ -1413,23 +1397,6 @@ def is_role_page(c: dict, role_name: str | None) -> bool:
     if c.get("page") == "role":
         return True
     return str(c.get("first_message", "")).endswith(" sayfası") and role_name != slugify("İşletme")
-
-
-def shows_contact(r: dict) -> bool:
-    """Isletme, yari kurum ya da kurum sayfasi mi (13.11 v1.40)? Oyleyse telefonu gorunur; kisinin rol sayfasinda ve ozel
-    nitelikli rolde kural degismez."""
-    return not r["role_sensitive"] and not is_role_page(r["constraints"] or {}, r["role_name"])
-
-
-def _contact_gap(contact: dict | None, r: dict) -> str | None:
-    """Telefonsuz isletme sayfasi yayinlanmaz. Onceden gizlenmis numara kendiliginden acilmaz: sahibi formda gorup yayinlar."""
-    if not shows_contact(r):
-        return None
-    if not (contact or {}).get("phone"):
-        return "Yayınlamak için müşterinin arayacağı telefonu yaz (“Konum ve iletişim” adımında)."
-    if contact.get("show_phone") is False:
-        return "İşletme sayfasında telefon görünür. “Konum ve iletişim” adımında numaranı kontrol edip yayınla."
-    return None
 
 
 async def owner_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict:
@@ -1496,8 +1463,7 @@ async def owner_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> 
         if live else None,
         "listing_id": str(live["id"]) if live else None,
         "until": (live["attributes"] or {}).get("expires_at") if live else None,
-        "terms_needed": not terms_ok, "terms": page_terms(shows_contact(r), bool(r["role_sensitive"])),
-        "contact_open": shows_contact(r),    # isletme sayfasi: telefon zorunlu ve gorunur (13.11)
+        "terms_needed": not terms_ok, "terms": TERMS,
         "role_label": role_label,
         "link_only": bool(r["role_sensitive"]),   # ozel nitelikli rol: yalniz baglantiyla, eslesmede yok
         # arama motoru onayi (13.13): yayindaki sayfada acik mi (onaydan once yayinlanan sayfa: kapali)
@@ -1606,8 +1572,6 @@ async def _payable(conn: AsyncConnection, owner_id: UUID, r: dict) -> tuple[dict
     live = await _live_listing(conn, owner_id, c)
     if not c.get("booking"):
         return None, {}, live, "Önce sayfanı kur ve kaydet."
-    if live is None and (gap := _contact_gap(c["booking"].get("contact"), r)):
-        return None, {}, live, gap
     if live is None:
         f = await fees.view(conn, KIND, r["id"], c, LIVE_DAYS)
         return f, actions.paid_step(KIND) or {}, live, None
@@ -1628,8 +1592,7 @@ async def pay_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> di
               {"label": "Konum", "value": " / ".join(x for x in (p.get("city"), p.get("district"), p.get("neighborhood")) if x)}]
     terms_ok = ((r["role_attrs"] or {}).get("booking_terms") or {}).get("v") == TERMS_VERSION
     role = display(r["role_name"] or "personal", r["role_label"])
-    return {"on": live is not None and f is None, "blocked": why, "fee": f, "terms_needed": not terms_ok,
-            "terms": page_terms(shows_contact(r), bool(r["role_sensitive"])), "role_label": role,
+    return {"on": live is not None and f is None, "blocked": why, "fee": f, "terms_needed": not terms_ok, "terms": TERMS, "role_label": role,
             "preview": {"title": s.get("business_name"), "role_label": role, "fields": [x for x in fields if x["value"]]}}
 
 
@@ -1759,8 +1722,6 @@ async def save(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, setup: Se
     if publish or live:
         if (lic := catalog_license(setup.business_type)) and not setup.license_no:
             raise FlowError(f"Yayınlamak için {lic['label'][:1].lower() + lic['label'][1:]} gerekli. “Sayfa” adımında yaz.", 422)
-        if gap := _contact_gap(setup.contact.model_dump() if setup.contact else None, r):
-            raise FlowError(gap, 422)
         await _accept_terms(conn, owner_id, r, accept_terms)
         attrs = _listing_attrs(setup, r, live)
         want = expected or {}

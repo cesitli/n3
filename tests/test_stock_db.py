@@ -15,7 +15,7 @@ def _needs_060():
 
 
 def _setup(name: str, stock: dict) -> dict:
-    return {"business_name": name, "business_type": "diger", "contact": {"phone": "0362 123 45 67"}, "capabilities": ["order"],
+    return {"business_name": name, "business_type": "diger", "capabilities": ["order"],
             "services": [{"name": n, "price_try": 100, **({"stock": s} if s is not None else {})} for n, s in stock.items()],
             "days": [1, 2, 3, 4, 5], "open": "09:00", "close": "18:00",
             "place": {"city": "Samsun", "district": "Atakum"}}

@@ -93,7 +93,6 @@ async def test_assistant_status_check(monkeypatch):
 # Uctan uca (024 yuklu test veritabani)
 # ---------------------------------------------------------------------------
 SETUP = {
-    "contact": {"phone": "0362 123 45 67"},
     "business_name": "Usta Servis", "business_type": "kuafor",
     "services": [{"name": "Bakım", "minutes": 60, "price_try": 1500}],
     "days": [1, 2, 3, 4, 5, 6, 7], "open": "08:00", "close": "20:00", "step": 60, "capacity": 1,

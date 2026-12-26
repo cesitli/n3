@@ -186,18 +186,11 @@ def render_ssr(screen: dict) -> str:
             if b.get("meta"):
                 out.append(f"<p class=\"muted\">{_e(b['meta'])}</p>")
         elif t == "product":
-            if b.get("crumbs"):
-                out.append('<p class="crumb">' + " › ".join(f'<a href="{_e(c["href"])}">{_e(c["label"])}</a>' for c in b["crumbs"]) + "</p>")
             out.append(f"<p class=\"muted\">{_e(b['tag'])}</p><h1>{_e(b['text'])}</h1><p>{_e(b.get('price') or 'Fiyat yazılmamış')}</p>")
             if b.get("options"):
                 out.append("<dl>" + "".join(f"<dt>{_e(o['label'])}</dt><dd>{_e(', '.join(o['values']))}</dd>" for o in b["options"]) + "</dl>")
             if b.get("meta"):
                 out.append(f"<p class=\"muted\">{_e(b['meta'])}</p>")
-            if s := b.get("seller"):
-                out.append("<p>" + "<br>".join(_e(v) for v in (s["title"], s.get("sub"), s.get("note")) if v) + "</p>")
-        elif t == "details":
-            out.append(f"<h2>{_e(b['title'])}</h2>" + (f"<p>{_e(b['text'])}</p>" if b.get("text") else "")
-                       + ("<dl>" + "".join(f"<dt>{_e(r['k'])}</dt><dd>{_e(r['v'])}</dd>" for r in b["rows"]) + "</dl>" if b.get("rows") else ""))
         elif t == "photos":
             out += [f'<img class="ilan-foto" src="{images.path(_e(i))}" alt="{_e(b["alt"])}">' for i in b["items"]]
         elif t == "rating":

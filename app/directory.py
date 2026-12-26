@@ -417,13 +417,6 @@ def description(d: dict) -> str:
     return _pitch(d["type"], _place(d["city"], d["district"], tr.locative), f"Bölgede {found} var." if found else "", d)
 
 
-def crumb_ld(crumbs: list[dict]) -> str:
-    """Ilan sayfasindaki yol (13.16) arama sonucunda da gorunsun: BreadcrumbList. crumbs: [{label, href}]."""
-    items = [{"name": "Çeşitli İlanlar", "item": seo.base() + "/"}, *({"name": c["label"], "item": seo.base() + c["href"]} for c in crumbs)]
-    return json.dumps({"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [
-        {"@type": "ListItem", "position": i + 1, **c} for i, c in enumerate(items)]}, ensure_ascii=False).replace("<", "\\u003c")
-
-
 def json_ld(d: dict) -> str:
     base = seo.base()
     crumbs = [{"name": "Çeşitli İlanlar", "item": base + "/"},
