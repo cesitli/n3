@@ -1,5 +1,8 @@
 """Veri minimizasyonu (Anayasa 8.3): kimlik ve iletisim bilgisi model baglamina konmaz."""
 import re
+from urllib.parse import urlsplit
+
+from app.config import get_settings
 
 _PATTERNS = [
     (re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+"), "[e-posta]"),
@@ -10,7 +13,33 @@ _PATTERNS = [
 ]
 
 
+# Baglantinin icindeki anahtar (bayi baglantisi, paylasim jetonu, parola): adi anahtar diyen deger, UUID ya da harf ve
+# rakam karisik uzun parca. Sitenin adi ve yolun geri kalani durur (13.19 g).
+_LINK = re.compile(r"https?://[^\s<>\"']+", re.I)
+_UUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+_NAMED = re.compile(r"([?&;#][^=&\s]*(?:key|token|secret|pass|pwd|[sş]ifre|parola|anahtar|auth|sign)[^=&\s]*=)[^&\s#]+", re.I)
+_OPAQUE = re.compile(rf"(?<=[/=]){_UUID}(?![\w-])|(?<=[/=])(?=[a-z_]*\d)(?=[\d_]*[a-z])\w{{16,}}(?![\w-])", re.I)
+_LOGIN = re.compile(r"(?<=//)[^/\s@]+:[^/\s@]+@")
+
+
+def _link(m: re.Match) -> str:
+    u = m.group()
+    own = urlsplit(get_settings().public_base_url).hostname
+    try:
+        if own and urlsplit(u).hostname == own:      # kendi sayfamizin adresindeki kimlik gizli degildir
+            return u
+    except ValueError:
+        pass
+    return _OPAQUE.sub("[gizli]", _NAMED.sub(r"\1[gizli]", _LOGIN.sub("[gizli]@", u)))
+
+
+def keyed(url: str) -> bool:
+    """Baglanti anahtar tasiyor mu."""
+    return _LINK.sub(_link, url) != url
+
+
 def redact(text: str) -> str:
+    text = _LINK.sub(_link, text)
     for rx, repl in _PATTERNS:
         text = rx.sub(repl, text)
     return text

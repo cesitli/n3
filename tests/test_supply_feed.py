@@ -79,7 +79,8 @@ def test_price_rule():
 def test_which_messages_open_a_catalog():
     link = "https://bayi.ornek.com/urunler.xml?key=abc"
     assert supply.takes(link) and supply.takes(f"bunları satmak istiyorum {link}") and "abc" not in supply.hidden(link)
-    for x in ("Tişört satmak istiyorum", "https://www.ornek.com/hakkimizda", "Tedarikçi arıyorum", "Evimi boyatmak istiyorum"):
+    assert supply.takes("https://bayi.ornek.com/export/abc?key=k1") and supply.takes("https://ornek.com/urunler/a8f3c9d2e1b7465098fa")
+    for x in ("https://www.ornek.com/urun/pamuklu-tisort", "Tişört satmak istiyorum", "https://www.ornek.com/hakkimizda", "Tedarikçi arıyorum", "Evimi boyatmak istiyorum"):
         assert not supply.takes(x), x
 
 

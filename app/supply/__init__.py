@@ -29,6 +29,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app import actions, catalog
 from app.agent.flow import FlowError
 from app.config import get_settings
+from app.llm.redact import keyed
 from app.places.tr import fold
 from app.privacy import seal
 from app.supply import feed, rule
@@ -78,7 +79,7 @@ def asks(text: str) -> bool:
 def takes(text: str) -> bool:
     """Bu mesaj sohbete gitmeden katalog isi olur mu: XML baglantisi (icinde anahtar olabilir) ya da acik istek."""
     links = _LINK.findall(text)
-    if any(re.search(r"xml|feed", u, re.I) for u in links):
+    if any(re.search(r"xml|feed", u, re.I) or keyed(u) and any(k in fold(u) for k in feed.words()["link"]) for u in links):
         return True
     return asks(text) and "?" not in _LINK.sub("", text)
 
