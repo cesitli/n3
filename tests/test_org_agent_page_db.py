@@ -43,7 +43,7 @@ async def test_agent_answers_on_page(client):
     _use(cl, {})
     x = (await cl.get(f"/v1/listings/{lid}")).json()["listing"]
     ask = next(b for b in x["screen"]["blocks"] if b["type"] == "ask")
-    assert ask["agent"] == "Sayfa asistanı" and x["screen"]["blocks"][0]["id"] == "ask"
+    assert ask["agent"] == "Sayfa asistanı" and [b["id"] for b in x["screen"]["blocks"]][:2] == ["contact", "ask"]
     assert [t["key"] for t in ask["topics"]] == ["price", "hours", "where", "booking", "order"]
 
     async def q(**body):

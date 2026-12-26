@@ -4473,6 +4473,14 @@
     el("div", { class: "tabela" }, [b.scene ? null : el("img", { class: "tabela-adam", src: "/static/tabela-adam.svg", alt: "" }), el("h1", { text: b.text })]),
     b.subtitle ? el("span", { class: "jc-status", text: b.subtitle }) : null,
     b.meta ? el("span", { class: "muted small", text: b.meta }) : null].filter(Boolean));
+  /* Telefonda altta duran fiyat ve düğme: not kutusu ekrana gelince çekilir, formun üstünü örtmez */
+  function barAway(bar) {
+    if (!("IntersectionObserver" in window)) return;
+    requestAnimationFrame(() => {
+      const m = document.querySelector('[data-block="message"]');
+      if (m) new IntersectionObserver((r) => { bar.hidden = r[r.length - 1].isIntersecting; }).observe(m);
+    });
+  }
   const BLOCKS = {
     header: (b) => (b.sign ? signHead(b) : el("div", {}, [
       b.cover ? el("img", { class: "biz-cover", src: b.cover_src || picUrl(b.cover), alt: b.cover_alt || "" }) : null,
@@ -4481,18 +4489,29 @@
         b.subtitle ? el("span", { class: "jc-status", text: b.subtitle }) : null].filter(Boolean)),
       b.meta ? el("span", { class: b.meta.startsWith("✓ ") ? "tag shared seal" : "muted small", text: b.meta }) : null].filter(Boolean))),
     product: (b) => {
-      const pick = b.pick && b.options.length ? (note) => { const m = document.querySelector('[data-block="message"]'); if (m && m.choose) m.choose(note); } : null;
-      return el("div", { class: "pr-head pr-live" }, [el("span", { class: "tag", text: b.tag }), el("h1", { text: b.text }),
-        el("b", { class: b.amount ? "pr-money" : "pr-none", text: b.price || "Fiyat yazılmamış" }),
-        b.options.length ? productOptions(b.options, pick) : null,
-        b.button ? el("button", { type: "button", class: "btn primary", text: b.button, onclick: () => {
-          const m = document.querySelector('[data-block="message"]');
-          if (!m) return;
-          if (!m.querySelector(".iform")) m.querySelector("button").click();
-          m.scrollIntoView({ behavior: "smooth", block: "center" });
-        } }) : null,
-        b.meta ? el("span", { class: "muted small", text: b.meta }) : null].filter(Boolean));
+      // Seçilenler nota yazılır; tutarı olmayan üründe not fiyat sorusuyla başlar
+      const asks = b.amount || !b.button ? "" : "Fiyatı nedir?";
+      const choose = (note) => { const m = document.querySelector('[data-block="message"]'); if (m && m.choose) m.choose([asks, note].filter(Boolean).join(" ")); };
+      const price = () => el("b", { class: b.amount ? "pr-money" : "pr-none", text: b.price || "Fiyat yazılmamış" });
+      const go = () => el("button", { type: "button", class: "btn primary", text: b.button, onclick: () => {
+        const m = document.querySelector('[data-block="message"]');
+        if (!m) return;
+        if (!m.querySelector(".iform")) { if (asks && !m.chosen()) choose(""); m.querySelector("button").click(); }
+        m.scrollIntoView({ behavior: "smooth", block: "center" });
+      } });
+      const bar = b.button ? el("div", { class: "pr-bar" }, [price(), go()]) : null;
+      if (bar) barAway(bar);
+      return el("div", { class: "pr-head pr-live" }, [
+        (b.crumbs || []).length ? el("nav", { class: "pr-crumbs", "aria-label": "Konum" }, b.crumbs.map((c) => el("a", { href: c.href, text: c.label }))) : null,
+        el("span", { class: "tag", text: b.tag }), el("h1", { text: b.text }), price(),
+        b.options.length ? productOptions(b.options, b.pick ? choose : null) : null,
+        b.seller ? el("div", { class: "pr-seller" }, [el("b", { text: b.seller.title }), b.seller.sub ? el("span", { text: b.seller.sub }) : null,
+          b.seller.note ? el("span", { class: "muted small", text: b.seller.note }) : null].filter(Boolean)) : null,
+        b.button ? go() : null,
+        b.meta ? el("span", { class: "muted small", text: b.meta }) : null, bar].filter(Boolean));
     },
+    details: (b) => el("section", { class: "card group pr-details" }, [el("h2", { text: b.title }), b.text ? el("p", { text: b.text }) : null,
+      (b.rows || []).length ? BLOCKS.facts(b) : null].filter(Boolean)),
     photos: (b) => {
       const link = el("a", { class: "foto", target: "_blank", rel: "noopener" }, [el("img", { alt: b.alt })]);
       const strip = b.items.length > 1 ? el("div", { class: "foto-serit" }, b.items.map((id, n) => el("button", { type: "button",
@@ -4552,6 +4571,7 @@
         if (note && (!note.value || note.dataset.auto === note.value)) note.value = note.dataset.auto = want;
       };
       q.choose = (t) => { want = t; fill(); };
+      q.chosen = () => want;
       open.addEventListener("click", fill);
       q.append(open);
       return q;
@@ -6458,7 +6478,7 @@
     if (d.intent_id !== current) return;
     const parts = [];
     if (v.moderation) parts.push(moderationCard(v.moderation));
-    if (v.renew) parts.push(renewCard(d, v.renew));
+    if (v.renew) parts.push(renewCard(d, v.renew, v));
     if (v.published) parts.push(bookingLive(d, v));
     if (v.published && v.fees && v.fees.form && v.fees.form.locked) parts.push(formLocked(d, v.fees.form));
     const caps0 = v.setup.capabilities || ["booking"];
@@ -6500,6 +6520,13 @@
         catch (e) { on.disabled = false; box.append(say(e.message, "err")); }
       } });
       box.append(note, el("div", { class: "actions" }, [on]));
+    } else if (v.search_on && !v.link_only) {
+      const off = el("button", { type: "button", class: "link-btn small", text: "Google'da görünmesin", onclick: async () => {
+        off.disabled = true;
+        try { await api("POST", `/v1/jobs/${encodeURIComponent(d.intent_id)}/booking/search`, { on: false }); refresh(); }
+        catch (e) { off.disabled = false; box.append(say(e.message, "err")); }
+      } });
+      box.append(el("p", { class: "small" }, [document.createTextNode("Google ve diğer arama motorlarına açık. "), off]));
     }
     const form = (v.fees && v.fees.form) || null;
     if (form && form.state === "open" && form.until) box.append(el("p", { class: "small", text: `${form.short} ${longDate(form.until)} tarihine kadar açık.` }));
@@ -6528,7 +6555,7 @@
   }
 
   /* Yayın süresi doldu ya da dolmak üzere (084): iletişim ve formlar süreyle birlikte kapanır; tek dokunuşla yenilenir. */
-  function renewCard(d, n) {
+  function renewCard(d, n, v) {
     const ended = n.state === "ended", f = n.fee, due = !!f && f.state === "due";
     const box = el("div", { class: "card group" + (ended ? " warn" : "") }, [
       el("h3", { text: ended ? "Sayfanın yayın süresi doldu" : n.days_left ? `Sayfanın süresi ${n.days_left} gün sonra bitiyor` : "Sayfanın süresi bugün bitiyor" }),
@@ -6541,9 +6568,14 @@
       box.append(pay ? el("div", { class: "actions" }, [pay]) : say("Ödeme şu an kapalı.", "sys"));
       return box;
     }
+    // Şartlar değiştiyse biten sayfa yeni şartlarla açılır; süresi uzatılan sayfa olduğu gibi kalır
+    const ok = ended && v.terms_needed ? el("input", { type: "checkbox" }) : null;
+    if (ok) box.append(el("details", {}, [el("summary", { class: "small", text: "Sayfa şartları yenilendi, oku" }), el("ul", { class: "terms small" }, (v.terms || []).map((t) => el("li", { text: t })))]),
+      el("label", { class: "check small" }, [ok, document.createTextNode(" Şartları okudum, onaylıyorum.")]));
     const go = el("button", { type: "button", class: "btn primary", text: (due ? `${f.amount} öde ve ` : "") + (ended ? (due ? "yeniden yayınla" : "Yeniden yayınla") : due ? "uzat" : `${n.days} gün uzat`), onclick: async () => {
+      if (ok && !ok.checked) return box.append(say("Önce şartları onaylaman gerekiyor.", "err"));
       go.disabled = true;
-      try { await api("POST", `/v1/jobs/${encodeURIComponent(d.intent_id)}/booking/renew`, due ? { expected_kurus: f.amount_kurus } : {}); refresh(); }
+      try { await api("POST", `/v1/jobs/${encodeURIComponent(d.intent_id)}/booking/renew`, { ...(due ? { expected_kurus: f.amount_kurus } : {}), ...(ok ? { accept_terms: true } : {}) }); refresh(); }
       catch (e) { go.disabled = false; box.append(say(e.message, "err")); }
     } });
     box.append(el("div", { class: "actions" }, [go]));
@@ -9060,10 +9092,16 @@
     const cShow = (on, what) => el("input", { type: "checkbox", checked: on !== false, "aria-label": what + " sayfada görünsün" });
     const cPhoneOn = cShow(C.show_phone, "Telefon"), cAddrOn = cShow(C.show_address, "Açık adres");
     const tidy = (i) => i.value.trim().replace(/\s+/g, " ");
-    const contact = () => ({ ...(tidy(cPhone) ? { phone: tidy(cPhone), show_phone: cPhoneOn.checked } : {}),
-      ...(tidy(cAddr) ? { address: tidy(cAddr), show_address: cAddrOn.checked } : {}) });
+    // İşletme sayfasında telefon ve açık adres görünür (Anayasa 13.11); evden çalışanın adresi il / ilçe düzeyinde kalır
+    const cHome = el("input", { type: "checkbox", checked: !!C.address && C.show_address === false });
+    const contact = () => ({ ...(tidy(cPhone) ? { phone: tidy(cPhone), show_phone: v.contact_open || cPhoneOn.checked } : {}),
+      ...(tidy(cAddr) ? { address: tidy(cAddr), show_address: v.contact_open ? !cHome.checked : cAddrOn.checked } : {}) });
     const contactShown = () => { const c = contact(); return [c.phone && c.show_phone ? "telefon" : null, c.address && c.show_address ? "açık adres" : null].filter(Boolean); };
-    const contactBox = v.link_only ? null : el("div", { class: "bk-contact" }, [
+    const contactBox = v.link_only ? null : v.contact_open ? el("div", { class: "bk-contact" }, [
+      el("span", { class: "help", text: "Müşterin sana nasıl ulaşsın? Yazdığın numara ve açık adres sayfanda görünür." }),
+      el("div", { class: "bk-c-row" }, [cPhone]), el("div", { class: "bk-c-row" }, [cAddr]),
+      el("label", { class: "check small" }, [cHome, document.createTextNode(" Evden çalışıyorum: açık adresim görünmesin, yalnız il ve ilçem görünsün.")]),
+      el("span", { class: "help", text: "Hangi numaranın görüneceğini sen seçersin, istediğin zaman değiştirirsin. Sayfanın yayın süresi bitince iletişim kendiliğinden kapanır." })]) : el("div", { class: "bk-contact" }, [
       el("span", { class: "help", text: P.role ? "Sana nasıl ulaşsınlar? (isteğe bağlı)" : "Müşterin sana nasıl ulaşsın? (isteğe bağlı)" }),
       ...[[cPhone, cPhoneOn], [cAddr, cAddrOn]].map(([i, on]) => el("div", { class: "bk-c-row" }, [i,
         el("label", { class: "check small" }, [on, document.createTextNode(" Sayfamda görünsün")])])),
@@ -9124,7 +9162,7 @@
     const feeBox = el("div");
     SEC.publish = sec("Yayınla", "Sayfan böyle görünecek. Değiştirmek istediğin satıra dokun.", [review, introSlot, feeBox,
       v.link_only ? null : el("label", { class: "check small" }, [searchOk,
-        el("span", {}, [document.createTextNode("Google ve diğer arama motorlarında görünsün. İstediğin zaman kapatırsın. "), searchNote])]),
+        el("span", {}, [document.createTextNode("Google ve diğer arama motorlarında görünsün. Sayfan böyle açık yayınlanır; istemezsen işareti kaldır, sonra da kapatabilirsin. "), searchNote])]),
       v.link_only ? null : seoBox,
       v.terms_needed ? el("div", { class: "bk-terms" }, [
         el("b", { class: "small", text: "Sayfa şartları (bir kez onaylarsın)" }),
@@ -9176,7 +9214,7 @@
         : !x.days.length ? "En az bir gün seç." : x.close <= x.open ? "Kapanış saati açılıştan sonra olmalı." : null),
       rental: (x) => (!x.services.some((y) => y.rent_units) ? "En az birinin kiralık adedini yaz ya da kiralamayı kapat." : null),
       delivery: (x) => (!x.delivery.length ? "Sipariş için en az bir teslim şekli seç." : null),
-      place: (x) => (!x.place.city || !x.place.district ? "İl ve ilçe seç." : null),
+      place: (x) => (!x.place.city || !x.place.district ? "İl ve ilçe seç." : v.contact_open && !(x.contact || {}).phone ? "Müşterinin arayacağı telefonu yaz." : null),
     };
     const check = (x) => { for (const st of visible()) { const e = CHECK[st.id] && CHECK[st.id](x); if (e) return [st.id, e]; } return null; };
     /* Yayın adımının ücretleri (082): sayfa yayını ve randevu formu iki ayrı kalem. Tutar sunucudan gelir; fiyat açık

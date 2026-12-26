@@ -1849,12 +1849,16 @@ async def booking_open_form(intent_id: UUID, body: OpenFormIn, me: Me) -> dict:
         raise _flow_error(e) from e
 
 
+class RenewIn(OpenFormIn):
+    accept_terms: bool = False      # biten sayfa yeni sartlarla acilir
+
+
 @router.post("/v1/jobs/{intent_id}/booking/renew")
-async def booking_renew(intent_id: UUID, body: OpenFormIn, me: Me) -> dict:
+async def booking_renew(intent_id: UUID, body: RenewIn, me: Me) -> dict:
     """Sayfanin yayin suresini uzatir; suresi bittiyse ayni adreste yeniden acar (084)."""
     try:
         async with owner_tx(me.owner_id) as conn:
-            return await booking.renew(conn, me.owner_id, intent_id, body.expected_kurus)
+            return await booking.renew(conn, me.owner_id, intent_id, body.expected_kurus, accept_terms=body.accept_terms)
     except FlowError as e:
         raise _flow_error(e) from e
 
@@ -3970,12 +3974,14 @@ async def item_page(item_id: str, request: Request):
     elif item.get("indexable") and not item.get("ended"):   # ilan/talep (13.13 v1.25)
         meta |= {"title": seo.listing_title(item), "description": seo.listing_description(item)}
         head += f'\n<script type="application/ld+json">{seo.listing_json_ld(item)}</script>'
+        if way := next((b["crumbs"] for b in (item.get("screen") or {}).get("head") or [] if b.get("crumbs")), None):
+            head += f'\n<script type="application/ld+json">{directory.crumb_ld(way)}</script>'
         robots = "index, follow"
     body = render_ssr(item.get("screen") or {})
     biz = item.get("business") or {}
     p, tkey = biz.get("place") or item.get("area") or {}, (item.get("schema") or {}).get("key") or item.get("type")
     t = catalog.get(tkey) if tkey else None
-    if robots.startswith("index") and body and p.get("city") and p.get("district") and t:
+    if robots.startswith("index") and body and 'class="crumb"' not in body and p.get("city") and p.get("district") and t:
         crumb = (f'<p class="crumb"><a href="{directory.path(p["city"], p["district"], t.key)}">'
                  f'{html.escape(p["district"])} {html.escape(biz.get("type_label") or t.label)}</a></p>')
         body = body.replace('<article id="ssr" class="ssr">', '<article id="ssr" class="ssr">' + crumb, 1)

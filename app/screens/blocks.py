@@ -67,6 +67,20 @@ class Choice(BaseModel):
     values: Annotated[list[Short], Field(min_length=1, max_length=12)]
 
 
+class Crumb(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    label: Short
+    href: Annotated[str, Field(pattern=r"^/[a-z0-9/-]{1,200}$")]
+
+
+class Seller(BaseModel):
+    """Urunu satan: bugunku ilanda kimlik yoktur (13.11), rolu ve yeri yazar. note: alicinin bilmesi gereken."""
+    model_config = ConfigDict(extra="forbid")
+    title: Short
+    sub: Short | None = None
+    note: Short | None = None
+
+
 class Product(_B):
     """Urun ilaninin basi (13.16): ad, fiyat, alicinin sececegi secenekler. Secim, birakilan nota yazilir."""
     type: Literal["product"]
@@ -78,6 +92,8 @@ class Product(_B):
     pick: bool = True                # kaydin sahibi secim yapmaz
     button: Short | None = None      # "İlgileniyor musun?" kutusunu acar
     meta: Short | None = None
+    crumbs: Annotated[list[Crumb], Field(max_length=4)] = []      # urunun turunun giris sayfalari, genisten dara
+    seller: Seller | None = None
 
 
 class Rating(_B):
@@ -102,6 +118,13 @@ class Facts(_B):
     """Anahtar-deger listesi (calisma gunleri, saatler, konum, ilan alanlari)."""
     type: Literal["facts"]
     rows: Annotated[list[Fact], Field(max_length=20)]
+
+
+class Details(_B):
+    """Urunun bilgileri tek kartta: sahibinin onayladigi metin ve anahtar-deger satirlari (genis ekranda iki sutun)."""
+    type: Literal["details"]
+    text: Long | None = None
+    rows: Annotated[list[Fact], Field(max_length=20)] = []
 
 
 class ContactInfo(_B):
@@ -306,9 +329,9 @@ class Data(_B):
     data: Any = None
 
 
-Block = Annotated[Header | Photos | Product | Rating | Text | Facts | ContactInfo | Calls | Offerings | Notice | Links | Guide | Action | Booking | Rental | Order | Message | Ask | Reviews
+Block = Annotated[Header | Photos | Product | Rating | Text | Facts | Details | ContactInfo | Calls | Offerings | Notice | Links | Guide | Action | Booking | Rental | Order | Message | Ask | Reviews
               | BookingRequests | OrderRequests | OwnerReviews | Plan | Alert | Results | Data, Field(discriminator="type")]
-BLOCK_TYPES = ("header", "photos", "product", "rating", "text", "facts", "contact", "calls", "offerings", "notice", "links", "guide", "action", "booking", "rental",
+BLOCK_TYPES = ("header", "photos", "product", "rating", "text", "facts", "details", "contact", "calls", "offerings", "notice", "links", "guide", "action", "booking", "rental",
                "order", "message", "ask", "reviews", "booking_requests", "order_requests", "owner_reviews", "plan", "alert", "results", "roles", "guest_save", "account", "profile", "jobs_summary", "my_bookings", "my_orders",
                "memories", "usage", "privacy")
 

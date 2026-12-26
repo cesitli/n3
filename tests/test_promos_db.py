@@ -10,6 +10,7 @@ from tests.test_flow_db import ADMIN, client  # noqa: F401  (fixture)
 pytestmark = pytest.mark.skipif(not ADMIN, reason="N3_TEST_ADMIN_URL tanimli degil")
 
 SETUP = {
+    "contact": {"phone": "0362 123 45 67"},
     "business_name": "Kampanya Kuaför", "business_type": "kuafor", "capabilities": ["booking", "order"],
     "services": [{"name": "Saç kesimi", "minutes": 30, "price_try": 400}, {"name": "Fön", "minutes": 30, "price_try": 150},
                  {"name": "Şampuan", "price_try": 200, "stock": 20}],
