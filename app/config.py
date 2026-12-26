@@ -14,6 +14,9 @@ class Settings(BaseSettings):
     db_pool_max: int = 10
 
     hmac_key: str = Field(default="", description="Telefon HMAC anahtari")
+    # Sifreli saklanan bilgiler (siparis adresi, 113) icin ayri anahtar, en az 32 karakter. Bossa hmac_key'den turetilir;
+    # sonradan yazilirsa eski kayitlar da acilir (app/privacy/seal.py). Degistirilirse eski adresler okunamaz.
+    seal_key: str = ""
     public_base_url: str = "http://127.0.0.1:8000"
     # IndexNow (Bing, Yandex): yeni ve degisen aramaya acik sayfayi bildirir. Bos: kapali. 8-128 harf/rakam/tire;
     # anahtar dosyasi /<anahtar>.txt adresinde sunulur (app/indexnow.py).
@@ -35,6 +38,8 @@ class Settings(BaseSettings):
     loose_chat_retention_days: int = 30      # ise baglanmamis sohbet
     closed_job_retention_days: int = 1095    # kapanmis isin sohbeti (is kaydi kalir, 089)
     guest_grace_days: int = 7                # misafir oturumu bittikten sonra
+    order_address_days: int = Field(default=30, ge=1)        # teslimat adresi teslimden bu kadar gun sonra silinir (8.7)
+    order_address_open_days: int = Field(default=180, ge=1)  # onaylanip teslim edilmeyen sipariste en cok bu kadar durur
     learning_batch_min: int = 20             # veri setine en az bu kadar ornek birlikte, karisik sirayla gecer
 
     # LLM (Anayasa 16.7: saglayici degisimi yapilandirmadir)

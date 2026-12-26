@@ -1,24 +1,47 @@
 """Siparis istegi (pazaryeri tarafi; db/migrations/012_orders.sql).
 
 Isletme sayfasinda "order" yetenegi aciksa musteri adet ve teslim sekli secip siparis ISTEGI birakir.
-Isletme onaylayinca adet stoktan duser; bekleyen istek en cok 24 saat stok tutar. Odeme ve adres taraflar
-arasinda konusulur: platform odeme almaz, acik adres toplamaz (Anayasa: kapali devre kredi, cuzdan/emanet yok).
+Isletme onaylayinca adet stoktan duser; bekleyen istek en cok 24 saat stok tutar. Odeme taraflar arasinda
+konusulur: platform odeme almaz (Anayasa: kapali devre kredi, cuzdan/emanet yok). Teslim sekli adres istiyorsa
+(veri: kind='delivery_kind', 113) acik adres sorulur, sifreli saklanir ve isletmeye yalniz onaydan sonra gorunur (8.7).
 Fiyat yalniz isletmenin yazdigi fiyattir; toplam veritabaninda sayfanin kendi listesinden hesaplanir.
 """
 from __future__ import annotations
 
+import json
+import logging
+import time
 from datetime import datetime, timezone
 from uuid import UUID
 
 from psycopg import AsyncConnection, errors
 
+from app import profile
 from app.agent.flow import FlowError
 from app.cards.schema import _check_text
+from app.config import get_settings
 from app.llm.redact import redact
+from app.privacy import seal
 from app.tools.registry import ToolContext, ToolDenied, run_tool
 
 DELIVERY_LABELS = {"pickup": "Gelip alma", "delivery": "Adrese teslim", "cargo": "Kargo"}
 STATUS = ("pending", "accepted", "declined", "cancelled", "fulfilled")
+KINDS_REFRESH_SECONDS = 300
+log = logging.getLogger("n3.orders")
+_kinds: tuple[float, dict] | None = None
+
+
+async def delivery_kinds(conn: AsyncConnection) -> dict[str, dict]:
+    """Teslim sekilleri: {anahtar: {"label", "address"}}. Adres isteyip istemedigi veridedir. 113 kurulmamissa ya da
+    sifreleme anahtari yoksa hicbiri adres istemez: acik adres sifresiz saklanmaz."""
+    global _kinds
+    if _kinds is None or time.monotonic() - _kinds[0] >= KINDS_REFRESH_SECONDS:
+        cur = await conn.execute("""SELECT name, attributes FROM core.nodes
+                                     WHERE owner_id IS NULL AND kind = 'delivery_kind' AND status = 'active'""")
+        _kinds = (time.monotonic(), {r["name"]: r["attributes"] or {} for r in await cur.fetchall()})
+    can = seal.ready()
+    return {k: {"label": (_kinds[1].get(k) or {}).get("label") or DELIVERY_LABELS.get(k, k),
+                "address": can and bool((_kinds[1].get(k) or {}).get("address"))} for k in {**DELIVERY_LABELS, **_kinds[1]}}
 
 
 def db_error(e: Exception) -> FlowError:
@@ -62,13 +85,38 @@ async def public_order(conn: AsyncConnection, listing_id: UUID, attrs: dict) -> 
         if a is not None:
             x["available"] = a
         items.append(x)
-    return {"items": items, "delivery": [{**d, "label": DELIVERY_LABELS.get(d.get("kind"), d.get("kind"))}
-                                         for d in o.get("delivery", [])]}
+    kinds = await delivery_kinds(conn)
+    out = {"items": items, "delivery": []}
+    for d in o.get("delivery", []):
+        k = kinds.get(d.get("kind")) or {}
+        out["delivery"].append({**d, "label": k.get("label") or d.get("kind"), **({"needs_address": True} if k.get("address") else {})})
+    if any(d.get("needs_address") for d in out["delivery"]):
+        out["address_days"] = get_settings().order_address_days
+    return out
+
+
+def _clean_address(a: dict | None) -> dict:
+    """Siparisin adresi: acik adres, il ve ilce. Hesaptaki adreslerle ayni kural (app/profile.py), ilce de gerekli."""
+    if not a:
+        raise FlowError("Bu teslim şekli için adresini yazman gerekiyor. Alan görünmüyorsa sayfayı yenile.", 422)
+    try:
+        out = {k: v for k, v in profile._address(a).items() if k != "label"}
+        for v in out.values():
+            _check_text(v)
+    except (profile.ProfileError, ValueError) as e:
+        raise FlowError(str(e) if isinstance(e, profile.ProfileError) else "Adreste bağlantı olamaz.", 422) from e
+    if len(out["line"]) < 10 or not out.get("district"):
+        raise FlowError("Açık adresi (cadde, sokak, numara) ve ilçeyi yaz.", 422)
+    return out
 
 
 async def request(conn: AsyncConnection, owner_id: UUID, *, verified: bool, listing_id: UUID, items: list[dict],
-                  delivery: str, name: str, phone_e164: str, note: str, intent_id: UUID | None) -> dict:
+                  delivery: str, name: str, phone_e164: str, note: str, intent_id: UUID | None,
+                  address: dict | None = None) -> dict:
     """Musterinin siparis istegi (L2). Isletme onaylayana kadar adet en cok 24 saat tutulur."""
+    # Adres yalniz teslim sekli gerektiriyorsa alinir; gerekmeyen sipariste gonderilse de saklanmaz (8.7 a)
+    needs = bool(((await delivery_kinds(conn)).get(delivery) or {}).get("address"))
+    addr = _clean_address(address) if needs else None
     if intent_id is not None:
         cur = await conn.execute("SELECT 1 FROM core.intents WHERE id = %s AND owner_id = %s", (intent_id, owner_id))
         if not await cur.fetchone():
@@ -83,7 +131,33 @@ async def request(conn: AsyncConnection, owner_id: UUID, *, verified: bool, list
                                                    "contact": contact, "intent_id": intent_id})
     except ToolDenied as e:
         raise FlowError(str(e), 403) from e
+    if addr is not None:
+        # Arac kaydindan (events tool_called) bilerek gecmez: adres olay gunlugune ve modele hic girmez
+        try:
+            await conn.execute("SELECT core.order_address_set(%s, %s, %s, %s)",
+                               (oid, seal.seal(json.dumps(addr, ensure_ascii=False), str(oid)), addr["city"], addr["district"]))
+        except errors.Error as e:
+            raise db_error(e) from e
     return {"ok": True, "order_id": str(oid), "status": "pending"}
+
+
+async def open_address(conn: AsyncConnection, order_id: UUID) -> dict:
+    """Siparisin acik adresi. Isletme yalniz onayladiktan sonra gorur ve her acisi musterinin kaydina duser (113)."""
+    try:
+        async with conn.transaction():
+            cur = await conn.execute("SELECT core.order_address_open(%s) AS v", (order_id,))
+            v = (await cur.fetchone())["v"]
+    except errors.InsufficientPrivilege as e:
+        raise FlowError("Adres, siparişi onayladıktan sonra görünür.", 403) from e
+    except errors.Error as e:
+        raise db_error(e) from e
+    if v is None:
+        raise FlowError("Bu siparişin adresi silindi.", 410)
+    try:
+        return {"address": json.loads(seal.unseal(v, str(order_id)))}
+    except seal.SealError as e:
+        log.error("siparis adresi acilamadi: %s", e)
+        raise FlowError("Adres şu an açılamıyor. Alıcıdan iste.", 503) from e
 
 
 async def act(conn: AsyncConnection, owner_id: UUID, order_id: UUID, action: str, *, verified: bool) -> dict:
@@ -130,7 +204,7 @@ async def business_orders(conn: AsyncConnection, owner_id: UUID, listing_id: UUI
             rows = [_row(o, owner_id) for o in await cur.fetchall()]
     except errors.UndefinedTable:   # 012 kurulmamis
         return []
-    return await _with_results(conn, rows)
+    return await _with_results(conn, await _with_address(conn, rows))
 
 
 async def my_orders(conn: AsyncConnection, owner_id: UUID, limit: int = 20) -> list[dict]:
@@ -145,7 +219,24 @@ async def my_orders(conn: AsyncConnection, owner_id: UUID, limit: int = 20) -> l
             rows = [_row(o, owner_id) for o in await cur.fetchall()]
     except errors.UndefinedTable:
         return []
-    return await _with_results(conn, rows)
+    return await _with_results(conn, await _with_address(conn, rows))
+
+
+async def _with_address(conn: AsyncConnection, rows: list[dict]) -> list[dict]:
+    """Adresi hala duran siparisler isaretlenir (adresin kendisi degil). Isletmeye yalniz onaydan sonra acilir."""
+    if not rows:
+        return rows
+    try:
+        async with conn.transaction():
+            cur = await conn.execute("SELECT order_id FROM core.order_addresses WHERE order_id = ANY(%s)",
+                                     ([UUID(r["id"]) for r in rows],))
+            have = {str(r["order_id"]) for r in await cur.fetchall()}
+    except errors.UndefinedTable:   # 113 kurulmamis
+        return rows
+    for r in rows:
+        if r["id"] in have:
+            r["address"] = "open" if "contact" not in r or r["status"] in ("accepted", "fulfilled") else "after_accept"
+    return rows
 
 
 async def _with_results(conn: AsyncConnection, rows: list[dict]) -> list[dict]:

@@ -79,6 +79,7 @@ davranışı onaylayınca aynı PR'da buraya bir satır ve denemesi eklenir.
 - `sayfa-iletisim`: İşletme sayfası telefonsuz yayınlanmaz, telefonu ve açık adresi müşteriye görünür; evden çalışan adresini il/ilçe düzeyinde tutar. (PR 221)
 - `sayfa-google`: İşletme sayfası Google'a açık yayınlanır, bu yayınla adımında yazar; sahibi sayfasından tek dokunuşla kapatır ve açar. (PR 221)
 
+- `siparis-adres`: Adrese teslim ve kargoda alıcıdan adres sorulur, gelip almada sorulmaz. İşletme onaydan önce yalnız il ve ilçeyi görür, onaylayınca adresin tamamını açar. (PR 220)
 - `randevu-kendiliginden`: İşletme isterse randevu ayarından açar, boş saate gelen randevu hemen onaylanır. Kapalı gelir; açılmadıkça her isteği işletme onaylar. (PR 197)
 - `randevu-kapora`: İşletme isterse kapora ister. Müşteri işletmenin hesabını yalnız randevusu onaylanınca görür ve parayı doğrudan oraya gönderir; işletme gelince işaretler. (PR 199)
 - `meslek-sayfasi`: Avukat ve sağlık meslekleri sayfa açar ve randevu verir; formda ve sayfada fiyat, indirim ve kapora olmaz. Avukattan baro sicil numarası istenir ve sayfasında görünür. (PR 207)

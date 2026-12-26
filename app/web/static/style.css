@@ -676,6 +676,8 @@ body:has(.notice-wrap) .rz-bar { z-index: 40; }   /* çerez tercihi pencerenin d
 .ord-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px dashed var(--line); }
 .ord-row.off { opacity: .5; }
 .ord-name { display: flex; flex-direction: column; min-width: 0; }
+.ord-seen { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin: 6px 0; }
+.ord-seen p, .ord-addr p { margin: 0; overflow-wrap: anywhere; }
 .dlv-row input[hidden] { display: none; }
 .dlv-row label.check { flex: 0 0 150px; display: flex; align-items: center; gap: 8px; justify-content: flex-start; }
 /* Yorumlar */

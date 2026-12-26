@@ -393,7 +393,7 @@ Her araç: kimlik, eylem seviyesi (Anayasa 3), girdi şeması, çıktı, limit. 
 | `join_waitlist` | L2 | sayfa, hizmet, dolu gün, ad ve numara | bekleme kaydı | sayfa sahibi açtıysa; saat tutmaz, söz vermez; sayfada en çok 3 gün; ad ve numara yalnız işletmeye; randevu alınınca kendiliğinden kapanır |
 | `leave_waitlist` | L1 | bekleme kaydı | kayıt kapanır | müşteri vazgeçer ya da işletme listeden çıkarır |
 | `mark_deposit` | L1 | randevu, geldi / gelmedi | kaporanın işareti | yalnız sayfa sahibi (Anayasa 7.18); para platformdan geçmez, işaret doğrulama değildir |
-| `create_order` | L2 | sayfa, kalem + adet, teslim şekli, iletişim | sipariş isteği; adet en çok 24 saat tutulur | stok ve fiyatı çekirdek sayfanın listesinden denetler; ödeme/adres platform dışı |
+| `create_order` | L2 | sayfa, kalem + adet, teslim şekli, iletişim | sipariş isteği; adet en çok 24 saat tutulur | stok ve fiyatı çekirdek sayfanın listesinden denetler; ödeme platform dışı. Teslim şekli adres istiyorsa (`delivery_kind` düğümü, `address`) istekle `address: {line, city, district}` gelir: araç kaydına ve olaya yazılmaz, şifreli saklanır (113) |
 | `create_rental` | L2 | sayfa, kiralık kalem, ilk ve son gün, iletişim | kiralama isteği; günler en çok 24 saat tutulur | adet, gün sınırı ve günlük fiyatı çekirdek sayfanın listesinden denetler; ödeme platform dışı |
 | `accept_order` | L3 | sipariş isteği | onaylı sipariş; adet stoktan düşer | yalnız sayfa sahibi, açık onay |
 | `decline_order` | L1 | sipariş isteği | ret; adet boşa çıkar | yalnız sayfa sahibi |

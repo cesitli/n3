@@ -5,6 +5,7 @@
 Sureler ayardadir (N3_LOOSE_CHAT_RETENTION_DAYS, N3_CLOSED_JOB_RETENTION_DAYS, N3_GUEST_GRACE_DAYS).
 Her silme o sahibin baglaminda (owner_tx) ve kullanicinin "sil" dedigi yolla yapilir: once anonim ornek,
 sonra silme. Suresi dolan isin yalniz sohbeti gider, kaydi durur (089); oturumu bitmis misafirin her seyi gider.
+Siparis adresleri teslimden N3_ORDER_ADDRESS_DAYS gun sonra silinir (8.7; 113).
 Sonunda bekleyen ornekler yeterince biriktiyse karisik sirayla veri setine gecer.
 """
 from __future__ import annotations
@@ -13,6 +14,8 @@ import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
 from itertools import groupby
+
+from psycopg import errors
 
 from app.agent.flow import FlowError
 from app.config import get_settings
@@ -50,6 +53,12 @@ async def run(limit: int = 500) -> dict:
             except FlowError as e:   # tek kaydin hatasi digerlerini durdurmaz
                 stats["errors"] += 1
                 log.warning("saklama: %s %s: %s", r["reason"], r["intent_id"], e)
+    try:
+        async with anon_tx() as conn:
+            cur = await conn.execute("SELECT core.order_address_purge(%s, %s) AS n", (s.order_address_days, s.order_address_open_days))
+            stats["addresses"] = int((await cur.fetchone())["n"])
+    except errors.UndefinedFunction:   # 113 kurulmamis
+        stats["addresses"] = 0
     async with anon_tx() as conn:
         cur = await conn.execute("SELECT core.learning_flush(%s) AS n", (s.learning_batch_min,))
         stats["flushed"] = int((await cur.fetchone())["n"])

@@ -12,7 +12,7 @@ from xml.sax.saxutils import escape as xml_escape
 
 import psycopg
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app import (
@@ -993,11 +993,14 @@ async def guide_hidden(node_id: UUID, body: GuideShowIn, me: Me) -> dict:
 
 
 @router.get("/v1/places")
-async def place_list(me: Me, city: str | None = None, district: str | None = None) -> dict:
+async def place_list(request: Request, city: str | None = None, district: str | None = None) -> dict:
     """Konum secici: tum iller; il verilirse tum ilceleri (isletme sayisiyla), ilce de verilirse mahalleleri.
-    Mahalle verisi yoksa yalniz isletme bulunan ilceler doner (eski davranis)."""
-    async with owner_tx(me.owner_id) as conn:
-        known = await areas(conn)
+    Mahalle verisi yoksa yalniz isletme bulunan ilceler doner (eski davranis). Oturumsuz ilk ziyaretci de siparis
+    adresinde ilcesini listeden secer: ona herkese acik il ve ilce adlari doner, isletme sayisi donmez."""
+    known: list = []
+    if (me := await _viewer(request)) is not None:
+        async with owner_tx(me.owner_id) as conn:
+            known = await areas(conn)
     if city and district:
         d = tr_areas.canonical_district(city, district) or district
         return {"city": city, "district": d, "neighborhoods": tr_areas.neighborhoods(city, d),
@@ -3788,19 +3791,27 @@ class OrderItemBody(_In):
     qty: Annotated[int, Field(ge=1, le=999)]
 
 
+class OrderAddressBody(_In):
+    line: Annotated[str, Field(min_length=1, max_length=300)]
+    city: Annotated[str, Field(min_length=2, max_length=40)]
+    district: Annotated[str, Field(min_length=2, max_length=60)]
+
+
 class OrderBody(_In):
     items: Annotated[list[OrderItemBody], Field(min_length=1, max_length=20)]
     delivery: Literal["pickup", "delivery", "cargo"]
     name: Annotated[str, Field(min_length=2, max_length=60)]
     phone: Annotated[str, Field(min_length=7, max_length=24)]
     note: Annotated[str, Field(max_length=280)] = ""
+    address: OrderAddressBody | None = None   # yalniz adres isteyen teslim seklinde (order.delivery[].needs_address)
     intent_id: UUID | None = None
     consent: Literal[True]
 
 
 @router.post("/v1/listings/{listing_id}/order")
 async def order_request(listing_id: UUID, body: OrderBody, me: Me) -> dict:
-    """Siparis istegi: ad ve numara yalniz isletmeye gider; isletme onaylayana kadar adet tutulur."""
+    """Siparis istegi: ad ve numara yalniz isletmeye gider; isletme onaylayana kadar adet tutulur.
+    Adres sifreli saklanir, isletme onayladiktan sonra gorur (Anayasa 8.7)."""
     await ratelimit.check("link", str(me.owner_id), get_settings().rate_link_per_min)
     try:
         phone = normalize_tr_mobile(body.phone)
@@ -3810,7 +3821,19 @@ async def order_request(listing_id: UUID, body: OrderBody, me: Me) -> dict:
         async with owner_tx(me.owner_id) as conn:
             return await orders.request(conn, me.owner_id, verified=me.verified, listing_id=listing_id,
                                         items=[i.model_dump() for i in body.items], delivery=body.delivery,
-                                        name=body.name, phone_e164=phone, note=body.note, intent_id=body.intent_id)
+                                        name=body.name, phone_e164=phone, note=body.note, intent_id=body.intent_id,
+                                        address=body.address.model_dump() if body.address else None)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/orders/{order_id}/address")
+async def order_address(order_id: UUID, me: Me) -> JSONResponse:
+    """Siparisin acik adresi. Alici her zaman, isletme onayladiktan sonra; isletmenin her acisi kayda gecer (POST bu yuzden)."""
+    await ratelimit.check("order_address", str(me.owner_id), 60)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return JSONResponse(await orders.open_address(conn, order_id), headers=NO_STORE)
     except FlowError as e:
         raise _flow_error(e) from e
 
