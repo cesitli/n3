@@ -5,7 +5,7 @@ import socket
 import pytest
 
 from app import supply
-from app.supply import feed, rule
+from app.supply import feed, rule, talk
 from app.supply.feed import FeedError, Item
 
 BIR = "<products>" + "".join(f"""<product><product_code>H{i}</product_code><title>Tişört {i}</title><category>Giyim &gt; Kadın</category>
@@ -122,3 +122,27 @@ def test_saved_choices_survive_the_new_category_form():
     assert f["config"] == {"categories": {"Giyim > Kadın": "giyim"}, "seen_cats": ["Giyim > Kadın"]}
     eski = supply.pack([Item(sku="1", name="a", buy=1, stock=1, cat="Giyim >>> Kadın")])
     assert supply.unpack(eski)[0].cat == "Giyim > Kadın"
+
+
+AD = ["Telefon > Aksesuar > Kılıflar", "Bilgisayar > Aksesuar > Tablet Kılıfları", "Ev / Mutfak > Termoslar", "Kadın > Küpe", "Kadın > Kolye", "Bahçe Aydınlatması"]
+
+
+@pytest.mark.parametrize("soz,on,off,yalniz", [
+    ("telefon kılıflarını ekle", [0], [], False), ("Kılıfları sat, tablet kılıflarını çıkar", [0], [1], False), ("sadece küpe ve kolye", [3, 4], [], True),
+    ("mutfak ürünlerini satmak istiyorum", [2], [], False), ("hepsini ekle, bahçeyi çıkar", [0, 1, 2, 3, 4], [5], False), ("termosları satmayalım", [], [2], False)])
+def test_categories_are_picked_by_talking(soz, on, off, yalniz):
+    p, lost = talk.local(soz, AD)
+    assert (p["on"], p["off"], p["only"], lost) == ([AD[i] for i in on], [AD[i] for i in off], yalniz, [])
+
+
+def test_price_rule_by_talking():
+    kural = lambda t: talk.local(t, AD)[0]["rule"]  # noqa: E731
+    assert kural("kârı %40 yap") == {"percent": 40} and kural("yüzde 35 kâr koy, 10 TL ekle") == {"percent": 35, "add_try": 10}
+    assert talk.local("kârı %40 yap", AD)[1] == [] and talk.local("sadece kişisel bakım, kâr da yüzde 40", AD)[1]   # ikincisi modele sorulur
+    assert kural("stoğu 5 adetten az olanı satma") == {"min_stock": 5} and talk._allowed({"percent": 900, "add_try": 5}) == {"add_try": 5}
+
+
+def test_other_talk_is_left_alone():
+    for x in ("merhaba", "evimi boyatmak istiyorum", "bu nasıl çalışıyor?", "kargo ne zaman gelir"):
+        assert talk.local(x, AD) is None, x
+    assert talk.local("kadın takılarını ekle", AD)[1]                # adiyla bulunamadi: modele sorulur
