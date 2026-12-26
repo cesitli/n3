@@ -60,7 +60,7 @@ async def _satici(sayfa, x, p) -> None:
 
 async def _ziyaretci(sayfa):
     """Ilk kez gelen, aydinlatma metnini okumamis kisi."""
-    ctx = await sayfa.page.context.browser.new_context(locale="tr-TR", viewport=sayfa.page.viewport_size)
+    ctx = await sayfa.page.context.browser.new_context(locale="tr-TR", viewport=sayfa.page.viewport_size, reduced_motion="reduce")
     a = await ctx.new_page()
     a.on("pageerror", lambda e: sayfa.errors.append(f"betik hatasi: {e}"))
     a.on("response", lambda r: sayfa.errors.append(f"{r.status} {r.url}") if r.status >= 500 else None)

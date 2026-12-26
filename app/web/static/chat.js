@@ -10032,6 +10032,9 @@
     ]);
   }
 
+  // Cihazında hareketi azaltan kişide form kayarak değil hemen yerine gelir
+  const glide = () => (matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth");
+
   /* Öde: bir işlemin kartla ödemesi (app/deals.py), bulunduğu kartın içinde. Ne ödendiğini bilmez; formu kuruluş gösterir,
      sonucu sunucudan okur. done(durum): ödeme geçti. again(mesaj): olmadı ya da vazgeçildi, kart yeniden çizilir. */
   function dealPay(box, r, done, again) {
@@ -10039,7 +10042,7 @@
     const wait = el("p", { class: "small", "aria-live": "polite", text: "Kart bilgilerin bize gelmez, ödeme kuruluşunun güvenli formuna yazılır." });
     box.replaceChildren(el("h3", { tabindex: "-1", text: r.amount + " öde" }), wait, frame,
       el("div", { class: "actions" }, [el("button", { type: "button", class: "btn", text: "Vazgeç", onclick: () => { stop(); again(); } })]));
-    box.scrollIntoView({ behavior: "smooth", block: "start" });
+    box.scrollIntoView({ behavior: glide(), block: "start" });
     async function check() {
       let st;
       try { st = await api("GET", "/v1/deals/" + encodeURIComponent(r.ref), null, true); } catch (_) { return; }
@@ -10150,7 +10153,7 @@
         el("div", { class: "actions" }, [el("a", { class: "btn primary", href: "/panelim", text: "Siparişlerim" }),
           me.verified ? null : el("button", { type: "button", class: "btn", text: "Telefonunla hesap aç", onclick: () => signup() })].filter(Boolean)),
         me.verified ? null : el("p", { class: "muted small", text: "Hesap açarsan siparişini her cihazdan görürsün; açmazsan yalnız bu tarayıcıda durur." })].filter(Boolean));
-      box.scrollIntoView({ behavior: "smooth", block: "center" });
+      box.scrollIntoView({ behavior: glide(), block: "center" });
       loadPanel();
     }
     return box;
