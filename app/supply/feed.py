@@ -26,7 +26,9 @@ from app.places.tr import fold
 SEED = Path(__file__).resolve().parents[2] / "db/seed/feed_fields.json"
 MAX_FILE = 80 * 1024 * 1024          # bir parcanin acilmis boyu
 MAX_IMAGE = 12 * 1024 * 1024
-MAX_PARTS, MAX_ITEMS = 12, 60_000
+MAX_PARTS, MAX_ITEMS = 12, 120_000
+TEXT = 700                           # ilandaki aciklama
+CAT = 160                            # kategori yolunun en uzun hali
 NEED = ("name", "price", "stock")    # bunlar bulunmadan katalog kurulmaz
 CHOICES = ("sku", "name", "price", "stock", "category")     # saticinin degistirebildigi eslemeler
 
@@ -220,6 +222,14 @@ def plain(v: str, limit: int) -> str:
     return t if len(t) <= limit else t[:limit + 1].rsplit(" ", 1)[0].rstrip(" ,;:-")
 
 
+def path(v: str) -> str:
+    """Kategori yolu tek bicimde: "Telefon >>> Kılıflar >>>" -> "Telefon > Kılıflar". Uzunsa sondaki ayrintilar kalir."""
+    parts = [p.strip() for p in re.split(r"\s*(?:>+|»|\|)\s*", plain(v, 2000)) if p.strip()]
+    while len(parts) > 1 and len(" > ".join(parts)) > CAT:
+        parts.pop(0)
+    return " > ".join(parts)[:CAT].strip()
+
+
 def _options(el: ET.Element) -> tuple[list[list], bool]:
     """Secenekler: her biri kendi stoguyla. Adi, stok ve fiyat olmayan kisa degerlerinden kurulur ("Siyah / M")."""
     f = words()["fields"]
@@ -260,8 +270,8 @@ def item(el: ET.Element, m: dict[str, str]) -> Item | None:
     urls = [u for u in dict.fromkeys(urls) if not re.search(r"\.(html?|php|aspx)$", u, re.I)]
     opts, odd = _options(el)
     brand = plain(val("brand"), 40)
-    return Item(sku=(val("sku") or name)[:80], name=name, buy=round(buy, 2), stock=min(max(0, int(stock)), 100_000), cat=plain(val("category"), 120) or "Diğer",
-                brand=brand, vat=number(val("vat")) if val("vat") else None, text=plain(val("text"), 1200),
+    return Item(sku=(val("sku") or name)[:80], name=name, buy=round(buy, 2), stock=min(max(0, int(stock)), 100_000), cat=path(val("category")) or "Diğer",
+                brand=brand, vat=number(val("vat")) if val("vat") else None, text=plain(val("text"), TEXT),
                 images=[u.replace("http://", "https://", 1) for u in urls[:8]], options=opts, odd=odd)
 
 

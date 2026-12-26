@@ -105,7 +105,7 @@ def attributes(it: Item, cfg: dict, base: dict, photos: list[str], stock: int) -
     pv = match.preview(r)
     if opts := rule.options_of(it, r0):
         pv["product"]["options"] = [{"id": "secenek", "label": "Seçenek", "values": [o[0] for o in opts][:40]}]
-    text = feed.plain(it.text, 700)
+    text = feed.plain(it.text, feed.TEXT)
     if text and not seo.LINKISH.search(text) and redact(text) == text and fold(text) != fold(name):
         pv["text"] = text
     return pv["title"], match._listing_attrs(r, pv)
@@ -123,18 +123,27 @@ async def _read(owner: UUID, f: dict) -> bool:
     """Dosyayi okur ve kopyasini yazar. Donus: urunler uygulanabilir mi."""
     async with owner_tx(owner) as conn:
         urls = await supply.links(conn, f["id"])
-    parts = await asyncio.gather(*(feed.fetch(u) for u in urls))        # biri okunamazsa hicbiri uygulanmaz
     cfg, st = dict(f["config"]), dict(f["stats"])
+    chosen = {k: v for k, v in (cfg.get("map") or {}).items() if v}
+    m, fields, got, bad = {}, [], {}, 0
 
-    def work():
-        els = [e for p in parts for e in feed.parse(p)][:feed.MAX_ITEMS]
-        found, fields = feed.suggest(els)
-        m = {**found, **{k: v for k, v in (cfg.get("map") or {}).items() if v}}
+    def work(part: bytes) -> int:
+        """Alanlar ilk parcadan taninir. Ayni stok kodu iki parcada varsa ilki kalir. Donus: okunamayan satir."""
+        nonlocal m, fields
+        els = feed.parse(part)
+        if not fields:
+            found, fields = feed.suggest(els)
+            m = {**found, **chosen}
         if any(k not in m for k in feed.NEED):
-            return m, fields, [], len(els)
-        xs, bad = feed.items(els, m)
-        return m, fields, xs, bad
-    m, fields, items, bad = await asyncio.to_thread(work)
+            return len(els)
+        xs, n = feed.items(els, m)
+        for x in xs:
+            if len(got) < feed.MAX_ITEMS:
+                got.setdefault(x.sku, x)
+        return n
+    for u in urls:                         # sirayla: bellekte tek parca durur. Biri okunamazsa hicbiri uygulanmaz
+        bad += await asyncio.to_thread(work, await feed.fetch(u))
+    items = list(got.values())
     was, now = st.get("count") or 0, len(items)
     if not items and f["state"] == "live":
         raise FeedError("Dosyada okunabilen ürün kalmadı.")
@@ -166,7 +175,7 @@ async def _taken(conn, owner: UUID, intent_id: UUID, listing: UUID | None = None
 async def _apply(owner: UUID, feed_id: UUID, deadline: float) -> bool:
     """Katalogu yayindaki kayitlara isler. Donus: hepsi bitti mi (kalani sonraki calisma)."""
     async with owner_tx(owner) as conn:
-        f = await (await conn.execute(f"SELECT {supply.COLS} FROM core.supply_feeds WHERE id = %s", (feed_id,))).fetchone()
+        f = supply.tidy(await (await conn.execute(f"SELECT {supply.COLS} FROM core.supply_feeds WHERE id = %s", (feed_id,))).fetchone())
         items = await supply.items_of(conn, feed_id)
         cur = await conn.execute("""SELECT id, source_ref, status, attributes -> 'supply' AS s, attributes -> 'photos' AS photos,
                                            (attributes #>> '{product,price,amount}')::numeric::int AS price, (attributes ->> 'expires_at')::timestamptz AS until
@@ -184,27 +193,30 @@ async def _apply(owner: UUID, feed_id: UUID, deadline: float) -> bool:
     cfg, until = f["config"], f["read_at"] + FRESH
     r0, room = supply.rule_of(cfg), get_settings().supply_max_items
     held, jump, todo, keep = Counter(), [], [], set()
-    # Yayinda olan once: sinir dolunca var olan urun yerinde kalir
-    for it in sorted(items, key=lambda i: _live(have.get(_ref(feed_id, i.sku))) is None):
-        ref = _ref(feed_id, it.sku)
-        n = have.get(ref)
-        why = supply.why_not(it, cfg, n["price"] if n else None)
-        if why is None and len(keep) >= room:
-            why = "limit"
-        if why is None:
-            stock = rule.stock_of(it, r0) - (taken.get(n["id"], 0) if n else 0)
-            why = None if stock > 0 else "stock"
-        if why:
-            if why != "category":
-                held[why] += 1
-            if why == "jump" and len(jump) < 20:
-                jump.append({"name": it.name[:80], "was": n["price"], "now": rule.price(it.buy, r0)})
-            continue
-        keep.add(ref)
-        imgs = _sig(it.images)
-        sig = _sig(it.row(), cfg["rule"], cfg["categories"][it.cat], cfg["delivery"], cfg.get("ship_days"), cfg.get("exempt"), stock)
-        if not n or n["status"] != "active" or n["s"].get("sig") != sig:
-            todo.append((ref, it, n, stock, imgs, sig))
+
+    def plan() -> None:
+        # Yayinda olan once: sinir dolunca var olan urun yerinde kalir
+        for it in sorted(items, key=lambda i: _live(have.get(_ref(feed_id, i.sku))) is None):
+            ref = _ref(feed_id, it.sku)
+            n = have.get(ref)
+            why = supply.why_not(it, cfg, n["price"] if n else None)
+            if why is None and len(keep) >= room:
+                why = "limit"
+            if why is None:
+                stock = rule.stock_of(it, r0) - (taken.get(n["id"], 0) if n else 0)
+                why = None if stock > 0 else "stock"
+            if why:
+                if why != "category":
+                    held[why] += 1
+                if why == "jump" and len(jump) < 20:
+                    jump.append({"name": it.name[:80], "was": n["price"], "now": rule.price(it.buy, r0)})
+                continue
+            keep.add(ref)
+            imgs = _sig(it.images)
+            sig = _sig(it.row(), cfg["rule"], cfg["categories"][it.cat], cfg["delivery"], cfg.get("ship_days"), cfg.get("exempt"), stock)
+            if not n or n["status"] != "active" or n["s"].get("sig") != sig:
+                todo.append((ref, it, n, stock, imgs, sig))
+    await asyncio.to_thread(plan)          # on binlerce urun: istekleri bekletmesin
     gone = [n["id"] for ref, n in have.items() if ref not in keep and n["status"] == "active"]
     async with owner_tx(owner) as conn:
         if gone:
@@ -246,7 +258,7 @@ async def _apply(owner: UUID, feed_id: UUID, deadline: float) -> bool:
         await conn.execute("SELECT core.supply_photos_sweep(%s)", (feed_id,))
         known = set(cfg.get("categories") or {})
         fresh = [c for c in dict.fromkeys(i.cat for i in items) if c not in known and c not in set(cfg.get("seen_cats") or [])] if cfg.get("seen_cats") is not None else []
-        extra = {} if cfg.get("seen_cats") is not None else {"seen_cats": list(dict.fromkeys(i.cat for i in items))[:1000]}
+        extra = {} if cfg.get("seen_cats") is not None else {"seen_cats": list(dict.fromkeys(i.cat for i in items))[:supply.MAX_CATS]}
         await conn.execute("UPDATE core.supply_feeds SET stats = stats || %s::jsonb, config = (config - %s::text[]) || %s::jsonb WHERE id = %s",
                            (Jsonb({"held": dict(held), "jump": jump, "new_cats": fresh[:20]}), ["agreed"] if done else [], Jsonb(extra), feed_id))
         await conn.execute("UPDATE core.intents SET ttl_expires_at = greatest(ttl_expires_at, now() + make_interval(days => %s)) WHERE id = %s AND owner_id = %s",

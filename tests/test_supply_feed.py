@@ -86,3 +86,39 @@ def test_which_messages_open_a_catalog():
 
 def test_banned_goods():
     assert supply.banned("Elektronik Sigara Likiti") and not supply.banned("Pamuklu tişört")
+
+
+def test_only_the_banned_goods_wait():
+    """Yasak sozcugu tasiyan serbest urun beklemez; bir sozcugun istisnasi otekini serbest birakmaz."""
+    for x in ("Silikon Mastik Tabanca", "Perçin Tabancası", "Para Saçma Tabancası Parti Oyuncağı", "Paslanmaz Çelik Viski Taşı", "Hava Temizleyici Küllük Sigara Dumanı Filtreli",
+              "Tütün Kolonyası 400 cc", "Haftalık İlaç Kutusu", "Böcek İlacı 450 ml", "Tüfek Temizleme Fırçası", "UV Fener Sahte Para Kontrolü"):
+        assert not supply.banned(x), x
+    for x in ("Kurusıkı Tabanca", "Ses tabancası", "Av Tüfeği Mermi", "Viski 70 cl", "Elektronik sigara kutusu", "Replika çanta bardak hediyeli", "Ağrı kesici ilaç", "Sarma tütün"):
+        assert supply.banned(x), x
+
+
+def test_supplier_names_are_not_personal_data():
+    for x in ("Akıllı Saat Uyku ve Sağlık Takibi", "iPhone 13 Kılıf Hivo Series", "Bisiklet Anahtarı 6 7 8 9 10 11 12 13 14 15 16 17 mm", "Uzatma Kablosu 001 175 610002 05 00", "HDMI 2.0 4K@60Hz Switch"):
+        assert not supply.bad_name(x), x
+    for x in ("Saat 0532 123 45 67", "Saat bilgi@ornek.com", "Saat ornek.com", "Ab", "x" * 81):
+        assert supply.bad_name(x), x
+    assert supply.short_name("Cam Ekran Koruyucu-(5775)") == "Cam Ekran Koruyucu" and supply.short_name("Set (12)") == "Set (12)"
+
+
+def test_category_path_and_type():
+    assert feed.path("Telefon &gt;&gt;&gt; Kılıflar >>> ") == "Telefon > Kılıflar" and feed.path("Ev / Mutfak > Kap") == "Ev / Mutfak > Kap"
+    uzun = feed.path(" > ".join(f"Uzun kategori adı {i}" for i in range(20)))
+    assert len(uzun) <= feed.CAT and uzun.endswith("adı 19")            # ayrinti sondadir: iki uzun yol birbirine karismaz
+    types = supply.product_types()
+    tur = lambda c: supply.type_for(c, types)  # noqa: E731
+    ust = types[0].key
+    assert (tur("Elektronik > Cep Telefonu"), tur("Giyim > Erkek Gömlekleri"), tur("Aksesuar > Kol Saatleri")) == ("cep_telefonu", "gomlek", "kol_saati")
+    assert tur("Telefon > Cep Telefonu Aksesuarları > Kılıflar") == ust  # kilif telefon degildir
+    assert tur("Elektronik > Cep Telefonu > Kılıf") == "elektronik" and tur("Elektronik Çakmak") == ust
+
+
+def test_saved_choices_survive_the_new_category_form():
+    f = supply.tidy({"config": {"categories": {"Giyim >>> Kadın": "giyim"}, "seen_cats": ["Giyim >>> Kadın"]}})
+    assert f["config"] == {"categories": {"Giyim > Kadın": "giyim"}, "seen_cats": ["Giyim > Kadın"]}
+    eski = supply.pack([Item(sku="1", name="a", buy=1, stock=1, cat="Giyim >>> Kadın")])
+    assert supply.unpack(eski)[0].cat == "Giyim > Kadın"

@@ -108,3 +108,37 @@ async def test_katalog_baglanir_satilir_iletilir(sayfa, site):
     await kutu.get_by_role("button", name="Satışı durdur").click()
     await expect(kutu).to_contain_text("durduruldu")
     assert _q("SELECT count(*) FROM core.nodes WHERE source = 'supply' AND status = 'active' AND attributes #>> '{supply,job}' = %s", iid)[0][0] == 0
+
+
+async def test_cok_kategoride_aranir_ve_secilir(sayfa):
+    """Yuzlerce kategorili tedarikci: hepsi secilebilir; arama ve ana baslik listeyi suzer, secim suzgec degisince durur."""
+    await sayfa.guest()
+    p = await sayfa.open("/")
+    await p.fill("#ask-input", f"https://bayi.ornek-tedarik.com/urun.xml?key=gizli{uuid4().hex}")
+    await p.locator("#ask-input").press("Enter")
+    await expect(p.get_by_role("dialog").frame_locator("iframe").locator("#now .card")).to_contain_text(re.compile("ürün bağlantını", re.I), timeout=15000)
+    iid = str(_q("SELECT intent_id FROM core.supply_feeds ORDER BY created_at DESC LIMIT 1")[0][0])
+    tedarikci.oku(iid, cok=True)
+    p = await sayfa.open(f"/is/{iid}")
+    kutu = p.locator(".supply")
+    await expect(kutu).to_contain_text("240 ürün okundu")
+    satir = kutu.locator(".sup-cat")
+    ilk = await satir.count()
+    await kutu.get_by_role("button", name=re.compile("daha göster")).click()
+    assert await satir.count() > ilk
+    await kutu.get_by_role("button", name="Bahçe", exact=True).click()
+    await kutu.get_by_role("button", name="Hepsini seç").click()
+    await expect(kutu).to_contain_text("40 kategoride 80 ürün seçili")
+    await _tasmiyor(p)
+    await sayfa.shot("ana-baslik")
+    await kutu.get_by_role("searchbox", name="Kategori ara").fill("mutfak çeşidi 3")
+    await expect(satir.first).to_contain_text("Mutfak")
+    await satir.first.get_by_role("checkbox").check()
+    await expect(kutu).to_contain_text("41 kategoride")                              # onceki secim durur
+    await sayfa.shot("arama")
+    await kutu.get_by_role("searchbox", name="Kategori ara").fill("olmayan")
+    await expect(kutu).to_contain_text("Bu adla kategori yok")
+    await kutu.get_by_role("button", name="Taslağı kaydet").click()
+    await expect(kutu.get_by_role("button", name="Kaydedildi")).to_be_visible()
+    secili = _q("SELECT config -> 'categories' FROM core.supply_feeds WHERE intent_id = %s", iid)[0][0]
+    assert len(secili) == 41

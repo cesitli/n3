@@ -10333,12 +10333,27 @@
       const on = el("input", { type: "checkbox", checked: c.on || (!live && v.categories.length === 1), onchange: () => paint() });
       const type = el("select", { "aria-label": `${c.name || "Kategorisiz"}: sitedeki türü` }, v.types.map((t) => el("option", { value: t.id, text: t.label })));
       type.value = c.type || v.types[0].id;
-      return { c, on, type, node: el("div", { class: "ord-row sup-cat" }, [el("label", { class: "check" }, [on, el("span", { text: `${c.name || "Kategorisiz"} (${TL.format(c.count)})` })]), type]) };
+      return { c, on, type, node: el("div", { class: "ord-row sup-cat" }, [el("label", { class: "check" }, [on, el("span", { text: `${c.name || "Kategorisiz"} (${TL.format(c.count)})` })]), type]), key: (c.name || "").toLocaleLowerCase("tr") };
     });
-    const FIRST = 8, list = el("div", {}, cats.slice(0, FIRST).map((c) => c.node));
-    const more = cats.length > FIRST ? el("button", { type: "button", class: "link-btn small", text: `Öbür ${cats.length - FIRST} kategoriyi göster`, onclick: () => { list.append(...cats.slice(FIRST).map((c) => c.node)); more.remove(); } }) : null;
-    const all = cats.length > 1 ? el("button", { type: "button", class: "link-btn small", onclick: () => { const to = !cats.every((c) => c.on.checked); for (const c of cats) c.on.checked = to; paint(); } }) : null;
-    box.append(...[el("div", { class: "rhead" }, [lab("Hangi kategorileri satacaksın?"), all].filter(Boolean)), list, more].filter(Boolean));
+    // Çok kategoride arama ve ana başlık: "Hepsini seç" o an süzülenlere uygulanır, öbür seçimler durur
+    const FIRST = 8, STEP = 100, list = el("div", {});
+    let seen = [], left = 0;
+    const more = el("button", { type: "button", class: "link-btn small", onclick: () => add_(STEP) });
+    const add_ = (n) => { const at = seen.length - left; list.append(...seen.slice(at, at + n).map((c) => c.node)); left = Math.max(0, left - n); more.hidden = !left; more.textContent = left > STEP ? `${STEP} kategori daha göster` : `Öbür ${left} kategoriyi göster`; };
+    const find = el("input", { type: "search", placeholder: "Kategori ara", "aria-label": "Kategori ara", oninput: () => { if (root) root.clear(); sift(); } });
+    const roots = Object.entries(cats.reduce((t, c) => { const k = (c.c.name || "").split(" > ")[0]; if (c.c.name.includes(" > ")) (t[k] = t[k] || []).push(c); return t; }, {})).filter(([, x]) => x.length > 3).slice(0, 10);
+    const root = cats.length > 30 && roots.length > 1 ? chips(roots.map(([k]) => ({ id: k, label: k })), false, null, null, () => { find.value = ""; sift(); }) : null;
+    const sift = () => {
+      const q = find.value.trim().toLocaleLowerCase("tr"), r = root && root.get();
+      seen = cats.filter((c) => c.key.includes(q) && (!r || c.c.name.startsWith(r + " > ") || c.c.name === r));
+      left = seen.length;
+      list.replaceChildren(...(seen.length ? [] : [el("p", { class: "muted small", text: "Bu adla kategori yok." })]));
+      add_(FIRST);
+      paint();
+    };
+    const picked = el("p", { class: "muted small", "aria-live": "polite" });
+    const all = cats.length > 1 ? el("button", { type: "button", class: "link-btn small", onclick: () => { const to = !seen.every((c) => c.on.checked); for (const c of seen) c.on.checked = to; paint(); } }) : null;
+    box.append(...[el("div", { class: "rhead" }, [lab("Hangi kategorileri satacaksın?"), all].filter(Boolean)), cats.length > FIRST ? find : null, root && root.node, list, more, picked].filter(Boolean));
 
     // Fiyat kuralı: örnekler yazarken değişir; kesin hesabı sunucu aynı kuralla yapar
     const pct = num("Kâr yüzdesi", r.percent, 0, 500), add = num("Sabit ekleme (TL)", r.add_try, 0, 100000), least = num("En az stok", r.min_stock, 1, 1000);
@@ -10397,7 +10412,8 @@
     }
     function paint() {
       const x = rule(), on = cats.filter((c) => c.on.checked), n = on.reduce((t, c) => t + c.c.count, 0);
-      if (all) all.textContent = cats.every((c) => c.on.checked) ? "Hiçbiri" : "Hepsini seç";
+      if (all) { all.textContent = seen.length && seen.every((c) => c.on.checked) ? "Hiçbiri" : "Hepsini seç"; all.hidden = !seen.length; }
+      picked.textContent = cats.length > FIRST && on.length ? `${TL.format(on.length)} kategoride ${TL.format(n)} ürün seçili.` : "";
       go.textContent = live ? "Kaydet ve yayınla" : n ? `${TL.format(Math.min(n, v.max))} ürünü yayınla` : "Yayınla";
       samples.replaceChildren(...v.samples.map((i) => {
         const p = price(i.buy, x), cost = i.buy * (100 + x.vat) / 100;
@@ -10405,7 +10421,7 @@
           el("span", {}, [document.createTextNode(`Alış ${money2(i.buy)} TL, satış `), el("b", { text: `${TL.format(p)} TL` }), document.createTextNode(p > cost ? `, aradaki fark ${money2(Math.round((p - cost) * 100) / 100)} TL` : ", alışın altında kalıyor")])]);
       }));
     }
-    paint();
+    sift();
     paintFoot();
     box.append(...[v.count > v.max ? el("p", { class: "muted small", text: `Şimdilik bir katalogda en çok ${TL.format(v.max)} ürün yayında olur.` }) : null, foot].filter(Boolean));
     return box;
