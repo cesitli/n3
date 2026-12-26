@@ -957,15 +957,16 @@ async def _chitchat(conn: AsyncConnection, owner_id: UUID, text: str, reply: str
     return ChatResult(intent_id=None, card=None, reply=reply, suggestions=(suggestions or [])[:4])
 
 
-async def _shown(conn: AsyncConnection, owner_id: UUID, text: str, reply: str | None, scr: dict,
-                 dest: dict) -> ChatResult:
-    """Gezinme: istenen yerin bloklari sohbete konur. Sohbetin parcasidir; model sonraki turda ne gosterildigini gorur."""
-    await _log_message(conn, owner_id, None, text)
+async def _shown(conn: AsyncConnection, owner_id: UUID, text: str, reply: str | None, scr: dict | None,
+                 dest: dict, intent_id: UUID | None = None) -> ChatResult:
+    """Gezinme: istenen yerin bloklari sohbete konur. Sohbetin parcasidir; model sonraki turda ne gosterildigini gorur.
+    intent_id: istek bir isin sohbetinden geldi; o is ve bekleyen karti oldugu gibi kalir."""
+    await _log_message(conn, owner_id, intent_id, text)
     await conn.execute(
         """INSERT INTO core.events (owner_id, intent_id, actor_kind, channel, direction, kind, payload)
-           VALUES (%s,NULL,'agent','chat','outbound','chat_reply',%s)""",
-        (owner_id, Jsonb({"text": reply or f"[{dest['label']} gösterildi]", "nav": dest["key"]})))
-    return ChatResult(intent_id=None, card=None, reply=reply, screen=scr)
+           VALUES (%s,%s,'agent','chat','outbound','chat_reply',%s)""",
+        (owner_id, intent_id, Jsonb({"text": reply or f"[{dest['label']} gösterildi]", "nav": dest["key"]})))
+    return ChatResult(intent_id=intent_id, card=None, reply=reply, screen=scr)
 
 
 def _own_words(turn: Turn, text: str, prior: list[dict]) -> answers.Answer:
@@ -1021,6 +1022,10 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
     # Suren bir talebe ek bilgi mi? (kullanici kart yerine yazmayi secti)
     intent = await _open_intent(conn, intent_id) if intent_id else None
     if intent is not None:
+        if not sensitive and (mine := await navigate.my_jobs(conn, owner_id, text)) is not None:
+            # Islerini isin icinden de sorar ("yayındaki işlerim"): liste bu sohbete konur, model cagrilmaz
+            dest, said, scr = mine
+            return await _shown(conn, owner_id, text, said, scr, dest, intent["id"])
         await _log_message(conn, owner_id, intent["id"], text)
         c = intent["constraints"] or {}
         if not may_send(c) or (sensitive and not general and not c.get("sensitive_flag") and get_provider().tier >= 3):
@@ -1092,6 +1097,10 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
         a = await answers.respond(conn, owner_id, role_edge_id, text, [{"kaynak": "sayfa", "sayfa": page_key}],
                                   prior=await _recent_chat(conn, owner_id, talk))
         return await _answered(conn, owner_id, text, a)
+    if not (force_new or start or sensitive) and (mine := await navigate.find_jobs(conn, owner_id, text)) is not None:
+        # Kendi islerini durumuyla ya da adiyla soruyor ("beni bekleyen işler", "boya işimi bul"): ayri arama yok
+        dest, said, scr = mine
+        return await _shown(conn, owner_id, text, said, scr, dest)
     if not (force_new or start or sensitive or navigate.match(text)):
         from app.agent import find
         from app.screens.compose import chat_screen

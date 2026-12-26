@@ -4,11 +4,13 @@ sohbetin icine konur; menude aramaya gerek kalmaz.
 Hedefler kodda degil, sozlukte durur (db/seed/destinations.json); sitenin herkese acik sayfalari (Hakkımızda, İletişim,
 Fiyatlar ...) sayfa listesinden (legal.PAGES) kendiliginden hedef olur ve icerigiyle cevaplanir (answers.py). Kisa ve acik istek kural katmaninda eslesir,
 model cagrilmaz (Anayasa 9.2: once ucuz yol); belirsizse model listeden "git" secer, cekirdek ekrani kurar.
+Kisi islerini de sohbetten bulur ("yayındaki işlerim", "boya işimi bul"): ayri bir arama kutusu yoktur (find_jobs).
 """
 
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from uuid import UUID
@@ -17,6 +19,8 @@ from psycopg import AsyncConnection
 
 SEED_PATH = Path(__file__).resolve().parent.parent.parent / "db" / "seed" / "destinations.json"
 _FOLD = str.maketrans("çğıöşüâîû", "cgiosuaiu")
+FIND_WORDS = 8   # daha uzun cumle is bulma istegi sayilmaz, modele kalir
+SHOWN = 20
 _SUFFIX = 3   # "islerime", "ilanlarimi": sozcugun sonuna gelebilecek en uzun ek
 
 
@@ -31,6 +35,15 @@ def _book() -> dict:
     for d in data["destinations"]:
         d["_words"] = sorted({_fold(w) for w in d.get("words") or []}, key=len, reverse=True)
     data["_filler"] = {_fold(w) for w in data.get("filler") or []}
+    f = data["find"]
+    f["_verbs"], f["_filler"] = {_fold(w) for w in f["verbs"]}, {_fold(w) for w in f["filler"]} | data["_filler"]
+    keys = {d["key"]: d for d in data["destinations"]}
+    nouns = {w: d for d in data["destinations"] if d.get("source") == "jobs" for w in d["_words"] if " " not in w}
+    nouns.update({_fold(w): keys[k] for w, k in f["one"].items()})
+    f["_nouns"] = sorted(nouns.items(), key=lambda x: -len(x[0]))
+    # Uzun soz once: "teklif bekleyen" icinde "bekleyen" de gecer
+    f["_states"] = sorted(((_fold(w).split(), s) for s in f["states"] for w in s["words"]), key=lambda x: -len(x[0]))
+    f["_alone"] = {_fold(w): s for s in f["states"] for w in s["alone"]}
     return data
 
 
@@ -77,6 +90,99 @@ def match(text: str) -> dict | None:
     return None
 
 
+@dataclass(frozen=True)
+class Asked:
+    """Kisinin kendi islerini sorusu: hangi listede (dest), hangi durumda (state), adinda ne gecen (words)."""
+    dest: dict
+    state: dict | None
+    words: tuple[str, ...]
+
+
+def asked_jobs(text: str) -> Asked | None:
+    """ "yayındaki işlerim", "beni bekleyenler", "boya işimi bul". Durum ya da acik bir bulma sozu yoksa ("boya işim var")
+    None: o bir is olabilir. Ada gore arama yalniz kisinin kendi isi denince yapilir ("işimi", "ilanlarım");
+    "satılık ev ilanları" herkesin ilanlaridir."""
+    book, words = _book()["find"], _fold(text).split()
+    if not words or len(words) > FIND_WORDS:
+        return None
+    if (state := book["_alone"].get(" ".join(w for w in words if w not in book["_filler"]))) is not None:
+        return Asked(by_key("isler"), state, ())
+    noun = next(((i, base, d) for base, d in book["_nouns"] for i, w in enumerate(words)
+                 if w.startswith(base) and len(w) - len(base) <= _SUFFIX), None)
+    if noun is None:
+        return None
+    at, base, dest = noun
+    own, verb = base.endswith("m"), any(w in book["_verbs"] for w in words)     # birinci kisi iyeligi: islerim, ilanim
+    rest, state = words[:at] + [""] + words[at + 1:], None                      # bosluk: iki yandaki sozler birlesmez
+    for phrase, s in book["_states"]:
+        n = len(phrase)
+        if (i := next((i for i in range(len(rest) - n + 1) if rest[i:i + n] == phrase), None)) is not None:
+            rest, state = rest[:i] + rest[i + n:], s
+            break
+    rest = [w for w in rest if w and w not in book["_filler"]]
+    if not (own or (dest["key"] == "isler" and not rest)) or not (state or (rest and verb)):
+        return None
+    return Asked(dest, state, tuple(rest))
+
+
+def _named(word: str, job: dict) -> bool:
+    """Soz isin adinda ya da rolunde geciyor mu ("boya" - "Evimi boyatmak", "temizliği" - "Temizlik")?"""
+    for t in _fold(f"{job['title']} {job.get('role') or ''}").split():
+        if len(word) < 3 or len(t) < 3:
+            if word == t:
+                return True
+        elif t.startswith(word) or word.startswith(t) and len(word) - len(t) <= _SUFFIX:
+            return True
+        elif len(word) > 6 and t.startswith(word[:-2]):     # yumusama ve ek: "temizligi" - "temizlik"
+            return True
+    return False
+
+
+def _job_items(jobs: list[dict]) -> list[dict]:
+    return [{"href": "/is/" + j["intent_id"], "label": j["title"][:120],
+             "sub": " · ".join(x for x in (j.get("role"), j.get("status")) if x)[:120] or None} for j in jobs[:SHOWN]]
+
+
+async def find_jobs(conn: AsyncConnection, owner_id: UUID, text: str) -> tuple[dict, str, dict | None] | None:
+    """Kisinin sordugu isleri: (hedef, yanit, ekran). Adiyla sordugu is bulunamazsa None: karar modelindir (belki baska
+    sozle anlatiyor, belki yeni bir is istiyor)."""
+    from app.agent.jobs import job_groups, list_jobs
+    from app.screens.compose import chat_screen
+
+    if (a := asked_jobs(text)) is None:
+        return None
+
+    async def look(archived: bool) -> list[dict]:
+        jobs = await list_jobs(conn, owner_id, limit=200, archived=archived)
+        return [j for j in jobs if (not a.dest.get("filter") or j.get(a.dest["filter"]))
+                and (a.state is None or not a.state.get("is") or a.state["is"] in job_groups(j))
+                and all(_named(w, j) for w in a.words)]
+
+    jobs = await look(bool(a.dest.get("archived")))
+    if not jobs and a.words and a.state is None and not a.dest.get("archived"):
+        jobs = await look(True)          # adiyla sorulan is Arsivde olabilir
+    if not jobs:
+        if a.words or a.state is None:
+            return None
+        return a.dest, a.state["empty"], None
+    said = a.state["say"].format(n=len(jobs)) if a.state and not a.words else (
+        "Bu işi buldum." if len(jobs) == 1 else f"Buna uyan {len(jobs)} işin var.")
+    return a.dest, said, chat_screen([{"type": "links", "id": "nav_jobs", "items": _job_items(jobs)}])
+
+
+async def my_jobs(conn: AsyncConnection, owner_id: UUID, text: str) -> tuple[dict, str, dict | None] | None:
+    """Bir isin sohbetinden sorulan isler: find_jobs ve duz liste ("işlerim", "ilanlarımı göster"). Iyelik eki sart:
+    "ilanlar" ya da "arşiv" o isin sorusuna verilmis cevap olabilir."""
+    if (hit := await find_jobs(conn, owner_id, text)) is not None:
+        return hit
+    dest = match(text)
+    if dest is None or dest.get("source") != "jobs" or not any(
+            w.startswith(b) and b.endswith("m") for w in _fold(text).split() for b in dest["_words"]):
+        return None
+    scr = await screen(conn, owner_id, None, False, dest)
+    return dest, f"{dest['label']} burada.", scr
+
+
 async def screen(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None, verified: bool,
                  dest: dict) -> dict | None:
     """Hedefin bloklarini sohbete konacak ekran olarak kurar. Gosterilecek bir sey yoksa (or. modul kapali,
@@ -93,9 +199,7 @@ async def screen(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | Non
             jobs = [j for j in jobs if j.get(f)]
         if not jobs:
             return chat_screen([head, {"type": "text", "id": "nav_empty", "text": dest.get("empty") or dest["label"]}])
-        items = [{"href": "/is/" + j["intent_id"], "label": j["title"][:120],
-                  "sub": " · ".join(x for x in (j.get("role"), j.get("status")) if x)[:120] or None} for j in jobs]
-        return chat_screen([head, {"type": "links", "id": "nav_jobs", "items": items}])
+        return chat_screen([head, {"type": "links", "id": "nav_jobs", "items": _job_items(jobs)}])
 
     from app.agent.panel import panel
 

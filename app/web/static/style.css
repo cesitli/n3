@@ -853,11 +853,6 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: #BDB7AB
 .bnew { width: 7px; height: 7px; border-radius: 4px; background: #3268D6; }
 .board-head .icon-btn { margin-left: auto; }
 .btabpane { display: flex; flex-direction: column; gap: 12px; }
-.bsearch { display: flex; align-items: center; gap: 10px; background: var(--soft); border-radius: 10px; padding: 0 12px; color: var(--muted); }
-.bsearch input[type=search] { border: 0; background: transparent; padding: 0; min-height: 40px; box-shadow: none; }
-.bsearch input[type=search]:focus { box-shadow: none; }
-.bfilter { align-self: flex-start; display: inline-flex; gap: 8px; align-items: center; border: 1px solid var(--line2); background: var(--card);
-  border-radius: 999px; padding: 3px 10px; font: inherit; font-size: 13px; cursor: pointer; color: var(--ink); }
 .bjobs { display: flex; flex-direction: column; gap: 6px; }
 .bgroup > summary { list-style: none; cursor: pointer; color: var(--muted); font-size: 14.5px; padding: 10px 2px 6px; display: flex; align-items: center; gap: 6px; }
 .bgroup > summary::-webkit-details-marker { display: none; }
