@@ -4,8 +4,10 @@ import socket
 
 import pytest
 
-from app import supply
+from app import actions, catalog, supply
+from app.agent.jobs import catalog_plan
 from app.supply import feed, rule, talk
+from app.supply import types as kategori
 from app.supply.feed import FeedError, Item
 
 BIR = "<products>" + "".join(f"""<product><product_code>H{i}</product_code><title>Tişört {i}</title><category>Giyim &gt; Kadın</category>
@@ -115,6 +117,31 @@ def test_category_path_and_type():
     assert (tur("Elektronik > Cep Telefonu"), tur("Giyim > Erkek Gömlekleri"), tur("Aksesuar > Kol Saatleri")) == ("cep_telefonu", "gomlek", "kol_saati")
     assert tur("Telefon > Cep Telefonu Aksesuarları > Kılıflar") == ust  # kilif telefon degildir
     assert tur("Elektronik > Cep Telefonu > Kılıf") == "elektronik" and tur("Elektronik Çakmak") == ust
+
+
+def test_model_picks_the_type_of_a_category():
+    types = supply.product_types()
+    ad = kategori._names(types)
+    assert ad[0] == types[0].label and any(x.endswith(")") for x in ad[1:])
+    # sorulmayan kategori, olmayan tur ve bozuk deger alinmaz
+    assert kategori.picked({"esleme": {"0": types[2].label.upper(), "1": "Olmayan tür", "2": 3, "3": None, "7": types[1].label}}, ["Küpe", "Kolye", "Yüzük", "Saat"], types) == {"Küpe": types[2].key}
+    assert kategori.picked({"esleme": {"0": ad[5]}}, ["Küpe"], types) == {"Küpe": types[5].key}
+    assert kategori.picked({"esleme": [1]}, ["Küpe"], types) == kategori.picked(None, ["Küpe"], types) == {}
+    # meslek kolu urunun turu degildir: satis ilani alan tur ya da onun ustu
+    kind = supply.listing_kind()
+    assert all(kind in t.routes or any(kind in x.routes and t.key in catalog.path(x.key) for x in types) for t in types)
+
+
+@pytest.mark.parametrize("soz,evet", [("xml bayiliği ile satış", True), ("xml bayiliği ilasatış", True), ("Hepsibayi ürünlerini satmak istiyorum", True), ("xml ekle", True),
+                                      ("bayilik almak istiyorum", False), ("ürünlerimi satmak istiyorum", False), ("xml nedir?", False), ("abayı satmak istiyorum", False)])
+def test_sentence_opens_the_catalog(soz, evet):
+    assert supply.takes(soz) is evet
+
+
+def test_plan_follows_the_catalog():
+    kind = actions.catalog_kind()
+    adim = lambda phase: [s["status"] for s in catalog_plan(kind, phase)]  # noqa: E731
+    assert adim(supply.SETUP)[:2] == ["now", "next"] and adim(supply.READY)[:2] == ["done", "now"] and set(adim(supply.LIVE)) == {"done"}
 
 
 def test_saved_choices_survive_the_new_category_form():

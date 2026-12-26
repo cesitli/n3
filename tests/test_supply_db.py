@@ -128,6 +128,70 @@ async def test_catalog_setup_and_publish(client, ted):  # noqa: F811
     assert x["state"] == "empty" and "başka bir katalogda" in x["error"]
 
 
+async def test_categories_get_their_type_while_reading(client, ted, monkeypatch):  # noqa: F811
+    """Kategori sitedeki ture kendiliginden duser; yalniz yeni kategori yeniden sorulur, modele urun ve baglanti gitmez."""
+    from app import catalog
+    from app.db.pool import anon_tx
+    from app.llm import client as llm
+    from app.llm.base import LLMResult
+
+    class Esleyen:
+        name, tier, sorulan = "deneme", 1, []
+
+        async def complete_json(self, system, user, *, purpose, **kw):
+            c = json.loads(user)
+            self.sorulan.append(user)
+            to = {"Küpe": "Takı", "Kılıf": "Telefon aks"}
+            pick = lambda k: next((t for t in c["turler"] for w, ad in to.items() if w in k and ad in t), c["turler"][0])  # noqa: E731
+            return LLMResult(text=json.dumps({"esleme": {str(n): pick(k) for n, k in enumerate(c["kategoriler"])}}), provider=self.name, model="d")
+    for n, cat in enumerate(["Küpe", "Telefon Kılıfı", "Kampanya"]):
+        ted.rows[f"K{n}"]["cat"] = cat
+    cl = client
+    monkeypatch.setattr(catalog, "_current", catalog.current())            # deneme bitince bellekteki katalog geri gelir
+    async with anon_tx() as conn:
+        await catalog.refresh(conn)                                        # turler veritabanindan (117)
+    llm.set_provider(a := Esleyen())
+    try:
+        _, iid = await _ac(cl, ted)
+        v = await _bekle(cl, iid)
+        ad = {t["id"]: t["label"] for t in v["types"]}
+        tur = {c["name"]: ad[c["type"]] for c in v["categories"]}
+        assert tur["Küpe"].startswith("Takı") and tur["Telefon Kılıfı"].startswith("Telefon aks") and tur["Kampanya"] == v["types"][0]["label"]
+        assert not any(c["on"] for c in v["categories"])                 # hicbir sey kendiliginden satisa secilmez
+        assert len(a.sorulan) == 1 and ANAHTAR not in a.sorulan[0] and "model 3" not in a.sorulan[0] and "bayi.ornek" not in a.sorulan[0]
+        assert [s["status"] for s in (await cl.get(f"/v1/jobs/{iid}")).json()["plan"]][:2] == ["done", "now"]
+        # 117 oncesi okunmus kurulum: ekran acilinca bir kez eslenir, genel turde kalmis taslak da duzelir
+        genel = v["types"][0]["id"]
+        _q("UPDATE core.supply_feeds SET stats = stats - 'types', config = config || %s::jsonb WHERE intent_id = %s", json.dumps({"categories": {"Küpe": genel}}), iid)
+        v = await _bekle(cl, iid)
+        assert next(c for c in v["categories"] if c["name"] == "Küpe") == {"name": "Küpe", "count": 1, "type": next(k for k, x in ad.items() if x.startswith("Takı")), "on": True}
+        n = len(a.sorulan)
+        await _bekle(cl, iid)
+        assert len(a.sorulan) == n
+    finally:
+        llm.set_provider(None)
+
+
+async def test_two_suppliers_never_mix(client, ted):  # noqa: F811
+    """Yayindaki kataloga baska tedarikcinin baglantisi yazilamaz; ayni stok kodu iki katalogda iki ayri ilandir."""
+    cl = client
+    _, iid, v = await _katalog(cl, ted)
+    r = await cl.post(f"/v1/jobs/{iid}/supply/links", json={"links": f"https://baska-bayi.com/urun.xml?key={ANAHTAR}"})
+    assert r.status_code == 409 and "ayrı bir katalog" in r.json()["detail"] and ANAHTAR not in r.text
+    assert (await _bekle(cl, iid))["host"] == "bayi.ornek-tedarik.com"
+    r = await cl.post("/v1/chat", json={"message": f"https://baska-bayi.com/urun.xml?key={ANAHTAR}&no={uuid4().hex}"})
+    iki = r.json()["intent_id"]
+    assert iki != iid
+    w = await _bekle(cl, iki)
+    ted.rows["K0"]["buy"] = 111                                            # ayni kod, ikinci dosyada baska fiyat
+    await _yayinla(cl, iki, w)
+    a, b = _ilanlar(iid), _ilanlar(iki)
+    assert set(a) == set(b) and not {x["id"] for x in a.values()} & {x["id"] for x in b.values()}
+    once = {k: x["product"] for k, x in _ilanlar(iid).items()}
+    await _oku(cl, iki)
+    assert {k: x["product"] for k, x in _ilanlar(iid).items()} == once
+
+
 async def test_catalog_listings_follow_the_file(client, ted):  # noqa: F811
     cl = client
     biz, iid, v = await _katalog(cl, ted)
@@ -138,6 +202,7 @@ async def test_catalog_listings_follow_the_file(client, ted):  # noqa: F811
     assert "100" not in str({x: y for x, y in k.items() if x not in ("supply", "photos", "id", "expires_at", "role_ref")})     # alis fiyati herkese acik kayitta yok
     f = (await cl.get(f"/v1/listings/{k['id']}")).json()["listing"]
     assert f["title"] and f["until"] is None and f["own_intent_id"] == iid
+    assert f["supplier"] == {"host": "bayi.ornek-tedarik.com", "sku": "K0"} and "stok kodu: K0" in str(f["screen"])      # sahibi nereden geldigini gorur
     await _new_guest(cl)
     x = await cl.get(f"/v1/listings/{k['id']}")
     assert x.status_code == 200 and x.json()["listing"]["own_intent_id"] is None

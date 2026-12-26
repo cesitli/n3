@@ -25,7 +25,7 @@ from app.config import get_settings
 from app.db.pool import anon_tx, close_pool, owner_tx
 from app.llm.redact import redact
 from app.places.tr import fold
-from app.supply import feed, rule
+from app.supply import feed, rule, types
 from app.supply.feed import FeedError, Item
 
 log = logging.getLogger("n3.supply")
@@ -83,17 +83,12 @@ async def _photos(urls: list[str], gate: asyncio.Semaphore) -> list[bytes]:
 # ---------------------------------------------------------------------------
 # Urun -> ilan
 # ---------------------------------------------------------------------------
-def listing_kind() -> str:
-    """Urunun ilan islemi: sozlukteki ilk, tutar soran satis ilani. Anahtari kodda yazmaz."""
-    return next(x.key for x in actions.current().ordered() if x.flow == "listing" and x.side == "supply" and actions.money_question(x.key))
-
-
 def attributes(it: Item, cfg: dict, base: dict, photos: list[str], stock: int) -> tuple[str, dict]:
     """Yayindaki kayit: kisinin kendi actigi urun ilaniyla ayni yoldan (match.preview) kurulur; ad ve attributes."""
     from app.agent import match
 
     r0, name = supply.rule_of(cfg), supply.short_name(it.name)
-    kind, tl = listing_kind(), rule.price(it.buy, r0)
+    kind, tl = supply.listing_kind(), rule.price(it.buy, r0)
     q = actions.money_question(kind)
     answers = [{"id": q["id"], "label": q.get("short") or q["label"], "value": f"{tl:,} TL".replace(",", "."), "raw": tl, "shared": True}]
     if it.brand and fold(it.brand) not in fold(name):
@@ -157,10 +152,12 @@ async def _read(owner: UUID, f: dict) -> bool:
     st["count"] = now
     cfg["map"] = m
     cfg.pop("drop_ok", None)
+    st["types"] = await types.match(owner, f["intent_id"], [c for c, _ in Counter(i.cat for i in items).most_common(supply.MAX_CATS)], st.get("types") or {})
     async with owner_tx(owner) as conn:
         await conn.execute("""UPDATE core.supply_feeds SET config = (config || %s::jsonb) - 'drop_ok', stats = %s, snapshot = %s, read_at = now(), error = NULL,
                                      state = CASE state WHEN 'reading' THEN 'setup' ELSE state END, due_at = CASE state WHEN 'live' THEN due_at END WHERE id = %s""",
                            (Jsonb({"map": m}), Jsonb(st), supply.pack(items), f["id"]))
+        await conn.execute("UPDATE core.intents SET phase = %s WHERE id = %s AND owner_id = %s AND phase = %s", (supply.READY, f["intent_id"], owner, supply.SETUP))
     return True
 
 

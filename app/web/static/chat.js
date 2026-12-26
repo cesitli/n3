@@ -224,7 +224,7 @@
   let railJobs = [];
   let railDone = [];   // son sonuçlananlar (denklemin "= Sonuç" tarafı)
   /* İşin durumu tek bakışta: seni bekliyor / çalışıyor / teklif geldi / yayında */
-  const WAITS_YOU = ["collect", "confirm", "pick_providers", "setup", "doc_draft"];
+  const WAITS_YOU = ["collect", "confirm", "pick_providers", "setup", "supply_ready", "doc_draft"];
   function jobState(j) {
     if (j.closed) return { cls: j.result && j.result.matched ? "ok" : "no", label: (j.result && j.result.label) || "Sonuçlandı" };
     if (j.phase === "fulfil") return { cls: "live", label: "Devam ediyor" };
@@ -10292,7 +10292,7 @@
 
   /* Tedarikçi kataloğu (13.19; 116): bayi bağlantısı bir kez yapıştırılır; kategori, fiyat kuralı ve teslim seçilir, ürünler
      satıcının ilanı olur. Alış fiyatını ve tedarikçiyi yalnız satıcı görür. */
-  let supplyTimer = null, supplyPick = async () => {};
+  let supplyTimer = null, supplySeen = null, supplyPick = async () => {};
   async function supplyOwner(d, opt = {}) {
     clearTimeout(supplyTimer);
     const now = $("now"), base = `/v1/jobs/${encodeURIComponent(d.intent_id)}/supply`;
@@ -10319,6 +10319,8 @@
     const top = v.categories[0] && v.categories[0].name.split(" > ").pop();
     $("add-input").placeholder = top && !isPhone() ? `Vekiline yaz: “${top.slice(0, 40)} ekle”` : "Vekiline yaz…";
     $("add-form").hidden = false;
+    // Dosya bu ekran açıkken okundu: işin aşaması da ilerlemiştir, iş bir kez yeniden çizilir
+    if (v.state === "setup" && !v.busy && d.phase === "setup" && supplySeen !== d.intent_id) { supplySeen = d.intent_id; return refresh(); }
     if (v.busy && v.state === "setup") { now.replaceChildren(working("Ürünler yeniden okunuyor…")); return poll(2000); }
     if (v.state === "setup" || opt.edit) return now.replaceChildren(supplyForm(d, v, run, btn));
     now.replaceChildren(supplyLive(d, v, run, btn), ...(v.orders.length ? [orderRequests(v.orders, { sale: true })] : []), ...[interestsBox(v.interests)].filter(Boolean));
@@ -10345,21 +10347,24 @@
     // Kategoriler: satılacaklar işaretlenir; sitedeki karşılığı önerilir, değiştirilebilir
     const cats = v.categories.map((c) => {
       const on = el("input", { type: "checkbox", checked: c.on || (!live && v.categories.length === 1), onchange: () => paint() });
-      const type = el("select", { "aria-label": `${c.name || "Kategorisiz"}: sitedeki türü` }, v.types.map((t) => el("option", { value: t.id, text: t.label })));
-      type.value = c.type || v.types[0].id;
-      return { c, on, type, node: el("div", { class: "ord-row sup-cat" }, [el("label", { class: "check" }, [on, el("span", { text: `${c.name || "Kategorisiz"} (${TL.format(c.count)})` })]), type])};
+      // Türler satır ekrana gelince doldurulur: yüzlerce kategoride yüzlerce tür telefonu yormasın
+      const mine = v.types.find((t) => t.id === c.type) || v.types[0];
+      const type = el("select", { "aria-label": `${c.name || "Kategorisiz"}: sitedeki türü` }, [el("option", { value: mine.id, text: mine.label })]);
+      const fill = () => { if (type.options.length > 1) return; const x = type.value; type.replaceChildren(...v.types.map((t) => el("option", { value: t.id, text: t.label }))); type.value = x; };
+      return { c, on, type, fill, node: el("div", { class: "ord-row sup-cat" }, [el("label", { class: "check" }, [on, el("span", { text: `${c.name || "Kategorisiz"} (${TL.format(c.count)})` })]), type])};
     });
     // Çok kategoride: ana başlığa dokunmak altındakilerin hepsini seçer, gerisi sohbete yazılır ("telefon kılıflarını ekle")
     const FIRST = 8, STEP = 100, list = el("div", {});
     let order = cats, left = 0;
     const more = el("button", { type: "button", class: "link-btn small", onclick: () => show_(STEP) });
-    const show_ = (n) => { const at = order.length - left; list.append(...order.slice(at, at + n).map((c) => c.node)); left = Math.max(0, left - n); more.hidden = !left; more.textContent = left > STEP ? `${STEP} kategori daha göster` : `Öbür ${left} kategoriyi göster`; };
+    const show_ = (n) => { const at = order.length - left; list.append(...order.slice(at, at + n).map((c) => { c.fill(); return c.node; })); left = Math.max(0, left - n); more.hidden = !left; more.textContent = left > STEP ? `${STEP} kategori daha göster` : `Öbür ${left} kategoriyi göster`; };
     const first = (n, now = new Set()) => { const rank = (c) => (now.has(c.c.name) ? 0 : c.on.checked ? 1 : 2); order = [...cats].sort((a, b) => rank(a) - rank(b)); left = order.length; list.replaceChildren(); show_(Math.max(FIRST, n)); };
     const roots = Object.entries(cats.reduce((t, c) => { const [k, sub] = c.c.name.split(" > "); if (sub) (t[k] = t[k] || []).push(c); return t; }, {})).filter(([, x]) => x.length > 1)
       .map(([k, x]) => ({ x, node: el("button", { type: "button", class: "chip", text: `${k} (${TL.format(x.reduce((t, c) => t + c.c.count, 0))})`, onclick: () => { const to = !x.every((c) => c.on.checked); for (const c of x) c.on.checked = to; first(0); paint(); } }) })).slice(0, 14);
     const many = cats.length > FIRST, picked = el("p", { class: "muted small", "aria-live": "polite" });
     const all = cats.length > 1 ? el("button", { type: "button", class: "link-btn small", onclick: () => { const to = !cats.every((c) => c.on.checked); for (const c of cats) c.on.checked = to; paint(); } }) : null;
     box.append(...[el("div", { class: "rhead" }, [lab("Hangi kategorileri satacaksın?"), all].filter(Boolean)),
+      el("p", { class: "muted small", text: "Sağda sitedeki türü yazar. Ben eşledim, yanlışsa değiştir." }),
       many ? el("p", { class: "small", text: `Aşağıya yaz, ben işaretleyeyim: “${cats[0].c.name.split(" > ").pop()} ekle” ya da “kârı %40 yap”.` }) : null,
       many && roots.length > 1 ? el("div", { class: "chips", role: "group", "aria-label": "Ana başlıklar" }, roots.map((r) => r.node)) : null, picked, list, more].filter(Boolean));
     box.pick = (p) => {

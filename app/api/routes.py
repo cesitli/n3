@@ -841,7 +841,11 @@ async def job(intent_id: UUID, me: Me) -> dict:
 async def supply_view(intent_id: UUID, me: Me) -> dict:
     try:
         async with owner_tx(me.owner_id) as conn:
-            return await supply.view(conn, me.owner_id, intent_id)
+            woke = await supply.installed(conn) and await supply.wake(conn, me.owner_id, intent_id)
+            out = await supply.view(conn, me.owner_id, intent_id)
+        if woke:
+            supply_worker.kick(woke)
+        return out
     except FlowError as e:
         raise _flow_error(e) from e
 

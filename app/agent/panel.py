@@ -86,7 +86,7 @@ async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
         "open": len(jobs),
         # Seni bekleyen: cevaplanacak bir sorusu olan isler. Sirada: henuz baslanmamis (coklu mesajdan doganlar).
         "need_you": sum(1 for j in jobs if (j["phase"] in ("collect", "confirm", "pick_providers") and j["has_card"])
-                        or j["phase"] == "setup"),
+                        or j["phase"] in ("setup", "supply_ready")),
         "queued": sum(1 for j in jobs if j["phase"] == "collect" and not j["has_card"]),
         "waiting": sum(1 for j in jobs if j["phase"] == "awaiting_quotes" and not j["quotes"]),
         "quotes": sum(j["quotes"] for j in jobs),

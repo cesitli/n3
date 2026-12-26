@@ -561,6 +561,9 @@ async def listing_face(conn: AsyncConnection, n: dict, viewer: UUID | None = Non
             (viewer, str(n["id"])))
         r = await cur.fetchone()
         out["own_intent_id"] = str(r["id"]) if r else (a.get("supply") or {}).get("job")      # katalog urunu: katalogun isi (116)
+        if s := a.get("supply"):                                # hangi tedarikciden geldigini yalniz sahibi gorur
+            f = await (await conn.execute("SELECT host FROM core.supply_feeds WHERE id = %s AND owner_id = %s", (s["feed"], viewer))).fetchone()
+            out["supplier"] = {"host": f and f["host"], "sku": s["sku"]}
     if (biz := out.get("business")) and biz.get("agent"):
         from app.orgs.agent_page import public_facts, topics_of
 

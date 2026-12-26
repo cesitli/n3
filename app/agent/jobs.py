@@ -125,9 +125,10 @@ def _route(kind: str | None) -> str:
 
 
 def catalog_plan(kind: str, phase: str | None) -> list[dict]:
-    """Tedarikci katalogunun adimlari islemin kaydindan (116); yayina girince hepsi bitmistir."""
-    live = phase == "supply_live"
-    return [{"label": s["label"], "status": "done" if live else "now" if n == 0 else "next"} for n, s in enumerate(actions.get(kind).steps)]
+    """Tedarikci katalogunun adimlari islemin kaydindan (116): urunler okununca ilki, yayina girince hepsi bitmistir."""
+    steps = actions.get(kind).steps
+    at = {"supply_ready": 1, "supply_live": len(steps)}.get(phase or "", 0)
+    return [{"label": s["label"], "status": "done" if n < at else "now" if n == at else "next"} for n, s in enumerate(steps)]
 
 
 def booking_plan(phase: str | None, pending: int, caps: list[str] | None = None) -> list[dict]:
@@ -271,7 +272,7 @@ def status_line(phase: str | None, links: int, quotes: int, *, route: str = "", 
     if quotes:
         return f"{quotes} teklif geldi."
     if actions.is_catalog(route):
-        return "Kataloğun yayında." if phase == "supply_live" else "Tedarikçinin ürünlerini birlikte ekliyoruz."
+        return {"supply_live": "Kataloğun yayında.", "supply_ready": "Ürünler okundu. Ne satacağını ve fiyatını seçmen kaldı."}.get(phase or "", "Tedarikçinin ürünlerini birlikte ekliyoruz.")
     if actions.is_plan(route):
         return {"collect": "Planı birlikte kuruyoruz.", "confirm": "Plan hazır. Bir bakıp onaylaman yeterli.",
                 "gathering": "Katılımcıların yanıtı bekleniyor; sonucu sen kesinleştirirsin."}.get(

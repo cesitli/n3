@@ -404,9 +404,11 @@ def _own_link(x: dict, own: bool) -> list[dict]:
     """Sahibi de ilanini herkesin gordugu gibi gorur; isine tek dokunusla doner."""
     if not own or not x.get("own_intent_id"):
         return []
+    s = x.get("supplier") or {}                 # tedarikci katalogundan gelen urun (116)
     return [{"type": "links", "id": "own", "items": [{"href": "/is/" + x["own_intent_id"],
                                                       "label": ("İlanını" if x.get("side") == "supply" else "Talebini") + " yönet",
-                                                      "sub": "Bu senin kaydın; başkaları böyle görüyor."}]}]
+                                                      "sub": "Bu senin kaydın; başkaları böyle görüyor."
+                                                      + (f" Tedarikçi: {s['host']}, stok kodu: {s['sku']}. Bunu yalnız sen görürsün." if s.get("host") else "")}]}]
 
 
 def _single(x: dict, own: bool) -> Screen:

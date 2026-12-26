@@ -9,6 +9,7 @@ import json
 
 from app import actions
 from app.llm.base import LLMResult
+from app.places.tr import fold
 
 _RULES = [
     (("planla", "yemeği", "yemegi", "buluş", "toplantı", "takılmak"), "plan_event"),
@@ -261,6 +262,12 @@ class FakeProvider:
             out = {"cumleler": [{"metin": f"{c.get('baslik') or 'İlan'}: " + ", ".join(f"{f['soru'].rstrip('?')} {f['cevap']}" for f in fs) + ".",
                                  "kaynak": [f["id"] for f in fs]}] if fs else [],
                    "sor": [x["id"] for x in c.get("eksikler") or []][:2]}
+        elif purpose == "catalog_types":
+            # Adinda ayni sozcuk gecen tur: "Mutfak > Termos" -> "Mutfak ürünleri" (gercek modelde anlam)
+            c = json.loads(user)
+            cut = lambda s: {w[:5] for w in fold(s.split(": ", 1)[-1]).split() if len(w) > 3 and not w.startswith("urun")}  # noqa: E731
+            kinds = [cut(t.split(" (")[0]) for t in c["turler"]]
+            out = {"esleme": {str(n): c["turler"][max(range(len(kinds)), key=lambda i: len(kinds[i] & cut(k)) / (len(kinds[i]) or 1))] for n, k in enumerate(c["kategoriler"])}}
         elif purpose == "seo_text":
             c = json.loads(user)
             where = c.get("ilce") or c.get("il") or ""

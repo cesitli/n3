@@ -48,5 +48,5 @@
     "skip": ["kategori", "kategorisi", "kategorisini", "kategoriler", "kategorilerini", "kategorileri", "urun", "urunu", "urunler", "urunleri", "urunlerini", "de", "da", "bir", "bana", "lutfen", "olanlari", "tum"]
   },
   "link": ["bayi", "dealer", "tedarik", "supplier", "dropship", "export", "urun", "product", "katalog", "catalog", "stok"],
-  "say": [["xml", "urun"], ["xml", "bagla"], ["xml", "sat"], ["tedarikci", "urun", "sat"], ["tedarikci", "urun", "bagla"], ["bayi", "urun", "sat"], ["bayi", "katalog"], ["tedarikci", "katalog"], ["dropship"], ["stoksuz", "sat"]]
+  "say": [["xml", "urun"], ["xml", "bagla"], ["xml", "sat"], ["xml", "bayi"], ["xml", "ekle"], ["xml", "yukle"], ["*bayi", "urun", "sat"], ["*bayi", "urun", "ekle"], ["tedarikci", "urun", "sat"], ["tedarikci", "urun", "bagla"], ["bayi", "urun", "sat"], ["bayi", "katalog"], ["tedarikci", "katalog"], ["dropship"], ["stoksuz", "sat"]]
 }

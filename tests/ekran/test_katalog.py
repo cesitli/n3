@@ -118,10 +118,17 @@ async def test_cok_kategoride_sohbetle_secilir(sayfa):
     await p.locator("#ask-input").press("Enter")
     await expect(p.get_by_role("dialog").frame_locator("iframe").locator("#now .card")).to_contain_text(re.compile("ürün bağlantını", re.I), timeout=15000)
     iid = str(_q("SELECT intent_id FROM core.supply_feeds ORDER BY created_at DESC LIMIT 1")[0][0])
-    tedarikci.oku(iid, cok=True)
+    asama = p.get_by_role("dialog").locator(".flow-now")
+    await expect(asama).to_contain_text("1/3")
+    tedarikci.oku(iid, cok=True)                                                     # dosya ekran açıkken okunur: aşama da ilerler
+    await expect(p.get_by_role("dialog").frame_locator("iframe").locator(".supply")).to_contain_text("240 ürün okundu", timeout=20000)
+    await expect(asama).to_contain_text("2/3")
     p = await sayfa.open(f"/is/{iid}")
     kutu, satir = p.locator(".supply"), p.locator(".supply .sup-cat")
     await expect(kutu).to_contain_text("240 ürün okundu")
+    # her kategorinin sitedeki türü seçili gelir; liste değiştirmeye açıktır
+    await expect(satir.filter(has_text="Mutfak çeşidi").first.locator("select option:checked")).to_have_text(re.compile("Mutfak"))
+    assert await satir.first.locator("select option").count() > 20
     await _tasmiyor(p)
     await sayfa.shot("ilk")
     ilk = await satir.count()

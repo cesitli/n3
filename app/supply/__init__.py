@@ -37,7 +37,7 @@ from app.supply import feed, rule
 from app.supply.feed import FeedError, Item
 from app.supply.rule import Rule
 
-SETUP, LIVE = "setup", "supply_live"      # isin asamalari
+SETUP, READY, LIVE = "setup", "supply_ready", "supply_live"      # isin asamalari: baglanti beklenir, urunler okundu, yayinda
 TTL_DAYS = 90                             # her basarili okumada yenilenir
 SAMPLES = 3
 MAX_CATS = 3000
@@ -75,7 +75,8 @@ class SetupIn(_In):
 def asks(text: str) -> bool:
     """Cumle katalog baglama istegi mi. Sozcukler veridir (feed_fields.json `say`)."""
     ws = fold(_LINK.sub(" xml " if re.search(r"xml|feed|urun|product|export", text, re.I) else " ", text)).split()
-    return any(all(any(w.startswith(k) for w in ws) for k in group) for group in feed.words()["say"])
+    has = lambda k: any(k[1:] in w if k[0] == "*" else w.startswith(k) for w in ws)  # noqa: E731  "*bayi": sozcugun icinde
+    return any(all(has(k) for k in group) for group in feed.words()["say"])
 
 
 def takes(text: str) -> bool:
@@ -173,6 +174,9 @@ async def links_save(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, tex
         raise FlowError(f"En çok {feed.MAX_PARTS} bağlantı yapıştırabilirsin.", 422)
     if len({_host(u) for u in urls}) != 1:
         raise FlowError("Bütün bağlantılar aynı tedarikçinin olmalı. Öteki tedarikçi için ayrı katalog aç.", 422)
+    if (new := _host(urls[0])) != f["host"] and f["state"] in ("live", "paused"):
+        # Yayindaki urunler ve siparisler bu tedarikcinindir; stok kodlari baska tedarikcininkiyle karismasin
+        raise FlowError(f"Bu katalog {f['host']} ürünlerinin. {new} için bağlantıyı sohbete yapıştır, ayrı bir katalog açayım.", 409)
     key = hmac.new(get_settings().hmac_key.encode(), ("supply:" + "\n".join(sorted(urls))).encode(), hashlib.sha256).digest()
     try:
         async with conn.transaction():
@@ -209,10 +213,17 @@ async def items_of(conn: AsyncConnection, feed_id: UUID) -> list[Item]:
 # Kategoriler ve urunun durumu
 # ---------------------------------------------------------------------------
 def product_types() -> list[catalog.Type]:
-    """Urun ilani duzeni olan turler; ilki en genel olani (hepsinin ustu)."""
+    """Urun ilani duzeni olan turler; ilki en genel olani (hepsinin ustu). Kendisi de altindaki bir tur de satis ilani
+    almayan tur (meslek kolu: "Kasaplık") urunun turu degildir."""
     xs = [t for t in catalog.current().types.values() if catalog.listing_for(t.key).get("face") and "quote" not in catalog.closed_in(t.key)]
-    under = Counter(k for t in xs for k in catalog.path(t.key))
-    return sorted(xs, key=lambda t: (-under[t.key], t.label))
+    kind = listing_kind()
+    under = Counter(k for t in xs if kind in t.routes for k in catalog.path(t.key))
+    return sorted((t for t in xs if under[t.key]), key=lambda t: (-under[t.key], t.label))
+
+
+def listing_kind() -> str:
+    """Urunun ilan islemi: sozlukteki ilk, tutar soran satis ilani. Anahtari kodda yazmaz."""
+    return next(x.key for x in actions.current().ordered() if x.flow == "listing" and x.side == "supply" and actions.money_question(x.key))
 
 
 def type_for(cat: str, types: list[catalog.Type]) -> str | None:
@@ -324,6 +335,14 @@ async def _facts(conn: AsyncConnection, f: dict) -> tuple[int, Counter, int, Cou
     return out
 
 
+async def wake(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> UUID | None:
+    """Kategorileri henuz turlere eslenmemis kurulum (117 oncesi) ekran acilinca bir kez yeniden okunur."""
+    cur = await conn.execute("""UPDATE core.supply_feeds SET due_at = now() WHERE intent_id = %s AND owner_id = %s AND state = 'setup'
+                                   AND due_at IS NULL AND locked_at IS NULL AND NOT stats ? 'types' RETURNING id""", (intent_id, owner_id))
+    r = await cur.fetchone()
+    return r and r["id"]
+
+
 async def view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict:
     from app.agent import match, orders, sellers
 
@@ -336,8 +355,13 @@ async def view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict:
     total, count, on, why, pick = await _facts(conn, f)
     types = product_types()
     r = rule_of(cfg)
-    known = cfg.get("categories") or {}
-    cats = [{"name": c, "count": n, "type": known.get(c) or type_for(c, types), "on": bool(known.get(c))} for c, n in count.most_common(MAX_CATS)]
+    known, keys = cfg.get("categories") or {}, {t.key for t in types}
+    found = {c: k for c, k in (st.get("types") or {}).items() if k in keys}      # okurken eslenenler (app/supply/types.py)
+    # Yayina girmemis taslakta genel turde kalmis kategori de eslenen turu alir
+    old = lambda c: None if f["state"] == "setup" and c in found and known.get(c) == types[0].key else known.get(c)  # noqa: E731
+    cats = [{"name": c, "count": n, "type": old(c) or found.get(c) or type_for(c, types), "on": bool(known.get(c))} for c, n in count.most_common(MAX_CATS)]
+    used = Counter(c["type"] for c in cats)            # listede once bu dosyada gecen turler
+    near = types[:1] + sorted(types[1:], key=lambda t: not used[t.key])
     seller = await sellers.view(conn, owner_id)
     cur = await conn.execute("SELECT live FROM core.sellers WHERE owner_id = %s", (owner_id,))
     closed = await sellers.closed(conn, ((await cur.fetchone()) or {}).get("live"))
@@ -348,7 +372,7 @@ async def view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict:
                                      AND owner_id = %s AND status = 'active' AND (attributes ->> 'expires_at')::timestamptz > now()""", (str(f["id"]), owner_id))
         live = (await cur.fetchone())["n"]
     return {**out, "count": total, "unread": st.get("bad", 0), "map": {k: v for k, v in (cfg.get("map") or {}).items() if k in feed.CHOICES},
-            "fields": st.get("fields") or [], "categories": cats, "types": [{"id": t.key, "label": t.label} for t in types],
+            "fields": st.get("fields") or [], "categories": cats, "types": [{"id": t.key, "label": t.label} for t in near],
             "rule": r.model_dump(), "ready": on - sum(why.values()),
             "waiting": [{"why": rule.WAIT[k], "count": n} for k, n in why.most_common()],
             "samples": [_sample(i, r) for i in pick], "delivery_kinds": [{"id": k, "label": v["label"]} for k, v in kinds.items()],
