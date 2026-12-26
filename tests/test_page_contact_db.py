@@ -131,15 +131,54 @@ async def test_owner_opens_edits_and_hides_the_contact(client):  # noqa: F811
     card = await cl.get(f"/a2a/is/{lid}/.well-known/agent-card.json")
     assert card.status_code == 200 and "3621234567" not in card.text and "Cumhuriyet" not in card.text
     # yayindaki sayfada once taslak, sonra yayin
-    r = await cl.post(f"/v1/jobs/{iid}/booking", json={"setup": {**SETUP, "contact": {**CONTACT, "show_phone": False}}, "draft": True})
-    assert {"op": "-", "label": "Telefon", "detail": "sayfada görünmeyecek"} in r.json()["draft"]["changes"]
-    assert "phone" in (await _face(cl, lid))["business"]["contact"]
-    await _save(cl, iid, {**SETUP, "contact": {**CONTACT, "show_phone": False}})
-    assert "phone" not in _attrs(lid)["contact"] and (await _view(cl, iid))["setup"]["contact"]["phone"] == "+903621234567"
-    await _save(cl, iid, SETUP)
-    assert "contact" not in (await _face(cl, lid))["business"]
+    home = {**SETUP, "contact": {**CONTACT, "show_address": False}}          # evden calisiyor
+    r = await cl.post(f"/v1/jobs/{iid}/booking", json={"setup": home, "draft": True})
+    assert {"op": "-", "label": "Açık adres", "detail": "sayfada görünmeyecek"} in r.json()["draft"]["changes"]
+    assert "address" in (await _face(cl, lid))["business"]["contact"]
+    await _save(cl, iid, home)
+    assert "address" not in _attrs(lid)["contact"] and (await _view(cl, iid))["setup"]["contact"]["address"] == CONTACT["address"]
+    # isletme sayfasinda telefon gizlenmez, telefonsuz sayfa yayinlanmaz (13.11 v1.40)
+    for no in ({**CONTACT, "show_phone": False}, {"address": CONTACT["address"]}, None):
+        r = await cl.post(f"/v1/jobs/{iid}/booking", json={"setup": {**SETUP, "contact": no}, "publish": True})
+        assert r.status_code == 422 and "telefon" in r.json()["detail"]
+    assert (await _face(cl, lid))["business"]["contact"]["phone"] == "+903621234567"
     ev = [p["shows"] for (p,) in _q("SELECT payload FROM core.events WHERE intent_id = %s AND kind = 'contact_consent' ORDER BY created_at", iid)]
-    assert ev == [["address", "phone"], ["address"], []]
+    assert ev == [["address", "phone"], ["phone"]]
+
+
+@needs_db
+async def test_hidden_contact_opens_only_when_the_owner_renews(client):  # noqa: F811
+    """Kuraldan once yayinlanmis, telefonu gizli sayfa: suresi uzatilinca oldugu gibi kalir; bitince yeni sartlar ve formda
+    gorulen numarayla acilir."""
+    cl = client
+    iid = await _start(cl)
+    lid = (await _save(cl, iid, WITH)).json()["listing_id"]
+    _q("""UPDATE core.intents SET constraints = jsonb_set(constraints, '{booking,contact,show_phone}', 'false') WHERE id = %s RETURNING id""", iid)
+    _q("UPDATE core.nodes SET attributes = (attributes - 'contact') || '{\"search\": false}' WHERE id = %s RETURNING id", lid)
+    _q("""UPDATE core.edges SET attributes = jsonb_set(attributes, '{booking_terms,v}', '"b3"') WHERE id =
+          (SELECT role_edge_id FROM core.intents WHERE id = %s) RETURNING id""", iid)
+    v = await _view(cl, iid)
+    assert v["terms_needed"] and v["contact_open"] and "Evden çalışıyorsan" in " ".join(v["terms"]) and "Google" in v["terms"][0]
+    _expire(lid, 3)
+    url = f"/v1/jobs/{iid}/booking/renew"
+    assert (await cl.post(url, json={})).status_code == 200                             # uzatma hicbir seyi acmaz
+    assert "contact" not in _attrs(lid) and _attrs(lid)["search"] is False
+    _expire(lid, -1)
+    r = await cl.post(url, json={"accept_terms": True})
+    assert r.status_code == 422 and "numaranı kontrol" in r.json()["detail"] and "contact" not in _attrs(lid)
+    r = await cl.post(f"/v1/jobs/{iid}/booking", json={"setup": WITH, "publish": True})
+    assert r.status_code == 412                                                         # sartlar yenilendi
+    r = await cl.post(f"/v1/jobs/{iid}/booking", json={"setup": WITH, "publish": True, "accept_terms": True})
+    assert r.status_code == 200 and r.json()["listing_id"] == lid
+    assert _attrs(lid)["contact"]["phone"] == "+903621234567" and _attrs(lid)["search"] is True
+
+
+def test_role_page_and_link_only_page_keep_their_own_terms():
+    row = {"role_name": "isletme", "role_sensitive": False, "constraints": {}}
+    role = {**row, "constraints": {"page": "role"}}
+    assert booking.shows_contact(row) and not booking.shows_contact(role) and not booking.shows_contact({**row, "role_sensitive": True})
+    assert booking._contact_gap(None, row) and booking._contact_gap(None, role) is None
+    assert "yalnız sen yazıp açarsan" in booking.page_terms(False, False)[1] and "çıkmaz" in booking.page_terms(False, True)[0]
 
 
 @needs_db

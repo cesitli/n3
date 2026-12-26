@@ -129,6 +129,7 @@ async def test_assistant_add_check():
 # Uctan uca (022 yuklu test veritabani)
 # ---------------------------------------------------------------------------
 SETUP = {
+    "contact": {"phone": "0362 123 45 67"},
     "business_name": "Defter Kuaför", "business_type": "kuafor",
     "services": [{"name": "Saç kesimi", "minutes": 30, "price_try": 400}],
     "days": [1, 2, 3, 4, 5, 6, 7], "open": "08:00", "close": "22:00", "step": 30, "capacity": 1,
