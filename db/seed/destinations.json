@@ -1,6 +1,23 @@
 {
-  "_aciklama": "Sohbetle gezinme sozlugu (Sozlesmeler 1.9). Kullanici 'islerim', 'hesabim' gibi bir yerini sorunca ilgili bloklar sohbetin icine konur. Kisa ve acik istek kural katmaninda (words) eslesir, model cagrilmaz; belirsizse model listeden 'git' secer. Yeni hedef yalniz buraya eklenir. source: panel (Panelim ekranindan sekme ya da blok), jobs (isler; filter: supply | planning, archived), page (site ici sayfa; needs: paneldeki modul). about: orada ne yapildigi (modele gider). Sitenin herkese acik sayfalari buraya yazilmaz, sayfa listesinden kendiliginden gelir (app/legal). words: kucuk harf, Turkce; sonuna en cok 3 harflik ek gelebilir (islerime, ilanlarimi).",
+  "_aciklama": "Sohbetle gezinme sozlugu (Sozlesmeler 1.9). Kullanici 'islerim', 'hesabim' gibi bir yerini sorunca ilgili bloklar sohbetin icine konur. Kisa ve acik istek kural katmaninda (words) eslesir, model cagrilmaz; belirsizse model listeden 'git' secer. Yeni hedef yalniz buraya eklenir. source: panel (Panelim ekranindan sekme ya da blok), jobs (isler; filter: supply | planning, archived), page (site ici sayfa; needs: paneldeki modul). about: orada ne yapildigi (modele gider). Sitenin herkese acik sayfalari buraya yazilmaz, sayfa listesinden kendiliginden gelir (app/legal). words: kucuk harf, Turkce; sonuna en cok 3 harflik ek gelebilir (islerime, ilanlarimi). find: kisi islerini durumuyla ya da adiyla sorunca ('yayındaki işlerim', 'boya işimi bul') kullanilan sozcukler; one: tekil sahiplik sozcugu -> hedef, verbs: ada gore aramayi acan sozcukler, states: durumlar (is: app/agent/jobs.job_groups anahtari, yoksa hepsi; alone: tek basina da yeten sozcukler; say: {n} is sayisi).",
   "filler": ["benim", "bana", "goster", "göster", "gösterir", "misin", "mısın", "ac", "aç", "bak", "nerede", "nerde", "listele", "git", "hani", "tum", "tüm", "butun", "bütün", "lutfen", "lütfen", "sayfasi", "sayfası", "sayfam", "ekrani", "ekranı", "neler", "ne", "durumu", "var", "mi", "mı"],
+  "find": {
+    "one": {"işim": "isler", "talebim": "isler", "planım": "planlar"},
+    "verbs": ["göster", "gösterir", "bul", "bulur", "ara", "listele", "nerede", "nerde", "hani", "hangi", "hangisi"],
+    "filler": ["olan", "olanlar", "hangi", "hangisi", "hangileri", "bul", "bulur", "ara", "şu", "şimdi", "an", "anda", "bir", "bütün", "hepsi", "hepsini", "ile", "ilgili"],
+    "states": [
+      {"is": "you", "words": ["beni bekleyen", "benden bekleyen", "onayımı bekleyen", "cevabımı bekleyen", "bekleyen", "beni bekliyor", "bekliyor"],
+       "alone": ["beni bekleyenler", "seni bekleyenler", "bekleyenler", "beni bekleyen"], "say": "Seni bekleyen {n} işin var.", "empty": "Şu an seni bekleyen bir işin yok."},
+      {"is": "ready", "words": ["teklif gelen", "teklif geldi", "teklifi gelen", "teklifi olan", "teklif alan", "incelemeye hazır"],
+       "alone": ["teklif gelenler", "teklif alanlar", "incelemeye hazır olanlar"], "say": "Teklif gelen {n} işin var.", "empty": "Şu an teklif gelmiş bir işin yok."},
+      {"is": "answers", "words": ["teklif bekleyen", "yanıt bekleyen", "cevap bekleyen", "teklif beklenen", "yanıt beklenen"],
+       "alone": ["teklif bekleyenler", "yanıt bekleyenler", "cevap bekleyenler"], "say": "Karşı taraftan yanıt beklenen {n} işin var.", "empty": "Şu an yanıt beklenen bir işin yok."},
+      {"is": "live", "words": ["yayındaki", "yayında", "yayınlanan", "yayınlanmış", "yayınladığım"],
+       "alone": ["yayındakiler", "yayındakilerim", "yayınladıklarım"], "say": "Yayında olan {n} işin var.", "empty": "Şu an yayında olan bir işin yok."},
+      {"words": ["süren", "sürmekte", "devam eden", "açık", "aktif"], "alone": ["süren işler", "devam edenler"],
+       "say": "Süren {n} işin var.", "empty": "Şu an süren bir işin yok."}
+    ]
+  },
   "destinations": [
     {"key": "isler", "label": "İşlerim", "words": ["işlerim", "işler", "süren işlerim", "taleplerim"], "source": "jobs",
      "empty": "Şu an süren bir işin yok."},
