@@ -20,12 +20,16 @@ from app.llm.client import call_json
 from app.llm.redact import has_sensitive, redact
 from app.places.tr import fold
 from app.supply import feed
-from app.supply.rule import Rule
+from app.supply.rule import Costs, Rule
 
 ASKED = 700                 # modele giden kategori sayisi (urunu cok olan once)
 _TAIL = re.compile(r"(?:l[ae]r(?:i(?:n?i|n)?|in|d?[ae])?|s?ini|unu|n[iu]n|[iu]n|[nsy]?[iu])$")
 _PRICE = (("percent", re.compile(r"\byuzde\s*(\d{1,3})(?!\d)")), ("add_try", re.compile(r"(\d{1,5})\s*(?:tl|lira)\s+(?:sabit\s+)?(?:ekle|ilave)")),
           ("min_stock", re.compile(r"sto\w+\s+(\d{1,4})\b")))
+
+# "komisyon %3,5", "kargo gideri 70 TL": kar orani sanilmasin; giderler kartta ayri durur
+_COST = (("fee", re.compile(r"\bkomisyon\w*\s+(?:orani\s+)?(?:yuzde\s*)?(\d{1,2}(?:v\d{1,2})?)(?!\d)")),
+         ("ship", re.compile(r"\bkargo\w*\s+(?:gider|masraf|maliyet)\w*\s+(\d{1,5})(?!\d)(?:\s*(?:tl|lira)\b)?")))
 
 
 def _stem(w: str) -> str:
@@ -45,6 +49,21 @@ def _match(term: list[str], cats: dict[str, set[str]]) -> list[str]:
 
 
 def local(text: str, names: list[str]) -> tuple[dict, list[str]] | None:
+    """Giderler once ayrilir, kalan cumle secim ya da fiyattir."""
+    t, costs = fold(re.sub(r"(\d)[.,](\d{1,2})(?!\d)", r"\1v\2", text.replace("%", " yüzde "))), {}      # 3,5: sadelestirme virgulu siler
+    for k, rx in _COST:
+        if m := rx.search(t):
+            costs[k] = float(m.group(1).replace("v", "."))
+            t = t[:m.start()] + " " + t[m.end():]
+    if not costs:
+        return _local(text, names)
+    got = _local(t, names)
+    if got is None or not (got[0]["on"] or got[0]["off"] or got[0]["rule"]):
+        got = {"on": [], "off": [], "only": False, "rule": {}}, []
+    return {**got[0], "costs": costs}, got[1]
+
+
+def _local(text: str, names: list[str]) -> tuple[dict, list[str]] | None:
     """Sozlukle anlasilan cumle -> (secim, bulunamayan sozler). Hic istek sozcugu ya da uyan kategori yoksa None."""
     w = {k: set(v) for k, v in feed.words()["talk"].items()}
     cats = {c: {_stem(x) for x in _words(c)} for c in names}
@@ -125,9 +144,13 @@ def _reply(p: dict, count: dict[str, int], lost: list[str], kept: bool = False) 
         out.append(f"Bunlarda kâr yüzde {next(iter(p['percents'].values()))} oldu, öbür kategorilerin oranı değişmedi.")
     says = {"percent": "Bütün ürünlerde kâr yüzde {} oldu." if p["reset"] or not kept else "Kâr yüzde {} oldu; ayrı oran verdiğin kategoriler kendi oranında kaldı.", "add_try": "Her ürüne {} TL sabit ekleme yazdım.", "min_stock": "Stoğu {} adetten az olanı satmam."}
     out += [says[k].format(v) for k, v in p["rule"].items()]
+    if (c := p["costs"].get("fee")) is not None:
+        out.append(f"Komisyonu yüzde {c:g} yazdım.".replace(".", ",", 1) if c % 1 else f"Komisyonu yüzde {c:g} yazdım.")
+    if (c := p["costs"].get("ship")) is not None:
+        out.append(f"Sipariş başına kargo giderini {c} TL yazdım.")
     if lost:
         out.append("Dosyada şunlara uyan kategori yok: " + ", ".join(lost[:3]) + ".")
-    if p["on"] or p["off"] or p["rule"]:
+    if p["on"] or p["off"] or p["rule"] or p["costs"]:
         out.append("Kartta görüp onaylayınca yayına girer.")
     return " ".join(out)
 
@@ -154,7 +177,7 @@ async def hear(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, message: 
             got[0]["rule"].pop("percent", None)
         got = (p, []) if p else got
     p, lost = got
-    p["rule"] = _allowed(p["rule"])
+    p["rule"], p["costs"] = _allowed(p["rule"], Rule), _allowed({k: int(v) if k == "ship" else v for k, v in (p.get("costs") or {}).items()}, Costs)
     # Kategori adiyla soylenen oran yalniz onlarindir; "hepsi" ya da adsiz soylenen genel orandir
     p |= {"percents": {}, "reset": bool(p.get("reset")) and "percent" in p["rule"]}
     if "percent" in p["rule"] and p["on"]:
@@ -171,12 +194,12 @@ async def hear(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, message: 
     return {"reply": reply, "suggestions": [], "pick": p}
 
 
-def _allowed(rule: dict) -> dict:
+def _allowed(rule: dict, model: type[Rule] | type[Costs]) -> dict:
     """Sinir disi sayi yazilmaz; sinirlar kuralin kendisindedir."""
     out = {}
     for k, v in rule.items():
         try:
-            out[k] = getattr(Rule.model_validate({k: v}), k)
+            out[k] = getattr(model.model_validate({k: v}), k)
         except ValueError:
             continue
     return out

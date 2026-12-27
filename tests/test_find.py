@@ -96,6 +96,20 @@ def test_liste_istegi_sayilmayan_cumle(text):
     assert not find._asks_list(text, parse(text, find._place(text)))
 
 
+def test_aranan_seyi_yalniz_niteleyen_kayit_gosterilmez():
+    """"Telefon kılıfı" bir telefon degildir; adi aranan seyle biten kayit baska turde olsa da gosterilir."""
+    recs = [*_r("Samsung A54 Telefon Kılıfı Siyah", "aksesuar", rid="kilif"), *_r("iPhone 13 Uyumlu Silikon Kılıf", "aksesuar", rid="uyumlu"),
+            *_r("iPhone 13 128 GB", "cep_telefonu", rid="telefon"), *_r("Oyuncak Telefon Kırmızı", "giyim", rid="oyuncak"), *_r("Ahşap Duvar Saati", "giyim", rid="duvar"),
+            *_r("Çelik Kronograf", "kol_saati", rid="saat")]
+    assert _bul("telefon almak istiyorum", recs)[0] == ["telefon"]
+    assert _bul("oyuncak telefon almak istiyorum", recs)[0] == ["oyuncak"]
+    assert _bul("iphone 13 almak istiyorum", recs)[0] == ["telefon"]
+    assert _bul("iphone 13 kılıfı almak istiyorum", recs)[0] == ["uyumlu"]
+    assert _bul("telefon kılıfı almak istiyorum", recs)[0] == ["kilif"]
+    assert _bul("saat almak istiyorum", recs)[0] == ["saat"]                 # "Saat ve aksesuar" turundeki kilif saat degildir
+    assert _bul("duvar saati almak istiyorum", recs)[0] == ["duvar"]
+
+
 def test_listeden_baslayan_is_tek_cumledir():
     """Listedeki olcutlerden kurulan cumle cok isli mesaj gibi bolunmez."""
     from app.agent.split import is_multi

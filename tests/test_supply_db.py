@@ -37,7 +37,7 @@ class Tedarikci:
     def xml(self) -> bytes:
         out = "".join(f"""<Urun><StokKodu>{k}</StokKodu><UrunAdi>{r['name']}</UrunAdi><Kategori>{r['cat'].replace('>', '&gt;')}</Kategori>
             <AlisFiyati>{r['buy']},00</AlisFiyati><ParaBirimi>TL</ParaBirimi><Stok>{r['stock']}</Stok><Resim1>https://bayi.ornek-tedarik.com/{k}.png</Resim1>
-            <Barkod>{r.get('gtin', 'HS' + k)}</Barkod><Aciklama><![CDATA[<p>Yumuşak dokulu.</p>]]></Aciklama></Urun>""" for k, r in self.rows.items())
+            <Barkod>{r.get('gtin', 'HS' + k)}</Barkod><Aciklama><![CDATA[<p>{r.get('desc', 'Yumuşak dokulu.')}</p>]]></Aciklama></Urun>""" for k, r in self.rows.items())
         return f"<Urunler>{out}</Urunler>".encode()
 
     async def fetch(self, url, limit=feed.MAX_FILE, timeout=90.0) -> bytes:
@@ -460,6 +460,40 @@ async def test_category_has_its_own_margin(client, ted):  # noqa: F811
     assert fiyat() == {"K0": 160, "K1": 165, "K2": 165, "K3": 145, "K4": 150, "K5": 150} and not v["jump"]
 
 
+async def test_buyer_sees_goods_on_sale_first(client, ted, monkeypatch):  # noqa: F811
+    """"Telefon kılıfı almak istiyorum" yazan once hemen alabilecegi urunleri gorur. Telefon arayana kilif cikmaz; satista
+    uyan yoksa, satan yaziyorsa ya da kisi isi baslatirsa cumle eskisi gibi is olur."""
+    from app import catalog, ratelimit
+    from app.db.pool import anon_tx
+    monkeypatch.setattr(catalog, "_current", catalog.current())
+    async with anon_tx() as conn:
+        await catalog.refresh(conn)
+    cl = client
+    ted.rows["K0"] |= {"name": "iPhone 13 Uyumlu Silikon Kılıf", "cat": "Kılıf"}
+    ted.rows["K1"] |= {"name": "Samsung A54 Telefon Kılıfı Siyah", "cat": "Kılıf"}
+    _, iid = await _ac(cl, ted)
+    v = await _bekle(cl, iid)
+    tur = next(t["id"] for t in v["types"] if t["label"].startswith("Telefon aks"))
+    await _seller(cl)
+    _q("UPDATE core.sellers SET live = coalesce(draft, live), draft = NULL, status = 'active' WHERE owner_id = (SELECT owner_id FROM core.intents WHERE id = %s) RETURNING 1", iid)
+    await _yayinla(cl, iid, v, categories={c["name"]: tur if c["name"] == "Kılıf" else c["type"] for c in v["categories"]})
+
+    async def yaz(t, **kw):
+        ratelimit.reset()
+        await _new_guest(cl)
+        r = (await cl.post("/v1/chat", json={"message": t, **kw})).json()
+        b = next((b for b in (r["screen"] or {}).get("blocks", []) if b["type"] == "results"), None)
+        assert (b is None) == bool(r["intent_id"]), t
+        return b and {x["title"].split()[0] for x in b["items"]}
+    assert await yaz("telefon kılıfı almak istiyorum") == {"iPhone", "Samsung"}
+    assert await yaz("iphone 13 kılıfı almak istiyorum") == {"iPhone"}
+    for t in ("telefon almak istiyorum", "siyah telefon almak istiyorum", "iphone 13 almak istiyorum", "telefon kılıfı satmak istiyorum"):
+        assert await yaz(t) is None, t
+    assert await yaz("telefon kılıfı almak istiyorum", start=True) is None
+    _q("UPDATE core.nodes SET attributes = attributes - 'order' WHERE source = 'supply' AND attributes #>> '{supply,job}' = %s RETURNING 1", iid)
+    assert await yaz("telefon kılıfı almak istiyorum") is None              # hemen alinamayan ilan bugunku yoldan
+
+
 async def test_closing_words_do_not_open_a_job(client):  # noqa: F811
     from app.agent import navigate
 
@@ -469,3 +503,114 @@ async def test_closing_words_do_not_open_a_job(client):  # noqa: F811
         assert r["leave"] and r["intent_id"] is None, t
     assert (await client.get("/v1/jobs")).json()["jobs"] == []
     assert not any(navigate.leaves(t) for t in ("pencereyi kapatacak usta lazım", "pencere yaptırmak istiyorum", "balkonu kapatmak istiyorum", "işi kapat"))
+
+
+async def test_losing_products_wait_for_approval(client, ted):  # noqa: F811
+    """Kargo gideri ve komisyon dusunce zarar eden urun sayisiyla gorunur, onaysiz yayinlanmaz; gider degisince onay yeniden istenir."""
+    cl = client
+    ted.rows["K0"]["buy"] = 1000
+    _, iid = await _ac(cl, ted)
+    v = await _bekle(cl, iid)
+    await _seller(cl)
+    _q("UPDATE core.sellers SET live = coalesce(draft, live), draft = NULL, status = 'active' WHERE owner_id = (SELECT owner_id FROM core.intents WHERE id = %s) RETURNING 1", iid)
+    gider = {"costs": {"ship": 140, "fee": 5}}
+    r = await cl.post(f"/v1/jobs/{iid}/supply/check", json={"categories": {c["name"]: c["type"] for c in v["categories"]}, "rule": {"percent": 40, "round_to": 5}, "delivery": [{"kind": "cargo", "fee_try": 90}], **gider})
+    assert r.status_code == 200 and r.json()["thin"] == 5 and r.json()["worst"][0]["left"] < 0, r.text
+    assert (await _bekle(cl, iid))["costs"] == {"ship": 0, "fee": 0}                      # bakmak kaydetmez
+    v = await _yayinla(cl, iid, v, **gider)
+    satista = lambda: {k for k, x in _ilanlar(iid).items() if x["status"] == "active"}  # noqa: E731
+    assert satista() == {"K0"} and next(h for h in v["held"] if h["id"] == "thin")["count"] == 5 and len(v["thin"]) == 5
+    r = await cl.post(f"/v1/jobs/{iid}/supply/loss")
+    assert r.status_code == 200, r.text
+    v = await _bekle(cl, iid)
+    assert v["live"] == 6 and not v["held"]
+    v = await _yayinla(cl, iid, v, costs={"ship": 150, "fee": 5})
+    assert satista() == {"K0"}
+    v = await _yayinla(cl, iid, v)                                                        # gider gondermeyen kayit yazilmis gideri silmez
+    assert v["costs"] == {"ship": 150, "fee": 5} and satista() == {"K0"}
+    assert (await _yayinla(cl, iid, v, costs={"ship": 0, "fee": 5}))["live"] == 6
+
+
+async def test_own_texts_are_approved_once(client, ted, monkeypatch):  # noqa: F811
+    """Butun urunlere metin yazilir; onaysiz sayfaya girmez, bir onayla hepsi girer, yalniz ozgun olan Google'a acilir."""
+    from app.llm import client as llm
+    from app.llm.base import LLMError, LLMResult
+    from app.supply import texts
+
+    ozel = {"K0": "Telefonu düşmelere karşı saran silikon kılıf, kenarları dolgun, arkası mat yüzeylidir. Düğmelerin yeri açıktır, şarj girişi kapanmaz, kılıf esneyerek takılır.",
+            "K1": "Mutfak tezgâhında kullanılan kesme tahtası, bambudan yapılmıştır ve altında kaymayı önleyen ayaklar bulunur. Asmak için delik açılmıştır, elde yıkanması istenir.",
+            "K2": "Çelik gövdeli termos sıcak içeceği taşımaya yarar; kapağı bardak olarak ayrılır. Ağzı geniş olduğu için içi fırçayla yıkanır, sapı yandan katlanarak saklanır.",
+            "K3": "Bahçe hortumu için püskürtme başlığı, tetiği sıkınca su verir. Ucu çevrilerek suyun şekli değiştirilir, sıkıştırma halkasıyla hortuma takılır, tek elle tutulur."}
+    ozel["K4"] = ozel["K3"].replace("Bahçe hortumu", "Balkon hortumu")
+    ozel["K5"] = "Ürün K5 beyaz."                                                          # addan baska bilgi yok
+    for k, r in ted.rows.items():
+        r["name"], r["desc"] = f"Ürün {k}", ozel[k]
+    cl = client
+    _, iid, _ = await _katalog(cl, ted)
+
+    class Model:
+        name, tier, down, seen, asked = "deneme", 0, False, [], 0
+
+        async def complete_json(self, system, user, *, purpose, **_):
+            assert purpose == "supply_text"
+            if Model.down:
+                raise LLMError("kapali")
+            Model.seen.append(user)
+            rows = json.loads(user)["urunler"]
+            if "cumleler" in rows[0]:
+                out = {"kotu": {}}
+            else:
+                Model.asked += len(rows)
+                out = {"metinler": {str(x["no"]): ozel[x["ad"].split()[-1]] + " İçeceği 99 saat korur." for x in rows}}      # 99 bilgide yok: cumle atilir
+            return LLMResult(text=json.dumps(out), provider="deneme", model="m", input_tokens=1, output_tokens=1, cost_usd=0.0)
+    monkeypatch.setattr(texts, "COPIED", 2)                                               # deneme metni kaynagin aynisi; kopya denetimi test_text_checks'te
+    fid = lambda: _q("SELECT id, owner_id FROM core.supply_feeds WHERE intent_id = %s", iid)[0]  # noqa: E731
+    yaz = lambda: texts.write(fid()[1], fid()[0], float("inf"))  # noqa: E731
+    sayfa = lambda k: _ilanlar(iid)[k]  # noqa: E731
+    llm.set_provider(Model())
+    try:
+        Model.down = True
+        assert await yaz() == 0 and not _q("SELECT 1 FROM core.supply_texts t JOIN core.supply_feeds f ON f.id = t.feed_id WHERE f.intent_id = %s AND t.state <> 'short'", iid)      # kesinti hak yemez
+        Model.down = False
+        assert await yaz() == 5 and await yaz() == 0 and Model.asked == 5
+        hepsi = " ".join(Model.seen)
+        assert ANAHTAR not in hepsi and "ornek-tedarik" not in hepsi and "101" not in hepsi      # anahtar, tedarikci ve alis fiyati gitmez
+        v = await _bekle(cl, iid)
+        assert {k: v["texts"][k] for k in ("total", "left", "open", "alike", "short", "used", "ask")} == {"total": 6, "left": 0, "open": 4, "alike": 1, "short": 1, "used": 0, "ask": True}
+        assert "search_terms" not in sayfa("K0")
+        orn = (await cl.get(f"/v1/jobs/{iid}/supply/texts")).json()["items"]
+        assert len(orn) == 5 and not any("99" in x["text"] for x in orn) and sum(not x["open"] for x in orn) == 1
+        cikar = next(x["id"] for x in orn if x["name"].endswith("K1"))
+        r = await cl.post(f"/v1/jobs/{iid}/supply/texts", json={"ok": True, "later": False, "off": [cikar]})
+        assert r.status_code == 200, r.text
+        v = await _bekle(cl, iid)
+        assert (v["texts"]["used"], v["texts"]["opened"], v["texts"]["ask"]) == (4, 3, False)
+        benzer = [k for k in ("K3", "K4") if "search_terms" not in sayfa(k)]
+        assert len(benzer) == 1 and "search_terms" not in sayfa("K1") and "search_terms" not in sayfa("K5")
+        k0 = sayfa("K0")
+        assert k0["text"] == ozel["K0"] and k0["search_terms"]
+        html = (await cl.get(f"/is/{k0['id']}", follow_redirects=True)).text
+        assert "silikon kılıf" in html and "noindex" not in html
+        # bilgi degisti: metin yeni bilgiyle bagdasmiyor, yeniden yazilir ve yeniden onay ister
+        ted.rows["K0"] |= {"desc": "Pamuklu battaniye tek kişiliktir, saçaklı kenarı vardır, kışın yatakta örtülür."}
+        await _oku(cl, iid)
+        assert await yaz() == 1
+        v = await _bekle(cl, iid)
+        assert v["texts"]["ask"] and v["texts"]["open"] == 1 and v["texts"]["used"] == 3
+        r = await cl.post(f"/v1/jobs/{iid}/supply/texts", json={"ok": False})
+        assert r.status_code == 200 and (await _bekle(cl, iid))["texts"]["used"] == 0
+        assert not any("search_terms" in x for x in _ilanlar(iid).values())
+        # "sonradan gelenler de": yeni urun denetimi gecince kendiliginden yayina girer
+        assert (await cl.post(f"/v1/jobs/{iid}/supply/texts", json={"ok": True, "later": True})).status_code == 200
+        await _bekle(cl, iid)
+        ozel["K6"] = "Köpekler için ayarlanabilir göğüs tasması naylon kumaştan dikilmiştir. Tokası yandan açılır, sırt bölümünde kayış takılan metal halka bulunur, iç yüzü yumuşak dokuludur."
+        ted.rows["K6"] = {"name": "Ürün K6", "cat": "Giyim > Tişört", "buy": 90, "stock": 9, "desc": ozel["K6"]}
+        await _oku(cl, iid)
+        assert await yaz() == 1
+        worker.kick(fid()[0])
+        await _bekle(cl, iid)
+        assert sayfa("K6")["text"] == ozel["K6"] and sayfa("K6")["search_terms"]
+        await _new_guest(cl)                                                              # baskasinin metinleri gorunmez
+        assert (await cl.get(f"/v1/jobs/{iid}/supply/texts")).status_code in (403, 404)
+    finally:
+        llm.set_provider(None)

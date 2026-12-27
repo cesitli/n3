@@ -91,6 +91,18 @@ async def test_katalog_baglanir_satilir_iletilir(sayfa, site):
     await al.frame_locator("iframe").get_by_role("button", name="Ödendi").click(timeout=15000)
     await expect(al).to_contain_text("Satın alındı", timeout=15000)
 
+    # Yalniz ne almak istedigini yazan alici once satistaki urunu gorur; aradigi yoksa ayni yerden is baslatir
+    await a.goto(site, wait_until="networkidle")
+    await a.locator("#ask-input").fill("saklama kabı almak istiyorum")
+    await a.locator("#ask-input").press("Enter")
+    liste = a.locator(".fd")
+    await expect(liste.locator("li").first).to_contain_text("Cam saklama kabı", timeout=15000)
+    await expect(liste.locator(".buy, .fd-buy").first).to_be_visible(timeout=15000)
+    await _tasmiyor(a)
+    await sayfa.shot("almak-istiyorum")
+    await liste.get_by_role("button", name="Bu aramayla iş başlat").click()
+    await expect(a.get_by_role("dialog").frame_locator("iframe").locator("#now .card").first).to_be_visible(timeout=15000)
+
     # Satici: siparis katalogun altinda; tedarikcinin paneline girilecek bilgi hazir
     sayfa.page = sahip
     p = await sayfa.open(f"/is/{iid}")
@@ -141,6 +153,7 @@ async def test_cok_kategoride_sohbetle_secilir(sayfa):
     async def yaz(t: str) -> None:
         await p.fill("#add-input", t)
         await p.locator("#add-input").press("Enter")
+    await p.evaluate("scrollTo(0, document.querySelector('#now').offsetTop - 120)")     # kartın başındayken yazar: yanıt gelince sayfa sona kaçmaz
     await yaz("mutfak çeşidi 3 ekle")
     await expect(p.locator("#thread")).to_contain_text("İşaretledim")
     await expect(kutu).to_contain_text("41 kategoride")
@@ -216,3 +229,60 @@ async def test_ayni_urun_iki_tedarikcide_tek_ilan(sayfa):
     await expect(p.locator("body")).to_contain_text("oteki-toptan.com")
     await _tasmiyor(p)
     await sayfa.shot("tedarikcileri")
+
+
+async def test_zarar_uyarisi_ve_ozgun_metin_onayi(sayfa, site):
+    """13.19 c, l: gider yazilinca zarar eden urunler sayisiyla gorunur ve onay bekler; butun urunlerin metni orneklere bakilip bir kez onaylanir."""
+    from tests.test_seller_orders_db import SATICI
+
+    await sayfa.guest()
+    iid = (await sayfa.api.post("/v1/chat", json={"message": f"https://bayi.ornek-tedarik.com/urun.xml?key=gizli{uuid4().hex}"})).json()["intent_id"]
+    tedarikci.oku(iid)
+    assert (await sayfa.api.post("/v1/me/seller", json=SATICI)).status_code == 200
+    _dogrula(iid)
+    p = await sayfa.open(f"/is/{iid}")
+    kutu = p.locator(".supply")
+    await kutu.get_by_role("button", name="Hepsini seç").click()
+    await kutu.get_by_role("checkbox", name="Kargo").check()
+    await kutu.get_by_label("Kargo ücreti (TL)").fill("50")
+    await expect(kutu).not_to_contain_text("zarar ediyor")
+    await kutu.get_by_label("Sipariş başına kargo giderin").fill("100")
+    await kutu.get_by_label("Ödeme komisyonu").fill("4.5")
+    await expect(kutu).to_contain_text(re.compile("[0-9]+ ürün zarar ediyor"), timeout=10000)
+    await expect(kutu.locator(".sup-sample")).to_contain_text("giderler düşünce")
+    await kutu.get_by_label("Ödeme komisyonu").scroll_into_view_if_needed()
+    await _tasmiyor(p)
+    await sayfa.shot("gider")
+    await kutu.get_by_role("checkbox", name=re.compile("Bayilik sözleşmem")).check()
+    await kutu.get_by_role("button", name="5 ürünü yayınla").click()
+    await expect(kutu).to_contain_text(re.compile("hazırlanıyor|satışta"), timeout=15000)
+    tedarikci.oku(iid)
+    p = await sayfa.open(f"/is/{iid}")
+    await expect(kutu).to_contain_text("zarar edeceği için yayında değil")
+    aktif = lambda: _q("SELECT count(*) FROM core.nodes WHERE source = 'supply' AND status = 'active' AND attributes #>> '{supply,job}' = %s", iid)[0][0]  # noqa: E731
+    once = aktif()
+    assert once < 4
+    await _tasmiyor(p)
+    await sayfa.shot("zarar")
+    await kutu.get_by_role("button", name="Zararına da olsa yayınla").click()
+    await expect(kutu.get_by_role("button", name="Zararına da olsa yayınla")).to_have_count(0, timeout=15000)
+    tedarikci.oku(iid)
+    assert aktif() == 4
+
+    metin = "{} için yazılmış deneme metnidir. Ürünün neye yaradığını, nasıl kullanıldığını ve hangi ölçüde olduğunu alıcının anlayacağı sade sözcüklerle anlatır; bilgiler tedarikçinin dosyasından alınmıştır."
+    for n, (lid, ad) in enumerate(_q("SELECT id, name FROM core.nodes WHERE source = 'supply' AND status = 'active' AND attributes #>> '{supply,job}' = %s ORDER BY name", iid)):
+        _q("INSERT INTO core.supply_texts (listing_id, feed_id, src, state, body) SELECT %s, id, 'x', %s, %s FROM core.supply_feeds WHERE intent_id = %s RETURNING 1",
+           lid, ["ready", "ready", "alike", "short"][n], None if n == 3 else metin.format(ad), iid)
+    p = await sayfa.open(f"/is/{iid}")
+    await expect(kutu).to_contain_text("3 ürünün özgün metni hazır")
+    ornek = kutu.locator(".sup-text")
+    await expect(ornek).to_have_count(3)
+    await _tasmiyor(p)
+    await sayfa.shot("metin")
+    await ornek.filter(has_text="Google'a açılmaz").get_by_role("button", name="Bunu kullanma").click()
+    await kutu.get_by_role("button", name="2 metni onayla").click()
+    await expect(kutu).to_contain_text(re.compile("2 ürün özgün metniyle satışta, 2 tanesi Google"), timeout=15000)
+    tedarikci.oku(iid)
+    lid = _q("SELECT listing_id FROM core.supply_texts t JOIN core.supply_feeds f ON f.id = t.feed_id WHERE f.intent_id = %s AND t.state = 'ready' LIMIT 1", iid)[0][0]
+    p = await sayfa.open(f"/is/{lid}")
+    await expect(p.locator("body")).to_contain_text("deneme metnidir")
