@@ -12,6 +12,7 @@
     "vat": ["tax", "vat", "kdv", "kdvorani", "vatrate", "taxrate"],
     "image": ["image", "images", "img", "imageurl", "imagelink", "picture", "pictures", "pictureurl", "resim", "resimler", "resimurl", "photo", "gorsel", "picturepath", "imgitem", "path", "url"]
   },
+  "gtin": ["gtin", "gtin13", "ean", "ean13", "eancode", "barcode", "barkod", "barkodno", "upc", "productbarcode", "urunbarkod", "urunbarkodu", "isbn"],
   "variants": ["variant", "variants", "varyant", "varyantlar", "option", "options", "secenek", "secenekler", "subproduct", "subproducts", "altsecenek", "combination", "combinations", "varyasyon"],
   "try": ["", "tl", "try", "trl", "₺", "turklirasi", "0"],
   "banned": {
@@ -48,5 +49,5 @@
     "skip": ["kategori", "kategorisi", "kategorisini", "kategoriler", "kategorilerini", "kategorileri", "urun", "urunu", "urunler", "urunleri", "urunlerini", "de", "da", "bir", "bana", "lutfen", "olanlari", "tum"]
   },
   "link": ["bayi", "dealer", "tedarik", "supplier", "dropship", "export", "urun", "product", "katalog", "catalog", "stok"],
-  "say": [["xml", "urun"], ["xml", "bagla"], ["xml", "sat"], ["tedarikci", "urun", "sat"], ["tedarikci", "urun", "bagla"], ["bayi", "urun", "sat"], ["bayi", "katalog"], ["tedarikci", "katalog"], ["dropship"], ["stoksuz", "sat"]]
+  "say": [["xml", "urun"], ["xml", "bagla"], ["xml", "sat"], ["xml", "bayi"], ["xml", "ekle"], ["xml", "yukle"], ["*bayi", "urun", "sat"], ["*bayi", "urun", "ekle"], ["tedarikci", "urun", "sat"], ["tedarikci", "urun", "bagla"], ["bayi", "urun", "sat"], ["bayi", "katalog"], ["tedarikci", "katalog"], ["dropship"], ["stoksuz", "sat"]]
 }

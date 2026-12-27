@@ -23,7 +23,7 @@ TZ = ZoneInfo("Europe/Istanbul")
 DOOR = "Bunun için bir iş açıp senin yerine ilgilenmemi ister misin?"
 DOOR_AFTER = 2                 # ekranda bu kadar issiz mesaj varken gelen yanitta (3. mesaj) bir kez sorulur
 DOOR_CHIPS = ["Evet, bir iş açalım", "Sadece sohbet ediyorum"]
-_WAITS = ("collect", "confirm", "pick_providers", "setup")
+_WAITS = ("collect", "confirm", "pick_providers", "setup", "supply_ready")
 # Ayni durumda her seferinde ayni cumle cikmasin: kapanis cumlesi gune ve mesaja gore degisir
 _ASK = ("Bugün halletmemi istediğin bir şey var mı, yoksa biraz sohbet mi edelim?",
         "Bugün ne halledelim? İstersen önce biraz sohbet de edebiliriz.",
@@ -65,7 +65,7 @@ def hello(text: str, now: datetime | None = None) -> str:
 
 def waiting(j: dict) -> bool:
     """Is, kisinin bir adimini mi bekliyor (kart, kurulum)?"""
-    return j.get("phase") in _WAITS and bool(j.get("has_card") or j.get("phase") == "setup")
+    return j.get("phase") in _WAITS and bool(j.get("has_card") or j.get("phase") in ("setup", "supply_ready"))
 
 
 def greeting(text: str, jobs: list[dict], pages: list, *, seed: str = "", now: datetime | None = None) -> str:

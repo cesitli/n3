@@ -114,6 +114,8 @@ bütün sınıflamaları, aşağıda) ve ürün sınıfı (`product_class`; GS1 
 - `db/migrations/114_seller_orders.sql`: ürünü sohbetten ya da ilandan kartla satın alma (Anayasa 7.21, v1.42; `app/deals.py`, `app/agent/sellers.py`, `app/agent/orders.py`). Doğrulanmış satıcı bilgisi (`core.sellers`), siparişin koşulları, ödeme kaydı (`core.deal_payments`), kargo takip numarası, cayma, iade ve karta geri ödeme; iade edilemeyen mal türleri veridir (sahipsiz `return_exempt` düğümü). Onaylanan siparişin adresini 10 yıl saklar. 113'ten sonra çalıştırılır; tekrar çalıştırılabilir. Çalıştırılmazsa ürün ilanı satış yapmaz, işletme sayfası siparişi eskisi gibi çalışır. Test: `tests/test_seller_orders_db.py`, `tests/ekran/test_ilan_siparis.py`.
 - `db/migrations/115_work_rooms.sql`: siparişin, randevunun ve kiralamanın içinden yazışma (Anayasa 13.14 i, v1.43; `app/rooms/work.py`). Yeni tablo yok; mesajlar `events` içinde durur.
 - `db/migrations/116_supply_catalog.sql`: tedarikçi kataloğu (Anayasa 13.19; `app/supply`). `core.supply_feeds` bağlantıyı şifreli, dosyanın son halini sıkıştırılmış tutar; ürünler `nodes` içinde sıradan ilandır.
+- `db/migrations/117_supply_types.sql`: günlük ürün türleri (takı, telefon aksesuarı, mutfak ...; kaynak `db/seed/product_types.json`). Tedarikçi kategorisi okuma sırasında bu türlere eşlenir (`app/supply/types.py`).
+- `db/migrations/118_supply_sources.sql`: tek ürün, altında tedarikçileri (Anayasa 13.19 k, v1.44; `app/supply/same.py`). Tedarikçi başına stok, alış ve okunma saati `core.supply_sources` içinde durur.
 - `db/seed/place_offers.json`: rehberdeki işletmenin penceresinde gösterilen "bu türde sık sunulanlar" (Anayasa 13.18 g; `app/places/ask.py`). Veritabanına yüklenmez, göç istemez; yeni tür ya da kategori satır eklenerek gelir, uygulama yeniden başlayınca geçerli olur.
 - `db/roles/create_api_login.sql`: uygulamanın bağlanacağı `n3_api` giriş rolü
 - `db/roles/create_places_login.sql`: rehber yükleyicinin `n3_guide` giriş rolü (yalnız bekleme tabloları ve geçiş fonksiyonu)
@@ -434,6 +436,8 @@ fiyatları görüp bir kez onaylar. Ürünler onun ilanı olur, stok ve fiyat sa
 Sipariş ödenince satıcı "Tedarikçiye ilet" ile hazır bilgiyi tedarikçinin paneline girer.
 ```bash
 sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/116_supply_catalog.sql && sudo systemctl restart n3
+sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/117_supply_types.sql && sudo systemctl restart n3
+sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/118_supply_sources.sql && sudo systemctl restart n3
 # crontab: */10 * * * * cd /home/cesitliilanlar.com/n3 && .venv/bin/python -m app.supply.worker >> /var/log/n3-supply.log 2>&1
 ```
 - Görev kurulmazsa katalog ilk yayında dolar ama yenilenmez ve 24 saat sonra ürünler satıştan kalkar.

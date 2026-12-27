@@ -9,6 +9,7 @@ Kurallar (model yok; ileride model yalniz bu listeden sira/vurgu onerebilir, kar
 from __future__ import annotations
 
 import logging
+from zoneinfo import ZoneInfo
 
 from pydantic import TypeAdapter, ValidationError
 
@@ -17,6 +18,7 @@ from app.promos import MONTHS
 from app.screens.blocks import Block, Screen
 
 log = logging.getLogger(__name__)
+TZ = ZoneInfo("Europe/Istanbul")
 _BLOCK = TypeAdapter(Block)
 
 
@@ -400,13 +402,23 @@ def _product(x: dict, own: bool, until_t: str, who: list) -> Screen:
     return Screen(screen="listing.single", head=_valid([*_own_link(x, own), *head]), blocks=_valid(blocks))
 
 
+def _supplier(s: dict) -> str:
+    """Tedarikci satiri: satan bu mu, stok, alis, stok kodu, son okunma. Yalniz sahibine."""
+    buy = f"alış {s['buy']:,.2f} TL".replace(",", "_").replace(".", ",").replace("_", ".") if s["buy"] else None
+    read = f"{s['read_at'].astimezone(TZ):%d.%m %H:%M} okundu" if s["read_at"] else None
+    return " · ".join(v for v in ("şu an bundan satılıyor" if s["sells"] and s["stock"] else None, f"stok {s['stock']}" if s["stock"] else "satılabilir stok yok",
+                                  buy, f"stok kodu {s['sku']}", read) if v)
+
+
 def _own_link(x: dict, own: bool) -> list[dict]:
     """Sahibi de ilanini herkesin gordugu gibi gorur; isine tek dokunusla doner."""
     if not own or not x.get("own_intent_id"):
         return []
+    xs = x.get("suppliers") or []               # tedarikci katalogundan gelen urun (116, 118)
+    mine = [{"type": "details", "id": "suppliers", "title": "Tedarikçileri (yalnız sen görürsün)", "stacked": True, "rows": [{"k": s["host"], "v": _supplier(s)} for s in xs[:20]]}] if xs else []
     return [{"type": "links", "id": "own", "items": [{"href": "/is/" + x["own_intent_id"],
                                                       "label": ("İlanını" if x.get("side") == "supply" else "Talebini") + " yönet",
-                                                      "sub": "Bu senin kaydın; başkaları böyle görüyor."}]}]
+                                                      "sub": "Bu senin kaydın; başkaları böyle görüyor."}]}, *mine]
 
 
 def _single(x: dict, own: bool) -> Screen:

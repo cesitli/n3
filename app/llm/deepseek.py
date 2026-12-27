@@ -54,7 +54,7 @@ class DeepSeekProvider:
         raise LLMError("deepseek: yeniden deneme basarisiz")  # ulasilmaz
 
     async def complete_json(self, system: str, user: str, *, purpose: str, image: bytes | None = None,
-                            max_tokens: int | None = None, timeout_s: float | None = None) -> LLMResult:
+                            max_tokens: int | None = None, timeout_s: float | None = None, think: bool = True) -> LLMResult:
         limit = max_tokens or self._s.deepseek_max_tokens
         said: str | list[dict] = user if image is None else [
             {"type": "image_url", "image_url": {"url": "data:image/png;base64," + base64.b64encode(image).decode()}},
@@ -67,6 +67,8 @@ class DeepSeekProvider:
             "max_tokens": limit,
             "stream": False,
         }
+        if not think:                        # basit esleme isleri: dusunmeden, bir saniyede cevap
+            body["thinking"] = {"type": "disabled"}
         tin = tout = 0
         counted = False
         for attempt in (1, 2):

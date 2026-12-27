@@ -1,0 +1,29 @@
+{
+ "_note": "Günlük ürün türleri: tedarikçi kategorileri bunlara eşlenir (app/supply/types.py; 117 yükler). Anahtar ve ad veridir, kodda geçmez. pages=content: sözlük türleri gibi (111) ana ekranın listesinde yer kaplamaz, giriş sayfası Google'a yalnız içerik gelince girer. Yeni tür buraya eklenir, 117 yeniden çalıştırılır.",
+ "type": [
+  {"key": "taki", "label": "Takı ve bijuteri", "tier": "seed", "parents": ["aksesuar"], "routes": ["buy", "rent", "sell_asset", "create_listing"], "pages": "content", "guess_rank": 5000},
+  {"key": "canta", "label": "Çanta ve cüzdan", "tier": "seed", "parents": ["aksesuar"], "routes": ["buy", "rent", "sell_asset", "create_listing"], "pages": "content", "guess_rank": 5000},
+  {"key": "gozluk", "label": "Gözlük", "tier": "seed", "parents": ["aksesuar"], "routes": ["buy", "rent", "sell_asset", "create_listing"], "pages": "content", "guess_rank": 5000},
+  {"key": "telefon_aksesuari", "label": "Telefon aksesuarı", "tier": "seed", "parents": ["elektronik"], "routes": ["buy", "rent", "sell_asset", "create_listing"], "pages": "content", "guess_rank": 5000},
+  {"key": "kulaklik_ses", "label": "Kulaklık ve hoparlör", "tier": "seed", "parents": ["elektronik"], "routes": ["buy", "rent", "sell_asset", "create_listing"], "pages": "content", "guess_rank": 5000},
+  {"key": "bilgisayar_tablet", "label": "Bilgisayar, tablet ve aksesuarı", "tier": "seed", "parents": ["elektronik"], "routes": ["buy", "rent", "sell_asset", "create_listing"], "pages": "content", "guess_rank": 5000},
+  {"key": "kamera_guvenlik", "label": "Kamera ve güvenlik", "tier": "seed", "parents": ["elektronik"], "routes": ["buy", "rent", "sell_asset", "create_listing"], "pages": "content", "guess_rank": 5000},
+  {"key": "ev_yasam", "label": "Ev ve yaşam", "tier": "seed", "parents": ["urun"], "routes": ["buy", "rent", "sell_asset", "create_listing"], "pages": "content", "guess_rank": 5000},
+  {"key": "mutfak_urunu", "label": "Mutfak ürünleri", "tier": "seed", "parents": ["ev_yasam"], "routes": ["buy", "rent", "sell_asset", "create_listing"], "pages": "content", "guess_rank": 5000},
+  {"key": "ev_tekstili", "label": "Ev tekstili", "tier": "seed", "parents": ["ev_yasam"], "routes": ["buy", "rent", "sell_asset", "create_listing"], "pages": "content", "guess_rank": 5000},
+  {"key": "ev_dekorasyonu", "label": "Ev dekorasyonu", "tier": "seed", "parents": ["ev_yasam"], "routes": ["buy", "rent", "sell_asset", "create_listing"], "pages": "content", "guess_rank": 5000},
+  {"key": "banyo_temizlik", "label": "Banyo ve temizlik ürünleri", "tier": "seed", "parents": ["ev_yasam"], "routes": ["buy", "rent", "sell_asset", "create_listing"], "pages": "content", "guess_rank": 5000},
+  {"key": "kozmetik_urunu", "label": "Kozmetik ve makyaj", "tier": "seed", "parents": ["urun"], "routes": ["buy", "rent", "sell_asset", "create_listing"], "pages": "content", "guess_rank": 5000},
+  {"key": "kisisel_bakim_urunu", "label": "Kişisel bakım ürünleri", "tier": "seed", "parents": ["urun"], "routes": ["buy", "rent", "sell_asset", "create_listing"], "pages": "content", "guess_rank": 5000},
+  {"key": "anne_bebek", "label": "Anne ve bebek ürünleri", "tier": "seed", "parents": ["urun"], "routes": ["buy", "rent", "sell_asset", "create_listing"], "pages": "content", "guess_rank": 5000},
+  {"key": "evcil_hayvan_urunu", "label": "Evcil hayvan ürünleri", "tier": "seed", "parents": ["urun"], "routes": ["buy", "rent", "sell_asset", "create_listing"], "pages": "content", "guess_rank": 5000},
+  {"key": "oto_aksesuari", "label": "Oto aksesuarı", "tier": "seed", "parents": ["urun"], "routes": ["buy", "rent", "sell_asset", "create_listing"], "pages": "content", "guess_rank": 5000},
+  {"key": "bahce_urunu", "label": "Bahçe ürünleri", "tier": "seed", "parents": ["urun"], "routes": ["buy", "rent", "sell_asset", "create_listing"], "pages": "content", "guess_rank": 5000},
+  {"key": "hirdavat_yapi", "label": "Hırdavat ve yapı malzemesi", "tier": "seed", "parents": ["urun"], "routes": ["buy", "rent", "sell_asset", "create_listing"], "pages": "content", "guess_rank": 5000},
+  {"key": "kamp_doga", "label": "Kamp ve doğa sporu", "tier": "seed", "parents": ["urun"], "routes": ["buy", "rent", "sell_asset", "create_listing"], "pages": "content", "guess_rank": 5000},
+  {"key": "hediyelik_parti", "label": "Hediyelik ve parti", "tier": "seed", "parents": ["urun"], "routes": ["buy", "rent", "sell_asset", "create_listing"], "pages": "content", "guess_rank": 5000},
+  {"key": "hobi_el_isi", "label": "Hobi ve el işi", "tier": "seed", "parents": ["urun"], "routes": ["buy", "rent", "sell_asset", "create_listing"], "pages": "content", "guess_rank": 5000},
+  {"key": "kitap", "label": "Kitap ve dergi", "tier": "seed", "parents": ["urun"], "routes": ["buy", "rent", "sell_asset", "create_listing"], "pages": "content", "guess_rank": 5000},
+  {"key": "ic_giyim_pijama", "label": "İç giyim ve pijama", "tier": "seed", "parents": ["giyim"], "routes": ["buy", "rent", "sell_asset", "create_listing"], "pages": "content", "guess_rank": 5000}
+ ]
+}

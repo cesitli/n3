@@ -22,6 +22,7 @@ from urllib.parse import urljoin, urlsplit
 import httpx
 
 from app.places.tr import fold
+from app.supply import same
 
 SEED = Path(__file__).resolve().parents[2] / "db/seed/feed_fields.json"
 MAX_FILE = 80 * 1024 * 1024          # bir parcanin acilmis boyu
@@ -208,6 +209,7 @@ class Item:
     images: list[str] = field(default_factory=list)
     options: list[list] = field(default_factory=list)      # [[ad, stok, alis ya da None, sku ya da None], ...]
     odd: bool = False             # secenekleri var ama okunamadi: seceneksiz satilmaz
+    gtin: str = ""                # gecerli barkod; firmanin ic kodu alinmaz (same.gtin)
 
     def row(self) -> dict:
         return {k: v for k, v in asdict(self).items() if k in ("buy", "stock") or v not in ("", None, [], False)}
@@ -269,10 +271,11 @@ def item(el: ET.Element, m: dict[str, str]) -> Item | None:
     urls = [v for k, v in leaves if _HTTP.match(v) and (_base(k.split("/")[-1].lstrip("@")) in imgs or _base(k.split("/")[0]) in imgs)]
     urls = [u for u in dict.fromkeys(urls) if not re.search(r"\.(html?|php|aspx)$", u, re.I)]
     opts, odd = _options(el)
+    code = next((g for k, v in leaves if _key(k.split("/")[-1].lstrip("@")) in words()["gtin"] and (g := same.gtin(v))), "")
     brand = plain(val("brand"), 40)
     return Item(sku=(val("sku") or name)[:80], name=name, buy=round(buy, 2), stock=min(max(0, int(stock)), 100_000), cat=path(val("category")) or "Diğer",
                 brand=brand, vat=number(val("vat")) if val("vat") else None, text=plain(val("text"), TEXT),
-                images=[u.replace("http://", "https://", 1) for u in urls[:8]], options=opts, odd=odd)
+                images=[u.replace("http://", "https://", 1) for u in urls[:8]], options=opts, odd=odd, gtin=code)
 
 
 def items(els: list[ET.Element], m: dict[str, str]) -> tuple[list[Item], int]:
