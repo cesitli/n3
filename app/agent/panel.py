@@ -294,11 +294,15 @@ async def _reviewable(conn: AsyncConnection, owner_id: UUID, work: dict) -> None
 async def _orders(conn: AsyncConnection, owner_id: UUID) -> dict:
     """Siparislerim (musteri) ve onay bekleyen siparis istekleri (isletme). 012 yuklu degilse bos."""
     from app.agent.orders import business_orders, my_orders
+    from app.supply import send
 
     biz = await business_orders(conn, owner_id, None)
+    await send.attach(conn, biz)
     jobs: dict[str, dict] = {}        # urun ilaninin siparisi: yeri isletme sayfasi degil, ilanin kendi isi (7.21)
     for o in biz:
         new, back = o["status"] == "accepted" and "shipment" not in o and "return" not in o, o.get("can_reject")
+        way = (o.get("supply") or {}).get("send")      # siteden iletilen katalog siparisi yalniz onay ya da engel varken saticiyi bekler (13.19 m)
+        new = new and not (way and way["state"] in ("check", "label", "order", "sent") and not way["error"])
         if "job_id" in o and (new or back):
             j = jobs.setdefault(o["job_id"], {"intent_id": o["job_id"], "item": o["items"][0]["name"], "new": 0, "back": 0})
             j["back" if back else "new"] += 1

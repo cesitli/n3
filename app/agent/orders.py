@@ -342,6 +342,10 @@ async def job_orders(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, lim
              ORDER BY (o.status = 'pending' AND o.hold_until > now()) DESC, (o.return_req IS NOT NULL AND o.status IN ('accepted', 'fulfilled')) DESC,
                       (o.status = 'accepted') DESC, o.created_at DESC LIMIT %s""", (owner_id, intent_id, limit))
     rows = [_row(o, owner_id) for o in await cur.fetchall()]
+    if any(r.get("supply") for r in rows):      # katalog siparisi: tedarikciye iletim durumu (121)
+        from app.supply import send
+
+        await send.attach(conn, rows)
     return await _with_results(conn, await _with_address(conn, rows))
 
 

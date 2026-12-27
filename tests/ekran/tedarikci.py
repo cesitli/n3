@@ -47,7 +47,7 @@ def oku(iid: str, cok: bool = False) -> None:
 async def _main() -> None:
     from PIL import Image, ImageDraw
 
-    from app.supply import feed, worker
+    from app.supply import feed, send, worker
 
     async def fetch(url, limit=feed.MAX_FILE, timeout=90.0):
         if not url.endswith(".png"):
@@ -59,7 +59,9 @@ async def _main() -> None:
             ImageDraw.Draw(im).ellipse([(k * (131 + 40 * n)) % 800, (k * (211 + 30 * n)) % 800, (k * (131 + 40 * n)) % 800 + 170, (k * (211 + 30 * n)) % 800 + 170], fill="#4a5568")
         im.save(b, "PNG")
         return b.getvalue()
-    feed.fetch = fetch
+    async def bos(*_):                        # iletim sunucunun taklit hizmetiyle denenir (sunucu.py)
+        return 0
+    feed.fetch, send.run = fetch, bos
     await worker.main()
 
 

@@ -27,7 +27,7 @@ from app.config import get_settings
 from app.db.pool import anon_tx, close_pool, owner_tx
 from app.llm.redact import redact
 from app.places.tr import fold
-from app.supply import feed, rule, same, texts, types
+from app.supply import feed, gates, rule, same, send, texts, types
 from app.supply.feed import FeedError, Item
 
 log = logging.getLogger("n3.supply")
@@ -130,6 +130,7 @@ async def _read(owner: UUID, f: dict) -> bool:
     cfg, st = dict(f["config"]), dict(f["stats"])
     chosen = {k: v for k, v in (cfg.get("map") or {}).items() if v}
     m, fields, got, bad = {}, [], {}, 0
+    private = gates.own_codes(f["host"])
 
     def work(part: bytes) -> int:
         """Alanlar ilk parcadan taninir. Ayni stok kodu iki parcada varsa ilki kalir. Donus: okunamayan satir."""
@@ -142,6 +143,8 @@ async def _read(owner: UUID, f: dict) -> bool:
             return len(els)
         xs, n = feed.items(els, m)
         for x in xs:
+            if private:
+                x.gtin = ""
             if len(got) < feed.MAX_ITEMS:
                 got.setdefault(x.sku, x)
         return n
@@ -226,6 +229,8 @@ async def _apply(owner: UUID, feed_id: UUID, deadline: float) -> tuple[bool, set
             rivals.setdefault(r["id"], []).append(r)
     known = set(mine.values())
     codes = {r["gtin"]: r["id"] for r in rows if r["gtin"] and r["id"] not in known}
+    # Kendi kodunu barkod alanina yazan tedarikci: ilandaki barkod yalniz oteki tedarikcininki olabilir
+    others = {r["id"]: r["gtin"] for r in rows if r["gtin"] and r["feed_id"] != feed_id} if gates.own_codes(f["host"]) else None
     names = same.Names({r["id"]: r["name"] for r in rows if r["id"] not in known and r["status"] == "active"})
     said, apart = {k: UUID(v) for k, v in (cfg.get("same") or {}).items()}, set(cfg.get("not_same") or [])
     lines: dict[str, dict] = {}
@@ -328,7 +333,7 @@ async def _apply(owner: UUID, feed_id: UUID, deadline: float) -> tuple[bool, set
                         for b in sorted(set(fresh), key=lambda b: hashlib.sha256(b).digest())}
                 ids = [made[b] for b in fresh]
             title, attrs = attributes(it if ours else _faced(it, old), cfg, base, list(dict.fromkeys(ids)), stock, None if ours else old.get("type"), written.get(n["id"]) if n else None)
-            attrs |= {"expires_at": until.isoformat(), **({"gtin": g} if (g := line["gtin"] or old.get("gtin")) else {}),
+            attrs |= {"expires_at": until.isoformat(), **({"gtin": g} if (g := line["gtin"] or (old.get("gtin") if others is None else others.get(n and n["id"]))) else {}),
                       "supply": {"feed": str(feed_id), "job": str(f["intent_id"]), "sku": it.sku, "imgs": imgs if ours else n["s"].get("imgs"), "sig": sig, "face": face}}
             if n:
                 await conn.execute("UPDATE core.nodes SET name = %s, status = 'active', attributes = %s WHERE id = %s AND owner_id = %s", (title, Jsonb(attrs), n["id"], owner))
@@ -469,11 +474,11 @@ async def main() -> None:
             await catalog.refresh(conn)
             await actions.refresh(conn)
         # Metinler urunler yayina girdikce yazilir; birinin hatasi otekini yarida kesmez
-        done, wrote = await asyncio.gather(run(), texts.run(SPENT), return_exceptions=True)
-        for what, x in (("katalog", done), ("urun metni", wrote)):
+        done, wrote, sent = await asyncio.gather(run(), texts.run(SPENT), send.run(SPENT), return_exceptions=True)
+        for what, x in (("katalog", done), ("urun metni", wrote), ("siparis iletimi", sent)):
             if isinstance(x, BaseException):
                 log.error("%s gorevi durdu", what, exc_info=x)
-        log.info("katalog gorevi: %s, yazilan metin: %s", done, wrote)
+        log.info("katalog gorevi: %s, yazilan metin: %s, siparis iletimi: %s", done, wrote, sent)
     finally:
         await close_pool()
 

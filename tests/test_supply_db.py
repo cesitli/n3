@@ -220,6 +220,21 @@ async def _ikinci(cl, monkeypatch, ted, rows) -> tuple[str, "Ikinci", dict]:
 BARKOD = "4006381333931"
 
 
+async def test_suppliers_own_code_is_not_a_barcode(client, ted, monkeypatch):  # noqa: F811
+    """Tedarikci barkod alanina kendi kodunu yaziyorsa (supply_services.json own_codes) denetim hanesi tutsa da barkod sayilmaz."""
+    from app.supply import gates
+
+    cl = client
+    ted.rows["K0"]["gtin"] = BARKOD
+    _, iid, _ = await _katalog(cl, ted)
+    assert _ilanlar(iid)["K0"]["gtin"] == BARKOD
+    monkeypatch.setattr(gates, "own_codes", lambda host: host == "bayi.ornek-tedarik.com")
+    await _oku(cl, iid)
+    assert "gtin" not in _ilanlar(iid)["K0"] and not _q("SELECT count(*) FROM core.supply_sources WHERE listing_id = %s AND gtin IS NOT NULL", _ilanlar(iid)["K0"]["id"])[0][0]
+    await _ikinci(cl, monkeypatch, ted, {"T9": {"name": "Bambaşka bir ürün", "cat": "Kadın", "buy": 50, "stock": 9, "gtin": BARKOD}})
+    assert len(_ilanlar(iid)) == 6                                                                  # ayni kodu tasiyan baska urun birlesmez
+
+
 async def test_same_barcode_is_one_listing_with_its_suppliers(client, ted, monkeypatch):  # noqa: F811
     """13.19 k: ayni barkod tek ilandir; stogu olan en ucuz tedarikci satar, sayfa ayni kalir, siparis satana gider."""
     cl = client
@@ -366,7 +381,7 @@ async def test_catalog_order_goes_to_supplier(client, ted):  # noqa: F811
     lid = _ilanlar(iid)["K0"]["id"]
     cust = await _new_guest(cl)
     oid = await _buy(cl, lid, 37000, qty=2, choice=None, total_try=370)
-    mine = str((await cl.get("/v1/orders")).json())
+    mine = str((await cl.get("/v1/bookings")).json()["orders"])
     assert "supply" not in mine and "K0" not in mine               # alici tedarikciyi gormez
     assert (await cl.get(f"/v1/orders/{oid}/supplier")).status_code == 404
 
@@ -386,7 +401,7 @@ async def test_catalog_order_goes_to_supplier(client, ted):  # noqa: F811
     assert _ilanlar(iid)["K0"]["order"]["items"][0]["stock"] == 15 and next(x for x in v["orders"] if x["id"] == oid)["supply"]["sent_at"]
     await _do(cl, oid, "shipped", carrier="Yurtiçi Kargo", tracking="1234567890")
     await _as(cl, cust)
-    assert "supply" not in str((await cl.get("/v1/orders")).json())
+    assert "supply" not in str((await cl.get("/v1/bookings")).json()["orders"])
 
 
 async def test_seller_picks_categories_by_talking(client, ted):  # noqa: F811

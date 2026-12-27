@@ -1,0 +1,25 @@
+{
+  "_note": "Siparişi tedarikçiye ileten hizmetler (121; Anayasa 13.19). suppliers: tedarikçinin sipariş adresi; cargo: kargo barkodu veren hizmetler. api: konuştuğu dil (app/supply/gates.py); aynı dili konuşan yeni bir tedarikçi yalnız buraya kayıtla eklenir. own_codes: dosyasındaki barkod alanı gerçek barkod (GTIN) değil, kendi kodudur; ürün eşleştirmede ve arama motorlarına verilen bilgide kullanılmaz. suppliers.cargo: bizdeki kargo hizmetinin o tedarikçideki kodu. cargo.companies: tedarikçinin kargo firması kodu -> kargo hizmetinin kodu. Anahtarlar buraya yazılmaz, satıcının hesabında şifreli durur.",
+  "suppliers": {
+    "akillibayi": {
+      "label": "Akıllı Bayi",
+      "hosts": ["akillibayi.com.tr"],
+      "own_codes": true,
+      "api": "dealer_v1",
+      "base": "https://akillibayi.com.tr/api/v1/dealer",
+      "key_help": "Bayi panelinde Hesabım, Ayarlar, API bölümünden alınır.",
+      "cargo": {"basitkargo": "basitkargo"}
+    }
+  },
+  "cargo": {
+    "basitkargo": {
+      "label": "Basit Kargo",
+      "api": "basitkargo_v2",
+      "base": "https://basitkargo.com/api",
+      "site": "https://basitkargo.com/",
+      "key_help": "Basit Kargo hesap ayarlarında oluşturulan API token.",
+      "companies": {"ARAS": "ARAS", "SURAT": "SURAT", "YURTICI": "YURTICI", "PTT": "PTT"}
+    }
+  },
+  "companies": {"ARAS": "Aras Kargo", "SURAT": "Sürat Kargo", "YURTICI": "Yurtiçi Kargo", "PTT": "PTT Kargo", "DHL": "DHL Kargo"}
+}

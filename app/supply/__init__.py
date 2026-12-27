@@ -424,7 +424,7 @@ async def wake(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> UUID |
 
 async def view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict:
     from app.agent import match, orders, sellers
-    from app.supply import texts
+    from app.supply import send, texts
 
     f = await row(conn, owner_id, intent_id)
     cfg, st = f["config"], f["stats"]
@@ -461,6 +461,7 @@ async def view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict:
             "costs": {k: (cfg.get("costs") or {}).get(k) or 0 for k in ("ship", "fee")}, "thin": st.get("thin") or [],
             "seller": {k: v for k, v in seller.items() if k != "values"}, "closed": closed, "approved": bool(cfg.get("approved_at")),
             "texts": await texts.summary(conn, owner_id, f) if f["state"] == "live" else None,
+            "send": await send.view(conn, owner_id, f) if live is not None else None,
             "live": live, "held": [{"id": k, "why": rule.WAIT.get(k, k), "count": n} for k, n in (st["held"] if "held" in st else why).items()] if live is not None else [],      # ilk yayin surerken de nedeni yazar
             "jump": st.get("jump") or [], "drop": st.get("drop"), "new_categories": st.get("new_cats") or [],
             "twins": st.get("twins") or [], "joined": await _joined(conn, f["id"]) if live is not None else [],
@@ -628,6 +629,19 @@ async def act(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, action: st
 # ---------------------------------------------------------------------------
 # Siparisi tedarikciye iletme: ilk adim elle (Bolum 3)
 # ---------------------------------------------------------------------------
+async def _sold(conn: AsyncConnection, owner_id: UUID, o: dict) -> tuple[dict | None, Item | None, str, str]:
+    """Siparisin katalogu, dosyadaki urunu, secenegi ve tedarikcideki stok kodu."""
+    cur = await conn.execute("SELECT id, host, state FROM core.supply_feeds WHERE id = %s AND owner_id = %s", (o["feed"], owner_id))
+    f = await cur.fetchone()
+    it = next((x for x in await items_of(conn, f["id"]) if x.sku == o["supply"]["sku"]), None) if f and f["state"] != "closed" else None
+    choice = ", ".join(c["value"] for c in (o["terms"] or {}).get("choice") or [])
+    return f, it, choice, next((x[3] for x in (it.options if it else []) if x[0] == choice and x[3]), None) or o["supply"]["sku"]
+
+
+async def sku_of(conn: AsyncConnection, owner_id: UUID, o: dict) -> str:
+    return (await _sold(conn, owner_id, {**o, "feed": o["supply"].get("feed")}))[3]
+
+
 async def forward(conn: AsyncConnection, owner_id: UUID, order_id: UUID) -> dict:
     """Tedarikcinin paneline yapistirilacak bilgi. Adres acildigi icin gorulme kayda gecer (8.7 d)."""
     from app.agent import orders
@@ -637,11 +651,7 @@ async def forward(conn: AsyncConnection, owner_id: UUID, order_id: UUID) -> dict
     o = await cur.fetchone()
     if o is None or o["status"] != "accepted":
         raise FlowError("Sipariş bulunamadı ya da artık iletilemez.", 404)
-    cur = await conn.execute("SELECT id, host, state FROM core.supply_feeds WHERE id = %s AND owner_id = %s", (o["feed"], owner_id))
-    f = await cur.fetchone()
-    it = next((x for x in await items_of(conn, f["id"]) if x.sku == o["supply"]["sku"]), None) if f and f["state"] != "closed" else None
-    choice = ", ".join(c["value"] for c in (o["terms"] or {}).get("choice") or [])
-    sku = next((x[3] for x in (it.options if it else []) if x[0] == choice and x[3]), None) or o["supply"]["sku"]
+    f, it, choice, sku = await _sold(conn, owner_id, o)
     qty = o["items"][0]["qty"]
     try:
         a = (await orders.open_address(conn, order_id))["address"]

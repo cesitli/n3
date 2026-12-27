@@ -57,6 +57,7 @@ from app import rooms
 from app.rooms import work
 from app import supply
 from app.supply import talk as supply_talk
+from app.supply import send as supply_send
 from app.supply import texts as supply_texts
 from app.supply import worker as supply_worker
 from app import auth, profile
@@ -915,6 +916,30 @@ async def supply_texts_ok(intent_id: UUID, body: supply_texts.TextsIn, me: Me) -
     return await _supply(me, intent_id, lambda conn: supply_texts.approve(conn, me.owner_id, intent_id, body))
 
 
+@router.post("/v1/jobs/{intent_id}/supply/send")
+async def supply_send_on(intent_id: UUID, body: supply_send.ConnectIn, me: Me) -> dict:
+    """Tedarikci ve kargo hesabini baglar: anahtarlar denenir, sifrelenip saklanir. Anahtar cevapta donmez."""
+    await ratelimit.check("supply_send", str(me.owner_id), 10)
+    try:
+        await supply_send.connect(me.owner_id, intent_id, body)
+        async with owner_tx(me.owner_id) as conn:
+            out = await supply.view(conn, me.owner_id, intent_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+    supply_send.kick()
+    return out
+
+
+@router.post("/v1/jobs/{intent_id}/supply/send/off")
+async def supply_send_off(intent_id: UUID, me: Me) -> dict:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            await supply_send.disconnect(conn, me.owner_id, intent_id)
+            return await supply.view(conn, me.owner_id, intent_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
 @router.post("/v1/jobs/{intent_id}/supply/{action}")
 async def supply_act(intent_id: UUID, action: Literal["prices", "drop", "loss", "pause", "resume", "read"], me: Me) -> dict:
     return await _supply(me, intent_id, lambda conn: supply.act(conn, me.owner_id, intent_id, action))
@@ -935,8 +960,21 @@ async def order_supplier_sent(order_id: UUID, me: Me) -> dict:
     try:
         async with owner_tx(me.owner_id) as conn:
             await supply.sent(conn, order_id)
+            await supply_send.by_hand(conn, order_id)
     except FlowError as e:
         raise _flow_error(e) from e
+    return {"ok": True}
+
+
+@router.post("/v1/orders/{order_id}/supplier/{action}")
+async def order_supplier_send(order_id: UUID, action: Literal["send", "retry"], body: supply_send.SendIn, me: Me) -> dict:
+    """Satici: gordugu tutarla siparisi tedarikciye iletir (L3 onayi) ya da engel kalkinca yeniden baktirir."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            await (supply_send.approve(conn, order_id, body) if action == "send" else supply_send.retry(conn, order_id, body))
+    except FlowError as e:
+        raise _flow_error(e) from e
+    supply_send.kick(order_id)
     return {"ok": True}
 
 

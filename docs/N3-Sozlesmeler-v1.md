@@ -252,6 +252,12 @@ Sipariş ve randevu satırlarındaki `unread` konuşması olan kayıtta sayıdı
 | `GET .../supply/texts?seed=` | Onay bekleyen özgün metinlerden türlere yayılmış 8 örnek: `name`, `type`, `text`, `open` (Google'a açılır mı) |
 | `POST .../supply/texts` | `ok: true` hazır metinlerin hepsini onaylar (`off`: kullanılmayacaklar, `later`: sonradan gelenler de); `ok: false` onayı geri alır |
 | `GET, POST /v1/orders/{sipariş}/supplier` | Satıcı: tedarikçiye girilecek hazır bilgi (adresin açılışı kayda geçer) · "ilettim" |
+| `POST .../supply/send` | Tedarikçi ve kargo hesabını bağlar (121): `service`, `key`, `cargo`, `cargo_key`, `desi`, `sender`. Anahtarlar karşı tarafta denenir, şifrelenir, hiçbir cevapta dönmez; boş gönderilen anahtarın kayıtlısı durur. Hizmetler veridir (`db/seed/supply_services.json`) |
+| `POST .../supply/send/off` | Hesabı siler; geçilmemiş siparişler elle iletmeye döner |
+| `POST /v1/orders/{sipariş}/supplier/send` | Satıcının onayı: `total` ekranda gördüğü giderdir, değiştiyse 409 |
+| `POST /v1/orders/{sipariş}/supplier/retry` | Engel kalktı ya da `desi` (bir adedin desisi) düzeltildi: fiyat, stok ve kargo baştan sorulur, yeniden onaya gelir. Yazılan desi ürünün sonraki siparişlerinde de geçerlidir |
+
+Siparişin iletim durumu satıcının sipariş satırında `supply.send` içindedir: `state` (`check` soruluyor, `ask` onay bekliyor, `label` kargo kodu, `order` sipariş geçiliyor, `sent`, `shipped`, `done`, `held` engel var, `stop`), `buy`, `pack`, `cargo`, `unit` (bir adedin desisi), `fee`, `total`, `left`, `company`, `barcode`, `no`, `error`. Alıcı bunların hiçbirini görmez.
 
 Ürün kaydı: `source = 'supply'`, `source_ref = {katalog}:{stok kodunun özeti}`, `attributes.supply = {feed, job, sku, imgs, sig, face}` (o an satan tedarikçi; `face`: adını ve resmini veren), varsa `gtin`. Bütün tedarikçileri `core.supply_sources`'tadır (118); ilanın sahibine `suppliers` olarak döner. `supply` ve alış fiyatı yalnız satıcıya döner.
 
