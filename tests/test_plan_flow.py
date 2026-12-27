@@ -582,3 +582,37 @@ async def test_empty_drafts_leave_the_main_list(client):  # noqa: F811
     live = {j["intent_id"] for j in (await cl.get("/v1/jobs")).json()["jobs"]}
     arch = {j["intent_id"] for j in (await cl.get("/v1/jobs?archived=true")).json()["jobs"]}
     assert busy["intent_id"] in live and empty["intent_id"] in arch and empty["intent_id"] not in live
+
+
+@pytest.mark.skipif(not ADMIN, reason="N3_TEST_ADMIN_URL tanimli degil")
+async def test_talk_in_a_page_job_stays_in_that_job(client):  # noqa: F811
+    """Sayfa kurulumu surerken yazilan ve yaniti o isin sohbetinde durur; baska isin ya da baskasinin sohbetine karismaz."""
+    cl = await _guest(client)
+    iid = (await cl.post("/v1/roles/personal/page", json={})).json()["intent_id"]
+    for t in ("Neden kapak görseli gerekir?", "merhaba", "işlerim"):
+        r = (await cl.post("/v1/chat", json={"message": t, "intent_id": iid})).json()
+        assert r["reply"] and r["intent_id"] in (None, iid)
+    said = [(x["who"], x["text"]) for x in (await cl.get(f"/v1/jobs/{iid}/timeline")).json()["items"] if x["who"] != "trace"]
+    assert [w for w, _ in said][-6:] == ["me", "ai"] * 3 and not any(t.startswith("[") for _, t in said)
+    d = (await cl.get(f"/v1/jobs/{iid}")).json()
+    assert d["phase"] == "setup" and not d.get("closed")
+    other = await _guest(client)      # baskasinin isine yazilmaz (ayni istemci, yeni kisi)
+    r = await other.post("/v1/chat", json={"message": "merhaba", "intent_id": iid})
+    assert r.status_code == 200
+    with psycopg.connect(ADMIN, autocommit=True) as conn:
+        assert conn.execute("SELECT count(*) FROM core.events WHERE intent_id = %s AND kind = 'chat_message'", (iid,)).fetchone()[0] == 3
+    # hassas is: o sohbetin sozleri modele baglam olarak gitmez
+    from uuid import UUID
+
+    from app.agent.intents import _talk_at
+    from app.db.pool import owner_tx
+    with psycopg.connect(ADMIN, autocommit=True) as conn:
+        owner = conn.execute("SELECT owner_id FROM core.intents WHERE id = %s", (iid,)).fetchone()[0]
+        async with owner_tx(owner) as c:
+            assert await _talk_at(c, owner, UUID(iid)) == (UUID(iid), True)
+        conn.execute("UPDATE core.intents SET constraints = constraints || '{\"sensitive_flag\": true}' WHERE id = %s", (iid,))
+        async with owner_tx(owner) as c:
+            assert await _talk_at(c, owner, UUID(iid)) == (UUID(iid), False)
+        conn.execute("UPDATE core.intents SET state = 'closed' WHERE id = %s", (iid,))
+        async with owner_tx(owner) as c:
+            assert await _talk_at(c, owner, UUID(iid)) == (None, False)

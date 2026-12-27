@@ -1,5 +1,10 @@
 """Sohbetin duzeni her ekranda aynidir: mesajlar ustten baslar, yazma kutusu altta durur, alt bilgi konusmayi bolmez."""
+import os
+
+import psycopg
 from playwright.async_api import expect
+
+ADMIN = os.environ.get("N3_TEST_ADMIN_URL")
 
 OLCU = """(kutu) => { const r = document.querySelector(kutu).getBoundingClientRect(); const y = document.querySelector(kutu + " :is(textarea, input)").getBoundingClientRect();
   return {alt: innerHeight - r.bottom, yazi: y.width / r.width, boy: r.height, genis: innerWidth}; }"""
@@ -95,3 +100,37 @@ async def test_kutuda_hangi_rolle_yazildigi_gorunur_ve_degisir(sayfa):
     await expect(p.locator("#eq .eq-row").nth(1).locator(".chip.on")).to_have_text(rol["role"])
     assert f"rol={rol['role_key']}" in p.url
     await sayfa.shot("rol")
+
+
+async def test_acik_her_iste_yazma_kutusu_var(sayfa):
+    """Kendi ekrani olan isler (sayfa kurulumu, belge, plan) dahil: acik iste vekile hep yazilir."""
+    await sayfa.guest()
+    isler = [(await sayfa.api.post("/v1/roles/personal/page", json={})).json()["intent_id"]]
+    for metin, asama in (("Bu akşam iş yemeği", "gathering"), ("Evimi boyatmak istiyorum", "doc_draft"), ("Halı yıkatmak istiyorum", "awaiting_quotes")):
+        iid = (await sayfa.api.post("/v1/chat", json={"message": metin})).json()["intent_id"]
+        with psycopg.connect(ADMIN, autocommit=True) as conn:
+            conn.execute("UPDATE core.intents SET phase = %s WHERE id = %s", (asama, iid))
+        isler.append(iid)
+    for iid in isler:
+        p = await sayfa.open("/is/" + iid)
+        await expect(p.locator("#now > *:not(.typing)").first).to_be_visible()
+        await expect(p.locator("#add-input")).to_be_visible()
+        await _altta(p, "#add-form .composer")
+
+
+async def test_sayfa_kurarken_sorulur_form_silinmez(sayfa):
+    await sayfa.guest()
+    iid = (await sayfa.api.post("/v1/roles/personal/page", json={})).json()["intent_id"]
+    p = await sayfa.open("/is/" + iid)
+    ad = p.locator("#now input:visible").first
+    await ad.fill("Deneme Salonu")
+    soru = "Neden kapak görseli gerekir?"
+    await p.fill("#add-input", soru)
+    await p.press("#add-input", "Enter")
+    await expect(p.locator("#thread .msg.ai").last).to_contain_text("kapak")
+    await expect(ad).to_have_value("Deneme Salonu")          # kaydedilmemis form yerinde
+    assert await p.evaluate("() => document.documentElement.scrollWidth <= innerWidth + 1")
+    await sayfa.shot("sayfa_kurarken_soru")
+    await p.reload()                                          # konusma o isin sohbetinde durur
+    await expect(p.locator("#thread .msg.me", has_text=soru)).to_have_count(1)
+    await expect(p.locator("#thread .msg.ai").last).to_contain_text("kapak")
