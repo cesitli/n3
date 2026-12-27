@@ -70,7 +70,7 @@ def site(tmp_path_factory):
            "N3_RATE_CHAT_PER_MIN": "10000", "N3_RATE_IMAGE_PER_MIN": "10000"}
     log = tmp_path_factory.mktemp("sunucu") / "sunucu.log"
     with log.open("wb") as out:
-        proc = subprocess.Popen([sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(port),
+        proc = subprocess.Popen([sys.executable, "-m", "uvicorn", "tests.ekran.sunucu:app", "--host", "127.0.0.1", "--port", str(port),
                                  "--log-level", "warning"], cwd=ROOT, env=env, stdout=out, stderr=out)
     try:
         for _ in range(150):

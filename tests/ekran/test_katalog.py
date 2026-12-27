@@ -7,6 +7,7 @@ from playwright.async_api import expect
 
 from app.legal import company
 from tests.ekran import tedarikci
+from tests.sahte_hizmet import BAYI, KARGO
 from tests.ekran.test_ilan_siparis import _bilgiler, _dogrula, _tasmiyor, _ziyaretci
 from tests.test_order_address_db import _q
 
@@ -103,10 +104,24 @@ async def test_katalog_baglanir_satilir_iletilir(sayfa, site):
     await liste.get_by_role("button", name="Bu aramayla iş başlat").click()
     await expect(a.get_by_role("dialog").frame_locator("iframe").locator("#now .card").first).to_be_visible(timeout=15000)
 
+    # Ikinci alici ayni urunu alir: onun siparisi asagida siteden iletilir
+    _, a = await _ziyaretci(sayfa)
+    await a.goto(f"{site}/is/{lid}", wait_until="networkidle")
+    await a.locator("#jobcard").get_by_role("button", name="Satın al").locator("visible=true").click()
+    al = a.locator("[data-block=order]")
+    await expect(al.get_by_role("button", name=re.compile("TL öde"))).to_be_visible(timeout=15000)
+    await _bilgiler(al)
+    await al.get_by_role("checkbox").check()
+    await al.get_by_role("button", name=re.compile("TL öde")).click()
+    await a.locator("#notice-ok").check()
+    await a.locator("#notice-go").click()
+    await al.frame_locator("iframe").get_by_role("button", name="Ödendi").click(timeout=15000)
+    await expect(al).to_contain_text("Satın alındı", timeout=15000)
+
     # Satici: siparis katalogun altinda; tedarikcinin paneline girilecek bilgi hazir
     sayfa.page = sahip
     p = await sayfa.open(f"/is/{iid}")
-    sip = p.locator(".bk-req")
+    sip, oteki = p.locator(".bk-req").first, p.locator(".bk-req").nth(1)
     await sip.get_by_role("button", name="Tedarikçiye ilet").click()
     await expect(sip).to_contain_text("Stok kodu")
     await expect(sip).to_contain_text("Ayşe Yılmaz")
@@ -114,6 +129,41 @@ async def test_katalog_baglanir_satilir_iletilir(sayfa, site):
     await sayfa.shot("ilet")
     await sip.get_by_role("button", name="İlettim").click()
     await expect(sip).to_contain_text("Tedarikçiye ilettin")
+    await expect(sip.get_by_role("button", name="Kargoya verdim")).to_be_visible()
+
+    # Hesaplar baglanir: odenmis siparis tutariyla gelir, tek onayla tedarikciye gecer
+    await kutu.get_by_role("button", name="Hesabımı bağla").scroll_into_view_if_needed()
+    await sayfa.shot("hesap-daveti")
+    await kutu.get_by_role("button", name="Hesabımı bağla").click()
+    await kutu.get_by_label("Akıllı Bayi anahtarı").fill("yanlis-anahtar")
+    await kutu.get_by_label("Basit Kargo anahtarı").fill(KARGO)
+    await kutu.get_by_role("button", name="Bağla ve dene").click()
+    await expect(kutu.locator(".err")).to_contain_text("anahtarı geçersiz")
+    await kutu.get_by_label("Akıllı Bayi anahtarı").fill(BAYI)
+    await _tasmiyor(p)
+    await sayfa.shot("hesap-bagla")
+    await kutu.get_by_role("button", name="Bağla ve dene").click()
+    await expect(kutu).to_contain_text("Siparişler siteden iletiliyor")
+    await expect(oteki).to_be_visible()
+    sip = oteki                                                                      # elle iletilen siparis siraya girmez
+    onay = sip.get_by_role("button", name=re.compile("Onayla ve ilet"))
+    await expect(onay).to_be_visible(timeout=15000)
+    await expect(sip).to_contain_text(re.compile("Sana kalan|Zararın"))
+    assert BAYI not in await p.content() and KARGO not in await p.content()
+    await _tasmiyor(p)
+    await sip.scroll_into_view_if_needed()
+    await sayfa.shot("onay")
+    await sip.get_by_text("Desi farklı").click()                                      # dosyada desi yok: siparişte düzeltilir
+    await sip.get_by_label("Bir adedin desisi").fill("3")
+    await _tasmiyor(p)
+    await sayfa.shot("desi")
+    await sip.get_by_role("button", name="Yeniden hesapla").click()
+    await expect(sip).to_contain_text("3 desi", timeout=15000)
+    await onay.click()
+    await expect(sip).to_contain_text(re.compile(r"Tedarikçideki sipariş numarası 6102\d{4}"), timeout=15000)
+    await expect(sip).to_contain_text("Tedarikçiye ilettin")
+    await _tasmiyor(p)
+    await sayfa.shot("iletildi")
     await expect(sip.get_by_role("button", name="Kargoya verdim")).to_be_visible()
 
     # Durdurunca urunler satistan kalkar
