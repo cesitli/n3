@@ -10736,6 +10736,7 @@
     if (!pinned || raf || !chatting()) return;
     raf = requestAnimationFrame(() => {
       raf = 0;
+      if (!pinned) return;      // beklerken bağ koptu (katalogda yanıtın yanına gidildi): sona geri çekmez
       const inJob = !$("job").hidden;
       let last = (inJob ? ($("now").lastElementChild ? $("now") : $("thread")) : $("home-say")).lastElementChild;
       const extra = !!last && last.classList.contains("finds") && !!last.previousElementSibling;

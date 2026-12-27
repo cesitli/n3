@@ -153,6 +153,7 @@ async def test_cok_kategoride_sohbetle_secilir(sayfa):
     async def yaz(t: str) -> None:
         await p.fill("#add-input", t)
         await p.locator("#add-input").press("Enter")
+    await p.evaluate("scrollTo(0, document.querySelector('#now').offsetTop - 120)")     # kartın başındayken yazar: yanıt gelince sayfa sona kaçmaz
     await yaz("mutfak çeşidi 3 ekle")
     await expect(p.locator("#thread")).to_contain_text("İşaretledim")
     await expect(kutu).to_contain_text("41 kategoride")
