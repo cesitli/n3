@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from functools import lru_cache
 from uuid import UUID
 
 from psycopg import AsyncConnection, errors
@@ -37,6 +38,7 @@ _LIVE = """kind = 'listing' AND visibility = 'public' AND status = 'active'
            AND (attributes ->> 'expires_at')::timestamptz > now()"""
 
 
+@lru_cache(maxsize=20_000)
 def part(text: str | None) -> str:
     """Adres parcasi: "İlkadım" -> "ilkadim", "kuru_temizleme" -> "kuru-temizleme"."""
     return "-".join(fold((text or "").replace("_", " ")).split())
@@ -469,10 +471,10 @@ async def sitemap_paths(conn: AsyncConnection) -> list[str]:
             for k in set(catalog.path(a.get("type"))) & types:
                 seen.add(path(a["area"]["city"], a["area"]["district"], k))
     seen |= await guide_paths(conn, types)
-    gated = types - set(always)
+    gated = {part(k) for k in types - set(always)}     # bir kez: binlerce adresin her birinde yeniden kurulunca site 20 saniye donuyordu
     for p in list(seen):     # icerikli ilce sayfasi olan sozluk turunun il sayfasi da icerik tasir (ilcelerden)
         parts = p.strip("/").split("/")
-        if len(parts) == 3 and parts[2] in {part(k) for k in gated}:
+        if len(parts) == 3 and parts[2] in gated:
             seen.add(f"/{parts[0]}/{parts[2]}")
     return out + sorted(set(seen) - set(out))
 

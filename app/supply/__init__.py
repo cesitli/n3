@@ -35,7 +35,7 @@ from app.places.tr import fold
 from app.privacy import seal
 from app.supply import feed, rule
 from app.supply.feed import FeedError, Item
-from app.supply.rule import Rule
+from app.supply.rule import PERCENT_MAX, Rule
 
 SETUP, READY, LIVE = "setup", "supply_ready", "supply_live"      # isin asamalari: baglanti beklenir, urunler okundu, yayinda
 TTL_DAYS = 90                             # her basarili okumada yenilenir
@@ -62,6 +62,7 @@ class SetupIn(_In):
     map: Annotated[dict[Literal[feed.CHOICES], Annotated[str, Field(max_length=120)]], Field(max_length=8)] | None = None
     categories: Annotated[dict[Annotated[str, Field(max_length=feed.CAT)], Annotated[str, Field(max_length=60)]], Field(max_length=MAX_CATS)] = {}
     rule: Rule = Rule()
+    percents: Annotated[dict[Annotated[str, Field(max_length=feed.CAT)], Annotated[int, Field(ge=0, le=PERCENT_MAX)]], Field(max_length=MAX_CATS)] = {}   # kendi kar orani olan kategoriler
     delivery: Annotated[list[ShipIn], Field(max_length=6)] = []
     ship_days: Annotated[int, Field(ge=0, le=30)] = 3
     exempt: Annotated[str, Field(max_length=40)] | None = None
@@ -162,6 +163,8 @@ def tidy(f: dict) -> dict:
     cfg = f["config"]
     if cfg.get("categories"):
         cfg["categories"] = {feed.path(k): v for k, v in cfg["categories"].items()}
+    if cfg.get("percents"):
+        cfg["percents"] = {feed.path(k): v for k, v in cfg["percents"].items()}
     if cfg.get("seen_cats"):
         cfg["seen_cats"] = [feed.path(c) for c in cfg["seen_cats"]]
     return f
@@ -290,6 +293,12 @@ def rule_of(config: dict) -> rule.Rule:
     return rule.Rule.model_validate(config.get("rule") or {})
 
 
+def rule_for(config: dict, cat: str) -> rule.Rule:
+    """Kategorinin kurali: kendi kar orani varsa o, yoksa genel oran; gerisi ortaktir."""
+    r, own = rule_of(config), (config.get("percents") or {}).get(cat)
+    return r if own is None else r.model_copy(update={"percent": own})
+
+
 def why_not(it: Item, config: dict, was: int | None = None) -> str | None:
     """Urun neden yayinda degil; None: yayinlanabilir (resmi ayrica denetlenir)."""
     if not (config.get("categories") or {}).get(it.cat):
@@ -298,7 +307,7 @@ def why_not(it: Item, config: dict, was: int | None = None) -> str | None:
         return "banned"
     if bad_name(short_name(it.name)):
         return "name"
-    return rule.state(it, rule_of(config), was, agreed=bool(config.get("agreed")))
+    return rule.state(it, rule_for(config, it.cat), was, agreed=bool(config.get("agreed")))
 
 
 def short_name(name: str) -> str:
@@ -311,7 +320,7 @@ def short_name(name: str) -> str:
 # ---------------------------------------------------------------------------
 def _sample(it: Item, r: rule.Rule) -> dict:
     p, c = rule.price(it.buy, r), rule.cost(it.buy, r)
-    return {"name": short_name(it.name), "sku": it.sku, "buy": it.buy, "stock": it.stock, "price": p, "left": round(p - float(c), 2),
+    return {"name": short_name(it.name), "category": it.cat, "sku": it.sku, "buy": it.buy, "stock": it.stock, "price": p, "left": round(p - float(c), 2),
             "options": [o[0] for o in it.options][:12]}
 
 
@@ -323,7 +332,7 @@ async def _facts(conn: AsyncConnection, f: dict) -> tuple[int, Counter, int, Cou
     """Ekrandaki sayilar: urun, kategori basina urun, secilen urun, bekleyenler ve ornekler. On binlerce urunde agirdir:
     dosya ya da secim degismedikce yeniden hesaplanmaz, ayni anda tek katalog acilir."""
     cfg = {**f["config"], "agreed": True}
-    key = (f["read_at"], json.dumps([cfg.get("categories"), cfg.get("rule")], sort_keys=True))
+    key = (f["read_at"], json.dumps([cfg.get("categories"), cfg.get("rule"), cfg.get("percents")], sort_keys=True))
     if (hit := _known.get(f["id"])) and hit[0] == key:
         return hit[1]
 
@@ -365,7 +374,8 @@ async def view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict:
     found = {c: k for c, k in (st.get("types") or {}).items() if k in keys}      # okurken eslenenler (app/supply/types.py)
     # Yayina girmemis taslakta genel turde kalmis kategori de eslenen turu alir
     old = lambda c: None if f["state"] == "setup" and c in found and known.get(c) == types[0].key else known.get(c)  # noqa: E731
-    cats = [{"name": c, "count": n, "type": old(c) or found.get(c) or type_for(c, types), "on": bool(known.get(c))} for c, n in count.most_common(MAX_CATS)]
+    cats = [{"name": c, "count": n, "type": old(c) or found.get(c) or type_for(c, types), "on": bool(known.get(c)),
+             "percent": (cfg.get("percents") or {}).get(c)} for c, n in count.most_common(MAX_CATS)]
     used = Counter(c["type"] for c in cats)            # listede once bu dosyada gecen turler
     near = types[:1] + sorted(types[1:], key=lambda t: not used[t.key])
     seller = await sellers.view(conn, owner_id)
@@ -381,10 +391,10 @@ async def view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict:
             "fields": st.get("fields") or [], "categories": cats, "types": [{"id": t.key, "label": t.label} for t in near],
             "rule": r.model_dump(), "ready": on - sum(why.values()),
             "waiting": [{"why": rule.WAIT[k], "count": n} for k, n in why.most_common()],
-            "samples": [_sample(i, r) for i in pick], "delivery_kinds": [{"id": k, "label": v["label"]} for k, v in kinds.items()],
+            "samples": [_sample(i, rule_for(cfg, i.cat)) for i in pick], "delivery_kinds": [{"id": k, "label": v["label"]} for k, v in kinds.items()],
             "exempts": await sellers.exempts(conn), "delivery": cfg.get("delivery") or [], "ship_days": cfg.get("ship_days", 3), "exempt": cfg.get("exempt"),
             "seller": {k: v for k, v in seller.items() if k != "values"}, "closed": closed, "approved": bool(cfg.get("approved_at")),
-            "live": live, "held": [{"why": rule.WAIT.get(k, k), "count": n} for k, n in (st.get("held") or {}).items()] if live is not None else [],
+            "live": live, "held": [{"why": rule.WAIT.get(k, k), "count": n} for k, n in (st["held"] if "held" in st else why).items()] if live is not None else [],      # ilk yayin surerken de nedeni yazar
             "jump": st.get("jump") or [], "drop": st.get("drop"), "new_categories": st.get("new_cats") or [],
             "twins": st.get("twins") or [], "joined": await _joined(conn, f["id"]) if live is not None else [],
             "orders": await orders.job_orders(conn, owner_id, intent_id), "interests": await match.received(conn, owner_id, intent_id)}
@@ -461,7 +471,7 @@ async def save(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, body: Set
     kinds, ex = await orders.delivery_kinds(conn), {e["id"] for e in await sellers.exempts(conn)}
     if any(d.kind not in kinds for d in body.delivery) or len({d.kind for d in body.delivery}) != len(body.delivery) or (body.exempt and body.exempt not in ex):
         raise FlowError("Bu seçenek artık yok. Sayfayı yenile.", 409)
-    cfg |= {"categories": body.categories, "rule": body.rule.model_dump(), "delivery": [d.model_dump() for d in body.delivery],
+    cfg |= {"categories": body.categories, "rule": body.rule.model_dump(), "percents": {c: n for c, n in body.percents.items() if c in body.categories}, "delivery": [d.model_dump() for d in body.delivery],
             "ship_days": body.ship_days, "exempt": body.exempt}
     state, due = f["state"], f["due_at"]
     if body.publish:
@@ -480,7 +490,7 @@ async def save(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, body: Set
         cfg |= {"approved_at": datetime.now(timezone.utc).isoformat(), "agreed": True}
         state, due = "live", datetime.now(timezone.utc)
         await conn.execute("UPDATE core.intents SET phase = %s WHERE id = %s AND owner_id = %s", (LIVE, intent_id, owner_id))
-        await event(conn, owner_id, intent_id, "supply_approved", {"categories": len(body.categories), "rule": cfg["rule"]})
+        await event(conn, owner_id, intent_id, "supply_approved", {"categories": len(body.categories), "rule": cfg["rule"], "own": len(cfg["percents"])})
     elif f["state"] in ("live", "paused"):
         raise FlowError("Değişikliği yayınlamak için onayla.", 409)
     elif remap:

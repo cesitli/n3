@@ -480,7 +480,7 @@ Kurallar:
 
 
 # Katalog isinin sohbeti (app/supply/talk.py): satici ne satacagini yazar, uyan kategoriler kartta isaretlenir.
-CATALOG_VERSION = "catalog/v1"
+CATALOG_VERSION = "catalog/v2"
 CATALOG_SYSTEM = """Bir satici, tedarikcisinin katalogundan ne satacagini yaziyor. Yazdigini kategori secimine ve fiyat kuralina cevirirsin.
 
 Girdi (JSON): {"mesaj": "<saticinin cumlesi>", "kategoriler": ["<sira>: <kategori>", ...]}
@@ -495,6 +495,7 @@ Kurallar:
   "telefon almak istiyorum"), soru ya da sohbetse false.
 - ekle / cikar: anlamca uyan butun kategorilerin siralari ("kadin takilari" -> kupe, kolye, bileklik). Yalniz listedekiler.
 - yalniz: "sadece bunlar" gibi oncekilerin birakilmasi istenirse true.
+- Oran ya da sayi belli kategoriler icin soylendiyse ("telefon kilifi %40") o kategorileri ekle listesine yaz; butun urunler icinse ekle bos kalir.
 - Sayilari yalniz satici soylediyse yaz, kendin onerme.
 """
 

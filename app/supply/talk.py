@@ -23,7 +23,7 @@ from app.supply import feed
 from app.supply.rule import Rule
 
 ASKED = 700                 # modele giden kategori sayisi (urunu cok olan once)
-_TAIL = re.compile(r"(?:l[ae]r(?:i(?:n?i|n)?|in)?|s?ini|unu|n[iu]n|[iu]n|[nsy]?[iu])$")
+_TAIL = re.compile(r"(?:l[ae]r(?:i(?:n?i|n)?|in|d?[ae])?|s?ini|unu|n[iu]n|[iu]n|[nsy]?[iu])$")
 _PRICE = (("percent", re.compile(r"\byuzde\s*(\d{1,3})(?!\d)")), ("add_try", re.compile(r"(\d{1,5})\s*(?:tl|lira)\s+(?:sabit\s+)?(?:ekle|ilave)")),
           ("min_stock", re.compile(r"sto\w+\s+(\d{1,4})\b")))
 
@@ -52,9 +52,15 @@ def local(text: str, names: list[str]) -> tuple[dict, list[str]] | None:
     for k, rx in _PRICE:
         if m := rx.search(t):
             rule[k] = int(m.group(1))
+            t = t[:m.start(1)] + " " + t[m.end(1):]      # kalan sayi kategorinindir: "iPhone 13 kılıfı %40"
     if rule:                                  # fiyat cumlesi; yaninda baska bir sey de istendiyse modele sorulur
-        known = set().union(*w.values())
-        return {"on": [], "off": [], "only": False, "rule": rule}, [x for x in re.findall(r"[^\W_]+", text) if fold(x) not in known and not x.isdigit()]
+        known, raw = set().union(*w.values()), {fold(x): x for x in re.findall(r"[^\W_]+", text)}
+        all_ = any(x in w["all"] for x in raw)
+        parts = [[x for x in re.findall(r"[^\W_]+", p) if x not in known] for p in re.split(r",|\bve\b|\bile\b", t)]
+        hits = {" ".join(raw.get(x, x) for x in p): _match(p, cats) for p in parts if p}      # "telefon kılıfı %40": oran o kategorinin
+        lost = [p for p, x in hits.items() if not x]
+        on = [] if lost else list(dict.fromkeys(c for x in hits.values() for c in x))
+        return {"on": on, "off": [], "only": False, "rule": rule, "reset": all_ and not hits}, lost      # "hepsine %35": secim degismez
     on, off, lost, only, acted = [], [], [], False, False
     terms: list[list[str]] = [[]]
 
@@ -108,14 +114,16 @@ def _list(names: list[str]) -> str:
     return ", ".join(show) + (f" ve {len(names) - len(show)} kategori daha" if len(names) > len(show) else "")
 
 
-def _reply(p: dict, count: dict[str, int], lost: list[str]) -> str:
+def _reply(p: dict, count: dict[str, int], lost: list[str], kept: bool = False) -> str:
     n = lambda xs: f"{sum(count[x] for x in xs):,}".replace(",", ".")  # noqa: E731
     out = []
     if p["on"]:
         out.append(f"{'Yalnız bunları işaretledim' if p['only'] else 'İşaretledim'}: {_list(p['on'])} ({n(p['on'])} ürün).")
     if p["off"]:
         out.append(f"Çıkardım: {_list(p['off'])} ({n(p['off'])} ürün).")
-    says = {"percent": "Kâr yüzden {} oldu.", "add_try": "Her ürüne {} TL sabit ekleme yazdım.", "min_stock": "Stoğu {} adetten az olanı satmam."}
+    if p["percents"]:
+        out.append(f"Bunlarda kâr yüzde {next(iter(p['percents'].values()))} oldu, öbür kategorilerin oranı değişmedi.")
+    says = {"percent": "Bütün ürünlerde kâr yüzde {} oldu." if p["reset"] or not kept else "Kâr yüzde {} oldu; ayrı oran verdiğin kategoriler kendi oranında kaldı.", "add_try": "Her ürüne {} TL sabit ekleme yazdım.", "min_stock": "Stoğu {} adetten az olanı satmam."}
     out += [says[k].format(v) for k, v in p["rule"].items()]
     if lost:
         out.append("Dosyada şunlara uyan kategori yok: " + ", ".join(lost[:3]) + ".")
@@ -142,10 +150,19 @@ async def hear(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, message: 
         said, p = (False, None) if has_sensitive(text) else await _model(conn, owner_id, intent_id, text, names)
         if p is None and (said or got is None or "?" in text):
             return None
+        if p is None and got[1]:              # "fayton %20": bilinmeyen kategorinin orani butun urunlere yazilmaz
+            got[0]["rule"].pop("percent", None)
         got = (p, []) if p else got
     p, lost = got
     p["rule"] = _allowed(p["rule"])
-    reply = _reply(p, count, lost)
+    # Kategori adiyla soylenen oran yalniz onlarindir; "hepsi" ya da adsiz soylenen genel orandir
+    p |= {"percents": {}, "reset": bool(p.get("reset")) and "percent" in p["rule"]}
+    if "percent" in p["rule"] and p["on"]:
+        if len(p["on"]) < len(names):
+            p["percents"] = dict.fromkeys(p["on"], p["rule"].pop("percent"))
+        else:
+            p["reset"] = True
+    reply = _reply(p, count, lost, bool(f["config"].get("percents")))
     if not reply:
         return None
     for actor, way, kind, t in (("user", "inbound", "chat_message", text), ("agent", "outbound", "chat_reply", reply)):

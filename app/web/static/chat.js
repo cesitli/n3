@@ -2315,6 +2315,7 @@
         ...(roleChosen && roleFilter !== ALL ? { role: roleFilter } : {}), ...(turns ? { talk: turns } : {}),
         ...(Flow.from ? { parent: Flow.from } : {}) });
       $("ask-input").value = "";
+      if (r.leave && Flow.embed) return Flow.tell("close", {});
       Eq.reset();
       if (r.intent_id || r.multi) mood("mutlu", 1800); else mood();
       if (!r.intent_id && !r.multi && !r.resume) { box.dataset.chat = "1"; box.dataset.turns = String(turns + 1); }
@@ -6404,6 +6405,10 @@
     try {
       const r = await api("POST", "/v1/chat", { message: text, intent_id: current });
       if (r.said) wait.previousElementSibling.textContent = r.said;
+      if (r.leave) {   // "pencereyi kapat": iş açılmaz, pencere kapanır (tam sayfadaysa ana ekrana dönülür)
+        wait.previousElementSibling.remove(); wait.remove();
+        return Flow.embed ? Flow.tell("close", {}) : go("/");
+      }
       if (r.pick) {   // katalog: yazdığı kategoriler kartta işaretlenir, onayı yine kendisi verir
         const me = wait.previousElementSibling;
         wait.replaceWith(say(r.reply));
@@ -10361,8 +10366,12 @@
       const mine = v.types.find((t) => t.id === c.type) || v.types[0];
       const type = el("select", { "aria-label": `${c.name || "Kategorisiz"}: sitedeki türü` }, [el("option", { value: mine.id, text: mine.label })]);
       const fill = () => { if (type.options.length > 1) return; const x = type.value; type.replaceChildren(...v.types.map((t) => el("option", { value: t.id, text: t.label }))); type.value = x; };
-      return { c, on, type, fill, node: el("div", { class: "ord-row sup-cat" }, [el("label", { class: "check" }, [on, el("span", { text: `${c.name || "Kategorisiz"} (${TL.format(c.count)})` })]), type])};
+      // Kâr oranı: boşsa genel oran geçer; "telefon kılıfı %40" yazınca ya da buraya yazınca yalnız bu kategorinin olur
+      const own = el("input", { type: "number", min: 0, max: 500, inputmode: "numeric", "aria-label": `${c.name || "Kategorisiz"}: kendi kâr oranı`, value: c.percent == null ? "" : String(c.percent), oninput: () => paint() });
+      return { c, on, type, fill, own, node: el("div", { class: "ord-row sup-cat" }, [el("label", { class: "check" }, [on, el("span", { text: `${c.name || "Kategorisiz"} (${TL.format(c.count)})` })]), type,
+        el("span", { class: "ord-fee sup-own" }, [el("span", { class: "unit", text: "Kâr %" }), own])])};
     });
+    const ownPct = (c) => (c.own.value.trim() === "" ? null : Math.min(500, Math.max(0, Math.round(Number(c.own.value) || 0))));
     // Çok kategoride: ana başlığa dokunmak altındakilerin hepsini seçer, gerisi sohbete yazılır ("telefon kılıflarını ekle")
     const FIRST = 8, STEP = 100, list = el("div", {});
     let order = cats, left = 0;
@@ -10375,11 +10384,12 @@
     const all = cats.length > 1 ? el("button", { type: "button", class: "link-btn small", onclick: () => { const to = !cats.every((c) => c.on.checked); for (const c of cats) c.on.checked = to; paint(); } }) : null;
     box.append(...[el("div", { class: "rhead" }, [lab("Hangi kategorileri satacaksın?"), all].filter(Boolean)),
       el("p", { class: "muted small", text: "Sağda sitedeki türü yazar. Ben eşledim, yanlışsa değiştir." }),
-      many ? el("p", { class: "small", text: `Aşağıya yaz, ben işaretleyeyim: “${cats[0].c.name.split(" > ").pop()} ekle” ya da “kârı %40 yap”.` }) : null,
+      many ? el("p", { class: "small", text: `Aşağıya yaz, ben işaretleyeyim: “${cats[0].c.name.split(" > ").pop()} ekle”, “${cats[0].c.name.split(" > ").pop()} %40” ya da “kârı %40 yap”. Kendi oranı olmayan kategoride aşağıdaki genel oran geçer.` }) : null,
       many && roots.length > 1 ? el("div", { class: "chips", role: "group", "aria-label": "Ana başlıklar" }, roots.map((r) => r.node)) : null, picked, list, more].filter(Boolean));
     box.pick = (p) => {
       const on = new Set(p.on), off = new Set(p.off);
       for (const c of cats) c.on.checked = on.has(c.c.name) || (c.on.checked && !p.only && !off.has(c.c.name));
+      for (const c of cats) if (p.percents && p.percents[c.c.name] != null) c.own.value = String(p.percents[c.c.name]); else if (p.reset) c.own.value = "";
       for (const [k, i] of [["percent", pct], ["add_try", add], ["min_stock", least]]) if (p.rule[k] != null) i.value = String(p.rule[k]);
       first(Math.min(20, on.size), on);
       paint();
@@ -10421,7 +10431,8 @@
     ex.value = v.exempt || "";
     box.append(lab("Teslim şekli ve ücreti"), ...ways.map((w) => w.node), el("div", { class: "ord-row" }, [el("span", { text: "Ödemeden sonra kargoya verme" }), unit(day, "gün")]), lab("Bu ürünler geri alınabilir mi?"), ex);
 
-    const body = () => ({ categories: Object.fromEntries(cats.filter((c) => c.on.checked).map((c) => [c.c.name, c.type.value])), rule: rule(), ship_days: Number(day.value) || 0, exempt: ex.value || null,
+    const body = () => ({ categories: Object.fromEntries(cats.filter((c) => c.on.checked).map((c) => [c.c.name, c.type.value])), rule: rule(),
+      percents: Object.fromEntries(cats.filter((c) => c.on.checked && ownPct(c) != null).map((c) => [c.c.name, ownPct(c)])), ship_days: Number(day.value) || 0, exempt: ex.value || null,
       delivery: ways.filter((w) => w.on.checked).map((w) => ({ kind: w.k.id, fee_try: Number(w.fee.value) || 0 })) });
     const ok = el("input", { type: "checkbox", checked: v.approved });
     const go = btn("", "primary", (b) => run(b, "", { ...body(), publish: true, consent: ok.checked }, () => refresh()));
@@ -10444,10 +10455,12 @@
       const x = rule(), on = cats.filter((c) => c.on.checked), n = on.reduce((t, c) => t + c.c.count, 0);
       if (all) all.textContent = cats.every((c) => c.on.checked) ? "Hiçbiri" : "Hepsini seç";
       for (const r of roots) { const y = r.x.every((c) => c.on.checked); r.node.classList.toggle("on", y); r.node.setAttribute("aria-pressed", String(y)); }
+      for (const c of cats) c.own.placeholder = String(x.percent);
       picked.textContent = cats.length > FIRST && on.length ? `${TL.format(on.length)} kategoride ${TL.format(n)} ürün seçili.` : "";
       go.textContent = live ? "Kaydet ve yayınla" : n ? `${TL.format(Math.min(n, v.max))} ürünü yayınla` : "Yayınla";
       samples.replaceChildren(...v.samples.map((i) => {
-        const p = price(i.buy, x), cost = i.buy * (100 + x.vat) / 100;
+        const c = cats.find((y) => y.c.name === i.category), own = c && ownPct(c);
+        const p = price(i.buy, own == null ? x : { ...x, percent: own }), cost = i.buy * (100 + x.vat) / 100;
         return el("li", {}, [el("span", { class: "k", text: `${i.name} · stok ${i.stock}` + (i.options.length ? ` · ${i.options.join(", ")}` : "") }),
           el("span", {}, [document.createTextNode(`Alış ${money2(i.buy)} TL, satış `), el("b", { text: `${TL.format(p)} TL` }), document.createTextNode(p > cost ? `, aradaki fark ${money2(Math.round((p - cost) * 100) / 100)} TL` : ", alışın altında kalıyor")])]);
       }));

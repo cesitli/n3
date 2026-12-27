@@ -38,6 +38,7 @@ async def client(monkeypatch):
     monkeypatch.setenv("N3_HMAC_KEY", "t" * 64)
     monkeypatch.setenv("N3_LLM_PROVIDER", "fake")
     monkeypatch.setenv("N3_PUBLIC_BASE_URL", "https://test")
+    monkeypatch.setenv("N3_SITEMAP_SECONDS", "0")
     monkeypatch.setenv("N3_DEV_ALLOW_UNVERIFIED_L2", "true")
     from app.config import get_settings
     get_settings.cache_clear()
@@ -896,6 +897,31 @@ async def test_sitemap_reads_the_guide_once(client, monkeypatch):
     monkeypatch.setattr(directory, "_PAGES", directory._PAGES.replace("place_pages", "place_pages_yok"))
     assert await once() == got[0]
     directory._GUIDE_PATHS = None
+
+
+async def test_sitemap_is_cheap_and_shared(client, monkeypatch):
+    """Harita sitenin geri kalanini bekletmez: adres basina butun turler yeniden cevrilmez, kurulan harita paylasilir."""
+    from app import directory
+    from app.api import routes
+    from app.config import get_settings
+    calls, real = [0], directory.part
+
+    def part(x):
+        calls[0] += 1
+        return real(x)
+    keys = [t.key for t in directory.page_types()]
+    many = {directory.path("Samsun", f"İlçe {i}", keys[i % len(keys)]) for i in range(1000)}
+
+    async def guide(conn, types):
+        return set(many)
+    monkeypatch.setattr(directory, "guide_paths", guide)
+    monkeypatch.setattr(directory, "part", part)
+    monkeypatch.setattr(get_settings(), "sitemap_seconds", 900)
+    monkeypatch.setattr(routes, "_SITEMAP", None)
+    one = (await client.get("/sitemap.xml")).text
+    assert "/samsun/ilce-1/" in one and calls[0] < 60_000
+    calls[0] = 0
+    assert (await client.get("/sitemap.xml")).text == one and calls[0] == 0
 
 
 async def test_sitemap_splits_into_index_when_large(client, monkeypatch):
