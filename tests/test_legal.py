@@ -209,3 +209,15 @@ async def test_info_lists_come_from_the_dictionaries(cl, monkeypatch):
     skills = json.loads((legal.SEED.parent / "agent_skills.json").read_text(encoding="utf-8"))["skills"]
     t = (await cl.get("/ajan")).text
     assert all(x["label"] in t for x in skills.values())
+
+
+def test_payment_provider_is_named_in_footer(monkeypatch):
+    """Uye isyeri sozlesmesi: acik olan odeme kurulusunun cumlesi ve baglantisi her sayfanin altinda yazar."""
+    from app import legal
+
+    s = legal.get_settings()
+    monkeypatch.setattr(s, "psp", "paytr")
+    f = legal.footer_html()
+    assert "PAYTR Ödeme ve Elektronik Para Kuruluşu A.Ş. tarafından sağlanmaktadır." in f and 'href="https://www.paytr.com"' in f
+    monkeypatch.setattr(s, "psp", "off")
+    assert "PAYTR" not in legal.footer_html()

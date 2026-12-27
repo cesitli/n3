@@ -103,8 +103,9 @@ async def _model(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, text: s
 
 
 def _list(names: list[str]) -> str:
-    leaf = list(dict.fromkeys(n.rsplit(" > ", 1)[-1] for n in names))
-    return ", ".join(leaf[:3]) + (f" ve {len(leaf) - 3} kategori daha" if len(leaf) > 3 else "")
+    """Uc ornek ad ve kalanin sayisi; sayi karttakiyle aynidir (ayni adla biten kategoriler ayri sayilir)."""
+    show = list(dict.fromkeys(n.rsplit(" > ", 1)[-1] for n in names))[:3]
+    return ", ".join(show) + (f" ve {len(names) - len(show)} kategori daha" if len(names) > len(show) else "")
 
 
 def _reply(p: dict, count: dict[str, int], lost: list[str]) -> str:

@@ -12,6 +12,7 @@ Uygun kayit yoksa None doner ve cumle bugunku gibi is olur: satan ya da sunan ki
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from collections import Counter
@@ -492,17 +493,22 @@ async def _pool(conn: AsyncConnection, want: Want) -> list[dict]:
     every = " & ".join(groups)
     but_one = " | ".join("(" + " & ".join(groups[:i] + groups[i + 1:]) + ")" for i in range(len(groups))) if len(groups) > 1 else None
     city = (want.place or {}).get("city")
-    sql = _SELECT + """ AND core.listing_words(name, attributes) @@ %s::tsquery
+    # Dizin satir guvenligi altinda kullanilamaz: adaylarin kimligini 119'daki islev bulur, kayit yine guvenlikle okunur
+    found = """SELECT n.id, n.owner_id, n.name, n.attributes, n.created_at FROM core.listing_find(%s::tsquery, %s, %s) WITH ORDINALITY AS f(id, nth)
+                 JOIN core.nodes n ON n.id = f.id ORDER BY f.nth"""
+    slow = _SELECT + """ AND core.listing_words(name, attributes) @@ %s::tsquery
         ORDER BY (coalesce(attributes #>> '{area,city}', attributes #>> '{place,city}') = %s) DESC NULLS LAST, created_at DESC LIMIT %s"""
-    try:
-        async with conn.transaction():
-            rows = await (await conn.execute(sql, (every, city, POOL))).fetchall()
-            if but_one and len(rows) < POOL:
-                have = {r["id"] for r in rows}
-                rows += [r for r in await (await conn.execute(sql, (but_one, city, NEAR_POOL + len(rows)))).fetchall() if r["id"] not in have]
-            return rows
-    except (errors.UndefinedFunction, errors.InsufficientPrivilege):   # 106 calistirilmadi: en yeni kayitlar
-        return await (await conn.execute(_SELECT + " ORDER BY created_at DESC LIMIT %s", (POOL,))).fetchall()
+    for sql in (found, slow):                                          # slow: 119 calistirilmadi
+        try:
+            async with conn.transaction():
+                rows = await (await conn.execute(sql, (every, city, POOL))).fetchall()
+                if but_one and len(rows) < POOL:
+                    have = {r["id"] for r in rows}
+                    rows += [r for r in await (await conn.execute(sql, (but_one, city, NEAR_POOL + len(rows)))).fetchall() if r["id"] not in have]
+                return rows
+        except (errors.UndefinedFunction, errors.InsufficientPrivilege):
+            continue
+    return await (await conn.execute(_SELECT + " ORDER BY created_at DESC LIMIT %s", (POOL,))).fetchall()      # 106 da yok: en yeni kayitlar
 
 
 def _place(text: str) -> dict | None:
@@ -545,12 +551,12 @@ async def look(conn: AsyncConnection, owner_id: UUID, text: str, drop: set[str] 
     if strict and not _asks_list(text, want):
         return None, False
     rows = await _pool(conn, want)
-    m = Matcher(said, [r for row in rows for r in records(row, owner_id)], drop)
+    m = await asyncio.to_thread(lambda: Matcher(said, [r for row in rows for r in records(row, owner_id)], drop))      # yuzlerce aday: istekleri bekletmesin
     local = any(actions.is_local(g[0]) for g in [actions.guess(text)] if g)
     empty = bool(want.side == "supply" and (want.cue or want.bounds) and not local)
     if not m.recs or not m.subject() or strict and not _clear(m):
         return None, empty and (not m.recs or bool(m.unknown))
-    fits, order = _sorted(m.fits(), m.want)
+    fits, order = await asyncio.to_thread(lambda: _sorted(m.fits(), m.want))
     seen: Counter[str] = Counter()
     good, near = [], []
     for f in sorted(fits, key=lambda f: f.rec.own):               # kendi kaydin en sonda

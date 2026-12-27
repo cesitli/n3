@@ -39,6 +39,7 @@ DROP = 0.5                             # urun sayisi bu oranin altina inerse uyg
 PHOTOS, SIDE = 3, 1200
 SPENT = 480.0                          # bir calismada bu kadar saniye; kalani sonraki calisma yazar
 AT_ONCE = 6
+STEP = 500                             # suresi bir islemde uzatilan ilan
 
 
 # ---------------------------------------------------------------------------
@@ -181,11 +182,12 @@ async def _sources(conn, owner: UUID, feed_id: UUID) -> list[dict]:
     return await cur.fetchall()
 
 
-async def _source_save(conn, feed_id: UUID, x: dict) -> None:
-    await conn.execute("""INSERT INTO core.supply_sources (feed_id, sku, listing_id, gtin, buy, cost, stock, read_at)
-                          VALUES (%(f)s, %(sku)s, %(id)s, %(gtin)s, %(buy)s, %(cost)s, %(stock)s, %(at)s)
-                          ON CONFLICT (feed_id, sku) DO UPDATE SET listing_id = EXCLUDED.listing_id, gtin = EXCLUDED.gtin, buy = EXCLUDED.buy, cost = EXCLUDED.cost,
-                                                                   stock = EXCLUDED.stock, read_at = EXCLUDED.read_at""", {"f": feed_id, **x})
+async def _source_save(conn, feed_id: UUID, *lines: dict) -> None:
+    async with conn.cursor() as cur:       # binlerce satir tek gidiste
+        await cur.executemany("""INSERT INTO core.supply_sources (feed_id, sku, listing_id, gtin, buy, cost, stock, read_at)
+                                 VALUES (%(f)s, %(sku)s, %(id)s, %(gtin)s, %(buy)s, %(cost)s, %(stock)s, %(at)s)
+                                 ON CONFLICT (feed_id, sku) DO UPDATE SET listing_id = EXCLUDED.listing_id, gtin = EXCLUDED.gtin, buy = EXCLUDED.buy, cost = EXCLUDED.cost,
+                                                                          stock = EXCLUDED.stock, read_at = EXCLUDED.read_at""", [{"f": feed_id, **x} for x in lines])
 
 
 async def _apply(owner: UUID, feed_id: UUID, deadline: float) -> tuple[bool, set[UUID]]:
@@ -274,12 +276,20 @@ async def _apply(owner: UUID, feed_id: UUID, deadline: float) -> tuple[bool, set
         if gone:
             await conn.execute("UPDATE core.nodes SET status = 'archived' WHERE id = ANY(%s) AND owner_id = %s", ([n["id"] for n in gone], owner))
         await conn.execute("UPDATE core.supply_sources SET stock = 0 WHERE feed_id = %s AND NOT sku = ANY(%s)", (feed_id, list(lines)))
-        for x in lines.values():
-            await _source_save(conn, feed_id, x)
-        await conn.execute("""UPDATE core.nodes SET attributes = jsonb_set(attributes, '{expires_at}', to_jsonb(%s::text)) WHERE owner_id = %s AND kind = 'listing' AND source = 'supply'
-                                 AND attributes #>> '{supply,feed}' = %s AND status = 'active' AND (attributes ->> 'expires_at')::timestamptz < now() + %s""",
-                           (until.isoformat(), owner, str(feed_id), RENEW))
+        if lines:
+            await _source_save(conn, feed_id, *lines.values())
+    if until > (late := datetime.now(timezone.utc) + RENEW):
+        n = STEP
+        while n == STEP:                   # parca parca: on binlerce ilan uzun sure kilitli kalmasin
+            async with owner_tx(owner) as conn:
+                n = (await conn.execute("""UPDATE core.nodes SET attributes = jsonb_set(attributes, '{expires_at}', to_jsonb(%s::text)) WHERE id IN (
+                                             SELECT id FROM core.nodes WHERE owner_id = %s AND kind = 'listing' AND source = 'supply' AND attributes #>> '{supply,feed}' = %s
+                                                AND status = 'active' AND (attributes ->> 'expires_at')::timestamptz < %s LIMIT %s)""",
+                                          (until.isoformat(), owner, str(feed_id), late, STEP))).rowcount
     gate, done = asyncio.Semaphore(AT_ONCE), True
+    # Resmi alinamayan urun sona kalir: buyuk katalogda her calisma ayni bozuk resimlerle vakit harcamasin
+    bare = set(f["stats"].get("bare") or [])
+    todo.sort(key=lambda x: x[0].sku in bare)
 
     async def one(it: Item, n: dict | None, line: dict, imgs: str, sig: str) -> str | None:
         # Ilanin yuzu (ad, resim, metin, tur) ilk tedarikcisinden kalir: satan degisince sayfa degismez
@@ -320,7 +330,8 @@ async def _apply(owner: UUID, feed_id: UUID, deadline: float) -> tuple[bool, set
         if time.monotonic() > deadline:
             done = False
             break
-        for why in await asyncio.gather(*(one(*x) for x in todo[i:i + 24])):
+        for x, why in zip(todo[i:i + 24], await asyncio.gather(*(one(*x) for x in todo[i:i + 24])), strict=True):
+            (bare.add if why == "photo" else bare.discard)(x[0].sku)
             if why == "again":
                 done = False
             elif why:
@@ -331,7 +342,7 @@ async def _apply(owner: UUID, feed_id: UUID, deadline: float) -> tuple[bool, set
         fresh = [c for c in dict.fromkeys(i.cat for i in items) if c not in chosen and c not in set(cfg.get("seen_cats") or [])] if cfg.get("seen_cats") is not None else []
         extra = {} if cfg.get("seen_cats") is not None else {"seen_cats": list(dict.fromkeys(i.cat for i in items))[:supply.MAX_CATS]}
         await conn.execute("UPDATE core.supply_feeds SET stats = stats || %s::jsonb, config = (config - %s::text[]) || %s::jsonb WHERE id = %s",
-                           (Jsonb({"held": dict(held), "jump": jump, "new_cats": fresh[:20], "twins": twins}), ["agreed"] if done else [], Jsonb(extra), feed_id))
+                           (Jsonb({"held": dict(held), "jump": jump, "new_cats": fresh[:20], "twins": twins, "bare": sorted(bare)[:5000]}), ["agreed"] if done else [], Jsonb(extra), feed_id))
         if poke:
             await conn.execute("UPDATE core.supply_feeds SET due_at = now() WHERE id = ANY(%s) AND state = 'live'", (list(poke),))
         await conn.execute("UPDATE core.intents SET ttl_expires_at = greatest(ttl_expires_at, now() + make_interval(days => %s)) WHERE id = %s AND owner_id = %s",

@@ -64,6 +64,9 @@ PAGES: dict[str, dict] = {
                          "description": "Kişisel verilerin hangi amaçla işlendiği, kimlere aktarıldığı, saklama süreleri ve haklarınız."},
 }
 PSP_NAMES = "PayTR ve iyzico"
+# Kurulusun uye isyeri sozlesmesinin sitede istedigi cumle ve baglanti (PayTR 10.3). Yalniz acik olan kurulus icin yazilir.
+PSP_SAYS = {"paytr": ("Bu internet sitesinde/uygulamadaki ödeme hizmetleri PAYTR Ödeme ve Elektronik Para Kuruluşu A.Ş. tarafından sağlanmaktadır.",
+                      "https://www.paytr.com", "paytr.com")}
 
 
 # ---------------------------------------------------------------------------
@@ -379,7 +382,9 @@ def footer_html() -> str:
     c = company()
     links = "".join(f'<a href="/{slug}">{html.escape(p["short"])}</a>' for slug, p in PAGES.items())
     year = datetime.now(TZ).year
+    say = PSP_SAYS.get(get_settings().psp)
+    psp = f'<p class="sf-note">{html.escape(say[0])} <a href="{say[1]}" target="_blank" rel="noopener">{say[2]}</a></p>' if say else ""
     return ('<footer class="site-foot" aria-label="Site bilgileri"><nav class="sf-links">' + links + "</nav>"
             f'<p class="sf-note">© {year} {_v(c["unvan"])} · {_v(c["adres"])} · {_v(c["eposta"])}</p>'
             f'<p class="sf-note">Ödemeler {PSP_NAMES} altyapısıyla alınır; kart bilgileriniz bize ulaşmaz. '
-            "Satın alınan hizmet kredisi anında hesabınıza tanımlanır; satın alınan ürünü satıcısı gönderir.</p></footer>")
+            "Satın alınan hizmet kredisi anında hesabınıza tanımlanır; satın alınan ürünü satıcısı gönderir.</p>" + psp + "</footer>")
