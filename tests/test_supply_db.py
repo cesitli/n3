@@ -5,6 +5,7 @@ import json
 import io
 from uuid import uuid4
 
+import psycopg
 import pytest
 from PIL import Image
 
@@ -50,10 +51,13 @@ class Tedarikci:
 
 
 @pytest.fixture
-def ted(monkeypatch) -> Tedarikci:
+def ted(monkeypatch):
     t = Tedarikci()
     monkeypatch.setattr(feed, "fetch", t.fetch)
-    return t
+    yield t
+    # Yayinda kalan urunler ayni veritabaninda sonra kosan aramalara karismasin ("siyah telefon" -> bu testin kiliflari)
+    with psycopg.connect(ADMIN, autocommit=True) as c:
+        c.execute("UPDATE core.nodes SET status = 'archived' WHERE source = 'supply' AND status = 'active'")
 
 
 async def _bekle(cl, iid) -> dict:
@@ -164,7 +168,7 @@ async def test_categories_get_their_type_while_reading(client, ted, monkeypatch)
         genel = v["types"][0]["id"]
         _q("UPDATE core.supply_feeds SET stats = stats - 'types', config = config || %s::jsonb WHERE intent_id = %s", json.dumps({"categories": {"Küpe": genel}}), iid)
         v = await _bekle(cl, iid)
-        assert next(c for c in v["categories"] if c["name"] == "Küpe") == {"name": "Küpe", "count": 1, "type": next(k for k, x in ad.items() if x.startswith("Takı")), "on": True}
+        assert next(c for c in v["categories"] if c["name"] == "Küpe") == {"name": "Küpe", "count": 1, "type": next(k for k, x in ad.items() if x.startswith("Takı")), "on": True, "percent": None}
         n = len(a.sorulan)
         await _bekle(cl, iid)
         assert len(a.sorulan) == n
@@ -405,6 +409,12 @@ async def test_seller_picks_categories_by_talking(client, ted):  # noqa: F811
     from app.supply import talk
     assert talk._list(["Erkek > Saat", "Kadın > Saat", "Kadın > Küpe", "Kadın > Kolye", "Mutfak > Tava"]) == "Saat, Küpe, Kolye ve 2 kategori daha"      # karttaki sayiyla ayni
     assert (await yaz("kârı %45 yap"))["pick"]["rule"] == {"percent": 45}
+    r = await yaz("Telefon kılıfı %40")                     # kategori adiyla soylenen oran yalniz onundur
+    assert r["pick"]["percents"] == {"Telefon > Kılıflar": 40} and not r["pick"]["rule"] and "Bunlarda kâr yüzde 40" in r["reply"]
+    r = await yaz("fayton %20")
+    assert not r["pick"]["rule"] and not r["pick"]["percents"] and "fayton" in r["reply"]
+    r = await yaz("hepsine %35 kâr koy")
+    assert r["pick"]["reset"] and not r["pick"]["on"] and r["pick"]["rule"] == {"percent": 35} and "Bütün ürünlerde" in r["reply"]
     assert "fayton" in (await yaz("fayton ekle"))["reply"]
     assert not any(c["on"] for c in (await _bekle(cl, iid))["categories"])
     akis = str((await cl.get(f"/v1/jobs/{iid}/timeline")).json())
@@ -430,3 +440,32 @@ async def test_seller_picks_categories_by_talking(client, ted):  # noqa: F811
     assert "pick" not in r
     await _new_guest(cl)                                                # baskasinin katalogu duyulmaz
     assert "pick" not in await yaz("telefon kılıflarını ekle")
+
+
+async def test_category_has_its_own_margin(client, ted):  # noqa: F811
+    """Kendi orani olan kategori o oranla, gerisi genel oranla satilir; oran degisince yalniz o urunler yenilenir."""
+    cl = client
+    for i in range(3):
+        ted.rows[f"K{i}"]["cat"] = "Telefon > Kılıflar"
+    _, iid = await _ac(cl, ted)
+    v = await _bekle(cl, iid)
+    await _seller(cl)
+    _q("UPDATE core.sellers SET live = coalesce(draft, live), draft = NULL, status = 'active' WHERE owner_id = (SELECT owner_id FROM core.intents WHERE id = %s) RETURNING 1", iid)
+    v = await _yayinla(cl, iid, v, percents={"Telefon > Kılıflar": 100, "Olmayan": 5})
+    fiyat = lambda: dict(_q("SELECT attributes #>> '{supply,sku}', (attributes #>> '{product,price,amount}')::numeric::int FROM core.nodes WHERE source = 'supply' AND status = 'active' AND attributes #>> '{supply,job}' = %s", iid))  # noqa: E731
+    assert fiyat() == {"K0": 200, "K1": 205, "K2": 205, "K3": 145, "K4": 150, "K5": 150}
+    assert {c["name"]: c["percent"] for c in v["categories"]} == {"Telefon > Kılıflar": 100, "Giyim > Tişört": None}
+    assert {s["sku"]: s["price"] for s in v["samples"]}["K0"] == 200
+    v = await _yayinla(cl, iid, v, percents={"Telefon > Kılıflar": 60})          # satici onayladi: fark buyuk olsa da bekletilmez
+    assert fiyat() == {"K0": 160, "K1": 165, "K2": 165, "K3": 145, "K4": 150, "K5": 150} and not v["jump"]
+
+
+async def test_closing_words_do_not_open_a_job(client):  # noqa: F811
+    from app.agent import navigate
+
+    await _new_guest(client)
+    for t in ("Pencereyi kapat", "pencereyi kapatır mısın", "bu pencereyi kapat lütfen"):
+        r = (await client.post("/v1/chat", json={"message": t})).json()
+        assert r["leave"] and r["intent_id"] is None, t
+    assert (await client.get("/v1/jobs")).json()["jobs"] == []
+    assert not any(navigate.leaves(t) for t in ("pencereyi kapatacak usta lazım", "pencere yaptırmak istiyorum", "balkonu kapatmak istiyorum", "işi kapat"))

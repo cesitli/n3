@@ -35,6 +35,7 @@ def _book() -> dict:
     for d in data["destinations"]:
         d["_words"] = sorted({_fold(w) for w in d.get("words") or []}, key=len, reverse=True)
     data["_filler"] = {_fold(w) for w in data.get("filler") or []}
+    data["_leave"] = {_fold(w) for w in data["leave"]}
     f = data["find"]
     f["_verbs"], f["_filler"] = {_fold(w) for w in f["verbs"]}, {_fold(w) for w in f["filler"]} | data["_filler"]
     keys = {d["key"]: d for d in data["destinations"]}
@@ -73,6 +74,13 @@ def page_of(text: str) -> str | None:
     said = _fold(text)
     rest = " ".join(w for w in said.split() if w not in _book()["_filler"])
     return _pages().get(said) or _pages().get(rest)
+
+
+def leaves(text: str) -> bool:
+    """Acik pencereyi kapatma sozu ("pencereyi kapat", "pencereyi kapatır mısın"): bir is istegi degildir."""
+    b = _book()
+    t = " ".join(w for w in _fold(text).split() if w not in b["_filler"])
+    return any(t == w or t.startswith(w) and len(t) - len(w) <= _SUFFIX for w in b["_leave"])
 
 
 def match(text: str) -> dict | None:

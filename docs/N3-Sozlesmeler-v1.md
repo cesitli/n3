@@ -245,7 +245,7 @@ Sipariş ve randevu satırlarındaki `unread` konuşması olan kayıtta sayıdı
 |---|---|
 | `GET /v1/jobs/{iş}/supply` | `state` (`empty`, `reading`, `setup`, `live`, `paused`), `busy`, `error`; kurulumda kategori, alan, örnek; yayında `live`, `held`, `jump`, `drop`, `orders`, `twins` (aynı olabilecekler), `joined` (tek ilanda birleşenler) |
 | `POST .../supply/links` | Bağlantıları şifreleyip saklar, okumayı başlatır |
-| `POST .../supply` | Kategori, fiyat kuralı, teslim; `publish: true` satıcının onayıdır (`consent` ister) |
+| `POST .../supply` | Kategori, fiyat kuralı, `percents` (kendi kâr oranı olan kategoriler), teslim; `publish: true` satıcının onayıdır (`consent` ister) |
 | `POST .../supply/same` | `yes`, `no` (stok kodları): önerilen ürün başka tedarikçidekiyle aynı mı; `no` birleşmiş ürünü ayırır |
 | `POST .../supply/{prices, drop, pause, resume, read}` | Bekleyen fiyatları ya da azalan dosyayı onayla, durdur, sürdür, şimdi oku |
 | `GET, POST /v1/orders/{sipariş}/supplier` | Satıcı: tedarikçiye girilecek hazır bilgi (adresin açılışı kayda geçer) · "ilettim" |
@@ -262,6 +262,7 @@ Bir işin sohbetinden başlayan başka işlem, sohbetten çıkmadan açılır pe
 4. Açık pencere adreste durur (`?islem={id}`): yenilemede geri gelir, tarayıcının geri tuşu pencereyi kapatır. İçeride başlayan üçüncü işlem aynı pencerede öne gelir, geri düğmesi öncekine döner. Arka plana dokunmak kapatmaz.
 5. İki sayfa `postMessage` ile konuşur; yalnız aynı kaynaktan ve yalnız açık pencereden gelen ileti işlenir. Ana ekran ve `/is/...` `frame-ancestors 'self'` ile döner, diğer sayfalar `'none'`; ödeme ve panel pencerede açılmaz, tam sayfaya geçilir.
 6. İş sayfasında "Buradan başlayan işlemler" (`children`) kendi durumlarıyla listelenir; kapanan işlemin sonucu orada kalır.
+7. "Pencereyi kapat" gibi bir söz iş açmaz ve kayda yazılmaz: `POST /v1/chat` `leave: true` döner, ekran pencereyi kapatır (tam sayfada ana ekrana döner). Sözler `db/seed/destinations.json` `leave` listesindedir.
 
 ## 4. İki yüzlü kart
 

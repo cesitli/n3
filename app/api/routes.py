@@ -1,6 +1,7 @@
 """HTTP uclari (Dilim 1)."""
 from __future__ import annotations
 
+import asyncio
 import html
 import json
 import re
@@ -58,7 +59,7 @@ from app.supply import talk as supply_talk
 from app.supply import worker as supply_worker
 from app import auth, profile
 from app import phone as otp
-from app.agent import booking, listing_face, listing_text, orders, outcomes, photos, plan, reviews, sellers
+from app.agent import booking, listing_face, listing_text, navigate, orders, outcomes, photos, plan, reviews, sellers
 from app.agent.flow import (FlowError, answer_card, document_draft, document_from_draft, outcome_card,
                             pick_providers, quotes_card)
 from app.agent.intents import chat_turn, renew_card
@@ -470,6 +471,9 @@ async def chat(body: ChatIn, me: Me) -> dict:
                 supply_worker.kick(busy["id"])
             return {"intent_id": str(iid), "card": None, "reply": None, "suggestions": [], "notice": None, "multi": None, "screen": None,
                     "resume": None, "closed": False, "ask_close": False, "spawned": [], "said": supply.hidden(body.message)}
+    if navigate.leaves(body.message):   # "pencereyi kapat": is acilmaz, ekran kapatir
+        return {"intent_id": None, "card": None, "reply": "Açık bir pencere yok.", "suggestions": [], "notice": None, "multi": None, "screen": None,
+                "resume": None, "closed": False, "ask_close": False, "spawned": [], "leave": True}
     if body.intent_id:                  # katalog isinin sohbeti: "telefon kılıflarını ekle" kartta isaretlenir
         async with owner_tx(me.owner_id) as conn:
             heard = await supply_talk.hear(conn, me.owner_id, body.intent_id, body.message)
@@ -4226,13 +4230,18 @@ SITEMAP_CHUNK = 40000   # Google: bir haritada en cok 50.000 adres
 _SITEMAP: tuple[float, list[str]] | None = None
 
 
+_SITEMAP_LOCK = asyncio.Lock()
+
+
 async def _sitemap_cached() -> list[str]:
+    """15 dakikada bir kurulur (N3_SITEMAP_SECONDS); ayni anda gelen istekler tek kurulumu bekler."""
     global _SITEMAP
-    if _SITEMAP and time.monotonic() - _SITEMAP[0] < 900:
-        return _SITEMAP[1]
-    urls = await _sitemap_urls()
-    _SITEMAP = (time.monotonic(), urls)
-    return urls
+    async with _SITEMAP_LOCK:
+        if _SITEMAP and time.monotonic() - _SITEMAP[0] < get_settings().sitemap_seconds:
+            return _SITEMAP[1]
+        urls = await _sitemap_urls()
+        _SITEMAP = (time.monotonic(), urls)
+        return urls
 
 
 def _urlset(urls: list[str]) -> Response:
@@ -4245,10 +4254,8 @@ def _urlset(urls: list[str]) -> Response:
 @router.get("/sitemap.xml", include_in_schema=False)
 async def sitemap() -> Response:
     """Site haritasi (13.13). 40.000 adresi asarsa harita dizini olur: /sitemap/1.xml, /sitemap/2.xml ...
-    Harita her istekte yeniden kurulur; parcalar ayni kurulumu 15 dk kullanir."""
-    global _SITEMAP
-    urls = await _sitemap_urls()
-    _SITEMAP = (time.monotonic(), urls)
+    Harita ve parcalari ayni kurulumu 15 dk kullanir."""
+    urls = await _sitemap_cached()
     if len(urls) <= SITEMAP_CHUNK:
         return _urlset(urls)
     n = (len(urls) + SITEMAP_CHUNK - 1) // SITEMAP_CHUNK

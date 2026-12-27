@@ -13,6 +13,7 @@ import hashlib
 import io
 import json
 import logging
+import os
 import time
 from collections import Counter
 from dataclasses import replace
@@ -90,7 +91,7 @@ def attributes(it: Item, cfg: dict, base: dict, photos: list[str], stock: int, k
     kind_of: turu once baska tedarikciyle belirlenmis ilan (yoksa bu katalogdaki secim)."""
     from app.agent import match
 
-    r0, name = supply.rule_of(cfg), supply.short_name(it.name)
+    r0, name = supply.rule_for(cfg, it.cat), supply.short_name(it.name)
     kind, tl = supply.listing_kind(), rule.price(it.buy, r0)
     q = actions.money_question(kind)
     answers = [{"id": q["id"], "label": q.get("short") or q["label"], "value": f"{tl:,} TL".replace(",", "."), "raw": tl, "shared": True}]
@@ -209,6 +210,7 @@ async def _apply(owner: UUID, feed_id: UUID, deadline: float) -> tuple[bool, set
         return True, set()
     cfg, until = f["config"], f["read_at"] + FRESH
     r0, room = supply.rule_of(cfg), get_settings().supply_max_items
+    own = cfg.get("percents") or {}
     held, jump, todo, keep, poke = Counter(), [], [], set(), set()
     ads = {r["id"]: r for r in rows}                                  # ilan
     mine = {r["sku"]: r["id"] for r in rows if r["feed_id"] == feed_id}
@@ -252,7 +254,7 @@ async def _apply(owner: UUID, feed_id: UUID, deadline: float) -> tuple[bool, set
                 if why != "category":
                     held[why] += 1
                 if why == "jump" and len(jump) < 20:
-                    jump.append({"name": it.name[:80], "was": n["price"], "now": rule.price(it.buy, r0)})
+                    jump.append({"name": it.name[:80], "was": n["price"], "now": rule.price(it.buy, supply.rule_for(cfg, it.cat))})
                 continue
             keep.add(it.sku)
             if better := [r for r in rivals.get(lid, []) if r["cost"] is not None and (r["cost"] < line["cost"] or not mine_ and r["cost"] == line["cost"])]:
@@ -261,7 +263,7 @@ async def _apply(owner: UUID, feed_id: UUID, deadline: float) -> tuple[bool, set
                     poke.add(best["feed_id"])
                 continue
             imgs = _sig(it.images)
-            sig = _sig(it.row(), cfg["rule"], cfg["categories"][it.cat], cfg["delivery"], cfg.get("ship_days"), cfg.get("exempt"), stock)
+            sig = _sig(it.row(), {**cfg["rule"], **({"percent": own[it.cat]} if it.cat in own else {})}, cfg["categories"][it.cat], cfg["delivery"], cfg.get("ship_days"), cfg.get("exempt"), stock)
             if not n or n["status"] != "active" or n["s"].get("sig") != sig or not n["photos"]:
                 todo.append((it, n, line, imgs, sig))
     await asyncio.to_thread(plan)          # on binlerce urun: istekleri bekletmesin
@@ -433,6 +435,7 @@ def kick(feed_id: UUID) -> None:
 
 async def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
+    os.nice(10)                            # islemci sikisinca once site cevap verir
     try:
         async with anon_tx() as conn:
             if not await supply.installed(conn):

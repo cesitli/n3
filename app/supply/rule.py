@@ -19,10 +19,12 @@ WAIT = {"loss": "Satış fiyatı alıştan yüksek çıkmıyor", "jump": "Fiyat�
         "limit": "Ürün sınırı doldu", "stock": "Stoğu az ya da bitti", "category": "Kategorisi seçilmedi", "name": "Adı ilana uygun değil",
         "twin": "Başka tedarikçindeki ürünle aynı olabilir, sana soruyor"}
 
+PERCENT_MAX = 500
+
 
 class Rule(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    percent: Annotated[int, Field(ge=0, le=500)] = 30
+    percent: Annotated[int, Field(ge=0, le=PERCENT_MAX)] = 30
     add_try: Annotated[int, Field(ge=0, le=100_000)] = 0
     round_to: Literal[1, 5, 10, 50] = 5
     vat: Literal[0, 1, 10, 20] = 0            # alis fiyati KDV haricse eklenecek oran

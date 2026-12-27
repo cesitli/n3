@@ -157,6 +157,18 @@ async def test_cok_kategoride_sohbetle_secilir(sayfa):
     await expect(kutu.get_by_role("button", name="Kaydedildi")).to_be_visible()
     c = _q("SELECT config FROM core.supply_feeds WHERE intent_id = %s", iid)[0][0]
     assert len(c["categories"]) == 40 and all("Oyuncak" in k for k in c["categories"]) and (c["rule"]["percent"], c["rule"]["add_try"]) == (55, 7)
+    await yaz("mutfak çeşidi 3 %40")                                                  # oran yalniz o kategorinin
+    await expect(satir.filter(has_text="Mutfak çeşidi 3 ").first.get_by_label("kendi kâr oranı")).to_have_value("40")
+    await expect(kutu).to_contain_text("41 kategoride")
+    await expect(kutu.get_by_label("Kâr yüzdesi")).to_have_value("55")
+    await _tasmiyor(p)
+    await sayfa.shot("kendi-orani")
+    await p.goto(p.url.split("/is/")[0] + f"/?islem={iid}", wait_until="networkidle")
+    ic = p.get_by_role("dialog").frame_locator("iframe")
+    await ic.locator("#add-input").fill("pencereyi kapat")
+    await ic.locator("#add-input").press("Enter")
+    await expect(p.get_by_role("dialog")).to_have_count(0)
+    assert _q("SELECT count(*) FROM core.intents WHERE parent_intent_id = %s", iid)[0][0] == 0
 
 
 async def test_ayni_urun_iki_tedarikcide_tek_ilan(sayfa):

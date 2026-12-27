@@ -44,9 +44,9 @@
     "soft": ["olsun", "istiyorum", "dahil"],
     "off": ["cikar", "ciksin", "cikaralim", "kaldir", "kaldiralim", "satma", "satmayalim", "satmayacagim", "istemiyorum", "olmasin", "haric", "birak", "sil"],
     "only": ["yalniz", "yalnizca", "sadece"],
-    "all": ["hepsi", "hepsini", "tumu", "tumunu", "butun", "her", "sey", "seyi"],
-    "price": ["kar", "kari", "karim", "karimi", "marj", "marji", "yuzde", "tl", "lira", "sabit", "ilave", "fiyat", "fiyata", "fiyatin", "fiyati", "ustune", "uzerine", "stok", "stogu", "stokta", "adet", "adetten", "ten", "den", "az", "altinda", "olan", "olani", "yap", "yapalim", "koy", "koyalim"],
-    "skip": ["kategori", "kategorisi", "kategorisini", "kategoriler", "kategorilerini", "kategorileri", "urun", "urunu", "urunler", "urunleri", "urunlerini", "de", "da", "bir", "bana", "lutfen", "olanlari", "tum"]
+    "all": ["hepsi", "hepsini", "hepsine", "hepsinde", "tumu", "tumunu", "tumune", "tumunde", "butun", "her", "sey", "seyi"],
+    "price": ["icin", "oran", "orani", "karla", "karli", "kar", "kari", "karim", "karimi", "marj", "marji", "yuzde", "tl", "lira", "sabit", "ilave", "fiyat", "fiyatlar", "fiyatlari", "fiyatlarin", "fiyatlara", "fiyata", "fiyatin", "fiyati", "ustune", "uzerine", "stok", "stogu", "stokta", "adet", "adetten", "ten", "den", "az", "altinda", "olan", "olani", "yap", "yapalim", "koy", "koyalim"],
+    "skip": ["kategori", "kategorisi", "kategorisini", "kategoriler", "kategorilerini", "kategorileri", "urun", "urunu", "urunler", "urunleri", "urunlerini", "urunlere", "urunlerde", "urunlerine", "urunlerinde", "kategoride", "kategorisinde", "kategorisine", "de", "da", "bir", "bana", "lutfen", "olanlari", "tum"]
   },
   "link": ["bayi", "dealer", "tedarik", "supplier", "dropship", "export", "urun", "product", "katalog", "catalog", "stok"],
   "say": [["xml", "urun"], ["xml", "bagla"], ["xml", "sat"], ["xml", "bayi"], ["xml", "ekle"], ["xml", "yukle"], ["*bayi", "urun", "sat"], ["*bayi", "urun", "ekle"], ["tedarikci", "urun", "sat"], ["tedarikci", "urun", "bagla"], ["bayi", "urun", "sat"], ["bayi", "katalog"], ["tedarikci", "katalog"], ["dropship"], ["stoksuz", "sat"]]

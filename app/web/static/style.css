@@ -690,6 +690,7 @@ body:has(.notice-wrap) .rz-bar { z-index: 40; }   /* çerez tercihi pencerenin d
 .supply .ord-row > select, .supply label.ord-row > select { flex: 0 1 200px; min-width: 0; }
 .supply .ord-fee { flex: none; }
 .supply .ord-fee input { width: 84px; }
+.supply .sup-own input { width: 64px; }
 .sup-cat .check { min-width: 0; flex: 1 1 0; }
 .sup-cat .check span { overflow-wrap: anywhere; }
 .pr-details.stacked .summary { display: flex; }
