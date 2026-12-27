@@ -280,10 +280,11 @@ async def test_greeting_refusal_and_resume_are_answered_by_the_model(client):  #
 def test_navigation_words_match_only_short_clear_requests():
     from app.agent import navigate
     for t, key in (("işlerim", "isler"), ("İşlerimi göster", "isler"), ("ilanlarıma bak", "ilanlar"),
+                   ("Ürünlerim", "urunler"), ("ürünlerimi göster", "urunler"), ("kataloğum", "urunler"),
                    ("Hesabım", "hesap"), ("rollerim neler", "roller"), ("şifrem", "hesap"),
                    ("faturalarım", "kredi"), ("Faturalarımı göster", "kredi"), ("kredim", "kredi")):
         assert (navigate.match(t) or {}).get("key") == key, t
-    for t in ("bal stoğum bitti", "Bekleyen randevularım", "Arabamı satmak istiyorum", "merhaba"):
+    for t in ("bal stoğum bitti", "ürünlerimi satmak istiyorum", "ürünler", "Bekleyen randevularım", "Arabamı satmak istiyorum", "merhaba"):
         assert navigate.match(t) is None, t
     assert {d["key"] for d in navigate.destinations()} >= {"isler", "ilanlar", "roller", "hesap"}
 

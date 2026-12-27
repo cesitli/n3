@@ -1,10 +1,13 @@
 """Uygulama ayarlari (ortam degiskenleri, N3_ onekiyle)."""
+import logging
 from functools import lru_cache
 from typing import Literal
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+# httpx her istegin tam adresini INFO ile yazar; adreste gizli anahtar olabilir (tedarikci baglantisi, SMS hesabi): kayda dusmesin
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="N3_", env_file=".env", extra="ignore")

@@ -1207,16 +1207,17 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
     if turn is not None and turn.out.kind in CHAT_ONLY and turn.out.oku:
         # Soru: istenen kaynaklar okunur, cevap okunandan yazilir. Is acilmaz; cevap sonuctur (Sozlesmeler 1.11)
         dest = navigate.by_key(turn.out.git)
-        scr = await navigate.screen(conn, owner_id, role_edge_id, verified, dest) if dest else None
+        scr = await navigate.screen(conn, owner_id, role_edge_id, verified, dest, text) if dest else None
         a = await answers.respond(conn, owner_id, role_edge_id, text, turn.out.oku, prior=prior, remembered=remembered,
                                   shown=": ".join(filter(None, (dest["label"], dest.get("about")))) if scr else None)
-        a.blocks += (scr or {}).get("blocks") or []
+        have = {b["id"] for b in a.blocks}          # okunan kaynak ayni blogu zaten getirmis olabilir
+        a.blocks += [b for b in (scr or {}).get("blocks") or [] if b["id"] not in have]
         return await _answered(conn, owner_id, text, a)
 
     if turn is not None and (dest := navigate.by_key(turn.out.git)) is not None:
         # Kullanici bir yerini gormek istiyor (model secti): bloklar sohbete konur; gosterecek bir sey yoksa
         # modelin yaniti sohbet olarak kalir
-        scr = await navigate.screen(conn, owner_id, role_edge_id, verified, dest)
+        scr = await navigate.screen(conn, owner_id, role_edge_id, verified, dest, text)
         if scr is not None:
             return await _shown(conn, owner_id, text, turn.out.reply, scr, dest)
         # Orada gosterilecek bir sey yok (or. modul kapali): "aciyorum" denmez, neden bos oldugu kayitlardan soylenir

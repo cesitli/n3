@@ -267,6 +267,26 @@ async def my_records(ctx: ToolContext, a: RecordsIn) -> Read:
         f"Seni bekleyen: {', '.join(mine[:3])}." if mine else ""))))
 
 
+class GoodsIn(_In):
+    ara: Annotated[str, Field(max_length=120)] | None = None
+    sirala: str | None = None
+
+
+@register("my_goods", Level.L0, GoodsIn, "kisinin satistaki kendi urunleri: fiyati, stogu, tedarikci katalogu, satista olmayanlarin nedeni")
+async def my_goods(ctx: ToolContext, a: GoodsIn) -> Read:
+    """Alis fiyati ve tedarikci baglantisi modele gitmez; giden bilgi urunun herkese acik sayfasindakidir."""
+    from app.agent import goods
+    from app.agent.navigate import plain_words
+
+    said, blocks = await goods.mine(ctx.conn, ctx.owner_id, tuple(plain_words(a.ara or "")), a.ara or "", a.sirala) or (f"Satışta “{a.ara}” geçen ürünün yok.", [])
+    said = said or "Şu an satışta ürünün yok."
+    first = next((b["items"][0] for b in blocks if b["id"] == "my_goods"), None)
+    if first and (top := {"pahali": "en pahalısı", "ucuz": "en ucuzu", "stok_az": "stoğu en az olanı"}.get(a.sirala or "")):      # siralama hepsine bakar, listede gorunenlere degil
+        said = f"Satıştaki bütün ürünlerinin {top}: {first['label']} ({first['price']}{', ' + first['sub'] if first.get('sub') else ''}). Liste bu sırayla gelir."
+    return Read({"ozet": said, "urunler": [{"ad": x["label"], "fiyat": x["price"], **({"bilgi": x["sub"]} if x.get("sub") else {})} for b in blocks if b["id"] == "my_goods" for x in b["items"]],
+                 "kataloglar": await goods.held(ctx.conn, ctx.owner_id)}, say=said, blocks=blocks)
+
+
 # ---------------------------------------------------------------------------
 # Kaynaklar: modelin gordugu ad -> arac
 # ---------------------------------------------------------------------------
@@ -293,7 +313,9 @@ SOURCES: dict[str, Source] = {
                     "bir seyin fiyati soruldugunda yayindaki gercek fiyatlar)"),
     "kayitlarim": Source("my_records", lambda: '{"kaynak": "kayitlarim"}: kullanicinin kendisi hakkinda bilinenler: rolleri, sayfalari, '
                          "isleri ve sirada ne oldugu, gelen teklifleri, randevulari, siparisleri, kredisi. Kendisini, durumunu ya da "
-                         "sirada ne yapacagini sordugunda da budur"),
+                         "sirada ne yapacagini sordugunda da budur. Sattigi urunler burada YOKTUR"),
+    "urunlerim": Source("my_goods", lambda: '{"kaynak": "urunlerim", "ara": "<urunun adinda ya da turunde gecen sozcuk | null>", "sirala": "<pahali | ucuz | stok_az | null>"}: '
+                        "kullanicinin kendi sattigi urunler (urunleri, mallari, magazasi, katalogu): kac tane, hangileri, fiyati, stogu, satista olmayanlarin nedeni. Urunden kendisinin diye soz ediyorsa (termosum, tisortlerim) ilan aramasi degil budur. En pahali, en ucuz, stogu en az soruluyorsa sirala mutlaka dolar"),
 }
 
 
@@ -355,7 +377,8 @@ async def respond(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
             w = {**w, "il": home["area_id"], "ilce": home.get("district")}
         if (r := await _read(ctx, w)) is not None:
             got.append(r)
-    blocks = [b for _, r in got for b in r.blocks]
+    goods = any(k == "urunlerim" for k, _ in got)       # urununu sorana butun isleri listelenmez
+    blocks = [b for _, r in got for b in r.blocks if not (goods and b["id"] == "my_jobs")]
     known = json.dumps([{"kaynak": k, **r.data} for k, r in got], ensure_ascii=False, default=str)
     user = json.dumps({"soru": text, "onceki_sohbet": prior or [], **({"acik_is": about} if about else {}),
                        **({"altinda_acilan": shown} if shown else {}),

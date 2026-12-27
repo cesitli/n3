@@ -45,6 +45,7 @@ AT_A_TIME, TOGETHER = 10, 4      # bir cagrida urun, ayni anda cagri
 SHORT, LONG = 150, 900           # karakter
 COPIED, ALIKE = 0.6, 0.6         # besli / uclu sozcuk dizilerinin ortak payi
 TRIES = 3
+DOWNS = 5                        # ust uste cevapsiz cagri
 STALE = "15 minutes"             # yarim kalan yazim bu sureden sonra yeniden alinir
 SAMPLES = 8
 NEW = 6                          # tedarikci metninde adda gecmeyen en az sozcuk
@@ -176,8 +177,8 @@ async def _write(owner: UUID, intent: UUID, part: list[tuple[UUID, dict]]) -> di
     async def ask(version: str, system: str, body: list[dict]) -> dict | None:
         async with owner_tx(owner) as conn:
             data, err = await call_json(conn, owner_id=owner, intent_id=intent, purpose="supply_text", prompt_version=version, system=system,
-                                        user=json.dumps({"urunler": body}, ensure_ascii=False), think=False, max_tokens=6000)
-        if err and not err.startswith("json"):       # bozuk cevap yeniden denenir; kesinti ise butun isi durdurur
+                                        user=json.dumps({"urunler": body}, ensure_ascii=False), think=False, max_tokens=6000, timeout_s=90)
+        if err and not err.startswith("json"):       # bozuk cevap yeniden denenir; kesintide parti sonraya kalir
             raise Down(err)
         return data
     got = ((await ask(prompts.SUPPLY_TEXT_VERSION, prompts.SUPPLY_TEXT_SYSTEM, [{"no": n, **s} for n, (_, s) in enumerate(part, 1)])) or {}).get("metinler")
@@ -257,10 +258,10 @@ async def write(owner: UUID, feed_id: UUID, deadline: float) -> int:
                                      ON CONFLICT (listing_id) DO UPDATE SET src = EXCLUDED.src, state = EXCLUDED.state, at = now(),
                                             body = CASE WHEN EXCLUDED.state = ANY(%s) THEN t.body END, ok_at = CASE WHEN EXCLUDED.state = ANY(%s) THEN t.ok_at END""",
                                   [(i, feed_id, m, s, list(USE), list(USE)) for i, m, s in same])
-    done, stop = 0, False
+    done, stop, downs = 0, False, 0
 
     async def one(part: list) -> None:
-        nonlocal done, stop
+        nonlocal done, stop, downs
         if stop or time.monotonic() > deadline:
             return
         async with owner_tx(owner) as conn:      # ayni urunu iki gorev yazmasin
@@ -276,11 +277,14 @@ async def write(owner: UUID, feed_id: UUID, deadline: float) -> int:
         try:
             got = await _write(owner, f["intent_id"], [(p[0], p[1]) for p in part])
         except (BudgetExceeded, Down) as e:
-            log.info("urun metinleri sonraya kaldi: %s", e)
-            stop, got = True, {}
+            downs += 1                           # tek bir gec cevap isi durdurmaz; ust uste olursa saglayici kapalidir
+            stop, got, free = isinstance(e, BudgetExceeded) or downs >= DOWNS, {}, True
+            log.warning("urun metinleri %s: %s", "sonraya kaldi" if stop else "partisi atlandi", e)
         except Exception:                        # bir parti yuzunden gorev durmasin
             log.exception("urun metni yazilamadi")
-            got = {}
+            got, free = {}, False
+        else:
+            downs, free = 0, False
         out = []
         for lid, (state, text) in got.items():
             if text and shelf.near(text):
@@ -289,7 +293,7 @@ async def write(owner: UUID, feed_id: UUID, deadline: float) -> int:
                 shelf.add(text)
             out.append((state, text, later and state in USE, lid))
         async with owner_tx(owner) as conn, conn.cursor() as cur:
-            if stop:                             # sinir doldu: hakki yenmesin, sonra yeniden alinir
+            if free:                             # cevap gelmedi: hakki yenmesin, sonra yeniden alinir
                 await cur.execute("DELETE FROM core.supply_texts WHERE listing_id = ANY(%s) AND state = 'making'", ([p[0] for p in part],))
             if out:
                 await cur.executemany("UPDATE core.supply_texts SET state = %s, body = %s, at = now(), ok_at = CASE WHEN %s THEN now() END WHERE listing_id = %s AND state = 'making'", out)
@@ -325,7 +329,10 @@ async def run(seconds: float) -> int:
     for x in feeds:
         if time.monotonic() > deadline:
             break
-        n += await write(x["owner_id"], x["id"], deadline)
+        try:
+            n += await write(x["owner_id"], x["id"], deadline)
+        except Exception:                        # bir katalogun hatasi otekileri bekletmez
+            log.exception("urun metinleri islenemedi %s", x["id"])
     return n
 
 

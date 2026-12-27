@@ -4519,6 +4519,12 @@
       if (m) new IntersectionObserver((r) => { bar.hidden = r[r.length - 1].isIntersecting; }).observe(m);
     });
   }
+  /* Kişinin kendi ürünleri ("ürünlerim"): resim, ad, fiyat, stok; dokununca kendi kaydı açılır */
+  const ownGoods = (b) => el("section", { class: "fd card group", "aria-label": b.title }, [el("h3", { text: b.title }),
+    el("ul", { class: "fd-list" }, b.items.map((l) => el("li", {}, [el("a", { class: "fd-item", href: l.href }, [
+      l.photo ? el("img", { class: "rv-pic", src: picUrl(l.photo), alt: "", loading: "lazy" }) : el("span", { class: "rv-pic none", "aria-hidden": "true", text: [...l.label][0] || "·" }),
+      el("span", { class: "fd-text" }, [el("span", { class: "fd-top" }, [el("b", { text: l.label }), l.price ? el("b", { class: "fd-price", text: l.price }) : null].filter(Boolean)),
+        l.sub ? el("span", { class: "muted small", text: l.sub }) : null].filter(Boolean))])])))]);
   const BLOCKS = {
     header: (b) => (b.sign ? signHead(b) : el("div", {}, [
       b.cover ? el("img", { class: "biz-cover", src: b.cover_src || picUrl(b.cover), alt: b.cover_alt || "" }) : null,
@@ -4588,7 +4594,7 @@
       b.address ? el("a", { class: "btn", target: "_blank", rel: "noopener noreferrer", text: "Yol tarifi", href: "https://www.google.com/maps/search/?api=1&query="
         + encodeURIComponent([b.address, ...["district", "city"].map((k) => ((c.x.business || {}).place || {})[k])].filter(Boolean).join(", ")) }) : null,
       b.address ? el("span", { class: "small", text: b.address }) : null].filter(Boolean)),
-    links: (b) => el("div", { class: "card group" }, [b.title ? el("h3", { text: b.title }) : null,
+    links: (b) => b.items.some((l) => l.price) ? ownGoods(b) : el("div", { class: "card group" }, [b.title ? el("h3", { text: b.title }) : null,
       ...b.items.map((l) => el("a", { class: "plink", href: l.href }, [el("span", { text: l.label }), l.sub ? el("span", { class: "muted small", text: l.sub }) : null].filter(Boolean)))].filter(Boolean)),
     guide: (b) => el("div", { class: "card group", "data-guide": b.trade }, [b.title ? el("h3", { text: b.title }) : null,
       ...b.items.map((x) => el("button", { type: "button", class: "plink tap", onclick: (ev) => openPlace(x.place, "customer", ev.currentTarget, b.trade) },
@@ -10319,7 +10325,7 @@
     // Düğme bir kez çalışır; hata düğmenin kartında yazar
     const run = async (b, path, body, then) => {
       b.disabled = true;
-      try { const r = await api("POST", base + path, body || {}); (then || again)(r); }
+      try { const r = await api("POST", base + path, body || {}); if (r.moved) return go("/is/" + r.moved); (then || again)(r); }
       catch (e) { b.disabled = false; const c = b.closest(".card"); c.querySelectorAll(":scope > .bubble.err").forEach((x) => x.remove()); c.append(say(e.message, "err")); }
     };
     const btn = (text, cls, on) => { const b = el("button", { type: "button", class: "btn" + (cls ? " " + cls : ""), text, onclick: () => on(b) }); return b; };

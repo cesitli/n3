@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.supply.feed import Item
 
 JUMP = 0.30            # son yayindaki fiyata gore bu orandan fazla degisen satici onayi bekler
-WAIT = {"loss": "Satış fiyatı alıştan yüksek çıkmıyor", "thin": "Kargo ve komisyon düşünce zarar ediyor", "jump": "Fiyatı bir anda çok değişti",
+WAIT = {"loss": "Satış fiyatı alıştan yüksek çıkmıyor", "thin": "Kargo ve komisyon düşünce zarar ediyor", "failed": "İşlenirken hata oldu, yeniden denenecek", "jump": "Fiyatı bir anda çok değişti",
         "options": "Seçenekleri okunamadı ya da alış fiyatları farklı", "banned": "İlanı verilemeyen ürün", "photo": "Resmi yok ya da açılmadı",
         "limit": "Ürün sınırı doldu", "stock": "Stoğu az ya da bitti", "category": "Kategorisi seçilmedi", "name": "Adı ilana uygun değil",
         "twin": "Başka tedarikçindeki ürünle aynı olabilir, sana soruyor"}

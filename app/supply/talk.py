@@ -14,7 +14,7 @@ from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
 from app import supply
-from app.agent import chitchat, prompts
+from app.agent import chitchat, navigate, prompts
 from app.agent.flow import FlowError
 from app.llm.client import call_json
 from app.llm.redact import has_sensitive, redact
@@ -168,6 +168,8 @@ async def hear(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, message: 
     count = (await supply._facts(conn, f))[1]
     names = [c for c, _ in count.most_common(supply.MAX_CATS)]
     got = local(text, names)
+    if got is None and (a := navigate.asked_jobs(text)) and a.dest["source"] == "goods":      # "termos ürünlerim": secim degil, listesini soruyor
+        return None
     if got is None or got[1]:                 # sozlukte ya da kategori adlarinda olmayan soz
         # Ozel nitelikli olabilecek soz modele buradan gitmez; ilgisizse sohbetin riza yolu isler (8.2)
         said, p = (False, None) if has_sensitive(text) else await _model(conn, owner_id, intent_id, text, names)
