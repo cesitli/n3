@@ -5,6 +5,7 @@ import json
 import io
 from uuid import uuid4
 
+import psycopg
 import pytest
 from PIL import Image
 
@@ -50,10 +51,13 @@ class Tedarikci:
 
 
 @pytest.fixture
-def ted(monkeypatch) -> Tedarikci:
+def ted(monkeypatch):
     t = Tedarikci()
     monkeypatch.setattr(feed, "fetch", t.fetch)
-    return t
+    yield t
+    # Yayinda kalan urunler ayni veritabaninda sonra kosan aramalara karismasin ("siyah telefon" -> bu testin kiliflari)
+    with psycopg.connect(ADMIN, autocommit=True) as c:
+        c.execute("UPDATE core.nodes SET status = 'archived' WHERE source = 'supply' AND status = 'active'")
 
 
 async def _bekle(cl, iid) -> dict:
