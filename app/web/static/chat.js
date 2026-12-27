@@ -2547,6 +2547,16 @@
 
   /* ---------- İş ekranı ---------- */
   let pending = null; // ana ekrandan gelen ilk tur (yanıt + kart)
+  /* Kendi ekranı olan işte (sayfa kurulumu, belge, plan, katalog) formda kaydedilmemiş seçim varken sohbete yazılırsa
+     ekran baştan çizilmez: yanıt sohbete eklenir, form olduğu gibi kalır. Değer: dokunulan işin kimliği. */
+  let nowTouched = null, shownJob = null;
+  for (const ev of ["input", "change", "click"]) $("now").addEventListener(ev, () => { nowTouched = current; }, true);
+  const ownScreen = (d) => !!d && (d.catalog || d.route === "offer_booking" || d.phase === "doc_draft" || (d.planning && d.phase === "gathering"));
+  async function answerInJob(r, wait) {
+    if (r.card || nowTouched !== current || !ownScreen(shownJob)) return refresh(r.card ? r : { reply: r.reply, notice: r.notice });
+    const out = [r.notice, r.reply].filter(Boolean).map((t) => el("div", { class: "msg ai", text: t }));
+    if (out.length) wait.replaceWith(...out); else wait.remove();
+  }
 
   async function openJob(id) {
     show("job");
@@ -2582,6 +2592,7 @@
       return;
     }
     if (id !== current) return;
+    shownJob = d;
     setTitle(d.title);
     setAccent(d.role);
     followJobRole(d);
@@ -2602,18 +2613,18 @@
       return;
     }
     // Belge formu (065): modelin canlı ekranı ("hazırladım, onaylıyor musun?") formla yarışmasın
-    if (d.catalog) {   // tedarikçi kataloğu (116): kartı yoktur, kendi ekranı açılır; ürünler okununca sohbet de açılır (supplyOwner)
-      $("add-form").hidden = true;
+    // Açık her işte vekile yazılır: sayfa kurulumu, belge, plan ve katalog dahil
+    $("add-form").hidden = false;
+    $("add-input").placeholder = d.phase === "collect" && !isPhone() ? "Vekiline yaz: bir şey ekle ya da düzelt…" : "Vekiline yaz…";
+    nowTouched = null;
+    if (d.catalog) {   // tedarikçi kataloğu (116): kartı yoktur, kendi ekranı açılır (supplyOwner)
       afterAct = () => supplyOwner(d);
       return supplyOwner(d);
     }
     if (d.route !== "offer_booking" && d.phase !== "doc_draft") liveScreen(d);
-    $("add-form").hidden = false;
-    $("add-input").placeholder = d.phase === "collect" && !isPhone() ? "Vekiline yaz: bir şey ekle ya da düzelt…" : "Vekiline yaz…";
     const now = $("now");
     now.replaceChildren();
     if (d.route === "offer_booking") {
-      $("add-form").hidden = true;
       now.append(working("Sayfanı hazırlıyorum…"));
       const keep = [...now.childNodes].slice(0, -1);
       await bookingOwner(d);
@@ -2638,11 +2649,9 @@
       now.append(roomsCard(d));
       startPoll(d);
     } else if (d.phase === "doc_draft") {
-      $("add-form").hidden = true;
       try { now.append(docDraft(await api("GET", `/v1/jobs/${encodeURIComponent(id)}/document-draft`))); }
       catch (e) { now.append(say(e.message, "err")); }
     } else if (d.planning && d.phase === "gathering") {
-      $("add-form").hidden = true;
       now.append(await planGather(d));
     } else if (d.phase === "awaiting_quotes") {
       now.append(traceLine(d.quotes ? (d.quotes > 1 ? `${d.quotes} teklif geldi; birini öneriyorum` : "Bir teklif geldi") : "Teklifleri bekliyorum; gelince burada öneririm", true));
@@ -6419,6 +6428,7 @@
         const me = wait.previousElementSibling;
         wait.replaceWith(say(r.reply));
         await supplyPick(r.pick);
+        nowTouched = current;
         pinned = false;      // sonuç kartın başında: sona kaymaz, yazdığı söz ve yanıtın yanına gelir
         me.style.scrollMarginTop = $("jobbar").offsetHeight + 72 + "px";
         me.scrollIntoView({ block: "start" });
@@ -6456,15 +6466,16 @@
       if (other) {
         if (other.edit) try { sessionStorage.setItem(KEY_EDIT, other.intent_id); } catch (_) { /* form elle açılır */ }
         loadRail();
-        await refresh({ reply: r.reply, notice: r.notice });
+        await answerInJob({ reply: r.reply, notice: r.notice }, wait);
+        refreshKids();
         Flow.open(other.intent_id);
         return;
       }
       // Kart değişmese de (konu dışı söz) yanıt sohbete düşer, bekleyen kart yerinde kalır
       const edit = !!(r.resume && r.resume.edit), id = current;
-      await refresh(r.card ? r : { reply: r.reply, notice: r.notice });
+      await answerInJob(r, wait);
       if (id === current && !r.card) {   // sorunun cevabı: okunan kayıtlar ve hazır sorular sohbette, bekleyen kart yerinde
-        const more = [...(r.screen ? renderBlocks(r.screen.blocks, { x: {}, tid: id }) : []),
+        const more = [...(r.multi && (r.multi.pending || []).length ? [multiView(r.multi)] : []), ...(r.screen ? renderBlocks(r.screen.blocks, { x: {}, tid: id }) : []),
           (r.suggestions || []).length ? el("div", { class: "chips" }, r.suggestions.slice(0, 4).map((t) =>
             el("button", { type: "button", class: "chip", text: t, onclick: () => { $("add-input").value = t; addInfo(); } }))) : null].filter(Boolean);
         const last = [...$("thread").querySelectorAll(".msg.ai")].pop();
