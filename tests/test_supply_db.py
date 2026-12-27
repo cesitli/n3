@@ -460,6 +460,40 @@ async def test_category_has_its_own_margin(client, ted):  # noqa: F811
     assert fiyat() == {"K0": 160, "K1": 165, "K2": 165, "K3": 145, "K4": 150, "K5": 150} and not v["jump"]
 
 
+async def test_buyer_sees_goods_on_sale_first(client, ted, monkeypatch):  # noqa: F811
+    """"Telefon kılıfı almak istiyorum" yazan once hemen alabilecegi urunleri gorur. Telefon arayana kilif cikmaz; satista
+    uyan yoksa, satan yaziyorsa ya da kisi isi baslatirsa cumle eskisi gibi is olur."""
+    from app import catalog, ratelimit
+    from app.db.pool import anon_tx
+    monkeypatch.setattr(catalog, "_current", catalog.current())
+    async with anon_tx() as conn:
+        await catalog.refresh(conn)
+    cl = client
+    ted.rows["K0"] |= {"name": "iPhone 13 Uyumlu Silikon Kılıf", "cat": "Kılıf"}
+    ted.rows["K1"] |= {"name": "Samsung A54 Telefon Kılıfı Siyah", "cat": "Kılıf"}
+    _, iid = await _ac(cl, ted)
+    v = await _bekle(cl, iid)
+    tur = next(t["id"] for t in v["types"] if t["label"].startswith("Telefon aks"))
+    await _seller(cl)
+    _q("UPDATE core.sellers SET live = coalesce(draft, live), draft = NULL, status = 'active' WHERE owner_id = (SELECT owner_id FROM core.intents WHERE id = %s) RETURNING 1", iid)
+    await _yayinla(cl, iid, v, categories={c["name"]: tur if c["name"] == "Kılıf" else c["type"] for c in v["categories"]})
+
+    async def yaz(t, **kw):
+        ratelimit.reset()
+        await _new_guest(cl)
+        r = (await cl.post("/v1/chat", json={"message": t, **kw})).json()
+        b = next((b for b in (r["screen"] or {}).get("blocks", []) if b["type"] == "results"), None)
+        assert (b is None) == bool(r["intent_id"]), t
+        return b and {x["title"].split()[0] for x in b["items"]}
+    assert await yaz("telefon kılıfı almak istiyorum") == {"iPhone", "Samsung"}
+    assert await yaz("iphone 13 kılıfı almak istiyorum") == {"iPhone"}
+    for t in ("telefon almak istiyorum", "siyah telefon almak istiyorum", "iphone 13 almak istiyorum", "telefon kılıfı satmak istiyorum"):
+        assert await yaz(t) is None, t
+    assert await yaz("telefon kılıfı almak istiyorum", start=True) is None
+    _q("UPDATE core.nodes SET attributes = attributes - 'order' WHERE source = 'supply' AND attributes #>> '{supply,job}' = %s RETURNING 1", iid)
+    assert await yaz("telefon kılıfı almak istiyorum") is None              # hemen alinamayan ilan bugunku yoldan
+
+
 async def test_closing_words_do_not_open_a_job(client):  # noqa: F811
     from app.agent import navigate
 

@@ -83,6 +83,17 @@ def _type_words(key: str | None) -> list[str]:
     return sorted(out)
 
 
+def _type_heads(key: str) -> tuple[set[str], set[str]]:
+    """Turu adlandiran sozcukler, tamlamada sonuncusu: "Cep telefonu" telefondur, "Telefon aksesuarı" aksesuardir.
+    (tek basina adlandiran, birden cok seyi toplayan adin parcasi: "Çanta ve cüzdan")."""
+    one, part = set(), set()
+    t = catalog.get(key)
+    for w in (t.label, t.search_label, *t.item_words) if t else ():
+        xs = [p[-1] for x in re.split(r" ve |[,/]", w or "") if (p := tokens(x))]
+        (one if len(xs) == 1 else part).update(xs)
+    return one, part - one
+
+
 def _rents(text: str) -> bool:
     """Metin gun araligiyla kullanilan bir islemi mi soyluyor ("Kiralık daire"): islemin yer ayirtma adimindan (sozluk)."""
     g = actions.guess(text)
@@ -202,6 +213,33 @@ class Matcher:
         # (o sonuncusu cikarilirsa oncekine donulmez: renk artik aranmiyor)
         self.want = replace(want, words=tuple(w for w in words if w.neg or not self.labels[w.key] or w.part == last[self.labels[w.key]])).without(drop)
         self.unknown = [w for w in self.unknown if w.key not in drop]
+        # Aranan seyin kendisi (adin sonuncusu) ve onu adlandiran turler: "telefon" arayana "Telefon kılıfı" gosterilmez
+        self.topic = next((w for w in reversed(self.want.words) if not w.neg and self._names(w) and not all(a.isdigit() for a in w.alts)), None)
+        named = {k: _type_heads(k) for k in catalog.current().types} if self.topic else {}
+        hits = [{k for k, h in named.items() if any(_in(sorted(h[i]), a) for a in self.topic.alts)} for i in (0, 1)]
+        self.exact = bool(hits[0])
+        self.topic_types = hits[0] or hits[1]
+        self.qualified = any(w is not self.topic and not w.neg and not self.labels[w.key] and not all(a.isdigit() for a in w.alts) for w in self.want.words)
+        # "Çanta ve cüzdan": cuzdan arayana, adinda cuzdan yazan kayit varken canta gosterilmez
+        self.told = any(self._tells(r) for r in self.recs if self.topic_types & set(catalog.path(r.type)))
+
+    def _tells(self, r: Record) -> bool:
+        return self.topic is not None and any(_in(x, a) for x in (r.head, r.body, *(v for _, v in r.vals)) for a in self.topic.alts)
+
+    def _other(self, r: Record) -> bool:
+        """Kayit aranan sey degil mi: turu baska ve onu yalniz niteleyici olarak aniyor ("Telefon kılıfı")."""
+        if not self.topic_types or not catalog.get(r.type):
+            return False
+        if self.topic_types & set(catalog.path(r.type)):
+            return not self.exact and self.told and not self._tells(r)
+        if any(r.type in catalog.path(k) for k in self.topic_types):                 # ust tur: kayit kendisi soylemeli
+            return not self._tells(r)
+        if self.exact and not self.qualified:                                       # "araba" oyuncak araba degildir, "oyuncak araba" odur
+            return True
+        name = list(r.head)
+        while len(name) > 1 and (name[-1].isdigit() or name[-1] in self.opts):      # sondaki renk, beden
+            name.pop()
+        return not any(t != a and same(a, t) or t == a and i == len(name) - 1 for a in self.topic.alts for i, t in enumerate(name))
 
     @staticmethod
     def _is_type(w: Word) -> bool:
@@ -260,6 +298,9 @@ class Matcher:
                 f.why.append(f"{shown[k][0]}: {shown[k][1]}")
             else:
                 f.why.append(f"{_label_name(r.type, w.label)} yazmıyor")
+            return
+        if w is self.topic and self._other(r):
+            f.out = True
             return
         hit = next((k for k, v in r.vals if any(_in(v, a) for a in w.alts) and (not w.label or _about(w.label, k) or label != k)), None)
         if w.neg:
@@ -537,6 +578,14 @@ def _asks_list(text: str, want: Want) -> bool:
     return bool(want.bounds or want.cue or want.place or len(want.words) > 1)
 
 
+def _asks_goods(text: str, want: Want) -> bool:
+    """Bir sey satin almak istiyor ama olcut soylemedi: "telefon kılıfı almak istiyorum". Bekleyen satis varsa once o
+    gosterilir (look); yoksa cumle bugunku gibi is olur."""
+    g = actions.guess(text)
+    a = actions.get(g[0]) if g else None
+    return a is not None and a.side == "demand" and a.flow == "quote" and not a.local and want.side == "supply" and not want.sale
+
+
 async def search(conn: AsyncConnection, owner_id: UUID, text: str, drop: set[str] | None = None, *, strict: bool = True) -> dict | None:
     """Sohbete konacak liste blogu (screens.blocks.Results) ya da None. strict: cumlenin liste istegi oldugundan emin
     olunmadikca None (karar bugunku gibi modelindir); kisinin elindeki listeyi daraltmasinda gerekmez."""
@@ -548,13 +597,16 @@ async def look(conn: AsyncConnection, owner_id: UUID, text: str, drop: set[str] 
     drop = drop or set()
     said = parse(text, _place(text))
     want = said.without(drop)
-    if strict and not _asks_list(text, want):
+    listed, goods = not strict or _asks_list(text, want), strict and _asks_goods(text, want)
+    if not listed and not goods:
         return None, False
     rows = await _pool(conn, want)
     m = await asyncio.to_thread(lambda: Matcher(said, [r for row in rows for r in records(row, owner_id)], drop))      # yuzlerce aday: istekleri bekletmesin
     local = any(actions.is_local(g[0]) for g in [actions.guess(text)] if g)
-    empty = bool(want.side == "supply" and (want.cue or want.bounds) and not local)
-    if not m.recs or not m.subject() or strict and not _clear(m):
+    empty = bool(listed and want.side == "supply" and (want.cue or want.bounds) and not local)
+    known = bool(m.recs and m.subject())
+    goods = goods and known and not (listed and _clear(m))                  # olcutu olan cumle zaten liste ister
+    if not known or strict and not _clear(m, goods):
         return None, empty and (not m.recs or bool(m.unknown))
     fits, order = await asyncio.to_thread(lambda: _sorted(m.fits(), m.want))
     seen: Counter[str] = Counter()
@@ -563,6 +615,8 @@ async def look(conn: AsyncConnection, owner_id: UUID, text: str, drop: set[str] 
         seen[f.rec.id] += 1
         if seen[f.rec.id] <= PER_PAGE:
             (near if f.why else good).append(f)
+    if goods:
+        near = []
     if not good and not near:
         return None, empty
     if strict and not good and local:
@@ -570,6 +624,8 @@ async def look(conn: AsyncConnection, owner_id: UUID, text: str, drop: set[str] 
     chips = _chips(m)
     found, close = [_item(f) for f in good[:MAX_ITEMS]], [_item(f) for f in near[:MAX_NEAR]]
     await _buyable(conn, m, {str(r["id"]): r for r in rows}, [*found, *close])
+    if goods and not any(x.get("buy") for x in found):            # hemen alinabilecek bir sey yok: is acilir
+        return None, False
     whole = not drop and want.parts == 1 and not re.search(r"[,.;:\n]", text)
     return ({"type": "results", "id": "find", "q": text[:600], "drop": sorted(drop), "chips": chips,
             "items": found, "near": close, "total": len(good), **({"more": True} if len(rows) >= POOL else {}), "order": order,
@@ -599,14 +655,14 @@ async def _buyable(conn: AsyncConnection, m: Matcher, rows: dict[str, dict], ite
             x["picks"] = picks
 
 
-def _clear(m: Matcher) -> bool:
+def _clear(m: Matcher, goods: bool = False) -> bool:
     """Cumlenin tamami anlasildi mi ve seyin adindan baska bir olcut var mi. Taninmayan sozcuk ancak aranan seyi
     niteliyorsa (ondan once) kabul edilir: "temiz mavi bmw" evet, "mavi bmw farı" hayir (aranan far)."""
     named = [i for i, w in enumerate(m.want.words) if not w.neg and m._names(w)]
     at = int(m.want.words[named[-1]].key[1:])
     if len(m.unknown) > 1 or any(int(w.key[1:]) > at for w in m.unknown):
         return False
-    return bool(m.want.bounds or m.want.cue or m.want.side == "demand" or m.want.sort or m.want.place or any(not m._names(w) or w.neg for w in m.want.words))
+    return goods or bool(m.want.bounds or m.want.cue or m.want.side == "demand" or m.want.sort or m.want.place or any(not m._names(w) or w.neg for w in m.want.words))
 
 
 async def narrow(conn: AsyncConnection, owner_id: UUID, before: str, text: str, drop: set[str] | None = None) -> dict | None:

@@ -91,6 +91,18 @@ async def test_katalog_baglanir_satilir_iletilir(sayfa, site):
     await al.frame_locator("iframe").get_by_role("button", name="Ödendi").click(timeout=15000)
     await expect(al).to_contain_text("Satın alındı", timeout=15000)
 
+    # Yalniz ne almak istedigini yazan alici once satistaki urunu gorur; aradigi yoksa ayni yerden is baslatir
+    await a.goto(site, wait_until="networkidle")
+    await a.locator("#ask-input").fill("saklama kabı almak istiyorum")
+    await a.locator("#ask-input").press("Enter")
+    liste = a.locator(".fd")
+    await expect(liste.locator("li").first).to_contain_text("Cam saklama kabı", timeout=15000)
+    await expect(liste.locator(".buy, .fd-buy").first).to_be_visible(timeout=15000)
+    await _tasmiyor(a)
+    await sayfa.shot("almak-istiyorum")
+    await liste.get_by_role("button", name="Bu aramayla iş başlat").click()
+    await expect(a.get_by_role("dialog").frame_locator("iframe").locator("#now .card").first).to_be_visible(timeout=15000)
+
     # Satici: siparis katalogun altinda; tedarikcinin paneline girilecek bilgi hazir
     sayfa.page = sahip
     p = await sayfa.open(f"/is/{iid}")
