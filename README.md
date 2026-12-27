@@ -116,6 +116,7 @@ bütün sınıflamaları, aşağıda) ve ürün sınıfı (`product_class`; GS1 
 - `db/migrations/116_supply_catalog.sql`: tedarikçi kataloğu (Anayasa 13.19; `app/supply`). `core.supply_feeds` bağlantıyı şifreli, dosyanın son halini sıkıştırılmış tutar; ürünler `nodes` içinde sıradan ilandır.
 - `db/migrations/117_supply_types.sql`: günlük ürün türleri (takı, telefon aksesuarı, mutfak ...; kaynak `db/seed/product_types.json`). Tedarikçi kategorisi okuma sırasında bu türlere eşlenir (`app/supply/types.py`).
 - `db/migrations/118_supply_sources.sql`: tek ürün, altında tedarikçileri (Anayasa 13.19 k, v1.44; `app/supply/same.py`). Tedarikçi başına stok, alış ve okunma saati `core.supply_sources` içinde durur.
+- `db/migrations/119_listing_find.sql`: cümleyle arama ve benzer kayıt önerisi, satır güvenliği altında da indeksi kullanır (`core.listing_find`, `core.listing_like`). Bir hesabın çok ürünü ötekileri aday listesinden düşürmez. Çalıştırılmazsa ikisi de eski, yavaş yoldan çalışır.
 - `db/seed/place_offers.json`: rehberdeki işletmenin penceresinde gösterilen "bu türde sık sunulanlar" (Anayasa 13.18 g; `app/places/ask.py`). Veritabanına yüklenmez, göç istemez; yeni tür ya da kategori satır eklenerek gelir, uygulama yeniden başlayınca geçerli olur.
 - `db/roles/create_api_login.sql`: uygulamanın bağlanacağı `n3_api` giriş rolü
 - `db/roles/create_places_login.sql`: rehber yükleyicinin `n3_guide` giriş rolü (yalnız bekleme tabloları ve geçiş fonksiyonu)
@@ -438,11 +439,13 @@ Sipariş ödenince satıcı "Tedarikçiye ilet" ile hazır bilgiyi tedarikçinin
 sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/116_supply_catalog.sql && sudo systemctl restart n3
 sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/117_supply_types.sql && sudo systemctl restart n3
 sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/118_supply_sources.sql && sudo systemctl restart n3
+sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/119_listing_find.sql
 # crontab: */10 * * * * cd /home/cesitliilanlar.com/n3 && .venv/bin/python -m app.supply.worker >> /var/log/n3-supply.log 2>&1
 ```
 - Görev kurulmazsa katalog ilk yayında dolar ama yenilenmez ve 24 saat sonra ürünler satıştan kalkar.
 - Bağlantı `N3_SEAL_KEY` ile şifreli durur; bu anahtar değişirse satıcı bağlantısını yeniden yapıştırır.
-- Bir katalogda en çok `N3_SUPPLY_MAX_ITEMS` ürün yayında olur (varsayılan 500). Yeni bir dosya biçimi `db/seed/feed_fields.json`'a alan
+- Bir katalogda en çok `N3_SUPPLY_MAX_ITEMS` ürün yayında olur (varsayılan 20.000). Resimler veritabanında durur: ürün
+  başına 0,3-0,5 MB; 15 bin üründe 4-7 GB yer ayrılır. İlk yayın parça parça ilerler, ürünler hazır oldukça satışa çıkar. Yeni bir dosya biçimi `db/seed/feed_fields.json`'a alan
   adı eklenerek tanınır.
 - Eksik: siparişin tedarikçiye kendiliğinden iletilmesi, seçenek başına ayrı stok, aynı ürünün satıcılarıyla tek satırda
   görünmesi (13.19 j) ve ürünlerin Google'a açılması (13.19 f). Katalog yayın ücreti (7.20) için fiyat açılmadı, ücretsizdir.

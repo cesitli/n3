@@ -176,6 +176,7 @@ async def _pages(conn: AsyncConnection, owner_id: UUID) -> list[dict]:
     cur = await conn.execute(
         """SELECT id, name, attributes -> 'order' AS cfg FROM core.nodes
             WHERE owner_id = %s AND kind = 'listing' AND status = 'active'
+              AND source IS DISTINCT FROM 'supply'      -- tedarikci katalogunun stogu dosyadan gelir (13.19)
               AND jsonb_typeof(attributes -> 'order') = 'object'
               AND (attributes ->> 'expires_at')::timestamptz > now()
             ORDER BY created_at DESC LIMIT 5""", (owner_id,))

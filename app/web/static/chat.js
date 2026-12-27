@@ -10463,7 +10463,7 @@
   function supplyLive(d, v, run, btn) {
     const on = v.state === "live";
     const box = el("div", { class: "card group supply" }, [
-      el("h3", { text: !on ? "Katalog durduruldu" : v.busy ? "Ürünlerin yayına hazırlanıyor…" : `${TL.format(v.live)} ürün satışta` }),
+      el("h3", { text: !on ? "Katalog durduruldu" : v.busy ? v.live && v.ready > v.live ? `${TL.format(v.live)} ürün satışta, ${TL.format(Math.min(v.ready, v.max))} olana kadar yayına hazırlanıyor…` : "Ürünlerin yayına hazırlanıyor…" : `${TL.format(v.live)} ürün satışta` }),
       el("p", { class: "small", text: on ? `Stok ve fiyat ${v.host} dosyasından saatte bir yenilenir.` + (v.read_at ? ` Son okuma ${when(v.read_at)}.` : "") : "Ürünler satışta değil. Sürdürünce dosya yeniden okunur." })]);
     if (v.closed) box.append(el("p", { class: "small", text: v.closed }));
     if (v.error) box.append(say(v.error + " Kendiliğinden yeniden denenecek; bir gün boyunca okunamazsa ürünler satıştan çekilir.", "err"));

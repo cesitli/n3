@@ -110,3 +110,23 @@ async def test_suren_isin_onerileri_olcutlere_gore(client, temiz):  # noqa: F811
         found = await match.suggestions(conn, sahip, await match._intent(conn, sahip, iid), limit=6)
     sira = [f["listing_id"] for f in found if f["listing_id"] in (pahali, ucuz, asiyor, baska)]
     assert set(sira[:2]) == {pahali, ucuz} and set(sira) == {pahali, ucuz, asiyor, baska}
+
+
+async def test_adaylari_bulan_islev_yalniz_aciktaki_kaydi_verir(client, temiz):  # noqa: F811
+    """119: dizin satir guvenligi altinda da kullanilir; kapali ya da suresi gecmis kaydin kimligi donmez, cok kayitli hesap
+    otekini adaylardan dusurmez."""
+    x, ids = await _kur(client)
+    with psycopg.connect(ADMIN) as c:
+        bul = lambda n=600: [str(r[0]) for r in c.execute("SELECT core.listing_find('zerdalik'::tsquery, NULL, %s)", (n,)).fetchall()]  # noqa: E731
+        assert set(bul()) == set(ids) and len(bul(2)) == 2
+        c.execute("UPDATE core.nodes SET visibility = 'private' WHERE id = %s", (ids[0],))
+        c.execute("UPDATE core.nodes SET attributes = attributes || '{\"unlisted\": true}' WHERE id = %s", (ids[1],))
+        c.execute("UPDATE core.nodes SET attributes = attributes || '{\"expires_at\": \"2020-01-01T00:00:00Z\"}' WHERE id = %s", (ids[2],))
+        assert bul() == [ids[3]]
+        # Baska bir hesabin 250 yeni kaydi: ilk 200'unden sonra bu hesabin eski kaydi gelir
+        oteki = c.execute("INSERT INTO core.nodes (kind, name) VALUES ('person', 'Çok ürünlü') RETURNING id").fetchone()[0]
+        c.execute("UPDATE core.nodes SET owner_id = id WHERE id = %s", (oteki,))
+        c.execute("""INSERT INTO core.nodes (owner_id, kind, name, visibility, status, attributes, created_at)
+                     SELECT %s, kind, name || ' ' || g, visibility, status, attributes, now() + interval '1 minute' FROM core.nodes, generate_series(1, 250) g WHERE id = %s""", (oteki, ids[3]))
+        assert bul().index(ids[3]) == 200
+        c.rollback()

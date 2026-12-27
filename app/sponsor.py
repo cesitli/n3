@@ -106,7 +106,7 @@ async def overview(conn: AsyncConnection, owner_id: UUID) -> dict:
         """SELECT id, name FROM core.nodes
             WHERE owner_id = %s AND kind = 'listing' AND visibility = 'public' AND status = 'active'
               AND NOT attributes ? 'unlisted' AND (attributes ->> 'expires_at')::timestamptz > now()
-            ORDER BY created_at DESC LIMIT 20""", (owner_id,))
+            ORDER BY source IS NOT DISTINCT FROM 'supply', created_at DESC LIMIT 20      -- katalog kendi sayfalarini listeden dusurmesin""", (owner_id,))
     rows = await cur.fetchall()
     shut = {r["id"] for r in rows if "sponsor" in await limits.of_node(conn, r["id"])}      # meslek kisiti (107)
     rows = [r for r in rows if r["id"] not in shut]

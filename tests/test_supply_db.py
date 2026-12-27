@@ -402,6 +402,8 @@ async def test_seller_picks_categories_by_talking(client, ted):  # noqa: F811
         return r.json()
     r = await yaz("telefon kılıflarını ekle")
     assert r["pick"]["on"] == ["Telefon > Kılıflar"] and "2 ürün" in r["reply"] and r["intent_id"] == iid
+    from app.supply import talk
+    assert talk._list(["Erkek > Saat", "Kadın > Saat", "Kadın > Küpe", "Kadın > Kolye", "Mutfak > Tava"]) == "Saat, Küpe, Kolye ve 2 kategori daha"      # karttaki sayiyla ayni
     assert (await yaz("kârı %45 yap"))["pick"]["rule"] == {"percent": 45}
     assert "fayton" in (await yaz("fayton ekle"))["reply"]
     assert not any(c["on"] for c in (await _bekle(cl, iid))["categories"])

@@ -74,8 +74,9 @@ class Settings(BaseSettings):
     # Bir sahne tur x islem icin bir kez uretilir: 4-12 model cagrisi, ortalama 1-5 dakika.
     # Sahne kisiye degil ture aittir: ilan sahibinin background_daily_llm_calls payindan dusmez, tavani yalniz budur.
     scene_daily_max: int = 40
-    # Tedarikci katalogu (116; gorev: python -m app.supply.worker): bir katalogda ayni anda yayindaki en cok urun
-    supply_max_items: int = 500
+    # Tedarikci katalogu (116; gorev: python -m app.supply.worker): bir katalogda ayni anda yayindaki en cok urun.
+    # Urun basina 0,3-0,5 MB resim veritabaninda durur; 15 bin urun olculdu (README).
+    supply_max_items: int = 20_000
 
     # Hiz siniri. memory: surec ici (tek isci). db: sayac PostgreSQL'de (053), birden cok isci/sunucu icin ZORUNLU;
     # yoksa her isci kendi sayacini tutar ve sinirlar isci sayisi kadar gevser.

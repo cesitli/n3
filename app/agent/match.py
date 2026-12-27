@@ -405,8 +405,12 @@ async def suggestions(conn: AsyncConnection, owner_id: UUID, r: dict, limit: int
     # aranan metne (ya da onun bir kelimesine) benzeyen bir parca var. Skor ve esik eskisiyle ayni.
     terms = [w for w in q.split() if len(w) >= 3][:8] + [q]
     await conn.execute("SELECT set_config('pg_trgm.word_similarity_threshold', %s, true)", (str(_TOPIC_MIN),))
-    cur = await conn.execute(
-        """WITH cand AS (
+    args = {"q": q, "terms": terms, "min": _TOPIC_MIN, "me": owner_id, "side": mine, "lim": max(limit, RANKED) if mine == "demand" else limit}
+    # Indeks satir guvenligi altinda kullanilamaz: adaylari 119'daki islev bulur, kayit yine guvenlikle okunur
+    found = """SELECT n.id, n.owner_id, n.name, n.attributes, n.created_at, f.score
+                 FROM core.listing_like(%(q)s, %(terms)s::text[], %(min)s::real, %(side)s, %(lim)s) WITH ORDINALITY AS f(id, score, nth)
+                 JOIN core.nodes n ON n.id = f.id ORDER BY f.nth"""
+    slow = """WITH cand AS (
              SELECT n.id, n.owner_id, n.name, n.attributes, n.created_at,
                     greatest(extensions.word_similarity(%(q)s::text, coalesce(n.attributes ->> 'topic', n.name)),
                              extensions.word_similarity(coalesce(n.attributes ->> 'topic', n.name), %(q)s::text))
@@ -418,9 +422,12 @@ async def suggestions(conn: AsyncConnection, owner_id: UUID, r: dict, limit: int
                 AND (n.attributes ->> 'expires_at')::timestamptz > now())
            SELECT * FROM cand WHERE score >= %(min)s
             ORDER BY (attributes ->> 'side' <> %(side)s) DESC, score DESC, created_at DESC
-            LIMIT %(lim)s""",
-        {"q": q, "terms": terms, "min": _TOPIC_MIN, "me": owner_id, "side": mine, "lim": max(limit, RANKED) if mine == "demand" else limit},
-    )
+            LIMIT %(lim)s"""
+    try:
+        async with conn.transaction():
+            cur = await conn.execute(found, args)
+    except (errors.UndefinedFunction, errors.InsufficientPrivilege):   # 119 calistirilmadi
+        cur = await conn.execute(slow, args)
     from app.agent.booking import open_attrs
 
     rows = await cur.fetchall()
