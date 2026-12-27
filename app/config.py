@@ -77,6 +77,9 @@ class Settings(BaseSettings):
     # Tedarikci katalogu (116; gorev: python -m app.supply.worker): bir katalogda ayni anda yayindaki en cok urun.
     # Urun basina 0,3-0,5 MB resim veritabaninda durur; 15 bin urun olculdu (README).
     supply_max_items: int = 20_000
+    # Katalog urunlerine ozgun metin (120): satici basina 24 saatte en cok bu kadar cagri; 10 urun iki cagridir. 0: metin yazilmaz.
+    # 15 bin urun yaklasik 3.000 cagri, 2-5 dolar (DeepSeek, Aralik 2026; ucuz saat ve pahali saat).
+    supply_text_daily_llm_calls: int = 5000
     sitemap_seconds: int = 900            # site haritasi bu kadar saniyede bir yeniden kurulur; 0: her istekte
 
     # Hiz siniri. memory: surec ici (tek isci). db: sayac PostgreSQL'de (053), birden cok isci/sunucu icin ZORUNLU;

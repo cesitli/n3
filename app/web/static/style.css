@@ -699,6 +699,11 @@ body:has(.notice-wrap) .rz-bar { z-index: 40; }   /* çerez tercihi pencerenin d
 .pr-details.stacked .summary .v { text-align: left; }
 .sup-twin > span { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
 @media (max-width: 560px) { .sup-cat { flex-wrap: wrap; } .sup-cat .check, .supply .sup-cat > select { flex: 1 1 100%; } }
+.sup-warn { color: var(--warn); font-weight: 600; }
+.sup-texts { display: flex; flex-direction: column; gap: 12px; }
+.sup-text { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.sup-text p { margin: 2px 0; }
+.sup-text.off p { opacity: .5; text-decoration: line-through; }
 .sup-sample { gap: 10px; }
 .sup-sample li { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
 .sup-sample .k { flex: none; width: auto; max-width: 100%; }

@@ -8,7 +8,7 @@ from PIL import Image
 
 from app import actions, catalog, supply
 from app.agent.jobs import catalog_plan
-from app.supply import feed, rule, same, talk
+from app.supply import feed, rule, same, talk, texts
 from app.supply import types as kategori
 from app.supply.feed import FeedError, Item
 
@@ -199,7 +199,37 @@ def test_price_rule_by_talking():
     kural = lambda t: talk.local(t, AD)[0]["rule"]  # noqa: E731
     assert kural("kârı %40 yap") == {"percent": 40} and kural("yüzde 35 kâr koy, 10 TL ekle") == {"percent": 35, "add_try": 10}
     assert talk.local("kârı %40 yap", AD)[1] == [] and talk.local("sadece kişisel bakım, kâr da yüzde 40", AD)[1]   # ikincisi modele sorulur
-    assert kural("stoğu 5 adetten az olanı satma") == {"min_stock": 5} and talk._allowed({"percent": 900, "add_try": 5}) == {"add_try": 5}
+    assert kural("stoğu 5 adetten az olanı satma") == {"min_stock": 5} and talk._allowed({"percent": 900, "add_try": 5}, talk.Rule) == {"add_try": 5}
+    gider = lambda t: talk.local(t, AD)[0]  # noqa: E731
+    assert gider("komisyon %3,5, kargo gideri 70 TL")["costs"] == {"fee": 3.5, "ship": 70} and gider("komisyon oranı yüzde 4")["rule"] == {}      # komisyon kar orani degildir
+    p = gider("kârı %40 yap, komisyon %4")
+    assert p["rule"] == {"percent": 40} and p["costs"] == {"fee": 4}
+
+
+def test_loss_after_costs():
+    r = rule.Rule(percent=10, round_to=1)
+    kalan = lambda **c: float(rule.left(rule.price(100, r), rule.cost(100, r), c))  # noqa: E731
+    assert kalan(ship=70, fee=4, paid=90) == 22 and kalan(ship=70, fee=4, paid=0) == -64.4      # ucretsiz kargoyu satici oder
+    assert kalan(ship=70, fee=4, paid=None) == 5.6                                               # kargosuz satis: yalniz komisyon
+
+
+def test_text_checks():
+    """Bilgide olmayan sayi, saglik vaadi ve satis kosulu gecen cumle atilir; kopya ve cok benzeyen metin ayrilir."""
+    src = {"ad": "Çelik termos 500 ml", "kategori": "Mutfak > Termos", "bilgi": "Çift cidarlı paslanmaz çelik gövde. Ağrı giderir. 2 yıl garantili. Sızdırmaz kapak, 6 saat sıcak tutar."}
+    kaynak = texts._flat(src)
+    iyi = ["Bu çelik termos 500 ml sıvı alır.", "Gövdesi çift cidarlı paslanmaz çeliktir.", "Kapağı sızdırmaz, içeceği 6 saat sıcak tutar."]
+    assert all(texts.fair(x, kaynak) for x in iyi)
+    for kotu in ("İçeceği 12 saat sıcak tutar.", "Ağrıyı giderir.", "Ürün 2 yıl garantilidir.", "Kargo ücretsizdir.", "Hemen al!", "Bilgi için 0532 111 22 33."):
+        assert not texts.fair(kotu, kaynak), kotu
+    uzun = " ".join([*iyi, "Mutfakta, işte ya da yolda sıcak içecek taşımak isteyenler bu ürünü kullanabilir ve kapağını sıkıca kapatabilir."])
+    assert texts.verdict(texts.split(uzun), src, 4) == ("ready", uzun)
+    assert texts.verdict(iyi[:1], src, 1)[0] == "short" and texts.verdict(iyi[:1], src, 4)[0] == "doubt"
+    ayni = "Bebek arabası için yağmurluk şeffaf malzemeden üretilmiştir ve arabanın üstünü bütünüyle kapatır, yanlarda hava delikleri bulunur, katlanıp çantada taşınabilir, cırt bantla takılır."
+    assert texts.verdict([ayni], {"ad": "Yağmurluk", "kategori": "Bebek", "bilgi": ayni}, 1)[0] == "copy"
+    assert texts.poor({**src, "bilgi": "Çelik termos 500 ml mavi"}) and not texts.poor(src)              # yalniz ad: modele sorulmaz
+    raf = texts.Shelf()
+    raf.add(uzun)
+    assert raf.near(uzun.replace("500 ml", "750 ml")) and not raf.near(ayni)
 
 
 def test_other_talk_is_left_alone():

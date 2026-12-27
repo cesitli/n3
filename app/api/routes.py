@@ -56,6 +56,7 @@ from app import rooms
 from app.rooms import work
 from app import supply
 from app.supply import talk as supply_talk
+from app.supply import texts as supply_texts
 from app.supply import worker as supply_worker
 from app import auth, profile
 from app import phone as otp
@@ -884,8 +885,34 @@ async def supply_same(intent_id: UUID, body: supply.SameIn, me: Me) -> dict:
     return await _supply(me, intent_id, lambda conn: supply.answer(conn, me.owner_id, intent_id, body))
 
 
+@router.post("/v1/jobs/{intent_id}/supply/check")
+async def supply_check(intent_id: UUID, body: supply.SetupIn, me: Me) -> dict:
+    """Kaydetmeden once: bu fiyat ve giderlerle kac urun zarar eder."""
+    await ratelimit.check("supply_check", str(me.owner_id), 30)
+    async with owner_tx(me.owner_id) as conn:
+        try:
+            return await supply.check(conn, me.owner_id, intent_id, body)
+        except FlowError as e:
+            raise _flow_error(e) from e
+
+
+@router.get("/v1/jobs/{intent_id}/supply/texts")
+async def supply_texts_view(intent_id: UUID, me: Me, seed: Annotated[int, Query(ge=0, le=9999)] = 0) -> dict:
+    """Onay bekleyen ozgun metinlerden, turlere yayilmis ornekler."""
+    async with owner_tx(me.owner_id) as conn:
+        try:
+            return await supply_texts.samples(conn, me.owner_id, intent_id, seed)
+        except FlowError as e:
+            raise _flow_error(e) from e
+
+
+@router.post("/v1/jobs/{intent_id}/supply/texts")
+async def supply_texts_ok(intent_id: UUID, body: supply_texts.TextsIn, me: Me) -> dict:
+    return await _supply(me, intent_id, lambda conn: supply_texts.approve(conn, me.owner_id, intent_id, body))
+
+
 @router.post("/v1/jobs/{intent_id}/supply/{action}")
-async def supply_act(intent_id: UUID, action: Literal["prices", "drop", "pause", "resume", "read"], me: Me) -> dict:
+async def supply_act(intent_id: UUID, action: Literal["prices", "drop", "loss", "pause", "resume", "read"], me: Me) -> dict:
     return await _supply(me, intent_id, lambda conn: supply.act(conn, me.owner_id, intent_id, action))
 
 

@@ -27,7 +27,7 @@ from app.config import get_settings
 from app.db.pool import anon_tx, close_pool, owner_tx
 from app.llm.redact import redact
 from app.places.tr import fold
-from app.supply import feed, rule, same, types
+from app.supply import feed, rule, same, texts, types
 from app.supply.feed import FeedError, Item
 
 log = logging.getLogger("n3.supply")
@@ -86,9 +86,11 @@ async def _photos(urls: list[str], gate: asyncio.Semaphore) -> list[bytes]:
 # ---------------------------------------------------------------------------
 # Urun -> ilan
 # ---------------------------------------------------------------------------
-def attributes(it: Item, cfg: dict, base: dict, photos: list[str], stock: int, kind_of: str | None = None) -> tuple[str, dict]:
+def attributes(it: Item, cfg: dict, base: dict, photos: list[str], stock: int, kind_of: str | None = None,
+               own: tuple[str, bool] | None = None) -> tuple[str, dict]:
     """Yayindaki kayit: kisinin kendi actigi urun ilaniyla ayni yoldan (match.preview) kurulur; ad ve attributes.
-    kind_of: turu once baska tedarikciyle belirlenmis ilan (yoksa bu katalogdaki secim)."""
+    kind_of: turu once baska tedarikciyle belirlenmis ilan (yoksa bu katalogdaki secim).
+    own: saticinin onayladigi metin ve o metinle arama motorlarina acilir mi (13.19 f)."""
     from app.agent import match
 
     r0, name = supply.rule_for(cfg, it.cat), supply.short_name(it.name)
@@ -107,7 +109,9 @@ def attributes(it: Item, cfg: dict, base: dict, photos: list[str], stock: int, k
     text = feed.plain(it.text, feed.TEXT)
     if text and not seo.LINKISH.search(text) and redact(text) == text and fold(text) != fold(name):
         pv["text"] = text
-    return pv["title"], match._listing_attrs(r, pv)
+    if own:
+        pv["text"] = own[0]
+    return pv["title"], match._listing_attrs(r, pv, match.TERMS_VERSION if own and own[1] else None)
 
 
 def _ref(feed_id: UUID, sku: str) -> str:
@@ -204,6 +208,7 @@ async def _apply(owner: UUID, feed_id: UUID, deadline: float) -> tuple[bool, set
                                               FROM core.intents i LEFT JOIN core.edges e ON e.id = i.role_edge_id LEFT JOIN core.nodes r ON r.id = e.target_id
                                              WHERE i.id = %s""", (f["intent_id"],))).fetchone()
         taken = await _taken(conn, owner, f["intent_id"])
+        written = await texts.approved(conn, owner)
         for t in set((f["config"].get("categories") or {}).values()):
             await catalog.fetch(conn, t)
     if f["state"] != "live" or not f["read_at"]:
@@ -211,7 +216,7 @@ async def _apply(owner: UUID, feed_id: UUID, deadline: float) -> tuple[bool, set
     cfg, until = f["config"], f["read_at"] + FRESH
     r0, room = supply.rule_of(cfg), get_settings().supply_max_items
     own = cfg.get("percents") or {}
-    held, jump, todo, keep, poke = Counter(), [], [], set(), set()
+    held, jump, thin, todo, keep, poke = Counter(), [], [], [], set(), set()
     ads = {r["id"]: r for r in rows}                                  # ilan
     mine = {r["sku"]: r["id"] for r in rows if r["feed_id"] == feed_id}
     rivals: dict[UUID, list[dict]] = {}
@@ -255,6 +260,8 @@ async def _apply(owner: UUID, feed_id: UUID, deadline: float) -> tuple[bool, set
                     held[why] += 1
                 if why == "jump" and len(jump) < 20:
                     jump.append({"name": it.name[:80], "was": n["price"], "now": rule.price(it.buy, supply.rule_for(cfg, it.cat))})
+                if why == "thin":
+                    thin.append(it)
                 continue
             keep.add(it.sku)
             if better := [r for r in rivals.get(lid, []) if r["cost"] is not None and (r["cost"] < line["cost"] or not mine_ and r["cost"] == line["cost"])]:
@@ -263,7 +270,7 @@ async def _apply(owner: UUID, feed_id: UUID, deadline: float) -> tuple[bool, set
                     poke.add(best["feed_id"])
                 continue
             imgs = _sig(it.images)
-            sig = _sig(it.row(), {**cfg["rule"], **({"percent": own[it.cat]} if it.cat in own else {})}, cfg["categories"][it.cat], cfg["delivery"], cfg.get("ship_days"), cfg.get("exempt"), stock)
+            sig = _sig(it.row(), {**cfg["rule"], **({"percent": own[it.cat]} if it.cat in own else {})}, cfg["categories"][it.cat], cfg["delivery"], cfg.get("ship_days"), cfg.get("exempt"), stock, *([written[lid]] if lid in written else []))
             if not n or n["status"] != "active" or n["s"].get("sig") != sig or not n["photos"]:
                 todo.append((it, n, line, imgs, sig))
     await asyncio.to_thread(plan)          # on binlerce urun: istekleri bekletmesin
@@ -314,7 +321,7 @@ async def _apply(owner: UUID, feed_id: UUID, deadline: float) -> tuple[bool, set
                     return "again"
             ids = list((n or {}).get("photos") or []) if not fresh else \
                 [str((await (await conn.execute("SELECT core.supply_photo_add(%s, %s) AS id", (feed_id, b))).fetchone())["id"]) for b in fresh]
-            title, attrs = attributes(it if ours else _faced(it, old), cfg, base, list(dict.fromkeys(ids)), stock, None if ours else old.get("type"))
+            title, attrs = attributes(it if ours else _faced(it, old), cfg, base, list(dict.fromkeys(ids)), stock, None if ours else old.get("type"), written.get(n["id"]) if n else None)
             attrs |= {"expires_at": until.isoformat(), **({"gtin": g} if (g := line["gtin"] or old.get("gtin")) else {}),
                       "supply": {"feed": str(feed_id), "job": str(f["intent_id"]), "sku": it.sku, "imgs": imgs if ours else n["s"].get("imgs"), "sig": sig, "face": face}}
             if n:
@@ -344,7 +351,7 @@ async def _apply(owner: UUID, feed_id: UUID, deadline: float) -> tuple[bool, set
         fresh = [c for c in dict.fromkeys(i.cat for i in items) if c not in chosen and c not in set(cfg.get("seen_cats") or [])] if cfg.get("seen_cats") is not None else []
         extra = {} if cfg.get("seen_cats") is not None else {"seen_cats": list(dict.fromkeys(i.cat for i in items))[:supply.MAX_CATS]}
         await conn.execute("UPDATE core.supply_feeds SET stats = stats || %s::jsonb, config = (config - %s::text[]) || %s::jsonb WHERE id = %s",
-                           (Jsonb({"held": dict(held), "jump": jump, "new_cats": fresh[:20], "twins": twins, "bare": sorted(bare)[:5000]}), ["agreed"] if done else [], Jsonb(extra), feed_id))
+                           (Jsonb({"held": dict(held), "jump": jump, "thin": supply.thin_rows(thin, cfg), "new_cats": fresh[:20], "twins": twins, "bare": sorted(bare)[:5000]}), ["agreed"] if done else [], Jsonb(extra), feed_id))
         if poke:
             await conn.execute("UPDATE core.supply_feeds SET due_at = now() WHERE id = ANY(%s) AND state = 'live'", (list(poke),))
         await conn.execute("UPDATE core.intents SET ttl_expires_at = greatest(ttl_expires_at, now() + make_interval(days => %s)) WHERE id = %s AND owner_id = %s",
@@ -442,7 +449,8 @@ async def main() -> None:
                 return
             await catalog.refresh(conn)
             await actions.refresh(conn)
-        log.info("katalog gorevi: %s", await run())
+        done, wrote = await asyncio.gather(run(), texts.run(SPENT))      # metinler urunler yayina girdikce yazilir
+        log.info("katalog gorevi: %s, yazilan metin: %s", done, wrote)
     finally:
         await close_pool()
 

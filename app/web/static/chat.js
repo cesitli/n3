@@ -10391,6 +10391,7 @@
       for (const c of cats) c.on.checked = on.has(c.c.name) || (c.on.checked && !p.only && !off.has(c.c.name));
       for (const c of cats) if (p.percents && p.percents[c.c.name] != null) c.own.value = String(p.percents[c.c.name]); else if (p.reset) c.own.value = "";
       for (const [k, i] of [["percent", pct], ["add_try", add], ["min_stock", least]]) if (p.rule[k] != null) i.value = String(p.rule[k]);
+      for (const [k, i] of [["ship", shipCost], ["fee", feePct]]) if (p.costs && p.costs[k] != null) i.value = String(p.costs[k]);
       first(Math.min(20, on.size), on);
       paint();
     };
@@ -10402,13 +10403,39 @@
     const rule = () => ({ percent: Math.round(Number(pct.value) || 0), add_try: Math.round(Number(add.value) || 0), min_stock: Math.max(1, Math.round(Number(least.value) || 1)), vat: Number(vat.get() || 0), round_to: Number(round.get() || 5) });
     const price = (buy, x) => Math.ceil(((Math.round(buy * 100) * (100 + x.vat) * (100 + x.percent)) / 1e6 + x.add_try - 1e-7) / x.round_to) * x.round_to;
     for (const i of [pct, add, least]) i.addEventListener("input", () => paint());
+    // Giderler bir kez yazılır: düşünce zarar eden ürün sayısıyla görünür ve onaysız yayınlanmaz
+    const shipCost = num("Sipariş başına kargo giderin (TL)", v.costs.ship, 0, 10000), feePct = el("input", { type: "number", min: 0, max: 30, step: "0.01", inputmode: "decimal", "aria-label": "Ödeme komisyonu (%)", value: String(v.costs.fee) });
+    const costs = () => ({ ship: Math.min(10000, Math.max(0, Math.round(Number(shipCost.value) || 0))), fee: Math.min(30, Math.max(0, Math.round((Number(feePct.value) || 0) * 100) / 100)) });
+    for (const i of [shipCost, feePct]) i.addEventListener("input", () => paint());
+    const thin = el("div", { class: "sup-thin", "aria-live": "polite" });
+    let thinTimer = 0, thinAsked = "";
+    const askThin = () => {
+      const c = costs(), b = body(), key = JSON.stringify(b);
+      if (!(c.ship || c.fee) || !Object.keys(b.categories).length) { thinAsked = ""; clearTimeout(thinTimer); return thin.replaceChildren(); }
+      if (key === thinAsked) return;
+      thinAsked = key;
+      clearTimeout(thinTimer);
+      thinTimer = setTimeout(async () => {
+        if (!box.isConnected) { thinAsked = ""; return; }
+        try {
+          const t = await api("POST", `/v1/jobs/${encodeURIComponent(d.intent_id)}/supply/check`, b);
+          if (thinAsked !== key) return;
+          thin.replaceChildren(t.thin ? el("p", { class: "small sup-warn", text: `Bu ayarlarla ${TL.format(t.thin)} ürün zarar ediyor (en çok: ${t.worst[0].name}, ${money2(-t.worst[0].left)} TL). Sen onaylamadan yayınlanmazlar.` }) : el("p", { class: "small", text: "Bu ayarlarla zarar eden ürün yok." }));
+        } catch (_) { thinAsked = ""; thin.replaceChildren(); }      // bilgi satırı: hata yayını engellemez, sunucu yine denetler
+      }, 700);
+    };
     const unit = (i, u) => el("span", { class: "ord-fee" }, [i, el("span", { class: "unit", text: u })]);
     const samples = el("ul", { class: "flist sup-sample", "aria-live": "polite" });
     box.append(lab("Satış fiyatın nasıl oluşsun?"),
       el("div", { class: "ord-row" }, [el("span", { text: "Alış fiyatının üstüne" }), unit(pct, "%")]),
       el("div", { class: "ord-row" }, [el("span", { text: "Bir de sabit ekle" }), unit(add, "TL")]),
       el("div", { class: "ord-row" }, [el("span", { text: "Stok şundan azsa satma" }), unit(least, "adet")]),
-      el("span", { class: "pr-k", text: "Alış fiyatında KDV" }), vat.node, el("span", { class: "pr-k", text: "Yukarı yuvarla" }), round.node, lab("Örnek ürünler"), samples);
+      el("span", { class: "pr-k", text: "Alış fiyatında KDV" }), vat.node, el("span", { class: "pr-k", text: "Yukarı yuvarla" }), round.node,
+      lab("Satınca giderin ne kadar?"),
+      el("div", { class: "ord-row" }, [el("span", { text: "Sipariş başına kargo giderin" }), unit(shipCost, "TL")]),
+      el("div", { class: "ord-row" }, [el("span", { text: "Ödeme komisyonu" }), unit(feePct, "%")]),
+      el("p", { class: "muted small", text: "Fiyatı değiştirmez, yalnız zarar eden ürünü sana gösterir. Kargoyu alıcı ödüyorsa aldığın ücret hesaba katılır; KDV farkı ve gelir vergisi katılmaz." }),
+      lab("Örnek ürünler"), samples, thin);
 
     // Alanlar: örnek yanlış görünüyorsa
     const maps = Object.keys(SUPPLY_FIELD).map((k) => {
@@ -10425,13 +10452,14 @@
     const ways = v.delivery_kinds.map((k) => {
       const old = v.delivery.find((x) => x.kind === k.id), on = el("input", { type: "checkbox", checked: !!old });
       const fee = el("input", { type: "number", min: 0, max: 100000, inputmode: "numeric", placeholder: "Ücretsiz", "aria-label": k.label + " ücreti (TL)", value: old && old.fee_try ? String(old.fee_try) : "" });
+      for (const i of [on, fee]) i.addEventListener("input", () => paint());
       return { k, on, fee, node: el("div", { class: "ord-row" }, [el("label", { class: "check" }, [on, document.createTextNode(" " + k.label)]), unit(fee, "TL")]) };
     });
     const ex = el("select", { "aria-label": "Cayma hakkı" }, [el("option", { value: "", text: "Alıcı cayabilir (çoğu ürün)" }), ...v.exempts.map((e) => el("option", { value: e.id, text: e.label }))]);
     ex.value = v.exempt || "";
     box.append(lab("Teslim şekli ve ücreti"), ...ways.map((w) => w.node), el("div", { class: "ord-row" }, [el("span", { text: "Ödemeden sonra kargoya verme" }), unit(day, "gün")]), lab("Bu ürünler geri alınabilir mi?"), ex);
 
-    const body = () => ({ categories: Object.fromEntries(cats.filter((c) => c.on.checked).map((c) => [c.c.name, c.type.value])), rule: rule(),
+    const body = () => ({ categories: Object.fromEntries(cats.filter((c) => c.on.checked).map((c) => [c.c.name, c.type.value])), rule: rule(), costs: costs(),
       percents: Object.fromEntries(cats.filter((c) => c.on.checked && ownPct(c) != null).map((c) => [c.c.name, ownPct(c)])), ship_days: Number(day.value) || 0, exempt: ex.value || null,
       delivery: ways.filter((w) => w.on.checked).map((w) => ({ kind: w.k.id, fee_try: Number(w.fee.value) || 0 })) });
     const ok = el("input", { type: "checkbox", checked: v.approved });
@@ -10461,9 +10489,13 @@
       samples.replaceChildren(...v.samples.map((i) => {
         const c = cats.find((y) => y.c.name === i.category), own = c && ownPct(c);
         const p = price(i.buy, own == null ? x : { ...x, percent: own }), cost = i.buy * (100 + x.vat) / 100;
+        const g = costs(), fees = ways.filter((w) => w.on.checked && w.k.address).map((w) => Number(w.fee.value) || 0), paid = fees.length ? Math.min(...fees) : 0;
+        const rest = p + paid - cost - ((p + paid) * g.fee) / 100 - (fees.length ? g.ship : 0);
         return el("li", {}, [el("span", { class: "k", text: `${i.name} · stok ${i.stock}` + (i.options.length ? ` · ${i.options.join(", ")}` : "") }),
-          el("span", {}, [document.createTextNode(`Alış ${money2(i.buy)} TL, satış `), el("b", { text: `${TL.format(p)} TL` }), document.createTextNode(p > cost ? `, aradaki fark ${money2(Math.round((p - cost) * 100) / 100)} TL` : ", alışın altında kalıyor")])]);
+          el("span", {}, [document.createTextNode(`Alış ${money2(i.buy)} TL, satış `), el("b", { text: `${TL.format(p)} TL` }), document.createTextNode(p > cost ? `, aradaki fark ${money2(Math.round((p - cost) * 100) / 100)} TL` : ", alışın altında kalıyor"),
+            g.ship || g.fee ? el("span", { class: rest < 0 ? "sup-warn" : "", text: rest < 0 ? `, giderler düşünce ${money2(Math.round(-rest * 100) / 100)} TL zarar` : `, giderler düşünce ${money2(Math.round(rest * 100) / 100)} TL kalır` }) : null].filter(Boolean))]);
       }));
+      askThin();
     }
     first(0);
     paint();
@@ -10485,6 +10517,12 @@
     if (v.jump.length) box.append(el("div", { class: "sugg" }, [el("p", { class: "small", text: "Fiyatı bir anda çok değişen ürünler seni bekliyor:" }),
       el("ul", { class: "flist" }, v.jump.slice(0, 5).map((j) => el("li", {}, [el("span", { class: "k", text: j.name }), el("span", { text: `${TL.format(j.was)} TL yerine ${TL.format(j.now)} TL` })]))),
       btn("Yeni fiyatlarla yayınla", "", (b) => run(b, "/prices"))]));
+    const thin = v.held.find((h) => h.id === "thin");
+    if (thin) box.append(el("div", { class: "sugg" }, [el("b", { class: "small", text: `${TL.format(thin.count)} ürün zarar edeceği için yayında değil` }),
+      el("p", { class: "small", text: `Sipariş başına ${TL.format(v.costs.ship)} TL kargo ve yüzde ${String(v.costs.fee).replace(".", ",")} komisyon düşünce elinde kalan eksiye düşüyor. Fiyatı “Değiştir” ile artırabilirsin.` }),
+      el("ul", { class: "flist" }, v.thin.slice(0, 5).map((t) => el("li", {}, [el("span", { class: "k", text: t.name }), el("span", { text: `${TL.format(t.price)} TL satış, ${money2(-t.left)} TL zarar` })]))),
+      btn("Zararına da olsa yayınla", "", (b) => run(b, "/loss"))]));
+    if (v.texts && on) box.append(...supplyTexts(d, v.texts, run, btn));
     if ((v.twins || []).length) box.append(supplyTwins(v, run, btn));
     if ((v.joined || []).length) box.append(el("details", {}, [el("summary", { class: "small", text: `${TL.format(v.joined.length)} ürün başka tedarikçinde de var, tek ilan` }),
       ...v.joined.map((j) => el("div", { class: "ord-row" }, [el("span", { class: "small", text: `${j.name} · ${j.sells ? "bundan satılıyor" : j.others.join(", ") + " üzerinden satılıyor"}` }),
@@ -10496,6 +10534,41 @@
       on ? btn("Satışı durdur", "", (b) => run(b, "/pause")) : null,
       btn("Bağlantıyı değiştir", "", () => { clearTimeout(supplyTimer); box.replaceWith(supplyLinks({}, run, btn, () => supplyOwner(d))); })].filter(Boolean)));
     return box;
+  }
+
+  /* Özgün metinler (13.19 f): arka planda yazılır, satıcı örneklere bakıp hepsini bir kez onaylar. Kart yenilenince bakılan örnekler durur. */
+  let supplyRead = {};
+  function supplyTexts(d, t, run, btn) {
+    const N = (n) => TL.format(n), out = [], ready = t.open + t.alike;
+    if (!t.ask) {
+      if (t.left > Math.max(20, 0.02 * t.total)) out.push(el("p", { class: "small", text: `Ürünlerine özgün metin yazılıyor: ${N(t.total)} üründen ${N(t.total - t.left)} tanesine bakıldı. Bitince örnekleri görüp hepsini bir kez onaylarsın.` }));
+    } else {
+      if (supplyRead.id !== d.intent_id) supplyRead = { id: d.intent_id, seed: 0, items: null, off: new Set(), later: t.later };
+      const s = supplyRead, list = el("div", { class: "sup-texts" });
+      const paint = () => { go.textContent = `${N(ready - s.off.size)} metni onayla`; list.replaceChildren(...(s.items || []).map((i) => {
+        const no = s.off.has(i.id);
+        return el("div", { class: "sup-text" + (no ? " off" : "") }, [el("b", { class: "small", text: i.name }), el("span", { class: "muted small", text: [i.type, i.open ? "" : "çok benzeri var, Google'a açılmaz"].filter(Boolean).join(" · ") }),
+          el("p", { class: "small", text: i.text }), el("button", { type: "button", class: "link-btn small", "aria-pressed": String(no), text: no ? "Kullanılmayacak, geri al" : "Bunu kullanma", onclick: () => { s.off[no ? "delete" : "add"](i.id); paint(); } })]);
+      })); };
+      const go = btn("", "primary", (b) => run(b, "/texts", { ok: true, later: later.checked, off: [...s.off] }, () => { supplyRead = {}; supplyOwner(d); }));
+      const load = async (seed) => {
+        try { const r = await api("GET", `/v1/jobs/${encodeURIComponent(d.intent_id)}/supply/texts?seed=${seed}`); s.seed = seed; s.items = r.items; paint(); }
+        catch (e) { list.replaceChildren(say(e.message, "err")); }
+      };
+      paint();
+      if (!s.items) load(0);
+      const later = el("input", { type: "checkbox", checked: s.later, onchange: () => { s.later = later.checked; } });
+      out.push(el("div", { class: "sugg" }, [el("b", { class: "small", text: `${N(ready)} ürünün özgün metni hazır, onayını bekliyor` }),
+        fieldList([{ label: "Metni yayınlanır, Google'a açılır", value: N(t.open) }, t.alike ? { label: "Metni yayınlanır, çok benzeri olduğu için Google'a açılmaz", value: N(t.alike) } : null,
+          t.none ? { label: "Bilgisi az ya da denetimi geçmedi, tedarikçinin metniyle kalır", value: N(t.none) } : null].filter(Boolean)),
+        el("p", { class: "small", text: "Metinler yalnız tedarikçinin dosyasındaki bilgiden yazıldı ve bir kez daha denetlendi. Farklı türlerden örnekler:" }), list,
+        el("button", { type: "button", class: "link-btn small", text: "Başka örnekler göster", onclick: () => load(s.seed + 1) }),
+        el("label", { class: "check small" }, [later, el("span", { text: "Sonradan gelen ürünlerin metinleri de aynı denetimi geçince bana sormadan yayınlansın." })]),
+        el("div", { class: "actions" }, [go])]));
+    }
+    if (t.used) out.push(el("details", {}, [el("summary", { class: "small", text: `${N(t.used)} ürün özgün metniyle satışta, ${N(t.opened)} tanesi Google'a açık` }),
+      el("p", { class: "small", text: "Geri alırsan ürünler satışta kalır, tedarikçinin metnine döner ve Google'a kapanır." }), btn("Özgün metinleri geri al", "", (b) => run(b, "/texts", { ok: false }))]));
+    return out;
   }
 
   /* Aynı ürün başka tedarikçide de var mı (13.19 k): barkod yoksa satıcı bakar; "aynı" deyince tek ilan olur, "farklı" deyince ayrı. */

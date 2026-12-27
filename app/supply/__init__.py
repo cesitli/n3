@@ -35,7 +35,7 @@ from app.places.tr import fold
 from app.privacy import seal
 from app.supply import feed, rule
 from app.supply.feed import FeedError, Item
-from app.supply.rule import PERCENT_MAX, Rule
+from app.supply.rule import PERCENT_MAX, Costs, Rule
 
 SETUP, READY, LIVE = "setup", "supply_ready", "supply_live"      # isin asamalari: baglanti beklenir, urunler okundu, yayinda
 TTL_DAYS = 90                             # her basarili okumada yenilenir
@@ -66,6 +66,7 @@ class SetupIn(_In):
     delivery: Annotated[list[ShipIn], Field(max_length=6)] = []
     ship_days: Annotated[int, Field(ge=0, le=30)] = 3
     exempt: Annotated[str, Field(max_length=40)] | None = None
+    costs: Costs | None = None       # None: yazilmis gider durur
     publish: bool = False
     consent: bool = False                # bayilik sozlesmesi bu sitede satisa ve gorsellere izin veriyor (13.19 a)
 
@@ -307,7 +308,15 @@ def why_not(it: Item, config: dict, was: int | None = None) -> str | None:
         return "banned"
     if bad_name(short_name(it.name)):
         return "name"
-    return rule.state(it, rule_for(config, it.cat), was, agreed=bool(config.get("agreed")))
+    r = rule_for(config, it.cat)
+    why = rule.state(it, r, was, agreed=bool(config.get("agreed")))
+    return "thin" if why is None and not config.get("loss_ok") and (n := left_of(it, config, r)) is not None and n < 0 else why
+
+
+def left_of(it: Item, config: dict, r: rule.Rule) -> float | None:
+    """Giderler dusunce bir adetten kalan; satici gider yazmadiysa None."""
+    c = config.get("costs") or {}
+    return round(float(rule.left(rule.price(it.buy, r), rule.cost(it.buy, r), c)), 2) if c.get("ship") or c.get("fee") else None
 
 
 def short_name(name: str) -> str:
@@ -332,7 +341,7 @@ async def _facts(conn: AsyncConnection, f: dict) -> tuple[int, Counter, int, Cou
     """Ekrandaki sayilar: urun, kategori basina urun, secilen urun, bekleyenler ve ornekler. On binlerce urunde agirdir:
     dosya ya da secim degismedikce yeniden hesaplanmaz, ayni anda tek katalog acilir."""
     cfg = {**f["config"], "agreed": True}
-    key = (f["read_at"], json.dumps([cfg.get("categories"), cfg.get("rule"), cfg.get("percents")], sort_keys=True))
+    key = (f["read_at"], json.dumps([cfg.get(k) for k in ("categories", "rule", "percents", "costs", "loss_ok")], sort_keys=True))
     if (hit := _known.get(f["id"])) and hit[0] == key:
         return hit[1]
 
@@ -360,6 +369,7 @@ async def wake(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> UUID |
 
 async def view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict:
     from app.agent import match, orders, sellers
+    from app.supply import texts
 
     f = await row(conn, owner_id, intent_id)
     cfg, st = f["config"], f["stats"]
@@ -391,10 +401,12 @@ async def view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict:
             "fields": st.get("fields") or [], "categories": cats, "types": [{"id": t.key, "label": t.label} for t in near],
             "rule": r.model_dump(), "ready": on - sum(why.values()),
             "waiting": [{"why": rule.WAIT[k], "count": n} for k, n in why.most_common()],
-            "samples": [_sample(i, rule_for(cfg, i.cat)) for i in pick], "delivery_kinds": [{"id": k, "label": v["label"]} for k, v in kinds.items()],
+            "samples": [_sample(i, rule_for(cfg, i.cat)) for i in pick], "delivery_kinds": [{"id": k, "label": v["label"], "address": bool(v.get("address"))} for k, v in kinds.items()],
             "exempts": await sellers.exempts(conn), "delivery": cfg.get("delivery") or [], "ship_days": cfg.get("ship_days", 3), "exempt": cfg.get("exempt"),
+            "costs": {k: (cfg.get("costs") or {}).get(k) or 0 for k in ("ship", "fee")}, "thin": st.get("thin") or [],
             "seller": {k: v for k, v in seller.items() if k != "values"}, "closed": closed, "approved": bool(cfg.get("approved_at")),
-            "live": live, "held": [{"why": rule.WAIT.get(k, k), "count": n} for k, n in (st["held"] if "held" in st else why).items()] if live is not None else [],      # ilk yayin surerken de nedeni yazar
+            "texts": await texts.summary(conn, owner_id, f) if f["state"] == "live" else None,
+            "live": live, "held": [{"id": k, "why": rule.WAIT.get(k, k), "count": n} for k, n in (st["held"] if "held" in st else why).items()] if live is not None else [],      # ilk yayin surerken de nedeni yazar
             "jump": st.get("jump") or [], "drop": st.get("drop"), "new_categories": st.get("new_cats") or [],
             "twins": st.get("twins") or [], "joined": await _joined(conn, f["id"]) if live is not None else [],
             "orders": await orders.job_orders(conn, owner_id, intent_id), "interests": await match.received(conn, owner_id, intent_id)}
@@ -471,8 +483,10 @@ async def save(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, body: Set
     kinds, ex = await orders.delivery_kinds(conn), {e["id"] for e in await sellers.exempts(conn)}
     if any(d.kind not in kinds for d in body.delivery) or len({d.kind for d in body.delivery}) != len(body.delivery) or (body.exempt and body.exempt not in ex):
         raise FlowError("Bu seçenek artık yok. Sayfayı yenile.", 409)
-    cfg |= {"categories": body.categories, "rule": body.rule.model_dump(), "percents": {c: n for c, n in body.percents.items() if c in body.categories}, "delivery": [d.model_dump() for d in body.delivery],
-            "ship_days": body.ship_days, "exempt": body.exempt}
+    old = cfg
+    cfg = _drafted(cfg, body, kinds)
+    if any(old.get(k) != cfg.get(k) for k in ("rule", "percents", "costs")):
+        cfg.pop("loss_ok", None)             # zararina satis onayi o gunku fiyat ve gider icindi
     state, due = f["state"], f["due_at"]
     if body.publish:
         if remap:
@@ -499,8 +513,41 @@ async def save(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, body: Set
     return await view(conn, owner_id, intent_id)
 
 
+def _drafted(cfg: dict, body: SetupIn, kinds: dict[str, dict]) -> dict:
+    """Karttaki secimlerle ayar."""
+    paid = [d.fee_try for d in body.delivery if (kinds.get(d.kind) or {}).get("address")]
+    costs = body.costs.model_dump() if body.costs else {k: v for k, v in (cfg.get("costs") or {}).items() if k != "paid"}
+    return {**cfg, "categories": body.categories, "rule": body.rule.model_dump(), "percents": {c: n for c, n in body.percents.items() if c in body.categories},
+            "delivery": [d.model_dump() for d in body.delivery], "ship_days": body.ship_days, "exempt": body.exempt,
+            **({"costs": {**costs, "paid": min(paid) if paid else None}} if costs else {})}
+
+
+async def check(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, body: SetupIn) -> dict:
+    """Karttaki, henuz kaydedilmemis fiyat ve giderlerle kac urun zarar eder. Hicbir sey yazmaz."""
+    from app.agent import orders
+
+    f = await row(conn, owner_id, intent_id)
+    if f["state"] in ("empty", "reading"):
+        raise FlowError("Ürünler henüz okunmadı.", 409)
+    cfg = {**_drafted(f["config"], body, await orders.delivery_kinds(conn)), "agreed": True, "loss_ok": None}
+    cur = await conn.execute("SELECT snapshot FROM core.supply_feeds WHERE id = %s", (f["id"],))
+    blob = (await cur.fetchone())["snapshot"]
+
+    def work() -> dict:
+        bad = [i for i in unpack(blob) if cfg["categories"].get(i.cat) and why_not(i, cfg) == "thin"]
+        return {"thin": len(bad), "worst": thin_rows(bad, cfg)[:3]}
+    async with _one:
+        return await asyncio.to_thread(work)
+
+
+def thin_rows(items: list[Item], cfg: dict) -> list[dict]:
+    """Zarar eden urunler, en cok zarar eden basta."""
+    out = [{"name": short_name(i.name), "price": rule.price(i.buy, r), "left": left_of(i, cfg, r)} for i in items for r in [rule_for(cfg, i.cat)]]
+    return sorted(out, key=lambda x: x["left"])[:20]
+
+
 async def act(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, action: str) -> dict:
-    """prices: cok degisen fiyatlar yayinlansin · drop: azalan dosya gecerli · pause / resume · read: simdi oku."""
+    """prices: cok degisen fiyatlar yayinlansin · drop: azalan dosya gecerli · loss: zarar edenler de satilsin · pause / resume · read: simdi oku."""
     f = await row(conn, owner_id, intent_id)
     now = datetime.now(timezone.utc)
     if f["state"] not in ("live", "paused"):
@@ -510,6 +557,8 @@ async def act(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, action: st
         cfg["agreed"] = True
     elif action == "drop":
         cfg["drop_ok"] = True
+    elif action == "loss":
+        cfg["loss_ok"] = True
     state = {"pause": "paused", "resume": "live"}.get(action, f["state"])
     await conn.execute("UPDATE core.supply_feeds SET config = %s, state = %s, due_at = %s, read_at = CASE WHEN %s THEN NULL ELSE read_at END WHERE id = %s",
                        (Jsonb(cfg), state, None if state == "paused" else now, action in ("drop", "resume", "read"), f["id"]))

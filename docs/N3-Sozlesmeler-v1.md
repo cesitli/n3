@@ -243,11 +243,14 @@ Sipariş ve randevu satırlarındaki `unread` konuşması olan kayıtta sayıdı
 
 | Uç | Ne yapar |
 |---|---|
-| `GET /v1/jobs/{iş}/supply` | `state` (`empty`, `reading`, `setup`, `live`, `paused`), `busy`, `error`; kurulumda kategori, alan, örnek; yayında `live`, `held`, `jump`, `drop`, `orders`, `twins` (aynı olabilecekler), `joined` (tek ilanda birleşenler) |
+| `GET /v1/jobs/{iş}/supply` | `state` (`empty`, `reading`, `setup`, `live`, `paused`), `busy`, `error`; kurulumda kategori, alan, örnek; yayında `live`, `held`, `jump`, `drop`, `orders`, `twins` (aynı olabilecekler), `joined` (tek ilanda birleşenler), `thin` (giderler düşünce zarar edenler), `texts` (özgün metin sayıları; `ask`: onaya hazır) |
 | `POST .../supply/links` | Bağlantıları şifreleyip saklar, okumayı başlatır |
-| `POST .../supply` | Kategori, fiyat kuralı, `percents` (kendi kâr oranı olan kategoriler), teslim; `publish: true` satıcının onayıdır (`consent` ister) |
+| `POST .../supply` | Kategori, fiyat kuralı, `percents` (kendi kâr oranı olan kategoriler), `costs` (`ship` TL, `fee` %; gönderilmezse eskisi durur), teslim; `publish: true` satıcının onayıdır (`consent` ister) |
 | `POST .../supply/same` | `yes`, `no` (stok kodları): önerilen ürün başka tedarikçidekiyle aynı mı; `no` birleşmiş ürünü ayırır |
-| `POST .../supply/{prices, drop, pause, resume, read}` | Bekleyen fiyatları ya da azalan dosyayı onayla, durdur, sürdür, şimdi oku |
+| `POST .../supply/check` | Aynı gövde, kaydetmez: `thin` (zarar eden ürün sayısı), `worst` (en çok zarar eden üç ürün) |
+| `POST .../supply/{prices, drop, loss, pause, resume, read}` | Bekleyen fiyatları, azalan dosyayı ya da zararına satışı onayla, durdur, sürdür, şimdi oku |
+| `GET .../supply/texts?seed=` | Onay bekleyen özgün metinlerden türlere yayılmış 8 örnek: `name`, `type`, `text`, `open` (Google'a açılır mı) |
+| `POST .../supply/texts` | `ok: true` hazır metinlerin hepsini onaylar (`off`: kullanılmayacaklar, `later`: sonradan gelenler de); `ok: false` onayı geri alır |
 | `GET, POST /v1/orders/{sipariş}/supplier` | Satıcı: tedarikçiye girilecek hazır bilgi (adresin açılışı kayda geçer) · "ilettim" |
 
 Ürün kaydı: `source = 'supply'`, `source_ref = {katalog}:{stok kodunun özeti}`, `attributes.supply = {feed, job, sku, imgs, sig, face}` (o an satan tedarikçi; `face`: adını ve resmini veren), varsa `gtin`. Bütün tedarikçileri `core.supply_sources`'tadır (118); ilanın sahibine `suppliers` olarak döner. `supply` ve alış fiyatı yalnız satıcıya döner.
