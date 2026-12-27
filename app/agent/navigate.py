@@ -21,12 +21,22 @@ SEED_PATH = Path(__file__).resolve().parent.parent.parent / "db" / "seed" / "des
 _FOLD = str.maketrans("çğıöşüâîû", "cgiosuaiu")
 FIND_WORDS = 8   # daha uzun cumle is bulma istegi sayilmaz, modele kalir
 SHOWN = 20
+OWN = ("jobs", "goods")      # kisinin kendi kayitlari: durumuyla ya da adiyla da sorulur
 _SUFFIX = 3   # "islerime", "ilanlarimi": sozcugun sonuna gelebilecek en uzun ek
 
 
 def _fold(text: str) -> str:
     t = text.replace("İ", "i").replace("I", "ı").lower().translate(_FOLD)
     return " ".join("".join(ch if ch.isalnum() else " " for ch in t).split())
+
+
+folded = _fold
+
+
+def plain_words(text: str) -> list[str]:
+    """Cumlenin dolgu ve fiil disindaki sozcukleri (katlanmis)."""
+    f = _book()["find"]
+    return [w for w in _fold(text).split() if w not in f["_filler"] and w not in f["_verbs"]]
 
 
 @lru_cache(maxsize=1)
@@ -39,7 +49,7 @@ def _book() -> dict:
     f = data["find"]
     f["_verbs"], f["_filler"] = {_fold(w) for w in f["verbs"]}, {_fold(w) for w in f["filler"]} | data["_filler"]
     keys = {d["key"]: d for d in data["destinations"]}
-    nouns = {w: d for d in data["destinations"] if d.get("source") == "jobs" for w in d["_words"] if " " not in w}
+    nouns = {w: d for d in data["destinations"] if d.get("source") in OWN for w in d["_words"] if " " not in w}
     nouns.update({_fold(w): keys[k] for w, k in f["one"].items()})
     f["_nouns"] = sorted(nouns.items(), key=lambda x: -len(x[0]))
     # Uzun soz once: "teklif bekleyen" icinde "bekleyen" de gecer
@@ -128,14 +138,19 @@ def asked_jobs(text: str) -> Asked | None:
             rest, state = rest[:i] + rest[i + n:], s
             break
     rest = [w for w in rest if w and w not in book["_filler"]]
-    if not (own or (dest["key"] == "isler" and not rest)) or not (state or (rest and verb)):
+    if not (own or (dest["key"] == "isler" and not rest)) or not (state or (rest and (verb or dest["source"] == "goods"))):
         return None
     return Asked(dest, state, tuple(rest))
 
 
 def _named(word: str, job: dict) -> bool:
-    """Soz isin adinda ya da rolunde geciyor mu ("boya" - "Evimi boyatmak", "temizliği" - "Temizlik")?"""
-    for t in _fold(f"{job['title']} {job.get('role') or ''}").split():
+    """Soz isin adinda ya da rolunde geciyor mu?"""
+    return named(word, f"{job['title']} {job.get('role') or ''}")
+
+
+def named(word: str, text: str) -> bool:
+    """Katlanmis soz metnin bir sozcugu mu ("boya" - "Evimi boyatmak", "temizliği" - "Temizlik")?"""
+    for t in _fold(text).split():
         if len(word) < 3 or len(t) < 3:
             if word == t:
                 return True
@@ -159,6 +174,13 @@ async def find_jobs(conn: AsyncConnection, owner_id: UUID, text: str) -> tuple[d
 
     if (a := asked_jobs(text)) is None:
         return None
+    if a.dest["source"] == "goods":      # "termos ürünlerim", "yayındaki ürünlerim"; adi uyan urun yoksa karar modelindir
+        from app.agent import goods
+
+        if a.state is not None and a.state.get("is") != "live":
+            return None
+        hit = await goods.mine(conn, owner_id, a.words, text if a.words else "")
+        return hit and (a.dest, hit[0] or a.dest["empty"], chat_screen(hit[1]) if hit[1] else None)
 
     async def look(archived: bool) -> list[dict]:
         jobs = await list_jobs(conn, owner_id, limit=200, archived=archived)
@@ -184,17 +206,29 @@ async def my_jobs(conn: AsyncConnection, owner_id: UUID, text: str) -> tuple[dic
     if (hit := await find_jobs(conn, owner_id, text)) is not None:
         return hit
     dest = match(text)
-    if dest is None or dest.get("source") != "jobs" or not any(
+    if dest is None or dest.get("source") not in OWN or not any(
             w.startswith(b) and b.endswith("m") for w in _fold(text).split() for b in dest["_words"]):
         return None
+    if dest["source"] == "goods":
+        said, scr = await shown_goods(conn, owner_id, dest)
+        return dest, said, scr
     scr = await screen(conn, owner_id, None, False, dest)
     return dest, f"{dest['label']} burada.", scr
 
 
+async def shown_goods(conn: AsyncConnection, owner_id: UUID, dest: dict, text: str = "") -> tuple[str, dict | None]:
+    """ "ürünlerim": kac urunun satista oldugu, katalogun ve urunler."""
+    from app.agent import goods
+    from app.screens.compose import chat_screen
+
+    said, blocks = await goods.mine(conn, owner_id, text=text) or ("", [])
+    return said or dest["empty"], chat_screen(blocks) if blocks else None
+
+
 async def screen(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None, verified: bool,
-                 dest: dict) -> dict | None:
+                 dest: dict, text: str = "") -> dict | None:
     """Hedefin bloklarini sohbete konacak ekran olarak kurar. Gosterilecek bir sey yoksa (or. modul kapali,
-    randevu yok) None: istek modele birakilir."""
+    randevu yok) None: istek modele birakilir. text: kisinin serbest cumlesi (modelin sectigi hedefte neyi sordugu)."""
     from app.screens.compose import chat_screen
 
     head = {"type": "header", "id": "nav_head", "text": dest["label"]}
@@ -208,6 +242,10 @@ async def screen(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | Non
         if not jobs:
             return chat_screen([head, {"type": "text", "id": "nav_empty", "text": dest.get("empty") or dest["label"]}])
         return chat_screen([head, {"type": "links", "id": "nav_jobs", "items": _job_items(jobs)}])
+
+    if src == "goods":
+        said, scr = await shown_goods(conn, owner_id, dest, text)
+        return chat_screen([head, {"type": "text", "id": "nav_said", "text": said}, *(scr or {}).get("blocks", [])])
 
     from app.agent.panel import panel
 

@@ -286,3 +286,47 @@ async def test_zarar_uyarisi_ve_ozgun_metin_onayi(sayfa, site):
     lid = _q("SELECT listing_id FROM core.supply_texts t JOIN core.supply_feeds f ON f.id = t.feed_id WHERE f.intent_id = %s AND t.state = 'ready' LIMIT 1", iid)[0][0]
     p = await sayfa.open(f"/is/{lid}")
     await expect(p.locator("body")).to_contain_text("deneme metnidir")
+
+
+async def test_urunlerim_ve_ikinci_kez_yapistirilan_baglanti(sayfa):
+    """ "ürünlerim" kendi urunlerini gosterir; ayni baglanti yeniden yapistirilinca yayindaki katalog acilir, ikinci is kalmaz."""
+    baglanti = f"https://bayi.ornek-tedarik.com/urun.xml?key=gizli{uuid4().hex}"
+    await sayfa.guest()
+    p = await sayfa.open("/")
+    await p.fill("#ask-input", f"tedarikçimin ürünleri {baglanti}")
+    await p.locator("#ask-input").press("Enter")
+    kart = p.get_by_role("dialog").frame_locator("iframe")
+    await expect(kart.locator("#now .card")).to_contain_text(re.compile("ürün bağlantını", re.I), timeout=15000)
+    iid, sahip = (str(x) for x in _q("SELECT intent_id, owner_id FROM core.supply_feeds ORDER BY created_at DESC LIMIT 1")[0])
+    tedarikci.oku(iid)
+    p = await sayfa.open(f"/is/{iid}")
+    kutu = p.locator(".supply")
+    await kutu.get_by_role("button", name="Hepsini seç").click()
+    await kutu.get_by_role("checkbox", name="Kargo").check()
+    await kutu.get_by_label("Kargo ücreti (TL)").fill("90")
+    await kutu.get_by_role("button", name="Satıcı bilgimi gir").click()
+    await _satici_bilgisi(p)
+    await expect(kutu).to_contain_text("inceleniyor")
+    _dogrula(iid)
+    p = await sayfa.open(f"/is/{iid}")
+    await kutu.get_by_role("checkbox", name=re.compile("Bayilik sözleşmem")).check()
+    await kutu.get_by_role("button", name="5 ürünü yayınla").click()
+    await expect(kutu).to_contain_text(re.compile("hazırlanıyor|satışta"), timeout=15000)
+    tedarikci.oku(iid)
+
+    p = await sayfa.open("/")
+    await p.fill("#ask-input", "ürünlerim")
+    await p.locator("#ask-input").press("Enter")
+    urunler = p.locator("#home-say a.fd-item")
+    await expect(urunler).to_have_count(4, timeout=15000)
+    await expect(urunler.first).to_contain_text("TL")
+    await expect(p.locator("#home-say")).to_contain_text("4 ürün satışta")
+    await p.wait_for_timeout(500)
+    await _tasmiyor(p)
+    await sayfa.shot("urunlerim")
+
+    await p.fill("#ask-input", baglanti)
+    await p.locator("#ask-input").press("Enter")
+    await expect(kart.locator(".supply")).to_contain_text("4 ürün satışta", timeout=15000)
+    assert _q("SELECT count(*) FROM core.supply_feeds f JOIN core.intents i ON i.id = f.intent_id WHERE f.owner_id = %s AND i.state NOT IN ('closed', 'cancelled')", sahip)[0][0] == 1
+    await sayfa.shot("ayni-baglanti")

@@ -272,7 +272,8 @@ def status_line(phase: str | None, links: int, quotes: int, *, route: str = "", 
     if quotes:
         return f"{quotes} teklif geldi."
     if actions.is_catalog(route):
-        return {"supply_live": "Kataloğun yayında.", "supply_ready": "Ürünler okundu. Ne satacağını ve fiyatını seçmen kaldı."}.get(phase or "", "Tedarikçinin ürünlerini birlikte ekliyoruz.")
+        return {"supply_live": "Kataloğun yayında.", "supply_ready": "Ürünler okundu. Ne satacağını ve fiyatını seçmen kaldı.",
+                "setup": "Tedarikçinin ürün bağlantısını bekliyorum. Yapıştırdıysan ürünler okunuyor."}.get(phase or "", "Tedarikçinin ürünlerini birlikte ekliyoruz.")
     if actions.is_plan(route):
         return {"collect": "Planı birlikte kuruyoruz.", "confirm": "Plan hazır. Bir bakıp onaylaman yeterli.",
                 "gathering": "Katılımcıların yanıtı bekleniyor; sonucu sen kesinleştirirsin."}.get(

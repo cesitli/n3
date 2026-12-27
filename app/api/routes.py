@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import difflib
 import html
 import json
 import re
@@ -467,11 +468,12 @@ async def chat(body: ChatIn, me: Me) -> dict:
         async with owner_tx(me.owner_id) as conn:
             iid = await supply.start(conn, me.owner_id, me.role_edge_id, body.message)
             busy = iid and await supply.row(conn, me.owner_id, iid)
+            known = bool(busy) and busy["state"] in ("live", "paused", "setup") and supply.hidden(body.message) != body.message
         if iid:
             if busy["due_at"]:
                 supply_worker.kick(busy["id"])
-            return {"intent_id": str(iid), "card": None, "reply": None, "suggestions": [], "notice": None, "multi": None, "screen": None,
-                    "resume": None, "closed": False, "ask_close": False, "spawned": [], "said": supply.hidden(body.message)}
+            return {"intent_id": str(iid), "card": None, "reply": "Bu bağlantı zaten bu kataloğunda. Yeniden bağlamana gerek yok, kaldığın yerden sürüyor." if known else None,
+                    "suggestions": [], "notice": None, "multi": None, "screen": None, "resume": None, "closed": False, "ask_close": False, "spawned": [], "said": supply.hidden(body.message)}
     if navigate.leaves(body.message):   # "pencereyi kapat": is acilmaz, ekran kapatir
         return {"intent_id": None, "card": None, "reply": "Açık bir pencere yok.", "suggestions": [], "notice": None, "multi": None, "screen": None,
                 "resume": None, "closed": False, "ask_close": False, "spawned": [], "leave": True}
@@ -860,8 +862,10 @@ async def _supply(me: Me, intent_id: UUID, change) -> dict:
     await ratelimit.check("supply", str(me.owner_id), 20)
     try:
         async with owner_tx(me.owner_id) as conn:
-            await change(conn)
+            there = await change(conn)
             due = await supply.due(conn, me.owner_id)      # bu katalog ve satisi devralacak oteki kataloglar
+            if isinstance(there, UUID):                    # yapistirdigi baglanti baska katalogunda: bos is kapandi, ona gecilir
+                return {"moved": str(there)}
             out = await supply.view(conn, me.owner_id, intent_id)
     except FlowError as e:
         raise _flow_error(e) from e
@@ -4119,15 +4123,17 @@ async def listing_public(listing_id: UUID, request: Request) -> dict:
     return {"listing": item}
 
 
-async def _by_short(short: str) -> UUID | None:
-    """Okunur adresteki kisa kimlikten kayit kimligi (yalniz yayindaki herkese acik kayitlar; tek eslesme)."""
+async def _by_short(short: str, item: str) -> UUID | None:
+    """Okunur adresteki (item) kisa kimlikten kayit kimligi (yalniz yayindaki herkese acik kayitlar). Kisa kimlik kaydin
+    milisaniyesidir: toplu yayinda ayni anda acilan ilanlar onu paylasir, o zaman adresteki ada uyan secilir."""
     lo, hi = seo.id_range(short)
     async with anon_tx() as conn:
         cur = await conn.execute(
-            """SELECT id FROM core.nodes WHERE id BETWEEN %s AND %s AND kind = 'listing' AND visibility = 'public'
-                  AND status = 'active' LIMIT 2""", (lo, hi))
+            """SELECT id, name FROM core.nodes WHERE id BETWEEN %s AND %s AND kind = 'listing' AND visibility = 'public'
+                  AND status = 'active' ORDER BY id LIMIT 100""", (lo, hi))
         rows = await cur.fetchall()
-    return rows[0]["id"] if len(rows) == 1 else None
+    said = item.removesuffix(short).rstrip("-")
+    return max(rows, key=lambda r: difflib.SequenceMatcher(None, seo.slugify(r["name"]), said).ratio())["id"] if rows else None
 
 
 async def _ended_target(lid: UUID) -> str | None:
@@ -4172,7 +4178,7 @@ async def item_page(item_id: str, request: Request):
     item = None
     try:
         if short:
-            lid = await _by_short(short)
+            lid = await _by_short(short, item_id)
         if lid is not None:
             item = await _listing(lid, None)
     except psycopg.Error:  # veritabani yoksa da sayfa acilir (onizlemesiz)

@@ -129,7 +129,7 @@ async def test_catalog_setup_and_publish(client, ted):  # noqa: F811
     assert (await cl.get(f"/v1/jobs/{iid}/supply")).status_code == 404
     r = await cl.post("/v1/chat", json={"message": ted.url})
     x = (await cl.get(f"/v1/jobs/{r.json()['intent_id']}/supply")).json()
-    assert x["state"] == "empty" and "başka bir katalogda" in x["error"]
+    assert x["state"] == "empty" and "başka bir hesapta" in x["error"]
 
 
 async def test_categories_get_their_type_while_reading(client, ted, monkeypatch):  # noqa: F811
@@ -614,3 +614,114 @@ async def test_own_texts_are_approved_once(client, ted, monkeypatch):  # noqa: F
         assert (await cl.get(f"/v1/jobs/{iid}/supply/texts")).status_code in (403, 404)
     finally:
         llm.set_provider(None)
+
+
+async def test_own_goods_are_shown_when_asked(client, ted):  # noqa: F811
+    """ "ürünlerim": iş listesi degil, satistaki kendi urunleri; adiyla ya da turuyle daraltilir, model cagrilmaz."""
+    ted.rows |= {f"T{i}": {"name": f"Çelik termos {i}", "cat": "Mutfak > Termos", "buy": 200 + i, "stock": 1000 + i} for i in range(20)}
+    cl = client
+    biz, iid, _ = await _katalog(cl, ted)
+
+    async def yaz(t: str, **kw) -> tuple[str, dict]:
+        r = await cl.post("/v1/chat", json={"message": t, **kw})
+        assert r.status_code == 200, r.text
+        r = r.json()
+        return r["reply"] or "", {b["id"]: b for b in (r["screen"] or {}).get("blocks", [])}
+    once = _q("SELECT count(*) FROM core.llm_calls")[0][0]
+    _, b = await yaz("Ürünlerim")
+    assert "26 ürünün var" in b["nav_said"]["text"] and "nav_jobs" not in b
+    assert b["my_catalogs"]["items"][0]["href"] == f"/is/{iid}" and "26 ürün satışta" in b["my_catalogs"]["items"][0]["sub"]
+    ilk = b["my_goods"]["items"]
+    assert len(ilk) == 20 and all(x["price"].endswith("TL") and x["photo"] and "Stok" in x["sub"] for x in ilk)
+    assert not any(str(100 + i) + " TL" == x["price"] for x in ilk for i in range(6))      # alis fiyati degil
+    said, b = await yaz("termos ürünlerim")
+    assert "20 ürünün var" in said and {x["label"][:12] for x in b["my_goods"]["items"]} == {"Çelik termos"}
+    said, b = await yaz("satıştaki tişört ürünlerimi göster", intent_id=iid)                 # isin icinden de
+    assert "6 ürünün var" in said and len(b["my_goods"]["items"]) == 6
+    assert not _q("SELECT purpose FROM core.llm_calls ORDER BY created_at DESC LIMIT %s", _q("SELECT count(*) FROM core.llm_calls")[0][0] - once)
+    assert "my_goods" not in (await yaz("fayton ürünlerim"))[1]
+    await _new_guest(cl)                                                                       # baskasinin urunleri gorunmez
+    _, b = await yaz("ürünlerim")
+    assert "satışta ürünün yok" in b["nav_said"]["text"] and "my_goods" not in b
+
+
+async def test_shared_photos_do_not_lock_each_other(client, ted, monkeypatch):  # noqa: F811
+    """Ayni resimleri baska sirayla kullanan urunler ayni anda yazilinca birbirini kilitlemez; hepsi yayina girer."""
+    import random
+
+    ted.rows = {f"R{i}": {"name": f"Pamuklu tişört model {i}", "cat": "Giyim > Tişört", "buy": 100 + i, "stock": 20} for i in range(60)}
+    ortak = [worker.shrink(_resim((i * 20, uuid4().int % 255, 90, 255))) for i in range(12)]
+
+    async def resimler(urls, gate):
+        async with gate:
+            return random.sample(ortak, len(ortak))
+    monkeypatch.setattr(worker, "_photos", resimler)
+    kirik = []
+    monkeypatch.setattr(worker.log, "exception", lambda *a, **_: kirik.append(a))
+    _, iid, v = await _katalog(client, ted)
+    assert not kirik and v["error"] is None and v["live"] == 60
+
+
+async def test_one_broken_product_does_not_stop_the_catalog(client, ted, monkeypatch):  # noqa: F811
+    """Tek urunun hatasi o urunu bekletir, kalanlar yayina girer; sonraki okumada o da girer."""
+    eski, bozuk = worker.attributes, [True]
+
+    def ozellik(it, *a, **k):
+        if bozuk[0] and it.sku == "K2":
+            raise ValueError("bozuk urun")
+        return eski(it, *a, **k)
+    monkeypatch.setattr(worker, "attributes", ozellik)
+    _, iid, v = await _katalog(client, ted)
+    assert v["error"] is None and v["live"] == 5 and "K2" not in _ilanlar(iid)
+    bozuk[0] = False
+    v = await _oku(client, iid)
+    assert v["live"] == 6 and v["error"] is None
+
+
+async def test_products_born_together_keep_their_own_page(client, ted):  # noqa: F811
+    """Toplu yayinda ayni milisaniyede acilan urunler kisa kimligi paylasir: her adres kendi urununu acar."""
+    _, iid, _ = await _katalog(client, ted)
+    owner = _q("SELECT owner_id FROM core.intents WHERE id = %s", iid)[0][0]
+    bas = uuid4().hex[:12]
+    for n, ad in enumerate(("Çelik termos mavi", "Çelik termos kırmızı", "Bambu kesme tahtası")):
+        _q("""INSERT INTO core.nodes (id, owner_id, kind, name, visibility, status, source, source_ref, attributes)
+              SELECT %s, owner_id, kind, %s, visibility, status, source, %s, attributes || jsonb_build_object('title', %s::text, 'search_terms', '1')
+                FROM core.nodes WHERE owner_id = %s AND source = 'supply' LIMIT 1 RETURNING id""", f"{bas}7{n}008000000000000000"[:32], ad, uuid4().hex, ad, owner)
+    for yol, ad in (("celik-termos-mavi", "Çelik termos mavi"), ("celik-termos-kirmizi", "Çelik termos kırmızı"), ("bambu-kesme-tahtasi", "Bambu kesme tahtası")):
+        r = await client.get(f"/is/{yol}-{bas}")
+        assert r.status_code == 200 and f"<h1>{ad}</h1>" in r.text
+
+
+def test_supplier_key_never_reaches_the_log():
+    """httpx istek adresini kayda yazar; adreste bayi anahtari vardir."""
+    import logging
+
+    assert not logging.getLogger("httpx").isEnabledFor(logging.INFO)
+
+
+async def test_same_link_never_opens_a_second_job(client, ted):  # noqa: F811
+    """Yayindaki katalogun baglantisi yeniden yapistirilinca o katalog acilir; bosta bekleyen katalog isleri kapanir."""
+    cl = client
+    biz, iid, _ = await _katalog(cl, ted)
+    owner = _q("SELECT owner_id FROM core.intents WHERE id = %s", iid)[0][0]
+    acik = lambda: {str(r[0]) for r in _q("SELECT f.intent_id FROM core.supply_feeds f JOIN core.intents i ON i.id = f.intent_id WHERE f.owner_id = %s AND i.state NOT IN ('closed', 'cancelled')", owner)}  # noqa: E731
+
+    def bos() -> str:
+        r = _q("""INSERT INTO core.intents (owner_id, kind, state, phase, goal_summary, constraints, ttl_expires_at)
+                  SELECT owner_id, kind, 'awaiting_user', 'setup', 'Boş katalog', constraints, ttl_expires_at FROM core.intents WHERE id = %s RETURNING id""", iid)[0][0]
+        _q("INSERT INTO core.supply_feeds (owner_id, intent_id) VALUES (%s, %s)", owner, r)
+        return str(r)
+    bos(), bos()
+    r = (await cl.post("/v1/chat", json={"message": f"{ted.url}", "intent_id": iid})).json()
+    assert r["intent_id"] == iid and "zaten" in r["reply"] and ANAHTAR not in str(r) and acik() == {iid}
+    yarim = bos()                                                          # bos isin formuna yapistirinca da ona gecilir
+    r = await cl.post(f"/v1/jobs/{yarim}/supply/links", json={"links": ted.url})
+    assert r.status_code == 200 and r.json() == {"moved": iid} and acik() == {iid}
+    yarim = bos()                                                          # yeni tedarikci: bekleyen bos is kullanilir
+    yeni = f"https://oteki-toptan.com/urun.xml?key={ANAHTAR}{uuid4().hex}"
+    r = (await cl.post("/v1/chat", json={"message": yeni})).json()
+    assert r["intent_id"] == yarim and r["reply"] is None and acik() == {iid, yarim}
+    assert (await _bekle(cl, iid))["live"] == 6
+    await _new_guest(cl)                                                   # baskasinin baglantisi: katalogunu ele vermez
+    r = (await cl.post("/v1/chat", json={"message": ted.url})).json()
+    assert r["intent_id"] != iid and "başka bir hesapta" in (await cl.get(f"/v1/jobs/{r['intent_id']}/supply")).json()["error"]

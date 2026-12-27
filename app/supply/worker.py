@@ -40,6 +40,7 @@ DROP = 0.5                             # urun sayisi bu oranin altina inerse uyg
 PHOTOS, SIDE = 3, 1200
 SPENT = 480.0                          # bir calismada bu kadar saniye; kalani sonraki calisma yazar
 AT_ONCE = 6
+BROKEN = 25                            # bir calismada tek tek atlanabilen urun
 STEP = 500                             # suresi bir islemde uzatilan ilan
 
 
@@ -288,13 +289,15 @@ async def _apply(owner: UUID, feed_id: UUID, deadline: float) -> tuple[bool, set
         if lines:
             await _source_save(conn, feed_id, *lines.values())
     if until > (late := datetime.now(timezone.utc) + RENEW):
-        n = STEP
-        while n == STEP:                   # parca parca: on binlerce ilan uzun sure kilitli kalmasin
+        # Kimlikler bir kez okunur: ic ice sorguda planlayici LIMIT'li aramayi satir satir yineleyip dakikalarca surebiliyordu
+        async with owner_tx(owner) as conn:
+            cur = await conn.execute("""SELECT id FROM core.nodes WHERE owner_id = %s AND kind = 'listing' AND source = 'supply' AND attributes #>> '{supply,feed}' = %s
+                                           AND status = 'active' AND (attributes ->> 'expires_at')::timestamptz < %s""", (owner, str(feed_id), late))
+            old = [r["id"] for r in await cur.fetchall()]
+        for i in range(0, len(old), STEP):  # parca parca: on binlerce ilan uzun sure kilitli kalmasin
             async with owner_tx(owner) as conn:
-                n = (await conn.execute("""UPDATE core.nodes SET attributes = jsonb_set(attributes, '{expires_at}', to_jsonb(%s::text)) WHERE id IN (
-                                             SELECT id FROM core.nodes WHERE owner_id = %s AND kind = 'listing' AND source = 'supply' AND attributes #>> '{supply,feed}' = %s
-                                                AND status = 'active' AND (attributes ->> 'expires_at')::timestamptz < %s LIMIT %s)""",
-                                          (until.isoformat(), owner, str(feed_id), late, STEP))).rowcount
+                await conn.execute("UPDATE core.nodes SET attributes = jsonb_set(attributes, '{expires_at}', to_jsonb(%s::text)) WHERE id = ANY(%s::uuid[]) AND status = 'active'",
+                                   (until.isoformat(), old[i:i + STEP]))
     gate, done = asyncio.Semaphore(AT_ONCE), True
     # Resmi alinamayan urun sona kalir: buyuk katalogda her calisma ayni bozuk resimlerle vakit harcamasin
     bare = set(f["stats"].get("bare") or [])
@@ -319,8 +322,11 @@ async def _apply(owner: UUID, feed_id: UUID, deadline: float) -> tuple[bool, set
                 await conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 118))", (f"{owner}:{line['gtin']}",))
                 if await (await conn.execute("SELECT 1 FROM core.supply_sources WHERE gtin = %s", (line["gtin"],))).fetchone():
                     return "again"
-            ids = list((n or {}).get("photos") or []) if not fresh else \
-                [str((await (await conn.execute("SELECT core.supply_photo_add(%s, %s) AS id", (feed_id, b))).fetchone())["id"]) for b in fresh]
+            ids = list((n or {}).get("photos") or [])
+            if fresh:                      # hep ayni sirayla yazilir: ayni resimleri paylasan urunler birbirini kilitlemesin
+                made = {b: str((await (await conn.execute("SELECT core.supply_photo_add(%s, %s) AS id", (feed_id, b))).fetchone())["id"])
+                        for b in sorted(set(fresh), key=lambda b: hashlib.sha256(b).digest())}
+                ids = [made[b] for b in fresh]
             title, attrs = attributes(it if ours else _faced(it, old), cfg, base, list(dict.fromkeys(ids)), stock, None if ours else old.get("type"), written.get(n["id"]) if n else None)
             attrs |= {"expires_at": until.isoformat(), **({"gtin": g} if (g := line["gtin"] or old.get("gtin")) else {}),
                       "supply": {"feed": str(feed_id), "job": str(f["intent_id"]), "sku": it.sku, "imgs": imgs if ours else n["s"].get("imgs"), "sig": sig, "face": face}}
@@ -335,11 +341,24 @@ async def _apply(owner: UUID, feed_id: UUID, deadline: float) -> tuple[bool, set
             await _source_save(conn, feed_id, {**line, "id": x["id"]})
         return None
 
+    async def safe(it: Item, *x) -> str | None:
+        """Bir urunun hatasi oteki binlercesini durdurmaz: o urun beklemede kalir, sonraki okumada yeniden denenir."""
+        nonlocal broken
+        try:
+            return await one(it, *x)
+        except Exception:
+            broken += 1
+            if broken > BROKEN:            # tek urunun sorunu degil (veritabani, disk): is durur, nedeni kayda duser
+                raise
+            log.exception("katalog urunu islenemedi %s %s", feed_id, it.sku)
+            return "failed"
+    broken = 0
+
     for i in range(0, len(todo), 24):
         if time.monotonic() > deadline:
             done = False
             break
-        for x, why in zip(todo[i:i + 24], await asyncio.gather(*(one(*x) for x in todo[i:i + 24])), strict=True):
+        for x, why in zip(todo[i:i + 24], await asyncio.gather(*(safe(*x) for x in todo[i:i + 24])), strict=True):
             (bare.add if why == "photo" else bare.discard)(x[0].sku)
             if why == "again":
                 done = False
@@ -449,7 +468,11 @@ async def main() -> None:
                 return
             await catalog.refresh(conn)
             await actions.refresh(conn)
-        done, wrote = await asyncio.gather(run(), texts.run(SPENT))      # metinler urunler yayina girdikce yazilir
+        # Metinler urunler yayina girdikce yazilir; birinin hatasi otekini yarida kesmez
+        done, wrote = await asyncio.gather(run(), texts.run(SPENT), return_exceptions=True)
+        for what, x in (("katalog", done), ("urun metni", wrote)):
+            if isinstance(x, BaseException):
+                log.error("%s gorevi durdu", what, exc_info=x)
         log.info("katalog gorevi: %s, yazilan metin: %s", done, wrote)
     finally:
         await close_pool()

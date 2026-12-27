@@ -101,7 +101,8 @@ def hidden(text: str) -> str:
 
 
 async def start(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None, text: str) -> UUID | None:
-    """Katalog isini acar; acik katalogu varsa ve yeni baglanti yazilmadiysa ona doner. Kurulu degilse None."""
+    """Katalog isini acar; acik katalogu varsa ve yeni baglanti yazilmadiysa ona doner. Baglanti zaten bir katalogundaysa
+    ikinci is acilmaz, o katalog doner; bos bekleyen katalog isi varsa baglanti ona yazilir. Kurulu degilse None."""
     kind = actions.catalog_kind()
     if kind is None or not await installed(conn):
         return None
@@ -113,6 +114,19 @@ async def start(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
         if r := await cur.fetchone():
             return r["intent_id"]
     title = (actions.get(kind).label if not links else f"Tedarikçi ürünleri ({_host(links[0])})")[:120]
+    if links:
+        empty = await _empties(conn, owner_id)
+        if there := await holds(conn, owner_id, links):
+            for i in empty:
+                await _drop(conn, owner_id, i)
+            return there
+        if empty:
+            await conn.execute("""UPDATE core.intents SET goal_summary = %s, constraints = constraints || %s::jsonb WHERE id = %s AND owner_id = %s""",
+                               (title, Jsonb({"first_message": title}), empty[0], owner_id))
+            for i in empty[1:]:
+                await _drop(conn, owner_id, i)
+            await _first_links(conn, owner_id, empty[0], links)
+            return empty[0]
     cur = await conn.execute(
         """INSERT INTO core.intents (owner_id, role_edge_id, kind, state, phase, goal_summary, constraints, ttl_expires_at)
            VALUES (%s, %s, %s, 'awaiting_user', %s, %s, %s, %s) RETURNING id""",
@@ -122,12 +136,47 @@ async def start(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
     await conn.execute("INSERT INTO core.supply_feeds (owner_id, intent_id) VALUES (%s, %s)", (owner_id, iid))
     await event(conn, owner_id, iid, "supply_started", {})
     if links:
-        try:
-            async with conn.transaction():
-                await links_save(conn, owner_id, iid, " ".join(links))
-        except FlowError as e:       # is acik kalir, nedeni ekranda yazar
-            await conn.execute("UPDATE core.supply_feeds SET error = %s WHERE intent_id = %s", (str(e)[:300], iid))
+        await _first_links(conn, owner_id, iid, links)
     return iid
+
+
+async def _first_links(conn: AsyncConnection, owner_id: UUID, iid: UUID, links: list[str]) -> None:
+    try:
+        async with conn.transaction():
+            await links_save(conn, owner_id, iid, " ".join(links))
+    except FlowError as e:           # is acik kalir, nedeni ekranda yazar
+        await conn.execute("UPDATE core.supply_feeds SET error = %s WHERE intent_id = %s", (str(e)[:300], iid))
+
+
+async def _empties(conn: AsyncConnection, owner_id: UUID) -> list[UUID]:
+    """Baglanti yapistirilmadan bekleyen katalog isleri, en yenisi basta."""
+    cur = await conn.execute("""SELECT f.intent_id FROM core.supply_feeds f JOIN core.intents i ON i.id = f.intent_id
+                                 WHERE f.owner_id = %s AND f.state = 'empty' AND i.state NOT IN ('closed', 'failed', 'expired', 'cancelled') ORDER BY f.created_at DESC""", (owner_id,))
+    return [r["intent_id"] for r in await cur.fetchall()]
+
+
+async def _drop(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> None:
+    """Icine hicbir sey girilmemis katalog isini kapatir: listede bosuna beklemesin."""
+    from app.agent.jobs import close_job
+
+    await close_job(conn, owner_id, intent_id)
+
+
+async def holds(conn: AsyncConnection, owner_id: UUID, urls: list[str]) -> UUID | None:
+    """Bu baglantilarin hepsi kisinin acik bir katalogunda duruyorsa o is."""
+    try:
+        want = {feed.clean_url(u) for u in urls}
+    except FeedError:
+        return None
+    cur = await conn.execute("SELECT id, intent_id FROM core.supply_feeds WHERE owner_id = %s AND host = ANY(%s) AND state NOT IN ('empty', 'closed') ORDER BY created_at",
+                             (owner_id, list({_host(u) for u in want})))
+    for r in await cur.fetchall():
+        try:
+            if want <= set(await links(conn, r["id"])):
+                return r["intent_id"]
+        except Exception:            # anahtar degismis: o katalogun baglantisi okunamiyor
+            continue
+    return None
 
 
 async def installed(conn: AsyncConnection) -> bool:
@@ -171,8 +220,8 @@ def tidy(f: dict) -> dict:
     return f
 
 
-async def links_save(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, text: str) -> None:
-    """Baglantilar sifrelenip saklanir; dosya arka planda okunur."""
+async def links_save(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, text: str) -> UUID | None:
+    """Baglantilar sifrelenip saklanir; dosya arka planda okunur. Donus: baglanti kisinin baska katalogundaysa o is (bu bos is kapanir)."""
     f = await row(conn, owner_id, intent_id)
     if not seal.ready():
         raise FlowError("Bağlantı şu an güvenle saklanamıyor. Biraz sonra yeniden dene.", 503)
@@ -182,6 +231,9 @@ async def links_save(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, tex
         raise FlowError(str(e), 422) from e
     if not 1 <= len(urls) <= feed.MAX_PARTS:
         raise FlowError(f"En çok {feed.MAX_PARTS} bağlantı yapıştırabilirsin.", 422)
+    if f["state"] == "empty" and (there := await holds(conn, owner_id, urls)):
+        await _drop(conn, owner_id, intent_id)
+        return there
     if len({_host(u) for u in urls}) != 1:
         raise FlowError("Bütün bağlantılar aynı tedarikçinin olmalı. Öteki tedarikçi için ayrı katalog aç.", 422)
     if (new := _host(urls[0])) != f["host"] and f["state"] in ("live", "paused"):
@@ -193,7 +245,10 @@ async def links_save(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, tex
             await conn.execute("SELECT core.supply_links_set(%s, %s, %s, %s)",
                                (f["id"], _host(urls[0]), seal.seal(json.dumps(urls), f"supply:{f['id']}"), key))
     except errors.UniqueViolation as e:
-        raise FlowError("Bu bağlantı başka bir katalogda kullanılıyor.", 409) from e
+        mine = await holds(conn, owner_id, urls)
+        raise FlowError("Bu bağlantı zaten başka bir kataloğunda. Orada saatte bir kendiliğinden okunuyor." if mine else
+                        "Bu bağlantı başka bir hesapta kullanılıyor. Tedarikçinden kendi bayi bağlantını iste.", 409) from e
+    return None
 
 
 async def links(conn: AsyncConnection, feed_id: UUID) -> list[str]:

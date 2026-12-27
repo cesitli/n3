@@ -442,8 +442,9 @@ sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/117_supply_types.sql &&
 sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/118_supply_sources.sql && sudo systemctl restart n3
 sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/119_listing_find.sql
 sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/120_supply_texts.sql && sudo systemctl restart n3
-# crontab: */10 * * * * cd /home/cesitliilanlar.com/n3 && .venv/bin/python -m app.supply.worker >> /var/log/n3-supply.log 2>&1
+# crontab: */10 * * * * cd /home/cesitliilanlar.com/n3 && .venv/bin/python -m app.supply.worker >> $HOME/n3-supply.log 2>&1
 ```
+- Kayıt dosyası `$HOME/n3-supply.log`: istek adresleri (bayi anahtarı taşır) yazılmaz. Tek ürünün hatası o ürünü bekletir, 25'ten çoğu görevi durdurur; nedeni dosyadadır.
 - Görev kurulmazsa katalog ilk yayında dolar ama yenilenmez ve 24 saat sonra ürünler satıştan kalkar.
 - Bağlantı `N3_SEAL_KEY` ile şifreli durur; bu anahtar değişirse satıcı bağlantısını yeniden yapıştırır.
 - Bir katalogda en çok `N3_SUPPLY_MAX_ITEMS` ürün yayında olur (varsayılan 20.000). Resimler veritabanında durur: ürün

@@ -2017,6 +2017,7 @@ button.fd-chip:hover { border-color: var(--muted); }
 .fd-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .fd-list li + li { border-top: 1px solid var(--line); }
 .fd-item { display: flex; gap: 12px; align-items: flex-start; width: 100%; padding: 10px 4px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; border-radius: 10px; }
+a.fd-item { text-decoration: none; }
 .fd-item:hover { background: var(--chip); }
 .fd-item .rv-pic { width: 52px; height: 52px; }
 /* Resmi olan kayıt varsa bütün satırlar büyük resimli: ürün seçilirken resme bakılır */

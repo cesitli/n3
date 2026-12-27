@@ -174,10 +174,12 @@ class Link(BaseModel):
     href: Annotated[str, Field(pattern=r"^/[A-Za-z0-9/_\-?=&%.]*$", max_length=200)]   # yalniz site ici
     label: Short
     sub: Short | None = None
+    photo: ImageId | None = None                             # kisinin urunu: resmi ve fiyati satirda durur
+    price: Annotated[str, Field(max_length=60)] | None = None
 
 
 class Links(_B):
-    """Site ici baglanti listesi (ayni rolun diger kayitlari...)."""
+    """Site ici baglanti listesi (ayni rolun diger kayitlari, kisinin urunleri...)."""
     type: Literal["links"]
     items: Annotated[list[Link], Field(max_length=20)]
 
