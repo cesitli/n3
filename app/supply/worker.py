@@ -20,6 +20,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
+from psycopg import errors
 from psycopg.types.json import Jsonb
 
 from app import actions, catalog, images, seo, supply
@@ -39,6 +40,8 @@ RETRY = timedelta(minutes=10)
 DROP = 0.5                             # urun sayisi bu oranin altina inerse uygulanmaz, saticiya sorulur
 PHOTOS, SIDE = 3, 1200
 SPENT = 480.0                          # bir calismada bu kadar saniye; kalani sonraki calisma yazar
+HARD = 1080.0                          # bir katalogun sirasi en cok bu kadar surer; kilidin 20 dakikasindan (supply_claim) kisa olmali
+SWEEP = "60s"                          # resim temizliginin siniri
 AT_ONCE = 6
 BROKEN = 25                            # bir calismada tek tek atlanabilen urun
 STEP = 500                             # suresi bir islemde uzatilan ilan
@@ -369,8 +372,8 @@ async def _apply(owner: UUID, feed_id: UUID, deadline: float) -> tuple[bool, set
                 done = False
             elif why:
                 held[why] += 1
+    await _sweep(owner, feed_id)
     async with owner_tx(owner) as conn:
-        await conn.execute("SELECT core.supply_photos_sweep(%s)", (feed_id,))
         chosen = set(cfg.get("categories") or {})
         fresh = [c for c in dict.fromkeys(i.cat for i in items) if c not in chosen and c not in set(cfg.get("seen_cats") or [])] if cfg.get("seen_cats") is not None else []
         extra = {} if cfg.get("seen_cats") is not None else {"seen_cats": list(dict.fromkeys(i.cat for i in items))[:supply.MAX_CATS]}
@@ -381,6 +384,16 @@ async def _apply(owner: UUID, feed_id: UUID, deadline: float) -> tuple[bool, set
         await conn.execute("UPDATE core.intents SET ttl_expires_at = greatest(ttl_expires_at, now() + make_interval(days => %s)) WHERE id = %s AND owner_id = %s",
                            (supply.TTL_DAYS, f["intent_id"], owner))
     return done, poke
+
+
+async def _sweep(owner: UUID, feed_id: UUID) -> None:
+    """Hicbir urunde kalmayan resimleri siler. Uzarsa birakilir, katalogun geri kalanini durdurmaz: sonraki calisma yeniden dener."""
+    try:
+        async with owner_tx(owner) as conn:
+            await conn.execute("SELECT set_config('statement_timeout', %s, true)", (SWEEP,))
+            await conn.execute("SELECT core.supply_photos_sweep(%s)", (feed_id,))
+    except errors.QueryCanceled:
+        log.error("resim temizligi %s icinde bitmedi, birakildi: %s", SWEEP, feed_id)
 
 
 def _faced(it: Item, old: dict) -> Item:
@@ -447,7 +460,11 @@ async def run(feed_id: UUID | None = None, seconds: float = SPENT) -> int:
             c = await (await conn.execute("SELECT * FROM core.supply_claim(%s)", (feed_id,))).fetchone()
         if c is None:
             break
-        poke = await step(c["id"], c["owner_id"], deadline)
+        try:      # suren sorgu da durur: kilidi dusen katalogu sonraki calisma alinca ayni is ust uste binmesin
+            poke = await asyncio.wait_for(step(c["id"], c["owner_id"], deadline), HARD)
+        except TimeoutError:
+            log.error("katalog %d saniyede bitmedi, birakildi: %s", HARD, c["id"])
+            break
         n += 1
         for x in poke if feed_id else ():       # butun siradakilere bakan calisma onlari zaten alir
             kick(x)

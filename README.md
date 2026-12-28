@@ -118,6 +118,7 @@ bütün sınıflamaları, aşağıda) ve ürün sınıfı (`product_class`; GS1 
 - `db/migrations/118_supply_sources.sql`: tek ürün, altında tedarikçileri (Anayasa 13.19 k, v1.44; `app/supply/same.py`). Tedarikçi başına stok, alış ve okunma saati `core.supply_sources` içinde durur.
 - `db/migrations/120_supply_texts.sql`: katalog ürünlerine özgün metin (Anayasa 13.19 l, v1.45; `app/supply/texts.py`). Metinler onaylanana kadar yalnız `core.supply_texts` içinde durur. Çalıştırılmazsa katalog eskisi gibi tedarikçinin metniyle çalışır.
 - `db/migrations/121_supply_send.sql`: siparişi tedarikçiye siteden iletme (Anayasa 13.19 m, v1.46; `app/supply/send.py`, `gates.py`). Hesap anahtarları `core.supply_accounts` içinde şifreli, iletimin durumu `core.supply_sends` içinde durur. Çalıştırılmazsa sipariş eskisi gibi elle iletilir.
+- `db/migrations/122_supply_sweep.sql`: katalogda kullanılmayan resimlerin temizliği ürünleri resim başına değil bir kez okur (`core.supply_photos_sweep`). Çalıştırılmazsa büyük katalogda temizlik bitmez; görev onu 60 saniyede bırakır, eski resimler silinmeden kalır.
 - `db/migrations/119_listing_find.sql`: cümleyle arama ve benzer kayıt önerisi, satır güvenliği altında da indeksi kullanır (`core.listing_find`, `core.listing_like`). Bir hesabın çok ürünü ötekileri aday listesinden düşürmez. Çalıştırılmazsa ikisi de eski, yavaş yoldan çalışır.
 - `db/seed/place_offers.json`: rehberdeki işletmenin penceresinde gösterilen "bu türde sık sunulanlar" (Anayasa 13.18 g; `app/places/ask.py`). Veritabanına yüklenmez, göç istemez; yeni tür ya da kategori satır eklenerek gelir, uygulama yeniden başlayınca geçerli olur.
 - `db/roles/create_api_login.sql`: uygulamanın bağlanacağı `n3_api` giriş rolü
@@ -444,10 +445,13 @@ sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/118_supply_sources.sql 
 sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/119_listing_find.sql
 sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/120_supply_texts.sql && sudo systemctl restart n3
 sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/121_supply_send.sql && sudo systemctl restart n3
+sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/122_supply_sweep.sql && sudo systemctl restart n3
 # crontab: */10 * * * * cd /home/cesitliilanlar.com/n3 && .venv/bin/python -m app.supply.worker >> $HOME/n3-supply.log 2>&1
 ```
 - Kayıt dosyası `$HOME/n3-supply.log`: istek adresleri (bayi anahtarı taşır) yazılmaz. Tek ürünün hatası o ürünü bekletir, 25'ten çoğu görevi durdurur; nedeni dosyadadır.
 - Siparişi siteden iletmek için satıcı katalog kartında iki anahtar yapıştırır: tedarikçinin API anahtarı ve kargo hizmetinin API anahtarı. Fiyat ve kargo takibi aynı zamanlı görevle sorulur. Yeni tedarikçi ya da kargo hizmeti `db/seed/supply_services.json` içine yazılır; konuştuğu dil yeniyse `app/supply/gates.py` içine bir sınıf eklenir. Denemeler taklit hizmetle çalışır (`tests/sahte_hizmet.py`), gerçek sipariş açılmaz.
+- Bir kataloğun sırası en çok 18 dakika sürer, sonra bırakılır ve kaldığı yerden yeniden alınır. 122'den önce başlayıp takılmış temizlikler şununla durdurulur (yayındaki ürünlere dokunmaz):
+  `sudo -u postgres psql -p 5436 -d n3_dev -c "SELECT count(pg_cancel_backend(pid)) FROM pg_stat_activity WHERE state = 'active' AND query LIKE 'SELECT core.supply_photos_sweep%' AND now() - query_start > interval '2 minutes'"`
 - Görev kurulmazsa katalog ilk yayında dolar ama yenilenmez ve 24 saat sonra ürünler satıştan kalkar.
 - Bağlantı `N3_SEAL_KEY` ile şifreli durur; bu anahtar değişirse satıcı bağlantısını yeniden yapıştırır.
 - Bir katalogda en çok `N3_SUPPLY_MAX_ITEMS` ürün yayında olur (varsayılan 20.000). Resimler veritabanında durur: ürün
