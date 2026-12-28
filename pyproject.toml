@@ -18,6 +18,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest>=8", "pytest-asyncio>=0.24", "pytest-xdist>=3.6"]
 ekran = ["playwright==1.63.0"]   # onayli ekranlarin tarayici testleri (tests/ekran); ardindan: playwright install chromium
+anlam = ["onnxruntime>=1.20", "tokenizers>=0.20"]   # anlamla eslestirme gorevi (python -m app.meaning.worker); site surecleri kullanmaz
 etl = ["pyarrow>=17", "openpyxl>=3.1"]  # python -m app.places.etl (Overture), db/seed/esnaf_meslek_build.py (meslek kollari)
 
 [tool.pytest.ini_options]

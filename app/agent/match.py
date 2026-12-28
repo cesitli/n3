@@ -396,8 +396,8 @@ RANKED = 40        # olcutlere gore siralanan aday (find.rank)
 _TOPIC_MIN = 0.5   # konu benzerligi esigi (pg_trgm word_similarity, iki yonun buyugu)
 
 
-async def suggestions(conn: AsyncConnection, owner_id: UUID, r: dict, limit: int = 6) -> list[dict]:
-    """Diger kullanicilarin gorunur kayitlari: konu benzerligi (pg_trgm) + once karsi taraf."""
+async def alike(conn: AsyncConnection, r: dict, limit: int) -> list[dict]:
+    """Yayindaki kayitlardan konusu harf harf benzeyenler (pg_trgm), once karsi taraf; bakanin kendi kayitlari girmez."""
     q = _topic_of(r)
     mine = job_side(r)
     # Aday satirlar trigram indeksinden gelir (054: nodes_listing_topic_trgm); eskiden her etkin kayit icin benzerlik
@@ -405,7 +405,7 @@ async def suggestions(conn: AsyncConnection, owner_id: UUID, r: dict, limit: int
     # aranan metne (ya da onun bir kelimesine) benzeyen bir parca var. Skor ve esik eskisiyle ayni.
     terms = [w for w in q.split() if len(w) >= 3][:8] + [q]
     await conn.execute("SELECT set_config('pg_trgm.word_similarity_threshold', %s, true)", (str(_TOPIC_MIN),))
-    args = {"q": q, "terms": terms, "min": _TOPIC_MIN, "me": owner_id, "side": mine, "lim": max(limit, RANKED) if mine == "demand" else limit}
+    args = {"q": q, "terms": terms, "min": _TOPIC_MIN, "side": mine, "lim": limit}
     # Indeks satir guvenligi altinda kullanilamaz: adaylari 119'daki islev bulur, kayit yine guvenlikle okunur
     found = """SELECT n.id, n.owner_id, n.name, n.attributes, n.created_at, f.score
                  FROM core.listing_like(%(q)s, %(terms)s::text[], %(min)s::real, %(side)s, %(lim)s) WITH ORDINALITY AS f(id, score, nth)
@@ -418,7 +418,7 @@ async def suggestions(conn: AsyncConnection, owner_id: UUID, r: dict, limit: int
                FROM core.nodes n
               WHERE n.kind = 'listing' AND n.visibility = 'public' AND n.status = 'active'
                 AND coalesce(n.attributes ->> 'topic', n.name) OPERATOR(extensions.%%>) ANY (%(terms)s::text[])
-                AND n.owner_id <> %(me)s AND NOT n.attributes ? 'unlisted'
+                AND n.owner_id <> core.current_owner() AND NOT n.attributes ? 'unlisted'
                 AND (n.attributes ->> 'expires_at')::timestamptz > now())
            SELECT * FROM cand WHERE score >= %(min)s
             ORDER BY (attributes ->> 'side' <> %(side)s) DESC, score DESC, created_at DESC
@@ -428,15 +428,44 @@ async def suggestions(conn: AsyncConnection, owner_id: UUID, r: dict, limit: int
             cur = await conn.execute(found, args)
     except (errors.UndefinedFunction, errors.InsufficientPrivilege):   # 119 calistirilmadi
         cur = await conn.execute(slow, args)
+    return await cur.fetchall()
+
+
+async def _read_fits(conn: AsyncConnection, ids: list) -> list[dict]:
+    cur = await conn.execute(
+        """SELECT n.id, n.owner_id, n.name, n.attributes, n.created_at, 1.0 AS score FROM core.nodes n
+            WHERE n.id = ANY(%s) AND n.kind = 'listing' AND n.visibility = 'public' AND n.status = 'active' AND NOT n.attributes ? 'unlisted'
+              AND (n.attributes ->> 'expires_at')::timestamptz > now() ORDER BY array_position(%s::uuid[], n.id)""", (ids, ids))
+    return await cur.fetchall()
+
+
+async def suggestions(conn: AsyncConnection, owner_id: UUID, r: dict, limit: int = 6) -> list[dict]:
+    """Diger kullanicilarin gorunur kayitlari: once karsi taraf. Yapay zekanin okuyup "bu isi karsilar" dedikleri basta,
+    "karsilamaz" dedikleri sonda (app/meaning); henuz okunmayanlar konu benzerligiyle (pg_trgm) arada durur."""
+    from app import meaning
+
+    mine = job_side(r)
+    said = await meaning.verdicts(conn, r["id"])
     from app.agent.booking import open_attrs
 
-    rows = await cur.fetchall()
+    rows = await alike(conn, r, max(limit, RANKED) if mine == "demand" or said else limit)
+    if said:
+        fits = await _read_fits(conn, [k for k, v in said.items() if v])
+        have = {x["id"] for x in fits}
+        rows = [*fits, *(x for x in rows if x["id"] not in have)]
+
+    def order(x: dict) -> tuple[bool, int]:
+        return (x["attributes"] or {}).get("side") == mine, {True: 0, None: 1, False: 2}[said.get(x["id"])]
+
     if mine == "demand" and rows:
         # Arayanin cumlesindeki olcutler (renk, tutar, yer): tutanlar once. Yalniz sira degisir; hicbir kayit elenmez.
         from app.agent import find
 
         off = find.rank(rows, _first(r))
-        rows = [x for _, x in sorted(zip(off, rows, strict=True), key=lambda p: ((p[1]["attributes"] or {}).get("side") == mine, p[0]))][:limit]
+        rows = [x for _, x in sorted(zip(off, rows, strict=True), key=lambda p: (*order(p[1]), p[0]))]
+    elif said:
+        rows = sorted(rows, key=order)
+    rows = rows[:limit]
     cur = await conn.execute(
         """SELECT payload ->> 'listing_id' AS lid FROM core.events
             WHERE owner_id = %s AND kind = 'interest_sent'""", (owner_id,))
