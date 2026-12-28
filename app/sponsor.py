@@ -197,15 +197,14 @@ async def click(conn: AsyncConnection, sponsorship_id: UUID) -> dict:
 async def summary(conn: AsyncConnection, owner_id: UUID) -> dict | None:
     """Panel ve Araclar: yalniz yayinda kaydi olan hesapta (kaydi yoksa one cikaracak bir sey yok)."""
     cur = await conn.execute(
-        """SELECT count(*) AS n FROM core.nodes
+        """SELECT EXISTS (SELECT 1 FROM core.nodes      -- var mi yeter: on binlerce urunu saymak her acilista beklettirir
             WHERE owner_id = %s AND kind = 'listing' AND visibility = 'public' AND status = 'active'
-              AND NOT attributes ? 'unlisted' AND (attributes ->> 'expires_at')::timestamptz > now()""", (owner_id,))
-    pages = (await cur.fetchone())["n"]
-    if not pages or not await installed(conn):
+              AND NOT attributes ? 'unlisted' AND (attributes ->> 'expires_at')::timestamptz > now()) AS any""", (owner_id,))
+    if not (await cur.fetchone())["any"] or not await installed(conn):
         return None
     cur = await conn.execute(
         """SELECT count(*) FILTER (WHERE %s BETWEEN starts_on AND ends_on) AS live,
                   count(*) FILTER (WHERE ends_on BETWEEN %s AND %s + 1) AS ending
              FROM core.sponsorships WHERE owner_id = %s""", (_today(), _today(), _today(), owner_id))
     r = await cur.fetchone()
-    return {"pages": pages, "live": r["live"], "ending": r["ending"]}
+    return {"live": r["live"], "ending": r["ending"]}

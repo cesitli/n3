@@ -47,6 +47,7 @@ from app.catalog import get as get_type
 from app.catalog import license_for as catalog_license
 from app.catalog import path as type_path
 from app.config import get_settings
+from app.db.pool import rows_by
 from app.llm.redact import redact
 from app.places import areas as tr_areas
 from app.places.tr import IL, fold
@@ -2392,14 +2393,18 @@ async def role_listings(conn: AsyncConnection, owner_id: UUID, ref: str | None, 
     sayfa da ilan degildir; subeler ve bayiler kendi basliginda."""
     if not ref:
         return []
-    cur = await conn.execute(
+    rows = await rows_by(
+        conn,
+        """SELECT n.id, n.name FROM core.role_listings(%(o)s, %(ref)s, %(not)s, %(kind)s, %(n)s) WITH ORDINALITY AS f(id, nth)
+             JOIN core.nodes n ON n.id = f.id ORDER BY f.nth""",
         """SELECT id, name FROM core.nodes
-            WHERE owner_id = %s AND kind = 'listing' AND visibility = 'public' AND status = 'active'
-              AND attributes ->> 'role_ref' = %s AND id <> %s
-              AND attributes ->> 'side' = 'supply' AND attributes ->> 'kind' IS DISTINCT FROM %s
+            WHERE owner_id = %(o)s AND kind = 'listing' AND visibility = 'public' AND status = 'active'
+              AND attributes ->> 'role_ref' = %(ref)s AND id <> %(not)s
+              AND attributes ->> 'side' = 'supply' AND attributes ->> 'kind' IS DISTINCT FROM %(kind)s
               AND (attributes ->> 'expires_at')::timestamptz > now()
-            ORDER BY updated_at DESC LIMIT %s""", (owner_id, ref, exclude, KIND, limit))
-    return [{"listing_id": str(x["id"]), "title": x["name"]} for x in await cur.fetchall()]
+            ORDER BY updated_at DESC LIMIT %(n)s""",
+        {"o": owner_id, "ref": ref, "not": exclude, "kind": KIND, "n": limit})
+    return [{"listing_id": str(x["id"]), "title": x["name"]} for x in rows]
 
 
 def when_text(w: dict | None) -> str | None:

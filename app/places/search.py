@@ -15,10 +15,12 @@ from psycopg import AsyncConnection, errors
 from app.catalog import current as catalog
 from app.catalog import fetch as fetch_type
 from app.catalog import local_trade
+from app.db.pool import rows_by
 from app.places.tr import IL, IL_BY_FOLD, fold
-from app.places.trades import Trade, by_key, name_has, trade_for
+from app.places.trades import Trade, by_key, name_has, stem_regex, trade_for
 
 ATTRIBUTION = "Kaynak: Overture Maps Foundation (açık veri)"
+FOUND_MAX = 500     # bir yerde siralanan en cok isletme (en uygunlari, 123)
 HIDDEN_ROOM = 5      # sahibi gizlemis satirlarin yerine siradakiler gelsin
 MIN_LOCAL = 3        # ilcede bundan az aday varsa il geneline genisle
 LIMIT = 10           # is ekraninda gosterilen kayit (sponsorlular dahil toplam 10; app/agent/match.py)
@@ -156,20 +158,25 @@ def _score(row: dict, trade: Trade, own: tuple[str, ...] = ()) -> float | None:
 
 async def _fetch(conn: AsyncConnection, trade: Trade, city: str, district: str | None,
                  not_district: str | None = None, own: tuple[str, ...] = ()) -> list[dict]:
-    cur = await conn.execute(
-        """SELECT id, name, city, district, source_confidence AS conf,
-                  attributes ->> 'category' AS category, attributes -> 'categories' AS cats,
-                  attributes ->> 'phone' AS phone, coalesce((attributes ->> 'phone_mobile')::boolean, false) AS mobile
-             FROM core.nodes
+    cols = """SELECT n.id, n.name, n.city, n.district, n.source_confidence AS conf,
+                     n.attributes ->> 'category' AS category, n.attributes -> 'categories' AS cats,
+                     n.attributes ->> 'phone' AS phone, coalesce((n.attributes ->> 'phone_mobile')::boolean, false) AS mobile"""
+    rows = await rows_by(
+        conn,
+        cols + """ FROM core.places_find(%(main)s::text[], %(near)s::text[], %(name)s, %(own)s, %(avoid)s, %(first)s, %(city)s, %(district)s, %(nd)s, %(max)s) AS f(id)
+                    JOIN core.nodes n ON n.id = f.id""",
+        cols + """
+             FROM core.nodes n
             WHERE kind = 'provider' AND source = 'overture' AND status = 'active' AND visibility = 'public'
               AND city = %(city)s
               AND (%(district)s::text IS NULL OR district = %(district)s)
               AND (%(nd)s::text IS NULL OR district IS DISTINCT FROM %(nd)s)
               AND (attributes -> 'categories') ?| %(cats)s::text[]
-            LIMIT 500""",
-        {"city": city, "district": district, "nd": not_district, "cats": list(trade.cats + trade.near)})
+            LIMIT %(max)s""",
+        {"city": city, "district": district, "nd": not_district, "cats": list(trade.cats + trade.near), "max": FOUND_MAX, "main": list(trade.cats),
+         "near": list(trade.near), "name": stem_regex(trade.name_words), "own": stem_regex(own), "avoid": stem_regex(trade.avoid), "first": trade.places_by_model})
     out = []
-    for r in await cur.fetchall():
+    for r in rows:
         s = _score(r, trade, own)
         if s is not None:
             out.append({**r, "score": s})
@@ -184,26 +191,28 @@ async def _nearest(conn: AsyncConnection, trade: Trade, city: str, limit: int, o
     if not trade.cats:
         return []
     await conn.execute("SELECT set_config('jit', 'off', true)")     # birkac yuz satirlik is; derlemesi sorgudan uzun suruyor
-    cur = await conn.execute(
-        """WITH c AS (SELECT extensions.st_setsrid(extensions.st_makepoint(
+    ask = lambda src: f"""WITH c AS (SELECT extensions.st_setsrid(extensions.st_makepoint(
                                  percentile_cont(0.5) WITHIN GROUP (ORDER BY extensions.st_x(g)),
                                  percentile_cont(0.5) WITHIN GROUP (ORDER BY extensions.st_y(g))), 4326)::extensions.geography AS geom
                          FROM (SELECT geom::extensions.geometry AS g FROM core.nodes
                                 WHERE kind = 'provider' AND source = 'overture' AND status = 'active' AND visibility = 'public'
                                   AND city = %(city)s AND geom IS NOT NULL LIMIT 200) s),
                 x AS MATERIALIZED (
-                     SELECT id, name, city, district, geom, source_confidence AS conf, attributes ->> 'category' AS category,
-                            attributes -> 'categories' AS cats, attributes ->> 'phone' AS phone,
-                            coalesce((attributes ->> 'phone_mobile')::boolean, false) AS mobile
-                       FROM core.nodes
-                      WHERE kind = 'provider' AND source = 'overture' AND status = 'active' AND visibility = 'public'
-                        AND geom IS NOT NULL AND city <> %(city)s
-                        AND (attributes -> 'categories') ?| %(cats)s::text[] AND attributes ? 'phone' LIMIT 5000)
+                     SELECT n.id, n.name, n.city, n.district, n.geom, n.source_confidence AS conf, n.attributes ->> 'category' AS category,
+                            n.attributes -> 'categories' AS cats, n.attributes ->> 'phone' AS phone,
+                            coalesce((n.attributes ->> 'phone_mobile')::boolean, false) AS mobile
+                       FROM {src})
            SELECT x.id, x.name, x.city, x.district, x.conf, x.category, x.cats, x.phone, x.mobile,
                   (extensions.st_distance(x.geom, c.geom, false) / 1000)::int AS km
-             FROM x, c WHERE c.geom IS NOT NULL ORDER BY km LIMIT %(lim)s""",
+             FROM x, c WHERE c.geom IS NOT NULL ORDER BY km LIMIT %(lim)s"""  # noqa: E731
+    got = await rows_by(
+        conn, ask("c CROSS JOIN LATERAL core.places_far(%(cats)s::text[], %(city)s, c.geom, 5000) AS f(id) JOIN core.nodes n ON n.id = f.id"),
+        ask("""core.nodes n
+                      WHERE n.kind = 'provider' AND n.source = 'overture' AND n.status = 'active' AND n.visibility = 'public'
+                        AND n.geom IS NOT NULL AND n.city <> %(city)s
+                        AND (n.attributes -> 'categories') ?| %(cats)s::text[] AND n.attributes ? 'phone' LIMIT 5000"""),
         {"city": city, "cats": list(trade.cats), "lim": 20 * limit})     # zincirlerin (ayni ad) altinda kalanlar da gelsin
-    rows = [r for r in await cur.fetchall() if _score(r, trade, own) is not None
+    rows = [r for r in got if _score(r, trade, own) is not None
             and (r["category"] in trade.cats or own and name_has(r["name"], own))]       # uzaktan yalniz asil isi bu olan
     return sorted(rows, key=lambda r: not (own and name_has(r["name"], own)))     # adinda isin konusu gecenler once, sonra uzaklik
 
@@ -251,7 +260,8 @@ async def nearby(conn: AsyncConnection, trade: Trade, city: str, district: str |
 async def _nearby(conn: AsyncConnection, trade: Trade, city: str, district: str | None,
                   asked: set[str] = frozenset(), limit: int = LIMIT, own: tuple[str, ...] = (), far: bool = False) -> dict:
     """far: ilde MIN_LOCAL'dan az varsa baska illerdeki en yakinlar da eklenir (km ile; en sonda)."""
-    here = _dedupe(await _fetch(conn, trade, city, district, own=own))
+    got = await _fetch(conn, trade, city, district, own=own)
+    here = _dedupe(got)
     more: list[dict] = []
     if district and len(here) < MIN_LOCAL:
         more = await _fetch(conn, trade, city, None, not_district=district, own=own)
@@ -265,7 +275,7 @@ async def _nearby(conn: AsyncConnection, trade: Trade, city: str, district: str 
             return {"items": [_item(r, trade, asked) for r in rows], "count_here": len(here), "count_city": n,
                     "widened": True, "far": len(rows) - n}
     return {"items": [_item(r, trade, asked) for r in rows],
-            "count_here": len(here), "count_city": len(here) + len(more) if district else len(here),
+            "count_here": len(here), "count_city": len(here) + len(more) if district else len(here), **({"more": True} if len(got) >= FOUND_MAX else {}),
             "widened": bool(district) and len(here) < MIN_LOCAL and bool(more)}
 
 

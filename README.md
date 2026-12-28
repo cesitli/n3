@@ -119,6 +119,7 @@ bütün sınıflamaları, aşağıda) ve ürün sınıfı (`product_class`; GS1 
 - `db/migrations/120_supply_texts.sql`: katalog ürünlerine özgün metin (Anayasa 13.19 l, v1.45; `app/supply/texts.py`). Metinler onaylanana kadar yalnız `core.supply_texts` içinde durur. Çalıştırılmazsa katalog eskisi gibi tedarikçinin metniyle çalışır.
 - `db/migrations/121_supply_send.sql`: siparişi tedarikçiye siteden iletme (Anayasa 13.19 m, v1.46; `app/supply/send.py`, `gates.py`). Hesap anahtarları `core.supply_accounts` içinde şifreli, iletimin durumu `core.supply_sends` içinde durur. Çalıştırılmazsa sipariş eskisi gibi elle iletilir.
 - `db/migrations/122_supply_sweep.sql`: katalogda kullanılmayan resimlerin temizliği ürünleri resim başına değil bir kez okur (`core.supply_photos_sweep`). Çalıştırılmazsa büyük katalogda temizlik bitmez; görev onu 60 saniyede bırakır, eski resimler silinmeden kalır.
+- `db/migrations/123_listing_speed.sql`: çok ürünlü hesapta ve büyük rehberde ekranların hızı: kısmi indeksler ile `core.listing_posts`, `core.role_listings`, `core.places_find`, `core.places_far` (gerekçe 119 ile aynı). Uyan kayıt çok olunca rehber en uygun işletmeleri, arama (`core.listing_find`) istenen yer, tutar ve sıraya uyanları bütün kayıtların içinden seçer. Site çalışırken kurulur, yeniden başlatma istemez. Çalıştırılmazsa ekranlar eski, yavaş yoldan çalışır ve çok kayıtta yalnız en yeni 600 ilana bakar.
 - `db/migrations/119_listing_find.sql`: cümleyle arama ve benzer kayıt önerisi, satır güvenliği altında da indeksi kullanır (`core.listing_find`, `core.listing_like`). Bir hesabın çok ürünü ötekileri aday listesinden düşürmez. Çalıştırılmazsa ikisi de eski, yavaş yoldan çalışır.
 - `db/seed/place_offers.json`: rehberdeki işletmenin penceresinde gösterilen "bu türde sık sunulanlar" (Anayasa 13.18 g; `app/places/ask.py`). Veritabanına yüklenmez, göç istemez; yeni tür ya da kategori satır eklenerek gelir, uygulama yeniden başlayınca geçerli olur.
 - `db/roles/create_api_login.sql`: uygulamanın bağlanacağı `n3_api` giriş rolü
@@ -446,6 +447,7 @@ sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/119_listing_find.sql
 sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/120_supply_texts.sql && sudo systemctl restart n3
 sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/121_supply_send.sql && sudo systemctl restart n3
 sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/122_supply_sweep.sql && sudo systemctl restart n3
+sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/123_listing_speed.sql   # birkaç dakika sürebilir, site açık kalır
 # crontab: */10 * * * * cd /home/cesitliilanlar.com/n3 && .venv/bin/python -m app.supply.worker >> $HOME/n3-supply.log 2>&1
 ```
 - Kayıt dosyası `$HOME/n3-supply.log`: istek adresleri (bayi anahtarı taşır) yazılmaz. Tek ürünün hatası o ürünü bekletir, 25'ten çoğu görevi durdurur; nedeni dosyadadır.

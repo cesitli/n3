@@ -40,7 +40,8 @@ from app.places.tr import fold
 
 log = logging.getLogger("n3.find")
 
-POOL = 600              # karsilastirilan en cok aday (en yeniler)
+POOL = 600              # karsilastirilan en cok aday (yere, tutara ve istenen siraya en uygunlar)
+WIDE_POOL = 2000        # veritabaninin siralayamadigi olcut varsa (kilometre, "dizel olmasın"): daha cok aday burada karsilastirilir
 NEAR_POOL = 200         # yakinlar icin ek aday
 MAX_ITEMS, MAX_NEAR, PER_PAGE = 30, 6, 3
 FAR = 0.3               # sinirin bu kadar otesi "yakin" degildir (450 bin istenirken 900 bin gosterilmez)
@@ -388,8 +389,13 @@ def _where(a: dict) -> str:
 # ---------------------------------------------------------------------------
 # Siralama ve gorunum
 # ---------------------------------------------------------------------------
+def _way(want: Want) -> tuple[str, str | None]:
+    """Listenin sirasi: ("asc" | "desc" | "new", None = tutar | alanin adi)."""
+    return want.sort or (("asc", None) if any(b.unit == "money" for b in want.bounds) else ("new", None))
+
+
 def _sorted(fits: list[Fit], want: Want) -> tuple[list[Fit], str]:
-    way, by = want.sort or (("asc", None) if any(b.unit == "money" for b in want.bounds) else ("new", None))
+    way, by = _way(want)
     if way == "new":
         def val(f: Fit):
             return -(f.rec.at.timestamp() if f.rec.at else 0)
@@ -519,8 +525,13 @@ def _type_mark(key: str) -> str:
     return "tyq" + "".join(c for c in key if c.isalnum())
 
 
+def pool_size(want: Want) -> int:
+    hard = _way(want)[1] or any(b.unit != "money" for b in want.bounds) or any(w.neg for w in want.words)
+    return WIDE_POOL if hard else POOL
+
+
 async def _pool(conn: AsyncConnection, want: Want) -> list[dict]:
-    """Aday kayitlar: once cumledeki her sozcugun gectigi kayitlar, sonra biri eksik olanlar (yakinlar); en yeniler."""
+    """Aday kayitlar: once cumledeki her sozcugun gectigi kayitlar, sonra biri eksik olanlar (yakinlar)."""
     groups = []
     for w in want.words:
         if w.neg:
@@ -533,19 +544,26 @@ async def _pool(conn: AsyncConnection, want: Want) -> list[dict]:
         return []
     every = " & ".join(groups)
     but_one = " | ".join("(" + " & ".join(groups[:i] + groups[i + 1:]) + ")" for i in range(len(groups))) if len(groups) > 1 else None
-    city = (want.place or {}).get("city")
-    # Dizin satir guvenligi altinda kullanilamaz: adaylarin kimligini 119'daki islev bulur, kayit yine guvenlikle okunur
-    found = """SELECT n.id, n.owner_id, n.name, n.attributes, n.created_at FROM core.listing_find(%s::tsquery, %s, %s) WITH ORDINALITY AS f(id, nth)
-                 JOIN core.nodes n ON n.id = f.id ORDER BY f.nth"""
-    slow = _SELECT + """ AND core.listing_words(name, attributes) @@ %s::tsquery
-        ORDER BY (coalesce(attributes #>> '{area,city}', attributes #>> '{place,city}') = %s) DESC NULLS LAST, created_at DESC LIMIT %s"""
-    for sql in (found, slow):                                          # slow: 119 calistirilmadi
+    place, size = want.place or {}, pool_size(want)
+    money = [b for b in want.bounds if b.unit == "money"]
+    way, by = _way(want)
+    args = {"side": want.side, "city": place.get("city"), "district": place.get("district"), "way": "new" if by else way,
+            "lo": max((b.lo for b in money if b.lo is not None), default=None), "hi": min((b.hi for b in money if b.hi is not None), default=None)}
+    # Dizin satir guvenligi altinda kullanilamaz: adaylarin kimligini islev bulur, kayit yine guvenlikle okunur. 123 yeri,
+    # tutari ve sirayi butun kayitlara uygular; 119 yalniz en yenileri verir
+    head = "SELECT n.id, n.owner_id, n.name, n.attributes, n.created_at FROM "
+    tail = " WITH ORDINALITY AS f(id, nth) JOIN core.nodes n ON n.id = f.id ORDER BY f.nth"
+    best = f"{head}core.listing_find(%(q)s::tsquery, %(side)s, %(city)s, %(district)s, %(lo)s::numeric, %(hi)s::numeric, %(way)s, %(n)s){tail}"
+    found = f"{head}core.listing_find(%(q)s::tsquery, %(city)s, %(n)s){tail}"
+    slow = _SELECT + """ AND core.listing_words(name, attributes) @@ %(q)s::tsquery
+        ORDER BY (coalesce(attributes #>> '{area,city}', attributes #>> '{place,city}') = %(city)s) DESC NULLS LAST, created_at DESC LIMIT %(n)s"""
+    for sql in (best, found, slow):                                    # found: 123, slow: 119 calistirilmadi
         try:
             async with conn.transaction():
-                rows = await (await conn.execute(sql, (every, city, POOL))).fetchall()
-                if but_one and len(rows) < POOL:
+                rows = await (await conn.execute(sql, {**args, "q": every, "n": size})).fetchall()
+                if but_one and len(rows) < size:
                     have = {r["id"] for r in rows}
-                    rows += [r for r in await (await conn.execute(sql, (but_one, city, NEAR_POOL + len(rows)))).fetchall() if r["id"] not in have]
+                    rows += [r for r in await (await conn.execute(sql, {**args, "q": but_one, "n": NEAR_POOL + len(rows)})).fetchall() if r["id"] not in have]
                 return rows
         except (errors.UndefinedFunction, errors.InsufficientPrivilege):
             continue
@@ -628,7 +646,7 @@ async def look(conn: AsyncConnection, owner_id: UUID, text: str, drop: set[str] 
         return None, False
     whole = not drop and want.parts == 1 and not re.search(r"[,.;:\n]", text)
     return ({"type": "results", "id": "find", "q": text[:600], "drop": sorted(drop), "chips": chips,
-            "items": found, "near": close, "total": len(good), **({"more": True} if len(rows) >= POOL else {}), "order": order,
+            "items": found, "near": close, "total": len(good), **({"more": True} if len(rows) >= pool_size(want) else {}), "order": order,
             "side": want.side, "start": text[:300] if whole else _sentence(m, chips),
             **({"missed": [w.alts[0][:40] for w in m.unknown][:3]} if m.unknown else {})}, False)
 
