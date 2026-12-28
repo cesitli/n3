@@ -1,4 +1,6 @@
 """Cumleyle arama uctan uca (Sozlesmeler 1.10): liste sohbette gelir, is acilmaz; kisi isterse ise cevirir."""
+import json
+
 import psycopg
 import pytest
 
@@ -110,6 +112,40 @@ async def test_suren_isin_onerileri_olcutlere_gore(client, temiz):  # noqa: F811
         found = await match.suggestions(conn, sahip, await match._intent(conn, sahip, iid), limit=6)
     sira = [f["listing_id"] for f in found if f["listing_id"] in (pahali, ucuz, asiyor, baska)]
     assert set(sira[:2]) == {pahali, ucuz} and set(sira) == {pahali, ucuz, asiyor, baska}
+
+
+async def test_cok_kayitta_tutar_yer_ve_sira_butun_kayitlara_uygulanir(client, temiz, monkeypatch):  # noqa: F811
+    """123: aday sayisi sinirli olsa da en ucuz, tutara uyan ve istenen yerdeki eski kayitlar listeden dusmez."""
+    from app.agent import find
+    x, ids = await _kur(client)
+    monkeypatch.setattr(find, "POOL", 5)
+    monkeypatch.setattr(find, "NEAR_POOL", 5)
+    with psycopg.connect(ADMIN, autocommit=True) as c:      # hepsi daha yeni, daha pahali ve baska ilde
+        kopya = """INSERT INTO core.nodes (owner_id, kind, name, visibility, status, source, attributes, created_at)
+                   SELECT owner_id, kind, name || ' ' || g, visibility, status, source, attributes || jsonb_build_object('area', '{"city": "Ankara", "district": "Çankaya"}'::jsonb,
+                          'fields', jsonb_build_array(attributes #> '{fields,0}', jsonb_build_object('label', attributes #>> '{fields,1,label}', 'value', '9' || g || '.000 TL'))),
+                          now() + interval '1 minute' FROM core.nodes, generate_series(10, 49) g WHERE id = %s"""
+        c.execute(kopya, (ids[0],))
+    bul = lambda q: client.post("/v1/search", json={"q": q, "drop": []})  # noqa: E731
+    ad = f"sadece {x.on}{x.secenek[0]} {SOZ} {x.ad}"
+    pahali, ucuz, asiyor, _ = ids
+    b = _liste((await bul(f"{ad} 500000 e kadar")).json())
+    assert [i["listing_id"] for i in b["items"]] == [ucuz, pahali]
+    b = _liste((await bul(f"en ucuz {ad}")).json())
+    assert [i["listing_id"] for i in b["items"]][:3] == [ucuz, pahali, asiyor] and b["more"]
+    b = _liste((await bul(f"Samsun {ad}")).json())
+    assert {i["listing_id"] for i in b["items"]} == {ucuz, pahali, asiyor}
+
+
+def test_tutar_yalniz_tek_ve_belliyse_okunur():
+    """core.listing_price: urunun yazili tutari, yoksa kayittaki tek TL degeri; aralik ve birden cok tutar belirsizdir."""
+    alan = lambda *v: {"fields": [{"label": f"a{i}", "value": x} for i, x in enumerate(v)]}  # noqa: E731
+    for a, beklenen in ((alan("480.000 TL"), 480000), (alan("1.250,50 TL"), 1250.5), (alan("450 TL / saat", "Mavi"), 450), (alan("100 - 200 TL"), None),
+                        (alan("5 TL", "6 TL"), None), (alan("2,5 milyon TL"), None), (alan("Mavi"), None), ({}, None),
+                        ({"product": {"price": {"amount": 145}}, **alan("9 TL", "8 TL")}, 145), ({"product": {"price": {"amount": None}}, **alan("9 TL")}, 9)):
+        with psycopg.connect(ADMIN) as c:
+            got = c.execute("SELECT core.listing_price(%s::jsonb)", (json.dumps(a),)).fetchone()[0]
+        assert (None if got is None else float(got)) == beklenen, a
 
 
 async def test_adaylari_bulan_islev_yalniz_aciktaki_kaydi_verir(client, temiz):  # noqa: F811

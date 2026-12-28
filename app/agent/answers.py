@@ -196,7 +196,8 @@ async def market_lookup(ctx: ToolContext, a: MarketIn) -> Read:
                 data["isletme_sayfalari"] = [r["name"] for r in pages[:SHOWN]]
                 blocks.append({"type": "links", "id": "found_pages", "title": "Sayfası olanlar", "items": [
                     {"href": f"/is/{r['id']}", "label": r["name"][:80], "sub": r["district"]} for r in pages[:SHOWN]]})
-            data["rehber"] = {"isletme_sayisi": max(near.get("count_here") or 0, len(rows)), "ornekler": [
+            many = "en az " if near.get("more") else ""
+            data["rehber"] = {"isletme_sayisi": f"{many}{max(near.get('count_here') or 0, len(rows))}", "ornekler": [
                 {"ad": r["name"], "ilce": r["district"], **({"puan": r["rating"]} if r.get("rating") else {})} for r in rows[:SHOWN]],
                 "not": "Telefon ve adres burada yok; listeden işletmenin adına dokununca açılan pencerede yazar."}
             if rows:

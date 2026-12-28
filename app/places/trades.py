@@ -14,6 +14,8 @@ secer (app/agent/typeplaces.py).
 """
 from __future__ import annotations
 
+import re
+
 from app.catalog import SERVICE_ROUTES, Trade, current, get
 from app.places.tr import fold
 
@@ -69,3 +71,9 @@ def name_has(name: str, stems: tuple[str, ...]) -> bool:
     t = fold(name)
     toks = _starts(t)
     return any(_hits(s, t, toks) for s in stems)
+
+
+def stem_regex(stems: tuple[str, ...]) -> str | None:
+    """name_has'in veritabanindaki karsiligi (core.places_find): katlanmis adda sozcuk basinda aranacak kokler."""
+    soft = [s[:-1] + _SOFT[s[-1]] for s in stems if s.isalpha() and s[-1] in _SOFT]
+    return f"(^| )({'|'.join(re.escape(s) for s in dict.fromkeys([*stems, *soft]))})" if stems else None

@@ -1,5 +1,5 @@
 -- =============================================================================
--- 123 — Çok ürünlü hesapta ve büyük rehberde ekranlar beklemesin (Anayasa 13.19; docs/N3-Sozlesmeler-v1.md).
+-- 123 — Çok ürünlü hesapta ve büyük rehberde ekranlar beklemesin, sonuç eksik kalmasın (Anayasa 13.19; docs/N3-Sozlesmeler-v1.md).
 --
 -- Bir tedarikçi kataloğu 12 bin ilan ekleyince "yayındaki sayfalarım", "bu ilin ilanları" gibi küçük sorular bütün ilanları
 -- tek tek açıp okumaya başladı: sol taraftaki Araçlar, ana ekrandaki öneriler, il/tür ve işletme sayfaları yavaşladı.
@@ -8,6 +8,8 @@
 -- * core.listing_posts, core.role_listings, core.places_find, core.places_far: 119 ile aynı gerekçe. Satır güvenliği açıkken
 --   PostgreSQL jsonb koşulunu indekste arayamaz. İşlevler yalnız kimlik döndürür ve yalnız herkese açık, yayındaki kaydı bulur;
 --   kaydın kendisini uygulama yine satır güvenliğiyle okur.
+-- * Doğru sonuç: uyan kayıt sınırdan çoksa listeye rastgele ya da yalnız en yeni olanlar değil en uygun olanlar girer. Rehber en
+--   uygun işletmeleri, uzaktakilerde en yakınları; arama istenen yeri, tutarı ve sırayı (en ucuz) bütün kayıtlara uygular.
 -- * core.listing_like (119): bakanın kendi kayıtları açılıp okunmadan elenir. Sonuç aynıdır.
 --
 -- Bu dosya çalıştırılmadan da ekranlar açılır (eski, yavaş yoldan). İndeksler CONCURRENTLY kurulur: site çalışırken yazma
@@ -78,28 +80,81 @@ BEGIN
    ORDER BY n.updated_at DESC LIMIT least(p_limit, 200);
 END $$;
 
--- Rehberde il/ilçe ve kategoriye uyan işletmeler (app/places/search.py _fetch)
-CREATE OR REPLACE FUNCTION core.places_find(p_cats text[], p_city text, p_district text, p_not_district text, p_limit integer) RETURNS SETOF uuid
+-- Metnin karşılaştırma biçimi (app/places/tr.py fold): küçük harf, Türkçe harfler ASCII, noktalama boşluk
+CREATE OR REPLACE FUNCTION core.folded(p_text text) RETURNS text LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+  SELECT regexp_replace(lower(translate(p_text, 'çğıöşüâîûÇĞİÖŞÜÂÎÛI', 'cgiosuaiucgiosuaiui')), '[^0-9a-z]+', ' ', 'g')
+$$;
+
+-- Rehberde il/ilçe ve kategoriye uyan işletmeler (app/places/search.py _fetch), en uygunu önce. Sıra search._score ile aynıdır:
+-- sınırdan çok kayıt varsa rastgele değil en uygun olanlar gelir. p_near: geniş kategoriler, yalnız adı uyan girer.
+-- p_name, p_own, p_avoid: addaki kökler (düzenli ifade). p_main_first: asıl işi bu olan öne (modelin seçtiği geniş liste)
+CREATE OR REPLACE FUNCTION core.places_find(p_cats text[], p_near text[], p_name text, p_own text, p_avoid text, p_main_first boolean,
+                                            p_city text, p_district text, p_not_district text, p_limit integer) RETURNS SETOF uuid
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = core, extensions, pg_catalog SET plan_cache_mode = force_custom_plan AS $$
 BEGIN
   RETURN QUERY
-  SELECT n.id FROM core.nodes n
-   WHERE n.kind = 'provider' AND n.source = 'overture' AND n.status = 'active' AND n.visibility = 'public'
-     AND n.city = p_city AND (n.attributes -> 'categories') ?| p_cats
-     AND (p_district IS NULL OR n.district = p_district)
-     AND (p_not_district IS NULL OR n.district IS DISTINCT FROM p_not_district)
+  SELECT x.id FROM (
+    SELECT n.id, n.name, n.source_confidence AS conf, (n.attributes -> 'categories') ?| p_cats AS main,
+           p_main_first AND coalesce(n.attributes ->> 'category' = ANY (p_cats), false) AS first,
+           CASE WHEN coalesce((n.attributes ->> 'phone_mobile')::boolean, false) THEN 1.0 WHEN n.attributes ->> 'phone' <> '' THEN 0.5 ELSE -2.0 END AS reach,
+           coalesce(f.name ~ p_own, false) AS own, coalesce(f.name ~ p_name, false) AS named, coalesce(f.name ~ p_avoid, false) AS avoid
+      FROM core.nodes n, LATERAL (SELECT CASE WHEN coalesce(p_name, p_own, p_avoid) IS NOT NULL THEN core.folded(n.name) END AS name) f
+     WHERE n.kind = 'provider' AND n.source = 'overture' AND n.status = 'active' AND n.visibility = 'public'
+       AND n.city = p_city AND (n.attributes -> 'categories') ?| (p_cats || p_near)
+       AND (p_district IS NULL OR n.district = p_district)
+       AND (p_not_district IS NULL OR n.district IS DISTINCT FROM p_not_district)) x
+   WHERE NOT x.avoid AND (x.main OR x.named OR x.own)
+   ORDER BY CASE WHEN x.main THEN 3.0 + (x.named OR x.own)::int + 2.0 * x.first::int ELSE 1.5 END + 2.0 * x.own::int + x.reach + coalesce(x.conf, 0) DESC,
+            x.name COLLATE "C", x.id
    LIMIT least(p_limit, 500);
 END $$;
 
--- Başka illerdeki telefonlu işletmeler (app/places/search.py _nearest)
-CREATE OR REPLACE FUNCTION core.places_far(p_cats text[], p_city text, p_limit integer) RETURNS SETOF uuid
+-- Başka illerdeki telefonlu işletmeler (app/places/search.py _nearest), p_from noktasına en yakın olan önce
+CREATE OR REPLACE FUNCTION core.places_far(p_cats text[], p_city text, p_from geography, p_limit integer) RETURNS SETOF uuid
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = core, extensions, pg_catalog SET plan_cache_mode = force_custom_plan AS $$
 BEGIN
   RETURN QUERY
   SELECT n.id FROM core.nodes n
    WHERE n.kind = 'provider' AND n.source = 'overture' AND n.status = 'active' AND n.visibility = 'public'
      AND n.geom IS NOT NULL AND n.city <> p_city AND (n.attributes -> 'categories') ?| p_cats AND n.attributes ? 'phone'
-   LIMIT least(p_limit, 5000);
+   ORDER BY st_distance(n.geom, p_from, false) LIMIT least(p_limit, 5000);
+END $$;
+
+-- Kaydın tek ve belli tutarı (TL); aralık, birden çok tutar ya da yazılmamış tutar NULL
+CREATE OR REPLACE FUNCTION core.listing_price(p_attrs jsonb) RETURNS numeric LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+  SELECT CASE WHEN jsonb_typeof(p_attrs #> '{product,price,amount}') = 'number' AND (p_attrs #>> '{product,price,amount}')::numeric > 0
+              THEN (p_attrs #>> '{product,price,amount}')::numeric
+              WHEN jsonb_typeof(p_attrs -> 'fields') = 'array' THEN (
+                SELECT CASE WHEN count(*) = 1 THEN min(replace(replace(substring(f ->> 'value' FROM '^\s*([0-9]{1,3}(?:\.[0-9]{3})+(?:,[0-9]{1,2})?|[0-9]+(?:,[0-9]{1,2})?)\s*TL'), '.', ''), ',', '.')::numeric) END
+                  FROM jsonb_array_elements(p_attrs -> 'fields') f WHERE f ->> 'value' ~ '[0-9]\s*TL') END
+$$;
+
+-- 119'daki aramanın yer, tutar ve sıra bilen hali (app/agent/find.py _pool): sınırdan çok kayıt uyuyorsa önce istenen yerdekiler,
+-- sonra tutar sınırına uyanlar, sonra istenen sıradakiler (en ucuz, en pahalı, en yeni) gelir. Tutara bakılan aramada
+-- tutarı belli olmayan kayıtlar ayrı sayılır: ucuz ürünler onları, onlar da ucuz ürünleri listeden düşürmez.
+CREATE OR REPLACE FUNCTION core.listing_find(p_q tsquery, p_side text, p_city text, p_district text, p_lo numeric, p_hi numeric, p_sort text, p_limit integer)
+RETURNS SETOF uuid
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = core, extensions, pg_catalog SET plan_cache_mode = force_custom_plan AS $$
+DECLARE
+  v_priced boolean := p_lo IS NOT NULL OR p_hi IS NOT NULL OR p_sort <> 'new';
+BEGIN
+  RETURN QUERY
+  SELECT z.id FROM (
+    SELECT y.id, row_number() OVER (PARTITION BY v_priced AND y.price IS NULL
+                   ORDER BY y.here DESC, y.off, CASE p_sort WHEN 'asc' THEN y.price WHEN 'desc' THEN -y.price END, p_sort = 'new' AND y.many, y.created_at DESC, y.id) AS nth
+      FROM (
+        SELECT x.id, x.price, x.created_at,
+               CASE WHEN p_city IS NULL OR x.place ->> 'city' IS DISTINCT FROM p_city THEN 0
+                    WHEN p_district IS NULL OR coalesce(x.place ->> 'district', p_district) = p_district THEN 2 ELSE 1 END AS here,
+               greatest(p_lo - x.price, x.price - p_hi, 0) AS off,
+               row_number() OVER (PARTITION BY x.owner_id ORDER BY x.created_at DESC) > 200 AS many
+          FROM (SELECT n.id, n.owner_id, n.created_at, coalesce(n.attributes -> 'area', n.attributes -> 'place') AS place,
+                       CASE WHEN v_priced THEN core.listing_price(n.attributes) END AS price
+                  FROM core.nodes n
+                 WHERE n.kind = 'listing' AND n.visibility = 'public' AND n.status = 'active' AND core.listing_words(n.name, n.attributes) @@ p_q
+                   AND coalesce(n.attributes ->> 'side', 'supply') = p_side
+                   AND NOT n.attributes ? 'unlisted' AND (n.attributes ->> 'expires_at')::timestamptz > now()) x) y) z
+   WHERE z.nth <= least(p_limit, 3000) ORDER BY z.nth, z.id;
 END $$;
 
 -- 119'daki işlev; tek fark: bakanın kendi kayıtları ilk koşulda elenir (kendi 12 bin ürününün metni her işte okunuyordu)
@@ -122,9 +177,11 @@ BEGIN
 END $$;
 
 REVOKE ALL ON FUNCTION core.listing_posts(text, text, text[], text, integer), core.role_listings(uuid, text, uuid, text, integer),
-  core.places_find(text[], text, text, text, integer), core.places_far(text[], text, integer),
+  core.places_find(text[], text[], text, text, text, boolean, text, text, text, integer), core.places_far(text[], text, geography, integer),
+  core.listing_find(tsquery, text, text, text, numeric, numeric, text, integer), core.folded(text), core.listing_price(jsonb),
   core.listing_like(text, text[], real, text, integer) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION core.listing_posts(text, text, text[], text, integer), core.role_listings(uuid, text, uuid, text, integer),
-  core.places_find(text[], text, text, text, integer), core.places_far(text[], text, integer),
+  core.places_find(text[], text[], text, text, text, boolean, text, text, text, integer), core.places_far(text[], text, geography, integer),
+  core.listing_find(tsquery, text, text, text, numeric, numeric, text, integer), core.folded(text), core.listing_price(jsonb),
   core.listing_like(text, text[], real, text, integer) TO n3_app, n3_worker;
 COMMIT;

@@ -1,5 +1,6 @@
 """Cok urunlu hesapta ve buyuk rehberde arama islevleri (123): eski yoldan alinan sonucun aynisi, yalniz herkese acik kayit."""
 import json
+from dataclasses import replace
 from uuid import uuid4
 
 import psycopg
@@ -14,7 +15,7 @@ from tests.test_flow_db import ADMIN
 
 pytestmark = pytest.mark.skipif(not ADMIN, reason="N3_TEST_ADMIN_URL tanimli degil")
 ISLEVLER = ("listing_posts(text, text, text[], text, integer)", "role_listings(uuid, text, uuid, text, integer)",
-            "places_find(text[], text, text, text, integer)", "places_far(text[], text, integer)")
+            "places_find(text[], text[], text, text, text, boolean, text, text, text, integer)", "places_far(text[], text, extensions.geography, integer)")
 
 
 @pytest.fixture
@@ -93,6 +94,27 @@ async def test_rehber_aramasi_ayni(c):
     assert ad(await _iki_yoldan(c, lambda: search._fetch(c, trade, "Sinop", "Gerze"))) == ["Gerze Bir"]
     assert ad(await _iki_yoldan(c, lambda: search._fetch(c, trade, "Sinop", None, not_district="Gerze"))) == ["Boyabat Bir"]
     assert ad(await _iki_yoldan(c, lambda: search._nearest(c, trade, "Sinop", 10))) == ["Yakın", "Uzak"]
+
+
+async def test_rehberde_cok_isletme_varsa_en_uygunlar_gelir(c, monkeypatch):
+    """Sinirdan cok kayit uyuyorsa rastgele degil en uygun olanlar: SQL'deki sira search._score ile ayni."""
+    k, yan = f"deneme_{uuid4().hex[:8]}", f"yan_{uuid4().hex[:8]}"
+    kaynak = (await (await c.execute("SELECT id FROM core.nodes WHERE owner_id IS NULL AND kind = 'data_source' AND name = 'overture_places'")).fetchone())["id"]
+    trade = Trade(key="deneme", label="Deneme", words=(), cats=(k,), near=(yan,), name_words=("musluk", "su tesisat"), avoid=("oto",))
+    adlar = ["Şahin Yapı", "Musluğum Usta", "Su Tesisatı Işık", "Oto Musluk", "İnci Dolap", "Dolabım", "Çelik", "Muslukçu"]
+    for i in range(48):
+        cats = [[k], [yan], [yan, k]][i % 3]
+        await _yaz(c, kaynak, f"{adlar[i % 8]} {i:02}", {"category": cats[0], "categories": cats, **({} if i % 5 == 0 else {"phone": "+905321110001", "phone_mobile": i % 2 == 0})},
+                   kind="provider", source="overture", city="Sinop", district="Gerze", source_confidence=round(0.5 + i / 100, 2))
+    await c.execute("SET LOCAL ROLE n3_app")
+    for t in (trade, replace(trade, places_by_model=True)):
+        for own in ((), ("dolap",)):
+            monkeypatch.setattr(search, "FOUND_MAX", 500)
+            hepsi = [r["name"] for r in await search._fetch(c, t, "Sinop", None, own=own)]
+            assert 10 < len(hepsi) < 48 and not any("Oto" in x for x in hepsi)
+            monkeypatch.setattr(search, "FOUND_MAX", 7)
+            assert [r["name"] for r in await search._fetch(c, t, "Sinop", None, own=own)] == hepsi[:7]
+    assert (await search.nearby(c, trade, "Sinop", "Gerze"))["more"]
 
 
 async def test_oneri_bakanin_kendi_kaydini_getirmez(c):
