@@ -132,6 +132,7 @@ async def test_aydinlatma_metni_pencerede_kapatilinca_sayfa_durur(sayfa):
             await expect(d).to_contain_text("Veri sorumlusu")
             assert len((await d.locator(".notice-text").inner_text()).split()) <= 40      # kisa kalir; gerisi baglantida
             await expect(d.locator("input")).to_have_count(0)
+            await expect(d.get_by_role("button")).to_have_count(1)     # tek dugme
             assert await d.locator(".notice-text").evaluate("(x) => x.scrollHeight <= x.clientHeight + 1")
         await sayfa.shot("aydinlatma")
         assert await d.evaluate("(x) => { const r = x.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight && r.right <= innerWidth }")
@@ -165,7 +166,7 @@ async def test_isleme_degisince_metin_bir_kez_yeniden_sorulur(sayfa, eski):
 async def test_aydinlatma_penceresi_kapatilinca_yeniden_acilir(sayfa):
     p = await sayfa.open("/panelim")
     d = p.get_by_role("dialog")
-    await d.get_by_role("button", name="Şimdi değil").click()
+    await p.mouse.click(5, 5)      # pencerenin disina dokunmak kapatir
     await expect(d).to_have_count(0)
     await p.locator("#notice-open").click()
     await d.locator("#notice-go").click()
@@ -179,7 +180,7 @@ async def test_giris_sayfasinda_pencere_yalniz_dugmeyle_acilir(sayfa):
     d = p.get_by_role("dialog")
     await expect(d).to_have_count(0)
     await p.locator("#ssr [data-start]").first.click()
-    await d.get_by_role("button", name="Şimdi değil").click()
+    await p.mouse.click(5, 5)      # pencerenin disina dokunmak kapatir
     await expect(d).to_have_count(0)
     await expect(p.locator("#ssr h1")).to_be_in_viewport()           # sayfa yerinde kalir
     await p.locator(".top .brand").click()                           # ana sayfaya gecen de pencereyi ana ekranda gorur

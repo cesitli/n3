@@ -1369,6 +1369,7 @@
     const more = $("notice-text").querySelector(".notice-more").cloneNode(true);
     for (const a of more.querySelectorAll("a")) { a.target = "_blank"; a.rel = "noopener"; }   // yazılanlar ve pencere yerinde kalır
     d.body.append(text, more, go);
+    if (o.alone) d.body.parentElement.querySelector(".actions").remove();   // açılışta tek düğme; dışarı dokunmak ya da Esc kapatır
     const box = d.body.parentElement, wrap = box.parentElement;
     wrap.classList.add("notice-wrap");
     const keys = (e) => {
@@ -10855,7 +10856,7 @@
     else if (noticeOpen) noticeOpen.close(false);
   }
   async function askNotice() {
-    if (noticeOpen || !await noticeDialog({ title: "Hoş geldin", go: "Başla", cancel: "Şimdi değil" })) {
+    if (noticeOpen || !await noticeDialog({ title: "Hoş geldin", go: "Başla", alone: true })) {
       if (!noticeOpen) pendingStart = null;
       return;
     }

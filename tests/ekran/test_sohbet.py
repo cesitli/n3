@@ -14,7 +14,7 @@ async def _sigar(p):
 async def test_ilk_ziyaretci_site_sayfasini_sorar(sayfa):
     """Metni okumadan yazan kisi: okuyunca sorusu surer; cevap sayfanin kendi metnidir, dugmesi sayfayi acar."""
     p = await sayfa.open("/")
-    await p.locator(".modal, dialog, [role=dialog]").get_by_role("button", name="Şimdi değil").click()
+    await p.mouse.click(5, 5)      # aydinlatma penceresinin disina dokunmak kapatir
     await p.fill("#ask-input", legal.PAGES["hakkimizda"]["short"])
     await p.click("#ask-go")
     await p.click("#notice-go")
