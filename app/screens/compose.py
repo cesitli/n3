@@ -177,7 +177,7 @@ def panel_screen(p: dict) -> dict:
                        "label": "Defter"})
     if ad := p.get("admin"):
         n, q, w = ad.get("reports_open") or 0, ad.get("requests_pending") or 0, ad.get("settings_waiting") or 0
-        alerts.append({"type": "alert", "id": "a_admin", "emphasis": "primary" if n or q or w else None,
+        alerts.append({"type": "alert", "id": "a_admin", "emphasis": "primary" if n or q or w else "normal",
                        "text": "Yönetim: " + (", ".join(x for x in (f"{n} açık şikayet" if n else "",
                                                                      f"{q} onay bekleyen toplu iş" if q else "",
                                                                      f"{w} fiyat önerisi onayını bekliyor" if w else "") if x)

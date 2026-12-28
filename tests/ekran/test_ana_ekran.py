@@ -1,4 +1,5 @@
 """Ana ekran ve giris sayfalari (docs/Onayli-Ekranlar.md)."""
+import asyncio
 import re
 from urllib.parse import quote, unquote
 from uuid import uuid4
@@ -434,3 +435,31 @@ async def test_sol_taraf_arsivi_beklemez(sayfa):
     for x in bekleyen:   # sayi sonradan gelince eklenir
         await x.fulfill(json={"jobs": [{}, {}]})
     await expect(p.locator("#board-jobs summary", has_text="Taslakta kalan · 2")).to_have_count(1)
+
+
+async def test_is_listesi_gelmezse_sol_taraf_soyler_ve_yeniden_dener(sayfa):
+    """Bos sol taraf "isin yok" sanilmasin: beklerken ve hata olunca yazar; dugme listeyi getirir."""
+    bozuk = True
+
+    async def cevap(route):
+        if bozuk:
+            await asyncio.sleep(3)
+            await route.fulfill(status=503, content_type="application/json", body="{}")
+        else:
+            await route.continue_()
+
+    await sayfa.guest()
+    await sayfa.page.route(re.compile(r"/v1/jobs(\?ilk=1)?$"), cevap)
+    p = sayfa.page
+    await p.goto(str(sayfa.api.base_url).rstrip("/") + "/", wait_until="commit")
+    liste = p.locator("#rail-list")
+    await expect(liste).to_contain_text("İşlerin geliyor")
+    await expect(liste).to_contain_text("gelmedi")
+    if sayfa.size == "telefon":
+        await p.locator("#rail-toggle").click()
+    await sayfa.shot("gelmedi")
+    bozuk = False
+    await liste.get_by_role("button", name="Yeniden dene").click()
+    await expect(p.locator("#rail-roles .rrole").first).to_be_visible()
+    await expect(liste).to_contain_text("Henüz işin yok")
+    sayfa.errors.clear()      # 503 bu denemenin kendisi

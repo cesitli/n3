@@ -43,6 +43,8 @@ def test_panel_admin_alert_only_for_admins():
     a = next(b for b in scr["blocks"] if b["id"] == "a_admin")
     assert a["href"] == "/yonetim" and "3 açık şikayet" in a["text"] and "1 onay bekleyen" in a["text"]
     assert not any(b["id"] == "a_admin" for b in panel_screen({"jobs": {}, "roles": []})["blocks"])
+    bos = panel_screen({"jobs": {}, "roles": [], "admin": {"roles": ["trust"]}})      # bekleyen is yokken de Yonetim'e yol kalir
+    assert next(b for b in bos["blocks"] if b["id"] == "a_admin")["href"] == "/yonetim"
 
 
 def test_routes_exist():

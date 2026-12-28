@@ -23,7 +23,8 @@ async def job_outputs(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) ->
                   e.payload -> 'answers' -> 'when' ->> 'value' AS when_key, n.name AS provider
              FROM core.events e
              LEFT JOIN core.auth_tokens t ON t.owner_id = e.owner_id AND t.id::text = e.external_ref_id
-             LEFT JOIN core.nodes n ON n.owner_id = e.owner_id AND n.id = (t.meta ->> 'provider_node_id')::uuid
+             LEFT JOIN LATERAL (SELECT (t.meta ->> 'provider_node_id')::uuid AS id OFFSET 0) p ON true      -- OFFSET 0: jobs.LISTING_ID
+             LEFT JOIN core.nodes n ON n.owner_id = e.owner_id AND n.id = p.id
             WHERE e.owner_id = %s AND e.intent_id = %s AND e.kind = 'quote_submitted'
             ORDER BY e.created_at DESC LIMIT 50""",
         (owner_id, intent_id))
@@ -78,7 +79,8 @@ async def job_outputs(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) ->
     cur = await conn.execute(
         """SELECT t.created_at, t.used_at, t.expires_at < now() AS expired, n.name AS provider
              FROM core.auth_tokens t
-             LEFT JOIN core.nodes n ON n.owner_id = t.owner_id AND n.id = (t.meta ->> 'provider_node_id')::uuid
+             LEFT JOIN LATERAL (SELECT (t.meta ->> 'provider_node_id')::uuid AS id OFFSET 0) p ON true
+             LEFT JOIN core.nodes n ON n.owner_id = t.owner_id AND n.id = p.id
             WHERE t.owner_id = %s AND t.intent_id = %s AND t.token_type = 'magic_link'
               AND 'submit_quote' = ANY (t.scopes)   -- adim (035) ve oda (038) baglantilari teklif istegi degildir
             ORDER BY t.created_at DESC LIMIT 50""",
