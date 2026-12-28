@@ -17,7 +17,7 @@ from contextvars import ContextVar
 from typing import Any, AsyncIterator, Awaitable, Callable, TypeVar
 from uuid import UUID
 
-from psycopg import AsyncConnection, sql
+from psycopg import AsyncConnection, errors, sql
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 
@@ -187,6 +187,16 @@ async def detached(conn: Any, fn: Callable[[], Awaitable[T]]) -> T:
     if isinstance(conn, ScopedConn):
         return await conn.detached(fn)
     return await fn()
+
+
+async def rows_by(conn: Any, fast: str, slow: str, args: dict) -> list[dict]:
+    """fast: veritabanindaki hazir islevle (satir guvenligi altinda indeks kullanamayan aramalar; 123). Islev henuz
+    kurulmamissa ayni sonucu veren slow sorgusu calisir."""
+    try:
+        async with conn.transaction():
+            return await (await conn.execute(fast, args)).fetchall()
+    except (errors.UndefinedFunction, errors.InsufficientPrivilege):
+        return await (await conn.execute(slow, args)).fetchall()
 
 
 def watch(conn: Any, table: str, row_id: Any) -> None:

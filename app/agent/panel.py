@@ -427,7 +427,7 @@ async def search_off(conn: AsyncConnection, owner_id: UUID) -> list[dict]:
     """Sahibin yayindaki, ozel nitelikli olmayan ve arama onayi verilmemis isletme sayfalari (en cok 3)."""
     cur = await conn.execute(
         """SELECT i.id AS intent_id, n.name FROM core.intents i
-             JOIN core.nodes n ON n.owner_id = i.owner_id AND n.id::text = i.constraints ->> 'listing_id'
+             JOIN core.nodes n ON n.owner_id = i.owner_id AND n.id = (i.constraints ->> 'listing_id')::uuid
             WHERE i.owner_id = %s AND i.kind = 'offer_booking' AND n.kind = 'listing' AND n.status = 'active'
               AND n.attributes ->> 'kind' = 'offer_booking' AND NOT n.attributes ? 'unlisted'
               AND coalesce(n.attributes ->> 'search', 'false') <> 'true'

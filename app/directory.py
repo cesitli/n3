@@ -26,6 +26,7 @@ from psycopg import AsyncConnection, errors
 
 from app import actions, catalog, seo
 from app.agent.booking import open_attrs
+from app.db.pool import rows_by
 from app.places import areas as tr_areas
 from app.places import tr
 from app.places.tr import IL, fold
@@ -50,8 +51,8 @@ def path(city: str, district: str | None, type_key: str) -> str:
 
 def page_types() -> list[catalog.Type]:
     """Giris sayfasi olan turler: insan denetiminden gecmis (tohum/paylasilan) ve aramaya kapali olmayan."""
-    return [t for t in catalog.current().types.values()
-            if t.tier in ("seed", "shared") and not t.by_model and catalog.search_policy(t.key) != "never"]
+    return _keep("pages", lambda: [t for t in catalog.current().types.values()
+                                   if t.tier in ("seed", "shared") and not t.by_model and catalog.search_policy(t.key) != "never"])
 
 
 def listed_types() -> list[catalog.Type]:
@@ -175,7 +176,10 @@ def _under(type_key: str) -> list[str]:
 
 async def post_rows(conn: AsyncConnection, city: str, district: str | None, type_key: str) -> list[dict]:
     """Yerdeki aramaya acik ilan ve talepler (13.13 v1.25): yalniz basligi, onayli alanlari ve resmi."""
-    cur = await conn.execute(
+    rows = await rows_by(
+        conn,
+        """SELECT n.id, n.name, n.attributes FROM core.listing_posts(%(city)s, %(district)s, %(ts)s::text[], %(kind)s, %(n)s) WITH ORDINALITY AS f(id, nth)
+             JOIN core.nodes n ON n.id = f.id ORDER BY f.nth""",
         f"""SELECT id, name, attributes FROM core.nodes
              WHERE {_POSTS} AND attributes #>> '{{area,city}}' = %(city)s
                AND (%(district)s::text IS NULL OR attributes #>> '{{area,district}}' = %(district)s)
@@ -183,7 +187,7 @@ async def post_rows(conn: AsyncConnection, city: str, district: str | None, type
              ORDER BY created_at DESC LIMIT %(n)s""",
         {"kind": seo.BUSINESS, "city": city, "district": district, "ts": _under(type_key), "n": MAX_ITEMS})
     out = []
-    for r in await cur.fetchall():
+    for r in rows:
         a = r["attributes"] or {}
         if not seo.indexable(a):
             continue

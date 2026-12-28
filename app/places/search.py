@@ -15,6 +15,7 @@ from psycopg import AsyncConnection, errors
 from app.catalog import current as catalog
 from app.catalog import fetch as fetch_type
 from app.catalog import local_trade
+from app.db.pool import rows_by
 from app.places.tr import IL, IL_BY_FOLD, fold
 from app.places.trades import Trade, by_key, name_has, trade_for
 
@@ -156,11 +157,14 @@ def _score(row: dict, trade: Trade, own: tuple[str, ...] = ()) -> float | None:
 
 async def _fetch(conn: AsyncConnection, trade: Trade, city: str, district: str | None,
                  not_district: str | None = None, own: tuple[str, ...] = ()) -> list[dict]:
-    cur = await conn.execute(
-        """SELECT id, name, city, district, source_confidence AS conf,
-                  attributes ->> 'category' AS category, attributes -> 'categories' AS cats,
-                  attributes ->> 'phone' AS phone, coalesce((attributes ->> 'phone_mobile')::boolean, false) AS mobile
-             FROM core.nodes
+    cols = """SELECT n.id, n.name, n.city, n.district, n.source_confidence AS conf,
+                     n.attributes ->> 'category' AS category, n.attributes -> 'categories' AS cats,
+                     n.attributes ->> 'phone' AS phone, coalesce((n.attributes ->> 'phone_mobile')::boolean, false) AS mobile"""
+    rows = await rows_by(
+        conn,
+        cols + """ FROM core.places_find(%(cats)s::text[], %(city)s, %(district)s, %(nd)s, 500) AS f(id) JOIN core.nodes n ON n.id = f.id""",
+        cols + """
+             FROM core.nodes n
             WHERE kind = 'provider' AND source = 'overture' AND status = 'active' AND visibility = 'public'
               AND city = %(city)s
               AND (%(district)s::text IS NULL OR district = %(district)s)
@@ -169,7 +173,7 @@ async def _fetch(conn: AsyncConnection, trade: Trade, city: str, district: str |
             LIMIT 500""",
         {"city": city, "district": district, "nd": not_district, "cats": list(trade.cats + trade.near)})
     out = []
-    for r in await cur.fetchall():
+    for r in rows:
         s = _score(r, trade, own)
         if s is not None:
             out.append({**r, "score": s})
@@ -184,26 +188,28 @@ async def _nearest(conn: AsyncConnection, trade: Trade, city: str, limit: int, o
     if not trade.cats:
         return []
     await conn.execute("SELECT set_config('jit', 'off', true)")     # birkac yuz satirlik is; derlemesi sorgudan uzun suruyor
-    cur = await conn.execute(
-        """WITH c AS (SELECT extensions.st_setsrid(extensions.st_makepoint(
+    ask = lambda src: f"""WITH c AS (SELECT extensions.st_setsrid(extensions.st_makepoint(
                                  percentile_cont(0.5) WITHIN GROUP (ORDER BY extensions.st_x(g)),
                                  percentile_cont(0.5) WITHIN GROUP (ORDER BY extensions.st_y(g))), 4326)::extensions.geography AS geom
                          FROM (SELECT geom::extensions.geometry AS g FROM core.nodes
                                 WHERE kind = 'provider' AND source = 'overture' AND status = 'active' AND visibility = 'public'
                                   AND city = %(city)s AND geom IS NOT NULL LIMIT 200) s),
                 x AS MATERIALIZED (
-                     SELECT id, name, city, district, geom, source_confidence AS conf, attributes ->> 'category' AS category,
-                            attributes -> 'categories' AS cats, attributes ->> 'phone' AS phone,
-                            coalesce((attributes ->> 'phone_mobile')::boolean, false) AS mobile
-                       FROM core.nodes
-                      WHERE kind = 'provider' AND source = 'overture' AND status = 'active' AND visibility = 'public'
-                        AND geom IS NOT NULL AND city <> %(city)s
-                        AND (attributes -> 'categories') ?| %(cats)s::text[] AND attributes ? 'phone' LIMIT 5000)
+                     SELECT n.id, n.name, n.city, n.district, n.geom, n.source_confidence AS conf, n.attributes ->> 'category' AS category,
+                            n.attributes -> 'categories' AS cats, n.attributes ->> 'phone' AS phone,
+                            coalesce((n.attributes ->> 'phone_mobile')::boolean, false) AS mobile
+                       FROM {src})
            SELECT x.id, x.name, x.city, x.district, x.conf, x.category, x.cats, x.phone, x.mobile,
                   (extensions.st_distance(x.geom, c.geom, false) / 1000)::int AS km
-             FROM x, c WHERE c.geom IS NOT NULL ORDER BY km LIMIT %(lim)s""",
+             FROM x, c WHERE c.geom IS NOT NULL ORDER BY km LIMIT %(lim)s"""  # noqa: E731
+    got = await rows_by(
+        conn, ask("core.places_far(%(cats)s::text[], %(city)s, 5000) AS f(id) JOIN core.nodes n ON n.id = f.id"),
+        ask("""core.nodes n
+                      WHERE n.kind = 'provider' AND n.source = 'overture' AND n.status = 'active' AND n.visibility = 'public'
+                        AND n.geom IS NOT NULL AND n.city <> %(city)s
+                        AND (n.attributes -> 'categories') ?| %(cats)s::text[] AND n.attributes ? 'phone' LIMIT 5000"""),
         {"city": city, "cats": list(trade.cats), "lim": 20 * limit})     # zincirlerin (ayni ad) altinda kalanlar da gelsin
-    rows = [r for r in await cur.fetchall() if _score(r, trade, own) is not None
+    rows = [r for r in got if _score(r, trade, own) is not None
             and (r["category"] in trade.cats or own and name_has(r["name"], own))]       # uzaktan yalniz asil isi bu olan
     return sorted(rows, key=lambda r: not (own and name_has(r["name"], own)))     # adinda isin konusu gecenler once, sonra uzaklik
 
