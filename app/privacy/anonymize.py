@@ -1,7 +1,7 @@
 """Anonim ogrenme ornegi (Anayasa 16.3, 034).
 
-Kullanici bir sohbeti sildiginde (ya da saklama suresi doldugunda) kisisel kayit silinir; sistemin ogrenmesi icin
-geriye yalniz bu modulun kurdugu, kimseyle iliskilendirilemeyen bir ornek kalir:
+Sohbet dahil butun veri ogrenmede kullanilir, yalniz kisisel bilgiler kullanilmaz (proje sahibi, 2026-12-28). Is bitince
+ya da issiz sohbet durunca ayni gece (126, app/privacy/retention.py), en gec kayit silinirken bu modul bir ornek kurar:
 
 - Kimlik yok: kullanici, is, olay, token kimligi, telefon, e-posta, ad, adres, plaka, tam tarih ve uzun sayilar
   cikarilir. Zaman yalniz ay olarak tutulur (veritabani ekler); konum yalniz il.
@@ -19,7 +19,7 @@ import re
 from typing import Any
 from uuid import UUID
 
-from psycopg import AsyncConnection
+from psycopg import AsyncConnection, errors
 
 from app.llm.redact import has_sensitive, redact
 
@@ -157,13 +157,14 @@ def _dialog(events: list[dict], names: set[str]) -> list[dict]:
     return out[:MAX_LINES]
 
 
-async def _events(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | None, before=None) -> list[dict]:
+async def _events(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | None, before=None, after=None) -> list[dict]:
     if intent_id is None:
         cur = await conn.execute(
             """SELECT kind, payload FROM core.events
                 WHERE owner_id = %s AND intent_id IS NULL AND kind IN ('chat_message','chat_reply')
                   AND (%s::timestamptz IS NULL OR created_at < %s::timestamptz)
-                ORDER BY created_at, id""", (owner_id, before, before))
+                  AND (%s::timestamptz IS NULL OR created_at > %s::timestamptz)
+                ORDER BY created_at, id""", (owner_id, before, before, after, after))
     else:
         cur = await conn.execute(
             "SELECT kind, payload FROM core.events WHERE owner_id = %s AND intent_id = %s ORDER BY created_at, id",
@@ -207,13 +208,42 @@ def loose_sample(events: list[dict], names: set[str]) -> dict | None:
     return {"v": SAMPLE_VERSION, "scope": "chat", "dialog": dialog} if dialog else None
 
 
+async def _mark(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | None):
+    """Bu isin ya da issiz sohbetin ornegi nereye kadar alindi (126); hic alinmadiysa None."""
+    try:
+        async with conn.transaction():
+            cur = await conn.execute("SELECT until FROM core.learn_marks WHERE owner_id = %s AND intent_id IS NOT DISTINCT FROM %s",
+                                     (owner_id, intent_id))
+            row = await cur.fetchone()
+            return row["until"] if row else None
+    except errors.UndefinedTable:      # 126 kurulmamis
+        return None
+
+
+async def learn(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | None) -> bool:
+    """Kayit dururken ornegi alir ve yerini isaretler: ayni konusma ikinci kez, silinirken de girmez."""
+    intent = None
+    if intent_id is not None:
+        cur = await conn.execute("SELECT * FROM core.intents WHERE id = %s AND owner_id = %s FOR UPDATE", (intent_id, owner_id))
+        if (intent := await cur.fetchone()) is None:
+            return False
+    ok = await harvest(conn, owner_id, intent)
+    await conn.execute(
+        """INSERT INTO core.learn_marks (owner_id, intent_id, until) VALUES (%s, %s, now())
+           ON CONFLICT (owner_id, intent_id) DO UPDATE SET until = EXCLUDED.until""", (owner_id, intent_id))
+    return ok
+
+
 async def harvest(conn: AsyncConnection, owner_id: UUID, intent: dict | None, *, before=None) -> bool:
-    """Silmeden hemen once anonim ornegi veri seti kutusuna ekler. Eklendiyse True."""
+    """Anonim ornegi veri seti kutusuna ekler (silmeden hemen once ya da learn ile). Eklendiyse True."""
     if await opted_out(conn, owner_id):
         return False
     if intent and (intent.get("constraints") or {}).get("talk_erased_at"):
         return False      # ornegi sohbeti silinirken alindi (085): ayni is ikinci kez girmez
-    events = await _events(conn, owner_id, intent["id"] if intent else None, before)
+    done = await _mark(conn, owner_id, intent["id"] if intent else None)
+    if intent and done:
+        return False      # ornegi is bitince alindi (126)
+    events = await _events(conn, owner_id, intent["id"] if intent else None, before, done)
     names = await known_names(conn, owner_id, intent, events)
     sample = job_sample(intent, events, names) if intent else loose_sample(events, names)
     if not sample:

@@ -2004,7 +2004,7 @@ class DatasetIn(_In):
 
 @router.post("/v1/me/dataset")
 async def me_dataset(body: DatasetIn, me: Me) -> dict:
-    """Silinen sohbetlerin anonim kopyasi veri setine katilsin mi (varsayilan: evet)."""
+    """Sohbetlerin ve is sonuclarinin kisisel bilgisiz kopyasi ogrenmeye katilsin mi (varsayilan: evet)."""
     from app import privacy
 
     async with owner_tx(me.owner_id) as conn:

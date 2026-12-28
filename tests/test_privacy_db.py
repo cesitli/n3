@@ -292,3 +292,50 @@ async def test_retention_keeps_member_jobs_and_drops_their_talk(client):
     # konusmasi silinmis is her gece yeniden gelmez
     due = "SELECT intent_id::text FROM core.retention_due('30 days', '1095 days', '7 days', 5000)"
     assert work not in [i for (i,) in _q(due)]
+
+
+async def test_ogrenme_silinmeyi_beklemez(client, monkeypatch):
+    """126: biten is ve durmus sohbet ayni gece girer, kisisel bilgi girmez, ikinci kez alinmaz, asli yerinde durur."""
+    from app.config import get_settings
+    from app.privacy import retention
+
+    monkeypatch.setenv("N3_LEARNING_BATCH_MIN", "1")
+    get_settings.cache_clear()
+    cl, m = await _guest(client), _marker()
+    iid = await _job(cl, f"Laptop {m} tamiri lazım, adım Zeynep, numaram 0532 111 22 33")
+    owner = _owner_of(iid)
+    _q("UPDATE core.intents SET state = 'closed', phase = 'done', closed_at = now() WHERE id = %s", iid)
+    say = "SELECT sample::text FROM core.learning_samples WHERE sample::text LIKE %s"
+
+    await retention.run()
+    assert not _q(say, f"%{m}%")                 # eski aydinlatma metnini okuyan: yalniz silinirken
+    _q("""INSERT INTO core.events (owner_id, actor_kind, channel, direction, kind, payload)
+          VALUES (%s, 'user', 'app', 'inbound', 'privacy_notice_ack', '{"notice_version": "v5"}')""", owner)
+    _q("""INSERT INTO core.events (owner_id, actor_kind, channel, direction, kind, payload, created_at)
+          VALUES (%s, 'user', 'chat', 'inbound', 'chat_message', %s, now() - interval '3 hours')""", owner, '{"text": "sohbet %s"}' % m)
+    assert (await retention.run())["learned"] == 2
+    rows = [r[0] for r in _q(say, f"%{m}%")]
+    assert len(rows) == 2 and not any(x in r for r in rows for x in ("Zeynep", "0532", owner, iid))
+    assert _q("SELECT 1 FROM core.events WHERE intent_id = %s AND kind = 'chat_message'", iid)      # konusma durur
+    assert (await retention.run())["learned"] == 0
+
+    r = await cl.post(f"/v1/jobs/{iid}/erase", json={})
+    assert r.status_code == 200, r.text
+    await retention.run()
+    assert len(_q(say, f"%{m}%")) == 2           # silinirken ikinci kez girmedi
+
+
+async def test_ogrenmeye_katilmayanin_ornegi_alinmaz(client, monkeypatch):
+    from app.config import get_settings
+    from app.privacy import retention
+
+    monkeypatch.setenv("N3_LEARNING_BATCH_MIN", "1")
+    get_settings.cache_clear()
+    cl, m = await _guest(client), _marker()
+    iid = await _job(cl, f"Laptop {m} tamiri lazım")
+    _q("UPDATE core.intents SET state = 'closed', phase = 'done', closed_at = now() WHERE id = %s", iid)
+    _q("""INSERT INTO core.events (owner_id, actor_kind, channel, direction, kind, payload)
+          VALUES (%s, 'user', 'app', 'inbound', 'privacy_notice_ack', '{"notice_version": "v5"}')""", _owner_of(iid))
+    assert (await cl.post("/v1/me/dataset", json={"contribute": False})).status_code == 200
+    await retention.run()
+    assert not _q("SELECT 1 FROM core.learning_samples WHERE sample::text LIKE %s", f"%{m}%")

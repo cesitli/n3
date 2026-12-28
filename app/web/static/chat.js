@@ -5,7 +5,7 @@
 (function () {
   "use strict";
   const { render, el, chips, placeFields, picUrl, toJpeg, photoField } = window.N3Cards;
-  const NOTICE_VERSION = "v4";     // v4: pencerede kısa özet; işleme v3 ile aynı, okuyana yeniden sorulmaz
+  const NOTICE_VERSION = "v5";     // v5: sohbet kişisel bilgisi çıkarılarak hemen öğrenmede kullanılır; işleme değiştiği için herkese bir kez yeniden sorulur
   const KEY_NOTICE = "n3_notice";
   const KEY_MEMBER = "n3_uye";     // bu tarayıcıda bir hesap açıktı (yalnız "1"; numara ya da ad tutulmaz)
   const POLL_MS = 45000;
@@ -23,8 +23,6 @@
 
   function store(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (_) {} }
   function read(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }
-
-  if (read(KEY_NOTICE) === "v3") store(KEY_NOTICE, NOTICE_VERSION);
 
   function errorText(status, body) {
     // Uygulamanın kendi hataları Türkçedir; "Not Found" gibi çerçeve iletileri kullanıcıya gösterilmez.
@@ -1257,7 +1255,7 @@
       el("p", { class: "small", text: "Yalnız konuşmalar silinir. İşlerin, ilanların, tekliflerin, randevuların ve belgelerin sohbetten ayrıdır; sohbeti silsen de durur." }),
       el("div", { class: "rbtns-row" }, [del]),
       el("label", { class: "check small" }, [box, document.createTextNode(
-        " Sildiğim sohbetlerin anonim kopyası sistemin öğrenmesi için kalabilir (ad, telefon, adres, kesin tarih çıkarılır; kimseyle eşleştirilemez, bu yüzden sonradan silinemez).")]),
+        " Sohbetlerim ve işlerimin sonucu sistemin öğrenmesinde kullanılabilir (ad, telefon, adres, kesin tarih çıkarılır; hesabıma bağlanmaz, bu yüzden sonradan bulunup silinemez).")]),
       el("p", { class: "muted small", text: `Kendiliğinden silinme: işe dönüşmeyen sohbet ${span(d.loose_days || 30)}, kapanmış işin sohbeti ${span(d.closed_days || 1095)}, misafir verisi oturum bittikten ${span(d.guest_days || 7)} sonra. İş kayıtların sen silene kadar durur.` }),
       msg,
     ];
@@ -3622,7 +3620,7 @@
       const L = v.learning;
       const li = (k, n) => el("li", {}, [el("span", { class: "k", text: k }), el("span", { class: "v", text: String(n ?? 0) })]);
       parts.push(section("Öğrenme veri seti (yerel model için)", [
-        el("p", { class: "muted small", text: "Silinen ya da süresi dolan sohbetlerin anonim örnekleri. Yalnız sayılar gösterilir; örneklerin metni burada açılmaz. Her örnek bir kez eğitim ya da değerlendirme kümesine ayrılır." }),
+        el("p", { class: "muted small", text: "Biten işlerin ve sohbetlerin kişisel bilgisi çıkarılmış örnekleri; her gece eklenir. Yalnız sayılar gösterilir; örneklerin metni burada açılmaz. Her örnek bir kez eğitim ya da değerlendirme kümesine ayrılır." }),
         el("ul", { class: "summary" }, [li("Örnek", L.samples), li("Eğitim / değerlendirme", `${L.train ?? 0} / ${L.eval ?? 0}`),
           li("İş örneği (yolu onaylı)", `${L.jobs ?? 0} (${L.confirmed ?? 0})`), li("Sohbet örneği", L.chats), li("Sırada bekleyen", L.inbox)]),
         ...(L.kinds && L.kinds.length ? [el("p", { class: "muted small", text: "İş yolları: " + L.kinds.map((x) => `${x.label || x.kind} ${x.n}`).join(" · ") })] : []),

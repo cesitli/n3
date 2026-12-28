@@ -37,11 +37,12 @@ class Settings(BaseSettings):
     # Hic ilerletilmemis (tek cevabi bile olmayan) taslak bu kadar dakika sonra ana listeden Arsiv'e duser.
     empty_draft_minutes: int = 60
     # Saklama sureleri (Anayasa 8.6; 034, gece gorevi: python -m app.privacy.retention).
-    # Sure dolunca anonim ornek veri setine alinir, kisisel kayit silinir.
+    # Sure dolunca kisisel kayit silinir. Ogrenme bunu beklemez: ornek ayni gece alinir (126).
     loose_chat_retention_days: int = 30      # ise baglanmamis sohbet
     closed_job_retention_days: int = 1095    # kapanmis isin sohbeti (is kaydi kalir, 089)
     guest_grace_days: int = 7                # misafir oturumu bittikten sonra
     order_address_keep_days: int = Field(default=3653, ge=1)   # teslimat adresi siparis kaydiyla saklanir (6563 md. 11: 10 yil), sonra silinir (8.7)
+    learn_now: bool = True                   # biten is ve sohbetler kisisel bilgilerinden arindirilip ayni gece ogrenmeye girer (126)
     learning_batch_min: int = 20             # veri setine en az bu kadar ornek birlikte, karisik sirayla gecer
 
     # LLM (Anayasa 16.7: saglayici degisimi yapilandirmadir)

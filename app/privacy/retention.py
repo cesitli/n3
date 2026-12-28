@@ -3,7 +3,8 @@
   python -m app.privacy.retention          # gunde bir kez (systemd timer / cron)
 
 Sureler ayardadir (N3_LOOSE_CHAT_RETENTION_DAYS, N3_CLOSED_JOB_RETENTION_DAYS, N3_GUEST_GRACE_DAYS).
-Her silme o sahibin baglaminda (owner_tx) ve kullanicinin "sil" dedigi yolla yapilir: once anonim ornek,
+Once biten islerin ve durmus sohbetlerin kisisel bilgisiz ornegi alinir (126); ogrenme silinmeyi beklemez.
+Her silme o sahibin baglaminda (owner_tx) ve kullanicinin "sil" dedigi yolla yapilir: ornegi alinmadiysa once ornek,
 sonra silme. Suresi dolan isin yalniz sohbeti gider, kaydi durur (089); oturumu bitmis misafirin her seyi gider.
 Siparis adresleri teslimden N3_ORDER_ADDRESS_DAYS gun sonra silinir (8.7; 113).
 Sonunda bekleyen ornekler yeterince biriktiyse karisik sirayla veri setine gecer.
@@ -21,19 +22,40 @@ from app.agent.flow import FlowError
 from app.config import get_settings
 from app.db.pool import anon_tx, close_pool, owner_tx
 from app.privacy import erase_job, erase_loose, erase_talk
+from app.privacy.anonymize import learn
 
 log = logging.getLogger("n3.retention")
+
+LEARN_NOTICE = 5      # sohbetin beklemeden ogrenmede kullanildigini yazan aydinlatma metni (chat.js NOTICE_VERSION)
+
+
+async def learn_all(limit: int) -> int:
+    """Kisisel bilgisi cikarilmis ornekler (126): kayitlar yerinde durur, ornek kimseye baglanmaz."""
+    try:
+        async with anon_tx() as conn:
+            due = list(await (await conn.execute("SELECT * FROM core.learn_due(%s, %s)", (LEARN_NOTICE, limit))).fetchall())
+    except errors.UndefinedFunction:   # 126 kurulmamis
+        return 0
+    n = 0
+    for r in due:
+        try:
+            async with owner_tx(r["owner_id"]) as conn:
+                n += await learn(conn, r["owner_id"], r["intent_id"])
+        except Exception:   # noqa: BLE001  tek kaydin hatasi digerlerini durdurmaz; metin kayda yazilmaz
+            log.warning("ogrenme ornegi alinamadi: is %s", r["intent_id"])
+    return n
 
 
 async def run(limit: int = 500) -> dict:
     s = get_settings()
+    learned = await learn_all(5000) if s.learn_now else 0
     async with anon_tx() as conn:
         cur = await conn.execute(
             "SELECT * FROM core.retention_due(make_interval(days => %s), make_interval(days => %s), "
             "make_interval(days => %s), %s)",
             (s.loose_chat_retention_days, s.closed_job_retention_days, s.guest_grace_days, limit))
         due = list(await cur.fetchall())
-    stats = {"owners": 0, "talks": 0, "jobs": 0, "loose": 0, "errors": 0}   # talks: is durdu, sohbeti gitti
+    stats = {"owners": 0, "talks": 0, "jobs": 0, "loose": 0, "errors": 0, "learned": learned}   # talks: is durdu, sohbeti gitti
     cutoff = datetime.now(timezone.utc) - timedelta(days=s.loose_chat_retention_days)
     for owner_id, rows in groupby(due, key=lambda r: r["owner_id"]):
         stats["owners"] += 1

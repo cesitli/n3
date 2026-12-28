@@ -6,7 +6,7 @@ Islem sohbetten bagimsizdir (085): sohbeti silmek isi kapatmaz, ilanini, teklifl
   Saklama suresi dolunca da bu yol calisir (089, system): uyenin is kaydini gece gorevi silmez.
 - erase_job: isin KAYDINI siler. Kullanici icin yalniz kapanmis iste ve ayri istekle; bir de oturumu bitmis misafirde.
 - erase_all: ise baglanmamis sohbetin tamami ve islerin sohbetleri. Hicbir isi kapatmaz; taslaklara dokunmaz.
-- Her silmeden hemen once anonim ornek veri seti kutusuna eklenir (anonymize.harvest); kullanici
+- Ornegi daha once alinmamis kayit (126) silinirken anonim ornek veri seti kutusuna eklenir (anonymize.harvest); kullanici
   "katilmayayim" dediyse eklenmez. Ornek kullaniciyla iliskilendirilemez, bu yuzden sonradan silinemez.
 """
 from __future__ import annotations
