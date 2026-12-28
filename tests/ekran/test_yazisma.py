@@ -31,7 +31,6 @@ async def test_siparisin_iki_tarafi_yazisir(sayfa, site):
     await _bilgiler(kart)
     await kart.get_by_role("checkbox").check()
     await kart.get_by_role("button", name=re.compile("540 TL öde")).click()
-    await a.locator("#notice-ok").check()                                            # ilk ziyaret: aydinlatma, sonra kaldigi yerden
     await a.locator("#notice-go").click()
     await kart.frame_locator("iframe").get_by_role("button", name="Ödendi").click(timeout=15000)
     await expect(kart).to_contain_text("Satın alındı", timeout=15000)

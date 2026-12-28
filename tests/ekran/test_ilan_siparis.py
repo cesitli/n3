@@ -94,7 +94,6 @@ async def test_sohbetten_satin_alma_bastan_sona(sayfa, site):
     secim = [o["values"][-1] for o in urun["order"]["options"]]                       # "Siyah M Kadın tişört istiyorum"
     await a.locator("#ask-input").fill(f"{' '.join(secim)} {urun['title']} istiyorum")
     await a.locator("#ask-input").press("Enter")
-    await a.locator("#notice-ok").check()
     await a.locator("#notice-go").click()
     satir = a.locator(".fd li").filter(has=a.locator(".buy, .fd-buy")).first
     await expect(satir).to_be_visible(timeout=15000)
@@ -215,7 +214,6 @@ async def test_ilandan_satin_alma_ve_iptal(sayfa, site):
     await kart.scroll_into_view_if_needed()
     await sayfa.shot("ilanda-kart")
     await ode.click()
-    await a.locator("#notice-ok").check()                                            # ilk ziyaret: aydinlatma, sonra kaldigi yerden
     await a.locator("#notice-go").click()
     form = kart.frame_locator("iframe")
     await form.get_by_role("button", name="Ödendi").click(timeout=15000)

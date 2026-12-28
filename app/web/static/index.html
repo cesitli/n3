@@ -26,16 +26,14 @@
 <!-- Aydınlatma metni sayfanın içinde yer kaplamaz: pencerede gösterilir (chat.js, noticeDialog). Pencere kapatılırsa
      bu küçük kart kalır ve onu yeniden açar. -->
 <section id="notice" class="notice" hidden>
-  <h2>Başlamadan önce</h2>
-  <span class="small muted">Devam etmek için kısa aydınlatma özetini okuman yeterli.</span>
-  <button type="button" id="notice-open" class="btn primary">Özeti oku ve başla</button>
+  <h2>Hoş geldin</h2>
+  <span class="small muted">Kısa bilgilendirmeyi geçince hemen başlayabilirsin.</span>
+  <button type="button" id="notice-open" class="btn primary">Başla</button>
   <div id="notice-text" hidden>
-  <!-- Kısa özet (katmanlı aydınlatma, KVKK rehberi): ayrıntının hepsi /gizlilik-ve-kvkk sayfasındadır (app/legal/metinler) -->
-  <p>Yazdıkların, isteğini anlamak ve sana uygun kişilerden teklif toplamak için işlenir. Telefonun ve adresin yapay zekâ modeline gönderilmez.</p>
-  <p>Karşı tarafa yalnız senin onayladığın bilgiler gider.</p>
-  <p>Sohbetlerin ve işlerinin sonucu, kişisel bilgilerin çıkarılıp anonim hâle getirilerek sistemin öğrenmesinde kullanılır; istemezsen Panelim'den kapatabilirsin. Sohbetini istediğin an silebilirsin.</p>
-  <p><!--veri-sorumlusu--></p>
-  <p class="notice-more small"><a href="/gizlilik-ve-kvkk">Aydınlatma metninin tamamı</a></p>
+  <!-- En kısa katman (katmanlı aydınlatma, KVKK rehberi): amaç, kime gittiği, veri sorumlusu ve bağlantı. Gerisi
+       /gizlilik-ve-kvkk sayfasındadır (app/legal/metinler); okumak isteyen oradan okur. -->
+  <p>İstediğini yaz, birlikte halledelim. Karşı tarafa yalnız onayladığın bilgiler gider. Yazdıkların işini yapmak, anonim hâli de sistemi geliştirmek için kullanılır.</p>
+  <p class="notice-more small"><a href="/gizlilik-ve-kvkk">Aydınlatma metni</a><br><!--veri-sorumlusu--></p>
   </div>
 </section>
 

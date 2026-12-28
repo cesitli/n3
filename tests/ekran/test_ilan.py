@@ -218,7 +218,6 @@ async def test_ilana_ilk_kez_gelen_istegini_pencerede_onaylayip_gonderir(sayfa, 
     await expect(d).to_have_count(0)
     await expect(mesaj.locator("input[type=tel]")).to_have_value("0532 111 22 33")
     await gonder.click()
-    await d.locator("#notice-ok").check()
     async with p.expect_response(lambda r: r.request.method == "POST" and "/v1/session/" not in r.url and r.ok):
         await d.locator("#notice-go").click()
     await expect(d).to_have_count(0)

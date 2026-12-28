@@ -89,7 +89,7 @@
     // Paylaşılan sayfaya ilk kez gelen: sayfayı görür; aydınlatma metni ilk isteğini gönderirken sorulur, yazdıkları durur
     if (r.status === 401 && visiting()) {
       if (method !== "GET" && await noticeDialog()) return api(method, path, body);
-      const e = new Error("Göndermek için aydınlatma metnini okuduğunu işaretlemen gerekiyor.");
+      const e = new Error("Göndermek için önce kısa bilgilendirmeyi geçmen gerekiyor.");
       e.status = 401;
       throw e;
     }
@@ -1351,25 +1351,25 @@
     autocomplete: auto || "new-password" });
 
   /* Aydınlatma metni penceresi: ilk ziyarette (showNotice) ve yayındaki sayfada istek gönderilirken (sayfayı görmek için
-     sorulmaz). Kısa özet kendi içinde kayar; tam metnin bağlantısı, onay kutusu ve düğme hep görünür. */
+     sorulmaz). Metin iki cümledir; tamamını okumak isteyen bağlantıdan okur. Bilgilendirmedir, onay değildir: kutu
+     işaretletilmez, düğmeye basınca gösterildiği kayda geçer (privacy_notice_ack). */
   const visiting = () => document.body.classList.contains("on-visit") && read(KEY_NOTICE) !== NOTICE_VERSION;
   let noticeOpen = null;
   function noticeDialog(o = {}) {
     if (noticeOpen) return noticeOpen.done;
     const back = document.activeElement;
     const d = noticeOpen = dialog(o.title || "Göndermeden önce", null, o.cancel);
-    const ok = el("input", { type: "checkbox", id: "notice-ok" });
-    const go = el("button", { type: "button", id: "notice-go", class: "btn primary", text: o.go || "Onayla ve gönder", disabled: true, onclick: async () => {
+    const go = el("button", { type: "button", id: "notice-go", class: "btn primary", text: o.go || "Gönder", onclick: async () => {
       go.disabled = true;
       try { await startGuest(); store(KEY_NOTICE, NOTICE_VERSION); nameCache = null; d.close(true); }
       catch (e) { d.err(e.message); go.disabled = false; }
     } });
-    ok.addEventListener("change", () => { go.disabled = !ok.checked; });
-    const text = el("div", { class: "notice-text small", tabindex: "0", role: "region", "aria-label": "Aydınlatma özeti" },
+    const text = el("div", { class: "notice-text small", tabindex: "0", role: "region", "aria-label": "Kısa bilgilendirme" },
       [...$("notice-text").querySelectorAll("p:not(.notice-more)")].map((p) => p.cloneNode(true)));
     const more = $("notice-text").querySelector(".notice-more").cloneNode(true);
     for (const a of more.querySelectorAll("a")) { a.target = "_blank"; a.rel = "noopener"; }   // yazılanlar ve pencere yerinde kalır
-    d.body.append(text, more, el("label", { class: "check small" }, [ok, el("span", { text: "Aydınlatma özetini okudum." })]), go);
+    d.body.append(text, more, go);
+    if (o.alone) d.body.parentElement.querySelector(".actions").remove();   // açılışta tek düğme; dışarı dokunmak ya da Esc kapatır
     const box = d.body.parentElement, wrap = box.parentElement;
     wrap.classList.add("notice-wrap");
     const keys = (e) => {
@@ -10856,7 +10856,7 @@
     else if (noticeOpen) noticeOpen.close(false);
   }
   async function askNotice() {
-    if (noticeOpen || !await noticeDialog({ title: "Başlamadan önce", go: "Başla", cancel: "Şimdi değil" })) {
+    if (noticeOpen || !await noticeDialog({ title: "Hoş geldin", go: "Başla", alone: true })) {
       if (!noticeOpen) pendingStart = null;
       return;
     }

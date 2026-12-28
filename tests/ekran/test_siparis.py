@@ -63,7 +63,6 @@ async def test_adres_kargoda_sorulur_ve_onaydan_sonra_gorunur(sayfa, site):
     await sayfa.shot("alici")
     sayfa.page = sahip
     await gonder.click()
-    await p.locator("#notice-ok").check()                    # ilk islemde aydinlatma metni sorulur, siparis kaybolmaz
     await p.locator("#notice-go").click()
     await expect(p.get_by_text("Sipariş isteğin iletildi")).to_be_visible(timeout=15000)
     await ctx.close()

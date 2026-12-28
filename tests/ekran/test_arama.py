@@ -38,10 +38,9 @@ async def test_ilk_ziyaretci_cumleyle_arar(sayfa, temiz):
     """Metni okumadan yazan kisi: okuyunca aramasi suruyor; en uygun kayit ekranda, is acilmiyor."""
     x = await _kur(sayfa)
     p = await sayfa.open("/")
-    await p.locator(".modal, dialog, [role=dialog]").get_by_role("button", name="Şimdi değil").click()
+    await p.mouse.click(5, 5)      # aydinlatma penceresinin disina dokunmak kapatir
     await p.fill("#ask-input", x.cumle(500_000, SOZ))
     await p.click("#ask-go")
-    await p.check("#notice-ok")
     await p.click("#notice-go")
     uyan = p.locator(".fd-list:not(.near) .fd-item")
     await expect(uyan).to_have_count(2)
