@@ -7,7 +7,11 @@
 --      core.word_learned  yalnız sayı: sözcük, işlem, tür, kaç kişi. Kimlik, iş, zaman ve cümle yoktur
 --    Karar sayılmaz, sonuç sayılır: yarım kalan ya da vazgeçilen iş öğretmez. Ad, yer, sayı ve bağlantı yazılmaz; özel
 --    nitelikli iş ile "verilerim öğrenmede kullanılmasın" diyen hesap hiç girmez.
--- 2) İl ve kategori aynı indekste: rehber araması büyük ilde bütün kategoriyi değil yalnız o ilin kayıtlarını okur.
+-- 2) Sohbetten öğrenme: selam ve hâl hatır yanıtı, kişi sohbeti sürdürdüyse iyi gitmiş sayılır ve modele örnek olur
+--    (app/agent/replylearn.py). Kimseye hazır verilmez. 041'in tablosu kullanılır; eski satırların iyi gittiği bilinmediği için
+--    sayılmazlar. core.reply_votes aynı kişiyi iki kez saymamak içindir, sohbeti silinince ya da 30 günde silinir.
+-- 3) İl ve kategori aynı indekste: rehber araması büyük ilde bütün kategoriyi değil yalnız o ilin kayıtlarını okur. Arama ayrıca
+--    her adı değil, yalnız sıraya girebilecek olanların adını inceler; sonuç 123 ile aynıdır.
 --
 -- İşletme kayıtlarına yazma, indeks kurulurken birkaç saniye bekler; okuma beklemez.
 -- Çalıştırma (124'ten sonra; tekrar çalıştırılabilir):
@@ -15,6 +19,7 @@
 -- =============================================================================
 \set ON_ERROR_STOP on
 CREATE EXTENSION IF NOT EXISTS btree_gin WITH SCHEMA extensions;
+DO $$ BEGIN PERFORM extensions.similarity('a', 'a'); END $$;   -- pg_trgm yüklensin: eşiği aşağıdaki işlevde ayarlanır
 
 BEGIN;
 SET LOCAL lock_timeout = '10s';
@@ -123,6 +128,62 @@ REVOKE ALL ON core.word_use, core.word_learned FROM PUBLIC;
 REVOKE ALL ON FUNCTION core.word_observe(uuid, text[]), core.word_finish(), core.word_forget(), core.word_hints(text[]) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION core.word_observe(uuid, text[]), core.word_hints(text[]) TO n3_app;
 GRANT EXECUTE ON FUNCTION core.word_finish(), core.word_forget() TO n3_app, n3_worker;
+
+ALTER TABLE core.reply_pool ADD COLUMN IF NOT EXISTS good integer NOT NULL DEFAULT 0;   -- kaç kişide iyi gitti
+CREATE TABLE IF NOT EXISTS core.reply_votes (
+  owner_id uuid NOT NULL REFERENCES core.nodes(id) ON DELETE CASCADE,
+  k        text NOT NULL,                                     -- mesajın izi (md5), metni değil
+  at       timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (owner_id, k)
+);
+ALTER TABLE core.reply_votes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE core.reply_votes FORCE ROW LEVEL SECURITY;        -- ilke yok
+
+-- Uygulama: bu mesaja verilen yanıttan sonra kişi sohbeti sürdürdü. Aynı mesaj için kişi başına 30 günde bir kez sayılır.
+CREATE OR REPLACE FUNCTION core.reply_worked(p_message text, p_reply text) RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = core, extensions, pg_catalog AS $$
+DECLARE
+  v_me uuid := core.current_owner();
+BEGIN
+  IF v_me IS NULL OR length(p_message) NOT BETWEEN 1 AND 160 OR length(p_reply) NOT BETWEEN 1 AND 400 THEN
+    RETURN false;
+  END IF;
+  DELETE FROM core.reply_votes WHERE owner_id = v_me AND at < now() - interval '30 days';
+  INSERT INTO core.reply_votes (owner_id, k) VALUES (v_me, md5(p_message)) ON CONFLICT DO NOTHING;
+  IF NOT FOUND THEN
+    RETURN false;
+  END IF;
+  INSERT INTO core.reply_pool AS r (kind, message, reply, good) VALUES ('smalltalk', p_message, p_reply, 1)
+  ON CONFLICT (md5(message || chr(1) || reply)) DO UPDATE SET good = r.good + 1;
+  RETURN true;
+END $$;
+
+-- Uygulama: benzer mesajlarda iyi giden yanıtlar (en çok 3). Benzer mesajlarda en az 5 iyi giden birikmeden boş döner.
+CREATE OR REPLACE FUNCTION core.reply_examples(p_message text) RETURNS SETOF text
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = core, extensions, pg_catalog SET pg_trgm.similarity_threshold = 0.3 AS $$
+  WITH m AS MATERIALIZED (
+    SELECT r.reply, r.good, r.month, similarity(r.message, p_message) AS s FROM core.reply_pool r
+     WHERE r.message % p_message AND r.good > 0 AND similarity(r.message, p_message) >= 0.45
+  )
+  SELECT m.reply FROM m WHERE (SELECT sum(good) FROM m) >= 5
+   GROUP BY m.reply ORDER BY sum(m.good) * max(m.s) DESC, max(m.month) DESC, m.reply LIMIT 3
+$$;
+
+-- Kişi sohbetini silince oy kayıtları da gider; yanıtlar kimseye bağlı değildir.
+CREATE OR REPLACE FUNCTION core.reply_votes_forget() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = core, extensions, pg_catalog AS $$
+BEGIN
+  DELETE FROM core.reply_votes WHERE owner_id = NEW.owner_id;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS events_reply_votes_forget ON core.events;
+CREATE TRIGGER events_reply_votes_forget AFTER INSERT ON core.events
+  FOR EACH ROW WHEN (NEW.kind = 'chat_erased') EXECUTE FUNCTION core.reply_votes_forget();
+
+REVOKE ALL ON core.reply_votes FROM PUBLIC;
+REVOKE ALL ON FUNCTION core.reply_worked(text, text), core.reply_examples(text), core.reply_votes_forget() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION core.reply_worked(text, text), core.reply_examples(text) TO n3_app;
+GRANT EXECUTE ON FUNCTION core.reply_votes_forget() TO n3_app, n3_worker;
 COMMIT;
 
 BEGIN;
@@ -131,4 +192,43 @@ SET ROLE n3_admin;
 SET search_path = core, extensions, pg_catalog;
 CREATE INDEX IF NOT EXISTS nodes_place_trade_idx ON core.nodes USING gin (city, (attributes -> 'categories'))
   WHERE kind = 'provider' AND source = 'overture' AND status = 'active' AND visibility = 'public';
+
+-- Rehber araması (123) aynı sonucu daha az işle verir. Büyük ilde yaygın meslekte on binlerce işletme uyar; sürenin çoğu her adın
+-- harf harf incelenmesiydi. Önce ada bakmadan sıralanır, yalnız sıraya girebilecek olanların adı incelenir.
+CREATE OR REPLACE FUNCTION core.places_find(p_cats text[], p_near text[], p_name text, p_own text, p_avoid text, p_main_first boolean,
+                                            p_city text, p_district text, p_not_district text, p_limit integer) RETURNS SETOF uuid
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = core, extensions, pg_catalog SET plan_cache_mode = force_custom_plan SET jit = off AS $$
+DECLARE
+  v_limit integer := least(p_limit, 500);
+  v_named boolean := coalesce(p_name, p_own, p_avoid) IS NOT NULL;
+  v_gain  float8 := (coalesce(p_name, p_own) IS NOT NULL)::int + 2 * (p_own IS NOT NULL)::int;    -- ad bir kayda en çok bu kadar puan ekler
+BEGIN
+  RETURN QUERY
+  WITH c AS MATERIALIZED (             -- yere ve kategoriye uyanlar, ada bakmadan puanı (s)
+    SELECT x.id, x.name, x.main, CASE WHEN x.main THEN CASE WHEN x.first THEN float8 '5' ELSE float8 '3' END ELSE float8 '1.5' END + x.reach + coalesce(x.conf, 0) AS s
+      FROM (SELECT n.id, n.name, n.source_confidence AS conf, (n.attributes -> 'categories') ?| p_cats AS main,
+                   p_main_first AND coalesce(n.attributes ->> 'category' = ANY (p_cats), false) AS first,
+                   CASE WHEN coalesce((n.attributes ->> 'phone_mobile')::boolean, false) THEN float8 '1' WHEN n.attributes ->> 'phone' <> '' THEN float8 '0.5' ELSE float8 '-2' END AS reach
+              FROM core.nodes n
+             WHERE n.kind = 'provider' AND n.source = 'overture' AND n.status = 'active' AND n.visibility = 'public'
+               AND n.city = p_city AND (n.attributes -> 'categories') ?| (p_cats || p_near)
+               AND (p_district IS NULL OR n.district = p_district)
+               AND (p_not_district IS NULL OR n.district IS DISTINCT FROM p_not_district)
+            OFFSET 0) x                -- alt sorgu açılmaz: kategori ve telefon satır başına bir kez okunur
+  ), floor AS (                        -- sıraya girmek için gereken en az puan: önden gidenlerin kesinleşmiş puanlarından
+    SELECT t.s FROM (SELECT h.s + CASE WHEN coalesce(h.f ~ p_name, false) OR coalesce(h.f ~ p_own, false) THEN float8 '1' ELSE float8 '0' END
+                                + 2 * coalesce(h.f ~ p_own, false)::int AS s
+                       FROM (SELECT k.s, core.folded(k.name) AS f
+                               FROM (SELECT c.s, c.name FROM c WHERE c.main AND v_named ORDER BY c.s DESC LIMIT 4 * v_limit) k OFFSET 0) h
+                      WHERE NOT coalesce(h.f ~ p_avoid, false)) t
+     ORDER BY t.s DESC OFFSET greatest(v_limit, 1) - 1 LIMIT 1
+  ), f AS MATERIALIZED (               -- adı incelenenler; f bir kez hesaplanır
+    SELECT c.*, CASE WHEN v_named THEN core.folded(c.name) END AS f FROM c WHERE c.s + v_gain >= coalesce((SELECT floor.s FROM floor), float8 '-100') - float8 '0.001' OR NOT v_named
+  )
+  SELECT x.id FROM (SELECT f.id, f.name, f.main, f.s, coalesce(f.f ~ p_own, false) AS own, coalesce(f.f ~ p_name, false) AS named,
+                           coalesce(f.f ~ p_avoid, false) AS avoid FROM f) x
+   WHERE NOT x.avoid AND (x.main OR x.named OR x.own)
+   ORDER BY x.s + CASE WHEN x.main THEN (x.named OR x.own)::int ELSE 0 END + 2.0 * x.own::int DESC, x.name COLLATE "C", x.id
+   LIMIT v_limit;
+END $$;
 COMMIT;

@@ -19,7 +19,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from app import actions, modules, signals
-from app.agent import answers, listing_card, options, prompts, settle, stored, templates, wordlearn
+from app.agent import answers, listing_card, options, prompts, replylearn, settle, stored, templates, wordlearn
 from app.agent import chitchat
 from app.agent import actionbuild
 from app.agent.general import about_someone, follows_up, general_question, points_back
@@ -906,10 +906,12 @@ async def _log_message(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | 
     )
 
 
-async def _log_reply(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | None, text: str) -> None:
+async def _log_reply(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | None, text: str,
+                     extra: dict | None = None) -> None:
     await conn.execute(
         """INSERT INTO core.events (owner_id, intent_id, actor_kind, channel, direction, kind, payload)
-           VALUES (%s,%s,'agent','chat','outbound','chat_reply',%s)""", (owner_id, intent_id, Jsonb({"text": text, **_role_mark(intent_id)})))
+           VALUES (%s,%s,'agent','chat','outbound','chat_reply',%s)""",
+        (owner_id, intent_id, Jsonb({"text": text, **_role_mark(intent_id), **(extra or {})})))
 
 
 async def _talk_at(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | None) -> tuple[UUID | None, bool]:
@@ -1011,7 +1013,8 @@ def _unlinked(prior: list[dict], text: str) -> list[dict]:
 
 
 async def _chitchat(conn: AsyncConnection, owner_id: UUID, text: str, reply: str | None,
-                    suggestions: list[str] | None, *, talk: int, care: bool = False, at: UUID | None = None) -> ChatResult:
+                    suggestions: list[str] | None, *, talk: int, care: bool = False, at: UUID | None = None,
+                    learn: dict | None = None) -> ChatResult:
     """1. kademe: is kaydi yok, Pano ve kart yok. talk: ekranda bu mesajdan once gorunen issiz mesaj sayisi;
     sohbet uzarsa (CHAT_DOOR_AFTER) bir kez kapi aralanir: konusulanda bir is varsa teklifi model kendi cumlesiyle
     yapar (kapi_arala); model yanit veremediyse kalip cumle eklenir. care: kullanici duygusunu paylasiyor; o an is
@@ -1029,7 +1032,7 @@ async def _chitchat(conn: AsyncConnection, owner_id: UUID, text: str, reply: str
         suggestions = suggestions if suggestions and len(suggestions) >= 2 else chitchat.chips(jobs, caps, used)
     reply = (reply or "").strip()
     # Yanit da sohbetin parcasidir: sonraki turda model ne dedigini gorur, ayni seyi tekrarlamaz
-    await _log_reply(conn, owner_id, at, reply)
+    await _log_reply(conn, owner_id, at, reply, learn)
     return ChatResult(intent_id=None, card=None, reply=reply, suggestions=(suggestions or [])[:4])
 
 
@@ -1219,6 +1222,8 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
     mctx = _model_context(None, text, None, remembered=remembered, **await _first_learned(conn, text, hint))
     if learned:
         mctx["ogrenilen"] = wordlearn.for_model(learned)
+    if at is None and not sensitive and (good := await replylearn.examples(conn, text)):
+        mctx["iyi_giden_yanitlar"] = good
     # Iki kademeli sohbet: is acmamis son mesajlar baglamdir; niyet onlarla birlikte dogabilir ("evet, ac")
     if at is not None:      # bir isin sohbeti: baglam o sohbettir; hassas sozler baska bir konuya tasinmaz
         recent = [m for m in await _job_chat(conn, owner_id, at, text) if sensitive_category(m["metin"]) is None] if open_talk else []
@@ -1266,6 +1271,8 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
         mctx.update(assistant.model_calendar(pages))   # izin eylemi icin: bugunun tarihi ve ekipteki kisiler
     turn = await _converse(conn, owner_id, None, mctx, need_card=True,
                            seen={"first_message": text, "said": spoken})
+    if at is None and prior and turn is not None and not turn.out.vazgec:
+        await replylearn.worked(conn, owner_id, text)      # kisi surdurdu: onceki yanit ise yaramis
     asked = [text] if general else [m["metin"] for m in prior if m["kim"] == "kullanici" and sensitive_category(m["metin"])]
     if asked and (turn is None or turn.out.kind not in CHAT_ONLY):
         # Hassas konudan is, riza olmadan dogmaz (Anayasa 8.1): genel soru cevaplanir, istek rizaya gider
@@ -1330,8 +1337,12 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
     if turn is not None and (turn.out.kind in CHAT_ONLY or _no_intent(turn) or turn.out.vazgec):
         # 1. kademe (serbest sohbet): talep kaydi acilmaz, Pano ve kart yok; yalniz kisa dogal yanit.
         # Vazgecme ("etmeyelim") de sohbettir: is acilmaz, kapi aralanmaz, is cipi konmaz.
+        own = [m["metin"] for m in [*prior, *past.get("sohbet", [])] if m["kim"] == "kullanici"] \
+            + [j["baslik"] for j in past.get("sonuclanan_isler", [])] + [j["title"] for j in open_jobs] + remembered
+        learn = await replylearn.mark(conn, owner_id, text, turn.out.reply, own) \
+            if at is None and turn.out.kind == "smalltalk" and not general else None
         return await _chitchat(conn, owner_id, text, turn.out.reply, turn.out.suggestions or _offered(turn), talk=talk,
-                               care=turn.out.care or turn.out.vazgec, at=at)
+                               care=turn.out.care or turn.out.vazgec, at=at, learn=learn)
 
     offering = turn.out.kind == OFFER_BOOKING if turn is not None else offer
     reply = turn.out.reply if turn is not None else None
