@@ -141,7 +141,6 @@ async def test_musteri_soruyu_cevaplar_saatini_degistirir_takvime_ekler(sayfa, s
     await form.get_by_role("button", name="Evet").click()
     await form.get_by_role("button", name="Randevu iste").click()
     # ilk ziyaretci: aydinlatma metnini burada okur, istegi kendiliginden gider
-    await p.locator("#notice-ok").check()
     await p.locator("#notice-go").click()
     await expect(form).to_contain_text("İsteğin iletildi")
     # isletme istegi cevaplariyla gorur, onaylar
@@ -231,7 +230,6 @@ async def test_kendiliginden_onay_isletme_acinca_olur(sayfa, site):
         await form.locator("input[type=checkbox]").check()
         await form.locator(".iform .btn.primary").click()
         if not acik:
-            await p.locator("#notice-ok").check()
             await p.locator("#notice-go").click()
         await expect(form.get_by_role("heading")).to_contain_text(re.compile("onaylandı" if acik else "iletildi"))
     await ctx.close()
@@ -302,7 +300,6 @@ async def test_musteri_formu_adim_adim(sayfa, site):
     await form.locator("input[type=checkbox]").check()
     await kare("5-bilgi")
     await form.get_by_role("button", name="Randevu iste").click()
-    await p.locator("#notice-ok").check()
     await p.locator("#notice-go").click()
     await expect(form).to_contain_text("İsteğin iletildi")
     await kare("6-bitti")

@@ -50,7 +50,6 @@ async def test_metin_yenilenince_uye_kalir(sayfa):
     p = sayfa.page
     await p.context.add_init_script("if (!sessionStorage.getItem('bir')) { sessionStorage.setItem('bir', '1'); localStorage.removeItem('n3_notice') }")
     await sayfa.open("/")
-    await p.locator("#notice-ok").check()
     await p.locator("#notice-go").click()
     await _uye_gorunur(p)
     await expect(p.locator(".pv-box")).to_have_count(0)

@@ -113,7 +113,6 @@ async def test_giris_sayfasi_ilk_ziyarette_gorunur_ve_isi_baslatir(sayfa):
     baslat = p.locator("#ssr [data-start]").first
     await expect(baslat).to_be_visible()
     await baslat.click()
-    await p.check("#notice-ok")
     await p.click("#notice-go")
     await expect(p.frame_locator(".flow-box iframe").locator("form.card").first).to_be_visible()
 
@@ -124,18 +123,18 @@ async def test_aydinlatma_metni_pencerede_kapatilinca_sayfa_durur(sayfa):
     sayfa.page.on("request", lambda r: istek.append(r.url) if r.method == "POST" or "guess" in r.url else None)
     p = await sayfa.open("/")
     d = p.get_by_role("dialog")
-    for boy in (None, 480):          # kisa ekranda da onay kutusu ve dugme kaydirmadan gorunur
+    for boy in (None, 480):          # kisa ekranda da dugme ve baglanti kaydirmadan gorunur
         if boy:
             await p.set_viewport_size({"width": p.viewport_size["width"], "height": boy})
-        await expect(d.locator("#notice-ok")).to_be_in_viewport(ratio=1)
         await expect(d.locator("#notice-go")).to_be_in_viewport(ratio=1)
         await expect(d.locator("a[href='/gizlilik-ve-kvkk']")).to_be_in_viewport(ratio=1)     # tam metnin baglantisi
         if not boy:                  # ozet kisadir: olagan ekranda kaydirmadan okunur
-            await expect(d.locator(".notice-text")).to_contain_text("Veri sorumlusu")
+            await expect(d).to_contain_text("Veri sorumlusu")
+            assert len((await d.locator(".notice-text").inner_text()).split()) <= 40      # kisa kalir; gerisi baglantida
+            await expect(d.locator("input")).to_have_count(0)
             assert await d.locator(".notice-text").evaluate("(x) => x.scrollHeight <= x.clientHeight + 1")
         await sayfa.shot("aydinlatma")
         assert await d.evaluate("(x) => { const r = x.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight && r.right <= innerWidth }")
-    await expect(d.locator("#notice-go")).to_be_disabled()
     await expect(p.locator("#eq .eq-row").first).to_be_visible()     # arkada ana ekran durur
     await p.keyboard.press("Escape")
     await expect(d).to_have_count(0)
@@ -145,7 +144,6 @@ async def test_aydinlatma_metni_pencerede_kapatilinca_sayfa_durur(sayfa):
     await p.locator("#ask-input").press("Enter")
     await expect(d).to_have_count(1)
     assert not istek, istek
-    await d.locator("#notice-ok").check()
     await d.locator("#notice-go").click()
     await expect(p.frame_locator(".flow-box iframe").locator("form.card").first).to_be_visible()
 
@@ -155,12 +153,11 @@ async def test_isleme_degisince_metin_bir_kez_yeniden_sorulur(sayfa, eski):
     """Sohbet artik hemen ogrenmede kullaniliyor (126): eski metni okuyan yenisini bir kez gorur, sonra bir daha sorulmaz."""
     await sayfa.page.add_init_script(f"if (!localStorage.getItem('n3_notice')) localStorage.setItem('n3_notice', '{eski}')")
     p = await sayfa.open("/")
-    await p.locator("#notice-ok").check()
     await p.locator("#notice-go").click()
-    await expect(p.locator("#notice-ok")).to_have_count(0)
+    await expect(p.locator("#notice-go")).to_have_count(0)
     await p.reload()
     await expect(p.locator("#eq .eq-row").first).to_be_visible()
-    await expect(p.locator("#notice-ok")).to_have_count(0)
+    await expect(p.locator("#notice-go")).to_have_count(0)
     await expect(p.locator("#notice")).to_be_hidden()
 
 
@@ -171,7 +168,6 @@ async def test_aydinlatma_penceresi_kapatilinca_yeniden_acilir(sayfa):
     await d.get_by_role("button", name="Şimdi değil").click()
     await expect(d).to_have_count(0)
     await p.locator("#notice-open").click()
-    await d.locator("#notice-ok").check()
     await d.locator("#notice-go").click()
     await expect(p.locator("#panel .card").first).to_be_visible()
     await expect(p.locator("#notice")).to_be_hidden()
@@ -248,7 +244,6 @@ async def test_rehberdeki_isletmeye_dokununca_onunla_is_baslar(sayfa):
     await expect(w).to_have_count(0)
     w = await _pencere(p, ad)
     await w.locator(".eq-go").click()
-    await p.locator("#notice-ok").check()
     await p.locator("#notice-go").click()
     kart = p.locator("#home-say .kid").last
     await expect(kart).to_be_visible()
@@ -265,7 +260,6 @@ async def test_sahibi_isletmesini_uzerine_alir(sayfa):
     w = await _pencere(p, ad)
     await w.get_by_role("button", name="İşletme benim").click()
     await w.get_by_role("button", name=re.compile("üzerime al")).click()
-    await p.locator("#notice-ok").check()
     await p.locator("#notice-go").click()
     await expect(w.get_by_label("Cep numaran")).to_be_visible()
     await sayfa.shot("kayit")
@@ -350,7 +344,6 @@ async def test_isletmeden_urun_hizmet_ve_gun_istenir(sayfa):
     await sayfa.shot("secim")
     await expect(w.get_by_role("button", name=re.compile("hizmetlerimi ekle"))).to_be_visible()
     await w.locator(".eq-go").click()
-    await p.locator("#notice-ok").check()
     await p.locator("#notice-go").click()
     kart = p.locator("#home-say .kid").last
     await expect(p.locator("#home-say").get_by_text(ad).first).to_be_visible()

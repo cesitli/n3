@@ -41,7 +41,6 @@ async def test_ilk_ziyaretci_cumleyle_arar(sayfa, temiz):
     await p.locator(".modal, dialog, [role=dialog]").get_by_role("button", name="Şimdi değil").click()
     await p.fill("#ask-input", x.cumle(500_000, SOZ))
     await p.click("#ask-go")
-    await p.check("#notice-ok")
     await p.click("#notice-go")
     uyan = p.locator(".fd-list:not(.near) .fd-item")
     await expect(uyan).to_have_count(2)

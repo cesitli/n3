@@ -133,7 +133,6 @@ async def test_musteri_ek_hizmet_ve_duzenli_randevu_alir_kaporayi_gorur(sayfa, s
     await form.locator("input[type=checkbox]").check()
     await _kare(sayfa, p, form, "duzenli")
     await form.get_by_role("button", name="Randevu iste").click()
-    await p.locator("#notice-ok").check()
     await p.locator("#notice-go").click()
     await expect(form).to_contain_text("3 randevu")
     # isletme hepsini birden onaylar
@@ -185,7 +184,6 @@ async def test_dolu_gune_siraya_girilir_yer_acilinca_gorunur(sayfa, site):
     await form.locator(".bk-wait input[type=checkbox]").check()
     await _kare(sayfa, p, form, "sira")
     await form.get_by_role("button", name="Sıraya gir", exact=True).click()
-    await p.locator("#notice-ok").check()
     await p.locator("#notice-go").click()
     await expect(form).to_contain_text("Sıradasın")
     await sayfa.api.post(f"/v1/bookings/{ids[0]}/cancel")

@@ -17,7 +17,6 @@ async def test_ilk_ziyaretci_site_sayfasini_sorar(sayfa):
     await p.locator(".modal, dialog, [role=dialog]").get_by_role("button", name="Şimdi değil").click()
     await p.fill("#ask-input", legal.PAGES["hakkimizda"]["short"])
     await p.click("#ask-go")
-    await p.check("#notice-ok")
     await p.click("#notice-go")
     cevap = p.locator("#home-say .bubble").last
     await expect(cevap).to_contain_text(re.compile(r".{80}", re.S))
