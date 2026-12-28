@@ -9,11 +9,13 @@
 --   * core.job_matches: yapay zekânın bir iş ile bir kayıt için verdiği karar. Kaydın ya da işin metni değişmedikçe bir daha sorulmaz.
 -- Görev: python -m app.meaning.worker (README). Görev çalışmıyorsa öneriler bugünkü gibi harf benzerliğinden gelir.
 --
--- Çalıştırma (depo klasöründen, 123'ten sonra; tekrar çalıştırılabilir; pgvector 0.8 ya da yenisi):
+-- Çalıştırma (depo klasöründen, 123'ten sonra; tekrar çalıştırılabilir; pgvector 0.8 ya da yenisi). "lock timeout" yazarsa katalog
+-- görevi çalışıyordur, hiçbir şey değişmemiştir; birkaç dakika sonra yeniden çalıştırın:
 --   sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/124_meaning.sql
 -- =============================================================================
 \set ON_ERROR_STOP on
 BEGIN;
+SET LOCAL lock_timeout = '10s';   -- uzun süren bir işlem varsa siteyi bekletmeden vazgeçer
 SET ROLE n3_admin;
 SET search_path = core, extensions, pg_catalog;
 
