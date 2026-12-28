@@ -1,5 +1,5 @@
 """Anonim ogrenme ornegi (034): kimlik ve iletisim bilgisi metinden cikar, ozel nitelikli is girmez."""
-from app.privacy.anonymize import job_sample, loose_sample, name_tokens, scrub
+from app.privacy.anonymize import MAX_LINES, job_sample, loose_sample, name_tokens, samples, scrub
 
 
 def test_scrub_removes_identity():
@@ -53,3 +53,12 @@ def test_sensitive_jobs_and_lines_are_dropped():
                       {"kind": "chat_message", "payload": {"text": "Merhaba"}}], set())
     assert s == {"v": 1, "scope": "chat", "dialog": [{"r": "u", "t": "Merhaba"}]}
     assert loose_sample([{"kind": "chat_message", "payload": {"text": "sağlık raporum"}}], set()) is None
+
+
+def test_uzun_sohbetin_hicbir_satiri_atilmaz():
+    ev = [{"kind": "chat_message", "payload": {"text": f"soru {i}"}} for i in range(2 * MAX_LINES + 5)]
+    for intent in (None, {"kind": "offer", "state": "closed", "constraints": {}, "result": {}}):
+        got = samples(intent, ev, set())
+        assert [d["t"] for s in got for d in s["dialog"]] == [f"soru {i}" for i in range(len(ev))]
+        assert all(len(s["dialog"]) <= MAX_LINES for s in got)
+    assert samples({"kind": "offer", "state": "closed", "constraints": {"sensitive_flag": True}, "result": {}}, ev, set()) == []

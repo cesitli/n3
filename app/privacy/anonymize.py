@@ -154,7 +154,7 @@ def _dialog(events: list[dict], names: set[str]) -> list[dict]:
         t = _line(str((e.get("payload") or {}).get("text") or ""), names)
         if t:
             out.append({"r": "u" if e["kind"] == "chat_message" else "a", "t": t})
-    return out[:MAX_LINES]
+    return out
 
 
 async def _events(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | None, before=None, after=None) -> list[dict]:
@@ -198,14 +198,26 @@ def job_sample(intent: dict, events: list[dict], names: set[str]) -> dict | None
         "state": intent.get("state"),
         "rounds": int(c.get("round") or 0),
         "answers": answers[:40],
-        "dialog": dialog,
+        "dialog": dialog[:MAX_LINES],
     }
     return {k: v for k, v in s.items() if v not in (None, [], "")}
 
 
+def _parts(dialog: list[dict]) -> list[dict]:
+    """Uzun sohbet parca parca girer (kutunun ornek basina yer siniri var); hicbir satir atilmaz."""
+    return [{"v": SAMPLE_VERSION, "scope": "chat", "dialog": dialog[i:i + MAX_LINES]} for i in range(0, len(dialog), MAX_LINES)]
+
+
 def loose_sample(events: list[dict], names: set[str]) -> dict | None:
-    dialog = _dialog(events, names)
-    return {"v": SAMPLE_VERSION, "scope": "chat", "dialog": dialog} if dialog else None
+    return next(iter(_parts(_dialog(events, names))), None)
+
+
+def samples(intent: dict | None, events: list[dict], names: set[str]) -> list[dict]:
+    """Bir isin ya da issiz sohbetin butun ornekleri; isin sigmayan konusmasi ayrica sohbet ornegi olur."""
+    if intent is None:
+        return _parts(_dialog(events, names))
+    job = job_sample(intent, events, names)
+    return [job, *_parts(_dialog(events, names)[MAX_LINES:])] if job else []
 
 
 async def _mark(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | None):
@@ -245,10 +257,9 @@ async def harvest(conn: AsyncConnection, owner_id: UUID, intent: dict | None, *,
         return False      # ornegi is bitince alindi (126)
     events = await _events(conn, owner_id, intent["id"] if intent else None, before, done)
     names = await known_names(conn, owner_id, intent, events)
-    sample = job_sample(intent, events, names) if intent else loose_sample(events, names)
-    if not sample:
-        return False
+    found = samples(intent, events, names)
     from psycopg.types.json import Jsonb
 
-    await conn.execute("INSERT INTO core.learning_inbox (sample) VALUES (%s)", (Jsonb(sample),))
-    return True
+    for sample in found:
+        await conn.execute("INSERT INTO core.learning_inbox (sample) VALUES (%s)", (Jsonb(sample),))
+    return bool(found)
