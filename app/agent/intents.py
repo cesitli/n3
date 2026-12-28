@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Annotated
@@ -876,18 +877,26 @@ async def _to_edit(conn: AsyncConnection, owner_id: UUID, job: dict, text: str) 
                               "edit": can})
 
 
+_role: ContextVar[UUID | None] = ContextVar("n3_chat_role", default=None)      # bu mesaj hangi rolde yazildi (chat_turn)
+
+
+def _role_mark(intent_id: UUID | None) -> dict:
+    """Issiz sohbette rol olaya yazilir: baska rolun sohbeti baglam olmaz (Anayasa 2.3). Isin rolu isin kendisindedir."""
+    return {"role": str(r)} if intent_id is None and (r := _role.get()) else {}
+
+
 async def _log_message(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | None, text: str) -> None:
     await conn.execute(
         """INSERT INTO core.events (owner_id, intent_id, actor_kind, channel, direction, kind, payload)
            VALUES (%s,%s,'user','chat','inbound','chat_message',%s)""",
-        (owner_id, intent_id, Jsonb({"text": text})),  # maskelenmis metin saklanir
+        (owner_id, intent_id, Jsonb({"text": text, **_role_mark(intent_id)})),  # maskelenmis metin saklanir
     )
 
 
 async def _log_reply(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | None, text: str) -> None:
     await conn.execute(
         """INSERT INTO core.events (owner_id, intent_id, actor_kind, channel, direction, kind, payload)
-           VALUES (%s,%s,'agent','chat','outbound','chat_reply',%s)""", (owner_id, intent_id, Jsonb({"text": text})))
+           VALUES (%s,%s,'agent','chat','outbound','chat_reply',%s)""", (owner_id, intent_id, Jsonb({"text": text, **_role_mark(intent_id)})))
 
 
 async def _talk_at(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | None) -> tuple[UUID | None, bool]:
@@ -931,6 +940,44 @@ async def _recent_chat(conn: AsyncConnection, owner_id: UUID, n: int) -> list[di
     )
     return [{"kim": "kullanici" if r["kind"] == "chat_message" else "asistan", "metin": r["t"]}
             for r in reversed(await cur.fetchall()) if r["t"]]
+
+
+PAST_DAYS = 30             # issiz sohbet zaten bu kadar saklanir (loose_chat_retention_days)
+PAST_MESSAGES, PAST_JOBS, PAST_CHARS = 8, 3, 240
+
+
+def _when(at: datetime) -> str:
+    n = (datetime.now(chitchat.TZ).date() - at.astimezone(chitchat.TZ).date()).days
+    return "bugün" if n <= 0 else "dün" if n == 1 else f"{n} gün önce"
+
+
+async def _past(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None, shown: int) -> dict:
+    """Kisinin daha onceki sohbetleri ve son sonuclanan isleri: yeni acilan ekranda da vekil onu taniyarak konusur.
+    shown: ekrandaki sohbetten sayilan mesajlar (onceki_sohbet'te). Yalniz ayni rol; rolu yazilmamis eski mesaj ancak
+    kisinin tek rolu varsa. Ozel nitelikli konu gecen soru cevabiyla birlikte disarida kalir (Anayasa 8.2); silinen
+    sohbetin olayi zaten yoktur."""
+    cur = await conn.execute(
+        """SELECT kind, payload ->> 'text' AS t, created_at FROM core.events e
+            WHERE e.owner_id = %(me)s AND e.intent_id IS NULL AND e.kind IN ('chat_message', 'chat_reply')
+              AND e.created_at > now() - make_interval(days => %(days)s) AND coalesce(e.payload ->> 'text', '') <> ''
+              AND (e.payload ->> 'role' = %(role)s OR NOT e.payload ? 'role'
+                   AND (SELECT count(*) FROM core.edges d WHERE d.owner_id = %(me)s AND d.role = 'holds_role') < 2)
+            ORDER BY e.created_at DESC, e.id DESC OFFSET %(shown)s LIMIT %(n)s""",
+        {"me": owner_id, "role": str(role_edge_id) if role_edge_id else None, "days": PAST_DAYS, "shown": shown, "n": 3 * PAST_MESSAGES})
+    turns: list[list[dict]] = []                     # soru ve cevaplari bir arada: biri hassassa ikisi de gitmez
+    for m in reversed(await cur.fetchall()):
+        if m["kind"] == "chat_message" or not turns:
+            turns.append([])
+        turns[-1].append(m)
+    clean = [m for t in turns if t[0]["kind"] == "chat_message" and not any(sensitive_category(m["t"]) for m in t) for m in t]
+    talk = [{"kim": "kullanici" if m["kind"] == "chat_message" else "asistan", "metin": m["t"][:PAST_CHARS], "ne_zaman": _when(m["created_at"])}
+            for m in clean[-PAST_MESSAGES:]]
+    from app.agent.jobs import list_done
+
+    done = [{"baslik": j["title"], "sonuc": j["label"], "ne_zaman": _when(datetime.fromisoformat(j["at"]))}
+            for j in await list_done(conn, owner_id, limit=PAST_JOBS, role_edge_id=role_edge_id, for_model=True)
+            if not sensitive_category(j["title"])]
+    return {**({"sohbet": talk} if talk else {}), **({"sonuclanan_isler": done} if done else {})}
 
 
 def _unlinked(prior: list[dict], text: str) -> list[dict]:
@@ -983,7 +1030,7 @@ async def _shown(conn: AsyncConnection, owner_id: UUID, text: str, reply: str | 
     await conn.execute(
         """INSERT INTO core.events (owner_id, intent_id, actor_kind, channel, direction, kind, payload)
            VALUES (%s,%s,'agent','chat','outbound','chat_reply',%s)""",
-        (owner_id, intent_id, Jsonb({"text": reply or f"[{dest['label']} gösterildi]", "nav": dest["key"]})))
+        (owner_id, intent_id, Jsonb({"text": reply or f"[{dest['label']} gösterildi]", "nav": dest["key"], **_role_mark(intent_id)})))
     return ChatResult(intent_id=intent_id, card=None, reply=reply, screen=scr)
 
 
@@ -1023,6 +1070,7 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
     benzer yarim is yalniz o rolde aranir. talk: ekranda bu mesajdan once gorunen issiz (sohbet) mesaj sayisi.
     start: isi kisi dugmeyle baslatti, cumle arama sayilmaz. after, drop: ekrandaki liste (find.narrow)."""
     s = get_settings()
+    _role.set(role_edge_id)
     if chitchat.crisis(message):
         # Kriz belirtisi (kendine zarar): modele gitmez, metni kaydedilmez, is acilmaz; acil yardima yonlendirilir
         return ChatResult(intent_id=intent_id if intent_id else None, card=None, reply=chitchat.CRISIS_REPLY)
@@ -1169,6 +1217,9 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
     spoken = [m["metin"] for m in prior if m["kim"] == "kullanici"] if at is None else []
     if prior:
         mctx["onceki_sohbet"] = prior
+    past = await _past(conn, owner_id, role_edge_id, len(recent) if at is None else 0)
+    if past:
+        mctx["gecmis"] = past
     if talk == CHAT_DOOR_AFTER:
         # Sohbet uzadi: konusulanda yurutulecek bir is varsa model onu is olarak acmayi bir kez teklif eder
         mctx["kapi_arala"] = True
@@ -1216,22 +1267,16 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
             await _log_reply(conn, owner_id, at, o.reply)
         return ChatResult(intent_id=None, card=None, reply=o.reply, screen=chat_screen(o.blocks))
 
-    if turn is None and not offer and (is_greeting(text) or local_kind(text) is None):
-        # Model yanit veremedi (gunluk hak, saglayici hatasi): sohbet mesajina sabit sablon yerine benzer gecmis
-        # mesajlara verilmis gercek bir yanit (041 havuzu); yoksa selam kayitlardan kurulur, gerisi yedek yoldan.
-        from app.agent import replypool
-
-        if (hit := await replypool.recall(conn, owner_id, text)) is not None:
-            return await _chitchat(conn, owner_id, text, hit["reply"], hit["suggestions"], talk=talk,
-                                   care=hit["kind"] != "smalltalk", at=at)
-        if is_greeting(text):
-            return await _chitchat(conn, owner_id, text, None, None, talk=talk, at=at)
+    if turn is None and not offer and is_greeting(text):
+        # Model yanit veremedi (gunluk hak, saglayici hatasi): selam kisinin kendi kayitlarindan kurulur. Baskasina
+        # verilmis bir yanit kullanilmaz, kisinin gecmisini bilmez (proje sahibi, 2026-12-28)
+        return await _chitchat(conn, owner_id, text, None, None, talk=talk, at=at)
 
     if turn is not None and turn.out.kind in CHAT_ONLY and turn.out.oku:
         # Soru: istenen kaynaklar okunur, cevap okunandan yazilir. Is acilmaz; cevap sonuctur (Sozlesmeler 1.11)
         dest = navigate.by_key(turn.out.git)
         scr = await navigate.screen(conn, owner_id, role_edge_id, verified, dest, text) if dest else None
-        a = await answers.respond(conn, owner_id, role_edge_id, text, turn.out.oku, prior=prior, remembered=remembered,
+        a = await answers.respond(conn, owner_id, role_edge_id, text, turn.out.oku, prior=prior, past=past, remembered=remembered,
                                   shown=": ".join(filter(None, (dest["label"], dest.get("about")))) if scr else None)
         have = {b["id"] for b in a.blocks}          # okunan kaynak ayni blogu zaten getirmis olabilir
         a.blocks += [b for b in (scr or {}).get("blocks") or [] if b["id"] not in have]
@@ -1268,14 +1313,6 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
     if turn is not None and (turn.out.kind in CHAT_ONLY or _no_intent(turn) or turn.out.vazgec):
         # 1. kademe (serbest sohbet): talep kaydi acilmaz, Pano ve kart yok; yalniz kisa dogal yanit.
         # Vazgecme ("etmeyelim") de sohbettir: is acilmaz, kapi aralanmaz, is cipi konmaz.
-        # Modelin yaniti anonimlestirilebiliyorsa yanit havuzuna girer; model yokken benzer mesaja kullanilir.
-        from app.agent import replypool
-
-        if turn.out.kind == "smalltalk" and not turn.out.devam and not turn.out.git:
-            await replypool.remember(
-                conn, owner_id, text, turn.out.reply, turn.out.suggestions, version=prompts.converse_version(),
-                kind="vazgec" if turn.out.vazgec else "care" if turn.out.care else "smalltalk",
-                titles=[j["title"] for j in open_jobs])
         return await _chitchat(conn, owner_id, text, turn.out.reply, turn.out.suggestions or _offered(turn), talk=talk,
                                care=turn.out.care or turn.out.vazgec, at=at)
 
