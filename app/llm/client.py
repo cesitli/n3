@@ -34,7 +34,7 @@ offline: ContextVar[bool] = ContextVar("n3_llm_offline", default=False)
 # Kullanicinin "gunluk model kullanimi"ndan sayilmaz; kendi ayri tavanlari vardir ve tavan dolunca
 # kural tabanli yola dusulur (kullaniciya hata gosterilmez).
 BACKGROUND_PURPOSES: tuple[str, ...] = ("screen", "seo_text", "check", "scene", "listing_text", "type_places",
-                                       "counterpart", "catalog_types", "supply_text")
+                                       "counterpart", "catalog_types", "supply_text", "match")
 
 
 def get_provider() -> LLMProvider:
@@ -98,7 +98,8 @@ async def check_budget(conn: AsyncConnection, owner_id: UUID, purpose: str | Non
                 WHERE owner_id = %s AND created_at > now() - interval '1 day' AND purpose = %s""",
             (owner_id, purpose),
         )
-        cap = {"listing_text": s.listing_text_daily_llm_calls, "supply_text": s.supply_text_daily_llm_calls}.get(purpose, s.background_daily_llm_calls)
+        cap = {"listing_text": s.listing_text_daily_llm_calls, "supply_text": s.supply_text_daily_llm_calls,
+               "match": s.match_daily_llm_calls}.get(purpose, s.background_daily_llm_calls)
         if (await cur.fetchone())["n"] >= cap:
             raise BudgetExceeded("Arka plan model siniri doldu; kural tabanli yola dusulur.")
         return

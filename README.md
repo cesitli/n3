@@ -120,6 +120,7 @@ bütün sınıflamaları, aşağıda) ve ürün sınıfı (`product_class`; GS1 
 - `db/migrations/121_supply_send.sql`: siparişi tedarikçiye siteden iletme (Anayasa 13.19 m, v1.46; `app/supply/send.py`, `gates.py`). Hesap anahtarları `core.supply_accounts` içinde şifreli, iletimin durumu `core.supply_sends` içinde durur. Çalıştırılmazsa sipariş eskisi gibi elle iletilir.
 - `db/migrations/122_supply_sweep.sql`: katalogda kullanılmayan resimlerin temizliği ürünleri resim başına değil bir kez okur (`core.supply_photos_sweep`). Çalıştırılmazsa büyük katalogda temizlik bitmez; görev onu 60 saniyede bırakır, eski resimler silinmeden kalır.
 - `db/migrations/123_listing_speed.sql`: çok ürünlü hesapta ve büyük rehberde ekranların hızı: kısmi indeksler ile `core.listing_posts`, `core.role_listings`, `core.places_find`, `core.places_far` (gerekçe 119 ile aynı). Uyan kayıt çok olunca rehber en uygun işletmeleri, arama (`core.listing_find`) istenen yer, tutar ve sıraya uyanları bütün kayıtların içinden seçer. Site çalışırken kurulur, yeniden başlatma istemez. Çalıştırılmazsa ekranlar eski, yavaş yoldan çalışır ve çok kayıtta yalnız en yeni 600 ilana bakar.
+- `db/migrations/124_meaning.sql`: anlamla eşleştirme. Süren işin karşılığı harf benzerliğiyle değil anlamıyla bulunur ("kapıda kaldım" → çilingir). `core.listing_vectors` yayındaki kayıtların vektörünü, yanını ve ilini tutar (`core.nodes`'a yazılmaz); `core.listing_near` yalnız karşı tarafta, önce işin ilinde arar. Vektör uyanı olmasa da bir şeyler getirdiği için adayı yapay zekâ bir kez okur, kararı `core.job_matches`'ta durur ve öneriler onu gösterir (`match.suggestions`): uyan başta, uymayan sonda. Arama her zaman işten herkese açık kayıtlara doğrudur, işler birbirinde aranmaz (Anayasa 2.5). Özel nitelikli iş girmez; kapanan işin vektörü ve kararları silinir. Görev `python -m app.meaning.worker`; çalışmıyorsa öneriler eskisi gibi harf benzerliğinden gelir. 123'ten sonra; pgvector 0.8 ya da yenisi.
 - `db/migrations/119_listing_find.sql`: cümleyle arama ve benzer kayıt önerisi, satır güvenliği altında da indeksi kullanır (`core.listing_find`, `core.listing_like`). Bir hesabın çok ürünü ötekileri aday listesinden düşürmez. Çalıştırılmazsa ikisi de eski, yavaş yoldan çalışır.
 - `db/seed/place_offers.json`: rehberdeki işletmenin penceresinde gösterilen "bu türde sık sunulanlar" (Anayasa 13.18 g; `app/places/ask.py`). Veritabanına yüklenmez, göç istemez; yeni tür ya da kategori satır eklenerek gelir, uygulama yeniden başlayınca geçerli olur.
 - `db/roles/create_api_login.sql`: uygulamanın bağlanacağı `n3_api` giriş rolü
@@ -828,6 +829,23 @@ site aynen çalışır; ilanlar düz tabelayla görünür.
 Bir sahne 3-6 model çağrısıdır ve bir kez üretilir. Masraf tavanı: `N3_SCENE_DAILY_MAX` (24 saatte en çok kaç üretim;
 varsayılan 40, 0 = kapalı). Çağrılar `llm_calls`'a `purpose = 'scene'` ile yazılır, kullanıcının günlük hakkından düşmez.
 
+### Anlamla eşleştirme (arka plan görevi, 124)
+
+Vektör modeli (`multilingual-e5-large`, küçültülmüş hâli, 1024 sayı, MIT lisansı) sunucuda çalışır; vektör için metin dışarı gitmez.
+Yalnız bu görev yükler (yaklaşık 1,2 GB bellek, 550 MB disk). Kurulmazsa site aynen çalışır.
+```bash
+cd /home/cesitliilanlar.com/n3 && .venv/bin/pip install -e '.[anlam]'
+.venv/bin/python -m app.meaning.model        # modeli indirir ve bu işlemcide dener; "Deneme: geçti" yazmalı
+sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/124_meaning.sql && sudo systemctl restart n3
+# crontab: */5 * * * * cd /home/cesitliilanlar.com/n3 && flock -n $HOME/n3-anlam.kilit .venv/bin/python -m app.meaning.worker >> $HOME/n3-anlam.log 2>&1
+```
+Görev sürekli çalışır; crontab yalnız durduysa yeniden başlatır (`flock` ikinci kopyayı engeller). `git pull` sonrası:
+`pkill -f app.meaning.worker`, en geç 5 dakikada yeni kodla açılır. Yapay zekâ yalnız yeni bulunan adaylar için çağrılır, kişi başına
+günlük sınır `N3_MATCH_DAILY_LLM_CALLS` (60). Yer: 60 bin kayıtta 460 MB ölçüldü, bir arama 11 ms.
+
+Doğruluk ölçümü (2026-12-28, uydurma cümleler, gerçek model ve DeepSeek): 40 işin 39'unda doğru karşılık bulundu, eski yöntem 24;
+ayrıca hazırlanan 22 zor durumda (satılık/kiralık, alan/satan, başka il) 52 doğru kaydın 51'i seçildi, 348 yanlış adayın hiçbiri seçilmedi.
+
 ## Bilinçli eksikler (sonraki adımlar)
 
 - Telefon doğrulaması var (`N3_SMS_PROVIDER`). Numara başka bir hesaba aitse kullanıcı onayıyla o hesaba geçilir;
@@ -837,7 +855,7 @@ varsayılan 40, 0 = kapalı). Çağrılar `llm_calls`'a `purpose = 'scene'` ile 
   (`identities.value_enc`) tutulmuyor; yalnız HMAC var. Numara değiştirme ve hesap kurtarma (15.4) yok. OTP hız sınırının
   IP ve numara kısmı süreç içi (tek işçi); hesap başına günlük sınır veritabanında.
 - Çok turlu sohbet var (en çok 4 tur); reçeteler (Anayasa 16.2) sonra.
-- Rızayla görünürlük var (Anayasa 13.11, `002_listings.sql`): onaylanmış bir iş, rol şartları bir kez onaylanınca aynı konudaki kullanıcılara önerilir; ilgilenen kendi numarasını yalnız kayıt sahibine bırakır. Konu eşleşmesi şimdilik pg_trgm ile (embedding sonra). Herkese açık ilan akışı yok.
+- Rızayla görünürlük var (Anayasa 13.11, `002_listings.sql`): onaylanmış bir iş, rol şartları bir kez onaylanınca aynı konudaki kullanıcılara önerilir; ilgilenen kendi numarasını yalnız kayıt sahibine bırakır. Konu eşleşmesi pg_trgm ile, anlam görevi kuruluysa anlamla (124). Herkese açık ilan akışı yok.
 - Yerel işletmeler yalnız Overture verisi kadar: küçük ilçelerde az kayıt olabilir (o zaman il geneline genişler). İşletmeler platform üyesi değildir; ilk mesajı kullanıcı gönderir.
 - `publish_listing` yok. Hizmet kredisi defteri (055), PayTR ve iyzico adaptörleri ve ödeme işçisi (058) var; fatura kesme BirFatura ile (059); karta iadenin faturadaki karşılığı (mali müşavir kararı) henüz yok. `N3_PSP=fake` yalnız geliştirme içindir. Randevu (`create_hold` L2) canlıda telefon doğrulaması
   ister. Randevu bildirimi
