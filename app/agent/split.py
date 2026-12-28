@@ -28,6 +28,7 @@ from app.agent.roles import (
     slugify,
 )
 from app.agent.stored import guess
+from app.agent import wordlearn
 from app.config import get_settings
 from app.lexicon import HINTS, LOCAL
 from app.llm.client import BudgetExceeded, call_json
@@ -284,7 +285,10 @@ async def create_intent(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUI
                 "matrix": {k: v for k, v in (matrix or {}).items() if v}}),
          datetime.now(timezone.utc) + timedelta(days=s.intent_ttl_days)),
     )
-    return (await cur.fetchone())["id"]
+    iid = (await cur.fetchone())["id"]
+    if not (sensitive or consent_model):
+        await wordlearn.observe(conn, owner_id, iid, title)
+    return iid
 
 
 _PENDING_LABELS = {"health": "Sağlık bilgisi", "council": "Siyasi görev bilgisi", "association": "Dernek bilgisi"}

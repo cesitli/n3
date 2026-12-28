@@ -19,7 +19,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from app import actions, modules, signals
-from app.agent import answers, listing_card, options, prompts, settle, stored, templates
+from app.agent import answers, listing_card, options, prompts, settle, stored, templates, wordlearn
 from app.agent import chitchat
 from app.agent import actionbuild
 from app.agent.general import about_someone, follows_up, general_question, points_back
@@ -350,10 +350,11 @@ async def _learned(conn: AsyncConnection, kind: str | None, c: dict) -> dict:
             "template": {"islem": kind, **({"tur": t.label} if t else {}), "sorular": qs} if qs else None}
 
 
-async def _first_learned(conn: AsyncConnection, text: str) -> dict:
-    """Ilk mesajda tur ve islem henuz secilmedi: ucuz katmanin tahminiyle sablon da gider, model uyarsa kullanir."""
-    k = local_kind(text)
-    t = (listing_card.item_type(k, text) or await find_type(conn, text, k)) if k and actions.is_typed(k) else None
+async def _first_learned(conn: AsyncConnection, text: str, hint: wordlearn.Hint | None = None) -> dict:
+    """Ilk mesajda tur ve islem henuz secilmedi: ucuz katmanin tahminiyle sablon da gider, model uyarsa kullanir.
+    hint: kuralin bulamadigini benzer sozlerle anlatilip sonuclanan isler soyler (wordlearn)."""
+    k = local_kind(text) or _hinted(hint)
+    t = (listing_card.item_type(k, text) or await find_type(conn, text, k) or _hinted_type(hint, k)) if k and actions.is_typed(k) else None
     return (await _learned(conn, k, {"first_message": text, "type": t.key if t else None})) if k else {}
 
 
@@ -399,6 +400,17 @@ def local_kind(text: str) -> str | None:
     "Evimi boyatmak istiyorum" -> get_service. Bulunamazsa None ve yalniz o zaman yol sorulur."""
     k = stored.guess(text)
     return k if k in routes() else None
+
+
+def _hinted(hint: wordlearn.Hint | None) -> str | None:
+    """Ogrenilen ipucunun islemi; sayfa kurma gibi yolu ayri olan islemler ipucuyla acilmaz."""
+    return hint.action if hint and hint.action in routes() else None
+
+
+def _hinted_type(hint: wordlearn.Hint | None, kind: str | None):
+    """Ogrenilen ipucunun turu, ayni islem icinse."""
+    t = catalog_type(hint.type) if hint and hint.type and hint.action == kind else None
+    return t if t and (not t.routes or kind in t.routes) else None
 
 
 def _undecided(kind: str | None) -> bool:
@@ -641,7 +653,8 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
         c["type"] = t.key
     facts = {**(c.get("guesses") or {}), **(c.get("facts") or {})}
     if turn is None and actions.is_typed(kind) and not c.get("type") and not c.get("sensitive_flag") \
-            and (t := await find_type(conn, settle.said(c), kind)):
+            and (t := await find_type(conn, settle.said(c), kind)
+                 or _hinted_type(wordlearn.sure(await wordlearn.hints(conn, settle.said(c))), kind)):
         await use_type(conn, t.key)   # model yokken de is turune baglanir: sablonu ve yerel isletmeleri gelir
         c["type"] = t.key
     items = await templates.load(conn, kind, c.get("type"))   # isin tur x islem sablonu
@@ -1201,7 +1214,11 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
     offer = page or booking.is_offer_booking(text) or actions.is_setup(stored.guess(text))
 
     remembered = await recall(conn, owner_id, role_edge_id)
-    mctx = _model_context(None, text, None, remembered=remembered, **await _first_learned(conn, text))
+    learned = [] if sensitive else await wordlearn.hints(conn, text)
+    hint = wordlearn.sure(learned)
+    mctx = _model_context(None, text, None, remembered=remembered, **await _first_learned(conn, text, hint))
+    if learned:
+        mctx["ogrenilen"] = wordlearn.for_model(learned)
     # Iki kademeli sohbet: is acmamis son mesajlar baglamdir; niyet onlarla birlikte dogabilir ("evet, ac")
     if at is not None:      # bir isin sohbeti: baglam o sohbettir; hassas sozler baska bir konuya tasinmaz
         recent = [m for m in await _job_chat(conn, owner_id, at, text) if sensitive_category(m["metin"]) is None] if open_talk else []
@@ -1385,7 +1402,7 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
 
     # Model yoksa (gunluk hak doldu, hata) acik istegin yolu ucuz katmanda bulunur
     kind = turn.out.kind if turn and turn.out.kind != "unclear" else \
-        (local_kind(text) or "unknown") if turn is None else "unknown"
+        (local_kind(text) or _hinted(hint) or "unknown") if turn is None else "unknown"
     goal = (turn.out.goal_summary.strip() if turn else "") or text[:200] or "Belirsiz talep"
     cur = await conn.execute(
         """INSERT INTO core.intents (owner_id, role_edge_id, kind, state, phase, goal_summary, constraints, ttl_expires_at)
@@ -1401,6 +1418,7 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
     )
     intent = await cur.fetchone()
     await _log_message(conn, owner_id, intent["id"], text)
+    await wordlearn.observe(conn, owner_id, intent["id"], " ".join([*spoken, text]))
     out = await advance(conn, owner_id, role_edge_id, intent, turn)
     if empty and (actions.get(kind) is None or actions.get(kind).side == "demand"):
         out.notice = " ".join(x for x in (find.EMPTY, out.notice) if x)

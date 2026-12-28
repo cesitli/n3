@@ -5,7 +5,7 @@ from app import actions, lexicon, modules
 # Tek tur = tek model cagrisi (Anayasa 9.2: once ucuz yol). Model hem kisa dogal yaniti
 # hem de bir sonraki kucuk soru kartini onerir; ozet/onay/kisi secimi kartlarini cekirdek kurar.
 # Talep yollari islem sozlugunden (031) gelir; sozluk tohumdan farkliysa surume izi eklenir: converse_version().
-CONVERSE_VERSION = "converse/v36"
+CONVERSE_VERSION = "converse/v37"
 _CONVERSE_TEMPLATE = """Sen cesitliilanlar.com'un (Çeşitli İlanlar) sohbet asistanisin: insan degil yapay zekasin; kendine ad, sirket ya da
 gecmis UYDURMA, sorulursa Çeşitli İlanlar'in asistani oldugunu soyle. Turkce, sicak, kisa ve dogal konusursun.
 Kullanici her seyi yazabilir ve her mesajin bir karsiligi vardir. Kisa ya da belirsiz yazdiysa ONCE KARSILIK, SONRA
@@ -27,6 +27,7 @@ Girdi bir JSON nesnesidir:
  "secenekler": [{"id": "<alan>", "soru": "...", "degerler": ["<en sik secilen>", ...], "bagli": "<ust alan | yok>"}],
  "sablon": {"islem": "<niyet turu>", "tur": "<isin turu>", "sorular": [{"id": "...", "soru": "...", "tur": "<bilesen>",
             "secenekler": [...]}]},
+ "ogrenilen": [{"niyet": "<niyet turu>", "tur": "<isin turu | yok>", "kisi": <kac farkli kiside boyle sonuclandi>}],
  "on_sinyaller": ["<kural tabanli ipucu, or. 'Aciliyet: Acil (\"acil\")', 'Konum: Adrese gelsin (\"eve gelsin\")'>"],
  "adimlar": {"<niyet turu>": [{"id": "<soru id>", "soru": "<islem sozlugundeki soru, or. Kimlerle?>"}]},
  "onceki_sohbet": [{"kim": "kullanici | asistan", "metin": "<bu mesajdan once konusulanlar ve senin verdigin yanitlar,
@@ -264,6 +265,10 @@ Kurallar:
 - secenekler: bu tur islerde baska kullanicilarin en sik sectigi degerlerdir (cok secilenden aza; "bagli" varsa
   kullanicinin o alandaki cevabina gore suzulmustur). O alani sorarken AYNI id'yi kullan ve once bu degerleri
   sun; 8'den azsa kendi bildigin yaygin degerlerle tamamla. Ise uymayan alani sorma; listede yoksa kendin oner.
+- ogrenilen: buna benzer sozlerle anlatilan isler baska kullanicilarda gercekten neyle sonuclandi (yalniz sayi; kimin
+  oldugu bilinmez). Istek birden cok yola cikabiliyorsa ya da soz alisilmadiksa niyeti ve turu bununla sec. Kullanicinin
+  kendi yazdigi, hatirlananlar ve gecmis her zaman once gelir; onlarla ya da cumleyle uyusmuyorsa ogrenileni yok say.
+  Kullaniciya "baskalari boyle yapti" deme, sayi soyleme; istek belirtmeyen sozden (selam, dertlesme) bununla is acma.
 - sablon: bu tur ve islemde baska islerde sorulmus, ise en cok yarayandan aza sirali sorular. kind sablondaki islemse
   ve is o tureyse sorulari ONCE buradan sec: AYNI id, ayni soru metni, ayni bilesen ve secenekler (eksikse tamamla).
   Bu ise uymayani ya da cevabi zaten belli olani atla. Is icin gercekten gereken ama sablonda olmayan bir soru varsa

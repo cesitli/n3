@@ -317,6 +317,15 @@ Bir işin soruları kodda ya da tohumda yazmaz; kullanımla oluşur (`core.templ
 
 6. **Yönetim** (080, `/yonetim/sablonlar`, katalog yetkisi). Yönetici soruları ve kaç kişinin yanıtladığını görür; kimin yanıtladığını ve cevapları görmez. Modelin önerisi onaylanana kadar "Model önerdi, doğrulanmadı" yazar. *Onay* soruyu herkese açar, öğrenme sürer. *Düzenleme* ve *ekleme* soruyu yöneticinin yapar: kayıttaki hâliyle sorulur, öne geçer, kullanımla değişmez. *Kapatma* soruyu şablondan, katalogdan ve modelin kartından çıkarır; aynı soru yeniden açılmaz. Yöneticinin sorusu da 5. maddedeki kişisel bilgi denetiminden geçer. İşlemin kendi sorusu buradan değişmez. Her karar denetim izine yazılır; migration ve tohumların yeniden çalışması kararı değiştirmez.
 
+### 6.1.1 Sözden öğrenme
+
+İnsanların bir işi nasıl anlattığı kodda yazmaz; sonuçlanan işlerden öğrenilir (`core.word_learned`, 125; `app/agent/wordlearn.py`).
+
+1. **Oluşma.** İş gerçekleşen bir sonuçla kapanınca anlatımındaki sözcüklerin başı, işin son hâlindeki işlem ve türe sayılır; kişi başına bir kez. Vazgeçilen ya da yarım kalan iş öğretmez.
+2. **Görünürlük.** Aynı bağ 5 farklı kişide görülünce ve sözcük o işe özgüyse ipucu olur. Her işte geçen sözcük ("istiyorum") ipucu vermez.
+3. **Kullanım.** Model ipucunu `ogrenilen` anahtarında görür. Kişinin kendi yazdığı, onayladığı hafıza ve geçmişi önce gelir. Model yokken işlem sözlüğünün bulamadığı yol ve tür, yalnız ipucu belirginse bununla bulunur.
+4. **Sınır.** Ad, yer, sayı ve cümle ortak kayda girmez; özel nitelikli iş ve öğrenmeye katılmayan hesap hiç yazılmaz. Sohbet silinince kişinin sözcükleri silinir, kimseye bağlı olmayan sayı kalır.
+
 ### 6.2 Sayfa kurulumu ve işlem seçenekleri
 
 Kurulumun adımları ve seçenekleri kodda yazmaz; sayfa kurma işleminin kaydındadır (`db/seed/actions.json`, 081; `actions.page_setup`).
