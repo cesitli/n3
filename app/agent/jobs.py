@@ -43,7 +43,11 @@ def card_is_stale(card: CardEnvelope, phase: str) -> bool:
         return True
     return phase == "collect" and card.provenance.source == "fallback" and get_provider().name != "fake"
 
-_COUNTS = """
+
+# Isin ilani. Cevrim once biter (OFFSET 0): satir guvenliginde "n.id = (… ->> …)::uuid" anahtar indeksini kullanamaz,
+# butun dugumler ya da sahibin butun ilanlari okunur; 1,8 milyon dugumde her sayfa icin 1,8 saniye suruyordu.
+LISTING_ID = "(SELECT (i.constraints ->> 'listing_id')::uuid AS id OFFSET 0)"
+_COUNTS = f"""
   (SELECT count(*) FROM core.auth_tokens t
     WHERE t.owner_id = i.owner_id AND t.intent_id = i.id AND t.token_type = 'magic_link'
       AND 'submit_quote' = ANY (t.scopes)) AS links,   -- adim (035) ve oda (038) baglantilari teklif istegi degildir
@@ -53,8 +57,9 @@ _COUNTS = """
     WHERE e.owner_id = i.owner_id AND e.intent_id = i.id AND e.kind = 'booking_requested') AS booking_requests,
   (SELECT count(*) FROM core.events e
     WHERE e.owner_id = i.owner_id AND e.intent_id = i.id AND e.kind = 'interest_received') AS interests,
-  CASE WHEN i.phase = 'booking_live' THEN (SELECT (n.attributes ->> 'expires_at')::timestamptz FROM core.nodes n
-    WHERE n.id = (i.constraints ->> 'listing_id')::uuid AND n.owner_id = i.owner_id AND n.status = 'active') END AS page_until,
+  CASE WHEN i.phase = 'booking_live' THEN (SELECT (n.attributes ->> 'expires_at')::timestamptz
+    FROM {LISTING_ID} l JOIN core.nodes n ON n.id = l.id
+    WHERE n.owner_id = i.owner_id AND n.status = 'active') END AS page_until,
   CASE WHEN i.phase = 'fulfil' THEN core.match_view(i.id) END AS match_state
 """
 

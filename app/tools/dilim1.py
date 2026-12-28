@@ -135,8 +135,9 @@ async def read_quotes(ctx: ToolContext, a: ReadQuotesIn) -> list[dict]:
              FROM core.events e
              LEFT JOIN core.auth_tokens t
                     ON t.owner_id = e.owner_id AND t.id::text = e.external_ref_id
+             LEFT JOIN LATERAL (SELECT (t.meta ->> 'provider_node_id')::uuid AS id OFFSET 0) p ON true      -- OFFSET 0: jobs.LISTING_ID
              LEFT JOIN core.nodes n
-                    ON n.owner_id = e.owner_id AND n.id = (t.meta ->> 'provider_node_id')::uuid
+                    ON n.owner_id = e.owner_id AND n.id = p.id
             WHERE e.owner_id = %s AND e.intent_id = %s AND e.kind = 'quote_submitted'
             ORDER BY e.created_at""",
         (ctx.owner_id, ctx.intent_id),

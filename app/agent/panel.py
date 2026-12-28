@@ -14,7 +14,7 @@ from uuid import UUID
 from psycopg import AsyncConnection
 
 from app.agent.flow import FlowError
-from app.agent.jobs import count_archived, list_jobs
+from app.agent.jobs import LISTING_ID, count_archived, list_jobs
 from app.agent.journeys import kind_label
 from app.agent.match import received
 from app.agent.roles import occupation_allowed, user_roles
@@ -225,8 +225,8 @@ async def _role_actions(conn: AsyncConnection, owner_id: UUID, role_rows: list[d
 async def _role_pages(conn: AsyncConnection, owner_id: UUID) -> dict:
     """Her rolun sayfasi ("Sayfam"): varsa acik sayfa isi ve yayinda olup olmadigi."""
     cur = await conn.execute(
-        """SELECT DISTINCT ON (i.role_edge_id) i.role_edge_id, i.id, i.phase = 'booking_live' AND NOT EXISTS (SELECT 1 FROM core.nodes n
-                    WHERE n.id = (i.constraints ->> 'listing_id')::uuid AND n.owner_id = i.owner_id
+        f"""SELECT DISTINCT ON (i.role_edge_id) i.role_edge_id, i.id, i.phase = 'booking_live' AND NOT EXISTS (SELECT 1
+                     FROM {LISTING_ID} l JOIN core.nodes n ON n.id = l.id WHERE n.owner_id = i.owner_id
                       AND (n.attributes ->> 'expires_at')::timestamptz <= now()) AS live
              FROM core.intents i
             WHERE i.owner_id = %s AND i.kind = 'offer_booking' AND i.role_edge_id IS NOT NULL
@@ -426,8 +426,8 @@ async def tools(conn: AsyncConnection, owner_id: UUID) -> list[dict]:
 async def search_off(conn: AsyncConnection, owner_id: UUID) -> list[dict]:
     """Sahibin yayindaki, ozel nitelikli olmayan ve arama onayi verilmemis isletme sayfalari (en cok 3)."""
     cur = await conn.execute(
-        """SELECT i.id AS intent_id, n.name FROM core.intents i
-             JOIN core.nodes n ON n.owner_id = i.owner_id AND n.id = (i.constraints ->> 'listing_id')::uuid
+        f"""SELECT i.id AS intent_id, n.name FROM core.intents i CROSS JOIN LATERAL {LISTING_ID} l
+             JOIN core.nodes n ON n.owner_id = i.owner_id AND n.id = l.id
             WHERE i.owner_id = %s AND i.kind = 'offer_booking' AND n.kind = 'listing' AND n.status = 'active'
               AND n.attributes ->> 'kind' = 'offer_booking' AND NOT n.attributes ? 'unlisted'
               AND coalesce(n.attributes ->> 'search', 'false') <> 'true'

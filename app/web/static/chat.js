@@ -828,6 +828,8 @@
     // Arşiv yalnız "Taslakta kalan" sayısı içindir: sol taraf onu beklemez, gelince sayı eklenir
     api("GET", "/v1/jobs?archived=true").then((a) => ((a && a.jobs) || []).length, () => 0)
       .then((n) => { if (n !== archivedCount) { archivedCount = n; paintJobsPanel(); } });
+    // Geç gelen ya da gelmeyen liste boş sanılmasın: beklerken ve hata olunca sol tarafta yazar
+    const slow = railLoaded ? 0 : setTimeout(() => { if (!railLoaded) railNote("İşlerin geliyor…"); }, 1200);
     try {
       const r = await (jobs || api("GET", "/v1/jobs"));
       railJobs = (r && r.jobs) || [];
@@ -838,8 +840,18 @@
       paintActing(r && r.acting);
       railLoaded = true;
       for (const k of Object.keys(outCache)) delete outCache[k]; // sayılar değişmiş olabilir
-    } catch (_) { return; }
+    } catch (e) {
+      if (!railLoaded) {
+        if (e.status === 401) railNote();      // aydınlatma metni ya da giriş zaten soruluyor
+        else railNote("İşlerin şu an gelmedi.", true);
+      }
+      return;
+    } finally { clearTimeout(slow); }
     paintRail();
+  }
+  function railNote(text, again) {
+    $("rail-list").replaceChildren(...[text ? el("p", { class: "rail-empty", role: "status", text }) : null,
+      again ? el("button", { type: "button", class: "btn rail-again", text: "Yeniden dene", onclick: () => { railNote("İşlerin geliyor…"); loadRail(); } }) : null].filter(Boolean));
   }
 
   /* ---------- Sağ panel: sekmeler İşler · Pano · Bağlam ----------

@@ -61,6 +61,7 @@ h1, h2 { letter-spacing: -.02em; }
   border-radius: 999px; background: var(--chip); color: var(--muted); }
 .spill.you { color: var(--you); background: #FBF0E0; } .spill.ready, .spill.live { color: var(--ready); background: var(--ok-bg); } .spill.run { color: var(--run); background: #EAF0FC; }
 .rail-empty { color: var(--muted); font-size: 13px; padding: 4px 8px; margin: 0; }
+.rail-again { margin: 6px 8px; min-height: 40px; }
 .rail-foot { margin-top: auto; padding: 12px 8px 0; border-top: 1px solid var(--line); color: var(--ink); text-decoration: none; font-size: 14px; }
 .scrim { position: fixed; inset: 0; background: rgba(31, 30, 27, .28); z-index: 30; }
 .center { flex: 1 1 auto; min-width: 0; position: relative; }

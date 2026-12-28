@@ -89,3 +89,40 @@ async def test_tools_for_rail(client, monkeypatch):  # noqa: F811
     monkeypatch.setattr(stock, "summary", broken)
     r = await client.get("/v1/me/tools")
     assert r.status_code == 200 and r.json() == {"tools": []}
+
+
+async def test_cok_ilanli_hesapta_yayindaki_sayfa_butun_ilanlari_okutmaz(client):  # noqa: F811
+    """14 bin urunlu hesapta sol liste saniyeler suruyordu: sayfanin ilani anahtariyla okunur, otekilere bakilmaz."""
+    import psycopg
+
+    from app.agent import jobs, panel
+    from app.db.pool import owner_tx
+
+    await _guest(client)
+    iid = (await client.post("/v1/chat", json={"message": "Evimi boyatmak istiyorum"})).json()["intent_id"]
+    with psycopg.connect(ADMIN, autocommit=True) as c:
+        owner = c.execute("SELECT owner_id FROM core.intents WHERE id = %s", (iid,)).fetchone()[0]
+        c.execute("""INSERT INTO core.nodes (owner_id, kind, name, status, attributes)
+                     SELECT %s, 'listing', 'urun ' || g, 'active', '{"expires_at": "2099-01-01T00:00:00Z"}' FROM generate_series(1, 3000) g""", (owner,))
+        c.execute("""UPDATE core.intents SET kind = 'offer_booking', phase = 'booking_live', state = 'awaiting_user',
+                            constraints = constraints || jsonb_build_object('listing_id', (SELECT id FROM core.nodes WHERE owner_id = %s AND kind = 'listing' LIMIT 1))
+                      WHERE id = %s""", (owner, iid))
+        c.execute("ANALYZE core.nodes")
+
+    okunan = []
+    async with owner_tx(owner) as conn:
+        class Olcer:
+            async def execute(self, q, p=None):
+                if "core.nodes n" in q and "listing_id" in q:
+                    plan = "\n".join(next(iter(r.values())) for r in await (await conn.execute("EXPLAIN (ANALYZE, TIMING OFF) " + q, p)).fetchall())
+                    okunan.extend(int(x) for x in re.findall(r"Removed by (?:Filter|Join Filter|Index Recheck): (\d+)", plan))
+                    okunan.append(0)
+                return await conn.execute(q, p)
+
+            def __getattr__(self, a):
+                return getattr(conn, a)
+        satir = await jobs.list_jobs(Olcer(), owner)
+        await panel._role_pages(Olcer(), owner)
+        await panel.search_off(Olcer(), owner)
+    assert satir[0]["page_renew"] is None and satir[0]["phase"] == "booking_live"      # suresi uzak: ilani gercekten okundu
+    assert len(okunan) >= 3 and max(okunan) < 1000, okunan
