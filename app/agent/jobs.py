@@ -564,18 +564,22 @@ async def _mark_free(conn: AsyncConnection, rows: list[dict]) -> list[dict]:
     return out
 
 
-async def list_done(conn: AsyncConnection, owner_id: UUID, limit: int = 8, days: int = 60) -> list[dict]:
+async def list_done(conn: AsyncConnection, owner_id: UUID, limit: int = 8, days: int = 60, *,
+                    role_edge_id: UUID | None = None, for_model: bool = False) -> list[dict]:
     """Son sonuclanan isler (denklemin "= Sonuc" tarafi): baslik ve sonucun sozlukteki adi.
-    Sonuc yalniz core.close_intent ile yazilir (030); sonucsuz kapananlar (eski yol) listede yoktur."""
+    Sonuc yalniz core.close_intent ile yazilir (030); sonucsuz kapananlar (eski yol) listede yoktur.
+    for_model: yalniz bu rolun, ozel nitelikli olmayan isleri (Anayasa 2.3, 8.2)."""
     cur = await conn.execute(
         f"""SELECT i.id, i.goal_summary, i.constraints, i.result, {_DONE_AT} AS done_at
              FROM core.intents i
             WHERE i.owner_id = %(me)s AND i.state = ANY(%(closed)s) AND i.result ? 'outcome'
               AND NOT coalesce((i.constraints ->> 'erased')::boolean, false)   -- kaydi silinen is listede yok
               AND {_DONE_AT} > now() - make_interval(days => %(days)s)
+              AND (NOT %(model)s OR i.role_edge_id IS NOT DISTINCT FROM %(role)s::uuid
+                                AND NOT coalesce((i.constraints ->> 'sensitive_flag')::boolean, false))
             ORDER BY done_at DESC
             LIMIT %(lim)s""",
-        {"me": owner_id, "closed": list(CLOSED), "days": days, "lim": limit},
+        {"me": owner_id, "closed": list(CLOSED), "days": days, "lim": limit, "model": for_model, "role": role_edge_id},
     )
     out = []
     for r in await cur.fetchall():

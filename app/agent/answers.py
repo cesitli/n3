@@ -367,7 +367,7 @@ def chips(v: object) -> list[str]:
 
 
 async def respond(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None, text: str, wants: list[dict], *,
-                  prior: list[dict] | None = None, remembered: list[str] | None = None, intent_id: UUID | None = None,
+                  prior: list[dict] | None = None, past: dict | None = None, remembered: list[str] | None = None, intent_id: UUID | None = None,
                   about: str | None = None, shown: str | None = None) -> Answer:
     """Istenen kaynaklari okur, cevabi okunandan yazdirir. shown: cevabin altinda acilan yer (ad ve orada ne yapildigi). Model yanit veremezse kaynagin kendi kisa ozeti soylenir."""
     ctx = ToolContext(conn=conn, owner_id=owner_id, role_edge_id=role_edge_id, intent_id=intent_id, actor="agent")
@@ -381,7 +381,7 @@ async def respond(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
     goods = any(k == "urunlerim" for k, _ in got)       # urununu sorana butun isleri listelenmez
     blocks = [b for _, r in got for b in r.blocks if not (goods and b["id"] == "my_jobs")]
     known = json.dumps([{"kaynak": k, **r.data} for k, r in got], ensure_ascii=False, default=str)
-    user = json.dumps({"soru": text, "onceki_sohbet": prior or [], **({"acik_is": about} if about else {}),
+    user = json.dumps({"soru": text, "onceki_sohbet": prior or [], **({"gecmis": past} if past else {}), **({"acik_is": about} if about else {}),
                        **({"altinda_acilan": shown} if shown else {}),
                        "okunan": json.loads(known)}, ensure_ascii=False)
     err = None

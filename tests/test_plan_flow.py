@@ -416,47 +416,80 @@ async def test_daily_model_limit_degrades_instead_of_blocking(client, monkeypatc
         get_settings.cache_clear()
 
 
-def test_reply_pool_keeps_only_anonymous_short_pairs():
-    from app.agent.replypool import poolable
-    assert poolable("Canım sıkkın", "Bunu duyduğuma üzüldüm. Anlatmak ister misin?", ["Anlatayım"], [])
-    assert not poolable("Benim adım Ayşe Kaya, naber", "Merhaba!", [], [])                 # ad
-    assert not poolable("naber", "Selam! 0532 111 22 33 numarasını arayabilirsin.", [], [])  # telefon
-    assert not poolable("etmeyelim", "Tamam, iş yemeği planı olduğu gibi duruyor.", [],
-                        ["Bu akşam iş yemeği"])                                             # kullanicinin isi
-    assert not poolable("kanser tedavisi görüyorum moralim bozuk", "Geçmiş olsun.", [], [])  # ozel nitelikli
-    assert not poolable(" ".join(["çok"] * 20), "Anladım.", [], [])                         # uzun anlatim
-    assert poolable("Merhaba", "Selam!", [], [], {"Ayşe"})                                   # adi gecmiyorsa girer
-
-
 @pytest.mark.skipif(not ADMIN, reason="N3_TEST_ADMIN_URL tanimli degil")
-async def test_without_model_chat_reuses_past_real_replies(client, monkeypatch):  # noqa: F811
+async def test_without_model_the_reply_comes_from_own_records(client, monkeypatch):  # noqa: F811
+    """Model yanit veremediginde baskasina verilmis bir yanit gelmez; selam kisinin kendi isinden kurulur."""
     from app.config import get_settings
-    with psycopg.connect(ADMIN, autocommit=True) as conn:
-        if not conn.execute("SELECT to_regproc('core.reply_pool_match')").fetchone()[0]:
-            pytest.skip("041_reply_pool.sql yuklu degil")
-    # 1) bir kullanicinin sohbetine model yanit verir: anonim cift havuza girer (kimlik yok)
     cl = await _guest(client)
     said = (await cl.post("/v1/chat", json={"message": "Canım sıkkın"})).json()["reply"]
-    with psycopg.connect(ADMIN, autocommit=True) as conn:
-        row = conn.execute("SELECT kind, message, reply FROM core.reply_pool WHERE reply = %s", (said,)).fetchone()
-        assert row == ("care", "canim sikkin", said)
-        cols = {r[0] for r in conn.execute("SELECT column_name FROM information_schema.columns "
-                                           "WHERE table_schema = 'core' AND table_name = 'reply_pool'")}
-        assert "owner_id" not in cols
-    # 2) baska bir kullanicinin gunluk hakki dolmus: ayni duyguya sabit kart degil, gercek yanit gelir
     monkeypatch.setenv("N3_GUEST_DAILY_LLM_CALLS", "1")
     get_settings.cache_clear()
     try:
         cl = await _guest(client)
-        await cl.post("/v1/chat", json={"message": "Merhaba"})
+        await cl.post("/v1/chat", json={"message": "Bu akşam iş yemeği"})
+        r = (await cl.post("/v1/chat", json={"message": "Selam"})).json()
+        assert "hakkın doldu" in r["notice"] and "iş yemeği" in r["reply"] and r["intent_id"] is None
         r = (await cl.post("/v1/chat", json={"message": "canim sikkin ya", "talk": 1})).json()
-        assert r["intent_id"] is None and r["card"] is None and r["reply"] == said and "hakkın doldu" in r["notice"]
-        # havuzda benzeri olmayan acik istek yine dogru yola, belirsiz istek kategori kartina gider
+        assert r["reply"] != said
         r = (await cl.post("/v1/chat", json={"message": "Casio saat"})).json()
         assert r["card"]["components"][0]["id"] == "category"
     finally:
         monkeypatch.undo()
         get_settings.cache_clear()
+
+
+@pytest.mark.skipif(not ADMIN, reason="N3_TEST_ADMIN_URL tanimli degil")
+async def test_model_sees_earlier_talk_and_results_of_the_same_role_only(client):  # noqa: F811
+    """Yeni acilan ekranda selam: onceki gunun sohbeti ve sonuclanan is modele gider; hassas konu, baska rol, baska kisi
+    ve silinen sohbet gitmez."""
+    from app.llm import client as llm
+    from app.llm.fake import FakeProvider
+
+    gorulen = []
+
+    class Dinle(FakeProvider):
+        async def complete_json(self, system, user, *, purpose, **kw):
+            if purpose == "converse":
+                gorulen.append(json.loads(user.split("\n\nOnceki", 1)[0]))
+            return await super().complete_json(system, user, purpose=purpose, **kw)
+
+    baska = await _guest(client)
+    await baska.post("/v1/chat", json={"message": "Merhaba ben komşunun kedisini seviyorum"})
+    cl = await _guest(client)
+    llm.set_provider(Dinle())
+    try:
+        await cl.post("/v1/chat", json={"message": "Selam, bu hafta taşınıyoruz çok yoruldum"})
+        assert "gecmis" not in gorulen[-1]                     # ilk konusma
+        iid = (await cl.post("/v1/chat", json={"message": "Bu akşam iş yemeği"})).json()["intent_id"]
+        with psycopg.connect(ADMIN, autocommit=True) as c:
+            ben = c.execute("SELECT owner_id FROM core.intents WHERE id = %s", (iid,)).fetchone()[0]
+            ekle = """INSERT INTO core.events (owner_id, actor_kind, channel, direction, kind, payload, created_at)
+                      VALUES (%s, %s, 'chat', %s, %s, %s, now() - interval '1 day' + %s * interval '1 second')"""
+            for n, (kind, t, rol) in enumerate([("chat_message", "Kanser tedavisi görüyorum", None), ("chat_reply", "Geçmiş olsun, yanındayım", None),
+                                                ("chat_message", "Bahçeye salıncak kuracağım", None), ("chat_reply", "Ne güzel fikir", None),
+                                                ("chat_message", "Şube müdürüyle konuştum", "00000000-0000-0000-0000-000000000001")]):
+                me = kind == "chat_message"
+                c.execute(ekle, (ben, "user" if me else "agent", "inbound" if me else "outbound", kind,
+                                 json.dumps({"text": t, **({"role": rol} if rol else {})}), n))
+            c.execute("""UPDATE core.intents SET state = 'closed', phase = 'closed', result = '{"outcome": "plan_made", "label": "Plan yapıldı"}'
+                          WHERE id = %s""", (iid,))
+        await cl.post("/v1/chat", json={"message": "Merhaba"})
+        g = gorulen[-1]["gecmis"]
+        metin = " ".join(m["metin"] for m in g["sohbet"])
+        assert "taşınıyoruz" in metin and "salıncak" in metin and "Ne güzel fikir" in metin
+        assert {m["ne_zaman"] for m in g["sohbet"]} == {"bugün", "dün"}
+        assert not any(x in metin for x in ("Kanser", "Geçmiş olsun", "Şube", "kedisini"))
+        assert [(j["sonuc"], j["ne_zaman"]) for j in g["sonuclanan_isler"]] == [("Plan yapıldı", "bugün")]
+        # Ekrandaki sohbet iki kez gitmez
+        await cl.post("/v1/chat", json={"message": "Nasılsın bakalım", "talk": 1})
+        ekran, once = gorulen[-1]["onceki_sohbet"], gorulen[-1]["gecmis"]["sohbet"]
+        assert ekran[0]["metin"] == "Merhaba" and "Merhaba" not in [m["metin"] for m in once]
+        # Silinen sohbet bir daha baglam olmaz
+        assert (await cl.post("/v1/me/chats/erase")).status_code < 300
+        await cl.post("/v1/chat", json={"message": "Selam"})
+        assert not gorulen[-1].get("gecmis", {}).get("sohbet")
+    finally:
+        llm.set_provider(None)
 
 
 @pytest.mark.skipif(not ADMIN, reason="N3_TEST_ADMIN_URL tanimli degil")
