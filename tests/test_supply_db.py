@@ -740,3 +740,37 @@ async def test_same_link_never_opens_a_second_job(client, ted):  # noqa: F811
     await _new_guest(cl)                                                   # baskasinin baglantisi: katalogunu ele vermez
     r = (await cl.post("/v1/chat", json={"message": ted.url})).json()
     assert r["intent_id"] != iid and "başka bir hesapta" in (await cl.get(f"/v1/jobs/{r['intent_id']}/supply")).json()["error"]
+
+
+async def test_unused_photos_go_and_a_stuck_sweep_never_blocks_the_catalog(client, ted, monkeypatch, caplog):  # noqa: F811
+    """122: yalniz hicbir urunde kalmayan eski resim silinir. Temizlik ya da katalogun kendisi takilirsa birakilir; saatlerce
+    surup sonraki calismalarla ust uste binmez."""
+    cl = client
+    _, iid, _ = await _katalog(cl, ted)
+    fid, owner = _q("SELECT id, owner_id FROM core.supply_feeds WHERE intent_id = %s", iid)[0]
+    resim = lambda: {str(r[0]) for r in _q("SELECT id FROM core.page_images WHERE intent_id = %s", iid)}  # noqa: E731
+    urunde = {p for a in _ilanlar(iid).values() for p in a["photos"]}
+    ekle = lambda n, yas: str(_q("""INSERT INTO core.page_images (owner_id, intent_id, kind, body, sha, created_at)
+        VALUES (%s, %s, 'photo', %s, sha256(%s), now() - %s::interval) RETURNING id""", owner, iid, n * 200, n * 200, yas)[0][0])  # noqa: E731
+    eski, yeni = ekle(b"e", "2 hours"), ekle(b"y", "1 minute")
+    _q("UPDATE core.page_images SET created_at = now() - interval '2 hours' WHERE id = ANY(%s::uuid[])", list(urunde))
+    await worker._sweep(owner, fid)
+    assert resim() == urunde | {yeni} and eski not in resim()
+
+    # Bitmeyen temizlik: sinirda birakilir, katalog yine isini bitirir
+    _q("ALTER FUNCTION core.supply_photos_sweep(uuid) RENAME TO supply_photos_sweep_asil")
+    _q("""CREATE FUNCTION core.supply_photos_sweep(p_feed uuid) RETURNS integer LANGUAGE plpgsql AS
+          $$ BEGIN PERFORM pg_sleep(30); RETURN 0; END $$""")
+    monkeypatch.setattr(worker, "SWEEP", "200ms")
+    try:
+        v = await _oku(cl, iid)
+        assert v["state"] == "live" and v["error"] is None
+        # Katalogun butun sirasi takilirsa: sorgu durur, gorev cikar
+        monkeypatch.setattr(worker, "SWEEP", "30s")
+        monkeypatch.setattr(worker, "HARD", 1.0)
+        _q("UPDATE core.supply_feeds SET due_at = now(), locked_at = NULL WHERE id = %s", fid)
+        assert await asyncio.wait_for(worker.run(fid), 10) == 0
+        assert _q("SELECT count(*) FROM pg_stat_activity WHERE state = 'active' AND query LIKE 'SELECT core.supply_photos_sweep%%' AND pid <> pg_backend_pid()")[0][0] == 0
+    finally:
+        _q("DROP FUNCTION core.supply_photos_sweep(uuid)")
+        _q("ALTER FUNCTION core.supply_photos_sweep_asil(uuid) RENAME TO supply_photos_sweep")
