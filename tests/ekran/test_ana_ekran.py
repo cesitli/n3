@@ -5,6 +5,7 @@ from uuid import uuid4
 
 import httpx
 import psycopg
+import pytest
 from playwright.async_api import expect
 
 from app import actions, catalog, directory, equation
@@ -149,9 +150,15 @@ async def test_aydinlatma_metni_pencerede_kapatilinca_sayfa_durur(sayfa):
     await expect(p.frame_locator(".flow-box iframe").locator("form.card").first).to_be_visible()
 
 
-async def test_uzun_metni_okumus_ziyaretciye_ozet_yeniden_sorulmaz(sayfa):
-    await sayfa.page.add_init_script("if (!localStorage.getItem('n3_notice')) localStorage.setItem('n3_notice', 'v3')")
+@pytest.mark.parametrize("eski", ["v3", "v4"])
+async def test_isleme_degisince_metin_bir_kez_yeniden_sorulur(sayfa, eski):
+    """Sohbet artik hemen ogrenmede kullaniliyor (126): eski metni okuyan yenisini bir kez gorur, sonra bir daha sorulmaz."""
+    await sayfa.page.add_init_script(f"if (!localStorage.getItem('n3_notice')) localStorage.setItem('n3_notice', '{eski}')")
     p = await sayfa.open("/")
+    await p.locator("#notice-ok").check()
+    await p.locator("#notice-go").click()
+    await expect(p.locator("#notice-ok")).to_have_count(0)
+    await p.reload()
     await expect(p.locator("#eq .eq-row").first).to_be_visible()
     await expect(p.locator("#notice-ok")).to_have_count(0)
     await expect(p.locator("#notice")).to_be_hidden()
