@@ -64,6 +64,11 @@ def about_someone(text: str) -> bool:
     return False
 
 
+def told_by_me(word: str) -> bool:
+    """Sozcuk birinci sahis mi ("tedavim", "hastalandım")?"""
+    return bool(_MINE.match(fold(word)))
+
+
 def points_back(text: str) -> bool:
     """Kisisel soz onceki konuya mi baglaniyor ("bende bunların hepsi var", "annemde de var")?"""
     return bool(_book()["refers"].search(fold(text))) and about_someone(text)
@@ -85,4 +90,4 @@ def follows_up(text: str) -> bool:
     return (_asks(low) or bool(_book()["follow"].search(low))) and not about_someone(text)
 
 
-__all__ = ["about_someone", "follows_up", "general_question", "points_back"]
+__all__ = ["about_someone", "follows_up", "general_question", "points_back", "told_by_me"]

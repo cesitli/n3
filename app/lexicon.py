@@ -81,6 +81,8 @@ class Sensitive:
     rx: Words
     role: str | None = None   # model yokken onerilen rol adi
     practice: re.Pattern | None = None   # bu konuda calisan isletme / meslek adlari ve musterisine verdigi ad
+    animals: Words | None = None         # bu konu bir hayvani anlatiyorsa kisisel veri degildir ...
+    person: Words | None = None          # ... meger ki cumlede bir insan da gecsin
 
     def rest(self, text: str) -> str:
         """Isletme, meslek ve musteri adlari (ekleriyle) cikarilinca kalan metin."""
@@ -132,7 +134,9 @@ def load_local(name: str = "local_cards.json") -> LocalCards:
         skip = _words(s["skip"], f"{name}: {cat} skip") if s.get("skip") else ()
         own = [w for k in ("practice", "clients") if s.get(k) for w in _words(s[k], f"{name}: {cat} {k}")]
         sens.append(Sensitive(cat, words_rx(_words(s.get("words"), f"{name}: {cat}"), skip), s.get("role") or None,
-                              re.compile(r"\b(?:" + _alt(tuple(own)) + r")\w*") if own else None))
+                              re.compile(r"\b(?:" + _alt(tuple(own)) + r")\w*") if own else None,
+                              words_rx(_words(s["animals"], f"{name}: {cat} animals")) if s.get("animals") else None,
+                              words_rx(_words(s["person"], f"{name}: {cat} person"), tuple(s.get("person_skip") or ())) if s.get("person") else None))
     if not sens:
         raise ValueError(f"{name}: hassas konu listesi bos olamaz")
     cards = tuple((words_rx(_words(c.get("words"), f"{name}: cards[{i}]")), _card(c, shared, f"{name}: cards[{i}]"))

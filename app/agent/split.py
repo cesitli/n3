@@ -29,6 +29,7 @@ from app.agent.roles import (
 )
 from app.agent.stored import guess
 from app.agent import wordlearn
+from app.agent.general import told_by_me
 from app.config import get_settings
 from app.lexicon import HINTS, LOCAL
 from app.llm.client import BudgetExceeded, call_json
@@ -102,9 +103,17 @@ def is_multi(text: str) -> bool:
 
 
 def sensitive_category(seg: str) -> str | None:
-    if has_sensitive(seg):
-        return "health"
-    return next((s.category for s in LOCAL.sensitive if s.rx.search(seg)), None)
+    cat = "health" if has_sensitive(seg) else next((s.category for s in LOCAL.sensitive if s.rx.search(seg)), None)
+    return None if cat == "health" and about_animal(seg) else cat
+
+
+def about_animal(seg: str) -> bool:
+    """"Kedimin hastalığı için veteriner lazım": hayvanin sagligi kimsenin saglik bilgisi degildir (KVKK gercek kisiyi korur).
+    Cumlede bir insan da geciyorsa ("köpek ısırdı, tedavi olacağım", "kedim ve annemin ilacı") hayir. Kuskuda hayir."""
+    s = next((s for s in LOCAL.sensitive if s.category == "health"), None)
+    if s is None or s.animals is None or not s.animals.search(seg) or s.person is not None and s.person.search(seg):
+        return False
+    return not any(told_by_me(w) for w in re.findall(r"\w+", seg) if has_sensitive(w) or s.rx.search(w))
 
 
 # Kisi kendi isini sunuyor (birinci sahis): "randevu vermek istiyorum", "sayfa açalım", "hasta kabul ediyoruz",

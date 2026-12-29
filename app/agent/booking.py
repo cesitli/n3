@@ -3053,8 +3053,8 @@ async def pages_for_intent(conn: AsyncConnection, owner_id: UUID, r: dict, limit
     if r.get("kind") == KIND:
         return []
     trade = await intent_type(conn, r)
-    # Hassas iste (hasta) yalniz teklifin kapali oldugu meslegin sayfalari listelenir: baska yolu yoktur ve kimseye bilgi gitmez
-    if not trade or c.get("sensitive_flag") and "quote" not in closed_in(trade.key):
+    # Hassas iste (hasta) yalniz kisitli meslegin (saglik) sayfalari listelenir: kisi birini kendisi secer ve kimseye bilgi gitmez
+    if not trade or c.get("sensitive_flag") and not closed_in(trade.key):
         return []
     place = c.get("place") or _answer_place(c.get("answers", [])) or {}
     city, district = place.get("city"), place.get("district")

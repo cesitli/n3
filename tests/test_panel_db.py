@@ -81,14 +81,14 @@ async def test_tools_for_rail(client, monkeypatch):  # noqa: F811
     await _guest(client)
     r = await client.get("/v1/me/tools")
     assert r.status_code == 200, r.text
-    assert r.json() == {"tools": []}
+    assert r.json() == {"tools": [], "more": []}
 
     async def broken(conn, owner_id):
         raise RuntimeError("beklenmeyen")
 
     monkeypatch.setattr(stock, "summary", broken)
     r = await client.get("/v1/me/tools")
-    assert r.status_code == 200 and r.json() == {"tools": []}
+    assert r.status_code == 200 and r.json() == {"tools": [], "more": []}
 
 
 async def test_cok_ilanli_hesapta_yayindaki_sayfa_butun_ilanlari_okutmaz(client):  # noqa: F811

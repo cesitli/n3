@@ -34,6 +34,25 @@ MEMORY_LABELS = {
 }
 
 
+def _role_item(r: dict, acts: dict, pages: dict, role_edge_id: UUID | None = None) -> dict:
+    """Bir rolun gorunen bilgisi: Panelim'deki Rollerim ve sag paneldeki Rol sekmesi ayni kaydi cizer."""
+    return {
+        "name": r["name"],
+        "label": r["label"],
+        "key": r["name"],
+        "proposed": r["status"] == "proposed",
+        "active": r["edge_id"] == role_edge_id,
+        "actions": sorted(acts.get(r["edge_id"], {}).values(), key=lambda x: -x["count"]),
+        "page": pages.get(r["edge_id"]),
+        "link_only": bool(r["sensitive"]),
+        # Meslek kolu (037): kullanici secer; Kisisel ve hassas rolde yok
+        "occupation": r["occupation"],
+        "can_occupation": occupation_allowed(r),
+        # Resmi belgeler (050): kullanicinin beyani; ayni kosulla
+        "qualifications": r.get("qualifications") or [],
+    }
+
+
 async def _part(conn: AsyncConnection, name: str, fn: Callable[[], Awaitable[Any]], default: Any,
                 failed: list[str]) -> Any:
     """Panelin bir bolumu: kendi savepoint'inde calisir. Bolum hata verirse (kurulmamis migration, bozuk satir,
@@ -62,24 +81,7 @@ async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
     role_rows = await part("roles", lambda: user_roles(conn, owner_id), [])  # dinamik roller (roles.py)
     acts = await part("role_actions", lambda: _role_actions(conn, owner_id, role_rows), {})
     pages = await part("role_pages", lambda: _role_pages(conn, owner_id), {})
-    roles = [
-        {
-            "name": r["name"],
-            "label": r["label"],
-            "key": r["name"],
-            "proposed": r["status"] == "proposed",
-            "active": r["edge_id"] == role_edge_id,
-            "actions": sorted(acts.get(r["edge_id"], {}).values(), key=lambda x: -x["count"]),
-            "page": pages.get(r["edge_id"]),
-            "link_only": bool(r["sensitive"]),
-            # Meslek kolu (037): kullanici secer; Kisisel ve hassas rolde yok
-            "occupation": r["occupation"],
-            "can_occupation": occupation_allowed(r),
-            # Resmi belgeler (050): kullanicinin beyani; ayni kosulla
-            "qualifications": r.get("qualifications") or [],
-        }
-        for r in role_rows
-    ]
+    roles = [_role_item(r, acts, pages, role_edge_id) for r in role_rows]
 
     jobs = await part("jobs", lambda: list_jobs(conn, owner_id, limit=50), [])
     counts = {
@@ -179,10 +181,11 @@ async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
         out["orgs"] = {"list": await part("orgs", lambda: orgs.mine(conn), []), "verified": verified,
                        "movable": movable}
     # Paneli ve ana ekran onerilerini sunucu kurar (yalniz icerigi olan bolumler, role gore sira)
-    from app.screens.compose import panel_screen, starters
+    from app.screens.compose import panel_screen, starters, tools_of
 
     by_role = await part("starters", lambda: _caps(conn, owner_id), {})
     caps = {c for x in by_role.values() for c in x}
+    out["more_tools"] = await part("more_tools", lambda: _more(conn, owner_id, {t["id"] for t in tools_of(out)}, caps), []) if by_role else []
     out["unavailable"] = failed
     out["screen"] = panel_screen(out)
     # isletmenin hizli isleri; isletmesi olmayana ornekler ana ekranda zaten (her acilista karisik, /v1/jobs)
@@ -421,6 +424,46 @@ async def tools(conn: AsyncConnection, owner_id: UUID) -> list[dict]:
              "href": "/is/" + pg["intent_id"], "label": "yayında" if pg["live"] else "taslak", "sub": "", "badge": 0}
             for e, pg in pages.items()]
     return mine + tools_of(await _tool_parts(part, conn, owner_id))
+
+
+async def _more(conn: AsyncConnection, owner_id: UUID, ready: set[str], caps: set[str]) -> list[dict]:
+    """Isletmenin henuz kullanmadigi araclar (compose.more_tools). Bir sayfasinda acik olan yuzey kapali sayilmaz."""
+    from app import catalog
+    from app.screens.compose import more_tools
+
+    cur = await conn.execute("""SELECT DISTINCT attributes ->> 'type' AS t FROM core.nodes
+                                 WHERE owner_id = %s AND kind = 'listing' AND status = 'active' AND attributes ? 'capabilities'""", (owner_id,))
+    shut = [catalog.closed_in(r["t"]) for r in await cur.fetchall()]
+    return more_tools(ready, caps, set(frozenset.intersection(*shut)) if shut else set())
+
+
+async def more(conn: AsyncConnection, owner_id: UUID, ready: list[dict]) -> list[dict]:
+    """Sol kenardaki "Diger araclar": isletme sayfasi olan, icinde henuz kayit olmayan araclari da bulur."""
+    by_role = await _part(conn, "more_tools", lambda: _caps(conn, owner_id), {}, [])
+    return await _part(conn, "more_tools", lambda: _more(conn, owner_id, {t["id"] for t in ready}, {c for x in by_role.values() for c in x}),
+                       [], []) if by_role else []
+
+
+async def role(conn: AsyncConnection, owner_id: UUID, key: str) -> dict | None:
+    """Sag paneldeki Rol sekmesi: secili rolun sayfasi, isleri, araclari, meslegi, belgeleri, hizli isleri ve o rolde hatirlananlar.
+    Rol izolasyonu (Anayasa 2.3): yalniz bu rolun kaydi okunur. Kisinin boyle bir rolu yoksa None."""
+    from app.screens.compose import starters
+
+    row = next((r for r in await user_roles(conn, owner_id) if r["name"] == key), None)
+    if row is None:
+        return None
+    failed: list[str] = []
+    acts = await _part(conn, "role_actions", lambda: _role_actions(conn, owner_id, [row]), {}, failed)
+    pages = await _part(conn, "role_pages", lambda: _role_pages(conn, owner_id), {}, failed)
+    out = _role_item(row, acts, pages)
+    out["memories"] = await _part(conn, "memories", lambda: _memories(conn, owner_id, row["edge_id"]), [], failed)
+    caps = (await _part(conn, "starters", lambda: _caps(conn, owner_id), {}, failed)).get(key)
+    out["starters"] = starters(caps) if caps else []
+    if out["page"]:       # isletme araclari sayfasi olan rolun icindedir (Panelim ile ayni kural)
+        mine = await tools(conn, owner_id)
+        out["tools"] = [t for t in mine if t["id"] != "page"]
+        out["more"] = await more(conn, owner_id, mine)
+    return out
 
 
 async def search_off(conn: AsyncConnection, owner_id: UUID) -> list[dict]:

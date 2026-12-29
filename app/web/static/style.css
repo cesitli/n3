@@ -1328,6 +1328,19 @@ dd.eq-sonuc { color: var(--t-sonuc); font-weight: 600; }
 .rtool { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 10px; border-radius: 10px;
   color: var(--ink); text-decoration: none; font-size: 14px; }
 .rtool:hover { background: #ECE9E2; }
+.rp-sub { display: block; font-weight: 400; }
+.rtools-more > summary { cursor: pointer; list-style: none; }
+.rtools-more > summary::-webkit-details-marker { display: none; }
+.rtools-more > summary::after { content: "▾"; opacity: .6; }
+.rtools-more[open] > summary::after { content: "▴"; }
+.rrole-more { border: 0; background: none; color: var(--muted); font: inherit; font-size: 13px; text-align: left; padding: 4px 10px 8px 30px; min-height: 32px; cursor: pointer; text-decoration: underline; }
+.board-role { display: flex; flex-direction: column; gap: 14px; }
+.rp-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.rp-head h2 { margin: 0; font-size: 18px; }
+.rp-sec { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--line); padding-top: 12px; }
+.rp-sec > .rsec { margin: 0; padding: 0; font-weight: 600; }
+.rp-sec .rtool, .rp-sec .rjob { padding-left: 0; padding-right: 0; }
+.rp-sec .chips { margin: 0; }
 .rtool.on { background: #E6E2DA; font-weight: 600; }
 .rbadge { font-size: 11.5px; font-weight: 600; color: #7A4C00; background: #FFF2D6; border-radius: 6px; padding: 1px 6px; }
 

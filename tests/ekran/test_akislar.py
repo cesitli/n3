@@ -7,8 +7,9 @@ from playwright.async_api import expect
 
 from app import directory
 from tests.ekran import isler
-from tests.ekran.test_araclar import isletme, musteri
+from tests.ekran.test_araclar import isletme, musteri, uye_yap
 from tests.onayli import onayli
+from tests.test_booking_db import SETUP
 from tests.test_rooms_db import _job
 
 KIMLIK = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}")
@@ -304,3 +305,67 @@ async def test_hizli_isler_sayfanin_rolunde_cikar(sayfa):
         await p.locator("#rail-toggle").click()
     await p.locator("#rail-roles").get_by_role("button", name=re.compile("^Kişisel")).click()
     await expect(p.locator("#starters .chip")).to_have_count(0)
+
+
+@onayli("rol-ayrinti")
+async def test_rol_secilince_sagda_ayrintilari_acilir(sayfa):
+    """Orta o role gecer, sagda rolun sayfasi, isleri, araclari, meslegi durur; ici bos arac da oradan bulunur ve acilir."""
+    await isletme(sayfa)
+    is_ = next(j for j in (await sayfa.api.get("/v1/jobs")).json()["jobs"] if j["role_key"] != "personal")
+    p = await sayfa.open("/")
+    pano = p.locator("#board-role")
+    telefon = await p.locator("#rail-toggle").is_visible()
+
+    async def sec(ad):
+        if telefon:
+            await p.locator("#rail-toggle").click()
+        await p.locator("#rail-roles").get_by_role("button", name=re.compile(f"^{ad}")).click()
+
+    await sec(is_["role"])
+    await expect(p.locator("#home")).to_be_visible()
+    if telefon:      # ana ekranin ustu kapanmaz; ayrintilar sol kenardaki dugmesinden acilir
+        await expect(pano).to_be_hidden()
+        await p.locator("#rail-toggle").click()
+        await p.get_by_role("button", name=re.compile("^Rolün ayrıntıları")).click()
+    await expect(pano).to_be_visible()
+    await expect(pano.get_by_role("heading", name=is_["role"], exact=True)).to_be_visible()
+    await expect(pano.get_by_role("button", name=re.compile("^Sayfam ·"))).to_be_visible()
+    await expect(pano.locator(f"a[href='/is/{is_['intent_id']}']")).to_be_visible()
+    await expect(pano.locator("a[href='/stok']")).to_be_visible()
+    await pano.get_by_role("button", name="Bu rol benim").click()      # sohbetten taninan rolu kisi onaylar, meslegi acilir
+    await expect(pano.get_by_text("Meslek kolu:")).to_be_visible()
+    await expect(pano.locator("a.more[href='/one-cikar'], a.rtool[href='/one-cikar']")).to_be_visible()
+    await sayfa.shot("isletme-rolu")
+    assert await p.evaluate("() => document.documentElement.scrollWidth <= innerWidth + 1")
+    await p.locator("#board-close").click()
+    await expect(pano).to_be_hidden()
+    await sec("Kişisel")                                          # kapatan kisiye kendiliginden acilmaz, dugmesiyle acilir
+    await expect(pano).to_be_hidden()
+    if telefon:
+        await p.locator("#rail-toggle").click()
+    await p.get_by_role("button", name=re.compile("^Rolün ayrıntıları")).click()
+    await expect(pano.get_by_role("heading", name="Kişisel", exact=True)).to_be_visible()
+    await expect(pano.get_by_role("button", name=re.compile("Sayfanı kur"))).to_be_visible()
+    await expect(pano.locator("a[href='/stok']")).to_have_count(0)      # araclar sayfasi olan rolun icindedir
+
+
+@onayli("arac-bulunur")
+async def test_ici_bos_arac_da_menude_bulunur(sayfa):
+    """Yeni sayfa acan isletme, daha hic kaydi yokken is emri, paket ve deftere menuden ulasir ve ilk kaydini acabilir."""
+    await sayfa.guest()
+    jid = (await sayfa.api.post("/v1/chat", json={"message": "Kuaför salonum için randevu vereceğim"})).json()["intent_id"]
+    r = await sayfa.api.post(f"/v1/jobs/{jid}/booking", json={"setup": SETUP, "publish": True, "accept_terms": True})
+    assert r.status_code == 200, r.text
+    await uye_yap(sayfa, jid)
+    p = await sayfa.open("/")
+    if await p.locator("#rail-toggle").is_visible():
+        await p.locator("#rail-toggle").click()
+    await p.locator("#rail-tools summary", has_text="Diğer araçlar").click()
+    for yol in ("/is-emirleri", "/paketler", "/gelir-gider", "/musteriler"):
+        await expect(p.locator(f"#rail-tools a.more[href='{yol}']")).to_be_visible()
+    await expect(p.locator("#rail-tools a[href='/stok']")).to_have_count(0)      # siparis almayan sayfaya stok onerilmez
+    await sayfa.shot("menu")
+    await p.locator("#rail-tools a.more[href='/is-emirleri']").click()
+    await expect(p.locator("#panel h1")).to_have_text("İş emirleri")
+    await expect(p.locator("#panel").get_by_role("button", name=re.compile("iş (ekle|aç|emri)|kaydet", re.I)).first).to_be_visible()
+    await sayfa.shot("is-emirleri")

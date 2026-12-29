@@ -28,6 +28,36 @@ def test_limits_come_from_the_type_record_and_its_parents():
     assert not catalog.closed_in("kuafor") and not catalog.closed_in(None) and limits.of_type("kuafor") is None
 
 
+def test_general_health_fields_are_open_where_the_doctor_is_not():
+    """Diyetisyen soran kisiye ozel teklif verir, sayfasinda fiyat yazamaz; hekim ikisini de yapamaz. `open` yazmayan yeni tur kapalidir."""
+    ozgur = [t for t in catalog.current().trades if t.opened]
+    assert {"diyetisyen", "psikolog", "fizyoterapist"} <= {t.key for t in ozgur}
+    for t in ozgur:
+        assert catalog.closed_in(t.key) == ALL - {"quote"} and "özel teklif" in catalog.closed_why(t.key), t.key
+        assert limits.no_quotes({"kind": "get_service", "goal_summary": t.label, "constraints": {"type": t.key, "route": "get_service"}}) is None
+        assert limits.quoteless(f"{t.label} arıyorum") is None
+    assert catalog.closed_in("klinik") == ALL
+    catalog._extra["deneme_hekim"] = catalog.make_type("deneme_hekim", {"label": "Deneme", "parents": ["saglik"]})
+    catalog._extra["deneme_alt"] = catalog.make_type("deneme_alt", {"label": "Alt", "parents": ["diyetisyen"]})
+    try:
+        assert catalog.closed_in("deneme_hekim") == ALL and catalog.closed_in("deneme_alt") == ALL - {"quote"}
+    finally:
+        catalog._extra.pop("deneme_hekim"), catalog._extra.pop("deneme_alt")
+    for text, key in (("diyetisyen arıyorum", "diyetisyen"), ("oğlum için konuşma terapisti", "konusma_terapisti"), ("evde hemşire lazım", "evde_hemsire"),
+                      ("anneme bakıcı arıyorum", "bakici"), ("veteriner arıyorum", "veteriner")):
+        assert trade_for(text, "get_service").key == key, text
+    assert not catalog.closed_in("veteriner") and not catalog.closed_in("bakici")
+
+
+def test_an_animals_health_is_not_a_persons():
+    from app.agent.split import sensitive_category
+
+    for text in ("kedimin hastalığı için veteriner lazım", "köpeğimin tedavisi ne kadar sürer", "bizim ineklerde hastalık var", "hayvan hastanesi arıyorum"):
+        assert sensitive_category(text) is None, text
+    for text in ("köpek ısırdı, tedavi olacağım", "kedim yüzünden hastalandım", "kedim ve annemin ilacı", "Kuşadası'nda tedavi merkezi", "tedavim için köpeğimi bırakacağım"):
+        assert sensitive_category(text) == "health", text
+
+
 def test_no_profession_names_in_the_code():
     root = Path(__file__).resolve().parents[1]
     keys = [t.key for t in catalog.current().trades if catalog.closed_in(t.key)]

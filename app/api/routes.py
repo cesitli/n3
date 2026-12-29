@@ -1484,6 +1484,18 @@ class RoleIn(_In):
     accept: bool
 
 
+@router.get("/v1/roles/{key}")
+async def role_detail(key: str, me: Me) -> dict:
+    """Secili rolun ayrintilari (sag paneldeki Rol sekmesi). Yalniz kisinin kendi rolu; yazmaz (L0)."""
+    from app.agent.panel import role
+
+    async with owner_tx(me.owner_id) as conn:
+        r = await role(conn, me.owner_id, key)
+    if r is None:
+        raise HTTPException(404, "rol bulunamadı")
+    return {"role": r}
+
+
 @router.post("/v1/roles/{key}")
 async def role_decide(key: str, body: RoleIn, me: Me) -> dict:
     """Rol onerisi: 'Bu rol benim' (accept) veya 'Degil' (ret: o roldeki acik isler kapanir)."""
@@ -1966,10 +1978,11 @@ async def me_panel(me: Me) -> dict:
 async def me_tools(me: Me) -> dict:
     """Sol kenardaki Araclar: yalniz verisi olan isletme araclari, adres ve bekleyen sayisiyla (L0).
     Kurum adina calisirken kurumun araclari (owner_id kurumdur)."""
-    from app.agent.panel import tools
+    from app.agent.panel import more, tools
 
     async with owner_tx(me.owner_id) as conn:
-        return {"tools": await tools(conn, me.owner_id)}
+        ready = await tools(conn, me.owner_id)
+        return {"tools": ready, "more": await more(conn, me.owner_id, ready)}      # more: henuz kullanilmayan araclar
 
 
 class MemoryIn(_In):

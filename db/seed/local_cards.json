@@ -1,5 +1,5 @@
 {
- "_note": "Hassas konular (Anayasa 8.2, 16.1 katman 0). sensitive: parcada bu sozcuk kokleri gecerse metin modele gitmez, kaydedilmez, riza sorulur (app/agent/split.py); role model yokken onerilen rol adidir. cards: riza verilmis hassas iste modelsiz kurulan kart (app/agent/local_cards.py); ilk eslesen kart, yoksa fallback. Sozcukler kelime basindan, Turkce buyuk/kucuk harfle aranir (dış ile diş ayridir); skip: kokle baslayan ama hassas olmayan sozcukler (ilaçlama, dişli). practice: bu konuda calisan isletme ve meslek adlari, clients: onlarin musterisine verdigi ad; kisi kendi isini sunarken gecerlerse saglik bilgisi sayilmaz (split.own_practice). Bilesenler: \"when\"/\"area\" ortak bilesen, {\"select\": id, ...} tek secim kisaltmasi (allow_other acik), digerleri CardEnvelope bileseni olarak aynen.",
+ "_note": "animals: hayvan sagligi kimsenin saglik bilgisi degildir; words gecen ve person gecmeyen cumlede riza sorulmaz (split.about_animal). Hassas konular (Anayasa 8.2, 16.1 katman 0). sensitive: parcada bu sozcuk kokleri gecerse metin modele gitmez, kaydedilmez, riza sorulur (app/agent/split.py); role model yokken onerilen rol adidir. cards: riza verilmis hassas iste modelsiz kurulan kart (app/agent/local_cards.py); ilk eslesen kart, yoksa fallback. Sozcukler kelime basindan, Turkce buyuk/kucuk harfle aranir (dış ile diş ayridir); skip: kokle baslayan ama hassas olmayan sozcukler (ilaçlama, dişli). practice: bu konuda calisan isletme ve meslek adlari, clients: onlarin musterisine verdigi ad; kisi kendi isini sunarken gecerlerse saglik bilgisi sayilmaz (split.own_practice). Bilesenler: \"when\"/\"area\" ortak bilesen, {\"select\": id, ...} tek secim kisaltmasi (allow_other acik), digerleri CardEnvelope bileseni olarak aynen.",
  "reply": "Bu konuyu yapay zekâya göndermeden, birkaç seçenekle ilerliyoruz.",
  "sensitive": [
   {"category": "health", "words": ["diş", "dişçi", "dişleri", "disci", "doktor", "hastane", "muayene", "tedavi", "ilaç", "ilac", "sağlık", "saglik", "hastal", "ameliyat", "psikolo", "terapi"],
@@ -7,7 +7,13 @@
    "practice": ["ağız ve diş sağlığı", "diş klini", "diş poliklini", "diş muayenehane", "diş hekim", "diş merkez", "dişçi", "dişçiyim",
                 "doktor", "hastane", "muayenehane", "sağlık merkez", "sağlık kabin", "sağlık klini", "psikolog", "psikoloğ", "psikolojik danışman", "psikoloji merkez",
                 "terapist", "terapi merkez", "fizik tedavi merkez", "fizik tedavi klini"],
-   "clients": ["hastalarım", "hastalarımız", "hastaların", "hastalar"]},
+   "clients": ["hastalarım", "hastalarımız", "hastaların", "hastalar"],
+   "animals": ["veteriner", "hayvan", "kedi", "köpe", "yavru köp", "kuşum", "kuşun", "kuşlarım", "muhabbet kuş", "papağan", "kanarya", "tavuk", "tavuğ", "tavşan",
+               "hamster", "kaplumbağa", "balığım", "akvaryum", "inek", "ineğ", "sığır", "buzağ", "koyun", "kuzu", "keçi", "atım", "eşeğ"],
+   "person": ["ben", "bana", "bende", "beni", "benden", "kendim", "kendi sağl", "biz", "bize", "annem", "annesi", "babam", "babası", "eşim", "eşi", "karım", "kocam", "oğlum", "oğlu", "kızım", "kızının",
+              "çocu", "bebe", "kardeş", "ablam", "abim", "ağabey", "dede", "nine", "anneanne", "babaanne", "teyze", "amca", "dayı", "hala", "komşu", "arkadaş", "insan",
+              "ısır", "tırmala", "tırmık", "kuduz", "alerji", "astım", "hastayım", "hastayız", "doktor", "dişçi", "psikolo", "psikiyat", "hamileyim",
+              "yedi", "yedik", "yedim", "içtim", "eti", "sütü"], "person_skip": ["benim", "bizim", "benz", "etik"]},
   {"category": "council", "role": "Meclis üyeliği", "words": ["meclis", "muhtar", "parti üye", "milletvekil", "siyasi"]},
   {"category": "association", "role": "Dernek yönetimi", "words": ["dernek", "vakıf", "vakif", "sendika", "cemaat"]}
  ],
@@ -40,6 +46,6 @@
  "fallback": {"title": "Doğru yere yönlendirmem için birkaç soru",
   "components": [
    {"select": "who", "label": "Kimin için?", "options": ["Kendim", "Çocuğum", "Eşim", "Başka biri"]},
-   {"select": "field", "label": "Hangi alanda?", "options": ["Diş", "Göz", "Çocuk doktoru", "Fizik tedavi", "Psikolog", "Genel muayene"]},
+   {"select": "field", "label": "Hangi alanda?", "options": ["Diş", "Göz", "Çocuk doktoru", "Fizik tedavi", "Psikolog", "Diyetisyen", "Konuşma terapisti", "Genel muayene"]},
    "when", "area"]}
 }

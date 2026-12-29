@@ -28,6 +28,7 @@ from app.agent.local_cards import LOCAL_REPLY, local_draft
 from app.agent.memory import place_from, recall
 from app.agent.roles import model_safe_role_labels, resolve_role
 from app.agent.split import (
+    about_animal,
     clean_title,
     create_intent,
     is_multi,
@@ -183,6 +184,8 @@ class TurnOut(BaseModel):
     oku: Annotated[list[dict], Field(max_length=answers.MAX_READS)] = []
     # Satin alinacak ya da bakilacak bir urun var: girdideki "satistaki_turler"den uyanlar; urunu cekirdek bulur (shelf.py)
     raflar: Annotated[list[Pick], Field(max_length=MAX_PICKS)] = []
+    # Aranan urunun isini gorecek hizmetler ("halı yıkama makinesi" -> "halı yıkama"); turu cekirdek katalogdan bulur
+    hizmet: Annotated[list[str], Field(max_length=3)] = []
     # Kullanici bir yerini gormek istiyor ("islerim", "hesabim"): girdideki "gidilecekler" anahtari
     git: Annotated[str, Field(max_length=40)] | None = None
     # kind = new_action: sozlukte olmayan islemin tanimi (ad, akis, sorular, risk); cekirdek denetler (061)
@@ -203,6 +206,8 @@ class TurnOut(BaseModel):
             if d.get("raflar") is not None:     # bozuk bir raf butun turu dusurmez
                 d = {**d, "raflar": [x for x in d["raflar"] if isinstance(x, dict) and isinstance(x.get("tur"), str)][:MAX_PICKS]
                      if isinstance(d["raflar"], list) else []}
+            if d.get("hizmet") is not None:
+                d = {**d, "hizmet": [x[:60] for x in d["hizmet"] if isinstance(x, str) and x.strip()][:3] if isinstance(d["hizmet"], list) else []}
             return {k: v for k, v in d.items() if v is not None or cls.model_fields.get(k) is None
                     or cls.model_fields[k].default is None}
         return d
@@ -294,7 +299,7 @@ async def _converse(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | Non
                 if out.card is not None and (not out.ready or need_card):
                     draft = parse_model_draft(out.card)
                     out.ready = out.ready and not need_card
-                elif (not out.ready or need_card) and not (out.raflar and ctx.get("satistaki_turler") and _buys(out.kind)):
+                elif (not out.ready or need_card) and not ((out.raflar or out.hizmet) and ctx.get("satistaki_turler") and _buys(out.kind)):
                     raise CardInvalid("card zorunlu: en az bir soru sor (ready=false)")
             turn = Turn(out=out, draft=draft)
             if attempt == 0 and not out.raflar and _buys(out.kind) and (near := _on_shelf(ctx, out)):
@@ -337,7 +342,7 @@ def _model_context(intent: dict | None, first: str, new_msg: str | None, *, duze
     for a in c.get("answers", []):
         v = a["value"]
         if a.get("free_text"):  # serbest metin: maskele; ozel nitelikliyse riza + dayanak yoksa gonderme (8.2)
-            v = redact(v) if (c.get("sensitive_flag") and may_send(c)) or not has_sensitive(v) else "[gizli]"
+            v = redact(v) if (c.get("sensitive_flag") and may_send(c)) or not has_sensitive(v) or about_animal(v) else "[gizli]"
         answers.append({"id": a["id"], "soru": a["label"], "cevap": v})
     return {
         "ilk_cumle": first,
@@ -1073,7 +1078,7 @@ def _buys(kind: str | None) -> bool:
 
 async def _goods(conn: AsyncConnection, owner_id: UUID, turn: Turn | None, text: str, held: dict | None,
                  after: str | None) -> tuple[dict, str, list[str]] | None:
-    """(liste, soz, oneriler): niyet almaksa satistaki urunler. held: cumlesinin tamami anlasilmadan bulunan liste; model
+    """(liste, soz, oneriler): niyet almaksa satistaki urunler; aranan yoksa muadili (urun ya da hizmet). held: cumlesinin tamami anlasilmadan bulunan liste; model
     yanit veremediyse gosterilir, verdiyse yalniz niyet ona uyuyorsa. Satan, tamir ettiren, kaybeden kisiye urun cikmaz."""
     from app.agent import find, shelf
 
@@ -1084,12 +1089,16 @@ async def _goods(conn: AsyncConnection, owner_id: UUID, turn: Turn | None, text:
         return None
     a = actions.get(o.kind)
     picked = await shelf.show(conn, owner_id, o.raflar, text, after) if o.raflar and _buys(o.kind) else None
+    if picked is not None and o.hizmet and not (picked["items"] or picked["near"]):
+        picked["services"] = shelf.services(o.hizmet, text)
     if picked and picked["items"]:                                # modelin sectigi raf, adin baska yazilislarini da bilir
         return picked, shelf.reply(picked), [p.tur for p in o.raflar][:4] if len(o.raflar) > 1 else []
     if held and held["side"] == "supply" and a and a.side == "demand" and a.flow == "quote" and (not a.local or local_kind(text) == o.kind) \
-            and (held := await shelf.only_same(conn, owner_id, text, held)) is not None:
-        return held, find.reply(held), []
+            and (held := await shelf.only_same(conn, owner_id, text, held)) is not None and (held["items"] or held["near"] or not picked):
+        return held, find.reply(held) if held["items"] or held["near"] else shelf.reply(held), []
     looks = o.kind == ANSWER and all(x.get("kaynak") == "arama" for x in o.oku)       # yalniz seyin adi ya da hediye fikri
+    if o.hizmet and picked is None and _buys(o.kind):
+        return (b, shelf.reply(b), []) if (b := shelf.only_services(o.hizmet, text)) else None
     if not o.raflar or not (_buys(o.kind) or looks):
         return None
     b = picked if _buys(o.kind) else await shelf.show(conn, owner_id, o.raflar, text, after)
@@ -1400,7 +1409,7 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
         r = await _shown(conn, owner_id, text, said, chat_screen([block]), {"key": "find", "label": "Liste"}, at)
         r.suggestions = more
         return r
-    if turn is not None and turn.out.raflar and not turn.out.oku and turn.draft is None and (_buys(turn.out.kind) or turn.out.kind == ANSWER):
+    if turn is not None and (turn.out.raflar or turn.out.hizmet) and not turn.out.oku and turn.draft is None and (_buys(turn.out.kind) or turn.out.kind == ANSWER):
         # Model urun gosterilecek sandi, satista uyani yok: is acilacaksa ilk sorusu, fikirse olmayan urunu anlatmayan cevabi istenir
         mctx.pop("satistaki_turler", None)
         empty = empty or _buys(turn.out.kind)

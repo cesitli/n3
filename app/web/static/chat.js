@@ -281,7 +281,67 @@
     roleUrl();
     Eq.role(true);
     paintStarters();
+    rolePane = null;
     paintRail();
+    if (boardTab === "role" && !$("board").hidden) loadRolePane();
+  }
+  /* Sağ panelde seçili rolün ayrıntıları (Rol sekmesi): sayfası, bu roldeki işler, hızlı işler, araçlar, mesleği ve
+     belgeleri, o rolde hatırlananlar. Ortadaki ekran değişmez; "Tümü"nde tek bir rol olmadığı için sekme gizlidir. */
+  const KEY_ROLEPANE = "n3_role_off";      // kişi Rol sekmesini kapattı: rol seçince kendiliğinden açılmaz, düğmesiyle açılır
+  let roleSeq = 0, rolePane = null;
+  async function loadRolePane() {
+    const key = roleFilter, seq = ++roleSeq;
+    rolePaneHead();
+    if (key === ALL || Flow.embed) return;
+    let r = null;
+    try { r = (await api("GET", "/v1/roles/" + encodeURIComponent(key))).role; } catch (_) { /* işler ve ad yine görünür */ }
+    if (seq !== roleSeq) return;
+    rolePane = r;
+    paintRolePane(r || { key, label: roleName(key) }, false);
+  }
+  /* Bilgi sunucudan sekme açılınca gelir; sekmenin kendisi ve işler hemen hazırdır */
+  function rolePaneHead() {
+    $("btab-role").textContent = roleFilter === ALL ? "Rol" : roleName(roleFilter);
+    if (roleFilter === ALL || Flow.embed) { rolePane = null; $("board-role").replaceChildren(); boardSync(); }
+    else if (rolePane && rolePane.key === roleFilter) paintRolePane(rolePane, false);
+    else paintRolePane({ key: roleFilter, label: roleName(roleFilter) }, true);
+  }
+  function paintRolePane(r, waiting) {
+    const jobs = railJobs.filter((j) => roleOf(j) === r.key);
+    const wait = jobs.filter((j) => ["you", "ready"].includes(jobState(j).cls));
+    const part = (title, kids) => { const xs = kids.filter(Boolean); return xs.length ? el("section", { class: "rp-sec" }, [title ? el("h3", { class: "rsec", text: title }) : null, ...xs].filter(Boolean)) : null; };
+    const jobRow = (j) => { const st = jobState(j); return el("a", { class: "rjob", href: "/is/" + j.intent_id }, [
+      el("span", { class: "t" }, [stateDot(st), el("span", { text: j.title })]), el("span", { class: "s " + st.cls, text: st.label })]); };
+    const dot = el("span", { class: "rdot" }); dot.style.background = accentFor(r.label);
+    $("board-role").replaceChildren(...[
+      el("div", { class: "rp-head" }, [dot, el("h2", { text: r.label }), el("span", { class: "muted small", text: jobs.length ? `${jobs.length} süren iş` + (wait.length ? ` · ${wait.length} seni bekliyor` : "") : "Süren iş yok" })]),
+      waiting ? el("p", { class: "muted small", text: "Rolün bilgileri geliyor…" }) : null,
+      r.proposed ? part("Bu rol senin mi?", [roleButtons(r.key, () => { loadRail(); loadRolePane(); })]) : null,
+      !waiting && (r.page || !r.proposed) ? part("Sayfan", [el("div", { class: "rbtns-row" }, [rolePageButton(r)]),
+        r.page ? null : el("p", { class: "muted small", text: "Sayfanı kurunca randevu, sipariş ya da teklif alırsın; müşteri defteri, iş emirleri, paketler ve gelir-gider defteri de burada açılır." })]) : null,
+      part("Bu roldeki işler", [...(wait.length ? wait : jobs).slice(0, 4).map(jobRow),
+        jobs.length > (wait.length ? wait : jobs).slice(0, 4).length ? el("button", { type: "button", class: "link-btn small", text: `Hepsini gör (${jobs.length})`, onclick: () => { setTab("jobs"); boardSync(); } }) : null]),
+      part("Hızlı işler", (r.starters || []).length ? [el("div", { class: "chips" }, r.starters.map((t) => el("button", { type: "button", class: "chip", text: t,
+        onclick: () => { document.body.classList.remove("board-full"); boardSync(); if ($("home").hidden) go("/"); $("ask-input").value = t; ask(); } })))] : []),
+      part("Araçlar", (r.tools || []).map((t) => el("a", { class: "rtool", href: t.href, title: t.sub || "" }, [el("span", {}, [el("b", { text: t.title }), el("span", { class: "muted small rp-sub", text: t.label })]),
+        t.badge ? el("span", { class: "rbadge", text: String(t.badge), "aria-label": t.badge + " bekleyen" }) : null].filter(Boolean)))),
+      part("Henüz kullanmadıkların", (r.more || []).map(moreTool)),
+      r.can_occupation && !r.proposed ? part("Mesleğin ve belgelerin", [occupationRow(r), qualificationRow(r)]) : null,
+      part("Bu rolde yaptıkların", (r.actions || []).length ? [el("ul", { class: "acts" }, r.actions.map((a) => el("li", {}, [el("span", { text: a.label }),
+        el("span", { class: "muted small", text: `${a.count} iş` + (a.open ? ` · ${a.open} açık` : "") })])))] : []),
+      (r.memories || []).length ? part("Bu rolde hatırladıklarım", [memoryList(r.memories)].flat()) : null,
+      waiting ? null : el("p", { class: "muted small", text: "Her rolün bilgisi ayrı tutulur; biri ötekine sen izin vermeden geçmez." })].filter(Boolean));
+    boardSync();
+  }
+  /* İçinde henüz kayıt olmayan araç: adı, ne işe yaradığı ve kendi sayfası */
+  const moreTool = (t) => el("a", { class: "rtool more", href: t.href }, [el("span", {}, [el("b", { text: t.title }), el("span", { class: "muted small rp-sub", text: t.sub })])]);
+  /* Rolün bilgisi değişti (meslek, belge, hafıza): açık olan yer yenilenir */
+  function roleChanged() { if (!$("panel").hidden) loadPanel(); if (rolePane) loadRolePane(); }
+  function showRolePane(asked) {
+    if (roleFilter === ALL || Flow.embed) return;
+    if (asked) store(KEY_ROLEPANE, null);
+    if (!asked && (isPhone() || read(KEY_ROLEPANE) === "1")) return;      // telefonda ana ekranın üstünü kapatmaz
+    boardOpen("role");
   }
   function paintRail() {
     const counts = new Map([["personal", 0]]);
@@ -295,20 +355,25 @@
       const on = roleFilter === key;
       const dot = el("span", { class: "rdot" + (key === ALL ? " all" : "") });
       if (key !== ALL) dot.style.background = accentFor(label);
-      // Ana ekranda yalnız ortadaki akış süzülür (sağ panel açılmaz); bir işin içindeyken aynı rol ya da Tümü sağdaki İşler listesini açar.
+      // Ortadaki akış o role süzülür, sağda o rolün ayrıntıları açılır; bir işin içindeyken Tümü sağdaki İşler listesini açar.
       return el("button", { type: "button", class: "rrole" + (on ? " on" : ""), "aria-pressed": String(on),
         onclick: () => {
           const other = key !== ALL && key !== roleFilter;
           setRole(key);
           // Başka role geçince ortada eski rolün kaydı kalmaz: o rolün ana ekranı açılır (geri tuşu kayda döner)
           if (other && $("home").hidden) { railOpen(false); go("/"); }
-          else if (current) boardOpen("jobs");
+          else if (current && key === ALL) boardOpen("jobs");
           else railOpen(false);
+          showRolePane(false);
         } },
         [dot, el("span", { text: label }), n ? el("span", { class: "n", text: String(n) }) : null]);
     };
-    $("rail-roles").replaceChildren(...[...counts.entries()].map(([k, n]) => btn(k, roleName(k), n)),
+    // Seçili rolün altında ayrıntılarını açan satır (telefonda da)
+    const about = (k) => (k === roleFilter && !Flow.embed ? [el("button", { type: "button", class: "rrole-more", text: "Rolün ayrıntıları", "aria-label": `Rolün ayrıntıları: ${roleName(k)}`,
+      onclick: () => { railOpen(false); showRolePane(true); } })] : []);
+    $("rail-roles").replaceChildren(...[...counts.entries()].flatMap(([k, n]) => [btn(k, roleName(k), n), ...about(k)]),
       btn(ALL, "Tümü", railJobs.length));
+    rolePaneHead();      // işler değişti: ayrıntıda da güncel
     $("rail-list").replaceChildren(...railGroups());
     paintAskRole();
     paintSuggestions();   // rol değiştiyse loadSuggestions o rolünkini getirir (paintHomeFeed)
@@ -363,15 +428,18 @@
   /* Araçlar: yalnız verisi olan işletme araçları (sunucu: /v1/me/tools); bekleyen varsa sayısı. Yeni bir araç
      modül olarak eklenince burada kendiliğinden görünür. */
   let toolsAsked = false;   // sayfa başına bir kez (araç listesi seyrek değişir)
-  let lastTools = null;
+  let lastTools = null, toolsOpen = false;
   function paintTools(r) {
     lastTools = r;
-    const list = (r && r.tools) || [];
+    const list = (r && r.tools) || [], more = (r && r.more) || [];
     const box = $("rail-tools");
-    box.hidden = !list.length;
-    box.replaceChildren(...(list.length ? [el("h3", { class: "rsec" }, [el("span", { text: "Araçlar" })]),
+    box.hidden = !list.length && !more.length;
+    // Henüz kullanılmayan araçlar da bulunur: kapalı bir satırda, ne işe yaradıklarıyla
+    const rest = more.length ? el("details", { class: "rtools-more" }, [el("summary", { class: "rtool", text: `Diğer araçlar · ${more.length}` }), ...more.map(moreTool)]) : null;
+    if (rest) { rest.open = toolsOpen || more.some((t) => t.href === location.pathname); rest.addEventListener("toggle", () => { toolsOpen = rest.open; }); }
+    box.replaceChildren(...(list.length || rest ? [el("h3", { class: "rsec" }, [el("span", { text: "Araçlar" })]),
       ...list.map((t) => el("a", { class: "rtool" + (location.pathname === t.href ? " on" : ""), href: t.href, title: t.label },
-        [el("span", { text: t.title }), t.badge ? el("span", { class: "rbadge", text: String(t.badge), "aria-label": t.badge + " bekleyen" }) : null]))] : []));
+        [el("span", { text: t.title }), t.badge ? el("span", { class: "rbadge", text: String(t.badge), "aria-label": t.badge + " bekleyen" }) : null])), rest].filter(Boolean) : []));
   }
 
   /* Kimlik menüsü (sol alt): kim olarak çalıştığın (kendin ya da adına çalışabildiğin kurumlar) ve hesabın. */
@@ -868,8 +936,9 @@
       const on = b.dataset.tab === t;
       b.classList.toggle("on", on); b.setAttribute("aria-selected", String(on));
     });
-    $("tab-jobs").hidden = t !== "jobs"; $("tab-pano").hidden = t !== "pano"; $("tab-info").hidden = t !== "info";
+    $("tab-jobs").hidden = t !== "jobs"; $("tab-role").hidden = t !== "role"; $("tab-pano").hidden = t !== "pano"; $("tab-info").hidden = t !== "info";
     if (t === "pano") $("btab-new").hidden = true;
+    if (t === "role") loadRolePane();
   }
   let boardAsked = false;   // kullanıcı paneli açıkça istedi (Ara, İşler): ana ekranda da gösterilir
   function boardReset() {
@@ -886,7 +955,9 @@
     const info = $("board-info").childElementCount > 0;
     document.querySelector('.btab[data-tab="pano"]').hidden = !res;
     document.querySelector('.btab[data-tab="info"]').hidden = !info;
-    if ((boardTab === "pano" && !res) || (boardTab === "info" && !info)) setTab("jobs");
+    const about = $("board-role").childElementCount > 0;
+    document.querySelector('.btab[data-tab="role"]').hidden = !about;
+    if ((boardTab === "pano" && !res) || (boardTab === "info" && !info) || (boardTab === "role" && !about)) setTab("jobs");
     document.body.classList.toggle("has-board", res);
     const full = document.body.classList.contains("board-full");
     // Ana ekranda ve Panelim'de kapalı başlar; yalnız bir işin içinde (/is/...) ya da sağ üstteki düğmeyle açılır.
@@ -1076,7 +1147,7 @@
     const base = `/v1/roles/${encodeURIComponent(r.key)}/occupation`;
     const save = async (key, btn) => {
       for (const b of pick.querySelectorAll("button")) b.disabled = true;
-      try { await api("POST", base, { occupation: key }); loadPanel(); }
+      try { await api("POST", base, { occupation: key }); roleChanged(); }
       catch (e) { for (const b of pick.querySelectorAll("button")) b.disabled = false; pick.append(say(e.message, "err")); }
     };
     const chip = (x) => el("button", { type: "button", class: "chip" + (o && o.key === x.key ? " on" : ""),
@@ -1143,7 +1214,7 @@
     };
     const save = async (btn) => {
       btn.disabled = true;
-      try { await api("POST", base, { keys: [...sel.keys()] }); loadPanel(); }
+      try { await api("POST", base, { keys: [...sel.keys()] }); roleChanged(); }
       catch (e) { btn.disabled = false; pick.append(say(e.message, "err")); }
     };
     const open = async () => {
@@ -1236,7 +1307,7 @@
   function memoryList(list) {
     const memCall = (method, m, body) => async (ev) => {
       ev.target.disabled = true;
-      try { await api(method, "/v1/me/memories/" + encodeURIComponent(m.id), body); loadPanel(); }
+      try { await api(method, "/v1/me/memories/" + encodeURIComponent(m.id), body); roleChanged(); }
       catch (e) { ev.target.disabled = false; }
     };
     // Öneri: aynı bilgiyi birkaç işte verdin. Onaylarsan sonraki işlerde tekrar sorulmaz.
@@ -1321,6 +1392,7 @@
               : el("p", { class: "muted small", text: "Bu rolde henüz bir işin yok." }),
             ...(r.tools || []).map((t) => el("a", { class: "plink rtool", href: t.href }, [
               el("b", { text: t.title }), el("span", { text: t.label }), t.sub ? el("span", { class: "muted small", text: t.sub }) : null])),
+            (r.more || []).length ? el("details", { class: "rtools-more" }, [el("summary", { class: "small", text: `Henüz kullanmadığın araçlar · ${r.more.length}` }), ...r.more.map(moreTool)]) : null,
           ]),
         ]);
         d.open = open;
@@ -5085,7 +5157,8 @@
   function foundList(b) {
     const box = el("section", { class: "fd card group", "aria-label": "Aramana uyan kayıtlar" });
     box.found = { q: b.q, drop: b.drop };
-    const all = [...b.items, ...b.near];
+    const alts = b.alts || [], svc = b.services || [];
+    const all = [...b.items, ...b.near, ...alts];
     const recs = [];
     for (const x of all) if (!recs.some((r) => r.id === x.listing_id))
       recs.push({ id: x.listing_id, name: x.page || x.title, sub: [x.price, ...(x.why || [])].filter(Boolean).join(" · "), photo: x.photo, listing: true });
@@ -5129,6 +5202,10 @@
       (b.missed || []).length ? el("p", { class: "muted small", text: `“${b.missed.join("”, “")}” hiçbir kayıtta yazmıyor, listeye katılmadı.` }) : null,
       ...(b.items.length ? rows(b.items) : []),
       ...(b.near.length ? [el("p", { class: "fd-h small", text: b.items.length ? "Tam uymayan ama yakın olanlar" : "Yakın olanlar" }), ...rows(b.near, "near")] : []),
+      ...(alts.length ? [el("p", { class: "fd-h small", text: "Muadil ürünler: aradığının yerine kullanılabilir" }), ...rows(alts, "near alts")] : []),
+      ...(svc.length ? [el("p", { class: "fd-h small", text: "Satın almadan aynı işi görecek hizmet" }),
+        el("div", { class: "chips fd-svc" }, svc.map((x) => el("button", { type: "button", class: "chip", text: x.label, "aria-label": `${x.label}: ${x.say}`,
+          onclick: () => { followNow(); ask({ text: x.say }); } })))] : []),
       msg,
       b.side === "supply" ? el("div", { class: "fd-go" }, [el("span", { class: "muted small", text: "Aradığın burada yoksa isteğini iş olarak başlat; yayına alırsan satan ya da sunanlar görür." }),
         el("button", { type: "button", class: "btn", text: "Bu aramayla iş başlat", onclick: () => { followNow(); ask({ text: b.start, start: true }); } })]) : null].filter(Boolean));
@@ -11187,6 +11264,7 @@
   $("ab-biz").addEventListener("click", () => addBusiness());
   $("rail-show").addEventListener("click", () => railHide(false));
   $("board-close").addEventListener("click", () => {
+    if (boardTab === "role") store(KEY_ROLEPANE, "1");      // rol seçince kendiliğinden açılmasın
     // Telefonda sayfa şeride iner; masaüstünde panel kapanır (sağ üstteki düğmeyle geri gelir)
     if (isPhone()) document.body.classList.remove("board-full");
     else if (!current) boardAsked = false;   // ana ekranda kapatmak kalıcı tercih değil: panel zaten kapalı başlar
