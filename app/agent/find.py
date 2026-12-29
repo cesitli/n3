@@ -69,6 +69,7 @@ class Record:
     photo: str | None = None
     own: bool = False
     at: datetime | None = None
+    goods: bool = False          # stokla satilan urun: ne oldugunu adi ve bilgisi soyler, turu degil
 
     def __post_init__(self) -> None:
         self.head = tokens(self.name)
@@ -96,6 +97,12 @@ def _type_heads(key: str) -> tuple[set[str], set[str]]:
     return one, part - one
 
 
+def _calls_type(key: str, alt: str) -> bool:
+    """Bu ad turun kendisini mi soyluyor. Yalniz turun adina bakilir: altinda sayilan urun adlari ("tişört") turun parcasidir."""
+    t = catalog.get(key)
+    return any(_in(tokens(x), alt) or fold(x) == alt for x in (t.label, t.search_label) if x) if t else False
+
+
 def _rents(text: str) -> bool:
     """Metin gun araligiyla kullanilan bir islemi mi soyluyor ("Kiralık daire"): islemin yer ayirtma adimindan (sozluk)."""
     g = actions.guess(text)
@@ -111,7 +118,7 @@ def records(row: dict, me: UUID | None = None) -> list[Record]:
     from app.agent.booking import KIND, public_business
 
     a = limits.without_prices(row["attributes"] or {})      # fiyatin kapali oldugu meslek (107)
-    base = {"id": str(row["id"]), "own": me is not None and row["owner_id"] == me, "at": row["created_at"]}
+    base = {"goods": _in_stock(row), "id": str(row["id"]), "own": me is not None and row["owner_id"] == me, "at": row["created_at"]}
     if a.get("kind") != KIND:
         fields = [(str(f.get("label") or ""), str(f.get("value") or "")) for f in a.get("fields") or []]
         i = _price_at(a, fields)
@@ -230,6 +237,9 @@ class Matcher:
             hits[0] = set(self.topic.types)
         self.exact = bool(hits[0])
         self.topic_types = hits[0] or hits[1]
+        # "tişört" Giyim turunun adi degil, icindeki seylerden biridir: Giyim'deki her urun tişört sayilmaz (Tişört turu acilsa da)
+        self.called = {k for k in self.topic_types if self.topic.types or any(_calls_type(k, a) for a in self.topic.alts)}
+        self.inside = bool(self.topic_types - self.called)
         self.qualified = any(w is not self.topic and not w.neg and not self.labels[w.key] and not all(a.isdigit() for a in w.alts) for w in self.want.words)
         # "Çanta ve cüzdan": cuzdan arayana, adinda cuzdan yazan kayit varken canta gosterilmez
         self.told = any(self._tells(r) for r in self.recs if self.topic_types & set(catalog.path(r.type)))
@@ -246,6 +256,8 @@ class Matcher:
         if not self.topic_types or not catalog.get(r.type):
             return False
         if self.topic_types & set(catalog.path(r.type)):
+            if r.goods and not self.called & set(catalog.path(r.type)):
+                return not any(_in(x, a) for x in (r.head, *(v for _, v in r.vals)) for a in self.topic.alts)
             return not self.exact and self.told and not self._tells(r)
         if any(r.type in catalog.path(k) for k in self.topic_types):                 # ust tur: kayit kendisi soylemeli
             return not self._tells(r)
@@ -571,7 +583,7 @@ async def _pool(conn: AsyncConnection, want: Want) -> list[dict]:
             continue
         if w.named:                                               # adinda gecmeli: biri eksik adaylarda da bu sozcuk aranir
             wider.append((len(groups), "()"))
-            groups.append("(" + " | ".join("(" + " & ".join("(" + " | ".join(_lexemes(x) or [x]) + ")" for x in a.split()) + ")" for a in w.alts) + ")")
+            groups.append("(" + " | ".join("(" + " & ".join("(" + " | ".join(_lexemes(x) or [x]) + ")" for x in a.split() if any(map(str.isalnum, x))) + ")" for a in w.alts) + ")")
             continue
         g = [x for a in w.alts for x in _lexemes(a)]
         g += [_type_mark(k) for k in catalog.current().types if any(_in(_type_words(k), a) for a in w.alts if not a.isdigit())]
@@ -661,7 +673,8 @@ async def search(conn: AsyncConnection, owner_id: UUID, text: str, drop: set[str
 
 class Looked(NamedTuple):
     """empty: cumle bir arama ama yayinda buna uyan ya da yakin hicbir kayit yok (kisiye soylenir).
-    sure: cumlenin butun sozcukleri anlasildi. Degilse ("kayıp kolyemi arıyorum") liste ancak niyet de almaksa gosterilir."""
+    sure: cumlenin butun sozcukleri anlasildi ve aranan, turun kendi adi ya da kaydin adi. Turun icindeki bir seyse ("tişört")
+    baska yazilislarini ("t-shirt") model bilir. Degilse ("kayıp kolyemi arıyorum") liste ancak niyet de almaksa gosterilir."""
     hit: dict | None
     empty: bool = False
     sure: bool = True
@@ -720,7 +733,7 @@ async def look(conn: AsyncConnection, owner_id: UUID, text: str, drop: set[str] 
     return Looked({"type": "results", "id": "find", "q": text[:600], "drop": sorted(drop), "chips": chips,
             "items": found, "near": close, "total": len(good), **({"more": True} if len(rows) >= pool_size(want) else {}), "order": order,
             "side": want.side, "start": text[:300] if whole else _sentence(m, chips),
-            **({"missed": [w.alts[0][:40] for w in m.unknown][:3]} if m.unknown else {})}, sure=not m.unknown and not _own_thing(m) and not (strict and _asks(text)))
+            **({"missed": [w.alts[0][:40] for w in m.unknown][:3]} if m.unknown else {})}, sure=not m.unknown and not (goods and m.inside) and not _own_thing(m) and not (strict and _asks(text)))
 
 
 async def for_sale(conn: AsyncConnection, rows: list[dict]) -> dict[str, str | None]:

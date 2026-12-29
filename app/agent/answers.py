@@ -398,9 +398,10 @@ async def respond(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
             w = {**w, "il": home["area_id"], "ilce": home.get("district")}
         if (r := await _read(ctx, w)) is not None:
             got.append(r)
+    asked = any(k == "arama" for k, _ in got)            # belli bir sey soruldu: vitrindeki baska urunler onun yerine konmaz
     goods = any(k == "urunlerim" for k, _ in got)       # urununu sorana butun isleri listelenmez
     seen: dict[str, dict] = {}                          # iki kaynak ayni bolumu getirebilir (iki arama): ilki gosterilir
-    for b in (b for _, r in got for b in r.blocks if not (goods and b["id"] == "my_jobs")):
+    for b in (b for k, r in got for b in r.blocks if not (goods and b["id"] == "my_jobs") and not (asked and k == "satis")):
         seen.setdefault(b["id"], b)
     blocks = list(seen.values())
     known = json.dumps([{"kaynak": k, **r.data} for k, r in got], ensure_ascii=False, default=str)
