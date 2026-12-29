@@ -2061,7 +2061,7 @@ a.fd-item { text-decoration: none; }
 .fb-l a { color: var(--muted); }
 #home.talking .fb-l, #job:not([data-listing]) .fb-l { display: block; }
 .fb-shot { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-start; }
-.fb-shot img { max-width: min(100%, 220px); max-height: 38vh; border: 1px solid var(--line); border-radius: 10px; }
+.fb-shot img { max-width: min(100%, 220px); max-height: 26vh; border: 1px solid var(--line); border-radius: 10px; }
 .fb-acts { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
 .fb-row img { display: block; max-width: 100%; max-height: 420px; border: 1px solid var(--line); border-radius: 10px; }
 .fb-res { margin-bottom: 14px; }

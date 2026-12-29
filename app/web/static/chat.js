@@ -1364,7 +1364,7 @@
     return { body, msg, close, done, err: (t) => msg.replaceChildren(say(t, "err")), clear: () => msg.replaceChildren() };
   }
 
-  /* Geri bildirim (128): düğmeye basıldığı an ekranın resmi alınır (bildir.js), kişi resmi görür, nedenini işaretler, gönderir.
+  /* Geri bildirim (128): düğmeye basıldığı an ekranın resmi alınır (bildir.js); kişi bir ya da birkaç neden seçip gönderir.
      Giriş noktaları aynı bağlantıdır (/?bildir=1): sayfa değişmez, bu pencere açılır. İşlem penceresinin içindeyken üstteki
      sayfa sorar; resme pencere de girer. Bildirimin sonucu ana ekranda gösterilir (feedbackResults). */
   const KEY_FEEDBACK = "n3_bildirim";
@@ -1379,23 +1379,23 @@
       const job = Flow.openId() || current;
       let pic = await window.N3Shot(), url = null;
       if (read(KEY_NOTICE) !== NOTICE_VERSION && !await noticeDialog({ go: "Devam" })) return;
-      const d = dialog("Geri bildirim", "Ne gördüğünü bize göster. Resmi ve yazdığını yalnız ekibimiz görür.");
+      const d = dialog("Geri bildirim", (pic ? "Ekranının resmini aldık, birlikte gidecek. " : "") + "Ne olduğunu seç, birden çok olabilir. Yalnız ekibimiz görür.");
       let v;
       try { v = await api("GET", "/v1/feedback"); } catch (e) { d.err(e.message); await d.done; return; }
-      const why = chips(v.kinds, false, null, null);
-      const note = el("textarea", { maxlength: 500, rows: 2, placeholder: "Ne bekliyordun? (isteğe bağlı)", "aria-label": "Açıklama" });
+      const note = el("textarea", { maxlength: 500, rows: 2, placeholder: "Ne bekliyordun? (isteğe bağlı)", "aria-label": "Açıklama", hidden: true });
+      const more = el("button", { type: "button", class: "chip small", text: "Not ekle", onclick: () => { note.hidden = false; more.remove(); note.focus(); } });
       const file = el("input", { type: "file", accept: "image/*", hidden: true, "aria-label": "Resim seç" });
       const box = el("div", { class: "fb-shot" });
       const paint = () => {
         if (url) URL.revokeObjectURL(url);
         url = null;
         const btn = (text, onclick) => el("button", { type: "button", class: "chip small", text, onclick });
-        if (!pic) return box.replaceChildren(btn("Resim ekle", () => file.click()), file);
+        if (!pic) return box.replaceChildren(el("div", { class: "fb-acts" }, [btn("Resim ekle", () => file.click()), note.hidden ? more : null].filter(Boolean)), file);
         const im = el("img", { alt: "Gönderilecek ekran görüntüsü" });
         const r = new FileReader();
         r.onload = () => { im.src = r.result; };
         r.readAsDataURL(pic);
-        box.replaceChildren(im, el("div", { class: "fb-acts" }, [btn("Resmi çıkar", () => { pic = null; paint(); }), btn("Başka resim seç", () => file.click())]), file);
+        box.replaceChildren(im, el("div", { class: "fb-acts" }, [note.hidden ? more : null, btn("Resmi çıkar", () => { pic = null; paint(); })].filter(Boolean)), file);
       };
       file.addEventListener("change", async () => {
         const f = file.files[0];
@@ -1405,12 +1405,14 @@
         try { pic = await toJpeg(f, (iw, ih) => { const k = Math.min(1, 1600 / Math.max(iw, ih)); return [{ w: Math.round(iw * k), h: Math.round(ih * k), k }]; }); paint(); }
         catch (e) { d.err(e.message); }
       });
+      const why = chips(v.kinds, true, null, null);
+      why.node.setAttribute("aria-label", "Ne oldu?");
       const send = el("button", { type: "button", class: "btn primary", text: "Gönder", onclick: async () => {
         d.clear();
-        if (!why.get()) return d.err("Bir neden seç.");
+        if (!why.get().length) return d.err("En az bir neden seç.");
         send.disabled = true;
         try {
-          const x = await api("POST", "/v1/feedback", { kind: why.get(), ...(note.value.trim() ? { note: note.value.trim() } : {}), ...at, ...(job ? { intent_id: job } : {}) });
+          const x = await api("POST", "/v1/feedback", { kinds: why.get(), ...(note.value.trim() ? { note: note.value.trim() } : {}), ...at, ...(job ? { intent_id: job } : {}) });
           store(KEY_FEEDBACK, "1");
           let lost = false;
           if (pic) lost = !(await fetch(`/v1/feedback/${x.id}/shot`, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "image/jpeg" }, body: pic }).catch(() => ({}))).ok;
@@ -1423,7 +1425,7 @@
       paint();
       const old = v.mine.length ? el("details", { class: "small" }, [el("summary", { text: "Önceki bildirdiklerin" }),
         ...v.mine.map((m) => el("p", { class: "muted" }, [`${dShort(m.at)} · ${m.label}${m.note ? ": " + m.note : ""} · `, el("b", { text: m.result || "İnceleniyor" }), m.answer ? " · " + m.answer : ""]))]) : null;
-      d.body.append(...[el("b", { class: "small", text: "Ne oldu?" }), why.node, note, box, send, old].filter(Boolean));
+      d.body.append(...[why.node, note, box, send, old].filter(Boolean));
       await d.done;
     } finally { feedbackOpen = false; }
   }

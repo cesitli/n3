@@ -1,7 +1,7 @@
 -- =============================================================================
 -- 128 — Ekran görüntülü geri bildirim.
 --
--- Kişi gördüğü ekranı bildirir: nedenini seçer, isterse yazar; ekranın resmi eklenir. Bildirim bir sonuçla kapanır ve sonuç
+-- Kişi gördüğü ekranı bildirir: bir ya da birkaç neden seçer, isterse yazar; ekranın resmi eklenir. Bildirim bir sonuçla kapanır ve sonuç
 -- kişiye döner. Nedenler ve sonuçlar kodda ya da burada değil, db/seed/feedback.json'dadır.
 --   * Bildirimi yalnız gönderen ve güven yöneticisi görür; resmi yalnız güven yöneticisi açar.
 --   * Resim, karardan 30 gün sonra, karar verilmese de 180 gün sonra silinir (gece görevi). Bildirimin kendisi durur.
@@ -18,7 +18,7 @@ SET search_path = core, extensions, pg_catalog;
 CREATE TABLE IF NOT EXISTS core.feedback (
   id          uuid PRIMARY KEY DEFAULT uuidv7(),
   owner_id    uuid NOT NULL REFERENCES core.nodes(id) ON DELETE CASCADE,
-  kind        text NOT NULL CHECK (kind ~ '^[a-z][a-z0-9_]{1,39}$'),
+  kinds       text[] NOT NULL CHECK (cardinality(kinds) BETWEEN 1 AND 20 AND array_to_string(kinds, ' ', '?') ~ '^[a-z][a-z0-9_]{1,39}( [a-z][a-z0-9_]{1,39})*$'),
   note        text CHECK (note IS NULL OR length(note) BETWEEN 1 AND 500),
   context     jsonb NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(context) = 'object' AND pg_column_size(context) < 2000),
   shot        bytea CHECK (shot IS NULL OR octet_length(shot) BETWEEN 100 AND 409600),
@@ -37,7 +37,7 @@ CREATE INDEX IF NOT EXISTS feedback_shot_idx ON core.feedback (created_at) WHERE
 ALTER TABLE core.feedback ENABLE ROW LEVEL SECURITY;
 ALTER TABLE core.feedback FORCE ROW LEVEL SECURITY;          -- ilke yok: tabloya yalnız aşağıdaki fonksiyonlarla ulaşılır
 
-CREATE OR REPLACE FUNCTION core.feedback_add(p_kind text, p_note text, p_context jsonb) RETURNS uuid
+CREATE OR REPLACE FUNCTION core.feedback_add(p_kinds text[], p_note text, p_context jsonb) RETURNS uuid
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = core, extensions, pg_catalog AS $$
 DECLARE
   v_me uuid := core.current_owner();
@@ -49,7 +49,7 @@ BEGIN
   IF (SELECT count(*) FROM core.feedback WHERE owner_id = v_me AND created_at > now() - interval '1 day') >= 20 THEN
     RAISE EXCEPTION 'gunluk bildirim siniri' USING ERRCODE = '54000';
   END IF;
-  INSERT INTO core.feedback (owner_id, kind, note, context) VALUES (v_me, p_kind, nullif(btrim(p_note), ''), coalesce(p_context, '{}'))
+  INSERT INTO core.feedback (owner_id, kinds, note, context) VALUES (v_me, p_kinds, nullif(btrim(p_note), ''), coalesce(p_context, '{}'))
   RETURNING id INTO v_id;
   RETURN v_id;
 END $$;
@@ -65,9 +65,9 @@ END $$;
 
 -- Kişinin son bildirimleri ve sonuçları.
 CREATE OR REPLACE FUNCTION core.feedback_mine(p_limit integer DEFAULT 5)
-RETURNS TABLE (id uuid, kind text, note text, result text, answer text, seen boolean, created_at timestamptz)
+RETURNS TABLE (id uuid, kinds text[], note text, result text, answer text, seen boolean, created_at timestamptz)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = core, extensions, pg_catalog AS $$
-  SELECT f.id, f.kind, f.note, f.result, f.answer, f.seen_at IS NOT NULL, f.created_at
+  SELECT f.id, f.kinds, f.note, f.result, f.answer, f.seen_at IS NOT NULL, f.created_at
     FROM core.feedback f
    WHERE f.owner_id = core.current_owner()
    ORDER BY f.created_at DESC LIMIT least(p_limit, 20)
@@ -96,11 +96,11 @@ CREATE TRIGGER feedback_follow AFTER UPDATE OF attributes ON core.nodes
 -- Yönetim (güven yöneticisi)
 -- ---------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION core.admin_feedback(p_limit integer DEFAULT 50)
-RETURNS TABLE (id uuid, kind text, note text, context jsonb, has_shot boolean, verified boolean, created_at timestamptz, waiting bigint)
+RETURNS TABLE (id uuid, kinds text[], note text, context jsonb, has_shot boolean, verified boolean, created_at timestamptz, waiting bigint)
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = core, extensions, pg_catalog AS $$
 BEGIN
   PERFORM core.admin_need('trust');
-  RETURN QUERY SELECT f.id, f.kind, f.note, f.context, f.shot IS NOT NULL,
+  RETURN QUERY SELECT f.id, f.kinds, f.note, f.context, f.shot IS NOT NULL,
                       EXISTS (SELECT 1 FROM core.identities i WHERE i.owner_id = f.owner_id AND i.verified_at IS NOT NULL),
                       f.created_at, count(*) OVER ()
                  FROM core.feedback f WHERE f.decided_at IS NULL
@@ -138,10 +138,10 @@ BEGIN
   RETURN v_n;
 END $$;
 
-REVOKE ALL ON FUNCTION core.feedback_add(text, text, jsonb), core.feedback_shot_add(uuid, bytea), core.feedback_mine(integer),
+REVOKE ALL ON FUNCTION core.feedback_add(text[], text, jsonb), core.feedback_shot_add(uuid, bytea), core.feedback_mine(integer),
   core.feedback_seen(uuid), core.feedback_follow(), core.admin_feedback(integer), core.admin_feedback_shot(uuid),
   core.admin_feedback_decide(uuid, text, text), core.feedback_shots_purge() FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION core.feedback_add(text, text, jsonb), core.feedback_shot_add(uuid, bytea), core.feedback_mine(integer),
+GRANT EXECUTE ON FUNCTION core.feedback_add(text[], text, jsonb), core.feedback_shot_add(uuid, bytea), core.feedback_mine(integer),
   core.feedback_seen(uuid), core.admin_feedback(integer), core.admin_feedback_shot(uuid),
   core.admin_feedback_decide(uuid, text, text), core.feedback_shots_purge() TO n3_app;
 

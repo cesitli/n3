@@ -1,4 +1,4 @@
-"""Ekran goruntulu geri bildirim (128). Kisi nedenini isaretler, isterse yazar, ekranin resmi eklenir; yonetim bir sonuca
+"""Ekran goruntulu geri bildirim (128). Kisi bir ya da birkac neden isaretler, isterse yazar, ekranin resmi eklenir; yonetim bir sonuca
 baglar ve sonuc kisiye doner. Nedenler ve sonuclar sozluktedir (db/seed/feedback.json), kodda yazmaz.
 """
 from __future__ import annotations
@@ -42,7 +42,7 @@ class _Text(BaseModel):
 
 
 class FeedbackIn(_Text):
-    kind: Annotated[str, Field(max_length=40)]
+    kinds: Annotated[list[Annotated[str, Field(max_length=40)]], Field(min_length=1, max_length=20)]
     note: Annotated[str | None, Field(max_length=500)] = None
     page: Annotated[str, Field(max_length=300)] = "/"
     intent_id: UUID | None = None
@@ -70,11 +70,12 @@ async def _q(conn: AsyncConnection, sql: str, args: tuple = ()) -> list[dict]:
 
 
 async def add(conn: AsyncConnection, body: FeedbackIn) -> dict:
-    if body.kind not in book()["kinds"]:
+    kinds = [k for k in book()["kinds"] if k in body.kinds]      # sozluk sirasiyla, her biri bir kez
+    if len(kinds) != len(set(body.kinds)):
         raise FlowError("Listeden bir neden seç.", 422)
     ctx = {"page": _SECRET.sub("…", body.page.split("?")[0].split("#")[0]), "screen": f"{body.width}x{body.height}", "version": RUNNING_COMMIT,
            **({"intent_id": str(body.intent_id)} if body.intent_id else {})}
-    return {"id": str((await _q(conn, "SELECT core.feedback_add(%s, %s, %s) AS id", (body.kind, body.note, Jsonb(ctx))))[0]["id"])}
+    return {"id": str((await _q(conn, "SELECT core.feedback_add(%s, %s, %s) AS id", (kinds, body.note, Jsonb(ctx))))[0]["id"])}
 
 
 async def add_shot(conn: AsyncConnection, feedback_id: UUID, data: bytes) -> dict:
@@ -88,12 +89,16 @@ async def add_shot(conn: AsyncConnection, feedback_id: UUID, data: bytes) -> dic
     return {"ok": True}
 
 
+def _labels(kinds: list[str]) -> str:
+    return ", ".join(book()["kinds"].get(k, {}).get("label", k) for k in kinds)
+
+
 async def mine(conn: AsyncConnection) -> dict:
     """Secenekler ve kisinin son bildirimleri; sonuclanip gorulmeyenler "new" ile gelir."""
     b = book()
     out = []
     for r in await _q(conn, "SELECT * FROM core.feedback_mine(5)"):
-        x = {"id": str(r["id"]), "label": b["kinds"].get(r["kind"], {}).get("label", r["kind"]), "note": r["note"],
+        x = {"id": str(r["id"]), "label": _labels(r["kinds"]), "note": r["note"],
              "at": r["created_at"].isoformat()}
         if r["result"]:
             end = b["results"].get(r["result"], {})
@@ -116,7 +121,7 @@ async def waiting(conn: AsyncConnection) -> dict | None:
         return None
     b = book()
     return {"total": rows[0]["waiting"] if rows else 0, "results": [{"id": k, "label": x["label"]} for k, x in b["results"].items()],
-            "items": [{"id": str(r["id"]), "label": b["kinds"].get(r["kind"], {}).get("label", r["kind"]), "note": r["note"],
+            "items": [{"id": str(r["id"]), "label": _labels(r["kinds"]), "note": r["note"],
                        "context": r["context"], "shot": r["has_shot"], "member": r["verified"], "at": r["created_at"].isoformat()} for r in rows]}
 
 

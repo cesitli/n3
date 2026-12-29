@@ -32,7 +32,7 @@ def _jpeg() -> bytes:
 
 
 async def _send(cl, **kw):
-    return await cl.post("/v1/feedback", json={"kind": next(iter(feedback.book()["kinds"])), "page": "/", **kw})
+    return await cl.post("/v1/feedback", json={"kinds": list(feedback.book()["kinds"])[:2], "page": "/", **kw})
 
 
 async def test_feedback_reaches_the_admin_and_the_result_comes_back(client):
@@ -40,7 +40,8 @@ async def test_feedback_reaches_the_admin_and_the_result_comes_back(client):
     cl = await _guest(client)
     v = (await cl.get("/v1/feedback")).json()
     assert v["kinds"] and v["mine"] == []
-    assert (await cl.post("/v1/feedback", json={"kind": "olmayan"})).status_code == 422
+    assert (await cl.post("/v1/feedback", json={"kinds": ["olmayan"]})).status_code == 422
+    assert (await cl.post("/v1/feedback", json={"kinds": []})).status_code == 422
     key = "A" * 43
     r = await _send(cl, note="Boyacı bekliyordum", page=f"/ie/{key}?x=1", width=390, height=844)
     assert r.status_code == 200, r.text
@@ -93,7 +94,7 @@ async def test_daily_limit_and_guest_feedback_follows_the_account(client):
     cl = await _guest(client)
     fid = (await _send(cl)).json()["id"]
     me = _q("SELECT owner_id FROM core.feedback WHERE id = %s", fid)[0][0]
-    _q("INSERT INTO core.feedback (owner_id, kind) SELECT %s, 'x1' FROM generate_series(1, 19)", me)
+    _q("INSERT INTO core.feedback (owner_id, kinds) SELECT %s, '{x1}' FROM generate_series(1, 19)", me)
     assert (await _send(cl)).status_code == 429
     to = uuid.uuid4()
     with psycopg.connect(ADMIN) as c:      # birlestirmenin sonunda dugume yazilan isaret (008)

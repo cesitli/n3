@@ -38,13 +38,15 @@ async def test_gordugu_ekrani_bildirir_ve_sonucu_gorur(sayfa):
     await sayfa.shot("geri-bildirim")
     await kutu.get_by_role("button", name="Gönder").click()
     await expect(kutu.get_by_text(re.compile("neden seç"))).to_be_visible()
-    neden = next(iter(feedback.book()["kinds"].values()))["label"]
-    await kutu.locator(".chips").get_by_text(neden, exact=True).click()
+    await kutu.get_by_role("button", name="Not ekle").click()
     await kutu.locator("textarea").fill("Deneme bildirimi")
+    nedenler = list(feedback.book()["kinds"].values())[:2]                     # birden cok neden secilir
+    for n in nedenler:
+        await kutu.locator(".chips").get_by_text(n["label"], exact=True).click()
     await kutu.get_by_role("button", name="Gönder").click()
     await expect(kutu.get_by_text(re.compile("ulaştı"))).to_be_visible()
-    fid, resim, iid = _q("SELECT id, shot IS NOT NULL, context ->> 'intent_id' FROM core.feedback WHERE note = 'Deneme bildirimi' ORDER BY created_at DESC LIMIT 1")
-    assert resim and iid
+    fid, resim, iid, secilen = _q("SELECT id, shot IS NOT NULL, context ->> 'intent_id', kinds FROM core.feedback WHERE note = 'Deneme bildirimi' ORDER BY created_at DESC LIMIT 1")
+    assert resim and iid and secilen == [n["key"] for n in nedenler]
     son = next(iter(feedback.book()["results"]))
     _q("UPDATE core.feedback SET result = %s, answer = 'Baktık, düzelttik.', decided_at = now() WHERE id = %s", son, fid)
     p = await sayfa.open("/")
