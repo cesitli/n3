@@ -40,6 +40,7 @@ from app.agent.split import (
 from app.agent.typebuild import build_type
 from app.agent.typebuild import find as find_type
 from app.agent.typebuild import use as use_type
+from app.agent.wants import MAX_PICKS, Pick
 from app.cards import core_cards
 from app.cards.schema import CardEnvelope, ModelCardDraft, Provenance, _check_text
 from app.cards.validate import (
@@ -180,6 +181,8 @@ class TurnOut(BaseModel):
     vazgec: bool = False
     # kind = answer: cevaptan once okunacak kaynaklar (answers.SOURCES); cekirdek okur, cevap okunandan yazilir
     oku: Annotated[list[dict], Field(max_length=answers.MAX_READS)] = []
+    # Satin alinacak ya da bakilacak bir urun var: girdideki "satistaki_turler"den uyanlar; urunu cekirdek bulur (shelf.py)
+    raflar: Annotated[list[Pick], Field(max_length=MAX_PICKS)] = []
     # Kullanici bir yerini gormek istiyor ("islerim", "hesabim"): girdideki "gidilecekler" anahtari
     git: Annotated[str, Field(max_length=40)] | None = None
     # kind = new_action: sozlukte olmayan islemin tanimi (ad, akis, sorular, risk); cekirdek denetler (061)
@@ -197,6 +200,9 @@ class TurnOut(BaseModel):
                 d = {**d, "suggestions": answers.chips(d["suggestions"])}
             if isinstance(d.get("oku"), list):
                 d = {**d, "oku": [x for x in d["oku"] if isinstance(x, dict)][:answers.MAX_READS]}
+            if d.get("raflar") is not None:     # bozuk bir raf butun turu dusurmez
+                d = {**d, "raflar": [x for x in d["raflar"] if isinstance(x, dict) and isinstance(x.get("tur"), str)][:MAX_PICKS]
+                     if isinstance(d["raflar"], list) else []}
             return {k: v for k, v in d.items() if v is not None or cls.model_fields.get(k) is None
                     or cls.model_fields[k].default is None}
         return d
@@ -285,7 +291,7 @@ async def _converse(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | Non
                 if out.card is not None and (not out.ready or need_card):
                     draft = parse_model_draft(out.card)
                     out.ready = out.ready and not need_card
-                elif not out.ready or need_card:
+                elif (not out.ready or need_card) and not (out.raflar and ctx.get("satistaki_turler") and _buys(out.kind)):
                     raise CardInvalid("card zorunlu: en az bir soru sor (ready=false)")
             turn = Turn(out=out, draft=draft)
             if stale is None and draft is not None and seen is not None \
@@ -1036,6 +1042,38 @@ async def _chitchat(conn: AsyncConnection, owner_id: UUID, text: str, reply: str
     return ChatResult(intent_id=None, card=None, reply=reply, suggestions=(suggestions or [])[:4])
 
 
+def _buys(kind: str | None) -> bool:
+    """Almak: karsi taraftan bir sey isteyen, yerinde yapilmayan ve gun ayirtmayan islem (islem sozlugunden)."""
+    a = actions.get(kind)
+    return bool(a and a.side == "demand" and a.flow == "quote" and not a.local and not actions.hold(kind))
+
+
+async def _goods(conn: AsyncConnection, owner_id: UUID, turn: Turn | None, text: str, held: dict | None,
+                 after: str | None) -> tuple[dict, str, list[str]] | None:
+    """(liste, soz, oneriler): niyet almaksa satistaki urunler. held: cumlesinin tamami anlasilmadan bulunan liste; model
+    yanit veremediyse gosterilir, verdiyse yalniz niyet ona uyuyorsa. Satan, tamir ettiren, kaybeden kisiye urun cikmaz."""
+    from app.agent import find, shelf
+
+    if turn is None:
+        return (held, find.reply(held), []) if held else None
+    o = turn.out
+    if o.vazgec or o.devam or o.duzenle or o.also or o.git:
+        return None
+    a = actions.get(o.kind)
+    if held and held["side"] == "supply" and a and a.side == "demand" and a.flow == "quote" and (not a.local or local_kind(text) == o.kind):
+        return held, find.reply(held), []
+    looks = o.kind == ANSWER and all(x.get("kaynak") == "arama" for x in o.oku)       # yalniz seyin adi ya da hediye fikri
+    if not o.raflar or not (_buys(o.kind) or looks):
+        return None
+    b = await shelf.show(conn, owner_id, o.raflar, text, after)
+    if b is None:
+        return None
+    names = [p.tur for p in o.raflar] if len(o.raflar) > 1 else []
+    if looks and not o.oku and b["items"]:                        # fikir sordu: cevabi durur, urunler altinda
+        return b, _own_words(turn, text, []).reply, names[:4]
+    return b, shelf.reply(b), names[:4]
+
+
 async def _shown(conn: AsyncConnection, owner_id: UUID, text: str, reply: str | None, scr: dict | None,
                  dest: dict, intent_id: UUID | None = None) -> ChatResult:
     """Gezinme: istenen yerin bloklari sohbete konur. Sohbetin parcasidir; model sonraki turda ne gosterildigini gorur.
@@ -1171,7 +1209,7 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
     from app.agent import (
         booking,  # dongusel ice aktarmayi onler (booking -> flow -> intents)
     )
-    empty = False
+    empty, held = False, None
     at, open_talk = await _talk_at(conn, owner_id, intent_id)
     page_key = None if force_new or start or sensitive else navigate.page_of(text)
     if page_key is not None:
@@ -1187,9 +1225,11 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
         from app.agent import find
         from app.screens.compose import chat_screen
 
-        hit, empty = await find.look(conn, owner_id, text)
+        hit, empty, sure = await find.look(conn, owner_id, text)
         if hit is None and after:
             hit = await find.narrow(conn, owner_id, redact(after), text, drop)
+        if hit is not None and not sure:
+            held, hit = hit, None      # cumlede anlasilmayan bir sozcuk var: niyeti once model okur (_wants_goods)
         if hit is not None and (scr := chat_screen([hit])) is not None:
             return await _shown(conn, owner_id, text, find.reply(hit), scr, {"key": "find", "label": "Liste"}, at)
 
@@ -1261,6 +1301,10 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
     if found:
         mctx["on_sinyaller"] = signals.for_model(found)
     mctx["roller"] = await model_safe_role_labels(conn, owner_id)
+    from app.agent import shelf
+
+    if not (force_new or start or sensitive) and (goods := await shelf.for_model(conn)):
+        mctx["satistaki_turler"] = goods
     from app.assistant import actions as assistant
 
     # Isletmesi olan kullanicida model, acik modullerin eylemlerini de gorur (sohbetle yonetim)
@@ -1290,6 +1334,20 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
         if at is not None:
             await _log_reply(conn, owner_id, at, o.reply)
         return ChatResult(intent_id=None, card=None, reply=o.reply, screen=chat_screen(o.blocks))
+
+    if not (force_new or start or sensitive) and (at is None or open_talk) and (
+            found_goods := await _goods(conn, owner_id, turn, text, held, redact(after) if after else None)) is not None:
+        # Niyeti almak: once hemen alabilecegi urunler gorunur; is, kisi "Bu aramayla iş başlat" derse acilir
+        from app.screens.compose import chat_screen
+
+        block, said, more = found_goods
+        r = await _shown(conn, owner_id, text, said, chat_screen([block]), {"key": "find", "label": "Liste"}, at)
+        r.suggestions = more
+        return r
+    if turn is not None and turn.out.raflar and not turn.out.oku and turn.draft is None and (_buys(turn.out.kind) or turn.out.kind == ANSWER):
+        # Model urun gosterilecek sandi, satista uyani yok: is acilacaksa ilk sorusu, fikirse olmayan urunu anlatmayan cevabi istenir
+        mctx.pop("satistaki_turler", None)
+        turn = await _converse(conn, owner_id, None, mctx, need_card=True, seen={"first_message": text, "said": spoken}) or turn
 
     if turn is None and not offer and is_greeting(text):
         # Model yanit veremedi (gunluk hak, saglayici hatasi): selam kisinin kendi kayitlarindan kurulur. Baskasina

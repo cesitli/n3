@@ -116,3 +116,21 @@ def test_listeden_baslayan_is_tek_cumledir():
     m = _bul("mavi, dizel bmw, 500.000 TL altı, 2010 model ve üstü", ARABALAR)[3]
     soz = find._sentence(m, find._chips(m))
     assert not is_multi(soz) and all(x in soz.lower() for x in ("mavi", "dizel", "bmw", "500000", "2010"))
+
+
+def test_kaynastirma_ve_iyelik_baska_sozcuk_yapmaz():
+    from app.agent.find import _in
+    from app.agent.wants import parse, same
+
+    assert same("kolye", "kolyesi") and same("saat", "saate") and not same("kol", "kolye")
+    assert _in(["takisi"], "taki") and not _in(["takimi"], "taki")                    # "pijama takımı" takı degildir
+    assert [w.alts for w in parse("kolye arıyorum").words] == [("kolye",)]            # alan adi da olsa aranan sey odur
+    assert [w.alts for w in parse("annem için kolye almak istiyorum").words] == [("kolye",)]
+    assert ("ve",) not in [w.alts for w in parse("Takı ve bijuteri").words]
+
+
+def test_soru_sozcugu_liste_istegi_sayilmaz():
+    from app.agent.find import _asks
+
+    assert _asks("saat kaç") and _asks("kolye nasıl temizlenir") and _asks("Mağaza ne zaman açılıyor")
+    assert not any(_asks(t) for t in ("saat arıyorum", "kılıf var mı", "termos ne kadar", "kimono"))

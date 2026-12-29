@@ -210,6 +210,24 @@ async def market_lookup(ctx: ToolContext, a: MarketIn) -> Read:
     return Read(data, say=" ".join(say) or "Şu an buna uyan bir kayıt bulamadım.", blocks=blocks)
 
 
+class ShopIn(_In):
+    goster: bool = False
+
+
+@register("shop_info", Level.L0, ShopIn, "satistaki urunler: turleri, saticisi, odemesi, kargosu, iadesi")
+async def shop_info(ctx: ToolContext, a: ShopIn) -> Read:
+    from app.agent import shelf
+    from app.agent.wants import MAX_PICKS, Pick
+
+    data, labels = await shelf.facts(ctx.conn)
+    if not labels:
+        return Read(data, say="Şu an satışta ürün yok.")
+    b = await shelf.show(ctx.conn, ctx.owner_id, [Pick(tur=x) for x in labels[:MAX_PICKS]], "") if a.goster else None
+    if b:       # aramanin kendisi yok: vitrinden is baslatilmaz
+        b = {**b, "q": "satıştaki ürünler", "start": "Bir ürün almak istiyorum"}
+    return Read(data, say="Satışta olanlar: " + ", ".join(labels[:12]) + ".", blocks=[b] if b else [])
+
+
 class RecordsIn(_In):
     pass
 
@@ -312,6 +330,8 @@ SOURCES: dict[str, Source] = {
     "arama": Source("market_lookup", lambda: '{"kaynak": "arama", "ne": "<aranan sey ya da meslek>", "il": "<il | null>", "ilce": "<ilce | null>"}: '
                     "yayindaki ilanlar, isletme sayfalari ve rehberdeki isletmeler (\"... var mi\", \"kac tane ...\", \"... goster\", "
                     "bir seyin fiyati soruldugunda yayindaki gercek fiyatlar)"),
+    "satis": Source("shop_info", lambda: '{"kaynak": "satis", "goster": <true: neler satildigini soruyor; false: yalniz odeme, kargo ya da iade soruyor>}: burada satin alinabilen urunler: hangi turler, kim satiyor, nasil odenir, kargo '
+                    "kac gunde, iade (\"ne satıyorsunuz\", \"ürünleriniz\", \"katalog\", \"sizden alabilir miyim\", \"nasıl öderim\", \"kapıda ödeme var mı\")"),
     "kayitlarim": Source("my_records", lambda: '{"kaynak": "kayitlarim"}: kullanicinin kendisi hakkinda bilinenler: rolleri, sayfalari, '
                          "isleri ve sirada ne oldugu, gelen teklifleri, randevulari, siparisleri, kredisi. Kendisini, durumunu ya da "
                          "sirada ne yapacagini sordugunda da budur. Sattigi urunler burada YOKTUR"),
@@ -379,7 +399,10 @@ async def respond(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
         if (r := await _read(ctx, w)) is not None:
             got.append(r)
     goods = any(k == "urunlerim" for k, _ in got)       # urununu sorana butun isleri listelenmez
-    blocks = [b for _, r in got for b in r.blocks if not (goods and b["id"] == "my_jobs")]
+    seen: dict[str, dict] = {}                          # iki kaynak ayni bolumu getirebilir (iki arama): ilki gosterilir
+    for b in (b for _, r in got for b in r.blocks if not (goods and b["id"] == "my_jobs")):
+        seen.setdefault(b["id"], b)
+    blocks = list(seen.values())
     known = json.dumps([{"kaynak": k, **r.data} for k, r in got], ensure_ascii=False, default=str)
     user = json.dumps({"soru": text, "onceki_sohbet": prior or [], **({"gecmis": past} if past else {}), **({"acik_is": about} if about else {}),
                        **({"altinda_acilan": shown} if shown else {}),
