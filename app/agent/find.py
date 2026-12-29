@@ -19,6 +19,7 @@ from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from datetime import datetime
+from typing import NamedTuple
 from uuid import UUID
 
 from psycopg import AsyncConnection, errors
@@ -165,8 +166,13 @@ def _in(toks: list[str], alt: str) -> str | None:
     if len(alt) <= 2:                                             # "iç", "için" ya da "içinde" degildir
         return alt if alt in toks else None
     if len(p) == 1:
-        return alt if alt in toks else next((t for t in toks if same(alt, t)), None)
+        return alt if alt in toks else next((t for t in toks if same(alt, t) and not _another(alt, t)), None)
     return alt if any(toks[i:i + len(p)] == p for i in range(len(toks))) else None
+
+
+def _another(alt: str, t: str) -> bool:
+    """"takımı", takının "-m" iyeligi degildir: takım baska bir addir. Kayitta kimse "takım benim" demez."""
+    return len(t) > len(alt) and alt[-1] in "aeiou" and t[len(alt)] == "m"
 
 
 def _about(label: str, name: str) -> bool:
@@ -315,6 +321,9 @@ class Matcher:
                 f.why.append(f"“{_shown(self, w)}” yazmıyor")
             else:
                 f.out = True
+            return
+        if w.named:
+            f.out = f.out or not any(_in(r.head, a) for a in w.alts)
             return
         if w is self.topic and self._other(r):
             f.out = True
@@ -560,6 +569,10 @@ async def _pool(conn: AsyncConnection, want: Want) -> list[dict]:
             ups = {k for x in w.types for k in catalog.path(x)[1:]} - w.types
             wider.append((len(groups) - 1, "(" + " | ".join(_type_mark(k) for k in sorted(ups)) + ")"))
             continue
+        if w.named:                                               # adinda gecmeli: biri eksik adaylarda da bu sozcuk aranir
+            wider.append((len(groups), "()"))
+            groups.append("(" + " | ".join("(" + " & ".join("(" + " | ".join(_lexemes(x) or [x]) + ")" for x in a.split()) + ")" for a in w.alts) + ")")
+            continue
         g = [x for a in w.alts for x in _lexemes(a)]
         g += [_type_mark(k) for k in catalog.current().types if any(_in(_type_words(k), a) for a in w.alts if not a.isdigit())]
         if g:
@@ -646,14 +659,35 @@ async def search(conn: AsyncConnection, owner_id: UUID, text: str, drop: set[str
     return (await look(conn, owner_id, text, drop, strict=strict))[0]
 
 
-async def look(conn: AsyncConnection, owner_id: UUID, text: str, drop: set[str] | None = None, *, strict: bool = True) -> tuple[dict | None, bool]:
-    """(liste, bos mu). bos: cumle bir arama ama yayinda buna uyan ya da yakin hicbir kayit yok (kisiye soylenir)."""
+class Looked(NamedTuple):
+    """empty: cumle bir arama ama yayinda buna uyan ya da yakin hicbir kayit yok (kisiye soylenir).
+    sure: cumlenin butun sozcukleri anlasildi. Degilse ("kayıp kolyemi arıyorum") liste ancak niyet de almaksa gosterilir."""
+    hit: dict | None
+    empty: bool = False
+    sure: bool = True
+
+
+def _own_thing(m: Matcher) -> bool:
+    """Aranan seyi "-m" iyeligiyle anlatiyor ("kolyemi arıyorum"): kendi esyasi olabilir. "takımı" degil: takım bir addir."""
+    said = set(tokens(m.said.text))
+    names = {t for r in m.recs for t in r.head} | {t for k in catalog.current().types for t in _type_words(k)}
+    return any(re.fullmatch(r"\w{2,}m[iu]", t) and t[:-1] not in names and any(t.startswith(a[:-1]) for w in m.want.words if m._names(w) for a in w.alts)
+               for t in said)
+
+
+def _asks(text: str) -> bool:
+    """"saat kaç", "kolye nasıl": adi gecen seyi aramiyor, bir sey soruyor olabilir."""
+    toks = tokens(text)
+    return any(toks[i:i + len(p)] == list(p) for p in book()["asks"] for i in range(len(toks)))
+
+
+async def look(conn: AsyncConnection, owner_id: UUID, text: str, drop: set[str] | None = None, *, strict: bool = True) -> Looked:
     drop = drop or set()
     said = parse(text, _place(text))
     want = said.without(drop)
     listed, goods = not strict or _asks_list(text, want), strict and _asks_goods(text, want)
     if not listed and not goods:
-        return None, False
+        return Looked(None)
     rows = await _pool(conn, want)
     m = await asyncio.to_thread(lambda: Matcher(said, [r for row in rows for r in records(row, owner_id)], drop))      # yuzlerce aday: istekleri bekletmesin
     local = any(actions.is_local(g[0]) for g in [actions.guess(text)] if g)
@@ -661,7 +695,7 @@ async def look(conn: AsyncConnection, owner_id: UUID, text: str, drop: set[str] 
     known = bool(m.recs and m.subject())
     goods = goods and known and not (listed and _clear(m))                  # olcutu olan cumle zaten liste ister
     if not known or strict and not _clear(m, goods):
-        return None, empty and (not m.recs or bool(m.unknown))
+        return Looked(None, empty and (not m.recs or bool(m.unknown)))
     fits, order = await asyncio.to_thread(lambda: _sorted(m.fits(), m.want))
     seen: Counter[str] = Counter()
     good, near = [], []
@@ -674,19 +708,19 @@ async def look(conn: AsyncConnection, owner_id: UUID, text: str, drop: set[str] 
         good = [f for f in good if f.rec.id in shop]
         near = [f for f in near if f.rec.id in shop and any(w.types for w in m.want.words)] if not good else []
         if not good and not near:
-            return None, False                                    # satista bir sey yok: is acilir
+            return Looked(None)                                   # satista bir sey yok: is acilir
     if not good and not near:
-        return None, empty
+        return Looked(None, empty)
     if strict and not good and local:
-        return None, False                                        # yerinde yapilan iste yakin kayit yerine isin kendisi
+        return Looked(None)                                       # yerinde yapilan iste yakin kayit yerine isin kendisi
     chips = _chips(m)
     found, close = [_item(f) for f in good[:MAX_ITEMS]], [_item(f) for f in near[:MAX_NEAR]]
     await _buyable(conn, m, {str(r["id"]): r for r in rows}, [*found, *close])
     whole = not drop and want.parts == 1 and not re.search(r"[,.;:\n]", text)
-    return ({"type": "results", "id": "find", "q": text[:600], "drop": sorted(drop), "chips": chips,
+    return Looked({"type": "results", "id": "find", "q": text[:600], "drop": sorted(drop), "chips": chips,
             "items": found, "near": close, "total": len(good), **({"more": True} if len(rows) >= pool_size(want) else {}), "order": order,
             "side": want.side, "start": text[:300] if whole else _sentence(m, chips),
-            **({"missed": [w.alts[0][:40] for w in m.unknown][:3]} if m.unknown else {})}, False)
+            **({"missed": [w.alts[0][:40] for w in m.unknown][:3]} if m.unknown else {})}, sure=not m.unknown and not _own_thing(m) and not (strict and _asks(text)))
 
 
 async def _buyable(conn: AsyncConnection, m: Matcher, rows: dict[str, dict], items: list[dict]) -> None:

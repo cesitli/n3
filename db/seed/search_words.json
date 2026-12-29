@@ -1,5 +1,5 @@
 {
- "_note": "Cumleyle arama (app/agent/find.py): sinir, dislama ve siralama bildiren sozcukler. Tur, marka, renk gibi degerler burada DURMAZ; onlar tur katalogundan ve yayindaki kayitlardan gelir. Sozcukler kucuk harfle yazilir; cekim eki kendiliginden taninir. scales: sayinin carpani. units: turlerin alanlarindaki birimlerin (katalog) baska yazilislari. cues: kisinin liste istedigini gosteren sozcukler. sale: satilik kaydin adi (arayan da satan da yazar).",
+ "_note": "Cumleyle arama (app/agent/find.py): sinir, dislama ve siralama bildiren sozcukler. Tur, marka, renk gibi degerler burada DURMAZ; onlar tur katalogundan ve yayindaki kayitlardan gelir. Sozcukler kucuk harfle yazilir; cekim eki kendiliginden taninir. scales: sayinin carpani. units: turlerin alanlarindaki birimlerin (katalog) baska yazilislari. cues: kisinin liste istedigini gosteren sozcukler. sale: satilik kaydin adi (arayan da satan da yazar). whom: kimin icin alindigi; aranan seyin ozelligi degildir. asks: soru sozcugu; cumle bir seyi soruyor olabilir, niyeti model okur.",
  "max": ["kadar", "altı", "altında", "altındaki", "altındakiler", "aşağı", "aşağısı", "geçmesin", "geçmeyen", "düşük", "az"],
  "max_before": ["en fazla", "en çok", "maksimum", "max", "maks", "azami"],
  "min": ["üstü", "üstünde", "üstündeki", "üzeri", "üzerinde", "yukarı", "yukarısı", "sonrası", "itibaren", "fazla", "yüksek"],
@@ -19,6 +19,8 @@
  "no": ["hayır", "yok", "hariç"],
  "sale": ["satılık"],
  "seek": ["arayan", "arayanlar", "isteyen", "isteyenler", "alıcı", "alıcılar", "talep", "talepler"],
+ "whom": ["annem", "babam", "eşim", "karım", "kocam", "sevgilim", "nişanlım", "kızım", "oğlum", "çocuğum", "bebeğim", "kardeşim", "ablam", "abim", "yeğenim", "torunum", "kuzenim", "arkadaşım", "teyzem", "halam", "amcam", "dayım", "anneannem", "babaannem", "dedem", "kendim"],
+ "asks": ["kaç", "kaçta", "nasıl", "neden", "niye", "niçin", "nerede", "nereden", "ne zaman", "kim"],
  "cues": ["sadece", "yalnız", "yalnızca", "göster", "listele", "sırala", "getir", "var mı", "filtrele", "ilanları", "hangileri"],
  "sorts": {"cheap": ["en ucuz", "ucuzdan pahalıya", "en uygun fiyatlı", "en uygun"], "dear": ["en pahalı", "pahalıdan ucuza"], "new": ["en yeni ilan", "yeni eklenen", "son eklenen"]},
  "low": ["en düşük", "en az", "en küçük"],

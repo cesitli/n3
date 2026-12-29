@@ -52,6 +52,8 @@ async def _load_catalog() -> None:
 
 async def _catalog_loop() -> None:
     """Onaylanan yeni turler yeniden baslatmadan en gec REFRESH_SECONDS icinde devreye girer."""
+    from app.agent import shelf
+    await shelf.warm()      # satistaki turler: acilisi bekletmez, ilk sohbet de beklemez
     while True:
         await asyncio.sleep(catalog.REFRESH_SECONDS)
         await _load_catalog()

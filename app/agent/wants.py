@@ -10,12 +10,15 @@ import re
 from dataclasses import dataclass, replace
 from functools import lru_cache
 
+from pydantic import BaseModel, ConfigDict, field_validator
+
 from app import catalog
 from app.catalog import _INFLECT, MONEY_UNITS
 from app.lexicon import seed_json
 from app.places.tr import fold
 
 MAX_TEXT = 600
+MAX_PICKS, MAX_NAMES = 6, 6
 _MAP = str.maketrans({"²": "2", "₺": " tl ", "–": "-", "—": "-", "’": " ", "'": " ", "`": " ", "\n": ";"})
 _TR = str.maketrans("çğıöşüâîûÇĞİÖŞÜÂÎÛI", "cgiosuaiucgiosuaiui")
 _TOK = re.compile(r"\d+\+\d+|[a-z0-9]+(?:[.,]\d+)*|[;\-]")
@@ -61,6 +64,8 @@ def same(a: str, b: str) -> bool:
     elif len(s) > 3 and s[-1] in _SOFT and t.startswith(s[:-1] + _SOFT[s[-1]]):
         rest = t[len(s):]
     else:
+        return False
+    if rest[:1] in ("y", "s") and s[-1] not in "aeiou":      # kaynastirma harfi unluden sonra gelir: "kolye", "kol" degildir
         return False
     return bool(_INFLECT.fullmatch(rest)) or len(s) > 2 and any(rest.startswith(d) and _INFLECT.fullmatch(rest[len(d):]) for d in _DERIVED)
 
@@ -160,6 +165,21 @@ class Word:
     label: str | None = None     # yanindaki alan adi: "mavi renkli" -> "renk"
     part: int = 0
     types: frozenset[str] = frozenset()      # turun adi butun olarak soylendi ("iç giyim"): o turler
+    named: bool = False          # kaydin adinda gecmeli: aciklamasinda ya da turunun adinda gecmesi yetmez (shelf.py)
+
+
+class Pick(BaseModel):
+    """Modelin sectigi raf: tur adi, urun adinda gecebilecek es anlamli adlar, urunde aranan ozellikler."""
+    model_config = ConfigDict(extra="ignore")
+    tur: str
+    ad: list[str] = []
+    ozellik: list[str] = []
+
+    @field_validator("ad", "ozellik", mode="before")
+    @classmethod
+    def _few(cls, v: object) -> list[str]:
+        v = [v] if isinstance(v, str) else v if isinstance(v, list) else []
+        return [x[:40] for x in v if isinstance(x, str) and x.strip()][:MAX_NAMES]
 
 
 @dataclass(frozen=True)
@@ -269,6 +289,7 @@ def parse(text: str | None, place: dict | None = None) -> Want:
     bounds: list[Bound] = []
     sort, side, cue, sale, directed, part, i = None, "supply", False, False, False, 0, 0
     either = False
+    alone: Word | None = None                                     # "kolye arıyorum": alan adi da olsa cumledeki tek ad odur
 
     def add(tok: str, key: str) -> None:
         nonlocal either
@@ -297,7 +318,8 @@ def parse(text: str | None, place: dict | None = None) -> Want:
             continue
         if n := _at(toks, i, types):
             for k in range(i, i + n):
-                add(toks[k], f"w{k}")
+                if not _at(toks, k, b["filler"], exact=True):      # "Takı ve bijuteri": "ve" aranmaz
+                    add(toks[k], f"w{k}")
             i += n
             continue
         if n := next((n for k, ps in b["sorts"].items() if (n := _at(toks, i, ps, exact=True)) and (found := k)), 0):
@@ -347,7 +369,7 @@ def parse(text: str | None, place: dict | None = None) -> Want:
         if n := _at(toks, i, b["sale"], exact=True):
             sale, i = True, i + n
             continue
-        n = _at(toks, i, b["filler"], exact=True) or _at(toks, i, b["money"])
+        n = _at(toks, i, b["filler"], exact=True) or _at(toks, i, b["money"]) or _at(toks, i, b["whom"])
         if n:
             i += n
             continue
@@ -362,9 +384,12 @@ def parse(text: str | None, place: dict | None = None) -> Want:
             # "mavi renkli": alan adi bir onceki sozcugun hangi ozellik oldugunu soyler, kendisi aranmaz
             if words and words[-1].part == part and words[-1].label is None and words[-1].key == f"w{i - 1}" and not labels[lab][0]:
                 words[-1] = replace(words[-1], label=lab)
+            elif not labels[lab][0]:
+                alone = alone or Word(f"w{i}", (t,), part=part)
         else:
             add(t, f"w{i}")
         i += 1
+    words = words or ([alone] if alone else [])
     return Want(text=text or "", words=tuple(words), bounds=tuple(_last(bounds)), place=place, sort=sort, side=side, cue=cue, sale=sale,
                 directed=directed, parts=part + 1)
 

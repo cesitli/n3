@@ -509,6 +509,95 @@ async def test_buyer_sees_goods_on_sale_first(client, ted, monkeypatch):  # noqa
     assert await yaz("telefon kılıfı almak istiyorum") is None              # stokla satisa konmamis ilan bugunku yoldan
 
 
+async def test_buying_words_the_rules_do_not_know_reach_the_goods(client, ted, monkeypatch):  # noqa: F811
+    """Kuralin tanimadigi sozle alisveris ("annem için şık bir şey"): niyeti ve rafi model soyler, urunu cekirdek bulur. Satilmayan
+    ada, tutar sinirina, uydurma tura ve almak disindaki niyete urun cikmaz; o zaman cumle eskisi gibi is olur ya da cevaplanir."""
+    from app import catalog, ratelimit
+    from app.agent import shelf
+    from app.db.pool import anon_tx
+    from app.llm import client as llm
+    from app.llm.base import LLMResult
+    from app.llm.fake import FakeProvider
+    monkeypatch.setattr(catalog, "_current", catalog.current())
+    async with anon_tx() as conn:
+        await catalog.refresh(conn)
+    ad = lambda bas: next((k, t.label) for k, t in catalog.current().types.items() if t.label.startswith(bas))  # noqa: E731
+    (taki, takilar), (aksesuar, aksesuarlar) = ad("Takı"), ad("Telefon aks")
+    ted.rows["K0"] |= {"name": "Gümüş Kalp Kolye", "cat": "Takı"}
+    ted.rows["K1"] |= {"name": "İnci Küpe", "cat": "Takı"}
+    ted.rows["K2"] |= {"name": "Silikon Kılıf Siyah", "cat": "Kılıf"}
+    ted.rows["K3"] |= {"name": "Bitmiş Kılıf", "cat": "Kılıf", "stock": 0}
+    cl = client
+    _, iid = await _ac(cl, ted)
+    v = await _bekle(cl, iid)
+    await _seller(cl)
+    _q("UPDATE core.sellers SET live = coalesce(draft, live), draft = NULL, status = 'active' WHERE owner_id = (SELECT owner_id FROM core.intents WHERE id = %s) RETURNING 1", iid)
+    await _yayinla(cl, iid, v, categories={c["name"]: {"Takı": taki, "Kılıf": aksesuar}.get(c["name"], c["type"]) for c in v["categories"]})
+    shelf.forget()
+    RAF = {
+        "annem mutlu olsun istiyorum": ("buy", [{"tur": takilar, "ad": []}], None),
+        "telefonuma kap lazım": ("buy", [{"tur": aksesuarlar, "ad": ["kap", "kılıf"]}], None),
+        "matara lazım": ("buy", [{"tur": aksesuarlar, "ad": ["matara"]}], None),
+        "uçan halı lazım": ("buy", [{"tur": "Uçan halı", "ad": []}, "bozuk", {"ad": []}], None),
+        "bana 5 liraya kadar takı lazım": ("buy", [{"tur": takilar, "ad": []}], None),
+        "kayıp kolyemi arıyorum": ("answer", [], "Üzüldüm, en son nerede gördün?"),
+        "kolyemi tamir ettireceğim": ("get_service", [{"tur": takilar, "ad": ["kolye"]}], None),
+        "sevgilime ne alsam": ("answer", [{"tur": takilar, "ad": []}, {"tur": aksesuarlar, "ad": []}], "Takı her zaman sevindirir."),
+    }
+
+    class Model(FakeProvider):
+        gelen: dict = {}
+
+        async def complete_json(self, system, user, *, purpose, **kw):
+            c = json.loads(user.split("\n\nOnceki")[0]) if purpose == "converse" else {}
+            if (raf := RAF.get(c.get("ilk_cumle"))) is None or c.get("niyet"):
+                return await super().complete_json(system, user, purpose=purpose, **kw)
+            self.gelen[c["ilk_cumle"]] = c
+            if "satistaki_turler" not in c or raf[0] == "get_service":            # raf bos cikti: ilk soru yeniden istendi
+                d = json.loads((await super().complete_json(system, user, purpose=purpose, **kw)).text)
+                return LLMResult(text=json.dumps({**d, "raflar": raf[1] if raf[0] == "get_service" else []}), provider=self.name, model="d")
+            return LLMResult(text=json.dumps({"kind": raf[0], "reply": raf[2] or "Bakalım.", "raflar": raf[1], "card": None}), provider=self.name, model="d")
+    llm.set_provider(m := Model())
+
+    async def yaz(t, **kw):
+        ratelimit.reset()
+        await _new_guest(cl)
+        r = (await cl.post("/v1/chat", json={"message": t, **kw})).json()
+        b = next((b for b in (r["screen"] or {}).get("blocks", []) if b["type"] == "results"), None)
+        assert not (b and r["intent_id"]), t
+        return r, b and {x["title"].split()[-1] for x in b["items"]}
+    try:
+        r, var = await yaz("annem mutlu olsun istiyorum")
+        assert var == {"Kolye", "Küpe"} and m.gelen["annem mutlu olsun istiyorum"]["satistaki_turler"].count(takilar) == 1
+        assert (await yaz("telefonuma kap lazım"))[1] == {"Siyah"}                 # stogu biten gosterilmez
+        for t in ("uçan halı lazım", "bana 5 liraya kadar takı lazım"):
+            r, var = await yaz(t)
+            assert var is None and r["intent_id"], t
+        r, var = await yaz("matara lazım")                                       # adi satista yok: ayni turdekiler, nedeniyle
+        b = next(b for b in r["screen"]["blocks"] if b["type"] == "results")
+        assert not var and b["near"] and all("matara" in x["why"][0] for x in b["near"]) and "tam uyan ürün yok" in r["reply"]
+        r, var = await yaz("kayıp kolyemi arıyorum")                              # kural kolyeyi tanir, kayibi tanimaz
+        assert var is None and r["intent_id"] is None and "nerede" in r["reply"]
+        assert (await yaz("kolyemi tamir ettireceğim"))[1] is None
+        r, var = await yaz("sevgilime ne alsam")
+        assert var >= {"Kolye", "Küpe", "Siyah"} and r["reply"].startswith("Takı") and r["suggestions"] == [takilar, aksesuarlar]
+        r, var = await yaz("annem mutlu olsun istiyorum", start=True)             # kisi isi kendisi baslatti
+        assert var is None and r["intent_id"]
+        async with anon_tx() as conn:
+            bilgi, turler = await shelf.facts(conn)
+        assert {takilar, aksesuarlar} <= set(turler) and "gün" in bilgi["kargoya_verilme"] and "kart" in bilgi["odeme"].lower() and "14" in bilgi["iade"]
+        from app.agent import answers
+        from app.db.pool import owner_tx
+        ben = _q("SELECT owner_id FROM core.intents WHERE id = %s", iid)[0][0]
+        async with owner_tx(ben) as conn:                                         # iki kaynak ayni listeyi getirir: ekran bozulmaz
+            a = await answers.respond(conn, ben, None, "ne satıyorsunuz",
+                                      [{"kaynak": "satis", "goster": True}, {"kaynak": "arama", "ne": "kolye"}])
+        assert [b["id"] for b in a.blocks].count("find") == 1
+    finally:
+        llm.set_provider(None)
+        shelf.forget()
+
+
 async def test_goods_are_seen_even_when_payment_is_closed(client, ted, monkeypatch):  # noqa: F811
     """"İç giyim arıyorum" yazan, kartla odeme kapaliyken de satistaki urunleri gorur; iki sozcuklu tur adi butun olarak aranir:
     "iç" sozcugu dusup pantolon, aciklamada "için" gecince termos gelmez. Satici kendi urununu de gorur."""

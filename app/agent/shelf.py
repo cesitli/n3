@@ -1,0 +1,239 @@
+"""Satistaki urunler (Sozlesmeler 1.10): niyeti almak olan kisiye once hemen alabilecegi urunler gosterilir.
+
+Niyeti ve hangi turlerin uydugunu model soyler ("iç çamaşırı" -> "İç giyim ve pijama", "sevgilime hediye" -> birkac tur);
+yalniz `types` listesinden secebilir. Urunu cekirdek bulur: tur, urun adinda gecen sozcuk, kisinin yazdigi tutar siniri ve
+stok. Tur ya da urun adi burada yazmaz: satisa yeni bir tur girince liste kendiliginden degisir.
+Uyan urun yoksa None doner ve cumle eskisi gibi is olur.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from dataclasses import dataclass, field, replace
+from itertools import chain, zip_longest
+from uuid import UUID
+
+import psycopg
+from psycopg import AsyncConnection
+
+from app import catalog
+from app.agent import find, sellers
+from app.agent.wants import MAX_PICKS, Pick, Want, Word, parse, tokens
+
+log = logging.getLogger("n3.shelf")
+
+MAX_TRAITS = 3
+MAX_TYPES = 150         # modele giden en cok tur (cok urunluden aza)
+REFRESH_S = 600
+_SEEN = 200             # tur basina bakilan en yeni kayit: sayi degil, "var mi" ve sira icin
+
+
+@dataclass(frozen=True)
+class Stock:
+    """Satista en az bir stoklu urunu olan turler (cok urunluden aza) ve her birinden bir kayit."""
+    types: tuple[str, ...] = ()
+    sample: tuple[UUID, ...] = ()
+    at: float = field(default=0.0, compare=False)
+
+
+_stock: Stock | None = None
+_fresh: asyncio.Task | None = None
+
+
+def forget() -> None:
+    global _stock
+    _stock = None
+
+
+async def _read(conn: AsyncConnection) -> Stock:
+    """Her turun en yeni kayitlarina bakilir; kayitlarin tamami okunmaz (adaylari bulan islev: 106, 123)."""
+    keys = list(catalog.current().types)
+    cur = await conn.execute(
+        """SELECT k.key, x.n, x.id FROM unnest(%(keys)s::text[], %(marks)s::text[]) k(key, mark),
+             LATERAL (SELECT count(*) AS n, (array_agg(n.id))[1] AS id
+                        FROM core.listing_find(k.mark::tsquery, 'supply', NULL, NULL, NULL, NULL, 'new', %(seen)s) f(id) JOIN core.nodes n ON n.id = f.id
+                       WHERE jsonb_typeof(n.attributes #> '{order,items}') = 'array' AND n.attributes #>> '{order,items,0,stock}' IS DISTINCT FROM '0'
+                         AND n.attributes #> '{order,items,0}' IS NOT NULL) x
+            WHERE x.n > 0 ORDER BY x.n DESC, k.key""",
+        {"keys": keys, "marks": [find._type_mark(k) for k in keys], "seen": _SEEN})
+    rows = await cur.fetchall()
+    return Stock(tuple(r["key"] for r in rows), tuple(r["id"] for r in rows), time.monotonic())
+
+
+async def warm() -> None:
+    """Sunucu acilirken bir kez: ilk sohbet listeyi beklemez."""
+    if _stock is None:
+        await _renew()
+
+
+async def _renew() -> None:
+    from app.db.pool import anon_tx
+
+    global _stock
+    try:
+        async with anon_tx() as conn:
+            _stock = await _read(conn)
+    except Exception as e:      # noqa: BLE001 -- eski liste gecerli kalir, sonraki istek yeniden dener
+        log.warning("satistaki turler yenilenemedi: %s", type(e).__name__)
+
+
+async def stock(conn: AsyncConnection) -> Stock:
+    """Satistaki turler. Suresi dolan liste kullanilmaya devam eder, yenisi arkada okunur: kimse bunu beklemez."""
+    global _stock, _fresh
+    if _stock is None:
+        try:
+            async with conn.transaction():
+                _stock = await _read(conn)
+        except psycopg.Error as e:                                # 123 kurulmamis: raf yok, sohbet bugunku yoldan
+            log.warning("satistaki turler okunamadi: %s", type(e).__name__)
+            _stock = Stock(at=time.monotonic())
+    elif time.monotonic() - _stock.at > REFRESH_S and (_fresh is None or _fresh.done()):
+        _fresh = asyncio.create_task(_renew())
+    return _stock
+
+
+async def for_model(conn: AsyncConnection) -> list[str]:
+    return [t.label for k in (await stock(conn)).types[:MAX_TYPES] if (t := catalog.get(k))]
+
+
+def _want(key: str, p: Pick, text: str, money: tuple) -> Want:
+    """Turun kendisi + urun adinda gecen adlardan biri + ozellikler + kisinin yazdigi tutar siniri."""
+    label = " ".join(tokens(catalog.get(key).label))
+    words = [Word("t0", (label,), types=frozenset({key}))]
+    names = tuple(dict.fromkeys(" ".join(t) for x in p.ad if (t := tokens(x))))
+    words += [Word("n0", names, named=True)] if names else []
+    bounds = list(money)
+    for i, x in enumerate(p.ozellik[:MAX_TRAITS]):
+        said = parse(x)
+        words += [replace(w, key=f"o{i}{w.key}") for w in said.words if not w.types]
+        bounds += [replace(b, key=f"o{i}{b.key}") for b in said.bounds if b.unit != "money"]
+    return Want(text=text, words=tuple(words), bounds=tuple(bounds), sort=parse(text).sort)
+
+
+@dataclass
+class _Row:
+    m: find.Matcher
+    rows: dict[str, dict]
+    good: list[find.Fit]
+    near: list[find.Fit]
+    order: str
+    more: bool
+    missed: list[str]
+    named: bool = True      # istenen ad satista var
+
+
+async def _rows(conn: AsyncConnection, key: str, want: Want) -> list[dict]:
+    return [r for r in await find._pool(conn, want) if find._in_stock(r) and key in catalog.path((r["attributes"] or {}).get("type"))]
+
+
+async def _one(conn: AsyncConnection, owner_id: UUID, key: str, p: Pick, text: str, money: tuple, most: int = find.POOL) -> _Row | None:
+    """most: tek tek karsilastirilan en cok kayit; birkac rafli istekte pay edilir (veritabani tutara ve siraya gore secer)."""
+    want = _want(key, p, text, money)
+    rows = await _rows(conn, key, want)
+    if not rows and (bare := tuple(w for w in want.words if w.types or w.named)) != want.words:
+        rows = await _rows(conn, key, replace(want, words=bare))      # ozelligi yazan yok: olmayan ozellik asagida ayrilir
+    many, rows = len(rows) >= min(most, find.pool_size(want)), rows[:most]
+    m = await asyncio.to_thread(lambda: find.Matcher(want, [x for r in rows for x in find.records(r, owner_id)]))
+    m.topic = None                                                # aranan sey turun kendisi; ozellikteki "iphone" telefon aratmaz
+    names = next((w.alts for w in want.words if w.named), ())
+    if names and not any(find._in(r.head, a) for r in m.recs for a in names):
+        r = await _one(conn, owner_id, key, p.model_copy(update={"ad": []}), text, money, most)
+        if r is None or any(_calls(key, a) for a in names):       # turun kendi adi: "takı"
+            return r
+        # Bu ad satista yok: turun urunleri "budur" diye degil, yakin diye ve nedeniyle gosterilir
+        return replace(r, good=[], near=[replace(f, why=[f"Adında “{p.ad[0].strip()}” yazmıyor", *f.why]) for f in (*r.good, *r.near)], named=False)
+    if not m.recs:
+        return None
+    # Kayitlarin alaninda ya da adinda olmayan ozellik ("sıcak içecek") kimseyi elemez; listenin altinda soylenir (missed)
+    loose = {w.key for w in m.want.words if not w.types and not w.named and not m.labels[w.key] and w.key not in m.heads}
+    loose |= {w.key for w in m.unknown}
+    missed = [x.strip() for i, x in enumerate(p.ozellik) if any(k.startswith(f"o{i}") for k in loose)]
+    m.want = m.want.without(loose)
+    fits, order = await asyncio.to_thread(lambda: find._sorted(m.fits(), m.want))
+    return _Row(m, {str(r["id"]): r for r in rows}, [f for f in fits if not f.why], [f for f in fits if f.why], order, many, missed)
+
+
+def _calls(key: str, alt: str) -> bool:
+    """Bu ad turun kendisini mi soyluyor: turun adi, urun adi ya da sozcugu ("iç çamaşırı" -> "İç giyim ve pijama")."""
+    t = catalog.get(key)
+    return any(find._in(tokens(x), alt) or find.fold(x) == alt for x in (t.label, t.search_label, *t.item_words, *t.words) if x)
+
+
+def _mixed(lists: list[list]) -> list:
+    """Her turden sirayla birer tane."""
+    return [x for x in chain.from_iterable(zip_longest(*lists)) if x is not None]
+
+
+async def show(conn: AsyncConnection, owner_id: UUID, picks: list[Pick], text: str, after: str | None = None) -> dict | None:
+    """Sohbete konacak liste blogu (screens.blocks.Results) ya da None. after: ekrandaki liste; tutar siniri ondan surer."""
+    open_ = {find.fold(t.label): k for k in (await stock(conn)).types if (t := catalog.get(k))}
+    money = tuple(b for b in parse(f"{after}; {text}" if after else text).bounds if b.unit == "money")
+    got: dict[str, _Row] = {}
+    async with conn.transaction():
+        for p in picks[:MAX_PICKS]:
+            key = open_.get(find.fold(p.tur))
+            if key and key not in got and (r := await _one(conn, owner_id, key, p, text, money, find.POOL // len(picks[:MAX_PICKS]))) is not None:
+                got[key] = r
+        if any(r.good for r in got.values()):
+            got = {k: r for k, r in got.items() if r.named}
+        rows = list(got.values())
+        if not (any(r.good for r in rows) or any(r.near for r in rows)):
+            return None
+        way = find._way(rows[0].m.want)[0]
+        items = []
+        for side, most in (("good", find.MAX_ITEMS), ("near", find.MAX_NEAR)):
+            lists = [getattr(r, side) for r in rows if getattr(r, side)]
+            fits = _mixed(lists) if way == "new" else find._sorted(list(chain.from_iterable(lists)), rows[0].m.want)[0]
+            fits = list({f.rec.id: f for f in fits}.values())
+            fits.sort(key=lambda f: f.rec.own)
+            shown = [find._item(f) for f in fits[:most]]
+            for r in rows:
+                await find._buyable(conn, r.m, r.rows, [x for x in shown if x["listing_id"] in r.rows])
+            items.append((shown, len(fits)))
+    (good, total), (near, _) = items
+    kinds = [k for k, r in got.items() if r.good]
+    return {"type": "results", "id": "find", "q": text[:600], "drop": [], "chips": [], "items": good, "near": near, "total": total,
+            **({"more": True} if any(r.more for r in rows) else {}), "side": "supply", "start": text[:300],
+            "order": "türlere göre karışık" if len(kinds) > 1 and way == "new" else rows[0].order,
+            **({"missed": [x[:40] for x in dict.fromkeys(chain.from_iterable(r.missed for r in rows))][:3]} if all(r.missed for r in rows) else {})}
+
+
+def reply(b: dict) -> str:
+    n = b["total"]
+    if n:
+        many = "en az " if b.get("more") else ""
+        return f"Satışta buna uyan {many}{n} ürün var; {b['order']} sıraladım." if n > 1 else "Satışta buna uyan 1 ürün var."
+    return "Satışta buna tam uyan ürün yok. En yakınlarını, neyi tutmadığını yazarak sıraladım."
+
+
+async def facts(conn: AsyncConnection) -> tuple[dict, list[str]]:
+    """"Ne satıyorsunuz, nasıl öderim, kargo kaç günde": kayitlardan okunan satis bilgisi ve satistaki turlerin adlari."""
+    s = await stock(conn)
+    labels = [t.label for k in s.types if (t := catalog.get(k))]
+    if not labels:
+        return {"satista_urun": "şu an yok"}, []
+    cur = await conn.execute("SELECT id, attributes -> 'order' AS o FROM core.nodes WHERE id = ANY(%s)", (list(s.sample),))
+    who: dict[str, None] = {}
+    why, days, fees, bound = None, set(), set(), False
+    for r in await cur.fetchall():
+        o, seller = r["o"] or {}, await sellers.public(conn, r["id"])
+        if seller and seller.get("title"):
+            who[seller["title"]] = None
+        shut = await sellers.closed(conn, seller)
+        why = why or (shut and "Kartla ödeme şu an kapalı; ürünler görünür, satın alma açılınca başlar.")
+        if (t := o.get("terms") or {}).get("ship_days") is not None:
+            days.add(t["ship_days"])
+        fees |= {d.get("fee_try") or 0 for d in o.get("delivery") or []}
+        bound = bound or bool(t.get("exempt"))
+    span = lambda xs, u: f"{min(xs)} {u}" if len(xs) == 1 else f"{min(xs)} - {max(xs)} {u}"   # noqa: E731
+    return {"satista_urun": "var, bu siteden kartla satın alınır" if why is None else "var", "turler": labels[:MAX_TYPES],
+            **({"satici": list(who)} if who else {}),
+            "odeme": why or "Kartla bu sitede ödenir: ürünün kartında adet, adres ve toplam tutar görünür, sonra ödenir. Ödeme satıcıyla elden konuşulmaz.",
+            **({"kargoya_verilme": f"ödemeden sonra en geç {span(days, 'gün')}"} if days else {}),
+            **({"kargo_ucreti": "ücretsiz" if fees == {0} else span(fees, "TL")} if fees else {}),
+            "iade": f"Teslimden sonra {sellers.RETURN_DAYS} gün içinde gerekçe göstermeden iade edilir, iade kargosunu satıcı öder."
+                    + (" Cayma hakkı olmayan ürünün kartında bu yazar." if bound else "")}, labels
+
+
+__all__ = ["facts", "for_model", "forget", "reply", "show", "stock"]
