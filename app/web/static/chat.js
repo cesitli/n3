@@ -992,6 +992,14 @@
     route();
   }
 
+  // Sayfa çizilirken hata çıkarsa ekran boş kalmaz: ne olduğu, yeniden deneme ve bildirme yolu görünür
+  window.addEventListener("unhandledrejection", () => {
+    if ($("panel").hidden || $("panel").children.length) return;
+    $("panel").replaceChildren(el("div", { class: "card p-err" }, [say("Bu sayfa açılamadı.", "err"), el("div", { class: "actions" }, [
+      el("button", { type: "button", class: "btn primary", text: "Tekrar dene", onclick: () => location.reload() }),
+      el("button", { type: "button", class: "btn", text: "Bildir", onclick: () => feedbackDialog() })])]));
+  });
+
   let opened = false;   // sayfa açıldı mı: ilk iş listesi isteği sayfanın başındaki ön istekle (app/web FIRST_JOBS) aynıdır
   function route() {
     let cu;
@@ -1041,10 +1049,10 @@
     else if ((cu = /^\/musteriler\/([0-9a-fA-F-]{36})$/.exec(location.pathname))) { show("panel"); openCustomer(cu[1]); }
     else if (location.pathname === "/panelim") { show("panel"); loadPanel(); }
     else openHome(jobs);
-    if (location.pathname === "/") feedbackResults();
+    if (location.pathname === "/") { feedbackResults(); jobs.then((r) => { if (((r && r.jobs) || []).length) homeNews(); }, () => null); }
     if (!Flow.embed && new URLSearchParams(location.search).get("bildir") === "1") {   // başka sayfadan (alt bilgi, sohbet) gelen
       history.replaceState(null, "", location.pathname);
-      feedbackDialog();
+      feedbackDialog(feedbackCarried());
     }
   }
 
@@ -1348,8 +1356,11 @@
     },
   });
 
+  /* Her sayfada ve pencerede bulunan "Bildir" bağlantısı; ne yaptığı aşağıda, feedbackDialog'da */
+  const fbLink = (text) => el("a", { class: "fb-a small", href: "/?bildir=1", text: text || "Yanlış ya da eksik bir şey mi var? Bildir" });
+
   /* Pencere (doğrulama, giriş, şifre). body'ye adımlar konur; close(sonuç) pencereyi kapatıp sözü çözer. */
-  function dialog(title, intro, cancel) {
+  function dialog(title, intro, cancel, report = true) {      // report: altta "Bildir" (geri bildirimin kendi penceresinde yok)
     let resolve;
     const done = new Promise((r) => { resolve = r; });
     const msg = el("div", { class: "pv-msg", "aria-live": "polite" });
@@ -1357,7 +1368,7 @@
     const close = (v) => { wrap.remove(); resolve(v); };
     const box = el("div", { class: "pv-box card", role: "dialog", "aria-modal": "true", "aria-label": title }, [
       el("h3", { text: title }), intro ? el("p", { class: "muted small", text: intro }) : null,
-      body, msg, el("div", { class: "actions" }, [el("button", { type: "button", class: "btn", text: cancel || "Vazgeç", onclick: () => close(false) })]),
+      body, msg, el("div", { class: "actions" }, [el("button", { type: "button", class: "btn", text: cancel || "Vazgeç", onclick: () => close(false) }), report ? fbLink("Bildir") : null].filter(Boolean)),
     ].filter(Boolean));
     const wrap = el("div", { class: "pv-wrap", onclick: (e) => { if (e.target === wrap) close(false); } }, [box]);
     document.body.append(wrap);
@@ -1367,19 +1378,31 @@
   /* Geri bildirim (128): düğmeye basıldığı an ekranın resmi alınır (bildir.js); kişi bir ya da birkaç neden seçip gönderir.
      Giriş noktaları aynı bağlantıdır (/?bildir=1): sayfa değişmez, bu pencere açılır. İşlem penceresinin içindeyken üstteki
      sayfa sorar; resme pencere de girer. Bildirimin sonucu ana ekranda gösterilir (feedbackResults). */
-  const KEY_FEEDBACK = "n3_bildirim";
+  const KEY_FEEDBACK = "n3_bildirim", KEY_CARRIED = "n3_bildirim_resim";
   let feedbackOpen = false;
-  async function feedbackDialog() {
+  /* Kendi betiği olan sayfadan (teklif sohbeti, site metinleri) gelen resim: bildir.js bırakır, bir kez okunur */
+  function feedbackCarried() {
+    const s = read(KEY_CARRIED);
+    if (!s) return null;
+    store(KEY_CARRIED, "");
+    try {
+      const x = JSON.parse(s);
+      if (Date.now() - x.t > 120000) return null;
+      const b = x.pic ? new Blob([Uint8Array.from(atob(x.pic.split(",")[1]), (c) => c.charCodeAt(0))], { type: "image/jpeg" }) : null;
+      return { pic: b, at: { page: x.page, width: x.width, height: x.height } };
+    } catch (_) { return null; }
+  }
+  async function feedbackDialog(from = null) {
     if (Flow.embed && window.parent.N3Feedback) return window.parent.N3Feedback();
     if (feedbackOpen) return;
     feedbackOpen = true;
     try {
       railOpen(false);
-      const at = { page: location.pathname, width: innerWidth, height: innerHeight };
+      const at = from ? from.at : { page: location.pathname, width: innerWidth, height: innerHeight };
       const job = Flow.openId() || current;
-      let pic = await window.N3Shot(), url = null;
+      let pic = from ? from.pic : await window.N3Shot(), url = null;
       if (read(KEY_NOTICE) !== NOTICE_VERSION && !await noticeDialog({ go: "Devam" })) return;
-      const d = dialog("Geri bildirim", (pic ? "Ekranının resmini aldık, birlikte gidecek. " : "") + "Ne olduğunu seç, birden çok olabilir. Yalnız ekibimiz görür.");
+      const d = dialog("Geri bildirim", (pic ? "Ekranının resmini aldık, birlikte gidecek. " : "") + "Ne olduğunu seç, birden çok olabilir. Yalnız ekibimiz görür.", null, false);
       let v;
       try { v = await api("GET", "/v1/feedback"); } catch (e) { d.err(e.message); await d.done; return; }
       const note = el("textarea", { maxlength: 500, rows: 2, placeholder: "Ne bekliyordun? (isteğe bağlı)", "aria-label": "Açıklama", hidden: true });
@@ -1429,7 +1452,7 @@
       await d.done;
     } finally { feedbackOpen = false; }
   }
-  window.N3Feedback = feedbackDialog;
+  window.N3Feedback = () => feedbackDialog();
   document.addEventListener("click", (e) => {
     const a = e.target.closest && e.target.closest('a[href="/?bildir=1"]');
     if (!a || e.ctrlKey || e.metaKey || e.shiftKey) return;
@@ -1455,6 +1478,31 @@
     }
   }
 
+  /* Süren işe sonradan gelen karşılık (129): aranan o gün yoktu, şimdi var. Bir kez, ana ekranın başında; bakınca ya da
+     "Tamam" deyince görülmüş sayılır. Güven yöneticisi karar bekleyen geri bildirimleri de burada görür. */
+  async function homeNews() {
+    if (Flow.embed) return;
+    let v;
+    try { v = await api("GET", "/v1/news"); } catch (_) { return; }
+    document.querySelectorAll(".hn").forEach((x) => x.remove());
+    const put = (kids) => { const card = el("div", { class: "card group hn" }, kids.filter(Boolean)); $("home-say").before(card); return card; };
+    if (v.feedback) put([el("b", { text: `Karar bekleyen ${v.feedback} geri bildirim var` }),
+      el("div", { class: "actions" }, [el("a", { class: "btn", href: "/yonetim#geri-bildirimler", text: "Bak" })])]);
+    for (const g of v.news) {
+      const done = () => { card.remove(); api("POST", `/v1/jobs/${encodeURIComponent(g.intent_id)}/news/seen`, {}).catch(() => null); };
+      const look = (id) => {
+        openReview(g.intent_id, id, { title: g.title, order: "yeniden eskiye", recs: g.items.map((x) => ({ id: x.listing_id, name: x.title, sub: x.price || "", photo: x.photo, listing: true })) });
+        done();
+      };
+      const card = put([el("b", { text: g.total > 1 ? `İşine uyan ${g.total} yeni kayıt geldi` : "İşine uyan yeni bir kayıt geldi" }), el("span", { class: "muted small", text: g.title }),
+        ...g.items.map((x) => el("button", { type: "button", class: "rv-item", onclick: () => look(x.listing_id) }, [
+          x.photo ? el("img", { class: "rv-pic", src: picUrl(x.photo), alt: "", loading: "lazy" }) : el("span", { class: "rv-pic none", "aria-hidden": "true", text: [...x.title][0] || "·" }),
+          el("span", { class: "lr-text" }, [el("b", { text: x.title }), x.price ? el("span", { class: "muted small", text: x.price }) : null].filter(Boolean))])),
+        el("div", { class: "actions" }, [g.total > g.items.length ? el("button", { type: "button", class: "btn", text: "İşi aç", onclick: () => { done(); go("/is/" + g.intent_id); } }) : null,
+          el("button", { type: "button", class: "btn", text: "Tamam", onclick: done })].filter(Boolean))]);
+    }
+  }
+
   const pwInput = (ph, auto) => el("input", { type: "password", maxlength: 128, placeholder: ph, "aria-label": ph,
     autocomplete: auto || "new-password" });
 
@@ -1466,7 +1514,7 @@
   function noticeDialog(o = {}) {
     if (noticeOpen) return noticeOpen.done;
     const back = document.activeElement;
-    const d = noticeOpen = dialog(o.title || "Göndermeden önce", null, o.cancel);
+    const d = noticeOpen = dialog(o.title || "Göndermeden önce", null, o.cancel, false);
     const go = el("button", { type: "button", id: "notice-go", class: "btn primary", text: o.go || "Gönder", onclick: async () => {
       go.disabled = true;
       try { await startGuest(); store(KEY_NOTICE, NOTICE_VERSION); nameCache = null; d.close(true); }
@@ -3615,7 +3663,7 @@
 
   /* ---------- Platform yönetimi: yalnız yetkili alanlar gelir (sunucu denetler, her karar denetim izine) ---------- */
   async function openAdmin() {
-    let v;
+    let v, feeds = null;
     try { v = await api("GET", "/v1/admin"); }
     catch (e) {
       const box = el("div", { class: "card" }, [say(e.message, "err")]);
@@ -3705,7 +3753,7 @@
            el("button", { type: "button", class: "btn", text: "Reddet", onclick: run(row, `/v1/admin/claims/${c.id}`, body("reject")) })]));
       return row;
     }) : [el("p", { class: "muted small", text: "Bekleyen başvuru yok." })]));
-    if (v.feedback) parts.push(section(`Geri bildirimler (${v.feedback.total})`, v.feedback.items.length ? v.feedback.items.map((f) => {
+    if (v.feedback) parts.push(feeds = section(`Geri bildirimler (${v.feedback.total})`, v.feedback.items.length ? v.feedback.items.map((f) => {
       const c = f.context || {}, src = `/v1/admin/feedback/${f.id}/shot.jpg`;
       const end = chips(v.feedback.results, false, null, null);
       const why = el("input", { type: "text", maxlength: 300, placeholder: "Kişiye yazılacak cevap (isteğe bağlı)", "aria-label": "Cevap" });
@@ -3819,6 +3867,7 @@
       el("span", { class: "v", text: [l.label, l.target_label, (l.roles || []).join(", "), l.reason,
         l.mine ? "sen" : l.from_server ? "sunucudan" : l.actor_name].filter(Boolean).join(" · ") })])))] : [el("p", { class: "muted small", text: "Kayıt yok." })]));
     $("panel").replaceChildren(...parts);
+    if (feeds && location.hash === "#geri-bildirimler") feeds.scrollIntoView();      // ana ekrandaki "Bak"
   }
 
   // İşlem kaydını düzenleme (081): alanlar sunucudan gelir; yalnız değişen alan gönderilir
@@ -5109,6 +5158,7 @@
     const wrap = el("div", { class: "rv-wrap", onclick: (e) => { if (e.target === wrap) close(); } }, [box]);
     const keys = (e) => {
       if (!wrap.isConnected) return document.removeEventListener("keydown", keys);
+      if (document.querySelector(".pv-wrap")) return;      // üstünde geri bildirim penceresi açık
       if (e.key === "Escape") { e.stopPropagation(); return close(); }
       if (e.key === "Tab") {        // odak pencerede kalır
         const f = [...box.querySelectorAll("a[href], button, input, textarea, select")].filter((x) => !x.disabled && x.offsetParent);
@@ -5144,7 +5194,7 @@
       let nodes;
       try { nodes = r.listing ? await listingView(r, jobId) : await placeView(r, jobId, here, paintFoot); }
       catch (e) { nodes = [el("h3", { text: r.name }), say(e.message || "Bu kayıt şu an getirilemedi.", "err")]; }
-      if (my === seq) view.replaceChildren(...nodes.filter(Boolean));
+      if (my === seq) view.replaceChildren(...nodes.filter(Boolean), el("p", {}, [fbLink()]));
     }
 
     let m = null, g = null;
