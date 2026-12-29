@@ -2,12 +2,14 @@
 
 Niyeti ve hangi turlerin uydugunu model soyler ("iç çamaşırı" -> "İç giyim ve pijama", "sevgilime hediye" -> birkac tur);
 yalniz `types` listesinden secebilir. Urunu cekirdek bulur: tur, urun adinda gecen sozcuk, kisinin yazdigi tutar siniri ve
-stok. Tur ya da urun adi burada yazmaz: satisa yeni bir tur girince liste kendiliginden degisir.
+stok. Istenen ad hicbir urunde gecmiyorsa rafin baska urunleri onun yerine kendiliginden konmaz: hangisinin istenen sey
+oldugunu model soyler (_same). Tur ya da urun adi burada yazmaz: satisa yeni bir tur girince liste kendiliginden degisir.
 Uyan urun yoksa None doner ve cumle eskisi gibi is olur.
 """
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
 from dataclasses import dataclass, field, replace
@@ -18,14 +20,17 @@ import psycopg
 from psycopg import AsyncConnection
 
 from app import catalog
-from app.agent import find, sellers
+from app.agent import find, prompts, sellers
 from app.agent.wants import MAX_PICKS, Pick, Want, Word, parse, tokens
+from app.llm.client import call_json
+from app.llm.redact import redact
 
 log = logging.getLogger("n3.shelf")
 
 MAX_TRAITS = 3
 MAX_TYPES = 150         # modele giden en cok tur (cok urunluden aza)
 REFRESH_S = 600
+ASK = 40                # istenen ad hicbir urunde gecmiyorsa modele okutulan urun adi
 _SEEN = 200             # tur basina bakilan en yeni kayit: sayi degil, "var mi" ve sira icin
 
 
@@ -132,6 +137,7 @@ class _Row:
     more: bool
     missed: list[str]
     named: bool = True      # istenen ad satista var
+    asked: tuple[str, ...] = ()      # yoksa istenen ad ve es anlamlilari
 
 
 async def _rows(conn: AsyncConnection, key: str, want: Want) -> list[dict]:
@@ -150,13 +156,12 @@ async def _one(conn: AsyncConnection, owner_id: UUID, key: str, p: Pick, text: s
     names = next((w.alts for w in want.words if w.named), ())
     if names and not any(find._in(r.head, a) for r in m.recs for a in names):
         whole = any(find._calls_type(key, a) for a in names)      # turun kendi adi: "takı"
-        if not whole and any(_inside(key, a) for a in names):     # tişört satista yok: Giyim'deki baska urun onun yerine konmaz
-            return None
         r = await _one(conn, owner_id, key, p.model_copy(update={"ad": []}), text, money, most)
         if r is None or whole:
             return r
-        # Bu ad satista yok: turun urunleri "budur" diye degil, yakin diye ve nedeniyle gosterilir
-        return replace(r, good=[], near=[replace(f, why=[f"Adında “{p.ad[0].strip()}” yazmıyor", *f.why]) for f in (*r.good, *r.near)], named=False)
+        # Bu ad satista yok: turun urunleri "budur" diye degil, modelin sectikleri (_same) yakin diye ve nedeniyle gosterilir
+        return replace(r, good=[], near=[replace(f, why=[f"Adında “{p.ad[0].strip()}” yazmıyor", *f.why]) for f in (*r.good, *r.near)], named=False,
+                       asked=tuple(p.ad))
     if not m.recs:
         return None
     # Kayitlarin alaninda ya da adinda olmayan ozellik ("sıcak içecek") kimseyi elemez; listenin altinda soylenir (missed)
@@ -168,9 +173,28 @@ async def _one(conn: AsyncConnection, owner_id: UUID, key: str, p: Pick, text: s
     return _Row(m, {str(r["id"]): r for r in rows}, [f for f in fits if not f.why], [f for f in fits if f.why], order, many, missed)
 
 
-def _inside(key: str, alt: str) -> bool:
-    """Bu ad, turun icinde sayilan baska baska seylerden biri mi ("tişört" -> "Giyim")."""
-    return any(" ".join(tokens(x)) == alt for k in catalog.path(key) if (t := catalog.get(k)) for x in (*t.item_words, *t.words))
+async def _same(conn: AsyncConnection, owner_id: UUID, text: str, names: list[str], asked: tuple[str, ...] = ()) -> set[int]:
+    """Istenen ad kayitlarin hicbirinde gecmiyor: hangisi yine de istenen sey ("iç çamaşırı" -> "dantelli sütyen takımı")?
+    Karari model verir, yalniz listedekilerden (sira no) secebilir. Cevap yoksa hicbiri gosterilmez: tişört arayana ic giyim cikmaz."""
+    data, _ = await call_json(
+        conn, owner_id=owner_id, intent_id=None, purpose="shelf", prompt_version=prompts.SHELF_VERSION, system=prompts.SHELF_SYSTEM,
+        user=json.dumps({"cumle": redact(text)[:300], "aranan": list(dict.fromkeys(asked))[:12],
+                         "urunler": [{"no": i + 1, "ad": redact(x)[:120]} for i, x in enumerate(names[:ASK])]}, ensure_ascii=False), think=False)      # kisi bekler
+    got = (data or {}).get("ayni")
+    return {n - 1 for n in got if type(n) is int and 0 < n <= len(names[:ASK])} if isinstance(got, list) else set()
+
+
+async def only_same(conn: AsyncConnection, owner_id: UUID, text: str, b: dict) -> dict | None:
+    """Kuralla bulunan liste (find.look) cumlenin bir sozcugunu hicbir kayitta bulamadiysa: "bıçak seti" yazana "seti" gecen
+    yapboz konmaz. Yalniz modelin sectikleri kalir; hicbiri degilse None."""
+    if not b.get("missed"):
+        return b
+    rows = [*b["items"], *b["near"]]
+    same = await _same(conn, owner_id, text, [" · ".join(x for x in (r["title"], r.get("sub"), r.get("page")) if x) for r in rows])
+    if len(same) == min(len(rows), ASK):
+        return b
+    good, near = ([r for i, r in enumerate(rows) if i in same and (i < len(b["items"])) == side] for side in (True, False))
+    return {**{k: v for k, v in b.items() if k != "more"}, "items": good, "near": near, "total": len(good)} if good or near else None
 
 
 def _mixed(lists: list[list]) -> list:
@@ -190,6 +214,13 @@ async def show(conn: AsyncConnection, owner_id: UUID, picks: list[Pick], text: s
                 got[key] = r
         if any(r.good for r in got.values()):
             got = {k: r for k, r in got.items() if r.named}
+    if other := [r for r in got.values() if not r.named]:         # baglanti model beklerken havuza doner: islemin disinda sorulur
+        found = _mixed([r.near for r in other])
+        same = {found[i].rec.id for i in await _same(conn, owner_id, text, [f.rec.name for f in found], tuple(x for r in other for x in r.asked))}
+        for r in other:
+            r.near = [f for f in r.near if f.rec.id in same]
+        got = {k: r for k, r in got.items() if r.good or r.near}
+    async with conn.transaction():
         rows = list(got.values())
         if not (any(r.good for r in rows) or any(r.near for r in rows)):
             return None
@@ -249,4 +280,4 @@ async def facts(conn: AsyncConnection) -> tuple[dict, list[str]]:
                     + (" Cayma hakkı olmayan ürünün kartında bu yazar." if bound else "")}, labels
 
 
-__all__ = ["facts", "for_model", "forget", "reply", "show", "stock"]
+__all__ = ["facts", "for_model", "forget", "only_same", "reply", "show", "stock"]
