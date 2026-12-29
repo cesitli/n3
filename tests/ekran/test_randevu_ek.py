@@ -51,6 +51,11 @@ async def test_isletme_eklenenleri_kurar(sayfa):
     await k.get_by_role("button", name="Saç kesimi").click()
     await ac("Grup ve özel saatli")
     k = kutu("Grup ve özel saatli")
+    await k.get_by_label(re.compile("Fön: aynı saatte")).fill("5")
+    # hizmetler adimina donup fiyat yazar, geri gelir: sonra yazdigi kisi sayisi kaybolmaz
+    await f.get_by_role("button", name="2. adım").click()
+    await f.get_by_label("Fön fiyatı").fill("250")
+    await f.get_by_role("button", name="4. adım").click()
     await k.get_by_label(re.compile("Fön: aynı saatte")).fill("6")
     await k.get_by_label("Yalnız bazı gün ve saatlerde").last.check()
     await k.get_by_label("Başlangıç").last.select_option("14:00")

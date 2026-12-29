@@ -540,12 +540,13 @@
       const x = o.svc(n), own = el("input", { type: "checkbox" }), w = x.when || {};
       own.checked = !!x.when;
       const from = half("Başlangıç", w.from || o.open()), to = half("Bitiş", w.to || o.close());
-      const keep = () => { x.when = own.checked ? { days: d.get().sort(), from: from.value, to: to.value } : null; box.hidden = !own.checked; };
+      // kalemin o anki kaydına yazılır: hizmetler adımında fiyatı değişince kayıt yenilenir, eskisine yazılan kaybolurdu
+      const keep = () => { o.svc(n).when = own.checked ? { days: d.get().sort(), from: from.value, to: to.value } : null; box.hidden = !own.checked; };
       const d = dayPick(w.days, () => keep());
       const box = el("div", { class: "cal-f" }, [d.node, el("div", { class: "row" }, [from, el("span", { class: "unit", text: "–" }), to])]);
       for (const i of [own, from, to]) i.addEventListener("change", keep);
       box.hidden = !own.checked;
-      return el("div", { class: "bk-q" }, [el("label", { class: "bk-price" }, [input({ type: "number", min: 1, max: 50, step: 1, inputmode: "numeric", placeholder: "1", "aria-label": `${n}: aynı saatte en çok kaç kişi` }, x.seats > 1 ? x.seats : null, (v) => { x.seats = intOf(v) || null; }),
+      return el("div", { class: "bk-q" }, [el("label", { class: "bk-price" }, [input({ type: "number", min: 1, max: 50, step: 1, inputmode: "numeric", placeholder: "1", "aria-label": `${n}: aynı saatte en çok kaç kişi` }, x.seats > 1 ? x.seats : null, (v) => { o.svc(n).seats = intOf(v) || null; }),
         el("span", { text: `kişi · ${n}` })]), el("label", { class: "check small" }, [own, document.createTextNode(" Yalnız bazı gün ve saatlerde")]), box]);
     }));
     const grpSec = more("Grup ve özel saatli hizmetler (isteğe bağlı)", "Aynı saatte birden çok kişi alıyorsan (ders, tur, atölye) kişi sayısını yaz. Müşteri kaç kişi geleceğini seçer, dolana kadar aynı saate yazılırlar.", [grp],
@@ -580,7 +581,9 @@
     paintDep();
     more("Kapora (isteğe bağlı)", "Para doğrudan senin hesabına gelir; site parayı tutmaz ve ödemeyi görmez. IBAN'ın sayfanda görünmez, yalnız randevusunu onayladığın müşteri görür. Gelince takvimde işaretlersin.", [kind.node, depBox], dep.kind).classList.add("pr");
 
-    exSec.addEventListener("toggle", exRows.paint); grpSec.addEventListener("toggle", paintGrp); paintGrp();
+    // bölüm açılınca hizmet adları tazelenir; kişi içine yazmaya başladıysa alan elinden alınmaz
+    const fresh = (sec, paint) => sec.addEventListener("toggle", () => { if (!sec.querySelector(".cal-f").contains(document.activeElement)) paint(); });
+    fresh(exSec, exRows.paint); fresh(grpSec, paintGrp); paintGrp();
     return { base, nodes, paint: () => { exRows.paint(); paintGrp(); },
       get: (noPrice) => ({ gap: gap.get(), repeat_max: rep.get(), waitlist: wait.checked,
         extras: ex.filter((x) => x.name).map((x) => ({ name: x.name, minutes: x.minutes || 0, only: x.only, ...(x.price_try != null && !noPrice ? { price_try: x.price_try } : {}) })),
