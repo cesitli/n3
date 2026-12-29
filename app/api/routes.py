@@ -51,6 +51,7 @@ from app import legal
 from app import packages as pkgs
 from app import results
 from app import scenes
+from app import setup_check
 from app import sponsor
 from app.orgs import agent as org_agent
 from app.orgs import agent_page as org_agent_page
@@ -3787,6 +3788,8 @@ async def admin_overview(me: Me) -> dict:
             out["settings_waiting"] = await admin_settings.waiting(conn)   # 069: onayimi bekleyen fiyat/politika/odeme ayari
             if "catalog" in out["roles"]:
                 out["templates_waiting"] = await admin_templates.waiting(conn)   # 080: yalniz yoneticinin acabilecegi sorular
+            if "owner" in out["roles"]:   # canliya cikip da kurulmadigi icin sessizce gizlenen ozellikler
+                out["setup"] = {"missing": await setup_check.missing(conn), "switches": setup_check.switches()}
             return out
     except FlowError as e:
         raise _flow_error(e) from e

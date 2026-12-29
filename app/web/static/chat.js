@@ -3733,6 +3733,22 @@
       el("div", { class: "card" }, [name, phone, note, el("div", { class: "actions" }, [add]), msg])]);
   }
 
+  /* Sunucuda çalıştırılmamış adımlar ve kapalı ayarlar: kodu yayında olup da kullanılamayan özelliklerin nedeni (yalnız hesap sahibi) */
+  function setupSection(x) {
+    if (!x) return "";
+    const miss = x.missing || [], off = x.switches || [];
+    if (!miss.length && !off.length) return section("Kurulum", [el("p", { class: "muted small", text: "Veritabanı adımlarının hepsi çalıştırılmış, ayarlar açık." })]);
+    const all = miss.map((m) => m.command).concat(miss.length ? ["sudo systemctl restart n3"] : []).join("\n");
+    return section("Kurulum: eksik adımlar", [
+      miss.length ? el("p", { class: "small", text: `Sunucuda ${miss.length} veritabanı adımı çalıştırılmamış ya da eski kalmış. Bunların özellikleri kimseye görünmez. Aşağıdaki komutları sunucuda, uygulamanın klasöründe sırayla çalıştır.` }) : null,
+      miss.length ? el("ul", { class: "setup" }, miss.map((m) => el("li", {}, [el("span", { text: m.title }), el("span", { class: "muted small", text: m.file })]))) : null,
+      miss.length ? el("div", { class: "card" }, [el("pre", { class: "cmds", tabindex: "0", "aria-label": "Komutlar", text: all }), el("button", { type: "button", class: "btn", text: "Komutları kopyala", onclick: async (ev) => {
+        const b = ev.target;
+        try { await navigator.clipboard.writeText(all); b.textContent = "Kopyalandı"; } catch (_) { getSelection().selectAllChildren(b.previousSibling); b.textContent = "Seçildi, kopyala"; }
+      } })]) : null,
+      off.length ? el("ul", { class: "setup" }, off.map((o) => el("li", {}, [el("span", { text: o.effect }), el("span", { class: "muted small", text: o.name })]))) : null].filter(Boolean));
+  }
+
   /* ---------- Platform yönetimi: yalnız yetkili alanlar gelir (sunucu denetler, her karar denetim izine) ---------- */
   async function openAdmin() {
     let v, feeds = null;
@@ -3748,6 +3764,7 @@
     const st = v.stats || {};
     const parts = [el("div", { class: "phead" }, [el("h1", { text: "Yönetim" }), el("span", { class: "tag shared", text: (v.role_labels || []).join(" · ") })]),
       adminTabs("/yonetim", v.roles, v.settings_waiting, v.templates_waiting),
+      setupSection(v.setup),
       section("Bugün", [el("ul", { class: "summary" }, [["Kişi", st.people], ["Yayındaki sayfa", st.pages_live], ["Kaldırılan sayfa", st.pages_removed],
         ["Son 24 saatte iş", st.intents_24h], ["Son 24 saatte randevu", st.bookings_24h], ["Açık şikayet", st.reports_open],
         ["Onay bekleyen toplu iş", st.requests_pending]].map(([k, n]) => el("li", {}, [el("span", { class: "k", text: k }), el("span", { class: "v", text: String(n ?? 0) })])))])];
@@ -3808,6 +3825,19 @@
         : [el("button", { type: "button", class: "chip esc", text: "Onayı geri al", onclick: run(row, `/v1/admin/sellers/${x.id}`, body("revoke")) })]));
       return row;
     }) : [el("p", { class: "muted small", text: "Bekleyen satıcı yok." })]));
+    // İki taraf "Gerçekleşti mi?" sorusuna farklı cevap verdi: karar iki tarafa gerekçesiyle bildirilir, sonuç kapanır
+    if ((v.disputes || []).length) parts.push(section("Çelişen sonuçlar", v.disputes.map((d) => {
+      const why = reason("Kararın gerekçesi (iki taraf da okur)");
+      const day = (t) => (t ? new Date(t).toLocaleDateString("tr-TR", { day: "numeric", month: "long" }) : "");
+      const row = el("div", { class: "card group hot" }, [
+        el("span", { class: "rhead" }, [el("b", { text: d.provider }), el("span", { class: "tag", text: d.noun + (d.opens_at ? " · " + day(d.opens_at) : "") })]),
+        el("span", { class: "small", text: "İşletme: " + (d.provider_answer_label || "cevap yok") }),
+        el("span", { class: "small", text: "Müşteri: " + (d.customer_answer_label || "cevap yok") }),
+        d.dispute_until ? el("span", { class: "muted small", text: `Karar verilmezse ${day(d.dispute_until)} günü kendiliğinden kapanır.` }) : null, why].filter(Boolean));
+      const send = (done) => run(row, `/v1/admin/results/${d.id}/decide`, () => ({ done, reason: why.value.trim() }));
+      row.append(el("div", { class: "actions" }, [el("button", { type: "button", class: "btn", text: "Gerçekleşti", onclick: send(true) }), el("button", { type: "button", class: "btn", text: "Gerçekleşmedi", onclick: send(false) })]));
+      return row;
+    })));
     if (v.claims) parts.push(section("İşletme başvuruları", v.claims.length ? v.claims.map((c) => {
       const live = c.status === "active";
       const why = reason(live ? "Geri alma gerekçesi" : "Gerekçe (örn: numara arandı, kod doğru)");

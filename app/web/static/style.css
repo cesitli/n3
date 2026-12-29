@@ -1334,6 +1334,9 @@ dd.eq-sonuc { color: var(--t-sonuc); font-weight: 600; }
 .rtools-more > summary::after { content: "▾"; opacity: .6; }
 .rtools-more[open] > summary::after { content: "▴"; }
 .rrole-more { border: 0; background: none; color: var(--muted); font: inherit; font-size: 13px; text-align: left; padding: 4px 10px 8px 30px; min-height: 32px; cursor: pointer; text-decoration: underline; }
+.setup { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.setup span { display: block; overflow-wrap: anywhere; }
+.cmds { margin: 0 0 10px; padding: 10px 12px; border-radius: 10px; background: var(--bg); font-size: 12.5px; line-height: 1.6; overflow-x: auto; }
 .board-role { display: flex; flex-direction: column; gap: 14px; }
 .rp-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .rp-head h2 { margin: 0; font-size: 18px; }

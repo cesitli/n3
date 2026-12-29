@@ -196,8 +196,9 @@ async def admin_section(conn: AsyncConnection, roles: list[str]) -> dict:
     try:
         if "trust" in roles:
             out["disputes"] = [{**d, "id": str(d["id"]), "ref_id": str(d["ref_id"]),
-                                "provider_answer_label": dict(ANSWERS["provider"]).get(d["provider_answer"]),
-                                "customer_answer_label": dict(ANSWERS["customer"]).get(d["customer_answer"]),
+                                "provider_answer_label": _said(d["source"], "provider", d["provider_answer"]),
+                                "customer_answer_label": _said(d["source"], "customer", d["customer_answer"]),
+                                "noun": SOURCE_NOUN.get(d["source"], d["source"]),
                                 "source_label": SOURCE_TR.get(d["cls"] or "", d["cls"]),
                                 "opens_at": d["opens_at"].isoformat() if d["opens_at"] else None,
                                 "dispute_until": d["dispute_until"].isoformat() if d["dispute_until"] else None}
@@ -213,6 +214,10 @@ async def admin_section(conn: AsyncConnection, roles: list[str]) -> dict:
         if e.status != 503:
             raise
     return out
+
+
+def _said(source: str, party: str, answer: str | None) -> str | None:
+    return dict((ANSWERS_ORDER if source == "order" else ANSWERS)[party]).get(answer or "")
 
 
 def _rate(a: int, b: int) -> float | None:
