@@ -25,7 +25,7 @@ _BASE = "https://huggingface.co/intfloat/multilingual-e5-large/resolve/3d7cfbdac
 FILES = {"model_qint8_avx512_vnni.onnx": "46f5d13dba7ade0160c67d346087d870162950882be17ff9319f873cf6fedff1",
          "tokenizer.json": "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626"}
 NEED, LISTING = "query: ", "passage: "      # modelin egitildigi onekler
-TOKENS = 160
+TOKENS = 512               # modelin okuyabildigi en uzun metin; aciklamanin tamami (127)
 
 
 def folder() -> Path:

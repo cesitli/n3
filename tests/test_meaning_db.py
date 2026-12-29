@@ -218,3 +218,48 @@ async def test_yeri_yazilmamis_kayit_yeri_olmayan_ise_de_bulunur(client, temiz, 
         _okuyucu(monkeypatch, "vasıta")
         await _tara()
         assert lid in {x["listing_id"] for x in await _oneriler(buyer, iid)}
+
+
+async def test_anlam_kaydin_butun_metninden_okunur(client, temiz, monkeypatch):
+    """Ozelligi, secenegi, sundugu ve aciklamasinin sonu da okunur; fiyat girmez (127)."""
+    lid = await _yayinla(await _guest(client), "Arabamı satmak istiyorum")
+    oku = lambda: temiz.execute("SELECT core.listing_meaning(name, attributes) AS m FROM core.nodes WHERE id = %s", (lid,)).fetchone()["m"]  # noqa: E731
+    temiz.execute("UPDATE core.nodes SET attributes = attributes || %s WHERE id = %s", (json.dumps({
+        "text": "Uzun bir tanıtım cümlesi. " * 30 + "Kapıya teslim edilir.", "fields": [{"label": "Renk", "value": "Mavi"}, {"label": "Tutar", "value": "1.250 TL"}],
+        "product": {"options": [{"id": "x", "label": "Seçenek", "values": ["XL"]}]}}), lid))
+    m = oku()
+    assert "Kapıya teslim" in m and "Mavi" in m and "XL" in m and "1.250" not in m
+    temiz.execute("UPDATE core.nodes SET attributes = attributes || %s WHERE id = %s", (json.dumps({"offerings": [{"name": "Avize montajı", "price_try": 777}]}), lid))
+    assert "Avize montajı" in oku() and "777" not in oku()
+
+    # Bilgi yalniz aciklamanin sonunda: karsiligi arayan yine bulur ve model o bilgiyi gorur
+    temiz.execute("UPDATE core.nodes SET name = 'Fırsat', attributes = (attributes - 'offerings') || %s WHERE id = %s",
+                  (json.dumps({"topic": "fırsat", "object": "fırsat", "text": "Uzun bir tanıtım cümlesi. " * 30 + "Temiz vasıta."}), lid))
+    from app.main import app
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://test") as buyer:
+        await _guest(buyer)
+        iid = (await buyer.post("/v1/chat", json={"message": "araba almak istiyorum"})).json()["intent_id"]
+        _okuyucu(monkeypatch, "vasıta")
+        await _tara()
+        assert lid in {x["listing_id"] for x in await _oneriler(buyer, iid) if x["match"]}
+
+
+async def test_yeniden_okunacak_kayit_sirasi_gelene_kadar_eski_anlamiyla_bulunur(client, temiz, monkeypatch):
+    lid = await _yayinla(await _guest(client), "Arabamı satmak istiyorum")
+    _okuyucu(monkeypatch)
+    await _tara()
+    satir = lambda: temiz.execute("SELECT embedding IS NOT NULL AS v, text_hash FROM core.listing_vectors WHERE node_id = %s", (lid,)).fetchone()  # noqa: E731
+    yeni = satir()["text_hash"]
+    temiz.execute("UPDATE core.listing_vectors SET text_hash = 'eski' WHERE node_id = %s", (lid,))          # 124'un kisa metniyle yazilmis
+    temiz.execute("INSERT INTO core.listing_vectors_again VALUES (%s)", (lid,))
+    temiz.execute("UPDATE core.nodes SET attributes = attributes || '{\"price_note\": \"5000\"}' WHERE id = %s", (lid,))
+    assert satir()["v"]                                                  # fiyati degisti: beklerken eslestirmeden dusmez
+    assert await worker.fill(cevir) == 1
+    assert satir() == {"v": True, "text_hash": yeni} and not temiz.execute("SELECT 1 FROM core.listing_vectors_again").fetchone()
+    assert await worker.fill(cevir) == 0
+
+
+def test_isin_cumlesi_kisaltilmadan_okunur():
+    from app import meaning
+    c = {"first_message": "Merhaba, " + "uzun uzun anlatıyorum " * 12 + "kapıda kaldım"}
+    assert "kapıda kaldım" in meaning.job_text({"constraints": c, "goal_summary": "", "kind": "x"})

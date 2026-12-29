@@ -22,7 +22,8 @@ from app.llm.redact import redact
 
 HERE, FAR = 8, 6           # isin ilinden ve baska yerlerden aday
 ASK = 12                   # modele bir kerede sorulan aday
-BODY = 260                 # adayin modele giden metni
+BODY = 2000                # adayin modele giden metni: ozellikleri ve aciklamasinin tamami (127)
+NEED = 1200                # isin kendi cumlesi
 
 
 class Down(Exception):
@@ -41,7 +42,8 @@ def job_text(r: dict) -> str:
     m = c.get("matrix") or {}
     t = catalog.get(c.get("type"))
     head = " ".join(str(x) for x in (m.get("object") or (t.label if t else None) or _topic_of(r), m.get("action")) if x)
-    return redact(f"{head}: {_first(r) or r['goal_summary']}")[:400]
+    said = redact((c.get("first_message") or r["goal_summary"] or "").strip()) or _first(r)
+    return redact(f"{head}: {said}")[:NEED]
 
 
 async def candidates(conn: AsyncConnection, r: dict, vec: str, model: str) -> list[dict]:
