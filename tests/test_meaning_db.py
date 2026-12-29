@@ -121,6 +121,49 @@ async def test_baska_sozcukle_yazilan_karsilik_bulunur_ve_bir_kez_sorulur(client
             assert not temiz.execute(f"SELECT 1 FROM core.{t} WHERE intent_id = %s", (iid,)).fetchone()
 
 
+async def test_sonradan_gelen_karsilik_bir_kez_haber_olur(client, temiz, monkeypatch):
+    """Aradigi yoktu, is acik kaldi; uyan kayit gelince ana ekranda bir kez gorunur. Is baslarken yayinda olan ya da uymayan haber degildir."""
+    from app import ratelimit
+    from app.main import app
+    ac = lambda: httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://test")  # noqa: E731
+    haber = lambda r: {x["listing_id"]: g for g in r.json()["news"] for x in g["items"]}  # noqa: E731
+    eski = await _yayinla(await _guest(client), "Arabamı satmak istiyorum")
+    _adla(temiz, eski, "Temiz vasıta")
+    async with ac() as buyer, ac() as s2, ac() as s4, ac() as baska:
+        await _guest(buyer)
+        await _guest(baska)
+        iid = (await buyer.post("/v1/chat", json={"message": "araba almak istiyorum"})).json()["intent_id"]
+        _okuyucu(monkeypatch, "vasıta")
+        await _tara()
+        assert (await buyer.get("/v1/news")).json() == {"news": []}
+        yeni, uymaz = [await _yayinla(await _guest(x), "Arabamı satmak istiyorum") for x in (s2, s4)]
+        _adla(temiz, yeni, "Dizel vasıta")
+        _adla(temiz, uymaz, "Oto lastiği")
+        _simdi(temiz)
+        await _tara()
+        h = haber(await buyer.get("/v1/news"))
+        assert set(h) == {yeni} and h[yeni]["intent_id"] == iid and h[yeni]["total"] == 1
+        assert not haber(await baska.get("/v1/news"))                                 # yalniz sahibi gorur
+        assert (await baska.post(f"/v1/jobs/{iid}/news/seen", json={})).json() == {"ok": False} and haber(await buyer.get("/v1/news"))
+        temiz.execute("UPDATE core.nodes SET status = 'archived' WHERE id = %s", (yeni,))
+        assert not haber(await buyer.get("/v1/news"))                                 # yayindan kalkti
+        temiz.execute("UPDATE core.nodes SET status = 'active' WHERE id = %s", (yeni,))
+        assert (await buyer.post(f"/v1/jobs/{iid}/news/seen", json={})).json() == {"ok": True}
+        _adla(temiz, yeni, "Dizel vasıta, bakımlı")                                   # metni degisti, yeniden okundu: ikinci kez haber olmaz
+        _simdi(temiz)
+        await _tara()
+        assert yeni in {x["listing_id"] for x in await _oneriler(buyer, iid)} and not haber(await buyer.get("/v1/news"))
+        ratelimit.reset()
+        async with ac() as s3:
+            son = await _yayinla(await _guest(s3), "Arabamı satmak istiyorum")
+        _adla(temiz, son, "Benzinli vasıta")
+        _simdi(temiz)
+        await _tara()
+        assert set(haber(await buyer.get("/v1/news"))) == {son}
+        assert (await buyer.post(f"/v1/jobs/{iid}/close", json={})).status_code == 200
+        assert not haber(await buyer.get("/v1/news"))                                 # kapanan is susar
+
+
 async def test_uymayan_aday_onune_gecmez_ve_uyan_yoksa_oneri_uydurulmaz(client, temiz, monkeypatch):
     from app.main import app
     seller = await _guest(client)

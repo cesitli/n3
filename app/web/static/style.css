@@ -2057,11 +2057,18 @@ a.fd-item { text-decoration: none; }
 .actions .fd-buy { margin: 0; }
 
 /* Geri bildirim (128) */
+.rv-wrap ~ .pv-wrap { z-index: 65; }      /* inceleme penceresinin üstünde açılan pencere */
 .fb-l { display: none; margin: 10px 0 0; }
-.fb-l a { color: var(--muted); }
-#home.talking .fb-l, #job:not([data-listing]) .fb-l { display: block; }
+.fb-l a, .fb-a { color: var(--muted); }
+#home.talking .fb-l, #job .fb-l, #panel:not([hidden]) + .fb-l, .log-foot.fb-l { display: block; }
+.fb-p, .log-foot.fb-l { width: 100%; max-width: 880px; margin: 10px auto 0; padding: 0 20px 14px; box-sizing: border-box; }
+.actions .fb-a { align-self: center; margin-left: auto; }
 .fb-shot { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-start; }
 .fb-shot img { max-width: min(100%, 220px); max-height: 26vh; border: 1px solid var(--line); border-radius: 10px; }
 .fb-acts { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
 .fb-row img { display: block; max-width: 100%; max-height: 420px; border: 1px solid var(--line); border-radius: 10px; }
-.fb-res { margin-bottom: 14px; }
+.fb-res, .hn { margin-bottom: 14px; }
+/* Yanıt beklenirken boş ekran kalmasın; çabuk gelen sayfada görünüp kaybolmaz */
+#panel:empty::after { content: "Yükleniyor…"; display: block; padding: 24px 0; color: var(--muted); opacity: 0; animation: p-wait 0s .4s forwards; }
+@keyframes p-wait { to { opacity: 1; } }
+.psec { scroll-margin-top: 76px; }

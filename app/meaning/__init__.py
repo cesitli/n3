@@ -19,6 +19,7 @@ from app import actions, catalog
 from app.agent import prompts
 from app.llm.client import call_json
 from app.llm.redact import redact
+from app.meaning import news
 
 HERE, FAR = 8, 6           # isin ilinden ve baska yerlerden aday
 ASK = 12                   # modele bir kerede sorulan aday
@@ -110,6 +111,7 @@ async def check(conn: AsyncConnection, owner_id: UUID, r: dict, encode, model: s
                    SELECT %s, n.id, %s, %s, %s FROM core.nodes n JOIN core.intents i ON i.id = %s WHERE n.id = %s
                    ON CONFLICT (intent_id, listing_id) DO UPDATE SET fits = excluded.fits, text_hash = excluded.text_hash, created_at = now()""",
                 (iid, owner_id, i in fits, k, iid, x["id"]))
+        await news.add(conn, iid, [x["id"] for i, (x, _) in enumerate(new) if i in fits])      # isten sonra gelen: kisiye haber
     return len(new)
 
 

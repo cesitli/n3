@@ -40,7 +40,8 @@ async def test_pages_open_without_session(cl, monkeypatch, slug):
     assert '<meta name="robots" content="index, follow">' in r.text
     assert f'data-page="{slug}"' in r.text
     assert 'class="site-foot"' in r.text and "{{" not in r.text
-    assert "<script src" not in r.text           # sunucuda kurulur; betik yok
+    # Metin sunucuda kurulur; tek betik "Geri bildirim" bağlantısının ekran görüntüsüdür
+    assert r.text.count("<script src") == 1 and 'src="/static/bildir.js' in r.text
 
 
 def test_texts_have_only_known_fields():

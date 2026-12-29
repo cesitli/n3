@@ -1,4 +1,5 @@
 """Ekran goruntulu geri bildirim (128): is penceresinden bildirilir, resim gorunur ve gider, sonuc ana ekrana doner."""
+import asyncio
 import re
 
 import psycopg
@@ -74,3 +75,109 @@ async def test_kisisel_kutular_resimde_kapali_ve_resim_cikarilabilir(sayfa):
     await expect(kutu.get_by_role("button", name="Resim ekle")).to_be_visible()
     await kutu.get_by_role("button", name="Vazgeç").click()
     await expect(kutu).to_have_count(0)
+
+
+async def test_ise_uyan_yeni_kayit_ana_ekranda_haber_olur(sayfa):
+    """Suren ise sonradan gelen karsilik (129): ana ekranda gorunur, bakinca kaydi acilir ve bir daha cikmaz."""
+    await sayfa.guest()
+    p = await sayfa.open("/")
+    await p.fill("#ask-input", "Evimi boyatmak istiyorum")
+    await p.keyboard.press("Enter")
+    await expect(p.frame_locator(".flow-box iframe").locator("form.card").first).to_be_visible()
+    iid, ben = _q("SELECT id, owner_id FROM core.intents ORDER BY created_at DESC LIMIT 1")
+    lid = _q("""WITH o AS (INSERT INTO core.nodes (id, owner_id, kind, name) SELECT u, u, 'person', 'Usta' FROM (SELECT gen_random_uuid() AS u) x RETURNING id)
+        INSERT INTO core.nodes (owner_id, kind, name, status, visibility, city, attributes)
+        SELECT id, 'listing', 'Haber denemesi boyacısı', 'active', 'public', 'Van', jsonb_build_object('side', 'supply', 'topic', 'boya', 'expires_at', now() + interval '5 days') FROM o RETURNING id""")[0]
+    _q("INSERT INTO core.job_matches (intent_id, listing_id, owner_id, fits, text_hash) VALUES (%s, %s, %s, true, 'x')", iid, lid, ben)
+    _q("INSERT INTO core.job_news (intent_id, listing_id, owner_id) VALUES (%s, %s, %s)", iid, lid, ben)
+    p = await sayfa.open("/")
+    haber = p.locator(".hn")
+    await expect(haber.get_by_text("Haber denemesi boyacısı")).to_be_visible()
+    await sayfa.shot("yeni-kayit-haberi")
+    async with p.expect_response(re.compile("/news/seen$")):
+        await haber.get_by_text("Haber denemesi boyacısı").click()
+    await expect(p.get_by_role("dialog", name="Önerileri incele").locator(".rv-view").get_by_text("Haber denemesi boyacısı").first).to_be_visible()
+    await _bildirilir(p, p.locator(".rv-view").locator('a[href="/?bildir=1"]'))      # inceleme penceresinden de bildirilir
+    await expect(p.locator(".rv-box")).to_be_visible()
+    p = await sayfa.open("/")
+    await expect(p.locator("#ask-input")).to_be_visible()
+    await p.wait_for_load_state("networkidle")
+    await expect(p.locator(".hn")).to_have_count(0)
+    _q("UPDATE core.nodes SET status = 'archived' WHERE id = %s", lid)      # sonraki denemelerin aramasina karismasin
+
+
+async def _bildirilir(p, baglanti):
+    """Baglanti pencereyi acar, o anki ekranin resmi hazirdir; vazgecince alttaki yerinde kalir."""
+    await baglanti.click()
+    kutu = p.get_by_role("dialog", name="Geri bildirim")
+    await expect(kutu.locator(".fb-shot img")).to_be_visible()
+    await kutu.locator(".chips button").first.click()                       # ustte ve dokunulabilir
+    await kutu.get_by_role("button", name="Vazgeç").click()
+    await expect(kutu).to_have_count(0)
+
+
+async def test_her_sayfa_ve_pencereden_bildirilir(sayfa):
+    await sayfa.guest()
+    bag = 'a[href="/?bildir=1"]'
+    p = await sayfa.open("/panelim")
+    await _bildirilir(p, p.locator(f"#panel:not([hidden]) + .fb-l {bag}"))
+    p = await sayfa.open("/yonetim")                                         # telefon sorulur: kucuk pencereden bildirilir, pencere kapanmaz
+    pencere = p.locator(".pv-box").first
+    await _bildirilir(p, pencere.locator(bag))
+    await expect(pencere).to_be_visible()
+
+
+async def test_yonetim_beklerken_ve_bozulunca_bos_kalmaz(sayfa):
+    await sayfa.guest()
+    p = await sayfa.open("/")
+    kapi = asyncio.Event()
+
+    async def bozuk(r):
+        await kapi.wait()
+        await r.fulfill(json={"roles": ["trust"], "reports": [None]})             # cizilemeyen yanit
+    await p.route("**/v1/admin", bozuk)
+    await p.goto(p.url.rstrip("/") + "/yonetim")
+    yazi = "(() => { const s = getComputedStyle(document.querySelector('#panel'), '::after'); return s.opacity === '1' && s.content.length > 4; })()"
+    for _ in range(40):
+        if await p.evaluate(yazi):
+            break
+        await asyncio.sleep(.1)
+    assert await p.evaluate(yazi)
+    await sayfa.shot("yonetim-beklerken")
+    kapi.set()
+    await expect(p.locator("#panel").get_by_text("açılamadı")).to_be_visible()
+    await sayfa.shot("yonetim-acilamadi")
+    sayfa.errors.clear()                                                     # hata bilerek cikarildi
+    await p.locator("#panel").get_by_role("button", name="Bildir").click()
+    await expect(p.get_by_role("dialog", name="Geri bildirim")).to_be_visible()
+
+
+async def test_sohbeti_olmayan_sayfanin_kendi_resmi_gider(sayfa):
+    await sayfa.guest()
+    p = await sayfa.open("/hakkimizda")
+    await p.locator('.site-foot a[href="/?bildir=1"]').click()
+    kutu = p.get_by_role("dialog", name="Geri bildirim")
+    await expect(kutu.locator(".fb-shot img")).to_be_visible()
+    await kutu.locator(".chips button").first.click()
+    await kutu.get_by_role("button", name="Gönder").click()
+    await expect(kutu.get_by_text(re.compile("ulaştı"))).to_be_visible()
+    assert _q("SELECT context ->> 'page', shot IS NOT NULL FROM core.feedback ORDER BY created_at DESC LIMIT 1") == ("/hakkimizda", True)
+    assert await p.evaluate("!localStorage.getItem('n3_bildirim_resim')")
+
+
+async def test_teklif_baglantisindan_yeni_sekmede_bildirilir(sayfa):
+    """Teklif sayfasindaki yazilanlar kaybolmaz: bildirim yeni sekmede acilir; baglantinin anahtari kayda girmez."""
+    await sayfa.guest()
+    p = await sayfa.open("/")
+    anahtar = "a" * 43
+    await p.goto(p.url.rstrip("/") + "/q/" + anahtar)
+    async with p.context.expect_page() as yeni:
+        await p.locator(".log-foot a").click()
+    y = await yeni.value
+    kutu = y.get_by_role("dialog", name="Geri bildirim")
+    await expect(kutu.locator(".fb-shot img")).to_be_visible()
+    await kutu.locator(".chips button").first.click()
+    await kutu.get_by_role("button", name="Gönder").click()
+    await expect(kutu.get_by_text(re.compile("ulaştı"))).to_be_visible()
+    yol, resim = _q("SELECT context ->> 'page', shot IS NOT NULL FROM core.feedback ORDER BY created_at DESC LIMIT 1")
+    assert resim and yol.startswith("/q/") and anahtar not in yol and p.url.endswith(anahtar)

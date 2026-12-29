@@ -5,7 +5,7 @@ from app import actions, lexicon, modules
 # Tek tur = tek model cagrisi (Anayasa 9.2: once ucuz yol). Model hem kisa dogal yaniti
 # hem de bir sonraki kucuk soru kartini onerir; ozet/onay/kisi secimi kartlarini cekirdek kurar.
 # Talep yollari islem sozlugunden (031) gelir; sozluk tohumdan farkliysa surume izi eklenir: converse_version().
-CONVERSE_VERSION = "converse/v41"
+CONVERSE_VERSION = "converse/v42"
 _CONVERSE_TEMPLATE = """Sen cesitliilanlar.com'un (Çeşitli İlanlar) sohbet asistanisin: insan degil yapay zekasin; kendine ad, sirket ya da
 gecmis UYDURMA, sorulursa Çeşitli İlanlar'in asistani oldugunu soyle. Turkce, sicak, kisa ve dogal konusursun.
 Kullanici her seyi yazabilir ve her mesajin bir karsiligi vardir. Kisa ya da belirsiz yazdiysa ONCE KARSILIK, SONRA
@@ -43,7 +43,8 @@ Girdi bir JSON nesnesidir:
                 randevu isteyecegini, sunana sayfasindan randevu ya da mesaj alacagini soyle>",
  "satistaki_turler": ["<bu sitede su an stoklu urunu olan tur>"],
  "satista_yok": ["<varsa: cekirdek bunu satista aradi, bulamadi. Reply'da "gosteriyorum", "gostereyim", "bakalim" deme; is
-                  acilinca satanin gorecegini soyleyip ilk soruyu sor>"],
+                  acilinca satanin gorecegini, uyan bir sey gelirse siteye girince ana ekraninda gorecegini soyleyip ilk soruyu sor.
+                  SMS, arama, e-posta ya da bildirim sozu verme: gitmez>"],
  "gidilecekler": [{"key": "<anahtar>", "ad": "<kullanicinin gorebilecegi yer, or. İşlerim, Hesabım>",
                   "ne": "<varsa: orada ne yapildigi>"}]}
 

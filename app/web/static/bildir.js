@@ -78,4 +78,17 @@
     return null;
   }
   window.N3Shot = shot;
+
+  /* Sohbeti olmayan sayfa (teklif sohbeti, site metinleri): resim burada alınır, bildirim penceresi ana sayfada açılır.
+     Yeni sekmede açılan bağlantıda bu sayfa ve yazılanlar yerinde kalır. */
+  document.addEventListener("click", async (e) => {
+    const a = !window.N3Feedback && e.target.closest && e.target.closest('a[href="/?bildir=1"]');
+    if (!a || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    e.preventDefault();
+    const tab = a.target === "_blank" ? window.open("", "_blank") : null;      // beklemeden: sonra açılan sekmeyi tarayıcı engeller
+    const at = { t: Date.now(), page: location.pathname, width: innerWidth, height: innerHeight }, b = await shot();
+    if (b) at.pic = await new Promise((r) => { const f = new FileReader(); f.onload = () => r(f.result); f.onerror = () => r(null); f.readAsDataURL(b); });
+    try { localStorage.setItem("n3_bildirim_resim", JSON.stringify(at)); } catch (_) { /* resimsiz sürer */ }
+    (tab || window).location.href = a.href;
+  });
 })();

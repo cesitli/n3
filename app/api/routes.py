@@ -3571,6 +3571,25 @@ async def report_content(body: admin.ReportIn, me: Me) -> dict:
         raise _flow_error(e) from e
 
 
+# --- Suren ise sonradan gelen karsilik (129) --------------------------------
+@router.get("/v1/news")
+async def news_list(me: Me) -> dict:
+    """Ana ekran: islerine uyan yeni kayitlar; guven yoneticisine ayrica karar bekleyen geri bildirim sayisi."""
+    from app.meaning import news
+
+    async with owner_tx(me.owner_id) as conn:
+        n = await news.feedback_waiting(conn)
+        return {"news": await news.fresh(conn, me.owner_id), **({"feedback": n} if n else {})}
+
+
+@router.post("/v1/jobs/{intent_id}/news/seen")
+async def news_seen(intent_id: UUID, me: Me) -> dict:
+    from app.meaning import news
+
+    async with owner_tx(me.owner_id) as conn:
+        return {"ok": bool(await news.seen(conn, intent_id))}
+
+
 # --- Ekran goruntulu geri bildirim (128) ------------------------------------
 @router.get("/v1/feedback")
 async def feedback_mine(me: Me) -> dict:
