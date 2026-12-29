@@ -78,6 +78,7 @@ davranışı onaylayınca aynı PR'da buraya bir satır ve denemesi eklenir.
 - `sayfa-sahibi`: Sahibi sayfasını müşterinin gördüğü gibi görür, "Sayfanı yönet" bağlantısı vardır. (PR 151)
 
 - `sayfa-kurulum`: Sayfa kurulumu adım adım ilerler; adını yazıp "İleri" demek tek dokunuşta yeter. (PR 38, 131)
+- `sayfa-ayar-kalir`: Kaydedilmiş sayfa (taslak, yayından kalkmış) açılıp yeniden kaydedilince sahibinin seçtiği hiçbir ayar silinmez: sipariş, stok, teslim, kiralama, randevu, ekip, arama başlığı. (PR 135, 203)
 - `sayfa-iletisim`: İşletme sayfası telefonsuz yayınlanmaz, telefonu ve açık adresi müşteriye görünür; evden çalışan adresini il/ilçe düzeyinde tutar. (PR 221)
 - `sayfa-google`: İşletme sayfası Google'a açık yayınlanır, bu yayınla adımında yazar; sahibi sayfasından tek dokunuşla kapatır ve açar. (PR 221)
 

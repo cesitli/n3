@@ -8935,13 +8935,13 @@
     const capTouch = () => { capsMine = true; paintCaps(); };
     /* Seçenekler sunulanlara göre gelir: hizmet sayfasında ürün modülleri (sipariş, kiralama) sorulmaz. Ürün olduğu bilinen
        kalem yoksa ve kalemlerin çoğu hizmetse sayfa hizmet sayfasıdır; ne olduğu bilinmeyen tek kalem bunu değiştirmez.
-       Türü bunu öneren, yayında zaten açık olan ya da kullanıcının kendi istediği seçenek kalır. */
+       Türü bunu öneren, kullanıcının kendi istediği ya da kaydettiği (taslak, yayında, yayından kalkmış) seçenek kalır. */
     const allServices = () => {
       const all = [...chosen.keys()].map(nature);
       return !all.includes(false) && all.filter((x) => x === true).length * 2 > all.length;
     };
     const capAllowed = (o) => !o.goods || goodsAsked || !allServices() || suggestedAll().includes(o.id)
-      || (v.published && (s.capabilities || []).includes(o.id));
+      || (v.saved && (s.capabilities || []).includes(o.id));
     const capList = () => capOpts.filter(capAllowed).map((o) => (o.id === "quote" && shut("quote") ? { ...o, label: "Mesaj bırakabilsin" } : o));
     const suggestedAll = () => ((cat[type] || {}).suggested || v.suggested || []);
     const suggestedFor = () => suggestedAll().filter((k) => capOpts.some((o) => o.id === k));
@@ -9559,6 +9559,8 @@
         el("ul", { class: "terms small" }, (v.terms || []).map((t) => el("li", { text: t }))),
         el("label", { class: "check small" }, [ok, document.createTextNode(" Şartları okudum, onaylıyorum.")])]) : null].filter(Boolean));
     const msg = el("div", { class: "say" });
+    // Google kapalıyken arama başlığı sorulmaz ama sahibinin kaydettiği silinmez: yeniden açınca yerindedir
+    const seoText = (i, k) => (searchOk.checked ? i.value.trim().replace(/\s+/g, " ") : (v.saved && v.setup[k]) || "");
     const collect = () => {
       const p = pf.get(), noPrice = shut("price");
       return {
@@ -9591,8 +9593,8 @@
         ...(!v.link_only && Object.keys(contact()).length ? { contact: contact() } : {}),
         ...(!v.link_only && pics.logo ? { logo: pics.logo } : {}), ...(!v.link_only && pics.cover ? { cover: pics.cover } : {}),
         search: !v.link_only && searchOk.checked,
-        ...(!v.link_only && searchOk.checked && seoTitle.value.trim() ? { seo_title: seoTitle.value.trim().replace(/\s+/g, " ") } : {}),
-        ...(!v.link_only && searchOk.checked && seoDesc.value.trim() ? { seo_description: seoDesc.value.trim().replace(/\s+/g, " ") } : {}),
+        ...(!v.link_only && seoText(seoTitle, "seo_title") ? { seo_title: seoText(seoTitle, "seo_title") } : {}),
+        ...(!v.link_only && seoText(seoDesc, "seo_description") ? { seo_description: seoText(seoDesc, "seo_description") } : {}),
       };
     };
     // Her adımın kendi denetimi: "İleri" yalnız o adımı, "Yayınla" hepsini sırayla denetler
