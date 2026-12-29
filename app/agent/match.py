@@ -439,6 +439,14 @@ async def _read_fits(conn: AsyncConnection, ids: list) -> list[dict]:
     return await cur.fetchall()
 
 
+def _sale(a: dict, listing_id: str, sale: dict[str, str | None]) -> dict:
+    """Kartla satin alinabilen kayit: her yerdeki gibi "Satin al", dogrulanmis saticinin adi ve fiyati."""
+    if listing_id not in sale:
+        return {}
+    price = ((a.get("product") or {}).get("price") or {}).get("value")
+    return {"buy": True, **({"seller": sale[listing_id]} if sale[listing_id] else {}), **({"price": price} if price else {})}
+
+
 async def suggestions(conn: AsyncConnection, owner_id: UUID, r: dict, limit: int = 6) -> list[dict]:
     """Diger kullanicilarin gorunur kayitlari: once karsi taraf. Yapay zekanin okuyup "bu isi karsilar" dedikleri basta,
     "karsilamaz" dedikleri sonda (app/meaning); henuz okunmayanlar konu benzerligiyle (pg_trgm) arada durur."""
@@ -447,6 +455,8 @@ async def suggestions(conn: AsyncConnection, owner_id: UUID, r: dict, limit: int
     mine = job_side(r)
     said = await meaning.verdicts(conn, r["id"])
     from app.agent.booking import open_attrs
+
+    from app.agent import find
 
     rows = await alike(conn, r, max(limit, RANKED) if mine == "demand" or said else limit)
     if said:
@@ -459,8 +469,6 @@ async def suggestions(conn: AsyncConnection, owner_id: UUID, r: dict, limit: int
 
     if mine == "demand" and rows:
         # Arayanin cumlesindeki olcutler (renk, tutar, yer): tutanlar once. Yalniz sira degisir; hicbir kayit elenmez.
-        from app.agent import find
-
         off = find.rank(rows, _first(r))
         rows = [x for _, x in sorted(zip(off, rows, strict=True), key=lambda p: (*order(p[1]), p[0]))]
     elif said:
@@ -470,11 +478,12 @@ async def suggestions(conn: AsyncConnection, owner_id: UUID, r: dict, limit: int
         """SELECT payload ->> 'listing_id' AS lid FROM core.events
             WHERE owner_id = %s AND kind = 'interest_sent'""", (owner_id,))
     sent = {x["lid"] for x in await cur.fetchall()}
+    sale = await find.for_sale(conn, [x for x in rows if x["owner_id"] != owner_id])
     out = []
     for x in rows:
         a = x["attributes"] or {}
         out.append({
-            "listing_id": str(x["id"]), "title": x["name"], "role_label": a.get("role_label"),
+            "listing_id": str(x["id"]), "title": x["name"], "role_label": a.get("role_label"), **_sale(a, str(x["id"]), sale),
             "side": a.get("side"), "match": a.get("side") != mine,
             "fields": (a.get("fields") or [])[:MAX_FIELDS],
             **({"photo": a["photos"][0]} if a.get("photos") else {}),

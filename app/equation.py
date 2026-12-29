@@ -168,6 +168,31 @@ async def rows(conn: AsyncConnection | None, *, cache: bool = True) -> dict:
     return d
 
 
+async def screen(conn: AsyncConnection) -> dict:
+    """Denklem ekrani: satirlar + satistaki turler. Urunu olan tur kendi ust turunun altinda da gorunur; goods: hemen
+    alinabilen turler (cok urunluden aza), shelf: o turlerde urunleri getiren islemler. Tur ve islem adi burada yazmaz."""
+    from app.agent import shelf
+    from app.agent.intents import _buys
+
+    d = await rows(conn)
+    goods = [t for k in (await shelf.stock(conn)).types if (t := catalog.get(k))]
+    buying = [j["key"] for j in d["journeys"] if _buys(j["key"])]
+    if not goods or not buying:
+        return d
+    face = lambda t: {"key": t.key, "label": capital(t.label)}      # noqa: E731
+    types, known = [], {t["key"] for t in d["all_types"]}
+    for top in d["types"]:
+        have = {k["key"] for k in top["kids"]}
+        types.append({**top, "kids": [*top["kids"], *(face(t) for t in goods if t.key not in have and t.key != top["key"] and top["key"] in catalog.path(t.key))]})
+    on_sale = {k for t in goods for k in catalog.path(t.key)}
+    ways = lambda t: [j["key"] for j in d["journeys"] if j["key"] in t.routes]      # noqa: E731
+    # Kendi alim cumlesi olmayan ust tur ("Saat ve aksesuar"): altinda urun varsa almak da secilebilir
+    return {**d, "types": types, "goods": [face(t) for t in goods], "shelf": buying, "on_sale": sorted(on_sale),
+            "all_types": [*({**x, "journeys": list(dict.fromkeys([*x["journeys"], *buying]))} if x["key"] in on_sale and x["journeys"] else x
+                            for x in d["all_types"]),
+                          *({**face(t), "journeys": ways(t)} for t in goods if t.key not in known)]}
+
+
 def guess(text: str) -> dict:
     """Yazilan cumleden canli ipucu (model yok, kayit yok): islem, tur, il/ilce. Tur bulunup islem bulunamazsa
     turun gecerli islemleri secenek olarak doner."""

@@ -2047,3 +2047,4 @@ a.fd-item { text-decoration: none; }
 .buy-go { align-self: stretch; justify-content: center; min-height: 48px; font-size: 17px; }
 .fd-list .buy { margin: 0 0 14px; padding: 4px; border: 0; box-shadow: none; background: none; }
 .fd-buy { margin: 0 4px 12px; }
+.actions .fd-buy { margin: 0; }

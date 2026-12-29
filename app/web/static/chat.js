@@ -1827,6 +1827,8 @@
     const load = async () => rows || (rows = await api("GET", "/v1/equation").catch(() => null));
     const lower = (t) => (t ? t[0].replace("I", "ı").replace("İ", "i").toLowerCase() + t.slice(1) : t);
     const types = () => (rows ? rows.types.flatMap((x) => (x.kids.length ? x.kids : [x])) : []);
+    // Hemen alınabilen ürünü olan tür ve onu almak: iş açmadan önce ürünler gelir (rows.shelf, rows.on_sale sunucudan)
+    const onShelf = (t, j) => !!(rows && rows.on_sale && rows.on_sale.includes(t) && rows.shelf.includes(j));
     const typeOf = (k) => types().find((x) => x.key === k) || (rows ? rows.types.find((x) => x.key === k)
       || (rows.all_types || []).find((x) => x.key === k) : null);
     const jOf = (k) => (rows ? rows.journeys.find((x) => x.key === k) : null);
@@ -1885,12 +1887,17 @@
       const neV = neRow.querySelector(".eq-v");
       if (t) neV.replaceChildren(chip(t.label, !!pick.type, !pick.type, () => setType(t.key)),
         chip("Değiştir", false, false, () => { pick.type = null; hint.type = null; paint(); }));
-      else neV.replaceChildren(...rows.types.map((x) => chip(x.label, false, false, () => {
+      else neV.replaceChildren(...((rows.goods || []).length ? [chip("Satıştaki ürünler", false, false, () => {
+        // satıştan seçen alacaktır: işlemi hazır gelir, isterse aşağıdan değiştirir
+        neV.replaceChildren(...rows.goods.map((k) => chip(k.label, false, false, () => { pick.journey = pick.journey || rows.shelf[0]; setType(k.key); })), chip("Geri", false, false, paint));
+      })] : []), ...rows.types.map((x) => chip(x.label, false, false, () => {
         // üst türe dokununca alt türleri açılır
         if (x.kids.length) neV.replaceChildren(...x.kids.map((k) => chip(k.label, false, false, () => setType(k.key))));
         else setType(x.key);
       })));
-      box.replaceChildren(
+      const wrote = $("ask-input").value.trim(), ready = wrote || (pick.type && pick.journey);
+      const goods = (built || !wrote) && onShelf(pick.type, pick.journey);
+      box.replaceChildren(...[
         row("Kim", who.map((a, i) => el("span", { class: "chip eq-c" + (i === 0 ? " on" : " off"), text: a.label }))),
         op("×"),
         rolRow,
@@ -1906,15 +1913,16 @@
         el("p", { class: "eq-note small muted" }, [el("span", { class: "eq-dash", "aria-hidden": "true" }),
           el("span", { text: " önerdiğim; dokununca senin seçimin olur. İşi sen başlatırsın." })]),
         // İşi kişi başlatır: kutuda cümle varsa o gider; yoksa dokunarak kurulan tür ve işlem cümleye çevrilir
-        el("button", { type: "button", class: "btn primary eq-go", text: "Bu işi başlat",
-          disabled: !($("ask-input").value.trim() || (pick.type && pick.journey)),
+        ready ? null : el("p", { class: "eq-miss small muted", id: "eq-miss", text: `Başlamak için ${[pick.type ? null : "Ne", pick.journey ? null : "İşlem"].filter(Boolean).join(" ve ")} satırından seç ya da isteğini yaz.` }),
+        el("button", { type: "button", class: "btn primary eq-go", text: goods ? "Ürünleri göster" : "Bu işi başlat",
+          disabled: !ready, ...(ready ? {} : { "aria-describedby": "eq-miss" }),
           onclick: () => {
             const inp = $("ask-input");
             if (!inp.value.trim()) compose();
             else if (pick.role && !built && !inp.value.startsWith("Rolüm: ")) inp.value = `Rolüm: ${pick.role}. ` + inp.value;
-            if (inp.value.trim()) ask({ start: true });
+            if (inp.value.trim()) ask({ start: true, ...(goods ? { chosen: { type: pick.type, journey: pick.journey } } : {}) });
           } }),
-      );
+      ].filter(Boolean));
       box.hidden = false;
     }
     async function typed() {
@@ -1959,17 +1967,19 @@
      dokunmak kullanıcının kendi isteğidir: cümle sohbete gider, iş başlar. Adresten metin okunmaz. */
   let pendingStart = null;   // aydınlatma metni henüz okunmadıysa: okununca bu cümleyle iş başlar
   let pendingTyped = false;  // o cümleyi kişi kendisi yazdıysa düğme sayılmaz: arama da olabilir
-  function startFromPage(text, typed = false) {
+  let pendingChosen = null;  // o cümlenin dokunarak seçilmiş türü ve işlemi: satışta ürünü varsa önce ürünler gelir
+  function startFromPage(text, typed = false, chosen = null) {
     $("ask-input").value = text;
-    ask({ start: !typed });
+    ask({ start: !typed, ...(chosen ? { chosen } : {}) });
     $("home-say").scrollIntoView({ block: "start", behavior: "smooth" });
   }
   document.addEventListener("click", (ev) => {
     const b = ev.target.closest && ev.target.closest("#ssr [data-start]");
     if (!b) return;
     ev.preventDefault();
-    if (read(KEY_NOTICE) === NOTICE_VERSION) return startFromPage(b.dataset.start);
-    pendingStart = b.dataset.start; pendingTyped = false;
+    const type = ($("ssr").dataset || {}).type, chosen = type && b.dataset.journey ? { type, journey: b.dataset.journey } : null;
+    if (read(KEY_NOTICE) === NOTICE_VERSION) return startFromPage(b.dataset.start, false, chosen);
+    pendingStart = b.dataset.start; pendingTyped = false; pendingChosen = chosen;
     showNotice();
   });
   /* ---------- Rehberdeki işletme penceresi (Anayasa 13.18) ----------
@@ -2104,7 +2114,7 @@
         d.close(true);
         if (!act) { $("ask-input").focus(); $("ask-input").scrollIntoView({ block: "center" }); return; }
         if (read(KEY_NOTICE) === NOTICE_VERSION) return startFromPage(act.text);
-        pendingStart = act.text; pendingTyped = false;
+        pendingStart = act.text; pendingTyped = false; pendingChosen = null;
         showNotice();
       } });
       pane.replaceChildren(...[
@@ -2304,7 +2314,7 @@
     const text = (opts.text || $("ask-input").value).trim();
     if (!text) return;
     // Pencereyi kapatıp yazmaya başlayan: metin okunmadan istek gitmez; okununca bu cümleyle iş başlar
-    if (read(KEY_NOTICE) !== NOTICE_VERSION) { pendingStart = text; pendingTyped = !opts.start; return showNotice(); }
+    if (read(KEY_NOTICE) !== NOTICE_VERSION) { pendingStart = text; pendingTyped = !opts.start; pendingChosen = opts.chosen || null; return showNotice(); }
     const box = $("home-say");
     // Sohbet ekranda birikir. İş doğunca sohbet yerinde kalır, iş açılır pencerede ilerler (Anayasa 1.7);
     // zaten pencerenin içindeysek iş aynı pencerede açılır.
@@ -2320,7 +2330,7 @@
     $("ask-go").disabled = true;
     mood("dusun");
     try {
-      const r = await api("POST", "/v1/chat", { message: text, ...(opts.fresh ? { new: true } : {}), ...(opts.start ? { start: true } : {}),
+      const r = await api("POST", "/v1/chat", { message: text, ...(opts.fresh ? { new: true } : {}), ...(opts.start ? { start: true } : {}), ...(opts.chosen ? { chosen: opts.chosen } : {}),
         ...(shown && shown.found ? { after: shown.found.q, drop: shown.found.drop } : {}),
         ...(roleChosen && roleFilter !== ALL ? { role: roleFilter } : {}), ...(turns ? { talk: turns } : {}),
         ...(Flow.from ? { parent: Flow.from } : {}) });
@@ -4838,7 +4848,7 @@
     const add = (id, r) => { if (id && !seen.has(id)) { seen.add(id); out.push({ id, ...r }); } };
     for (const x of m.sponsored || []) add(x.listing_id, { name: x.title, sub: x.role_label || "", photo: x.photo, listing: true, ad: x });
     for (const x of m.booking_pages || []) if (!x.own) add(x.listing_id, { name: x.name, sub: [x.type_label, x.where].filter(Boolean).join(" · "), listing: true });
-    for (const x of m.suggestions || []) add(x.listing_id, { name: x.title, sub: [x.side === "supply" ? "Sunuyor" : "Arıyor", x.role_label].filter(Boolean).join(" · "), photo: x.photo, listing: true });
+    for (const x of m.suggestions || []) add(x.listing_id, { name: x.title, sub: [x.price, x.side === "supply" ? "Sunuyor" : "Arıyor", whose(x)].filter(Boolean).join(" · "), photo: x.photo, listing: true });
     for (const x of (m.local && m.local.items) || []) add(x.node_id, { name: x.name, sub: [x.label, spot(x)].filter(Boolean).join(" · "), place: x });
     for (const x of m.items || [])      // ana ekrandaki grup (iş soru ya da öneri aşamasında değilse)
       add(x.listing_id || x.node_id, { name: x.title, sub: [x.label, x.where].filter(Boolean).join(" · "), photo: x.photo, listing: !!x.listing_id, place: x.node_id ? x : null, ad: x.sponsored ? x : null });
@@ -4874,7 +4884,7 @@
       x.buy ? buyHere(x) : null].filter(Boolean));
     // Satışa açık tek ürün tam uyduysa kart hemen açılır; birden çoksa kişi hangisini istediğini seçer
     const buyHere = (x) => (b.items.length === 1 && b.items[0] === x ? buyCard(x.listing_id, { picks: x.picks, inList: true })
-      : el("button", { type: "button", class: "btn fd-buy", text: "Satın al", "aria-label": x.title + " satın al", onclick: (ev) => ev.currentTarget.replaceWith(buyCard(x.listing_id, { picks: x.picks, inList: true })) }));
+      : buyOpen(x, { picks: x.picks }));
     const rows = (list, cls) => {
       const ul = el("ul", { class: "fd-list " + (cls || "") }, list.slice(0, FOUND_FIRST).map(line));
       const rest = list.slice(FOUND_FIRST);
@@ -5103,6 +5113,11 @@
     ]);
   }
 
+  // Kaydın kimden olduğu: satıcısı doğrulanmışsa adı, değilse sahibinin rolü
+  const whose = (x) => (x.seller ? "Satıcı: " + x.seller : x.role_label);
+  // "Satın al": dokununca yerine sipariş kartı gelir (arama listesi ve işin içindeki öneri aynı düğme)
+  const buyOpen = (x, opt) => el("button", { type: "button", class: "btn fd-buy", text: "Satın al", "aria-label": x.title + " satın al",
+    onclick: (ev) => (ev.currentTarget.closest(".sugg > .actions") || ev.currentTarget).replaceWith(buyCard(x.listing_id, { inList: true, ...opt })) });
   function suggestBox(list, intentId, local, pages, live, early) {
     const head = el("h3", { text: early ? early.head : "Platformda uygun kişiler" });
     // Randevu sayfaları üstteki "Hemen randevu alabileceğin işletmeler" bloğunda zaten varsa tekrar gösterilmez
@@ -5112,11 +5127,13 @@
         x.photo ? el("img", { class: "sugg-foto", src: picUrl(x.photo), alt: "", loading: "lazy" }) : null,
         el("span", { class: "rhead" }, [el("b", { text: x.title }),
           el("span", { class: "tag" + (x.match ? " shared" : ""), text: x.side === "supply" ? "Sunuyor" : "Arıyor" })]),
-        el("span", { class: "muted small", text: [x.role_label, x.age_days ? x.age_days + " gün önce" : "bugün"].filter(Boolean).join(" · ") }),
-        fieldList(x.fields),
+        x.price ? el("b", { class: "fd-price", text: x.price }) : null,
+        el("span", { class: "muted small", text: [whose(x), x.age_days ? x.age_days + " gün önce" : "bugün"].filter(Boolean).join(" · ") }),
+        fieldList(x.price ? (x.fields || []).filter((f) => f.value !== x.price) : x.fields),
       ].filter(Boolean));
       if (x.booking || x.business) box.append(el("div", { class: "actions" }, [el("a", { class: "btn primary",
         href: `/is/${x.listing_id}?talep=${intentId}`, text: x.booking ? "Randevu al" : "Sayfasını aç" }), lookAt(intentId, x.listing_id, x.title, "btn")]));
+      else if (x.buy) box.append(el("div", { class: "actions" }, [buyOpen(x, { intentId }), lookAt(intentId, x.listing_id, x.title, "btn")]));
       else if (x.interested) box.append(el("span", { class: "muted small", text: "İlgilendiğini bildirdin." }));
       else box.append(el("div", { class: "actions" }, [el("button", { type: "button", class: "btn", text: "İlgileniyorum", onclick: (ev) => {
         ev.target.remove(); box.append(interestForm(x, intentId, box));
@@ -10873,7 +10890,7 @@
       return;
     }
     noticeRead();
-    if (pendingStart) { const t = pendingStart; pendingStart = null; startFromPage(t, pendingTyped); }
+    if (pendingStart) { const t = pendingStart; pendingStart = null; startFromPage(t, pendingTyped, pendingChosen); }
   }
   function noticeRead() {
     document.body.classList.remove("on-notice");

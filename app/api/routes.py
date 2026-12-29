@@ -427,6 +427,11 @@ async def me_two_factor(body: TwoFactorIn, me: Me) -> dict:
 
 
 # --- Sohbet -> niyet -> kart --------------------------------------------------
+class ChosenIn(_In):
+    type: str = Field(pattern=r"^[a-z0-9][a-z0-9_]{1,79}$")
+    journey: str = Field(pattern=r"^[a-z][a-z0-9_]{1,39}$")
+
+
 class ChatIn(_In):
     message: str = Field(min_length=1, max_length=1000)
     # Suren bir talebe yazarak ek bilgi verilirse (kart yerine), o talebin kimligi
@@ -444,6 +449,8 @@ class ChatIn(_In):
     parent: UUID | None = None
     # Kisi isi dugmeyle baslatti ("Bu işi başlat", giris sayfasinin dugmesi): cumle liste istegi sayilmaz
     start: bool = False
+    # Tur ve islem dokunarak secildi (denklem, giris sayfasi): almaksa ve satista urunu varsa once urunler gelir
+    chosen: ChosenIn | None = None
     # Ekranda duran liste (Results.q ve drop): "dizel olsun" gibi kisa bir ek onu daraltir
     after: str | None = Field(default=None, max_length=600)
     drop: list[Annotated[str, Field(pattern=r"^(w\d{1,3}|b\d{1,3}|place|sort)$")]] = Field(default=[], max_length=20)
@@ -490,7 +497,8 @@ async def chat(body: ChatIn, me: Me) -> dict:
             edge = await role_edge(conn, me.owner_id, body.role, me.role_edge_id) if body.role else None
             r = await chat_turn(conn, me.owner_id, edge or me.role_edge_id, body.message, body.intent_id,
                                 force_new=body.new, role_fixed=edge is not None, talk=body.talk,
-                                verified=me.verified, start=body.start, after=body.after, drop=set(body.drop))
+                                verified=me.verified, start=body.start, after=body.after, drop=set(body.drop),
+                                chosen=(body.chosen.type, body.chosen.journey) if body.chosen else None)
             # Ozeti onaylanmis isin sohbetine yazilan yeni istek de ayri is olur: ust is o sohbetin isidir
             parent = body.parent or body.intent_id
             born = [str(r.intent_id)] if r.intent_id else [x["intent_id"] for x in (r.multi or {}).get("items") or []]
@@ -4550,7 +4558,7 @@ async def equation_rows() -> dict:
     """N3 denkleminin satirlari (sozlukten): aktor turleri, turler, islemler ve sonuclari."""
     try:
         async with anon_tx() as conn:
-            return await equation.rows(conn)
+            return await equation.screen(conn)
     except psycopg.Error:
         return await equation.rows(None)
 

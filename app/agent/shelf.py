@@ -97,6 +97,17 @@ async def for_model(conn: AsyncConnection) -> list[str]:
     return [t.label for k in (await stock(conn)).types[:MAX_TYPES] if (t := catalog.get(k))]
 
 
+def sold_by(kind: str | None) -> bool:
+    """Bu islem satistaki turlerden birinin yolu mu (stock bir kez okunduktan sonra)."""
+    return any(kind in t.routes for k in (_stock.types if _stock else ()) if (t := catalog.get(k)))
+
+
+async def under(conn: AsyncConnection, key: str) -> list[Pick]:
+    """Dokunarak secilen turun satistaki raflari: once kendisi, sonra altindaki turler (cok urunluden aza)."""
+    keys = sorted((k for k in (await stock(conn)).types if key in catalog.path(k)), key=lambda k: k != key)
+    return [Pick(tur=catalog.get(k).label) for k in keys[:MAX_PICKS]]
+
+
 def _want(key: str, p: Pick, text: str, money: tuple) -> Want:
     """Turun kendisi + urun adinda gecen adlardan biri + ozellikler + kisinin yazdigi tutar siniri."""
     label = " ".join(tokens(catalog.get(key).label))
