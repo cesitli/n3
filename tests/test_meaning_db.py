@@ -137,7 +137,7 @@ async def test_uymayan_aday_onune_gecmez_ve_uyan_yoksa_oneri_uydurulmaz(client, 
         await _tara()
         got = [x["listing_id"] for x in await _oneriler(buyer, iid)]
         assert got[0] == uyar and uzak not in got
-        assert uymaz not in got or got.index(uymaz) > got.index(uyar)
+        assert uymaz not in got                                          # "karsilamaz" denen hic gosterilmez
 
 
 async def test_model_cevap_vermezse_is_sonra_yeniden_denenir(client, temiz, monkeypatch):

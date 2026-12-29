@@ -18,7 +18,7 @@ from uuid import UUID
 from psycopg import AsyncConnection, errors
 from psycopg.types.json import Jsonb
 
-from app import actions, fees, limits, promos, seo, sponsor
+from app import actions, catalog, fees, limits, promos, seo, sponsor
 from app.agent import counterparts, photos, sellers, typeplaces
 from app.agent.flow import FlowError
 from app.agent.roles import display
@@ -447,9 +447,32 @@ def _sale(a: dict, listing_id: str, sale: dict[str, str | None]) -> dict:
     return {"buy": True, **({"seller": sale[listing_id]} if sale[listing_id] else {}), **({"price": price} if price else {})}
 
 
+def _about(r: dict, x: dict) -> bool:
+    """Yapay zeka henuz okumamis kayit gosterilebilir mi: aranan sey kayitta SOZCUK olarak yaziyor ya da kaydin turu isin turudur.
+    Harf benzerligi yalniz aday bulur ("tıraş" ile "charmlı" gibi), uydugunu soylemez. Satistaki urun, niyeti almak olmayan ise
+    ("tıraş olmak") kendiliginden konmaz; alana da yalniz aranan sey urunun kendi adinda ya da bilgisinde yaziyorsa konur."""
+    from app.agent import find, intents
+    from app.agent.booking import KIND
+    from app.agent.wants import tokens
+
+    a, c = x["attributes"] or {}, r["constraints"] or {}
+    goods = a.get("kind") != KIND and find._in_stock({"attributes": a})      # isletme sayfasi urun de satsa hizmeti icin gorunur
+    if goods and not (job_side(r) == "demand" and intents._buys(c.get("route") or r["kind"])):
+        return False
+    words = [w for w in tokens(_topic_of(r)) if any(map(str.isalnum, w))]
+    mine, theirs = c.get("type"), a.get("type") or a.get("trade")
+    if not goods and mine and theirs and (mine in catalog.path(theirs) or theirs in catalog.path(mine)):
+        return True
+    recs = find.records({**x, "attributes": a}) if a.get("kind") else []
+    said = [*tokens(x["name"]), *(t for y in recs for t in (*y.head, *(v for _, vs in y.vals for v in vs)))]
+    if not goods:
+        said += [t for v in (a.get("topic"), a.get("object"), a.get("need")) if isinstance(v, str) for t in tokens(v)] + find._type_words(theirs)
+    return bool(words) and (find._in(said, words[-1]) is not None or all(find._in(said, w) for w in words))
+
+
 async def suggestions(conn: AsyncConnection, owner_id: UUID, r: dict, limit: int = 6) -> list[dict]:
-    """Diger kullanicilarin gorunur kayitlari: once karsi taraf. Yapay zekanin okuyup "bu isi karsilar" dedikleri basta,
-    "karsilamaz" dedikleri sonda (app/meaning); henuz okunmayanlar konu benzerligiyle (pg_trgm) arada durur."""
+    """Diger kullanicilarin gorunur kayitlari: once karsi taraf. Yapay zekanin okuyup "bu isi karsilar" dedikleri basta;
+    "karsilamaz" dedikleri gosterilmez (app/meaning). Henuz okunmayan, aranan sey onda yaziyorsa gorunur (_about)."""
     from app import meaning
 
     mine = job_side(r)
@@ -458,17 +481,18 @@ async def suggestions(conn: AsyncConnection, owner_id: UUID, r: dict, limit: int
 
     from app.agent import find
 
-    rows = await alike(conn, r, max(limit, RANKED) if mine == "demand" or said else limit)
+    rows = await alike(conn, r, max(limit, RANKED))
     if said:
         fits = await _read_fits(conn, [k for k, v in said.items() if v])
         have = {x["id"] for x in fits}
         rows = [*fits, *(x for x in rows if x["id"] not in have)]
+    rows = [x for x in rows if said.get(x["id"], None if _about(r, x) else False) is not False]
 
     def order(x: dict) -> tuple[bool, int]:
-        return (x["attributes"] or {}).get("side") == mine, {True: 0, None: 1, False: 2}[said.get(x["id"])]
+        return (x["attributes"] or {}).get("side") == mine, 0 if said.get(x["id"]) else 1
 
     if mine == "demand" and rows:
-        # Arayanin cumlesindeki olcutler (renk, tutar, yer): tutanlar once. Yalniz sira degisir; hicbir kayit elenmez.
+        # Arayanin cumlesindeki olcutler (renk, tutar, yer): tutanlar once. Yalniz sira degisir.
         off = find.rank(rows, _first(r))
         rows = [x for _, x in sorted(zip(off, rows, strict=True), key=lambda p: (*order(p[1]), p[0]))]
     elif said:
@@ -741,6 +765,8 @@ async def sponsored(conn: AsyncConnection, r: dict, limit: int = sponsor.PER_LIS
     side = job_side(r)
     out = []
     for s in await sponsor.for_job(conn, q, terms, side, limit=limit):
+        if not _about(r, {**s, "id": s["listing_id"], "created_at": None}):     # odeyen de olsa konusu baska olan kayit cikmaz
+            continue
         live = await promos.live(conn, s["listing_id"])
         a = s["attributes"] or {}
         out.append({"listing_id": str(s["listing_id"]), "title": s["name"], "role_label": a.get("role_label"),

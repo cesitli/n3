@@ -41,7 +41,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -570,6 +570,45 @@ def is_service(name: str | None) -> bool:
 
     t = f" {fold(name)} "
     return any(_stem_in(fold(w), t, strict=True) for w in HINTS.service_words)
+
+
+_heads: tuple[Catalog | None, frozenset[str]] = (None, frozenset())
+
+
+def _shared_heads() -> frozenset[str]:
+    """Birden cok turun adinda ortak olan tamlama basi: "tadilat ustası" ve "... ustası" -> "ustasi". Hangi is oldugunu soylemez.
+    Liste yazilmaz, katalogdaki adlardan cikar."""
+    global _heads
+    if _heads[0] is not _current:
+        n = Counter(p.split()[-1] for p in {p for t in _current.types.values() for p in _parts(t.label) if " " in p})
+        _heads = (_current, frozenset(w for w, k in n.items() if k > 1))
+    return _heads[1]
+
+
+def _parts(label: str) -> list[str]:
+    return [f for x in re.split(r" ve |[,/]", label) if (f := fold(x).strip())]
+
+
+def names_type(ty: Type, stem: str) -> bool:
+    """Bu sozcuk tek basina turu soyler mi. Pek cok turde gecen soz soylemez: "tadilat ustası"ndaki "usta" bisikletini tamir
+    ettireni tadilatciya baglamaz. Modelin tanimladigi turun sozcukleri ayrica denetimden gecmedi: "Telefon tamiri" turune yazilmis
+    "tamir" ya da "kırık" telefonu soylemez; turun adini ayirt eden sozcuk ("telefon") ya da birden cok sozcuklu, yalniz is adi
+    olmayan bir soz gerekir."""
+    common = _shared_heads()
+    # Satilabilen seyin adinda tamlama basi seyin kendisidir ("cep telefonu"); iste ise isi yapanin genel adidir
+    heads = {p.split()[-1] for p in _parts(ty.label) if " " in p} & common if "sell_asset" not in ty.routes else set()
+    own = {w for p in _parts(ty.label) for w in p.split()}
+
+    def near(w: str, words: set[str]) -> bool:
+        return any(m.startswith(w) or len(m) > 2 and w.startswith(m) for m in words)
+
+    if " " not in stem and near(stem, heads) and not near(stem, own - heads):
+        return False
+    if not ty.by_model:
+        return True
+    mark = {w for w in own - heads if not is_service(w)} or own
+    said = [w for w in stem.split() if mark == own or not is_service(w)]
+    return len(said) > 1 or any(near(w, mark) for w in said if len(w) > 2)
 
 
 def kind_for(name: str | None) -> Type | None:

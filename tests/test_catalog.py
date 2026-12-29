@@ -102,3 +102,27 @@ def test_model_type_is_checked_by_core():
     ("Akvaryum bakımı", "akvaryum_bakimi"), ("Çatı / oluk", "cati_oluk"), ("1", ""), ("", "")])
 def test_slug(text, key):
     assert catalog.slug(text) == key
+
+
+def test_a_shared_word_does_not_pull_a_job_into_a_learned_type():
+    """Modelin tanimladigi turde her turde gecen soz ("tamir", "kırık") turu soylemez; turun adini ayirt eden soz soyler."""
+    from app import catalog
+    t = catalog.make_type("deneme_telefon_tamiri", {"label": "Telefon tamiri", "words": ["telefon tamiri", "telefon", "tamir", "kirik", "ekran degisimi"],
+                                                    "origin": {"by": "model"}})
+    assert [w for w in t.words if catalog.names_type(t, w)] == ["telefon tamiri", "telefon"]
+    k = catalog.make_type("deneme_kilitci", {"label": "Çilingir", "words": ["cilingir", "kapi acma", "anahtar"], "origin": {"by": "model"}})
+    assert [w for w in k.words if catalog.names_type(k, w)] == ["cilingir", "kapi acma"]
+    elle = catalog.make_type("deneme_elle", {"label": "Telefon tamiri", "words": ["tamir"]})
+    assert catalog.names_type(elle, "tamir")          # insan denetiminden gecen turun sozcukleri oldugu gibi
+
+
+def test_a_head_word_shared_by_many_types_names_none_of_them():
+    """"Usta" pek cok turun adinda gecer: bisiklet ustasi arayan tadilatciya baglanmaz. Kendi sozcugunu soyleyen baglanir."""
+    from app import catalog
+    from app.places.trades import trade_for
+    heads = catalog._shared_heads()
+    ortak = [(t, w) for t in catalog.current().trades for w in t.words for h in heads if h.startswith(w) and len(t.label.split()) > 1]
+    assert ortak
+    for t, w in ortak:
+        assert trade_for(f"bisikletim için {w} arıyorum") is None
+        assert trade_for(f"{t.label} arıyorum") is t

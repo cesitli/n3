@@ -1539,7 +1539,7 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
                 **({"signals": signals.for_record(found)} if found else {}),
                 **({"role_fixed": True} if role_fixed else {}),
                 # 2. kademe: niyet onceki sohbetle dogduysa baslik modelin kisa basligi ("Evet, ac" degil)
-                **({"title": turn.out.title[:80]} if prior and turn and turn.out.title else {})}),
+                **({"title": turn.out.title[:80]} if turn and turn.out.title and not turn.out.also else {})}),
          datetime.now(timezone.utc) + timedelta(days=s.intent_ttl_days)),
     )
     intent = await cur.fetchone()
