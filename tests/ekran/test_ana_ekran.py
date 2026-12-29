@@ -283,12 +283,12 @@ async def test_listeden_secilen_isletmelere_birlikte_sorulur(sayfa):
     assert {bir, *oteki} == {no, no2}
 
 
-async def test_bos_sayfada_ilk_kaydi_kisi_ekler(sayfa):
-    """Firmasi olmayan ilce: "Talebimi ekle" is, "Sayfamı aç" sayfa kurulumu baslatir; konum ve tur hazirdir."""
+async def test_bos_sayfada_ilk_isi_kisi_baslatir(sayfa):
+    """Firmasi olmayan ilce: "Arıyorsan" tarafi is, "Sunuyorsan" tarafi sayfa kurulumu baslatir; konum ve tur hazirdir."""
     yol = directory.path("Ardahan", "Posof", isler.rehber_turu().key)
-    for dugme, islem in (("Talebimi ekle", False), ("Sayfamı aç", True)):
+    for taraf, islem in (("Arıyorsan", False), ("Sunuyorsan", True)):
         p = await sayfa.open(yol)
-        await p.locator("#ssr .call").get_by_text(dugme).click()
+        await p.locator(f"#ssr h2:text-is('{taraf}') ~ ul.starts").first.locator("a").first.click()
         if await p.locator("#notice-go").count():
             await p.locator("#notice-go").click()
         kart = p.locator("#home-say .kid").last

@@ -374,10 +374,6 @@ input[type=range] { width: 100%; accent-color: var(--brand); }
 .g-pick input { width: 20px; height: 20px; }
 .g-ask { position: sticky; bottom: 12px; z-index: 2; margin: 10px 0; }
 .g-ask .btn { width: 100%; }
-.ssr .call { margin: 16px 0; padding: 14px; border-radius: 14px; background: var(--soft); }
-.ssr .call h2 { margin-top: 0; }
-.ssr .call h3 { margin: 12px 0 2px; font-size: 15px; }
-.ssr .call p { margin: 4px 0; }
 .g-star { color: #9a6700; font-weight: 600; font-size: 14px; white-space: nowrap; }
 .gw .pv-box { position: relative; max-width: 480px; max-height: calc(100dvh - 32px); overflow-y: auto; overscroll-behavior: contain; }
 .gw .pv-box:focus { outline: none; }

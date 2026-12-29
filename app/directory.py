@@ -358,7 +358,7 @@ async def page_data(conn: AsyncConnection, city: str, district: str | None, t: c
             "starts": [{**x, "result": res.get(x["journey"])} for x in starts(t, city, district)],
             "posts": await post_rows(conn, city, district, t.key),
             "guide": [g for g in here if g["listing_id"] not in shown],
-            "page_result": next((x["result"] for x in ways if actions.is_setup(x["key"])), None),
+            "setup": next((x for x in ways if actions.is_setup(x["key"])), None),       # sayfa kurma islemi: adi ve sonucu sozlukten
             "near": near,       # yalniz burada hic isletme yoksa; sayfayi dizine sokmaz (indexable)
             "path": path(city, district, t.key), "nearby": await nearby(conn, city, district, t)}
 
@@ -542,36 +542,29 @@ def _guide_li(x: dict, d: dict) -> str:
             + ("" if x.get("claimed") else "<button type=\"button\" class=\"linkish g-mine\">İşletme senin mi? Üzerine al</button>") + "</li>")
 
 
-def _invite(d: dict) -> list[str]:
-    """Sayfayi buyuten cagri. Bos sayfa cikmaz sokak degil ilk kaydin eklendigi yerdir: arayan talebini, elinde olan ilanini,
-    isi yapan isletmesini ekler; tur ve konum hazir gelir. Hangi dugmenin cikacagini turun islemleri (kimin tarafi) ve
-    rehberde karsiligi olup olmadigi soyler. Bekleyen talep varsa sayisi yazar (yayindaki kayittan; yoksa soylenmez)."""
+def _sides(d: dict) -> list[str]:
+    """Denklemin islem satiri iki tarafa ayrilir: arayan ve sunan. Dugmelerin adi ve sonucu islem sozlugunden gelir; ture yeni
+    islem eklenince burada kendiliginden cikar. Sayfa kurma da sunan tarafin islemidir ve her aktore aciktir."""
     from html import escape as e
 
     from app.places.trades import by_key
 
-    t, place, name = d["type"], d["district"] or d["city"], _lower(d["type"].label)
+    t, place = d["type"], d["district"] or d["city"]
+    give = [s for s in d["starts"] if (a := actions.get(s["journey"])) and a.side == "supply"]
+    want = [s for s in d["starts"] if s not in give]
+    if (w := d.get("setup")) and (not give or ((tr_ := by_key(t.key)) is not None and tr_.cats)):
+        give = [*give, {"journey": w["key"], "label": w["label"], "result": w["result"],
+                        "text": f"{_place(d['city'], d['district'])} bölgesindeki {_lower(t.label)} işletmem için sayfa kurmak istiyorum"}]
     empty = not (d["items"] or d.get("posts") or d.get("guide"))
     wait = sum(1 for x in d.get("posts") or [] if x["side"] == "demand")
-    want, give = _of_side(d, "demand"), _of_side(d, "supply")
-    end = lambda x: f" <small>= {e(x)}</small>" if x else ""      # noqa: E731
-    go = lambda s, text: f"<li><a class=\"btn\" href=\"/\" data-start=\"{e(s['text'])}\">{text}</a>{end(s.get('result'))}</li>"      # noqa: E731
-    page = (f"<li><button type=\"button\" class=\"btn\" data-start=\"{e(_place(d['city'], d['district']))} bölgesindeki {e(name)} işletmem için sayfa kurmak istiyorum\">"
-            f"Sayfamı aç</button>{end(d.get('page_result'))}</li>")
-    # Iki taraf: arayan ve sunan. Kimin sundugu (kisi, isletme, dernek, kurum) fark etmez; sayfa her aktorundur
-    offer = [*([go(give, "İlanımı ekle")] if give else []), *([page] if (tr_ := by_key(t.key)) is not None and tr_.cats or give is None else [])]
-    head = f"{tr.locative(place)} ilk kaydı sen ekle" if empty else f"{tr.locative(place)} şu an {wait} {name} talebi yayında" if wait else "Aranan sen misin?"
-    out = ["<section class=\"call\">", f"<h2>{e(head)}</h2>"]
-    if empty:
-        out.append("<p>Burada henüz kayıt yok. Yayınladığın kayıt bu sayfada görünür.</p>")
-        if want:
-            out.append("<h3>Arıyorsan</h3><p>Yer ve tür hazır; yayınlarsan sunanlar görür.</p><ul class=\"starts\">" + go(want, "Talebimi ekle") + "</ul>")
-    out.append("<h3>Sunuyorsan</h3><p>" + ("Bu taleplere dön; " if wait else "Arayanlar seni burada bulsun; ") + "kişi, işletme, dernek ya da kurum olman fark etmez."
-               + (" Yukarıdaki listedeysen “Üzerine al”a dokun." if d.get("guide") else "") + "</p><ul class=\"starts\">" + "".join(offer) + "</ul>")
-    out.append("</section>")
-    if d.get("near"):
-        out.append("<h2>En yakındaki işletmeler</h2>" + _guide_ul(d) + "".join(_guide_li(x, d) for x in d["near"]) + "</ul>" + ASK_BAR
-                   + "<p class=\"small\">Bilgiler açık veriden: Overture Maps Foundation (CDLA Permissive 2.0).</p>")
+    out = [f"<p>{e(tr.locative(place))} ilk işi sen başlat: tür ve konum hazır.</p>"] if empty else []
+    for head, note, rows in (("Arıyorsan", "", want),
+                             ("Sunuyorsan", f"{tr.locative(place)} şu an {wait} {_lower(t.label)} talebi yayında." if wait
+                              else "Kişi, işletme, dernek, kooperatif ya da kurum olman fark etmez.", give)):
+        if rows:
+            out.append(f"<h2>{head}</h2>" + (f"<p>{e(note)}</p>" if note else "") + "<ul class=\"starts\">" + "".join(
+                f"<li><a class=\"btn\" href=\"/\" data-start=\"{e(s['text'])}\" data-journey=\"{e(s['journey'])}\">{e(s['label'])}</a>"
+                + (f" <small class=\"muted\">= {e(s['result'])}</small>" if s.get("result") else "") + "</li>" for s in rows) + "</ul>")
     return out
 
 
@@ -585,11 +578,7 @@ def render(d: dict) -> str:
     out = [f"<h1>{e(d['district'] or d['city'])} {e(_lower(t.label))}</h1>",
            (f"<dl class=\"eq-fix\"><dt>Ne</dt><dd>{e(tr.capital(t.label))}</dd><dt>Nerede</dt><dd>{e(_where(d))}</dd>"
             "<dt>İşlem</dt><dd>aşağıdan seç</dd></dl>")]
-    if d["starts"]:
-        out.append("<ul class=\"starts\">" + "".join(
-            f"<li><a class=\"btn\" href=\"/\" data-start=\"{e(s['text'])}\" data-journey=\"{e(s['journey'])}\">{e(s['label'])}</a>"
-            + (f" <small class=\"muted\">= {e(s['result'])}</small>" if s.get("result") else "") + "</li>"
-            for s in d["starts"]) + "</ul>")
+    out += _sides(d)
     if d["items"]:
         out.append(f"<h2>{e(_where(d))} içinde sayfası olan işletmeler</h2><ul class=\"dir\">")
         for x in d["items"]:
@@ -616,7 +605,9 @@ def render(d: dict) -> str:
                    "İşletmen listede yok mu? <button type=\"button\" class=\"linkish\" "
                    "data-start=\"İşletmem için sayfa kurmak istiyorum\">Sayfanı aç</button>. "
                    "Listede görünmek istemiyor musun? <a href=\"/iletisim\">Kaldırılmasını iste</a>.</p>")
-    out += _invite(d)
+    if d.get("near"):
+        out.append("<h2>En yakındaki işletmeler</h2>" + _guide_ul(d) + "".join(_guide_li(x, d) for x in d["near"]) + "</ul>" + ASK_BAR
+                   + "<p class=\"small\">Bilgiler açık veriden: Overture Maps Foundation (CDLA Permissive 2.0).</p>")
     if fields := [f.label for f in catalog.fields_for(t.key)][:8]:
         out.append(f"<p>Sana soracaklarımız: {e(', '.join(fields))}.</p>")
     if offers := [n for n, _ in t.offerings][:10]:

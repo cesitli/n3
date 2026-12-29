@@ -353,19 +353,25 @@ async def test_rating_needs_a_verified_phone(client, places, monkeypatch):  # no
 
 
 async def test_empty_page_is_where_the_first_record_starts(client, places):  # noqa: F811
-    """Hic kaydi olmayan ilce sayfasi: talep, ilan ya da isletme ekletir ve en yakin isletmeleri gosterir; dizine ilk kayitla girer.
-    Hangi dugmenin cikacagini turun islemleri soyler: arsada ilan, boyacida isletme."""
-    from app import catalog, directory
+    """Hic kaydi olmayan ilce sayfasi: turun butun islemleri iki tarafta, sonucuyla durur ve en yakin isletmeler
+    gorunur; dizine ilk kayitla girer."""
+    from app import actions, catalog, directory, equation
     from app.db.pool import anon_tx
     from app.places.tr import IL
 
     ne = {k: directory.part(k) for k in ("boya", "arsa")}
+    yon = lambda t: {x for x in ("Arıyorsan", "Sunuyorsan") if f"<h2>{x}</h2>" in t}      # noqa: E731
+    isler = lambda t: set(re.findall(r'data-start="[^"]+" data-journey="([^"]+)"[^>]*>[^<]+</a> <small[^>]*>= [^<]+<', t))      # noqa: E731
+
+    def beklenen(k: str, sayfa: bool) -> set:     # turun butun islemleri, her biri sonucuyla
+        return {*directory.sentences(catalog.get(k)), *(x["key"] for x in equation.journeys({}) if sayfa and actions.is_setup(x["key"]))}
+
     t = (await client.get(f"/samsun/terme/{ne['boya']}")).text
-    assert "noindex, follow" in t and "ilk kaydı sen ekle" in t and "Talebimi ekle" in t and "Sayfamı aç" in t and "İlanımı ekle" not in t
+    assert "noindex, follow" in t and "ilk işi sen başlat" in t and yon(t) == {"Arıyorsan", "Sunuyorsan"} and isler(t) == beklenen("boya", True)
     assert "En yakındaki işletmeler" in t and "data-place=" in t and "Terme bölgesindeki" in t
     il = next(directory.part(c) for c in IL.values() if c != "Samsun")
     t = (await client.get(f"/{il}/{ne['arsa']}")).text
-    assert "Talebimi ekle" in t and "İlanımı ekle" in t and "Sayfamı aç" not in t and t.count("<small>= ") >= 2
+    assert yon(t) == {"Arıyorsan", "Sunuyorsan"} and isler(t) == beklenen("arsa", False)
     # Isletmesi olan yerde: ilk kayit cagrisi yok; satirda hemen yapilabilecekler var
     _q("REFRESH MATERIALIZED VIEW core.place_pages")
     ad, ilce = _q("SELECT name, district FROM core.nodes WHERE id = %s", places["t-1"])[0]
@@ -373,7 +379,7 @@ async def test_empty_page_is_where_the_first_record_starts(client, places):  # n
         d = await directory.page_data(conn, "Samsun", ilce, catalog.get("boya"))
         su_an = await directory.city_data(conn, "Samsun")
     h = directory.render(d)
-    assert ad in h and "ilk kaydı" not in h and not d["near"] and "g-go" in h and "g-pick" in h and "Üzerine al" in h and "/maps/search/" in h
+    assert ad in h and "ilk işi" not in h and not d["near"] and "g-go" in h and "g-pick" in h and "Üzerine al" in h and "/maps/search/" in h
     assert any(x["href"] == directory.path("Samsun", None, "boya") and x["n"] >= 1 for x in su_an["works"])
     assert "işletmesi olan işler" in directory.render_city("Samsun", su_an)
     talep = {"name": "Ev boyanacak", "path": "/is/x", "side": "demand", "district": None, "facts": []}
