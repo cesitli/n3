@@ -583,6 +583,23 @@ async def test_buying_words_the_rules_do_not_know_reach_the_goods(client, ted, m
         assert var >= {"Kolye", "Küpe", "Siyah"} and r["reply"].startswith("Takı") and r["suggestions"] == [takilar, aksesuarlar]
         r, var = await yaz("annem mutlu olsun istiyorum", start=True)             # kisi isi kendisi baslatti
         assert var is None and r["intent_id"]
+        # Dokunarak: turu ve almak islemini secene urunler gelir, model cagrilmaz; ust tur altindakileri getirir. Satisi olmayan
+        # tur ya da baska islem iste kalir
+        d = (await cl.get("/v1/equation")).json()
+        assert {taki, aksesuar} <= {t["key"] for t in d["goods"]} & {t["key"] for t in d["all_types"]} and "buy" in d["shelf"]
+        ust = next(k for k in catalog.path(taki)[1:] if k not in catalog.path(aksesuar))
+        assert any(taki in {k["key"] for k in t["kids"]} for t in d["types"]) and ust in d["on_sale"]
+        assert all(not t["journeys"] or "buy" in t["journeys"] for t in d["all_types"] if t["key"] in d["on_sale"])
+        bos = next(t.key for t in catalog.current().types.values() if "buy" in t.routes and t.key not in d["on_sale"])
+        once = len(m.gelen)
+        for tur, islem, urun in ((taki, "buy", {"Kolye", "Küpe"}), (ust, "buy", {"Kolye", "Küpe"}), (taki, "sell_asset", None), (bos, "buy", None)):
+            r, var = await yaz("bunu seçtim", start=True, chosen={"type": tur, "journey": islem})
+            assert var == urun and bool(r["intent_id"]) == (urun is None), (tur, islem)
+        assert len(m.gelen) == once
+        # Is acan kisinin onerisinde de ayni urun satin alinabilir gorunur: saticisinin adi ve fiyatiyla
+        r, _ = await yaz("gümüş kalp kolye almak istiyorum", start=True)
+        o = next(x for x in (await cl.get(f"/v1/jobs/{r['intent_id']}/match")).json()["suggestions"] if x["title"].endswith("Kolye"))
+        assert o["buy"] and o["seller"] and "TL" in o["price"]
         async with anon_tx() as conn:
             bilgi, turler = await shelf.facts(conn)
         assert {takilar, aksesuarlar} <= set(turler) and "gün" in bilgi["kargoya_verilme"] and "kart" in bilgi["odeme"].lower() and "14" in bilgi["iade"]

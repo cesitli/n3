@@ -1043,9 +1043,12 @@ async def _chitchat(conn: AsyncConnection, owner_id: UUID, text: str, reply: str
 
 
 def _buys(kind: str | None) -> bool:
-    """Almak: karsi taraftan bir sey isteyen, yerinde yapilmayan ve gun ayirtmayan islem (islem sozlugunden)."""
+    """Almak: karsi taraftan bir sey isteyen, yerinde yapilmayan, gun ayirtmayan ve satistaki bir turun yolu olan islem
+    (sozluklerden). "Bijuteri dükkanı devralmak" da ister ama hicbir urunun yolu degildir: ona urun cikmaz."""
+    from app.agent import shelf
+
     a = actions.get(kind)
-    return bool(a and a.side == "demand" and a.flow == "quote" and not a.local and not actions.hold(kind))
+    return bool(a and a.side == "demand" and a.flow == "quote" and not a.local and not actions.hold(kind) and shelf.sold_by(kind))
 
 
 async def _goods(conn: AsyncConnection, owner_id: UUID, turn: Turn | None, text: str, held: dict | None,
@@ -1119,10 +1122,12 @@ async def _job_chat(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, now:
 async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None, message: str,
                     intent_id: UUID | None = None, *, force_new: bool = False,
                     role_fixed: bool = False, talk: int = 0, verified: bool = False,
-                    start: bool = False, after: str | None = None, drop: set[str] | None = None) -> ChatResult:
+                    start: bool = False, after: str | None = None, drop: set[str] | None = None,
+                    chosen: tuple[str, str] | None = None) -> ChatResult:
     """role_fixed: kullanici sol seritte rolu acikca secti; yeni is o role acilir (model rol degistirmez) ve
     benzer yarim is yalniz o rolde aranir. talk: ekranda bu mesajdan once gorunen issiz (sohbet) mesaj sayisi.
-    start: isi kisi dugmeyle baslatti, cumle arama sayilmaz. after, drop: ekrandaki liste (find.narrow)."""
+    start: isi kisi dugmeyle baslatti, cumle arama sayilmaz. after, drop: ekrandaki liste (find.narrow).
+    chosen: (tur, islem) dokunarak secildi; almaksa ve satista urunu varsa is yerine urunler gelir."""
     s = get_settings()
     _role.set(role_edge_id)
     if chitchat.crisis(message):
@@ -1217,6 +1222,16 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
         a = await answers.respond(conn, owner_id, role_edge_id, text, [{"kaynak": "sayfa", "sayfa": page_key}],
                                   prior=await _recent_chat(conn, owner_id, talk))
         return await _answered(conn, owner_id, text, a, at)
+    if chosen and not (force_new or sensitive):
+        # Turu ve islemi kisi dokunarak secti: niyet belli, model beklenmez. Uyan urun yoksa asagida is olur
+        from app.agent import shelf
+        from app.screens.compose import chat_screen
+
+        picks = await shelf.under(conn, chosen[0])
+        if picks and _buys(chosen[1]) and (b := await shelf.show(conn, owner_id, picks, text)) is not None:
+            r = await _shown(conn, owner_id, text, shelf.reply(b), chat_screen([b]), {"key": "find", "label": "Liste"}, at)
+            r.suggestions = [p.tur for p in picks][:4] if len(picks) > 1 else []
+            return r
     if not (force_new or start or sensitive) and (mine := await navigate.find_jobs(conn, owner_id, text)) is not None:
         # Kendi islerini durumuyla ya da adiyla soruyor ("beni bekleyen işler", "boya işimi bul"): ayri arama yok
         dest, said, scr = mine

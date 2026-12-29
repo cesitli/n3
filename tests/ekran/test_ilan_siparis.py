@@ -1,5 +1,6 @@
 """Kartla satin alma (docs/Onayli-Ekranlar.md): satici ilanini satisa acar; ilk kez gelen alici sohbete bir cumle yazip tek
 karttan oder; siparis kendiliginden kesinlesir; kargo, teslim ve iade siparisin icinden yurur, para karta doner."""
+import asyncio
 import re
 
 import psycopg
@@ -242,3 +243,50 @@ async def test_siparis_kapaliyken_ilan_eskisi_gibi(sayfa, site):
     await expect(p.locator(".pr-seller")).to_contain_text("burada görünmez")
     await p.locator("#jobcard").get_by_role("button", name="Satıcıya yaz").locator("visible=true").click()
     await expect(p.locator("[data-block=message] input[type=tel]")).to_be_visible()
+
+
+async def test_dokunarak_alisveris_ve_iste_satin_al(sayfa, site):
+    """Yazmadan: "Satıştaki ürünler" > tür > urunler > "Satın al". Is acan da onerisinde ayni dugmeyi ve saticinin adini gorur."""
+    x = await isler.yayin_adimi(sayfa, urun=True, tutar=450)
+    lid = await isler.yayinla(sayfa, x["id"])
+    await _satici(sayfa, x, await sayfa.open(f"/is/{x['id']}"))
+    _dogrula(x["id"])
+    ad = (await sayfa.api.get(f"/v1/listings/{lid}")).json()["listing"]["title"]
+    for _ in range(40):                                                            # raf arkada tazelenir
+        d = (await sayfa.api.get("/v1/equation")).json()
+        if tur := next((t["label"] for t in d.get("goods") or [] if t["key"] == x["tur"]), None):
+            break
+        await asyncio.sleep(0.3)
+    ctx, a = await _ziyaretci(sayfa)
+    sahip, sayfa.page = sayfa.page, a
+    await a.goto(site, wait_until="networkidle")
+    await a.locator("#notice-go").click()
+    eq = a.locator("#eq")
+    await expect(eq.locator(".eq-miss")).to_contain_text("İşlem")                  # dugme neden kapali yazar
+    await eq.get_by_role("button", name="Satıştaki ürünler").click()
+    await eq.get_by_role("button", name=tur, exact=True).click()
+    git = eq.locator(".eq-go")
+    await expect(git).to_have_text("Ürünleri göster")
+    await expect(eq.locator(".eq-miss")).to_have_count(0)
+    await _tasmiyor(a)
+    await sayfa.shot("dokunarak-secim")
+    await git.click()
+    satir = a.locator(".fd li").filter(has_text=ad).first
+    await expect(satir).to_be_visible(timeout=15000)
+    if await satir.locator(".fd-buy").count():
+        await satir.locator(".fd-buy").click()
+    await expect(satir.locator(".buy .buy-go")).to_be_visible(timeout=15000)
+    await expect(a.locator(".flow-box")).to_have_count(0)                          # is acilmadi
+    await sayfa.shot("dokunarak-urunler")
+
+    await a.get_by_role("button", name="Bu aramayla iş başlat").click()
+    ic = a.frame_locator(".flow-box iframe")
+    oneri = ic.locator(".sugg").filter(has_text=ad).filter(has=ic.locator(".fd-buy")).first
+    await expect(oneri).to_contain_text("Satıcı: Deneme Giyim", timeout=20000)
+    await expect(oneri.get_by_role("button", name="İlgileniyorum")).to_have_count(0)
+    await oneri.scroll_into_view_if_needed()
+    await sayfa.shot("iste-oneri")
+    await oneri.locator(".fd-buy").click()
+    await expect(ic.locator(".sugg .buy .buy-go")).to_be_visible(timeout=15000)          # ayni siparis karti, isin icinde
+    sayfa.page = sahip
+    await ctx.close()

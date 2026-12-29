@@ -723,22 +723,32 @@ async def look(conn: AsyncConnection, owner_id: UUID, text: str, drop: set[str] 
             **({"missed": [w.alts[0][:40] for w in m.unknown][:3]} if m.unknown else {})}, sure=not m.unknown and not _own_thing(m) and not (strict and _asks(text)))
 
 
-async def _buyable(conn: AsyncConnection, m: Matcher, rows: dict[str, dict], items: list[dict]) -> None:
-    """Kartla satilan kayitlara "Satin al" isareti ve cumlede gecen secenekler ("siyah M beden" -> Renk Siyah, Beden M)."""
+async def for_sale(conn: AsyncConnection, rows: list[dict]) -> dict[str, str | None]:
+    """Su an kartla satin alinabilen kayitlar ve dogrulanmis saticilarinin adi (rows: id, owner_id, attributes)."""
     from app.agent import sellers
 
-    shut: dict[UUID, bool] = {}
-    for x in items:
-        r = rows[x["listing_id"]]
-        a = r["attributes"] or {}
-        o = a.get("order") or {}
-        if x.get("own") or "terms" not in o or not o.get("items") or o["items"][0].get("stock") == 0:
+    who: dict[UUID, tuple[bool, str | None]] = {}
+    out: dict[str, str | None] = {}
+    for r in rows:
+        o = (r["attributes"] or {}).get("order") or {}
+        if "terms" not in o or not o.get("items") or o["items"][0].get("stock") == 0:
             continue
-        if r["owner_id"] not in shut:
-            shut[r["owner_id"]] = bool(await sellers.closed(conn, await sellers.public(conn, r["id"])))
-        if shut[r["owner_id"]]:
+        if r["owner_id"] not in who:
+            s = await sellers.public(conn, r["id"])
+            who[r["owner_id"]] = (await sellers.closed(conn, s) is None, (s or {}).get("title"))
+        if who[r["owner_id"]][0]:
+            out[str(r["id"])] = who[r["owner_id"]][1]
+    return out
+
+
+async def _buyable(conn: AsyncConnection, m: Matcher, rows: dict[str, dict], items: list[dict]) -> None:
+    """Kartla satilan kayitlara "Satin al" isareti ve cumlede gecen secenekler ("siyah M beden" -> Renk Siyah, Beden M)."""
+    sale = await for_sale(conn, [rows[x["listing_id"]] for x in items if not x.get("own")])
+    for x in items:
+        if x["listing_id"] not in sale:
             continue
         x["buy"] = True
+        a = rows[x["listing_id"]]["attributes"] or {}
         said = [alt for w in m.said.words if not w.neg for alt in w.alts]
         picks = {p["id"]: [v for v in p["values"] if " ".join(tokens(v)) in said] for p in (a.get("product") or {}).get("options") or []}
         if picks := {k: v[0] for k, v in picks.items() if len(v) == 1}:
