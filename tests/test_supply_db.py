@@ -553,6 +553,8 @@ async def test_buying_words_the_rules_do_not_know_reach_the_goods(client, ted, m
             c = json.loads(user.split("\n\nOnceki")[0]) if purpose == "converse" else {}
             if "iptal" in str(c.get("yeni_mesaj")):
                 return LLMResult(text=json.dumps(self.isten), provider=self.name, model="d")
+            if purpose == "shelf":                                               # listedekilerden yalniz ilki istenen seydir
+                return LLMResult(text=json.dumps({"ayni": [1]}), provider=self.name, model="d")
             if (raf := RAF.get(c.get("ilk_cumle"))) is None or c.get("niyet"):
                 return await super().complete_json(system, user, purpose=purpose, **kw)
             self.gelen[c["ilk_cumle"]] = c
@@ -584,9 +586,9 @@ async def test_buying_words_the_rules_do_not_know_reach_the_goods(client, ted, m
         for t in ("uçan halı lazım", "bana 5 liraya kadar takı lazım"):
             r, var = await yaz(t)
             assert var is None and r["intent_id"], t
-        r, var = await yaz("matara lazım")                                       # adi satista yok: ayni turdekiler, nedeniyle
+        r, var = await yaz("matara lazım")                                       # adi satista yok: modelin sectigi, nedeniyle
         b = next(b for b in r["screen"]["blocks"] if b["type"] == "results")
-        assert not var and b["near"] and all("matara" in x["why"][0] for x in b["near"]) and "tam uyan ürün yok" in r["reply"]
+        assert not var and len(b["near"]) == 1 and all("matara" in x["why"][0] for x in b["near"]) and "tam uyan ürün yok" in r["reply"]
         r, var = await yaz("kayıp kolyemi arıyorum")                              # kural kolyeyi tanir, kayibi tanimaz
         assert var is None and r["intent_id"] is None and "nerede" in r["reply"]
         assert (await yaz("kolyemi tamir ettireceğim"))[1] is None
@@ -620,6 +622,11 @@ async def test_buying_words_the_rules_do_not_know_reach_the_goods(client, ted, m
         from app.agent import answers
         from app.db.pool import owner_tx
         ben = _q("SELECT owner_id FROM core.intents WHERE id = %s", iid)[0][0]
+        async with owner_tx(ben) as conn:                                         # sozcugu tutmayan liste de modelden gecer
+            liste = {"items": [{"title": "Yapboz seti"}, {"title": "Küpe seti"}], "near": [{"title": "Kap seti"}], "total": 2, "more": True}
+            assert await shelf.only_same(conn, ben, "bıçak seti", liste) is liste
+            r = await shelf.only_same(conn, ben, "bıçak seti", {**liste, "missed": ["bıçak"]})
+            assert (r["items"], r["near"], r["total"]) == ([{"title": "Yapboz seti"}], [], 1) and "more" not in r
         async with owner_tx(ben) as conn:                                         # iki kaynak ayni listeyi getirir: ekran bozulmaz
             a = await answers.respond(conn, ben, None, "ne satıyorsunuz",
                                       [{"kaynak": "satis", "goster": True}, {"kaynak": "arama", "ne": "kolye"}])
@@ -693,9 +700,14 @@ async def test_a_type_is_not_everything_inside_it(client, ted, monkeypatch):  # 
     await _yayinla(client, iid, v, categories={c["name"]: "giyim" for c in v["categories"]})
     shelf.forget()
     raf = [{"tur": catalog.get("giyim").label, "ad": ["tişört", "t-shirt"]}]
+    ayni: list[str] = []      # modelin "istenen sey budur" dedigi urunler
+    soruldu: list[dict] = []
 
     class Model(FakeProvider):
         async def complete_json(self, system, user, *, purpose, **kw):
+            if purpose == "shelf":
+                soruldu.append(q := json.loads(user))
+                return LLMResult(text=json.dumps({"ayni": [x["no"] for x in q["urunler"] if x["ad"] in ayni] + [999]}), provider=self.name, model="d")
             r = await super().complete_json(system, user, purpose=purpose, **kw)
             if purpose != "converse":
                 return r
@@ -714,6 +726,12 @@ async def test_a_type_is_not_everything_inside_it(client, ted, monkeypatch):  # 
         for t in ("Tişört arıyorum", "siyah tişört arıyorum", "Tişört yok mu"):
             r, var = await yaz(t)
             assert var is None and r["intent_id"], t
+        # Adi hicbir urunde gecmeyeni kural degil model eler: secmedigi hicbir urun gorunmez, sectigi nedeniyle gorunur
+        assert soruldu and {"Saten Gecelik", "Tül Babydoll"} <= {x["ad"] for x in soruldu[0]["urunler"]} and "tişört" in soruldu[0]["aranan"]
+        raf[0]["ad"], ayni[:] = ["yatak kıyafeti"], ["Saten Gecelik"]
+        r, var = await yaz("yatak kıyafeti arıyorum")
+        assert var == ["Saten Gecelik"] and r["intent_id"] is None
+        raf[0]["ad"], ayni[:] = ["tişört", "t-shirt"], []
         async with owner_tx(_q("SELECT owner_id FROM core.intents WHERE id = %s", iid)[0][0]) as conn:      # vitrin de onun yerine konmaz
             a = await answers.respond(conn, _q("SELECT owner_id FROM core.intents WHERE id = %s", iid)[0][0], None, "tişört var mı",
                                       [{"kaynak": "satis", "goster": True}, {"kaynak": "arama", "ne": "tişört"}])

@@ -1086,7 +1086,8 @@ async def _goods(conn: AsyncConnection, owner_id: UUID, turn: Turn | None, text:
     picked = await shelf.show(conn, owner_id, o.raflar, text, after) if o.raflar and _buys(o.kind) else None
     if picked and picked["items"]:                                # modelin sectigi raf, adin baska yazilislarini da bilir
         return picked, shelf.reply(picked), [p.tur for p in o.raflar][:4] if len(o.raflar) > 1 else []
-    if held and held["side"] == "supply" and a and a.side == "demand" and a.flow == "quote" and (not a.local or local_kind(text) == o.kind):
+    if held and held["side"] == "supply" and a and a.side == "demand" and a.flow == "quote" and (not a.local or local_kind(text) == o.kind) \
+            and (held := await shelf.only_same(conn, owner_id, text, held)) is not None:
         return held, find.reply(held), []
     looks = o.kind == ANSWER and all(x.get("kaynak") == "arama" for x in o.oku)       # yalniz seyin adi ya da hediye fikri
     if not o.raflar or not (_buys(o.kind) or looks):
