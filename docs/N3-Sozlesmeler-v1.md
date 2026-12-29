@@ -455,6 +455,7 @@ Satın alma uçları: `GET /v1/listings/{id}/buy` (kartın verisi: ürün, seçe
 | `reply_review` | L1 | yorum, kısa yanıt | işletme yanıtı | yalnız sayfa sahibi ya da rehberdeki işletmeyi üstlenen, bir kez; işletme yorumu silemez |
 | `POST /v1/guide/{id}/claim` | L2 | rehberdeki işletme, yol (`sms`, `code`, `review` ya da boş) | `active` + sayfa işi, `choose`, `code` ya da `asked` + başvuru kodu | 13.18; araç değildir, model çağıramaz; doğrulanmış telefon ister; kanıtı çekirdek denetler (`core.guide_claim`); pencere verisi `GET /v1/guide/{id}` oturumsuz, gizleme `POST /v1/guide/{id}/hidden`, istenen işletme `POST /v1/jobs/{id}/wanted` (isteğe bağlı `ask`: seçilen ürün, hizmet, gün) |
 | `POST /v1/jobs/{id}/places/{node}/ask` | L1 | işin rehberdeki işletmesi, gösterilen seçeneklerden en çok 8 ürün ya da hizmet, gün (`slot`: günün bölümü, `day_range`: kaç gün) | güncel hazır mesaj | 13.18 g; araç değildir, model çağıramaz; serbest metin alınmaz, platform göndermez; yalnız o işletmenin teklif bağlantısında görünür |
+| `POST /v1/jobs/{id}/wanted` | L1 | rehberdeki işletme (`place`), giriş sayfasında onunla birlikte işaretlenenler (`more`, en çok 4) | adı ve sayısı | 13.18; hepsi iş listesinin başında ve seçili gelir; platform göndermez |
 | `publish_listing` | L3 | ilan taslağı | yayınlanmış ilan | doğrulanmış kullanıcı, ücret kuralı |
 | `charge_credit` | L3 | kalem, tutar | `spend` defter kaydı | model önerir, çekirdek düşer |
 | `start_guest_session` | sistem | - | misafir kimliği | Anayasa 15.1 |

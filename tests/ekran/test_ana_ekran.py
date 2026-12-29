@@ -226,7 +226,9 @@ def _rehberde(ilce: str) -> tuple[str, str, str, str]:
 
 
 async def _pencere(p, ad: str):
-    await p.locator("#ssr li[data-place]", has_text=ad).first.click()
+    # satirin dugme olmayan her yeri pencereyi acar: sag ust kosedeki ok
+    k = p.locator("#ssr li[data-place]", has_text=ad).first
+    await k.click(position={"x": (await k.bounding_box())["width"] - 20, "y": 20})
     w = p.get_by_role("dialog", name=ad)
     await expect(w.get_by_role("button", name="İşletme benim")).to_be_visible()
     return w
@@ -253,6 +255,60 @@ async def test_rehberdeki_isletmeye_dokununca_onunla_is_baslar(sayfa):
     iid = await kart.get_attribute("data-job")
     with psycopg.connect(isler.ADMIN) as c:
         assert c.execute("SELECT constraints ->> 'wanted_place' FROM core.intents WHERE id = %s", (iid,)).fetchone()[0] == no
+
+
+async def test_listeden_secilen_isletmelere_birlikte_sorulur(sayfa):
+    """Pencere acmadan: iki isletme isaretlenir, is ikisi basta ve secili olarak baslar. Satirdaki dugmeler pencereyi acmaz."""
+    no, ad, tel, yol = _rehberde("Durağan")
+    no2, ad2, _, _ = _rehberde("Durağan")
+    p = await sayfa.open(yol)
+    satir = lambda a: p.locator("#ssr li[data-place]", has_text=a)      # noqa: E731
+    await expect(satir(ad).locator(f"a[href='tel:{tel}']")).to_be_visible()
+    await expect(satir(ad).get_by_role("link", name="Yol tarifi")).to_be_visible()
+    sor = p.locator("[data-ask-picked]")
+    await expect(sor).to_be_hidden()
+    for a in (ad, ad2):
+        await satir(a).locator(".g-pick").click()
+    await expect(p.get_by_role("dialog")).to_have_count(0)
+    await expect(sor).to_contain_text("2")
+    assert await p.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+    await sayfa.shot("secili")
+    await sor.click()
+    await p.locator("#notice-go").click()
+    kart = p.locator("#home-say .kid").last
+    await expect(kart).to_be_visible()
+    iid = await kart.get_attribute("data-job")
+    with psycopg.connect(isler.ADMIN) as c:
+        bir, oteki = c.execute("SELECT constraints ->> 'wanted_place', constraints -> 'wanted_more' FROM core.intents WHERE id = %s", (iid,)).fetchone()
+    assert {bir, *oteki} == {no, no2}
+
+
+async def test_bos_sayfada_ilk_isi_kisi_baslatir(sayfa):
+    """Firmasi olmayan ilce: "Arıyorsan" tarafi is, "Sunuyorsan" tarafi sayfa kurulumu baslatir; konum ve tur hazirdir."""
+    yol = directory.path("Ardahan", "Posof", isler.rehber_turu().key)
+    for taraf, islem in (("Arıyorsan", False), ("Sunuyorsan", True)):
+        p = await sayfa.open(yol)
+        await p.locator(f"#ssr h2:text-is('{taraf}') ~ ul.starts").first.locator("a").first.click()
+        if await p.locator("#notice-go").count():
+            await p.locator("#notice-go").click()
+        kart = p.locator("#home-say .kid").last
+        await expect(kart).to_be_visible(timeout=15000)
+        iid = await kart.get_attribute("data-job")
+        with psycopg.connect(isler.ADMIN) as c:
+            tur = c.execute("SELECT kind FROM core.intents WHERE id = %s", (iid,)).fetchone()[0]
+        assert actions.is_setup(tur) == islem
+
+
+async def test_bulundugum_ilce_acilir(sayfa):
+    """Konum yalniz ilceyi bulmak icin sorulur; once kisa bilgilendirme gelir."""
+    ctx = sayfa.page.context
+    await ctx.grant_permissions(["geolocation"])
+    await ctx.set_geolocation({"latitude": 41.33, "longitude": 36.27})
+    p = await sayfa.open("/samsun")
+    await p.locator("[data-locate]").click()
+    await p.locator("#notice-go").click()
+    await expect(p.locator("#ssr [role=status]")).to_contain_text("seçildi")
+    await expect(p.locator("#ssr ul.links a").first).to_have_attribute("href", re.compile(r"^/samsun/[a-z0-9-]+/[a-z-]+$"))
 
 
 @onayli("isletme-ustlen")

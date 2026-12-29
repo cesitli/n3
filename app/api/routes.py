@@ -1158,6 +1158,7 @@ async def job_place_ask(intent_id: UUID, node_id: UUID, body: AskIn, me: Me) -> 
 
 class WantedIn(_In):
     place: UUID
+    more: list[UUID] = Field(default=[], max_length=4)      # giris sayfasinda birlikte secilen oburleri
     ask: AskIn | None = None     # pencerede isaretlenen urun, hizmet ve gun
     tur: Annotated[str | None, Field(max_length=60)] = None     # pencerenin acildigi tur: secenekler onundur
 
@@ -1167,7 +1168,7 @@ async def job_wanted(intent_id: UUID, body: WantedIn, me: Me) -> dict:
     """Is, rehberdeki bir isletmenin penceresinden basladi: teklif istenecekler listesinde ilk o gelir."""
     try:
         async with owner_tx(me.owner_id) as conn:
-            return await guide.want(conn, me.owner_id, intent_id, body.place, body.ask, body.tur)
+            return await guide.want(conn, me.owner_id, intent_id, body.place, body.ask, body.tur, body.more)
     except FlowError as e:
         raise _flow_error(e) from e
 
@@ -1256,7 +1257,8 @@ async def place_locate(body: LocateIn, me: Me) -> dict:
     hit = tr_areas.locate(body.lat, body.lon)
     if hit is None:
         raise HTTPException(404, "Bu konuma yakın bir mahalle bulamadım. Listeden seçebilirsin.")
-    return {"place": {k: hit[k] for k in ("city", "district", "neighborhood")}}
+    return {"place": {k: hit[k] for k in ("city", "district", "neighborhood")},
+            "slug": {"city": directory.part(hit["city"]), "district": directory.part(hit["district"])}}      # giris sayfasinin adresi
 
 
 class VisibilityIn(_In):
@@ -4625,6 +4627,11 @@ async def city_hub(il: str):
     city = next((c for c in IL.values() if directory.part(c) == il), None) if len(il) <= 40 else None
     if city is None:
         raise HTTPException(404)
+    try:
+        async with anon_tx() as conn:
+            now = await directory.city_data(conn, city)
+    except psycopg.Error:      # veritabani yoksa da sayfa acilir
+        now = {}
     return page("index.html", meta={"title": f"{city}: " + equation.title(), "url": f"{seo.base()}/{il}",
                                     "description": f"{city} ve ilçelerinde iş başlat: tür ve konum hazır gelir."},
-                robots="noindex, follow", marks={HOME_SLOT: directory.render_city(city)})   # gecis sayfasi: 81 benzer sayfa dizine girmez
+                robots="noindex, follow", marks={HOME_SLOT: directory.render_city(city, now)})   # gecis sayfasi: 81 benzer sayfa dizine girmez

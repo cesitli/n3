@@ -176,6 +176,10 @@ def _under(type_key: str) -> list[str]:
 
 async def post_rows(conn: AsyncConnection, city: str, district: str | None, type_key: str) -> list[dict]:
     """Yerdeki aramaya acik ilan ve talepler (13.13 v1.25): yalniz basligi, onayli alanlari ve resmi."""
+    return await _posts(conn, city, district, _under(type_key), MAX_ITEMS)
+
+
+async def _posts(conn: AsyncConnection, city: str, district: str | None, types: list[str], limit: int) -> list[dict]:
     rows = await rows_by(
         conn,
         """SELECT n.id, n.name, n.attributes FROM core.listing_posts(%(city)s, %(district)s, %(ts)s::text[], %(kind)s, %(n)s) WITH ORDINALITY AS f(id, nth)
@@ -185,7 +189,7 @@ async def post_rows(conn: AsyncConnection, city: str, district: str | None, type
                AND (%(district)s::text IS NULL OR attributes #>> '{{area,district}}' = %(district)s)
                AND attributes ->> 'type' = ANY(%(ts)s)
              ORDER BY created_at DESC LIMIT %(n)s""",
-        {"kind": seo.BUSINESS, "city": city, "district": district, "ts": _under(type_key), "n": MAX_ITEMS})
+        {"kind": seo.BUSINESS, "city": city, "district": district, "ts": types, "n": limit})
     out = []
     for r in rows:
         a = r["attributes"] or {}
@@ -241,24 +245,35 @@ async def nearby(conn: AsyncConnection, city: str, district: str | None, t: cata
 
 
 GUIDE_LIMIT = 12
+NEAR_LIMIT = 6
 
 
 async def guide_rows(conn: AsyncConnection, city: str, district: str | None, t: catalog.Type) -> list[dict]:
     """Rehberdeki (acik veri, Overture) uye olmayan isletmeler: ad, tur adi, ilce ve isletmenin kendi yayimladigi
     telefon, adres ve web sitesi (proje sahibi istedi: iletisimsiz liste ise yaramaz, sahte sanilir; v1.26).
     Satira dokununca pencere acilir (places/guide.py, v1.31). Puan yalniz burada tamamlanan isten gelir. Siralama koddadir, model secmez (places.search)."""
+    return (await _guide(conn, city, district, t))[0]
+
+
+async def _guide(conn: AsyncConnection, city: str, district: str | None, t: catalog.Type) -> tuple[list[dict], list[dict]]:
+    """(buradakiler, yakindakiler): burada hic isletme yoksa en yakin ilce ve illerdekiler; gelen kisi eli bos donmez."""
     from app.places import search
     from app.places.trades import by_key
 
     trade = by_key(t.key)
     if trade is None:
-        return []
+        return [], []
     try:
         async with conn.transaction():   # rehber yoksa ya da sorgu bozulursa sayfa yine acilir
-            r = await search.nearby(conn, trade, city, district, limit=GUIDE_LIMIT)
+            here = await search.nearby(conn, trade, city, district, limit=GUIDE_LIMIT)
+            items = [x for x in here["items"] if not x.get("km") and (not district or x["district"] == district)]
+            near = [] if items else here["items"] or (await search.nearby(conn, trade, city, None, limit=NEAR_LIMIT, far=True))["items"]
     except Exception:   # noqa: BLE001
-        return []
-    items = [x for x in r["items"] if not district or x["district"] == district]
+        return [], []
+    return await _rows(conn, items), await _rows(conn, near[:NEAR_LIMIT])
+
+
+async def _rows(conn: AsyncConnection, items: list[dict]) -> list[dict]:
     if not items:
         return []
     cur = await conn.execute(
@@ -272,7 +287,7 @@ async def guide_rows(conn: AsyncConnection, city: str, district: str | None, t: 
         e = extra.get(x["node_id"]) or {}
         web = e.get("website") or None
         out.append({"id": x["node_id"], "rating": x.get("rating"), "claimed": bool(x.get("claimed")), "listing_id": x.get("listing_id"),
-                    "name": x["name"], "label": x["label"], "district": x["district"], "phone": e.get("phone"),
+                    "name": x["name"], "label": x["label"], "district": x["district"], "city": x["city"], "km": x.get("km"), "phone": e.get("phone"),
                     "address": e.get("address"),
                     "website": web if web and web.startswith(("https://", "http://")) else None})
     return out
@@ -335,12 +350,16 @@ async def page_data(conn: AsyncConnection, city: str, district: str | None, t: c
     items.sort(key=lambda x: (x["rating"] is None, -(x["rating"] or {}).get("avg", 0), -(x["rating"] or {}).get("count", 0)))
     from app import equation
 
-    res = {x["key"]: x["result"] for x in (await equation.rows(conn))["journeys"]}
+    ways = (await equation.rows(conn))["journeys"]
+    res = {x["key"]: x["result"] for x in ways}
+    here, near = await _guide(conn, city, district, t)
     shown = {str(r["id"]) for r in rows}   # sahibi sayfasini acmis isletme bir kez listelenir: sayfasiyla
     return {"city": city, "district": district, "type": t, "items": items,
             "starts": [{**x, "result": res.get(x["journey"])} for x in starts(t, city, district)],
             "posts": await post_rows(conn, city, district, t.key),
-            "guide": [g for g in await guide_rows(conn, city, district, t) if g["listing_id"] not in shown],
+            "guide": [g for g in here if g["listing_id"] not in shown],
+            "setup": next((x for x in ways if actions.is_setup(x["key"])), None),       # sayfa kurma islemi: adi ve sonucu sozlukten
+            "near": near,       # yalniz burada hic isletme yoksa; sayfayi dizine sokmaz (indexable)
             "path": path(city, district, t.key), "nearby": await nearby(conn, city, district, t)}
 
 
@@ -483,6 +502,72 @@ async def sitemap_paths(conn: AsyncConnection) -> list[str]:
     return out + sorted(set(seen) - set(out))
 
 
+ASK_BAR = "<p class=\"g-ask\" hidden><button type=\"button\" class=\"btn primary\" data-ask-picked>Seçtiklerime sor</button></p>"
+
+
+def _of_side(d: dict, side: str) -> dict | None:
+    """Sayfanin, isteyenin (demand) ya da sunanin (supply) ilk islemi: islem sozlugunden, adi burada yazmaz."""
+    return next((s for s in d["starts"] if (a := actions.get(s["journey"])) and a.side == side), None)
+
+
+def _guide_ul(d: dict) -> str:
+    """Rehber listesi; satirdaki "Sor" turun isteyen tarafinin cumlesiyle baslar, islemi olmayan turde cikmaz."""
+    from html import escape as e
+
+    s = _of_side(d, "demand")
+    return "<ul class=\"dir guide\"" + (f" data-text=\"{e(s['text'])}\"" if s else "") + ">"
+
+
+def _guide_li(x: dict, d: dict) -> str:
+    """Rehberdeki isletme: adi (dokununca pencere), adresi ve hemen yapilabilecekler. Telefon ve adres sayfada durur,
+    Google aciklamasina alinmaz (data-nosnippet); firma adi alinabilir."""
+    from html import escape as e
+    from urllib.parse import quote
+
+    away = x["city"] != d["city"] or bool(d["district"]) and x["district"] != d["district"]
+    spot = f"{x['city']}, yaklaşık {x['km']} km" if x.get("km") else x["district"] if away or not d["district"] else None
+    sub = " · ".join(v for v in (x["label"], spot) if v)
+    star = f" <span class=\"g-star\">★ {x['rating']['avg']:.1f} ({x['rating']['count']})</span>".replace(".", ",", 1) if x.get("rating") else ""
+    where = ", ".join(dict.fromkeys(v for v in (x["name"], x["address"], x["district"], x["city"]) if v))
+    s = _of_side(d, "demand")
+    acts = [f"<button type=\"button\" class=\"btn g-go\" aria-label=\"{e(x['name'])} işletmesine sor\">Sor</button>" if s else None,
+            f"<span data-nosnippet><a href=\"tel:{e(x['phone'])}\" class=\"btn\">Ara</a></span>" if x["phone"] else None,
+            f"<a class=\"btn\" href=\"https://www.google.com/maps/search/?api=1&amp;query={quote(where)}\" rel=\"nofollow noopener\" target=\"_blank\">Yol tarifi</a>",
+            f"<a class=\"btn\" href=\"{e(x['website'])}\" rel=\"nofollow ugc noopener\" target=\"_blank\">Web sitesi</a>" if x["website"] else None,
+            f"<label class=\"g-pick\"><input type=\"checkbox\" aria-label=\"{e(x['name'])}: birlikte sorulacaklara ekle\"> Seç</label>" if s else None]
+    reach = " · ".join(e(v) for v in (x["phone"], x["address"]) if v)
+    return (f"<li data-place=\"{e(x['id'])}\"><button type=\"button\" class=\"g-name\">{e(x['name'])}</button>{star}"
+            + (f"<br><small>{e(sub)}</small>" if sub else "") + (f"<br><small><span data-nosnippet>{reach}</span></small>" if reach else "")
+            + "<div class=\"g-acts\" data-nosnippet>" + "".join(a for a in acts if a) + "</div>"
+            + ("" if x.get("claimed") else "<button type=\"button\" class=\"linkish g-mine\">İşletme senin mi? Üzerine al</button>") + "</li>")
+
+
+def _sides(d: dict) -> list[str]:
+    """Denklemin islem satiri iki tarafa ayrilir: arayan ve sunan. Dugmelerin adi ve sonucu islem sozlugunden gelir; ture yeni
+    islem eklenince burada kendiliginden cikar. Sayfa kurma da sunan tarafin islemidir ve her aktore aciktir."""
+    from html import escape as e
+
+    from app.places.trades import by_key
+
+    t, place = d["type"], d["district"] or d["city"]
+    give = [s for s in d["starts"] if (a := actions.get(s["journey"])) and a.side == "supply"]
+    want = [s for s in d["starts"] if s not in give]
+    if (w := d.get("setup")) and (not give or ((tr_ := by_key(t.key)) is not None and tr_.cats)):
+        give = [*give, {"journey": w["key"], "label": w["label"], "result": w["result"],
+                        "text": f"{_place(d['city'], d['district'])} bölgesindeki {_lower(t.label)} işletmem için sayfa kurmak istiyorum"}]
+    empty = not (d["items"] or d.get("posts") or d.get("guide"))
+    wait = sum(1 for x in d.get("posts") or [] if x["side"] == "demand")
+    out = [f"<p>{e(tr.locative(place))} ilk işi sen başlat: tür ve konum hazır.</p>"] if empty else []
+    for head, note, rows in (("Arıyorsan", "", want),
+                             ("Sunuyorsan", f"{tr.locative(place)} şu an {wait} {_lower(t.label)} talebi yayında." if wait
+                              else "Kişi, işletme, dernek, kooperatif ya da kurum olman fark etmez.", give)):
+        if rows:
+            out.append(f"<h2>{head}</h2>" + (f"<p>{e(note)}</p>" if note else "") + "<ul class=\"starts\">" + "".join(
+                f"<li><a class=\"btn\" href=\"/\" data-start=\"{e(s['text'])}\" data-journey=\"{e(s['journey'])}\">{e(s['label'])}</a>"
+                + (f" <small class=\"muted\">= {e(s['result'])}</small>" if s.get("result") else "") + "</li>" for s in rows) + "</ul>")
+    return out
+
+
 def render(d: dict) -> str:
     """Giris sayfasinin duz HTML hali (metin kacislanir; yalniz site ici baglanti). Dugmeler isi baslatir
     (chat.js data-start); betik yoksa ana sayfaya gider."""
@@ -493,11 +578,7 @@ def render(d: dict) -> str:
     out = [f"<h1>{e(d['district'] or d['city'])} {e(_lower(t.label))}</h1>",
            (f"<dl class=\"eq-fix\"><dt>Ne</dt><dd>{e(tr.capital(t.label))}</dd><dt>Nerede</dt><dd>{e(_where(d))}</dd>"
             "<dt>İşlem</dt><dd>aşağıdan seç</dd></dl>")]
-    if d["starts"]:
-        out.append("<ul class=\"starts\">" + "".join(
-            f"<li><a class=\"btn\" href=\"/\" data-start=\"{e(s['text'])}\" data-journey=\"{e(s['journey'])}\">{e(s['label'])}</a>"
-            + (f" <small class=\"muted\">= {e(s['result'])}</small>" if s.get("result") else "") + "</li>"
-            for s in d["starts"]) + "</ul>")
+    out += _sides(d)
     if d["items"]:
         out.append(f"<h2>{e(_where(d))} içinde sayfası olan işletmeler</h2><ul class=\"dir\">")
         for x in d["items"]:
@@ -517,29 +598,23 @@ def render(d: dict) -> str:
         out.append("</ul>")
     if d.get("guide"):
         # Uye olmayan isletmeler: kaynak ve lisans yazilir; sahibi sayfasini acabilir ya da kaldirilmasini ister
-        out.append(f"<h2>{e(_where(d))} içinde rehberdeki işletmeler</h2><ul class=\"dir guide\">")
-        for x in d["guide"]:
-            sub = " · ".join(v for v in (x["label"], x["district"] if not d["district"] else None) if v)
-            # data-nosnippet: telefon ve adres sayfada durur, Google aciklamasina alinmaz; firma adi alinabilir
-            reach = " · ".join(v for v in (
-                f"<a href=\"tel:{e(x['phone'])}\">{e(x['phone'])}</a>" if x["phone"] else None,
-                e(x["address"]) if x["address"] else None,
-                f"<a href=\"{e(x['website'])}\" rel=\"nofollow ugc noopener\" target=\"_blank\">web sitesi</a>"
-                if x["website"] else None) if v)
-            star = f" <span class=\"g-star\">★ {x['rating']['avg']:.1f} ({x['rating']['count']})</span>".replace(".", ",", 1) if x.get("rating") else ""
-            out.append(f"<li data-place=\"{e(x['id'])}\"><button type=\"button\" class=\"g-name\">{e(x['name'])}</button>{star}"
-                       + (f"<br><small>{e(sub)}</small>" if sub else "")
-                       + (f"<br><small><span data-nosnippet>{reach}</span></small>" if reach else "") + "</li>")
-        out.append("</ul><p class=\"small\">Bir işletmeye dokun: onunla iş başlat ya da işletme seninse üzerine al. "
+        out.append(f"<h2>{e(_where(d))} içinde rehberdeki işletmeler</h2>" + _guide_ul(d))
+        out += [_guide_li(x, d) for x in d["guide"]]
+        out.append("</ul>" + ASK_BAR + "<p class=\"small\">Bir işletmeye dokun: onunla iş başlat ya da işletme seninse üzerine al. "
                    "Bilgiler açık veriden: Overture Maps Foundation (CDLA Permissive 2.0); puan yalnız burada tamamlanan işten gelir. "
                    "İşletmen listede yok mu? <button type=\"button\" class=\"linkish\" "
                    "data-start=\"İşletmem için sayfa kurmak istiyorum\">Sayfanı aç</button>. "
                    "Listede görünmek istemiyor musun? <a href=\"/iletisim\">Kaldırılmasını iste</a>.</p>")
+    if d.get("near"):
+        out.append("<h2>En yakındaki işletmeler</h2>" + _guide_ul(d) + "".join(_guide_li(x, d) for x in d["near"]) + "</ul>" + ASK_BAR
+                   + "<p class=\"small\">Bilgiler açık veriden: Overture Maps Foundation (CDLA Permissive 2.0).</p>")
     if fields := [f.label for f in catalog.fields_for(t.key)][:8]:
         out.append(f"<p>Sana soracaklarımız: {e(', '.join(fields))}.</p>")
     if offers := [n for n, _ in t.offerings][:10]:
         out.append(f"<p>Sık istenenler: {e(', '.join(offers))}.</p>")
     nb = d["nearby"]
+    if not d["district"] and nb["districts"]:
+        out.append(LOCATE)
     for key, head in (("up", "Tüm il"), ("types", f"{d['district'] or d['city']} içinde ilgili işler"),
                       ("districts", f"{d['city']} içinde ilçeler")):
         if links := nb[key]:
@@ -596,14 +671,53 @@ def render_country(t: catalog.Type) -> str:
     return f'<article id="ssr" class="ssr" data-type="{e(t.key)}"{_type_data(t)}>' + "".join(out) + "</article>"
 
 
-def render_city(city: str) -> str:
+HUB_TYPES, HUB_POSTS = 12, 6
+_HUB = "SELECT key, count(DISTINCT district) AS n FROM core.place_pages WHERE city = %s GROUP BY key"
+
+
+async def city_data(conn: AsyncConnection, city: str) -> dict:
+    """Il sayfasindaki "su an": rehberde isletmesi en cok ilcede bulunan isler ve en yeni talep ve ilanlar."""
+    from app.places.trades import by_key
+
+    try:
+        async with conn.transaction():
+            n = {r["key"]: r["n"] for r in await (await conn.execute(_HUB, (city,))).fetchall()}
+    except errors.Error:      # 110 kurulmamis: liste cikmaz, sayfa acilir
+        n = {}
+    works = [(max((n.get(c, 0) for c in tr_.cats), default=0), t) for t in listed_types() if (tr_ := by_key(t.key))]
+    works = sorted((x for x in works if x[0]), key=lambda x: (-x[0], x[1].label))[:HUB_TYPES]
+    posts = await _posts(conn, city, None, list(catalog.current().types), MAX_ITEMS)
+    want, give = [x for x in posts if x["side"] == "demand"], [x for x in posts if x["side"] != "demand"]
+    return {"works": [{"label": t.label, "href": path(city, None, t.key), "n": k} for k, t in works],
+            "posts": [*want[:HUB_POSTS], *give[:max(2, HUB_POSTS - len(want))]]}
+
+
+LOCATE = "<p><button type=\"button\" class=\"btn\" data-locate>Bulunduğum ilçeyi aç</button> <small class=\"muted\" role=\"status\"></small></p>"
+
+
+def _now(city: str, d: dict) -> list[str]:
+    from html import escape as e
+
+    out = []
+    if d.get("works"):
+        out.append(f"<h2>{e(tr.locative(city))} işletmesi olan işler</h2><ul class=\"links\">" + "".join(
+            f"<li><a href=\"{e(x['href'])}\">{e(x['label'])}</a> <small>{x['n']} ilçede</small></li>" for x in d["works"]) + "</ul>")
+    if d.get("posts"):
+        out.append(f"<h2>{e(tr.locative(city))} şu an yayında</h2><ul class=\"dir\">" + "".join(
+            f"<li><a href=\"{e(x['path'])}\">{e(x['name'])}</a><br><small>"
+            + e(" · ".join(v for v in ("İlan" if x["side"] == "supply" else "Talep", x["district"], *x["facts"]) if v)) + "</small></li>" for x in d["posts"]) + "</ul>")
+    return out
+
+
+def render_city(city: str, d: dict | None = None) -> str:
     """Il sayfasi (/samsun): denklemin "Nerede" satiri hazir. Turler bu ilin giris sayfalarina, ilceler listelenir."""
     from html import escape as e
 
     from app import equation
 
     out = [f"<h1>{e(city)}</h1>",
-           f"<p class=\"muted\">{e(city)} için ne yapmak istiyorsun? Türü seç; konum hazır gelir, işlemi sen seçersin.</p>"]
+           f"<p class=\"muted\">{e(city)} için ne yapmak istiyorsun? Türü seç; konum hazır gelir, işlemi sen seçersin.</p>",
+           LOCATE, *_now(city, d or {})]
     for top in equation.type_list(equation.type_tree()):
         kids = top["kids"] or [top]
         out.append(f"<h2>{e(top['label'])}</h2><ul class=\"links\">" + "".join(

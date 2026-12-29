@@ -2034,12 +2034,66 @@
     const w = wanted;
     if (!w) return null;
     wanted = null;
-    try { await api("POST", `/v1/jobs/${encodeURIComponent(intentId)}/wanted`, { place: w.id, ...(w.ask ? { ask: w.ask, ...(w.tur ? { tur: w.tur } : {}) } : {}) }); return w.name; }
+    try { await api("POST", `/v1/jobs/${encodeURIComponent(intentId)}/wanted`, { place: w.id, ...(w.more ? { more: w.more } : {}), ...(w.ask ? { ask: w.ask, ...(w.tur ? { tur: w.tur } : {}) } : {}) }); return w.name; }
     catch (_) { return null; }     // iş yine başlar; işletme listeden elle seçilir
   }
   document.addEventListener("click", (ev) => {
     const row = ev.target.closest && ev.target.closest("#ssr li[data-place]");
-    if (row && !ev.target.closest("a")) openPlace(row.dataset.place, "customer", row.querySelector(".g-name"));
+    if (row && !ev.target.closest("a, .g-go, .g-pick")) openPlace(row.dataset.place, ev.target.closest(".g-mine") ? "owner" : "customer", ev.target.closest(".g-mine") || row.querySelector(".g-name"));
+  });
+
+  /* Listedeki satırdan hemen iş başlatma: tek işletmeyle ya da işaretlenenlerin hepsiyle (en çok 5). Cümle listenin
+     kendisinde gelir (data-text: türün işlemi ve yeri); iş, seçilenler başta ve işaretli olarak açılır. */
+  const ASK_MAX = 5;
+  function askPlaces(list, rows) {
+    const text = list && list.dataset.text, name = (li) => li.querySelector(".g-name").textContent;
+    if (!text || !rows.length) return;
+    const tur = ($("ssr").dataset || {}).type;
+    wanted = { id: rows[0].dataset.place, name: rows.length > 1 ? `${name(rows[0])} ve seçtiğin ${rows.length - 1} işletme` : name(rows[0]), text, tur,
+      more: rows.slice(1).map((li) => li.dataset.place) };
+    if (read(KEY_NOTICE) === NOTICE_VERSION) return startFromPage(text);
+    pendingStart = text; pendingTyped = false; pendingChosen = null;
+    showNotice();
+  }
+  document.addEventListener("click", (ev) => {
+    const go = ev.target.closest && ev.target.closest("#ssr .g-go, #ssr [data-ask-picked]");
+    if (!go) return;
+    const list = go.closest("ul.guide") || go.closest(".g-ask").previousElementSibling;
+    askPlaces(list, go.matches(".g-go") ? [go.closest("li")] : [...list.querySelectorAll("li")].filter((li) => li.querySelector(".g-pick input:checked")));
+  });
+  document.addEventListener("change", (ev) => {
+    const list = ev.target.matches && ev.target.matches("#ssr .g-pick input") && ev.target.closest("ul.guide");
+    if (!list) return;
+    const all = [...list.querySelectorAll(".g-pick input")], n = all.filter((x) => x.checked).length, bar = list.nextElementSibling;
+    for (const x of all) x.disabled = !x.checked && n >= ASK_MAX;
+    bar.hidden = !n;
+    bar.firstElementChild.textContent = `Seçtiklerime sor (${n})`;
+  });
+  /* "Bulunduğum ilçeyi aç": konum yalnız il ve ilçeyi bulmak için bir kez sorulur, kaydedilmez. */
+  document.addEventListener("click", async (ev) => {
+    const b = ev.target.closest && ev.target.closest("#ssr [data-locate]");
+    if (!b) return;
+    if (read(KEY_NOTICE) !== NOTICE_VERSION) {      // konum kişisel bilgidir: önce kısa bilgilendirme
+      if (!await noticeDialog({ title: "Hoş geldin", go: "Başla", alone: true })) return;
+      noticeRead();
+    }
+    const say2 = b.parentElement.querySelector("[role=status]");
+    if (!navigator.geolocation) { say2.textContent = "Tarayıcın konum vermiyor; listeden seçebilirsin."; return; }
+    b.disabled = true; say2.textContent = "Konumun alınıyor…";
+    navigator.geolocation.getCurrentPosition(async (pos) => {
+      try {
+        const { slug, place } = await api("POST", "/v1/places/locate", { lat: pos.coords.latitude, lon: pos.coords.longitude });
+        const at0 = location.pathname.split("/").filter(Boolean);
+        if (at0.length > 1) return location.assign(`/${slug.city}/${slug.district}/${at0[1]}`);
+        if (at0[0] !== slug.city) return location.assign("/" + slug.city);
+        for (const a of document.querySelectorAll("#ssr ul.links a")) {      // iş bağlantıları artık bu ilçeye gider
+          const p = new URL(a.href).pathname.split("/").filter(Boolean);
+          if (p.length === 2) a.href = `/${p[0]}/${slug.district}/${p[1]}`;
+        }
+        say2.textContent = `${place.district} seçildi; aşağıdan bir iş seç. Konumun kaydedilmez.`;
+      } catch (e) { say2.textContent = e.message; }
+      b.disabled = false;
+    }, () => { b.disabled = false; say2.textContent = "Konum izni verilmedi; listeden seçebilirsin."; }, { enableHighAccuracy: false, timeout: 10000, maximumAge: 600000 });
   });
 
   const SIK = "Bu türde sık sunulanlar; işletme kendi listesini henüz eklemedi. İstediklerini işaretle, işine yazılır.";
