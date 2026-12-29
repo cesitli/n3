@@ -547,9 +547,12 @@ async def test_buying_words_the_rules_do_not_know_reach_the_goods(client, ted, m
 
     class Model(FakeProvider):
         gelen: dict = {}
+        isten: dict = {}
 
         async def complete_json(self, system, user, *, purpose, **kw):
             c = json.loads(user.split("\n\nOnceki")[0]) if purpose == "converse" else {}
+            if "iptal" in str(c.get("yeni_mesaj")):
+                return LLMResult(text=json.dumps(self.isten), provider=self.name, model="d")
             if (raf := RAF.get(c.get("ilk_cumle"))) is None or c.get("niyet"):
                 return await super().complete_json(system, user, purpose=purpose, **kw)
             self.gelen[c["ilk_cumle"]] = c
@@ -567,6 +570,14 @@ async def test_buying_words_the_rules_do_not_know_reach_the_goods(client, ted, m
         assert not (b and r["intent_id"]), t
         return r, b and {x["title"].split()[-1] for x in b["items"]}
     try:
+        # Baska bir isin icinden de: urun satistaysa yeni is acilmaz, liste o sohbete gelir; vazgecilen isi kapatmak sorulur
+        await _new_guest(cl)
+        boya = (await cl.post("/v1/chat", json={"message": "Evimi boyatmak istiyorum"})).json()["intent_id"]
+        m.isten = {"kind": "smalltalk", "vazgec": True, "reply": "Tamam.", "card": None, "raflar": [{"tur": takilar, "ad": []}],
+                   "also": [{"kind": "buy", "title": "Takı almak", "object": "takı", "action": "almak"}]}
+        r = (await cl.post("/v1/chat", json={"message": "iptal, takı arıyorum", "intent_id": boya})).json()
+        b = next(b for b in r["screen"]["blocks"] if b["type"] == "results")
+        assert {x["title"].split()[-1] for x in b["items"]} == {"Kolye", "Küpe"} and r["ask_close"] and not r["spawned"] and "ptal" not in b["start"]
         r, var = await yaz("annem mutlu olsun istiyorum")
         assert var == {"Kolye", "Küpe"} and m.gelen["annem mutlu olsun istiyorum"]["satistaki_turler"].count(takilar) == 1
         assert (await yaz("telefonuma kap lazım"))[1] == {"Siyah"}                 # stogu biten gosterilmez
