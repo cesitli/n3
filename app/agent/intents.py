@@ -294,6 +294,10 @@ async def _converse(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | Non
                 elif (not out.ready or need_card) and not (out.raflar and ctx.get("satistaki_turler") and _buys(out.kind)):
                     raise CardInvalid("card zorunlu: en az bir soru sor (ready=false)")
             turn = Turn(out=out, draft=draft)
+            if attempt == 0 and not out.raflar and _buys(out.kind) and (near := _on_shelf(ctx, out)):
+                stale = turn             # model bazen rafi yazmayi unutup soru soruyor: kararini bir kez daha sorulur, yine modelindir
+                raise CardInvalid(f"raflar bos ama satistaki_turler'de {near} var. Istenen buradaysa raflar'i doldur, card = null; "
+                                  "degilse raflar = [] kalsin ve karti yine ver")
             if stale is None and draft is not None and seen is not None \
                     and settle.settle(draft, seen, out.kind, out.facts)[0] is None:
                 stale = turn
@@ -311,6 +315,15 @@ async def _converse(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | Non
         return stale
     log.warning("model turu kullanilamadi, yedek yola dusuldu (saglayici=%s): %s", get_provider().name, err)
     return None
+
+
+def _on_shelf(ctx: dict, out: TurnOut) -> list[str]:
+    """Satistaki turlerden, kisinin ya da modelin sozunde adi gecenler: karar degil, modele yeniden sorma nedeni."""
+    from app.agent.find import _in
+    from app.agent.wants import tokens
+
+    said = [t for x in (ctx.get("ilk_cumle"), ctx.get("yeni_mesaj"), out.reply, out.goal_summary) if x for t in tokens(x)]
+    return [k for k in ctx.get("satistaki_turler") or [] if any(_in(said, w) for w in tokens(k) if w != "ve")][:4]
 
 
 def _model_context(intent: dict | None, first: str, new_msg: str | None, *, duzelt: bool = False,
@@ -1063,12 +1076,15 @@ async def _goods(conn: AsyncConnection, owner_id: UUID, turn: Turn | None, text:
     if o.vazgec or o.devam or o.duzenle or o.also or o.git:
         return None
     a = actions.get(o.kind)
+    picked = await shelf.show(conn, owner_id, o.raflar, text, after) if o.raflar and _buys(o.kind) else None
+    if picked and picked["items"]:                                # modelin sectigi raf, adin baska yazilislarini da bilir
+        return picked, shelf.reply(picked), [p.tur for p in o.raflar][:4] if len(o.raflar) > 1 else []
     if held and held["side"] == "supply" and a and a.side == "demand" and a.flow == "quote" and (not a.local or local_kind(text) == o.kind):
         return held, find.reply(held), []
     looks = o.kind == ANSWER and all(x.get("kaynak") == "arama" for x in o.oku)       # yalniz seyin adi ya da hediye fikri
     if not o.raflar or not (_buys(o.kind) or looks):
         return None
-    b = await shelf.show(conn, owner_id, o.raflar, text, after)
+    b = picked if _buys(o.kind) else await shelf.show(conn, owner_id, o.raflar, text, after)
     if b is None:
         return None
     names = [p.tur for p in o.raflar] if len(o.raflar) > 1 else []
@@ -1362,6 +1378,8 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
     if turn is not None and turn.out.raflar and not turn.out.oku and turn.draft is None and (_buys(turn.out.kind) or turn.out.kind == ANSWER):
         # Model urun gosterilecek sandi, satista uyani yok: is acilacaksa ilk sorusu, fikirse olmayan urunu anlatmayan cevabi istenir
         mctx.pop("satistaki_turler", None)
+        empty = empty or _buys(turn.out.kind)
+        mctx["satista_yok"] = list(dict.fromkeys(x for p in turn.out.raflar for x in p.ad))[:4] or True
         turn = await _converse(conn, owner_id, None, mctx, need_card=True, seen={"first_message": text, "said": spoken}) or turn
 
     if turn is None and not offer and is_greeting(text):

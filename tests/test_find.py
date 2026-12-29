@@ -134,3 +134,26 @@ def test_soru_sozcugu_liste_istegi_sayilmaz():
 
     assert _asks("saat kaç") and _asks("kolye nasıl temizlenir") and _asks("Mağaza ne zaman açılıyor")
     assert not any(_asks(t) for t in ("saat arıyorum", "kılıf var mı", "termos ne kadar", "kimono"))
+
+
+@pytest.mark.parametrize("ogrenildi", [False, True])
+def test_turun_icindeki_ad_turun_kendisi_degildir(ogrenildi):
+    """Giyim'de satilan ic giyim "tişört" diye gelmez; sozluge sonradan bir Tişört turu eklenmis olsa da. Turun adi butun rafi getirir."""
+    from dataclasses import replace
+
+    from app import catalog
+
+    def urun(ad, tur, rid):
+        return find.records({"id": rid, "owner_id": "x", "name": ad, "created_at": None, "attributes": {
+            "side": "supply", "type": tur, "fields": [], "order": {"items": [{"stock": 3}]}}})
+    eski, tur = catalog.current(), catalog.get("giyim")
+    recs = [*urun("Dantelli Fantazi İç Giyim", "giyim", "ic"), *urun("Pamuklu Tişört", "giyim", "tisort")]
+    try:
+        if ogrenildi:
+            catalog.set_current(replace(eski, types={**eski.types, "tisort": replace(tur, key="tisort", label="Tişört", item_words=(), parents=tur.parents[:1])}))
+        uyan, yakin, _, m = _bul("tişört arıyorum", recs)
+        assert uyan == ["tisort"] and not yakin and m.inside      # oteki yazilislari model bilir
+        assert _bul("tişört arıyorum", recs[:1])[:2] == ([], {})
+        assert set(_bul("giyim", recs)[0]) == {"ic", "tisort"}
+    finally:
+        catalog.set_current(eski)

@@ -112,7 +112,7 @@ def _want(key: str, p: Pick, text: str, money: tuple) -> Want:
     """Turun kendisi + urun adinda gecen adlardan biri + ozellikler + kisinin yazdigi tutar siniri."""
     label = " ".join(tokens(catalog.get(key).label))
     words = [Word("t0", (label,), types=frozenset({key}))]
-    names = tuple(dict.fromkeys(" ".join(t) for x in p.ad if (t := tokens(x))))
+    names = tuple(dict.fromkeys(" ".join(tokens(x)) for x in p.ad if any(w.isalnum() for w in tokens(x))))
     words += [Word("n0", names, named=True)] if names else []
     bounds = list(money)
     for i, x in enumerate(p.ozellik[:MAX_TRAITS]):
@@ -149,8 +149,11 @@ async def _one(conn: AsyncConnection, owner_id: UUID, key: str, p: Pick, text: s
     m.topic = None                                                # aranan sey turun kendisi; ozellikteki "iphone" telefon aratmaz
     names = next((w.alts for w in want.words if w.named), ())
     if names and not any(find._in(r.head, a) for r in m.recs for a in names):
+        whole = any(find._calls_type(key, a) for a in names)      # turun kendi adi: "takı"
+        if not whole and any(_inside(key, a) for a in names):     # tişört satista yok: Giyim'deki baska urun onun yerine konmaz
+            return None
         r = await _one(conn, owner_id, key, p.model_copy(update={"ad": []}), text, money, most)
-        if r is None or any(_calls(key, a) for a in names):       # turun kendi adi: "takı"
+        if r is None or whole:
             return r
         # Bu ad satista yok: turun urunleri "budur" diye degil, yakin diye ve nedeniyle gosterilir
         return replace(r, good=[], near=[replace(f, why=[f"Adında “{p.ad[0].strip()}” yazmıyor", *f.why]) for f in (*r.good, *r.near)], named=False)
@@ -165,10 +168,9 @@ async def _one(conn: AsyncConnection, owner_id: UUID, key: str, p: Pick, text: s
     return _Row(m, {str(r["id"]): r for r in rows}, [f for f in fits if not f.why], [f for f in fits if f.why], order, many, missed)
 
 
-def _calls(key: str, alt: str) -> bool:
-    """Bu ad turun kendisini mi soyluyor: turun adi, urun adi ya da sozcugu ("iç çamaşırı" -> "İç giyim ve pijama")."""
-    t = catalog.get(key)
-    return any(find._in(tokens(x), alt) or find.fold(x) == alt for x in (t.label, t.search_label, *t.item_words, *t.words) if x)
+def _inside(key: str, alt: str) -> bool:
+    """Bu ad, turun icinde sayilan baska baska seylerden biri mi ("tişört" -> "Giyim")."""
+    return any(" ".join(tokens(x)) == alt for k in catalog.path(key) if (t := catalog.get(k)) for x in (*t.item_words, *t.words))
 
 
 def _mixed(lists: list[list]) -> list:

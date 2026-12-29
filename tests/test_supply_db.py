@@ -658,6 +658,60 @@ async def test_goods_are_seen_even_when_payment_is_closed(client, ted, monkeypat
     assert not b["items"] and b["near"] and all("yazmıyor" in x["why"][0] for x in b["near"])
 
 
+async def test_a_type_is_not_everything_inside_it(client, ted, monkeypatch):  # noqa: F811
+    """"Tişört arıyorum" yazana Giyim'deki ic giyim "buna uyan" diye gelmez: ne aranacagini model soyler, cekirdek urunun kendi
+    adina bakar. Satista yoksa baska urun konmaz, is olur; varsa baska yazilisi da ("T-Shirt") bulunur."""
+    from app import catalog, ratelimit
+    from app.agent import answers, shelf
+    from app.db.pool import anon_tx, owner_tx
+    from app.llm import client as llm
+    from app.llm.base import LLMResult
+    from app.llm.fake import FakeProvider
+    monkeypatch.setattr(catalog, "_current", catalog.current())
+    async with anon_tx() as conn:
+        await catalog.refresh(conn)
+    ted.rows = {f"K{i}": {"name": n, "cat": "Kadın", "buy": 100 + i, "stock": 20}
+                for i, n in enumerate(("Dantelli Fantazi İç Giyim", "Siyah Sütyen Takımı", "Saten Gecelik", "Tül Babydoll", "Dantelli Jartiyer", "Pamuklu Külot"))}
+    biz, iid = await _ac(client, ted)
+    v = await _bekle(client, iid)
+    await _seller(client)
+    _q("UPDATE core.sellers SET live = coalesce(draft, live), draft = NULL, status = 'active' WHERE owner_id = (SELECT owner_id FROM core.intents WHERE id = %s) RETURNING 1", iid)
+    await _yayinla(client, iid, v, categories={c["name"]: "giyim" for c in v["categories"]})
+    shelf.forget()
+    raf = [{"tur": catalog.get("giyim").label, "ad": ["tişört", "t-shirt"]}]
+
+    class Model(FakeProvider):
+        async def complete_json(self, system, user, *, purpose, **kw):
+            r = await super().complete_json(system, user, purpose=purpose, **kw)
+            if purpose != "converse":
+                return r
+            c = json.loads(user.split("\n\nOnceki")[0])
+            d = {"kind": "buy", "reply": "Bakalım.", "raflar": raf, "card": None} if "satistaki_turler" in c else {**json.loads(r.text), "kind": "buy", "raflar": []}
+            return LLMResult(text=json.dumps(d), provider=self.name, model="d")
+    llm.set_provider(Model())
+
+    async def yaz(t):
+        ratelimit.reset()
+        await _new_guest(client)
+        r = (await client.post("/v1/chat", json={"message": t})).json()
+        b = next((b for b in (r["screen"] or {}).get("blocks", []) if b["type"] == "results"), None)
+        return r, b and [x["title"] for x in (*b["items"], *b["near"])]
+    try:
+        for t in ("Tişört arıyorum", "siyah tişört arıyorum", "Tişört yok mu"):
+            r, var = await yaz(t)
+            assert var is None and r["intent_id"], t
+        async with owner_tx(_q("SELECT owner_id FROM core.intents WHERE id = %s", iid)[0][0]) as conn:      # vitrin de onun yerine konmaz
+            a = await answers.respond(conn, _q("SELECT owner_id FROM core.intents WHERE id = %s", iid)[0][0], None, "tişört var mı",
+                                      [{"kaynak": "satis", "goster": True}, {"kaynak": "arama", "ne": "tişört"}])
+        assert not [b for b in a.blocks if b["id"] == "find"]
+        _q("UPDATE core.nodes SET name = 'Erkek T-Shirt Basic' WHERE source = 'supply' AND name LIKE 'Pamuklu%%' AND attributes #>> '{supply,job}' = %s RETURNING 1", iid)
+        r, var = await yaz("Tişört arıyorum")
+        assert var == ["Erkek T-Shirt Basic"] and r["intent_id"] is None
+    finally:
+        llm.set_provider(None)
+        shelf.forget()
+
+
 async def test_closing_words_do_not_open_a_job(client):  # noqa: F811
     from app.agent import navigate
 
