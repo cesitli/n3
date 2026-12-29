@@ -162,6 +162,8 @@ class Fit:
 def _in(toks: list[str], alt: str) -> str | None:
     """Alt sozcuk ya da soz obegi bu parcalarda geciyorsa kayittaki yazilisi."""
     p = alt.split()
+    if len(alt) <= 2:                                             # "iç", "için" ya da "içinde" degildir
+        return alt if alt in toks else None
     if len(p) == 1:
         return alt if alt in toks else next((t for t in toks if same(alt, t)), None)
     return alt if any(toks[i:i + len(p)] == p for i in range(len(toks))) else None
@@ -218,6 +220,8 @@ class Matcher:
         self.topic = next((w for w in reversed(self.want.words) if not w.neg and self._names(w) and not all(a.isdigit() for a in w.alts)), None)
         named = {k: _type_heads(k) for k in catalog.current().types} if self.topic else {}
         hits = [{k for k, h in named.items() if any(_in(sorted(h[i]), a) for a in self.topic.alts)} for i in (0, 1)]
+        if self.topic is not None and self.topic.types:
+            hits[0] = set(self.topic.types)
         self.exact = bool(hits[0])
         self.topic_types = hits[0] or hits[1]
         self.qualified = any(w is not self.topic and not w.neg and not self.labels[w.key] and not all(a.isdigit() for a in w.alts) for w in self.want.words)
@@ -226,6 +230,10 @@ class Matcher:
 
     def _tells(self, r: Record) -> bool:
         return self.topic is not None and any(_in(x, a) for x in (r.head, r.body, *(v for _, v in r.vals)) for a in self.topic.alts)
+
+    @staticmethod
+    def _tells_all(r: Record, w: Word) -> bool:
+        return any(_in(x, a) for x in (r.head, r.body, *(v for _, v in r.vals)) for a in w.alts)
 
     def _other(self, r: Record) -> bool:
         """Kayit aranan sey degil mi: turu baska ve onu yalniz niteleyici olarak aniyor ("Telefon kılıfı")."""
@@ -244,7 +252,7 @@ class Matcher:
 
     @staticmethod
     def _is_type(w: Word) -> bool:
-        return any(_in(_type_words(t.key), a) for t in catalog.current().types.values() for a in w.alts if not a.isdigit())
+        return bool(w.types) or any(_in(_type_words(t.key), a) for t in catalog.current().types.values() for a in w.alts if not a.isdigit())
 
     def _label_of(self, w: Word) -> str | None:
         got: Counter[str] = Counter()
@@ -299,6 +307,14 @@ class Matcher:
                 f.why.append(f"{shown[k][0]}: {shown[k][1]}")
             else:
                 f.why.append(f"{_label_name(r.type, w.label)} yazmıyor")
+            return
+        if w.types and not w.neg:                                 # turun adi butun olarak soylendi: turu o olan ya da adinda oyle yazan
+            if w.types & set(catalog.path(r.type)) or self._tells_all(r, w):
+                return
+            if r.type and any(r.type in catalog.path(k) for k in w.types):      # turu daha genel yazilmis kayit: belki odur
+                f.why.append(f"“{_shown(self, w)}” yazmıyor")
+            else:
+                f.out = True
             return
         if w is self.topic and self._other(r):
             f.out = True
@@ -515,7 +531,9 @@ def _lexemes(alt: str) -> list[str]:
     """Dizinde aranacak bicimler: sozcugun kendisi (devamiyla) ve ekleri atilmis hali ("bmwler" -> "bmw")."""
     out = []
     for w in alt.split():
-        if w.isalnum():
+        if w.isalnum() and len(w) <= 2:
+            out.append(w)                                         # "ic:*" "için" gecen her kaydi getirirdi
+        elif w.isalnum():
             out += [f"{w}:*", *(w[:k] for k in range(3, len(w)) if same(w[:k], w))]
     return list(dict.fromkeys(out))
 
@@ -532,9 +550,15 @@ def pool_size(want: Want) -> int:
 
 async def _pool(conn: AsyncConnection, want: Want) -> list[dict]:
     """Aday kayitlar: once cumledeki her sozcugun gectigi kayitlar, sonra biri eksik olanlar (yakinlar)."""
-    groups = []
+    groups, wider = [], []
     for w in want.words:
         if w.neg:
+            continue
+        if w.types:                                               # butun olarak yazan ya da turu o olan; turu daha genel yazilanlar "yakin"
+            kin = [k for k in catalog.current().types if w.types & set(catalog.path(k))]
+            groups.append("(" + " | ".join(["(" + " <-> ".join([*a.split()[:-1], a.split()[-1] + ":*"]) + ")" for a in w.alts] + [_type_mark(k) for k in kin]) + ")")
+            ups = {k for x in w.types for k in catalog.path(x)[1:]} - w.types
+            wider.append((len(groups) - 1, "(" + " | ".join(_type_mark(k) for k in sorted(ups)) + ")"))
             continue
         g = [x for a in w.alts for x in _lexemes(a)]
         g += [_type_mark(k) for k in catalog.current().types if any(_in(_type_words(k), a) for a in w.alts if not a.isdigit())]
@@ -543,7 +567,9 @@ async def _pool(conn: AsyncConnection, want: Want) -> list[dict]:
     if not groups:
         return []
     every = " & ".join(groups)
-    but_one = " | ".join("(" + " & ".join(groups[:i] + groups[i + 1:]) + ")" for i in range(len(groups))) if len(groups) > 1 else None
+    less = ["(" + " & ".join(groups[:i] + groups[i + 1:]) + ")" for i in range(len(groups)) if len(groups) > 1 and i not in dict(wider)]
+    less += ["(" + " & ".join(groups[:i] + [up] + groups[i + 1:]) + ")" for i, up in wider if up != "()"]
+    but_one = " | ".join(less) or None
     place, size = want.place or {}, pool_size(want)
     money = [b for b in want.bounds if b.unit == "money"]
     way, by = _way(want)
@@ -597,11 +623,21 @@ def _asks_list(text: str, want: Want) -> bool:
 
 
 def _asks_goods(text: str, want: Want) -> bool:
-    """Bir sey satin almak istiyor ama olcut soylemedi: "telefon kılıfı almak istiyorum". Bekleyen satis varsa once o
-    gosterilir (look); yoksa cumle bugunku gibi is olur."""
+    """Bir sey ariyor ama olcut soylemedi: "telefon kılıfı almak istiyorum" ya da yalniz "iç giyim". Satista stoklu urun varsa
+    once o gosterilir (look); yoksa cumle bugunku gibi is olur."""
+    if want.side != "supply" or want.sale or not want.words:
+        return False
     g = actions.guess(text)
     a = actions.get(g[0]) if g else None
-    return a is not None and a.side == "demand" and a.flow == "quote" and not a.local and want.side == "supply" and not want.sale
+    if a is None:                                                 # islem soylenmedi: yalniz seyin adi
+        return directory.said(text) is None
+    return a.side == "demand" and a.flow == "quote" and not a.local
+
+
+def _in_stock(row: dict) -> bool:
+    """Saticinin stokla satisa koydugu urun. Kartla odemenin o an acik olmasi aranmaz: kapaliyken de urun gorunur."""
+    items = ((row["attributes"] or {}).get("order") or {}).get("items") or []
+    return bool(items) and items[0].get("stock") != 0
 
 
 async def search(conn: AsyncConnection, owner_id: UUID, text: str, drop: set[str] | None = None, *, strict: bool = True) -> dict | None:
@@ -633,8 +669,12 @@ async def look(conn: AsyncConnection, owner_id: UUID, text: str, drop: set[str] 
         seen[f.rec.id] += 1
         if seen[f.rec.id] <= PER_PAGE:
             (near if f.why else good).append(f)
-    if goods:
-        near = []
+    if goods:                                                     # olcut soylenmedi: yalniz satistaki urunler
+        shop = {str(r["id"]) for r in rows if _in_stock(r)}
+        good = [f for f in good if f.rec.id in shop]
+        near = [f for f in near if f.rec.id in shop and any(w.types for w in m.want.words)] if not good else []
+        if not good and not near:
+            return None, False                                    # satista bir sey yok: is acilir
     if not good and not near:
         return None, empty
     if strict and not good and local:
@@ -642,8 +682,6 @@ async def look(conn: AsyncConnection, owner_id: UUID, text: str, drop: set[str] 
     chips = _chips(m)
     found, close = [_item(f) for f in good[:MAX_ITEMS]], [_item(f) for f in near[:MAX_NEAR]]
     await _buyable(conn, m, {str(r["id"]): r for r in rows}, [*found, *close])
-    if goods and not any(x.get("buy") for x in found):            # hemen alinabilecek bir sey yok: is acilir
-        return None, False
     whole = not drop and want.parts == 1 and not re.search(r"[,.;:\n]", text)
     return ({"type": "results", "id": "find", "q": text[:600], "drop": sorted(drop), "chips": chips,
             "items": found, "near": close, "total": len(good), **({"more": True} if len(rows) >= pool_size(want) else {}), "order": order,

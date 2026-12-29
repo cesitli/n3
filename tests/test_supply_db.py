@@ -506,7 +506,50 @@ async def test_buyer_sees_goods_on_sale_first(client, ted, monkeypatch):  # noqa
         assert await yaz(t) is None, t
     assert await yaz("telefon kılıfı almak istiyorum", start=True) is None
     _q("UPDATE core.nodes SET attributes = attributes - 'order' WHERE source = 'supply' AND attributes #>> '{supply,job}' = %s RETURNING 1", iid)
-    assert await yaz("telefon kılıfı almak istiyorum") is None              # hemen alinamayan ilan bugunku yoldan
+    assert await yaz("telefon kılıfı almak istiyorum") is None              # stokla satisa konmamis ilan bugunku yoldan
+
+
+async def test_goods_are_seen_even_when_payment_is_closed(client, ted, monkeypatch):  # noqa: F811
+    """"İç giyim arıyorum" yazan, kartla odeme kapaliyken de satistaki urunleri gorur; iki sozcuklu tur adi butun olarak aranir:
+    "iç" sozcugu dusup pantolon, aciklamada "için" gecince termos gelmez. Satici kendi urununu de gorur."""
+    from app import catalog, deals, ratelimit
+    from app.db.pool import anon_tx
+    monkeypatch.setattr(catalog, "_current", catalog.current())
+    async with anon_tx() as conn:
+        await catalog.refresh(conn)
+    tur = next(k for k, t in catalog.current().types.items() if t.label.startswith("İç giyim"))
+    ted.rows["K0"] |= {"name": "Kadın Dantelli Sütyen Takım", "cat": "Kadın > İç Giyim"}
+    ted.rows["K1"] |= {"name": "Erkek Boxer Üçlü", "cat": "Erkek > İç Giyim"}
+    ted.rows["K2"] |= {"name": "Kumaş Pantolon", "desc": "Günlük kullanım için, iç cebi var."}
+    biz, iid = await _ac(client, ted)
+    v = await _bekle(client, iid)
+    await _seller(client)
+    _q("UPDATE core.sellers SET live = coalesce(draft, live), draft = NULL, status = 'active' WHERE owner_id = (SELECT owner_id FROM core.intents WHERE id = %s) RETURNING 1", iid)
+    await _yayinla(client, iid, v, categories={c["name"]: tur if "İç Giyim" in c["name"] else "giyim" for c in v["categories"]})
+
+    async def yaz(t):
+        ratelimit.reset()
+        r = (await client.post("/v1/chat", json={"message": t})).json()
+        b = next((b for b in (r["screen"] or {}).get("blocks", []) if b["type"] == "results"), None)
+        assert (b is None) == bool(r["intent_id"]), t
+        return b and {x["title"].split()[1] for x in b["items"]}
+    ic = {"Dantelli", "Boxer"}
+    assert await yaz("iç giyim arıyorum") == ic                              # sahibi
+    await _new_guest(client)
+    assert await yaz("iç giyim arıyorum") == ic
+
+    async def kapali(conn):
+        return False
+    monkeypatch.setattr(deals, "ready", kapali)
+    for t in ("iç giyim arıyorum", "iç giyim almak istiyorum", "iç giyim", "iç giyim göster"):
+        assert await yaz(t) == ic, t
+    assert await yaz("boxer") == {"Boxer"}
+    assert await yaz("iç giyim satmak istiyorum") is None
+    # Tedarikcinin kategorisi genel ture dustuyse liste bos kalmaz: en yakinlari, nedeni yazili gelir
+    _q("UPDATE core.nodes SET attributes = attributes || '{\"type\": \"giyim\"}' WHERE source = 'supply' AND attributes #>> '{supply,job}' = %s RETURNING 1", iid)
+    ratelimit.reset()
+    b = next(b for b in (await client.post("/v1/chat", json={"message": "iç giyim arıyorum"})).json()["screen"]["blocks"] if b["type"] == "results")
+    assert not b["items"] and b["near"] and all("yazmıyor" in x["why"][0] for x in b["near"])
 
 
 async def test_closing_words_do_not_open_a_job(client):  # noqa: F811

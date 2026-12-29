@@ -114,6 +114,27 @@ def _type_names() -> list[tuple[str, ...]]:
     return sorted({p for w in names if len(p := tuple(tokens(w))) > 1}, key=len, reverse=True)
 
 
+_narrow: tuple[object, dict[tuple[str, ...], set[str]]] | None = None
+
+
+def narrow_names() -> dict[tuple[str, ...], set[str]]:
+    """Son sozcugu ust turunun adi olan tur adlari ("İç giyim ve pijama": ust turu "Giyim") -> turler. Boyle bir ad butun olarak
+    aranir: yalniz son sozcugu tutan kayit (pantolon) ya da aciklamasinda "için" gecen kayit aranan sey degildir."""
+    global _narrow
+    now = catalog.current()
+    if _narrow is not None and _narrow[0] is now:                 # katalog degisene kadar bir kez kurulur
+        return _narrow[1]
+    out: dict[tuple[str, ...], set[str]] = {}
+    for t in now.types.values():
+        ups = {x for k in catalog.path(t.key)[1:] if (u := catalog.get(k)) for w in (u.label, u.search_label, *u.item_words) for x in tokens(w)}
+        for w in (t.label, t.search_label, *t.item_words):
+            for part in re.split(r" ve |[,/]", w or ""):
+                if len(p := tuple(tokens(part))) > 1 and p[-1] in ups:
+                    out.setdefault(p, set()).add(t.key)
+    _narrow = (now, out)
+    return out
+
+
 def known_units() -> set[str]:
     return {k for f in _all_fields() if f.unit and (k := unit_key(f.unit))} | set(book()["units"])
 
@@ -138,6 +159,7 @@ class Word:
     neg: bool = False            # "dizel olmasın"
     label: str | None = None     # yanindaki alan adi: "mavi renkli" -> "renk"
     part: int = 0
+    types: frozenset[str] = frozenset()      # turun adi butun olarak soylendi ("iç giyim"): o turler
 
 
 @dataclass(frozen=True)
@@ -233,12 +255,14 @@ def _labels() -> dict[str, tuple[bool, bool]]:
 
 
 def _label(tok: str, labels: dict) -> str | None:
-    return next((k for k in labels if same(k, tok)), None)
+    return next((k for k in labels if k == tok or len(tok) > 2 and same(k, tok)), None)      # "iç", "İçi" adli alan degildir
 
 
 def parse(text: str | None, place: dict | None = None) -> Want:
     """place: cumledeki il/ilce (cagiran bulur; places.search)."""
     b, units, labels, phrases, types = book(), known_units(), _labels(), _phrases(), _type_names()
+    narrow = narrow_names()
+    narrow_by_len = sorted(narrow, key=len, reverse=True)
     toks = _split(tokens((text or "")[:MAX_TEXT]))
     here = set(fold(" ".join(str(v) for v in (place or {}).values() if v)).split())
     words: list[Word] = []
@@ -265,6 +289,11 @@ def parse(text: str | None, place: dict | None = None) -> Want:
         if n := _at(toks, i, phrases):
             words.append(Word(f"w{i}", (" ".join(next(p for p in phrases if _at(toks, i, [p]))),), part=part))
             i += n
+            continue
+        if n := _at(toks, i, narrow_by_len):
+            p = next(p for p in narrow_by_len if _at(toks, i, [p]))
+            words.append(Word(f"w{i}", (" ".join(p),), part=part, types=frozenset(narrow[p])))
+            either, i = False, i + n
             continue
         if n := _at(toks, i, types):
             for k in range(i, i + n):
