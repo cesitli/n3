@@ -6526,10 +6526,7 @@
         loadRail();
         return;
       }
-      if (r.ask_close) {
-        // Vazgeçti ama işte ilerleme var: kapatmak geri alınamaz, kullanıcı seçer
-        wait.remove();
-        const id = current;
+      const closeRow = (id) => {   // kapatmak geri alınamaz, kullanıcı seçer
         const row = el("div", { class: "chips" }, [
           el("button", { type: "button", class: "chip esc", text: "İşi kapat", onclick: async () => {
             try { await api("POST", `/v1/jobs/${encodeURIComponent(id)}/close`, {}); loadRail(); go("/"); }
@@ -6537,6 +6534,12 @@
           } }),
           el("button", { type: "button", class: "chip", text: "Devam edelim", onclick: () => row.remove() }),
         ]);
+        return row;
+      };
+      if (r.ask_close && !r.screen && !(r.spawned || []).length) {
+        // Vazgeçti ama işte ilerleme var
+        wait.remove();
+        const row = closeRow(current);
         $("thread").append(say(r.reply), row);
         row.scrollIntoView({ block: "nearest" });
         return;
@@ -6548,6 +6551,7 @@
         if (other.edit) try { sessionStorage.setItem(KEY_EDIT, other.intent_id); } catch (_) { /* form elle açılır */ }
         loadRail();
         await answerInJob({ reply: r.reply, notice: r.notice }, wait);
+        if (r.ask_close) $("thread").append(closeRow(current));
         refreshKids();
         Flow.open(other.intent_id);
         return;
@@ -6560,6 +6564,7 @@
           (r.suggestions || []).length ? el("div", { class: "chips" }, r.suggestions.slice(0, 4).map((t) =>
             el("button", { type: "button", class: "chip", text: t, onclick: () => { $("add-input").value = t; addInfo(); } }))) : null].filter(Boolean);
         const last = [...$("thread").querySelectorAll(".msg.ai")].pop();
+        if (r.ask_close) more.push(closeRow(id));       // hem vazgeçti hem başka bir şey istedi: o cevaplandı, bu işi kapatmak onun kararı
         if (last && more.length) last.after(...more);
         answered($("thread"), true);
         followNow();

@@ -240,6 +240,9 @@ class Turn:
     draft: ModelCardDraft | None
 
 
+CLOSE_HINT = " Bu işi kapatmak için aşağıdan seç."      # vazgecti ama baska bir sey de istedi: kapatmayi kendisi onaylar
+
+
 @dataclass
 class ChatResult:
     intent_id: UUID | None
@@ -351,6 +354,8 @@ def _model_context(intent: dict | None, first: str, new_msg: str | None, *, duze
         **({"secenekler": known} if known else {}),
         # Bu tur ve islemde sorulup ise yarayan sorular (templates.py); bos ise anahtar gitmez
         **({"sablon": template} if template else {}),
+        # Is baska bir isin sohbetinden acilirken satista arandi, bulunamadi
+        **({"satista_yok": c["no_stock"]} if c.get("no_stock") else {}),
         # Sorulari islem sozlugunde olan isler (or. plan: Kimlerle? Saat kacta?); bos ise anahtar gitmez
         **({"adimlar": steps} if (steps := _model_steps((intent or {}).get("kind"), intent is None)) else {}),
         # Satilan / sunulan seyin turune ait sorular (tur katalogu); bos ise anahtar gitmez
@@ -537,7 +542,9 @@ async def _spawn(conn: AsyncConnection, owner_id: UUID, intent: dict, turn: Turn
         if len(extra) == 1:   # mesajin tamami bu isi anlatiyor: soylenenler modele gider, yeniden sorulmaz
             await conn.execute(
                 "UPDATE core.intents SET constraints = constraints || %s WHERE id = %s AND owner_id = %s",
-                (Jsonb({"title": a.title, "first_message": text}), iid, owner_id))
+                (Jsonb({"title": a.title, "first_message": a.title if turn.out.vazgec else text,       # "iptal" suren ise soylendi
+                        **({"no_stock": list(dict.fromkeys(x for p in turn.out.raflar for x in p.ad))[:4] or [a.title]} if _buys(a.kind) and turn.out.raflar else {})}),
+                 iid, owner_id))
         await attach(conn, owner_id, iid, intent["id"])
         out.append({"intent_id": str(iid), "title": a.title})
     return out
@@ -1181,11 +1188,26 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
             talked = _unlinked(talked, text)
         if talked:
             ctx["onceki_sohbet"] = talked
+        from app.agent import shelf
+
+        if not (sensitive or c.get("sensitive_flag") or _buys(intent["kind"])) and (goods := await shelf.for_model(conn)):
+            ctx["satistaki_turler"] = goods      # isin icinden baska bir urun de sorulabilir: once satistakine bakilir
         turn = None
         if (page := navigate.page_of(text)) is None:
             turn = await _converse(conn, owner_id, intent["id"], ctx, need_card=not c.get("answers"),
                                    bar=_BAR_MANAGE, seen=c)
-        if page is not None or turn is not None and turn.out.kind in CHAT_ONLY and not turn.out.vazgec:
+        if turn is not None and turn.out.raflar and "satistaki_turler" in ctx and (not turn.out.also or any(_buys(a.kind) for a in turn.out.also)):
+            found = await shelf.show(conn, owner_id, turn.out.raflar, text)
+            if found is not None:
+                # Istedigi urun satista: yeni is acilmaz, urunler bu sohbete konur. Suren is durur; vazgectiyse kapatmayi kendisi onaylar
+                from app.screens.compose import chat_screen
+
+                if turn.out.also:
+                    found = {**found, "q": turn.out.also[0].title, "start": turn.out.also[0].title}
+                said = shelf.reply(found) + (CLOSE_HINT if turn.out.vazgec else "")
+                await _log_reply(conn, owner_id, intent["id"], said)
+                return ChatResult(intent_id=intent["id"], card=None, reply=said, screen=chat_screen([found]), ask_close=turn.out.vazgec)
+        if page is not None or turn is not None and turn.out.kind in CHAT_ONLY and not turn.out.vazgec and not turn.out.also:
             # Soru ya da konu disi soz: cevaplanir, isin yolu, turu ve bekleyen karti oldugu gibi kalir
             from app.agent.jobs import job_title
             from app.screens.compose import chat_screen
@@ -1204,7 +1226,9 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
         if general and not c.get("sensitive_flag"):
             # Cevap yazilamadi: konu ise islenmez, suren kart yerinde kalir
             return ChatResult(intent_id=intent["id"], card=None, notice=SENSITIVE_NOTICE)
-        if turn is not None and turn.out.vazgec:
+        kids = await _spawn(conn, owner_id, intent, turn, text) \
+            if turn is not None and turn.out.also and not sensitive and not _undecided(intent["kind"]) else []
+        if turn is not None and turn.out.vazgec and not kids:
             # Kullanici bu isi istemiyor: akis birakilir. Bos (cevapsiz) is kapatilir; ilerlemesi olan isi
             # kapatmak geri alinamaz, kullanici onaylar.
             if intent["phase"] == "collect" and not c.get("answers"):
@@ -1214,14 +1238,14 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
                 return ChatResult(intent_id=None, card=None, reply=turn.out.reply,
                                   suggestions=turn.out.suggestions, closed=True)
             return ChatResult(intent_id=intent["id"], card=None, reply=turn.out.reply, ask_close=True)
-        if turn is not None and turn.out.also and not sensitive and not _undecided(intent["kind"]) \
-                and (kids := await _spawn(conn, owner_id, intent, turn, text)):
+        if kids:
+            said = (turn.out.reply or "").strip() + (CLOSE_HINT if turn.out.vazgec else "")
             # Baska bir islem istendi: o ayri is olarak basladi; bu isin yolu, cevaplari ve bekleyen karti degismez
             await conn.execute(
                 """INSERT INTO core.events (owner_id, intent_id, actor_kind, channel, direction, kind, payload)
                    VALUES (%s,%s,'agent','chat','outbound','chat_reply',%s)""",
-                (owner_id, intent["id"], Jsonb({"text": turn.out.reply})))
-            return ChatResult(intent_id=intent["id"], card=None, reply=turn.out.reply, spawned=kids)
+                (owner_id, intent["id"], Jsonb({"text": said})))
+            return ChatResult(intent_id=intent["id"], card=None, reply=said, spawned=kids, ask_close=turn.out.vazgec)
         return await advance(conn, owner_id, role_edge_id, intent, turn, said=text)
 
     # Cumleyle arama ("sadece mavi renkli bmw 500000 e kadar"): uyan yayindaki kayitlar sohbette siralanir, is acilmaz.

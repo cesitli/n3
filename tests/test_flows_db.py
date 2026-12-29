@@ -99,3 +99,31 @@ async def test_parent_must_be_own_job(client):
     b = (await _chat(cl, "Bisikletimi satmak istiyorum", parent=a))["intent_id"]
     assert (await _get(cl, b))["parent"] is None
     assert _q("SELECT parent_intent_id FROM core.intents WHERE id = %s", b) == [(None,)]
+
+
+async def test_giving_up_and_asking_for_something_else(client):
+    """"İptal ve ... istiyorum": iptal suren isedir. Yeni istek ayri is olarak baslar, "iptal" ona tasinmaz; suren isi kapatmak sorulur."""
+    import json
+
+    from app.llm import client as llm
+    from app.llm.base import LLMResult
+    from app.llm.fake import FakeProvider
+
+    cl = await _guest(client)
+    a = (await _chat(cl, "Evimi boyatmak istiyorum"))["intent_id"]
+
+    class Model(FakeProvider):
+        async def complete_json(self, system, user, *, purpose, **kw):
+            c = json.loads(user.split("\n\nOnceki")[0]) if purpose == "converse" else {}
+            if "ptal" not in str(c.get("yeni_mesaj")):
+                return await super().complete_json(system, user, purpose=purpose, **kw)
+            return LLMResult(text=json.dumps({"kind": "smalltalk", "vazgec": True, "reply": "Tamam.", "card": None, "also": [
+                {"kind": "sell_asset", "title": "Bisikletimi satmak", "object": "bisiklet", "action": "satmak"}]}), provider=self.name, model="d")
+    llm.set_provider(Model())
+    try:
+        r = await _chat(cl, "İptal ve bisikletimi satacağım", intent_id=a)
+    finally:
+        llm.set_provider(None)
+    assert r["ask_close"] and not r["closed"] and [x["title"] for x in r["spawned"]] == ["Bisikletimi satmak"]
+    ilk = _q("SELECT constraints ->> 'first_message' FROM core.intents WHERE id = %s", r["spawned"][0]["intent_id"])[0][0]
+    assert "ptal" not in ilk and _q("SELECT state FROM core.intents WHERE id = %s", a)[0][0] not in ("closed", "cancelled")
