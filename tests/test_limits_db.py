@@ -3,6 +3,7 @@ puan ve ucret kapalidir. Calistirma: test_flow_db.py ile ayni (N3_TEST_ADMIN_URL
 import psycopg
 import pytest
 
+from tests.onayli import onayli
 from tests.test_booking_db import SETUP as KUAFOR
 from tests.test_booking_db import _as, _new_guest
 from tests.test_booking_tools_db import _body, _free
@@ -110,6 +111,7 @@ async def test_new_type_under_a_limited_parent_is_limited(client):  # noqa: F811
         c.rollback()
 
 
+@onayli("saglik-genel")
 async def test_dietitian_can_be_asked_for_a_quote(client):  # noqa: F811
     """Diyetisyen arayan hem sayfalari gorur hem kisiye ozel teklif isteyebilir; sayfada fiyat yine yazmaz."""
     cl = client

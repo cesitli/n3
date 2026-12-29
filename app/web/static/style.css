@@ -1499,11 +1499,11 @@ body.rail-off .topline { padding-left: 64px; }
 .topstrip:empty, body:not(.on-home) .topstrip { display: none; }
 /* Oturum açıkken iş ve panel ekranında üst şerit boştur: boş bant kalmasın (sol şerit kapalıyken düğmesi orada durur) */
 body:not(.on-home):not(.rail-off) .topline:has(> .authbar[hidden]) { display: none; }
-.ts-sum { flex: none; display: inline-flex; align-items: baseline; gap: 8px; padding: 6px 12px; border-radius: 999px;
+.ts-sum { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; display: inline-flex; align-items: baseline; gap: 8px; padding: 6px 12px; border-radius: 999px;
   border: 1px solid var(--line2); background: var(--card); color: var(--ink); font: 500 13.5px Inter, system-ui, sans-serif; cursor: pointer; }
 .ts-sum:hover { border-color: #BDB7AB; }
-.ts-role { font-weight: 600; }
-.ts-n { color: var(--muted); }
+.ts-role { flex: none; font-weight: 600; }
+.ts-n { color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
 .ts-jobs { flex: 1; min-width: 0; display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none;
   -webkit-mask-image: linear-gradient(90deg, #000 88%, transparent); mask-image: linear-gradient(90deg, #000 88%, transparent); }
 .ts-jobs::-webkit-scrollbar { display: none; }

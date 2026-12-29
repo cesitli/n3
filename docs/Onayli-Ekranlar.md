@@ -26,7 +26,9 @@ davranışı onaylayınca aynı PR'da buraya bir satır ve denemesi eklenir.
 - `ana-arama`: "Sadece mavi renkli bmw 500000 e kadar" gibi bir cümle iş açmaz; uyan yayındaki kayıtlar sohbette sıralanır (tutar verildiyse ucuzdan pahalıya), yakın olanlar neyi tutmadığıyla ayrı durur. Her türde aynı çalışır. (PR 205)
 - `ana-arama-daralt`: Ölçüte dokununca o ölçüt çıkar, "450 bine kadar" gibi kısa bir ek aynı listeyi değiştirir; kayıt pencerede incelenir, iş yalnız "Bu aramayla iş başlat" denince başlar. (PR 205)
 - `ana-arama-resim`: Arama listesinde resmi olan kayıt büyük resmiyle görünür, adı ve fiyatı yanındadır. (PR 221)
+- `arama-muadil`: Aranan ürün satışta yoksa aynı işi gören ürünler "Muadil ürünler" başlığında nedeniyle, aynı ihtiyacı gideren hizmetler ayrı durur; hizmete dokununca o istek başlar. (PR 255)
 - `rol-degisince-orta`: Bir iş ya da ilan açıkken soldan başka rol seçilince ortada o rolün ana ekranı açılır; geri tuşu kayda döner. "Tümü" kaydı kapatmaz. (PR 195)
+- `rol-ayrinti`: Rol seçilince sağda o rolün ayrıntıları açılır: sayfası, işleri, hızlı işleri, araçları, mesleği ve belgeleri. Kapatan kişiye kendiliğinden açılmaz; soldaki "Rolün ayrıntıları" ile her zaman açılır (telefonda da). (PR 255)
 
 - `aydinlatma-pencere`: Aydınlatma metni sayfanın içinde yer kaplamaz, pencerede iki cümlelik bir bilgilendirme ve tam metnin bağlantısı olarak açılır; okumak isteyen bağlantıdan okur, kutu işaretletilmez, açılışta tek düğme vardır, bağlantı ve düğme hep görünür. Dışarı dokunarak kapatan kişi sayfada kalır, metin okunmadan yazdığı gönderilmez, iş başlatırken yeniden sorulur. (PR 192, 200, 242)
 
@@ -86,13 +88,17 @@ davranışı onaylayınca aynı PR'da buraya bir satır ve denemesi eklenir.
 - `randevu-kendiliginden`: İşletme isterse randevu ayarından açar, boş saate gelen randevu hemen onaylanır. Kapalı gelir; açılmadıkça her isteği işletme onaylar. (PR 197)
 - `randevu-kapora`: İşletme isterse kapora ister. Müşteri işletmenin hesabını yalnız randevusu onaylanınca görür ve parayı doğrudan oraya gönderir; işletme gelince işaretler. (PR 199)
 - `meslek-sayfasi`: Avukat ve sağlık meslekleri sayfa açar ve randevu verir; formda ve sayfada fiyat, indirim ve kapora olmaz. Avukattan baro sicil numarası istenir ve sayfasında görünür. (PR 207)
-- `meslek-musteri`: Bu mesleklerden birini arayan teklif toplamaz; işine uyan sayfaları görür, birinden randevu ister. Bu mesleklerde sponsorlu yer ve puan yoktur. (PR 207)
+- `meslek-musteri`: Bu mesleklerden birini arayan teklif toplamaz; işine uyan sayfaları görür, birinden randevu ister. Bu mesleklerde sponsorlu yer ve puan yoktur. Diyetisyen, psikolog, fizyoterapist gibi genel sağlık alanlarında teklif de istenir. (PR 207, 255)
+- `saglik-genel`: Diyetisyen, psikolog, fizyoterapist, konuşma terapisti, evde hemşirelik gibi alanlardan teklif istenebilir; hekim, diş hekimi ve klinikte istenmez. (PR 255)
 
 ## İşletme araçları ve yönetim
 
 - `arac-ekranlari`: Stok, iş emirleri, paketler, gelir-gider, kampanyalar, izinler, müşteri defteri, belgeler, Kredim, öne çıkar ve Panelim açılır, girilen kaydı gösterir. (PR 41-43, 60-62, 109, 120, 123, 124, 128)
 - `arac-listesi`: Üyenin sol kenarında verisi olan araçları listelenir. (PR 115)
+- `arac-bulunur`: İşletme sayfası olan üye, içinde henüz kaydı olmayan araçları da menüde "Diğer araçlar" altında bulur ve açar; sayfasına uymayan araç çıkmaz. (PR 255)
 - `yonetim-ekranlari`: Yönetim, ayarlar ve şablonlar ekranları yetkili kişiye açılır. (PR 40, 133, 145)
+- `yonetim-kurulum`: Sunucuda çalıştırılmamış veritabanı adımı varsa Yönetim'in başında adı ve komutuyla yazar. (PR 255)
+- `yonetim-celiski`: "Gerçekleşti mi?" sorusuna iki taraf farklı cevap verirse yetkili kişi kararı gerekçesiyle Yönetim'de verir. (PR 255)
 
 ## Bütün site
 

@@ -148,7 +148,8 @@ Niyet turleri:
     "muadil": true ve ad = muadilin adi ("tül perde" isteyene {"ad": ["stor perde", "jaluzi"], "muadil": true}). Muadil istenenin yerine
     GECER; ayni reyonda durmasi, yaninda kullanilmasi ya da ayni kisiye uymasi yetmez. Ilac, takviye ve tibbi urune muadil yazma.
   * hizmet: istenen urunu almadan ayni ihtiyaci gideren bir hizmet varsa adini yaz ("halı yıkama makinesi" -> "halı yıkama",
-    "matkap" -> "tadilat"); zorlama, yoksa bos. Hediye ve gezinmede bos.
+    "matkap" -> "tadilat"). Eldekini onartmak ya da diktirmek de sayilir ("çamaşır makinesi" -> "beyaz eşya tamiri",
+    "abiye" -> "terzi"). Satista olmayan urunde ozellikle dusun; zorlama, yoksa bos. Hediye ve gezinmede bos.
   * ad: istenen urunun tek adi ve ayni urunun baska adlari, tekil ("matara": ["matara", "termos"]; "kap": ["kılıf", "kap"]);
     baska yazilislari da ("tişört": ["tişört", "t-shirt", "tshirt"]).
     Istenen sey turun butunuyse ("iç çamaşırı" ve tur "İç giyim ve pijama") ya da belli bir urun soylenmediyse (hediye,
