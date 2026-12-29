@@ -189,6 +189,23 @@ async def test_wanted_place_comes_first(client, places):  # noqa: F811
     assert (await cl.post(f"/v1/jobs/{iid}/wanted", json={"place": places["t-5"]})).status_code == 404
 
 
+async def test_several_places_are_asked_together(client, places):  # noqa: F811
+    """Giris sayfasinda birlikte isaretlenen isletmelerin hepsi listenin basinda ve secili gelir; kalkan isletme isi durdurmaz."""
+    cl = client
+    await _guest(cl)
+    await _verify(cl)
+    iid = await _to_pick_at(cl, "Evimi boyatmak istiyorum", "Samsun", "testköy")
+    r = await cl.post(f"/v1/jobs/{iid}/wanted", json={"place": places["t-5"], "more": [places["t-1"], places["t-5"]]})
+    assert r.status_code == 200 and r.json()["count"] == 2, r.text
+    items = (await cl.get(f"/v1/jobs/{iid}/match")).json()["local"]["items"]
+    assert [x["node_id"] for x in items if x.get("wanted")] == [places["t-5"], places["t-1"]] == [x["node_id"] for x in items[:2]]
+    assert len({x["node_id"] for x in items}) == len(items)
+    cok = {"place": places["t-5"], "more": [places[f"t-{i}"] for i in (1, 2, 3, 4, 6)]}
+    assert (await cl.post(f"/v1/jobs/{iid}/wanted", json=cok)).status_code == 422
+    yok = {"place": places["t-1"], "more": ["00000000-0000-0000-0000-000000000000"]}
+    assert (await cl.post(f"/v1/jobs/{iid}/wanted", json=yok)).status_code == 404
+
+
 async def test_window_shows_what_to_ask_and_job_carries_it(client, places):  # noqa: F811
     """13.18 g: turunde sik sunulanlar isaretlenir; hazir mesaja ve yalniz o isletmenin teklif baglantisina yazilir."""
     cl = client
@@ -333,3 +350,32 @@ async def test_rating_needs_a_verified_phone(client, places, monkeypatch):  # no
     iid = await _finish(cl, places["t-1"])
     r = await cl.post("/v1/reviews", json={"source": "match", "source_id": iid, "rating": 5})
     assert r.status_code == 403 and r.headers["X-N3-Need"] == "phone"
+
+
+async def test_empty_page_is_where_the_first_record_starts(client, places):  # noqa: F811
+    """Hic kaydi olmayan ilce sayfasi: talep, ilan ya da isletme ekletir ve en yakin isletmeleri gosterir; dizine ilk kayitla girer.
+    Hangi dugmenin cikacagini turun islemleri soyler: arsada ilan, boyacida isletme."""
+    from app import catalog, directory
+    from app.db.pool import anon_tx
+    from app.places.tr import IL
+
+    ne = {k: directory.part(k) for k in ("boya", "arsa")}
+    t = (await client.get(f"/samsun/terme/{ne['boya']}")).text
+    assert "noindex, follow" in t and "ilk kaydı sen ekle" in t and "Talebimi ekle" in t and "Sayfamı aç" in t and "İlanımı ekle" not in t
+    assert "En yakındaki işletmeler" in t and "data-place=" in t and "Terme bölgesindeki" in t
+    il = next(directory.part(c) for c in IL.values() if c != "Samsun")
+    t = (await client.get(f"/{il}/{ne['arsa']}")).text
+    assert "Talebimi ekle" in t and "İlanımı ekle" in t and "Sayfamı aç" not in t and t.count("<small>= ") >= 2
+    # Isletmesi olan yerde: ilk kayit cagrisi yok; satirda hemen yapilabilecekler var
+    _q("REFRESH MATERIALIZED VIEW core.place_pages")
+    ad, ilce = _q("SELECT name, district FROM core.nodes WHERE id = %s", places["t-1"])[0]
+    async with anon_tx() as conn:
+        d = await directory.page_data(conn, "Samsun", ilce, catalog.get("boya"))
+        su_an = await directory.city_data(conn, "Samsun")
+    h = directory.render(d)
+    assert ad in h and "ilk kaydı" not in h and not d["near"] and "g-go" in h and "g-pick" in h and "Üzerine al" in h and "/maps/search/" in h
+    assert any(x["href"] == directory.path("Samsun", None, "boya") and x["n"] >= 1 for x in su_an["works"])
+    assert "işletmesi olan işler" in directory.render_city("Samsun", su_an)
+    talep = {"name": "Ev boyanacak", "path": "/is/x", "side": "demand", "district": None, "facts": []}
+    assert "şu an 2 boyacı talebi yayında" in directory.render({**d, "posts": [talep, talep]})      # sayi yalniz yayindaki talepten
+    assert "talebi yayında" not in directory.render({**d, "posts": [{**talep, "side": "supply"}]})

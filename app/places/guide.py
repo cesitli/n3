@@ -12,6 +12,7 @@ from urllib.parse import quote
 from uuid import UUID
 
 from psycopg import AsyncConnection, errors
+from psycopg.types.json import Jsonb
 from pydantic import ValidationError
 
 from app import catalog
@@ -225,12 +226,14 @@ async def show(conn: AsyncConnection, node_id: UUID, hidden: bool) -> dict:
 
 
 async def want(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, node_id: UUID, ask=None,
-               type_key: str | None = None) -> dict:
-    """Is bu isletmenin penceresinden basladi: oneri listesinde ilk o gelir ve yalniz o secili olur."""
+               type_key: str | None = None, more: list[UUID] = ()) -> dict:
+    """Is bu isletmenin penceresinden basladi: oneri listesinde ilk o gelir ve yalniz o secili olur. more: giris sayfasinda
+    onunla birlikte isaretlenenler; hepsi basta ve secili gelir."""
     n = await _node(conn, node_id)
+    rest = [str((await _node(conn, x))["id"]) for x in dict.fromkeys(more) if x != node_id]
     cur = await conn.execute(
-        """UPDATE core.intents SET constraints = constraints || jsonb_build_object('wanted_place', %s::text)
-            WHERE id = %s AND owner_id = %s AND state <> ALL(%s) RETURNING coalesce(constraints ->> 'route', kind) AS kind, constraints""", (str(node_id), intent_id, owner_id, list(DONE)))
+        """UPDATE core.intents SET constraints = constraints || jsonb_build_object('wanted_place', %s::text, 'wanted_more', %s::jsonb)
+            WHERE id = %s AND owner_id = %s AND state <> ALL(%s) RETURNING coalesce(constraints ->> 'route', kind) AS kind, constraints""", (str(node_id), Jsonb(rest), intent_id, owner_id, list(DONE)))
     if (r := await cur.fetchone()) is None:
         raise FlowError("iş bulunamadı", 404)
     if ask is not None and not (r["constraints"] or {}).get("sensitive_flag"):      # pencerede isaretledikleri de ise yazilir
@@ -240,7 +243,7 @@ async def want(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, node_id: 
         opt = ask_place.options(type_of(n, type_key), n, r["kind"])
         keep = ask if opt["when"] else ask.model_copy(update={"day": None})
         await ask_place.save(conn, owner_id, intent_id, node_id, ask_place.clean(keep, opt))
-    return {"ok": True, "name": n["name"]}
+    return {"ok": True, "name": n["name"], "count": 1 + len(rest)}
 
 
 async def with_wanted(conn: AsyncConnection, owner_id: UUID, r: dict, local: dict | None) -> dict | None:
@@ -250,26 +253,31 @@ async def with_wanted(conn: AsyncConnection, owner_id: UUID, r: dict, local: dic
     c = r.get("constraints") or {}
     if not c.get("wanted_place") or c.get("sensitive_flag"):
         return local
-    try:
-        n = await _node(conn, UUID(c["wanted_place"]))
-    except (FlowError, ValueError):
-        return local     # rehberden kalkti: is digerleriyle surer
-    wid = str(n["id"])
-    items = (local or {}).get("items") or []
-    row = next((x for x in items if x["node_id"] == wid), None)
-    if row is None:
-        e164 = phone_e164(n["phone"])
-        t = type_of(n, c.get("type"))
-        row = {"node_id": wid, "name": n["name"], "city": n["city"], "district": n["district"],
-               "label": catalog.current().cat_labels.get(n["category"]) or (t.local_label if t else ""),
-               "reach": None if not e164 else "whatsapp" if is_mobile(e164) else "phone",
-               "asked": wid in await asked_places(conn, owner_id, r["id"])}
-    items = [{**row, "wanted": True}, *(x for x in items if x["node_id"] != wid)]
+    items, rows, n = (local or {}).get("items") or [], [], None
+    for wid in [c["wanted_place"], *(c.get("wanted_more") or [])]:
+        try:
+            x = await _node(conn, UUID(wid))
+        except (FlowError, ValueError):
+            continue     # rehberden kalkti: is digerleriyle surer
+        n = n or x
+        row = next((r_ for r_ in items if r_["node_id"] == wid), None)
+        if row is None:
+            e164 = phone_e164(x["phone"])
+            t = type_of(x, c.get("type"))
+            row = {"node_id": wid, "name": x["name"], "city": x["city"], "district": x["district"],
+                   "label": catalog.current().cat_labels.get(x["category"]) or (t.local_label if t else ""),
+                   "reach": None if not e164 else "whatsapp" if is_mobile(e164) else "phone",
+                   "asked": wid in await asked_places(conn, owner_id, r["id"])}
+        rows.append({**row, "wanted": True})
+    if n is None:
+        return local
+    first = {x["node_id"] for x in rows}
+    items = [*rows, *(x for x in items if x["node_id"] not in first)]
     if local and not local.get("needs_place"):
-        return {**local, "items": items, "count_here": max(local.get("count_here") or 0, 1)}
-    return {"trade": row["label"], "trade_key": None, "source": ATTRIBUTION, "needs_place": False, "href": None,
+        return {**local, "items": items, "count_here": max(local.get("count_here") or 0, len(rows))}
+    return {"trade": rows[0]["label"], "trade_key": None, "source": ATTRIBUTION, "needs_place": False, "href": None,
             "place": {"city": n["city"], "district": n["district"], "by": "wanted"}, "items": items,
-            "count_here": 1, "count_city": 1, "widened": False}
+            "count_here": len(rows), "count_city": len(rows), "widened": False}
 
 
 def known_draft(draft: dict, known: dict) -> dict:
