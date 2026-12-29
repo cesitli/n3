@@ -131,7 +131,8 @@ async def find(conn: AsyncConnection, text: str, route: str | None = None) -> ca
         log.info("tur aranamadi: %s", e)
         return None
     for n in names:
-        if (t := await catalog.fetch(conn, n)) and (not route or route in t.routes):
+        if (t := await catalog.fetch(conn, n)) and (not route or route in t.routes) \
+                and (n.replace("_", " ") in grams or any(catalog.names_type(t, w) for w in t.words if w in grams)):
             return t
     return None
 

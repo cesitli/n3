@@ -127,3 +127,25 @@ async def test_giving_up_and_asking_for_something_else(client):
     assert r["ask_close"] and not r["closed"] and [x["title"] for x in r["spawned"]] == ["Bisikletimi satmak"]
     ilk = _q("SELECT constraints ->> 'first_message' FROM core.intents WHERE id = %s", r["spawned"][0]["intent_id"])[0][0]
     assert "ptal" not in ilk and _q("SELECT state FROM core.intents WHERE id = %s", a)[0][0] not in ("closed", "cancelled")
+
+
+async def test_giving_up_word_stays_out_of_the_new_title(client):
+    """Ana ekranda "iptal/neyse, ... istiyorum": birakma sozu onceki konusmayadir, yeni isin adina girmez. Sozcugu cekirdek aramaz, model anlar."""
+    import json
+
+    from app.llm import client as llm
+    from app.llm.fake import FakeProvider
+
+    class Model(FakeProvider):
+        async def complete_json(self, system, user, *, purpose, **kw):
+            r = await super().complete_json(system, user, purpose=purpose, **kw)
+            if purpose == "converse":
+                r.text = json.dumps({**json.loads(r.text), "title": "Evimi boyatmak"})
+            return r
+    cl = await _guest(client)
+    llm.set_provider(Model())
+    try:
+        iid = (await _chat(cl, "Neyse, evimi boyatmak istiyorum"))["intent_id"]
+    finally:
+        llm.set_provider(None)
+    assert (await _get(cl, iid))["title"] == "Evimi boyatmak"

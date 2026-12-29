@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import re
 
-from app.catalog import SERVICE_ROUTES, Trade, current, get
+from app.catalog import SERVICE_ROUTES, Trade, current, get, names_type
 from app.places.tr import fold
 
 __all__ = ["SERVICE_ROUTES", "Trade", "all_categories", "by_key", "name_has", "trade_for", "trades"]
@@ -61,8 +61,9 @@ def trade_for(text: str, route: str | None = None) -> Trade | None:
     for tr in current().trades:
         if route and route not in tr.routes:
             continue
-        score = sum(len(s) for s in tr.words if _hits(s, t, toks))
-        if score > best_score:
+        said = [s for s in tr.words if _hits(s, t, toks)]
+        score = sum(map(len, said))
+        if score > best_score and any(names_type(tr, s) for s in said):
             best, best_score = tr, score
     return best
 

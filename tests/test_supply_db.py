@@ -610,6 +610,9 @@ async def test_buying_words_the_rules_do_not_know_reach_the_goods(client, ted, m
         # Is acan kisinin onerisinde de ayni urun satin alinabilir gorunur: saticisinin adi ve fiyatiyla
         r, _ = await yaz("gümüş kalp kolye almak istiyorum", start=True)
         o = next(x for x in (await cl.get(f"/v1/jobs/{r['intent_id']}/match")).json()["suggestions"] if x["title"].endswith("Kolye"))
+        # Hizmet isteyenin isine urun, adi benziyor diye konmaz
+        r, _ = await yaz("gümüş kalp kolye tamiri yaptırmak istiyorum", start=True)
+        assert not [x for x in (await cl.get(f"/v1/jobs/{r['intent_id']}/match")).json()["suggestions"] if x.get("buy")]
         assert o["buy"] and o["seller"] and "TL" in o["price"]
         async with anon_tx() as conn:
             bilgi, turler = await shelf.facts(conn)

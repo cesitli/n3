@@ -50,6 +50,10 @@ async def test_invoice_flow(client, monkeypatch):
     from app.credit import worker
     cl = client
     await _verified(cl)
+    monkeypatch.setenv("N3_INVOICE", "fake")
+    get_settings.cache_clear()
+    while sum((await worker.issue_invoices()).values()):      # onceki testlerden kalanlar: isci turda 20 fatura alir
+        pass
     oid = await _paid(cl)
 
     # kapali: is bekler, ETTN bile atanmaz
