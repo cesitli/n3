@@ -45,7 +45,8 @@ ACTIONS = {"report.remove": "Kaldırıldı", "report.dismiss": "Şikayet yerinde
            "payment_policy.propose": "Ödeme kuruluşu ayarı önerildi", "payment_policy.activate": "Ödeme kuruluşu ayarı onaylandı ve açıldı",
            "payment_policy.reject": "Ödeme kuruluşu önerisi reddedildi", "payment_policy.close": "Ödeme kuruluşu kapatıldı",
            "transfer.confirm": "Havale onaylandı, kredi yüklendi", "transfer.reject": "Havale hesaba geçmedi, sipariş kapatıldı",
-           "transfer.refund_sent": "Havale iadesi gönderildi", "transfer.refund_failed": "Havale iadesi yapılamadı, kredi geri yazıldı"}
+           "transfer.refund_sent": "Havale iadesi gönderildi", "transfer.refund_failed": "Havale iadesi yapılamadı, kredi geri yazıldı",
+           "feedback.decide": "Geri bildirim sonuçlandı"}
 
 
 class _Reason(BaseModel):

@@ -1,0 +1,16 @@
+{
+  "_aciklama": "Geri bildirim sozlugu (128). kinds: kisinin isaretleyecegi nedenler; results: ekibin karari ve kisiye yazilan soz (N3: her bildirim bir sonucla kapanir). Yeni neden ya da sonuc buraya satir eklenerek gelir; kod ve veritabani degismez. Anahtar: kucuk harf, rakam, alt cizgi.",
+  "kinds": [
+    {"key": "alakasiz", "label": "Sonuç konuyla ilgisiz"},
+    {"key": "calismadi", "label": "Çalışmadı"},
+    {"key": "anlasilmadi", "label": "Anlamadım"},
+    {"key": "eksik", "label": "Aradığım yok"},
+    {"key": "oneri", "label": "Önerim var"},
+    {"key": "begendim", "label": "Beğendim"}
+  ],
+  "results": [
+    {"key": "duzeltildi", "label": "Düzeltildi", "say": "Bildirdiğin düzeltildi."},
+    {"key": "listede", "label": "Yapılacaklara alındı", "say": "Bildirdiğini yapılacaklara aldık."},
+    {"key": "degismeyecek", "label": "Böyle kalacak", "say": "Bildirdiğini inceledik, şimdilik böyle kalacak."}
+  ]
+}

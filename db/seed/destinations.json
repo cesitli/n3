@@ -41,6 +41,8 @@
     {"key": "isletmeler", "label": "Çalıştığın işletmeler", "words": ["işletmelerim", "çalıştığım işletmeler", "ekibim"], "source": "panel", "blocks": ["workspaces"]},
     {"key": "kredi", "label": "Kredim ve faturalarım", "words": ["faturalarım", "faturalar", "faturam", "kredim", "kredilerim", "kredi bakiyem", "bakiyem", "ödemelerim"],
      "source": "page", "href": "/kredim"},
+    {"key": "geri_bildirim", "label": "Geri bildirim gönder", "words": ["geri bildirim", "geri bildirim gönder", "hata bildir", "hata bildirmek istiyorum", "site hatası", "sorun bildir"],
+     "source": "page", "href": "/?bildir=1", "about": "sitenin kendisindeki hata, yanlış sonuç ya da öneriyi ekran görüntüsüyle ekibe bildirmek"},
     {"key": "panel", "label": "Panelim", "words": ["panelim", "panel", "ayarlarım", "ayarlar"], "source": "page", "href": "/panelim"},
     {"key": "stok", "label": "Stok ve depolar", "words": ["stok", "stoğum", "stoklarım", "depolarım", "depom", "transferler", "tedarikçilerim"], "source": "page", "href": "/stok", "needs": "stock"},
     {"key": "kampanya", "label": "Kampanyalar", "words": ["kampanyalarım", "kampanyalar", "kampanyam", "indirimlerim", "indirim kampanyam"], "source": "page", "href": "/kampanyalar", "needs": "promos"},

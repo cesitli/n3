@@ -29,6 +29,7 @@ from app import (
     deals,
     directory,
     equation,
+    feedback,
     hrm,
     images,
     orgs,
@@ -3570,6 +3571,69 @@ async def report_content(body: admin.ReportIn, me: Me) -> dict:
         raise _flow_error(e) from e
 
 
+# --- Ekran goruntulu geri bildirim (128) ------------------------------------
+@router.get("/v1/feedback")
+async def feedback_mine(me: Me) -> dict:
+    """Secilebilecek nedenler, kisinin son bildirimleri ve sonuclari."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await feedback.mine(conn)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/feedback")
+async def feedback_add(body: feedback.FeedbackIn, me: Me) -> dict:
+    """Gordugunu bildirir (misafir de). Ekranin resmi ayri istekle eklenir; resim gitmezse bildirim yine durur."""
+    await ratelimit.check("link", str(me.owner_id), get_settings().rate_link_per_min)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await feedback.add(conn, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/feedback/{feedback_id}/shot")
+async def feedback_shot(feedback_id: UUID, request: Request, me: Me) -> dict:
+    """Ekranin resmi; govde JPEG'in kendisidir. Yalniz guven yoneticisi acar."""
+    data = await _jpeg_body(request, me)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await feedback.add_shot(conn, feedback_id, data)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/feedback/{feedback_id}/seen")
+async def feedback_seen(feedback_id: UUID, me: Me) -> dict:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await feedback.seen(conn, feedback_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.get("/v1/admin/feedback/{feedback_id}/shot.jpg")
+async def admin_feedback_shot(feedback_id: UUID, me: Me) -> Response:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            body = await feedback.shot(conn, feedback_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+    return Response(body, media_type="image/jpeg", headers={"X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'",
+                                                            "Cache-Control": "private, no-store"})
+
+
+@router.post("/v1/admin/feedback/{feedback_id}")
+async def admin_feedback_decide(feedback_id: UUID, body: feedback.FeedbackDecideIn, me: Me) -> dict:
+    """Bildirimi sonuca baglar; sonuc ve yazilan cevap gonderene gosterilir."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await feedback.decide(conn, feedback_id, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
 # --- Kaynak izni ve sonuc onayi (056) ---------------------------------------------------------------------
 class AttributionConsentIn(_In):
     accept: bool
@@ -3685,6 +3749,8 @@ async def admin_overview(me: Me) -> dict:
     try:
         async with owner_tx(me.owner_id) as conn:
             out = await admin.overview(conn)
+            if "trust" in out["roles"] and (f := await feedback.waiting(conn)) is not None:
+                out["feedback"] = f                                        # 128: ekran goruntulu geri bildirimler
             out.update(await results.admin_section(conn, out["roles"]))   # 056: celiskiler, kampanyalar, huni
             out["settings_waiting"] = await admin_settings.waiting(conn)   # 069: onayimi bekleyen fiyat/politika/odeme ayari
             if "catalog" in out["roles"]:

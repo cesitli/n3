@@ -49,6 +49,7 @@
     <a class="rnav" href="/"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Yeni iş</a>
     <button type="button" id="rail-search" class="rnav"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>Ara</button>
     <a class="rnav" href="/panelim"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M4 10h16M10 10v10"/></svg>Panelim</a>
+    <a class="rnav" href="/?bildir=1"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 5h14v11H11l-4 4v-4H5z"/><path d="M12 8v3.5M12 13.6v.1"/></svg>Geri bildirim</a>
   </div>
   <div class="rsec">Rollerim</div>
   <div id="rail-roles" class="rail-roles"></div>
@@ -80,6 +81,7 @@
 <main id="home" class="view home" hidden>
   <h1 class="hero">Birlikte yapacağımız işi söyle</h1>
   <div id="home-say" class="say" aria-live="polite"></div>
+  <p class="fb-l small"><a href="/?bildir=1">Yanlış ya da eksik bir şey mi var? Bildir</a></p>
   <section id="jobs-box" class="jobs" hidden>
     <h2>Süren işlerin</h2>
     <div id="jobs"></div>
@@ -126,6 +128,7 @@
   <section id="jobcard" class="jobcard" aria-live="polite"></section>
   <section id="thread" class="thread" aria-label="Sohbet" aria-live="polite"></section>
   <section id="now" class="now" aria-live="polite"></section>
+  <p class="fb-l small"><a href="/?bildir=1">Yanlış ya da eksik bir şey mi var? Bildir</a></p>
   <form id="add-form" class="add" hidden>
     <div class="composer">
       <svg class="ava-v" viewBox="-18 -18 36 36" width="36" height="36" aria-hidden="true" focusable="false"><circle r="18"/><g class="adam-goz"><g class="adam-bak"><ellipse cx="-6.4" cy="-2" rx="3.1" ry="4.5"/><ellipse cx="6.4" cy="-2" rx="3.1" ry="4.5"/></g></g><path class="adam-gul" d="M-10 0q3.6 -5.6 7.2 0M2.8 0q3.6 -5.6 7.2 0"/></svg>
@@ -187,6 +190,7 @@
 <script src="/static/room.js"></script>
 <script src="/static/takvim.js"></script>
 <script src="/static/flow.js"></script>
+<script src="/static/bildir.js"></script>
 <script src="/static/chat.js"></script>
 </body>
 </html>
