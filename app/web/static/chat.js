@@ -1041,6 +1041,11 @@
     else if ((cu = /^\/musteriler\/([0-9a-fA-F-]{36})$/.exec(location.pathname))) { show("panel"); openCustomer(cu[1]); }
     else if (location.pathname === "/panelim") { show("panel"); loadPanel(); }
     else openHome(jobs);
+    if (location.pathname === "/") feedbackResults();
+    if (!Flow.embed && new URLSearchParams(location.search).get("bildir") === "1") {   // başka sayfadan (alt bilgi, sohbet) gelen
+      history.replaceState(null, "", location.pathname);
+      feedbackDialog();
+    }
   }
 
   /* Her rolün tek sayfası: "Sayfam" (varsa açar, yoksa kurar). Özel nitelikli rolde sayfa yalnız bağlantıyla açılır. */
@@ -1357,6 +1362,97 @@
     const wrap = el("div", { class: "pv-wrap", onclick: (e) => { if (e.target === wrap) close(false); } }, [box]);
     document.body.append(wrap);
     return { body, msg, close, done, err: (t) => msg.replaceChildren(say(t, "err")), clear: () => msg.replaceChildren() };
+  }
+
+  /* Geri bildirim (128): düğmeye basıldığı an ekranın resmi alınır (bildir.js); kişi bir ya da birkaç neden seçip gönderir.
+     Giriş noktaları aynı bağlantıdır (/?bildir=1): sayfa değişmez, bu pencere açılır. İşlem penceresinin içindeyken üstteki
+     sayfa sorar; resme pencere de girer. Bildirimin sonucu ana ekranda gösterilir (feedbackResults). */
+  const KEY_FEEDBACK = "n3_bildirim";
+  let feedbackOpen = false;
+  async function feedbackDialog() {
+    if (Flow.embed && window.parent.N3Feedback) return window.parent.N3Feedback();
+    if (feedbackOpen) return;
+    feedbackOpen = true;
+    try {
+      railOpen(false);
+      const at = { page: location.pathname, width: innerWidth, height: innerHeight };
+      const job = Flow.openId() || current;
+      let pic = await window.N3Shot(), url = null;
+      if (read(KEY_NOTICE) !== NOTICE_VERSION && !await noticeDialog({ go: "Devam" })) return;
+      const d = dialog("Geri bildirim", (pic ? "Ekranının resmini aldık, birlikte gidecek. " : "") + "Ne olduğunu seç, birden çok olabilir. Yalnız ekibimiz görür.");
+      let v;
+      try { v = await api("GET", "/v1/feedback"); } catch (e) { d.err(e.message); await d.done; return; }
+      const note = el("textarea", { maxlength: 500, rows: 2, placeholder: "Ne bekliyordun? (isteğe bağlı)", "aria-label": "Açıklama", hidden: true });
+      const more = el("button", { type: "button", class: "chip small", text: "Not ekle", onclick: () => { note.hidden = false; more.remove(); note.focus(); } });
+      const file = el("input", { type: "file", accept: "image/*", hidden: true, "aria-label": "Resim seç" });
+      const box = el("div", { class: "fb-shot" });
+      const paint = () => {
+        if (url) URL.revokeObjectURL(url);
+        url = null;
+        const btn = (text, onclick) => el("button", { type: "button", class: "chip small", text, onclick });
+        if (!pic) return box.replaceChildren(el("div", { class: "fb-acts" }, [btn("Resim ekle", () => file.click()), note.hidden ? more : null].filter(Boolean)), file);
+        const im = el("img", { alt: "Gönderilecek ekran görüntüsü" });
+        const r = new FileReader();
+        r.onload = () => { im.src = r.result; };
+        r.readAsDataURL(pic);
+        box.replaceChildren(im, el("div", { class: "fb-acts" }, [note.hidden ? more : null, btn("Resmi çıkar", () => { pic = null; paint(); })].filter(Boolean)), file);
+      };
+      file.addEventListener("change", async () => {
+        const f = file.files[0];
+        file.value = "";
+        if (!f) return;
+        d.clear();
+        try { pic = await toJpeg(f, (iw, ih) => { const k = Math.min(1, 1600 / Math.max(iw, ih)); return [{ w: Math.round(iw * k), h: Math.round(ih * k), k }]; }); paint(); }
+        catch (e) { d.err(e.message); }
+      });
+      const why = chips(v.kinds, true, null, null);
+      why.node.setAttribute("aria-label", "Ne oldu?");
+      const send = el("button", { type: "button", class: "btn primary", text: "Gönder", onclick: async () => {
+        d.clear();
+        if (!why.get().length) return d.err("En az bir neden seç.");
+        send.disabled = true;
+        try {
+          const x = await api("POST", "/v1/feedback", { kinds: why.get(), ...(note.value.trim() ? { note: note.value.trim() } : {}), ...at, ...(job ? { intent_id: job } : {}) });
+          store(KEY_FEEDBACK, "1");
+          let lost = false;
+          if (pic) lost = !(await fetch(`/v1/feedback/${x.id}/shot`, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "image/jpeg" }, body: pic }).catch(() => ({}))).ok;
+          d.clear();
+          d.body.replaceChildren(say(lost ? "Teşekkürler, bildirimin ulaştı ama resim gönderilemedi." : "Teşekkürler, bildirimin ulaştı.", "ok"),
+            el("p", { class: "muted small", text: "Sonucunu ana ekranda göreceksin." }));
+          d.body.parentElement.querySelector(".actions .btn").textContent = "Kapat";
+        } catch (e) { send.disabled = false; d.err(e.message); }
+      } });
+      paint();
+      const old = v.mine.length ? el("details", { class: "small" }, [el("summary", { text: "Önceki bildirdiklerin" }),
+        ...v.mine.map((m) => el("p", { class: "muted" }, [`${dShort(m.at)} · ${m.label}${m.note ? ": " + m.note : ""} · `, el("b", { text: m.result || "İnceleniyor" }), m.answer ? " · " + m.answer : ""]))]) : null;
+      d.body.append(...[why.node, note, box, send, old].filter(Boolean));
+      await d.done;
+    } finally { feedbackOpen = false; }
+  }
+  window.N3Feedback = feedbackDialog;
+  document.addEventListener("click", (e) => {
+    const a = e.target.closest && e.target.closest('a[href="/?bildir=1"]');
+    if (!a || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    e.preventDefault();
+    e.stopPropagation();
+    feedbackDialog();
+  }, true);
+  /* Bildirilenin sonucu: bir kez, ana ekranın başında. Yalnız bu cihazdan bildirim gönderildiyse sorulur. */
+  async function feedbackResults() {
+    if (Flow.embed || !read(KEY_FEEDBACK)) return;
+    let v;
+    try { v = await api("GET", "/v1/feedback"); } catch (_) { return; }
+    document.querySelectorAll(".fb-res").forEach((x) => x.remove());
+    if (!v.mine.some((m) => m.new || !m.result)) store(KEY_FEEDBACK, "");
+    for (const m of v.mine.filter((x) => x.new)) {
+      const card = el("div", { class: "card group fb-res" }, [el("b", { text: m.say }),
+        el("span", { class: "muted small", text: `${dShort(m.at)} · ${m.label}${m.note ? ": " + m.note : ""}` }), m.answer ? el("span", { class: "small", text: m.answer }) : null,
+        el("div", { class: "actions" }, [el("button", { type: "button", class: "btn", text: "Tamam", onclick: async () => {
+          card.remove();
+          await api("POST", `/v1/feedback/${m.id}/seen`, {}).catch(() => null);
+        } })])]);
+      $("home-say").before(card);
+    }
   }
 
   const pwInput = (ph, auto) => el("input", { type: "password", maxlength: 128, placeholder: ph, "aria-label": ph,
@@ -3609,6 +3705,22 @@
            el("button", { type: "button", class: "btn", text: "Reddet", onclick: run(row, `/v1/admin/claims/${c.id}`, body("reject")) })]));
       return row;
     }) : [el("p", { class: "muted small", text: "Bekleyen başvuru yok." })]));
+    if (v.feedback) parts.push(section(`Geri bildirimler (${v.feedback.total})`, v.feedback.items.length ? v.feedback.items.map((f) => {
+      const c = f.context || {}, src = `/v1/admin/feedback/${f.id}/shot.jpg`;
+      const end = chips(v.feedback.results, false, null, null);
+      const why = el("input", { type: "text", maxlength: 300, placeholder: "Kişiye yazılacak cevap (isteğe bağlı)", "aria-label": "Cevap" });
+      const row = el("div", { class: "card group fb-row" }, [
+        el("span", { class: "rhead" }, [el("b", { text: f.label }), el("span", { class: "tag", text: f.member ? "üye" : "misafir" })]),
+        f.note ? el("span", { class: "small", text: "“" + f.note + "”" }) : null,
+        f.shot ? el("a", { href: src, target: "_blank", rel: "noopener", title: "Büyük aç" }, [el("img", { src, alt: "Kişinin gördüğü ekran", loading: "lazy" })]) : null,
+        el("span", { class: "muted small", text: [new Date(f.at).toLocaleString("tr-TR", { dateStyle: "short", timeStyle: "short" }), c.page, c.screen].filter(Boolean).join(" · ") }),
+        end.node, why].filter(Boolean));
+      const go = el("button", { type: "button", class: "btn primary", text: "Sonuçlandır", onclick: (ev) => end.get()
+        ? run(row, `/v1/admin/feedback/${f.id}`, () => ({ result: end.get(), ...(why.value.trim() ? { answer: why.value.trim() } : {}) }))(ev)
+        : row.append(say("Bir sonuç seç.", "err")) });
+      row.append(el("div", { class: "actions" }, [go]));
+      return row;
+    }) : [el("p", { class: "muted small", text: "Bekleyen geri bildirim yok." })]));
     if (v.reports) parts.push(section("Şikayetler", v.reports.length ? v.reports.map((r) => {
       const why = reason(r.reason === "appeal" ? "Kararın gerekçesi (sahibe gösterilir)" : "Gerekçe (sahibe gösterilir)");
       const row = el("div", { class: "card group" + (r.reason === "appeal" ? " hot" : "") }, [

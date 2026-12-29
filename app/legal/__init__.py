@@ -380,7 +380,7 @@ def offers_json_ld(o: dict) -> str:
 def footer_html() -> str:
     """Her sayfanin alt bilgisi: kurumsal ve yasal sayfalar, unvan, odeme notu."""
     c = company()
-    links = "".join(f'<a href="/{slug}">{html.escape(p["short"])}</a>' for slug, p in PAGES.items())
+    links = "".join(f'<a href="/{slug}">{html.escape(p["short"])}</a>' for slug, p in PAGES.items()) + '<a href="/?bildir=1">Geri bildirim</a>'
     year = datetime.now(TZ).year
     say = PSP_SAYS.get(get_settings().psp)
     psp = f'<p class="sf-note">{html.escape(say[0])} <a href="{say[1]}" target="_blank" rel="noopener">{say[2]}</a></p>' if say else ""

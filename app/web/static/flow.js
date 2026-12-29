@@ -177,6 +177,7 @@
     inside: (handlers) => { inside = handlers; },
     init: (o) => { opt = o; },
     isOpen: () => !!wrap,
+    openId: () => (wrap && top() && top().id) || null,
     /* Adreste açık işlem varsa (yenileme, paylaşılan adres) pencere geri gelir */
     fromAddress: (parent) => {
       const v = new URLSearchParams(location.search).get("islem");
