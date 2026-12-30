@@ -1,4 +1,4 @@
-"""Ilan, talep ve sayfa metni: model onerir, cekirdek denetler, sahibi onaylar (Anayasa 13.15).
+"""Ilan, talep ve sayfa metni: model onerir, cekirdek denetler, sahibi onaylar.
 
 - Modele yalniz karsi tarafin zaten gorecegi bilgiler gider ("karsi tarafa gider" isaretli cevaplar, islem, il/ilce);
   tutar, serbest metin, ilk cumle, resim ve kimlik gitmez.
@@ -270,7 +270,7 @@ async def _open(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict:
     from app.agent import match
 
     r = await match._intent(conn, owner_id, intent_id)
-    if actions.is_setup(r["kind"]) or actions.is_plan(r["kind"]) or actions.is_record(r["kind"]):
+    if actions.is_setup(r["kind"]) or actions.solo(r["kind"]):
         raise FlowError("Bu işte yayınlanan bir ilan ya da talep yok.", 409)
     if why := match._blocked(r):
         raise FlowError(why, 409)

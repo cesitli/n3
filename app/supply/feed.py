@@ -1,4 +1,4 @@
-"""Tedarikcinin urun dosyasi (XML): guvenli okuma, alan esleme ve tek bicime cevirme (Anayasa 13.19 g, h, i).
+"""Tedarikcinin urun dosyasi (XML): guvenli okuma, alan esleme ve tek bicime cevirme.
 
 Dosyanin icerigi veridir: metni temizlenir, hicbir satiri talimat sayilmaz ve modele gitmez. Bicim koda yazilmaz:
 hangi etiketin ne oldugu db/seed/feed_fields.json'daki adlardan onerilir, satici ornek urunlerde gorup degistirir.

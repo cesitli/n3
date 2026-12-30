@@ -66,7 +66,7 @@ def test_model_summary_may_not_invent_numbers():
     src = '{"yazisma": [{"kim": "karsi_taraf", "metin": "1.250 TL olur"}]}'
     ok = rooms.check_model_summary({"ozet": "Usta 1.250 TL dedi, parça belli değil.", "acik_sorular": ["Parça?"]}, src)
     assert ok and ok["by"] == "model"
-    # yazismada olmayan bir tutar: model ozeti atilir, kural ozeti kullanilir (Anayasa 17.1)
+    # yazismada olmayan bir tutar: model ozeti atilir, kural ozeti kullanilir
     assert rooms.check_model_summary({"ozet": "Usta 1.100 TL'ye iner gibi görünüyor.", "acik_sorular": []}, src) is None
     assert rooms.check_model_summary({"ozet": "kısa"}, src) is None
     assert rooms.check_model_summary(None, src) is None

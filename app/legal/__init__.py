@@ -3,7 +3,7 @@ mesafeli satis sozlesmesi, on bilgilendirme formu, teslimat/iade/iptal, gizlilik
 
 Odeme kuruluslarinin (PayTR, iyzico) uye isyeri incelemesi bu sayfalari oturum acmadan gorur. Is modeli tek
 cumledir ve butun metinler bununla tutarlidir: odeme yalniz platform ici hizmet kredisinin satin alinmasi icindir,
-kredi odeme onaylaninca aninda hesaba tanimlanir, kargosu yoktur; ilandan satilan urun ayri anlatilir (Anayasa 7, 7.21).
+kredi odeme onaylaninca aninda hesaba tanimlanir, kargosu yoktur; ilandan satilan urun ayri anlatilir (tuketici mevzuati).
 
 Kaynaklar:
   - Sirket bilgisi `sirket.json` (koseli parantezli deger = doldurulmamis yer tutucu; sayfada isaretli gorunur).

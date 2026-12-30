@@ -2,7 +2,7 @@
 
 Isletmenin musterisine sattigi kullanim hakkinin kaydi: "10 seans pilates", "aylik bakim aboneligi", "5 yikama
 karti". Para hareketi ya da kredi degildir: musteri odemeyi isletmeye kendisi yapar; platform para tutmaz,
-tahsil etmez (Anayasa 7) ve platformun hizmet kredisiyle karismaz. Fiyati isletme yazar; model tahmin etmez.
+tahsil etmez ve platformun hizmet kredisiyle karismaz. Fiyati isletme yazar; model tahmin etmez.
 
 Sektorden bagimsizdir: tanim = ad + kac kullanim (bos: sinirsiz) + kac gun (bos: suresiz) + fiyat. Satilan paket
 tanimin o anki kopyasidir. Kalan hak kullanim defterinden turetilir (yalniz eklenir; yanlis kullanim ters

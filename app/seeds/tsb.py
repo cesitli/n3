@@ -1,8 +1,8 @@
 """Otomobil marka/model tohumu: Turkiye Sigorta Birligi (TSB) kasko deger listesinden.
 
 Kaynak: www.tsb.org.tr › Kasko Deger Listesi (aylik Excel; sutunlar: Marka Kodu, Tip Kodu, Marka Adi, Tip Adi,
-yillara gore deger). Yalniz marka ve model ADLARI alinir; kasko degeri (fiyat) hicbir yere yazilmaz
-(Anayasa 17.1). Tip adindan model, ilk kelime(ler)den cikarilir (ör. 'EGEA SEDAN 1.6 ...' -> 'Egea');
+yillara gore deger). Yalniz marka ve model ADLARI alinir; kasko degeri (fiyat) hicbir yere yazilmaz.
+Tip adindan model, ilk kelime(ler)den cikarilir (ör. 'EGEA SEDAN 1.6 ...' -> 'Egea');
 ayristirma ayarlari db/seed/rules/tsb_otomobil.json icindedir. Cikarim kurala dayandigi icin paket
 'resmi' isaretlenmez: kayitlar onerilen olarak yuklenir, katalog yoneticisi /yonetim › Veri tohumlari'ndan acar.
 

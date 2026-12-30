@@ -1,7 +1,7 @@
 """Basit web arayuzu: sohbet sayfasi (/) ve esnafin teklif sayfasi (/q/{token}, tarayicidan acilinca).
 
 Derleme adimi yok: duz HTML/CSS/JS, ayni kaynaktan sunulur. Sayfa yalniz mevcut API uclarini kullanir;
-kart icerigi her zaman metin olarak (textContent) basilir, HTML olarak degil (Anayasa: dis icerik veridir).
+kart icerigi her zaman metin olarak (textContent) basilir, HTML olarak degil (dis icerik veridir).
 """
 from __future__ import annotations
 
@@ -111,7 +111,7 @@ def page(name: str, extra: dict | None = None, meta: dict | None = None, *, robo
          head: str = "", body: str = "", status: int = 200, marks: dict[str, str] | None = None) -> HTMLResponse:
     """Sayfadaki JS/CSS/logo adreslerine surum eklenir (?v=commit): guncellemeden sonra tarayici eski dosyayi kullanmaz.
     meta verilirse (yalniz index.html) baslik ve Open Graph etiketleri sayfaya sunucuda yazilir.
-    robots: varsayilan noindex; yalniz ana sayfa ve sahibinin onay verdigi isletme sayfasi dizine acilir (Anayasa 13.13).
+    robots: varsayilan noindex; yalniz ana sayfa ve sahibinin onay verdigi isletme sayfasi dizine acilir.
     head/body: sunucuda kurulmus, kacislanmis ek HTML (JSON-LD, sayfanin duz metin hali)."""
     doc = _ASSET.sub(rf'\1?v={RUNNING_COMMIT}"', (STATIC_DIR / name).read_text(encoding="utf-8"))
     doc = doc.replace('<meta name="robots" content="noindex">', f'<meta name="robots" content="{html.escape(robots)}">', 1)
@@ -295,6 +295,21 @@ def _legal_route(slug: str):
                     head=legal.offers_json_ld(o) if slug == "fiyatlar" else "")
     handler.__name__ = "legal_" + slug.replace("-", "_")
     return handler
+
+
+@router.get("/kanun/{madde}", include_in_schema=False)
+async def law_article(madde: str) -> HTMLResponse:
+    """Cevabin dayandigi madde: resmi metin, okundugu gun ve asil kaynagi (app/law)."""
+    from app import law
+
+    a = law.by_path(f"/kanun/{madde}")
+    if a is None:
+        return not_found()
+    text = "".join(f"<p>{_e(x)}</p>" for x in a.text.split("\n") if x.strip())
+    day = ".".join(reversed(a.read.split("-")))
+    return page("legal.html", meta={"title": f"{a.ref} {a.title}".strip()}, body=(
+        f'<article id="legal" class="legal-doc"><h1>{_e(a.ref)}{" · " + _e(a.title) if a.title else ""}</h1><p class="muted">{_e(a.name)}</p>{text}'
+        f'<p class="legal-meta">Metin mevzuat.gov.tr adresinden {_e(day)} günü alındı. Güncel hali: <a href="{_e(a.url)}" rel="noopener" target="_blank">resmî kaynak</a></p></article>'))
 
 
 for _slug in legal.PAGES:

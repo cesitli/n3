@@ -2,7 +2,7 @@
 
 Akis: talep metni -> is turu (trades) -> il/ilce (kullanicinin sectigi ya da metinden) ->
 core.nodes'ta o il/ilcedeki Overture isletmeleri. Ilcede az sonuc varsa il geneline genisler.
-Siralama koddadir; model isletme secmez, puanlamaz. Dis guven puani gosterilmez (Anayasa 13.1).
+Siralama koddadir; model isletme secmez, puanlamaz. Dis guven puani gosterilmez.
 """
 from __future__ import annotations
 

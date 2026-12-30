@@ -1,4 +1,4 @@
-"""Sponsorlu yer (066; Anayasa 7.4 ucretli gorunurluk; fiyat kalemi `sponsored_slot_day`).
+"""Sponsorlu yer (066; ucretli gorunurluk; fiyat kalemi `sponsored_slot_day`).
 
 Isletme yayindaki kendi kaydi (ilan / isletme sayfasi) icin gun satin alir; her gun icin fiyat kuralindaki tutar
 hizmet kredisinden harcanir. Tutari finans yoneticileri acar; kod ve model tutar bilmez, istemcinin gordugu gun

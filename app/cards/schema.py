@@ -75,7 +75,7 @@ def is_other_label(label: str) -> bool:
 
 class SingleSelect(_Base):
     type: Literal["single_select"]
-    options: Annotated[list[Option], Field(min_length=1, max_length=8)]
+    options: Annotated[list[Option], Field(min_length=1, max_length=10)]
     allow_other: bool = True
     # Akisi belirleyen niyet ayrimi sorusu (or. "Satmak mi, almak mi, tamir mi?"): zorunludur;
     # "Bilmiyorum" ve "Gec" kacislari yoktur (Sozlesmeler 1.4 istisnasi). Cekirdek isaretler.
@@ -219,7 +219,7 @@ Component = Annotated[
 
 # Cevap almayan (yalniz gosterim) tipler
 DISPLAY_ONLY = {"info", "market_signal"}
-# Icerigi yalnizca cekirdekten gelebilen tipler: model bunlari uretemez (Anayasa 5.3, Sozlesmeler 6.2)
+# Icerigi yalnizca cekirdekten gelebilen tipler: model bunlari uretemez (Sozlesmeler 6.2)
 CORE_ONLY = {"comparison", "confirm", "market_signal", "slot_picker", "contact_pick"}
 
 MAX_QUESTIONS = 5          # Sozlesmeler 1.5

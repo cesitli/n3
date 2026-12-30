@@ -232,3 +232,29 @@ async def test_finans_musteriye_odeme_istegi_gonderir_musteri_kredimden_oder(say
         with psycopg.connect(ADMIN, autocommit=True) as c:
             c.execute("SET ROLE n3_admin")
             c.execute(f"UPDATE core.nodes SET status = %s, attributes = %s::jsonb WHERE id = (SELECT id {pol})", (st, json.dumps(at)))
+
+
+async def test_yapilamayan_isler_gorunur_ve_karar_verilir(sayfa):
+    from tests.test_gaps_db import _q
+
+    _q("DELETE FROM core.gaps")
+    _q("DELETE FROM core.gap_fixes")
+    await sayfa.guest()
+    is_ = (await sayfa.api.post("/v1/chat", json={"message": "Evimi boyatmak istiyorum"})).json()["intent_id"]
+    await uye_yap(sayfa, is_, "catalog", "owner")
+    _q("DELETE FROM core.gaps")
+    _q("INSERT INTO core.gaps (signal, key, label) VALUES ('cannot', 'ucak bileti almak', 'Uçak bileti almak'), ('wrong', 'bahceye ne yapilir', 'Bahçeye ne yapılır')")
+    _q("INSERT INTO core.gap_hits (gap_id, owner_id) SELECT g.id, i.owner_id FROM core.gaps g, core.intents i WHERE g.signal = 'cannot' AND i.id = %s", is_)
+    p = await sayfa.open("/yonetim")
+    await p.get_by_role("button", name="Şimdi incele").click()                  # gece kendiliginden de yapilir
+    kart = p.locator(".gapfix", has=p.locator("b", has_text="Uçak bileti almak"))
+    await expect(kart).to_contain_text("1 kişi")
+    for yazi in ("Neden:", "Çözüm önerim:"):
+        await expect(kart).to_contain_text(yazi)
+    await kart.scroll_into_view_if_needed()
+    await sayfa.shot("eksikler")
+    assert await p.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+    await kart.get_by_role("button", name="Yapılsın").click()
+    await expect(kart).to_contain_text("Yapılacak")
+    await kart.get_by_role("button", name="Artık yapılıyor").click()
+    await expect(kart).to_have_count(0)

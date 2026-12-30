@@ -1,4 +1,4 @@
-"""Ilan metni uctan uca (Anayasa 13.15): oneri, eksik bilgi, onay, yayindaki ilan, sonradan duzenleme. N3_TEST_ADMIN_URL gerekir."""
+"""Ilan metni uctan uca: oneri, eksik bilgi, onay, yayindaki ilan, sonradan duzenleme. N3_TEST_ADMIN_URL gerekir."""
 import json
 
 import psycopg

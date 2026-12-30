@@ -1,4 +1,4 @@
-"""Isletmeye sorulacaklar (Anayasa 13.18 g): isaretlenen urun ve hizmetler ile istenen gun.
+"""Isletmeye sorulacaklar: isaretlenen urun ve hizmetler ile istenen gun.
 
 Isletmenin kendi sayfasi varsa urunleri, fiyatlari ve bos saatleri oradan gelir (match.public_listing). Yoksa turunde ya da
 kategorisinde sik sunulanlar gosterilir; bunlar isletmenin listesi degildir, musteri isaretler ve sorar. Liste veridedir:

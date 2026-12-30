@@ -1,7 +1,7 @@
 """Cekirdegin kendisinin kurdugu kartlar (model degil).
 
 Onay, kisi secimi, saglayici teklif karti ve karsilastirma kartlari eylemin gercek
-parametrelerini tasir; bu yuzden modelden degil cekirdekten gelir (Anayasa 5.3).
+parametrelerini tasir; bu yuzden modelden degil cekirdekten gelir.
 """
 from __future__ import annotations
 
@@ -75,7 +75,7 @@ PAGES_CONSEQUENCE = ("Onaylarsan işine uyan sayfaları gösteririm; birini aç�
 
 def confirm_card(intent_id: UUID, role_scope: str, summary: list[dict], ttl: timedelta,
                  journey: Journey | None = None, *, solo: bool = False, closed: bool = False) -> CardEnvelope:
-    """summary: [{"label":..., "value":..., "shared": bool}]. Metinler cekirdekten (Anayasa 5.3).
+    """summary: [{"label":..., "value":..., "shared": bool}]. Metinler cekirdekten.
     solo: karsi tarafi olmayan is (belge, 061): hicbir bilgi kimseye gitmez, "paylasilir" isareti yok.
     closed: teklif toplanmayan meslek (107): is, sayfalari listeler; hicbir bilgi kimseye gitmez."""
     j = journey or journey_for(None)
@@ -169,7 +169,7 @@ def tl(v: Any) -> str:
 
 
 def recommend_quote(quotes: list[dict], *, urgent: bool) -> tuple[list[dict], str | None, str | None]:
-    """Vekilin onerisi: acik ve sabit bir kural, model yok (Anayasa 1.1, 17.1).
+    """Vekilin onerisi: acik ve sabit bir kural, model yok.
 
     Acil iste once en erken baslayan, sonra en dusuk tutar; degilse once en dusuk tutar, sonra en erken.
     Esitlikte dogrulanmis teklif, sonra once gelen. Ucretli one cikarma siralamaya girmez (17.4).
@@ -223,7 +223,7 @@ def comparison_card(intent_id: UUID, role_scope: str, quotes: list[dict], ttl: t
         return _env(intent_id, "requester", role_scope, ttl, title="Teklifleri karşılaştır", components=comps,
                     actions=[{"id": "submit", "kind": "submit", "label": "Seç"}])
     # Vekil tek bir oneriyle gelir, son soz kullanicida: oneri secili gelir, digerleri "Hepsini goster" altinda.
-    # Secim = isin sonucu (030). Dogrulanmamis teklif yalniz uyari acikca onaylanirsa secilir (Anayasa 14.4).
+    # Secim = isin sonucu (030). Dogrulanmamis teklif yalniz uyari acikca onaylanirsa secilir.
     ranked, rec, why = recommend_quote(quotes, urgent=urgent)
     comps.append({"type": "comparison", "id": "pick", "label": "Önerim", "required": True, "quotes": ranked,
                   "highlight": rec, "reason": why})

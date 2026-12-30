@@ -1,4 +1,4 @@
-"""Genel saglik / dernek / siyaset sorusu cevaplanir, kisisel cumle rizaya gider (Anayasa 8.1, 13.12)."""
+"""Genel saglik / dernek / siyaset sorusu cevaplanir, kisisel cumle rizaya gider (KVKK md.6)."""
 import psycopg
 import pytest
 

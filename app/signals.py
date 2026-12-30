@@ -1,4 +1,4 @@
-"""On suzgec sinyalleri (Anayasa 16.1, katman 0: kural). Veritabani: 026_signals.sql.
+"""On suzgec sinyalleri (katman 0: kural). Veritabani: 026_signals.sql.
 
 Niyet cikarimindan ONCE, modelsiz calisan Turkce anahtar kelime ipuclari: aciliyet, zaman, butce yonu, konum
 bicimi. Sonuc bir karar degil ipucudur: modele "on_sinyaller" olarak gider (soylenmis olani yeniden sormasin)

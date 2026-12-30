@@ -1,4 +1,4 @@
-"""PayTR (asil odeme kurulusu; Anayasa 7, v1.9). Kaynak: dev.paytr.com iFrame API 1. ve 2. adim, Havale/EFT iFrame
+"""PayTR (asil odeme kurulusu; v1.9). Kaynak: dev.paytr.com iFrame API 1. ve 2. adim, Havale/EFT iFrame
 API 1. ve 2. adim, Iade API, Durum Sorgu API.
 
 Akis:

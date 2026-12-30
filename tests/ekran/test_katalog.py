@@ -1,4 +1,4 @@
-"""Tedarikci katalogu (116; Anayasa 13.19): baglanti sohbete yapistirilir, secimler tek kartta yapilir, urunler satilir,
+"""Tedarikci katalogu (116): baglanti sohbete yapistirilir, secimler tek kartta yapilir, urunler satilir,
 siparis tedarikciye hazir bilgiyle iletilir."""
 import asyncio
 import re

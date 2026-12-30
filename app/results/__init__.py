@@ -1,4 +1,4 @@
-"""Genel sonuc kaydi ve iki tarafli sonuc onayi (056; Anayasa 7.10 v1.9, 17.8).
+"""Genel sonuc kaydi ve iki tarafli sonuc onayi (056).
 
 Her islem (randevu, kiralama, siparis ...) cekirdekte tek bir sonuc kaydi acar. Islem zamani gelince iki taraf
 ayri ayri "oldu / olmadi" der; karsi tarafin cevabini goremez. Kural: iki tarafin onayi ya da bir tarafin beyani +

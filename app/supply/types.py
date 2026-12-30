@@ -1,4 +1,4 @@
-"""Tedarikcinin kategorisi sitede hangi ture girer (Anayasa 13.19).
+"""Tedarikcinin kategorisi sitede hangi ture girer.
 
 Dosya okununca bir kez modele sorulur: yalniz kategori adlari ve sitedeki tur adlari gider (urun, fiyat ve tedarikci gitmez).
 Turler taksonomiden gelir, kodda tur adi yoktur. Eslenen katalogla saklanir, sonraki okumalarda yalniz yeni kategori

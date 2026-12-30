@@ -1,11 +1,11 @@
 """Anlamla eslestirme (124): vektor aday bulur, N3 denklemi suzer, model adayi bir kez okur, karar kayda gecer.
 
 Surec: suren isin anlami karsi taraftaki yayindaki kayitlarla karsilastirilir (rol ve taraf: denklem; il: once orasi).
-Vektor her zaman bir seyler getirir, uyani olmasa da; bu yuzden aday tek basina gosterilmez. Model adaylara bir kez bakar
-(Anayasa 1.1), karari core.job_matches'ta durur ve oneriler onu okur (match.suggestions). Kaydin ya da isin metni
+Vektor her zaman bir seyler getirir, uyani olmasa da; bu yuzden aday tek basina gosterilmez. Model adaylara bir kez bakar,
+karari core.job_matches'ta durur ve oneriler onu okur (match.suggestions). Kaydin ya da isin metni
 degismedikce ayni soru bir daha sorulmaz; yeni gelen kayit icin yalniz o sorulur. Ekran hicbir zaman modeli beklemez.
 
-Isler arasinda arama yapilmaz: arama her zaman isten, herkese acik kayitlara dogrudur (Anayasa 2.5).
+Isler arasinda arama yapilmaz: arama her zaman isten, herkese acik kayitlara dogrudur.
 """
 from __future__ import annotations
 

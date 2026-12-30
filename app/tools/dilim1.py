@@ -36,7 +36,7 @@ class _In(BaseModel):
 # Yardimcilar
 # ---------------------------------------------------------------------------
 def normalize_tr_mobile(raw: str) -> str:
-    """E.164'e normalize eder. Baslangicta yalniz +90 cep numaralari (Anayasa 15.6)."""
+    """E.164'e normalize eder. Baslangicta yalniz +90 cep numaralari."""
     d = re.sub(r"\D", "", raw or "")
     if d.startswith("0090"):
         d = d[4:]
@@ -117,7 +117,7 @@ class PriceSignalIn(_In):
 
 @register("price_signal", Level.L0, PriceSignalIn, "kaynakli fiyat sinyali; model tahmini yok")
 async def price_signal(ctx: ToolContext, a: PriceSignalIn) -> dict:
-    # Anayasa 17: yalniz platform teklifleri/islemleri, izinli dis kaynak, kullanici beyani.
+    # yalniz platform teklifleri/islemleri, izinli dis kaynak, kullanici beyani.
     # Dilim 1'de anonim toplu teklif verisi henuz yok: durust cevap "yeterli veri yok".
     return {"status": "insufficient_data", "suggest": "collect_quotes"}
 
@@ -189,7 +189,7 @@ class ContactPickIn(_In):
 
 @register("contact_pick", Level.L1, ContactPickIn, "kullanicinin tek tek sectigi kisiler -> saglayici dugumu")
 async def contact_pick(ctx: ToolContext, a: ContactPickIn) -> list[dict]:
-    """Rehber toplu okunmaz; yalniz kullanicinin sectigi kisiler gelir (Anayasa 14.2).
+    """Rehber toplu okunmaz; yalniz kullanicinin sectigi kisiler gelir.
     Ham telefon SAKLANMAZ: yalniz HMAC (tekillestirme) tutulur; numara wa.me icin bellekte kalir."""
     out = []
     for c in a.contacts:
@@ -238,7 +238,7 @@ class PlacePickIn(_In):
 
 @register("place_pick", Level.L1, PlacePickIn, "kullanicinin listeden tek tek sectigi yerel isletmeler -> saglayici dugumu")
 async def place_pick(ctx: ToolContext, a: PlacePickIn) -> list[dict]:
-    """Isletme rehberden degil, acik veriden gelir (Anayasa 13.2: sorgu aninda gosterilen yerel isletme).
+    """Isletme rehberden degil, acik veriden gelir (sorgu aninda gosterilen yerel isletme).
     Kullanicinin kendi saglayici dugumu acilir; isletme telefonu burada da saklanmaz (yalniz HMAC),
     acik veri dugumune `place_node_id` ile baglanir. Ilk temas yine kullanici eliyle (wa.me)."""
     out = []
@@ -371,7 +371,7 @@ class MagicLinkIn(_In):
 async def generate_magic_link(ctx: ToolContext, a: MagicLinkIn) -> str:
     s = get_settings()
     ttl = timedelta(hours=s.magic_link_ttl_hours)
-    token = secrets.token_urlsafe(32)  # 256 bit (Anayasa 14.3a: >= 128)
+    token = secrets.token_urlsafe(32)  # 256 bit (>= 128)
     card = core_cards.provider_quote_card(ctx.intent_id, f"{a.want}; {a.shared_text}" if a.want else a.shared_text, ttl, journey_for(a.route), a.route)
     await ctx.conn.execute(
         """INSERT INTO core.auth_tokens (owner_id, intent_id, token_hash, token_type, scopes, meta, expires_at)

@@ -1,4 +1,4 @@
-"""Urun ilanindan kartla satin alma uctan uca (Anayasa 7.21, 13.16 d; 114): dogrulanmamis satici satamaz, alici once saticiyi
+"""Urun ilanindan kartla satin alma uctan uca (tuketici mevzuati; 114): dogrulanmamis satici satamaz, alici once saticiyi
 ve toplami gorur, siparis yalniz odeme gecince kesinlesir, iptal ve iadede para karta doner, adet ilan degisince korunur."""
 import json
 

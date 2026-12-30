@@ -1,4 +1,4 @@
-"""Dinamik roller (Anayasa 1.2: dinamik olan veridir; 6.1: yeni oneri 'proposed' baslar).
+"""Dinamik roller (dinamik olan veridir; yeni oneri 'proposed' baslar).
 
 Kodda rol listesi yoktur. Rol, kullaniciya ait bir `role` dugumu ve kullanicidan ona giden
 `holds_role` kenaridir. Adini model (veya hassas parcalarda kural) onerir; cekirdek adi normalize eder,

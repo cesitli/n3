@@ -1,4 +1,4 @@
-"""Anonim ogrenme ornegi (Anayasa 16.3, 034).
+"""Anonim ogrenme ornegi (034).
 
 Sohbet dahil butun veri ogrenmede kullanilir, yalniz kisisel bilgiler kullanilmaz (proje sahibi, 2026-12-28). Is bitince
 ya da issiz sohbet durunca ayni gece (126, app/privacy/retention.py), en gec kayit silinirken bu modul bir ornek kurar:
@@ -11,7 +11,7 @@ ya da issiz sohbet durunca ayni gece (126, app/privacy/retention.py), en gec kay
 - Isletme sayfasi isleri (offer_booking) ve kullanicinin "katilmayayim" dedigi hesaplar girmez.
 
 Bu bir suzgectir, kusursuz degildir: serbest metinde ayirt edici bir ayrinti kalabilir. Risk aydinlatma metninde ve
-Anayasa 16.3'teki avukat notunda yazilidir.
+docs/N3-Kanun.md'deki avukat sorularinda yazilidir.
 """
 from __future__ import annotations
 

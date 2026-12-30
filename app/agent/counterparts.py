@@ -1,4 +1,4 @@
-"""Isin karsi tarafi: hangi isletmeye gidilecegi ture degil, formule bakar (rol x tur x islem x konu; Anayasa 1.1, 1.2).
+"""Isin karsi tarafi: hangi isletmeye gidilecegi ture degil, formule bakar (rol x tur x islem x konu).
 
 Tek bir tur eslemesi yetmez: "telefon" + "tamir ettirmek" telefon tamircisidir, "telefon" + "satmak" ikinci el alan
 magazadir, "aksam yemegi" + "planlamak" restorandir. Model bunu isin kisa tarifinden (matris: konu ve islem; kullanicinin

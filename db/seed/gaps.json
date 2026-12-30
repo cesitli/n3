@@ -1,0 +1,27 @@
+{
+  "_aciklama": "Sistemin yapamadigi isler (136; Anayasa tek kural: geri kalan her seyi yapabilmek icin kendini gelistirir). signals: eksigin nereden anlasildigi (label yonetim ekraninda yazar; name varsa kayit bu adla tutulur). ways: cozumun yolu (modelin secenekleri). limits: bir incelemede okunan. statuses: karar (act: dugmede yazan); open: false olan karar isi listeden cikarir, again: true olan karardan sonra ayni eksik yeniden yasanirsa kayit kendiliginden acilir. special: ozel nitelikli konuda metin yerine yazilan ad. Yeni isaret ya da karar buraya satir eklenerek gelir.",
+  "special": "Özel nitelikli konu",
+  "limits": {"batch": 120, "groups": 40, "min_new": 1},
+  "signals": [
+    {"key": "cannot", "label": "Sistem yapamadığını söyledi"},
+    {"key": "refused", "label": "İstenen işlem açılamadı"},
+    {"key": "not_understood", "label": "Ne istendiği anlaşılamadı"},
+    {"key": "wrong", "label": "Kişi \"yanlış anladın\" dedi"},
+    {"key": "unmet", "label": "Adımlar bitti ama ihtiyaç karşılanmadı"},
+    {"key": "expired", "label": "Süresi sonuçsuz doldu"},
+    {"key": "no_model", "label": "Yapay zekâ yanıt vermedi", "name": "Yapay zekâ yanıt vermedi"}
+  ],
+  "ways": [
+    {"key": "data", "label": "Sözlüğe eklenerek çözülür", "about": "yeni tur, soru, kaynak ya da kanun metni eklemek yeter; kod degismez"},
+    {"key": "build", "label": "Geliştirilerek çözülür", "about": "sisteme yeni bir yetenek yazilmasi gerekir"},
+    {"key": "deal", "label": "Bir kurumla anlaşma gerekir", "about": "baska bir kurumun hizmetine baglanmak, sozlesme ya da hesap gerekir"},
+    {"key": "permit", "label": "Kanun izin istiyor", "about": "yetki belgesi ya da izin alinmadan bu siteye yaptirilamaz"},
+    {"key": "talk", "label": "Anlama hatası düzeltilir", "about": "sistem yapabiliyor ama istegi yanlis anladi"}
+  ],
+  "statuses": [
+    {"key": "planned", "label": "Yapılacak", "act": "Yapılsın", "open": true},
+    {"key": "done", "label": "Artık yapılıyor", "open": false, "again": true},
+    {"key": "barred", "label": "Zararlı ya da kanuna aykırı", "open": false},
+    {"key": "not_gap", "label": "Eksik değil", "open": false}
+  ]
+}

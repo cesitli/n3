@@ -58,6 +58,11 @@ async def mark(conn: AsyncConnection, owner_id: UUID, message: str, reply: str, 
     return {MARK: True}
 
 
+def objects(text: str) -> bool:
+    """Kisi son yanita itiraz ediyor mu ("yanlış anladın", "onu demedim"). Uzun anlatimda gecen sozcuk itiraz sayilmaz."""
+    return len(text.split()) <= MAX_WORDS and _WRONG.search(fold(text)) is not None
+
+
 async def worked(conn: AsyncConnection, owner_id: UUID, text: str) -> bool:
     """Kisi sohbeti surdurdu: son yanit ogrenilebilir isaretliyse iyi gitmis sayilir. Hata sohbeti bozmaz."""
     if _WRONG.search(fold(text)):

@@ -1,7 +1,7 @@
 """Isler (vekil gorunumu): kullanicinin talepleri, her birinin "is karti" ve plani.
 
 Plan adimlari ve durumlari cekirdekte, niyetin asamasindan (phase) ve kayitlardan TURETILIR;
-model plan kurmaz, adimi tamamlandi saymaz (Anayasa 1.1). Bu modul yalniz okur (L0).
+model plan kurmaz, adimi tamamlandi saymaz. Bu modul yalniz okur (L0).
 """
 from __future__ import annotations
 
@@ -438,6 +438,11 @@ def _summary_row(r: dict) -> dict:
             f" {n} randevu isteği geldi." if n else "")
     elif actions.is_catalog(r["kind"]):
         steps, status = catalog_plan(r["kind"], r["phase"]), status_line(r["phase"], 0, 0, route=r["kind"])
+    elif r["phase"] == "steps":      # adimli is (137): durum isin kendi adimlarindan
+        s = cons.get("steps") or {}
+        from app.agent.steps import plan_of
+
+        steps, status = plan_of(cons), s.get("say") or "Adımları çıkarıyorum."
     elif undecided(route):
         steps, status = [], UNDECIDED_STATUS
     elif r["phase"] == "fulfil" and cons.get("match"):
@@ -464,6 +469,7 @@ def _summary_row(r: dict) -> dict:
             "planning": actions.solo(_route(route)) if r["kind"] != "offer_booking" else False,
             "undecided": r["kind"] != "offer_booking" and undecided(route),
             "catalog": actions.is_catalog(r["kind"]),      # tedarikci katalogu (116): kendi ekrani acilir
+            "your_turn": r["phase"] == "steps" and bool((cons.get("steps") or {}).get("you")),
             "listed": _on_air(r), "page": r["kind"] == "offer_booking",
             "has_card": bool(cons.get("current_card_id")), "archived": bool(r.get("archived")),
             # Eslesme sonrasi adimlar (035): kimle, hangi adimda, kimin onayi bekleniyor
@@ -485,7 +491,7 @@ def _draft_params() -> dict:
 
 def model_rows(jobs: list[dict]) -> list[tuple[int, dict]]:
     """Modele adi verilebilecek isler (liste sirasi, is). Rizasi ya da aktarim dayanagi olmayan is modele hic gitmez,
-    hassas rolun adi yazilmaz (Anayasa 8.2)."""
+    hassas rolun adi yazilmaz (KVKK md.6 ve 9)."""
     return [(n, {**j, "role": None if j["sensitive"]["role"] else j["role"]})
             for n, j in enumerate(jobs, 1) if not j["sensitive"]["job"]]
 
@@ -506,6 +512,8 @@ def job_groups(j: dict) -> set[str]:
         return out | {"answers"}
     if j.get("planning") and phase == "gathering":
         return {"live", "answers"}
+    if phase == "steps":
+        return {"you"} if j.get("your_turn") else {"run"}
     if phase in ("collect", "confirm", "pick_providers", "setup", "doc_draft") or renew.get("ended"):
         return {"you"}
     if phase == "booking_live":
@@ -594,7 +602,7 @@ async def list_done(conn: AsyncConnection, owner_id: UUID, limit: int = 8, days:
                     role_edge_id: UUID | None = None, for_model: bool = False) -> list[dict]:
     """Son sonuclanan isler (denklemin "= Sonuc" tarafi): baslik ve sonucun sozlukteki adi.
     Sonuc yalniz core.close_intent ile yazilir (030); sonucsuz kapananlar (eski yol) listede yoktur.
-    for_model: yalniz bu rolun, ozel nitelikli olmayan isleri (Anayasa 2.3, 8.2)."""
+    for_model: yalniz bu rolun, ozel nitelikli olmayan isleri (KVKK md.6 ve 9)."""
     cur = await conn.execute(
         f"""SELECT i.id, i.goal_summary, i.constraints, i.result, {_DONE_AT} AS done_at
              FROM core.intents i
@@ -769,6 +777,10 @@ async def job_detail(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, *, 
         interests=int(r.get("interests") or 0), answered=_answered(cons), linked=bool(cons.get("poll")),
         free=bool(r.get("step_free")),
         closed=limits.no_quotes(r) is not None and not cons.get("listing_id") and not links)
+    if r["phase"] == "steps":
+        from app.agent.steps import plan_of
+
+        steps = plan_of(cons)
     if r["phase"] == "fulfil" and cons.get("match"):
         steps = match_plan(r.get("match_state"), cons["match"].get("quote"))
     if r["kind"] == "offer_booking":

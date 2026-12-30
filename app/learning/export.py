@@ -1,4 +1,4 @@
-"""Anonim veri setini disari yazar (Anayasa 16.3). Uygulama rolleri veri setini okuyamaz; bu komut yonetici
+"""Anonim veri setini disari yazar. Uygulama rolleri veri setini okuyamaz; bu komut yonetici
 baglantisiyla (veritabani sahibi ya da postgres) calisir ve depo disina yazar.
 
   sudo -u postgres python -m app.learning.export --database-url 'postgresql:///n3_dev?port=5436' \\

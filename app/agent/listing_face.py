@@ -1,4 +1,4 @@
-"""Ilanin yuzu: satilan sey bir urunse kayit urun ilani gibi gorunur (Anayasa 13.16).
+"""Ilanin yuzu: satilan sey bir urunse kayit urun ilani gibi gorunur.
 
 Hangi turun urun oldugu, adinin hangi alanlardan kuruldugu, alicinin neyi sececegi (beden, renk) turun kaydindadir
 (catalog `listing`, 097) ve ustlerden miras gelir. Burada hicbir sektor, tur ya da islem adi yazmaz; tanimi olmayan

@@ -54,7 +54,7 @@ async def test_pick_quote_starts_match_and_both_sides_close_it(client):
     assert comp["highlight"] == qid and comp["reason"].startswith("Şimdilik tek teklif bu: 1.500 TL")
     assert card["actions"][0]["label"] == "Ahmet Usta ile devam"
 
-    # uyari onaylanmadan dogrulanmamis teklif secilemez (Anayasa 14.4); kart yanmaz
+    # uyari onaylanmadan dogrulanmamis teklif secilemez; kart yanmaz
     r = await cl.post("/v1/cards/answer", json={"card_id": card["card_id"], "action": "confirm",
                                                  "answers": {"pick": {"value": qid}, "ack": {"value": False}}})
     assert r.status_code == 422, r.text

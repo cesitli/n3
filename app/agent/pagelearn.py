@@ -3,7 +3,7 @@
 Sayfa yayinlaninca turu, acik yetenekleri, gun ve saatleri, birimleri ve sunulanlarin adlari (fiyatsiz) isletme basina bir
 kayit olur. Bir deger ayni turde 5 farkli isletmede gorulunce o turde yeni sayfa kuranlara onerilir: hazir hizmetler,
 kalemin birimi, calisma saatleri, once gelen birimler, acik yetenekler. Yeterli kayit yoksa katalog ve sayfa kurma isleminin kaydi
-(actions.page_setup) kullanilir. Yalniz oneridir; isletme formda degistirir. Fiyat hicbir zaman ogrenilmez (Anayasa 17).
+(actions.page_setup) kullanilir. Yalniz oneridir; isletme formda degistirir. Fiyat hicbir zaman ogrenilmez.
 """
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""Saklama suresi dolan sohbetleri temizleyen gece gorevi (Anayasa 8.6; 034).
+"""Saklama suresi dolan sohbetleri temizleyen gece gorevi (KVKK; 034).
 
   python -m app.privacy.retention          # gunde bir kez (systemd timer / cron)
 
@@ -18,6 +18,7 @@ from itertools import groupby
 
 from psycopg import errors
 
+from app import gaps
 from app.agent.flow import FlowError
 from app.config import get_settings
 from app.db.pool import anon_tx, close_pool, owner_tx
@@ -93,6 +94,8 @@ async def run(limit: int = 500) -> dict:
             stats["feedback_shots"] = int((await cur.fetchone())["n"])
     except errors.UndefinedFunction:   # 128 kurulmamis
         stats["feedback_shots"] = 0
+    stats["gaps"] = await gaps.expired()       # suresi sonucsuz dolan isler gelistirilecekler listesine (136)
+    stats["gap_fixes"] = await gaps.nightly()  # gunun eksikleri: neden ve cozum onerisi
     async with anon_tx() as conn:
         cur = await conn.execute("SELECT core.learning_flush(%s) AS n", (s.learning_batch_min,))
         stats["flushed"] = int((await cur.fetchone())["n"])

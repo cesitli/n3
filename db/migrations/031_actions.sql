@@ -10,7 +10,7 @@
 --     label        kullanıcıya görünen ad
 --     side         demand (arayan/alan) | supply (satan/sunan)
 --     entry        ["chat"] | ["page"] | ["chat","page"]  sohbetten mi, işletme sayfasından mı açılır
---     flow         sohbet akışı (entry chat ise zorunlu): quote | listing | plan | record | page_setup
+--     flow         sohbet akışı (entry chat ise zorunlu): quote | listing | plan | record | steps | page_setup
 --                  (plan: 032; record: 061, bilgiler toplanır, özet belge hazırlanır, iş kapanır)
 --     local, typed il + ilçe zorunlu mu; işe katalog türü bağlanır mı
 --     counterpart  karşı tarafın adı ("ustalardan"); plan cümlesinde kullanılır
@@ -183,9 +183,9 @@ BEGIN
     WHEN jsonb_typeof(v_entry) IS DISTINCT FROM 'array' OR jsonb_array_length(v_entry) NOT BETWEEN 1 AND 2
          OR EXISTS (SELECT 1 FROM jsonb_array_elements(v_entry) e WHERE e NOT IN ('"chat"', '"page"'))
          OR (SELECT count(DISTINCT e) FROM jsonb_array_elements(v_entry) e) <> jsonb_array_length(v_entry) THEN 'entry'
-    WHEN (v_entry ? 'chat') AND coalesce(v_flow, '') NOT IN ('quote', 'listing', 'plan', 'record', 'page_setup') THEN 'flow'
+    WHEN (v_entry ? 'chat') AND coalesce(v_flow, '') NOT IN ('quote', 'listing', 'plan', 'record', 'steps', 'page_setup') THEN 'flow'
     WHEN NOT (v_entry ? 'chat') AND p_attrs ? 'flow' AND v_flow IS DISTINCT FROM 'catalog' THEN 'flow (yalniz sohbetten acilan islemde)'
-    WHEN v_flow IN ('quote', 'listing', 'plan', 'record') AND length(btrim(coalesce(p_attrs ->> 'hint', ''))) NOT BETWEEN 3 AND 300 THEN 'hint'
+    WHEN v_flow IN ('quote', 'listing', 'plan', 'record', 'steps') AND length(btrim(coalesce(p_attrs ->> 'hint', ''))) NOT BETWEEN 3 AND 300 THEN 'hint'
     -- hint modelin istemine girer: tek satir, yalniz harf, rakam ve sade noktalama (talimat sokulamasin diye dar)
     WHEN p_attrs ? 'hint' AND (jsonb_typeof(p_attrs -> 'hint') IS DISTINCT FROM 'string'
                               OR length(p_attrs ->> 'hint') > 300

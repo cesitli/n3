@@ -1,4 +1,4 @@
-"""Tedarikcinin siparis hizmeti ve kargo barkodu veren hizmet (Anayasa 13.19 m).
+"""Tedarikcinin siparis hizmeti ve kargo barkodu veren hizmet.
 
 Hangi hizmetin hangi dili konustugu veridir (db/seed/supply_services.json); burada yalniz o diller vardir. Anahtar ve alici
 bilgisi kayda yazilmaz. Para dusuren her cagri tekrar anahtari tasir: cevap gelmezse ayni anahtarla yeniden sorulur,

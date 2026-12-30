@@ -1,4 +1,4 @@
-"""Rehberdeki isletme penceresi (103, Anayasa 13.18): bilgi, ustlenme, gizleme, istenen isletmeyle is, tamamlanan isten puan.
+"""Rehberdeki isletme penceresi (103): bilgi, ustlenme, gizleme, istenen isletmeyle is, tamamlanan isten puan.
 
 Gercek PostgreSQL 18 ister: N3_TEST_ADMIN_URL tanimli degilse atlanir (bkz. test_flow_db.py).
 """

@@ -1,7 +1,7 @@
-"""Onayli hafiza (Anayasa 6.5, 8.4): tekrar eden bilgiler oneri olur, yalniz kullanici onaylarsa hatirlanir.
+"""Onayli hafiza (KVKK md.11): tekrar eden bilgiler oneri olur, yalniz kullanici onaylarsa hatirlanir.
 
 - Kullanici ayni rolde iki ayri iste ayni cevabi verdiyse (or. "3+1", "Samsun / Terme") cekirdek bunu
-  'proposed' hafiza olarak onerir. Model hafiza yazmaz (Anayasa 1.1).
+  'proposed' hafiza olarak onerir. Model hafiza yazmaz.
 - Panelde "Doğru, hatırla" -> 'active'; "Hayır" -> 'archived' (bir daha onerilmez); "Unut" -> silinir.
 - Yalniz 'active' hafiza sonraki taleplerde modele "hatirlananlar" olarak gider; ayni soru tekrar sorulmaz.
 - Serbest metin, ozel nitelikli isler ve tarih gibi gecici cevaplar hafizaya alinmaz.

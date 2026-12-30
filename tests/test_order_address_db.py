@@ -1,4 +1,4 @@
-"""Sipariste teslimat adresi (Anayasa 8.7; 113) uctan uca: yalniz gereken teslim seklinde sorulur, sifreli durur,
+"""Sipariste teslimat adresi (KVKK; 113) uctan uca: yalniz gereken teslim seklinde sorulur, sifreli durur,
 isletme onaydan sonra gorur, her acisi kayda gecer, is bitince isletmeye kapanir; kayit kanuni sure (10 yil) durur."""
 import json
 

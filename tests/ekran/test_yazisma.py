@@ -1,4 +1,4 @@
-"""Islemin icinden yazisma (115; Anayasa 13.14 i): alici siparisinden yazar, satici uyaridan tek dokunusla cevaplar."""
+"""Islemin icinden yazisma (115): alici siparisinden yazar, satici uyaridan tek dokunusla cevaplar."""
 import re
 
 from playwright.async_api import expect

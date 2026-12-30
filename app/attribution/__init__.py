@@ -1,4 +1,4 @@
-"""Kaynak takibi (056, Anayasa 17.8-17.9): kisi nereden geldi, kampanya kodu, izin.
+"""Kaynak takibi (056): kisi nereden geldi, kampanya kodu, izin.
 
 Kural:
   - Reklam ya da kampanya linkiyle gelen (adreste n3c / utm_* / tiklama kimligi / k=p olan) her inis kisisel

@@ -2,7 +2,7 @@
 
 - Paketler kredi politikasinin "packages" parcasidir: tutar, acik/kapali, aciklama maddeleri; sira listedeki siradir.
   Bir finans yoneticisi onerir, baskasi onaylar (karar app/admin/settings.py: decide "credit_policy").
-- Odenen tutar kadar kredi verilir (1 kredi = 1 TL, KDV dahil, Anayasa 7.4); istenirse ustune hediye kredi (7.15).
+- Odenen tutar kadar kredi verilir (1 kredi = 1 TL, KDV dahil); istenirse ustune hediye kredi.
 - Ad, etiket, satis tarihi, kimin alabilecegi, sinirlar ve haklar istege baglidir; kosullari siparis aninda cekirdek denetler.
 - Iade ve gecerlilik suresi madde olarak yazilmaz; Fiyatlar sayfasi onlari politikadan okuyup kendisi ekler.
 """
@@ -135,7 +135,7 @@ def rows(rules: dict | None, base: dict | None = None, units: dict | None = None
 
 @lru_cache(maxsize=1)
 def _templates() -> list[dict]:
-    """Formdaki hazir baslangiclar. Tutar icermez: fiyati yonetici yazar (Anayasa 6.2). days: satis suresi (gun)."""
+    """Formdaki hazir baslangiclar. Tutar icermez: fiyati yonetici yazar. days: satis suresi (gun)."""
     return json.loads(Path(__file__).with_name("package_templates.json").read_text(encoding="utf-8"))
 
 

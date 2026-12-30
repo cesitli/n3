@@ -1,4 +1,4 @@
-"""Anayasa 8.2 (v1.2): rizali ozel nitelikli veri modele yalniz aktarim dayanagiyla gider."""
+"""KVKK md.6 ve 9: rizali ozel nitelikli veri modele yalniz aktarim dayanagiyla gider."""
 import pytest
 
 from app.agent.split import single_pending

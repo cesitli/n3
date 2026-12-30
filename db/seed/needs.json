@@ -1,0 +1,13 @@
+{
+  "_note": "Ana ekranda dokunulan ihtiyac cumleleri. Sinir degil, fikir verir: her hayat alanindan (area) her acilista karisik birer cumle gorunur. Yeni alan ya da cumle buraya satir eklenerek gelir. Cumle kutuya yazilir, kisi degistirip gonderir.",
+  "areas": [
+    {"area": "Aile ve ilişkiler", "needs": ["Babam emekli oldu, evde sıkılıyor, ona bir uğraş bulalım", "Kızım okulda zorbalığa uğruyor, çözmem lazım", "Annemin 70. yaş gününü unutulmaz yapmak istiyorum", "Yaşlı anneme tek başına güvenle yaşayacağı bir düzen kuralım"]},
+    {"area": "Para ve borç", "needs": ["Kredi kartı borcumdan kurtulmak istiyorum", "Ay sonunu getiremiyorum, bütçemi birlikte düzeltelim", "Bir yıl sonra araba almak için birikim planı istiyorum"]},
+    {"area": "Hak ve resmî işler", "needs": ["Uçuşum iptal oldu, paramı geri almak istiyorum", "Üst komşum her gece gürültü yapıyor, konuştum değişmedi", "Mahallemizdeki parkın ışıkları yanmıyor, düzelttirelim", "Aldığım telefon bozuk çıktı, satıcı ilgilenmiyor"]},
+    {"area": "Ev ve taşınma", "needs": ["Altı ay sonra yurt dışına taşınıyoruz, nereden başlayalım", "Evi tadilat ettireceğim, baştan sona birlikte yürütelim", "Evimi satıp daha küçüğüne geçmek istiyorum"]},
+    {"area": "İş ve kazanç", "needs": ["Evde yaptığım reçelleri satmaya başlamak istiyorum", "İşimi değiştirmek istiyorum ama ne yapacağımı bilmiyorum", "Küçük bir kafe açmak istiyorum", "Dükkânıma müşteri gelmiyor, bir çözüm bulalım"]},
+    {"area": "Öğrenme", "needs": ["Tezimi üç ayda bitirmem lazım", "Oğlum matematikten kaldı, yaza kadar toparlayalım", "Altı ayda İngilizce konuşmak istiyorum"]},
+    {"area": "Sağlıklı yaşam", "needs": ["Sigarayı bırakmak istiyorum, üç kez denedim olmadı", "Daha düzenli uyumak istiyorum", "Yeniden spora başlamak istiyorum ama vazgeçiyorum"]},
+    {"area": "Hayvan, doğa, mahalle", "needs": ["Köpeğim kayboldu, bulmam lazım", "Köyümüzde gençler için bir şey yapmak istiyorum", "Sokağımızdaki kediler için bir düzen kuralım", "Eski eşyalarımı ihtiyacı olana ulaştırmak istiyorum"]}
+  ]
+}

@@ -1,4 +1,4 @@
-"""Odeme kurulusu (PSP) adaptorleri (Anayasa 7.2; 055).
+"""Odeme kurulusu (PSP) adaptorleri (055).
 
 Kural: kredi yalniz odeme kurulusunun DOGRULANMIS bildirimiyle olusur. Kullanicinin "basarili" sayfasina donmesi
 hicbir sey yazmaz. Kart bilgisi platforma hic ulasmaz: kurulusun kendi formu odeme adiminin icinde (iframe) acilir.
@@ -10,7 +10,7 @@ Her adaptor dort is yapar:
   refund(...)           -> partinin kullanilmamis kismini ayni odemeye iade eder
   query(...)            -> bildirimi gelmeyen odemenin durumunu sorar (mutabakat)
 
-Birden cok kurulus ayni anda kurulu olabilir (Anayasa 7, v1.9: PayTR asil, iyzico yedek). Yeni odemenin kurulusu ve
+Birden cok kurulus ayni anda kurulu olabilir (v1.9: PayTR asil, iyzico yedek). Yeni odemenin kurulusu ve
 musteriye acik sekiller app/payments/settings.py ile okunur; anahtarlari girilmis her kurulusun bildirimi, iadesi ve sorgusu calismaya devam eder.
 Boylece asil kurulus degistirilince yarim kalan odemeler kaybolmaz.
 """

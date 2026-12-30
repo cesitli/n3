@@ -1,5 +1,5 @@
 {
- "_note": "Meslek olmayan yaygın roller: ana ekranın Rol satırında başlangıç sözlüğü (096). Kodda liste yoktur; yönetici kaydı arşivleyebilir, yeni kayıt bu dosyaya eklenip 096 yeniden çalıştırılır. Sağlık, inanç, siyaset, dernek gibi özel nitelikli bilgi açığa çıkaran roller bu listeye girmez (Anayasa 13.7).",
+ "_note": "Meslek olmayan yaygın roller: ana ekranın Rol satırında başlangıç sözlüğü (096). Kodda liste yoktur; yönetici kaydı arşivleyebilir, yeni kayıt bu dosyaya eklenip 096 yeniden çalıştırılır. Sağlık, inanç, siyaset, dernek gibi özel nitelikli bilgi açığa çıkaran roller bu listeye girmez.",
  "groups": [
   {"key": "ev_aile", "label": "Ev ve aile", "order": 10,
    "roles": ["Ev sahibi", "Kiracı", "Ebeveyn", "Bakım veren", "Evcil hayvan sahibi", "Araç sahibi"]},

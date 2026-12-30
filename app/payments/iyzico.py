@@ -1,4 +1,4 @@
-"""iyzico (yedek odeme kurulusu; Anayasa 7, v1.9). Kaynak: docs.iyzico.com (Checkout Form initialize / retrieve,
+"""iyzico (yedek odeme kurulusu; v1.9). Kaynak: docs.iyzico.com (Checkout Form initialize / retrieve,
 HMACSHA256 kimlik dogrulama, Refund V2, Retrieve Payment Result).
 
 Kimlik: Authorization: "IYZWSv2 " + base64("apiKey:<k>&randomKey:<r>&signature:<hex HMAC-SHA256(secretKey,

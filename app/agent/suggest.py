@@ -5,7 +5,7 @@ kullanicidan cevap bekleyen isler. Kaydin yayindaki kampanyasi (063) varsa etike
 
 Iki gorunum vardir: items/local butun islerden karisik (her isten birer kart), groups is basina GROUP kayit.
 
-Sponsorlu yer (066, app.sponsor; Anayasa 7.4): ise konu olarak uyan, bugun suren sponsorlugu olan en cok uc kayit
+Sponsorlu yer (066, app.sponsor): ise konu olarak uyan, bugun suren sponsorlugu olan en cok uc kayit
 listenin basina "sponsored": true ve nedeniyle eklenir. Organik siralama ayni kalir (ayni kayit iki kez yazilmaz);
 sponsorlu kayit yoksa ya da azsa yeri organik onerilere kalir, bos yer sponsorlu diye doldurulmaz.
 """

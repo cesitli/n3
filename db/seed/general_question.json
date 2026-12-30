@@ -1,5 +1,5 @@
 {
- "_aciklama": "Ozel nitelikli bir konuyu (saglik, siyaset, dernek) anan cumle GENEL bir bilgi sorusu mu (Anayasa 8.1, 13.12)? app/agent/general.py okur. Sozcukler sadelestirilmis yazilir (kucuk harf, Turkce harfsiz). Emin olunamayan cumle rizaya gider: bir listeye eklenen ask daha cok cevap, personal ve names daha cok riza demektir.",
+ "_aciklama": "Ozel nitelikli bir konuyu (saglik, siyaset, dernek) anan cumle GENEL bir bilgi sorusu mu (KVKK md.6)? app/agent/general.py okur. Sozcukler sadelestirilmis yazilir (kucuk harf, Turkce harfsiz). Emin olunamayan cumle rizaya gider: bir listeye eklenen ask daha cok cevap, personal ve names daha cok riza demektir.",
  "ask": ["ne", "nedir", "neler", "nelerdir", "neden", "niye", "nicin", "nasil", "nasildir", "kac", "kactir", "kim", "kime", "kimin", "kimler", "kimlere", "kimdir", "hangi", "hangisi", "hangileri", "nerede", "nereden", "nereye", "neye", "neyi", "midir", "mudur", "farki", "farklari"],
  "tell": ["hakkinda bilgi", "bilgi ver", "acikla", "anlat", "belirtileri", "nedenleri", "cesitleri", "faydalari", "zararlari", "yan etkileri", "sartlari", "kurallari"],
  "follow": ["evet", "hayir", "peki", "tamam", "devam et", "devam", "ornek ver", "daha kisa", "daha uzun", "kisaca", "ozetle", "baska", "tesekkurler", "sag ol"],

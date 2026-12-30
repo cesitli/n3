@@ -226,6 +226,7 @@
   function jobState(j) {
     if (j.closed) return { cls: j.result && j.result.matched ? "ok" : "no", label: (j.result && j.result.label) || "Sonuçlandı" };
     if (j.phase === "fulfil") return { cls: "live", label: "Devam ediyor" };
+    if (j.phase === "steps") return j.your_turn ? { cls: "you", label: "Sıra sende" } : { cls: "run", label: "Adım adım ilerliyor" };
     if (j.quotes) return { cls: "ready", label: j.quotes + " teklif geldi" };
     if (j.running && j.phase !== "supply_live") return { cls: "run", label: "Arkada çalışıyor" };      // toplu yükleme sürüyor: beklenen kişi değil, iştir
     if (j.listed && ["pick_providers", "awaiting_quotes"].includes(j.phase)) return { cls: "live", label: j.supply ? "İlan yayında" : "Talep yayında" };
@@ -843,7 +844,7 @@
       rest ? el("span", { text: ` ve ${rest} iş daha` }) : null].filter(Boolean));
   }
 
-  /* Sponsorlu öneri (Anayasa 7.4): etiket her zaman görünür, "Neden?" ödeme ve sıralama ölçüsünü açıklar;
+  /* Sponsorlu öneri: etiket her zaman görünür, "Neden?" ödeme ve sıralama ölçüsünü açıklar;
      vekil bunu kendi tavsiyesi gibi sunmaz. Tıklama sayılır (kişiye bağlanmaz), sonra kayıt açılır (pencerede). */
   function adRow(x) {
     const why = el("p", { class: "hs-whytext", text: x.why || "", hidden: true });
@@ -1907,7 +1908,7 @@
   }
   const addressText = (a) => [a.line, a.postal, [a.district, a.city].filter(Boolean).join(" / ")].filter(Boolean).join(", ");
 
-  /* Teslimat adresi (Anayasa 8.7): kayıtlı adresler dokunarak seçilir, yenisi yazılır ve istenirse hesaba kaydedilir. */
+  /* Teslimat adresi (KVKK): kayıtlı adresler dokunarak seçilir, yenisi yazılır ve istenirse hesaba kaydedilir. */
   function addressFields(opt = {}) {      // auto: hesaptaki ilk adresi sunucu kendisi kaydeder (satın alma), sorulmaz
     const node = el("div", { class: "iform ord-addr" });
     let list = [], pick = null, verified = false;
@@ -2034,6 +2035,29 @@
     return el("div", { class: "archive" }, [open, list]);
   }
 
+  function gapFixes(g, run) {
+    const many = (x) => (x.week ? `Bu hafta ${x.week} kişi` : `Toplam ${x.people} kişi`);
+    const out = g.items.map((x) => {
+      const row = el("div", { class: "card group gapfix" }, [
+        el("span", { class: "rhead" }, [el("b", { text: x.title }), el("span", { class: "tag", text: many(x) })]),
+        el("p", {}, [el("b", { text: "Neden: " }), document.createTextNode(x.cause)]),
+        el("p", {}, [el("b", { text: "Çözüm önerim: " }), document.createTextNode(x.solution)]),
+        el("span", { class: "muted small", text: [x.way, x.status_label].filter(Boolean).join(" · ") }),
+        el("details", { class: "small" }, [el("summary", { text: "Ne istediler?" }), el("ul", {}, x.asked.map((t) => el("li", { text: t })))])]);
+      row.append(el("div", { class: "actions" }, g.statuses.filter((s) => s.id !== x.status).map((s, i) =>
+        el("button", { type: "button", class: "btn" + (i ? "" : " primary"), text: s.act, onclick: run(row, `/v1/admin/gaps/${x.id}`, () => ({ status: s.id })) }))));
+      return row;
+    });
+    if (g.loose.total) {
+      const row = el("div", { class: "card group" }, [
+        el("p", { text: `${g.loose.total} yeni istek henüz incelenmedi. Her gece kendiliğinden incelerim.` }),
+        el("details", { class: "small" }, [el("summary", { text: "İstekleri gör" }), el("ul", {}, g.loose.items.map((x) => el("li", { text: `${x.label} (${x.people} kişi, ${x.why.toLocaleLowerCase("tr")})` })))])]);
+      row.append(el("div", { class: "actions" }, [el("button", { type: "button", class: "btn", text: "Şimdi incele", onclick: run(row, "/v1/admin/gaps/look", () => ({})) })]));
+      out.push(row);
+    }
+    return out.length ? out : [el("p", { class: "muted small", text: "Şu an yapamadığımız bir istek yok." })];
+  }
+
   /* ---------- Ana ekran ---------- */
   /* "Birlikte yapacağımız işi söyle": sohbet kutusunun altında örnek cümleler (veriden; işletmesi olana kendi
      modüllerinin hızlı işleri). Örneğe dokununca doğrudan gönderilir. */
@@ -2059,6 +2083,21 @@
       own && examples.length ? el("div", { class: "examples" + (own ? "" : " generic"), role: "group", "aria-label": "Örnekler" },
         [el("span", { class: "ex-h", text: own ? "Hızlı işler" : "Örnek" }), ...examples]) : null,
     ].filter(Boolean));
+    paintNeeds();
+  }
+  /* Neler getirilebilir: hayatın her alanından cümleler. Dokununca kutuya yazılır, kişi değiştirip gönderir. */
+  let needAt = 0;
+  function paintNeeds() {
+    const all = (homeStarts || {}).needs || [], n = isPhone() ? 4 : 6;
+    $("needs").hidden = !all.length || !!ownStarters;
+    if (!all.length) return;
+    const some = Array.from({ length: Math.min(n, all.length) }, (_, i) => all[(needAt + i) % all.length]);
+    $("needs").replaceChildren(el("h2", { text: "Neye ihtiyacın var?" }),
+      el("div", { class: "needs-l" }, some.map((t) => el("button", { type: "button", class: "need", text: t, onclick: () => {
+        $("ask-input").value = t; Eq.typed(); $("ask-input").focus();
+        $("ask-form").scrollIntoView({ block: "center" });
+      } }))),
+      el("button", { type: "button", class: "link-btn", text: "Başka örnekler", onclick: () => { needAt = (needAt + n) % all.length; paintNeeds(); } }));
   }
   /* N3 denklemi (equation.py): Kim × Rol × Ne × İşlem = Sonuç. Boş ekranda gizli; kişi yazınca ya da örneğe dokununca
      belirir. Yazarken gelen tür ve işlem modelsiz bir ipucudur (kesikli çizgi): dokununca kişinin seçimi olur. Yalnız
@@ -2299,7 +2338,7 @@
     pendingStart = b.dataset.start; pendingTyped = false; pendingChosen = chosen;
     showNotice();
   });
-  /* ---------- Rehberdeki işletme penceresi (Anayasa 13.18) ----------
+  /* ---------- Rehberdeki işletme penceresi ----------
      Klasik firma sayfası değil, denklemin hazır hali: kim, ne ve nerede bellidir; kişi yalnız rolünü seçer. Müşteriyse
      işlemi seçip bu işletmeyle işi başlatır; işletmenin sahibiyse aynı pencerede kaydolup üzerine alır. İşlemler ve
      sonuçları sunucudan (sözlükten) gelir. Oturum istemez: ilk kez gelen de görür, metin ilk adımda sorulur. */
@@ -2692,7 +2731,7 @@
     // Pencereyi kapatıp yazmaya başlayan: metin okunmadan istek gitmez; okununca bu cümleyle iş başlar
     if (read(KEY_NOTICE) !== NOTICE_VERSION) { pendingStart = text; pendingTyped = !opts.start; pendingChosen = opts.chosen || null; return showNotice(); }
     const box = $("home-say");
-    // Sohbet ekranda birikir. İş doğunca sohbet yerinde kalır, iş açılır pencerede ilerler (Anayasa 1.7);
+    // Sohbet ekranda birikir. İş doğunca sohbet yerinde kalır, iş açılır pencerede ilerler;
     // zaten pencerenin içindeysek iş aynı pencerede açılır.
     const talk = box.dataset.chat === "1";
     const turns = talk ? Number(box.dataset.turns || 0) : 0;   // ekranda görünen işsiz sohbet mesajları
@@ -2908,7 +2947,7 @@
     showStage(s.stage.title, s.stage.title, st, true);
   }
 
-  /* Hassas parçalar: kaydedilmedi, modele gitmedi. Açık rıza verilirse iş olarak kaydedilir (Anayasa 8.2):
+  /* Hassas parçalar: kaydedilmedi, modele gitmedi. Açık rıza verilirse iş olarak kaydedilir (KVKK md.6 ve 9):
      aktarım dayanağı varsa (p.ai) yapay zekâyla, yoksa yerel seçeneklerle ilerler. Rol başına tek kutu. */
   function consentGroup(list) {
     const p0 = list[0];
@@ -3018,7 +3057,7 @@
       afterAct = () => supplyOwner(d);
       return supplyOwner(d);
     }
-    if (d.route !== "offer_booking" && d.phase !== "doc_draft") liveScreen(d);
+    if (d.route !== "offer_booking" && !["doc_draft", "steps"].includes(d.phase)) liveScreen(d);
     const now = $("now");
     now.replaceChildren();
     if (d.route === "offer_booking") {
@@ -3045,6 +3084,8 @@
       now.append(matchPanel(d, turn && turn.link ? turn : null));
       now.append(roomsCard(d));
       startPoll(d);
+    } else if (d.phase === "steps") {
+      stepsCard(d, now);
     } else if (d.phase === "doc_draft") {
       try { now.append(docDraft(await api("GET", `/v1/jobs/${encodeURIComponent(id)}/document-draft`))); }
       catch (e) { now.append(say(e.message, "err")); }
@@ -3450,7 +3491,7 @@
     $("panel").replaceChildren(...parts);
     if (focus) { const n = document.getElementById("promo-" + focus); n && n.scrollIntoView({ block: "center" }); }
   }
-  /* ---------- Öne çıkar (066, Anayasa 7.4): yayındaki kaydın için gün başına sponsorlu yer. Gün fiyatı finans
+  /* ---------- Öne çıkar (066): yayındaki kaydın için gün başına sponsorlu yer. Gün fiyatı finans
      yöneticilerinin açtığı kuraldan gelir (model ve kod tutar bilmez); kayıt yalnız konusu uyan kişilere, önerilerin
      başında "Sponsorlu" etiketiyle görünür, diğer önerilerin yerini almaz. ---------- */
   const tlk = (k) => new Intl.NumberFormat("tr-TR", { minimumFractionDigits: k % 100 ? 2 : 0, maximumFractionDigits: 2 }).format(k / 100) + " TL";
@@ -3981,6 +4022,8 @@
       row.append(el("div", { class: "actions" }, [go]));
       return row;
     }) : [el("p", { class: "muted small", text: "Bekleyen geri bildirim yok." })]));
+    // Sistemin yapamadıkları: nedeni ve çözümü sistem yazar, yönetici yalnız karar verir. Kişi görünmez, sayısı yazar
+    if (v.gaps) parts.push(section("Yapamadıklarımız ve çözüm önerilerim", gapFixes(v.gaps, run)));
     if (v.reports) parts.push(section("Şikayetler", v.reports.length ? v.reports.map((r) => {
       const why = reason(r.reason === "appeal" ? "Kararın gerekçesi (sahibe gösterilir)" : "Gerekçe (sahibe gösterilir)");
       const row = el("div", { class: "card group" + (r.reason === "appeal" ? " hot" : "") }, [
@@ -6524,6 +6567,103 @@
     ]);
   }
 
+  /* Adımlı iş (137): çözüm adımlara bölünür. Sistemin payı sırayla kendiliğinden yazılır, kişinin adımı onun
+     dokunuşunu bekler, başkasının yapacağı adım ilan ya da teklif işini açar. Hepsi bitince ihtiyaç karşılandı mı diye sorulur. */
+  const STEP_WHO = { system: "Ben yaparım", me: "Sen", other: "Başkası" };
+  const stepText = (t) => el("div", { class: "st-out" }, String(t || "").split("\n").filter((x) => x.trim()).map((x) =>
+    /^- /.test(x) ? el("p", { class: "li", text: x.slice(2) }) : el("p", { text: x })));
+  function stepsCard(d, now) {
+    const id = d.intent_id, url = "/v1/jobs/" + encodeURIComponent(id) + "/steps";
+    const box = el("section", { class: "card stepc", "aria-label": "Adımlar" }, [working("Adımlara bakıyorum…")]);
+    const opened = new Set();
+    let v = null, busy = null, err = "", failedRun = null;
+    now.append(box);
+    const here = () => id === current && box.isConnected;
+    const type = (hint) => { const i = $("add-input"); i.placeholder = hint; i.focus(); };
+    async function send(op, step, note) {
+      busy = { op, step }; err = ""; paint();
+      try {
+        const r = await api("POST", url, { op, ...(step ? { step } : {}), ...(note ? { note } : {}) });
+        busy = null;
+        if (!here()) return;
+        if (r.opened) Flow.open(r.opened.intent_id);
+        if (r.closed || ["plan", "failed", "unmet"].includes(op)) {
+          await refresh();
+          if (op === "unmet") type("Eksik kalan ne? Yaz, adımları yenileyeyim…");
+          return;
+        }
+        if (op === "redo" || (op === "run" && !opened.size)) opened.add(step);   // ilk hazırlanan açık durur, sonrakiler ekranı uzatmaz
+        v = r;
+        side();
+      } catch (e) {
+        busy = null; err = e.message;
+        if (op === "run") failedRun = step;
+        if (op === "plan") failedRun = "plan";
+        if (e.status === 409 && here()) { try { v = await api("GET", url); } catch (_) { /* eldeki görünüm kalır */ } }
+      }
+      if (here()) { paint(); next(); }
+    }
+    /* Yan panel ve iş listesi de aynı adımı göstersin */
+    function side() {
+      api("GET", "/v1/jobs/" + encodeURIComponent(id)).then((j) => { if (here() && !j.closed) { shownJob = j; paintJobBar(j); paintJobCard(j); } }).catch(() => {});
+      loadRail();
+    }
+    /* Sistemin sırası gelen adımı beklemeden yapılır; biri olmazsa durur, düğmesi görünür */
+    function next() {
+      if (busy || !v) return;
+      if (!v.planned) { if (failedRun !== "plan") send("plan"); return; }
+      if (v.run && !failedRun) send("run", v.run);
+    }
+    const act = (label, op, x, primary) => el("button", { type: "button", class: "btn" + (primary ? " primary" : ""), text: label, disabled: !!busy,
+      onclick: () => { if (op === "run") failedRun = null; send(op, x && x.id); } });
+    function row(x, n) {
+      const mine = busy && busy.step === x.id;
+      const facts = [x.by && x.who === "other" ? x.by : x.who === "system" && x.state === "done" ? "Ben yaptım" : STEP_WHO[x.who], x.due && x.state === "todo" ? "son gün " + longDate(x.due) : null,
+        x.waits.length ? "önce: " + x.waits.join(", ") : null].filter(Boolean);
+      const kids = [
+        el("div", { class: "st-t" }, [el("b", { text: x.what }), el("span", { class: "muted small", text: facts.join(" · ") })]),
+        x.how && x.state === "todo" && !mine ? el("p", { class: "st-how", text: x.how }) : null,
+        mine && ["run", "redo"].includes(busy.op) ? el("p", { class: "st-how typing", text: "Hazırlıyorum…" }) : null,
+        x.result ? resultOf(x) : null,
+        x.child ? el("button", { type: "button", class: "btn", text: "İşi aç: " + x.child.title, onclick: () => Flow.open(x.child.intent_id) }) : null,
+        x.state === "todo" && x.ops.length && !mine && !(x.who === "system" && !failedRun)
+          ? el("div", { class: "actions" }, x.ops.map((o) => act(x.who === "system" ? "Yeniden dene" : o.label, o.id, x, o.primary))) : null,
+        x.state === "done" && x.ops.some((o) => o.id === "undo") ? el("button", { type: "button", class: "link-btn", text: "Geri al", disabled: !!busy, onclick: () => send("undo", x.id) }) : null,
+      ];
+      const cls = x.state === "done" ? "done" : x.state === "failed" ? "no" : x.ready || x.child ? "now" : "wait";
+      return el("li", { class: "st " + cls }, [el("span", { class: "st-n", "aria-label": x.state === "done" ? "bitti" : x.state === "failed" ? "olmadı" : "adım " + n,
+        text: x.state === "done" ? "✓" : x.state === "failed" ? "×" : String(n) }), el("div", { class: "st-b" }, kids)]);
+    }
+    function resultOf(x) {
+      if (x.who !== "system") return el("p", { class: "st-how", text: x.result });
+      const copy = el("button", { type: "button", class: "btn", text: "Kopyala", onclick: async () => {
+        try { await navigator.clipboard.writeText(x.result); copy.textContent = "Kopyalandı"; } catch (_) { copy.textContent = "Metni seçip kopyala"; }
+      } });
+      const det = el("details", { class: "st-res", open: opened.has(x.id) }, [el("summary", { text: "Hazırladığımı gör" }), stepText(x.result),
+        (x.links || []).length ? el("p", { class: "small" }, ["Dayanak: ", ...x.links.flatMap((l, i) => [i ? ", " : "",
+          el("a", { href: l.href, target: "_blank", rel: "noopener", text: l.label })])]) : null,
+        el("div", { class: "actions" }, [copy, act("Yeniden yaz", "redo", x)])]);
+      det.addEventListener("toggle", () => { if (det.open) opened.add(x.id); else opened.delete(x.id); });
+      return det;
+    }
+    function paint() {
+      if (!v || !v.planned) {
+        box.replaceChildren(...(err ? [say(err, "err"), el("div", { class: "actions" }, [el("button", { type: "button", class: "btn primary", text: "Yeniden dene",
+          onclick: () => { failedRun = null; send("plan"); } })])] : [working("Çözümü adımlara bölüyorum…")]));
+        return;
+      }
+      const n = v.items.filter((x) => x.state === "done").length;
+      box.replaceChildren(el("div", { class: "jobc-top" }, [el("b", { text: v.goal || v.title }), el("span", { class: "muted small", text: `${n}/${v.items.length}` })]),
+        bar(v.items.length ? 100 * n / v.items.length : 0),
+        el("ol", { class: "stlist" }, v.items.map((x, i) => row(x, i + 1))),
+        ...(err ? [say(err, "err")] : []),
+        v.done ? el("div", { class: "st-end" }, [el("b", { text: "İhtiyacın karşılandı mı?" }), el("div", { class: "actions" }, [
+          act("Evet, karşılandı", "met", null, true), act("Hayır, eksik var", "unmet", null)])])
+          : el("p", { class: "muted small", text: "Bir adımı değiştirmek ya da eklemek için aşağıya yazman yeter." }));
+    }
+    api("GET", url).then((r) => { if (here()) { v = r; paint(); next(); } }).catch((e) => { if (here()) box.replaceChildren(say(e.message, "err")); });
+  }
+
   /* Vekilin planı sohbette tek satır: "Plan · 3/5 · Şimdi: …"; dokununca adımlar açılır */
   const planOpen = {};
   function planCard(d) {
@@ -6601,7 +6741,7 @@
     if (d.parent) out.unshift(el("div", { class: "trace" }, [el("span", { class: "tl", "aria-hidden": "true" }),
       Flow.embed ? el("span", { text: `“${d.parent.title}” sohbetinden başladı; ondan bağımsız ilerler` })
         : el("span", {}, ["Şu işin sohbetinden başladı: ", el("a", { href: "/is/" + d.parent.intent_id, text: d.parent.title })])]));
-    if ((d.plan || []).length) out.push(planCard(d));
+    if ((d.plan || []).length && d.phase !== "steps") out.push(planCard(d));   // adımlı işte adımların kendisi kartta
     out.push(el("section", { id: "kids", class: "kids", "aria-label": "Bu sohbetten başlayan işlemler", hidden: true }));
     $("thread").replaceChildren(...out);
     paintKids(d);
@@ -7465,7 +7605,7 @@
     const until = v.until ? new Date(v.until).toLocaleDateString("tr-TR", { day: "numeric", month: "long" }) : "";
     box.append(el("p", { class: "small", text: (until ? until + " tarihine kadar yayında. " : "") +
       "Bağlantıyı müşterilerine, WhatsApp durumuna veya Instagram profiline koy; istekler buraya düşer." }));
-    // Arama motoru onayı (Anayasa 13.13): onaydan önce yayınlanan sayfa kapalı; tek dokunuşla açılır
+    // Arama motoru onayı: onaydan önce yayınlanan sayfa kapalı; tek dokunuşla açılır
     if (v.search_on === false && !v.link_only) {
       const note = el("p", { class: "small", text: "Sayfan Google'da ve diğer arama motorlarında görünmüyor. Açarsan seni arayan müşteriler bulur; telefonun ve adresin yalnız sayfanda açtıysan görünür." });
       const on = el("button", { type: "button", class: "btn primary", text: "Google'da görünsün", onclick: async () => {
@@ -10133,7 +10273,7 @@
     const cShow = (on, what) => el("input", { type: "checkbox", checked: on !== false, "aria-label": what + " sayfada görünsün" });
     const cPhoneOn = cShow(C.show_phone, "Telefon"), cAddrOn = cShow(C.show_address, "Açık adres");
     const tidy = (i) => i.value.trim().replace(/\s+/g, " ");
-    // İşletme sayfasında telefon ve açık adres görünür (Anayasa 13.11); evden çalışanın adresi il / ilçe düzeyinde kalır
+    // İşletme sayfasında telefon ve açık adres görünür; evden çalışanın adresi il / ilçe düzeyinde kalır
     const cHome = el("input", { type: "checkbox", checked: !!C.address && C.show_address === false });
     const contact = () => ({ ...(tidy(cPhone) ? { phone: tidy(cPhone), show_phone: v.contact_open || cPhoneOn.checked } : {}),
       ...(tidy(cAddr) ? { address: tidy(cAddr), show_address: v.contact_open ? !cHome.checked : cAddrOn.checked } : {}) });
@@ -10152,7 +10292,7 @@
 
     // Şartlar + kaydet
     const ok = el("input", { type: "checkbox" });
-    // Arama motorlarında görünürlük (Anayasa 13.13): ayrı satırda, işaretli gelir; özel nitelikli rolde hiç sorulmaz
+    // Arama motorlarında görünürlük: ayrı satırda, işaretli gelir; özel nitelikli rolde hiç sorulmaz
     const searchOk = el("input", { type: "checkbox", checked: !v.link_only && v.setup.search !== false });
     // Aramada görünecek başlık ve açıklama: model önerir, sahibi görür ve düzeltir; boşsa sayfadan kurulur
     const seoTitle = el("input", { type: "text", maxlength: 60, placeholder: "Arama başlığı (boşsa sayfandan kurulur)", "aria-label": "Arama başlığı" });

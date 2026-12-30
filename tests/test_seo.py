@@ -1,4 +1,4 @@
-"""Arama motorlari (Anayasa 13.13): adres, dizine acilma karari, JSON-LD, duz HTML (veritabani gerekmez)."""
+"""Arama motorlari: adres, dizine acilma karari, JSON-LD, duz HTML (veritabani gerekmez)."""
 import json
 import re
 from uuid import UUID
@@ -299,7 +299,8 @@ def test_equation_rows_come_from_dictionaries():
     on = {"state": "closed", "on_platform": True}
     js = {x["key"]: x for x in equation.journeys({"quote_selected": {"label": "Gelen bir teklifi seçtim", **on},
                                                   "agreed_platform": {"label": "Platformdan biriyle anlaştım", **on},
-                                                  "plan_made": {"label": "Plan yapıldı", **on}})}
+                                                  "plan_made": {"label": "Plan yapıldı", **on},
+                                                  "need_met": {"label": "İhtiyaç karşılandı", **on}})}
     assert js["get_service"]["start"] == "Teklif topla"
     # her islem kendi sonucunu gosterir: hicbiri bos ya da baskasiyla ayni degil, hepsi islemin kaydindan
     assert len({x["result"] for x in js.values()}) == len(js) and None not in {x["result"] for x in js.values()}

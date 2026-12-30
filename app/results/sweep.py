@@ -2,7 +2,7 @@
 
   python -m app.results.sweep          # saatte bir (systemd timer / cron); tekrar calismasi zararsizdir
 
-Ayni kayit icin ayni sonucu tekrar uretmez; hata sessizce yutulmaz (Anayasa 10.4): cikis kodu 1 olur.
+Ayni kayit icin ayni sonucu tekrar uretmez; hata sessizce yutulmaz: cikis kodu 1 olur.
 """
 from __future__ import annotations
 

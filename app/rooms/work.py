@@ -1,4 +1,4 @@
-"""Islemin icinden yazisma (115; Anayasa 13.14 i): siparisin, randevunun ve kiralamanin iki tarafi ayni konusmayi acar.
+"""Islemin icinden yazisma (115): siparisin, randevunun ve kiralamanin iki tarafi ayni konusmayi acar.
 
 Oda = (kaydin turu, kaydin kimligi); ayrica acilmaz ve iki tarafin da hesabi vardir, baglanti gerekmez. Mesaj kurallari
 is sohbetiyle aynidir (app/rooms: scan, uyari seridi); numara burada zaten islemin parcasidir, yeniden sorulmaz.

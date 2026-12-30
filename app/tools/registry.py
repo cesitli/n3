@@ -1,8 +1,8 @@
-"""Arac kaydi (Anayasa 3-4, Sozlesmeler 8).
+"""Arac kaydi (Sozlesmeler 8).
 
 - Ajan ve cekirdek yalnizca burada kayitli araclari cagirabilir.
 - Her aracin seviyesi koddadir; model degistiremez. L4 araci kayda hic girmez.
-- L2 ve uzeri: telefon dogrulanmis kullanici (Anayasa 15.3).
+- L2 ve uzeri: telefon dogrulanmis kullanici.
 - L3: her seferinde acik kullanici onayi (ctx.user_confirmed).
 - Her cagri events'e iz birakir; adim butcesi asilirsa durulur.
 """

@@ -1113,7 +1113,7 @@ a.lv-p:hover { background: var(--soft); }
 .lv-side { margin-top: 12px; }
 .lv-side > summary { cursor: pointer; color: var(--muted); font-size: 14px; font-weight: 600; padding: 8px 0; }
 /* Tek mesajdan çok iş: konuşma başlayınca karşılama geri çekilir; rol kartları kısa */
-#home.talking .hero, #home.talking .lead, #home.talking #starters { display: none; }
+#home.talking .hero, #home.talking .lead, #home.talking #starters, #home.talking #needs { display: none; }
 .soonrow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 4px 0 8px; }
 .soonrow .chip { text-decoration: none; color: var(--ink); }
 .mrole .rhead { align-items: baseline; gap: 10px; }
@@ -2139,3 +2139,37 @@ a.fd-item { text-decoration: none; }
 .btn.quiet { background: none; border-color: transparent; color: var(--muted); box-shadow: none; }
 .jobc-slot { padding: 4px 0 12px; }
 .goodsc li > .actions { padding: 0 4px 14px; }
+
+/* Adımlı iş (137): sıradaki adım öne çıkar, bekleyenler geri durur */
+.stepc { gap: 12px; }
+.stlist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.st { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 10px; padding: 12px 0; border-top: 1px solid var(--line); }
+.st:first-child { border-top: 0; }
+.st-n { width: 26px; height: 26px; border-radius: 13px; display: grid; place-items: center; font-size: 13px; font-weight: 600; border: 1px solid var(--line); color: var(--muted); }
+.st.now .st-n { border-color: var(--brand); color: var(--brand); }
+.st.done .st-n { background: var(--ok-bg); border-color: transparent; color: var(--ok); }
+.st.wait .st-t b { color: var(--muted); }
+.st-b { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; }
+.st-t { display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
+.st-how { margin: 0; font-size: 14px; color: var(--muted); }
+.st.wait .st-how { display: none; }
+.st-b > .link-btn { padding-left: 0; min-height: 0; }
+.st-out + p, .st-out + .actions, .st-res p.small { margin: 10px 0 0; }
+.st-res { width: 100%; }
+.st-res > summary { cursor: pointer; font-size: 14px; color: var(--brand); padding: 6px 0; }
+.st-out { font-size: 14px; background: var(--rail); border-radius: 12px; padding: 12px 14px; max-height: 60vh; overflow: auto; overflow-wrap: anywhere; }
+.st-out p { margin: 0 0 8px; }
+.st-out p.li { padding-left: 14px; position: relative; }
+.st-out p.li::before { content: ""; position: absolute; left: 2px; top: .65em; width: 5px; height: 5px; border-radius: 3px; background: var(--muted); }
+.st-end { border-top: 1px solid var(--line); padding-top: 14px; display: flex; flex-direction: column; gap: 10px; }
+
+/* Ana ekrandaki ihtiyaç cümleleri */
+.needs { width: 100%; max-width: 640px; margin: 8px auto 0; }
+.needs[hidden] { display: none; }
+.needs h2 { font-size: 15px; font-weight: 600; margin: 0 0 8px; }
+.needs-l { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.need { text-align: left; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; min-height: 44px; font: inherit; font-size: 14px; line-height: 1.4; color: var(--ink); cursor: pointer; }
+.need:hover { border-color: var(--ink); }
+.needs > .link-btn { padding-left: 0; }
+@media (max-width: 600px) { .needs-l { grid-template-columns: 1fr; } }
+.gapfix p { margin: 0; }

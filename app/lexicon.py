@@ -1,4 +1,4 @@
-"""Kural katmani sozlukleri (Anayasa 1.2, 16.1 katman 0): sektor ve konu listeleri kodda degil, veri dosyasinda.
+"""Kural katmani sozlukleri (katman 0): sektor ve konu listeleri kodda degil, veri dosyasinda.
 
   db/seed/local_cards.json  ozel nitelikli konu sozcukleri (saglik, siyasi gorev, dernek) ve riza verilmis
                             hassas iste modelsiz kurulan yerel kartlar (app/agent/split.py, local_cards.py)

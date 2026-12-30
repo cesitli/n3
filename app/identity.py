@@ -1,4 +1,4 @@
-"""Misafir oturumu ve oturum cozumleme (Anayasa 15)."""
+"""Misafir oturumu ve oturum cozumleme."""
 from __future__ import annotations
 
 import hashlib
@@ -31,7 +31,7 @@ class Principal:
 
 async def note_notice(owner_id: UUID, notice_version: str) -> None:
     async with owner_tx(owner_id) as conn:
-        # Aydinlatma metni kisisel veri islenmeden ONCE gosterildi (Anayasa 15.2)
+        # Aydinlatma metni kisisel veri islenmeden ONCE gosterildi (KVKK md.10)
         await conn.execute(
             """INSERT INTO core.events (owner_id, actor_kind, channel, direction, kind, payload)
                VALUES (%s,'user','app','inbound','privacy_notice_ack',%s)""",

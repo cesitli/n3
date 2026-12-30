@@ -1,4 +1,4 @@
-"""Urun ilaninin yuzu (Anayasa 13.16): ad, fiyat, secenekler turun kaydindan kurulur. Veritabani gerektirmez."""
+"""Urun ilaninin yuzu: ad, fiyat, secenekler turun kaydindan kurulur. Veritabani gerektirmez."""
 import json
 
 import pytest

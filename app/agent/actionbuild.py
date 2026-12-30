@@ -1,4 +1,4 @@
-"""Sozlukte olmayan islemi o anda kurmak (061; model onerir, cekirdek denetler; Anayasa 1.1, 1.2).
+"""Sozlukte olmayan islemi o anda kurmak (061; model onerir, cekirdek denetler).
 
 Islem listesi bir sinir degildir: kullanici sozlukte olmayan somut bir is istediginde ("fatura kesmek", "dilekce
 yazmak", "aidat toplamak") model islemi bir JSON kaydi olarak onerir. Cekirdek yalniz kaydin bicimine bakar:
@@ -7,13 +7,13 @@ yazmak", "aidat toplamak") model islemi bir JSON kaydi olarak onerir. Cekirdek y
   - sonucun nasil uretilecegi: var olan dort akistan biri (quote: kisilerden teklif toplanir, listing: ilan,
     plan: katilim / oylama, record: ozet belge hazirlanir). Akislar cekirdektedir; islemler veride.
   - sonuc: isin basariyla nasil bittigi ("Aidat toplandı"). Sonuc turu (030) akisindir; bu yalniz adidir (108).
-  - risk (normal | money | legal | health). Ozel nitelikli alan (health) islem olarak acilmaz (Anayasa 8.2).
+  - risk (normal | money | legal | health). Ozel nitelikli alan (health) islem olarak acilmaz (KVKK md.6 ve 9).
   - kapali alan (db/seed/action_areas.json: ise alim, bagis toplama): kaydedilir, yurumez; hukuki gorusu bekler.
 
 Anahtar modelden alinmaz, addan turetilir ("Fatura kesmek" -> fatura_kesmek): ayni islem iki kez acilmaz.
 Ayni anlamda baska adli bir islem varsa ("aidat almak" / "aidat toplamak") yenisi acilmaz, o kullanilir (same).
 Kayit `core.action_need` ile onerilir ve oneren kullanicinin isi hemen yurur; para ve hukuk islemleri de proje
-sahibine sorulmadan, ayni kurallarla (108, Anayasa 6.6). 5 farkli kullanici isteyince islem herkese acilir. Modelin
+sahibine sorulmadan, ayni kurallarla (108). 5 farkli kullanici isteyince islem herkese acilir. Modelin
 kurdugu islemde ucret ya da deftere yazan adim olmaz: ucretli yollar yalniz tohumdaki islemlerdedir.
 """
 from __future__ import annotations

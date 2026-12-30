@@ -1,4 +1,4 @@
-"""Hassas isler icin yerel (modelsiz) kartlar (Anayasa 8.2, 16.1 katman 0).
+"""Hassas isler icin yerel (modelsiz) kartlar (KVKK md.6 ve 9; katman 0).
 
 Riza verilmis ozel nitelikli islerde metin dis modele gitmez. Konu burada kuralla taninir ve
 o konuya uygun somut secenekli kart cekirdekte kurulur. Kart yine CardEnvelope dogrulamasindan gecer.

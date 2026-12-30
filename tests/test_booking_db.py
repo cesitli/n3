@@ -91,7 +91,7 @@ async def test_salon_offers_bookable_appointments(client):  # noqa: F811
         page = await bot.get(slug)
         assert page.status_code == 200
         assert "Randevu" in page.text and "Deneme Kuaför" in page.text
-        # arama motoru (Anayasa 13.13): onayli sayfa dizine acik, sunucuda duz HTML ve JSON-LD; yalniz sayfadaki telefon
+        # arama motoru: onayli sayfa dizine acik, sunucuda duz HTML ve JSON-LD; yalniz sayfadaki telefon
         assert '<meta name="robots" content="index, follow">' in page.text
         assert '<article id="ssr"' in page.text and "<h1>Deneme Kuaför</h1>" in page.text
         assert '"@type": "HairSalon"' in page.text and '"addressLocality": "İlkadım"' in page.text

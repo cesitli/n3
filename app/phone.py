@@ -1,11 +1,11 @@
-"""Telefon dogrulamasi: SMS ile tek kullanimlik kod (Anayasa 15.3-15.6, Sozlesmeler `verify_phone`).
+"""Telefon dogrulamasi: SMS ile tek kullanimlik kod (Sozlesmeler `verify_phone`).
 
 Akis:
   1. start : numara +90 cep numarasina normalize edilir, 6 haneli kod uretilir, yalniz HMAC'i saklanir,
              SMS saglayicisi metni iletir. Hiz siniri: IP, numara, hesap (gunluk) ve yeniden gonderme araligi.
   2. verify: en son kod, sureli ve en cok N deneme. Dogruysa core.link_phone numarayi hesaba baglar.
              Numara baska bir hesaba aitse hicbir sey degismez; kullaniciya o hesaba gecmek isteyip
-             istemedigi sorulur (Anayasa 15.5: birlestirme yalniz onayla).
+             istemedigi sorulur (birlestirme yalniz onayla).
   3. switch: kullanici onaylarsa o hesaba yeni oturum acilir. merge=True ise bu tarayicidaki misafir isleri
              (talepler, gecmis, hafiza, teklif baglantilari, randevular) o hesaba tasinir (008_merge_guest.sql).
 """

@@ -1,4 +1,4 @@
-"""Sohbet silme, anonim ogrenme ornegi ve saklama sureleri (Anayasa 8.4, 8.6, 10.1, 16.3; 034, 085).
+"""Sohbet silme, anonim ogrenme ornegi ve saklama sureleri (KVKK md.7 ve 11; 034, 085).
 
 Islem sohbetten bagimsizdir (085): sohbeti silmek isi kapatmaz, ilanini, tekliflerini, randevusunu silmez.
 - erase_talk: "Bu sohbeti sil". Yalniz konusma gider, is acik ya da kapali nasil duruyorsa oyle kalir.

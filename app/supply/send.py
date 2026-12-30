@@ -1,4 +1,4 @@
-"""Katalog siparisini tedarikciye iletme (Anayasa 13.19 m; 121).
+"""Katalog siparisini tedarikciye iletme (121).
 
 Siparis odenince cekirdek tedarikciden fiyati ve stogu, kargo hizmetinden ucreti sorar; satici tutari gorup onaylayinca
 kargo barkodunu alir, siparisi gecer ve kargoya verilince aliciya haber verir. Model bu yolda yoktur. Her adim once

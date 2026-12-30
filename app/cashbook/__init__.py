@@ -1,7 +1,7 @@
 """Gelir-gider defteri (veritabani: 022_cashbook.sql; kural testi: db/tests/022_cashbook_test.sql).
 
-Isletmenin kendi tuttugu kayittir; para hareketi degildir. Platform para tutmaz, aktarmaz, tahsil etmez
-(Anayasa 7); hizmet kredisi defteriyle (core.credit_ledger) karismaz. Kayit yalniz eklenir; yanlis kayit ters
+Isletmenin kendi tuttugu kayittir; para hareketi degildir. Platform para tutmaz, aktarmaz, tahsil etmez;
+hizmet kredisi defteriyle (core.credit_ledger) karismaz. Kayit yalniz eklenir; yanlis kayit ters
 kayitla duzeltilir. Tutar kurus olarak tutulur.
 
 Tutari model tahmin etmez: elle kayitta isletme yazar; "Deftere yaz" ile platformdaki bir isi kaydeder ve

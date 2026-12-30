@@ -4,13 +4,13 @@ Vekil kurumun kendi aktorudur: turu 'ai' olan bir `agent` dugumu (owner_id = kur
 belgesi (mandate) sinirlar; isler sozluktedir (db/seed/agent_skills.json), kodda degil. Vekilin yaptigi her is
 olaylara kendi kimligiyle duser (actor_kind 'agent'); uyenin dokunusu kisinin kimligiyle (app.actor_id).
 
-Vekil L0-L2 icinde kalir (Anayasa 3):
+Vekil L0-L2 icinde kalir:
 - Gelenleri toplar: "mesaj birak" kayitlari, onay bekleyen randevu/kiralama ve siparisler (L0).
 - Onay ya da ret onerir: kural acik ve cekirdektedir (saat dolu mu, adet ayrilmis mi); model karar vermez (L1).
 - Cevap taslagi yazar: yalniz kurumun sayfasindaki bilgiden (hizmetler, isletmenin yazdigi fiyat, saatler, yer).
   Model izinliyse daha dogal yazar; ciktidaki her sayi kaynakta gecmeli, baglanti olmamali, yoksa kalip kullanilir
-  (Anayasa 17.1: fiyat uydurmaz) (L2: geri alinabilir, hicbir sey gondermez).
-- Para, hukuk ya da saglik gecen kayitta icerik yazmaz: "mesajinizi aldik" der ve isi uyeye birakir (Anayasa 6.2).
+  (fiyat uydurmaz) (L2: geri alinabilir, hicbir sey gondermez).
+- Para, hukuk ya da saglik gecen kayitta icerik yazmaz: "mesajinizi aldik" der ve isi uyeye birakir.
 - Karsi tarafa giden her mesaj ve her onay/ret uyenin dokunusudur (L3). Platform mesaj gondermez; uye kendi
   WhatsApp'indan iletir (14.2). Gonderilen metin ve kimin gonderdigi kayda gecer (4.4).
 Musterinin notu veridir, talimat degildir (4.3): modele "veri" olarak gider, icindeki istek uygulanmaz.

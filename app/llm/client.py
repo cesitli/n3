@@ -1,4 +1,4 @@
-"""Tek giris noktasi: butce kontrolu + cagri + llm_calls kaydi (Anayasa 9, 16)."""
+"""Tek giris noktasi: butce kontrolu + cagri + llm_calls kaydi."""
 from __future__ import annotations
 
 import json
@@ -33,7 +33,7 @@ offline: ContextVar[bool] = ContextVar("n3_llm_offline", default=False)
 # ilan metni onerisi).
 # Kullanicinin "gunluk model kullanimi"ndan sayilmaz; kendi ayri tavanlari vardir ve tavan dolunca
 # kural tabanli yola dusulur (kullaniciya hata gosterilmez).
-BACKGROUND_PURPOSES: tuple[str, ...] = ("screen", "seo_text", "check", "scene", "listing_text", "type_places",
+BACKGROUND_PURPOSES: tuple[str, ...] = ("gap_fix", "screen", "seo_text", "check", "scene", "listing_text", "type_places",
                                        "counterpart", "catalog_types", "supply_text", "match", "equation")
 
 
@@ -105,7 +105,7 @@ async def check_budget(conn: AsyncConnection, owner_id: UUID, purpose: str | Non
         return
     limit = await daily_limit(conn, owner_id)
     if limit and await user_calls_today(conn, owner_id) >= limit:
-        # Sessizce degil, acikca bildirilir (Anayasa 9.4); sohbet kural tabanli yola duser (routes.chat)
+        # Sessizce degil, acikca bildirilir; sohbet kural tabanli yola duser (routes.chat)
         raise BudgetExceeded(BUDGET_NOTICE)
 
 

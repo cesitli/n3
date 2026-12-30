@@ -3,7 +3,7 @@ sohbetin icine konur; menude aramaya gerek kalmaz.
 
 Hedefler kodda degil, sozlukte durur (db/seed/destinations.json); sitenin herkese acik sayfalari (Hakkımızda, İletişim,
 Fiyatlar ...) sayfa listesinden (legal.PAGES) kendiliginden hedef olur ve icerigiyle cevaplanir (answers.py). Kisa ve acik istek kural katmaninda eslesir,
-model cagrilmaz (Anayasa 9.2: once ucuz yol); belirsizse model listeden "git" secer, cekirdek ekrani kurar.
+model cagrilmaz (once ucuz yol); belirsizse model listeden "git" secer, cekirdek ekrani kurar.
 Kisi islerini de sohbetten bulur ("yayındaki işlerim", "boya işimi bul"): ayri bir arama kutusu yoktur (find_jobs).
 """
 

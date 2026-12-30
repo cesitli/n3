@@ -1,7 +1,7 @@
 """Sohbet turu: kisa dogal yanit + kucuk soru karti (dogrulama + bir yeniden deneme + yedek kart).
 
-Her tur TEK model cagrisidir (Anayasa 9.2). Model niyet turunu, yaniti ve sonraki kucuk karti
-ONERIR; niyetin asamasi, tur siniri, ozet/onay ve kisi secimi cekirdekte kalir (Anayasa 1.1).
+Her tur TEK model cagrisidir. Model niyet turunu, yaniti ve sonraki kucuk karti
+ONERIR; niyetin asamasi, tur siniri, ozet/onay ve kisi secimi cekirdekte kalir.
 """
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from psycopg import AsyncConnection, errors
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
-from app import actions, modules, signals
+from app import actions, gaps, law, modules, signals
 from app.agent import answers, listing_card, options, prompts, replylearn, settle, stored, templates, wordlearn
 from app.agent import chitchat
 from app.agent import actionbuild
@@ -104,6 +104,8 @@ UNROUTED_REPLY = ("Bunu yürütebileceğim işlerden birine bağlayamadım. Aşa
                   "Hiçbiri değilse bu işi kapatabilirsin; burada yapamadığım bir şey için kimseye teklif göndermem.")
 PLACE_REPLY = "Son bir şey: iş nerede? İl ve ilçe yeter, açık adres sormam."
 PLAN_REPLY = "Planı birlikte kuralım."
+STEP_ROUNDS = 1     # adimli iste once en cok bir soru karti; kalanini adimlar ve sohbet toplar (137)
+STEPS_REPLY = "Bunu birlikte adım adım çözelim."
 DOC_FORM_REPLY = "Belgenin bilgilerini aşağıdaki formda doldur; hesabı ben yaparım, kesince numaralanır."
 SIMILAR_REPLY = "Devam eden “{title}” işin var, oradan devam edelim mi?"
 LIVE_PAGE_REPLY = "“{title}” sayfan zaten yayında. Oraya mı gidelim, yeni bir işe mi başlayalım?"
@@ -199,6 +201,8 @@ class TurnOut(BaseModel):
     git: Annotated[str, Field(max_length=40)] | None = None
     # kind = new_action: sozlukte olmayan islemin tanimi (ad, akis, sorular, risk); cekirdek denetler (061)
     yeni_islem: dict | None = None
+    # Istenen isin bu sitenin bugun yapamadigi kismi, genel adiyla: gelistirilecekler listesine girer (gaps.py)
+    eksik: str | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -210,6 +214,8 @@ class TurnOut(BaseModel):
                 d = {**d, "reply": answers.tidy(d["reply"])}
             if d.get("suggestions") is not None:
                 d = {**d, "suggestions": answers.chips(d["suggestions"])}
+            if not isinstance(d.get("eksik"), str):      # kayit icindir: bicimi bozuksa tur gecersiz olmasin
+                d = {**d, "eksik": None}
             if isinstance(d.get("oku"), list):
                 d = {**d, "oku": [x for x in d["oku"] if isinstance(x, dict)][:answers.MAX_READS]}
             if d.get("raflar") is not None:     # bozuk bir raf butun turu dusurmez
@@ -288,7 +294,7 @@ async def _converse(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | Non
     user = json.dumps(ctx, ensure_ascii=False)
     err: str | None = None
     stale: Turn | None = None
-    for attempt in range(2):  # Anayasa 4.5: bir kez yeniden dene
+    for attempt in range(2):  # bir kez yeniden dene
         msg = user if attempt == 0 else f"{user}\n\nOnceki cikti gecersizdi, duzelt: {err}"
         data, err = await call_json(
             conn, owner_id=owner_id, intent_id=intent_id, purpose="converse",
@@ -309,6 +315,8 @@ async def _converse(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | Non
                 if out.card is not None and (not out.ready or need_card):
                     draft = parse_model_draft(out.card)
                     out.ready = out.ready and not need_card
+                elif actions.is_steps(out.kind):
+                    out.ready = True         # soracagi yoksa adimlara gecilir: gereksiz soru zorlanmaz
                 elif (not out.ready or need_card) and not ((out.raflar or out.hizmet) and ctx.get("satistaki_turler") and _buys(out.kind)):
                     raise CardInvalid("card zorunlu: en az bir soru sor (ready=false)")
             turn = Turn(out=out, draft=draft)
@@ -321,7 +329,7 @@ async def _converse(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | Non
                 stale = turn
                 raise CardInvalid("kartin butun sorulari zaten cevaplandi ya da gosterildi (cevaplar): yeni bir soru "
                                   "sor; gereken bilgi tamamsa ready=true, card=null")
-            return turn
+            return await _missing(conn, owner_id, intent_id, turn)
         except (ValidationError, CardInvalid) as e:
             err = str(e)[:1000] if isinstance(e, CardInvalid) else str(e.errors()[:5])[:1000]
             await conn.execute(
@@ -330,9 +338,17 @@ async def _converse(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | Non
                 (owner_id, intent_id, Jsonb({"error": err, "attempt": attempt})),
             )
     if stale is not None:
-        return stale
+        return await _missing(conn, owner_id, intent_id, stale)
     log.warning("model turu kullanilamadi, yedek yola dusuldu (saglayici=%s): %s", get_provider().name, err)
+    await gaps.note(conn, owner_id, intent_id, "no_model")
     return None
+
+
+async def _missing(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | None, turn: Turn) -> Turn:
+    """Modelin "bunu bugun yapamiyoruz" dedigi is gelistirilecekler listesine yazilir."""
+    if turn.out.eksik:
+        await gaps.note(conn, owner_id, intent_id, "cannot", turn.out.eksik)
+    return turn
 
 
 def _on_shelf(ctx: dict, out: TurnOut) -> list[str]:
@@ -635,7 +651,14 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
                 """INSERT INTO core.events (owner_id, intent_id, actor_kind, channel, direction, kind, payload)
                    VALUES (%s,%s,'system','app','internal','action_need_refused',%s)""",
                 (owner_id, intent_id, Jsonb({"reason": got.reason, "status": got.status})))
-            if got.waiting:   # oneri kaydedildi, yonetici onayi bekleniyor: yol secimi cekirdek kartiyla
+            if (solve := actions.steps_kind()) and may_send(c):      # kaliba uymayan is geri cevrilmez, adim adim yurur (137)
+                turn.out.kind = solve
+                if got.waiting:          # sorular bekleyen isleme aitti; eksik oneride modelin sorusu kalir
+                    turn.draft, turn.out.reply = None, ""
+            else:
+                await gaps.note(conn, owner_id, intent_id, "refused", str((turn.out.yeni_islem or {}).get("label") or goal),
+                                sensitive=bool(c.get("sensitive_flag")))
+            if got.waiting and turn.out.kind == "unclear":   # oneri kaydedildi, yonetici onayi bekleniyor: yol secimi cekirdek kartiyla
                 turn.draft, turn.out.reply = None, got.reply or NEW_ACTION_WAIT_REPLY
             # Degilse modelin karti (cogu zaman "ne yapmak istiyorsun?") kalir: is netlesince model yeniden onerir
         else:
@@ -698,6 +721,16 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
             (owner_id, intent_id, Jsonb({"text": DOC_FORM_REPLY})))
         return ChatResult(intent_id=intent_id, card=None, reply=DOC_FORM_REPLY)
 
+    if actions.is_steps(kind) and (turn is None or turn.draft is None or turn.out.ready or rounds >= STEP_ROUNDS):
+        from app.agent import steps as stepwise
+
+        if await stepwise.available(conn):
+            if turn is not None and (m := {k: getattr(turn.out, k) for k in ("object", "action", "need") if getattr(turn.out, k)}):
+                c["matrix"] = {**c.get("matrix", {}), **m}
+            await stepwise.begin(conn, intent_id, kind, goal, c)
+            said_ = (turn.out.reply if turn is not None and turn.draft is None else "") or STEPS_REPLY      # kartin cumlesi soru vaat eder
+            await _log_reply(conn, owner_id, intent_id, said_)
+            return ChatResult(intent_id=intent_id, card=None, reply=said_)
     if not c.get("type") and not c.get("sensitive_flag") and (
             t := listing_card.item_type(kind, (c.get("matrix") or {}).get("object"), c.get("first_message"), goal)):
         await use_type(conn, t.key)   # model nesneyi adlandirmasa da satilan seyin turu katalogdan
@@ -793,7 +826,7 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
             prov = Provenance(source="model", model=get_provider().name, prompt_version=prompts.converse_version())
         else:
             if c.get("sensitive_flag") and rounds == 0:
-                # Riza verilmis hassas is, aktarim dayanagi yok: konu yerelde taninir (Anayasa 8.2)
+                # Riza verilmis hassas is, aktarim dayanagi yok: konu yerelde taninir (KVKK md.6 ve 9)
                 draft, prov = local_draft(c.get("first_message") or goal), Provenance(source="core")
                 reply = reply or LOCAL_REPLY
             elif details is not None:
@@ -810,6 +843,9 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
             else:
                 draft, prov = (stored.route_draft(c.get("first_message") or goal, _subject(c)),
                                Provenance(source="fallback"))
+                if turn is not None:     # model yanit verdi ama ne istendigi cikmadi (yanit hic yoksa _converse yazar)
+                    await gaps.note(conn, owner_id, intent_id, "not_understood", c.get("first_message") or goal,
+                                    sensitive=bool(c.get("sensitive_flag")))
             reply = reply or FALLBACK_REPLY
             log.warning("yedek kart gosterildi (niyet=%s)", intent_id)
         card = build_envelope(draft, intent_id=intent_id, audience="requester", role_scope="personal",
@@ -947,7 +983,7 @@ _role: ContextVar[UUID | None] = ContextVar("n3_chat_role", default=None)      #
 
 
 def _role_mark(intent_id: UUID | None) -> dict:
-    """Issiz sohbette rol olaya yazilir: baska rolun sohbeti baglam olmaz (Anayasa 2.3). Isin rolu isin kendisindedir."""
+    """Issiz sohbette rol olaya yazilir: baska rolun sohbeti baglam olmaz. Isin rolu isin kendisindedir."""
     return {"role": str(r)} if intent_id is None and (r := _role.get()) else {}
 
 
@@ -1022,7 +1058,7 @@ def _when(at: datetime) -> str:
 async def _past(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None, shown: int) -> dict:
     """Kisinin daha onceki sohbetleri ve son sonuclanan isleri: yeni acilan ekranda da vekil onu taniyarak konusur.
     shown: ekrandaki sohbetten sayilan mesajlar (onceki_sohbet'te). Yalniz ayni rol; rolu yazilmamis eski mesaj ancak
-    kisinin tek rolu varsa. Ozel nitelikli konu gecen soru cevabiyla birlikte disarida kalir (Anayasa 8.2); silinen
+    kisinin tek rolu varsa. Ozel nitelikli konu gecen soru cevabiyla birlikte disarida kalir (KVKK md.6 ve 9); silinen
     sohbetin olayi zaten yoktur."""
     cur = await conn.execute(
         """SELECT kind, payload ->> 'text' AS t, created_at FROM core.events e
@@ -1051,7 +1087,7 @@ async def _past(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
 def _unlinked(prior: list[dict], text: str) -> list[dict]:
     """Genel bir saglik / dernek sorusu yalniz devam sorusuna baglam olur. Kisi kendinden ya da birinden soz ediyorsa
     ("bende de var") ya da baska bir is istiyorsa o soru baglamdan cikar: ikisi birlikte kisinin saglik bilgisi
-    olurdu ve modele rizasiz giderdi (Anayasa 8.2)."""
+    olurdu ve modele rizasiz giderdi (KVKK md.6 ve 9)."""
     if follows_up(text):
         return prior
     # Kisisel cumlede yanitlara da bakilir: soru pencerenin disinda kalmis, yalniz devami gorunuyor olabilir
@@ -1146,8 +1182,14 @@ async def _shown(conn: AsyncConnection, owner_id: UUID, text: str, reply: str | 
     return ChatResult(intent_id=intent_id, card=None, reply=reply, screen=scr)
 
 
+def _read_law(turn: Turn) -> None:
+    """Model okumadan bir kanun maddesi andiysa (numara yanlis olabilir) madde okunur, cevap okunandan yazilir."""
+    if turn.out.kind in CHAT_ONLY and not turn.out.oku and (refs := law.cited(turn.out.reply)):
+        turn.out.oku = [{"kaynak": "kanun", "ara": turn.out.reply[:200], "madde": ", ".join(f"{a} {n}" for a, n in refs)[:200]}]
+
+
 def _own_words(turn: Turn, text: str, prior: list[dict]) -> answers.Answer:
-    """Modelin kaynak istemeden verdigi cevap; kendi fiyat tahmini varsa o cumle duser (Anayasa 17.1)."""
+    """Modelin kaynak istemeden verdigi cevap; kendi fiyat tahmini varsa o cumle duser."""
     said = " ".join([text, *(m["metin"] for m in prior if m["kim"] == "kullanici")])
     return answers.Answer(answers.sourced(turn.out.reply, "", said), turn.out.suggestions)
 
@@ -1292,7 +1334,7 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
         # Kriz belirtisi (kendine zarar): modele gitmez, metni kaydedilmez, is acilmaz; acil yardima yonlendirilir
         return ChatResult(intent_id=intent_id if intent_id else None, card=None, reply=chitchat.CRISIS_REPLY)
     text = redact(message.strip())[:1000]
-    # Ozel nitelikli veri: rizasiz kaydedilmez; modele yalniz riza + aktarim dayanagiyla gider (Anayasa 8.2)
+    # Ozel nitelikli veri: rizasiz kaydedilmez; modele yalniz riza + aktarim dayanagiyla gider (KVKK md.6 ve 9)
     # Saglik isletmesinin sahibi kendi isini sunuyorsa bu onun saglik bilgisi degildir (split.own_practice)
     own = own_practice(text)
     sensitive = not own and sensitive_category(text) is not None  # saglik, siyasi gorev, dernek
@@ -1359,6 +1401,8 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
             from app.agent.jobs import job_title
             from app.screens.compose import chat_screen
 
+            if page is None:
+                _read_law(turn)
             wants = [{"kaynak": "sayfa", "sayfa": page}] if page is not None else turn.out.oku
             a = await answers.respond(conn, owner_id, intent.get("role_edge_id"), text, wants, prior=talked,
                                       remembered=ctx["hatirlananlar"], intent_id=intent["id"],
@@ -1397,12 +1441,21 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
 
     # Cumleyle arama ("sadece mavi renkli bmw 500000 e kadar"): uyan yayindaki kayitlar sohbette siralanir, is acilmaz.
     # Virgullu cumle de tek aramadir, bu yuzden cok isli mesaj ayrimindan once bakilir; hassas mesajda aranmaz.
-    # Olcutler cekirdekte cikar, model cagrilmaz (Anayasa 9.2). Uyan yoksa cumle asagida bugunku gibi is olur.
+    # Olcutler cekirdekte cikar, model cagrilmaz. Uyan yoksa cumle asagida bugunku gibi is olur.
     from app.agent import (
         booking,  # dongusel ice aktarmayi onler (booking -> flow -> intents)
     )
     empty, held = False, None
     at, open_talk = await _talk_at(conn, owner_id, intent_id)
+    if at is not None and not (force_new or start or chosen):
+        from app.agent import steps as stepwise
+
+        if await stepwise.is_open(conn, owner_id, at) and (not sensitive or not open_talk):
+            # Adimli isin sohbeti: soz adimlari degistirir (yaptim, olmadi, sunu da ekle). Isle ilgisizse asagida genel sohbet yanitlar
+            if (said_ := await stepwise.say(conn, owner_id, at, text)) is not None:
+                await _log_message(conn, owner_id, at, text)
+                await _log_reply(conn, owner_id, at, said_)
+                return ChatResult(intent_id=at, card=None, reply=said_)
     page_key = None if force_new or start or sensitive else navigate.page_of(text)
     if page_key is not None:
         # Site sayfasinin adini yazdi ("hakkımızda"): sayfa okunur, icerigiyle cevaplanir; dugmesi altinda durur
@@ -1493,7 +1546,7 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
     here = str(intent_id) if intent_id else None   # onaylanmis bir isin sayfasindan yaziyor
     open_jobs = await control.jobs_for(conn, owner_id, "" if sensitive else text, here)
     mctx.update(control.for_model(model_rows(open_jobs), here))
-    # Katman 0 (Anayasa 16.1): modelsiz Turkce kelime ipuclari; karar degil, modele ipucu ve olcum kaydi
+    # Katman 0: modelsiz Turkce kelime ipuclari; karar degil, modele ipucu ve olcum kaydi
     found = signals.detect(text)
     if found:
         mctx["on_sinyaller"] = signals.for_model(found)
@@ -1514,11 +1567,13 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
                            seen={"first_message": text, "said": spoken})
     if at is None and prior and turn is not None and not turn.out.vazgec:
         await replylearn.worked(conn, owner_id, text)      # kisi surdurdu: onceki yanit ise yaramis
+    if replylearn.objects(text) and (before := [m["metin"] for m in prior if m["kim"] == "kullanici"]):
+        await gaps.note(conn, owner_id, at, "wrong", before[-1])      # "yanlış anladın": yanlis giden, bir onceki istektir
     if not (force_new or start or sensitive) and (r := await _manage_job(conn, owner_id, turn, open_jobs, text, at, here)) is not None:
         return r
     asked = [text] if general else [m["metin"] for m in prior if m["kim"] == "kullanici" and sensitive_category(m["metin"])]
     if asked and (turn is None or turn.out.kind not in CHAT_ONLY):
-        # Hassas konudan is, riza olmadan dogmaz (Anayasa 8.1): genel soru cevaplanir, istek rizaya gider
+        # Hassas konudan is, riza olmadan dogmaz (KVKK md.6): genel soru cevaplanir, istek rizaya gider
         return ChatResult(intent_id=None, card=None, reply=CONSENT_REPLY, multi=single_pending(asked[-1]))
     if turn is not None and turn.out.kind not in (OFFER_BOOKING, ANSWER) and not turn.out.vazgec and (
             page or turn.out.kind == NEW_ACTION and booking.asks_page(str((turn.out.yeni_islem or {}).get("label") or ""))):
@@ -1561,6 +1616,8 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
         # verilmis bir yanit kullanilmaz, kisinin gecmisini bilmez (proje sahibi, 2026-12-28)
         return await _chitchat(conn, owner_id, text, None, None, talk=talk, at=at)
 
+    if turn is not None:
+        _read_law(turn)
     if turn is not None and turn.out.kind in CHAT_ONLY and turn.out.oku:
         # Soru: istenen kaynaklar okunur, cevap okunandan yazilir. Is acilmaz; cevap sonuctur (Sozlesmeler 1.11)
         dest = navigate.by_key(turn.out.git)

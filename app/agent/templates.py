@@ -7,7 +7,7 @@ onaylayinca herkese acilir. Ise yarayan soru one gecer, hep bos birakilan duser 
 Yonetici (080, app/admin/templates.py) soruyu onaylar, duzenler, ekler ya da kapatir: yazdigi soru aynen sorulur ve one
 gecer; kapattigi soru sablondan da modelin ve katalogun kartindan da cikar.
 
-Uydurma denetimi (Anayasa 1.1): soru bicimi izin listesinden (KINDS), kisisel bilgi ve ozel nitelikli konu hic sorulmaz
+Uydurma denetimi: soru bicimi izin listesinden (KINDS), kisisel bilgi ve ozel nitelikli konu hic sorulmaz
 ve yazilmaz, tutar ve hukuk sorusu yalniz yonetici onayiyla sablona girer (db/seed/question_guard.json). Islemin kendi
 sorulari ve katalog alanlari zaten tanimlidir; onlarin yalniz kullanimi sayilir.
 """

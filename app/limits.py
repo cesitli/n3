@@ -1,4 +1,4 @@
-"""Meslek kisitlari (107, Anayasa 7.19): kanunun ucret duyurusunu, reklami ve musteri yonlendirmeyi kisitladigi mesleklerde
+"""Meslek kisitlari (107, meslek kanunlari): kanunun ucret duyurusunu, reklami ve musteri yonlendirmeyi kisitladigi mesleklerde
 kapali yuzeyler.
 
 Hangi turde neyin kapali oldugu katalogdadir (type.closed, ustten miras; app/catalog.py closed_in): kodda meslek adi yoktur,

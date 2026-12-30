@@ -1,7 +1,7 @@
 """Niyet turune gore yol (cekirdek kurar, model degil).
 
 Model niyet turunu ONERIR; ozet/onay metni, karsi tarafa gidecek mesaj ve saglayici kartinin
-sorulari cekirdekten gelir (Anayasa 1.1 ve 5.3: onay ekrani eylemin gercek parametrelerini cekirdekten alir).
+sorulari cekirdekten gelir (onay ekrani eylemin gercek parametrelerini cekirdekten alir).
 
 Hangi yollar oldugu (ve il + ilce isteyip istemedikleri, tur baglanip baglanmadigi) islem sozlugundedir
 (kind='action', 031, app/actions.py); metinleri katalogdadir (kind='journey', app/catalog.py). Ikisi de veri:

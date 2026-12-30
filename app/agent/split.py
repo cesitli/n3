@@ -1,6 +1,6 @@
 """Tek mesajda birden cok is: once yerelde bol, hassas kisimlari ayikla, sonra rollere dagit.
 
-Sira (Anayasa 16.1 katman merdiveni, 8.2 ozel nitelikli veri):
+Sira (katman merdiveni; KVKK md.6 ve 9):
 0. Noktalama tek basina is sayisi degildir: "2 oda boyatacağım. Usta arıyorum, ne kadar tutar?" tek istir. Hassas
    sozcuk yoksa mesaj once modele butun gider (intents.chat_turn); burasi yalniz birden cok is varsa calisir.
 1. Kural ile bolme (model yok): cumle ve baglaclar ("ayrica", "bir de", "bunlarin yaninda"...). Hassas mesajda ayrinti
@@ -9,7 +9,7 @@ Sira (Anayasa 16.1 katman merdiveni, 8.2 ozel nitelikli veri):
    ve KAYDEDILMEZ; kullaniciya acik riza karti olarak geri doner.
 3. Kalan parcalar tek model cagrisiyla (veya model yoksa kuralla) is turu, kisa baslik, rol ve zamana ayrilir.
 4. Rol sabit degildir: model her isin rolunu adlandirir (or. "Ebeveyn", "Ev sahibi", "Restoran sahibi"),
-   cekirdek kullanicinin rolleriyle eslestirir, yoksa 'proposed' acar (roles.py; Anayasa 1.2, 6.1, 2.3).
+   cekirdek kullanicinin rolleriyle eslestirir, yoksa 'proposed' acar (roles.py).
    Model ayrica nesne, eylem ve ihtiyaci onerir (Varlik x Rol x Nesne x Eylem matrisi; yeni tablo yok).
 """
 from __future__ import annotations
@@ -317,7 +317,7 @@ async def _classify(conn: AsyncConnection, owner_id: UUID, segs: list[tuple[int,
         data, _err = await call_json(conn, owner_id=owner_id, intent_id=None, purpose="split",
                                      prompt_version=SPLIT_VERSION, system=split_system(), user=payload)
     except BudgetExceeded:
-        data = None  # butce bitti: kural yolu (Anayasa 9.4: kullaniciya yine de sonuc doner)
+        data = None  # butce bitti: kural yolu (kullaniciya yine de sonuc doner)
     valid = {i for i, _ in segs}
     if data:
         try:
