@@ -4392,6 +4392,107 @@
       return box;
     };
 
+    /* Müşteri ödemeleri (134): ödeme isteği (müşteri kartla kendisi öder) ve elle ödeme kaydı (iki finans yöneticisi) */
+    const today = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+    const copyBtn = (text, label) => { const b = btn(label, "chip", async () => {
+      try { await navigator.clipboard.writeText(text); b.textContent = "Kopyalandı"; } catch (_) { b.textContent = "Kopyalanamadı, metni seç"; }
+    }); return b; };
+    const shareRow = (x) => el("div", { class: "chips" }, [copyBtn(x.link, "Bağlantıyı kopyala"), copyBtn(x.text, "Mesajı kopyala"),
+      el("a", { class: "chip", href: x.wa || "https://wa.me/?text=" + encodeURIComponent(x.text), target: "_blank", rel: "noopener", text: "WhatsApp'tan gönder" })]);
+    const requestForm = () => {
+      const phone = input("Müşterinin cep numarası", { inputmode: "tel", maxlength: 20, placeholder: "05xx xxx xx xx" });
+      const amount = input("Tutar", { inputmode: "decimal", maxlength: 12, placeholder: "ör. 1.500" });
+      const note = input("Ne için", { maxlength: 200, placeholder: "ör. Yıllık sponsorlu yer" });
+      const days = chips([3, 7, 14, 30].map((n) => ({ id: String(n), label: n + " gün" })), false, "7", null, null, true);
+      const box = el("div", { class: "card group" }, [
+        field("Müşterinin cep numarası", phone, "Numara saklanmaz. Bu numarayla giriş yapan hesap isteği Kredim'de görür."),
+        field("Tutar (TL, KDV dahil)", amount), field("Ne için (müşteri görür)", note),
+        el("span", { class: "small", text: "Geçerlilik" }), days.node]);
+      const go = btn("İsteği oluştur", "btn primary", async () => {
+        const n = kurusOf(amount.value);
+        if (phone.value.replace(/\D/g, "").length < 10) { fail(box, "Müşterinin cep numarasını yaz."); return phone.focus(); }
+        if (!(n > 0)) { fail(box, "Tutarı yaz (ör. 1.500 ya da 1500,50)."); return amount.focus(); }
+        if (note.value.trim().length < 3) { fail(box, "Ne için olduğunu yaz; müşteri bunu görür."); return note.focus(); }
+        go.disabled = true;
+        box.querySelector(".aout").replaceChildren();
+        let r;
+        try { r = await api("POST", "/v1/admin/pay-requests", { phone: phone.value.trim(), amount_kurus: n, note: note.value.trim(), days: Number(days.get()) }); }
+        catch (e) { go.disabled = false; return fail(box, e.message); }
+        box.replaceChildren(...[say(`İstek oluşturuldu: ${tlk(n)}. Bağlantıyı müşteriye gönder.`, "sys"),
+          el("p", { class: "small", text: r.account ? "Bu numarayla bir hesap var; müşteri giriş yapınca Kredim'de görür." : "Bu numarayla henüz hesap yok. Müşteri bağlantıyı açıp bu numarayla giriş yapınca görür." }),
+          r.warning ? el("p", { class: "small", text: "Dikkat: " + r.warning }) : null,
+          el("p", { class: "muted small", text: r.text }), shareRow(r),
+          el("div", { class: "actions" }, [btn("Tamam", "btn", () => openAdminSettings())])].filter(Boolean));
+      });
+      box.append(el("div", { class: "actions" }, [go]), el("div", { class: "aout" }));
+      return box;
+    };
+    const manualForm = () => {
+      const phone = input("Müşterinin cep numarası", { inputmode: "tel", maxlength: 20, placeholder: "05xx xxx xx xx" });
+      const amount = input("Tutar", { inputmode: "decimal", maxlength: 12, placeholder: "ör. 1.500" });
+      const how = chips([{ id: "nakit", label: "Nakit" }, { id: "havale", label: "Banka havalesi / EFT" }], false, "havale", null, null, true);
+      const on = input("Tarih", { type: "date", max: today(), value: today() });
+      const ref = input("Referans", { maxlength: 100, placeholder: "Makbuz ya da banka işlem numarası" });
+      const payer = input("Gönderen", { maxlength: 140, placeholder: "Parayı veren ya da gönderen" });
+      const note = input("Açıklama", { maxlength: 200, placeholder: "ör. Ofiste elden ödendi" });
+      const bill = billForm({});
+      const box = el("div", { class: "card group" }, [
+        el("p", { class: "muted small", text: "Parayı kasada ya da banka hesabında gördükten sonra yaz. Başka bir finans yöneticisi onaylayınca kredi yüklenir ve fatura kesilir. Kendi hesabına yazamazsın." }),
+        field("Müşterinin cep numarası", phone, "Telefonunu doğrulamış hesap olmalı."), field("Tutar (TL, KDV dahil)", amount),
+        el("span", { class: "small", text: "Nasıl geldi" }), how.node, field("Geldiği gün", on), field("Referans (isteğe bağlı)", ref),
+        field("Gönderen", payer), field("Açıklama (yöneticiler görür)", note), el("span", { class: "small", text: "Fatura" }), bill.node,
+        v.finance_admins < 2 ? el("p", { class: "small", text: "Şu an tek finans yöneticisi var; onay için ikinci bir finans yöneticisi gerekir." }) : null].filter(Boolean));
+      box.append(el("div", { class: "actions" }, [btn("Onaya gönder", "btn primary", () => {
+        const n = kurusOf(amount.value), b = bill.get();
+        if (phone.value.replace(/\D/g, "").length < 10) { fail(box, "Müşterinin cep numarasını yaz."); return phone.focus(); }
+        if (!(n > 0)) { fail(box, "Tutarı yaz (ör. 1.500 ya da 1500,50)."); return amount.focus(); }
+        if (payer.value.trim().length < 2) { fail(box, "Parayı vereni ya da göndereni yaz."); return payer.focus(); }
+        if (note.value.trim().length < 3) { fail(box, "Kısa bir açıklama yaz."); return note.focus(); }
+        if (!b.name || !b.email || !b.address || !b.city) return fail(box, "Fatura için ad ya da unvan, e-posta, adres ve il gerekir.");
+        send(box, "/v1/admin/manual-payments", { phone: phone.value.trim(), amount_kurus: n, method: how.get(), received_on: on.value,
+          reference: ref.value.trim() || null, payer: payer.value.trim(), note: note.value.trim(), billing: b },
+          `Elle ödeme kaydı (${tlk(n)}) onaya gönderildi. Başka bir finans yöneticisi onaylayınca kredi yüklenir.`);
+      })]), el("div", { class: "aout" }));
+      return box;
+    };
+    const linkCard = (x) => {
+      const box = el("div", { class: "card group" }, [el("span", { class: "rhead" }, [el("b", { text: `${x.note} · ${x.amount}` }),
+        el("span", { class: "tag" + (x.status === "paid" ? " shared" : ""), text: x.status_label })]),
+        el("span", { class: "muted small", text: [`${x.by} · ${x.on}`, x.open ? `son gün ${x.until}` : null, x.paid_on ? `ödendi ${x.paid_on}` : null,
+          x.open ? (x.account ? "hesap var" : "henüz hesap yok") : null].filter(Boolean).join(" · ") })]);
+      if (!x.open) return box;
+      const [cb, slot] = fold("İptal et", () => {
+        const inner = el("div", { class: "card group" });
+        const why = input("Gerekçe", { placeholder: "Neden iptal (denetim izine geçer)" });
+        inner.append(why, el("div", { class: "actions" }, [btn("İsteği iptal et", "btn", () => {
+          if (whyOk(inner, why)) send(inner, `/v1/admin/pay-requests/${x.id}/cancel`, { reason: why.value.trim() }, `${x.note} isteği iptal edildi.`);
+        })]), el("div", { class: "aout" }));
+        return inner;
+      });
+      box.append(shareRow(x), el("div", { class: "chips" }, [cb]), slot);
+      return box;
+    };
+    const manualCard = (x) => {
+      const box = el("div", { class: "card group" + (x.status === "proposed" && !x.mine && !x.own ? " hot" : "") }, [
+        el("span", { class: "rhead" }, [el("b", { text: `${x.account} · ${x.amount}` }), el("span", { class: "tag" + (x.status === "approved" ? " shared" : ""), text: x.status_label })]),
+        el("span", { class: "small", text: [x.method, x.received_on, x.reference, "gönderen " + x.payer].filter(Boolean).join(" · ") }),
+        el("span", { class: "small", text: `Fatura: ${x.billing_name} (${x.billing_kind})` }),
+        el("span", { class: "muted small", text: [`${x.mine ? "Sen önerdin" : x.by + " önerdi"} · ${x.on}`, x.note, x.code ? "kod " + x.code : null,
+          x.decided_by ? `${x.decided_by} · ${x.decided_on}${x.decide_reason ? " · " + x.decide_reason : ""}` : null].filter(Boolean).join(" · ") })]);
+      if (x.status !== "proposed") return box;
+      if (x.mine || x.own) { box.append(el("p", { class: "muted small", text: x.own ? "Bu kayıt senin hesabına; başka bir finans yöneticisi karar verir." : "Kendi önerini onaylayamazsın; başka bir finans yöneticisi karar verir." })); return box; }
+      const why = input("Gerekçe", { placeholder: "Not (reddederken zorunlu)" });
+      let armed = false;
+      const yes = btn("Para geldi, onayla", "btn primary", () => {
+        if (!armed) { armed = true; yes.textContent = `Eminim, ${x.amount} kredi yükle`; return; }
+        send(box, `/v1/admin/manual-payments/${x.id}/decide`, { accept: true, reason: why.value.trim() || null }, `${x.account} hesabına ${x.amount} kredi yüklendi; fatura sıraya alındı.`);
+      });
+      box.append(why, el("div", { class: "actions" }, [yes, btn("Reddet", "btn", () => {
+        if (whyOk(box, why)) send(box, `/v1/admin/manual-payments/${x.id}/decide`, { accept: false, reason: why.value.trim() }, "Elle ödeme kaydı reddedildi.");
+      })]), el("div", { class: "aout" }));
+      return box;
+    };
+
     const finance = !!v.prices;
     const pend = finance ? [...v.prices.filter((p) => p.pending).map((p) => ({ title: p.label, path: `/v1/admin/prices/${p.key}/decide`, p: p.pending,
       body: [el("p", { class: "small" }, [p.now ? el("span", { class: "muted", text: `Şimdi ${p.now.text} → ` }) : el("span", { class: "muted", text: "Şimdi kapalı → " }), el("b", { text: p.pending.view.text })]),
@@ -4401,8 +4502,9 @@
         body: [rows(v.payments.pending.rows), v.payments.pending.rules.transfer && v.payments.pending.rules.transfer.qr ? qrImg(v.payments.pending.rules.transfer.qr) : null, ...v.payments.pending.warnings.map((w) => el("span", { class: "small", text: "Dikkat: " + w }))] }] : [])] : [];
     const T = finance && v.payments ? v.payments.transfer : null;      // doğrudan havale (074); kurulmamışsa yok
     const INV = finance ? v.invoices : null;                         // faturalar (133); kurulmamışsa yok
+    const PR = finance ? v.pay_requests : null;                      // müşteri ödemeleri (134); kurulmamışsa yok
     const waiting = pend.filter((x) => !x.p.mine).length + (T ? T.waiting.filter((x) => x.sent_at && !x.mine).length + T.refunds.filter((x) => !x.mine).length : 0)
-      + (INV ? INV.open.filter((x) => !x.queued).length : 0);
+      + (INV ? INV.open.filter((x) => !x.queued).length : 0) + (PR ? PR.waiting : 0);
 
     const parts = [el("div", { class: "phead" }, [el("h1", { text: "Kullanıcılar ve ayarlar" })]), adminTabs("/yonetim/ayarlar", v.roles, waiting)];
     if (note) parts.push(say(note, "sys"));
@@ -4424,6 +4526,17 @@
     if (T && (T.open || T.waiting.length || T.refunds.length)) parts.push(section("Gelen havaleler", [
       el("p", { class: "muted small", text: "Banka hesabında parayı görmeden onaylama. Onaylayınca kredi yüklenir ve fatura işi açılır. Kendi siparişine karar veremezsin." }),
       ...(T.waiting.length ? T.waiting.map(transferCard) : [el("p", { class: "muted small", text: "Bekleyen havale yok." })]), ...T.refunds.map(refundCard)]));
+    if (PR) {
+      const props = PR.manual.filter((x) => x.status === "proposed"), live = PR.links.filter((x) => x.open);
+      const past = [...PR.links.filter((x) => !x.open), ...PR.manual.filter((x) => x.status !== "proposed")];
+      const [rb, rslot] = fold("Ödeme isteği oluştur", requestForm), [mb, mslot] = fold("Elle ödeme kaydı", manualForm);
+      rb.addEventListener("click", () => mslot.replaceChildren());
+      mb.addEventListener("click", () => rslot.replaceChildren());
+      parts.push(section("Müşteri ödemeleri", [
+        el("p", { class: "muted small", text: "Kartla ödeme için müşteriye ödeme isteği gönder; müşteri kendi telefonundan öder, kart bilgisi sana gelmez. Nakit ya da bankaya doğrudan gelen parayı elle kaydet. İkisinde de kredi yüklenir ve fatura kendiliğinden kesilir." }),
+        el("div", { class: "chips" }, [rb, mb]), rslot, mslot, ...props.map(manualCard), ...live.map(linkCard),
+        ...(past.length ? [el("h3", { class: "small", text: "Son 60 gün" }), ...past.slice(0, 20).map((x) => (x.method ? manualCard(x) : linkCard(x)))] : [])]));
+    }
     if (INV) parts.push(section("Faturalar", [
       el("p", { class: "muted small", text: "Fatura her ödemede kendiliğinden kesilir. Kesilmiş e-Arşiv faturası değiştirilemez: iptali BirFatura panelinde yap, burada işaretle, sonra yeniden kes." }),
       INV.note ? say(INV.note, "sys") : null,
@@ -8148,6 +8261,8 @@
       el("p", { class: "muted small", text: "Yayınlarken ya da öne çıkarırken kendiliğinden kullanılır; hakkın varken kredin düşmez." }),
       ...v.rights.map((x) => el("div", { class: "lv" }, [el("b", { text: x.text }),
         el("span", { class: "muted small", text: [x.package, `toplam ${x.total}`, x.until ? "son kullanım " + x.until : "süresiz"].filter(Boolean).join(" · ") })]))]));
+    const askId = new URLSearchParams(location.search).get("istek");
+    if ((v.requests || []).length || (askId && /^[0-9a-fA-F-]{36}$/.test(askId))) parts.push(creditRequests(v, askId));
     if (v.topup_open) parts.push(creditTopup(v));
     else parts.push(section("Kredi yükle", [el("p", { class: "muted small", text: "Kredi yükleme henüz açık değil." })]));
     parts.push(el("p", { class: "muted small" }, [el("a", { href: "/fiyatlar", text: "Paketler ve fiyatlar" }), " · ",
@@ -8220,6 +8335,37 @@
       terms: ` okudum, onaylıyorum: ödediğim tutar kredi olarak yüklenir ve bu ücret için hemen kullanılır; ${f.words.once} bu ücret için cayma hakkı kalmaz.`,
       ctx: { name: f.short, back, backText: "İşime dön", fee: f.words,
         paid: (s) => { $("panel").replaceChildren(head(f.short), el("div", { class: "card" }, feePaid(s))); history.replaceState(null, "", "/kredim"); } } }));
+  }
+
+  /* Ödeme istekleri (134): yönetici bu numaraya tutar ve açıklamayla gönderir (/kredim?istek=<id>). Tutar istekten gelir;
+     fatura bilgisi, koşullar ve ödeme formu kredi yüklemeyle aynıdır. Kart bilgisi bize de yöneticiye de gelmez. */
+  function creditRequests(v, want) {
+    const list = v.requests || [];
+    const kids = [el("p", { class: "muted small", text: "Bu numaraya gönderilen ödeme istekleri. Ödediğin tutar kredi olarak yüklenir; faturan e-postana gelir." })];
+    if (want && !list.some((r) => r.id === want)) {
+      const guest = document.body.classList.contains("guest");
+      kids.push(say(guest ? "Ödeme isteğini görmek için isteğin gönderildiği cep numarasıyla giriş yap."
+        : "Bu ödeme isteği bu hesapta açık değil. Ödenmiş, süresi geçmiş ya da başka bir numaraya gönderilmiş olabilir.", "sys"));
+      if (guest) kids.push(el("div", { class: "actions" }, [el("button", { type: "button", class: "btn primary", text: "Numaramla giriş yap",
+        onclick: async () => { if (await verifyPhone()) { loadRail(); openCredit(); } } })]));
+    }
+    for (const r of list) {
+      const slot = el("div");
+      const terms = " okudum, onaylıyorum: ödediğim tutar kredi olarak yüklenir ve yalnız platform hizmetlerinde kullanılır; " +
+        (v.refund_days ? `kullanılmayan kısmı ${v.refund_days} gün içinde ödediğim karta iade edilebilir; ` : "") +
+        "kullanılan kısım için cayma hakkı yoktur (hizmet onayımla hemen başlar).";
+      const open = () => {
+        if (slot.firstChild) return slot.replaceChildren();
+        slot.replaceChildren(payDetails({ title: "Ödeme isteği", lead: `${r.note}: ${r.amount}, KDV dahil. Ödeme şeklini sonraki adımda seçersin. Kart bilgin bize gelmez.`,
+          path: `/v1/credit/requests/${encodeURIComponent(r.id)}/pay`, amount: () => r.amount_kurus, head: [], billing: v.billing, extra: {},
+          check: () => null, terms, ctx: { name: r.note, back: "/kredim", backText: "Kredime dön" } }));
+      };
+      const pay = el("button", { type: "button", class: "btn primary", text: `${r.amount} öde`, onclick: open });
+      kids.push(el("div", { class: "lv" }, [el("b", { text: `${r.note} · ${r.amount}` }),
+        el("span", { class: "muted small", text: "Son gün " + r.until }), el("div", { class: "actions" }, [pay]), slot]));
+      if (r.id === want) { open(); requestAnimationFrame(() => slot.scrollIntoView({ block: "start" })); }
+    }
+    return section("Ödeme isteklerin", kids);
   }
 
   // Yükleme: paket → fatura bilgisi → koşullar → ödeme adımı

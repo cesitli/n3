@@ -42,6 +42,7 @@ from app import (
 )
 from app import attribution
 from app.admin import invoices as admin_invoices
+from app.admin import payreq as admin_payreq
 from app.admin import psp as admin_psp
 from app.credit import transfer as credit_transfer
 from app.admin import packages as admin_packages
@@ -3097,6 +3098,16 @@ async def credit_topup(body: credit.TopupIn, me: Me, request: Request) -> dict:
         raise _flow_error(e) from e
 
 
+@router.post("/v1/credit/requests/{request_id}/pay")
+async def credit_request_pay(request_id: UUID, body: credit.TopupIn, me: Me, request: Request) -> dict:
+    """Yoneticinin gonderdigi odeme istegini ode (134): tutar istekten gelir, gerisi kredi yuklemeyle ayni."""
+    await ratelimit.check("topup" if body.method else "topup_preview", str(me.owner_id), 6 if body.method else 12)
+    try:
+        return await credit.topup_start(me.owner_id, body, ratelimit.client_ip(request), request=request_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
 @router.get("/v1/credit/payments/{merchant_oid}")
 async def credit_payment(me: Me, merchant_oid: str = Path(pattern=r"^[A-Za-z0-9]{8,64}$")) -> dict:
     try:
@@ -4146,6 +4157,47 @@ async def admin_invoice_pdf(payment_id: UUID, me: Me):
     except FlowError as e:
         raise _flow_error(e) from e
     return RedirectResponse(link, status_code=303)
+
+
+@router.post("/v1/admin/pay-requests")
+async def admin_pay_request_create(body: admin_payreq.CreateIn, me: Me) -> dict:
+    """Musteriye odeme istegi (finance, 134): numaranin ozeti, tutar, aciklama. Baglantiyi yonetici iletir."""
+    await ratelimit.check("admin_pay_request", str(me.owner_id), 30)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await admin_payreq.create(conn, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/admin/pay-requests/{request_id}/cancel")
+async def admin_pay_request_cancel(request_id: UUID, body: admin_payreq.CancelIn, me: Me) -> dict:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await admin_payreq.cancel(conn, request_id, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/admin/manual-payments")
+async def admin_manual_propose(body: admin_payreq.ManualIn, me: Me) -> dict:
+    """Elle odeme kaydi onerisi (finance, 134): nakit ya da bankaya dogrudan gelen para. Baska biri onaylar."""
+    await ratelimit.check("admin_pay_request", str(me.owner_id), 30)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await admin_payreq.propose(conn, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/admin/manual-payments/{request_id}/decide")
+async def admin_manual_decide(request_id: UUID, body: admin_payreq.DecideIn, me: Me) -> dict:
+    """Elle odeme kaydina ikinci finans yoneticisinin karari: onayda kredi yazilir, fatura isi acilir."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await admin_payreq.decide(conn, request_id, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
 
 
 # --- Dogrulanmis yorum (013) -------------------------------------------------
