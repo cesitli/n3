@@ -3981,6 +3981,15 @@
       row.append(el("div", { class: "actions" }, [go]));
       return row;
     }) : [el("p", { class: "muted small", text: "Bekleyen geri bildirim yok." })]));
+    // Sistemin yapamadığı işler: en çok kişinin yaşadığı üstte. Kişi görünmez, yalnız sayısı yazar
+    if (v.gaps) parts.push(section(`Henüz yapamadıklarımız (${v.gaps.total})`, v.gaps.items.length ? v.gaps.items.map((g) => {
+      const row = el("div", { class: "card group" }, [
+        el("span", { class: "rhead" }, [el("b", { text: g.label }), el("span", { class: "tag", text: `${g.people} kişi` })]),
+        el("span", { class: "muted small", text: [g.why, "son: " + new Date(g.last_at).toLocaleDateString("tr-TR", { day: "numeric", month: "long" }), g.status_label].filter(Boolean).join(" · ") })]);
+      row.append(el("div", { class: "actions" }, v.gaps.statuses.filter((s) => s.id !== g.status).map((s) =>
+        el("button", { type: "button", class: "chip", text: s.label, onclick: run(row, `/v1/admin/gaps/${g.id}`, () => ({ status: s.id })) }))));
+      return row;
+    }) : [el("p", { class: "muted small", text: "Yapılamayan bir istek kaydedilmedi." })]));
     if (v.reports) parts.push(section("Şikayetler", v.reports.length ? v.reports.map((r) => {
       const why = reason(r.reason === "appeal" ? "Kararın gerekçesi (sahibe gösterilir)" : "Gerekçe (sahibe gösterilir)");
       const row = el("div", { class: "card group" + (r.reason === "appeal" ? " hot" : "") }, [

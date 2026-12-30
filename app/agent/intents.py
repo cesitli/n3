@@ -18,7 +18,7 @@ from psycopg import AsyncConnection, errors
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
-from app import actions, modules, signals
+from app import actions, gaps, modules, signals
 from app.agent import answers, listing_card, options, prompts, replylearn, settle, stored, templates, wordlearn
 from app.agent import chitchat
 from app.agent import actionbuild
@@ -199,6 +199,8 @@ class TurnOut(BaseModel):
     git: Annotated[str, Field(max_length=40)] | None = None
     # kind = new_action: sozlukte olmayan islemin tanimi (ad, akis, sorular, risk); cekirdek denetler (061)
     yeni_islem: dict | None = None
+    # Istenen isin bu sitenin bugun yapamadigi kismi, genel adiyla: gelistirilecekler listesine girer (gaps.py)
+    eksik: str | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -210,6 +212,8 @@ class TurnOut(BaseModel):
                 d = {**d, "reply": answers.tidy(d["reply"])}
             if d.get("suggestions") is not None:
                 d = {**d, "suggestions": answers.chips(d["suggestions"])}
+            if not isinstance(d.get("eksik"), str):      # kayit icindir: bicimi bozuksa tur gecersiz olmasin
+                d = {**d, "eksik": None}
             if isinstance(d.get("oku"), list):
                 d = {**d, "oku": [x for x in d["oku"] if isinstance(x, dict)][:answers.MAX_READS]}
             if d.get("raflar") is not None:     # bozuk bir raf butun turu dusurmez
@@ -321,7 +325,7 @@ async def _converse(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | Non
                 stale = turn
                 raise CardInvalid("kartin butun sorulari zaten cevaplandi ya da gosterildi (cevaplar): yeni bir soru "
                                   "sor; gereken bilgi tamamsa ready=true, card=null")
-            return turn
+            return await _missing(conn, owner_id, intent_id, turn)
         except (ValidationError, CardInvalid) as e:
             err = str(e)[:1000] if isinstance(e, CardInvalid) else str(e.errors()[:5])[:1000]
             await conn.execute(
@@ -330,9 +334,17 @@ async def _converse(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | Non
                 (owner_id, intent_id, Jsonb({"error": err, "attempt": attempt})),
             )
     if stale is not None:
-        return stale
+        return await _missing(conn, owner_id, intent_id, stale)
     log.warning("model turu kullanilamadi, yedek yola dusuldu (saglayici=%s): %s", get_provider().name, err)
+    await gaps.note(conn, owner_id, intent_id, "no_model")
     return None
+
+
+async def _missing(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | None, turn: Turn) -> Turn:
+    """Modelin "bunu bugun yapamiyoruz" dedigi is gelistirilecekler listesine yazilir."""
+    if turn.out.eksik:
+        await gaps.note(conn, owner_id, intent_id, "cannot", turn.out.eksik)
+    return turn
 
 
 def _on_shelf(ctx: dict, out: TurnOut) -> list[str]:
@@ -635,6 +647,8 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
                 """INSERT INTO core.events (owner_id, intent_id, actor_kind, channel, direction, kind, payload)
                    VALUES (%s,%s,'system','app','internal','action_need_refused',%s)""",
                 (owner_id, intent_id, Jsonb({"reason": got.reason, "status": got.status})))
+            await gaps.note(conn, owner_id, intent_id, "refused", str((turn.out.yeni_islem or {}).get("label") or goal),
+                            sensitive=bool(c.get("sensitive_flag")))
             if got.waiting:   # oneri kaydedildi, yonetici onayi bekleniyor: yol secimi cekirdek kartiyla
                 turn.draft, turn.out.reply = None, got.reply or NEW_ACTION_WAIT_REPLY
             # Degilse modelin karti (cogu zaman "ne yapmak istiyorsun?") kalir: is netlesince model yeniden onerir
@@ -810,6 +824,9 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
             else:
                 draft, prov = (stored.route_draft(c.get("first_message") or goal, _subject(c)),
                                Provenance(source="fallback"))
+                if turn is not None:     # model yanit verdi ama ne istendigi cikmadi (yanit hic yoksa _converse yazar)
+                    await gaps.note(conn, owner_id, intent_id, "not_understood", c.get("first_message") or goal,
+                                    sensitive=bool(c.get("sensitive_flag")))
             reply = reply or FALLBACK_REPLY
             log.warning("yedek kart gosterildi (niyet=%s)", intent_id)
         card = build_envelope(draft, intent_id=intent_id, audience="requester", role_scope="personal",
@@ -1514,6 +1531,8 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
                            seen={"first_message": text, "said": spoken})
     if at is None and prior and turn is not None and not turn.out.vazgec:
         await replylearn.worked(conn, owner_id, text)      # kisi surdurdu: onceki yanit ise yaramis
+    if replylearn.objects(text) and (before := [m["metin"] for m in prior if m["kim"] == "kullanici"]):
+        await gaps.note(conn, owner_id, at, "wrong", before[-1])      # "yanlış anladın": yanlis giden, bir onceki istektir
     if not (force_new or start or sensitive) and (r := await _manage_job(conn, owner_id, turn, open_jobs, text, at, here)) is not None:
         return r
     asked = [text] if general else [m["metin"] for m in prior if m["kim"] == "kullanici" and sensitive_category(m["metin"])]

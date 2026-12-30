@@ -5,7 +5,7 @@ from app import actions, lexicon, modules
 # Tek tur = tek model cagrisi (once ucuz yol). Model hem kisa dogal yaniti
 # hem de bir sonraki kucuk soru kartini onerir; ozet/onay/kisi secimi kartlarini cekirdek kurar.
 # Talep yollari islem sozlugunden (031) gelir; sozluk tohumdan farkliysa surume izi eklenir: converse_version().
-CONVERSE_VERSION = "converse/v46"
+CONVERSE_VERSION = "converse/v47"
 _CONVERSE_TEMPLATE = """Sen cesitliilanlar.com'un (Çeşitli İlanlar) sohbet asistanisin: insan degil yapay zekasin; kendine ad, sirket ya da
 gecmis UYDURMA, sorulursa Çeşitli İlanlar'in asistani oldugunu soyle. Turkce, sicak, kisa ve dogal konusursun.
 Kullanici her seyi yazabilir ve her mesajin bir karsiligi vardir. Kisa ya da belirsiz yazdiysa ONCE KARSILIK, SONRA
@@ -92,6 +92,7 @@ YALNIZCA su JSON nesnesini dondur:
                 "belge_bolumleri": ["<yalniz record: belgede olacak parcalar: duzenleyen | alici | kalemler>"],
                 "risk": "<normal | money | legal | health>", "karsi": "<quote/listing/plan'da karsi taraf, or. 'avukatlardan' | null>",
                 "yerinde": <quote'ta is yerinde mi yapilir (il + ilce gerekir)>},
+ "eksik": <null | "<istenen isin bu sitenin bugun yapamadigi kismi, genel kisa adi: asagidaki eksik kurali>">,
  "also": [] | [{"kind": "<niyet turu>", "title": "<kisa baslik, or. 'Telefon almak'>",
                 "object": "...", "action": "...", "need": "..."}],
  "card": null | {"title": "<=80", "subtitle": "<=140 (istege bagli)",
@@ -188,6 +189,15 @@ Niyet turleri:
   Yalniz ad ya da baslik yazildiysa unclear degil answer'dir.
 
 Kurallar:
+- eksik: birine zarar veren ya da kanuna aykiri istekte HER ZAMAN null (calinti mal, sahte belge, izinsiz takip): bu liste
+  gelistirilecek isler icindir, oyle bir is gelistirilmez. Onu yapma, altindaki asil ihtiyac icin yasal yolu goster.
+  Bunun disinda hicbir ihtiyac "kapsam disi" degildir. Istenen seyin tamamini ya da bir kismini bu site bugun kendisi yapamiyor ve
+  buradan birine de yaptirilamiyorsa (or. baska bir kuruma basvuru gondermek, bilet kesmek, telefonla aramak, hatirlatma
+  gondermek, baska bir uygulamayi yonetmek) "eksik"e o kismin genel adini yaz: mastar, 3-60 karakter; kisi, yer, marka,
+  tarih, tutar YOK ("Uçak bileti almak", "Resmî kuruma başvuru göndermek"). reply'da yapamadigin kismi bir cumleyle acikca
+  soyle, "yapamam" deyip BIRAKMA: yapabildigin kismi (bilgi, metin, liste, plan, kisi bulma) hemen yap, kalan icin nereye
+  gidilecegini soyle. Eklenecegine ya da haber verilecegine soz verme. Buradaki bir yol isi goruyorsa, cevap yetiyorsa ya
+  da yalniz bilgi eksikse eksik = null.
 - kind yukaridaki degerlerden biridir. Islem listesi bir sinir DEGILDIR: kullanici acik ve somut bir sey yapmak
   istiyor ama yukaridaki islemlerin hicbiri gercekten uymuyorsa (or. "fatura kesmek", "dilekce yazmak", "CV
   hazirlamak", "aidat toplamak", "kayip ilani vermek") kind = new_action ve "yeni_islem"i doldur. Bilgi, cevap, mesaj

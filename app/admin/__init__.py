@@ -50,7 +50,7 @@ ACTIONS = {"report.remove": "Kaldırıldı", "report.dismiss": "Şikayet yerinde
            "payrequest.create": "Müşteriye ödeme isteği açıldı", "payrequest.cancel": "Ödeme isteği iptal edildi",
            "manual.propose": "Elle ödeme kaydı önerildi", "manual.approve": "Elle ödeme kaydı onaylandı, kredi yüklendi",
            "manual.reject": "Elle ödeme kaydı reddedildi",
-           "feedback.decide": "Geri bildirim sonuçlandı"}
+           "feedback.decide": "Geri bildirim sonuçlandı", "gap.decide": "Yapılamayan iş için karar verildi"}
 
 
 class _Reason(BaseModel):

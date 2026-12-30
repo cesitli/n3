@@ -30,6 +30,7 @@ from app import (
     directory,
     equation,
     feedback,
+    gaps,
     hrm,
     images,
     orgs,
@@ -3896,9 +3897,21 @@ async def admin_overview(me: Me) -> dict:
             out["settings_waiting"] = await admin_settings.waiting(conn)   # 069: onayimi bekleyen fiyat/politika/odeme ayari
             if "catalog" in out["roles"]:
                 out["templates_waiting"] = await admin_templates.waiting(conn)   # 080: yalniz yoneticinin acabilecegi sorular
+                if (g := await gaps.waiting(conn)) is not None:
+                    out["gaps"] = g                                        # 136: sistemin yapamadigi isler
             if "owner" in out["roles"]:   # canliya cikip da kurulmadigi icin sessizce gizlenen ozellikler
                 out["setup"] = {"missing": await setup_check.missing(conn), "switches": setup_check.switches()}
             return out
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/admin/gaps/{gap_id}")
+async def admin_gap(gap_id: UUID, body: gaps.GapDecideIn, me: Me) -> dict:
+    """Yapilamayan is (136): katalog yoneticisi yapilacak, artik yapiliyor, zararli ya da eksik degil der."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await gaps.decide(conn, gap_id, body)
     except FlowError as e:
         raise _flow_error(e) from e
 
