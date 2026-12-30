@@ -73,7 +73,7 @@ async def test_olcut_cikar_daralt_incele_ise_cevir(sayfa, temiz):
     await uyan.first.click()
     pencere = p.locator(".rv-box")
     await expect(pencere.locator(".rv-view")).to_contain_text("410.000")
-    await expect(pencere.get_by_role("link", name="Sayfasını aç")).to_have_attribute("href", re.compile(r"^/is/[0-9a-f-]{36}$"))
+    await expect(pencere.get_by_role("link", name="Tam sayfa")).to_have_attribute("href", re.compile(r"^/is/[0-9a-f-]{36}$"))
     await _sigar(p)
     await p.keyboard.press("Escape")
     await expect(pencere).to_have_count(0)

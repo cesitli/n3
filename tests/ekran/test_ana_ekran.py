@@ -472,6 +472,16 @@ async def test_sayfasi_olan_isletmenin_kendi_listesi_ve_randevusu(sayfa):
         await p.wait_for_timeout(700)
     await expect(form.locator(".slot").first).to_be_visible()
     await sayfa.shot("randevu")
+    # "Sayfasını aç": sayfanin butunu sagda acilir, liste solda durur; geri donunce secilenler yerindedir
+    sag = w.locator(".rv-view")
+    await sag.get_by_role("link", name="Sayfasını aç").click()
+    await expect(sag.locator("[data-block=header]").get_by_text(ad).first).to_be_visible()
+    await expect(p.locator(".flow-box")).to_have_count(0)
+    if sayfa.size != "telefon":
+        await expect(w.locator(".rv-list")).to_be_visible()
+    await sayfa.shot("sayfa-sagda")
+    await sag.get_by_role("button", name="‹ Geri").click()
+    await expect(form.locator(".slot").first).to_be_visible()
 
 
 async def test_sol_taraf_arsivi_beklemez(sayfa):

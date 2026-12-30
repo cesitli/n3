@@ -5269,6 +5269,28 @@
         el("button", { type: "button", class: "icon-btn", "aria-label": "İnceleme penceresini kapat", title: "Kapat", text: "×", onclick: close })]),
       el("div", { class: "rv-body" }, [list, view]), foot]);
     const wrap = el("div", { class: "rv-wrap", onclick: (e) => { if (e.target === wrap) close(); } }, [box]);
+    // Sağdaki bir kayıt bağlantısı ("Sayfasını aç", işletmenin öteki ilanları) yine sağda açılır, liste solda durur
+    wrap.addEventListener("click", (e) => {
+      const a = e.target.closest("a[href]"), m = a && !a.target && LISTING_HREF.exec(a.getAttribute("href"));
+      if (!m || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey) return;
+      e.preventDefault();
+      openHere(m[1], m[2] || jobId);
+    });
+    async function openHere(id, tid) {
+      const my = ++seq, at = view.scrollTop, was = [...view.childNodes];
+      view.replaceChildren(working("Sayfayı getiriyorum…"));
+      let x;
+      try { x = (await api("GET", "/v1/listings/" + encodeURIComponent(id))).listing; }
+      catch (_) {      // yayındaki bir kayıt değil (kendi işin): iş penceresinde açılır
+        if (my === seq) { view.replaceChildren(...was); view.scrollTop = at; Flow.open(id, { talep: tid }); }
+        return;
+      }
+      if (my !== seq) return;
+      const back = el("button", { type: "button", class: "link-btn small rv-up", text: "‹ Geri", onclick: () => { seq++; view.replaceChildren(...was); view.scrollTop = at; } });
+      view.replaceChildren(back, ...pageView(x, tid), el("p", {}, [fbLink()]));
+      view.scrollTop = 0;
+      back.focus({ preventScroll: true });
+    }
     const keys = (e) => {
       if (!wrap.isConnected) return document.removeEventListener("keydown", keys);
       if (Flow.isOpen()) return;                           // kaydın sayfası üstte açık
@@ -5332,9 +5354,16 @@
   }
   async function listingView(r, jobId) {
     const x = (await api("GET", "/v1/listings/" + encodeURIComponent(r.id))).listing;
+    return [...(r.ad ? adRow(r.ad) : []), ...pageView(x, jobId)];
+  }
+  const LISTING_HREF = /^\/is\/([0-9a-fA-F-]{36})(?:\?talep=([0-9a-fA-F-]{36}))?$/;
+  /* Kaydın sayfası pencerenin içinde: sayfadaki bütün bloklar, altında paylaşma, tam sayfa ve şikâyet */
+  function pageView(x, jobId) {
     const scr = x.screen || { head: [], blocks: [] }, ctx = { x, tid: jobId };
-    return [...(r.ad ? adRow(r.ad) : []), el("div", { class: "pvw-page live" }, [...renderBlocks(scr.head, ctx), ...renderBlocks(scr.blocks.filter((b) => b.type !== "action" || b.href !== "/"), ctx)]),
-      el("div", { class: "actions" }, [el("a", { class: "btn", href: `/is/${encodeURIComponent(r.id)}${jobId ? "?talep=" + encodeURIComponent(jobId) : ""}`, text: "Sayfasını aç" })])];
+    const href = `/is/${encodeURIComponent(x.listing_id)}${jobId ? "?talep=" + encodeURIComponent(jobId) : ""}`;
+    const full = el("a", { class: "btn", href, text: "Tam sayfa", onclick: (e) => { if (e.button || e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); go(href); } });
+    return [el("div", { class: "pvw-page live" }, [...renderBlocks(scr.head, ctx), ...renderBlocks(scr.blocks.filter((b) => b.type !== "action" || b.href !== "/"), ctx)]),
+      el("div", { class: "actions rv-share" }, [...docShare({ share_text: x.title }, x.url), full]), x.own_intent_id ? null : reportBox("listing", x.listing_id)].filter(Boolean);
   }
   /* Üstlenilmiş işletmenin sayfasından yalnız ürün, hizmet ve yapılabilenler (randevu, kiralama, sipariş, mesaj) */
   function pageParts(x, jobId) {
@@ -11337,8 +11366,8 @@
   // Uygulama içi bağlantılar sayfayı yeniden yüklemeden açılır (/is/<id>, /panelim, /)
   document.addEventListener("click", (ev) => {
     const a = ev.target.closest && ev.target.closest("a[href]");
-    // İnceleme ya da işletme penceresindeki kayıt bağlantısı da pencerede açılır; kapatınca inceleme kaldığı yerde durur
-    const look = a && a.closest(".rv-wrap, .gw") && /^\/is\/([0-9a-fA-F-]{36})(?:\?talep=([0-9a-fA-F-]{36}))?$/.exec(a.getAttribute("href"));
+    // İşletme penceresindeki kayıt bağlantısı da pencerede açılır; kapatınca işletme penceresi kaldığı yerde durur
+    const look = a && a.closest(".gw") && LISTING_HREF.exec(a.getAttribute("href"));
     if (look && !a.target && !ev.defaultPrevented && ev.button === 0 && !(ev.metaKey || ev.ctrlKey || ev.shiftKey)) {
       ev.preventDefault();
       return Flow.open(look[1], { talep: look[2] });

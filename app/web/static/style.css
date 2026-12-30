@@ -455,6 +455,7 @@ input[type=range] { width: 100%; accent-color: var(--brand); }
 .rv-view { overflow-y: auto; padding: 18px; display: flex; flex-direction: column; gap: 12px; }
 .rv-view > h3, .rv-view > p { margin: 0; }
 .rv-view > * { flex: none; }
+.rv-up { align-self: flex-start; }
 .rv-info { gap: 8px; }
 .rv-info .k { display: inline-block; min-width: 100px; }
 .pvw-page.live { max-height: none; overflow: visible; border: 0; padding: 0; background: none; }

@@ -229,10 +229,10 @@ async def test_oneriler_pencerede_incelenir_ve_teklife_eklenir(sayfa):
     await expect(p.locator("#now .links a").first).to_be_in_viewport()
 
 
-@onayli("inceleme-sayfasi-pencerede")
-async def test_incelemedeki_kaydin_sayfasi_pencerede_acilir(sayfa):
-    """Inceleme penceresindeki "Sayfasını aç" arkada degil onde, pencerede acilir; kapatinca inceleme kaldigi yerde durur.
-    "Tam sayfa" denince hicbir pencere sayfanin ustunde kalmaz."""
+@onayli("inceleme-sayfasi-sagda")
+async def test_incelemede_kaydin_sayfasi_sagda(sayfa):
+    """Inceleme penceresinde kaydin sayfasi sagda butun olarak gorunur: paylasma, sikayet, tam sayfa. "Tam sayfa" denince
+    hicbir pencere sayfanin ustunde kalmaz; isin penceresindeyken de ayni."""
     await sayfa.guest()
     iid = (await sayfa.api.post("/v1/chat", json={"message": "Evimi boyatmak istiyorum"})).json()["intent_id"]
     ad = f"Pencere denemesi {uuid4().hex[:6]}"
@@ -246,31 +246,24 @@ async def test_incelemedeki_kaydin_sayfasi_pencerede_acilir(sayfa):
     p = await sayfa.open("/")
     await p.locator(".hn").get_by_text(ad).click()
     inceleme = p.locator(".rv-box")
-    ac = inceleme.get_by_role("link", name="Sayfasını aç")
-    await ac.click()
-    pencere = p.locator(".flow-box")
-    await expect(pencere).to_be_visible()
-    await expect(p.frame_locator(".flow-box iframe").locator("#job").get_by_text(ad).first).to_be_visible()
-    await expect(inceleme).to_be_hidden()
-    on = "(b) => { const r = b.getBoundingClientRect(), e = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return b.contains(e); }"
-    assert await pencere.evaluate(on), "kaydin sayfasi arkada kaldi"
-    await sayfa.shot("sayfa-pencerede")
-    await pencere.get_by_role("button", name="Pencereyi kapat").click()
-    await expect(pencere).to_have_count(0)
-    await expect(ac).to_be_visible()
-    await ac.click()
-    await pencere.get_by_role("button", name="Tam sayfa").click()
+    sag = inceleme.locator(".rv-view")
+    await expect(sag.get_by_text(ad).first).to_be_visible()
+    await expect(sag.get_by_role("link", name=re.compile("WhatsApp"))).to_have_attribute("href", re.compile(r"^https://wa\.me/\?text="))
+    for d in ("Bağlantıyı kopyala", "Bu sayfayı şikayet et"):
+        await expect(sag.get_by_role("button", name=d)).to_be_visible()
+    if sayfa.size != "telefon":
+        await expect(inceleme.locator(".rv-list")).to_be_visible()
+    assert await sag.evaluate("(v) => v.scrollWidth <= v.clientWidth + 1"), "sag taraf yana tasiyor"
+    await sayfa.shot("sagda")
+    await sag.get_by_role("link", name="Tam sayfa").click()
     await expect(p.locator(".rv-box, .flow-box")).to_have_count(0)
     await expect(p.locator("#job").get_by_text(ad).first).to_be_visible()
-    # isin penceresindeyken de ayni: kaydin sayfasi pencerede one gelir, geri dugmesi ise doner
     p = await sayfa.open(f"/?islem={iid}")
     ic = p.frame_locator(".flow-box iframe:not([hidden])")
     await ic.get_by_role("button", name=re.compile(f"^{ad}: incele")).first.click()
-    await ic.get_by_role("link", name="Sayfasını aç").click()
+    await ic.locator(".rv-view").get_by_role("link", name="Tam sayfa").click()
     await expect(ic.locator("#job").get_by_text(ad).first).to_be_visible()
     await expect(ic.locator(".rv-box")).to_have_count(0)
-    await p.get_by_role("button", name="Önceki işleme dön").click()
-    await expect(ic.locator(".rv-box")).to_be_visible()
 
 
 @onayli("rol-degisince-orta")
