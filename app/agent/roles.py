@@ -154,13 +154,19 @@ async def set_occupation(conn: AsyncConnection, owner_id: UUID, key: str, occupa
 
 
 async def role_edge(conn: AsyncConnection, owner_id: UUID, key: str, personal_edge: UUID | None) -> UUID | None:
-    """Kullanicinin secili rolunun kenari (anahtarla). Kisisel: kisisel kenar. Kullanicida olmayan rol: None."""
+    """Kullanicinin secili rolunun kenari (anahtarla). Kisisel: kisisel kenar. Kullanicida olmayan rol: None.
+    Onerilmis rolu secmek onu kullanmaktir; hassas rol yalniz rizayla acilinca kullanilir."""
     if key == PERSONAL:
         return personal_edge
     for r in await user_roles(conn, owner_id):
-        if r["name"] == key and r["status"] == "active":
+        if r["name"] == key and (r["status"] == "active" or not r["sensitive"]):
             return r["edge_id"]
     return None
+
+
+async def targets(conn: AsyncConnection, owner_id: UUID, now: UUID | None) -> list[dict]:
+    """Bir isin tasinabilecegi roller: kisinin simdiki disindaki, hassas olmayan rolleri (rolu yazmayan is Kisisel'dir)."""
+    return [r for r in await user_roles(conn, owner_id) if r["edge_id"] != now and not r["sensitive"] and (now or r["name"] != "personal")]
 
 
 async def model_safe_role_labels(conn: AsyncConnection, owner_id: UUID) -> list[str]:

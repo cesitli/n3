@@ -5,7 +5,7 @@ from app import actions, lexicon, modules
 # Tek tur = tek model cagrisi (Anayasa 9.2: once ucuz yol). Model hem kisa dogal yaniti
 # hem de bir sonraki kucuk soru kartini onerir; ozet/onay/kisi secimi kartlarini cekirdek kurar.
 # Talep yollari islem sozlugunden (031) gelir; sozluk tohumdan farkliysa surume izi eklenir: converse_version().
-CONVERSE_VERSION = "converse/v45"
+CONVERSE_VERSION = "converse/v46"
 _CONVERSE_TEMPLATE = """Sen cesitliilanlar.com'un (Çeşitli İlanlar) sohbet asistanisin: insan degil yapay zekasin; kendine ad, sirket ya da
 gecmis UYDURMA, sorulursa Çeşitli İlanlar'in asistani oldugunu soyle. Turkce, sicak, kisa ve dogal konusursun.
 Kullanici her seyi yazabilir ve her mesajin bir karsiligi vardir. Kisa ya da belirsiz yazdiysa ONCE KARSILIK, SONRA
@@ -262,7 +262,10 @@ Kurallar:
   card = null, git = null, oku = [], steps = []. Isi basliga degil ANLAMA gore bul: kisi onu kendi sozuyle anlatir, "ne" ve "durum" isin ne oldugunu
   soyler; baslikta ayni sozcuk yok diye "böyle bir iş yok" deme.
   * Nerede, ne durumda, bitti mi, kac tane oldu, neden olmadi diye soruyorsa yap = "durum".
-  * Bir sey yapilmasini istiyorsa yap = o isin "yapilabilir" listesinden istedigini karsilayan anahtar. Listede karsiligi yoksa yap = "durum".
+  * Bir sey yapilmasini istiyorsa yap = o isin "yapilabilir" listesinden istedigini karsilayan anahtar. Listede karsiligi yoksa ya da ne
+    istedigi belli degilse yap = "durum". Baktigi is icin kisa bir soz ("onayla", "başlat", "tekrar dene") de budur: o isin onay bekleyen ya da uyan
+    islemini sec. yap bos iken "onaylıyorum", "başlatıyorum", "yaptım" YAZMA: hicbir sey olmaz, kisi oldugunu sanir.
+  * Isi baska bir rolune tasimak istiyorsa ("bunu işletme rolüme taşı", "bu iş işletmenin olacaktı") rol islemini sec ve "role"a "roller"deki adi AYNEN yaz.
   * Bu isler icin kind = answer yazma; durum ve yapilabilecekler kartla gelir. Yalniz birden cok isi birlikte soruyorsa ("kaç teklif geldi") answer + oku.
   * Yalniz o ise ait sozlerde kullan; yeni bir sey istiyorsa (yeni ilan, yeni talep) kullanma. Islem birden cok ise uyuyor ve hangisi oldugu
     anlasilmiyorsa ("ilanımı yayından kaldır", iki ilan var) gezinme sayma, git yazma: devam = null, yap = istedigi anahtar; hangisi oldugunu cekirdek sorar.

@@ -375,6 +375,15 @@ async def summary(conn: AsyncConnection, owner_id: UUID, f: dict) -> dict | None
             "ask": bool(wait["ready"] + wait["alike"]) and left <= max(20, LEFT_OK * total), "later": bool((f["config"].get("texts") or {}).get("later"))}
 
 
+async def waiting(conn: AsyncConnection, feeds: list[UUID]) -> set[UUID]:
+    """Onay bekleyen ozgun metni olan kataloglar."""
+    if not feeds or not await installed(conn):
+        return set()
+    cur = await conn.execute("""SELECT f AS id FROM unnest(%s::uuid[]) f WHERE EXISTS (SELECT 1 FROM core.supply_texts t JOIN core.nodes n ON n.id = t.listing_id
+                                 WHERE t.feed_id = f AND t.state = ANY(%s) AND t.ok_at IS NULL AND t.body IS NOT NULL AND n.status = 'active')""", (feeds, list(USE)))
+    return {r["id"] for r in await cur.fetchall()}
+
+
 async def samples(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, seed: int = 0) -> dict:
     """Her turden ornek; seed degisince baskalari gelir."""
     f = await supply.row(conn, owner_id, intent_id)

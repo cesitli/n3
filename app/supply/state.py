@@ -33,17 +33,17 @@ def say(f: dict, live: int | None) -> str:
         return "Satışı durdurdun, ürünlerin satışta değil."
     have = "Kataloğun yayında" if live is None else f"{number(live)} ürün satışta" if live else "Satışta ürün yok"
     if on:
-        return f"{have}, ürünler şu an yayına hazırlanıyor ve güncelleniyor."
+        return f"{have}, ürünler şu an yayına hazırlanıyor ve güncelleniyor." + (" Özgün metinler onayını bekliyor." if st.get("texts") else "")
     if err:
         return f"{have} ama dosya son denemede okunamadı: {err} Kendiliğinden yeniden denenecek."
-    waits = [w for k, w in (("jump", "fiyatı çok değişen ürünler"), ("drop", "ürün sayısı azalan dosya")) if st.get(k)]
+    waits = [w for k, w in (("jump", "fiyatı çok değişen ürünler"), ("drop", "ürün sayısı azalan dosya"), ("texts", "ürünlerin özgün metinleri")) if st.get(k)]
     return f"{have}." + (f" Onayını bekleyen: {', '.join(waits)}." if waits else " Stok ve fiyat saatte bir yenilenir.")
 
 
 def flags(f: dict) -> set[str]:
     st, s = f["stats"], f["state"]
     out = {"empty"} if s == "empty" or s == "reading" and f["error"] else {s} & {"setup", "live", "paused"}
-    return out | ({"busy"} if busy(f) else set()) | ({"read"} if f["read_at"] and s in ("setup", "live", "paused") else set()) | {k for k in ("jump", "drop", "thin") if st.get(k)}
+    return out | ({"busy"} if busy(f) else set()) | ({"read"} if f["read_at"] and s in ("setup", "live", "paused") else set()) | {k for k in ("jump", "drop", "thin", "texts") if st.get(k)}
 
 
 def tells(f: dict) -> bool:
@@ -54,6 +54,8 @@ def tells(f: dict) -> bool:
 
 async def of(conn: AsyncConnection, owner_id: UUID, intents: list[str]) -> dict[str, dict]:
     """Bu islerin kataloglari: is -> kayit. Yalniz durumu anlatan alanlar okunur (secim ve urunler agirdir). Kurulu degilse bos."""
+    from app.supply import texts
+
     if not intents or not await supply.installed(conn):
         return {}
     cur = await conn.execute(
@@ -62,7 +64,12 @@ async def of(conn: AsyncConnection, owner_id: UUID, intents: list[str]) -> dict[
                     'jump', nullif(jsonb_array_length(coalesce(s -> 'jump', '[]')), 0), 'thin', nullif(jsonb_array_length(coalesce(s -> 'thin', '[]')), 0))) AS stats
              FROM core.supply_feeds f, LATERAL (SELECT f.stats AS s OFFSET 0) x
             WHERE f.owner_id = %s AND f.intent_id = ANY(%s::uuid[]) AND f.state <> 'closed'""", (owner_id, intents))
-    return {str(f["intent_id"]): f for f in await cur.fetchall()}
+    out = {str(f["intent_id"]): f for f in await cur.fetchall()}
+    wait = await texts.waiting(conn, [f["id"] for f in out.values() if f["state"] == "live"])
+    for f in out.values():
+        if f["id"] in wait:
+            f["stats"]["texts"] = True
+    return out
 
 
 async def on_sale(conn: AsyncConnection, owner_id: UUID, feed_id: UUID) -> int:

@@ -113,8 +113,8 @@ def hidden(text: str) -> str:
     return _LINK.sub("(ürün bağlantısı)", text)
 
 
-async def start(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None, text: str) -> UUID | None:
-    """Katalog isini acar; acik katalogu varsa ve yeni baglanti yazilmadiysa ona doner. Baglanti zaten bir katalogundaysa
+async def start(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None, text: str, chosen: bool = False) -> UUID | None:
+    """Katalog isini acar (chosen: rolu kisi secti); acik katalogu varsa ve yeni baglanti yazilmadiysa ona doner. Baglanti zaten bir katalogundaysa
     ikinci is acilmaz, o katalog doner; bos bekleyen katalog isi varsa baglanti ona yazilir. Kurulu degilse None."""
     kind = actions.catalog_kind()
     if kind is None or not await installed(conn):
@@ -134,8 +134,9 @@ async def start(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
                 await _drop(conn, owner_id, i)
             return there
         if empty:
-            await conn.execute("""UPDATE core.intents SET goal_summary = %s, constraints = constraints || %s::jsonb WHERE id = %s AND owner_id = %s""",
-                               (title, Jsonb({"first_message": title}), empty[0], owner_id))
+            await conn.execute("""UPDATE core.intents SET goal_summary = %s, constraints = constraints || %s::jsonb,
+                                      role_edge_id = CASE WHEN %s THEN %s::uuid ELSE role_edge_id END WHERE id = %s AND owner_id = %s""",
+                               (title, Jsonb({"first_message": title}), chosen, role_edge_id, empty[0], owner_id))
             for i in empty[1:]:
                 await _drop(conn, owner_id, i)
             await _first_links(conn, owner_id, empty[0], links)
@@ -200,6 +201,11 @@ async def installed(conn: AsyncConnection) -> bool:
 async def event(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, kind: str, payload: dict) -> None:
     await conn.execute("""INSERT INTO core.events (owner_id, intent_id, actor_kind, channel, direction, kind, payload)
                           VALUES (%s, %s, 'user', 'app', 'inbound', %s, %s)""", (owner_id, intent_id, kind, Jsonb(payload)))
+
+
+async def told(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, text: str) -> None:
+    await conn.execute("""INSERT INTO core.events (owner_id, intent_id, actor_kind, channel, direction, kind, payload)
+                          VALUES (%s, %s, 'agent', 'chat', 'outbound', 'chat_reply', %s)""", (owner_id, intent_id, Jsonb({"text": text})))
 
 
 # ---------------------------------------------------------------------------
