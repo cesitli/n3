@@ -398,6 +398,19 @@ TRANSFER_PENDING_MSG = ("Havale / EFT henüz açılmadı: alıcı hesap tanımla
                         "Sipariş oluşmadı, kredi yüklenmedi; şimdilik havale gönderme.")
 
 
+def withholding_check(body: TopupIn) -> None:
+    """Kurumsal alicida KDV dahil tutar tevkifat sinirinin ustundeyse fatura tevkifatli (625, 3/10) kesilmeli ve alici
+    KDV'nin 3/10'unu kendisi oder. Otomatik fatura ve odeme bunu yapmaz: siparis hic acilmaz (kart ve havale)."""
+    limit = get_settings().withholding_limit_kurus
+    if limit > 0 and body.billing.kind == "company" and body.amount_kurus > limit:
+        from app.legal import company, is_placeholder
+        mail = company().get("eposta") or ""
+        ask = f" Daha büyük kurumsal alım için {mail} adresine yaz." if not is_placeholder(mail) else " Daha büyük kurumsal alım için bizimle iletişime geç."
+        raise FlowError(f"Kurumsal faturada {tl(limit)} (KDV dahil) üstündeki tutarlara KDV tevkifatı uygulanır; bu tür fatura "
+                        f"şu an sitede kesilemiyor. Tek seferde en çok {tl(limit)} yükleyebilirsin.{ask} Ödeme alınmadı, "
+                        "sipariş oluşmadı.", 422)
+
+
 async def topup_preview(owner_id: UUID, body: TopupIn, prepare: Prepare | None = None) -> dict:
     """Odeme adiminin ozeti ve acik odeme sekilleri. Cekirdek gercekle ayni denetimleri yapar (hesap, paket, fatura
     bilgisi, ust sinir) ama kayit geri alinir: siparis, kredi ya da fatura bilgisi saklanmaz."""
@@ -429,6 +442,7 @@ async def topup_start(owner_id: UUID, body: TopupIn, user_ip: str, prepare: Prep
     1) cekirdek odeme kaydini acar (paket, sinirlar, hesap dogrulamasi orada denetlenir) ve isler;
     2) sekli alabilecek kurulustan formun adresini alir. Kredi burada yazilmaz: yalniz imzali bildirimle.
     Kurulus henuz hazir degilse hicbir sey yazilmaz, acik mesaj doner."""
+    withholding_check(body)
     if body.method is None:
         return await topup_preview(owner_id, body, prepare)
     async with owner_tx(owner_id) as conn:
