@@ -4771,6 +4771,18 @@ async def equation_rows() -> dict:
         return await equation.rows(None)
 
 
+@router.get("/v1/equation/live")
+async def equation_live(me: Me, rol: str | None = Query(None, pattern=r"^[a-z][a-z0-9_]{1,39}$"), ad: str | None = Query(None, max_length=80),
+                        sor: bool = False) -> dict:
+    """Denklemin bu kisiye ve role gore one cikan (tur, islem) ciftleri; rol yoksa butun roller, ad: sozlukten secilen rol. sor: modele de sorulur
+    (gunde bir, rol basina); hak dolduysa eldekiler doner."""
+    async with owner_tx(me.owner_id) as conn:
+        try:
+            return await equation.live(conn, me.owner_id, rol, name=ad, ask=sor)
+        except BudgetExceeded:
+            return await equation.live(conn, me.owner_id, rol, name=ad)
+
+
 @router.get("/v1/equation/guess")
 async def equation_guess(request: Request, text: str = Query("", max_length=300)) -> dict:
     """Yazarken canli ipucu: model cagrilmaz, metin kaydedilmez; yalniz oneri (karar chat_turn'undur)."""

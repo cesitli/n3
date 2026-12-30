@@ -726,6 +726,8 @@ async def look(conn: AsyncConnection, owner_id: UUID, text: str, drop: set[str] 
         return Looked(None, empty)
     if strict and not good and local:
         return Looked(None)                                       # yerinde yapilan iste yakin kayit yerine isin kendisi
+    if strict and not good and _far(m, near, rows):
+        return Looked(None)                                       # yer soylendi, kayitlar baska ilde: oranin rehberi cevaplar (answers)
     chips = _chips(m)
     found, close = [_item(f) for f in good[:MAX_ITEMS]], [_item(f) for f in near[:MAX_NEAR]]
     await _buyable(conn, m, {str(r["id"]): r for r in rows}, [*found, *close])
@@ -734,6 +736,19 @@ async def look(conn: AsyncConnection, owner_id: UUID, text: str, drop: set[str] 
             "items": found, "near": close, "total": len(good), **({"more": True} if len(rows) >= pool_size(want) else {}), "order": order,
             "side": want.side, "start": text[:300] if whole else _sentence(m, chips),
             **({"missed": [w.alts[0][:40] for w in m.unknown][:3]} if m.unknown else {})}, sure=not m.unknown and not (goods and m.inside) and not _own_thing(m) and not (strict and _asks(text)))
+
+
+def _far(m: Matcher, near: list[Fit], rows: list[dict]) -> bool:
+    """Kisi yerini soyledi ve rehberde karsiligi olan bir is ariyor; yayindakilerin hepsi baska ilde (ya da yeri yazmiyor) ve kargoyla gelecek
+    urun degil: onlari dizmek yerindeki isletmelerin onunu kapatir."""
+    from app.places.trades import by_key, trade_for
+
+    city = (m.want.place or {}).get("city")
+    t = trade_for(m.want.text) if city else None
+    if t is None or not t.cats or by_key(t.key) is None:
+        return False
+    shop = {str(r["id"]) for r in rows if _in_stock(r)}
+    return all(f.rec.area.get("city") != city and f.rec.id not in shop for f in near)
 
 
 async def for_sale(conn: AsyncConnection, rows: list[dict]) -> dict[str, str | None]:

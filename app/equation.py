@@ -9,8 +9,14 @@ yalniz oneridir ve kaydedilmez. Isin turunu ve islemini model onerir, cekirdek k
 """
 from __future__ import annotations
 
+import asyncio
+import json
+import logging
 import random
 import time
+from datetime import datetime
+from uuid import UUID
+from zoneinfo import ZoneInfo
 
 import psycopg
 from psycopg import AsyncConnection
@@ -19,7 +25,11 @@ from app import actions, catalog
 from app.places import areas as tr_areas
 from app.places.tr import IL, capital
 
+log = logging.getLogger("n3.equation")
+
 _TTL = 300
+TR = ZoneInfo("Europe/Istanbul")
+MONTHS = ("ocak", "şubat", "mart", "nisan", "mayıs", "haziran", "temmuz", "ağustos", "eylül", "ekim", "kasım", "aralık")
 _cache: dict[str, tuple[float, dict]] = {}
 _NEGATIVE = ("cancelled",)
 
@@ -27,7 +37,7 @@ _NEGATIVE = ("cancelled",)
 async def _actors(conn: AsyncConnection) -> list[dict]:
     """Ust aktor turleri (Kisi, Isletme, Yari kurum, Kurum, Yapay zeka vekili)."""
     cur = await conn.execute(
-        """SELECT name AS key, attributes ->> 'label' AS label FROM core.nodes
+        """SELECT name AS key, attributes ->> 'label' AS label, coalesce((attributes ->> 'org')::boolean, false) AS org FROM core.nodes
             WHERE owner_id IS NULL AND kind = 'actor_type' AND status = 'active'
               AND coalesce(jsonb_array_length(attributes -> 'parents'), 0) = 0
             ORDER BY coalesce((attributes ->> 'order')::int, 99), name""")
@@ -160,6 +170,8 @@ async def rows(conn: AsyncConnection | None, *, cache: bool = True) -> dict:
         actors_, outs, roles_ = await _actors(conn), await _outcomes(conn), await _roles(conn)
     from app import directory
     d = {"actors": actors_, "journeys": journeys(outs), "types": type_tree(), "roles": roles_,
+         # ise tur baglanmayan islemler (sozlukteki typed): her turle birlikte secilebilir
+         "free": [a.key for a in actions.current().ordered() if "chat" in a.entry and a.flow and not a.typed],
          # giris sayfasi olan butun turler (alt turun alti dahil): sayfadan gelen tur denklemde bulunur
          "all_types": [{"key": t.key, "label": capital(t.label), "journeys": list(directory.sentences(t))}
                        for t in directory.listed_types()]}
@@ -191,6 +203,133 @@ async def screen(conn: AsyncConnection) -> dict:
             "all_types": [*({**x, "journeys": list(dict.fromkeys([*x["journeys"], *buying]))} if x["key"] in on_sale and x["journeys"] else x
                             for x in d["all_types"]),
                           *({**face(t), "journeys": ways(t)} for t in goods if t.key not in known)]}
+
+
+# --- Canli satirlar: her kisiye ve role gore, gercek kullanimdan -----------------------------------------------------
+USE_TTL = 3600          # baskalarinin kullanimi (135) en gec bu kadar surede tazelenir
+IDEA_TTL = 86400        # rolun modelden gelen onerisi
+OWN_READ, PAIRS = 200, 24
+_use: tuple[float, list[dict]] | None = None
+_use_task: asyncio.Task | None = None
+_ideas: dict[tuple, tuple[float, list[tuple[str, str]]]] = {}
+
+
+def forget() -> None:
+    """Testler ve sozluk degisikligi icin."""
+    global _use
+    _use = None
+    _ideas.clear()
+    _cache.clear()
+
+
+def _fits(d: dict, t: str | None, j: str | None) -> bool:
+    """Tur ve islem sozlukte var ve birlikte yurur mu (cekirdegin denetimi; model ya da eski kayit ne derse desin)."""
+    if t is None or j is None:
+        return False
+    ways = {x["key"]: x["journeys"] for x in d["all_types"]}
+    return t in ways and (j in ways[t] or j in d["free"])
+
+
+async def _read_use(conn: AsyncConnection) -> list[dict]:
+    try:
+        async with conn.transaction():
+            return await (await conn.execute("SELECT role, type, action, people FROM core.equation_use()")).fetchall()
+    except psycopg.Error:                   # 135 calistirilmadi: yalniz kisinin kendi isleri ve model
+        return []
+
+
+async def _renew_use() -> None:
+    from app.db.pool import anon_tx
+
+    global _use
+    try:
+        async with anon_tx() as conn:
+            _use = (time.monotonic(), await _read_use(conn))
+    except Exception as e:      # noqa: BLE001 -- eski sayilar gecerli kalir
+        log.warning("denklem kullanimi okunamadi: %s", type(e).__name__)
+
+
+def _people() -> list[dict]:
+    """Baskalarinin hangi rolde ne yaptigi. Kimse sayimi beklemez: suresi dolan liste kullanilir, yenisi arkada okunur."""
+    global _use_task
+    if (_use is None or time.monotonic() - _use[0] > USE_TTL) and (_use_task is None or _use_task.done()):
+        _use_task = asyncio.create_task(_renew_use())
+    return _use[1] if _use else []
+
+
+async def _own(conn: AsyncConnection, owner_id: UUID, role: str | None) -> list[tuple[str | None, str | None]]:
+    """Kisinin bu roldeki son isleri (tur, islem), yeniden eskiye."""
+    cur = await conn.execute(
+        """SELECT coalesce(i.constraints ->> 'type', i.constraints #>> '{booking,business_type}', i.constraints #>> '{booking_draft,business_type}') AS t,
+                  coalesce(i.constraints ->> 'route', i.kind) AS j
+             FROM core.intents i LEFT JOIN core.edges e ON e.id = i.role_edge_id LEFT JOIN core.nodes r ON r.id = e.target_id
+            WHERE i.owner_id = %s AND (%s::text IS NULL OR coalesce(r.name, 'personal') = %s)
+              AND NOT coalesce((i.constraints ->> 'erased')::boolean, false)
+            ORDER BY i.created_at DESC LIMIT %s""", (owner_id, role, role, OWN_READ))
+    return [(r["t"], r["j"]) for r in await cur.fetchall()]
+
+
+def _idea_key(me: dict) -> tuple:
+    acts = actions.current()
+    return (me["label"].casefold(), (me.get("occupation") or {}).get("key"), datetime.now(TR).month, id(acts), catalog.stamp()[1])
+
+
+async def _ask(conn: AsyncConnection, owner_id: UUID, me: dict, d: dict) -> list[tuple[str, str]]:
+    """Bu roldeki birinin en cok yapacagi isler: model yalniz sozlukteki tur ve islemlerden secer; cikan ciftler
+    cekirdekte denetlenir (_fits). Kisinin isleri modele gitmez, cevap ayni roldeki herkes icin saklanir."""
+    from app.agent import prompts
+    from app.llm.client import call_json
+
+    types = {t["label"]: t["key"] for t in d["all_types"]}
+    acts = {j["label"]: j["key"] for j in d["journeys"] if j["label"]}
+    data, err = await call_json(
+        conn, owner_id=owner_id, intent_id=None, purpose="equation", prompt_version=prompts.EQUATION_VERSION, system=prompts.EQUATION_SYSTEM,
+        user=json.dumps({"rol": me["label"], "meslek": (me.get("occupation") or {}).get("label"), "ay": MONTHS[datetime.now(TR).month - 1],
+                         "turler": [{"ad": t["label"], "islemler": [x for x, k in acts.items() if k in t["journeys"]]} for t in d["all_types"]],
+                         "her_turde": [x for x, k in acts.items() if k in d["free"]]}, ensure_ascii=False), think=False)
+    if err:
+        return []
+    got = (data or {}).get("isler")
+    pairs = [(types.get(str(x.get("tur"))), acts.get(str(x.get("islem")))) for x in (got if isinstance(got, list) else []) if isinstance(x, dict)]
+    out = list(dict.fromkeys(p for p in pairs if _fits(d, *p)))[:PAIRS]
+    if len(_ideas) > 2000:
+        _ideas.clear()
+    _ideas[_idea_key(me)] = (time.monotonic(), out)
+    return out
+
+
+async def live(conn: AsyncConnection, owner_id: UUID, role: str | None, *, name: str | None = None, ask: bool = False) -> dict:
+    """Secili rolde one cikan (tur, islem) ciftleri; once kisinin kendi isleri, sonra ayni roldeki baskalarinin yaptiklari,
+    sonra modelin onerisi. Satirlarin sirasi bundan cikar; hicbiri secim yerine gecmez. role None: butun roller.
+    name: Rol satirindan secilen, henuz kisinin olmayan sozluk rolu; sozlukte yoksa yok sayilir. more: bu rol icin modele henuz sorulmadi (ekran beklemez, ikinci istek ask ile gelir)."""
+    from app.agent.roles import PERSONAL, PERSONAL_LABEL, slugify, user_roles
+
+    d = await screen(conn)
+    known = name is not None and any(k["label"] == name for sec in d["roles"] for k in sec["kids"])
+    if known:
+        role = slugify(name)
+    out: dict[tuple, str] = {}
+    own = await _own(conn, owner_id, role)
+    # bir kez kurulan sayfa yeniden onerilmez; satirda "Hepsi" altinda durur
+    once = {j for _, j in own if (a := actions.get(j)) is not None and a.flow == "page_setup"}
+    for p in own:
+        if _fits(d, *p):
+            out.setdefault(p, "own")
+    for r in _people():
+        p = (r["type"], r["action"])
+        if (role is None or r["role"] == role) and _fits(d, *p):
+            out.setdefault(p, "people")
+    key = role or PERSONAL
+    me = {"label": name} if known else {"label": PERSONAL_LABEL} if key == PERSONAL else next((r for r in await user_roles(conn, owner_id) if r["name"] == key), None)
+    more = False
+    if me is not None and not me.get("sensitive"):
+        hit = _ideas.get(_idea_key(me))
+        if hit is None or time.monotonic() - hit[0] > IDEA_TTL:
+            more = not ask
+            hit = (0, await _ask(conn, owner_id, me, d)) if ask else hit
+        for p in hit[1] if hit else ():
+            out.setdefault(p, "model")
+    return {"pairs": [{"type": t, "journey": j, "by": by} for (t, j), by in out.items() if j not in once][:PAIRS * 2], **({"more": True} if more else {})}
 
 
 def guess(text: str) -> dict:

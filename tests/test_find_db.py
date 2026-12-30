@@ -166,3 +166,21 @@ async def test_adaylari_bulan_islev_yalniz_aciktaki_kaydi_verir(client, temiz): 
                      SELECT %s, kind, name || ' ' || g, visibility, status, attributes, now() + interval '1 minute' FROM core.nodes, generate_series(1, 250) g WHERE id = %s""", (oteki, ids[3]))
         assert bul().index(ids[3]) == 200
         c.rollback()
+
+
+async def test_baska_ildeki_kayit_yerindeki_isletmeleri_kapatmaz(client):  # noqa: F811
+    """"Samsun İlkadım boyacı var mı?": yalniz baska ilde yayinda kayit varsa oralar dizilmez, sorulan yerin rehberi gelir."""
+    tur = isler.rehber_turu()
+    lid = isler.yayinda("Uzak Usta", tur, "Van", "Edremit")
+    isler.isletme_ekle("Samsun", "İlkadım", "Yakın Usta", "+903620000078", "Deneme Sk. 2")
+    try:
+        await _guest(client)
+        d = await _yaz(client, f"Samsun İlkadım {tur.label} var mı?")
+        assert any(b["type"] == "guide" for b in (d["screen"] or {}).get("blocks", [])), json.dumps(d, ensure_ascii=False)[:1500]
+        rehber = next(b for b in d["screen"]["blocks"] if b["type"] == "guide")
+        assert "Yakın Usta" in {i["name"] for i in rehber["items"]} and d["intent_id"] is None
+        b = _liste(await _yaz(client, f"Van Edremit {tur.label} var mı?"))          # kendi ilinde yine bulunur
+        assert b and lid in {i["listing_id"] for i in b["items"]}
+    finally:
+        with psycopg.connect(ADMIN, autocommit=True) as c:
+            c.execute("DELETE FROM core.nodes WHERE id = %s", (lid,))

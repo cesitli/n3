@@ -406,6 +406,7 @@ input[type=range] { width: 100%; accent-color: var(--brand); }
 .eq-op { text-align: center; color: var(--muted); font-weight: 700; font-size: 13px; line-height: 1; border-top: 1px dashed var(--line); padding-top: 4px; }
 .eq-c.on { background: var(--brand); color: var(--brand-ink); border-color: var(--brand); }
 .eq-c.off { opacity: .55; }
+a.eq-c { text-decoration: none; } .eq-say { align-self: center; }
 .eq-c.ai, .eq-dash { outline: 2px dashed var(--run); outline-offset: -2px; }
 .eq-dash { display: inline-block; width: 14px; height: 12px; border-radius: 4px; vertical-align: -1px; }
 .eq-res { background: var(--ok-bg); color: var(--ok); border-radius: 12px; padding: 7px 10px; font-weight: 600; font-size: 14px; }
