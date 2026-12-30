@@ -1752,6 +1752,8 @@ input.money { max-width: 220px; font-variant-numeric: tabular-nums; }
 .site-foot .sf-links a { color: var(--ink); text-decoration: none; }
 .site-foot .sf-links a:hover { text-decoration: underline; }
 .site-foot .sf-note { margin: 0; }
+.site-foot .sf-pay { margin: 4px 0 0; }
+.site-foot .sf-pay img { display: block; max-width: 100%; height: auto; }
 /* Aydınlatma ekranı: uygulama kabuğu (menü, yan panel, giriş düğmeleri) henüz boştur; yalnız metin ve alt bilgi */
 :is(body.on-notice, body.on-visit) :is(.rail, .board, .topline, .rail-show, #rail-toggle) { display: none !important; }
 :is(body.on-notice, body.on-visit) .top { display: flex; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--line); }
