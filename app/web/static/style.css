@@ -2172,3 +2172,4 @@ a.fd-item { text-decoration: none; }
 .need:hover { border-color: var(--ink); }
 .needs > .link-btn { padding-left: 0; }
 @media (max-width: 600px) { .needs-l { grid-template-columns: 1fr; } }
+.gapfix p { margin: 0; }

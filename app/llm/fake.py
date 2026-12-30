@@ -276,6 +276,14 @@ class FakeProvider:
             read = json.loads(user.split("\n\nOnceki", 1)[0])["okunan"]
             out = {"reply": " ".join(str(r.get("metin") or json.dumps(r, ensure_ascii=False)) for r in read)[:600] or "Bilgi yok.",
                    "suggestions": ["Biraz daha anlat"]}
+        elif purpose == "gap_fix":
+            # Isareti ayni olanlar bir grup; ayni adli eski gruba eklenir (gercek modelde anlam)
+            c = json.loads(user)
+            by: dict[str, list] = {}
+            for g in c["eksikler"]:
+                by.setdefault(g["isaret"], []).append(g)
+            out = {"gruplar": [{"no": next((x["no"] for x in c["gruplar"] if x["baslik"] == xs[0]["ad"]), None), "baslik": xs[0]["ad"], "neden": "Bu iş için bağlantı yok.",
+                                "cozum": "Bağlantı kurulur, kişi buradan bitirir.", "yol": "build", "eksikler": [x["no"] for x in xs]} for xs in by.values()]}
         elif purpose == "steps_plan":
             out = _steps_plan(json.loads(user.split("\n\nOnceki", 1)[0]))
         elif purpose == "step_do":

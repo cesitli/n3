@@ -23,7 +23,7 @@ def test_itiraz_kisa_sozdur():
 def test_sozluk_tutarli():
     b = gaps.book()
     assert {"cannot", "refused", "not_understood", "wrong", "expired", "no_model"} <= set(b["signals"])
-    assert any(x["open"] for x in b["statuses"].values()) and any(x.get("again") for x in b["statuses"].values())
+    assert b["ways"] and b["limits"]["batch"] and any(x["open"] for x in b["statuses"].values()) and any(x.get("again") for x in b["statuses"].values())
 
 
 pytestmark = pytest.mark.skipif(not ADMIN, reason="N3_TEST_ADMIN_URL tanimli degil")
@@ -32,6 +32,7 @@ pytestmark = pytest.mark.skipif(not ADMIN, reason="N3_TEST_ADMIN_URL tanimli deg
 @pytest.fixture
 async def client(_client):  # noqa: F811
     _q("DELETE FROM core.gaps")
+    _q("DELETE FROM core.gap_fixes")
     return _client
 
 
@@ -42,8 +43,8 @@ def _q(sql, *a):
 
 
 def _rows():
-    return _q("""SELECT g.signal, g.label, g.status, count(DISTINCT h.owner_id) FROM core.gaps g LEFT JOIN core.gap_hits h ON h.gap_id = g.id
-                  GROUP BY g.id ORDER BY g.first_at""")
+    return _q("""SELECT g.signal, g.label, coalesce(f.status, 'open'), count(DISTINCT h.owner_id) FROM core.gaps g LEFT JOIN core.gap_hits h ON h.gap_id = g.id
+                  LEFT JOIN core.gap_fixes f ON f.id = g.fix_id GROUP BY g.id, f.id ORDER BY g.first_at""")
 
 
 class Model(FakeProvider):
@@ -155,27 +156,54 @@ async def test_suresi_dolan_is_gece_bir_kez_sayilir(client, monkeypatch):
     assert all("boyatmak" not in r[1].lower() for r in _rows())          # kisinin cumlesi degil, islemin ve turun adi
 
 
-async def test_yonetici_karar_verir_yeniden_yasanan_acilir(client, monkeypatch):
-    _model(monkeypatch, _cevap("Uçak bileti almak"))
-    cl = await _guest(client)
-    await _yaz(cl, "Uçak bileti al")
-    gid = _q("SELECT id FROM core.gaps")[0][0]
-    assert (await cl.post(f"/v1/admin/gaps/{gid}", json={"status": "done"})).status_code == 403
+async def _yonetici():
     me = _q("SELECT owner_id FROM core.auth_tokens WHERE token_type = 'session' ORDER BY created_at DESC LIMIT 1")[0][0]
     _q("SELECT core.admin_grant(%s, '{catalog}')", me)
+    return me
+
+
+async def test_sistem_nedeni_ve_cozumu_yazar_yonetici_karar_verir(client, monkeypatch):
+    _model(monkeypatch, _cevap("Uçak bileti almak"), _cevap("Otobüs bileti almak"), _cevap("Uçak bileti almak"))
+    cl = await _guest(client)
+    await _yaz(cl, "Uçak bileti al")
+    await _yaz(cl, "Otobüs bileti al")
+    assert (await cl.post("/v1/admin/gaps/look")).status_code == 403
+    me = await _yonetici()
     v = (await cl.get("/v1/admin")).json()["gaps"]
-    assert v["total"] == 1 and v["items"][0]["people"] == 1 and v["items"][0]["why"] and str(me) not in json.dumps(v)
-    assert (await cl.post(f"/v1/admin/gaps/{gid}", json={"status": "olmayan"})).status_code == 422
+    assert v["items"] == [] and v["loose"]["total"] == 2 and v["loose"]["items"][0]["why"]
+
+    r = await cl.post("/v1/admin/gaps/look")
+    assert r.status_code == 200 and r.json()["looked"] == 2, r.text       # liste ayiklamak yok: sistem gruplar
+    v = (await cl.get("/v1/admin")).json()["gaps"]
+    (x,) = v["items"]
+    assert v["loose"]["total"] == 0 and x["cause"] and x["solution"] and x["way"] and x["week"] == 1 and len(x["asked"]) == 2
+    assert str(me) not in json.dumps(v)
+    url = f"/v1/admin/gaps/{x['id']}"
+    assert (await cl.post(url, json={"status": "olmayan"})).status_code == 422
     assert (await cl.post(f"/v1/admin/gaps/{uuid.uuid4()}", json={"status": "done"})).status_code == 404
-    assert (await cl.post(f"/v1/admin/gaps/{gid}", json={"status": "planned"})).status_code == 200
+    assert (await cl.post(url, json={"status": "planned"})).status_code == 200
     assert (await cl.get("/v1/admin")).json()["gaps"]["items"][0]["status_label"]            # yapilacak olan listede kalir
-    assert (await cl.post(f"/v1/admin/gaps/{gid}", json={"status": "done"})).status_code == 200
+    assert (await cl.post(url, json={"status": "done"})).status_code == 200
     assert (await cl.get("/v1/admin")).json()["gaps"]["items"] == []
     await _yaz(cl, "Uçak bileti alır mısın")
-    assert _rows()[0][2] == "open"                                                            # yapiliyor denmisti, yine yasandi
-    await cl.post(f"/v1/admin/gaps/{gid}", json={"status": "barred"})
+    assert {r[2] for r in _rows()} == {"open"}                                                # yapiliyor denmisti, yine yasandi
+    await cl.post(url, json={"status": "barred"})
     await _yaz(cl, "Uçak bileti al lütfen")
-    assert _rows()[0][2] == "barred"
+    assert {r[2] for r in _rows()} == {"barred"}
+
+
+async def test_gece_kendiliginden_inceler_yeni_eksik_eski_oneriye_girer(client, monkeypatch):
+    _model(monkeypatch, _cevap("Uçak bileti almak"), _cevap("Vapur bileti almak"))
+    cl = await _guest(client)
+    await _yaz(cl, "Uçak bileti al")
+    _q("UPDATE core.admins SET revoked_at = now() WHERE revoked_at IS NULL")
+    assert await gaps.nightly() == 0                                                          # yonetici yoksa model cagrilmaz
+    await _yonetici()
+    assert await gaps.nightly() == 1
+    assert await gaps.nightly() == 0                                                          # yeni eksik yoksa model cagrilmaz
+    await _yaz(cl, "Vapur bileti al")
+    assert await gaps.nightly() == 1
+    assert _q("SELECT count(*) FROM core.gap_fixes")[0][0] in (1, 2)
 
 
 async def test_kurulmamissa_sohbet_surer(client, monkeypatch):

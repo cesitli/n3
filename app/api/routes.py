@@ -3930,6 +3930,16 @@ async def admin_overview(me: Me) -> dict:
         raise _flow_error(e) from e
 
 
+@router.post("/v1/admin/gaps/look")
+async def admin_gaps_look(me: Me) -> dict:
+    """Henuz incelenmemis eksikleri sistem simdi gruplar, nedenini ve cozumunu yazar (gece kendiliginden de yapilir)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await gaps.look(conn, me.owner_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
 @router.post("/v1/admin/gaps/{gap_id}")
 async def admin_gap(gap_id: UUID, body: gaps.GapDecideIn, me: Me) -> dict:
     """Yapilamayan is (136): katalog yoneticisi yapilacak, artik yapiliyor, zararli ya da eksik degil der."""

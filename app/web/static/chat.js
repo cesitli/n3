@@ -2035,6 +2035,29 @@
     return el("div", { class: "archive" }, [open, list]);
   }
 
+  function gapFixes(g, run) {
+    const many = (x) => (x.week ? `Bu hafta ${x.week} kişi` : `Toplam ${x.people} kişi`);
+    const out = g.items.map((x) => {
+      const row = el("div", { class: "card group gapfix" }, [
+        el("span", { class: "rhead" }, [el("b", { text: x.title }), el("span", { class: "tag", text: many(x) })]),
+        el("p", {}, [el("b", { text: "Neden: " }), document.createTextNode(x.cause)]),
+        el("p", {}, [el("b", { text: "Çözüm önerim: " }), document.createTextNode(x.solution)]),
+        el("span", { class: "muted small", text: [x.way, x.status_label].filter(Boolean).join(" · ") }),
+        el("details", { class: "small" }, [el("summary", { text: "Ne istediler?" }), el("ul", {}, x.asked.map((t) => el("li", { text: t })))])]);
+      row.append(el("div", { class: "actions" }, g.statuses.filter((s) => s.id !== x.status).map((s, i) =>
+        el("button", { type: "button", class: "btn" + (i ? "" : " primary"), text: s.act, onclick: run(row, `/v1/admin/gaps/${x.id}`, () => ({ status: s.id })) }))));
+      return row;
+    });
+    if (g.loose.total) {
+      const row = el("div", { class: "card group" }, [
+        el("p", { text: `${g.loose.total} yeni istek henüz incelenmedi. Her gece kendiliğinden incelerim.` }),
+        el("details", { class: "small" }, [el("summary", { text: "İstekleri gör" }), el("ul", {}, g.loose.items.map((x) => el("li", { text: `${x.label} (${x.people} kişi, ${x.why.toLocaleLowerCase("tr")})` })))])]);
+      row.append(el("div", { class: "actions" }, [el("button", { type: "button", class: "btn", text: "Şimdi incele", onclick: run(row, "/v1/admin/gaps/look", () => ({})) })]));
+      out.push(row);
+    }
+    return out.length ? out : [el("p", { class: "muted small", text: "Şu an yapamadığımız bir istek yok." })];
+  }
+
   /* ---------- Ana ekran ---------- */
   /* "Birlikte yapacağımız işi söyle": sohbet kutusunun altında örnek cümleler (veriden; işletmesi olana kendi
      modüllerinin hızlı işleri). Örneğe dokununca doğrudan gönderilir. */
@@ -3999,15 +4022,8 @@
       row.append(el("div", { class: "actions" }, [go]));
       return row;
     }) : [el("p", { class: "muted small", text: "Bekleyen geri bildirim yok." })]));
-    // Sistemin yapamadığı işler: en çok kişinin yaşadığı üstte. Kişi görünmez, yalnız sayısı yazar
-    if (v.gaps) parts.push(section(`Henüz yapamadıklarımız (${v.gaps.total})`, v.gaps.items.length ? v.gaps.items.map((g) => {
-      const row = el("div", { class: "card group" }, [
-        el("span", { class: "rhead" }, [el("b", { text: g.label }), el("span", { class: "tag", text: `${g.people} kişi` })]),
-        el("span", { class: "muted small", text: [g.why, "son: " + new Date(g.last_at).toLocaleDateString("tr-TR", { day: "numeric", month: "long" }), g.status_label].filter(Boolean).join(" · ") })]);
-      row.append(el("div", { class: "actions" }, v.gaps.statuses.filter((s) => s.id !== g.status).map((s) =>
-        el("button", { type: "button", class: "chip", text: s.label, onclick: run(row, `/v1/admin/gaps/${g.id}`, () => ({ status: s.id })) }))));
-      return row;
-    }) : [el("p", { class: "muted small", text: "Yapılamayan bir istek kaydedilmedi." })]));
+    // Sistemin yapamadıkları: nedeni ve çözümü sistem yazar, yönetici yalnız karar verir. Kişi görünmez, sayısı yazar
+    if (v.gaps) parts.push(section("Yapamadıklarımız ve çözüm önerilerim", gapFixes(v.gaps, run)));
     if (v.reports) parts.push(section("Şikayetler", v.reports.length ? v.reports.map((r) => {
       const why = reason(r.reason === "appeal" ? "Kararın gerekçesi (sahibe gösterilir)" : "Gerekçe (sahibe gösterilir)");
       const row = el("div", { class: "card group" + (r.reason === "appeal" ? " hot" : "") }, [

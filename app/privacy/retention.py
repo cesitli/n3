@@ -95,6 +95,7 @@ async def run(limit: int = 500) -> dict:
     except errors.UndefinedFunction:   # 128 kurulmamis
         stats["feedback_shots"] = 0
     stats["gaps"] = await gaps.expired()       # suresi sonucsuz dolan isler gelistirilecekler listesine (136)
+    stats["gap_fixes"] = await gaps.nightly()  # gunun eksikleri: neden ve cozum onerisi
     async with anon_tx() as conn:
         cur = await conn.execute("SELECT core.learning_flush(%s) AS n", (s.learning_batch_min,))
         stats["flushed"] = int((await cur.fetchone())["n"])
