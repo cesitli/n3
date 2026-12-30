@@ -222,3 +222,27 @@ def test_payment_provider_is_named_in_footer(monkeypatch):
     assert "PAYTR Ödeme ve Elektronik Para Kuruluşu A.Ş. tarafından sağlanmaktadır." in f and 'href="https://www.paytr.com"' in f
     monkeypatch.setattr(s, "psp", "off")
     assert "PAYTR" not in legal.footer_html()
+
+
+async def test_pages_name_only_configured_payment_providers(cl, monkeypatch):
+    """Yalniz anahtari girilmis kurulusun adi yazilir: basvurusu suren ya da kapanan kurulus fiyat, alt bilgi ve on
+    bilgilendirme metninde gecmez."""
+    from app.config import get_settings
+    for k in ("N3_IYZICO_API_KEY", "N3_IYZICO_SECRET_KEY"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("N3_PAYTR_MERCHANT_ID", "123456")
+    monkeypatch.setenv("N3_PAYTR_MERCHANT_KEY", "AbCdEfGhIjKlMnOp")
+    monkeypatch.setenv("N3_PAYTR_MERCHANT_SALT", "QrStUvWxYz012345")
+    get_settings.cache_clear()
+    try:
+        _stub(monkeypatch, ACTIVE, PRICES)
+        for slug in ("fiyatlar", "on-bilgilendirme-formu"):
+            t = (await cl.get(f"/{slug}")).text
+            assert "PayTR" in t and "iyzico" not in t, slug
+        monkeypatch.setenv("N3_IYZICO_API_KEY", "a" * 20)
+        monkeypatch.setenv("N3_IYZICO_SECRET_KEY", "b" * 20)
+        get_settings.cache_clear()
+        legal._CACHE.update(at=0.0, val=None)
+        assert "PayTR ve iyzico" in (await cl.get("/fiyatlar")).text
+    finally:
+        get_settings.cache_clear()

@@ -63,7 +63,16 @@ PAGES: dict[str, dict] = {
     "gizlilik-ve-kvkk": {"title": "Gizlilik politikası ve KVKK aydınlatma metni", "short": "Gizlilik ve KVKK",
                          "description": "Kişisel verilerin hangi amaçla işlendiği, kimlere aktarıldığı, saklama süreleri ve haklarınız."},
 }
-PSP_NAMES = "PayTR ve iyzico"
+PSP_NAMES = "PayTR ve iyzico"          # anahtar girilmemis gelistirme ortaminda; canlida psp_names()
+PSP_LABELS = (("paytr", "PayTR"), ("iyzico", "iyzico"))
+
+
+def psp_names() -> str:
+    """Metinlerde adi gecen odeme kuruluslari: yalniz anahtari sunucuda girilmis olanlar (basvurusu suren ya da
+    kapanan kurulusun adi yazilmaz). Hicbiri yoksa (gelistirme) PSP_NAMES."""
+    from app import payments
+    names = [label for key, label in PSP_LABELS if payments.configured(key)]
+    return " ve ".join(names) if names else PSP_NAMES
 # Kurulusun uye isyeri sozlesmesinin sitede istedigi cumle ve baglanti (PayTR 10.3). Yalniz acik olan kurulus icin yazilir.
 PSP_SAYS = {"paytr": ("Bu internet sitesinde/uygulamadaki ödeme hizmetleri PAYTR Ödeme ve Elektronik Para Kuruluşu A.Ş. tarafından sağlanmaktadır.",
                       "https://www.paytr.com", "paytr.com")}
@@ -217,7 +226,7 @@ def _fields(o: dict) -> dict[str, str]:
         "html_asistan_cumleleri": _says_html(),
         "html_vekil_isleri": _skills_html(),
         "site": _v(_site()),
-        "psp": PSP_NAMES,
+        "psp": psp_names(),
         "kdv": _pct(t.get("vat_rate")),
         "iade_gun": str(days),
         "iade_ay": str(int(t.get("refunds_per_month") or 0)),
@@ -308,7 +317,7 @@ def prices_page(o: dict) -> str:
            "eşleşme) hizmet kredisiyle ödenir. İşletmeniz için bir paket seçin; ödeme onaylanınca kredi "
            "<b>anında</b> hesabınıza tanımlanır. Fiziksel ürün ya da kargo yoktur.</p>",
            f'<p class="muted">Ödediğiniz her 1 TL için 1 kredi alırsınız, KDV dahil. Fatura ödeme anında kesilir ve e-postanıza gelir. '
-           f"Ödeme {PSP_NAMES} güvenli ödeme sayfasında alınır; kart bilgileriniz bize ulaşmaz.</p>"]
+           f"Ödeme {psp_names()} güvenli ödeme sayfasında alınır; kart bilgileriniz bize ulaşmaz.</p>"]
     if o["packages"]:
         cards = []
         for k in o["packages"]:
@@ -347,7 +356,7 @@ def prices_page(o: dict) -> str:
             "<li>Fatura bilgilerinizi yazın: bireysel ya da kurumsal (unvan, vergi numarası, vergi dairesi).</li>"
             "<li><a href=\"/on-bilgilendirme-formu\">Ön bilgilendirme formunu</a> ve "
             "<a href=\"/mesafeli-satis-sozlesmesi\">mesafeli satış sözleşmesini</a> onaylayın.</li>"
-            f"<li>{PSP_NAMES} güvenli ödeme sayfasında kartınızla ödeyin.</li>"
+            f"<li>{psp_names()} güvenli ödeme sayfasında kartınızla ödeyin.</li>"
             "<li>Ödeme onaylanınca kredi anında hesabınıza yüklenir; bakiyenizi, faturanızı ve hareketlerinizi "
             "<b>Kredim</b> sayfasında görürsünüz.</li></ol>",
             "<h2>Bilmeniz gerekenler</h2>",
@@ -386,5 +395,5 @@ def footer_html() -> str:
     psp = f'<p class="sf-note">{html.escape(say[0])} <a href="{say[1]}" target="_blank" rel="noopener">{say[2]}</a></p>' if say else ""
     return ('<footer class="site-foot" aria-label="Site bilgileri"><nav class="sf-links">' + links + "</nav>"
             f'<p class="sf-note">© {year} {_v(c["unvan"])} · {_v(c["adres"])} · {_v(c["eposta"])}</p>'
-            f'<p class="sf-note">Ödemeler {PSP_NAMES} altyapısıyla alınır; kart bilgileriniz bize ulaşmaz. '
+            f'<p class="sf-note">Ödemeler {psp_names()} altyapısıyla alınır; kart bilgileriniz bize ulaşmaz. '
             "Satın alınan hizmet kredisi anında hesabınıza tanımlanır; satın alınan ürünü satıcısı gönderir.</p>" + psp + "</footer>")
