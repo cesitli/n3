@@ -34,7 +34,7 @@ offline: ContextVar[bool] = ContextVar("n3_llm_offline", default=False)
 # Kullanicinin "gunluk model kullanimi"ndan sayilmaz; kendi ayri tavanlari vardir ve tavan dolunca
 # kural tabanli yola dusulur (kullaniciya hata gosterilmez).
 BACKGROUND_PURPOSES: tuple[str, ...] = ("screen", "seo_text", "check", "scene", "listing_text", "type_places",
-                                       "counterpart", "catalog_types", "supply_text", "match")
+                                       "counterpart", "catalog_types", "supply_text", "match", "equation")
 
 
 def get_provider() -> LLMProvider:

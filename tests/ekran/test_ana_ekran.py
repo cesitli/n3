@@ -572,3 +572,47 @@ async def test_is_listesi_gelmezse_sol_taraf_soyler_ve_yeniden_dener(sayfa):
     await expect(p.locator("#rail-roles .rrole").first).to_be_visible()
     await expect(liste).to_contain_text("Henüz işin yok")
     sayfa.errors.clear()      # 503 bu denemenin kendisi
+
+
+async def test_denklem_role_ve_secime_gore_degisir(sayfa):
+    """Satirlar sabit degil: rol degisince Ne ve Islem o role gore gelir, secim obur satiri daraltir, sonuca dokunmak islemi
+    secer, cumle kalibi olmayan islem de baslar, Kim satirindaki kurum acilir."""
+    p = await _ana(sayfa)
+    d = (await sayfa.api.get("/v1/equation")).json()
+    adi = {x["key"]: x["label"] for x in d["all_types"]} | {x["key"]: x["label"] for x in d["journeys"]}
+    kendi = [t for t in d["all_types"] if t["journeys"]]
+    a, b = kendi[:4], kendi[4:8]
+    ozgur = next(x for x in d["journeys"] if x["key"] in d["free"] and not x["tpl"] and x["results"])
+    rol = next(k["label"] for s in d["roles"] for k in s["kids"])
+    cift = lambda ts: [{"type": t["key"], "journey": t["journeys"][0], "by": "people"} for t in ts]      # noqa: E731
+
+    async def ver(r):
+        await r.fulfill(json={"pairs": [*cift(b), {"type": b[0]["key"], "journey": ozgur["key"], "by": "model"}] if "ad=" in r.request.url else cift(a)})
+    await p.route("**/v1/equation/live*", ver)
+    await p.reload()
+    ne, islem = _satir(p, "Ne"), _satir(p, "İşlem")
+    for t in a:
+        await expect(ne.get_by_role("button", name=adi[t["key"]], exact=True)).to_be_visible()
+    await expect(ne.get_by_role("button", name=adi[b[0]["key"]], exact=True)).to_have_count(0)
+    await sayfa.shot("denklem-kisisel")
+    await _satir(p, "Rol").get_by_role("button", name=re.compile("Rol seç")).click()
+    await _satir(p, "Rol").get_by_role("button", name=d["roles"][0]["label"], exact=True).click()
+    await _satir(p, "Rol").get_by_role("button", name=rol, exact=True).click()
+    for t in b:
+        await expect(ne.get_by_role("button", name=adi[t["key"]], exact=True)).to_be_visible()
+    await expect(ne.get_by_role("button", name=adi[a[0]["key"]], exact=True)).to_have_count(0)
+    await sayfa.shot("denklem-baska-rol")
+    await ne.get_by_role("button", name="Hepsi", exact=True).click()                    # sozlugun tamami bir dokunus otede
+    await expect(ne.get_by_role("button", name=d["types"][-1]["label"], exact=True)).to_be_visible()
+    await ne.get_by_role("button", name="Daha az", exact=True).click()
+    await _satir(p, "Sonuç").get_by_role("button", name=ozgur["results"][0], exact=True).click()
+    await expect(islem.locator(".chip.on")).to_have_text(ozgur["label"])
+    await ne.get_by_role("button", name=adi[b[0]["key"]], exact=True).click()
+    await sayfa.shot("denklem-secili")
+    await _satir(p, "Kim").get_by_role("button", name=next(x["label"] for x in d["actors"] if x["org"]), exact=True).click()
+    await expect(_satir(p, "Kim").get_by_role("button", name=re.compile("ekle$"))).to_be_visible()
+    await _satir(p, "Kim").get_by_role("button", name="Geri", exact=True).click()
+    assert ozgur["label"].split()[-1] in await p.input_value("#ask-input")
+    async with p.expect_response(re.compile("/v1/chat$")) as r:                        # onceden dugme hicbir sey yapmiyordu
+        await p.locator("#eq .eq-go").click()
+    assert (await r.value).status == 200

@@ -781,9 +781,11 @@
       title: title || text, text, onclick: () => { suggTab = id; paintSuggestions(); } });
     let tabs = null;
     if (groups.length > 1) {
-      const first = tabsAll ? groups : groups.slice(0, isPhone() ? 2 : HOME_TABS);
+      // Arşivdeki iş, aynı adlı başka bir iş varken ayrı düğme olmaz; süren her işin kendi düğmesi durur
+      const kinds = groups.filter((x, i) => x === g || mine(x) || groups.findIndex((y) => y.for === x.for) === i);
+      const first = tabsAll ? kinds : kinds.slice(0, isPhone() ? 2 : HOME_TABS);
       if (g && !first.includes(g)) first.push(g);
-      const rest = groups.length - first.length;
+      const rest = kinds.length - first.length;
       tabs = el("div", { class: "hs-tabs", role: "tablist", "aria-label": "İşe göre öneriler" }, [tab("", "Hepsi"), ...first.map((x) => tab(x.for_id, x.for)),
         rest || tabsAll ? el("button", { type: "button", class: "hs-tab more", "aria-expanded": String(tabsAll), text: tabsAll ? "Daha az" : `+${rest} iş`, onclick: () => { tabsAll = !tabsAll; paintSuggestions(); } }) : null].filter(Boolean));
     }
@@ -2046,6 +2048,39 @@
      türü/işlemi yine model önerir, çekirdek karar verir. Satırlar sözlükten gelir; sektör ve işlem burada yazılmaz. */
   const Eq = (() => {
     let rows = null, hint = {}, pick = {}, timer = 0, seq = 0, built = false, roleRow = null, choosing = false;
+    // Satırların sırası sabit değil: kişinin kendi işleri, aynı roldekilerin yaptıkları ve modelin o rol için önerisi (/v1/equation/live)
+    let use = [], all = { ne: false, act: false }, browsing = false, orgs = null;
+    const lives = new Map(), FIRST = { ne: 8, act: 5, own: 4 };
+    const roleNow = () => (pick.role ? "ad:" + pick.role : roleFilter);
+    async function fresh() {
+      if (read(KEY_NOTICE) !== NOTICE_VERSION) return;
+      const key = roleNow(), had = lives.get(key);
+      use = had || [];
+      if (had) return;
+      lives.set(key, []);                                       // aynı istek iki kez gitmez; gelince yenisi yazılır
+      const q = "/v1/equation/live?" + (pick.role ? "ad=" + encodeURIComponent(pick.role) : roleFilter === ALL ? "" : "rol=" + encodeURIComponent(roleFilter));
+      const put = (r) => {
+        if (!r) return void lives.delete(key);
+        lives.set(key, r.pairs);
+        if (key !== roleNow()) return;
+        use = r.pairs;
+        if (rows && !choosing && !browsing) paint();      // kişi bir listenin içindeyken altından çekilmez
+      };
+      const r = await api("GET", q).catch(() => null);
+      put(r);
+      if (r && r.more) put(await api("GET", q + "&sor=true").catch(() => null));
+    }
+    const isFree = (k) => !!(rows.free || []).includes(k);      // işe tür bağlanmayan işlem: her türle, türsüz de olur
+    const goes = (type, j) => { const x = (rows.all_types || []).find((y) => y.key === type); return isFree(j) || !x || !x.journeys.length || x.journeys.includes(j); };
+    // Öne çıkanlar: önce öbür satırda seçilenle birlikte yapılanlar, sonra bu rolün onunla yürüyen diğerleri. Kişinin
+    // kendi işleri listeyi doldurmasın diye araya diğerleri girer
+    const lead = (field, other, value) => [...new Set([...ranked(field, use.filter((p) => !value || p[other] === value)),
+      ...(value ? ranked(field, use.filter((p) => (field === "type" ? goes(p.type, value) : goes(value, p.journey)))) : [])])];
+    function ranked(field, fit) {
+      const keys = (l) => [...new Set(l.map((p) => p[field]))];
+      const own = keys(fit.filter((p) => p.by === "own")), rest = keys(fit.filter((p) => p.by !== "own"));
+      return [...new Set([...own.slice(0, FIRST.own), ...rest, ...own])];
+    }
     const load = async () => rows || (rows = await api("GET", "/v1/equation").catch(() => null));
     const lower = (t) => (t ? t[0].replace("I", "ı").replace("İ", "i").toLowerCase() + t.slice(1) : t);
     const types = () => (rows ? rows.types.flatMap((x) => (x.kids.length ? x.kids : [x])) : []);
@@ -2057,13 +2092,14 @@
     function compose() {
       // yalnız dokunarak kurulan iş: işlemin cümlesi + tür + konum (kutu boşsa ya da önceki birleşik cümleyse)
       const j = jOf(pick.journey), t = typeOf(pick.type);
-      if (!j || !t || !j.tpl) return;
+      if (!j || !(t || isFree(j.key))) return;
       const inp = $("ask-input");
       if (inp.value.trim() && !built) return;
       const p = hint.place;
       const where = p ? (p.district ? `${p.city} ${p.district}` : p.city) + " bölgesinde " : "";
       // sözlükten seçilen, henüz kullanıcının olmayan rol cümlenin başına yazılır: rolü model önerir, kişi onaylar
-      inp.value = (pick.role ? `Rolüm: ${pick.role}. ` : "") + where + j.tpl.replace("{tur}", lower(t.label));
+      inp.value = (pick.role ? `Rolüm: ${pick.role}. ` : "") + where
+        + (j.tpl && t ? j.tpl.replace("{tur}", lower(t.label)) : (t ? lower(t.label) + " için " : "") + lower(j.label) + " istiyorum");
       built = true;
     }
     function chip(label, on, ai, fn) {
@@ -2077,6 +2113,7 @@
     function paint() {
       const box = $("eq");
       if (!rows) { box.hidden = true; return; }
+      browsing = false;
       const tKey = pick.type || (hint.type && hint.type.key);
       const jKey = pick.journey || (hint.journey && hint.journey.key);
       const t = typeOf(tKey);
@@ -2084,8 +2121,15 @@
       // işlemler türün tanımından daralır: yazılandan gelen ipucu ya da sayfanın türü (all_types.journeys)
       const tj = (rows.all_types || []).find((x) => x.key === tKey);
       const jOk = hint.journeys && hint.journeys.length && tKey === (hint.type && hint.type.key)
-        ? jAll.filter((x) => hint.journeys.includes(x.key))
-        : tj && tj.journeys.length ? jAll.filter((x) => tj.journeys.includes(x.key)) : jAll;
+        ? jAll.filter((x) => hint.journeys.includes(x.key) || isFree(x.key))
+        : tj && tj.journeys.length ? jAll.filter((x) => tj.journeys.includes(x.key) || isFree(x.key)) : jAll;
+      const jLead = lead("journey", "type", tKey).filter((k) => jOk.some((x) => x.key === k));
+      const at = (k) => (jLead.includes(k) ? jLead.indexOf(k) : jLead.length);
+      const jSort = [...jOk].sort((a, b) => at(a.key) - at(b.key));
+      // tür seçiliyse türün kendi işlemleri hep görünür; türe bağlı olmayan ve bu rolde öne çıkmayanlar "Hepsi"nde
+      const mine = (x) => x.key === jKey || jLead.includes(x.key) || !!(tj && tj.journeys.includes(x.key));
+      const jShow = all.act || jLead.length < 2 ? jSort : jSort.filter((x, i) => (tKey ? mine(x) : i < FIRST.act || x.key === jKey));
+      const jIdea = !jKey && jLead.length ? jLead[0] : null;
       // Bütün aktörler: kişi, işletme, yarı kurum, kurum ve yapay zekâ vekili aynı denklemle iş yapar. Seçili olan
       // bu ekrandaki kişi; yapay zekâ vekili sahibi adına (A2A, vekil) çalışır, burada yalnız gösterilir.
       const who = rows.actors || [];
@@ -2095,47 +2139,55 @@
       const rolV = rolRow.querySelector(".eq-v");
       const paintRoles = () => { choosing = false; rolV.replaceChildren(
         ...[...roleNames.entries()].map(([k, label]) => chip(label, !pick.role && (roleFilter === k || (roleFilter === ALL && k === "personal")), false,
-          () => { pick.role = null; setRole(k); paint(); })),
-        ...(pick.role ? [chip(pick.role, true, false, () => { pick.role = null; paint(); })] : []),
+          () => { pick.role = null; setRole(k); })),
+        ...(pick.role ? [chip(pick.role, true, false, () => { pick.role = null; fresh(); paint(); })] : []),
         ...((rows.roles || []).length ? [chip(pick.role ? "Değiştir" : "+ Rol seç", false, false, () => { choosing = true; rolV.replaceChildren(
           ...rows.roles.map((sec) => chip(sec.label, false, false, () => rolV.replaceChildren(
-            ...sec.kids.map((o) => chip(o.label, false, false, () => { pick.role = o.label; paint(); compose(); })),
+            ...sec.kids.map((o) => chip(o.label, false, false, () => { pick.role = o.label; fresh(); paint(); compose(); })),
             chip("Geri", false, false, paintRoles)))),
           chip("Vazgeç", false, false, paintRoles)); })] : [])); };
       roleRow = paintRoles;
       paintRoles();
-      const setType = (k) => { pick.type = k; paint(); compose(); };
+      const setType = (k) => { pick.type = k; all.act = false; paint(); compose(); };
+      const setAct = (k) => { pick.journey = pick.journey === k ? null : k; all.ne = false; paint(); compose(); };
+      const neLead = lead("type", "journey", jKey).filter(typeOf);
       const neRow = row("Ne", []);
       const neV = neRow.querySelector(".eq-v");
       if (t) neV.replaceChildren(chip(t.label, !!pick.type, !pick.type, () => setType(t.key)),
         chip("Değiştir", false, false, () => { pick.type = null; hint.type = null; paint(); }));
+      else if (!all.ne && neLead.length >= 3) neV.replaceChildren(...neLead.slice(0, FIRST.ne).map((k, i) => chip(typeOf(k).label, false, !i, () => setType(k))),
+        chip("Hepsi", false, false, () => { all.ne = true; paint(); }));
       else neV.replaceChildren(...((rows.goods || []).length ? [chip("Satıştaki ürünler", false, false, () => {
         // satıştan seçen alacaktır: işlemi hazır gelir, isterse aşağıdan değiştirir
+        browsing = true;
         neV.replaceChildren(...rows.goods.map((k) => chip(k.label, false, false, () => { pick.journey = pick.journey || rows.shelf[0]; setType(k.key); })), chip("Geri", false, false, paint));
-      })] : []), ...rows.types.map((x) => chip(x.label, false, false, () => {
-        // üst türe dokununca alt türleri açılır
-        if (x.kids.length) neV.replaceChildren(...x.kids.map((k) => chip(k.label, false, false, () => setType(k.key))));
+      })] : []), ...rows.types.filter((x) => !jKey || goes(x.key, jKey) || x.kids.some((k) => goes(k.key, jKey))).map((x) => chip(x.label, false, false, () => {
+        // üst türe dokununca alt türleri açılır; işlem seçiliyse yalnız o işlemin yürüdüğü türler
+        browsing = true;
+        const kids = x.kids.filter((k) => !jKey || goes(k.key, jKey));
+        if (kids.length) neV.replaceChildren(...kids.map((k) => chip(k.label, false, false, () => setType(k.key))));
         else setType(x.key);
-      })));
-      const wrote = $("ask-input").value.trim(), ready = wrote || (pick.type && pick.journey);
+      })), ...(all.ne && neLead.length >= 3 ? [chip("Daha az", false, false, () => { all.ne = false; paint(); })] : []));
+      const wrote = $("ask-input").value.trim(), ready = wrote || (pick.journey && (pick.type || isFree(pick.journey)));
       const goods = (built || !wrote) && onShelf(pick.type, pick.journey);
       box.replaceChildren(...[
-        row("Kim", who.map((a, i) => el("span", { class: "chip eq-c" + (i === 0 ? " on" : " off"), text: a.label }))),
+        kimRow(who),
         op("×"),
         rolRow,
         op("×"),
         neRow,
         op("×"),
-        row("İşlem", jOk.map((x) => chip(x.label, pick.journey === x.key, !pick.journey && jKey === x.key,
-          () => { pick.journey = x.key; paint(); compose(); }))),
+        row("İşlem", [...jShow.map((x) => chip(x.label, pick.journey === x.key, !pick.journey && (jKey === x.key || jIdea === x.key), () => setAct(x.key))),
+          ...(jShow.length < jSort.length ? [chip("Hepsi", false, false, () => { all.act = true; paint(); })]
+            : all.act && jLead.length >= 2 ? [chip("Daha az", false, false, () => { all.act = false; paint(); })] : [])]),
         op("="),
-        // işlem seçilmeden bütün işlemlerin bilinen sonuçları (sözlükten, tekrarsız)
+        // işlem seçilmeden görünen işlemlerin bilinen sonuçları (sözlükten, tekrarsız); sonuca dokunmak ona götüren işlemi seçer
         row("Sonuç", res ? [el("span", { class: "eq-res", text: res })]
-          : [...new Set(jOk.flatMap((x) => x.results || []))].map((r) => el("span", { class: "chip eq-c off", text: r }))),
+          : [...new Map(jShow.flatMap((x) => (x.results || []).map((r) => [r, x.key])).reverse())].reverse().map(([r, k]) => chip(r, false, false, () => setAct(k)))),
         el("p", { class: "eq-note small muted" }, [el("span", { class: "eq-dash", "aria-hidden": "true" }),
           el("span", { text: " önerdiğim; dokununca senin seçimin olur. İşi sen başlatırsın." })]),
         // İşi kişi başlatır: kutuda cümle varsa o gider; yoksa dokunarak kurulan tür ve işlem cümleye çevrilir
-        ready ? null : el("p", { class: "eq-miss small muted", id: "eq-miss", text: `Başlamak için ${[pick.type ? null : "Ne", pick.journey ? null : "İşlem"].filter(Boolean).join(" ve ")} satırından seç ya da isteğini yaz.` }),
+        ready ? null : el("p", { class: "eq-miss small muted", id: "eq-miss", text: `Başlamak için ${[pick.type || (pick.journey && isFree(pick.journey)) ? null : "Ne", pick.journey ? null : "İşlem"].filter(Boolean).join(" ve ")} satırından seç ya da isteğini yaz.` }),
         el("button", { type: "button", class: "btn primary eq-go", text: goods ? "Ürünleri göster" : "Bu işi başlat",
           disabled: !ready, ...(ready ? {} : { "aria-describedby": "eq-miss" }),
           onclick: () => {
@@ -2162,7 +2214,31 @@
         paint();
       }, 350);
     }
-    function reset() { hint = {}; pick = {}; built = false; paint(); }
+    function reset() { hint = {}; pick = {}; built = false; all = { ne: false, act: false }; lives.clear(); fresh(); paint(); }
+    /* Kim: kişi ya da adına çalıştığı kurum. Dokununca o türdeki kurumları gelir, seçince onun adına çalışılır (039); yoksa kurma yolu.
+       Yapay zekâ vekili sahibi adına çalışır, tek başına seçilmez: ne yaptığı kendi sayfasında. */
+    function kimRow(who) {
+      const r = row("Kim", []), v = r.querySelector(".eq-v");
+      const top = (o) => { const has = (t) => t.key === o.type || (t.kinds || []).some(has); const t = (orgs.types || []).find(has); return t && t.key; };
+      const now = actingName && orgs ? (orgs.orgs || []).find((o) => o.id === orgs.acting) : null;
+      const on = now ? top(now) : actingName ? null : (who[0] || {}).key;
+      const back = () => r.replaceWith(kimRow(who));
+      const open = async (a) => {
+        browsing = true;
+        try { orgs = orgs || await api("GET", "/v1/orgs"); } catch (_) { orgs = null; }
+        const mine = orgs ? (orgs.orgs || []).filter((o) => o.act_as && top(o) === a.key) : [];
+        v.replaceChildren(...[...mine.map((o) => { const b = chip(o.name, orgs.acting === o.id, false, () => orgAct(o.id, b)); return b; }),
+          mine.length ? null : el("span", { class: "eq-say small muted", text: `Adına çalıştığın ${lower(a.label)} yok.` }),
+          chip(`+ ${a.label} ekle`, false, false, () => go("/panelim")), chip("Geri", false, false, () => { browsing = false; back(); })].filter(Boolean));
+      };
+      v.append(...who.map((a, i) => {
+        if (a.org) return chip(a.label, on === a.key, false, () => open(a));
+        if (i === 0) return chip(a.label, on === a.key, false, (ev) => { if (actingName) orgSelf(ev.currentTarget); });
+        return el("a", { class: "chip eq-c", href: "/ajan", target: "_blank", rel: "noopener", text: a.label, title: "Senin adına çalışır: nasıl çalıştığını gör" });
+      }));
+      if (actingName && !orgs) api("GET", "/v1/orgs").then((x) => { orgs = x; if (!browsing) back(); }, () => null);
+      return r;
+    }
     // Giriş sayfası (/agri/foto, /turkiye/elektrik, /samsun): sayfanın türü ve konumu denklemde hazır gelir;
     // işlemi kişi seçer. Değerler sunucunun sayfasından (data-*), adres metninden değil.
     function preset() {
@@ -2174,12 +2250,13 @@
       if (d.type && typeOf(d.type)) pick.type = d.type;
       if (d.city) hint.place = { city: d.city, ...(d.district ? { district: d.district } : {}) };
     }
-    async function show() { await load(); preset(); paint(); }
+    async function show() { await load(); preset(); fresh(); paint(); }
     // Sol kenardaki rol denklemde de seçilidir. chosen: kişi soldan rol seçti, sözlükten seçilen rolün yerini alır;
     // değilse yalnız işler yüklenince gelen roller eklenir, açık meslek listesine dokunulmaz
     function role(chosen) {
       if (chosen && pick.role) { pick.role = null; if (built) compose(); }
       if (roleRow && (chosen || !choosing)) roleRow();
+      if (chosen && rows) { all = { ne: false, act: false }; fresh(); paint(); }
     }
     return { typed, reset, load, show, role };
   })();
