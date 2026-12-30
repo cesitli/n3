@@ -1,6 +1,6 @@
 # N3 Sözleşmeler (Taslak v1, Dilim 1)
 
-Bu belge Anayasa v1'e bağlıdır. Çelişkide Anayasa kazanır. Kapsam: kart şeması, bileşen kataloğu ve ilk dilimin araç kaydı.
+Anayasa tek kuraldır (`docs/N3-Anayasa.md`). Bu belge bugünkü çalışma biçimini anlatır ve değişebilir; tek kurala uyan bir istek buradaki bir satırla çelişirse istek kazanır, satır güncellenir. Buradaki "Anayasa 7.10" gibi numaralar işleyiş kurallarınındır (`docs/N3-Anayasa-v1.md`). Kapsam: kart şeması, bileşen kataloğu ve ilk dilimin araç kaydı.
 
 ## 1. Tasarım ilkesi: seçim öncelikli, yazım istisna
 

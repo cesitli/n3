@@ -2,7 +2,8 @@
 
 Sohbet-öncelikli, dinamik, LLM destekli platform. PostgreSQL 18 + pgvector, Python + FastAPI.
 
-- `docs/N3-Anayasa-v1.md`      : ilkeler, güvenlik, para, KVKK
+- `docs/N3-Anayasa.md`         : tek kural
+- `docs/N3-Anayasa-v1.md`      : işleyiş kuralları (eski Anayasa): güvenlik, para, KVKK
 - `docs/N3-Sozlesmeler-v1.md`  : kart (UI) sözleşmesi, araç kayıt defteri
 - `db/migrations/001_core.sql` : çekirdek şema (süper kullanıcıyla çalıştırın)
 - `db/tests/002_smoke_test.sql`: duman testi (ROLLBACK, veri bırakmaz)

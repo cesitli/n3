@@ -1,6 +1,14 @@
-# N3 Sistem Anayasası (Taslak v1.50)
+# N3 İşleyiş Kuralları (eski Anayasa, v1.50)
 
-Bu belge sistemin değişmez kurallarını tanımlar. Şema, kod ve prompt'lar bu belgeye uymak zorundadır. Çelişki olursa belge kazanır. Değişiklik yalnızca yazılı gerekçe ve sürüm artırımı ile yapılır.
+Bu belge artık Anayasa değildir. Anayasa tek kuraldır: [N3-Anayasa.md](N3-Anayasa.md). Koddaki "Anayasa 7.10" gibi atıflar bu
+belgenin madde numaralarıdır, bu yüzden dosya adı ve numaralar değişmez.
+
+Buradaki satırlar bugünkü çalışma biçimini anlatır ve değişebilir. Bir istek bir satırla çelişir ama tek kurala uyarsa istek
+kazanır, satır aynı PR'da güncellenir. Kanundan gelen satırlar ve kişiyi zarardan koruyan önlemler tek kuralın uygulanışıdır:
+yolu değişebilir, koruduğu şey kalkmaz.
+
+Yeni işleri bağlamayan satırlar: 1.5 (tablo sayısı), 1.7'deki "bağ yalnız bilgidir", 6.6(b) (yeni işlem yalnız dört akıştan
+birini kullanır). Kod değişene kadar bugünkü işler bunlarla yürür.
 
 ## 0. Kapsam ve varsayımlar
 
