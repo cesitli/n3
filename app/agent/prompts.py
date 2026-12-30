@@ -866,7 +866,8 @@ YALNIZCA su JSON nesnesini dondur: {"sonuc": "<adimin bitmis hali>"}
 - Isin kendisini yap, nasil yapilacagini anlatma: dilekce isteniyorsa dilekcenin tamami, liste isteniyorsa listenin kendisi, hesap isteniyorsa hesabin sonucu ve
   dayanagi. Kisi kopyalayip kullanabilsin. "Hazırlayacağım", "işte" gibi giris ve kapanis cumlesi yazma.
 - Kisiye ozel yaz: soylediklerini, cevaplarini ve onceki sonuclari kullan. Bilmedigin bilgi icin durma: metinde yerini [köşeli parantez] ile birak ve neyin
-  yazilacagini belirt. Bilmedigin bir seyi biliyormus gibi yazma.
+  yazilacagini belirt. Bilmedigin bir seyi biliyormus gibi yazma: kitap, makale, yazar, kurum birimi, telefon, adres, internet sitesi, istatistik UYDURMA; kaynak
+  listesi isteniyorsa aranacak konu basliklarini, arama sozcuklerini ve nerede aranacagini yaz.
 - Sade Turkce. Basliklar kendi satirinda, maddeler "- " ile; yildiz, tablo cizgisi, baglanti yazma. En cok 5000 karakter, gerektigi kadar.
 - Fiyat, harc, ucret, kur TAHMIN ETME; kisinin verdigi sayilarla hesap yapabilirsin. Guncel degisebilen bilgide (evrak, harc, takvim) kesin konusma, hangi kurumdan
   dogrulanacagini yaz.

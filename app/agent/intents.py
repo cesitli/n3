@@ -724,7 +724,7 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
             if turn is not None and (m := {k: getattr(turn.out, k) for k in ("object", "action", "need") if getattr(turn.out, k)}):
                 c["matrix"] = {**c.get("matrix", {}), **m}
             await stepwise.begin(conn, intent_id, kind, goal, c)
-            said_ = (turn.out.reply if turn is not None else "") or STEPS_REPLY
+            said_ = (turn.out.reply if turn is not None and turn.draft is None else "") or STEPS_REPLY      # kartin cumlesi soru vaat eder
             await _log_reply(conn, owner_id, intent_id, said_)
             return ChatResult(intent_id=intent_id, card=None, reply=said_)
     if not c.get("type") and not c.get("sensitive_flag") and (

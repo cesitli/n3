@@ -23,6 +23,14 @@
     {"no": 1136, "name": "Avukatlık Kanunu", "short": ["Avukatlık Kanunu"]},
     {"no": 6136, "name": "Ateşli Silahlar ve Bıçaklar ile Diğer Aletler Hakkında Kanun", "short": ["Silah Kanunu"], "tertip": 3},
     {"no": 5607, "name": "Kaçakçılıkla Mücadele Kanunu", "short": ["Kaçakçılık Kanunu"]},
-    {"no": 4733, "name": "Tütün, Tütün Mamulleri ve Alkol Piyasasının Düzenlenmesine Dair Kanun", "short": ["Tütün ve Alkol Kanunu"]}
+    {"no": 4733, "name": "Tütün, Tütün Mamulleri ve Alkol Piyasasının Düzenlenmesine Dair Kanun", "short": ["Tütün ve Alkol Kanunu"]},
+    {"no": 3071, "name": "Dilekçe Hakkının Kullanılmasına Dair Kanun", "short": ["Dilekçe Kanunu"], "tertip": 5},
+    {"no": 4982, "name": "Bilgi Edinme Hakkı Kanunu", "short": ["Bilgi Edinme Kanunu"]},
+    {"no": 5393, "name": "Belediye Kanunu", "short": ["Belediye Kanunu"]},
+    {"no": 5199, "name": "Hayvanları Koruma Kanunu", "short": ["Hayvanları Koruma Kanunu"]},
+    {"no": 6284, "name": "Ailenin Korunması ve Kadına Karşı Şiddetin Önlenmesine Dair Kanun", "short": ["Ailenin Korunması Kanunu"]},
+    {"no": 6325, "name": "Hukuk Uyuşmazlıklarında Arabuluculuk Kanunu", "short": ["Arabuluculuk Kanunu"]},
+    {"no": 2577, "name": "İdari Yargılama Usulü Kanunu", "short": ["İYUK"]},
+    {"no": 2004, "name": "İcra ve İflas Kanunu", "short": ["İcra ve İflas Kanunu", "İİK"], "tertip": 3}
   ]
 }
