@@ -46,6 +46,7 @@ ACTIONS = {"report.remove": "Kaldırıldı", "report.dismiss": "Şikayet yerinde
            "payment_policy.reject": "Ödeme kuruluşu önerisi reddedildi", "payment_policy.close": "Ödeme kuruluşu kapatıldı",
            "transfer.confirm": "Havale onaylandı, kredi yüklendi", "transfer.reject": "Havale hesaba geçmedi, sipariş kapatıldı",
            "transfer.refund_sent": "Havale iadesi gönderildi", "transfer.refund_failed": "Havale iadesi yapılamadı, kredi geri yazıldı",
+           "invoice.requeue": "Fatura yeniden kesime gönderildi", "invoice.cancelled": "Fatura panelde iptal edildi olarak işaretlendi",
            "feedback.decide": "Geri bildirim sonuçlandı"}
 
 
@@ -156,6 +157,8 @@ def _err(e: Exception) -> FlowError:
             return FlowError("Kendi yetkini değiştiremezsin; bunu başka bir sahip yetkili yapmalı.", 403)
         if "ikinci onay" in msg:
             return FlowError("İkinci onay başka bir yöneticiden gelmeli.", 403)
+        if "kendi faturanin" in msg:
+            return FlowError("Kendi ödemenin fatura bilgisini değiştiremezsin; bunu başka bir finans yöneticisi yapmalı. Bilgiyi değiştirmeden yeniden kesebilirsin.", 403)
         if "kendi" in msg:
             return FlowError("Kendi işinde karar veremezsin.", 403)
         return FlowError("Bu işlem için yönetici yetkin yok.", 403)
@@ -170,6 +173,8 @@ def _err(e: Exception) -> FlowError:
             return FlowError("Bu kayıt başka bir kurumda doğrulanmış; önce oradaki rozeti incele.", 409)
         if "sablon sorusu" in msg:
             return FlowError("Bu soru şablonda zaten var (kapalıysa oradan yeniden açabilirsin).", 409)
+        if "fatura zaten sirada" in msg:
+            return FlowError("Bu fatura zaten sırada; ödeme işçisi birkaç dakika içinde keser.", 409)
         return FlowError("Bu iş için bekleyen bir istek zaten var.", 409)
     if isinstance(e, (errors.InvalidParameterValue, errors.CheckViolation)):
         if "havale tutari" in msg:

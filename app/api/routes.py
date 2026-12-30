@@ -41,6 +41,7 @@ from app import (
     workspace,
 )
 from app import attribution
+from app.admin import invoices as admin_invoices
 from app.admin import psp as admin_psp
 from app.credit import transfer as credit_transfer
 from app.admin import packages as admin_packages
@@ -4112,6 +4113,39 @@ async def admin_transfer_refund(op_id: UUID, body: credit_transfer.RefundIn, me:
             return await credit_transfer.refund(conn, op_id, body)
     except FlowError as e:
         raise _flow_error(e) from e
+
+
+@router.post("/v1/admin/invoices/{payment_id}/requeue")
+async def admin_invoice_requeue(payment_id: UUID, body: admin_invoices.RequeueIn, me: Me) -> dict:
+    """Kesilemeyen ya da panelde iptal edilen faturayi yeniden siraya koy (finance); istenirse fatura bilgisi duzeltilir."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await admin_invoices.requeue(conn, payment_id, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/admin/invoices/{payment_id}/cancelled")
+async def admin_invoice_cancelled(payment_id: UUID, body: admin_invoices.CancelledIn, me: Me) -> dict:
+    """Entegrator panelinde iptal edilen faturayi burada da iptal yaz (finance). Entegratore bir sey gonderilmez."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await admin_invoices.cancelled(conn, payment_id, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.get("/v1/admin/invoices/{payment_id}/pdf")
+async def admin_invoice_pdf(payment_id: UUID, me: Me):
+    """Kesilmis faturanin PDF'i (finance): entegratorun baglantisina yonlendirir. Veritabani islemi once biter."""
+    await ratelimit.check("admin_invoice_pdf", str(me.owner_id), 30)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            ref = await admin_invoices.pdf_ref(conn, payment_id)
+        link = await admin_invoices.pdf_link(ref)
+    except FlowError as e:
+        raise _flow_error(e) from e
+    return RedirectResponse(link, status_code=303)
 
 
 # --- Dogrulanmis yorum (013) -------------------------------------------------
