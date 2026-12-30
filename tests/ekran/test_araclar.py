@@ -113,3 +113,20 @@ async def test_ad_yazip_ileri_demek_tek_dokunusta_ilerler(sayfa):
     await p.wait_for_timeout(90)    # gercek dokunusta parmak bir an basili kalir
     await p.mouse.up()
     await expect(p.locator(".bk-bar").nth(1)).to_have_attribute("aria-current", "step")
+
+
+async def test_araclar_sohbette_gorunur_kampanya_oradan_durur(sayfa):
+    """Aracın adını yazınca bugünkü hâli sohbete gelir; kampanya aynı yerde duraklatılır, sayfasına gitmek gerekmez."""
+    await isletme(sayfa)
+    p = await sayfa.open("/")
+    for soz, gorunen in (("stoğum", "Şampuan"), ("iş emirlerim", "Koltuk tamiri"), ("kampanyalarım", "%20 indirim")):
+        await p.locator("#ask-input").fill(soz)
+        await p.locator("#ask-input").press("Enter")
+        await expect(p.locator("#home")).to_contain_text(gorunen, timeout=15000)
+    kart = p.locator(".promo", has_text="Yılbaşı")
+    await kart.get_by_role("button", name="Duraklat", exact=True).click()
+    await expect(kart).to_contain_text("Duraklatıldı")
+    await sayfa.shot("kampanya")
+    await kart.get_by_role("button", name="Sürdür", exact=True).click()
+    await expect(kart).to_contain_text("Yayında")
+    assert p.url.endswith("/")

@@ -250,6 +250,8 @@ async def _apply(owner: UUID, feed_id: UUID, deadline: float) -> tuple[bool, set
             n = ads.get(lid)
             mine_ = mine_now(n)
             why = supply.why_not(it, cfg, n["price"] if mine_ else None)
+            if why != "category" and n and n["s"].get("off"):      # cektigi urun baska tedarikciden de geri gelmez
+                why = "off"
             if why is None and len(keep) >= room:
                 why = "limit"
             if why is None:
@@ -319,8 +321,8 @@ async def _apply(owner: UUID, feed_id: UUID, deadline: float) -> tuple[bool, set
         if fresh == [] and not (n and n["photos"]):
             return "photo"
         async with owner_tx(owner) as conn:
-            alive = await (await conn.execute("SELECT 1 FROM core.supply_feeds WHERE id = %s AND state = 'live' FOR SHARE", (feed_id,))).fetchone()
-            if not alive:                  # bu arada durduruldu ya da kapatildi
+            alive = await (await conn.execute("SELECT 1 FROM core.supply_feeds WHERE id = %s AND state = 'live' AND NOT coalesce(config -> 'off', '{}') ? %s FOR SHARE", (feed_id, it.sku))).fetchone()
+            if not alive:                  # bu arada durduruldu, kapatildi ya da urun cekildi
                 return None
             stock, old = line["stock"], {}
             if n:                          # bu arada odenen siparis stogu dusurmus olabilir: kayit kilitlenip yeniden sayilir

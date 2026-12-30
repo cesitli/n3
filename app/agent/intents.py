@@ -181,6 +181,8 @@ class TurnOut(BaseModel):
     devam: Annotated[int, Field(ge=1, le=20)] | None = None
     # devam ile birlikte: o isin durumu ("durum") ya da su an yapilabilecek islemi (control.py); cekirdek dogrular
     yap: Annotated[str, Field(max_length=40)] | None = None
+    # yap tek tek urunlerle ilgiliyse kullanicinin andigi urunun adi; urunu cekirdek kisinin kendi katalogunda bulur
+    urun: Annotated[str, Field(max_length=120)] | None = None
     # Az once sorulan islem onayina yaziyla "evet" dedi; sorunun gercekten soruldugunu cekirdek kayittan dogrular
     onay: bool = False
     # devam ile birlikte: kullanici o isin bilgilerini degistirmek istiyor (duzenleme formu acilir)
@@ -1214,7 +1216,17 @@ async def _manage_job(conn: AsyncConnection, owner_id: UUID, turn: Turn | None, 
         key = had["op"]
     if not key:
         return None
-    j = next((x for x in jobs if x["intent_id"] == had["job"]), None) if had else jobs[turn.out.devam - 1] if turn.out.devam and turn.out.devam <= len(jobs) else None
+    do = next((c["goods"] for c in control.controls() if c["key"] == key and c.get("goods")), None)
+    if do and any(c["key"] == key for x in jobs if x["catalog"] and not x["sensitive"]["job"] for c in control.allowed(x)):
+        if had and had.get("items"):
+            said, blocks = await control.goods_switch(conn, owner_id, had["items"], do == "on")
+            wait = []
+        else:
+            said, blocks, wait = await control.goods(conn, owner_id, do, turn.out.urun or "")
+        await _log_message(conn, owner_id, at, text)
+        await _log_reply(conn, owner_id, at, said, {"confirm": {"op": key, "items": wait}} if wait else {})
+        return ChatResult(intent_id=at, card=None, reply=said, screen=chat_screen(blocks) if blocks else None, managed=True)
+    j = next((x for x in jobs if x["intent_id"] == had.get("job")), None) if had else jobs[turn.out.devam - 1] if turn.out.devam and turn.out.devam <= len(jobs) else None
     fits = [x for x in jobs if not x["sensitive"]["job"] and any(c["key"] == key for c in control.allowed(x))]
     if j is None and not turn.out.devam and key != control.STATUS and fits:
         j = next((x for x in fits if x["intent_id"] == here), fits[0] if len(fits) == 1 else None)

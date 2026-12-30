@@ -21,6 +21,7 @@ from app.agent.flow import FlowError
 from app.cards.schema import _check_text
 
 MAX_DAYS = 92
+DAYS = 7                 # sure soylenmediyse
 MONTHS = ("Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım",
           "Aralık")
 STATE_LABELS = {"live": "Yayında", "soon": "Başlayacak", "paused": "Duraklatıldı", "ended": "Bitti"}
@@ -112,14 +113,16 @@ def items_of(attrs: dict) -> list[dict]:
     return out
 
 
-async def pages(conn: AsyncConnection, owner_id: UUID) -> list[dict]:
+async def pages(conn: AsyncConnection, owner_id: UUID, only: list[UUID] | None = None) -> list[dict]:
+    """only: yalniz bu sayfalar (sohbet yalniz isletme sayfalarina bakar, tek tek urun ilanlarina degil)."""
     cur = await conn.execute(
         """SELECT id, name, attributes FROM core.nodes
             WHERE owner_id = %s AND kind = 'listing' AND status = 'active'
               AND (attributes ->> 'expires_at')::timestamptz > now()
               AND (jsonb_typeof(attributes -> 'order') = 'object' OR jsonb_typeof(attributes -> 'booking') = 'object'
                    OR jsonb_typeof(attributes -> 'rental') = 'object')
-            ORDER BY created_at LIMIT 10""", (owner_id,))
+              AND (%s::uuid[] IS NULL OR id = ANY(%s::uuid[]))
+            ORDER BY created_at LIMIT 10""", (owner_id, only, only))
     out = []
     for r in await cur.fetchall():
         if "price" in await limits.of_node(conn, r["id"]):      # meslek kisiti (107): fiyat yok, indirim de yok
@@ -225,7 +228,7 @@ async def create(conn: AsyncConnection, owner_id: UUID, body: PromoIn) -> dict:
         end = body.ends_at if body.ends_at.tzinfo else body.ends_at.replace(tzinfo=TZ)
     else:
         # gun sayisi: baslangic gununden itibaren, son gunun sonuna kadar (Turkiye saatiyle)
-        d0 = start.astimezone(TZ).date() + timedelta(days=(body.days or 7))
+        d0 = start.astimezone(TZ).date() + timedelta(days=(body.days or DAYS))
         end = datetime(d0.year, d0.month, d0.day, tzinfo=TZ)
     if end <= start or end - start > timedelta(days=MAX_DAYS):
         raise FlowError(f"Bitiş başlangıçtan sonra ve en çok {MAX_DAYS} gün içinde olmalı.", 422)

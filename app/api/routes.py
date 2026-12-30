@@ -86,6 +86,7 @@ from app.agent.panel import forget, panel
 from app.agent.roles import (occupation_choices, qualification_choices, role_edge, set_occupation,
                              set_qualifications, set_role)
 from app.agent.split import consent_and_create
+from app.screens.blocks import GoodsId
 from app.screens.compose import chat_screen
 from app.agent.timeline import job_timeline
 from app.cards.schema import CardAnswer, CardEnvelope
@@ -905,6 +906,30 @@ async def job_control_do(intent_id: UUID, op: Annotated[str, Path(pattern=r"^[a-
         raise _flow_error(e) from e
     await _kick_due(me)
     return {"reply": said, "screen": chat_screen(blocks) if blocks else None}
+
+
+class GoodsSet(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    items: Annotated[list[GoodsId], Field(min_length=1, max_length=200)]
+    on: bool
+
+
+@router.get("/v1/goods")
+async def goods_look(me: Me, job: UUID | None = None) -> dict:
+    """Kisinin katalogundaki urunler tek tek (app/supply/goods.py)."""
+    async with owner_tx(me.owner_id) as conn:
+        said, shown, _ = await control.goods(conn, me.owner_id, "look", "", job)
+    return {"reply": said, "screen": chat_screen(shown) if shown else None}
+
+
+@router.post("/v1/goods")
+async def goods_set(body: GoodsSet, me: Me) -> dict:
+    """Secilen urunleri satistan ceker ya da geri koyar; donus yalniz bu urunlerin yeni hali."""
+    await ratelimit.check("supply", str(me.owner_id), 60)
+    async with owner_tx(me.owner_id) as conn:
+        said, shown = await control.goods_switch(conn, me.owner_id, [x.model_dump() for x in body.items], body.on)
+    await _kick_due(me)
+    return {"reply": said, "screen": chat_screen(shown) if shown else None}
 
 
 async def _supply(me: Me, intent_id: UUID, change) -> dict:

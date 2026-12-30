@@ -17,7 +17,7 @@ JUMP = 0.30            # son yayindaki fiyata gore bu orandan fazla degisen sati
 WAIT = {"loss": "Satış fiyatı alıştan yüksek çıkmıyor", "thin": "Kargo ve komisyon düşünce zarar ediyor", "failed": "İşlenirken hata oldu, yeniden denenecek", "jump": "Fiyatı bir anda çok değişti",
         "options": "Seçenekleri okunamadı ya da alış fiyatları farklı", "banned": "İlanı verilemeyen ürün", "photo": "Resmi yok ya da açılmadı",
         "limit": "Ürün sınırı doldu", "stock": "Stoğu az ya da bitti", "category": "Kategorisi seçilmedi", "name": "Adı ilana uygun değil",
-        "twin": "Başka tedarikçindeki ürünle aynı olabilir, sana soruyor"}
+        "off": "Satıştan sen çektin", "twin": "Başka tedarikçindeki ürünle aynı olabilir, sana soruyor"}
 
 PERCENT_MAX = 500
 

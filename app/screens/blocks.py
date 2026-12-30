@@ -294,6 +294,34 @@ class JobOp(BaseModel):
     ask: Long | None = None
     open: bool = False
     final: bool = False
+    goods: bool = False            # altinda tek tek urunler acilir
+
+
+class GoodsId(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    job: Annotated[str, Field(pattern=r"^[0-9a-f-]{36}$")]
+    sku: Annotated[str, Field(min_length=1, max_length=300)]
+
+
+class GoodsRow(GoodsId):
+    """Katalogdaki bir urun. state: on satista, off saticinin cektigi, wait baska nedenle satista degil (note)."""
+    name: Short
+    state: Literal["on", "off", "wait"]
+    note: Short
+    price: Short | None = None
+    photo: Annotated[str, Field(max_length=300)] | None = None
+    href: Annotated[str, Field(pattern=r"^/is/[0-9a-f-]{36}$")] | None = None
+
+
+class Goods(_B):
+    """Kisinin yukledigi tek tek urunler (supply/goods.py). ask: change'deki urunlerin hepsi icin sorulan onay; on: geri koyma."""
+    type: Literal["goods"]
+    q: Short | None = None
+    total: int = 0
+    rows: Annotated[list[GoodsRow], Field(max_length=20)] = []
+    ask: Long | None = None
+    change: Annotated[list[GoodsId], Field(max_length=200)] = []
+    on: bool = False
 
 
 class Job(_B):
@@ -376,12 +404,12 @@ class Results(_B):
 class Data(_B):
     """Panelin veri bloklari: tarayicidaki hazir ciziciyle gosterilir (tip adi neyi cizecegini soyler)."""
     type: Literal["roles", "guest_save", "account", "profile", "jobs_summary", "my_bookings", "my_orders", "memories", "usage", "privacy", "workspaces", "customers",
-                  "work_week", "leaves", "stock_levels", "orgs", "acting", "results_pending", "my_waits"]
+                  "work_week", "leaves", "promos", "stock_levels", "orgs", "acting", "results_pending", "my_waits"]
     data: Any = None
 
 
 Block = Annotated[Header | Photos | Product | Rating | Text | Facts | Details | ContactInfo | Calls | Offerings | Notice | Links | Guide | Action | Booking | Rental | Order | Message | Ask | Reviews
-              | BookingRequests | OrderRequests | OwnerReviews | Plan | Job | Alert | Results | Data, Field(discriminator="type")]
+              | BookingRequests | OrderRequests | OwnerReviews | Plan | Job | Goods | Alert | Results | Data, Field(discriminator="type")]
 BLOCK_TYPES = ("header", "photos", "product", "rating", "text", "facts", "details", "contact", "calls", "offerings", "notice", "links", "guide", "action", "booking", "rental",
                "order", "message", "ask", "reviews", "booking_requests", "order_requests", "owner_reviews", "plan", "job", "alert", "results", "roles", "guest_save", "account", "profile", "jobs_summary", "my_bookings", "my_orders",
                "memories", "usage", "privacy")
