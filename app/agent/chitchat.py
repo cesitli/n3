@@ -65,7 +65,7 @@ def hello(text: str, now: datetime | None = None) -> str:
 
 def waiting(j: dict) -> bool:
     """Is, kisinin bir adimini mi bekliyor (kart, kurulum)?"""
-    return j.get("phase") in _WAITS and bool(j.get("has_card") or j.get("phase") in ("setup", "supply_ready"))
+    return not j.get("running") and j.get("phase") in _WAITS and bool(j.get("has_card") or j.get("phase") in ("setup", "supply_ready"))
 
 
 def greeting(text: str, jobs: list[dict], pages: list, *, seed: str = "", now: datetime | None = None) -> str:

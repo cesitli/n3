@@ -1,0 +1,35 @@
+{
+  "_aciklama": "Kisinin kendi islerini sohbetten yonetmesi (Sozlesmeler 1.12). Is, durum isaretleriyle anlatilir (app/agent/control.py flags); burada hangi durumda ne yapilabilecegi yazar. Yeni bir islem buraya bir satirdir: key; label (dugme); does (modele: ne yapar); if (hepsi olmali); not (hicbiri olmamali); run (cekirdekte karsiligi) ya da open: true (kisinin dolduracagi bir form: isin penceresi sohbetin ustunde acilir); ask (yapmadan once sorulan onay; yoksa hemen yapilir), done (yapilinca soylenen), final: true (geri alinmaz: yaziyla 'evet' yetmez, dugmeye dokunulur). {baslik}, {kaynak} ve {satista} isin kendi bilgisiyle dolar. kinds: isin ne oldugunu modele anlatir.",
+  "kinds": [
+    {"if": ["catalog"], "ne": "tedarikçinin XML / ürün dosyasından toplu ürün yükleme ve satışı"},
+    {"if": ["page"], "ne": "müşteri kabul ettiği kendi işletme sayfası"}
+  ],
+  "controls": [
+    {"key": "baglanti", "label": "Ürün bağlantısını yapıştır", "does": "tedarikçinin ürün bağlantısını verir ya da düzeltir", "if": ["catalog", "empty"], "open": true},
+    {"key": "urun_sec", "label": "Ne satacağını ve kârını seç", "does": "okunan ürünlerden satılacakları ve kâr oranını seçip satışa çıkarır", "if": ["catalog", "setup"], "not": ["busy"], "open": true},
+    {"key": "fiyat_onayla", "label": "Yeni fiyatlarla yayınla", "does": "bir anda çok değişen fiyatları onaylar", "if": ["catalog", "live", "jump"], "run": "supply.prices",
+     "ask": "Fiyatı çok değişen ürünler yeni fiyatlarıyla yayınlansın mı?", "done": "Yeni fiyatlarla yayınlıyorum."},
+    {"key": "dosya_dogru", "label": "Dosya doğru, uygula", "does": "ürün sayısı birden azalan dosyayı onaylar", "if": ["catalog", "live", "drop"], "run": "supply.drop",
+     "ask": "Dosyada ürün sayısı birden azaldı. Dosya doğru mu, azalan ürünler satıştan kalksın mı?", "done": "Dosyayı uyguluyorum."},
+    {"key": "zararina", "label": "Zararına da olsa yayınla", "does": "gideri düşünce zarar eden ürünleri de satışa çıkarır", "if": ["catalog", "live", "thin"], "run": "supply.loss",
+     "ask": "Kargo ve komisyon düşünce zarar eden ürünler de satışa çıksın mı?", "done": "Zarar eden ürünleri de satışa çıkarıyorum."},
+    {"key": "yenile", "label": "Şimdi yenile", "does": "tedarikçi dosyasını hemen yeniden okur, stok ve fiyat güncellenir", "if": ["catalog", "live"], "not": ["busy"], "run": "supply.read",
+     "done": "{kaynak} dosyasını yeniden okuyorum. Stok ve fiyatlar bitince burada güncellenir."},
+    {"key": "surdur", "label": "Satışı sürdür", "does": "durdurulan ürün satışını yeniden başlatır", "if": ["catalog", "paused"], "run": "supply.resume",
+     "ask": "Ürünler yeniden satışa çıksın mı?", "done": "Satışı sürdürüyorum. Dosya yeniden okunuyor, ürünler sırayla satışa çıkacak."},
+    {"key": "satisi_durdur", "label": "Satışı durdur", "does": "katalogdaki bütün ürünleri satıştan çeker; sonra sürdürülebilir", "if": ["catalog", "live"], "run": "supply.pause",
+     "ask": "Katalogdaki bütün ürünler satıştan çekilsin mi? Şu an {satista} ürün satışta; istediğin an sürdürebilirsin.", "done": "Satışı durdurdum. Ürünlerin artık satışta değil; istediğin an sürdürebilirsin."},
+    {"key": "degistir", "label": "Kategori, kâr ve gideri değiştir", "does": "satıştaki katalogda hangi kategorilerin satılacağını, kâr oranını, kargo ve komisyon giderini değiştirir", "if": ["catalog", "live"], "open": true},
+    {"key": "sayfa_kur", "label": "Sayfayı kur ve yayınla", "does": "işletme sayfasının kurulumunu sürdürür ve yayınlar", "if": ["page", "setup"], "open": true},
+    {"key": "sayfa_kaldir", "label": "Sayfayı yayından kaldır", "does": "işletme sayfasını yayından kaldırır; sonra yeniden yayınlanabilir", "if": ["page", "live"], "run": "page.unpublish",
+     "ask": "“{baslik}” sayfası yayından kalksın mı? Müşteriler göremez; istediğin an yeniden yayınlayabilirsin.", "done": "Sayfanı yayından kaldırdım. İstediğin an yeniden yayınlayabilirsin."},
+    {"key": "teklifler", "label": "Teklifleri karşılaştır", "does": "gelen teklifleri karşılaştırıp birini seçer", "if": ["quotes"], "not": ["matched"], "open": true},
+    {"key": "soru", "label": "Bekleyen soruyu cevapla", "does": "işin bekleyen sorusunu cevaplar, bilgileri tamamlar", "if": ["asks"], "not": ["quotes"], "open": true},
+    {"key": "yayinla", "label": "Yayınla", "does": "ilanı ya da talebi yayınlar", "if": ["can_list"], "not": ["listed"], "open": true},
+    {"key": "yayindan_kaldir", "label": "Yayından kaldır", "does": "ilanı ya da talebi yayından kaldırır; iş durur, yeniden yayınlanabilir", "if": ["listed"], "run": "listing.off",
+     "ask": "“{baslik}” yayından kalksın mı? İş durur; istediğin an yeniden yayınlayabilirsin.", "done": "Yayından kaldırdım. İş duruyor, istediğin an yeniden yayınlayabilirsin."},
+    {"key": "geri_al", "label": "Süren işlere geri al", "does": "arşivdeki işi yeniden başlatır", "if": ["archived"], "run": "job.restore", "done": "Süren işlerine geri aldım."},
+    {"key": "kapat", "label": "İşi kapat", "does": "işin kendisini tümden iptal eder, bitirir ya da siler, geri açılamaz; yalnız satışı, yüklemeyi ya da yayını durdurmak isteyen için DEĞİLDİR", "run": "job.close", "final": true,
+     "ask": "“{baslik}” işi kapansın mı? Yayındaysa yayından kalkar ve bu iş geri açılamaz.", "done": "İşi kapattım."}
+  ]
+}

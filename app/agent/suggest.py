@@ -41,7 +41,7 @@ async def _jobs(conn: AsyncConnection, owner_id: UUID, role: str | None = None) 
                AND (%(role)s::text IS NULL OR coalesce(r.name, 'personal') = %(role)s)
              ORDER BY archived, (i.state = 'awaiting_user') DESC, i.updated_at DESC LIMIT 60""",
         {"me": owner_id, "closed": list(CLOSED), "role": role, **_draft_params()})
-    return await cur.fetchall()
+    return [r for r in await cur.fetchall() if not actions.is_catalog(r["kind"])]      # toplu urun yukleme bir arayis degildir: karsiligi aranmaz
 
 
 async def _for_job(conn: AsyncConnection, owner_id: UUID, r: dict, ask: bool) -> tuple[list[dict], dict]:

@@ -179,6 +179,10 @@ class TurnOut(BaseModel):
     care: bool = False
     # Kullanici acik islerinden birine donmek istiyor: girdideki "acik_isler" sira numarasi (cekirdek dogrular)
     devam: Annotated[int, Field(ge=1, le=20)] | None = None
+    # devam ile birlikte: o isin durumu ("durum") ya da su an yapilabilecek islemi (control.py); cekirdek dogrular
+    yap: Annotated[str, Field(max_length=40)] | None = None
+    # Az once sorulan islem onayina yaziyla "evet" dedi; sorunun gercekten soruldugunu cekirdek kayittan dogrular
+    onay: bool = False
     # devam ile birlikte: kullanici o isin bilgilerini degistirmek istiyor (duzenleme formu acilir)
     duzenle: bool = False
     # Kullanici onerilen ya da suren isi istemiyor ("etmeyelim", "vazgectim"): is acilmaz, akis birakilir
@@ -265,6 +269,7 @@ class ChatResult:
     ask_close: bool = False     # kullanici vazgecti ama iste ilerleme var: kapatmayi kullanici onaylar
     # Suren isin sohbetinden baslayan baska islemler: [{"intent_id", "title"}]; suren is oldugu gibi kalir
     spawned: list[dict] = field(default_factory=list)
+    managed: bool = False       # sohbetten bir is yonetildi: arkada baslayan okuma ya da yayin varsa hemen calisir
 
 
 # ---------------------------------------------------------------------------
@@ -1165,6 +1170,93 @@ async def _job_chat(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, now:
     return [{"kim": "kullanici" if r["kind"] == "chat_message" else "asistan", "metin": r["t"]} for r in reversed(rows[:6])]
 
 
+ASK_WAITS = timedelta(minutes=15)      # sorulan onaya yaziyla verilen "evet" bu kadar gecerli
+WHICH_REPLY = "Hangi işini kastettiğini seçer misin?"
+NONE_REPLY = "Şu an bunu yapabileceğim bir işini bulamadım."
+TAP_REPLY = "Bu geri alınamaz, o yüzden düğmeye dokunarak onaylaman gerekiyor."
+
+
+async def _asked(conn: AsyncConnection, owner_id: UUID) -> dict | None:
+    """Asistanin son soyledigi bir islem onayi miydi: {"job", "op"}. Araya baska bir yanit girdiyse onay gecersizdir."""
+    cur = await conn.execute(
+        """SELECT payload -> 'confirm' AS c, created_at > now() - %s AS fresh FROM core.events
+            WHERE owner_id = %s AND kind = 'chat_reply' ORDER BY created_at DESC, id DESC LIMIT 1""", (ASK_WAITS, owner_id))
+    r = await cur.fetchone()
+    return r["c"] if r and r["fresh"] else None
+
+
+async def _catalog_says(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, text: str) -> dict | None:
+    """"Kârı yüzde 50 yap", "termosları da sat": soz katalogun formunda isaretlenir (supply/talk.py), onay yine kisinindir."""
+    from app.supply import talk
+
+    return await talk.hear(conn, owner_id, intent_id, text)
+
+
+async def _manage_job(conn: AsyncConnection, owner_id: UUID, turn: Turn | None, jobs: list[dict], text: str, at: UUID | None, here: str | None = None) -> ChatResult | None:
+    """Kisi kendi isini sordu ya da yonetiyor (control.py): isin karti ve yapilabilecekler sohbete gelir. Yanit cekirdegindir;
+    model yalniz isi ve islemi secer. Baska bir is istendiyse None."""
+    from app import supply
+    from app.agent import control, navigate
+    from app.agent.flow import FlowError
+    from app.screens.compose import chat_screen
+
+    if turn is None:        # model yanit veremedi: katalogunu soran kisi yine durumunu gorur
+        n = next((n for n, j in enumerate(jobs, 1) if j["catalog"]), None) if supply.asks(text) else None
+        if n is None:
+            return None
+        turn = Turn(TurnOut(reply="…", kind="smalltalk", devam=n, yap=control.STATUS), None)
+    if turn.out.duzenle:
+        return None
+    if not turn.out.yap and turn.out.devam and (turn.out.oku or turn.out.git):
+        turn.out.yap = control.STATUS       # tek bir isini soruyor: liste ya da duz yazi yerine o isin karti
+    key, had = turn.out.yap, await _asked(conn, owner_id) if turn.out.onay else None
+    if had:
+        key = had["op"]
+    if not key:
+        return None
+    j = next((x for x in jobs if x["intent_id"] == had["job"]), None) if had else jobs[turn.out.devam - 1] if turn.out.devam and turn.out.devam <= len(jobs) else None
+    fits = [x for x in jobs if not x["sensitive"]["job"] and any(c["key"] == key for c in control.allowed(x))]
+    if j is None and not turn.out.devam and key != control.STATUS and fits:
+        j = next((x for x in fits if x["intent_id"] == here), fits[0] if len(fits) == 1 else None)
+        if j is None:
+            await _log_message(conn, owner_id, at, text)
+            await _log_reply(conn, owner_id, at, WHICH_REPLY)
+            return ChatResult(intent_id=at, card=None, reply=WHICH_REPLY, screen=chat_screen(
+                [{"type": "links", "id": "nav_jobs", "items": navigate.job_items(fits, key)}]))
+    if j is None and key in {c["key"] for c in control.controls()}:      # istenen isleme uyan isi yok: yapilmis gibi soylenmez
+        await _log_message(conn, owner_id, at, text)
+        await _log_reply(conn, owner_id, at, NONE_REPLY)
+        return ChatResult(intent_id=at, card=None, reply=NONE_REPLY, screen=chat_screen(
+            [{"type": "links", "id": "nav_jobs", "items": navigate.job_items(jobs)}]) if jobs else None)
+    if j is None or j["sensitive"]["job"]:
+        return None
+    iid, extra, go = UUID(j["intent_id"]), {}, None
+    try:
+        if key != control.STATUS and key not in {c["key"] for c in control.allowed(j)}:
+            key = control.STATUS       # model o iste olmayan bir islem yazdi: durumu ve yapilabilecekler gorunur
+        if key == control.STATUS:
+            blocks = await control.card(conn, owner_id, iid)
+            said = f"“{j['title']}”: {blocks[0]['status']}"
+        else:
+            _, c, ask = await control.find(conn, owner_id, iid, key)
+            if c.get("open"):
+                blocks, said = await control.card(conn, owner_id, iid), f"“{j['title']}” için açıyorum: {c['label']}."
+                go = {"intent_id": j["intent_id"], "title": j["title"], "role": j["role"], "go": True}
+                if j["catalog"]:       # soyledigi formda isaretli gelir; bir sey secmediyse form bos acilir
+                    heard = await _catalog_says(conn, owner_id, iid, text)
+                    said, go = heard["reply"] if heard else said, {**go, "pick": heard["pick"] if heard else {}}
+            elif ask and not (had and not c.get("final")):
+                blocks, said = await control.card(conn, owner_id, iid, ask=key), TAP_REPLY if had else ask
+                extra = {"confirm": {"job": j["intent_id"], "op": key}}
+            else:
+                said, blocks = await control.run(conn, owner_id, iid, key)
+    except FlowError as e:
+        said, blocks = str(e), []
+    await _log_message(conn, owner_id, at, text)
+    await _log_reply(conn, owner_id, at, said, extra)
+    return ChatResult(intent_id=at, card=None, reply=said, screen=None if go else chat_screen(blocks), resume=go, managed=True)
+
+
 async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None, message: str,
                     intent_id: UUID | None = None, *, force_new: bool = False,
                     role_fixed: bool = False, talk: int = 0, verified: bool = False,
@@ -1215,10 +1307,20 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
 
         if not (sensitive or c.get("sensitive_flag") or _buys(intent["kind"])) and (goods := await shelf.for_model(conn)):
             ctx["satistaki_turler"] = goods      # isin icinden baska bir urun de sorulabilir: once satistakine bakilir
+        from app.agent import control
+        from app.agent.jobs import model_rows
+
+        mine = [] if sensitive or c.get("sensitive_flag") else await control.jobs_for(conn, owner_id, text, str(intent["id"]))
+        ctx.update(control.for_model(model_rows(mine), str(intent["id"])))
         turn = None
         if (page := navigate.page_of(text)) is None:
             turn = await _converse(conn, owner_id, intent["id"], ctx, need_card=not c.get("answers"),
                                    bar=_BAR_MANAGE, seen=c)
+        if turn is not None and turn.out.yap == "kapat" and mine and turn.out.devam in (None, 1 + next((n for n, j in enumerate(mine) if j["intent_id"] == str(intent["id"])), -1)):
+            turn.out.vazgec = True      # icinde oldugu isi kapatmak istiyor: asagidaki vazgecme yolu
+        elif (r := await _manage_job(conn, owner_id, turn, mine, text, None, str(intent["id"]))) is not None:
+            r.intent_id = intent["id"]
+            return r
         if turn is not None and turn.out.raflar and "satistaki_turler" in ctx and (not turn.out.also or any(_buys(a.kind) for a in turn.out.also)):
             found = await shelf.show(conn, owner_id, turn.out.raflar, text)
             if found is not None:
@@ -1321,7 +1423,8 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
         # Tek cumlelik hassas mesaj: once acik riza (KVKK md.6); kaydedilmez, modele gitmez.
         return ChatResult(intent_id=None, card=None, reply=CONSENT_REPLY, multi=single_pending(text))
 
-    from app.agent.jobs import list_jobs, model_rows
+    from app.agent import control
+    from app.agent.jobs import model_rows
 
     if (dest := navigate.match(text)) is not None:
         # Kisa ve acik gezinme istegi ("islerim", "hesabimi goster"): model cagrilmaz, bloklar sohbete konur
@@ -1364,15 +1467,10 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
         mctx["kapi_arala"] = True
     # Selam, "devam edelim" ve ayni isi yeniden isteme dahil her mesaji model yanitlar: suren isleri gorur,
     # anmaya ya da oraya donmeye kendisi karar verir (sabit karsilama ya da yonlendirme yok).
-    open_jobs = await list_jobs(conn, owner_id, limit=6)
     mctx["gidilecekler"] = navigate.for_model()
     here = str(intent_id) if intent_id else None   # onaylanmis bir isin sayfasindan yaziyor
-    if here and all(j["intent_id"] != here for j in open_jobs):
-        open_jobs += [j for j in await list_jobs(conn, owner_id, limit=50) if j["intent_id"] == here]
-    if open_jobs:
-        mctx["acik_isler"] = [{"no": n, "baslik": j["title"], "durum": j["status"], **({"rol": j["role"]} if j["role"] else {}),
-                               **({"bu_sayfa": True} if j["intent_id"] == here else {})}
-                              for n, j in model_rows(open_jobs)]
+    open_jobs = await control.jobs_for(conn, owner_id, "" if sensitive else text, here)
+    mctx.update(control.for_model(model_rows(open_jobs), here))
     # Katman 0 (Anayasa 16.1): modelsiz Turkce kelime ipuclari; karar degil, modele ipucu ve olcum kaydi
     found = signals.detect(text)
     if found:
@@ -1394,6 +1492,8 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
                            seen={"first_message": text, "said": spoken})
     if at is None and prior and turn is not None and not turn.out.vazgec:
         await replylearn.worked(conn, owner_id, text)      # kisi surdurdu: onceki yanit ise yaramis
+    if not (force_new or start or sensitive) and (r := await _manage_job(conn, owner_id, turn, open_jobs, text, at, here)) is not None:
+        return r
     asked = [text] if general else [m["metin"] for m in prior if m["kim"] == "kullanici" and sensitive_category(m["metin"])]
     if asked and (turn is None or turn.out.kind not in CHAT_ONLY):
         # Hassas konudan is, riza olmadan dogmaz (Anayasa 8.1): genel soru cevaplanir, istek rizaya gider

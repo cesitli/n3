@@ -95,6 +95,19 @@ def takes(text: str) -> bool:
     return asks(text) and "?" not in _LINK.sub("", text)
 
 
+async def has_one(conn: AsyncConnection, owner_id: UUID) -> bool:
+    """Kisinin suren bir katalogu var mi: varsa baglantisiz soz ("XML'den kaç ürün geldi") o katalogla ilgilidir, ne istedigini model okur."""
+    if not await installed(conn):
+        return False
+    cur = await conn.execute("""SELECT 1 FROM core.supply_feeds f JOIN core.intents i ON i.id = f.intent_id
+                                 WHERE f.owner_id = %s AND f.state <> 'closed' AND i.ttl_expires_at > now() LIMIT 1""", (owner_id,))
+    return await cur.fetchone() is not None
+
+
+def linked(text: str) -> bool:
+    return _LINK.search(text) is not None
+
+
 def hidden(text: str) -> str:
     """Mesajin ekranda kalan hali: baglantinin icindeki anahtar gorunmez."""
     return _LINK.sub("(ürün bağlantısı)", text)

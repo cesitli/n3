@@ -339,7 +339,10 @@ async def test_own_jobs_are_found_in_chat(client):  # noqa: F811
         r, ids = await ask("boya işimi göster", intent_id=yemek)
         assert ids == {boya} and r["intent_id"] == yemek and r["reply"]
         assert (await ask("işlerim", intent_id=yemek))[1] == {boya, yemek}
-        conn.execute("UPDATE core.intents SET phase = 'awaiting_quotes', constraints = constraints || '{\"listing_id\": \"x\"}' WHERE id = %s", (boya,))
+        # yayinda sayilmasi icin kaydin kendisi yayinda olmali
+        conn.execute("""WITH n AS (INSERT INTO core.nodes (owner_id, kind, name, status, visibility, attributes)
+                                   SELECT owner_id, 'listing', 'Boya', 'active', 'public', '{"side": "demand"}' FROM core.intents WHERE id = %s RETURNING id)
+                        UPDATE core.intents SET phase = 'awaiting_quotes', constraints = constraints || jsonb_build_object('listing_id', n.id) FROM n WHERE core.intents.id = %s""", (boya, boya))
         assert (await ask("yayındaki işlerimi göster"))[1] == {boya}
         assert (await ask("beni bekleyen işler"))[1] == {yemek}
         assert calls() == before

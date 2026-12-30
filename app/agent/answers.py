@@ -276,7 +276,7 @@ async def my_records(ctx: ToolContext, a: RecordsIn) -> Read:
             "siparislerim": [{k: str(o[k]) for k in ("business", "status", "created_at") if o.get(k)} for o in order],
             "kredi": await credit.summary(conn) or "kredi yüklenmemiş"}
     blocks = [{"type": "links", "id": "my_jobs", "title": "İşlerin", "items": [
-        {"href": "/is/" + j["intent_id"], "label": j["title"][:80], "sub": j["status"][:80]} for j in jobs[:SHOWN]]}] if jobs else []
+        {"href": "/is/" + j["intent_id"], "job": j["intent_id"], "label": j["title"][:80], "sub": j["status"][:200]} for j in jobs[:SHOWN]]}] if jobs else []
     blocks += [{"type": "my_bookings", "id": "my_bookings", "title": "Randevularım", "data": book}] if book else []
     blocks += [{"type": "my_orders", "id": "my_orders", "title": "Siparişlerim", "data": order}] if order else []
     n, mine = sum(j["quotes"] for j in jobs), [j["title"] for j in jobs if waiting(j)]

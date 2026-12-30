@@ -176,6 +176,8 @@ class Link(BaseModel):
     sub: Short | None = None
     photo: ImageId | None = None                             # kisinin urunu: resmi ve fiyati satirda durur
     price: Annotated[str, Field(max_length=60)] | None = None
+    job: Annotated[str, Field(pattern=r"^[0-9a-f-]{36}$")] | None = None     # kisinin kendi isi: dokununca karti (Job) yerinde acilir
+    op: Annotated[str, Field(pattern=r"^[a-z_]{1,40}$")] | None = None       # kartta onayi sorulacak islem ("hangisini kapatayım?")
 
 
 class Links(_B):
@@ -276,6 +278,40 @@ class Plan(_B):
     steps: Annotated[list[Short], Field(min_length=1, max_length=5)]
 
 
+class JobRow(BaseModel):
+    """Isin bir bilgisi; at: saat, tarayicida kisinin saatine gore yazilir."""
+    model_config = ConfigDict(extra="forbid")
+    k: Short
+    v: Short | None = None
+    at: Annotated[str, Field(max_length=40)] | None = None
+
+
+class JobOp(BaseModel):
+    """Iste su an yapilabilecek islem (db/seed/job_controls.json). ask: once sorulan onay; open: isin penceresi acilir."""
+    model_config = ConfigDict(extra="forbid")
+    id: Annotated[str, Field(pattern=r"^[a-z_]{1,40}$")]
+    label: Short
+    ask: Long | None = None
+    open: bool = False
+    final: bool = False
+
+
+class Job(_B):
+    """Kisinin kendi isi, sohbetin icinde: su anki durumu ve yapilabilecekler. running: arkada calisiyor, kart kendini yeniler."""
+    type: Literal["job"]
+    intent_id: Annotated[str, Field(pattern=r"^[0-9a-f-]{36}$")]
+    name: Short
+    role: Short | None = None
+    status: Long
+    running: bool = False
+    progress: Annotated[int, Field(ge=0, le=100)] = 0
+    next: Short | None = None
+    rows: Annotated[list[JobRow], Field(max_length=12)] = []
+    ops: Annotated[list[JobOp], Field(max_length=10)] = []
+    ask: Annotated[str, Field(max_length=40)] | None = None         # onayi simdi sorulan islem
+    done: Long | None = None                                        # az once yapilan
+
+
 class Alert(_B):
     """Seni bekleyen bir sey: kisa metin ve (istege bagli) site ici baglanti ya da sohbete sorulacak cumle."""
     type: Literal["alert"]
@@ -345,9 +381,9 @@ class Data(_B):
 
 
 Block = Annotated[Header | Photos | Product | Rating | Text | Facts | Details | ContactInfo | Calls | Offerings | Notice | Links | Guide | Action | Booking | Rental | Order | Message | Ask | Reviews
-              | BookingRequests | OrderRequests | OwnerReviews | Plan | Alert | Results | Data, Field(discriminator="type")]
+              | BookingRequests | OrderRequests | OwnerReviews | Plan | Job | Alert | Results | Data, Field(discriminator="type")]
 BLOCK_TYPES = ("header", "photos", "product", "rating", "text", "facts", "details", "contact", "calls", "offerings", "notice", "links", "guide", "action", "booking", "rental",
-               "order", "message", "ask", "reviews", "booking_requests", "order_requests", "owner_reviews", "plan", "alert", "results", "roles", "guest_save", "account", "profile", "jobs_summary", "my_bookings", "my_orders",
+               "order", "message", "ask", "reviews", "booking_requests", "order_requests", "owner_reviews", "plan", "job", "alert", "results", "roles", "guest_save", "account", "profile", "jobs_summary", "my_bookings", "my_orders",
                "memories", "usage", "privacy")
 
 

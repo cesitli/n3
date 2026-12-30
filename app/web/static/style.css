@@ -2127,3 +2127,14 @@ a.fd-item { text-decoration: none; }
 #panel:empty::after { content: "Yükleniyor…"; display: block; padding: 24px 0; color: var(--muted); opacity: 0; animation: p-wait 0s .4s forwards; }
 @keyframes p-wait { to { opacity: 1; } }
 .psec { scroll-margin-top: 76px; }
+
+/* Kendi işin sohbetin içinde (Sözleşmeler 1.12): durum, bilgiler, yapılabilecekler */
+.jobc { gap: 8px; }
+.jobc p { margin: 0; }
+.jobc-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.jobc-top b { overflow-wrap: anywhere; }
+.jobc-run { height: 4px; border-radius: 4px; background: linear-gradient(90deg, var(--line) 25%, var(--brand) 50%, var(--line) 75%); background-size: 200% 100%; animation: jobc-run 1.6s linear infinite; }
+@keyframes jobc-run { from { background-position: 200% 0; } to { background-position: 0 0; } }
+@media (prefers-reduced-motion: reduce) { .jobc-run { animation: none; } }
+.btn.quiet { background: none; border-color: transparent; color: var(--muted); box-shadow: none; }
+.jobc-slot { padding: 4px 0 12px; }

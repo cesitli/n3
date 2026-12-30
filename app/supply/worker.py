@@ -28,7 +28,7 @@ from app.config import get_settings
 from app.db.pool import anon_tx, close_pool, owner_tx
 from app.llm.redact import redact
 from app.places.tr import fold
-from app.supply import feed, gates, rule, same, send, texts, types
+from app.supply import feed, gates, rule, same, send, state, texts, types
 from app.supply.feed import FeedError, Item
 
 log = logging.getLogger("n3.supply")
@@ -378,7 +378,7 @@ async def _apply(owner: UUID, feed_id: UUID, deadline: float) -> tuple[bool, set
         fresh = [c for c in dict.fromkeys(i.cat for i in items) if c not in chosen and c not in set(cfg.get("seen_cats") or [])] if cfg.get("seen_cats") is not None else []
         extra = {} if cfg.get("seen_cats") is not None else {"seen_cats": list(dict.fromkeys(i.cat for i in items))[:supply.MAX_CATS]}
         await conn.execute("UPDATE core.supply_feeds SET stats = stats || %s::jsonb, config = (config - %s::text[]) || %s::jsonb WHERE id = %s",
-                           (Jsonb({"held": dict(held), "jump": jump, "thin": supply.thin_rows(thin, cfg), "new_cats": fresh[:20], "twins": twins, "bare": sorted(bare)[:5000]}), ["agreed"] if done else [], Jsonb(extra), feed_id))
+                           (Jsonb({"held": dict(held), "jump": jump, "thin": supply.thin_rows(thin, cfg), "new_cats": fresh[:20], "twins": twins, "bare": sorted(bare)[:5000], "live": await state.on_sale(conn, owner, feed_id)}), ["agreed"] if done else [], Jsonb(extra), feed_id))
         if poke:
             await conn.execute("UPDATE core.supply_feeds SET due_at = now() WHERE id = ANY(%s) AND state = 'live'", (list(poke),))
         await conn.execute("UPDATE core.intents SET ttl_expires_at = greatest(ttl_expires_at, now() + make_interval(days => %s)) WHERE id = %s AND owner_id = %s",

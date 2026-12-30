@@ -1,5 +1,6 @@
 """Tedarikci katalogu (116; Anayasa 13.19): baglanti sohbete yapistirilir, secimler tek kartta yapilir, urunler satilir,
 siparis tedarikciye hazir bilgiyle iletilir."""
+import asyncio
 import re
 from uuid import uuid4
 
@@ -378,3 +379,30 @@ async def test_urunlerim_ve_ikinci_kez_yapistirilan_baglanti(sayfa):
     await expect(kart.locator(".supply")).to_contain_text("4 ürün satışta", timeout=15000)
     assert _q("SELECT count(*) FROM core.supply_feeds f JOIN core.intents i ON i.id = f.intent_id WHERE f.owner_id = %s AND i.state NOT IN ('closed', 'cancelled')", sahip)[0][0] == 1
     await sayfa.shot("ayni-baglanti")
+
+
+async def test_yukleme_ana_ekranda_gorunur_ve_bitince_yenilenir(sayfa):
+    """Başlattığı toplu yüklemeyi aramaz: ana ekranda durur, okuma bitince kendiliğinden yenilenir, "Gizle" o durum içindir."""
+    await sayfa.guest()
+    r = await sayfa.api.post("/v1/chat", json={"message": f"tedarikçimin ürünleri https://bayi.ornek-tedarik.com/urun.xml?key=gizli{uuid4().hex}"})
+    iid = r.json()["intent_id"]
+    for _ in range(100):                                                                      # sunucunun kendi denemesi (ağ yok) bitsin
+        if _q("SELECT error IS NOT NULL AND locked_at IS NULL FROM core.supply_feeds WHERE intent_id = %s", iid)[0][0]:
+            break
+        await asyncio.sleep(0.1)
+    _q("UPDATE core.supply_feeds SET locked_at = now(), due_at = now(), error = NULL WHERE intent_id = %s RETURNING id", iid)
+    p = await sayfa.open("/")
+    kart = p.locator(f"[data-control='{iid}']")
+    await expect(kart).to_contain_text("okunuyor", timeout=15000)
+    await _tasmiyor(p)
+    await sayfa.shot("okunuyor")
+    _q("UPDATE core.supply_feeds SET locked_at = NULL, due_at = now() + interval '9 minutes', error = 'Bağlantının sitesi bulunamadı.' WHERE intent_id = %s RETURNING id", iid)
+    await expect(kart).to_contain_text("sitesi bulunamadı", timeout=15000)                   # sayfa yenilenmeden
+    await expect(kart.get_by_role("button", name="Ürün bağlantısını yapıştır")).to_be_visible()
+    tedarikci.oku(iid)
+    p = await sayfa.open("/")
+    await expect(p.locator(f"[data-control='{iid}']")).to_contain_text("5 ürün okundu")
+    await p.get_by_role("button", name="Gizle", exact=True).click()
+    p = await sayfa.open("/")
+    await expect(p.locator(f"#rail-list a[href='/is/{iid}']")).to_have_count(1)
+    await expect(p.locator(f"[data-control='{iid}']")).to_have_count(0)
