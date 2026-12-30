@@ -2,9 +2,9 @@
 
 ## Tek kural
 
-**Sistem başkasına zarar veren ya da kanuna aykırı bir işi yapmaz.**
+**Sistem başkasına zarar veren ya da kanuna aykırı bir işi yapmaz ve geri kalan her şeyi yapabilmek için kendini geliştirir.**
 
-Bunun dışında her şey serbesttir. Kişinin ihtiyacına, talebine, işlem türüne ya da taraf sayısına sınır konmaz.
+Kişinin ihtiyacına, talebine, işlem türüne ya da taraf sayısına sınır konmaz.
 
 ## Nasıl uygulanır
 
@@ -15,7 +15,7 @@ Yeni bir istek, özellik ya da iş gelince yalnız iki soru sorulur:
 
 - İkisinin de yanıtı hayırsa yapılır. Başka kurala bakılmaz, Anayasa değişmez.
 - Birinin yanıtı evetse istek geri çevrilip bırakılmaz. Altındaki asıl ihtiyaca bakılır, zararsız ve yasal yol gösterilir.
-- Bugün yapılamıyorsa "kapsam dışı" denmez. Yapılabilen kısmı yapılır, yapılamadığı açıkça söylenir, eksik kaydedilir ve geliştirilir.
+- Bugün yapılamıyorsa "kapsam dışı" denmez. Yapılabilen kısmı yapılır, yapılamadığı açıkça söylenir, eksik geliştirme işi olur.
 
 ## Zarar ne demektir
 
@@ -35,6 +35,16 @@ istek kazanır; o satır aynı PR'da güncellenir.
 
 İşleyiş kurallarındaki kanundan gelen satırlar (kişisel veri, ödeme, tüketici hakkı, meslek kısıtı) ve kişiyi zarardan koruyan
 teknik önlemler (veri yalıtımı, onay, olay kaydı) tek kuralın uygulanışıdır. Bunların yolu değişebilir, koruduğu şey kalkmaz.
+
+## Kendini nasıl geliştirir
+
+Kendini geliştirmek bir seçenek değil, sistemin görevidir. Yapamadığı her iş bir geliştirme işidir:
+
+1. Karşılayamadığı ihtiyacı, hatayı ve eksiği kaydeder.
+2. Nedenini bulur ve çözüm tasarlar.
+3. Çözümü gerçek kullanıcıların işinden ayrı bir yerde dener.
+4. Denemeyi geçen çözüm yayına girer ve izlenir. Sorun çıkarsa geri alınır.
+5. Bekleyen kişiye artık yapılabildiğini haber verir.
 
 ## Kim değiştirir
 

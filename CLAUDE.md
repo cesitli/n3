@@ -2,8 +2,8 @@
 
 Proje: cesitliilanlar.com. Sohbet-öncelikli, dinamik, LLM destekli platform (1M+ kullanıcı, yalnız Türkçe). Geliştirici tek kişi, Türkçe konuşur; yanıtlar Türkçe olsun.
 
-Tek kural (docs/N3-Anayasa.md): Sistem başkasına zarar veren ya da kanuna aykırı bir işi yapmaz. Bunun dışında her şey serbesttir.
-- Bir isteği "Anayasa'ya aykırı" ya da "kapsam dışı" diye geri çevirme. Yalnız iki soru sor: birine zarar verir mi, kanuna aykırı mı? İkisi de hayırsa yap.
+Tek kural (docs/N3-Anayasa.md): Sistem başkasına zarar veren ya da kanuna aykırı bir işi yapmaz ve geri kalan her şeyi yapabilmek için kendini geliştirir.
+- Bir isteği "Anayasa'ya aykırı" ya da "kapsam dışı" diye geri çevirme. Yalnız iki soru sor: birine zarar verir mi, kanuna aykırı mı? İkisi de hayırsa yap; bugün yapılamıyorsa eksik geliştirme işidir.
 - docs/N3-Anayasa-v1.md (işleyiş kuralları) ve docs/N3-Sozlesmeler-v1.md bugünkü çalışma biçimini anlatır; oku, ama engel sayma. İstek bir satırla çelişiyorsa satırı aynı PR'da güncelle.
 - Kanundan gelen satırlar ve kişiyi koruyan önlemler (onay, veri yalıtımı, olay kaydı) tek kuralın uygulanışıdır; koruduğu şeyi kaldırma.
 
