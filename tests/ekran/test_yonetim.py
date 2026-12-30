@@ -140,3 +140,95 @@ async def test_finans_kesilemeyen_faturayi_duzeltip_yeniden_keser(sayfa):
     await kart.get_by_role("button", name="Eminim, işaretle").click()
     await expect(p.get_by_text("iptal edildi olarak işaretlendi")).to_be_visible()
     await expect(p.locator(".card", has=p.get_by_text(kesilen)).first).to_contain_text("Panelde iptal edildi")
+
+
+async def test_finans_musteriye_odeme_istegi_gonderir_musteri_kredimden_oder(sayfa):
+    """Yonetici numara, tutar ve aciklama yazar; baglanti ve WhatsApp mesaji hazir gelir. Numaranin sahibi baglantiyi
+    acinca istek Kredim'de acik gelir, fatura bilgisiyle odeme adimina gecer (deneme kurulusu). Misafire giris sorulur."""
+    import hashlib
+    import hmac
+    import json
+
+    import psycopg
+    import pytest
+
+    from tests.test_flow_db import ADMIN
+    cl = sayfa.api
+    with psycopg.connect(ADMIN, autocommit=True) as c:
+        if not c.execute("SELECT to_regprocedure('core.admin_pay_requests()')").fetchone()[0]:
+            pytest.skip("134_payment_requests.sql yuklu degil")
+    await _new_guest(cl)
+    alan = (await cl.post("/v1/chat", json={"message": "Evimi boyatmak istiyorum"})).json()["intent_id"]
+    await uye_yap(sayfa, alan)
+    numara = "05" + str(int.from_bytes(__import__("os").urandom(4), "big") % 10**9).zfill(9)
+    ozet = hmac.new(b"t" * 64, ("+90" + numara[1:]).encode(), hashlib.sha256).digest()      # sunucunun N3_HMAC_KEY'i
+    pol = "FROM core.nodes WHERE owner_id IS NULL AND kind = 'credit_policy' AND name = 'default'"
+    with psycopg.connect(ADMIN, autocommit=True) as c:
+        sahip = c.execute("SELECT owner_id FROM core.intents WHERE id = %s", (alan,)).fetchone()[0]
+        c.execute("INSERT INTO core.identities (owner_id, kind, value_hmac, verified_at) VALUES (%s, 'phone', %s, now())", (sahip, ozet))
+        st, at = c.execute(f"SELECT status, attributes {pol}").fetchone()
+        c.execute("SET ROLE n3_admin")
+        c.execute(f"""UPDATE core.nodes SET status = 'active', attributes = attributes || '{{"version": 1}}' WHERE id = (SELECT id {pol})""")
+        c.execute("RESET ROLE")
+    musteri_cerez = cl.cookies.get("n3_oturum")
+    try:
+        cl.cookies.clear()                                   # yonetici: ayri bir misafir
+        await sayfa.guest()
+        is_ = (await cl.post("/v1/chat", json={"message": "Evimi boyatmak istiyorum"})).json()["intent_id"]
+        await uye_yap(sayfa, is_, "finance")
+        p = await sayfa.open("/yonetim/ayarlar")
+        await expect(p.get_by_role("heading", name="Müşteri ödemeleri")).to_be_visible()
+        await p.get_by_role("button", name="Elle ödeme kaydı").click()
+        await expect(p.get_by_role("button", name="Onaya gönder")).to_be_visible()
+        await p.get_by_role("button", name="Ödeme isteği oluştur").click()
+        await expect(p.get_by_role("button", name="Onaya gönder")).to_be_hidden()
+        await p.get_by_label("Müşterinin cep numarası").fill(numara)
+        await p.get_by_label("Tutar").fill("1.250")
+        await p.get_by_label("Ne için").fill("Yıllık sponsorlu yer")
+        await p.get_by_role("button", name="İsteği oluştur").click()
+        await expect(p.get_by_text("İstek oluşturuldu")).to_be_visible()
+        await expect(p.get_by_text("Bu numarayla bir hesap var")).to_be_visible()
+        await expect(p.get_by_role("button", name="Bağlantıyı kopyala").first).to_be_visible()
+        wa = await p.get_by_role("link", name="WhatsApp'tan gönder").first.get_attribute("href")
+        assert wa.startswith("https://wa.me/90" + numara[1:]) and "kredim%3Fistek%3D" in wa
+        assert await p.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+        await sayfa.shot("odeme-istegi")
+        with psycopg.connect(ADMIN, autocommit=True) as c:
+            rid = str(c.execute("SELECT id FROM core.payment_requests WHERE phone_hmac = %s", (ozet,)).fetchone()[0])
+        await p.get_by_role("button", name="Tamam").click()
+        kart = p.locator(".card", has=p.get_by_text("Yıllık sponsorlu yer · 1.250 TL")).first
+        await expect(kart).to_contain_text("Bekliyor")
+
+        # Baska bir misafir baglantiyi acarsa giris sorulur
+        cl.cookies.clear()
+        await sayfa.page.context.clear_cookies()
+        await sayfa.guest()
+        p = await sayfa.open(f"/kredim?istek={rid}")
+        await expect(p.get_by_role("button", name="Numaramla giriş yap")).to_be_visible()
+
+        # Numaranin sahibi: istek acik, odeme adimi
+        cl.cookies.clear()
+        cl.cookies.set("n3_oturum", musteri_cerez)
+        await sayfa.page.context.clear_cookies()
+        await sayfa.guest()
+        p = await sayfa.open(f"/kredim?istek={rid}")
+        await expect(p.get_by_role("heading", name="Ödeme isteklerin")).to_be_visible()
+        adim = p.locator(".pay-step").first
+        await expect(adim).to_contain_text("Yıllık sponsorlu yer: 1.250 TL")
+        await adim.get_by_label("Fatura adı").fill("Deneme Kişi")
+        await adim.get_by_label("E-posta").fill("deneme@ornek.com")
+        await adim.get_by_label("Fatura adresi").fill("Deneme Sk. No 1")
+        await adim.get_by_label("İl").fill("Samsun")
+        await adim.get_by_label("Cep telefonu").fill(numara)
+        await adim.locator("input[type=checkbox]").check()
+        await adim.get_by_role("button", name="Ödeme adımına geç").click()
+        odeme = p.locator(".pay-step", has=p.get_by_text("Ne için")).first
+        await expect(odeme).to_contain_text("Yıllık sponsorlu yer")
+        await expect(odeme).to_contain_text("1.250 TL")
+        await expect(odeme.locator("iframe.pay-frame")).to_be_visible()
+        assert await p.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+        await sayfa.shot("odeme-istegi-musteri")
+    finally:
+        with psycopg.connect(ADMIN, autocommit=True) as c:
+            c.execute("SET ROLE n3_admin")
+            c.execute(f"UPDATE core.nodes SET status = %s, attributes = %s::jsonb WHERE id = (SELECT id {pol})", (st, json.dumps(at)))
