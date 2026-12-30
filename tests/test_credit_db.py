@@ -341,3 +341,26 @@ async def test_test_payment_in_test_mode_credits_without_invoice(client, monkeyp
     with psycopg.connect(ADMIN) as c:
         assert c.execute("SELECT invoice_status, invoice_no FROM core.payments WHERE merchant_oid = %s", (oid,)).fetchone() == ("none", None)
     get_settings.cache_clear()
+
+
+async def test_company_topup_over_withholding_limit_is_refused(client, monkeypatch):
+    """Kurumsal alicida tevkifat sinirinin ustu (KDV dahil): fatura tevkifatli kesilmeli; otomatik fatura bunu yapmaz,
+    siparis acilmaz (ozet, kart ve havale). Bireyde ve sinirda sorun yok."""
+    from app.config import get_settings
+    monkeypatch.setenv("N3_WITHHOLDING_LIMIT_KURUS", "10000")
+    get_settings.cache_clear()
+    cl = client
+    await _verified(cl)
+    company = {**BILL, "kind": "company", "name": "Örnek Ltd. Şti.", "tax_id": "1234567890", "tax_office": "Çankaya"}
+    ask = {"amount_kurus": 25000, "billing": company, "phone": PH, "accept_terms": True}
+    with psycopg.connect(ADMIN) as c:
+        before = c.execute("SELECT count(*) FROM core.payments").fetchone()[0]
+    for extra in ({}, {"method": "card"}, {"method": "eft", "payer": "Ali Veli"}):
+        r = await cl.post("/v1/credit/topup", json={**ask, **extra})
+        assert r.status_code == 422 and "tevkifat" in r.json()["detail"] and "100 TL" in r.json()["detail"], r.text
+    with psycopg.connect(ADMIN) as c:
+        assert c.execute("SELECT count(*) FROM core.payments").fetchone()[0] == before
+    assert (await cl.post("/v1/credit/topup", json={**ask, "billing": BILL})).status_code == 200
+    r = await cl.post("/v1/credit/topup", json={**ask, "amount_kurus": 10000})
+    assert r.status_code == 200, r.text
+    get_settings.cache_clear()

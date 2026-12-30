@@ -674,6 +674,10 @@ sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/068_page_types.sql     
   gider. Kurumsal alıcı: VKN e-Fatura mükellefiyse (GİB etiketi sorgulanır) e-Fatura, değilse e-Arşiv.
 - Tek satır: `N3_INVOICE_ITEM_NAME` ("Hizmet kredisi (ön ödeme)"), `N3_INVOICE_ITEM_CODE`, KDV %20; tutar ödenen
   tutarın aynısı (KDV dahil). Fatura tarihi kesildiği gün (İstanbul saati), sipariş tarihi ödeme günü.
+- KDV tevkifatı (ticari reklam, kod 625, 3/10): kurumsal alıcıda KDV dahil tutar yılın sınırını aşarsa fatura
+  tevkifatlı kesilmeli. Otomatik fatura ve ödeme bunu yapmaz; bu yüzden kurumsal alıcı sınırın üstünde yükleyemez (kart
+  ve havale, sipariş açılmaz). Sınır `N3_WITHHOLDING_LIMIT_KURUS` (varsayılan 1200000 = 12.000 TL, 2026); her yıl VUK 232
+  fatura sınırına eşittir, yeni yılın tutarı yayımlanınca güncellenir. Bireysel alıcıda tevkifat yok.
 - `N3_INVOICE=off` iken fatura işleri sırada bekler; açılınca kesilir. 6 günden uzun bekleyen fatura denetimde
   `invoice_late` olarak görünür.
 - Geçici hata (bağlantı, 5xx, zaman aşımı): 10 dk × deneme arayla (en çok 6 saat) yeniden; yeniden denemede önce aynı

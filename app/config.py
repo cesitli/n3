@@ -157,6 +157,10 @@ class Settings(BaseSettings):
     invoice_item_code: str = "N3-KREDI"
     # Bireysel alicida TCKN alinmaz: GIB'in nihai tuketici icin kabul ettigi genel numara
     invoice_person_tax_no: str = "11111111111"
+    # KDV tevkifati (ticari reklam 625, 3/10): kurumsal alicida KDV dahil tutar bu sinirin ustundeyse fatura tevkifatli
+    # kesilmeli. Otomatik fatura tevkifat yapmaz; bu yuzden kurumsal alici bu tutarin ustunde yukleyemez. Sinir her yil
+    # VUK 232 fatura sinirina esittir (2026: 12.000 TL); yeni yil tutari Resmi Gazete'de yayimlaninca guncellenir.
+    withholding_limit_kurus: int = 1_200_000
 
 
 @lru_cache
