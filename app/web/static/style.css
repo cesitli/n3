@@ -1747,6 +1747,7 @@ nav.chips .chip { text-decoration: none; }
 
 /* İşlem penceresi (flow.js): bir işin sohbetinden başlayan başka işlem burada, aşama aşama ilerler */
 body.flow-on { overflow: hidden; }
+body.flow-on > :is(.rv-wrap, .gw) { visibility: hidden; }   /* kaydın sayfası önde; kapanınca inceleme kaldığı yerden görünür */
 .flow-wrap { position: fixed; inset: 0; z-index: 45; display: flex; align-items: center; justify-content: center; padding: 24px;
   background: rgba(17, 19, 24, .45); }
 .flow-box { width: 100%; max-width: 680px; height: 100%; max-height: 860px; display: flex; flex-direction: column; overflow: hidden;

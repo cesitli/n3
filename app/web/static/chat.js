@@ -1050,7 +1050,13 @@
   })();
 
   /* Adresler yol tabanlı: /is/<id> (iş veya yayındaki kayıt), /panelim, /. Eski #is-<id> adresleri çevrilir. */
+  /* Kayıt pencereleri (inceleme, işletme) başka sayfaya geçince ekranda kalmaz: kalırsa sayfa arkada açılmış olur */
+  function closeLooks() {
+    document.querySelectorAll(".rv-wrap").forEach((x) => x.remove());
+    document.querySelectorAll(".gw .gw-x").forEach((x) => x.click());
+  }
   function go(path) {
+    closeLooks();
     if (Flow.embed) {
       const m = /^\/is\/([0-9a-fA-F-]{36})(?:\?(.*))?$/.exec(path);
       if (m) { history.replaceState(null, "", `/is/${m[1]}?pencere=1${m[2] ? "&" + m[2] : ""}`); route(); }
@@ -2324,7 +2330,7 @@
     box.append(el("button", { type: "button", class: "icon-btn gw-x", "aria-label": "İşletme penceresini kapat", text: "×", onclick: () => d.close(false) }));
     const keys = (e) => {
       const all = document.querySelectorAll(".pv-wrap");
-      if (all[all.length - 1] !== wrap) return;      // üstte başka pencere (aydınlatma metni, giriş) açık
+      if (all[all.length - 1] !== wrap || Flow.isOpen()) return;      // üstte başka pencere (aydınlatma metni, giriş) açık
       if (e.key === "Escape") return d.close(false);
       if (e.key !== "Tab") return;
       const f = [...box.querySelectorAll("a[href], button, input")].filter((x) => !x.disabled && x.offsetParent);
@@ -5265,6 +5271,7 @@
     const wrap = el("div", { class: "rv-wrap", onclick: (e) => { if (e.target === wrap) close(); } }, [box]);
     const keys = (e) => {
       if (!wrap.isConnected) return document.removeEventListener("keydown", keys);
+      if (Flow.isOpen()) return;                           // kaydın sayfası üstte açık
       if (document.querySelector(".pv-wrap")) return;      // üstünde geri bildirim penceresi açık
       if (e.key === "Escape") { e.stopPropagation(); return close(); }
       if (e.key === "Tab") {        // odak pencerede kalır
@@ -11326,10 +11333,16 @@
   voice($("ask-mic"), $("ask-input"), ask);
   voice($("add-mic"), $("add-input"), addInfo);
   window.addEventListener("hashchange", route); // eski #is-... bağlantıları
-  window.addEventListener("popstate", () => { if (!Flow.popped()) route(); });
+  window.addEventListener("popstate", () => { if (!Flow.popped()) { closeLooks(); route(); } });
   // Uygulama içi bağlantılar sayfayı yeniden yüklemeden açılır (/is/<id>, /panelim, /)
   document.addEventListener("click", (ev) => {
     const a = ev.target.closest && ev.target.closest("a[href]");
+    // İnceleme ya da işletme penceresindeki kayıt bağlantısı da pencerede açılır; kapatınca inceleme kaldığı yerde durur
+    const look = a && a.closest(".rv-wrap, .gw") && /^\/is\/([0-9a-fA-F-]{36})(?:\?talep=([0-9a-fA-F-]{36}))?$/.exec(a.getAttribute("href"));
+    if (look && !a.target && !ev.defaultPrevented && ev.button === 0 && !(ev.metaKey || ev.ctrlKey || ev.shiftKey)) {
+      ev.preventDefault();
+      return Flow.open(look[1], { talep: look[2] });
+    }
     if (Flow.embed && a && !ev.defaultPrevented && ev.button === 0 && !a.target && !a.hasAttribute("download") && a.origin === location.origin
         && !/^(#|\/v1\/)/.test(a.getAttribute("href"))) { ev.preventDefault(); go(a.getAttribute("href")); return; }
     if (!a || ev.defaultPrevented || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || a.target) return;
