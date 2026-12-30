@@ -176,6 +176,26 @@ async def _one(conn: AsyncConnection, owner_id: UUID, key: str, p: Pick, text: s
     return _Row(m, {str(r["id"]): r for r in rows}, [f for f in fits if not f.why], [f for f in fits if f.why], order, many, missed)
 
 
+async def _elsewhere(conn: AsyncConnection, owner_id: UUID, picks: list[Pick], text: str, money: tuple) -> _Row | None:
+    """Istenen ad modelin sectigi raflarda yok: satistaki urunun turu baska yazilmis olabilir (tedarikcinin kategorisi). Adi butun
+    raflarda aranir; "pantolon askısı" pantolon degildir, hangisinin istenen sey oldugunu yine model soyler (_same)."""
+    names = tuple(dict.fromkeys(" ".join(tokens(x)) for p in picks for x in p.ad if any(w.isalnum() for w in tokens(x))))
+    if not names:
+        return None
+    want = Want(text=text, words=(Word("n0", names, named=True),), bounds=money, sort=parse(text).sort)
+    async with conn.transaction():
+        rows = [r for r in await find._pool(conn, want) if find._in_stock(r)]
+    m = await asyncio.to_thread(lambda: find.Matcher(want, [x for r in rows for x in find.records(r, owner_id) if any(find._in(x.head, a) for a in names)]))
+    m.topic = None
+    if not m.recs:
+        return None
+    fits, order = await asyncio.to_thread(lambda: find._sorted(m.fits(), m.want))
+    fits = sorted(fits, key=lambda f: bool(f.why))[:ASK]
+    same, _ = await _same(conn, owner_id, text, [f.rec.name for f in fits], names)
+    fits = [f for i, f in enumerate(fits) if i in same]
+    return _Row(m, {str(r["id"]): r for r in rows}, [f for f in fits if not f.why], [f for f in fits if f.why], order, False, []) if fits else None
+
+
 def _reason(x: object) -> str:
     """Modelin yazdigi neden: kisa, tutarsiz ve hassas bilgi tasimayan bir soz; degilse genel soz."""
     t = redact(" ".join(str(x or "").split())).strip(" .")
@@ -254,6 +274,8 @@ async def _show(conn: AsyncConnection, owner_id: UUID, picks: list[Pick], text: 
         for r in other:
             r.near = [f for f in r.near if f.rec.id in (same or alts)]
         got = {k: r for k, r in got.items() if r.good or r.near}
+    if not instead and (alts or not got) and (r := await _elsewhere(conn, owner_id, picks, text, money)) is not None:
+        got, alts = {"": r}, {}
     async with conn.transaction():
         rows = list(got.values())
         if not (any(r.good for r in rows) or any(r.near for r in rows)):

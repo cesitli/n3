@@ -5187,7 +5187,7 @@
     if (!list.length) return null;
     const ads = list.filter((x) => x.ad).length;
     return el("div", { class: "rv-bar" }, [
-      el("span", { class: "small" }, [el("b", { text: `${list.length} kayıt` }), ads ? el("span", { class: "muted", text: ` · ${ads} sponsorlu` }) : null].filter(Boolean)),
+      el("span", { class: "small" }, [el("b", { text: `${list.length} ${list.every((x) => x.place) ? "işletme" : "kayıt"}` }), ads ? el("span", { class: "muted", text: ` · ${ads} sponsorlu` }) : null].filter(Boolean)),
       el("button", { type: "button", class: "btn", text: "Pencerede incele", onclick: () => openReview(jobId) })]);
   }
 

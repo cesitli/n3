@@ -53,6 +53,8 @@ async def _alike(conn: AsyncConnection, n: dict, side: str, type_key: str | None
     from app import seo
     from app.agent.match import RANKED, like
 
+    # Stokla satilan urun (tedarikci katalogu dahil) aramada herkese gorunur; arama motoru onayi (search_terms) burada aranmaz
+
     a = n["attributes"] or {}
     city = (a.get("area") or {}).get("city")
     out = []
@@ -61,7 +63,7 @@ async def _alike(conn: AsyncConnection, n: dict, side: str, type_key: str | None
         t = b.get("type")
         kin = type_key and t and (t in catalog.path(type_key) or type_key in catalog.path(t))
         near = city and (b.get("area") or {}).get("city") == city
-        if b.get("kind") != KIND and b.get("side") == side and seo.indexable(b) and kin and (near or find._in_stock(x)):
+        if b.get("kind") != KIND and b.get("side") == side and kin and (find._in_stock(x) or near and seo.indexable(b)):
             out.append(x)
     return out
 
