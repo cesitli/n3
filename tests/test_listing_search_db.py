@@ -89,3 +89,34 @@ async def test_new_listing_is_indexed_with_photo_and_old_one_is_not(client, out)
                        'expires_at', now() - interval '1 minute') WHERE id = %s""", (lid,))
     gone = await out(f"/is/{lid}")
     assert gone.status_code == 301 and gone.headers["location"] == "/sinop/gerze/boya"
+
+
+@needs_db
+async def test_sitemap_lists_every_product_beyond_one_map(client, out, monkeypatch):  # noqa: F811
+    """Buyuk katalog: aramaya acik her urun haritaya girer; sigmayani sonraki parcada durur, eskiler dusmez."""
+    import re
+
+    from app.api import routes
+    from app.config import get_settings
+    iid, _ = await _job(client, listed=False)
+    n = routes.SITEMAP_CHUNK + 500
+    with psycopg.connect(ADMIN, autocommit=True) as c:
+        owner = c.execute("SELECT owner_id FROM core.intents WHERE id = %s", (iid,)).fetchone()[0]
+        c.execute("SET session_replication_role = replica")     # tetik ve bag denetimi 40.000 satirda dakikalar surer
+        try:
+            c.execute("""INSERT INTO core.nodes (owner_id, kind, name, visibility, status, source, attributes)
+                         SELECT %s, 'listing', 'haritalik ürün ' || g, 'public', 'active', 'deneme_harita', jsonb_build_object('type', 'giyim',
+                                'search_terms', 'g4', 'expires_at', now() + interval '1 day', 'photos', jsonb_build_array(repeat('a', 32)))
+                           FROM generate_series(1, %s) g""", (owner, n))
+            monkeypatch.setattr(routes, "_SITEMAP", None)
+            monkeypatch.setattr(get_settings(), "sitemap_seconds", 900)     # parcalar ayni kurulumu kullanir
+            idx = (await out("/sitemap.xml")).text
+            parts = re.findall(r"<loc>https?://[^/]+(/sitemap/\d+\.xml)</loc>", idx)
+            assert len(parts) >= 2
+            maps = [(await out(p)).text for p in parts]
+        finally:
+            c.execute("DELETE FROM core.nodes WHERE source = 'deneme_harita'")
+            routes._SITEMAP = None
+    found = [u for m in maps for u in re.findall(r"/is/haritalik-urun-\d+-[0-9a-f]+", m)]
+    assert len(found) == len(set(found)) == n
+    assert all(m.count("<url>") <= routes.SITEMAP_CHUNK for m in maps)

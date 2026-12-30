@@ -4389,34 +4389,42 @@ async def item_page(item_id: str, request: Request):
 
 async def _sitemap_urls() -> list[str]:
     """Site haritasi (13.13): ana sayfa, giris sayfalari, arama onayli isletme sayfalari ve aramaya acik
-    yayindaki ilan/talepler; resimleri image:image ile."""
-    rows: list = []
+    yayindaki ilan/talepler; resimleri image:image ile. Kayit sayisinda sinir yoktur (harita parcalanir): kayitlar
+    parca parca okunur, ilandan yalniz adresine ve resmine gereken alanlar alinir."""
+    pages: list[str] = []
+    dirs: list[str] = []
     try:
         async with anon_tx() as conn:
-            cur = await conn.execute(
-                """SELECT id, name, attributes, updated_at FROM core.nodes
-                    WHERE kind = 'listing' AND visibility = 'public' AND status = 'active'
-                      AND (attributes ->> 'kind' = %s AND attributes ->> 'search' = 'true' OR attributes ? 'search_terms')
-                      AND NOT attributes ? 'unlisted'
-                      AND (attributes ->> 'expires_at')::timestamptz > now()
-                    ORDER BY updated_at DESC LIMIT 40000""", (seo.BUSINESS,))
-            rows = await cur.fetchall()
             dirs = await directory.sitemap_paths(conn)
+            async with conn.cursor(name="site_haritasi") as cur:
+                await cur.execute(
+                    """SELECT id, name, updated_at, CASE WHEN attributes ->> 'kind' = %(kind)s THEN attributes ELSE
+                              jsonb_strip_nulls(jsonb_build_object('kind', attributes -> 'kind', 'type', attributes -> 'type', 'area', attributes -> 'area',
+                                  'title', attributes -> 'title', 'photos', attributes -> 'photos', 'search', attributes -> 'search',
+                                  'search_terms', attributes -> 'search_terms')) END AS attributes
+                         FROM core.nodes
+                        WHERE kind = 'listing' AND visibility = 'public' AND status = 'active'
+                          AND (attributes ->> 'kind' = %(kind)s AND attributes ->> 'search' = 'true' OR attributes ? 'search_terms')
+                          AND NOT attributes ? 'unlisted'
+                          AND (attributes ->> 'expires_at')::timestamptz > now()
+                        ORDER BY updated_at DESC""", {"kind": seo.BUSINESS})
+                while rows := await cur.fetchmany(500):
+                    pages += [_sitemap_url(r) for r in rows if seo.indexable(r["attributes"])]
+                    await asyncio.sleep(0)     # on binlerce kayitta site beklemesin
     except psycopg.Error:
-        rows, dirs = [], []
+        pages, dirs = [], []
     urls = [f"<url><loc>{xml_escape(seo.base() + '/')}</loc></url>"]
     urls += [f"<url><loc>{xml_escape(seo.base() + '/' + slug)}</loc></url>" for slug in legal.PAGES]
     urls += [f"<url><loc>{xml_escape(seo.base() + p)}</loc></url>" for p in dirs]
-    for r in rows:
-        if not seo.indexable(r["attributes"]):
-            continue
-        a = r["attributes"] or {}
-        pics = seo.photo_urls({"photos": a.get("photos"), "title": r["name"] or "", "business": a})
-        urls.append(f"<url><loc>{xml_escape(seo.url_for(r['id'], r['name'], a))}</loc>"
-                    f"<lastmod>{r['updated_at'].date().isoformat()}</lastmod>"
-                    + "".join(f"<image:image><image:loc>{xml_escape(u)}</image:loc></image:image>" for u in pics)
-                    + "</url>")
-    return urls
+    return urls + pages
+
+
+def _sitemap_url(r: dict) -> str:
+    a = r["attributes"] or {}
+    pics = seo.photo_urls({"photos": a.get("photos"), "title": r["name"] or "", "business": a})
+    return (f"<url><loc>{xml_escape(seo.url_for(r['id'], r['name'], a))}</loc>"
+            f"<lastmod>{r['updated_at'].date().isoformat()}</lastmod>"
+            + "".join(f"<image:image><image:loc>{xml_escape(u)}</image:loc></image:image>" for u in pics) + "</url>")
 
 
 SITEMAP_CHUNK = 40000   # Google: bir haritada en cok 50.000 adres
