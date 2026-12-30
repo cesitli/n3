@@ -46,7 +46,8 @@ KIND_LABELS = {
 PAYMENT_LABELS = {"created": "Ödeme bekleniyor", "succeeded": "Ödendi", "failed": "Ödenmedi",
                   "expired": "Süresi geçti", "review": "İnceleniyor"}
 TRANSFER_LABELS = {"created": "Havale bekleniyor", "failed": "Havale hesaba geçmedi"}      # psp = havale (074)
-INVOICE_LABELS = {"none": "", "pending": "Fatura hazırlanıyor", "issued": "Fatura kesildi", "failed": "Fatura bekliyor"}
+INVOICE_LABELS = {"none": "", "pending": "Fatura hazırlanıyor", "issued": "Fatura kesildi", "failed": "Fatura bekliyor",
+                  "cancelled": "Fatura iptal edildi"}
 
 # Cekirdegin hata kodlari (055 basligi) -> kullaniciya gosterilen cumle ve HTTP durumu.
 _K08 = {"paket su an satista degil": "Bu paket şu an satışta değil.", "paket bu hesap turune kapali": "Bu paketi bu hesap türü alamaz.",

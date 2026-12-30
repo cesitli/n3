@@ -17,7 +17,7 @@ from psycopg import AsyncConnection
 from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
 
 from app import actions, catalog
-from app.admin import packages, psp
+from app.admin import invoices as admin_invoices, packages, psp
 from app.admin import ROLE_HELP, ROLE_LABELS, _q, _Reason, roles as my_roles
 from app.agent.flow import FlowError
 from app.cashbook import tl
@@ -295,6 +295,8 @@ async def overview(conn: AsyncConnection) -> dict:
             out["packages"] = await packages.view(conn, pol, s["prices"], units, _amounts)
         if pay := await psp.view(conn):
             out["payments"] = pay
+        if inv := await admin_invoices.view(conn):
+            out["invoices"] = inv
     return out
 
 

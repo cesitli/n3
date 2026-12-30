@@ -4330,6 +4330,68 @@
       return box;
     };
 
+    /* Faturalar (133): kesilemeyen ya da panelde iptal edilen fatura yeniden kesime gider; kesilmiş fatura burada değiştirilmez */
+    const billForm = (b) => {
+      const kind = chips([{ id: "person", label: "Bireysel" }, { id: "company", label: "Kurumsal" }], false, b.kind || "person", null, () => paint(), true);
+      const f = {}, w = {};
+      const mk = (k, label, attrs) => { f[k] = input(label, { value: b[k] || "", ...attrs }); w[k] = field(label, f[k]); return w[k]; };
+      const box = el("div", { class: "card group" }, [el("span", { class: "small", text: "Fatura bu bilgilerle kesilir. Kişisel bilgi denetim izine yazılmaz, yalnız hangi alanın değiştiği." }),
+        kind.node, mk("name", "Ad soyad ya da unvan"), mk("email", "E-posta", { inputmode: "email" }),
+        mk("tax_id", "Vergi numarası (10 hane)", { inputmode: "numeric", maxlength: 10 }), mk("tax_office", "Vergi dairesi"),
+        mk("address", "Adres"), mk("city", "İl")]);
+      const paint = () => { const co = kind.get() === "company"; w.tax_id.hidden = w.tax_office.hidden = !co; };
+      paint();
+      const get = () => {
+        const o = { kind: kind.get() || "person" };
+        for (const k of ["name", "email", "address", "city", ...(o.kind === "company" ? ["tax_id", "tax_office"] : [])]) {
+          const t = f[k].value.trim();
+          if (t) o[k] = t;
+        }
+        return o;
+      };
+      return { node: box, get };
+    };
+    const invoiceCard = (x) => {
+      const box = el("div", { class: "card group" + (x.late || x.status === "failed" ? " hot" : "") }, [
+        el("span", { class: "rhead" }, [el("b", { text: `${x.name || "Adı yok"} · ${x.amount}` }),
+          el("span", { class: "tag" + (x.status === "issued" ? " shared" : ""), text: x.late ? x.status_label + " · süre doluyor" : x.status_label })]),
+        el("span", { class: "small", text: [x.kind, x.psp, x.invoice_no ? "No " + x.invoice_no : null, x.system].filter(Boolean).join(" · ") }),
+        el("span", { class: "muted small", text: [`Ödeme ${x.paid_on || ""}`, x.invoiced_on ? `fatura ${x.invoiced_on}` : null, x.refunded ? `${x.refunded} iade edildi` : null, `sipariş ${x.oid}`].filter(Boolean).join(" · ") })]);
+      if (x.error) box.append(el("p", { class: "small", text: "Entegratörün yanıtı: " + x.error }));
+      if (x.status === "issued") {
+        box.append(el("div", { class: "actions" }, [el("a", { class: "small", href: `/v1/admin/invoices/${x.id}/pdf`, target: "_blank", rel: "noopener", text: "PDF'i aç" }),
+          ...fold("Panelde iptal ettim", () => {
+            const inner = el("div", { class: "card group" });
+            const why = input("Gerekçe", { placeholder: "Neden iptal edildi (denetim izine geçer)" });
+            let armed = false;
+            const go = btn("İptal edildi olarak işaretle", "btn", () => {
+              if (!whyOk(inner, why)) return;
+              if (!armed) { armed = true; go.textContent = "Eminim, işaretle"; return; }
+              send(inner, `/v1/admin/invoices/${x.id}/cancelled`, { reason: why.value.trim() }, `${x.invoice_no || x.oid} iptal edildi olarak işaretlendi. Yeniden kesmek için Faturalar bölümüne bak.`);
+            });
+            inner.append(el("p", { class: "muted small", text: "Önce faturayı BirFatura panelinde iptal et. Bu düğme yalnız sitedeki kaydı günceller; kullanıcı iptal edilen faturayı açamaz." }),
+              why, el("div", { class: "actions" }, [go]), el("div", { class: "aout" }));
+            return inner;
+          })]));
+        return box;
+      }
+      if (x.queued) {
+        box.append(el("p", { class: "muted small", text: x.next_try ? `Sırada; ${x.attempts}. denemeden sonra yeniden denenecek (${x.next_try}).` : "Sırada; ödeme işçisi birkaç dakika içinde keser." }));
+        return box;
+      }
+      const why = input("Gerekçe", { placeholder: "Gerekçe (denetim izine geçer)" });
+      let bill = null;
+      const [fb, slot] = fold("Fatura bilgisini düzelt", () => { bill = billForm(x.billing || {}); return bill.node; });
+      fb.addEventListener("click", () => { if (!slot.firstChild) bill = null; });
+      box.append(why, el("div", { class: "actions" }, [btn("Yeniden kes", "btn primary", () => {
+        if (!whyOk(box, why)) return;
+        send(box, `/v1/admin/invoices/${x.id}/requeue`, { reason: why.value.trim(), ...(bill ? { billing: bill.get() } : {}) },
+          `${x.oid} faturası sıraya alındı; ödeme işçisi birkaç dakika içinde keser.`);
+      }), fb]), slot, el("div", { class: "aout" }));
+      if (x.mine) box.append(el("p", { class: "muted small", text: "Bu senin ödemen: yeniden kesebilirsin, fatura bilgisini ise başka bir finans yöneticisi düzeltir." }));
+      return box;
+    };
+
     const finance = !!v.prices;
     const pend = finance ? [...v.prices.filter((p) => p.pending).map((p) => ({ title: p.label, path: `/v1/admin/prices/${p.key}/decide`, p: p.pending,
       body: [el("p", { class: "small" }, [p.now ? el("span", { class: "muted", text: `Şimdi ${p.now.text} → ` }) : el("span", { class: "muted", text: "Şimdi kapalı → " }), el("b", { text: p.pending.view.text })]),
@@ -4338,7 +4400,9 @@
       ...(v.payments && v.payments.pending ? [{ title: "Ödeme ayarları", path: "/v1/admin/payments/decide", p: v.payments.pending,
         body: [rows(v.payments.pending.rows), v.payments.pending.rules.transfer && v.payments.pending.rules.transfer.qr ? qrImg(v.payments.pending.rules.transfer.qr) : null, ...v.payments.pending.warnings.map((w) => el("span", { class: "small", text: "Dikkat: " + w }))] }] : [])] : [];
     const T = finance && v.payments ? v.payments.transfer : null;      // doğrudan havale (074); kurulmamışsa yok
-    const waiting = pend.filter((x) => !x.p.mine).length + (T ? T.waiting.filter((x) => x.sent_at && !x.mine).length + T.refunds.filter((x) => !x.mine).length : 0);
+    const INV = finance ? v.invoices : null;                         // faturalar (133); kurulmamışsa yok
+    const waiting = pend.filter((x) => !x.p.mine).length + (T ? T.waiting.filter((x) => x.sent_at && !x.mine).length + T.refunds.filter((x) => !x.mine).length : 0)
+      + (INV ? INV.open.filter((x) => !x.queued).length : 0);
 
     const parts = [el("div", { class: "phead" }, [el("h1", { text: "Kullanıcılar ve ayarlar" })]), adminTabs("/yonetim/ayarlar", v.roles, waiting)];
     if (note) parts.push(say(note, "sys"));
@@ -4360,6 +4424,14 @@
     if (T && (T.open || T.waiting.length || T.refunds.length)) parts.push(section("Gelen havaleler", [
       el("p", { class: "muted small", text: "Banka hesabında parayı görmeden onaylama. Onaylayınca kredi yüklenir ve fatura işi açılır. Kendi siparişine karar veremezsin." }),
       ...(T.waiting.length ? T.waiting.map(transferCard) : [el("p", { class: "muted small", text: "Bekleyen havale yok." })]), ...T.refunds.map(refundCard)]));
+    if (INV) parts.push(section("Faturalar", [
+      el("p", { class: "muted small", text: "Fatura her ödemede kendiliğinden kesilir. Kesilmiş e-Arşiv faturası değiştirilemez: iptali BirFatura panelinde yap, burada işaretle, sonra yeniden kes." }),
+      INV.note ? say(INV.note, "sys") : null,
+      el("p", { class: "small", text: [`Bu ay kesilen: ${INV.counts.issued_month}`, INV.counts.failed ? `kesilemeyen: ${INV.counts.failed}` : null,
+        INV.counts.pending ? `sırada: ${INV.counts.pending}` : null, INV.counts.cancelled ? `iptal edilen: ${INV.counts.cancelled}` : null,
+        INV.counts.late ? `7 gün süresi dolmak üzere: ${INV.counts.late}` : null].filter(Boolean).join(" · ") }),
+      ...(INV.open.length ? INV.open.map(invoiceCard) : [el("p", { class: "muted small", text: "Bekleyen ya da sorunlu fatura yok." })]),
+      ...(INV.recent.length ? [el("h3", { class: "small", text: "Son kesilenler" }), ...INV.recent.map(invoiceCard)] : [])].filter(Boolean)));
     if (finance && v.finance_admins < 2) parts.push(el("p", { class: "small", text: "Şu an tek finans yöneticisi var. Önerini onaylayacak ikinci bir finans yöneticisi gerekir." }));
 
     /* Yöneticiler */
