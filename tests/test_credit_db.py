@@ -299,3 +299,45 @@ async def test_test_payment_in_live_mode_closes_without_credit(client, monkeypat
     r = await cl.post("/v1/payments/callback/paytr", data=form("success", test="0"))
     assert r.status_code == 200 and r.text == "OK"
     assert (await cl.get("/v1/credit")).json()["available_kurus"] == 0
+
+
+async def test_test_payment_in_test_mode_credits_without_invoice(client, monkeypatch):
+    """Test modunda (inceleme sureci) test odemesi kredi yazar ama gercek fatura kesilmez: para cekilmedi (132)."""
+    import base64
+    import hashlib
+    import hmac
+    from app.config import get_settings
+    key, salt = "AbCdEfGhIjKlMnOp", "QrStUvWxYz012345"
+    monkeypatch.setenv("N3_PAYTR_MERCHANT_ID", "123456")
+    monkeypatch.setenv("N3_PAYTR_MERCHANT_KEY", key)
+    monkeypatch.setenv("N3_PAYTR_MERCHANT_SALT", salt)
+    monkeypatch.setenv("N3_PSP_TEST_MODE", "true")
+    get_settings.cache_clear()
+    cl = client
+    await _verified(cl)
+    r = await cl.post("/v1/credit/topup", json={"amount_kurus": 10000, "billing": BILL, "phone": PH, "accept_terms": True,
+                                                "method": "card"})
+    assert r.status_code == 200, r.text
+    oid = r.json()["merchant_oid"]
+    h = base64.b64encode(hmac.new(key.encode(), (oid + salt + "success" + "10000").encode(), hashlib.sha256).digest()).decode()
+    form = {"merchant_oid": oid, "status": "success", "total_amount": "10000", "hash": h, "test_mode": "1",
+            "payment_type": "card", "currency": "TL", "payment_amount": "10000"}
+    for _ in range(2):
+        r = await cl.post("/v1/payments/callback/paytr", data=form)
+        assert r.status_code == 200 and r.text == "OK"
+    assert (await cl.get(f"/v1/credit/payments/{oid}")).json()["status"] == "succeeded"
+    assert (await cl.get("/v1/credit")).json()["available_kurus"] == 10000
+    with psycopg.connect(ADMIN) as c:
+        row = c.execute("""SELECT p.invoice_status,
+                                  (SELECT count(*) FROM core.jobs j WHERE j.job_type = 'invoice_issue' AND j.status = 'pending'
+                                    AND j.payload ->> 'payment_id' = p.id::text)
+                             FROM core.payments p WHERE p.merchant_oid = %s""", (oid,)).fetchone()
+    assert row == ("none", 0)
+    # fatura isci tarafinda da kesilmez
+    from app.credit import worker
+    monkeypatch.setenv("N3_INVOICE", "fake")
+    get_settings.cache_clear()
+    await worker.issue_invoices()
+    with psycopg.connect(ADMIN) as c:
+        assert c.execute("SELECT invoice_status, invoice_no FROM core.payments WHERE merchant_oid = %s", (oid,)).fetchone() == ("none", None)
+    get_settings.cache_clear()

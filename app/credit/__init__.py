@@ -554,6 +554,15 @@ async def settle(psp: str, cb: payments.CallbackResult) -> str:
         res = (await cur.fetchone())["r"]
         if res == "not_found":              # kredi degil: bir islemin (siparis) odemesi (114)
             res = await deals.settle(conn, cb)
+        elif res == "succeeded" and cb.test_mode and psp != "fake":
+            # Test modunda kabul edilen test odemesi: para cekilmedi, gercek fatura kesilmez (132).
+            # 132 kurulu degilse bildirim yine islenir (kredi kaybolmaz); fatura isi o zaman elle kapatilir.
+            cur = await conn.execute("SELECT to_regprocedure('core.payment_mark_test(text)') IS NOT NULL AS ok")
+            if (await cur.fetchone())["ok"]:
+                await conn.execute("SELECT core.payment_mark_test(%s)", (cb.merchant_oid,))
+                log.warning("test odemesi kredi yazdi, fatura kesilmeyecek psp=%s oid=%s", psp, cb.merchant_oid)
+            else:
+                log.error("test odemesi kredi yazdi ama 132 kurulu degil: fatura isi acik psp=%s oid=%s", psp, cb.merchant_oid)
     log.info("odeme sonucu psp=%s oid=%s sonuc=%s", psp, cb.merchant_oid, res)
     if res == "not_found":
         # Bizde olmayan siparis: kurulus tekrar denemesin diye yine onaylanir, gunlukte alarm olur.
