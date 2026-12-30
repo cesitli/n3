@@ -1,7 +1,10 @@
 """Tek mesajda birden cok is: once yerelde bol, hassas kisimlari ayikla, sonra rollere dagit.
 
 Sira (Anayasa 16.1 katman merdiveni, 8.2 ozel nitelikli veri):
-1. Kural ile bolme (model yok): cumle ve baglaclar ("ayrica", "bir de", "bunlarin yaninda"...).
+0. Noktalama tek basina is sayisi degildir: "2 oda boyatacağım. Usta arıyorum, ne kadar tutar?" tek istir. Hassas
+   sozcuk yoksa mesaj once modele butun gider (intents.chat_turn); burasi yalniz birden cok is varsa calisir.
+1. Kural ile bolme (model yok): cumle ve baglaclar ("ayrica", "bir de", "bunlarin yaninda"...). Hassas mesajda ayrinti
+   parcalari ("Toplantı ayın sonuna doğru") ait olduklari istekle birlesir (_grouped).
 2. Her parcada ozel nitelikli veri isareti (saglik, siyasi gorev, dernek). Bu parcalar modele GITMEZ
    ve KAYDEDILMEZ; kullaniciya acik riza karti olarak geri doner.
 3. Kalan parcalar tek model cagrisiyla (veya model yoksa kuralla) is turu, kisa baslik, rol ve zamana ayrilir.
@@ -37,9 +40,11 @@ from app.llm.redact import has_sensitive, redact
 from app.llm.transfer import special_data_allowed, transfer_basis
 from app.places.tr import fold
 
-SPLIT_VERSION = "split/v3"
+SPLIT_VERSION = "split/v4"
 MIN_SEGMENTS = 3
+MANY_ASKS = 5      # bu kadar istek tasiyan mesaj is listesidir; sohbet modeli bir turda en cok 4 is adlandirir
 MAX_ITEMS = 20
+PENDING_TEXT = 280  # riza kartinda gosterilen metnin siniri
 
 # Cumle duzeyi ayiricilar; virgul ise cumle icinde ikinci duzey ayiricidir.
 _SENT_RX = re.compile(
@@ -100,6 +105,60 @@ def segments(text: str) -> list[str]:
 
 def is_multi(text: str) -> bool:
     return len(segments(text)) >= MIN_SEGMENTS
+
+
+# Parca kendi basina bir istek mi ("boyatacağım", "usta arıyorum", "ev kiralamam gerekiyor"), yoksa ayrinti mi
+# ("Atakum'da ev var", "ne kadar tutar", "sarı, erkek")? Dilin kendisi (birinci sahis istek kipi), tur ya da islem degil.
+_ASK = re.compile(r"\b(?:ist(?:iyorum|iyoruz|erim|eriz)|lazim|gerek(?:iyor|ecek|li|ir)?|ariyor(?:um|uz)|satiyor(?:um|uz)"
+                  r"|\w+(?:[ae]ca[gk](?:im|iz)|[ae]ce[gk](?:im|iz)|m[ae]li(?:yim|yiz)))\b")
+
+
+def asks(text: str) -> int:
+    """Mesajda kac istek sozu var (kaba sayim; hangilerinin ayni is oldugunu model soyler)."""
+    return len(_ASK.findall(fold(text)))
+
+
+def is_list(text: str) -> bool:
+    """Uzun is listesi: modele sorulmadan bolunur."""
+    return is_multi(text) and asks(text) >= MANY_ASKS
+
+
+def _marked(text: str) -> list[tuple[str, int, str | None]]:
+    """(parca, cumle no, hassas kategori)."""
+    own = own_practice(text)
+    ctx: dict[int, str] = {}  # cumle no -> o cumledeki rol baglami (meclis/dernek)
+    out = []
+    for seg, si in _parts(text):
+        cat = sensitive_category(seg)
+        if cat == "health" and own and _only_practice(seg):
+            cat = None   # kendi isletmesinden soz ediyor
+        if cat in ("council", "association"):
+            ctx[si] = cat
+        elif cat is None and si in ctx:
+            cat = ctx[si]  # "meclis uyesi olarak belgeleri incelemem, yol etudunu almam" -> ikisi de meclis
+        out.append((seg, si, cat))
+    return out
+
+
+def _grouped(text: str) -> list[tuple[str, str | None]]:
+    """(parca, hassas kategori). Kisa mesajda ayrintilar ait olduklari istege eklenir. Ayrinti hassas parcanin ardindaysa
+    o da hassas sayilir (riza bekler); hassas parca ise sirali bir parcaya hic eklenmez, modele gidemez."""
+    marked = _marked(text)
+    if is_list(text):
+        return [(seg, cat) for seg, _, cat in marked]
+    out: list[list] = []       # [metin, cumle no, kategori, istek mi]
+    for seg, si, cat in marked:
+        ask = bool(_ASK.search(fold(seg)))
+        prev = out[-1] if out else None
+        joined = f"{prev[0]}{', ' if prev[1] == si else '. '}{seg}" if prev else seg
+        # Onceki parca siradan bir ayrintiysa (selam, giris) sonrakine katilir; hassassa oldugu gibi kalir
+        opening = prev is not None and prev[2] is None and not prev[3]
+        same = prev is not None and (cat is None and not ask or cat is not None and cat == prev[2] and (not ask or si == prev[1]))
+        if prev is not None and len(joined) <= PENDING_TEXT and (opening or same):
+            out[-1] = [joined, si, cat or prev[2], ask or prev[3]]
+        else:
+            out.append([seg, si, cat, ask])
+    return [(seg, cat) for seg, _, cat, _ in out]
 
 
 def sensitive_category(seg: str) -> str | None:
@@ -199,6 +258,7 @@ def _rule_item(i: int, seg: str) -> dict:
 class _Item(BaseModel):
     model_config = ConfigDict(extra="ignore")
     i: int
+    ek: list[int] = Field(default_factory=list, max_length=MAX_ITEMS)   # ayni isi anlatan diger parcalar
     kind: str
     title: str = Field(min_length=1, max_length=60)
     role: str = Field(min_length=1, max_length=40)
@@ -216,7 +276,7 @@ class _Out(BaseModel):
 SPLIT_SYSTEM = """Kullanicinin tek mesajindan cikarilmis parcalar ve kullanicinin mevcut rolleri verilir:
 {"parcalar": [{"i": 0, "metin": "..."}], "roller": ["Kişisel", ...]}
 Her parca icin YALNIZCA su JSON'u dondur:
-{"items": [{"i": <parca no>, "kind": "<YOLLAR>",
+{"items": [{"i": <parca no>, "ek": [<ayni isi anlatan diger parcalarin no'lari>], "kind": "<YOLLAR>",
             "title": "<kullanicinin agzindan kisa Turkce baslik, en cok 60 karakter, or. 'Oğluma telefon almak'>",
             "role": "<kullanicinin bu isteki rolu, kisa Turkce ad, en cok 40 karakter>",
             "object": "<isin nesnesi, or. 'telefon', 'araba', 'ev', 'personel' veya null>",
@@ -229,7 +289,11 @@ bir rol adi oner. Genel kisisel isler icin "Kişisel" yaz. Rol listesi sabit deg
 Bir parca birden cok is iceriyorsa ayni i ile iki item yaz: 'arabami satip yeni araba almak' -> satmak + almak;
 'hammadde tedariki ve uretim sorunlari' -> tedarik + uretim. Ayni isin parcalarini (kargo ve teslimat) bolme.
 Bir parca onceki parcadaki kisiden soz ediyorsa ('ogluma telefon alacagim, okudugu sehirde ev kiralamam lazim')
-onun rolunu al (Ebeveyn). Hicbir parcayi atlama: her parca en az bir item olur.
+onun rolunu al (Ebeveyn).
+Kendi basina is OLMAYAN parca ayri item olmaz, ait oldugu isin "ek" listesine girer: ayrinti (yer, tarih, sayi, butce,
+renk), ayni isle ilgili soru ("ne kadar tutar"), nasil konusulacagi ("kart doldurmam", "sadece rakam yaz"), selam. Ornek:
+"Atakum'da ev var" + "2 oda boyatacagim" + "usta ariyorum" + "ne kadar tutar" = TEK item, digerleri "ek".
+Hicbir parcayi atlama: her parca ya bir item'in "i"si ya da bir item'in "ek"inde olur. Farkli isleri "ek" ile birlestirme.
 Niyet turleri (islem sozlugunden):
 <ISLEMLER>
 Planlama (bulusma, yemek, toplanti, gezi, kutlama) ticari bir talep degildir; hizmet/alim yoluna koyma.
@@ -260,7 +324,7 @@ async def _classify(conn: AsyncConnection, owner_id: UUID, segs: list[tuple[int,
             out = _Out.model_validate(data)
             items = [it.model_dump() for it in out.items if it.i in valid and it.kind in routes()]
             if items:
-                covered = {it["i"] for it in items}
+                covered = {n for it in items for n in (it["i"], *it.pop("ek"))}
                 items += [_rule_item(i, s) for i, s in segs if i not in covered]
                 return items
         except ValidationError:
@@ -305,7 +369,7 @@ _PENDING_LABELS = {"health": "Sağlık bilgisi", "council": "Siyasi görev bilgi
 
 def _pending(seg: str, cat: str) -> dict:
     """Riza bekleyen parca. `ai`: riza verilirse yapay zeka ile mi ilerler (8.2: aktarim dayanagi var mi)."""
-    return {"category": cat, "text": seg[:280], "role": rule_role(seg, cat), "label": _PENDING_LABELS[cat],
+    return {"category": cat, "text": seg[:PENDING_TEXT], "role": rule_role(seg, cat), "label": _PENDING_LABELS[cat],
             "ai": special_data_allowed()}
 
 
@@ -326,29 +390,17 @@ def single_pending(text: str, topic: str | None = None) -> dict:
     return {"items": [], "roles": list(roles_out.values()), "pending": [p]}
 
 
-async def split_message(conn: AsyncConnection, owner_id: UUID, personal_edge: UUID | None, text: str) -> dict:
-    """Coklu mesaji islere ayirir. Donus: olusturulan isler, rol onerileri, riza bekleyen parcalar."""
-    parts = _parts(text)
-    segs = [p for p, _ in parts]
-    pending, plain = [], []
-    own = own_practice(text)
-    ctx: dict[int, str] = {}  # cumle no -> o cumledeki rol baglami (meclis/dernek)
-    for i, (seg, si) in enumerate(parts):
-        cat = sensitive_category(seg)
-        if cat == "health" and own and _only_practice(seg):
-            cat = None   # kendi isletmesinden soz ediyor
-        if cat in ("council", "association"):
-            ctx[si] = cat
-        elif cat is None and si in ctx:
-            cat = ctx[si]  # "meclis uyesi olarak belgeleri incelemem, yol etudunu almam" -> ikisi de meclis
-        if cat:
-            # Kaydedilmez, modele gitmez: yalniz kullaniciya geri doner (kendi metni)
-            pending.append(_pending(seg, cat))
-        else:
-            plain.append((i, seg))
+async def split_message(conn: AsyncConnection, owner_id: UUID, personal_edge: UUID | None, text: str) -> dict | None:
+    """Coklu mesaji islere ayirir. Donus: olusturulan isler, rol onerileri, riza bekleyen parcalar.
+    Parcalarin hepsi tek bir isi anlatiyorsa None: is acilmaz, mesaj butun olarak surer."""
+    segs = _grouped(text)
+    pending = [_pending(seg, cat) for seg, cat in segs if cat]    # kaydedilmez, modele gitmez: kullaniciya geri doner
+    plain = [(i, seg) for i, (seg, cat) in enumerate(segs) if not cat]
 
     seg_text = dict(plain)
     items = await _classify(conn, owner_id, plain)
+    if len(items) < 2 and not pending:
+        return None
     from app.agent.jobs import similar_open  # dongusel ice aktarmayi onler (jobs -> flow -> intents -> split)
 
     roles_out: dict[str, dict] = {}
