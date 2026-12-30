@@ -134,6 +134,9 @@ class Settings(BaseSettings):
     psp_fake_secret: str = ""                 # fake: bildirimi imzalayan anahtar (en az 32 karakter)
     # true: kurulusun test modu (gercek para cekilmez). Canlida false; test bildirimi o zaman reddedilir.
     psp_test_mode: bool = False
+    # Metinlerde (fiyatlar, alt bilgi, on bilgilendirme) anahtari henuz girilmemis kurulusun adi da yazilsin: basvuru
+    # incelemesi suresince (ornek "iyzico"). Virgulle ayrilir; odeme yine yalniz anahtari girilmis kurulustan alinir.
+    psp_shown: str = ""
     # PayTR (asil): Magaza paneli > Bilgi. Bildirim URL'si: https://<alan>/v1/payments/callback/paytr
     paytr_merchant_id: str = ""
     paytr_merchant_key: str = ""

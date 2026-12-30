@@ -239,6 +239,11 @@ async def test_pages_name_only_configured_payment_providers(cl, monkeypatch):
         for slug in ("fiyatlar", "on-bilgilendirme-formu"):
             t = (await cl.get(f"/{slug}")).text
             assert "PayTR" in t and "iyzico" not in t, slug
+        monkeypatch.setenv("N3_PSP_SHOWN", "iyzico")          # basvuru incelemesi suresince ad yazilir
+        get_settings.cache_clear()
+        legal._CACHE.update(at=0.0, val=None)
+        assert "PayTR ve iyzico" in (await cl.get("/fiyatlar")).text
+        monkeypatch.delenv("N3_PSP_SHOWN")
         monkeypatch.setenv("N3_IYZICO_API_KEY", "a" * 20)
         monkeypatch.setenv("N3_IYZICO_SECRET_KEY", "b" * 20)
         get_settings.cache_clear()

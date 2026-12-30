@@ -68,10 +68,11 @@ PSP_LABELS = (("paytr", "PayTR"), ("iyzico", "iyzico"))
 
 
 def psp_names() -> str:
-    """Metinlerde adi gecen odeme kuruluslari: yalniz anahtari sunucuda girilmis olanlar (basvurusu suren ya da
-    kapanan kurulusun adi yazilmaz). Hicbiri yoksa (gelistirme) PSP_NAMES."""
+    """Metinlerde adi gecen odeme kuruluslari: anahtari sunucuda girilmis olanlar ve N3_PSP_SHOWN'dakiler (basvuru
+    incelemesi suresince). Kapanan kurulusun adi yazilmaz. Hicbiri yoksa (gelistirme) PSP_NAMES."""
     from app import payments
-    names = [label for key, label in PSP_LABELS if payments.configured(key)]
+    shown = {x.strip().lower() for x in (get_settings().psp_shown or "").split(",") if x.strip()}
+    names = [label for key, label in PSP_LABELS if key in shown or payments.configured(key)]
     return " ve ".join(names) if names else PSP_NAMES
 # Kurulusun uye isyeri sozlesmesinin sitede istedigi cumle ve baglanti (PayTR 10.3). Yalniz acik olan kurulus icin yazilir.
 PSP_SAYS = {"paytr": ("Bu internet sitesinde/uygulamadaki ödeme hizmetleri PAYTR Ödeme ve Elektronik Para Kuruluşu A.Ş. tarafından sağlanmaktadır.",
