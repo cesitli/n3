@@ -2139,3 +2139,24 @@ a.fd-item { text-decoration: none; }
 .btn.quiet { background: none; border-color: transparent; color: var(--muted); box-shadow: none; }
 .jobc-slot { padding: 4px 0 12px; }
 .goodsc li > .actions { padding: 0 4px 14px; }
+
+/* Adımlı iş (137): sıradaki adım öne çıkar, bekleyenler geri durur */
+.stepc { gap: 12px; }
+.stlist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.st { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 10px; padding: 12px 0; border-top: 1px solid var(--line); }
+.st:first-child { border-top: 0; }
+.st-n { width: 26px; height: 26px; border-radius: 13px; display: grid; place-items: center; font-size: 13px; font-weight: 600; border: 1px solid var(--line); color: var(--muted); }
+.st.now .st-n { border-color: var(--brand); color: var(--brand); }
+.st.done .st-n { background: var(--ok-bg); border-color: transparent; color: var(--ok); }
+.st.wait .st-t b { color: var(--muted); }
+.st-b { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; }
+.st-t { display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
+.st-how { margin: 0; font-size: 14px; color: var(--muted); }
+.st.wait .st-how { display: none; }
+.st-res { width: 100%; }
+.st-res > summary { cursor: pointer; font-size: 14px; color: var(--brand); padding: 6px 0; }
+.st-out { font-size: 14px; background: var(--rail); border-radius: 12px; padding: 12px 14px; max-height: 60vh; overflow: auto; overflow-wrap: anywhere; }
+.st-out p { margin: 0 0 8px; }
+.st-out p.li { padding-left: 14px; position: relative; }
+.st-out p.li::before { content: ""; position: absolute; left: 2px; top: .65em; width: 5px; height: 5px; border-radius: 3px; background: var(--muted); }
+.st-end { border-top: 1px solid var(--line); padding-top: 14px; display: flex; flex-direction: column; gap: 10px; }

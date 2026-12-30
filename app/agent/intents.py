@@ -315,6 +315,8 @@ async def _converse(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | Non
                 if out.card is not None and (not out.ready or need_card):
                     draft = parse_model_draft(out.card)
                     out.ready = out.ready and not need_card
+                elif actions.is_steps(out.kind):
+                    out.ready = True         # soracagi yoksa adimlara gecilir: gereksiz soru zorlanmaz
                 elif (not out.ready or need_card) and not ((out.raflar or out.hizmet) and ctx.get("satistaki_turler") and _buys(out.kind)):
                     raise CardInvalid("card zorunlu: en az bir soru sor (ready=false)")
             turn = Turn(out=out, draft=draft)

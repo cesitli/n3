@@ -71,6 +71,26 @@ def _manage(low: str, ctx: dict) -> list[dict]:
     return [x for x in steps if x["action"] in names]
 
 
+# Hicbir kaliba uymayan ihtiyac (gercek modelde anlam; burada test icin kaba kural)
+_SOLVE = ("sıkılıyor", "zorbalığa", "taşınıyoruz")
+
+
+def _steps_plan(ctx: dict) -> dict:
+    """Adimli isin plani: sistem yazar, kisi yapar, baskasi (burada bulunabilen) tamamlar."""
+    msg, now = (ctx.get("yeni_mesaj") or ""), ctx.get("adimlar") or []
+    if not msg:
+        return {"reply": "Önce bir liste hazırlıyorum, sonra sıra sende.", "hedef": "İhtiyaç karşılanmış olur",
+                "adimlar": [{"no": 1, "ne": "Uygun seçenekleri listele", "nasil": "Duruma göre üç seçenek yazılır.", "kim": "sistem", "once": []},
+                            {"no": 2, "ne": "Listeden birini seç", "nasil": "Birlikte bakıp karar verin.", "kim": "kisi", "once": [1]},
+                            {"no": 3, "ne": "Dolabı taktır", "nasil": "Usta gelip takar.", "kim": "baskasi", "kime": "Usta", "yol": "get_service",
+                             "cumle": "Dolap montajı için usta arıyorum", "once": [2]}]}
+    if "hava" in msg:
+        return {"reply": "", "baska": True}
+    keep = [{"no": s["no"], "ne": s["ne"], "kim": {"sistem": "sistem", "kisi": "kisi"}.get(s["kim"], "baskasi"), "once": s["once"]}
+            for s in now if s["durum"] != "yapilamadi" and "olmadı" not in msg]
+    return {"reply": "Adımları yeniledim.", "adimlar": [*keep, {"no": len(now) + 1, "ne": "Başka bir yol dene", "nasil": msg[:80], "kim": "kisi", "once": []}]}
+
+
 _GREET = ("merhaba", "selam", "günaydın", "iyi akşamlar", "teşekkür", "sağol", "sağ ol", "nasılsın", "naber",
           "nasıl gidiyor", "sadece sohbet")
 _NO = ("etmeyelim", "istemiyorum", "vazgeçtim", "boş ver", "boşver", "gerek yok")
@@ -208,6 +228,9 @@ class FakeProvider:
                     and (ctx.get("ilk_cumle") or "").lower().strip(" .!?") in _UNCLEAR:
                 out = {"reply": "Ne yapmak istediğini seç.", "kind": "unclear", "goal_summary": text[:200],
                        "facts": {}, "ready": False, "card": _decide_card((ctx.get("ilk_cumle") or "").lower())}
+            elif any(w in (ctx.get("ilk_cumle") or text).lower() for w in _SOLVE) and ctx.get("niyet") in (None, "unknown", "solve"):
+                out = {"reply": "Anladım, birlikte çözelim.", "kind": "solve", "goal_summary": (ctx.get("ilk_cumle") or text)[:200], "title": "Birlikte çözelim",
+                       "facts": {}, "ready": True, "card": None}
             elif not ctx.get("niyet") and (offer := _offer(low)):
                 out = {"reply": "Anladım, randevu ve istek alabileceğin işletme sayfanı kuralım.", "kind": "offer_booking", "ready": False, "card": None,
                        "goal_summary": text[:200], "facts": {}, "offer": offer}
@@ -253,6 +276,10 @@ class FakeProvider:
             read = json.loads(user.split("\n\nOnceki", 1)[0])["okunan"]
             out = {"reply": " ".join(str(r.get("metin") or json.dumps(r, ensure_ascii=False)) for r in read)[:600] or "Bilgi yok.",
                    "suggestions": ["Biraz daha anlat"]}
+        elif purpose == "steps_plan":
+            out = _steps_plan(json.loads(user.split("\n\nOnceki", 1)[0]))
+        elif purpose == "step_do":
+            out = {"sonuc": "Seçenekler\n- Bahçe işleri\n- Ahşap boyama\n- Balık tutma"}
         elif purpose == "type_build":
             out = _type_build(json.loads(user))
         elif purpose == "listing_text":

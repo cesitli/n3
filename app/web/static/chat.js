@@ -226,6 +226,7 @@
   function jobState(j) {
     if (j.closed) return { cls: j.result && j.result.matched ? "ok" : "no", label: (j.result && j.result.label) || "Sonuçlandı" };
     if (j.phase === "fulfil") return { cls: "live", label: "Devam ediyor" };
+    if (j.phase === "steps") return j.your_turn ? { cls: "you", label: "Sıra sende" } : { cls: "run", label: "Adım adım ilerliyor" };
     if (j.quotes) return { cls: "ready", label: j.quotes + " teklif geldi" };
     if (j.running && j.phase !== "supply_live") return { cls: "run", label: "Arkada çalışıyor" };      // toplu yükleme sürüyor: beklenen kişi değil, iştir
     if (j.listed && ["pick_providers", "awaiting_quotes"].includes(j.phase)) return { cls: "live", label: j.supply ? "İlan yayında" : "Talep yayında" };
@@ -3018,7 +3019,7 @@
       afterAct = () => supplyOwner(d);
       return supplyOwner(d);
     }
-    if (d.route !== "offer_booking" && d.phase !== "doc_draft") liveScreen(d);
+    if (d.route !== "offer_booking" && !["doc_draft", "steps"].includes(d.phase)) liveScreen(d);
     const now = $("now");
     now.replaceChildren();
     if (d.route === "offer_booking") {
@@ -3045,6 +3046,8 @@
       now.append(matchPanel(d, turn && turn.link ? turn : null));
       now.append(roomsCard(d));
       startPoll(d);
+    } else if (d.phase === "steps") {
+      stepsCard(d, now);
     } else if (d.phase === "doc_draft") {
       try { now.append(docDraft(await api("GET", `/v1/jobs/${encodeURIComponent(id)}/document-draft`))); }
       catch (e) { now.append(say(e.message, "err")); }
@@ -6531,6 +6534,97 @@
       d.review && d.review.can ? reviewButton("match", d.intent_id, `★ ${d.review.name} için puan ver`) : null,
       d.review && d.review.done ? el("span", { class: "dc-s", text: `${d.review.name} için puanını verdin.` }) : null,
     ]);
+  }
+
+  /* Adımlı iş (137): çözüm adımlara bölünür. Sistemin payı sırayla kendiliğinden yazılır, kişinin adımı onun
+     dokunuşunu bekler, başkasının yapacağı adım ilan ya da teklif işini açar. Hepsi bitince ihtiyaç karşılandı mı diye sorulur. */
+  const STEP_WHO = { system: "Ben yaparım", me: "Sen", other: "Başkası" };
+  const stepText = (t) => el("div", { class: "st-out" }, String(t || "").split("\n").filter((x) => x.trim()).map((x) =>
+    /^- /.test(x) ? el("p", { class: "li", text: x.slice(2) }) : el("p", { text: x })));
+  function stepsCard(d, now) {
+    const id = d.intent_id, url = "/v1/jobs/" + encodeURIComponent(id) + "/steps";
+    const box = el("section", { class: "card stepc", "aria-label": "Adımlar" }, [working("Adımlara bakıyorum…")]);
+    const opened = new Set();
+    let v = null, busy = null, err = "", failedRun = null;
+    now.append(box);
+    const here = () => id === current && box.isConnected;
+    const type = (hint) => { const i = $("add-input"); i.placeholder = hint; i.focus(); };
+    async function send(op, step, note) {
+      busy = { op, step }; err = ""; paint();
+      try {
+        const r = await api("POST", url, { op, ...(step ? { step } : {}), ...(note ? { note } : {}) });
+        busy = null;
+        if (!here()) return;
+        if (r.opened) Flow.open(r.opened.intent_id);
+        if (r.closed || ["plan", "failed", "unmet"].includes(op)) {
+          await refresh();
+          if (op === "unmet") type("Eksik kalan ne? Yaz, adımları yenileyeyim…");
+          return;
+        }
+        if (op === "run" || op === "redo") opened.add(step);
+        v = r;
+      } catch (e) {
+        busy = null; err = e.message;
+        if (op === "run") failedRun = step;
+        if (op === "plan") failedRun = "plan";
+        if (e.status === 409 && here()) { try { v = await api("GET", url); } catch (_) { /* eldeki görünüm kalır */ } }
+      }
+      if (here()) { paint(); next(); }
+    }
+    /* Sistemin sırası gelen adımı beklemeden yapılır; biri olmazsa durur, düğmesi görünür */
+    function next() {
+      if (busy || !v) return;
+      if (!v.planned) { if (failedRun !== "plan") send("plan"); return; }
+      if (v.run && !failedRun) send("run", v.run);
+    }
+    const act = (label, op, x, primary) => el("button", { type: "button", class: "btn" + (primary ? " primary" : ""), text: label, disabled: !!busy,
+      onclick: () => { if (op === "run") failedRun = null; send(op, x && x.id); } });
+    function row(x, n) {
+      const mine = busy && busy.step === x.id;
+      const facts = [x.by && x.who === "other" ? x.by : STEP_WHO[x.who], x.due && x.state === "todo" ? "son gün " + longDate(x.due) : null,
+        x.waits.length ? "önce: " + x.waits.join(", ") : null].filter(Boolean);
+      const kids = [
+        el("div", { class: "st-t" }, [el("b", { text: x.what }), el("span", { class: "muted small", text: facts.join(" · ") })]),
+        x.how && x.state === "todo" && !mine ? el("p", { class: "st-how", text: x.how }) : null,
+        mine && ["run", "redo"].includes(busy.op) ? el("p", { class: "st-how typing", text: "Hazırlıyorum…" }) : null,
+        x.result ? resultOf(x) : null,
+        x.child ? el("button", { type: "button", class: "btn", text: "İşi aç: " + x.child.title, onclick: () => Flow.open(x.child.intent_id) }) : null,
+        x.state === "todo" && x.ops.length && !mine && !(x.who === "system" && !failedRun)
+          ? el("div", { class: "actions" }, x.ops.map((o) => act(x.who === "system" ? "Yeniden dene" : o.label, o.id, x, o.primary))) : null,
+        x.state === "done" && x.ops.some((o) => o.id === "undo") ? el("button", { type: "button", class: "link-btn", text: "Geri al", disabled: !!busy, onclick: () => send("undo", x.id) }) : null,
+      ];
+      const cls = x.state === "done" ? "done" : x.state === "failed" ? "no" : x.ready || x.child ? "now" : "wait";
+      return el("li", { class: "st " + cls }, [el("span", { class: "st-n", "aria-label": x.state === "done" ? "bitti" : x.state === "failed" ? "olmadı" : "adım " + n,
+        text: x.state === "done" ? "✓" : x.state === "failed" ? "×" : String(n) }), el("div", { class: "st-b" }, kids)]);
+    }
+    function resultOf(x) {
+      if (x.who !== "system") return el("p", { class: "st-how", text: x.result });
+      const copy = el("button", { type: "button", class: "btn", text: "Kopyala", onclick: async () => {
+        try { await navigator.clipboard.writeText(x.result); copy.textContent = "Kopyalandı"; } catch (_) { copy.textContent = "Metni seçip kopyala"; }
+      } });
+      const det = el("details", { class: "st-res", open: opened.has(x.id) }, [el("summary", { text: "Hazırladığımı gör" }), stepText(x.result),
+        (x.links || []).length ? el("p", { class: "small" }, ["Dayanak: ", ...x.links.flatMap((l, i) => [i ? ", " : "",
+          el("a", { href: l.href, target: "_blank", rel: "noopener", text: l.label })])]) : null,
+        el("div", { class: "actions" }, [copy, act("Yeniden yaz", "redo", x)])]);
+      det.addEventListener("toggle", () => { if (det.open) opened.add(x.id); else opened.delete(x.id); });
+      return det;
+    }
+    function paint() {
+      if (!v || !v.planned) {
+        box.replaceChildren(...(err ? [say(err, "err"), el("div", { class: "actions" }, [el("button", { type: "button", class: "btn primary", text: "Yeniden dene",
+          onclick: () => { failedRun = null; send("plan"); } })])] : [working("Çözümü adımlara bölüyorum…")]));
+        return;
+      }
+      const n = v.items.filter((x) => x.state === "done").length;
+      box.replaceChildren(el("div", { class: "jobc-top" }, [el("b", { text: v.goal || v.title }), el("span", { class: "muted small", text: `${n}/${v.items.length}` })]),
+        bar(v.items.length ? 100 * n / v.items.length : 0),
+        el("ol", { class: "stlist" }, v.items.map((x, i) => row(x, i + 1))),
+        ...(err ? [say(err, "err")] : []),
+        v.done ? el("div", { class: "st-end" }, [el("b", { text: "İhtiyacın karşılandı mı?" }), el("div", { class: "actions" }, [
+          act("Evet, karşılandı", "met", null, true), act("Hayır, eksik var", "unmet", null)])])
+          : el("p", { class: "muted small", text: "Bir adımı değiştirmek ya da eklemek için aşağıya yazman yeter." }));
+    }
+    api("GET", url).then((r) => { if (here()) { v = r; paint(); next(); } }).catch((e) => { if (here()) box.replaceChildren(say(e.message, "err")); });
   }
 
   /* Vekilin planı sohbette tek satır: "Plan · 3/5 · Şimdi: …"; dokununca adımlar açılır */
