@@ -83,7 +83,7 @@ async def test_upload_is_found_and_run_from_chat(client, ted, vekil):  # noqa: F
     assert r["intent_id"] is None and r["resume"] is None and "6 ürün okundu" in r["reply"] and r["job"]["intent_id"] == iid
     assert [o["id"] for o in r["job"]["ops"]] == ["urun_sec", "urunlere_bak", "kapat"] and r["job"]["ops"][0]["open"]
     gor = next(j for j in v.gelen["xml yüklemem ne durumda"]["acik_isler"] if kisa in j["baslik"])
-    assert "XML" in gor["ne"] and "6 ürün okundu" in gor["durum"] and gor["yapilabilir"] == ["urun_sec", "urunlere_bak", "kapat"]
+    assert "XML" in gor["ne"] and "6 ürün okundu" in gor["durum"] and gor["yapilabilir"] == ["urun_sec", "urunlere_bak", "rol_degistir", "kapat"]
     assert "6 ürün okundu" in (await _yaz(cl, "kaç ürün geldi xml'den"))["reply"]          # katalogu olanin sozu yeni is acmaz, kataloga goturmez
     # henuz satista degil: istenen islem gecersiz, yapilmis gibi soylenmez
     r = await _yaz(cl, "satışı durdur")
@@ -279,13 +279,94 @@ async def test_old_jobs_stay_reachable(client, vekil):  # noqa: F811
     assert cad in {j["intent_id"] for j in (await cl.get("/v1/jobs")).json()["jobs"]}
 
 
+def _rol(owner, name: str, label: str, *, status: str = "active", hassas: bool = False) -> str:
+    with psycopg.connect(ADMIN, autocommit=True) as d:
+        n = d.execute("INSERT INTO core.nodes (owner_id, kind, name, attributes) VALUES (%s, 'role', %s, %s) RETURNING id", (owner, name, json.dumps({"label": label, "sensitive": hassas}))).fetchone()[0]
+        return str(d.execute("INSERT INTO core.edges (owner_id, source_id, target_id, role, status) VALUES (%s, %s, %s, 'holds_role', %s) RETURNING id", (owner, owner, n, status)).fetchone()[0])
+
+
+def _rolu(iid: str) -> str:
+    return _q("SELECT r.name FROM core.intents i JOIN core.edges e ON e.id = i.role_edge_id JOIN core.nodes r ON r.id = e.target_id WHERE i.id = %s", iid)[0][0]
+
+
+async def test_job_opens_in_the_chosen_role_and_moves(client, ted, vekil):  # noqa: F811
+    """Baglanti yapistirilinca acilan is secili roldedir; yanlis rolde duran is sohbetten ya da karttan tasinir, urunleri de o rolun olur."""
+    cl, kisa = client, "Tedarikçi ürünleri"
+    vekil({"xml işini işletme rolüme taşı": {"is": kisa, "yap": "rol_degistir", "role": "işletme"}, "bu işin rolünü değiştir": {"is": kisa, "yap": "rol_degistir"},
+           "danışman rolüme taşı": {"is": kisa, "yap": "rol_degistir", "role": "Danışman"}, "bunu işletme rolüme taşı": {"is": kisa, "yap": "rol_degistir", "role": "İşletme"}})
+    _, iid, _ = await _katalog(cl, ted)
+    me = _ben(iid)
+    assert _rolu(iid) == "personal"
+    r = await _yaz(cl, "bu işin rolünü değiştir")                               # baska rolu yok: soylenir, dugme cikmaz
+    assert "başka bir rolün yok" in r["reply"] and "rol_degistir" not in [o["id"] for o in r["job"]["ops"]]
+    kenar = _rol(me, "isletme", "İşletme")
+    _rol(me, "saglik", "Hasta", hassas=True)
+    # ayni baglanti isletme roluyle yapistirilinca ikinci is acilmaz, nerede durdugu ve nasil tasinacagi soylenir
+    r = await _yaz(cl, f"{ted.url}", role="isletme")
+    assert r["intent_id"] == iid and "Kişisel" in r["reply"] and "İşletme rolüme taşı" in r["reply"] and ted.url not in json.dumps(r)
+    r = await _yaz(cl, "danışman rolüme taşı")                                  # onda olmayan rol: rolleri secenek olarak gelir
+    assert r["job"]["ask"] == "rol_degistir" and [x["label"] for x in r["job"]["roles"]] == ["İşletme"] and _rolu(iid) == "personal"
+    eski = {a["role_ref"] for a in _ilanlar(iid).values()}
+    r = await _yaz(cl, "xml işini işletme rolüme taşı")
+    assert "“İşletme” rolüne taşıdım" in r["reply"] and r["job"]["role"] == "İşletme" and _rolu(iid) == "isletme"
+    await _bekle(cl, iid)
+    ilan = [a for a in _ilanlar(iid).values() if a["status"] == "active"]
+    assert ilan and {a["role_label"] for a in ilan} == {"İşletme"} and not eski & {a["role_ref"] for a in ilan}
+    assert (await cl.post(f"/v1/jobs/{iid}/role", json={"role": "saglik"})).status_code == 409      # hassas rol, olmayan rol, simdiki rol
+    assert (await cl.post(f"/v1/jobs/{iid}/role", json={"role": "yok"})).status_code == 409
+    assert (await cl.post(f"/v1/jobs/{iid}/role", json={"role": "isletme"})).status_code == 409
+    r = await cl.post(f"/v1/jobs/{iid}/role", json={"role": "personal"})        # geri tasinir
+    assert r.status_code == 200 and _rolu(iid) == "personal"
+    # icinden yazilan soz de tasir; olagan isin ilani da rolunu degistirir
+    r = await _yaz(cl, "bunu işletme rolüme taşı", intent_id=iid)
+    assert _rolu(iid) == "isletme" and r["intent_id"] == iid
+    satis = _is(me, "sell", "waiting_match", "Bisiklet satmak", yayinda=True)
+    r = await cl.post(f"/v1/jobs/{satis}/role", json={"role": "isletme"})
+    assert r.status_code == 200, r.text
+    assert _q("SELECT n.attributes ->> 'role_label' FROM core.nodes n JOIN core.intents i ON (i.constraints ->> 'listing_id')::uuid = n.id WHERE i.id = %s", satis)[0][0] == "İşletme"
+    # yeni katalog: secili rolde acilir; oneri halindeki rol de secilince kullanilir
+    _q("UPDATE core.edges SET status = 'proposed' WHERE id = %s", kenar)
+    assert (await cl.post(f"/v1/jobs/{iid}/control/kapat")).status_code == 200
+    r = await _yaz(cl, f"ürünlerim {ted.url}", role="isletme")
+    assert r["intent_id"] != iid and _rolu(r["intent_id"]) == "isletme" and r["reply"] is None
+    assert (await cl.post(f"/v1/jobs/{r['intent_id']}/control/kapat")).status_code == 200
+    r = await _yaz(cl, f"ürünlerim {ted.url}")                                  # rol secmediyse hangi rolde oldugu soylenir
+    assert _rolu(r["intent_id"]) == "personal" and "Kişisel" in r["reply"]
+    # baskasinin isi tasinamaz
+    await _new_guest(cl)
+    assert (await cl.post(f"/v1/jobs/{r['intent_id']}/role", json={"role": "personal"})).status_code == 404
+
+
+async def test_waiting_texts_are_approved_from_chat(client, ted, vekil):  # noqa: F811
+    """"Onayla": onay bekleyen ozgun metinler sohbette ornekleriyle gorunur, "evet" ile yayinlanir."""
+    cl, kisa = client, "Tedarikçi ürünleri"
+    v = vekil({"onayla": {"is": kisa, "yap": "metin_onayla"}, "evet": {"onay": True}, "tekrar başlat": {"is": kisa, "yap": "durum"}})
+    _, iid, _ = await _katalog(cl, ted)
+    r = await _yaz(cl, "onayla", intent_id=iid)                                 # bekleyen metin yok: yapilmis gibi soylenmez
+    assert r["job"].get("ask") is None and "metin_onayla" not in [o["id"] for o in r["job"]["ops"]] and "Hemen" not in r["reply"]
+    fid = _q("SELECT id FROM core.supply_feeds WHERE intent_id = %s", iid)[0][0]
+    ids = [a["id"] for a in _ilanlar(iid).values() if a["status"] == "active"][:3]
+    for i, x in enumerate(ids):
+        _q("""INSERT INTO core.supply_texts (listing_id, feed_id, src, state, body) VALUES (%s, %s, 'x', %s, %s)
+              ON CONFLICT (listing_id) DO UPDATE SET state = excluded.state, body = excluded.body, ok_at = NULL""", x, fid, "alike" if i == 2 else "ready", "Pamuklu kumaştan dikilmiş, günlük kullanıma uygun ürün. " * 5)
+    r = await _yaz(cl, "onayla", intent_id=iid)
+    k = {x["k"]: x.get("v") for x in r["job"]["rows"]}
+    assert r["job"]["ask"] == "metin_onayla" and "3 ürünün özgün metni" in r["reply"] and k["Onayını bekleyen özgün metin"] == "3"
+    assert sum("Pamuklu" in (x or "") for x in k.values()) >= 1 and all(len(x or "") <= 200 for x in k.values())
+    assert "özgün metin" in next(j for j in v.gelen["onayla"]["acik_isler"] if kisa in j["baslik"])["durum"]
+    onayli = lambda: _q("SELECT count(*) FROM core.supply_texts WHERE feed_id = %s AND ok_at IS NOT NULL", fid)[0][0]  # noqa: E731
+    assert onayli() == 0
+    r = await _yaz(cl, "evet", intent_id=iid)
+    assert "onayladın" in r["reply"] and onayli() == 3 and "metin_onayla" not in [o["id"] for o in r["job"]["ops"]]
+
+
 def test_book_is_whole():
     """Sozluk: anahtarlar tektir, her islemin karsiligi vardir, geri alinmayan islem sorulur; kosullar taninan isaretlerdir."""
-    known = {"catalog", "empty", "setup", "live", "paused", "busy", "jump", "drop", "thin", "read", "page", "archived", "listed", "quotes", "matched", "asks", "can_list"}
+    known = {"catalog", "empty", "setup", "live", "paused", "busy", "jump", "drop", "thin", "texts", "read", "page", "archived", "listed", "quotes", "matched", "asks", "can_list"}
     cs = control.controls()
     assert len({c["key"] for c in cs}) == len(cs)
     for c in cs:
-        assert [bool(c.get("open")), c.get("run") in control.RUN, c.get("goods") in ("look", "off", "on")].count(True) == 1 and (not c.get("run") or c["done"]), c["key"]
+        assert [bool(c.get("open")), c.get("run") in control.RUN, c.get("goods") in ("look", "off", "on"), bool(c.get("role"))].count(True) == 1 and (not c.get("run") or c["done"]), c["key"]
         assert not c.get("final") or c.get("ask")
         assert {*(c.get("if") or ()), *(c.get("not") or ())} <= known
     assert worker.EVERY.total_seconds() == 3600          # "saatte bir yenilenir" cumlesi

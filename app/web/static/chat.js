@@ -5386,9 +5386,11 @@
       extra = renderBlocks(kids.filter((x) => x !== b), { x: {}, tid: null });
       box.after(...extra);
     };
-    const run = async (o, b) => {
+    const moveTo = (key, b) => send(`/v1/jobs/${encodeURIComponent(first.intent_id)}/role`, { role: key }, b);
+    const run = (o, b) => send(`${base}/${encodeURIComponent(o.id)}`, {}, b);
+    const send = async (path, body, b) => {
       for (const x of box.querySelectorAll("button")) x.disabled = true;
-      try { const r = await api("POST", `${base}/${encodeURIComponent(o.id)}`, {}); asking = null; take(r); loadRail(); }
+      try { const r = await api("POST", path, body); asking = null; take(r); loadRail(); if (body.role && current === first.intent_id) refresh(); }
       catch (e) { asking = null; paint(b); box.append(say(e.message, "err")); }
     };
     const shelf = async () => {      // ürünler kartın altında açılır, yeniden dokununca kapanır
@@ -5401,9 +5403,11 @@
     const openJob = () => { if (current !== first.intent_id) return Flow.open(first.intent_id); refresh(); scrollTo({ top: 0, behavior: "smooth" }); };
     const paint = (b) => {
       const btn = (text, cls, on) => el("button", { type: "button", class: "btn" + (cls ? " " + cls : ""), text, onclick: on });
-      const tap = (o) => () => { if (o.goods) return shelf(); if (o.open) { keepPick(first.intent_id, {}); return openJob(); } if (!o.ask) return run(o, b); asking = o; paint(b); box.querySelector(".jobc-ask button").focus({ preventScroll: true }); };
+      const tap = (o) => () => { if (o.goods) return shelf(); if (o.role) { asking = o; paint(b); return box.querySelector(".jobc-ask button").focus({ preventScroll: true }); } if (o.open) { keepPick(first.intent_id, {}); return openJob(); } if (!o.ask) return run(o, b); asking = o; paint(b); box.querySelector(".jobc-ask button").focus({ preventScroll: true }); };
       const main = b.ops.filter((o) => !o.final), last = b.ops.filter((o) => o.final);
-      const foot = asking ? el("div", { class: "sugg jobc-ask", role: "group", "aria-label": asking.label }, [el("p", { class: "small", text: asking.ask }),
+      const foot = asking && asking.role ? el("div", { class: "sugg jobc-ask", role: "group", "aria-label": asking.label }, [el("p", { class: "small", text: "Hangi rolüne taşınsın?" }),
+        el("div", { class: "actions" }, [...b.roles.map((r) => btn(r.label, "", () => moveTo(r.key, b))), btn("Vazgeç", "quiet", () => { asking = null; paint(b); later(b); })])])
+        : asking ? el("div", { class: "sugg jobc-ask", role: "group", "aria-label": asking.label }, [el("p", { class: "small", text: asking.ask }),
         el("div", { class: "actions" }, [btn("Evet, " + asking.label.charAt(0).toLocaleLowerCase("tr") + asking.label.slice(1), "primary", () => run(asking, b)), btn("Vazgeç", "", () => { asking = null; paint(b); later(b); })])])
         : el("div", { class: "actions" }, [...main.map((o, i) => btn(o.label, i === 0 && o.open ? "primary" : "", tap(o))), btn("İşin ekranını aç", "", openJob), ...last.map((o) => btn(o.label, "quiet", tap(o)))]);
       box.replaceChildren(...[b.done ? el("p", { class: "small jobc-done", text: b.done }) : null, el("div", { class: "jobc-top" }, [el("b", { text: b.name }), b.role ? el("span", { class: "tag", text: b.role }) : null].filter(Boolean)),
@@ -6432,6 +6436,16 @@
     return box;
   }
 
+  /* İş yanlış rolde açıldıysa: kartı burada açılır, taşınacağı rol seçilir. Başka rolü yoksa söylenir */
+  function roleButton(d) {
+    const b = el("button", { type: "button", class: "btn", text: "Rolünü değiştir", onclick: async () => {
+      b.disabled = true;
+      try { const r = await api("GET", `/v1/jobs/${encodeURIComponent(d.intent_id)}/control?op=rol_degistir`); b.replaceWith(...(r.screen.blocks[0].ask ? renderBlocks(r.screen.blocks, { x: {}, tid: null }) : [say("Bu işi taşıyabileceğin başka bir rolün yok.")])); }
+      catch (e) { b.replaceWith(say(e.message, "err")); }
+    } });
+    return b;
+  }
+
   function paintJobCard(d) {
     const known = (d.known || []).map((k) => el("li", {}, [
       el("span", { class: "k", text: k.label.charAt(0).toLocaleUpperCase("tr") + k.label.slice(1) }),
@@ -6457,6 +6471,7 @@
       known.length ? el("ul", { class: "summary" }, known)
         : d.route === "offer_booking" ? null : el("p", { class: "muted", text: "Söylediklerin burada birikecek." }),
       el("button", { type: "button", class: "btn", text: "Başka bir işlem başlat", onclick: startFlow }),
+      d.route === "offer_booking" ? null : roleButton(d),
       closeButton(d.intent_id),
       eraseButton(d),
     ].filter(Boolean))].filter(Boolean));   // null düğüm "null" yazısı olur
@@ -7330,6 +7345,7 @@
         const last = [...$("thread").querySelectorAll(".msg.ai")].pop();
         if (r.ask_close) more.push(closeRow(id));       // hem vazgeçti hem başka bir şey istedi: o cevaplandı, bu işi kapatmak onun kararı
         if (last && more.length) last.after(...more);
+        for (const x of more) for (const y of x.querySelectorAll(".jobc-done")) if (y.textContent === r.reply) y.remove();      // aynı cümle iki kez yazmasın
         answered($("thread"), true);
         followNow();
       }

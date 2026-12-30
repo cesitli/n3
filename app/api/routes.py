@@ -482,15 +482,21 @@ async def chat(body: ChatIn, me: Me) -> dict:
     if takes and not supply.linked(body.message):
         async with owner_tx(me.owner_id) as conn:
             takes = not await supply.has_one(conn, me.owner_id)
-    if takes:      # tedarikci baglantisi anahtar tasir: sohbete, kayda ve modele gitmez (13.19 g)
+    if takes:
+        tip = None
+        # tedarikci baglantisi anahtar tasir: sohbete, kayda ve modele gitmez (13.19 g)
         async with owner_tx(me.owner_id) as conn:
-            iid = await supply.start(conn, me.owner_id, me.role_edge_id, body.message)
+            edge = await role_edge(conn, me.owner_id, body.role, me.role_edge_id) if body.role else None
+            iid = await supply.start(conn, me.owner_id, edge or me.role_edge_id, body.message, chosen=edge is not None)
             busy = iid and await supply.row(conn, me.owner_id, iid)
             known = bool(busy) and busy["state"] in ("live", "paused", "setup") and supply.hidden(body.message) != body.message
+            if iid and (tip := await control.role_tip(conn, me.owner_id, iid, edge)):      # isin kendi sohbetinde de durur
+                await supply.told(conn, me.owner_id, iid, tip)
         if iid:
             if busy["due_at"]:
                 supply_worker.kick(busy["id"])
-            return {"intent_id": str(iid), "card": None, "reply": "Bu bağlantı zaten bu kataloğunda. Yeniden bağlamana gerek yok, kaldığın yerden sürüyor." if known else None,
+            said = "Bu bağlantı zaten bu kataloğunda. Yeniden bağlamana gerek yok, kaldığın yerden sürüyor." if known else None
+            return {"intent_id": str(iid), "card": None, "reply": " ".join(filter(None, (said, tip))) or None,
                     "suggestions": [], "notice": None, "multi": None, "screen": None, "resume": None, "closed": False, "ask_close": False, "spawned": [], "said": supply.hidden(body.message)}
     if navigate.leaves(body.message):   # "pencereyi kapat": is acilmaz, ekran kapatir
         return {"intent_id": None, "card": None, "reply": "Açık bir pencere yok.", "suggestions": [], "notice": None, "multi": None, "screen": None,
@@ -906,6 +912,23 @@ async def job_control_do(intent_id: UUID, op: Annotated[str, Path(pattern=r"^[a-
         raise _flow_error(e) from e
     await _kick_due(me)
     return {"reply": said, "screen": chat_screen(blocks) if blocks else None}
+
+
+class RoleSet(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    role: Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{1,39}$")]
+
+
+@router.post("/v1/jobs/{intent_id}/role")
+async def job_role(intent_id: UUID, body: RoleSet, me: Me) -> dict:
+    """Isi kisinin baska bir rolune tasir (control.move)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            said, blocks = await control.move(conn, me.owner_id, intent_id, body.role)
+    except FlowError as e:
+        raise _flow_error(e) from e
+    await _kick_due(me)
+    return {"reply": said, "screen": chat_screen(blocks)}
 
 
 class GoodsSet(BaseModel):

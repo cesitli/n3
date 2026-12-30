@@ -295,6 +295,13 @@ class JobOp(BaseModel):
     open: bool = False
     final: bool = False
     goods: bool = False            # altinda tek tek urunler acilir
+    role: bool = False             # hedef rol (Job.roles) secilir
+
+
+class JobRole(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    key: Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{1,39}$")]
+    label: Short
 
 
 class GoodsId(BaseModel):
@@ -336,6 +343,7 @@ class Job(_B):
     next: Short | None = None
     rows: Annotated[list[JobRow], Field(max_length=12)] = []
     ops: Annotated[list[JobOp], Field(max_length=10)] = []
+    roles: Annotated[list[JobRole], Field(max_length=12)] = []      # isin tasinabilecegi roller
     ask: Annotated[str, Field(max_length=40)] | None = None         # onayi simdi sorulan islem
     done: Long | None = None                                        # az once yapilan
 

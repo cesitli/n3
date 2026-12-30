@@ -434,3 +434,41 @@ async def test_tek_urun_sohbette_cekilir_ve_geri_konur(sayfa):
     assert not satista("Keten yazlık gömlek") and satista("Pamuklu basic tişört")
     await satir.get_by_role("button", name="Satışa geri koy").click()
     await expect(satir).to_contain_text("hazırlanıyor")
+
+
+async def test_is_secili_rolde_acilir_ve_baska_role_tasinir(sayfa):
+    """İşletme rolü seçiliyken yapıştırılan bağlantının işi o rolde açılır; yanlış roldeki iş kartındaki düğmeyle taşınır."""
+    await sayfa.guest()
+    await sayfa.api.post("/v1/chat", json={"message": "Bisikletimi satmak istiyorum"})
+    sahip = _q("SELECT owner_id FROM core.intents WHERE owner_id IS NOT NULL ORDER BY created_at DESC LIMIT 1")[0][0]
+    _q("""WITH n AS (INSERT INTO core.nodes (owner_id, kind, name, attributes) VALUES (%s, 'role', 'isletme', '{"label": "İşletme"}') RETURNING id, owner_id)
+          INSERT INTO core.edges (owner_id, source_id, target_id, role, status) SELECT owner_id, owner_id, id, 'holds_role', 'active' FROM n RETURNING id""", sahip)
+    rolu = lambda i: _q("SELECT r.name FROM core.intents i JOIN core.edges e ON e.id = i.role_edge_id JOIN core.nodes r ON r.id = e.target_id WHERE i.id = %s", i)[0][0]  # noqa: E731
+
+    async def yapistir(rol: str) -> str:
+        p = await sayfa.open(f"/?rol={rol}")
+        await p.fill("#ask-input", f"https://bayi.ornek-tedarik.com/urun.xml?key=gizli{uuid4().hex}")
+        await p.locator("#ask-input").press("Enter")
+        await expect(p.get_by_role("dialog").frame_locator("iframe").locator("#now .card")).to_contain_text(re.compile("ürün bağlantını", re.I), timeout=15000)
+        return str(_q("SELECT intent_id FROM core.supply_feeds WHERE owner_id = %s ORDER BY created_at DESC LIMIT 1", sahip)[0][0])
+    assert rolu(await yapistir("isletme")) == "isletme"
+
+    iid = await yapistir("*")                                    # bütün roller açıkken: hangi rolde durduğu işin sohbetinde yazar
+    assert rolu(iid) == "personal"
+    p = await sayfa.open(f"/is/{iid}")
+    await expect(p.locator("#thread")).to_contain_text("İşletme rolüme taşı")
+    p = await sayfa.open("/")
+    await p.locator("#ask-input").fill("işlerim")
+    await p.locator("#ask-input").press("Enter")
+    satir = p.locator(f"#home-say a.plink[href='/is/{iid}']")
+    kart = p.locator(f"[data-control='{iid}']")
+    await expect(satir.or_(kart).first).to_be_visible(timeout=15000)
+    if not await kart.count():
+        await satir.click()
+    await kart.get_by_role("button", name="Rolünü değiştir").click()
+    await expect(kart.get_by_role("group", name="Rolünü değiştir")).to_contain_text("Hangi rolüne")
+    await _tasmiyor(p)
+    await sayfa.shot("rol-sec")
+    await kart.get_by_role("button", name="İşletme", exact=True).click()
+    await expect(kart.locator(".jobc-done")).to_contain_text("İşletme")
+    assert rolu(iid) == "isletme"

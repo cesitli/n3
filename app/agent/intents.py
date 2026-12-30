@@ -916,9 +916,11 @@ def _summary(answers: list[dict]) -> list[dict]:
 # ---------------------------------------------------------------------------
 async def _open_intent(conn: AsyncConnection, intent_id: UUID) -> dict | None:
     cur = await conn.execute("SELECT * FROM core.intents WHERE id = %s FOR UPDATE", (intent_id,))
-    watch(conn, "intents", intent_id)   # model cagrisi sirasinda baglanti birakilir; donuste yeniden denetlenir
     row = await cur.fetchone()  # RLS: baskasinin niyeti gorunmez
     if row and row["phase"] == "collect" and row["state"] == "active":
+        # Model cagrisi sirasinda baglanti birakilir; donuste yeniden denetlenir. Yalniz bu turda yazilacak is izlenir: katalog isini
+        # arkadaki isci de gunceller, orada yazilan soz bu yuzden geri cevrilmez
+        watch(conn, "intents", intent_id)
         return row
     return None
 
@@ -1251,7 +1253,13 @@ async def _manage_job(conn: AsyncConnection, owner_id: UUID, turn: Turn | None, 
             said = f"“{j['title']}”: {blocks[0]['status']}"
         else:
             _, c, ask = await control.find(conn, owner_id, iid, key)
-            if c.get("open"):
+            if c.get("role"):          # rolu soylediyse tasinir (geri tasinabilir), soylemediyse kartta secer
+                if to := await control.role_said(conn, owner_id, j, turn.out.role or ""):
+                    said, blocks = await control.move(conn, owner_id, iid, to)
+                else:
+                    blocks = await control.card(conn, owner_id, iid, ask=key)
+                    said = f"“{j['title']}” hangi rolüne taşınsın?" if blocks[0]["ask"] else "Bu işi taşıyabileceğin başka bir rolün yok. Sol taraftaki rollerinden yeni bir rol ekleyebilirsin."
+            elif c.get("open"):
                 blocks, said = await control.card(conn, owner_id, iid), f"“{j['title']}” için açıyorum: {c['label']}."
                 go = {"intent_id": j["intent_id"], "title": j["title"], "role": j["role"], "go": True}
                 if j["catalog"]:       # soyledigi formda isaretli gelir; bir sey secmediyse form bos acilir
@@ -1324,6 +1332,8 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
 
         mine = [] if sensitive or c.get("sensitive_flag") else await control.jobs_for(conn, owner_id, text, str(intent["id"]))
         ctx.update(control.for_model(model_rows(mine), str(intent["id"])))
+        if mine:
+            ctx["roller"] = await model_safe_role_labels(conn, owner_id)
         turn = None
         if (page := navigate.page_of(text)) is None:
             turn = await _converse(conn, owner_id, intent["id"], ctx, need_card=not c.get("answers"),

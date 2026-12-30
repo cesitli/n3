@@ -308,6 +308,7 @@ async def _apply(owner: UUID, feed_id: UUID, deadline: float) -> tuple[bool, set
             async with owner_tx(owner) as conn:
                 await conn.execute("UPDATE core.nodes SET attributes = jsonb_set(attributes, '{expires_at}', to_jsonb(%s::text)) WHERE id = ANY(%s::uuid[]) AND status = 'active'",
                                    (until.isoformat(), old[i:i + STEP]))
+    await _role(owner, feed_id, base)
     gate, done = asyncio.Semaphore(AT_ONCE), True
     # Resmi alinamayan urun sona kalir: buyuk katalogda her calisma ayni bozuk resimlerle vakit harcamasin
     bare = set(f["stats"].get("bare") or [])
@@ -386,6 +387,21 @@ async def _apply(owner: UUID, feed_id: UUID, deadline: float) -> tuple[bool, set
         await conn.execute("UPDATE core.intents SET ttl_expires_at = greatest(ttl_expires_at, now() + make_interval(days => %s)) WHERE id = %s AND owner_id = %s",
                            (supply.TTL_DAYS, f["intent_id"], owner))
     return done, poke
+
+
+async def _role(owner: UUID, feed_id: UUID, base: dict) -> None:
+    """Is baska role tasindiysa (control.move) ilanlar da o rolun olur; parca parca, resim ve metne dokunmadan."""
+    from app.agent.booking import role_ref
+    from app.agent.roles import display
+
+    now = {"role_ref": role_ref(base["role_edge_id"]), "role_label": display(base["role_name"] or "personal", base["role_label"])}
+    async with owner_tx(owner) as conn:
+        cur = await conn.execute("""SELECT id FROM core.nodes WHERE owner_id = %s AND kind = 'listing' AND source = 'supply' AND attributes #>> '{supply,feed}' = %s
+                                       AND status = 'active' AND attributes ->> 'role_ref' IS DISTINCT FROM %s""", (owner, str(feed_id), now["role_ref"]))
+        old = [r["id"] for r in await cur.fetchall()]
+    for i in range(0, len(old), STEP):
+        async with owner_tx(owner) as conn:
+            await conn.execute("UPDATE core.nodes SET attributes = attributes || %s WHERE id = ANY(%s::uuid[]) AND owner_id = %s", (Jsonb(now), old[i:i + STEP], owner))
 
 
 async def _sweep(owner: UUID, feed_id: UUID) -> None:

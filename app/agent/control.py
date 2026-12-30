@@ -17,7 +17,8 @@ from psycopg import AsyncConnection
 
 from app import supply
 from app.agent.flow import FlowError
-from app.supply import state
+from app.places.tr import fold
+from app.supply import state, texts
 
 SEED_PATH = Path(__file__).resolve().parent.parent.parent / "db" / "seed" / "job_controls.json"
 STATUS = "durum"            # islem degil: isin su anki durumu istendi
@@ -54,7 +55,8 @@ def allowed(j: dict) -> list[dict]:
 
 
 def _fill(text: str, j: dict, facts: dict) -> str:
-    return text.format(baslik=j["title"], kaynak=facts.get("host") or "Tedarikçi", satista=state.number(facts.get("live") or 0))
+    return text.format(baslik=j["title"], kaynak=facts.get("host") or "Tedarikçi", satista=state.number(facts.get("live") or 0),
+                       metin=state.number(facts.get("texts") or 0), acik=state.number(facts.get("open") or 0))
 
 
 # ---------------------------------------------------------------------------
@@ -107,11 +109,14 @@ async def _facts(conn: AsyncConnection, owner_id: UUID, j: dict) -> tuple[dict, 
         st, live = f["stats"], await state.on_sale(conn, owner_id, f["id"]) if f["state"] == "live" else None
         j["status"] = state.say(f, live)
         held = sorted((st.get("held") or {}).items(), key=lambda x: -x[1]) if f["state"] == "live" else []
+        own = await texts.summary(conn, owner_id, {**f, "config": {}}) if f["stats"].get("texts") else None
+        more = {"texts": own["open"] + own["alike"], "open": own["open"]} if own else {}
         rows = [("Dosyadaki ürün", state.number(st["count"]) if st.get("count") else None), ("Satışta", state.number(live) if live is not None else None),
                 *((f"Satışta değil: {supply.rule.WAIT.get(k, k)}", state.number(n)) for k, n in held[:4] if n),
+                ("Onayını bekleyen özgün metin", state.number(more["texts"]) if own else None),
                 ("Son okuma", {"at": f["read_at"].isoformat()} if f["read_at"] else None),
                 ("Sıradaki okuma", {"at": f["due_at"].isoformat()} if f["due_at"] and not state.busy(f) and f["state"] in ("live", "reading") else None)]
-        return {"host": f["host"], "live": live}, [{"k": k, **(v if isinstance(v, dict) else {"v": v})} for k, v in rows if v is not None]
+        return {"host": f["host"], "live": live, **more}, [{"k": k, **(v if isinstance(v, dict) else {"v": v})} for k, v in rows if v is not None]
     if not j["quotes"]:
         return {}, []
     from app.agent.outputs import job_outputs
@@ -125,11 +130,16 @@ async def card(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, *, ask: s
     j = await _job(conn, owner_id, intent_id)
     facts, rows = await _facts(conn, owner_id, j)
     can = allowed(j)
+    away = await _roles(conn, owner_id, j) if any(c.get("role") for c in can) else []
+    can = [c for c in can if away or not c.get("role")]
     ops = [{"id": c["key"], "label": c["label"], **({"ask": _fill(c["ask"], j, facts)} if c.get("ask") else {}), **({"open": True} if c.get("open") else {}),
-            **({"final": True} if c.get("final") else {}), **({"goods": True} if c.get("goods") else {})} for c in can if c.get("goods") in (None, "look")]
+            **({"final": True} if c.get("final") else {}), **({"goods": True} if c.get("goods") else {}), **({"role": True} if c.get("role") else {})} for c in can if c.get("goods") in (None, "look")]
+    if any(c["key"] == ask and c.get("show") == "texts" for c in can):      # neyi onayladigini gorsun
+        rows += [{"k": x["name"][:200], "v": x["text"] if len(x["text"]) <= 200 else x["text"][:197].rsplit(" ", 1)[0] + "…"} for x in (await texts.samples(conn, owner_id, intent_id))["items"][:3]]
+    asks = {c["key"] for c in can if c.get("ask") or c.get("role")}
     blocks: list[dict] = [{"type": "job", "id": "job", "intent_id": j["intent_id"], "name": j["title"], "role": j.get("role"), "status": j["status"], "running": bool(j.get("running")),
                            "progress": j["progress"], "next": next((s["label"] for s in j.get("plan") or [] if s.get("status") != "done"), None), "rows": rows, "ops": ops,
-                           "ask": ask if any(c["key"] == ask and c.get("ask") for c in can) else None, "done": done}]
+                           "ask": ask if ask in asks else None, "done": done, "roles": [{"key": r["name"], "label": r["label"]} for r in away[:12]]}]
     if j.get("page") and "live" in flags(j):
         blocks += await _requests(conn, owner_id, intent_id)
     return blocks
@@ -159,6 +169,11 @@ def _supply(action: str) -> Callable[..., Awaitable[None]]:
     return run
 
 
+async def _texts(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> None:
+    f = await supply.row(conn, owner_id, intent_id)
+    await texts.approve(conn, owner_id, intent_id, texts.TextsIn(ok=True, later=bool((f["config"].get("texts") or {}).get("later"))))
+
+
 async def _off(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> None:
     from app.agent.match import set_visibility
 
@@ -185,7 +200,53 @@ async def _close(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> None
 
 RUN: dict[str, Callable[..., Awaitable[None]]] = {
     **{f"supply.{a}": _supply(a) for a in ("read", "pause", "resume", "prices", "drop", "loss")},
-    "listing.off": _off, "page.unpublish": _page_off, "job.restore": _restore, "job.close": _close}
+    "supply.texts": _texts, "listing.off": _off, "page.unpublish": _page_off, "job.restore": _restore, "job.close": _close}
+
+
+async def _roles(conn: AsyncConnection, owner_id: UUID, j: dict) -> list[dict]:
+    from app.agent.roles import targets
+
+    if j["sensitive"]["job"] or j["sensitive"]["role"]:
+        return []
+    cur = await conn.execute("SELECT role_edge_id AS e FROM core.intents WHERE id = %s AND owner_id = %s", (j["intent_id"], owner_id))
+    return await targets(conn, owner_id, (await cur.fetchone())["e"])
+
+
+async def role_said(conn: AsyncConnection, owner_id: UUID, j: dict, said: str) -> str | None:
+    """Kisinin soyledigi rol, tasinabilecek rollerinden hangisi (anahtar). Bulunamazsa None: kartta secer."""
+    want = fold(said)
+    rows = await _roles(conn, owner_id, j) if want else []
+    return next((r["name"] for r in rows if fold(r["label"]) == want or r["name"] == want), None)
+
+
+async def role_tip(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, chosen: UUID | None) -> str | None:
+    """Is, kisinin sectigi rolde degilse ya da kisi rol secmediyse hangi rolde oldugu ve nasil tasinacagi soylenir."""
+    j = await _job(conn, owner_id, intent_id)
+    away = await _roles(conn, owner_id, j)
+    to = next((r for r in away if r["edge_id"] == chosen), None) if chosen else next(iter(away), None)
+    return f"Bu iş “{j['role'] or 'Kişisel'}” rolünde duruyor. “{to['label']} rolüme taşı” yazarsan taşırım." if to else None
+
+
+async def move(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, key: str) -> tuple[str, list[dict]]:
+    """Isi baska role tasir. Yayindaki ilani da o rolun olur; katalogun urunleri arkada, siradaki islemede degisir."""
+    from psycopg.types.json import Jsonb
+
+    from app.agent.booking import role_ref
+
+    j = await _job(conn, owner_id, intent_id)
+    c = next((c for c in allowed(j) if c.get("role")), None)
+    r = next((r for r in await _roles(conn, owner_id, j) if r["name"] == key), None)
+    if c is None or r is None:
+        raise FlowError("Bu iş o role taşınamıyor.", 409)
+    cur = await conn.execute("""UPDATE core.intents SET role_edge_id = %s, constraints = constraints || '{"role_fixed": true}' WHERE id = %s AND owner_id = %s
+                                RETURNING constraints ->> 'listing_id' AS lid""", (r["edge_id"], intent_id, owner_id))
+    if lid := (await cur.fetchone())["lid"]:
+        await conn.execute("UPDATE core.nodes SET attributes = attributes || %s WHERE id = %s AND owner_id = %s AND kind = 'listing'",
+                           (Jsonb({"role_ref": role_ref(r["edge_id"]), "role_label": r["label"]}), lid, owner_id))
+    if j["catalog"]:
+        await conn.execute("UPDATE core.supply_feeds SET due_at = now() WHERE intent_id = %s AND owner_id = %s AND state = 'live'", (intent_id, owner_id))
+    said = c["done"].format(rol=r["label"])
+    return said, await card(conn, owner_id, intent_id, done=said)
 
 
 async def goods(conn: AsyncConnection, owner_id: UUID, do: str, q: str, job: UUID | None = None) -> tuple[str, list[dict], list[dict]]:
@@ -239,7 +300,7 @@ async def find(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, key: str)
 async def run(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, key: str) -> tuple[str, list[dict]]:
     """Islemi yapar. Donus: (yapilanin cumlesi, isin yeni karti; is kapandiysa bos). Onay daha once alinmistir."""
     j, c, _ = await find(conn, owner_id, intent_id, key)
-    if c.get("open") or c.get("goods"):
+    if c.get("open") or c.get("goods") or c.get("role"):
         raise FlowError("Bu adım işin kendi ekranında yapılır.", 409)
     facts, _ = await _facts(conn, owner_id, j)
     said = _fill(c["done"], j, facts)
