@@ -45,6 +45,10 @@ class Settings(BaseSettings):
     learn_now: bool = True                   # biten is ve sohbetler kisisel bilgilerinden arindirilip ayni gece ogrenmeye girer (126)
     learning_batch_min: int = 20             # veri setine en az bu kadar ornek birlikte, karisik sirayla gecer
 
+    # Emsal kararlar: Yargitay'in herkese acik karar aramasi soruldugu anda okunur (app/law/cases.py). Bos: okunmaz.
+    case_law_url: str = "https://karararama-services.yargitay.gov.tr/api"
+    case_law_timeout_s: float = 8.0
+
     # LLM (saglayici degisimi yapilandirmadir)
     llm_provider: str = "fake"  # fake | deepseek
     llm_timeout_s: float = 30.0

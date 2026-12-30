@@ -22,7 +22,7 @@ import psycopg
 from psycopg import AsyncConnection
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-from app import actions, modules
+from app import actions, law, modules
 from app.agent import prompts
 from app.agent.memory import place_from
 from app.cards.schema import _check_text
@@ -35,7 +35,9 @@ MAX_READS = 3
 MAX_REPLY = 2000
 PAGE_CHARS = 16000
 SHOWN = 8          # sohbette gosterilen en cok isletme
+NO_FINE = "Para cezasının güncel tutarını yazmıyorum; tutarlar her yıl yeniden belirlenir."
 NO_PRICE = "Tahmini tutar yazmıyorum; gerçek fiyatı gelen teklifler ve yayındaki kayıtlar gösterir."
+NO_LAW = "Bunun hangi maddeye dayandığını şu an doğrulayamadım; bir avukata ya da baronun adli yardım bürosuna danış."
 UNREAD = "Bu bilgiye şu an ulaşamadım. Biraz sonra yeniden sorabilirsin."
 
 
@@ -58,7 +60,7 @@ class Answer:
 # Metin temizligi (model yaniti)
 # ---------------------------------------------------------------------------
 _AMOUNT = re.compile(r"(?:₺\s*\d[\d.,]*|\d[\d.,]*\s*(?:bin|milyon|milyar)?\s*(?:TL\b|₺|lira))", re.IGNORECASE)
-_SENTENCE = re.compile(r"[^.!?\n]*(?:[.!?](?=\d)[^.!?\n]*)*[.!?]*\s*")
+_SENTENCE = re.compile(r"[^.!?\n]*(?:(?:[.!?](?=\d)|(?<=\bmd)\.|(?<=\b[EKT])\.)[^.!?\n]*)*[.!?]*\s*")   # "md. 36", "2008/341 E." cumle sonu degildir
 
 
 def tidy(text: str) -> str:
@@ -74,7 +76,7 @@ def _digits(text: str) -> set[str]:
     return {re.sub(r"\D", "", x) for x in re.findall(r"\d[\d.,]*", text)} - {""}
 
 
-def sourced(reply: str, known: str, said: str) -> str:
+def sourced(reply: str, known: str, said: str, note: str | None = None) -> str:
     """Modelin kendi fiyat tahmini gosterilmez: okunanda ya da kisinin yazdiginda gecmeyen tutari
     soyleyen cumle duser. Kisi kendi sayisini verip hesap istediyse (yil disinda bir sayi) sonuc tutar olabilir."""
     if any(not 1900 <= int(d) <= 2100 for d in _digits(said) if len(d) < 16):
@@ -87,7 +89,14 @@ def sourced(reply: str, known: str, said: str) -> str:
             continue
         out.append(s)
     text = "".join(out).strip()
-    return f"{text}\n\n{NO_PRICE}".strip() if dropped else reply
+    return f"{text}\n\n{note or NO_PRICE}".strip() if dropped else reply
+
+
+def lawful(reply: str, known: str) -> str:
+    """Okunmamis bir kanun maddesini ya da karari anan cumle gosterilmez."""
+    if not law.unread(reply, known):
+        return reply
+    return "".join(s for s in _SENTENCE.findall(reply) if not law.unread(s, known)).strip() or NO_LAW
 
 
 # ---------------------------------------------------------------------------
@@ -306,6 +315,26 @@ async def my_goods(ctx: ToolContext, a: GoodsIn) -> Read:
                  "kataloglar": await goods.held(ctx.conn, ctx.owner_id)}, say=said, blocks=blocks)
 
 
+class LawIn(_In):
+    ara: Annotated[str, Field(max_length=200)] | None = None
+    madde: Annotated[str, Field(max_length=200)] | None = None
+    emsal: Annotated[str, Field(max_length=120)] | None = None
+
+
+@register("law_lookup", Level.L0, LawIn, "kanun maddelerinin resmi metni ve konuya uyan Yargitay kararlari")
+async def law_lookup(ctx: ToolContext, a: LawIn) -> Read:
+    from app.law import cases
+
+    arts = law.find(a.ara or "", a.madde or "")
+    got = await cases.search(a.emsal) if a.emsal else []
+    data = {"maddeler": [x.data() for x in arts], "kararlar": got or []}
+    if a.emsal and got is None:
+        data["karar_notu"] = "karar aramasına şu an ulaşılamadı"
+    return Read(data, say="İlgili maddeler: " + ", ".join(x.ref + (f" ({x.title})" if x.title else "") for x in arts) + "." if arts else "",
+                blocks=[{"type": "links", "id": "law_refs", "title": "Dayandığı maddeler", "items": [
+                    {"href": x.path, "label": x.ref + (f" · {x.title}" if x.title else ""), "sub": x.name} for x in arts]}] if arts else [])
+
+
 # ---------------------------------------------------------------------------
 # Kaynaklar: modelin gordugu ad -> arac
 # ---------------------------------------------------------------------------
@@ -313,6 +342,10 @@ async def my_goods(ctx: ToolContext, a: GoodsIn) -> Read:
 class Source:
     tool: str
     about: Callable[[], str]
+
+
+def _law_list() -> str:
+    return ", ".join(law.laws())
 
 
 def _page_list() -> str:
@@ -330,6 +363,12 @@ SOURCES: dict[str, Source] = {
     "arama": Source("market_lookup", lambda: '{"kaynak": "arama", "ne": "<aranan sey ya da meslek>", "il": "<il | null>", "ilce": "<ilce | null>"}: '
                     "yayindaki ilanlar, isletme sayfalari ve rehberdeki isletmeler (\"... var mi\", \"kac tane ...\", \"... goster\", "
                     "bir seyin fiyati soruldugunda yayindaki gercek fiyatlar)"),
+    "kanun": Source("law_lookup", lambda: '{"kaynak": "kanun", "ara": "<konunun hukuk dilindeki sozcukleri, or. resmi belgede sahtecilik>", '
+                    '"madde": "<biliyorsan maddeler, or. TCK 204 | null>", "emsal": "<Yargitay kararlarinda gecen 2-4 sozcuk | null>"}: kanun '
+                    "maddelerinin resmi metni ve emsal kararlar. Hak, yukumluluk, ceza, sure, dava, iade hakki, kira, is, miras, dernek, "
+                    "komsuluk gibi hukuk sorularinda ve bir istegin kanuna aykiri olup olmadigi suphe uyandirdiginda oku; madde "
+                    "numarasini ve cezayi AKLINDAN YAZMA. Kisi mahkemelerin nasil karar verdigini ya da somut bir uyusmazligi soruyorsa emsal de dolar. Kanunlar: "
+                    + _law_list()),
     "satis": Source("shop_info", lambda: '{"kaynak": "satis", "goster": <true: neler satildigini soruyor; false: yalniz odeme, kargo ya da iade soruyor>}: burada satin alinabilen urunler: hangi turler, kim satiyor, nasil odenir, kargo '
                     "kac gunde, iade (\"ne satıyorsunuz\", \"ürünleriniz\", \"katalog\", \"sizden alabilir miyim\", \"nasıl öderim\", \"kapıda ödeme var mı\")"),
     "kayitlarim": Source("my_records", lambda: '{"kaynak": "kayitlarim"}: kullanicinin kendisi hakkinda bilinenler: rolleri, sayfalari, '
@@ -421,7 +460,18 @@ async def respond(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
             err = str(e.errors()[:3])[:600]
             continue
         said = " ".join([text, *(m["metin"] for m in prior or [] if m.get("kim") == "kullanici")])
-        return Answer(sourced(out.reply, known, said), out.suggestions, blocks)
+        if attempt == 0 and law.unread(out.reply, known + " " + said):
+            err = "okunan'da olmayan kanun maddesi ya da karar yazdin; yalniz okunan'daki maddeleri ve kararlari an"
+            continue
+        fines = NO_FINE if any(k == "kanun" for k, _ in got) else None      # maddedeki tutar yaziyla gecer, rakami uydurulmasin
+        if fines and attempt == 0 and sourced(out.reply, known, said) != out.reply:
+            err = "okunan'da gecmeyen bir tutar yazdin; para cezasini maddede yazdigi gibi, yaziyla yaz"
+            continue
+        reply = lawful(sourced(out.reply, known, said, fines), known + " " + said)
+        for b in blocks:       # yalniz cevabin dayandigi maddeler gosterilir
+            if b["id"] == "law_refs" and (used := [x for x in b["items"] if law.cited(x["label"].split(" · ")[0])[0] in law.cited(reply)]):
+                b["items"] = used
+        return Answer(reply, out.suggestions, blocks)
     log.warning("cevap yazilamadi, kaynak ozeti gosterildi: %s", err)
     return Answer(" ".join(r.say for _, r in got if r.say) or UNREAD, [], blocks)
 

@@ -1,0 +1,28 @@
+{
+  "_note": "Sistemin okudugu kanunlar (app/seeds/mevzuat.py metni mevzuat.gov.tr'den alir, app/law arar). Yeni kanun buraya bir satir eklenip betik yeniden calistirilarak gelir; kodda kanun adi yoktur. short: maddeyi anarken kullanilan ad ve kisaltmalar (ilki ekranda yazar).",
+  "url": "https://www.mevzuat.gov.tr/MevzuatMetin/1.{tertip}.{no}.pdf",
+  "page": "https://www.mevzuat.gov.tr/mevzuat?MevzuatNo={no}&MevzuatTur=1&MevzuatTertip={tertip}",
+  "laws": [
+    {"no": 2709, "name": "Türkiye Cumhuriyeti Anayasası", "short": ["Anayasa", "TC Anayasası", "T.C. Anayasası"]},
+    {"no": 5237, "name": "Türk Ceza Kanunu", "short": ["TCK"]},
+    {"no": 5326, "name": "Kabahatler Kanunu", "short": ["Kabahatler Kanunu"]},
+    {"no": 4721, "name": "Türk Medeni Kanunu", "short": ["TMK", "Medeni Kanun"]},
+    {"no": 6098, "name": "Türk Borçlar Kanunu", "short": ["TBK", "Borçlar Kanunu"]},
+    {"no": 4857, "name": "İş Kanunu", "short": ["İş Kanunu"]},
+    {"no": 634, "name": "Kat Mülkiyeti Kanunu", "short": ["Kat Mülkiyeti Kanunu", "KMK"]},
+    {"no": 6698, "name": "Kişisel Verilerin Korunması Kanunu", "short": ["KVKK"]},
+    {"no": 6502, "name": "Tüketicinin Korunması Hakkında Kanun", "short": ["Tüketici Kanunu", "TKHK"]},
+    {"no": 6563, "name": "Elektronik Ticaretin Düzenlenmesi Hakkında Kanun", "short": ["E-Ticaret Kanunu"]},
+    {"no": 6493, "name": "Ödeme ve Menkul Kıymet Mutabakat Sistemleri, Ödeme Hizmetleri ve Elektronik Para Kuruluşları Hakkında Kanun", "short": ["Ödeme Hizmetleri Kanunu"]},
+    {"no": 4904, "name": "Türkiye İş Kurumu ile İlgili Bazı Düzenlemeler Hakkında Kanun", "short": ["İŞKUR Kanunu"]},
+    {"no": 2860, "name": "Yardım Toplama Kanunu", "short": ["Yardım Toplama Kanunu"]},
+    {"no": 5253, "name": "Dernekler Kanunu", "short": ["Dernekler Kanunu"]},
+    {"no": 5651, "name": "İnternet Ortamında Yapılan Yayınların Düzenlenmesi ve Bu Yayınlar Yoluyla İşlenen Suçlarla Mücadele Edilmesi Hakkında Kanun", "short": ["İnternet Kanunu"]},
+    {"no": 5846, "name": "Fikir ve Sanat Eserleri Kanunu", "short": ["FSEK"], "tertip": 3},
+    {"no": 2918, "name": "Karayolları Trafik Kanunu", "short": ["Trafik Kanunu", "KTK"]},
+    {"no": 1136, "name": "Avukatlık Kanunu", "short": ["Avukatlık Kanunu"]},
+    {"no": 6136, "name": "Ateşli Silahlar ve Bıçaklar ile Diğer Aletler Hakkında Kanun", "short": ["Silah Kanunu"], "tertip": 3},
+    {"no": 5607, "name": "Kaçakçılıkla Mücadele Kanunu", "short": ["Kaçakçılık Kanunu"]},
+    {"no": 4733, "name": "Tütün, Tütün Mamulleri ve Alkol Piyasasının Düzenlenmesine Dair Kanun", "short": ["Tütün ve Alkol Kanunu"]}
+  ]
+}

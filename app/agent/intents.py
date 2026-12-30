@@ -18,7 +18,7 @@ from psycopg import AsyncConnection, errors
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
-from app import actions, gaps, modules, signals
+from app import actions, gaps, law, modules, signals
 from app.agent import answers, listing_card, options, prompts, replylearn, settle, stored, templates, wordlearn
 from app.agent import chitchat
 from app.agent import actionbuild
@@ -1163,6 +1163,12 @@ async def _shown(conn: AsyncConnection, owner_id: UUID, text: str, reply: str | 
     return ChatResult(intent_id=intent_id, card=None, reply=reply, screen=scr)
 
 
+def _read_law(turn: Turn) -> None:
+    """Model okumadan bir kanun maddesi andiysa (numara yanlis olabilir) madde okunur, cevap okunandan yazilir."""
+    if turn.out.kind in CHAT_ONLY and not turn.out.oku and (refs := law.cited(turn.out.reply)):
+        turn.out.oku = [{"kaynak": "kanun", "ara": turn.out.reply[:200], "madde": ", ".join(f"{a} {n}" for a, n in refs)[:200]}]
+
+
 def _own_words(turn: Turn, text: str, prior: list[dict]) -> answers.Answer:
     """Modelin kaynak istemeden verdigi cevap; kendi fiyat tahmini varsa o cumle duser."""
     said = " ".join([text, *(m["metin"] for m in prior if m["kim"] == "kullanici")])
@@ -1376,6 +1382,8 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
             from app.agent.jobs import job_title
             from app.screens.compose import chat_screen
 
+            if page is None:
+                _read_law(turn)
             wants = [{"kaynak": "sayfa", "sayfa": page}] if page is not None else turn.out.oku
             a = await answers.respond(conn, owner_id, intent.get("role_edge_id"), text, wants, prior=talked,
                                       remembered=ctx["hatirlananlar"], intent_id=intent["id"],
@@ -1580,6 +1588,8 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
         # verilmis bir yanit kullanilmaz, kisinin gecmisini bilmez (proje sahibi, 2026-12-28)
         return await _chitchat(conn, owner_id, text, None, None, talk=talk, at=at)
 
+    if turn is not None:
+        _read_law(turn)
     if turn is not None and turn.out.kind in CHAT_ONLY and turn.out.oku:
         # Soru: istenen kaynaklar okunur, cevap okunandan yazilir. Is acilmaz; cevap sonuctur (Sozlesmeler 1.11)
         dest = navigate.by_key(turn.out.git)

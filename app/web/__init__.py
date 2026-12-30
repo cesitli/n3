@@ -297,6 +297,21 @@ def _legal_route(slug: str):
     return handler
 
 
+@router.get("/kanun/{madde}", include_in_schema=False)
+async def law_article(madde: str) -> HTMLResponse:
+    """Cevabin dayandigi madde: resmi metin, okundugu gun ve asil kaynagi (app/law)."""
+    from app import law
+
+    a = law.by_path(f"/kanun/{madde}")
+    if a is None:
+        return not_found()
+    text = "".join(f"<p>{_e(x)}</p>" for x in a.text.split("\n") if x.strip())
+    day = ".".join(reversed(a.read.split("-")))
+    return page("legal.html", meta={"title": f"{a.ref} {a.title}".strip()}, body=(
+        f'<article id="legal" class="legal-doc"><h1>{_e(a.ref)}{" · " + _e(a.title) if a.title else ""}</h1><p class="muted">{_e(a.name)}</p>{text}'
+        f'<p class="legal-meta">Metin mevzuat.gov.tr adresinden {_e(day)} günü alındı. Güncel hali: <a href="{_e(a.url)}" rel="noopener" target="_blank">resmî kaynak</a></p></article>'))
+
+
 for _slug in legal.PAGES:
     router.add_api_route(f"/{_slug}", _legal_route(_slug), methods=["GET"], include_in_schema=False,
                          response_class=HTMLResponse)
