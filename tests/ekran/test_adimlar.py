@@ -54,3 +54,20 @@ async def test_usta_yalniz_bir_adimdir(sayfa):
     await expect(p.locator(".flow-box")).to_be_visible()                 # o adimin isi pencerede acilir, bu is durur
     p = await sayfa.open("/is/" + iid)
     await expect(p.locator(".stepc").get_by_role("button", name=re.compile("^İşi aç"))).to_be_visible()
+
+
+async def test_ana_ekranda_ihtiyac_cumleleri(sayfa):
+    """Ana ekran tur ve islemden once ihtiyaci sorar; cumle kutuya yazilir, kisi gonderince adimli is baslar."""
+    await sayfa.guest()
+    p = await sayfa.open("/")
+    kart = p.locator("#needs .need")
+    await expect(kart.first).to_be_visible()
+    once = await kart.all_inner_texts()
+    await _sigar(p)
+    await sayfa.shot("ihtiyac")
+    await p.get_by_role("button", name="Başka örnekler").click()
+    assert await kart.all_inner_texts() != once
+    soz = await kart.first.inner_text()
+    await kart.first.click()
+    await expect(p.locator("#ask-input")).to_have_value(soz)
+    await expect(p.locator("#eq")).to_be_visible()                       # denklem yerinde durur
