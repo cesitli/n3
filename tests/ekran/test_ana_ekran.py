@@ -429,7 +429,25 @@ async def test_isletmeden_urun_hizmet_ve_gun_istenir(sayfa):
     await expect(p.get_by_role("dialog", name=ad).locator(".gw-step")).to_be_visible()
 
 
-@onayli("isletme-kendi-listesi")
+@onayli("pencere-ayni-seyi-verenler")
+async def test_yandaki_rehber_isletmesi_genisler_ve_secilir(sayfa):
+    """Sayfasi olmayan isletme de sagda durur: fiyati yazilmamis diye gorunur, dokununca acilir, secince penceresi ona gecer."""
+    ilce = "Boyabat" if sayfa.size == "telefon" else "Dikmen"
+    _, ad, _, yol = _randevulu(ilce)
+    _, obur, _, _ = _randevulu(ilce)
+    p = await sayfa.open(yol)
+    w = await _pencere(p, ad)
+    satir = w.locator(".sp").get_by_role("button", name=re.compile(obur))
+    await expect(satir.get_by_text("Fiyatını yazmamış")).to_be_visible()
+    await satir.click()
+    await expect(w.locator(".sp").get_by_role("link", name="Ara")).to_be_visible()
+    await sayfa.shot("rehberden")
+    await w.locator(".sp").get_by_role("button", name="Bu işletmeyi seç").click()
+    await expect(p.get_by_role("dialog", name=obur).locator(".eq-go")).to_be_visible()
+    await expect(p.locator(".gw")).to_have_count(1)
+
+
+@onayli("isletme-kendi-listesi", "inceleme-sayfasi-sagda", "pencere-ayni-seyi-verenler")
 async def test_sayfasi_olan_isletmenin_kendi_listesi_ve_randevusu(sayfa):
     """Sahibi ustlenip sayfasini actiysa kendi urun, hizmet ve fiyatlari gorunur; randevu inceleme penceresinden istenir."""
     from tests.test_booking_db import SETUP
@@ -443,13 +461,37 @@ async def test_sayfasi_olan_isletmenin_kendi_listesi_ve_randevusu(sayfa):
     assert r.status_code == 200, r.text
     hizmet = SETUP["services"][0]["name"]
 
+    obur, ilce = f"Deneme Komşu {uuid4().hex[:6]}", "Durağan" if sayfa.size == "telefon" else "Saraydüzü"
+    isler.yayinda(obur, isler.randevulu_tur(), "Sinop", ilce, sunulan=[{"name": hizmet, "price_try": 350}])
+
     sayfa.api.cookies.clear()
     await sayfa.guest()                                                          # baska biri
     p = await sayfa.open(yol)
     w = await _pencere(p, ad)
     await expect(w.locator(".offerings").get_by_text(hizmet).first).to_be_visible()
     await expect(w.get_by_role("link", name="Randevu al")).to_be_visible()
+    # Sagda ayni hizmeti verenler ve fiyatlari; dokununca ve "Sayfasını aç" denince ayri pencere acilmaz, sag taraf genisler
+    yan = w.locator(".sp")
+    satir = yan.get_by_role("button", name=re.compile(obur))
+    await expect(satir.get_by_text("350 TL")).to_be_visible()
     await sayfa.shot("rehber")
+    if sayfa.size == "telefon":
+        kutu, ust, alt = [await x.bounding_box() for x in (w, w.locator(".gw-left"), yan)]
+        assert alt["y"] >= ust["y"] + ust["height"] - 1 and min(ust["width"], alt["width"]) > kutu["width"] * .9, (kutu, ust, alt)
+    await satir.click()
+    await expect(yan.locator("[data-block=header]").get_by_text(obur).first).to_be_visible()
+    await yan.get_by_role("button", name="‹ Geri").click()
+    await w.get_by_role("link", name="Sayfasını aç").click()
+    await expect(yan.locator("[data-block=header]").get_by_text(ad).first).to_be_visible()
+    await expect(p.locator(".flow-box")).to_have_count(0)
+    if sayfa.size != "telefon":
+        await expect(w.get_by_role("button", name="Müşterisiyim")).to_be_visible()
+    await p.wait_for_timeout(300)
+    await sayfa.shot("rehber-genis")
+    await yan.get_by_role("button", name="‹ Geri").click()
+    await expect(satir).to_be_visible()
+    await w.get_by_role("button", name="İşletme benim").click()      # sahibine baskalari gosterilmez
+    await expect(yan).to_be_hidden()
     cumle = next(x["text"] for x in directory.starts(isler.randevulu_tur(), "Sinop", None) if x["journey"] == "booking")
     x = (await sayfa.api.post("/v1/chat", json={"message": cumle})).json()
     iid = x["intent_id"]
@@ -472,6 +514,17 @@ async def test_sayfasi_olan_isletmenin_kendi_listesi_ve_randevusu(sayfa):
         await p.wait_for_timeout(700)
     await expect(form.locator(".slot").first).to_be_visible()
     await sayfa.shot("randevu")
+    # "Sayfasını aç": sayfanin butunu sagda acilir, liste solda durur; geri donunce secilenler yerindedir
+    sag = w.locator(".sp")
+    await w.locator(".rv-view").get_by_role("link", name="Sayfasını aç").click()
+    await expect(sag.locator("[data-block=header]").get_by_text(ad).first).to_be_visible()
+    await expect(p.locator(".flow-box")).to_have_count(0)
+    if sayfa.size != "telefon":
+        await expect(form.locator(".slot").first).to_be_visible()      # randevu solda durur
+    await p.wait_for_timeout(300)
+    await sayfa.shot("sayfa-sagda")
+    await sag.get_by_role("button", name="‹ Geri").click()
+    await expect(form.locator(".slot").first).to_be_visible()
 
 
 async def test_sol_taraf_arsivi_beklemez(sayfa):

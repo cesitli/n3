@@ -50,6 +50,8 @@ davranışı onaylayınca aynı PR'da buraya bir satır ve denemesi eklenir.
 
 - `teklif-usta`: Teklif istenen kişi hesap açmadan, bağlantısından teklif verir ve aynı yerde yazışır. (PR 2, 86)
 - `is-inceleme`: İş ekranında en çok 10 kayıt (en çok 3'ü sponsorlu) görünür; her biri açılan pencerede incelenir, oradan da teklif istenecekler seçilir. (PR 190)
+- `inceleme-sayfasi-sagda`: Penceredeki kaydın sayfası arkada ya da ayrı pencerede değil, aynı pencerenin sağ tarafında açılır; soldaki yerinde durur. Altında paylaşma, tam sayfa ve şikâyet vardır. (PR 257)
+- `pencere-ayni-seyi-verenler`: Kaydın ve işletmenin penceresinin sağında aynı ürün ya da hizmeti verenler kendi yazdıkları fiyatlarla durur; birine dokununca sağ taraf genişler ve o açılır, "Geri" listeye döner. (PR 257)
 - `teklif-secim`: Teklif gelince vekil gerekçesiyle tek öneri getirir; seçince iş iki tarafın onaylayacağı adımlarla sürer. (PR 78, 82)
 - `plan-oylama`: Plan bağlantısını alan kişi kayıt olmadan katılır ve seçenek oylar; sonucu sahibi kesinleştirir. (PR 71, 72)
 - `is-sonuclandi`: Kapanan iş sonucuyla salt okunur açılır, benzeri başlatılabilir. (PR 116)

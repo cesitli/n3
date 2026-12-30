@@ -90,6 +90,19 @@ async def yayinla(ekran, iid: str) -> str:
         return c.execute("SELECT constraints ->> 'listing_id' FROM core.intents WHERE id = %s", (iid,)).fetchone()[0]
 
 
+def yayinda(ad: str, tur, sehir: str, ilce: str, *, sunulan: list | None = None, tutar: str | None = None) -> str:
+    """Baska birinin aramaya acik kaydi: sunulan verilirse isletme sayfasi, yoksa ilan."""
+    from app.agent.booking import KIND
+
+    yer, a = {"city": sehir, "district": ilce}, {"side": "supply", "type": tur.key, "topic": ad.lower(), "expires_at": "2099-01-01T00:00:00Z"}
+    a |= {"kind": KIND, "search": True, "type_label": tur.label, "place": yer, "offerings": sunulan} if sunulan is not None else \
+        {"search_terms": "g4", "area": yer, "fields": [{"label": "Fiyat", "value": tutar}] if tutar else []}
+    with psycopg.connect(ADMIN, autocommit=True) as c:
+        return str(c.execute("""WITH o AS (INSERT INTO core.nodes (id, owner_id, kind, name) SELECT u, u, 'person', 'Usta' FROM (SELECT gen_random_uuid() AS u) x RETURNING id)
+            INSERT INTO core.nodes (owner_id, kind, name, status, visibility, city, district, attributes)
+            SELECT id, 'listing', %s, 'active', 'public', %s, %s, %s FROM o RETURNING id""", (ad, sehir, ilce, json.dumps(a))).fetchone()[0])
+
+
 def isletme_ekle(sehir: str, ilce: str, ad: str, telefon: str, adres: str, tur=None) -> str:
     """Rehbere (acik veri) bir isletme; tur, giris sayfasi olan ve rehber karsiligi bulunan ilk turdendir."""
     from uuid import uuid4

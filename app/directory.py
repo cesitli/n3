@@ -179,8 +179,13 @@ async def post_rows(conn: AsyncConnection, city: str, district: str | None, type
     return await _posts(conn, city, district, _under(type_key), MAX_ITEMS)
 
 
-async def _posts(conn: AsyncConnection, city: str, district: str | None, types: list[str], limit: int) -> list[dict]:
-    rows = await rows_by(
+async def post_nodes(conn: AsyncConnection, city: str, type_key: str) -> list[dict]:
+    """Ayni kayitlarin kendisi (id, name, attributes): fiyatini okuyan icin (agent/peers)."""
+    return [r for r in await _post_nodes(conn, city, None, _under(type_key), MAX_ITEMS) if seo.indexable(r["attributes"] or {})]
+
+
+async def _post_nodes(conn: AsyncConnection, city: str, district: str | None, types: list[str], limit: int) -> list[dict]:
+    return await rows_by(
         conn,
         """SELECT n.id, n.name, n.attributes FROM core.listing_posts(%(city)s, %(district)s, %(ts)s::text[], %(kind)s, %(n)s) WITH ORDINALITY AS f(id, nth)
              JOIN core.nodes n ON n.id = f.id ORDER BY f.nth""",
@@ -190,8 +195,11 @@ async def _posts(conn: AsyncConnection, city: str, district: str | None, types: 
                AND attributes ->> 'type' = ANY(%(ts)s)
              ORDER BY created_at DESC LIMIT %(n)s""",
         {"kind": seo.BUSINESS, "city": city, "district": district, "ts": types, "n": limit})
+
+
+async def _posts(conn: AsyncConnection, city: str, district: str | None, types: list[str], limit: int) -> list[dict]:
     out = []
-    for r in rows:
+    for r in await _post_nodes(conn, city, district, types, limit):
         a = r["attributes"] or {}
         if not seo.indexable(a):
             continue

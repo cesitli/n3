@@ -229,6 +229,59 @@ async def test_oneriler_pencerede_incelenir_ve_teklife_eklenir(sayfa):
     await expect(p.locator("#now .links a").first).to_be_in_viewport()
 
 
+@onayli("inceleme-sayfasi-sagda", "pencere-ayni-seyi-verenler")
+async def test_incelemede_kaydin_sayfasi_sagda(sayfa):
+    """Inceleme penceresinde kaydin sayfasi sagda butun olarak gorunur: paylasma, sikayet, tam sayfa. "Tam sayfa" denince
+    hicbir pencere sayfanin ustunde kalmaz; isin penceresindeyken de ayni."""
+    await sayfa.guest()
+    iid = (await sayfa.api.post("/v1/chat", json={"message": "Evimi boyatmak istiyorum"})).json()["intent_id"]
+    ad, benzer, tur = f"Pencere denemesi {uuid4().hex[:6]}", f"Pencere benzeri {uuid4().hex[:6]}", isler.rehber_turu()
+    lid = isler.yayinda(ad, tur, "Van", "Edremit")
+    isler.yayinda(benzer, tur, "Van", "Edremit", tutar="1.250 TL")
+    with psycopg.connect(isler.ADMIN, autocommit=True) as c:
+        ben = c.execute("SELECT owner_id FROM core.intents WHERE id = %s", (iid,)).fetchone()[0]
+        c.execute("INSERT INTO core.job_matches (intent_id, listing_id, owner_id, fits, text_hash) VALUES (%s, %s, %s, true, 'x')", (iid, lid, ben))
+        c.execute("INSERT INTO core.job_news (intent_id, listing_id, owner_id) VALUES (%s, %s, %s)", (iid, lid, ben))
+    p = await sayfa.open("/")
+    await p.locator(".hn").get_by_text(ad).click()
+    inceleme = p.locator(".rv-box")
+    sag = inceleme.locator(".rv-view")
+    await expect(sag.get_by_text(ad).first).to_be_visible()
+    await expect(sag.get_by_role("link", name=re.compile("WhatsApp"))).to_have_attribute("href", re.compile(r"^https://wa\.me/\?text="))
+    for d in ("Bağlantıyı kopyala", "Bu sayfayı şikayet et"):
+        await expect(sag.get_by_role("button", name=d)).to_be_visible()
+    if sayfa.size != "telefon":
+        await expect(inceleme.locator(".rv-list")).to_be_visible()
+    assert await sag.evaluate("(v) => v.scrollWidth <= v.clientWidth + 1"), "sag taraf yana tasiyor"
+    # Benzerleri ve fiyatlari en sagda; dokununca orasi genisler, soldaki kayit yerinde durur
+    en_sag = inceleme.locator(".sp")
+    satir = en_sag.get_by_role("button", name=re.compile(benzer))
+    await expect(satir.get_by_text("1.250 TL")).to_be_visible()
+    await sayfa.shot("sagda")
+    if sayfa.size == "telefon":      # yan yana sigmaz: benzerler kaydin altina iner, ikisi de tam genislikte
+        kutu, ust, alt = [await x.bounding_box() for x in (inceleme, sag, en_sag)]
+        assert alt["y"] >= ust["y"] + ust["height"] - 1 and min(ust["width"], alt["width"]) > kutu["width"] * .9, (kutu, ust, alt)
+    dar = (await en_sag.bounding_box())["width"]
+    await satir.click()
+    await expect(en_sag.locator("[data-block=header]").get_by_text(benzer).first).to_be_visible()
+    if sayfa.size != "telefon":
+        await expect(sag.get_by_text(ad).first).to_be_visible()
+        await p.wait_for_timeout(300)
+        assert (await en_sag.bounding_box())["width"] > dar * 1.3
+    await sayfa.shot("genis")
+    await en_sag.get_by_role("button", name="‹ Geri").click()
+    await expect(satir).to_be_visible()
+    await sag.get_by_role("link", name="Tam sayfa").click()
+    await expect(p.locator(".rv-box, .flow-box")).to_have_count(0)
+    await expect(p.locator("#job").get_by_text(ad).first).to_be_visible()
+    p = await sayfa.open(f"/?islem={iid}")
+    ic = p.frame_locator(".flow-box iframe:not([hidden])")
+    await ic.get_by_role("button", name=re.compile(f"^{ad}: incele")).first.click()
+    await ic.locator(".rv-view").get_by_role("link", name="Tam sayfa").click()
+    await expect(ic.locator("#job").get_by_text(ad).first).to_be_visible()
+    await expect(ic.locator(".rv-box")).to_have_count(0)
+
+
 @onayli("rol-degisince-orta")
 async def test_rol_degisince_ortadaki_kayit_da_degisir(sayfa):
     """Bir kayit acikken sol listeden baska rol secilir: ortada eski rolun kaydi kalmaz, o rolun ana ekrani acilir."""

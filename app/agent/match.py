@@ -398,8 +398,11 @@ _TOPIC_MIN = 0.5   # konu benzerligi esigi (pg_trgm word_similarity, iki yonun b
 
 async def alike(conn: AsyncConnection, r: dict, limit: int) -> list[dict]:
     """Yayindaki kayitlardan konusu harf harf benzeyenler (pg_trgm), once karsi taraf; bakanin kendi kayitlari girmez."""
-    q = _topic_of(r)
-    mine = job_side(r)
+    return await like(conn, _topic_of(r), job_side(r), limit)
+
+
+async def like(conn: AsyncConnection, q: str, mine: str, limit: int) -> list[dict]:
+    """mine: hangi tarafin karsisi once gelsin (supply | demand)."""
     # Aday satirlar trigram indeksinden gelir (054: nodes_listing_topic_trgm); eskiden her etkin kayit icin benzerlik
     # hesaplaniyordu (200 bin kayitta 2 sn). `konu %> terim` = word_similarity(terim, konu) >= esik: konunun icinde
     # aranan metne (ya da onun bir kelimesine) benzeyen bir parca var. Skor ve esik eskisiyle ayni.

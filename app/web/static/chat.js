@@ -1050,7 +1050,13 @@
   })();
 
   /* Adresler yol tabanlı: /is/<id> (iş veya yayındaki kayıt), /panelim, /. Eski #is-<id> adresleri çevrilir. */
+  /* Kayıt pencereleri (inceleme, işletme) başka sayfaya geçince ekranda kalmaz: kalırsa sayfa arkada açılmış olur */
+  function closeLooks() {
+    document.querySelectorAll(".rv-wrap").forEach((x) => x.remove());
+    document.querySelectorAll(".gw .gw-x").forEach((x) => x.click());
+  }
   function go(path) {
+    closeLooks();
     if (Flow.embed) {
       const m = /^\/is\/([0-9a-fA-F-]{36})(?:\?(.*))?$/.exec(path);
       if (m) { history.replaceState(null, "", `/is/${m[1]}?pencere=1${m[2] ? "&" + m[2] : ""}`); route(); }
@@ -2321,10 +2327,13 @@
     const d = dialog("İşletme", null, "Kapat");
     const box = d.body.parentElement, wrap = box.parentElement, title = box.querySelector("h3");
     wrap.classList.add("gw");
+    const main = el("div", { class: "gw-main" }), left = el("div", { class: "gw-left" }, [...box.childNodes]), side = sidePane(box, main, openPage);
+    main.prepend(left);
+    box.append(main);
     box.append(el("button", { type: "button", class: "icon-btn gw-x", "aria-label": "İşletme penceresini kapat", text: "×", onclick: () => d.close(false) }));
     const keys = (e) => {
       const all = document.querySelectorAll(".pv-wrap");
-      if (all[all.length - 1] !== wrap) return;      // üstte başka pencere (aydınlatma metni, giriş) açık
+      if (all[all.length - 1] !== wrap || Flow.isOpen()) return;      // üstte başka pencere (aydınlatma metni, giriş) açık
       if (e.key === "Escape") return d.close(false);
       if (e.key !== "Tab") return;
       const f = [...box.querySelectorAll("a[href], button, input")].filter((x) => !x.disabled && x.offsetParent);
@@ -2342,6 +2351,7 @@
     const p = v.place, where = [p.district, p.city].filter(Boolean).join(" / ");
     title.textContent = p.name;
     box.setAttribute("aria-label", p.name);
+    if (p.claim !== "mine") side.load(p.id, p.type);
     const row = (k, ...kids) => el("div", { class: "eq-row" }, [el("span", { class: "eq-k", text: k }), el("div", { class: "eq-v" }, kids)]);
     const pane = el("div", { class: "gw-pane" });
     const roles = [["customer", "Müşterisiyim"], ["owner", "İşletme benim"]].filter(([k]) => k === "customer" || p.claimable)
@@ -2355,6 +2365,7 @@
     function setRole(k) {
       for (const b of roles) { const on = b.dataset.rol === k; b.classList.toggle("on", on); b.setAttribute("aria-pressed", String(on)); }
       d.clear();
+      side.hide(k === "owner");      // sahibine başkaları gösterilmez
       (k === "owner" ? ownerPane : customerPane)();
     }
 
@@ -2398,7 +2409,7 @@
         el("div", { class: "actions" }, [link(tel, "Ara"), link(p.map, "Yol tarifi", true), link(web, "Web sitesi", true),
           p.page ? link("/is/" + encodeURIComponent(p.page), "Sayfasını aç") : null].filter(Boolean)),
         p.address ? el("p", { class: "small", text: p.address }) : null,
-        p.claimable && p.claim === "none" ? ownerCall((p.when || (p.starts.find((s) => s.when) || {}).when || {}).hold, () => { setRole("owner"); box.scrollTop = 0; }) : null,
+        p.claimable && p.claim === "none" ? ownerCall((p.when || (p.starts.find((s) => s.when) || {}).when || {}).hold, () => { setRole("owner"); left.scrollTop = main.scrollTop = 0; }) : null,
         reviewsBox(rv) || (p.closed || []).includes("review") ? reviewsBox(rv) : el("p", { class: "muted small gw-norate", text: "Henüz puanı yok. Puanı ve yorumu yalnız bu işletmeyle burada iş tamamlayan bırakır." }),
         el("p", { class: "muted small", text: `${p.claim === "none" || p.claim === "asked" ? "Platform üyesi değil; bilgiler" : "İletişim bilgileri"} açık veriden (${p.source.replace(/^Kaynak: | \(açık veri\)$/g, "")}).` }),
       ].filter(Boolean));
@@ -5251,7 +5262,7 @@
     document.querySelectorAll(".rv-wrap").forEach((x) => x.remove());
     const back = document.activeElement;
     const list = el("div", { class: "rv-list", role: "listbox", "aria-label": "Kayıtlar" });
-    const view = el("div", { class: "rv-view" }, [working("Kayıtlara bakıyorum…")]);
+    const view = el("div", { class: "rv-view" }, [working("Kayıtlara bakıyorum…")]), main = el("div", { class: "rv-main" }, [view]);
     const count = el("span", { class: "muted small", "aria-live": "polite" });
     const nav = (d, label, text) => el("button", { type: "button", class: "icon-btn", "aria-label": label, title: label, text, onclick: () => pick((at0 + d + recs.length) % recs.length, true) });
     const foot = el("div", { class: "rv-foot" });
@@ -5261,10 +5272,12 @@
     const box = el("section", { class: "rv-box", role: "dialog", "aria-modal": "true", "aria-label": "Önerileri incele", tabindex: "-1" }, [
       el("header", { class: "rv-head" }, [toList, title, count, nav(-1, "Önceki kayıt", "‹"), nav(1, "Sonraki kayıt", "›"),
         el("button", { type: "button", class: "icon-btn", "aria-label": "İnceleme penceresini kapat", title: "Kapat", text: "×", onclick: close })]),
-      el("div", { class: "rv-body" }, [list, view]), foot]);
+      el("div", { class: "rv-body" }, [list, main]), foot]);
     const wrap = el("div", { class: "rv-wrap", onclick: (e) => { if (e.target === wrap) close(); } }, [box]);
+    const side = sidePane(box, main, (id, tid) => openPage(id, tid || jobId));
     const keys = (e) => {
       if (!wrap.isConnected) return document.removeEventListener("keydown", keys);
+      if (Flow.isOpen()) return;                           // kaydın sayfası üstte açık
       if (document.querySelector(".pv-wrap")) return;      // üstünde geri bildirim penceresi açık
       if (e.key === "Escape") { e.stopPropagation(); return close(); }
       if (e.key === "Tab") {        // odak pencerede kalır
@@ -5295,8 +5308,9 @@
       [...list.children].forEach((x, k) => { const on = k === i; x.classList.toggle("on", on); x.setAttribute("aria-selected", String(on)); x.tabIndex = on ? 0 : -1; if (on) x.scrollIntoView({ block: "nearest" }); });
       count.textContent = `${i + 1} / ${recs.length}`;
       if (show) box.classList.add("one");
-      view.scrollTop = 0;
+      view.scrollTop = main.scrollTop = 0;
       view.replaceChildren(working("Bilgileri getiriyorum…"));
+      side.load(r.id);
       if (r.ad && show && !r.hit) { r.hit = true; adClick(r.ad); }
       let nodes;
       try { nodes = r.listing ? await listingView(r, jobId) : await placeView(r, jobId, here, paintFoot); }
@@ -5323,11 +5337,98 @@
     const at1 = recs.findIndex((r) => r.id === startId);
     pick(Math.max(0, at1), at1 >= 0);
   }
+  /* Pencerenin sağ tarafı: açık kaydın ürün ya da hizmetini verenler ve kendi yazdıkları fiyatlar. Birine dokununca ya da
+     soldaki "Sayfasını aç" denince bu taraf genişler, kayıt burada açılır; soldaki yerinde durur, ikisi yan yana görünür.
+     Her açılan öncekinin üstüne gelir, "Geri" bir öncekine döner. Dar ekranda liste kaydın altına iner, açılan tek başına görünür. */
+  const PEERS = { business: "Aynı ürün ve hizmeti verenler", supply: "Benzer ilanlar", demand: "Benzer talepler" };
+  function sidePane(box, main, page) {      // main: kaydırılan alan (içinde soldaki kayıt), page(id, talep): kaydın sayfası
+    const base = el("div", { class: "sp-in" }), pane = el("aside", { class: "sp", "aria-label": "Aynısını verenler", hidden: true }, [base]);
+    const levels = [];      // { node, tops, focus }
+    let seq = 0, off = false;
+    main.append(pane);
+    const paint = () => {
+      const top = levels.length ? levels[levels.length - 1].node : base;
+      for (const x of pane.children) x.hidden = x !== top;
+      pane.hidden = off || (!levels.length && !base.childNodes.length);
+      box.classList.toggle("has-side", !pane.hidden);
+      box.classList.toggle("side-wide", !off && levels.length > 0);
+    };
+    function back() {
+      const x = levels.pop();
+      x.node.remove();
+      paint();
+      [main.scrollTop, pane.scrollTop] = x.tops;
+      if (x.focus && x.focus.isConnected) x.focus.focus({ preventScroll: true });
+    }
+    async function open(load) {
+      const up = el("button", { type: "button", class: "link-btn small rv-up", text: "‹ Geri", onclick: back });
+      const node = el("div", { class: "sp-in" }, [up, working("Sayfayı getiriyorum…")]);
+      levels.push({ node, tops: [main.scrollTop, pane.scrollTop], focus: document.activeElement });
+      pane.append(node);
+      paint();
+      main.scrollTop = pane.scrollTop = 0;
+      up.focus({ preventScroll: true });
+      let kids;
+      try { kids = await load(); } catch (e) { kids = [say(e.message || "Bu kayıt şu an getirilemedi.", "err")]; }
+      node.replaceChildren(up, ...kids.filter(Boolean));
+    }
+    const line = (x, tur) => {
+      const where = [x.label, x.district || x.city].filter(Boolean).join(" · "), star = x.rating ? `★ ${String(x.rating.avg).replace(".", ",")} (${x.rating.count})` : "";
+      return el("button", { type: "button", class: "sp-item", onclick: () => open(() => (x.place ? guideView(x.place, tur) : page(x.listing_id))) }, [
+        el("b", { text: x.name }), el("span", { class: "muted small", text: [where, star].filter(Boolean).join(" · ") }),
+        ...(x.lines.length ? x.lines.map((l) => el("span", { class: "sp-line" }, [l.name ? el("span", { text: l.name }) : null, el("b", { text: l.price })].filter(Boolean)))
+          : [el("span", { class: "muted small", text: "Fiyatını yazmamış" })])]);
+    };
+    async function load(id, tur) {
+      const my = ++seq;
+      while (levels.length) levels.pop().node.remove();
+      paint();
+      let r = null;
+      try { r = await api("GET", "/v1/peers/" + encodeURIComponent(id) + (tur ? "?tur=" + encodeURIComponent(tur) : "")); } catch (_) { /* sağ taraf boş kalır */ }
+      if (my !== seq) return;
+      const items = (r && r.items) || [];
+      base.replaceChildren(...(items.length ? [el("h4", { text: PEERS[r.kind] || PEERS.supply }), ...items.map((x) => line(x, r.type)),
+        el("p", { class: "muted small", text: "Fiyatını yazanlar önce, sonra yakın olanlar. Fiyatları kendileri yazdı; ödeme sırayı değiştirmez." })] : []));
+      paint();
+    }
+    // Penceredeki kayıt bağlantısı ("Sayfasını aç", işletmenin öteki ilanları) da burada açılır
+    main.addEventListener("click", (e) => {
+      const a = e.target.closest("a[href]"), m = a && !a.target && LISTING_HREF.exec(a.getAttribute("href"));
+      if (!m || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey) return;
+      e.preventDefault();
+      open(() => page(m[1], m[2]));
+    });
+    return { load, hide: (v) => { off = v; paint(); } };
+  }
+  async function openPage(id, tid) {
+    return pageView((await api("GET", "/v1/listings/" + encodeURIComponent(id))).listing, tid);
+  }
+  /* Rehberdeki işletme sağ tarafta: kendi yayımladıkları, varsa listesi; iş onunla başlatılmak istenirse kendi penceresi açılır */
+  async function guideView(id, tur) {
+    const p = (await api("GET", "/v1/guide/" + encodeURIComponent(id) + (tur ? "?tur=" + encodeURIComponent(tur) : ""))).place;
+    const link = (href, text, out) => (href ? el("a", { class: "btn", href, text, ...(out ? { target: "_blank", rel: "noopener noreferrer nofollow" } : {}) }) : null);
+    return [el("h3", { text: p.name }), el("p", { class: "muted small", text: [p.label, [p.district, p.city].filter(Boolean).join(" / ")].filter(Boolean).join(" · ") }),
+      el("div", { class: "actions" }, [
+        el("button", { type: "button", class: "btn primary", text: "Bu işletmeyi seç", onclick: () => { document.querySelectorAll(".rv-wrap").forEach((x) => x.remove()); document.querySelectorAll(".gw-x").forEach((x) => x.click()); openPlace(p.id, "customer", null, tur || p.type); } }),
+        link(/^tel:\+90\d{7,10}$/.test(p.tel || "") ? p.tel : null, "Ara"), link(p.map, "Yol tarifi", true), link(/^https?:\/\//.test(p.website || "") ? p.website : null, "Web sitesi", true),
+        p.page ? link("/is/" + encodeURIComponent(p.page), "Sayfasını aç") : null].filter(Boolean)),
+      p.address ? el("p", { class: "small", text: p.address }) : null,
+      p.own && p.own.items.length ? el("section", { class: "pa-sec" }, [el("h4", { text: "Ürün ve hizmetler" }), offeringList(p.own.items)]) : null,
+      reviewsBox(p.reviews),
+      el("p", { class: "muted small", text: `${p.claim === "none" || p.claim === "asked" ? "Platform üyesi değil; bilgiler" : "İletişim bilgileri"} açık veriden (${p.source.replace(/^Kaynak: | \(açık veri\)$/g, "")}).` })];
+  }
   async function listingView(r, jobId) {
     const x = (await api("GET", "/v1/listings/" + encodeURIComponent(r.id))).listing;
+    return [...(r.ad ? adRow(r.ad) : []), ...pageView(x, jobId)];
+  }
+  const LISTING_HREF = /^\/is\/([0-9a-fA-F-]{36})(?:\?talep=([0-9a-fA-F-]{36}))?$/;
+  /* Kaydın sayfası pencerenin içinde: sayfadaki bütün bloklar, altında paylaşma, tam sayfa ve şikâyet */
+  function pageView(x, jobId) {
     const scr = x.screen || { head: [], blocks: [] }, ctx = { x, tid: jobId };
-    return [...(r.ad ? adRow(r.ad) : []), el("div", { class: "pvw-page live" }, [...renderBlocks(scr.head, ctx), ...renderBlocks(scr.blocks.filter((b) => b.type !== "action" || b.href !== "/"), ctx)]),
-      el("div", { class: "actions" }, [el("a", { class: "btn", href: `/is/${encodeURIComponent(r.id)}${jobId ? "?talep=" + encodeURIComponent(jobId) : ""}`, text: "Sayfasını aç" })])];
+    const href = `/is/${encodeURIComponent(x.listing_id)}${jobId ? "?talep=" + encodeURIComponent(jobId) : ""}`;
+    const full = el("a", { class: "btn", href, text: "Tam sayfa", onclick: (e) => { if (e.button || e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); go(href); } });
+    return [el("div", { class: "pvw-page live" }, [...renderBlocks(scr.head, ctx), ...renderBlocks(scr.blocks.filter((b) => b.type !== "action" || b.href !== "/"), ctx)]),
+      el("div", { class: "actions rv-share" }, [...docShare({ share_text: x.title }, x.url), full]), x.own_intent_id ? null : reportBox("listing", x.listing_id)].filter(Boolean);
   }
   /* Üstlenilmiş işletmenin sayfasından yalnız ürün, hizmet ve yapılabilenler (randevu, kiralama, sipariş, mesaj) */
   function pageParts(x, jobId) {
@@ -11326,7 +11427,7 @@
   voice($("ask-mic"), $("ask-input"), ask);
   voice($("add-mic"), $("add-input"), addInfo);
   window.addEventListener("hashchange", route); // eski #is-... bağlantıları
-  window.addEventListener("popstate", () => { if (!Flow.popped()) route(); });
+  window.addEventListener("popstate", () => { if (!Flow.popped()) { closeLooks(); route(); } });
   // Uygulama içi bağlantılar sayfayı yeniden yüklemeden açılır (/is/<id>, /panelim, /)
   document.addEventListener("click", (ev) => {
     const a = ev.target.closest && ev.target.closest("a[href]");

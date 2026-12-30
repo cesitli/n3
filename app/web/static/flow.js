@@ -47,7 +47,7 @@
       title: el("b", { class: "flow-t" }),
       pill: el("span", { class: "flow-pill" }),
       info: el("button", { type: "button", class: "link-btn", text: "Ayrıntılar", onclick: () => send(top().frame.contentWindow, { type: "info" }) }),
-      full: el("button", { type: "button", class: "link-btn", text: "Tam sayfa", onclick: () => { const id = top().id; drop(); opt.go("/is/" + id); } }),
+      full: el("button", { type: "button", class: "link-btn", text: "Tam sayfa", onclick: () => { const { id, talep } = top(); drop(); opt.go("/is/" + id + (talep ? "?talep=" + talep : "")); } }),
       steps: el("div", { class: "flow-steps" }),
       body: el("div", { class: "flow-body" }),
     };
@@ -97,11 +97,12 @@
     return box;
   }
 
-  /* id: süren iş; null: yeni işlem (parent: onu başlatan iş). Her işlem kendi çerçevesinde açılır, böylece
+  /* id: süren iş ya da yayındaki kayıt (talep: kayda hangi iş için bakılıyor); null: yeni işlem (parent: onu başlatan iş). Her işlem kendi çerçevesinde açılır, böylece
      tarayıcı geçmişine çerçeve adımı eklenmez ve öncekine dönünce kaldığı yerde durur. */
   function open(id, o = {}) {
-    if (embed) return tell("open", { id, parent: o.parent || null });
+    if (embed) return tell("open", { id, parent: o.parent || null, talep: o.talep || null });
     if (id && !UUID.test(id)) return;
+    const talep = id && UUID.test(o.talep || "") ? o.talep : null;
     const seen = id ? stack.findIndex((x) => x.id === id) : -1;
     if (!wrap) {
       opener = document.activeElement;
@@ -113,10 +114,10 @@
       for (const x of stack.splice(seen + 1)) x.frame.remove();
       send(top().frame.contentWindow, { type: "kids" });
     } else {
-      const q = new URLSearchParams({ pencere: "1", ...(!id && o.parent ? { ust: o.parent } : {}) });
+      const q = new URLSearchParams({ pencere: "1", ...(!id && o.parent ? { ust: o.parent } : {}), ...(talep ? { talep } : {}) });
       const frame = el("iframe", { class: "flow-frame", title: "İşlem", src: (id ? "/is/" + id : "/") + "?" + q });
       ui.body.append(frame);
-      stack.push({ frame, id, info: null });
+      stack.push({ frame, id, talep, info: null });
       frame.addEventListener("load", () => { if (top() && top().frame === frame) frame.focus(); });
     }
     paint();
@@ -164,12 +165,12 @@
         return paint();
       }
       if (x !== top()) return;
-      if (m.type === "open") open(m.id || null, { parent: m.parent });
+      if (m.type === "open") open(m.id || null, { parent: m.parent, talep: m.talep });
       else if (m.type === "close") { if (stack.length > 1) back(); else close(typeof m.say === "string" ? m.say : ""); }
       else if (m.type === "go" && typeof m.href === "string" && /^(\/(?!\/)|https:\/\/wa\.me\/)/.test(m.href)) { drop(); location.href = m.href; }
       else if (m.type === "reload") location.reload();   // adresteki ?islem ile pencere yeniden açılır
     });
-    document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && wrap && !document.querySelector(".pv-wrap")) close(); });
+    document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && wrap && !document.querySelector(".pv-wrap:not(.gw)")) close(); });
   }
 
   window.N3Flow = {
