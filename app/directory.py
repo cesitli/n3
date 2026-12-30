@@ -496,8 +496,11 @@ async def sitemap_paths(conn: AsyncConnection) -> list[str]:
             continue
         for k in {a.get("type"), *(a.get("type_path") or [])} & types:
             seen.add(path(r["city"], r["district"], k))
-    cur = await conn.execute(f"SELECT attributes FROM core.nodes WHERE {_POSTS} AND attributes #>> '{{area,district}}' IS NOT NULL",
-                             {"kind": seo.BUSINESS})
+    # Ayni yer ve turdeki binlerce katalog urunu tek satir doner
+    cur = await conn.execute(f"""SELECT DISTINCT jsonb_strip_nulls(jsonb_build_object('type', attributes -> 'type', 'search', attributes -> 'search',
+                                        'search_terms', attributes -> 'search_terms', 'area', jsonb_build_object(
+                                            'city', attributes #> '{{area,city}}', 'district', attributes #> '{{area,district}}'))) AS attributes
+                                   FROM core.nodes WHERE {_POSTS} AND attributes #>> '{{area,district}}' IS NOT NULL""", {"kind": seo.BUSINESS})
     for r in await cur.fetchall():
         a = r["attributes"] or {}
         if seo.indexable(a):
