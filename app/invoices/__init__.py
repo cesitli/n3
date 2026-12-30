@@ -1,4 +1,4 @@
-"""Fatura entegratoru adaptorleri (Anayasa 7; 059). Ilk entegrator: BirFatura (e-Arsiv / e-Fatura).
+"""Fatura entegratoru adaptorleri (059). Ilk entegrator: BirFatura (e-Arsiv / e-Fatura).
 
 Kredi yuklemesi on odemedir: fatura yuklemede kesilir (KDV o anda dogar). Her basarili odeme icin 055 bir
 invoice_issue isi acar; odeme iscisi (app.credit.worker) bu isi entegratore gonderir.

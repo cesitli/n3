@@ -1,4 +1,4 @@
-"""Tedarikci katalogu (Anayasa 13.19; db/migrations/116_supply_catalog.sql).
+"""Tedarikci katalogu (db/migrations/116_supply_catalog.sql).
 
 Satici bayisi oldugu tedarikcinin urun baglantisini yapistirir; kategori, fiyat kurali ve teslimi secer, ornek fiyatlari
 gorup bir kez onaylar. Katalog tek istir. Her urun sitedeki obur urun ilanlariyla ayni kayittir: ayni sayfa, ayni satin

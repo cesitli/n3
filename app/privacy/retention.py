@@ -1,4 +1,4 @@
-"""Saklama suresi dolan sohbetleri temizleyen gece gorevi (Anayasa 8.6; 034).
+"""Saklama suresi dolan sohbetleri temizleyen gece gorevi (KVKK; 034).
 
   python -m app.privacy.retention          # gunde bir kez (systemd timer / cron)
 

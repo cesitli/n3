@@ -1,4 +1,4 @@
-"""Arama motorlari (Anayasa 13.13): okunur adres, dizine acilma karari, baslik/aciklama, yapilandirilmis veri.
+"""Arama motorlari: okunur adres, dizine acilma karari, baslik/aciklama, yapilandirilmis veri.
 
 Isletme/rol sayfasi sahibinin "aramada gorunsun" onayiyla dizine acilir. Ilan ve 14 gunluk talepler (v1.25)
 gorunurluk sartlarinda arama motorlari maddesi varken (match.TERMS_VERSION g3 ve sonrasi) yayinlandiysa tek tek

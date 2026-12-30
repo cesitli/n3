@@ -1,4 +1,4 @@
-"""Tedarikci katalogu uctan uca (Anayasa 13.19; 116): baglanti gizli kalir, urunler onaydan sonra ilan olur, stok ve fiyat
+"""Tedarikci katalogu uctan uca (116): baglanti gizli kalir, urunler onaydan sonra ilan olur, stok ve fiyat
 dosyayi izler, supheli degisiklik saticiyi bekler, siparis tedarikciye iletilir, is kapaninca her sey yayindan kalkar."""
 import asyncio
 import json

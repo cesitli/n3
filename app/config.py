@@ -27,7 +27,7 @@ class Settings(BaseSettings):
     cookie_secure: bool = True
     session_cookie: str = "n3_oturum"
 
-    # Kimlik / sureler (Anayasa 15.1, 14.3)
+    # Kimlik / sureler
     guest_ttl_days: int = 30
     intent_ttl_days: int = 14
     magic_link_ttl_hours: int = 72
@@ -36,7 +36,7 @@ class Settings(BaseSettings):
     draft_ttl_hours: int = 48
     # Hic ilerletilmemis (tek cevabi bile olmayan) taslak bu kadar dakika sonra ana listeden Arsiv'e duser.
     empty_draft_minutes: int = 60
-    # Saklama sureleri (Anayasa 8.6; 034, gece gorevi: python -m app.privacy.retention).
+    # Saklama sureleri (KVKK; 034, gece gorevi: python -m app.privacy.retention).
     # Sure dolunca kisisel kayit silinir. Ogrenme bunu beklemez: ornek ayni gece alinir (126).
     loose_chat_retention_days: int = 30      # ise baglanmamis sohbet
     closed_job_retention_days: int = 1095    # kapanmis isin sohbeti (is kaydi kalir, 089)
@@ -45,7 +45,7 @@ class Settings(BaseSettings):
     learn_now: bool = True                   # biten is ve sohbetler kisisel bilgilerinden arindirilip ayni gece ogrenmeye girer (126)
     learning_batch_min: int = 20             # veri setine en az bu kadar ornek birlikte, karisik sirayla gecer
 
-    # LLM (Anayasa 16.7: saglayici degisimi yapilandirmadir)
+    # LLM (saglayici degisimi yapilandirmadir)
     llm_provider: str = "fake"  # fake | deepseek
     llm_timeout_s: float = 30.0
     # Isci basina saglayiciya en cok kac eszamanli baglanti (httpx varsayilani 100)
@@ -57,11 +57,11 @@ class Settings(BaseSettings):
     deepseek_max_tokens: int = 8000
     deepseek_price_in_per_m: float = 0.0
     deepseek_price_out_per_m: float = 0.0
-    # Ozel nitelikli veri icin yurt disi aktarim dayanagi (Anayasa 8.2, KVKK md.9):
+    # Ozel nitelikli veri icin yurt disi aktarim dayanagi (KVKK md.6 ve 9):
     # none | standard_contract | adequacy | domestic. Dayanak yoksa rizali hassas isler yerel kartla ilerler.
     llm_transfer_basis: str = "none"
 
-    # Butce (Anayasa 9, 15.1): kullanici basina son 24 saatteki model cagrisi siniri.
+    # Butce: kullanici basina son 24 saatteki model cagrisi siniri.
     # Bir sohbet turu 1 cagri (gecersiz cikti olursa 2). Deneme yaparken .env'de artirin.
     # Ekran kurma, SEO metni gibi arka plan cagrilari bu sinira sayilmaz (app/llm/client.py BACKGROUND_PURPOSES).
     guest_daily_llm_calls: int = 60
@@ -100,7 +100,7 @@ class Settings(BaseSettings):
 
     dev_allow_unverified_l2: bool = False
 
-    # Telefon dogrulamasi (SMS OTP, Anayasa 15.3-15.6). Saglayici: none | console (gelistirme) | netgsm | twilio | twilio_verify
+    # Telefon dogrulamasi (SMS OTP). Saglayici: none | console (gelistirme) | netgsm | twilio | twilio_verify
     sms_provider: str = "none"
     sms_brand: str = "cesitliilanlar.com"     # SMS metninin basi ve tarayici otomatik doldurma alani
     otp_ttl_s: int = 300                      # kod 5 dakika gecerli
@@ -124,7 +124,7 @@ class Settings(BaseSettings):
     twilio_verify_service_sid: str = ""       # VA... (twilio_verify: kodu Twilio uretir ve dogrular)
     twilio_from: str = ""                     # kayitli alfanumerik baslik (Turkiye'de numara desteklenmez)
 
-    # Hizmet kredisi ve odeme kurulusu (Anayasa 7; 055). Yeni odemelerin kurulusu: off | paytr | iyzico | fake (yalniz gelistirme)
+    # Hizmet kredisi ve odeme kurulusu (055). Yeni odemelerin kurulusu: off | paytr | iyzico | fake (yalniz gelistirme)
     # Kart bilgisi platforma hic ulasmaz: odeme kurulusunun kendi sayfasi kullanilir.
     psp: str = "off"
     # Odeme bildirimi baglantisi (n3_payments rolu: yalniz odeme sonucu, iade sonucu, fatura durumu).

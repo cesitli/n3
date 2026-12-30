@@ -1,4 +1,4 @@
-"""Arama motorlari (Anayasa 13.13): adres, dizine acilma karari, JSON-LD, duz HTML (veritabani gerekmez)."""
+"""Arama motorlari: adres, dizine acilma karari, JSON-LD, duz HTML (veritabani gerekmez)."""
 import json
 import re
 from uuid import UUID

@@ -3,7 +3,7 @@
 Meslek kollari (027, esnaf_meslek) ve urun siniflari (049, TUIK CPA) sistemde duruyordu ama is turu degildi; kullanici
 bu islerin cogunu baslatamiyordu. Kural: katalogda karsiligi olmayan her kayit bir tur olur. Karsilik, kaydin ana
 sozcugunun katalogdaki bir turun kokune ya da adina esit olmasidir ("Marangozluk" -> marangoz turu zaten var); o kayit
-atlanir ve dosyada "covered" altinda hangi ture dustugu yazar. Ozel nitelikli alan (saglik vb., Anayasa 8.2) ve
+atlanir ve dosyada "covered" altinda hangi ture dustugu yazar. Ozel nitelikli alan (saglik vb., KVKK md.6 ve 9) ve
 ayarlardaki "skip" kodlari tur olmaz.
 
 Yeni turler (attributes.pages = "content"): giris sayfasi acilir, ama Google'a ve site haritasina yalniz o turden

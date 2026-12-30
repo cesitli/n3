@@ -1,4 +1,4 @@
-"""IndexNow (Anayasa 13.13): aramaya acik sayfa yayinlaninca, degisince ya da kalkinca Bing ve Yandex'e bildirilir.
+"""IndexNow: aramaya acik sayfa yayinlaninca, degisince ya da kalkinca Bing ve Yandex'e bildirilir.
 
 Google IndexNow kullanmaz; onun icin site haritasi ve site ici baglantilar yeterlidir. Bildirim yalniz adres tasir
 (kimlik, metin ya da kisisel veri yok); anahtar kapaliysa ya da adres yerel gelistirme adresiyse hicbir sey gonderilmez.

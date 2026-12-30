@@ -1,4 +1,4 @@
-"""Islemin icinden yazisma (Anayasa 13.14 i; 115): siparisin ve randevunun iki tarafi ayni konusmayi acar; baskasi goremez,
+"""Islemin icinden yazisma (115): siparisin ve randevunun iki tarafi ayni konusmayi acar; baskasi goremez,
 odenmemis siparisin konusmasi yoktur, sikayet yalniz konusmayi kapatir, sure dolunca konusma silinir kayit kalir."""
 import pytest
 

@@ -2,7 +2,7 @@
 
 "Kuafor salonum icin randevu verecegim" bir TALEP degildir: kullanici isletme sahibidir ve musterilerinin
 kendisine ulasmasini ister. Bu yuzden boyle bir cumle rakip isletmelere teklif istegine donmez; cekirdek onu
-"Isletme sayfasi" isine cevirir (model onerse de, onermese de; Anayasa 1.1). (Ic ad: offer_booking.)
+"Isletme sayfasi" isine cevirir (model onerse de, onermese de). (Ic ad: offer_booking.)
 
 Akis:
   1. Kurulum: isletme adi ve turu (katalogdan; yoksa model kurar), sunulanlar (hizmet ya da urun: birim,
@@ -12,10 +12,10 @@ Akis:
   3. Musteri: randevu aciksa hizmet(ler)i ve uygun saati secip istek birakir (create_hold, L2); teklif aciksa
      numarasini ve kisa notunu birakir (core.express_interest).
   4. Isletme onaylar (confirm_booking, L3) veya reddeder; teklif isteklerine kendisi doner. Kendiliginden onay yalniz
-     isletme randevu ayarindan actiysa olur (auto, kapali gelir; Anayasa 3).
+     isletme randevu ayarindan actiysa olur (auto, kapali gelir).
 
 Saat, gun ve sure kurallari veritabaninda da (core.booking_slot_ok, core.request_booking) denetlenir;
-burasi yalniz gosterim icin ayni kurali uygular. Fiyat yalniz isletmenin kendi beyanidir (Anayasa: fiyat
+burasi yalniz gosterim icin ayni kurali uygular. Fiyat yalniz isletmenin kendi beyanidir (fiyat
 tahmini yok).
 """
 from __future__ import annotations
@@ -110,7 +110,7 @@ DAY_LONG = ["Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi"
 # Isletme turu ve hazir hizmet listesi katalogdadir (kind='type', capabilities: booking; bkz. app/catalog.py).
 # Kullanici secer, suresini degistirir, listede olmayani ekler. Cumleden tur cikmazsa model turu o anda kurar
 # (app/agent/typebuild.py) ve tur bu isletme icin hemen calisir. Model saglik gibi ozel nitelikli alanlarda tur acmaz
-# (Anayasa 8.2); o meslekler katalogda kisitlariyla hazirdir (107, app/limits.py).
+# (KVKK md.6 ve 9); o meslekler katalogda kisitlariyla hazirdir (107, app/limits.py).
 OTHER_LABEL = "Diğer"
 
 
@@ -141,7 +141,7 @@ _PAGE = re.compile(rf"{_BIZ}(?: (?:icin|adina|bir))* sayfa\w*(?: \w+)? {_DO}|\bi
 
 def asks_page(text: str) -> bool:
     """Kullanici acikca isletmesine sayfa kurmak mi istiyor? Kesin istektir: model baska bir islem (or. "işletme
-    sayfası" adli bir belge) onerse de cekirdek sayfa kurulumunu acar (Anayasa 1.1)."""
+    sayfası" adli bir belge) onerse de cekirdek sayfa kurulumunu acar."""
     return bool(_PAGE.search(fold(text)))
 
 
@@ -557,7 +557,7 @@ class Rate(_M):
 
 
 class Deposit(_M):
-    """Kapora: sabit tutar ya da bedelin yuzdesi. Dogrudan isletmenin hesabina odenir (Anayasa 7.18)."""
+    """Kapora: sabit tutar ya da bedelin yuzdesi. Dogrudan isletmenin hesabina odenir."""
     kind: Literal["try", "percent"]
     value: Annotated[int, Field(ge=1, le=100_000)]
 
@@ -641,7 +641,7 @@ class Setup(_M):
     horizon_days: Literal[7, 14, 30, 60] = 14
     min_notice: Literal[0, 30, 60, 120, 1440] = 60
     cancel_notice: Literal[0, 120, 1440, 2880] = 0   # musteri onayli randevuyu en gec bu kadar kala iptal eder / degistirir (104)
-    auto: bool = False   # kendiliginden onay: yalniz isletmenin acik secimi (Anayasa 3)
+    auto: bool = False   # kendiliginden onay: yalniz isletmenin acik secimi
     questions: Annotated[list[Question], Field(max_length=MAX_QUESTIONS)] = []
     online: Annotated[list[Annotated[str, Field(min_length=2, max_length=40)]], Field(max_length=30)] = []   # cevrim ici verilen sunulanlar
     meet_url: Annotated[str | None, Field(max_length=300)] = None   # sayfada gorunmez; yalniz onayli randevunun musterisine
@@ -660,7 +660,7 @@ class Setup(_M):
     logo: ImageId | None = None       # sayfanin gorselleri (086); kalemlerinki Service.photo
     cover: ImageId | None = None
     license_no: Annotated[str | None, Field(max_length=60)] = None    # turun istedigi sicil numarasi (107); sayfada gorunur
-    # Arama motorlarinda gorunsun mu (Anayasa 13.13): yayinla adiminda ayri satir, isaretli gelir; ozel nitelikli rolde yok sayilir
+    # Arama motorlarinda gorunsun mu: yayinla adiminda ayri satir, isaretli gelir; ozel nitelikli rolde yok sayilir
     search: bool = True
     # Arama basligi ve aciklamasi (13.13): model onerir, sahibi gorur ve onaylar; bossa kuralla kurulur
     seo_title: Annotated[str | None, Field(max_length=120)] = None
@@ -2389,7 +2389,7 @@ def ended_attrs(attrs: dict) -> dict:
 async def role_listings(conn: AsyncConnection, owner_id: UUID, ref: str | None, exclude: UUID,
                         limit: int = 10) -> list[dict]:
     """Ayni rolun yayindaki ilanlari (sayfada "İlanları"); yalniz herkese acik olanlar. Talepler girmez: talep kaydi
-    kimliksizdir, sahibinin telefonunu gosterebilen sayfaya baglanamaz (Anayasa 13.11, v1.16). Ayni roldeki baska bir
+    kimliksizdir, sahibinin telefonunu gosterebilen sayfaya baglanamaz (v1.16). Ayni roldeki baska bir
     sayfa da ilan degildir; subeler ve bayiler kendi basliginda."""
     if not ref:
         return []

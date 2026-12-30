@@ -165,7 +165,7 @@ def download(cfg: dict, surum: int) -> tuple[list[dict], str]:
 
 
 def list_source(item: dict, meta: dict, group: str) -> dict:
-    """Siniflamanin kaynak kaydi (Anayasa 14.1); ad ve sahibi TUIK'in surum listesinden."""
+    """Siniflamanin kaynak kaydi; ad ve sahibi TUIK'in surum listesinden."""
     short = (meta.get("Kisa_Ad") or item["scheme"]).strip()
     owner = (meta.get("Sahibi") or "").strip()
     src = {

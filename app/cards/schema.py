@@ -219,7 +219,7 @@ Component = Annotated[
 
 # Cevap almayan (yalniz gosterim) tipler
 DISPLAY_ONLY = {"info", "market_signal"}
-# Icerigi yalnizca cekirdekten gelebilen tipler: model bunlari uretemez (Anayasa 5.3, Sozlesmeler 6.2)
+# Icerigi yalnizca cekirdekten gelebilen tipler: model bunlari uretemez (Sozlesmeler 6.2)
 CORE_ONLY = {"comparison", "confirm", "market_signal", "slot_picker", "contact_pick"}
 
 MAX_QUESTIONS = 5          # Sozlesmeler 1.5

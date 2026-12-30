@@ -1,4 +1,4 @@
-"""Ilan ve talepler arama motorlarinda tek tek (Anayasa 13.13 v1.25): yalniz arama maddeli sartlarla (g3)
+"""Ilan ve talepler arama motorlarinda tek tek: yalniz arama maddeli sartlarla (g3)
 yayinlananlar; eski kayit kendiliginden acilmaz; turu kapali olan hic; suresi biten giris sayfasina yonlenir."""
 import json
 

@@ -1,4 +1,4 @@
-"""Rizayla gorunurluk ve platform onerileri (Anayasa 13.11).
+"""Rizayla gorunurluk ve platform onerileri.
 
 - Kullanici bir isini, o rol icin sartlari bir kez onaylayarak, ilgili kullanicilara gorunur yapar.
   Gorunen kayit: kullaniciya ait `listing` dugumu (visibility='public'); yalniz baslik, rol adi,

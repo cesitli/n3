@@ -1,4 +1,4 @@
-"""Islemin kartla odemesi (Anayasa 7.1, 7.21; veritabani: 114_seller_orders.sql, core.deal_payments).
+"""Islemin kartla odemesi (6493 sayili Kanun, tuketici mevzuati; veritabani: 114_seller_orders.sql, core.deal_payments).
 
 Odeme adimi urune ya da siparise ozel degildir: neyin odendigi (ref_kind, ref_id) cekirdekte yazilir, sonucu
 core.deal_apply isler. Bugun tek islem urun siparisidir; kapora, kiralama ve hizmet ayni yola yeni bir ref_kind ile girer.

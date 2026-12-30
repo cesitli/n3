@@ -1,4 +1,4 @@
-"""Rehberdeki isletme penceresi ve ustlenme (Anayasa 13.18, db/migrations/103_guide_claims.sql).
+"""Rehberdeki isletme penceresi ve ustlenme (db/migrations/103_guide_claims.sql).
 
 Rehber satiri klasik bir "firma karti" degil, denklemin hazir halidir: isletme (kim), isi (tur), yeri ve o turun islemleri
 bellidir; ziyaretci yalniz rolunu secer. Musteriyse islemi baslatir, is bir sonucla kapanir ve puan o sonuctan dogar.

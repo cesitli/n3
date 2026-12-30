@@ -1,4 +1,4 @@
-"""Olculecek katmanlar (Anayasa 16.1 katman merdiveni). Her katman ayni soruyu cevaplar: bu mesaj hangi is yolu,
+"""Olculecek katmanlar (katman merdiveni). Her katman ayni soruyu cevaplar: bu mesaj hangi is yolu,
 hangi tur, hassas mi, kullanici vazgeciyor mu. Cevap veremedigi yerde None doner (ust katmana birakir); kapsama
 ve dogruluk bu ayrimla olculur.
 

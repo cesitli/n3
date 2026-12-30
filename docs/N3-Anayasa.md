@@ -29,12 +29,17 @@ Bunlar ek kural değildir, tek kuralın açıklamasıdır. Kullanıcının kendi
 
 ## Geri kalan her şey değişebilir
 
-Denklem, işlem listeleri, ekranlar, ücretler ve modüller çalışma biçimidir. [İşleyiş kuralları](N3-Anayasa-v1.md) ve
-[Sözleşmeler](N3-Sozlesmeler-v1.md) yol gösterir, engel olmaz. Bir istek bunlardaki bir satırla çelişir ama tek kurala uyarsa
-istek kazanır; o satır aynı PR'da güncellenir.
+Denklem, işlem listeleri, ekranlar, ücretler, sayılar ve modüller bugünkü çalışma biçimidir, kural değildir. Eski işleyiş
+kuralları (Anayasa v1.50) kaldırıldı ve hükmü yoktur. Kodda duran bir sınır kanundan ya da kişiyi zarardan korumaktan
+gelmiyorsa kaldırılır.
 
-İşleyiş kurallarındaki kanundan gelen satırlar (kişisel veri, ödeme, tüketici hakkı, meslek kısıtı) ve kişiyi zarardan koruyan
-teknik önlemler (veri yalıtımı, onay, olay kaydı) tek kuralın uygulanışıdır. Bunların yolu değişebilir, koruduğu şey kalkmaz.
+Kanunun aradığı şartlar ve kişiyi koruyan önlemler [N3-Kanun.md](N3-Kanun.md) dosyasındadır.
+
+## Onaylanmış olan da gelişir
+
+Önerilmiş ve onaylanmış bir çözüm son hal değildir. Her yeni kişi, tür, işlem ya da durum geldiğinde eldeki çözüm ona göre
+yeniden ele alınır ve geliştirilir. "Bu onaylandı" demek geliştirmemek için neden olamaz. Çalışan özellik geliştirilirken
+kaybolmaz, üstüne eklenir. Bir kişinin kendi işi için verdiği onay ise yalnız o işi kapsar.
 
 ## Kendini nasıl geliştirir
 

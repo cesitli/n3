@@ -843,7 +843,7 @@
       rest ? el("span", { text: ` ve ${rest} iş daha` }) : null].filter(Boolean));
   }
 
-  /* Sponsorlu öneri (Anayasa 7.4): etiket her zaman görünür, "Neden?" ödeme ve sıralama ölçüsünü açıklar;
+  /* Sponsorlu öneri: etiket her zaman görünür, "Neden?" ödeme ve sıralama ölçüsünü açıklar;
      vekil bunu kendi tavsiyesi gibi sunmaz. Tıklama sayılır (kişiye bağlanmaz), sonra kayıt açılır (pencerede). */
   function adRow(x) {
     const why = el("p", { class: "hs-whytext", text: x.why || "", hidden: true });
@@ -1907,7 +1907,7 @@
   }
   const addressText = (a) => [a.line, a.postal, [a.district, a.city].filter(Boolean).join(" / ")].filter(Boolean).join(", ");
 
-  /* Teslimat adresi (Anayasa 8.7): kayıtlı adresler dokunarak seçilir, yenisi yazılır ve istenirse hesaba kaydedilir. */
+  /* Teslimat adresi (KVKK): kayıtlı adresler dokunarak seçilir, yenisi yazılır ve istenirse hesaba kaydedilir. */
   function addressFields(opt = {}) {      // auto: hesaptaki ilk adresi sunucu kendisi kaydeder (satın alma), sorulmaz
     const node = el("div", { class: "iform ord-addr" });
     let list = [], pick = null, verified = false;
@@ -2299,7 +2299,7 @@
     pendingStart = b.dataset.start; pendingTyped = false; pendingChosen = chosen;
     showNotice();
   });
-  /* ---------- Rehberdeki işletme penceresi (Anayasa 13.18) ----------
+  /* ---------- Rehberdeki işletme penceresi ----------
      Klasik firma sayfası değil, denklemin hazır hali: kim, ne ve nerede bellidir; kişi yalnız rolünü seçer. Müşteriyse
      işlemi seçip bu işletmeyle işi başlatır; işletmenin sahibiyse aynı pencerede kaydolup üzerine alır. İşlemler ve
      sonuçları sunucudan (sözlükten) gelir. Oturum istemez: ilk kez gelen de görür, metin ilk adımda sorulur. */
@@ -2692,7 +2692,7 @@
     // Pencereyi kapatıp yazmaya başlayan: metin okunmadan istek gitmez; okununca bu cümleyle iş başlar
     if (read(KEY_NOTICE) !== NOTICE_VERSION) { pendingStart = text; pendingTyped = !opts.start; pendingChosen = opts.chosen || null; return showNotice(); }
     const box = $("home-say");
-    // Sohbet ekranda birikir. İş doğunca sohbet yerinde kalır, iş açılır pencerede ilerler (Anayasa 1.7);
+    // Sohbet ekranda birikir. İş doğunca sohbet yerinde kalır, iş açılır pencerede ilerler;
     // zaten pencerenin içindeysek iş aynı pencerede açılır.
     const talk = box.dataset.chat === "1";
     const turns = talk ? Number(box.dataset.turns || 0) : 0;   // ekranda görünen işsiz sohbet mesajları
@@ -2908,7 +2908,7 @@
     showStage(s.stage.title, s.stage.title, st, true);
   }
 
-  /* Hassas parçalar: kaydedilmedi, modele gitmedi. Açık rıza verilirse iş olarak kaydedilir (Anayasa 8.2):
+  /* Hassas parçalar: kaydedilmedi, modele gitmedi. Açık rıza verilirse iş olarak kaydedilir (KVKK md.6 ve 9):
      aktarım dayanağı varsa (p.ai) yapay zekâyla, yoksa yerel seçeneklerle ilerler. Rol başına tek kutu. */
   function consentGroup(list) {
     const p0 = list[0];
@@ -3450,7 +3450,7 @@
     $("panel").replaceChildren(...parts);
     if (focus) { const n = document.getElementById("promo-" + focus); n && n.scrollIntoView({ block: "center" }); }
   }
-  /* ---------- Öne çıkar (066, Anayasa 7.4): yayındaki kaydın için gün başına sponsorlu yer. Gün fiyatı finans
+  /* ---------- Öne çıkar (066): yayındaki kaydın için gün başına sponsorlu yer. Gün fiyatı finans
      yöneticilerinin açtığı kuraldan gelir (model ve kod tutar bilmez); kayıt yalnız konusu uyan kişilere, önerilerin
      başında "Sponsorlu" etiketiyle görünür, diğer önerilerin yerini almaz. ---------- */
   const tlk = (k) => new Intl.NumberFormat("tr-TR", { minimumFractionDigits: k % 100 ? 2 : 0, maximumFractionDigits: 2 }).format(k / 100) + " TL";
@@ -7465,7 +7465,7 @@
     const until = v.until ? new Date(v.until).toLocaleDateString("tr-TR", { day: "numeric", month: "long" }) : "";
     box.append(el("p", { class: "small", text: (until ? until + " tarihine kadar yayında. " : "") +
       "Bağlantıyı müşterilerine, WhatsApp durumuna veya Instagram profiline koy; istekler buraya düşer." }));
-    // Arama motoru onayı (Anayasa 13.13): onaydan önce yayınlanan sayfa kapalı; tek dokunuşla açılır
+    // Arama motoru onayı: onaydan önce yayınlanan sayfa kapalı; tek dokunuşla açılır
     if (v.search_on === false && !v.link_only) {
       const note = el("p", { class: "small", text: "Sayfan Google'da ve diğer arama motorlarında görünmüyor. Açarsan seni arayan müşteriler bulur; telefonun ve adresin yalnız sayfanda açtıysan görünür." });
       const on = el("button", { type: "button", class: "btn primary", text: "Google'da görünsün", onclick: async () => {
@@ -10133,7 +10133,7 @@
     const cShow = (on, what) => el("input", { type: "checkbox", checked: on !== false, "aria-label": what + " sayfada görünsün" });
     const cPhoneOn = cShow(C.show_phone, "Telefon"), cAddrOn = cShow(C.show_address, "Açık adres");
     const tidy = (i) => i.value.trim().replace(/\s+/g, " ");
-    // İşletme sayfasında telefon ve açık adres görünür (Anayasa 13.11); evden çalışanın adresi il / ilçe düzeyinde kalır
+    // İşletme sayfasında telefon ve açık adres görünür; evden çalışanın adresi il / ilçe düzeyinde kalır
     const cHome = el("input", { type: "checkbox", checked: !!C.address && C.show_address === false });
     const contact = () => ({ ...(tidy(cPhone) ? { phone: tidy(cPhone), show_phone: v.contact_open || cPhoneOn.checked } : {}),
       ...(tidy(cAddr) ? { address: tidy(cAddr), show_address: v.contact_open ? !cHome.checked : cAddrOn.checked } : {}) });
@@ -10152,7 +10152,7 @@
 
     // Şartlar + kaydet
     const ok = el("input", { type: "checkbox" });
-    // Arama motorlarında görünürlük (Anayasa 13.13): ayrı satırda, işaretli gelir; özel nitelikli rolde hiç sorulmaz
+    // Arama motorlarında görünürlük: ayrı satırda, işaretli gelir; özel nitelikli rolde hiç sorulmaz
     const searchOk = el("input", { type: "checkbox", checked: !v.link_only && v.setup.search !== false });
     // Aramada görünecek başlık ve açıklama: model önerir, sahibi görür ve düzeltir; boşsa sayfadan kurulur
     const seoTitle = el("input", { type: "text", maxlength: 60, placeholder: "Arama başlığı (boşsa sayfandan kurulur)", "aria-label": "Arama başlığı" });

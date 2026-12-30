@@ -1,4 +1,4 @@
-"""Hizmet kredisi (Anayasa 7; veritabani: 055_credit.sql; kural testi: db/tests/055_credit_test.sql).
+"""Hizmet kredisi (veritabani: 055_credit.sql; kural testi: db/tests/055_credit_test.sql).
 
 Kapali devre hizmet kredisi: 1 kredi = 1 TL (KDV dahil), kurus tam sayi. Kredi yalniz platformun kendi
 hizmetlerinde (ilan, sponsorlu yer, sonuc basina tanitim, eslesme ucreti) harcanir; kisiler arasi aktarim,

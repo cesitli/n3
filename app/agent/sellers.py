@@ -1,4 +1,4 @@
-"""Satici bilgisi ve urun ilanindan satis (Anayasa 7.21, 13.16 d; db/migrations/114_seller_orders.sql).
+"""Satici bilgisi ve urun ilanindan satis (tuketici mevzuati; db/migrations/114_seller_orders.sql).
 
 - Satici bilgisi hesabindir (kisi ya da kurum): unvan, vergi, iletisim. Guven yoneticisi dogrulamadan hicbir ilan
   satisa acilmaz.

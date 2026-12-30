@@ -1,4 +1,4 @@
-"""Turun yerel isletme kategorileri: elle yazilmaz, model secer (cekirdek denetler; Anayasa 1.1, 1.2).
+"""Turun yerel isletme kategorileri: elle yazilmaz, model secer (cekirdek denetler).
 
 Isletme kategorisi olmayan bir turde ("otomobil") arayan bir is acilinca model, rehberde
 gercekten bulunan kategorilerden (core.place_categories) bu isi yapan ya da bu urunu satan isletmeleri secer; secim

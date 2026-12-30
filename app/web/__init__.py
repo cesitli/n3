@@ -1,7 +1,7 @@
 """Basit web arayuzu: sohbet sayfasi (/) ve esnafin teklif sayfasi (/q/{token}, tarayicidan acilinca).
 
 Derleme adimi yok: duz HTML/CSS/JS, ayni kaynaktan sunulur. Sayfa yalniz mevcut API uclarini kullanir;
-kart icerigi her zaman metin olarak (textContent) basilir, HTML olarak degil (Anayasa: dis icerik veridir).
+kart icerigi her zaman metin olarak (textContent) basilir, HTML olarak degil (dis icerik veridir).
 """
 from __future__ import annotations
 
@@ -111,7 +111,7 @@ def page(name: str, extra: dict | None = None, meta: dict | None = None, *, robo
          head: str = "", body: str = "", status: int = 200, marks: dict[str, str] | None = None) -> HTMLResponse:
     """Sayfadaki JS/CSS/logo adreslerine surum eklenir (?v=commit): guncellemeden sonra tarayici eski dosyayi kullanmaz.
     meta verilirse (yalniz index.html) baslik ve Open Graph etiketleri sayfaya sunucuda yazilir.
-    robots: varsayilan noindex; yalniz ana sayfa ve sahibinin onay verdigi isletme sayfasi dizine acilir (Anayasa 13.13).
+    robots: varsayilan noindex; yalniz ana sayfa ve sahibinin onay verdigi isletme sayfasi dizine acilir.
     head/body: sunucuda kurulmus, kacislanmis ek HTML (JSON-LD, sayfanin duz metin hali)."""
     doc = _ASSET.sub(rf'\1?v={RUNNING_COMMIT}"', (STATIC_DIR / name).read_text(encoding="utf-8"))
     doc = doc.replace('<meta name="robots" content="noindex">', f'<meta name="robots" content="{html.escape(robots)}">', 1)

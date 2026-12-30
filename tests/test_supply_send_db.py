@@ -1,4 +1,4 @@
-"""Siparisi tedarikciye iletme (Anayasa 13.19 m; 121): tutar onaydan once gorunur, onaysiz para dusmez, cevap kaybolsa da
+"""Siparisi tedarikciye iletme (121): tutar onaydan once gorunur, onaysiz para dusmez, cevap kaybolsa da
 ikinci siparis acilmaz, kargoya verilince alici haberi alir. Hizmetler taklittir (tests/sahte_hizmet.py)."""
 import asyncio
 

@@ -1,4 +1,4 @@
-"""Giris sayfalari (Anayasa 13.13): /<il>/<is-turu> ve /<il>/<ilce>/<is-turu>.
+"""Giris sayfalari: /<il>/<is-turu> ve /<il>/<ilce>/<is-turu>.
 
 Sayfa okuyup cikilan bir liste degil, isin ilk adimidir: tur ve konum hazir gelir, ziyaretci islemi (teklif topla,
 randevu al, satin al, kirala, sat) secince is o tur ve konumla baslar. Sayfalar sistemdeki kayitlardan degil

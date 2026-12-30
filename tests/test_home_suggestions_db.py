@@ -1,4 +1,4 @@
-"""Ana ekran onerileri: suren islere uyan yayindaki kayitlar; is yoksa bos. Sponsorlu en cok uc ve basta (066, Anayasa 17.4 v1.30)."""
+"""Ana ekran onerileri: suren islere uyan yayindaki kayitlar; is yoksa bos. Sponsorlu en cok uc ve basta (066)."""
 from tests.test_flow_db import _guest, client, pytestmark  # noqa: F401
 
 

@@ -1,4 +1,4 @@
-"""Yerel model (Bilge) 1. asama: degerlendirme kumesi ve anonim ornek hatti (Anayasa 16.1, 16.3-16.5).
+"""Yerel model (Bilge) 1. asama: degerlendirme kumesi ve anonim ornek hatti.
 
 Bu paket model calistirmaz; ileride gelecek yerel katmanlarin (gomme siniflayici, kucuk model) olculecegi zemini
 kurar. Yeni sunucu gerektirmez.

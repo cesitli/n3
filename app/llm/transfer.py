@@ -1,4 +1,4 @@
-"""Ozel nitelikli verinin modele gonderilip gonderilemeyecegi (Anayasa 8.2, v1.2).
+"""Ozel nitelikli verinin modele gonderilip gonderilemeyecegi (KVKK md.6 ve 9, v1.2).
 
 Iki sart birlikte aranir:
 1. Kullanicinin o is icin verdigi acik riza (KVKK md.6) -> is kaydinda `consent_model`.

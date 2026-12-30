@@ -127,7 +127,7 @@ async def test_ad_landing_consent_booking_and_both_sides_confirm(client):  # noq
 
 
 async def test_customer_silence_after_reminder_counts_as_confirmation(client):  # noqa: F811
-    """Anayasa 7.10 (v1.9): bir tarafin beyani + hatirlatmaya ragmen ötekinin itiraz etmemesi = sonuc."""
+    """bir tarafin beyani + hatirlatmaya ragmen ötekinin itiraz etmemesi = sonuc."""
     cl = client
     biz, jid, lid = await _page(cl)
     await _new_guest(cl)

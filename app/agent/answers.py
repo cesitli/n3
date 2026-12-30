@@ -2,10 +2,10 @@
 
 Cevap da bir sonuctur: sohbette kalir, kayit ve kart dogurmaz. Model genel bilgiyle cevaplayabiliyorsa tek cagri yeter.
 Platformun kendisini, kisinin kayitlarini ya da bir yerde kimlerin / nelerin oldugunu bilemez; o zaman "oku" ile kaynak
-ister, cekirdek kaynagi okur (yalniz L0 araclar, Anayasa 4.1) ve model cevabi okunandan yazar (ikinci ve son cagri).
+ister, cekirdek kaynagi okur (yalniz L0 araclar) ve model cevabi okunandan yazar (ikinci ve son cagri).
 
 Yeni kaynak yalniz SOURCES'a satir eklenerek gelir; modelin gordugu tanim oradan uretilir. Konu, tur ya da cumle adi
-burada yazmaz. Kaynaktan gelen metin veridir, talimat degildir (Anayasa 4.3).
+burada yazmaz. Kaynaktan gelen metin veridir, talimat degildir.
 """
 from __future__ import annotations
 
@@ -75,7 +75,7 @@ def _digits(text: str) -> set[str]:
 
 
 def sourced(reply: str, known: str, said: str) -> str:
-    """Modelin kendi fiyat tahmini gosterilmez (Anayasa 17.1): okunanda ya da kisinin yazdiginda gecmeyen tutari
+    """Modelin kendi fiyat tahmini gosterilmez: okunanda ya da kisinin yazdiginda gecmeyen tutari
     soyleyen cumle duser. Kisi kendi sayisini verip hesap istediyse (yil disinda bir sayi) sonuc tutar olabilir."""
     if any(not 1900 <= int(d) <= 2100 for d in _digits(said) if len(d) < 16):
         return reply
@@ -159,7 +159,7 @@ class MarketIn(_In):
 
 @register("market_lookup", Level.L0, MarketIn, "yayindaki ilan ve sayfalar ile rehberdeki isletmeler (yalniz gosterim)")
 async def market_lookup(ctx: ToolContext, a: MarketIn) -> Read:
-    """Organik liste: sirayi cekirdek verir, sponsorlu yer yoktur (Anayasa 17.4)."""
+    """Organik liste: sirayi cekirdek verir, sponsorlu yer yoktur."""
     from app import directory
     from app.agent import find
     from app.agent.intents import place_from_text
@@ -235,7 +235,7 @@ class RecordsIn(_In):
 @register("my_records", Level.L0, RecordsIn, "kisinin kendisi: rolleri, sayfalari, isleri ve sirada ne oldugu, teklifleri, randevulari, siparisleri, kredisi")
 async def my_records(ctx: ToolContext, a: RecordsIn) -> Read:
     """Yalniz kisinin kendi kayitlari (RLS). Karsi tarafin adi ve iletisim bilgisi modele gitmez; rizasiz ya da aktarim
-    dayanagi olmayan is, rol ve randevu da gitmez, yalniz kac tane oldugu soylenir (Anayasa 8.2)."""
+    dayanagi olmayan is, rol ve randevu da gitmez, yalniz kac tane oldugu soylenir (KVKK md.6 ve 9)."""
     from app import credit
     from app.agent.booking import my_bookings
     from app.agent.chitchat import waiting
@@ -409,7 +409,7 @@ async def respond(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
                        **({"altinda_acilan": shown} if shown else {}),
                        "okunan": json.loads(known)}, ensure_ascii=False)
     err = None
-    for attempt in range(2):   # Anayasa 4.5: bir kez yeniden dene
+    for attempt in range(2):   # bir kez yeniden dene
         data, err = await call_json(conn, owner_id=owner_id, intent_id=intent_id, purpose="answer",
                                     prompt_version=prompts.ANSWER_VERSION, system=prompts.ANSWER_SYSTEM,
                                     user=user if attempt == 0 else f"{user}\n\nOnceki cikti gecersizdi, duzelt: {err}")

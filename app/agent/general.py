@@ -1,4 +1,4 @@
-"""Ozel nitelikli bir konuda genel bilgi sorusu mu, kisisel cumle mi (Anayasa 8.1, 13.12)?
+"""Ozel nitelikli bir konuda genel bilgi sorusu mu, kisisel cumle mi (KVKK md.6)?
 
 "Dernek nasıl kurulur", "gebelikte ne yenir" kimsenin sagligini ya da uyeligini soylemez: kisisel veri degildir, cevaplanir.
 "Kanser tedavim ne kadar sürer", "eşim hamile ne yemeli" birinin bilgisidir: riza ister, rizasiz modele gitmez.

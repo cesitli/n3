@@ -1,4 +1,4 @@
-"""Ilan ve talep resimleri (093): ise eklenir, is yayindayken ilanda gorunur (Anayasa 13.11).
+"""Ilan ve talep resimleri (093): ise eklenir, is yayindayken ilanda gorunur.
 
 Kural butun tur ve islemler icin birdir: yayinlanabilen her ise resim eklenir. Resimlerin tek kaynagi
 core.page_images'tir (kind = 'photo', sirasi pos); yayindaki kayda match.preview uzerinden yazilir. Dosyanin yapisi

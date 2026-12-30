@@ -1,6 +1,6 @@
 """Veri tohumlari (049): paket dosyalari ve ureticiler, veritabani olmadan.
 
-Paketler db/seed/sources/*.json: kaynak kaydi (Anayasa 14.1) eksiksiz, anahtarlar tekil, secenek anahtari
+Paketler db/seed/sources/*.json: kaynak kaydi eksiksiz, anahtarlar tekil, secenek anahtari
 uygulamanin katlama kuralina uyar (kullanicinin sectigi "Fiat" ile tohumdaki ayni kayit olsun), fiyat yok.
 """
 import json

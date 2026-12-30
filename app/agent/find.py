@@ -7,7 +7,7 @@ karsilastirir. Model cagrilmaz. Tur, marka ya da islem adi burada yazmaz: hangi 
 - Uyan: cumledeki her olcut kayitta yaziyor. Tutar verildiyse ucuzdan pahaliya, yoksa yeniden eskiye.
 - Yakin: tek olcutu tutmuyor ya da yazmiyor; nedeni yazilir ("Fiyat: 520.000 TL", "Renk yazmıyor"). Uyan gibi gosterilmez.
 - Baska marka, baska tur, satilik yerine kiralik: hic gosterilmez.
-- Siralama odemeden etkilenmez (Anayasa 17.4); listede sponsorlu yer yoktur.
+- Siralama odemeden etkilenmez; listede sponsorlu yer yoktur.
 Uygun kayit yoksa None doner ve cumle bugunku gibi is olur: satan ya da sunan kisi talebi gorur.
 """
 from __future__ import annotations

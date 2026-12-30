@@ -1,5 +1,5 @@
 {
-  "_note": "Kendiliginden acilmayan islem alanlari (108, Anayasa 6.7): modelin kurdugu islem bu alanlardan birine giriyorsa kaydedilir ama yurumez ve kimseye acilmaz; hukuki gorusten sonra yonetim listesinden tek tek ya da buradan satir silinerek acilir. hint: modele giden tek satirlik tanim. words: islemin adinda ya da taniminda gecen kokler (sade harf). reply: kullaniciya soylenen.",
+  "_note": "Kendiliginden acilmayan islem alanlari (108): modelin kurdugu islem bu alanlardan birine giriyorsa kaydedilir ama yurumez ve kimseye acilmaz; hukuki gorusten sonra yonetim listesinden tek tek ya da buradan satir silinerek acilir. hint: modele giden tek satirlik tanim. words: islemin adinda ya da taniminda gecen kokler (sade harf). reply: kullaniciya soylenen.",
   "areas": [
     {"key": "ise_alim", "label": "İşe alım",
      "hint": "birini calisan olarak ise almak, personel ya da eleman aramak, is aramak, ise yerlestirmek",

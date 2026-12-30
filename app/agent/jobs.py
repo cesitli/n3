@@ -1,7 +1,7 @@
 """Isler (vekil gorunumu): kullanicinin talepleri, her birinin "is karti" ve plani.
 
 Plan adimlari ve durumlari cekirdekte, niyetin asamasindan (phase) ve kayitlardan TURETILIR;
-model plan kurmaz, adimi tamamlandi saymaz (Anayasa 1.1). Bu modul yalniz okur (L0).
+model plan kurmaz, adimi tamamlandi saymaz. Bu modul yalniz okur (L0).
 """
 from __future__ import annotations
 
@@ -485,7 +485,7 @@ def _draft_params() -> dict:
 
 def model_rows(jobs: list[dict]) -> list[tuple[int, dict]]:
     """Modele adi verilebilecek isler (liste sirasi, is). Rizasi ya da aktarim dayanagi olmayan is modele hic gitmez,
-    hassas rolun adi yazilmaz (Anayasa 8.2)."""
+    hassas rolun adi yazilmaz (KVKK md.6 ve 9)."""
     return [(n, {**j, "role": None if j["sensitive"]["role"] else j["role"]})
             for n, j in enumerate(jobs, 1) if not j["sensitive"]["job"]]
 
@@ -594,7 +594,7 @@ async def list_done(conn: AsyncConnection, owner_id: UUID, limit: int = 8, days:
                     role_edge_id: UUID | None = None, for_model: bool = False) -> list[dict]:
     """Son sonuclanan isler (denklemin "= Sonuc" tarafi): baslik ve sonucun sozlukteki adi.
     Sonuc yalniz core.close_intent ile yazilir (030); sonucsuz kapananlar (eski yol) listede yoktur.
-    for_model: yalniz bu rolun, ozel nitelikli olmayan isleri (Anayasa 2.3, 8.2)."""
+    for_model: yalniz bu rolun, ozel nitelikli olmayan isleri (KVKK md.6 ve 9)."""
     cur = await conn.execute(
         f"""SELECT i.id, i.goal_summary, i.constraints, i.result, {_DONE_AT} AS done_at
              FROM core.intents i

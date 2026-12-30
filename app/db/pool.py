@@ -1,6 +1,6 @@
 """Veritabani havuzu ve sahip-kapsamli islemler.
 
-Kural (Anayasa 2): her istek kendi islemi icinde `SET LOCAL app.owner_id` yapar.
+Kural: her istek kendi islemi icinde `SET LOCAL app.owner_id` yapar.
 set_config(..., true) islem-yereldir; PgBouncer islem moduyla uyumludur.
 Ayar yoksa RLS hicbir satir gostermez (varsayilan-red).
 

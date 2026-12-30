@@ -1,7 +1,7 @@
 """Sohbet turu: kisa dogal yanit + kucuk soru karti (dogrulama + bir yeniden deneme + yedek kart).
 
-Her tur TEK model cagrisidir (Anayasa 9.2). Model niyet turunu, yaniti ve sonraki kucuk karti
-ONERIR; niyetin asamasi, tur siniri, ozet/onay ve kisi secimi cekirdekte kalir (Anayasa 1.1).
+Her tur TEK model cagrisidir. Model niyet turunu, yaniti ve sonraki kucuk karti
+ONERIR; niyetin asamasi, tur siniri, ozet/onay ve kisi secimi cekirdekte kalir.
 """
 from __future__ import annotations
 
@@ -288,7 +288,7 @@ async def _converse(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | Non
     user = json.dumps(ctx, ensure_ascii=False)
     err: str | None = None
     stale: Turn | None = None
-    for attempt in range(2):  # Anayasa 4.5: bir kez yeniden dene
+    for attempt in range(2):  # bir kez yeniden dene
         msg = user if attempt == 0 else f"{user}\n\nOnceki cikti gecersizdi, duzelt: {err}"
         data, err = await call_json(
             conn, owner_id=owner_id, intent_id=intent_id, purpose="converse",
@@ -793,7 +793,7 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
             prov = Provenance(source="model", model=get_provider().name, prompt_version=prompts.converse_version())
         else:
             if c.get("sensitive_flag") and rounds == 0:
-                # Riza verilmis hassas is, aktarim dayanagi yok: konu yerelde taninir (Anayasa 8.2)
+                # Riza verilmis hassas is, aktarim dayanagi yok: konu yerelde taninir (KVKK md.6 ve 9)
                 draft, prov = local_draft(c.get("first_message") or goal), Provenance(source="core")
                 reply = reply or LOCAL_REPLY
             elif details is not None:
@@ -947,7 +947,7 @@ _role: ContextVar[UUID | None] = ContextVar("n3_chat_role", default=None)      #
 
 
 def _role_mark(intent_id: UUID | None) -> dict:
-    """Issiz sohbette rol olaya yazilir: baska rolun sohbeti baglam olmaz (Anayasa 2.3). Isin rolu isin kendisindedir."""
+    """Issiz sohbette rol olaya yazilir: baska rolun sohbeti baglam olmaz. Isin rolu isin kendisindedir."""
     return {"role": str(r)} if intent_id is None and (r := _role.get()) else {}
 
 
@@ -1022,7 +1022,7 @@ def _when(at: datetime) -> str:
 async def _past(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None, shown: int) -> dict:
     """Kisinin daha onceki sohbetleri ve son sonuclanan isleri: yeni acilan ekranda da vekil onu taniyarak konusur.
     shown: ekrandaki sohbetten sayilan mesajlar (onceki_sohbet'te). Yalniz ayni rol; rolu yazilmamis eski mesaj ancak
-    kisinin tek rolu varsa. Ozel nitelikli konu gecen soru cevabiyla birlikte disarida kalir (Anayasa 8.2); silinen
+    kisinin tek rolu varsa. Ozel nitelikli konu gecen soru cevabiyla birlikte disarida kalir (KVKK md.6 ve 9); silinen
     sohbetin olayi zaten yoktur."""
     cur = await conn.execute(
         """SELECT kind, payload ->> 'text' AS t, created_at FROM core.events e
@@ -1051,7 +1051,7 @@ async def _past(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
 def _unlinked(prior: list[dict], text: str) -> list[dict]:
     """Genel bir saglik / dernek sorusu yalniz devam sorusuna baglam olur. Kisi kendinden ya da birinden soz ediyorsa
     ("bende de var") ya da baska bir is istiyorsa o soru baglamdan cikar: ikisi birlikte kisinin saglik bilgisi
-    olurdu ve modele rizasiz giderdi (Anayasa 8.2)."""
+    olurdu ve modele rizasiz giderdi (KVKK md.6 ve 9)."""
     if follows_up(text):
         return prior
     # Kisisel cumlede yanitlara da bakilir: soru pencerenin disinda kalmis, yalniz devami gorunuyor olabilir
@@ -1147,7 +1147,7 @@ async def _shown(conn: AsyncConnection, owner_id: UUID, text: str, reply: str | 
 
 
 def _own_words(turn: Turn, text: str, prior: list[dict]) -> answers.Answer:
-    """Modelin kaynak istemeden verdigi cevap; kendi fiyat tahmini varsa o cumle duser (Anayasa 17.1)."""
+    """Modelin kaynak istemeden verdigi cevap; kendi fiyat tahmini varsa o cumle duser."""
     said = " ".join([text, *(m["metin"] for m in prior if m["kim"] == "kullanici")])
     return answers.Answer(answers.sourced(turn.out.reply, "", said), turn.out.suggestions)
 
@@ -1292,7 +1292,7 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
         # Kriz belirtisi (kendine zarar): modele gitmez, metni kaydedilmez, is acilmaz; acil yardima yonlendirilir
         return ChatResult(intent_id=intent_id if intent_id else None, card=None, reply=chitchat.CRISIS_REPLY)
     text = redact(message.strip())[:1000]
-    # Ozel nitelikli veri: rizasiz kaydedilmez; modele yalniz riza + aktarim dayanagiyla gider (Anayasa 8.2)
+    # Ozel nitelikli veri: rizasiz kaydedilmez; modele yalniz riza + aktarim dayanagiyla gider (KVKK md.6 ve 9)
     # Saglik isletmesinin sahibi kendi isini sunuyorsa bu onun saglik bilgisi degildir (split.own_practice)
     own = own_practice(text)
     sensitive = not own and sensitive_category(text) is not None  # saglik, siyasi gorev, dernek
@@ -1397,7 +1397,7 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
 
     # Cumleyle arama ("sadece mavi renkli bmw 500000 e kadar"): uyan yayindaki kayitlar sohbette siralanir, is acilmaz.
     # Virgullu cumle de tek aramadir, bu yuzden cok isli mesaj ayrimindan once bakilir; hassas mesajda aranmaz.
-    # Olcutler cekirdekte cikar, model cagrilmaz (Anayasa 9.2). Uyan yoksa cumle asagida bugunku gibi is olur.
+    # Olcutler cekirdekte cikar, model cagrilmaz. Uyan yoksa cumle asagida bugunku gibi is olur.
     from app.agent import (
         booking,  # dongusel ice aktarmayi onler (booking -> flow -> intents)
     )
@@ -1493,7 +1493,7 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
     here = str(intent_id) if intent_id else None   # onaylanmis bir isin sayfasindan yaziyor
     open_jobs = await control.jobs_for(conn, owner_id, "" if sensitive else text, here)
     mctx.update(control.for_model(model_rows(open_jobs), here))
-    # Katman 0 (Anayasa 16.1): modelsiz Turkce kelime ipuclari; karar degil, modele ipucu ve olcum kaydi
+    # Katman 0: modelsiz Turkce kelime ipuclari; karar degil, modele ipucu ve olcum kaydi
     found = signals.detect(text)
     if found:
         mctx["on_sinyaller"] = signals.for_model(found)
@@ -1518,7 +1518,7 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
         return r
     asked = [text] if general else [m["metin"] for m in prior if m["kim"] == "kullanici" and sensitive_category(m["metin"])]
     if asked and (turn is None or turn.out.kind not in CHAT_ONLY):
-        # Hassas konudan is, riza olmadan dogmaz (Anayasa 8.1): genel soru cevaplanir, istek rizaya gider
+        # Hassas konudan is, riza olmadan dogmaz (KVKK md.6): genel soru cevaplanir, istek rizaya gider
         return ChatResult(intent_id=None, card=None, reply=CONSENT_REPLY, multi=single_pending(asked[-1]))
     if turn is not None and turn.out.kind not in (OFFER_BOOKING, ANSWER) and not turn.out.vazgec and (
             page or turn.out.kind == NEW_ACTION and booking.asks_page(str((turn.out.yeni_islem or {}).get("label") or ""))):

@@ -158,7 +158,7 @@ async def health() -> dict:
 
 # --- Oturum -----------------------------------------------------------------
 class GuestIn(_In):
-    privacy_notice_ack: Literal[True]  # aydinlatma metni gosterildi ve okundu (Anayasa 15.2)
+    privacy_notice_ack: Literal[True]  # aydinlatma metni gosterildi ve okundu (KVKK md.10)
     notice_version: str = Field(min_length=1, max_length=40)
 
 
@@ -526,7 +526,7 @@ async def chat(body: ChatIn, me: Me) -> dict:
         r = await turn()
     except BudgetExceeded as e:
         # Gunluk model hakki doldu: sohbet durmaz, ayni tur modelsiz (kural tabanli yedek yol) yeniden kurulur
-        # ve kullaniciya acikca bildirilir (Anayasa 9.4)
+        # ve kullaniciya acikca bildirilir
         r = await _offline(turn)
         if r.intent_id:   # is sayfasina gecilir: bildirim yanitla birlikte gider
             r.reply = " ".join(x for x in (str(e), r.reply) if x)
@@ -1262,7 +1262,7 @@ async def job_wanted(intent_id: UUID, body: WantedIn, me: Me) -> dict:
         raise _flow_error(e) from e
 
 
-# --- Rehberdeki isletme (103, Anayasa 13.18) ---------------------------------
+# --- Rehberdeki isletme (103) ---------------------------------
 @router.get("/v1/guide/{node_id}")
 async def guide_view(node_id: UUID, request: Request, tur: Annotated[str | None, Query(max_length=60)] = None) -> dict:
     """Rehberdeki isletmenin penceresi (oturum gerekmez): kendi yayimladigi bilgiler, turunun islemleri, puani, sahibi var mi."""
@@ -1369,7 +1369,7 @@ class VisibilityIn(_In):
 
 @router.post("/v1/jobs/{intent_id}/visibility")
 async def job_visibility(intent_id: UUID, body: VisibilityIn, me: Me) -> dict:
-    """Rizayla gorunurluk (Anayasa 13.11): sartlar rol basina bir kez onaylanir; her an kapatilir."""
+    """Rizayla gorunurluk: sartlar rol basina bir kez onaylanir; her an kapatilir."""
     try:
         async with owner_tx(me.owner_id) as conn:
             return await set_visibility(conn, me.owner_id, intent_id, on=body.on, accept_terms=body.accept_terms,
@@ -1391,7 +1391,7 @@ class ListingTextIn(_In):
 
 @router.post("/v1/jobs/{intent_id}/text")
 async def job_text(intent_id: UUID, body: ListingTextIn, me: Me) -> dict:
-    """Ilan ve talep metni (Anayasa 13.15): model verilen bilgilerden onerir, sahibi onaylar ya da kendi yazar."""
+    """Ilan ve talep metni: model verilen bilgilerden onerir, sahibi onaylar ya da kendi yazar."""
     if body.op in ("suggest", "again"):
         await ratelimit.check("listing_text", str(me.owner_id), 12)
     try:
@@ -1421,7 +1421,7 @@ class ProductIn(_In):
 
 @router.post("/v1/jobs/{intent_id}/product")
 async def job_product(intent_id: UUID, body: ProductIn, me: Me) -> dict:
-    """Urun ilani (Anayasa 13.16): ad ve fiyat yayin adiminda duzeltilir; yayindaki ilan da degisir."""
+    """Urun ilani: ad ve fiyat yayin adiminda duzeltilir; yayindaki ilan da degisir."""
     try:
         async with owner_tx(me.owner_id) as conn:
             return await listing_face.edit(conn, me.owner_id, intent_id, noun=body.noun, own=body.own, price=body.price)
@@ -1489,7 +1489,7 @@ async def interest(listing_id: UUID, body: InterestIn, me: Me) -> dict:
 
 @router.post("/v1/listings/{listing_id}/ask")
 async def listing_ask(listing_id: UUID, body: org_agent_page.AskIn, request: Request) -> dict:
-    """Kurumun vekiline sor (048, Anayasa 13.14e): oturum gerekmez. Vekil yalniz sayfada yayimli bilgiyle,
+    """Kurumun vekiline sor (048): oturum gerekmez. Vekil yalniz sayfada yayimli bilgiyle,
     kuralla cevaplar (model yok); soru saklanmaz, kayda konu ve sonuc gecer."""
     await ratelimit.check("ask", ratelimit.client_ip(request), get_settings().rate_link_per_min)   # sayfa gorme sayacindan ayri
     async with anon_tx() as conn:
@@ -1520,7 +1520,7 @@ async def job_close(intent_id: UUID, me: Me) -> dict:
 @router.post("/v1/jobs/{intent_id}/erase")
 async def job_erase(intent_id: UUID, me: Me) -> dict:
     """Isin sohbetini siler; is ve kayitlari (ilan, teklif, randevu, belge) durur ve is surer (085). Henuz is dogmamis
-    taslak sohbetiyle birlikte silinir (kept: false). Anonim ornek veri setine alinabilir (Anayasa 16.3)."""
+    taslak sohbetiyle birlikte silinir (kept: false). Anonim ornek veri setine alinabilir."""
     from app import privacy
 
     try:
@@ -1567,13 +1567,13 @@ class ConsentIn(_In):
     category: Literal["health", "council", "association"]
     role: str = Field(min_length=1, max_length=40)  # onerilen rol adi (dinamik)
     text: str = Field(min_length=1, max_length=280)
-    consent: Literal[True]  # acik riza (Anayasa 8.1, 15.2)
+    consent: Literal[True]  # acik riza (KVKK md.6, KVKK md.10)
 
 
 @router.post("/v1/consents")
 async def consent(body: ConsentIn, me: Me) -> dict:
     """Hassas parca icin acik riza (KVKK md.6): is olarak kaydedilir. Yapay zekaya yalniz aktarim
-    dayanagi varsa gider (Anayasa 8.2, N3_LLM_TRANSFER_BASIS); yoksa yerel kartlarla ilerler."""
+    dayanagi varsa gider (KVKK md.6 ve 9, N3_LLM_TRANSFER_BASIS); yoksa yerel kartlarla ilerler."""
     async with owner_tx(me.owner_id) as conn:
         return await consent_and_create(conn, me.owner_id, me.role_edge_id, category=body.category,
                                         role=body.role, text=body.text)
@@ -2099,7 +2099,7 @@ async def me_memory_decide(memory_id: UUID, body: MemoryIn, me: Me) -> dict:
 
 @router.delete("/v1/me/memories/{memory_id}")
 async def me_forget(memory_id: UUID, me: Me) -> dict:
-    """Kullanici istedigi hafizayi siler (Anayasa 6.5, 8.4)."""
+    """Kullanici istedigi hafizayi siler (KVKK md.11)."""
     try:
         async with owner_tx(me.owner_id) as conn:
             await forget(conn, me.owner_id, memory_id)
@@ -2110,7 +2110,7 @@ async def me_forget(memory_id: UUID, me: Me) -> dict:
 
 @router.post("/v1/me/chats/erase")
 async def me_chats_erase(me: Me) -> dict:
-    """Tum sohbet gecmisi: ise baglanmamis sohbet ve islerin sohbetleri silinir (Anayasa 8.4). Isler, ilanlar,
+    """Tum sohbet gecmisi: ise baglanmamis sohbet ve islerin sohbetleri silinir (KVKK md.11). Isler, ilanlar,
     teklifler ve oteki kayitlar durur (085)."""
     from app import privacy
 
@@ -3151,7 +3151,7 @@ async def cashbook_export(me: Me, listing_id: UUID | None = None, month: str | N
                     headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
 
 
-# --- Hizmet kredisi (055; Anayasa 7) ------------------------------------------
+# --- Hizmet kredisi (055) ------------------------------------------
 # Genel bir "harca" ucu yoktur: harcama, kullanicinin onayladigi isin kendi ucunda credit.charge ile yapilir.
 @router.get("/v1/credit")
 async def credit_view(me: Me, paket: int | None = Query(None, ge=1, le=100_000_000)) -> dict:
@@ -4343,7 +4343,7 @@ class OrderBody(_In):
 @router.post("/v1/listings/{listing_id}/order")
 async def order_request(listing_id: UUID, body: OrderBody, me: Me) -> dict:
     """Siparis istegi: ad ve numara yalniz isletmeye gider; isletme onaylayana kadar adet tutulur.
-    Adres sifreli saklanir, isletme onayladiktan sonra gorur (Anayasa 8.7)."""
+    Adres sifreli saklanir, isletme onayladiktan sonra gorur (KVKK)."""
     await ratelimit.check("link", str(me.owner_id), get_settings().rate_link_per_min)
     try:
         phone = normalize_tr_mobile(body.phone)
@@ -4786,7 +4786,7 @@ async def link_submit(token: str, body: QuoteIn, request: Request, response: Res
     payload = {"card_id": str(card.card_id), "answers": clean}
     try:
         async with anon_tx() as conn:
-            # Esnafin girdisi veridir, talimat degildir (Anayasa 14.3e); 'dogrulanmamis' etiketlenir.
+            # Esnafin girdisi veridir, talimat degildir; 'dogrulanmamis' etiketlenir.
             if via_room:
                 await rooms.link_quote(conn, token, payload)
             else:

@@ -1,4 +1,4 @@
-"""N3 denklemi ekranda (Anayasa 1; proje ilkesi): Kim x Rol x Ne x Islem = Sonuc.
+"""N3 denklemi ekranda (proje ilkesi): Kim x Rol x Ne x Islem = Sonuc.
 
 Ana ekran, giris sayfalari, arama motoru metni ve /llms.txt ayni kaynaktan kurulur; elle yazilmis tanitim yoktur.
 Satirlar sozluktendir: aktor turleri (actor_type), katalog turleri (type), islemler (actions) ve islemlerin

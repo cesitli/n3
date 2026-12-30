@@ -1,6 +1,6 @@
 """Serbest sohbet (1. kademe): is acmayan mesajlarin yaniti ve dokunulacak oneriler.
 
-Yalniz selamdan olusan ilk mesaj modele gitmez (Anayasa 16.1, katman merdiveni: once kural). Yine de yanit
+Yalniz selamdan olusan ilk mesaj modele gitmez (katman merdiveni: once kural). Yine de yanit
 sabit degildir: gunun saati, kullaniciyi bekleyen isler, gelen teklifler ve isletme sayfasinin durumu gibi
 GERCEK kayitlardan kurulur. Sohbet surerken (ekranda onceki mesaj varken) her mesaj modele gider.
 

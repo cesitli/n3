@@ -1,5 +1,5 @@
 {
-  "_note": "Siparişi tedarikçiye ileten hizmetler (121; Anayasa 13.19). suppliers: tedarikçinin sipariş adresi; cargo: kargo barkodu veren hizmetler. api: konuştuğu dil (app/supply/gates.py); aynı dili konuşan yeni bir tedarikçi yalnız buraya kayıtla eklenir. own_codes: dosyasındaki barkod alanı gerçek barkod (GTIN) değil, kendi kodudur; ürün eşleştirmede ve arama motorlarına verilen bilgide kullanılmaz. suppliers.cargo: bizdeki kargo hizmetinin o tedarikçideki kodu. cargo.companies: tedarikçinin kargo firması kodu -> kargo hizmetinin kodu. Anahtarlar buraya yazılmaz, satıcının hesabında şifreli durur.",
+  "_note": "Siparişi tedarikçiye ileten hizmetler (121). suppliers: tedarikçinin sipariş adresi; cargo: kargo barkodu veren hizmetler. api: konuştuğu dil (app/supply/gates.py); aynı dili konuşan yeni bir tedarikçi yalnız buraya kayıtla eklenir. own_codes: dosyasındaki barkod alanı gerçek barkod (GTIN) değil, kendi kodudur; ürün eşleştirmede ve arama motorlarına verilen bilgide kullanılmaz. suppliers.cargo: bizdeki kargo hizmetinin o tedarikçideki kodu. cargo.companies: tedarikçinin kargo firması kodu -> kargo hizmetinin kodu. Anahtarlar buraya yazılmaz, satıcının hesabında şifreli durur.",
   "suppliers": {
     "akillibayi": {
       "label": "Akıllı Bayi",

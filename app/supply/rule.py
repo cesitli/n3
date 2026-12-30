@@ -1,4 +1,4 @@
-"""Satis fiyati ve urunun durumu: saticinin kurali, model karismaz (Anayasa 13.19 c).
+"""Satis fiyati ve urunun durumu: saticinin kurali, model karismaz.
 
 Kural: alis (+ KDV) + yuzde + sabit ekleme, sonra yukari yuvarlama. Fiyat tam liradir (siparis tam lira ister).
 Alisin altina dusen ya da kargo gideri ve komisyon dusunce zarar eden, fiyati bir anda cok degisen ya da secenekleri farkli fiyatli urun yayina girmez, saticiyi bekler.

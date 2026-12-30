@@ -1,4 +1,4 @@
-"""Katman olcumu (Anayasa 16.1, 16.5): ayni kumeyle her katmanin kapsamasi ve dogrulugu.
+"""Katman olcumu: ayni kumeyle her katmanin kapsamasi ve dogrulugu.
 
   python -m app.learning.evaluate                       # kural katmani, altin kume (veritabani gerekmez)
   python -m app.learning.evaluate --check               # yalniz kumenin etiketlerini denetle

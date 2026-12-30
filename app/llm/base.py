@@ -1,4 +1,4 @@
-"""LLM soyutlamasi (Anayasa 16.7): tum model cagrilari bu arayuzden gecer."""
+"""LLM soyutlamasi: tum model cagrilari bu arayuzden gecer."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -22,7 +22,7 @@ class LLMError(Exception):
 
 class LLMProvider(Protocol):
     name: str
-    tier: int  # Anayasa 16.1 katman merdiveni (0 kural ... 3 buyuk model)
+    tier: int  # katman merdiveni (0 kural ... 3 buyuk model)
 
     async def complete_json(self, system: str, user: str, *, purpose: str, image: bytes | None = None,
                             max_tokens: int | None = None, timeout_s: float | None = None, think: bool = True) -> LLMResult:

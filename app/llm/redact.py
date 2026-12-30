@@ -1,4 +1,4 @@
-"""Veri minimizasyonu (Anayasa 8.3): kimlik ve iletisim bilgisi model baglamina konmaz."""
+"""Veri minimizasyonu (KVKK): kimlik ve iletisim bilgisi model baglamina konmaz."""
 import re
 from urllib.parse import urlsplit
 
@@ -45,7 +45,7 @@ def redact(text: str) -> str:
     return text
 
 
-# Ozel nitelikli veri isareti (Anayasa 8.1-8.2). Kaba bir ilk suzgectir, tam degildir:
+# Ozel nitelikli veri isareti (KVKK md.6 ve 9). Kaba bir ilk suzgectir, tam degildir:
 # eslesirse metin dis modele GONDERILMEZ, yedek kartla devam edilir. "ilaçlama" (bocek ilaclama) bir is alanidir,
 # ilac degildir; "ilaçları" yine hassastir.
 _SENSITIVE = re.compile(

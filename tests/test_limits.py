@@ -1,4 +1,4 @@
-"""Meslek kisitlari (107, Anayasa 7.19): kisit turun kaydindan okunur, ustten miras alir; kodda meslek adi yoktur."""
+"""Meslek kisitlari (107, meslek kanunlari): kisit turun kaydindan okunur, ustten miras alir; kodda meslek adi yoktur."""
 from __future__ import annotations
 
 import re

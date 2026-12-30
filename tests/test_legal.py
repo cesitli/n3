@@ -99,7 +99,7 @@ async def test_prices_page_package_contents(cl, monkeypatch):
 
 
 async def test_prices_page_policy_closed_shows_no_price(cl, monkeypatch):
-    # Onaylanmamis fiyat yayimlanmaz (Anayasa 7.9)
+    # Onaylanmamis fiyat yayimlanmaz
     _stub(monkeypatch, {**ACTIVE, "topup_open": False, "packages_kurus": []}, [])
     t = (await cl.get("/fiyatlar")).text
     assert "/kredim?paket=" not in t and "ld+json" not in t

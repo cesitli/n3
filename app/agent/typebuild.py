@@ -1,4 +1,4 @@
-"""Katalogda olmayan turu o anda kurmak (model onerir, cekirdek denetler; Anayasa 1.1).
+"""Katalogda olmayan turu o anda kurmak (model onerir, cekirdek denetler).
 
 Akis:
   1. Ipucu (modelin adlandirdigi nesne) varsa: ayni ya da cok benzer tur zaten var mi? Varsa o kullanilir
@@ -9,7 +9,7 @@ Akis:
   3. Cekirdek turu `core.type_create` ile acar (emerging). Tur kuranin isinde hemen calisir; farkli
      kullanicilar kullandikca ortak listeye kendiliginden gecer (core.type_use).
 
-Ozel nitelikli alan (saglik vb.) tur olarak acilmaz (Anayasa 8.2). Hata ya da butce asimi akisi bozmaz:
+Ozel nitelikli alan (saglik vb.) tur olarak acilmaz (KVKK md.6 ve 9). Hata ya da butce asimi akisi bozmaz:
 tur kurulamazsa None doner ve akis eskisi gibi (turusuz) devam eder.
 """
 from __future__ import annotations

@@ -2,7 +2,7 @@
 
 Yalniz okur (L0). Kullanicinin mesajlari ve kart cevaplari "ben", vekilin yanitlari ve sordugu
 kartlar "vekil", araclarin yaptigi isler kisa "iz" satiri olur. Model metin uretmez; her satir
-kayitli bir olaydan turetilir (Anayasa 1.1).
+kayitli bir olaydan turetilir.
 """
 from __future__ import annotations
 

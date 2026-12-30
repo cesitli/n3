@@ -1,4 +1,4 @@
-"""Ilan, talep ve sayfa metni: model onerir, cekirdek denetler, sahibi onaylar (Anayasa 13.15).
+"""Ilan, talep ve sayfa metni: model onerir, cekirdek denetler, sahibi onaylar.
 
 - Modele yalniz karsi tarafin zaten gorecegi bilgiler gider ("karsi tarafa gider" isaretli cevaplar, islem, il/ilce);
   tutar, serbest metin, ilk cumle, resim ve kimlik gitmez.

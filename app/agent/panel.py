@@ -1,7 +1,7 @@
 """Kullanici paneli: kim oldugu, rolleri, isleri, N3'un hatirladiklari ve bugunku kullanim.
 
 Yalniz okur (L0); her sorgu owner_id ile ve RLS altinda calisir: kullanici yalniz kendi verisini gorur.
-Hafiza silme kullanicinin hakkidir (Anayasa 6.5, 8.4).
+Hafiza silme kullanicinin hakkidir (KVKK md.11).
 """
 
 from __future__ import annotations
@@ -97,7 +97,7 @@ async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
     }
 
     memories = []
-    if role_edge_id is not None:  # rol izolasyonu: yalniz etkin rolun hafizasi (Anayasa 2.3)
+    if role_edge_id is not None:  # rol izolasyonu: yalniz etkin rolun hafizasi
         memories = await part("memories", lambda: _memories(conn, owner_id, role_edge_id), [])
 
     from app.llm.client import daily_limit, user_calls_today
@@ -446,7 +446,7 @@ async def more(conn: AsyncConnection, owner_id: UUID, ready: list[dict]) -> list
 
 async def role(conn: AsyncConnection, owner_id: UUID, key: str) -> dict | None:
     """Sag paneldeki Rol sekmesi: secili rolun sayfasi, isleri, araclari, meslegi, belgeleri, hizli isleri ve o rolde hatirlananlar.
-    Rol izolasyonu (Anayasa 2.3): yalniz bu rolun kaydi okunur. Kisinin boyle bir rolu yoksa None."""
+    Rol izolasyonu: yalniz bu rolun kaydi okunur. Kisinin boyle bir rolu yoksa None."""
     from app.screens.compose import starters
 
     row = next((r for r in await user_roles(conn, owner_id) if r["name"] == key), None)

@@ -1,4 +1,4 @@
-"""Katalog urunlerine ozgun metin (Anayasa 13.19 f, l; 120).
+"""Katalog urunlerine ozgun metin (120).
 
 Tedarikcinin hazir metni butun bayilerinde aynidir. Yayindaki her urune dosyadaki bilgiden yeni bir metin yazilir:
 

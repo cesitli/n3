@@ -1,4 +1,4 @@
-"""Kurumun vekili sayfada kendisi cevaplar (048; Anayasa 13.14(e) istisnasi, v1.7).
+"""Kurumun vekili sayfada kendisi cevaplar (048; v1.7).
 
 Yonetme yetkili uye vekile `sayfada_cevap` isini verirse kurumun herkese acik isletme sayfasinda "Vekile sor"
 kutusu gorunur. Vekil yalniz sayfada zaten yayimli bilgiyi soyler: isletmenin yazdigi hizmet ve fiyat, saatler,

@@ -4,8 +4,10 @@ Proje: cesitliilanlar.com. Sohbet-öncelikli, dinamik, LLM destekli platform (1M
 
 Tek kural (docs/N3-Anayasa.md): Sistem başkasına zarar veren ya da kanuna aykırı bir işi yapmaz ve geri kalan her şeyi yapabilmek için kendini geliştirir.
 - Bir isteği "Anayasa'ya aykırı" ya da "kapsam dışı" diye geri çevirme. Yalnız iki soru sor: birine zarar verir mi, kanuna aykırı mı? İkisi de hayırsa yap; bugün yapılamıyorsa eksik geliştirme işidir.
-- docs/N3-Anayasa-v1.md (işleyiş kuralları) ve docs/N3-Sozlesmeler-v1.md bugünkü çalışma biçimini anlatır; oku, ama engel sayma. İstek bir satırla çelişiyorsa satırı aynı PR'da güncelle.
-- Kanundan gelen satırlar ve kişiyi koruyan önlemler (onay, veri yalıtımı, olay kaydı) tek kuralın uygulanışıdır; koruduğu şeyi kaldırma.
+- Eski işleyiş kuralları (Anayasa v1.50) iptal edildi; eski PR ve göç dosyalarındaki "Anayasa 7.10" gibi numaraların hükmü yoktur. Kodda bir sınır görürsen kaynağını sor: kanun ya da kişiyi korumak değilse kaldır.
+- Önerilmiş ve onaylanmış olan da son hali değildir: her yeni durumda geliştirilir. Onay "böyle kalsın" demek değil, "buradan başla" demektir.
+- Kanunun aradığı şartlar ve kişiyi koruyan önlemler (onay, veri yalıtımı, olay kaydı) docs/N3-Kanun.md'dedir; koruduğu şeyi kaldırma.
+- docs/N3-Sozlesmeler-v1.md kodun bugünkü halini anlatır, kural koymaz.
 
 Bugünkü çalışma biçimi (değişebilir)
 - Dört ilkel: nodes, edges, intents, memories (+ events, jobs, llm_calls). Statik kategori tablosu yok.

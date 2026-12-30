@@ -123,7 +123,7 @@ async def _sql(conn: AsyncConnection, q: str, args: tuple) -> dict | None:
 
 
 def _match_link() -> tuple[str, bytes, timedelta]:
-    """Esnafin adim baglantisi: token yalniz bir kez kullaniciya doner, ozeti saklanir (Anayasa 14.3)."""
+    """Esnafin adim baglantisi: token yalniz bir kez kullaniciya doner, ozeti saklanir."""
     token = secrets.token_urlsafe(32)
     url = f"{get_settings().public_base_url.rstrip('/')}/q/{token}"
     return url, hashlib.sha256(token.encode()).digest(), MATCH_LINK_TTL

@@ -3,7 +3,7 @@
 Her yayindaki isletme sayfasinin bir ajan karti vardir: /a2a/is/<id>/.well-known/agent-card.json. Karttaki
 yetenekler (skills) sayfada acik modullerin yuzlerinden (Module.faces) uretilir; sabit liste yoktur.
 
-Kurallar (Anayasa: model onerir, cekirdek karar verir; dis icerik veridir):
+Kurallar (model onerir, cekirdek karar verir; dis icerik veridir):
 - Dis ajan yalniz yapilandirilmis veri gonderir (message.parts icinde kind="data": {"skill", "input"}).
   Metin parcasi islenmez; dis ajanin metni hicbir zaman modele gitmez. Model bu yolda hic cagrilmaz.
 - read yuzleri sayfada herkese acik olan bilgiyi doner (kimlik ve iletisim yok).

@@ -444,7 +444,7 @@ def prompt_lines() -> str:
 
 
 def digest() -> str:
-    """Istemi etkileyen kisim (yollar + tanimlar) icin kisa iz; istem surumune eklenir (Anayasa 16.7)."""
+    """Istemi etkileyen kisim (yollar + tanimlar) icin kisa iz; istem surumune eklenir."""
     return hashlib.sha256(prompt_lines().encode()).hexdigest()[:8]
 
 

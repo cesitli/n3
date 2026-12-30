@@ -1,4 +1,4 @@
-"""Gizli metni sifreli saklama (Anayasa 8.7): AES-256-GCM, veritabani yalniz sifreli degeri gorur.
+"""Gizli metni sifreli saklama (KVKK): AES-256-GCM, veritabani yalniz sifreli degeri gorur.
 
 Anahtar N3_SEAL_KEY'den turetilir (en az 32 karakter); yazilmamissa N3_HMAC_KEY'den. Degerin ilk bayti hangisi
 oldugunu soyler: sonradan N3_SEAL_KEY eklenince eski kayitlar da acilir. Baglam (aad) degeri kaydina baglar:

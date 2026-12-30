@@ -6,10 +6,10 @@ isin olaylarindan turetilir. Karti ve tutari cekirdek kurar; mesaj metni baglayi
 
 Bu modul:
 - kural katmani (`scan`): numara, IBAN, e-posta, baglanti, kapora/on odeme kaliplari. Mesaj engellenmez:
-  gonderene iletisim bilgisi icin bir kez sorulur, alana uyari seridi gosterilir (Anayasa 8: yasak yerine riza).
+  gonderene iletisim bilgisi icin bir kez sorulur, alana uyari seridi gosterilir (KVKK: yasak yerine riza).
 - talep edenin ve karsi tarafin (baglantiyla) uclari icin cekirdek cagrilari ve hata metinleri,
 - vekilin hazir cevap onerileri (kural) ve "nerede kaldik" ozeti (once kural; model yalniz izin varsa ve
-  ciktisindaki her sayi konusmada geciyorsa kullanilir: fiyat uydurmaz, Anayasa 17.1).
+  ciktisindaki her sayi konusmada geciyorsa kullanilir: fiyat uydurmaz).
 """
 from __future__ import annotations
 
@@ -222,7 +222,7 @@ async def report(conn: AsyncConnection, intent_id: UUID, room: UUID, body: Repor
 
 async def nudge(conn: AsyncConnection, intent_id: UUID, room: UUID) -> dict:
     """Karsi tarafa yeni oda baglantisi; gonderen kullanicinin kendisidir (wa.me, numarasiz)."""
-    token = secrets.token_urlsafe(32)   # 256 bit (Anayasa 14.3a)
+    token = secrets.token_urlsafe(32)   # 256 bit
     await _one(conn, "SELECT core.room_relink(%s, %s, %s, %s) AS r",
                (intent_id, room, hashlib.sha256(token.encode()).digest(), ROOM_LINK_TTL))
     cur = await conn.execute("SELECT name FROM core.nodes WHERE id = %s", (room,))

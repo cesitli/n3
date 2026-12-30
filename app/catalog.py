@@ -28,7 +28,7 @@ kalem adindan ("Slim fit gömlek") turu bulan kokler (talep yonlendirmesindeki w
 Arama motoru tipi (schema_org, 051): isletme sayfasinin yapilandirilmis verisindeki schema.org alt tipi
 ("HairSalon", "Plumber"). Turun kendisinde yoksa ustlerinden gelir, hicbirinde yoksa LocalBusiness (app/seo.py).
 
-Meslek kisitlari (closed, 107; Anayasa 7.19): kanunun ucret duyurusunu ya da reklami yasakladigi mesleklerde hangi
+Meslek kisitlari (closed, 107; meslek kanunlari): kanunun ucret duyurusunu ya da reklami yasakladigi mesleklerde hangi
 yuzeylerin kapali oldugu turun kaydindadir; ustteki kisit alt turde de gecerlidir, alt tur onu yalniz `open` ile acar (closed_in). `closed_why`: sahibine
 gosterilen neden, `license`: yayindan once istenen sicil numarasi ({label, hint}). Meslek adi kodda gecmez.
 
@@ -70,7 +70,7 @@ FIELD_ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,29}$")
 MAX_FIELDS = 12          # bir turun kendi alanlari
 MAX_ALL_FIELDS = 16      # mirasla birlikte
 MAX_FIELD_OPTIONS = 24
-# Arama motorlarinda gorunurluk (094, Anayasa 13.13): turun tanimindan gelir, koda sabitlenmez.
+# Arama motorlarinda gorunurluk (094): turun tanimindan gelir, koda sabitlenmez.
 #   default  yayindaki kayit sahibine ayrica sorulmadan dizine acilir
 #   consent  sahibi yayinlarken acikca isaretlerse acilir (kisinin kendini ya da evini anlatan talepler)
 #   never    hic acilmaz; giris sayfasi da yoktur (saglik, siyasi gorev, dernek gibi ozel nitelikli turler)

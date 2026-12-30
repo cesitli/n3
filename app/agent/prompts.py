@@ -1,8 +1,8 @@
-"""Surumlu istemler (Anayasa 16.7). Degisiklikte surum artirilir."""
+"""Surumlu istemler. Degisiklikte surum artirilir."""
 
 from app import actions, lexicon, modules
 
-# Tek tur = tek model cagrisi (Anayasa 9.2: once ucuz yol). Model hem kisa dogal yaniti
+# Tek tur = tek model cagrisi (once ucuz yol). Model hem kisa dogal yaniti
 # hem de bir sonraki kucuk soru kartini onerir; ozet/onay/kisi secimi kartlarini cekirdek kurar.
 # Talep yollari islem sozlugunden (031) gelir; sozluk tohumdan farkliysa surume izi eklenir: converse_version().
 CONVERSE_VERSION = "converse/v46"

@@ -1,4 +1,4 @@
-"""Ayni urun baska tedarikcide de var mi (Anayasa 13.19 k).
+"""Ayni urun baska tedarikcide de var mi.
 
 Barkod belirleyicidir: gecerli GTIN aynisa urun aynidir. Barkod yoksa ada ve resme bakilip satici icin oneri cikar;
 kendiliginden birlestirilmez, satici "ayni" deyince urun var olan ilana baglanir, "farkli" deyince ayri ilan olur.
