@@ -3,6 +3,7 @@ puan ve ucret kapalidir. Calistirma: test_flow_db.py ile ayni (N3_TEST_ADMIN_URL
 import psycopg
 import pytest
 
+from tests.onayli import onayli
 from tests.test_booking_db import SETUP as KUAFOR
 from tests.test_booking_db import _as, _new_guest
 from tests.test_booking_tools_db import _body, _free
@@ -102,4 +103,30 @@ async def test_new_type_under_a_limited_parent_is_limited(client):  # noqa: F811
         assert "price" in got[0] and not got[1]
         c.execute("INSERT INTO core.nodes (kind, name, attributes, visibility, status) VALUES ('type','deneme_arabulucu','{\"parents\":[\"hukuk\"]}','public','active')")
         assert set(c.execute("SELECT core.type_closed(ARRAY['deneme_arabulucu'])").fetchone()[0]) == set(got[0])
+        # Ustunun kapattigini alt tur kendi kaydiyla acar: uygulama ile veritabani ayni seyi soyler
+        from app import catalog
+        for t in catalog.current().trades:
+            assert set(c.execute("SELECT core.type_closed(ARRAY[%s])", (t.key,)).fetchone()[0]) == catalog.closed_in(t.key), t.key
+        assert "quote" not in catalog.closed_in("diyetisyen") and "price" in catalog.closed_in("diyetisyen")
         c.rollback()
+
+
+@onayli("saglik-genel")
+async def test_dietitian_can_be_asked_for_a_quote(client):  # noqa: F811
+    """Diyetisyen arayan hem sayfalari gorur hem kisiye ozel teklif isteyebilir; sayfada fiyat yine yazmaz."""
+    cl = client
+    await _new_guest(cl)
+    jid = (await cl.post("/v1/chat", json={"message": "Diyetisyenim, sayfa açıp randevu vermek istiyorum"})).json()["intent_id"]
+    setup = {**{k: v for k, v in SETUP.items() if k != "license_no"}, "business_name": "Örnek Beslenme", "business_type": "diyetisyen", "capabilities": ["booking", "quote"],
+             "services": [{"name": "İlk görüşme", "minutes": 45, "price_try": 900}]}
+    r = await cl.post(f"/v1/jobs/{jid}/booking", json={"setup": setup, "publish": True, "accept_terms": True})
+    assert r.status_code == 200, r.text
+    lid = r.json()["listing_id"]
+    pub = (await cl.get(f"/v1/listings/{lid}")).json()["listing"]
+    assert "quote" in pub["business"]["capabilities"] and "900" not in str(pub)
+    await _new_guest(cl)
+    iid = await _to_pick(cl, "Usta bir diyetisyen arıyorum")
+    m = (await cl.get(f"/v1/jobs/{iid}/match")).json()
+    assert not m["visibility"].get("closed") and any(p["listing_id"] == lid for p in m["booking_pages"])
+    r = await cl.post(f"/v1/intents/{iid}/providers", json={"contacts": [{"name": "Örnek Kişi", "phone": "0532 111 22 33"}]})
+    assert r.status_code == 200, r.text

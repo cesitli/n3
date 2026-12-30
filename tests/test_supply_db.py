@@ -744,6 +744,80 @@ async def test_a_type_is_not_everything_inside_it(client, ted, monkeypatch):  # 
         shelf.forget()
 
 
+async def test_missing_product_offers_substitutes_and_services(client, ted, monkeypatch):  # noqa: F811
+    """Aranan satista yoksa muadili gosterilir: ayri baslikta ve nedeniyle, "bu" diye degil. Muadili modelden gecmeyen urun
+    gorunmez; ayni ihtiyaci gideren hizmet de onerilir, yalniz katalogda varsa. Aranan varsa muadile hic bakilmaz."""
+    from app import catalog, ratelimit
+    from app.agent import shelf
+    from app.db.pool import anon_tx
+    from app.llm import client as llm
+    from app.llm.base import LLMResult
+    from app.llm.fake import FakeProvider
+    monkeypatch.setattr(catalog, "_current", catalog.current())
+    async with anon_tx() as conn:
+        await catalog.refresh(conn)
+    ted.rows = {f"K{i}": {"name": n, "cat": "Ev", "buy": 100 + i, "stock": 20}
+                for i, n in enumerate(("Krem Stor Perde", "Beyaz Jaluzi", "Perde Rayı", "Kadife Kırlent", "Pamuklu Havlu", "Keten Masa Örtüsü"))}
+    _, iid = await _ac(client, ted)
+    v = await _bekle(client, iid)
+    await _seller(client)
+    _q("UPDATE core.sellers SET live = coalesce(draft, live), draft = NULL, status = 'active' WHERE owner_id = (SELECT owner_id FROM core.intents WHERE id = %s) RETURNING 1", iid)
+    await _yayinla(client, iid, v, categories={c["name"]: "giyim" for c in v["categories"]})
+    shelf.forget()
+    tur = catalog.get("giyim").label
+    istek: dict = {}
+    muadil: dict[str, str] = {}
+    soruldu: list[dict] = []
+
+    class Model(FakeProvider):
+        async def complete_json(self, system, user, *, purpose, **kw):
+            if purpose == "shelf":
+                soruldu.append(q := json.loads(user))
+                return LLMResult(text=json.dumps({"ayni": [], "muadil": [{"no": x["no"], "neden": muadil[x["ad"]]} for x in q["urunler"] if x["ad"] in muadil]
+                                                  + [{"no": 999, "neden": "yok"}, "bozuk"]}), provider=self.name, model="d")
+            r = await super().complete_json(system, user, purpose=purpose, **kw)
+            if purpose != "converse":
+                return r
+            c = json.loads(user.split("\n\nOnceki")[0])
+            d = {"kind": "buy", "reply": "Bakalım.", "card": None, **istek} if "satistaki_turler" in c else {**json.loads(r.text), "kind": "buy", "raflar": []}
+            return LLMResult(text=json.dumps(d), provider=self.name, model="d")
+    llm.set_provider(Model())
+
+    async def yaz(t):
+        ratelimit.reset()
+        soruldu.clear()
+        await _new_guest(client)
+        r = (await client.post("/v1/chat", json={"message": t})).json()
+        return r, next((b for b in (r["screen"] or {}).get("blocks", []) if b["type"] == "results"), None)
+    try:
+        istek["raflar"] = [{"tur": tur, "ad": ["tül perde"]}, {"tur": tur, "ad": ["stor", "jaluzi", "ray"], "muadil": True}]
+        muadil |= {"Krem Stor Perde": "ışığı keser, camı aynı biçimde örter", "Beyaz Jaluzi": "%50 daha ucuz"}
+        r, b = await yaz("tül perde arıyorum")
+        assert not b["items"] and not b["near"] and r["intent_id"] is None and "satışta yok" in r["reply"] and "muadil" in r["reply"]
+        assert {x["title"]: x["why"][0] for x in b["alts"]} == {"Krem Stor Perde": muadil["Krem Stor Perde"], "Beyaz Jaluzi": "aynı ihtiyacı karşılar"}
+        assert b["start"] == "tül perde arıyorum"                                 # aradigini yine is olarak baslatabilir
+        muadil.clear()                                                            # muadili de yok: eskisi gibi is olur
+        r, b = await yaz("tül perde arıyorum")
+        assert b is None and r["intent_id"]
+        istek["hizmet"] = ["halı yıkama", "qwxz"]
+        r, b = await yaz("tül perde arıyorum")
+        assert [x["label"] for x in b["services"]] == [trade_label("halı yıkama")] and b["services"][0]["say"] and "hizmet" in r["reply"]
+        istek["raflar"] = []
+        r, b = await yaz("halı yıkama makinesi arıyorum")
+        assert b["services"] and not b["items"] and r["intent_id"] is None
+        istek.update(hizmet=[], raflar=[{"tur": tur, "ad": ["havlu"]}, {"tur": tur, "ad": ["kırlent"], "muadil": True}])
+        r, b = await yaz("havlu arıyorum")
+        assert [x["title"] for x in b["items"]] == ["Pamuklu Havlu"] and "alts" not in {k for k, v in b.items() if v} and not soruldu
+    finally:
+        llm.set_provider(None)
+        shelf.forget()
+
+
+def trade_label(text: str) -> str:
+    from app.places.trades import trade_for
+    return trade_for(text).label
+
+
 async def test_closing_words_do_not_open_a_job(client):  # noqa: F811
     from app.agent import navigate
 

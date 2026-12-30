@@ -311,6 +311,13 @@ class Found(BaseModel):
     picks: Annotated[dict[Annotated[str, Field(max_length=60)], Annotated[str, Field(max_length=60)]], Field(max_length=6)] = {}   # cumledeki secenekler ("M")
 
 
+class Substitute(BaseModel):
+    """Aranan urunun yerine gecebilecek hizmet: dokununca `say` cumlesi yazilmis gibi baslar."""
+    model_config = ConfigDict(extra="forbid")
+    label: Annotated[str, Field(max_length=80)]
+    say: Annotated[str, Field(max_length=160)]
+
+
 class Results(_B):
     """Cumleyle arama (app/agent/find.py): olcutlere uyan kayitlar sirali, yakin olanlar nedeniyle ayri.
     q ve drop: ekrandaki aramanin kendisi; olcut cikarma ve sonraki kisa ek ("dizel olsun") bunlarla surer."""
@@ -326,6 +333,8 @@ class Results(_B):
     side: Literal["supply", "demand"] = "supply"
     start: Annotated[str, Field(max_length=300)]                    # "Bu aramayla iş başlat": isin ilk cumlesi
     missed: Annotated[list[Annotated[str, Field(max_length=40)]], Field(max_length=3)] = []
+    alts: Annotated[list[Found], Field(max_length=6)] = []          # aranan satista yok: onun isini goren muadil urunler, nedeniyle
+    services: Annotated[list[Substitute], Field(max_length=3)] = []  # ayni ihtiyaci gideren hizmetler
 
 
 class Data(_B):

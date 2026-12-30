@@ -115,6 +115,28 @@ def tools_of(p: dict) -> list[dict]:
             for k, v in tools.items() if v for (t, h, lb, sb) in (v,)]
 
 
+# Henuz kaydi olmayan arac da bulunur: (ad, adres, ne yapar, gereken sayfa yetenekleri; bos: her isletme sayfasi, kapaliysa gizleyen kisit)
+_START: dict[str, tuple[str, str, str, frozenset[str], str | None]] = {
+    "calendar": ("Randevu takvimi", "/takvim", "Gün, hafta ve ay; elle randevu yaz, takvimine bağla", frozenset({"booking"}), None),
+    "crm": ("Müşteri defteri", "/musteriler", "Randevu ve siparişlerden kendiliğinden dolar", frozenset(), None),
+    "workorders": ("İş emirleri", "/is-emirleri", "Aldığın işi kalemleriyle yaz, müşteri tutarı bağlantıdan onaylasın", frozenset(), None),
+    "packages": ("Abonelik ve paket", "/paketler", "Seans paketi ya da aylık abonelik sat, kullanımı düş", frozenset(), None),
+    "stock": ("Stok ve depolar", "/stok", "Mal gelişi, fire, sayım, az kalan uyarısı", frozenset({"order"}), None),
+    "hrm": ("İzin ve çalışma planı", "/izinler", "Kapalı gün ve izin ekle; o günler müşteriye kapanır", frozenset({"booking"}), None),
+    "promos": ("Kampanyalar", "/kampanyalar", "Sayfandaki fiyatlara süreli indirim koy", frozenset({"booking", "order", "rental"}), "price"),
+    "sponsor": ("Öne çıkar", "/one-cikar", "Kaydın, işine uyan kişilere “Sponsorlu” etiketiyle görünsün", frozenset(), "sponsor"),
+    "cashbook": ("Gelir-gider defteri", "/gelir-gider", "Geliri gideri yaz, ayın netini gör, mali müşavirine döküm ver", frozenset(), None),
+    "documents": ("Belgelerim", "/belgeler", "Sohbette hazırladığın fatura, makbuz, sözleşme", frozenset(), None),
+}
+
+
+def more_tools(ready: set[str], caps: set[str], closed: set[str]) -> list[dict]:
+    """Isletme sayfasi olanin henuz kullanmadigi araclar: ici bos diye gizlenmez, ne ise yaradigi ve adresi yazar. Sayfanin
+    yetenegine uymayan (siparis almayana stok) ve mesleginde kapali olan arac cikmaz."""
+    return [{"id": k, "title": t, "href": h, "sub": sub} for k, (t, h, sub, need, shut) in _START.items()
+            if k not in ready and (not need or need & caps) and shut not in closed]
+
+
 def panel_screen(p: dict) -> dict:
     """Panelim: yalniz icerigi olan bolumler; seni bekleyenler en ustte; etkin rol isletmeyse isletme
     bolumleri, degilse kendi islerin once gelir. p: panel.panel ciktisi."""
@@ -192,6 +214,8 @@ def panel_screen(p: dict) -> dict:
     business = any(r.get("active") and r.get("page") for r in roles)
     if biz is not None and tools:
         biz["tools"] = [{"id": k, "title": t, "href": h, "label": lb, "sub": sb} for k, (t, h, lb, sb) in tools.items()]
+    if biz is not None and p.get("more_tools"):
+        biz["more"] = p["more_tools"]
     loose = [] if biz is not None else [
         {"type": "links", "id": k, "title": t, "items": [{"href": h, "label": lb, "sub": sb}]}
         for k, (t, h, lb, sb) in tools.items()]

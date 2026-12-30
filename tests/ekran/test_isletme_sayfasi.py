@@ -1,5 +1,6 @@
 """Isletme sayfasi (docs/Onayli-Ekranlar.md)."""
 import re
+from datetime import date, timedelta
 from io import BytesIO
 
 from PIL import Image
@@ -140,3 +141,54 @@ async def test_isletme_telefonuyla_ve_googlea_acik_yayinlar(sayfa, site):
     assert robots % "noindex" in (await sayfa.api.get(adres)).text
     await ac.click()
     await expect(kapat).to_be_visible()
+
+
+def _dolu_kurulum() -> dict:
+    """Formun kaydedebildigi butun ayarlar dolu. Kalemlerin cogu hizmet: urun ayarlari yine sahibinin sectigi gibi kalmali."""
+    gun = (date.today() + timedelta(days=5)).isoformat()
+    return {**SETUP, "contact": {"phone": "0362 123 45 67", "address": "Cumhuriyet Cad. No: 12", "show_address": False},
+            "intro": "Mahallenin kuaförü.", "capabilities": ["booking", "order", "rental", "quote"],
+            "services": [
+                {"name": "Saç kesimi", "minutes": 30, "price_try": 400, "seats": 3, "when": {"days": [1, 2], "from": "10:00", "to": "12:00"}},
+                {"name": "Fön", "minutes": 45, "price_try": 200, "unit": "seans"},
+                {"name": "Saç boyama", "variants": [{"name": "Kısa saç", "minutes": 60, "price_try": 900}, {"name": "Uzun saç", "minutes": 90}]},
+                {"name": "Bakım seti", "price_try": 150, "stock": 7, "rent_units": 2}],
+            "step": 15, "capacity": 2, "horizon_days": 30, "min_notice": 120, "cancel_notice": 1440, "auto": True, "gap": 10,
+            "repeat_max": 4, "waitlist": True, "search": False,
+            "questions": [{"label": "Kaç kişi geleceksiniz?", "required": True, "options": ["1", "2"]}],
+            "online": ["Fön"], "meet_url": "https://meet.jit.si/deneme", "extras": [{"name": "Maske", "price_try": 100, "minutes": 10, "only": ["Fön"]}],
+            "special": [{"date": gun, "open": "10:00", "close": "14:00"}],
+            "rates": [{"days": [6], "from": "10:00", "to": "12:00", "percent": 20}],
+            "deposit": {"kind": "percent", "value": 20}, "deposit_account": {"iban": "TR330006100519786457841326", "holder": "Deneme Ltd"},
+            "resources": [{"name": "Ayşe", "title": "Usta", "skills": ["Fön"], "days": [1, 3], "open": "10:00", "close": "18:00", "prices": {"Fön": 250}}],
+            "delivery": [{"kind": "pickup"}, {"kind": "cargo", "fee_try": 50}],
+            "seo_title": "Deneme Kuaför İlkadım", "seo_description": "İlkadım'da saç kesimi, fön ve saç boyama; saatini sayfadan seç."}
+
+
+@onayli("sayfa-ayar-kalir")
+async def test_acip_kaydetmek_hicbir_ayari_silmez(sayfa):
+    """Formda gorunmeyen ya da sorulmayan bir ayar, sayfa yeniden acilip kaydedilince sessizce silinmez."""
+    await sayfa.guest()
+    r = await sayfa.api.post("/v1/chat", json={"message": "Kuaför salonum için randevu vereceğim"})
+    iid = r.json()["intent_id"]
+
+    async def yaz(**govde):
+        r = await sayfa.api.post(f"/v1/jobs/{iid}/booking", json={"setup": _dolu_kurulum(), **govde})
+        assert r.status_code == 200, r.text
+
+    async def ac_kaydet(durum):
+        once = (await sayfa.api.get(f"/v1/jobs/{iid}/booking")).json()["setup"]
+        p = await sayfa.open(f"/is/{iid}")
+        async with p.expect_response(lambda x: x.request.method == "POST" and x.url.endswith(f"/{iid}/booking")) as cevap:
+            await p.get_by_role("button", name="Taslak olarak kaydet").first.click()
+        assert (await cevap.value).status == 200
+        sonra = (await sayfa.api.get(f"/v1/jobs/{iid}/booking")).json()["setup"]
+        fark = {k: (once.get(k), sonra.get(k)) for k in {*once, *sonra} if once.get(k) != sonra.get(k)}
+        assert not fark, f"{durum}: {fark}"
+
+    await yaz()
+    await ac_kaydet("taslak")
+    await yaz(publish=True, accept_terms=True)
+    r = await sayfa.api.post(f"/v1/jobs/{iid}/booking/off")
+    assert r.status_code == 200, r.text
+    await ac_kaydet("yayından kalkmış")

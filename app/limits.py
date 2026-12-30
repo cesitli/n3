@@ -2,7 +2,8 @@
 kapali yuzeyler.
 
 Hangi turde neyin kapali oldugu katalogdadir (type.closed, ustten miras; app/catalog.py closed_in): kodda meslek adi yoktur,
-yeni bir meslek yalniz kaydina `closed` yazilarak ya da kisitli bir ust ture baglanarak bu kurallara girer.
+yeni bir meslek yalniz kaydina `closed` yazilarak ya da kisitli bir ust ture baglanarak bu kurallara girer. Ustunun kapattigi
+bir yuzey o meslekte serbestse kaydina `open` yazilir (131): diyetisyen soran kisiye ozel teklif verir, hekim vermez.
 
   quote    teklif toplanmaz, ilan ve talep yayinlanmaz: is, sayfalari listeler; kisi birini secip randevu ister ya da yazar
   price    sayfada fiyat, indirim, kapora ve kampanya olmaz

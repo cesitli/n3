@@ -383,6 +383,8 @@ def _search_journeys(t: catalog.Type) -> list[catalog.Journey]:
     js = catalog.current().journeys
     keys = list(sentences(t)) or [k for k in js if k in t.routes and js[k].start and k != "booking"
                                   and "quote" not in catalog.closed_in(t.key)]      # teklif toplanmayan meslek (107)
+    if "price" in catalog.closed_in(t.key):      # teklif kisiye ozel verilir ama baslik fiyat vaat etmez (131)
+        keys = [k for k in keys if actions.hold(k)]
     return sorted((js[k] for k in keys), key=lambda j: j.search.get("order", 99))
 
 

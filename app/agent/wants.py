@@ -174,6 +174,12 @@ class Pick(BaseModel):
     tur: str
     ad: list[str] = []
     ozellik: list[str] = []
+    muadil: bool = False         # istenen seyin kendisi degil, onun isini goren baska bir urun
+
+    @field_validator("muadil", mode="before")
+    @classmethod
+    def _yes(cls, v: object) -> bool:
+        return v is True
 
     @field_validator("ad", "ozellik", mode="before")
     @classmethod

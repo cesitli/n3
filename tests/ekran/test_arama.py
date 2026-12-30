@@ -108,3 +108,36 @@ async def test_resimli_kayit_listede_buyuk_resmiyle(sayfa, temiz):
     assert await satir.locator("img").evaluate("(i) => i.decode().then(() => i.naturalWidth > 0)")
     await expect(satir.locator(".fd-price")).to_be_visible()
     await _sigar(p)
+
+
+@onayli("arama-muadil")
+async def test_aranan_yoksa_muadili_ve_hizmeti_ayri_baslikta(sayfa, temiz):
+    """Sunucunun bulduğu muadiller "bu" diye değil, muadil başlığında ve nedeniyle; hizmete dokununca o istek başlar."""
+    x = await _kur(sayfa)
+    await sayfa.guest()
+    p = await sayfa.open("/")
+    r = await sayfa.api.post("/v1/chat", json={"message": x.cumle(500_000, SOZ)})
+    d = r.json()
+    blok = next(b for b in d["screen"]["blocks"] if b["type"] == "results")
+    kayit = blok["items"][0]
+    blok |= {"items": [], "near": [], "total": 0, "alts": [{**kayit, "why": ["ışığı keser, camı aynı biçimde örter"]}],
+             "services": [{"label": "Halı yıkama", "say": "Halı yıkama için teklif almak istiyorum"}]}
+    d["reply"] = "Aradığın ürün şu an satışta yok."
+    gelen = []
+
+    async def cevap(route):
+        gelen.append(route.request.post_data_json["message"])
+        await route.fulfill(json=d)
+    await p.route("**/v1/chat", cevap)
+    await p.fill("#ask-input", "tül perde arıyorum")
+    await p.click("#ask-go")
+    liste = p.locator(".fd")
+    await expect(liste.get_by_text(re.compile("^Muadil ürünler"))).to_be_visible()
+    await expect(liste.locator(".fd-list.alts .fd-why")).to_contain_text("ışığı keser")
+    await expect(liste.locator(".fd-list:not(.near) .fd-item")).to_have_count(0)
+    await expect(liste.get_by_role("button", name="Bu aramayla iş başlat")).to_be_visible()
+    await _sigar(p)
+    await sayfa.shot("muadil")
+    await liste.get_by_role("button", name=re.compile("^Halı yıkama")).click()
+    await expect(p.locator(".bubble.me").last).to_contain_text("Halı yıkama için teklif")
+    assert gelen[-1].startswith("Halı yıkama")

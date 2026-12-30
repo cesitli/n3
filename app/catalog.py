@@ -29,7 +29,7 @@ Arama motoru tipi (schema_org, 051): isletme sayfasinin yapilandirilmis verisind
 ("HairSalon", "Plumber"). Turun kendisinde yoksa ustlerinden gelir, hicbirinde yoksa LocalBusiness (app/seo.py).
 
 Meslek kisitlari (closed, 107; Anayasa 7.19): kanunun ucret duyurusunu ya da reklami yasakladigi mesleklerde hangi
-yuzeylerin kapali oldugu turun kaydindadir; ustteki kisit alt turde de gecerlidir (closed_in). `closed_why`: sahibine
+yuzeylerin kapali oldugu turun kaydindadir; ustteki kisit alt turde de gecerlidir, alt tur onu yalniz `open` ile acar (closed_in). `closed_why`: sahibine
 gosterilen neden, `license`: yayindan once istenen sicil numarasi ({label, hint}). Meslek adi kodda gecmez.
 
 Okuma: acilista ve her REFRESH_SECONDS saniyede bir seed+shared turler bellege yuklenir; emerging turler
@@ -135,6 +135,7 @@ class Type:
     # fields (yalniz ilanda sorulan ek alanlar; isletme sayfasindaki kaleme girmez), nouns (genel ad yerine sorulan urun adlari), options (alicinin sececegi alanlar), condition (durum alani + schema.org)
     listing: dict = field(default_factory=dict, hash=False)
     closed: frozenset[str] = frozenset()   # bu meslekte kapali yuzeyler (107); miras icin closed_in
+    opened: frozenset[str] = frozenset()   # ustundeki turun kapattigindan bu turde acik olan (131)
     closed_why: str | None = None          # neden (sahibine gosterilir)
     license: dict = field(default_factory=dict, hash=False)   # {"label": "Baro sicil numarası", "hint": "..."}; miras icin license_for
     # Giris sayfasi kurali (111): "content" -> sayfa acilir, Google'a yalniz icerik gelince girer; tur listelerinde
@@ -323,6 +324,7 @@ def make_type(key: str, a: dict) -> Type:
              if isinstance(v, str) and v.strip()} if isinstance(a.get("say"), dict) else {},
         listing=_listing_face(a.get("listing")),
         closed=frozenset(x for x in _strs(a.get("closed")) if x in CLOSABLE),
+        opened=frozenset(x for x in _strs(a.get("open")) if x in CLOSABLE),
         closed_why=str(a["closed_why"]).strip()[:200] or None if a.get("closed_why") else None,
         license=_license(a.get("license")),
         pages="content" if a.get("pages") == "content" else None)
@@ -476,8 +478,19 @@ def search_policy(key: str | None) -> str:
 
 
 def closed_in(key: str | None) -> frozenset[str]:
-    """Turun kapali yuzeyleri: kendisininki ve butun ustlerininki (alt tur ustun kisitini kaldiramaz)."""
-    return frozenset().union(*(t.closed for k in path(key) if (t := get(k)) is not None))
+    """Turun kapali yuzeyleri: kendisininki ve butun ustlerininki. Ustunun kapattigini alt tur yalniz kendi kaydindaki `open` ile
+    acar (131); yazmayan tur, yeni acilan da, butun kisitlari alir. Veritabanindaki karsiligi: core.type_closed."""
+    out: set[str] = set()
+    todo, seen = [(key, frozenset())] if key else [], set()
+    while todo and len(seen) < 40:
+        k, opened = todo.pop(0)
+        t = get(k)
+        if t is None or (k, opened) in seen:
+            continue
+        seen.add((k, opened))
+        out |= t.closed - opened
+        todo += [(p, opened | t.opened) for p in t.parents]
+    return frozenset(out)
 
 
 def closed_why(key: str | None) -> str | None:
