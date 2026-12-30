@@ -564,9 +564,104 @@ async def _package_use(conn, owner_id, pages, args) -> str:
     return "Kullanım yazıldı." + ("" if x["remaining"] is None else f" Kalan hak: {x['remaining']}.")
 
 
-READ = {"package.list": _package_list, "workorder.list": _workorder_list, "cashbook.month": _cashbook_month, "stock.levels": _stock_levels, "hrm.week": _hrm_week, "hrm.leaves": _hrm_leaves, "crm.customers": _crm_customers, "crm.follow_ups": _crm_follow_ups, "team.members": _team_members, "booking.requests": _booking_requests, "order.requests": _order_requests,
+async def _promo_list(conn, owner_id, pages, args) -> Outcome:
+    from app import promos
+
+    v = await promos.overview(conn, owner_id)
+    rows = [x for x in v["promos"] if x["state"] != "ended"]
+    if not rows:
+        can = await promos.pages(conn, owner_id, [p.listing_id for p in pages if p.listing_id])
+        return Outcome("Şu an kampanyan yok. Başlatmak için indirimi ve süresini yaz, ör. “hepsinde yüzde 10 indirim, 7 gün”." if can
+                       else "Kampanya için fiyatlı kalemi olan bir sayfan yayında olmalı.")
+    return Outcome(f"{v['live']} kampanyan yayında." if v["live"] else "Yayında kampanyan yok, bekleyenler aşağıda.",
+                   [{"type": "promos", "id": "promos", "title": "Kampanyaların", "data": rows[:12]}])
+
+
+async def _check_promo_add(conn, owner_id, pages, args) -> tuple[str, dict]:
+    from app import promos
+    from app.cards.schema import _check_text
+
+    ps = await promos.pages(conn, owner_id, [p.listing_id for p in pages if p.listing_id])
+    if not ps:
+        raise FlowError("kampanya için fiyatlı kalemi olan bir sayfan yayında olmalı", 422)
+    if args.get("listing_id"):             # onaydan sonra yeniden denetim: sayfa degismez
+        ps = [p for p in ps if p["listing_id"] == args["listing_id"]]
+    kind = str(args.get("unit") or "percent")
+    try:
+        value, days = int(args.get("value")), int(args.get("days") or promos.DAYS)
+    except (TypeError, ValueError) as e:
+        raise FlowError("ne kadar indirim yapacağını söyle (ör. yüzde 10)", 422) from e
+    if kind not in ("percent", "amount") or value < 1 or kind == "percent" and value > 90:
+        raise FlowError("indirim yüzde 1 ile 90 arası ya da bir tutar olmalı", 422)
+    if not 1 <= days <= promos.MAX_DAYS:
+        raise FlowError(f"süre 1 ile {promos.MAX_DAYS} gün arası olmalı", 422)
+    said = args.get("items") or []
+    said = [str(x) for x in (said if isinstance(said, list) else [said]) if str(x).strip()][:50]
+    page, items = None, []
+    for p in ps:                           # adi gecen kalemlerin hepsi hangi sayfadaysa o
+        priced = {fold(i["name"]): i["name"] for i in p["items"] if i["price_try"]}
+        found = [priced.get(fold(x)) or next((n for k, n in priced.items() if fold(x) in k), None) for x in said]
+        if priced and None not in found:
+            page, items = p, list(dict.fromkeys(found))
+            break
+    if page is None:
+        raise FlowError("sayfanda bu adla fiyatlı bir kalem bulamadım", 422)
+    try:
+        title = _check_text(" ".join(str(args.get("title") or "").split())[:60])
+    except ValueError as e:
+        raise FlowError("kampanya adında bağlantı olamaz", 422) from e
+    if len(title or "") < 2:
+        title = f"%{value} indirim" if kind == "percent" else f"{value} TL indirim"
+    p = {"kind": kind, "value": value, "items": items or None}
+    head = "" if title in promos.describe(p) else f"“{title}”: "
+    return (f"{page['name']} · {head}{promos.describe(p)} · {days} gün",
+            {"listing_id": page["listing_id"], "title": title, "unit": kind, "value": value, "items": items or None, "days": days})
+
+
+async def _promo_add(conn, owner_id, pages, args) -> str:
+    from app import promos
+
+    await promos.create(conn, owner_id, promos.PromoIn(listing_id=UUID(args["listing_id"]), title=args["title"], kind=args["unit"],
+                                                       value=args["value"], items=args["items"], days=args["days"]))
+    return f"“{args['title']}” kampanyası başladı, {args['days']} gün sürecek. Müşteri sayfanda eski ve yeni fiyatı birlikte görür."
+
+
+PROMO_DO = {"pause": ("duraklat", "duraklattım"), "resume": ("sürdür", "sürdürdüm"), "end": ("bitir", "bitirdim")}
+
+
+async def _check_promo_set(conn, owner_id, pages, args) -> tuple[str, dict]:
+    from app import promos
+
+    act = str(args.get("action") or "")
+    if act not in PROMO_DO:
+        raise FlowError("ne yapacağımı anlamadım (duraklat, sürdür ya da bitir)", 422)
+    states = {"pause": ("live", "soon"), "resume": ("paused",), "end": ("live", "soon", "paused")}[act]
+    rows = [x for x in (await promos.overview(conn, owner_id))["promos"] if x["state"] in states]
+    if args.get("promo_id"):
+        rows = [x for x in rows if x["id"] == args["promo_id"]]
+    elif want := fold(str(args.get("promo") or "")):
+        from app.agent.navigate import named
+
+        hits = {x["id"]: sum(named(w, fold(f"{x['title']} {x['text']}")) for w in want.split()) for x in rows}     # adi, indirimi ya da kalemi: en cok sozu tutan
+        rows = [x for x in rows if fold(x["title"]) == want] or [x for x in rows if hits[x["id"]] and hits[x["id"]] == max(hits.values())]
+    if not rows:
+        raise FlowError("buna uyan bir kampanyan yok", 422)
+    if len(rows) > 1:
+        raise FlowError("hangi kampanya olduğunu yaz: " + ", ".join(f"“{x['title']}”" for x in rows[:5]), 422)
+    x = rows[0]
+    return (f"“{x['title']}” ({x['text']}) kampanyasını {PROMO_DO[act][0]}", {"promo_id": x["id"], "title": x["title"], "action": act})
+
+
+async def _promo_set(conn, owner_id, pages, args) -> str:
+    from app import promos
+
+    await promos.set_state(conn, owner_id, UUID(args["promo_id"]), promos.PromoSetIn(action=args["action"]))
+    return f"“{args['title']}” kampanyasını {PROMO_DO[args['action']][1]}."
+
+
+READ = {"promo.list": _promo_list, "package.list": _package_list, "workorder.list": _workorder_list, "cashbook.month": _cashbook_month, "stock.levels": _stock_levels, "hrm.week": _hrm_week, "hrm.leaves": _hrm_leaves, "crm.customers": _crm_customers, "crm.follow_ups": _crm_follow_ups, "team.members": _team_members, "booking.requests": _booking_requests, "order.requests": _order_requests,
         "reviews.list": _reviews_list, "page.status": _page_status}
-WRITE = {"package.use": (_check_package_use, _package_use), "workorder.status": (_check_workorder_status, _workorder_status), "cashbook.add": (_check_cashbook_add, _cashbook_add), "stock.move": (_check_stock_move, _stock_move), "hrm.leave_add": (_check_leave_add, _leave_add), "crm.note": (_check_crm_note, _crm_note), "order.set_stock": (_check_set_stock, _set_stock), "page.unpublish": (_check_unpublish, _unpublish)}
+WRITE = {"promo.add": (_check_promo_add, _promo_add), "promo.set": (_check_promo_set, _promo_set), "package.use": (_check_package_use, _package_use), "workorder.status": (_check_workorder_status, _workorder_status), "cashbook.add": (_check_cashbook_add, _cashbook_add), "stock.move": (_check_stock_move, _stock_move), "hrm.leave_add": (_check_leave_add, _leave_add), "crm.note": (_check_crm_note, _crm_note), "order.set_stock": (_check_set_stock, _set_stock), "page.unpublish": (_check_unpublish, _unpublish)}
 
 
 # ---------------------------------------------------------------------------

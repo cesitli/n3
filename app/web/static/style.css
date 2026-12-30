@@ -2138,3 +2138,4 @@ a.fd-item { text-decoration: none; }
 @media (prefers-reduced-motion: reduce) { .jobc-run { animation: none; } }
 .btn.quiet { background: none; border-color: transparent; color: var(--muted); box-shadow: none; }
 .jobc-slot { padding: 4px 0 12px; }
+.goodsc li > .actions { padding: 0 4px 14px; }

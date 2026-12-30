@@ -126,7 +126,7 @@ async def card(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, *, ask: s
     facts, rows = await _facts(conn, owner_id, j)
     can = allowed(j)
     ops = [{"id": c["key"], "label": c["label"], **({"ask": _fill(c["ask"], j, facts)} if c.get("ask") else {}), **({"open": True} if c.get("open") else {}),
-            **({"final": True} if c.get("final") else {})} for c in can]
+            **({"final": True} if c.get("final") else {}), **({"goods": True} if c.get("goods") else {})} for c in can if c.get("goods") in (None, "look")]
     blocks: list[dict] = [{"type": "job", "id": "job", "intent_id": j["intent_id"], "name": j["title"], "role": j.get("role"), "status": j["status"], "running": bool(j.get("running")),
                            "progress": j["progress"], "next": next((s["label"] for s in j.get("plan") or [] if s.get("status") != "done"), None), "rows": rows, "ops": ops,
                            "ask": ask if any(c["key"] == ask and c.get("ask") for c in can) else None, "done": done}]
@@ -188,6 +188,44 @@ RUN: dict[str, Callable[..., Awaitable[None]]] = {
     "listing.off": _off, "page.unpublish": _page_off, "job.restore": _restore, "job.close": _close}
 
 
+async def goods(conn: AsyncConnection, owner_id: UUID, do: str, q: str, job: UUID | None = None) -> tuple[str, list[dict], list[dict]]:
+    """Katalogdaki tek tek urunler. do: look | off | on. Donus: (yanit, blok, "evet" denince degisecek urunler)."""
+    from app.supply import goods as shelf
+
+    v, q = await shelf.look(conn, owner_id, q, job), " ".join(q.split())[:80]
+    if not v["total"]:
+        return (f"Kataloğunda “{q}” diye bir ürün bulamadım. Adını dosyadaki gibi ya da daha kısa yazar mısın?" if q else "Kataloğunda okunmuş ürün yok."), [], []
+    n, live = v["total"], len(v["on"])
+    change, ask = v[{"off": "on", "on": "off"}[do]] if do != "look" else [], None
+    count = state.number
+    if v["near"]:
+        said, change = f"“{q}” adıyla birebir uyan ürün bulamadım, en yakınları bunlar.", []
+    elif not q:
+        said, change = (f"Satışta {count(live)} ürünün var, dosyada {count(n)} ürün." if do == "look" else "Hangi ürünü kastettiğini seç ya da adını yaz.") + (
+            " Aradığını adıyla yazarsan onu getiririm." if n > len(v["rows"]) and do == "look" else ""), []
+    elif do == "look":
+        said = f"“{q}” için {count(n)} ürün buldum, {count(live)} tanesi satışta." if n > 1 else f"“{v['rows'][0]['name']}”: {v['rows'][0]['note']}."
+    elif not change:
+        said = f"“{q}” zaten satışta değil." if do == "off" else f"“{q}” için senin satıştan çektiğin bir ürün yok."
+    elif len(change) > shelf.ALL:
+        said, change = f"“{q}” için {count(len(change))} ürün uyuyor. Adını biraz daha belirgin yaz ya da aşağıdan seç.", []
+    else:
+        one = next(r["name"] for r in v["rows"] if r["sku"] == change[0]["sku"]) if len(change) == 1 else None
+        said = ask = (f"“{one}” " if one else f"“{q}” için uyan {count(len(change))} ürünün hepsi ") + (
+            "satıştan çekilsin mi? Kataloğun kalanı satışta kalır, istediğin an geri koyabilirsin." if do == "off" else "yeniden satışa konsun mu?")
+    return said, [{"type": "goods", "id": "goods", "q": q or None, "total": n, "rows": v["rows"], "ask": ask, "change": change, "on": do == "on"}], change
+
+
+async def goods_switch(conn: AsyncConnection, owner_id: UUID, items: list[dict], on: bool) -> tuple[str, list[dict]]:
+    from app.supply import goods as shelf
+
+    n = await shelf.switch(conn, owner_id, items, on)
+    v = await shelf.look(conn, owner_id, only=items)
+    one = f"“{v['rows'][0]['name']}”" if len(items) == 1 and v["rows"] else f"{state.number(n)} ürün"
+    said = "Bu ürünün durumu zaten değişmiş." if not n else f"{one} yeniden satışa konuyor, birkaç dakika sürebilir." if on else f"{one} satıştan çekildi. Katalog yenilense de geri gelmez, istersen geri koyarsın."
+    return said, [{"type": "goods", "id": "goods", "total": v["total"], "rows": v["rows"], "on": on}] if v["rows"] else []
+
+
 async def find(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, key: str) -> tuple[dict, dict, str | None]:
     """(is, islem, onay cumlesi). Islem o an gecerli degilse 409: ekrandaki kart eskimis olabilir."""
     j = await _job(conn, owner_id, intent_id)
@@ -201,7 +239,7 @@ async def find(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, key: str)
 async def run(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, key: str) -> tuple[str, list[dict]]:
     """Islemi yapar. Donus: (yapilanin cumlesi, isin yeni karti; is kapandiysa bos). Onay daha once alinmistir."""
     j, c, _ = await find(conn, owner_id, intent_id, key)
-    if c.get("open"):
+    if c.get("open") or c.get("goods"):
         raise FlowError("Bu adım işin kendi ekranında yapılır.", 409)
     facts, _ = await _facts(conn, owner_id, j)
     said = _fill(c["done"], j, facts)

@@ -217,6 +217,17 @@ async def my_jobs(conn: AsyncConnection, owner_id: UUID, text: str) -> tuple[dic
     return dest, f"{dest['label']} burada.", scr
 
 
+async def _read(conn: AsyncConnection, owner_id: UUID, act: str) -> list[dict]:
+    """Isletme aracinin bugunku hali, sayfasina gitmeden: ayni okuma eylemi ("Stokta ne kaldı?") calisir. Isletme sayfasi yoksa bos."""
+    from app.assistant import actions
+
+    pages = await actions.owner_pages(conn, owner_id)
+    if not pages:
+        return []
+    o = await actions.handle(conn, owner_id, pages, [{"action": act, "args": {}}])
+    return [{"type": "text", "id": "nav_said", "text": o.reply}, *o.blocks]
+
+
 async def shown_goods(conn: AsyncConnection, owner_id: UUID, dest: dict, text: str = "") -> tuple[str, dict | None]:
     """ "ürünlerim": kac urunun satista oldugu, katalogun ve urunler."""
     from app.agent import goods
@@ -254,7 +265,10 @@ async def screen(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | Non
     if src == "page":
         if (need := dest.get("needs")) and not p.get(need):
             return None
-        return chat_screen([head, {"type": "action", "id": "nav_go", "label": dest["label"], "href": dest["href"]}])
+        said = await _read(conn, owner_id, dest["act"]) if dest.get("act") else []
+        if any(b.get("href") == dest["href"] for b in said):
+            return chat_screen([head, *said])
+        return chat_screen([head, *said, {"type": "action", "id": "nav_go", "label": dest["label"], "href": dest["href"]}])
     scr = p.get("screen") or {}
     if tab := dest.get("tab"):
         ids = next((t.get("blocks") or [] for t in scr.get("tabs") or [] if t.get("id") == tab), [])

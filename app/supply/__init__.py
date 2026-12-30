@@ -372,6 +372,8 @@ def why_not(it: Item, config: dict, was: int | None = None) -> str | None:
     """Urun neden yayinda degil; None: yayinlanabilir (resmi ayrica denetlenir)."""
     if not (config.get("categories") or {}).get(it.cat):
         return "category"
+    if it.sku in (config.get("off") or {}):       # satici bu urunu cekti (supply/goods.py)
+        return "off"
     if banned(it.name):
         return "banned"
     if bad_name(short_name(it.name)):
@@ -409,7 +411,7 @@ async def _facts(conn: AsyncConnection, f: dict) -> tuple[int, Counter, int, Cou
     """Ekrandaki sayilar: urun, kategori basina urun, secilen urun, bekleyenler ve ornekler. On binlerce urunde agirdir:
     dosya ya da secim degismedikce yeniden hesaplanmaz, ayni anda tek katalog acilir."""
     cfg = {**f["config"], "agreed": True}
-    key = (f["read_at"], json.dumps([cfg.get(k) for k in ("categories", "rule", "percents", "costs", "loss_ok")], sort_keys=True))
+    key = (f["read_at"], json.dumps([cfg.get(k) for k in ("categories", "rule", "percents", "costs", "loss_ok", "off")], sort_keys=True))
     if (hit := _known.get(f["id"])) and hit[0] == key:
         return hit[1]
 

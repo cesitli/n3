@@ -43,7 +43,7 @@ def say(f: dict, live: int | None) -> str:
 def flags(f: dict) -> set[str]:
     st, s = f["stats"], f["state"]
     out = {"empty"} if s == "empty" or s == "reading" and f["error"] else {s} & {"setup", "live", "paused"}
-    return out | ({"busy"} if busy(f) else set()) | {k for k in ("jump", "drop", "thin") if st.get(k)}
+    return out | ({"busy"} if busy(f) else set()) | ({"read"} if f["read_at"] and s in ("setup", "live", "paused") else set()) | {k for k in ("jump", "drop", "thin") if st.get(k)}
 
 
 def tells(f: dict) -> bool:

@@ -106,3 +106,50 @@ async def test_promo_applies_to_page_orders_and_bookings(client):  # noqa: F811
     await _as(cl, cust)
     face = (await cl.get(f"/v1/listings/{lid}")).json()["listing"]
     assert "promos" not in face and "list_price_try" not in {k for o in face["business"]["offerings"] for k in o}
+
+
+async def test_promos_from_chat(client):  # noqa: F811
+    """Kampanya sohbetten: indirimi kisi soyler, onaylayinca baslar; adiyla duraklatilir, bitirilir; olmayan kalem ve asiri indirim durur."""
+    from uuid import UUID
+
+    from app.assistant import actions
+    from app.db.pool import owner_tx
+
+    cl = client
+    biz = await _new_guest(cl)
+    jid = (await cl.post("/v1/chat", json={"message": "Kuaför salonum için randevu vereceğim"})).json()["intent_id"]
+    assert (await cl.post(f"/v1/jobs/{jid}/booking", json={"setup": SETUP, "publish": True, "accept_terms": True})).status_code == 200
+    with psycopg.connect(ADMIN) as c:
+        me = c.execute("SELECT owner_id FROM core.intents WHERE id = %s", (jid,)).fetchone()[0]
+
+    async def iste(eylem: str, **args):
+        async with owner_tx(me) as conn:
+            return await actions.handle(conn, me, await actions.owner_pages(conn, me), [{"action": eylem, "args": args}])
+
+    async def onayla(o) -> str:
+        async with owner_tx(me) as conn:
+            return (await actions.confirm(conn, me, UUID(o.blocks[0]["plan_id"]), True)).reply
+
+    assert "kampanyan yok" in (await iste("promo.list")).reply
+    for kotu in ({"value": 95, "unit": "percent"}, {"value": None}, {"value": 10, "items": ["Manikür"]}, {"value": 10, "days": 400}):
+        o = await iste("promo.add", **kotu)
+        assert "Yapamadım" in o.reply and not o.blocks, kotu
+    o = await iste("promo.add", value=20, unit="percent", items=["fön"], days=5, title="Yılbaşı")
+    assert o.blocks[0]["type"] == "plan" and "%20 indirim · Fön · 5 gün" in o.blocks[0]["steps"][0]
+    assert (await cl.get("/v1/promos")).json()["promos"] == []                       # onaydan once baslamaz
+    assert "başladı" in await onayla(o)
+    assert "başladı" in await onayla(await iste("promo.add", value=10, unit="percent"))
+    o = await iste("promo.list")
+    assert {x["title"] for x in o.blocks[0]["data"]} == {"Yılbaşı", "%10 indirim"} and "2 kampanyan" in o.reply
+    assert "hangi kampanya" in (await iste("promo.set", action="pause")).reply       # iki kampanya: sorulur
+    r = (await cl.post("/v1/chat", json={"message": "kampanyalarım"})).json()       # sayfaya gondermeden, dugmeleriyle sohbette
+    assert [b for b in r["screen"]["blocks"] if b["type"] == "promos"][0]["data"][0]["id"]
+    r = (await cl.post("/v1/chat", json={"message": "gelir gider"})).json()
+    assert "kayıt yok" in f"{r['reply']}{r['screen']}" and any(b.get("href") == "/gelir-gider" for b in r["screen"]["blocks"])
+    assert "duraklattım" in await onayla(await iste("promo.set", promo="yılbaşı", action="pause"))
+    assert "sürdürdüm" in await onayla(await iste("promo.set", action="resume"))     # duraklatilan tek
+    assert "bitirdim" in await onayla(await iste("promo.set", promo="fön indirimi", action="end"))
+    assert "Yapamadım" in (await iste("promo.set", promo="yılbaşı", action="end")).reply       # biten kampanya
+    v = {p["title"]: p["state"] for p in (await cl.get("/v1/promos")).json()["promos"]}
+    assert v == {"Yılbaşı": "ended", "%10 indirim": "live"}
+    await _as(cl, biz)

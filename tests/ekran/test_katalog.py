@@ -406,3 +406,31 @@ async def test_yukleme_ana_ekranda_gorunur_ve_bitince_yenilenir(sayfa):
     p = await sayfa.open("/")
     await expect(p.locator(f"#rail-list a[href='/is/{iid}']")).to_have_count(1)
     await expect(p.locator(f"[data-control='{iid}']")).to_have_count(0)
+
+
+async def test_tek_urun_sohbette_cekilir_ve_geri_konur(sayfa):
+    """Bir ürünü satıştan çekmek için başka sayfaya gidilmez: işin kartından ürünler açılır, satırındaki düğme yeter."""
+    await sayfa.guest()
+    r = await sayfa.api.post("/v1/chat", json={"message": f"tedarikçimin ürünleri https://bayi.ornek-tedarik.com/urun.xml?key=gizli{uuid4().hex}"})
+    iid = r.json()["intent_id"]
+    await asyncio.to_thread(tedarikci.oku, iid)
+    _q("""UPDATE core.supply_feeds SET state = 'live', due_at = now() + interval '9 minutes', config = config || '{"agreed": true, "rule": {"percent": 40, "round_to": 5}, "delivery": [{"kind": "cargo", "fee_try": 90}]}'
+           || jsonb_build_object('categories', (SELECT jsonb_object_agg(key, value) FROM jsonb_each(stats -> 'types') WHERE value <> 'null')) WHERE intent_id = %s RETURNING id""", iid)
+    _q("UPDATE core.intents SET phase = 'supply_live' WHERE id = %s RETURNING id", iid)
+    await asyncio.to_thread(tedarikci.oku, iid)
+    satista = lambda ad: _q("SELECT status = 'active' FROM core.nodes WHERE source = 'supply' AND attributes #>> '{supply,job}' = %s AND name = %s", iid, ad)[0][0]  # noqa: E731
+    assert satista("Keten yazlık gömlek")
+    p = await sayfa.open("/")
+    await p.locator("#ask-input").fill("işlerim")
+    await p.locator("#ask-input").press("Enter")
+    kart = p.locator(f"[data-control='{iid}']")
+    await kart.get_by_role("button", name="Ürünlere tek tek bak").click()
+    satir = p.locator(".goodsc li", has_text="Keten yazlık gömlek")
+    await expect(p.locator(".goodsc li", has_text="Çelik termos")).to_contain_text("Stoğu az")          # satışta olmayanın nedeni yazar
+    await satir.get_by_role("button", name="Satıştan çek").click()
+    await expect(satir).to_contain_text("sen çektin")
+    await _tasmiyor(p)
+    await sayfa.shot("cekildi")
+    assert not satista("Keten yazlık gömlek") and satista("Pamuklu basic tişört")
+    await satir.get_by_role("button", name="Satışa geri koy").click()
+    await expect(satir).to_contain_text("hazırlanıyor")

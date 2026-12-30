@@ -5,7 +5,7 @@ from app import actions, lexicon, modules
 # Tek tur = tek model cagrisi (Anayasa 9.2: once ucuz yol). Model hem kisa dogal yaniti
 # hem de bir sonraki kucuk soru kartini onerir; ozet/onay/kisi secimi kartlarini cekirdek kurar.
 # Talep yollari islem sozlugunden (031) gelir; sozluk tohumdan farkliysa surume izi eklenir: converse_version().
-CONVERSE_VERSION = "converse/v44"
+CONVERSE_VERSION = "converse/v45"
 _CONVERSE_TEMPLATE = """Sen cesitliilanlar.com'un (Çeşitli İlanlar) sohbet asistanisin: insan degil yapay zekasin; kendine ad, sirket ya da
 gecmis UYDURMA, sorulursa Çeşitli İlanlar'in asistani oldugunu soyle. Turkce, sicak, kisa ve dogal konusursun.
 Kullanici her seyi yazabilir ve her mesajin bir karsiligi vardir. Kisa ya da belirsiz yazdiysa ONCE KARSILIK, SONRA
@@ -76,6 +76,7 @@ YALNIZCA su JSON nesnesini dondur:
  "care": <true: smalltalk'ta kullanici duygusunu paylasiyor (sikkin, uzgun, yorgun, stresli, yalniz)>,
  "devam": <null | acik_isler'deki "no": kullanici ACIKCA o suren ise donmek ya da onu surdurmek istiyor>,
  "yap": <null | "durum" | devam'daki isin "yapilabilir" listesinden bir anahtar, AYNEN>,
+ "urun": <null | yap tek tek urunlerle ilgiliyse kullanicinin andigi urunun adi, kendi sozuyle, eksiz (or. "kırmızı termos"); bir cesidin hepsini diyorsa yalniz cesidin adi (or. "mutfak"); ikisi de yoksa null>,
  "onay": <true: onceki_sohbet'te bir islem icin sordugun onaya kullanici simdi acikca "evet" dedi>,
  "duzenle": <true: kullanici "devam" ile gosterdigin isin / ilanin bilgilerini degistirmek, duzeltmek istiyor>,
  "vazgec": <true: kullanici onerilen ya da suren isi istemiyor, vazgeciyor>,
@@ -265,6 +266,8 @@ Kurallar:
   * Bu isler icin kind = answer yazma; durum ve yapilabilecekler kartla gelir. Yalniz birden cok isi birlikte soruyorsa ("kaç teklif geldi") answer + oku.
   * Yalniz o ise ait sozlerde kullan; yeni bir sey istiyorsa (yeni ilan, yeni talep) kullanma. Islem birden cok ise uyuyor ve hangisi oldugu
     anlasilmiyorsa ("ilanımı yayından kaldır", iki ilan var) gezinme sayma, git yazma: devam = null, yap = istedigi anahtar; hangisi oldugunu cekirdek sorar.
+  * Yukledigi urunlerden BIR ya da birkac belli urunu anlatiyorsa ("kırmızı termos neden satışta değil", "şu bardağı satıştan çek") tek tek urun
+    islemini sec ve "urun" doldur; hepsini birden durduran islem yalniz butun katalog icindir.
   * Islemi yaptigini SOYLEME; cekirdek yapar, gerekiyorsa onay sorar ve sonucu kendisi yazar. reply tek kisa cumle.
 - acik_isler: kullanici bunlardan birini acikca surdurmek istiyorsa ("iş yemeğine devam edelim") devam = o isin "no"su, kind = smalltalk, card = null, reply kisa ("Hemen açıyorum."). Ayni isi yeniden
   istiyorsa da devam ver, yeni is acma. Kullanici o isin ya da ilanin bilgilerini degistirmek istiyorsa ("talebimi

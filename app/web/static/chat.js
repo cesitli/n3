@@ -3527,17 +3527,19 @@
       el("div", { class: "actions" }, [buy]), out].filter(Boolean));
   }
 
-  function promoCard(p, showPage) {
+  function promoCard(p, showPage, here) {      // here: sohbetin içinde, kart yerinde yenilenir
     const out = el("div", { class: "msg" });
     const act = (action, label, cls) => el("button", { type: "button", class: "btn " + (cls || ""), text: label, onclick: async (ev) => {
       ev.target.disabled = true;
-      try { await api("POST", `/v1/promos/${encodeURIComponent(p.id)}`, { action }); openPromos(p.id); }
+      try { const r = await api("POST", `/v1/promos/${encodeURIComponent(p.id)}`, { action });
+        if (!here) return openPromos(p.id);
+        box.replaceWith(promoCard(r.promos.find((x) => x.id === p.id), showPage, true)); }
       catch (e) { ev.target.disabled = false; out.replaceChildren(say(e.message, "err")); }
     } });
     const btns = p.state === "ended" ? [] : [
       p.state === "paused" ? act("resume", "Sürdür", "primary") : act("pause", "Duraklat"),
       act("end", "Bitir")];
-    return el("div", { class: "card promo" + (p.state === "live" ? " live" : ""), id: "promo-" + p.id }, [
+    const box = el("div", { class: "card promo" + (p.state === "live" ? " live" : ""), id: "promo-" + p.id }, [
       el("div", { class: "promo-head" }, [el("b", { text: p.title }), el("span", { class: "tag" + (p.state === "live" ? "" : " unverified"), text: p.state_label })]),
       el("p", { class: "small", text: [p.text, showPage ? p.page : null, p.when].filter(Boolean).join(" · ") }),
       (p.preview || []).length ? el("ul", { class: "summary promo-prev" }, p.preview.slice(0, 6).map((x) => el("li", {}, [
@@ -3545,6 +3547,7 @@
         el("span", { class: "v" }, [el("s", { class: "muted", text: `${TL.format(x.list_price_try)} TL` }), ` ${TL.format(x.price_try)} TL`])]))) : null,
       el("p", { class: "muted small", text: p.uses ? `${p.uses} sipariş / randevu getirdi · müşteriye toplam ${TL.format(p.discount_try)} TL indirim` : "Henüz bu kampanyayla gelen sipariş ya da randevu yok." }),
       btns.length ? el("div", { class: "actions" }, btns) : null, out].filter(Boolean));
+    return box;
   }
   /* Yeni kampanya: sayfa → indirim (yüzde / tutar) → kalemler (hepsi ya da seçilenler) → süre. Önizleme anında. */
   function promoForm(v) {
@@ -5163,7 +5166,39 @@
       l.photo ? el("img", { class: "rv-pic", src: picUrl(l.photo), alt: "", loading: "lazy" }) : el("span", { class: "rv-pic none", "aria-hidden": "true", text: [...l.label][0] || "·" }),
       el("span", { class: "fd-text" }, [el("span", { class: "fd-top" }, [el("b", { text: l.label }), l.price ? el("b", { class: "fd-price", text: l.price }) : null].filter(Boolean)),
         l.sub ? el("span", { class: "muted small", text: l.sub }) : null].filter(Boolean))])])))]);
+  /* Yüklediği tek tek ürünler: satışta mı, değilse neden; satıştan çekme ve geri koyma aynı satırda. Topluca değişecekse önce sorulur. */
+  function goodsCard(b) {
+    const box = el("section", { class: "fd card group goodsc", "aria-label": "Ürünlerin" }), id = (r) => ({ job: r.job, sku: r.sku }), key = (r) => r.job + r.sku;
+    let rows = b.rows, ask = b.change || [];
+    const list = el("ul", { class: "fd-list" }), foot = el("div", { class: "actions" }), msg = el("p", { class: "small", role: "status", hidden: true });
+    const tell = (text) => { msg.textContent = text; msg.hidden = !text; };
+    const put = async (items, on) => {
+      box.querySelectorAll("button").forEach((x) => { x.disabled = true; });
+      try {
+        const r = await api("POST", "/v1/goods", { items, on }), now = new Map(((r.screen && r.screen.blocks[0].rows) || []).map((x) => [key(x), x]));
+        // Geri konan ürün arkada yayına hazırlanır: satır bunu söyler
+        rows = rows.map((x) => now.get(key(x)) || (items.length > 1 && items.some((i) => key(i) === key(x)) ? { ...x, state: on ? "wait" : "off", note: on ? "Yayına hazırlanıyor" : "Satıştan sen çektin" } : x));
+        ask = []; tell(r.reply); loadRail();
+      } catch (e) { tell(e.message); }
+      paint();
+    };
+    const btn = (text, cls, on) => el("button", { type: "button", class: "btn" + (cls ? " " + cls : ""), text, onclick: on });
+    const paint = () => {
+      list.replaceChildren(...rows.map((r) => el("li", {}, [el(r.href ? "a" : "div", { class: "fd-item", ...(r.href ? { href: r.href } : {}) }, [
+        r.photo ? el("img", { class: "rv-pic", src: picUrl(r.photo), alt: "", loading: "lazy" }) : el("span", { class: "rv-pic none", "aria-hidden": "true", text: [...r.name][0] || "·" }),
+        el("span", { class: "fd-text" }, [el("span", { class: "fd-top" }, [el("b", { text: r.name }), r.price ? el("b", { class: "fd-price", text: r.price }) : null].filter(Boolean)), el("span", { class: "muted small", text: r.note })])]),
+        r.state === "wait" || ask.length === 1 ? null : el("div", { class: "actions" }, [r.state === "on" ? btn("Satıştan çek", "", () => put([id(r)], false)) : btn("Satışa geri koy", "", () => put([id(r)], true))])].filter(Boolean))));
+      foot.hidden = !ask.length;
+      foot.replaceChildren(...(ask.length ? [btn(b.on ? "Evet, satışa koy" : "Evet, satıştan çek", "primary", () => put(ask, b.on)), btn("Vazgeç", "", () => { ask = []; paint(); })] : []));
+    };
+    paint();
+    const more = b.total - b.rows.length;
+    box.append(foot, msg, list, ...(more > 0 ? [el("p", { class: "muted small", text: `${more.toLocaleString("tr-TR")} ürün daha var. Adıyla yazarsan onu getiririm.` })] : []));
+    return box;
+  }
   const BLOCKS = {
+    goods: goodsCard,
+    promos: (b) => section(b.title || "Kampanyaların", b.data.map((p) => promoCard(p, false, true))),
     header: (b) => (b.sign ? signHead(b) : el("div", {}, [
       b.cover ? el("img", { class: "biz-cover", src: b.cover_src || picUrl(b.cover), alt: b.cover_alt || "" }) : null,
       b.logo ? el("img", { class: "biz-logo" + (b.cover ? " on-cover" : ""), src: b.logo_src || picUrl(b.logo), alt: b.logo_alt || b.text + " logosu" }) : null,
@@ -5356,10 +5391,17 @@
       try { const r = await api("POST", `${base}/${encodeURIComponent(o.id)}`, {}); asking = null; take(r); loadRail(); }
       catch (e) { asking = null; paint(b); box.append(say(e.message, "err")); }
     };
+    const shelf = async () => {      // ürünler kartın altında açılır, yeniden dokununca kapanır
+      if (box.shelf) { box.shelf.remove(); box.shelf = null; return; }
+      box.shelf = el("div", { class: "jobc-slot" }, [working("Ürünlerine bakıyorum…")]);
+      box.after(box.shelf);
+      try { const r = await api("GET", "/v1/goods?job=" + encodeURIComponent(first.intent_id)); box.shelf.replaceChildren(say(r.reply), ...renderBlocks(r.screen ? r.screen.blocks : [], { x: {}, tid: null })); }
+      catch (e) { box.shelf.replaceChildren(say(e.message, "err")); }
+    };
     const openJob = () => { if (current !== first.intent_id) return Flow.open(first.intent_id); refresh(); scrollTo({ top: 0, behavior: "smooth" }); };
     const paint = (b) => {
       const btn = (text, cls, on) => el("button", { type: "button", class: "btn" + (cls ? " " + cls : ""), text, onclick: on });
-      const tap = (o) => () => { if (o.open) { keepPick(first.intent_id, {}); return openJob(); } if (!o.ask) return run(o, b); asking = o; paint(b); box.querySelector(".jobc-ask button").focus({ preventScroll: true }); };
+      const tap = (o) => () => { if (o.goods) return shelf(); if (o.open) { keepPick(first.intent_id, {}); return openJob(); } if (!o.ask) return run(o, b); asking = o; paint(b); box.querySelector(".jobc-ask button").focus({ preventScroll: true }); };
       const main = b.ops.filter((o) => !o.final), last = b.ops.filter((o) => o.final);
       const foot = asking ? el("div", { class: "sugg jobc-ask", role: "group", "aria-label": asking.label }, [el("p", { class: "small", text: asking.ask }),
         el("div", { class: "actions" }, [btn("Evet, " + asking.label.charAt(0).toLocaleLowerCase("tr") + asking.label.slice(1), "primary", () => run(asking, b)), btn("Vazgeç", "", () => { asking = null; paint(b); later(b); })])])

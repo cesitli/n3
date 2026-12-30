@@ -15,7 +15,7 @@ from tests.test_booking_db import SETUP, _as, _new_guest
 from tests.test_flow_db import ADMIN, client as _client  # noqa: F401
 from tests.test_order_address_db import _q
 from tests.test_seller_orders_db import client  # noqa: F401
-from tests.test_supply_db import _ac, _bekle, _katalog, ted  # noqa: F401
+from tests.test_supply_db import _ac, _bekle, _ilanlar, _katalog, _oku, ted  # noqa: F401
 
 pytestmark = pytest.mark.skipif(not ADMIN, reason="N3_TEST_ADMIN_URL yok")
 
@@ -81,9 +81,9 @@ async def test_upload_is_found_and_run_from_chat(client, ted, vekil):  # noqa: F
     await _bekle(cl, iid)
     r = await _yaz(cl, "xml yüklemem ne durumda")
     assert r["intent_id"] is None and r["resume"] is None and "6 ürün okundu" in r["reply"] and r["job"]["intent_id"] == iid
-    assert [o["id"] for o in r["job"]["ops"]] == ["urun_sec", "kapat"] and r["job"]["ops"][0]["open"]
+    assert [o["id"] for o in r["job"]["ops"]] == ["urun_sec", "urunlere_bak", "kapat"] and r["job"]["ops"][0]["open"]
     gor = next(j for j in v.gelen["xml yüklemem ne durumda"]["acik_isler"] if kisa in j["baslik"])
-    assert "XML" in gor["ne"] and "6 ürün okundu" in gor["durum"] and gor["yapilabilir"] == ["urun_sec", "kapat"]
+    assert "XML" in gor["ne"] and "6 ürün okundu" in gor["durum"] and gor["yapilabilir"] == ["urun_sec", "urunlere_bak", "kapat"]
     assert "6 ürün okundu" in (await _yaz(cl, "kaç ürün geldi xml'den"))["reply"]          # katalogu olanin sozu yeni is acmaz, kataloga goturmez
     # henuz satista degil: istenen islem gecersiz, yapilmis gibi soylenmez
     r = await _yaz(cl, "satışı durdur")
@@ -124,6 +124,56 @@ async def test_upload_is_found_and_run_from_chat(client, ted, vekil):  # noqa: F
     r = await cl.post(f"/v1/jobs/{iid}/control/kapat")
     assert r.status_code == 200 and r.json()["screen"] is None and satista() == 0
     assert (await cl.get(f"/v1/jobs/{iid}/control")).status_code == 404
+
+
+async def test_single_products_from_chat(client, ted, vekil):  # noqa: F811
+    """Tek urun: adiyla bulunur, neden satista olmadigi yazar; cekilen urun katalog yenilense de geri gelmez, geri koyunca gelir."""
+    cl, kisa = client, "Tedarikçi ürünleri"
+    ted.rows["K0"]["name"], ted.rows["K1"]["name"] = "Çelik termos kırmızı", "Çelik termos mavi"
+    ted.rows["K2"].update(name="Cam bardak", stock=0)
+    v = vekil({"termosum satışta mı": {"is": kisa, "yap": "urunlere_bak", "urun": "termos"}, "bardak neden satışta değil": {"yap": "urunlere_bak", "urun": "bardak"},
+               "kırmızı termosu satıştan çek": {"is": kisa, "yap": "urunu_cek", "urun": "kırmızı termos"}, "evet": {"onay": True}, "termosları çek": {"yap": "urunu_cek", "urun": "termoslar"},
+               "termosları geri koy": {"yap": "urunu_koy", "urun": "termos"}, "uzay gemisini çek": {"yap": "urunu_cek", "urun": "uzay gemisi"}, "şunu çek": {"yap": "urunu_cek"}})
+    _, iid, _ = await _katalog(cl, ted)
+    blok = lambda r: r["screen"]["blocks"][0]  # noqa: E731
+    acik = lambda: {k for k, x in _ilanlar(iid).items() if x["status"] == "active"}  # noqa: E731
+    hepsi = acik()
+    assert hepsi == {"K0", "K1", "K3", "K4", "K5"}
+
+    r = await _yaz(cl, "termosum satışta mı")
+    assert {x["sku"] for x in blok(r)["rows"]} == {"K0", "K1"} and {x["state"] for x in blok(r)["rows"]} == {"on"} and "2 tanesi satışta" in r["reply"] and not blok(r)["change"]
+    assert not {str(x["buy"]) for x in ted.rows.values()} & {w for x in blok(r)["rows"] for w in f"{x['note']} {x['price']}".split()}      # alis fiyati gorunmez
+    assert "stoğu" in (await _yaz(cl, "bardak neden satışta değil"))["reply"].lower()
+    assert "urunu_cek" in v.gelen["bardak neden satışta değil"]["acik_isler"][0]["yapilabilir"]
+
+    r = await _yaz(cl, "kırmızı termosu satıştan çek")
+    assert blok(r)["change"] == [{"job": iid, "sku": "K0"}] and "Çelik termos kırmızı" in r["reply"] and acik() == hepsi       # once sorar
+    r = await _yaz(cl, "evet")
+    assert "çekildi" in r["reply"] and blok(r)["rows"][0]["state"] == "off" and acik() == hepsi - {"K0"}
+    ted.rows["K0"]["buy"] = 90
+    await _oku(cl, iid)
+    assert acik() == hepsi - {"K0"} and (await cl.get(f"/v1/jobs/{iid}/control")).json()["screen"]["blocks"][0]["rows"]
+    assert any("sen çektin" in x["k"] for x in (await cl.get(f"/v1/jobs/{iid}/control")).json()["screen"]["blocks"][0]["rows"])
+
+    r = await _yaz(cl, "termosları çek")                       # yalniz satista olan degisir
+    assert blok(r)["change"] == [{"job": iid, "sku": "K1"}]
+    r = await _yaz(cl, "termosları geri koy")
+    assert blok(r)["change"] == [{"job": iid, "sku": "K0"}] and blok(r)["on"]
+    assert "konuyor" in (await _yaz(cl, "evet"))["reply"]
+    await _bekle(cl, iid)
+    assert acik() == hepsi
+
+    assert "bulamadım" in (r := await _yaz(cl, "uzay gemisini çek"))["reply"] and r["screen"] is None
+    r = await _yaz(cl, "şunu çek")                             # hangisi oldugu soylenmedi: secilir, kendiliginden hicbir sey olmaz
+    assert blok(r)["rows"] and not blok(r)["change"] and (await _yaz(cl, "evet"))["reply"] and acik() == hepsi
+    r = await cl.post("/v1/goods", json={"items": [{"job": iid, "sku": "K3"}, {"job": iid, "sku": "K4"}], "on": False})
+    assert r.status_code == 200 and "2 ürün" in r.json()["reply"] and acik() == hepsi - {"K3", "K4"}
+    assert (await cl.get(f"/v1/goods?job={iid}")).json()["screen"]["blocks"][0]["total"] == 6
+
+    await _new_guest(cl)                                       # baskasinin urununa dokunulmaz
+    assert (await cl.get(f"/v1/goods?job={iid}")).json()["screen"] is None
+    await cl.post("/v1/goods", json={"items": [{"job": iid, "sku": "K5"}], "on": False})
+    assert "K5" in acik()
 
 
 async def test_failed_read_says_why(client, ted):  # noqa: F811
@@ -231,11 +281,11 @@ async def test_old_jobs_stay_reachable(client, vekil):  # noqa: F811
 
 def test_book_is_whole():
     """Sozluk: anahtarlar tektir, her islemin karsiligi vardir, geri alinmayan islem sorulur; kosullar taninan isaretlerdir."""
-    known = {"catalog", "empty", "setup", "live", "paused", "busy", "jump", "drop", "thin", "page", "archived", "listed", "quotes", "matched", "asks", "can_list"}
+    known = {"catalog", "empty", "setup", "live", "paused", "busy", "jump", "drop", "thin", "read", "page", "archived", "listed", "quotes", "matched", "asks", "can_list"}
     cs = control.controls()
     assert len({c["key"] for c in cs}) == len(cs)
     for c in cs:
-        assert bool(c.get("open")) != (c.get("run") in control.RUN) and (c.get("open") or c["done"]), c["key"]
+        assert [bool(c.get("open")), c.get("run") in control.RUN, c.get("goods") in ("look", "off", "on")].count(True) == 1 and (not c.get("run") or c["done"]), c["key"]
         assert not c.get("final") or c.get("ask")
         assert {*(c.get("if") or ()), *(c.get("not") or ())} <= known
     assert worker.EVERY.total_seconds() == 3600          # "saatte bir yenilenir" cumlesi
