@@ -394,7 +394,11 @@ def footer_html() -> str:
     year = datetime.now(TZ).year
     say = PSP_SAYS.get(get_settings().psp)
     psp = f'<p class="sf-note">{html.escape(say[0])} <a href="{say[1]}" target="_blank" rel="noopener">{say[2]}</a></p>' if say else ""
+    # iyzico uye isyeri sarti: "iyzico ile Ode", Visa ve Mastercard logolari (iyzico logo paketi, footer bandi)
+    band = ('<p class="sf-pay"><img src="/static/iyzico-logo-band.png" srcset="/static/iyzico-logo-band@2x.png 2x" '
+            'width="429" height="32" alt="iyzico ile Öde, Mastercard, Visa, American Express, Troy" loading="lazy"></p>'
+            if "iyzico" in psp_names() else "")
     return ('<footer class="site-foot" aria-label="Site bilgileri"><nav class="sf-links">' + links + "</nav>"
             f'<p class="sf-note">© {year} {_v(c["unvan"])} · {_v(c["adres"])} · {_v(c["eposta"])}</p>'
             f'<p class="sf-note">Ödemeler {psp_names()} altyapısıyla alınır; kart bilgileriniz bize ulaşmaz. '
-            "Satın alınan hizmet kredisi anında hesabınıza tanımlanır; satın alınan ürünü satıcısı gönderir.</p>" + psp + "</footer>")
+            "Satın alınan hizmet kredisi anında hesabınıza tanımlanır; satın alınan ürünü satıcısı gönderir.</p>" + psp + band + "</footer>")
