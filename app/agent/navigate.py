@@ -161,9 +161,10 @@ def named(word: str, text: str) -> bool:
     return False
 
 
-def _job_items(jobs: list[dict]) -> list[dict]:
-    return [{"href": "/is/" + j["intent_id"], "label": j["title"][:120],
-             "sub": " · ".join(x for x in (j.get("role"), j.get("status")) if x)[:120] or None} for j in jobs[:SHOWN]]
+def job_items(jobs: list[dict], op: str | None = None) -> list[dict]:
+    """job: satira dokununca isin durumu ve yapilabilecekler ayni yerde acilir (control.py), baska sayfaya gidilmez. op: orada onayi sorulacak islem."""
+    return [{"href": "/is/" + j["intent_id"], "job": j["intent_id"], **({"op": op} if op else {}), "label": j["title"][:120],
+             "sub": " · ".join(x for x in (j.get("role"), j.get("status")) if x)[:200] or None} for j in jobs[:SHOWN]]
 
 
 async def find_jobs(conn: AsyncConnection, owner_id: UUID, text: str) -> tuple[dict, str, dict | None] | None:
@@ -197,7 +198,7 @@ async def find_jobs(conn: AsyncConnection, owner_id: UUID, text: str) -> tuple[d
         return a.dest, a.state["empty"], None
     said = a.state["say"].format(n=len(jobs)) if a.state and not a.words else (
         "Bu işi buldum." if len(jobs) == 1 else f"Buna uyan {len(jobs)} işin var.")
-    return a.dest, said, chat_screen([{"type": "links", "id": "nav_jobs", "items": _job_items(jobs)}])
+    return a.dest, said, chat_screen([{"type": "links", "id": "nav_jobs", "items": job_items(jobs)}])
 
 
 async def my_jobs(conn: AsyncConnection, owner_id: UUID, text: str) -> tuple[dict, str, dict | None] | None:
@@ -241,7 +242,7 @@ async def screen(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | Non
             jobs = [j for j in jobs if j.get(f)]
         if not jobs:
             return chat_screen([head, {"type": "text", "id": "nav_empty", "text": dest.get("empty") or dest["label"]}])
-        return chat_screen([head, {"type": "links", "id": "nav_jobs", "items": _job_items(jobs)}])
+        return chat_screen([head, {"type": "links", "id": "nav_jobs", "items": job_items(jobs)}])
 
     if src == "goods":
         said, scr = await shown_goods(conn, owner_id, dest, text)

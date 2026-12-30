@@ -67,5 +67,44 @@ async def test_isin_icinden_sorulur_kart_yerinde_kalir(sayfa):
     await expect(kart).to_be_visible()
     await _sigar(p)
     await sayfa.shot("is_icinden")
-    await bag.click()
-    await p.wait_for_url("**/is/" + boya)
+    kontrol = p.locator(f"#thread [data-control='{boya}']")                        # tek iş: durumu ve yapılabilecekler bu sohbette açılır
+    await expect(kontrol).to_be_visible()
+    await kontrol.get_by_role("button", name="İşin ekranını aç").click()
+    await expect(p.locator(".flow-box")).to_be_visible()
+    assert await p.locator(f"iframe[src*='{boya}']").count() == 1
+
+
+async def test_is_sohbette_acilir_ve_yonetilir(sayfa):
+    """Listedeki işe dokununca durumu ve yapılabilecekler satırın altında açılır: başka sayfaya gidilmez, onay aynı yerde sorulur."""
+    boya, yemek = await _isler(sayfa)
+    p = await sayfa.open("/")
+    await p.fill("#ask-input", "işlerim")
+    await p.keyboard.press("Enter")
+    satir = p.locator(f"#home-say a[href='/is/{boya}']")
+    await satir.click()
+    kart = p.locator(f"#home-say [data-control='{boya}']")
+    await expect(kart).to_be_visible()
+    await expect(satir).to_have_attribute("aria-expanded", "true")
+    assert p.url.rstrip("/").count("/is/") == 0
+    await _sigar(p)
+    await kart.get_by_role("button", name="İşi kapat").click()
+    await expect(kart.get_by_role("group")).to_be_visible()
+    await sayfa.shot("onay")
+    await kart.get_by_role("button", name="Vazgeç").click()                       # vazgeçince iş durur
+    await kart.get_by_role("button", name="İşi kapat").click()
+    await kart.get_by_role("group").get_by_role("button").first.click()
+    await expect(kart.get_by_role("status")).to_contain_text("kapattım")
+    await expect(kart.get_by_role("button")).to_have_count(0)
+    isler = [j["intent_id"] for j in (await sayfa.api.get("/v1/jobs")).json()["jobs"]]
+    assert boya not in isler and yemek in isler
+
+
+async def test_tek_is_bulununca_karti_acik_gelir(sayfa):
+    boya, _ = await _isler(sayfa)
+    p = await sayfa.open("/")
+    await p.fill("#ask-input", "boya işimi bul")
+    await p.keyboard.press("Enter")
+    kart = p.locator(f"#home-say [data-control='{boya}']")
+    await expect(kart).to_be_visible()
+    await kart.get_by_role("button", name="İşin ekranını aç").click()              # ekranı isteyen yine sohbetin üstünde pencerede açar
+    await expect(p.locator(".flow-box")).to_be_visible()

@@ -227,6 +227,7 @@
     if (j.closed) return { cls: j.result && j.result.matched ? "ok" : "no", label: (j.result && j.result.label) || "Sonuçlandı" };
     if (j.phase === "fulfil") return { cls: "live", label: "Devam ediyor" };
     if (j.quotes) return { cls: "ready", label: j.quotes + " teklif geldi" };
+    if (j.running && j.phase !== "supply_live") return { cls: "run", label: "Arkada çalışıyor" };      // toplu yükleme sürüyor: beklenen kişi değil, iştir
     if (j.listed && ["pick_providers", "awaiting_quotes"].includes(j.phase)) return { cls: "live", label: j.supply ? "İlan yayında" : "Talep yayında" };
     if (j.planning && j.phase === "gathering") return { cls: "live", label: "Yanıt bekleniyor" };
     if (j.undecided && j.phase === "collect") return { cls: "you", label: "Seçimini bekliyor" };
@@ -918,6 +919,23 @@
       return;
     } finally { clearTimeout(slow); }
     paintRail();
+    paintRunning();
+  }
+  /* Arkada süren ya da senin adımını bekleyen toplu iş (ürün yüklemesi): sormadan ana ekranın başında durur, kendini yeniler.
+     "Gizle" o durum için geçerlidir; durum değişince yeniden görünür. */
+  async function paintRunning() {
+    if (Flow.embed) return;
+    const tell = railJobs.filter((j) => j.tell).slice(0, 2), sign = (j) => j.intent_id + ":" + j.feed.filter((x) => x !== "busy").join(",");
+    document.querySelectorAll(".hn-run").forEach((x) => { if (!tell.some((j) => j.intent_id === x.dataset.run)) x.remove(); });
+    for (const j of tell) {
+      if (document.querySelector(`.hn-run[data-run="${j.intent_id}"]`) || (read(KEY_HIDDEN) || "").split(" ").includes(sign(j))) continue;
+      const box = el("div", { class: "hn-run", "data-run": j.intent_id });
+      $("home-say").before(box);
+      try {
+        const r = await api("GET", `/v1/jobs/${encodeURIComponent(j.intent_id)}/control`), kids = renderBlocks(r.screen.blocks, { x: {}, tid: null });
+        box.append(...kids, el("button", { type: "button", class: "btn quiet", text: "Gizle", onclick: () => { store(KEY_HIDDEN, [sign(j), ...(read(KEY_HIDDEN) || "").split(" ")].slice(0, 10).join(" ").trim()); box.remove(); } }));
+      } catch (_) { box.remove(); }
+    }
   }
   function railNote(text, again) {
     $("rail-list").replaceChildren(...[text ? el("p", { class: "rail-empty", role: "status", text }) : null,
@@ -1458,7 +1476,7 @@
   /* Geri bildirim (128): düğmeye basıldığı an ekranın resmi alınır (bildir.js); kişi bir ya da birkaç neden seçip gönderir.
      Giriş noktaları aynı bağlantıdır (/?bildir=1): sayfa değişmez, bu pencere açılır. İşlem penceresinin içindeyken üstteki
      sayfa sorar; resme pencere de girer. Bildirimin sonucu ana ekranda gösterilir (feedbackResults). */
-  const KEY_FEEDBACK = "n3_bildirim", KEY_CARRIED = "n3_bildirim_resim";
+  const KEY_HIDDEN = "n3_gizli", KEY_FEEDBACK = "n3_bildirim", KEY_CARRIED = "n3_bildirim_resim";
   let feedbackOpen = false;
   /* Kendi betiği olan sayfadan (teklif sohbeti, site metinleri) gelen resim: bildir.js bırakır, bir kez okunur */
   function feedbackCarried() {
@@ -2704,6 +2722,7 @@
         try { await api("POST", `/v1/jobs/${encodeURIComponent(id)}/restore`, {}); } catch (_) { /* arşivde değilse gerekmez */ }
         wait.remove();
         await mineFirst(id);
+        if (r.resume.pick) keepPick(id, r.resume.pick);
         if (r.resume.edit) try { sessionStorage.setItem(KEY_EDIT, id); } catch (_) { /* form elle açılır */ }
         startedHere(id, r.reply);
         return;
@@ -2748,7 +2767,7 @@
       wait.remove();
       if (r.reply && !(r.screen && r.screen.blocks.some((b) => b.type === "results"))) answered(box, true);
       if (r.notice) box.append(say(r.notice));
-      if (r.reply) box.append(say(r.reply));
+      if (r.reply && !hasJob(r)) box.append(say(r.reply));
       if (r.screen) {
         afterAct = () => { $("ask-input").value = text; ask(); };
         if (r.screen.blocks.some((b) => b.type === "results")) box.querySelectorAll(".fd").forEach((x) => x.remove());   // yeni liste eskisinin yerine
@@ -5214,10 +5233,11 @@
         + encodeURIComponent([b.address, ...["district", "city"].map((k) => ((c.x.business || {}).place || {})[k])].filter(Boolean).join(", ")) }) : null,
       b.address ? el("span", { class: "small", text: b.address }) : null].filter(Boolean)),
     links: (b) => b.items.some((l) => l.price) ? ownGoods(b) : el("div", { class: "card group" }, [b.title ? el("h3", { text: b.title }) : null,
-      ...b.items.map((l) => el("a", { class: "plink", href: l.href }, [el("span", { text: l.label }), l.sub ? el("span", { class: "muted small", text: l.sub }) : null].filter(Boolean)))].filter(Boolean)),
+      ...b.items.map((l) => l.job ? jobLink(l, b.items.length === 1) : el("a", { class: "plink", href: l.href }, [el("span", { text: l.label }), l.sub ? el("span", { class: "muted small", text: l.sub }) : null].filter(Boolean)))].filter(Boolean)),
     guide: (b) => el("div", { class: "card group", "data-guide": b.trade }, [b.title ? el("h3", { text: b.title }) : null,
       ...b.items.map((x) => el("button", { type: "button", class: "plink tap", onclick: (ev) => openPlace(x.place, "customer", ev.currentTarget, b.trade) },
         [el("span", { text: x.name }), x.sub ? el("span", { class: "muted small", text: x.sub }) : null].filter(Boolean)))].filter(Boolean)),
+    job: (b) => jobControl(b),
     action: (b) => el("a", { class: "btn" + (b.emphasis === "primary" ? " primary" : ""), href: b.href, text: b.label }),
     booking: (b, c) => titled(bookingCustomer({ ...c.x, booking: b.data }, c.tid), b.title),
     rental: (b, c) => titled(rentalCustomer({ ...c.x, rental: b.data }, c.tid), b.title),
@@ -5309,6 +5329,70 @@
       return box;
     },
   };
+  /* Kendi işin, sohbetin içinde: şu anki durumu ve o an yapılabilecekler. Ne yapılabileceğini sunucu söyler (job_controls.json);
+     arkada çalışan iş bitene kadar kart kendini yeniler, dışarı çıkmak gerekmez. */
+  const hasJob = (r) => !!(r.screen && r.screen.blocks.some((b) => b.type === "job"));      // yanıt kartın içinde yazar, iki kez söylenmez
+  function jobControl(first) {
+    const box = el("div", { class: "card group jobc", "data-control": first.intent_id }), base = `/v1/jobs/${encodeURIComponent(first.intent_id)}/control`;
+    let timer = 0, asking = null, extra = [];
+    const later = (b) => {
+      clearTimeout(timer);
+      if (b.running) timer = setTimeout(async () => {
+        if (!box.isConnected || !box.dataset.control) return;
+        if (document.hidden || asking || !box.getClientRects().length) return later(b);
+        try { take(await api("GET", base)); } catch (_) { later(b); }
+      }, 4000);
+    };
+    const take = (r) => {      // yeni durum; iş kapandıysa kart yanıtla kapanır
+      const kids = (r.screen && r.screen.blocks) || [], b = kids.find((x) => x.type === "job");
+      extra.forEach((x) => x.remove());
+      if (!b) { clearTimeout(timer); box.replaceChildren(el("b", { text: first.name }), el("p", { class: "small", role: "status", text: r.reply || "Bu iş artık yok." })); return; }
+      paint(b);
+      extra = renderBlocks(kids.filter((x) => x !== b), { x: {}, tid: null });
+      box.after(...extra);
+    };
+    const run = async (o, b) => {
+      for (const x of box.querySelectorAll("button")) x.disabled = true;
+      try { const r = await api("POST", `${base}/${encodeURIComponent(o.id)}`, {}); asking = null; take(r); loadRail(); }
+      catch (e) { asking = null; paint(b); box.append(say(e.message, "err")); }
+    };
+    const openJob = () => { if (current !== first.intent_id) return Flow.open(first.intent_id); refresh(); scrollTo({ top: 0, behavior: "smooth" }); };
+    const paint = (b) => {
+      const btn = (text, cls, on) => el("button", { type: "button", class: "btn" + (cls ? " " + cls : ""), text, onclick: on });
+      const tap = (o) => () => { if (o.open) { keepPick(first.intent_id, {}); return openJob(); } if (!o.ask) return run(o, b); asking = o; paint(b); box.querySelector(".jobc-ask button").focus({ preventScroll: true }); };
+      const main = b.ops.filter((o) => !o.final), last = b.ops.filter((o) => o.final);
+      const foot = asking ? el("div", { class: "sugg jobc-ask", role: "group", "aria-label": asking.label }, [el("p", { class: "small", text: asking.ask }),
+        el("div", { class: "actions" }, [btn("Evet, " + asking.label.charAt(0).toLocaleLowerCase("tr") + asking.label.slice(1), "primary", () => run(asking, b)), btn("Vazgeç", "", () => { asking = null; paint(b); later(b); })])])
+        : el("div", { class: "actions" }, [...main.map((o, i) => btn(o.label, i === 0 && o.open ? "primary" : "", tap(o))), btn("İşin ekranını aç", "", openJob), ...last.map((o) => btn(o.label, "quiet", tap(o)))]);
+      box.replaceChildren(...[b.done ? el("p", { class: "small jobc-done", text: b.done }) : null, el("div", { class: "jobc-top" }, [el("b", { text: b.name }), b.role ? el("span", { class: "tag", text: b.role }) : null].filter(Boolean)),
+        el("p", { class: "small jobc-now", role: "status", text: b.status }), b.running ? el("div", { class: "jobc-run", "aria-hidden": "true" }) : b.progress && b.progress < 100 ? bar(b.progress) : null,
+        b.next && !b.running ? el("p", { class: "muted small", text: "Sırada: " + b.next }) : null,
+        b.rows.length ? el("ul", { class: "flist" }, b.rows.map((r) => el("li", {}, [el("span", { class: "k", text: r.k }), el("span", { text: r.at ? when(r.at) : r.v || "" })]))) : null, foot].filter(Boolean));
+      later(b);
+    };
+    asking = first.ops.find((o) => o.id === first.ask) || null;
+    // Aynı işin sohbetteki eski kartı düğmesiz kalır: eskimiş bir onaya dokunulmaz
+    document.querySelectorAll(`.jobc[data-control="${first.intent_id}"]`).forEach((x) => { const run = x.closest(".hn-run"); if (run) run.remove(); else x.old && x.old(); });
+    box.old = () => { clearTimeout(timer); box.removeAttribute("data-control"); box.querySelectorAll(".actions, .jobc-ask, .jobc-run").forEach((x) => x.remove()); };
+    paint(first);
+    return box;
+  }
+  /* Listedeki iş: dokununca kartı satırın altında açılır; yeniden dokununca kapanır. Tek iş varsa (lone) kartı açık gelir. */
+  function jobLink(l, lone) {
+    const row = el("a", { class: "plink", href: l.href, "aria-expanded": "false", onclick: async (ev) => {
+      if (ev.ctrlKey || ev.metaKey || ev.shiftKey) return;      // yeni sekmede açmak isteyen işin sayfasına gider
+      ev.preventDefault();
+      const open = row.nextElementSibling && row.nextElementSibling.classList.contains("jobc-slot");
+      if (open) { row.nextElementSibling.remove(); row.setAttribute("aria-expanded", "false"); return; }
+      const slot = el("div", { class: "jobc-slot" }, [working("Duruma bakıyorum…")]);
+      row.after(slot);
+      row.setAttribute("aria-expanded", "true");
+      try { const r = await api("GET", `/v1/jobs/${encodeURIComponent(l.job)}/control${l.op ? "?op=" + encodeURIComponent(l.op) : ""}`); slot.replaceChildren(...renderBlocks(r.screen.blocks, { x: {}, tid: null })); }
+      catch (e) { slot.replaceChildren(say(e.message, "err")); }
+    } }, [el("span", { text: l.label }), l.sub ? el("span", { class: "muted small", text: l.sub }) : null].filter(Boolean));
+    if (lone) setTimeout(() => row.isConnected && row.click());
+    return row;
+  }
   function titled(node, title) {
     const h = title && node.querySelector("h3");
     if (h) h.textContent = title;
@@ -5962,6 +6046,11 @@
   /* Onaylanmış (yayındaki) işin bilgilerini düzenleme: aynı sorular, verilen cevaplar seçili gelir. Kaydedince iş ve
      yayındaki kayıt güncellenir; teklifler, bağlantı ve süre aynı kalır. */
   const editButton = (id) => el("button", { type: "button", class: "btn", text: "Düzenle", onclick: () => openEdit(id) });
+  const KEY_PICK = "n3_sec";     // katalog sohbetten açılırken: formda işaretli gelecek söz
+  const keepPick = (id, pick) => { try { sessionStorage.setItem(KEY_PICK, JSON.stringify({ id, pick: pick || {} })); } catch (_) { /* form elle açılır */ } };
+  function takePick(id) {
+    try { const x = JSON.parse(sessionStorage.getItem(KEY_PICK) || "null"); if (!x || x.id !== id) return null; sessionStorage.removeItem(KEY_PICK); return x.pick; } catch (_) { return null; }
+  }
   const KEY_EDIT = "n3_edit";   // iş başka bir yerden açılırken: açılınca formu göster
   function wantEdit(id) {
     try {
@@ -7180,6 +7269,7 @@
       const other = (r.spawned || [])[0] || (r.intent_id && r.intent_id !== current ? r : null)
         || (r.resume && r.resume.intent_id !== current ? r.resume : null);
       if (other) {
+        if (other.pick) keepPick(other.intent_id, other.pick);
         if (other.edit) try { sessionStorage.setItem(KEY_EDIT, other.intent_id); } catch (_) { /* form elle açılır */ }
         loadRail();
         await answerInJob({ reply: r.reply, notice: r.notice }, wait);
@@ -11107,7 +11197,9 @@
     // Dosya bu ekran açıkken okundu: işin aşaması da ilerlemiştir, iş bir kez yeniden çizilir
     if (v.state === "setup" && !v.busy && d.phase === "setup" && supplySeen !== d.intent_id) { supplySeen = d.intent_id; return refresh(); }
     if (v.busy && v.state === "setup") { now.replaceChildren(working("Ürünler yeniden okunuyor…")); return poll(2000); }
-    if (v.state === "setup" || opt.edit) return now.replaceChildren(supplyForm(d, v, run, btn));
+    const said = takePick(d.intent_id);      // sohbetten geldi: söylediği formda işaretli açılır
+    if (said) opt.edit = true;
+    if (v.state === "setup" || opt.edit) { now.replaceChildren(supplyForm(d, v, run, btn)); if (said && said.rule) now.querySelector(".supply").pick(said); return; }
     now.replaceChildren(supplyLive(d, v, run, btn), ...(v.orders.length ? [orderRequests(v.orders, { sale: true })] : []), ...[interestsBox(v.interests)].filter(Boolean));
     poll(v.busy || v.orders.some((o) => o.supply && o.supply.send && o.supply.send.busy && ["check", "label", "order"].includes(o.supply.send.state)) ? 3000 : 60000);
   }

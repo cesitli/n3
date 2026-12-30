@@ -60,6 +60,8 @@ _COUNTS = f"""
   CASE WHEN i.phase = 'booking_live' THEN (SELECT (n.attributes ->> 'expires_at')::timestamptz
     FROM {LISTING_ID} l JOIN core.nodes n ON n.id = l.id
     WHERE n.owner_id = i.owner_id AND n.status = 'active') END AS page_until,
+  CASE WHEN i.constraints ? 'listing_id' THEN EXISTS (SELECT 1 FROM {LISTING_ID} l JOIN core.nodes n ON n.id = l.id
+    WHERE n.owner_id = i.owner_id AND n.status = 'active' AND coalesce((n.attributes ->> 'expires_at')::timestamptz > now(), true)) END AS on_air,
   CASE WHEN i.phase = 'fulfil' THEN core.match_view(i.id) END AS match_state
 """
 
@@ -404,6 +406,23 @@ async def close_job(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> N
     )
 
 
+def _on_air(r: dict) -> bool:
+    """Isin kaydi su an yayinda mi: yayindan kaldirilan ya da suresi dolan ilan yayinda sayilmaz."""
+    has = bool((r["constraints"] or {}).get("listing_id"))
+    return has and (r["kind"] == "offer_booking" or r.get("on_air") is not False)
+
+
+async def _with_catalogs(conn: AsyncConnection, owner_id: UUID, rows: list[dict]) -> list[dict]:
+    """Tedarikci katalogu olan isin durumu, dosyanin ve urunlerin su anki durumudur (app/supply/state.py)."""
+    from app.supply import state
+
+    feeds = await state.of(conn, owner_id, [j["intent_id"] for j in rows if j["catalog"]])
+    for j in rows:
+        if f := feeds.get(j["intent_id"]):
+            j |= {"status": state.say(f, f["stats"].get("live")), "running": state.busy(f), "feed": sorted(state.flags(f)), "tell": state.tells(f)}
+    return rows
+
+
 def _summary_row(r: dict) -> dict:
     cons = r["constraints"] or {}
     route = cons.get("route") or r["kind"]
@@ -425,7 +444,7 @@ def _summary_row(r: dict) -> dict:
         steps = match_plan(r.get("match_state"), cons["match"].get("quote"))
         status = match_status(r.get("match_state"), cons["match"].get("quote"))
     else:
-        key, listed, ints = _route(route), bool(cons.get("listing_id")), int(r.get("interests") or 0)
+        key, listed, ints = _route(route), _on_air(r), int(r.get("interests") or 0)
         steps = plan_steps(r["phase"], links, quotes, key, listed=listed, interests=ints, answered=_answered(cons),
                            linked=bool(cons.get("poll")), free=bool(r.get("step_free")))
         status = status_line(r["phase"], links, quotes, route=key, listed=listed, interests=ints,
@@ -445,7 +464,7 @@ def _summary_row(r: dict) -> dict:
             "planning": actions.solo(_route(route)) if r["kind"] != "offer_booking" else False,
             "undecided": r["kind"] != "offer_booking" and undecided(route),
             "catalog": actions.is_catalog(r["kind"]),      # tedarikci katalogu (116): kendi ekrani acilir
-            "listed": bool(cons.get("listing_id")),
+            "listed": _on_air(r), "page": r["kind"] == "offer_booking",
             "has_card": bool(cons.get("current_card_id")), "archived": bool(r.get("archived")),
             # Eslesme sonrasi adimlar (035): kimle, hangi adimda, kimin onayi bekleniyor
             "match": ({"quote": cons["match"].get("quote"), **(r.get("match_state") or {})}
@@ -476,6 +495,8 @@ def job_groups(j: dict) -> set[str]:
     Sira ekrandaki rozetle aynidir (chat.js jobState). Teklif gelmis ilan hala yayindadir: ikisinde de sayilir.
     answers: karsi taraftan yanit bekleniyor."""
     phase, renew = j["phase"], j.get("page_renew") or {}
+    if j.get("running") and phase != "supply_live":      # saatlik yenileme sürerken katalog yayindadir
+        return {"run"}
     if phase == "fulfil":
         return {"live"}
     out = {"live"} if j.get("listed") and phase in ("pick_providers", "awaiting_quotes") else set()
@@ -504,7 +525,7 @@ async def list_jobs(conn: AsyncConnection, owner_id: UUID, limit: int = 10, *, a
              LIMIT %(lim)s""",
         {"me": owner_id, "closed": list(CLOSED), "archived": archived, "lim": limit, **_draft_params()},
     )
-    return [_summary_row(r) for r in await _mark_free(conn, await cur.fetchall())]
+    return await _with_catalogs(conn, owner_id, [_summary_row(r) for r in await _mark_free(conn, await cur.fetchall())])
 
 
 async def attach(conn: AsyncConnection, owner_id: UUID, child: UUID, parent: UUID) -> bool:
@@ -744,7 +765,7 @@ async def job_detail(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, *, 
     route = "unknown" if unsure else _route(open_kind)
     links, quotes = int(r["links"]), int(r["quotes"])
     steps = [] if unsure else plan_steps(
-        r["phase"], links, quotes, route, listed=bool(cons.get("listing_id")),
+        r["phase"], links, quotes, route, listed=_on_air(r),
         interests=int(r.get("interests") or 0), answered=_answered(cons), linked=bool(cons.get("poll")),
         free=bool(r.get("step_free")),
         closed=limits.no_quotes(r) is not None and not cons.get("listing_id") and not links)
@@ -778,7 +799,7 @@ async def job_detail(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, *, 
     from app.privacy import has_work  # dongusel ice aktarmayi onler
 
     known = _known(cons) if r["kind"] != "offer_booking" else []
-    return {**_summary_row(r), "route": route, "known": known, "plan": steps, "progress": _progress(steps),
+    return {**(await _with_catalogs(conn, owner_id, [_summary_row(r)]))[0], "route": route, "known": known, "plan": steps, "progress": _progress(steps),
             "card": card, "card_stale": stale, "suggest_offer_booking": suggests_offer(r),
             "editable": editable(r["kind"], r["phase"], cons),   # onayli bilgiler degistirilebilir (edit.py)
             **_chat_state(cons, await has_work(conn, intent_id)), **await family(conn, owner_id, intent_id),

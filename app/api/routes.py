@@ -66,7 +66,7 @@ from app.supply import texts as supply_texts
 from app.supply import worker as supply_worker
 from app import auth, profile
 from app import phone as otp
-from app.agent import booking, listing_face, listing_text, navigate, orders, outcomes, photos, plan, reviews, sellers
+from app.agent import booking, control, listing_face, listing_text, navigate, orders, outcomes, photos, plan, reviews, sellers
 from app.agent.flow import (FlowError, answer_card, document_draft, document_from_draft, outcome_card,
                             pick_providers, quotes_card)
 from app.agent.intents import chat_turn, renew_card
@@ -86,6 +86,7 @@ from app.agent.panel import forget, panel
 from app.agent.roles import (occupation_choices, qualification_choices, role_edge, set_occupation,
                              set_qualifications, set_role)
 from app.agent.split import consent_and_create
+from app.screens.compose import chat_screen
 from app.agent.timeline import job_timeline
 from app.cards.schema import CardAnswer, CardEnvelope
 from app.cards.validate import AnswerInvalid, validate_answers
@@ -476,7 +477,11 @@ def _card(c) -> dict | None:
 @router.post("/v1/chat")
 async def chat(body: ChatIn, me: Me) -> dict:
     await ratelimit.check("chat", str(me.owner_id), get_settings().rate_chat_per_min)
-    if supply.takes(body.message):      # tedarikci baglantisi anahtar tasir: sohbete, kayda ve modele gitmez (13.19 g)
+    takes = supply.takes(body.message)
+    if takes and not supply.linked(body.message):
+        async with owner_tx(me.owner_id) as conn:
+            takes = not await supply.has_one(conn, me.owner_id)
+    if takes:      # tedarikci baglantisi anahtar tasir: sohbete, kayda ve modele gitmez (13.19 g)
         async with owner_tx(me.owner_id) as conn:
             iid = await supply.start(conn, me.owner_id, me.role_edge_id, body.message)
             busy = iid and await supply.row(conn, me.owner_id, iid)
@@ -520,6 +525,8 @@ async def chat(body: ChatIn, me: Me) -> dict:
             r.reply = " ".join(x for x in (str(e), r.reply) if x)
         else:
             r.notice = " ".join(x for x in (r.notice, str(e)) if x)
+    if r.managed:
+        await _kick_due(me)
     return {"intent_id": str(r.intent_id) if r.intent_id else None, "card": _card(r.card),
             "reply": r.reply, "suggestions": r.suggestions, "notice": r.notice, "multi": r.multi,
             "screen": r.screen, "resume": r.resume, "closed": r.closed, "ask_close": r.ask_close,
@@ -535,7 +542,6 @@ class FindIn(_In):
 async def find_again(body: FindIn, me: Me) -> dict:
     """Sohbetteki listeden bir olcut cikarildi: ayni arama onsuz (app/agent/find.py). Model cagrilmaz, kayit yazilmaz."""
     from app.agent import find
-    from app.screens.compose import chat_screen
 
     await ratelimit.check("chat", str(me.owner_id), get_settings().rate_chat_per_min)
     async with owner_tx(me.owner_id) as conn:
@@ -868,6 +874,37 @@ async def supply_view(intent_id: UUID, me: Me) -> dict:
         return out
     except FlowError as e:
         raise _flow_error(e) from e
+
+
+async def _kick_due(me: Me) -> None:
+    """Sohbetten yonetilen isin arkada baslayan okumasi ya da yayini saatlik sirayi beklemez."""
+    async with owner_tx(me.owner_id) as conn:
+        due = await supply.due(conn, me.owner_id) if await supply.installed(conn) else []
+    for x in due:
+        supply_worker.kick(x)
+
+
+@router.get("/v1/jobs/{intent_id}/control")
+async def job_control(intent_id: UUID, me: Me, op: str | None = Query(None, pattern=r"^[a-z_]{1,40}$")) -> dict:
+    """Isin sohbetteki karti: su anki durumu ve yapilabilecekler (app/agent/control.py). op: kartta onayi sorulacak islem."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return {"screen": chat_screen(await control.card(conn, me.owner_id, intent_id, ask=op))}
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/jobs/{intent_id}/control/{op}")
+async def job_control_do(intent_id: UUID, op: Annotated[str, Path(pattern=r"^[a-z_]{1,40}$")], me: Me) -> dict:
+    """Karttaki islem, kisinin dokunusuyla. O an gecerli degilse 409; is kapandiysa ekran bos doner."""
+    await ratelimit.check("supply", str(me.owner_id), 20)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            said, blocks = await control.run(conn, me.owner_id, intent_id, op)
+    except FlowError as e:
+        raise _flow_error(e) from e
+    await _kick_due(me)
+    return {"reply": said, "screen": chat_screen(blocks) if blocks else None}
 
 
 async def _supply(me: Me, intent_id: UUID, change) -> dict:

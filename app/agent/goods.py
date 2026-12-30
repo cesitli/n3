@@ -63,7 +63,8 @@ async def _catalogs(conn: AsyncConnection, owner_id: UUID) -> list[dict]:
     cur = await conn.execute(f"SELECT attributes #>> '{{supply,job}}' AS job, count(*)::int AS n {_MINE} AND source = 'supply' GROUP BY 1", (owner_id,))
     live = {r["job"]: r["n"] for r in await cur.fetchall()}
     jobs = [j for j in await list_jobs(conn, owner_id, limit=200) if j.get("catalog")]
-    return [{"href": "/is/" + j["intent_id"], "label": j["title"][:200], "sub": f"{_count(n)} ürün satışta" if (n := live.get(j["intent_id"])) else j.get("status")} for j in jobs[:SHOWN]]
+    return [{"href": "/is/" + j["intent_id"], "job": j["intent_id"], "label": j["title"][:200],
+             "sub": f"{_count(n)} ürün satışta" if (n := live.get(j["intent_id"])) and not j.get("running") else j["status"][:200]} for j in jobs[:SHOWN]]
 
 
 async def mine(conn: AsyncConnection, owner_id: UUID, words: tuple[str, ...] = (), text: str = "", sort: str | None = None) -> tuple[str, list[dict]] | None:
@@ -111,9 +112,15 @@ async def mine(conn: AsyncConnection, owner_id: UUID, words: tuple[str, ...] = (
 
 
 async def held(conn: AsyncConnection, owner_id: UUID) -> list[dict]:
-    """Katalogda olup satista olmayan urunler, nedeniyle; okunamayan katalogun uyarisi."""
+    """Kataloglar: her birinin su anki durumu (okunuyor, secim bekliyor, yayinda...), dosyadaki urun sayisi ve satista olmayanlar nedeniyle."""
+    from app.supply import state
+
     if not await supply.installed(conn):
         return []
-    cur = await conn.execute("SELECT host, state, error, stats -> 'held' AS held FROM core.supply_feeds WHERE owner_id = %s AND state IN ('live', 'paused')", (owner_id,))
-    return [{"katalog": r["host"], "durum": "yayında" if r["state"] == "live" else "satıcı durdurdu", **({"uyari": r["error"]} if r["error"] else {}),
-             "satista_olmayan": {supply.rule.WAIT.get(k, k): n for k, n in (r["held"] or {}).items()}} for r in await cur.fetchall()]
+    cur = await conn.execute("SELECT intent_id::text AS i FROM core.supply_feeds WHERE owner_id = %s AND state <> 'closed' ORDER BY updated_at DESC LIMIT 10", (owner_id,))
+    out = []
+    for f in (await state.of(conn, owner_id, [r["i"] for r in await cur.fetchall()])).values():
+        live, st = await state.on_sale(conn, owner_id, f["id"]) if f["state"] == "live" else None, f["stats"]
+        out.append({"katalog": f["host"], "durum": state.say(f, live), **({"dosyadaki_urun": st["count"]} if st.get("count") else {}),
+                    **({"satista_olmayan": {supply.rule.WAIT.get(k, k): n for k, n in (st.get("held") or {}).items()}} if f["state"] == "live" else {})})
+    return out

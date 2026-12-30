@@ -1,0 +1,214 @@
+"""Kisinin kendi islerini sohbetten bulmasi ve yonetmesi (Sozlesmeler 1.12).
+
+"XML yüklemem ne durumda", "ürün satışını durdur", "ilanımı yayından kaldır": isin su anki durumu ve o an yapilabilecekler
+sohbetin icine gelir, kisi baska bir yere gonderilmez. Neyin hangi durumda yapilabilecegi kodda degil sozluktedir
+(db/seed/job_controls.json). Model yalniz kisinin kendi isini ve listedeki islemi secer; isin onun oldugunu, islemin o an gecerli
+oldugunu ve gereken onayi cekirdek denetler.
+"""
+from __future__ import annotations
+
+import json
+from collections.abc import Awaitable, Callable
+from functools import lru_cache
+from pathlib import Path
+from uuid import UUID
+
+from psycopg import AsyncConnection
+
+from app import supply
+from app.agent.flow import FlowError
+from app.supply import state
+
+SEED_PATH = Path(__file__).resolve().parent.parent.parent / "db" / "seed" / "job_controls.json"
+STATUS = "durum"            # islem degil: isin su anki durumu istendi
+MODEL_JOBS = 20             # modele giden en cok is (TurnOut.devam siniri)
+
+
+@lru_cache(maxsize=1)
+def _book() -> dict:
+    return json.loads(SEED_PATH.read_text(encoding="utf-8"))
+
+
+def controls() -> list[dict]:
+    return _book()["controls"]
+
+
+def flags(j: dict) -> set[str]:
+    """Isin durum isaretleri (jobs.list_jobs satirindan). Sozlukteki if / not bunlara bakar."""
+    from app.agent.chitchat import waiting
+    from app.agent.jobs import CLOSED_STATUS
+    from app.agent.match import OPEN_PHASES
+
+    if j.get("catalog"):
+        return {"catalog", *(j.get("feed") or ())}
+    if j.get("page"):
+        return {"page", "live" if j["phase"] == "booking_live" and not (j.get("page_renew") or {}).get("ended") else "setup"}
+    return {k for k, on in (("archived", j.get("archived")), ("listed", j.get("listed")), ("quotes", j.get("quotes")), ("matched", j["phase"] == "fulfil"), ("asks", waiting(j)),
+                            ("can_list", j["phase"] in OPEN_PHASES and j.get("status") != CLOSED_STATUS)) if on}
+
+
+def allowed(j: dict) -> list[dict]:
+    """Bu iste su an yapilabilecekler, sozluk sirasiyla."""
+    have = flags(j)
+    return [c for c in controls() if have.issuperset(c.get("if") or ()) and not have.intersection(c.get("not") or ())]
+
+
+def _fill(text: str, j: dict, facts: dict) -> str:
+    return text.format(baslik=j["title"], kaynak=facts.get("host") or "Tedarikçi", satista=state.number(facts.get("live") or 0))
+
+
+# ---------------------------------------------------------------------------
+# Model
+# ---------------------------------------------------------------------------
+def for_model(rows: list[tuple[int, dict]], here: str | None = None) -> dict:
+    """Modele giden isler: ne oldugu, su anki durumu ve o an yapilabilecekler; islemlerin ne yaptigi bir kez yazilir."""
+    out, used = [], {}
+    for n, j in rows:
+        can, have = allowed(j), flags(j)
+        used |= {c["key"]: c["does"] for c in can}
+        kind = next((k["ne"] for k in _book()["kinds"] if have.issuperset(k["if"])), None)
+        out.append({"no": n, "baslik": j["title"], **({"ne": kind} if kind else {}), "durum": j["status"], **({"rol": j["role"]} if j["role"] else {}),
+                    **({"arsivde": True} if j.get("archived") else {}), "yapilabilir": [c["key"] for c in can], **({"bu_sayfa": True} if j["intent_id"] == here else {})})
+    return {"acik_isler": out, "is_eylemleri": used} if out else {}
+
+
+async def jobs_for(conn: AsyncConnection, owner_id: UUID, text: str, here: str | None = None) -> list[dict]:
+    """Modelin gorecegi isler, en cok MODEL_JOBS: baktigi is, cumlede adi gecenler (Arsivdekiler dahil), kataloglar, yayinda olan ya da teklif
+    gelenler, sonra en yeniler. Eskiyen bir is bu yuzden sohbetten bulunamaz olmaz."""
+    from app.agent.jobs import list_jobs
+    from app.agent.navigate import named, plain_words
+
+    words = [w for w in plain_words(text) if len(w) > 3]
+    said = lambda j: any(named(w, f"{j['title']} {j.get('role') or ''}") for w in words)  # noqa: E731
+    jobs = await list_jobs(conn, owner_id, limit=100)
+    if words:
+        jobs += [j for j in await list_jobs(conn, owner_id, limit=50, archived=True) if said(j)]
+    first = sorted(jobs, key=lambda j: (j["intent_id"] != here, not said(j), not j["catalog"], not (j["listed"] or j["quotes"])))[:MODEL_JOBS]
+    keep = {j["intent_id"] for j in first}
+    return [j for j in jobs if j["intent_id"] in keep]
+
+
+# ---------------------------------------------------------------------------
+# Sohbetteki kart
+# ---------------------------------------------------------------------------
+async def _job(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict:
+    from app.agent.jobs import job_detail
+
+    return await job_detail(conn, owner_id, intent_id)      # baskasinin ya da kapanmis isi: 404
+
+
+async def _facts(conn: AsyncConnection, owner_id: UUID, j: dict) -> tuple[dict, list[dict]]:
+    """Kartin satirlari: gercek kayitlardan. Donus: (cumlelerde kullanilan bilgiler, satirlar)."""
+    iid = UUID(j["intent_id"])
+    if j["catalog"]:
+        f = (await state.of(conn, owner_id, [j["intent_id"]])).get(j["intent_id"])
+        if f is None:
+            return {}, []
+        st, live = f["stats"], await state.on_sale(conn, owner_id, f["id"]) if f["state"] == "live" else None
+        j["status"] = state.say(f, live)
+        held = sorted((st.get("held") or {}).items(), key=lambda x: -x[1]) if f["state"] == "live" else []
+        rows = [("Dosyadaki ürün", state.number(st["count"]) if st.get("count") else None), ("Satışta", state.number(live) if live is not None else None),
+                *((f"Satışta değil: {supply.rule.WAIT.get(k, k)}", state.number(n)) for k, n in held[:4] if n),
+                ("Son okuma", {"at": f["read_at"].isoformat()} if f["read_at"] else None),
+                ("Sıradaki okuma", {"at": f["due_at"].isoformat()} if f["due_at"] and not state.busy(f) and f["state"] in ("live", "reading") else None)]
+        return {"host": f["host"], "live": live}, [{"k": k, **(v if isinstance(v, dict) else {"v": v})} for k, v in rows if v is not None]
+    if not j["quotes"]:
+        return {}, []
+    from app.agent.outputs import job_outputs
+
+    quotes = [o for o in await job_outputs(conn, owner_id, iid) if o["kind"] == "quote"][:5]
+    return {}, [{"k": o["title"][:200], "v": o.get("amount") or "Tutar yazmıyor"} for o in quotes]
+
+
+async def card(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, *, ask: str | None = None, done: str | None = None) -> list[dict]:
+    """Isin sohbetteki karti ve onay bekleyen istekleri. ask: onayi sorulan islem; done: az once yapilanin cumlesi."""
+    j = await _job(conn, owner_id, intent_id)
+    facts, rows = await _facts(conn, owner_id, j)
+    can = allowed(j)
+    ops = [{"id": c["key"], "label": c["label"], **({"ask": _fill(c["ask"], j, facts)} if c.get("ask") else {}), **({"open": True} if c.get("open") else {}),
+            **({"final": True} if c.get("final") else {})} for c in can]
+    blocks: list[dict] = [{"type": "job", "id": "job", "intent_id": j["intent_id"], "name": j["title"], "role": j.get("role"), "status": j["status"], "running": bool(j.get("running")),
+                           "progress": j["progress"], "next": next((s["label"] for s in j.get("plan") or [] if s.get("status") != "done"), None), "rows": rows, "ops": ops,
+                           "ask": ask if any(c["key"] == ask and c.get("ask") for c in can) else None, "done": done}]
+    if j.get("page") and "live" in flags(j):
+        blocks += await _requests(conn, owner_id, intent_id)
+    return blocks
+
+
+async def _requests(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> list[dict]:
+    """Sayfaya gelen ve onay bekleyen randevu, siparis: onay dugmeleri kendi kartinda."""
+    from app.agent.booking import business_bookings
+    from app.agent.orders import business_orders
+    from app.assistant.actions import owner_pages
+
+    p = next((x for x in await owner_pages(conn, owner_id) if x.intent_id == intent_id and x.listing_id), None)
+    if p is None:
+        return []
+    wait = lambda rows: [r for r in rows if r["status"] == "pending"]  # noqa: E731
+    books, orders = wait(await business_bookings(conn, owner_id, p.listing_id)), wait(await business_orders(conn, owner_id, p.listing_id))
+    return [*([{"type": "booking_requests", "id": "booking_requests", "slots": "booking" in p.caps, "data": books}] if books else []),
+            *([{"type": "order_requests", "id": "order_requests", "data": orders}] if orders else [])]
+
+
+# ---------------------------------------------------------------------------
+# Islemler
+# ---------------------------------------------------------------------------
+def _supply(action: str) -> Callable[..., Awaitable[None]]:
+    async def run(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> None:
+        await supply.act(conn, owner_id, intent_id, action)
+    return run
+
+
+async def _off(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> None:
+    from app.agent.match import set_visibility
+
+    await set_visibility(conn, owner_id, intent_id, on=False)
+
+
+async def _page_off(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> None:
+    from app.agent.booking import unpublish
+
+    await unpublish(conn, owner_id, intent_id)
+
+
+async def _restore(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> None:
+    from app.agent.jobs import restore_job
+
+    await restore_job(conn, owner_id, intent_id)
+
+
+async def _close(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> None:
+    from app.agent.jobs import close_job
+
+    await close_job(conn, owner_id, intent_id)
+
+
+RUN: dict[str, Callable[..., Awaitable[None]]] = {
+    **{f"supply.{a}": _supply(a) for a in ("read", "pause", "resume", "prices", "drop", "loss")},
+    "listing.off": _off, "page.unpublish": _page_off, "job.restore": _restore, "job.close": _close}
+
+
+async def find(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, key: str) -> tuple[dict, dict, str | None]:
+    """(is, islem, onay cumlesi). Islem o an gecerli degilse 409: ekrandaki kart eskimis olabilir."""
+    j = await _job(conn, owner_id, intent_id)
+    c = next((x for x in allowed(j) if x["key"] == key), None)
+    if c is None:
+        raise FlowError("Bu işlem işin şu anki durumunda yapılamıyor.", 409)
+    facts, _ = await _facts(conn, owner_id, j)
+    return j, c, _fill(c["ask"], j, facts) if c.get("ask") else None
+
+
+async def run(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, key: str) -> tuple[str, list[dict]]:
+    """Islemi yapar. Donus: (yapilanin cumlesi, isin yeni karti; is kapandiysa bos). Onay daha once alinmistir."""
+    j, c, _ = await find(conn, owner_id, intent_id, key)
+    if c.get("open"):
+        raise FlowError("Bu adım işin kendi ekranında yapılır.", 409)
+    facts, _ = await _facts(conn, owner_id, j)
+    said = _fill(c["done"], j, facts)
+    await RUN[c["run"]](conn, owner_id, intent_id)
+    try:
+        return said, await card(conn, owner_id, intent_id, done=said)
+    except FlowError as e:
+        if e.status != 404:
+            raise
+        return said, []

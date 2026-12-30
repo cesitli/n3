@@ -40,6 +40,12 @@ Kullanıcı "BMW'mi satmak istiyorum" gibi **tek cümle** söyler (yazarak veya 
     - **Modele gitmeyen kayıt.** Rızası ya da aktarım dayanağı olmayan iş, rol ve randevunun adı modele verilmez; yalnız sayısı söylenir (Anayasa 8.2).
     - **Hassas konuda genel soru.** Kimseyi anlatmayan sağlık, siyaset, dernek sorusu cevaplanır; kişisel ya da şüpheli cümle rızaya gider (Anayasa 13.12, `app/agent/general.py`, sözcükler `db/seed/general_question.json`).
     - **Ekran sorudan başlar.** Uzun cevap başından görünür, sayfa sonuna kaymaz.
+12. **Kişi bütün işini sohbetten yönetir.** Kendi işini sorunca ("XML yüklemem ne durumda") ya da onda bir şey isteyince ("satışı durdur", "ilanımı yayından kaldır", "kârı yüzde 50 yap") işin gerçek durumu ve o an yapılabilecekler sohbetin içine gelir; kişi başka bir ekrana gönderilmez (`app/agent/control.py`, blok `job`).
+    - **Ne yapılabileceği sözlükten gelir.** `db/seed/job_controls.json`: her satır bir işlemdir (`if` / `not`: hangi durumda geçerli, `run`: çekirdekteki karşılığı ya da `open`: kişinin dolduracağı form, `ask`: onay cümlesi, `done`: yapılınca söylenen, `final`: geri alınmaz). Yeni işlem oraya eklenir; sektör ya da iş türü adı kodda yazmaz.
+    - **Model seçer, çekirdek yapar.** Model kişinin işlerini durumlarıyla ve geçerli işlem anahtarlarıyla görür (`acik_isler`, `is_eylemleri`; en çok 20 iş: bakılan, adı geçen, katalog, yayında olan, sonra en yeniler) ve yalnız `devam` + `yap` yazar. İşin kişinin olduğunu ve işlemin o an geçerli olduğunu çekirdek denetler; yapılan ve yapılamayan şeyi çekirdek söyler. Hangi iş olduğu anlaşılmazsa sorulur.
+    - **Onay.** `ask` olan işlem önce sorulur; düğmeyle ya da 15 dakika içinde yazılan "evet" ile yapılır (`onay`; sorunun gerçekten sorulduğu kayıttan doğrulanır). `final` işlemde yalnız düğme geçerlidir.
+    - **Arkada çalışan iş görünür.** Toplu ürün yüklemesinin durumu (okunuyor, okunamadı ve nedeni, kaç ürün geldi, kaçı satışta, neden satışta olmayan var) iş listesinde, sohbette ve cevaplarda aynı cümledir (`app/supply/state.py`); kart iş bitene kadar kendini yeniler. İlk okuma, ilk yayın ve kişiyi bekleyen adım sorulmadan ana ekranda durur.
+    - `GET /v1/jobs/{id}/control[?op=]` kartı, `POST /v1/jobs/{id}/control/{op}` işlemi yapar; işlem o an geçerli değilse 409.
 
 ## 2. Kart zarfı (CardEnvelope)
 
