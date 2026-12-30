@@ -67,7 +67,7 @@ from app.supply import texts as supply_texts
 from app.supply import worker as supply_worker
 from app import auth, profile
 from app import phone as otp
-from app.agent import booking, control, listing_face, listing_text, navigate, orders, outcomes, photos, plan, reviews, sellers
+from app.agent import booking, control, listing_face, listing_text, navigate, orders, outcomes, photos, plan, reviews, sellers, steps
 from app.agent.flow import (FlowError, answer_card, document_draft, document_from_draft, outcome_card,
                             pick_providers, quotes_card)
 from app.agent.intents import chat_turn, renew_card
@@ -1104,6 +1104,30 @@ async def plan_finalize(intent_id: UUID, body: plan.FinalIn, me: Me) -> dict:
     try:
         async with owner_tx(me.owner_id) as conn:
             return {"result": await plan.finalize(conn, me.owner_id, intent_id, body)}
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.get("/v1/jobs/{intent_id}/steps")
+async def job_steps(intent_id: UUID, me: Me) -> dict:
+    """Adimli is (137): adimlar, kimin sirasi, sonuclar."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await steps.view(conn, me.owner_id, intent_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/jobs/{intent_id}/steps")
+async def job_step_act(intent_id: UUID, body: steps.ActIn, me: Me) -> dict:
+    """Adimlari cikar, sistemin adimini yazdir, adimi isaretle, adimin isini baslat, ihtiyacin karsilandigini onayla."""
+    if body.op in ("plan", "run", "redo", "failed"):      # model cagiran islemler
+        await ratelimit.check("chat", str(me.owner_id), get_settings().rate_chat_per_min)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await steps.act(conn, me.owner_id, intent_id, body)
+    except BudgetExceeded as e:
+        raise HTTPException(429, str(e)) from e
     except FlowError as e:
         raise _flow_error(e) from e
 

@@ -42,7 +42,7 @@ def _refused(r: dict) -> str | None:
     kind = c.get("route") or r["kind"]
     if c.get("sensitive_flag") or r["role_sensitive"]:
         return "Bu iş özel nitelikli bilgi içerdiği için resim eklenmez."
-    if actions.is_setup(kind) or actions.is_plan(kind) or actions.is_record(kind):
+    if actions.is_setup(kind) or actions.solo(kind):
         return "Bu işte yayınlanan bir ilan ya da talep yok; resim eklenmez."
     return None
 

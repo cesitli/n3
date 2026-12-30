@@ -6,6 +6,7 @@
     {"key": "refused", "label": "İstenen işlem açılamadı"},
     {"key": "not_understood", "label": "Ne istendiği anlaşılamadı"},
     {"key": "wrong", "label": "Kişi \"yanlış anladın\" dedi"},
+    {"key": "unmet", "label": "Adımlar bitti ama ihtiyaç karşılanmadı"},
     {"key": "expired", "label": "Süresi sonuçsuz doldu"},
     {"key": "no_model", "label": "Yapay zekâ yanıt vermedi", "name": "Yapay zekâ yanıt vermedi"}
   ],

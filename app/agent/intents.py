@@ -104,6 +104,8 @@ UNROUTED_REPLY = ("Bunu yürütebileceğim işlerden birine bağlayamadım. Aşa
                   "Hiçbiri değilse bu işi kapatabilirsin; burada yapamadığım bir şey için kimseye teklif göndermem.")
 PLACE_REPLY = "Son bir şey: iş nerede? İl ve ilçe yeter, açık adres sormam."
 PLAN_REPLY = "Planı birlikte kuralım."
+STEP_ROUNDS = 1     # adimli iste once en cok bir soru karti; kalanini adimlar ve sohbet toplar (137)
+STEPS_REPLY = "Bunu birlikte adım adım çözelim."
 DOC_FORM_REPLY = "Belgenin bilgilerini aşağıdaki formda doldur; hesabı ben yaparım, kesince numaralanır."
 SIMILAR_REPLY = "Devam eden “{title}” işin var, oradan devam edelim mi?"
 LIVE_PAGE_REPLY = "“{title}” sayfan zaten yayında. Oraya mı gidelim, yeni bir işe mi başlayalım?"
@@ -647,9 +649,12 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
                 """INSERT INTO core.events (owner_id, intent_id, actor_kind, channel, direction, kind, payload)
                    VALUES (%s,%s,'system','app','internal','action_need_refused',%s)""",
                 (owner_id, intent_id, Jsonb({"reason": got.reason, "status": got.status})))
-            await gaps.note(conn, owner_id, intent_id, "refused", str((turn.out.yeni_islem or {}).get("label") or goal),
-                            sensitive=bool(c.get("sensitive_flag")))
-            if got.waiting:   # oneri kaydedildi, yonetici onayi bekleniyor: yol secimi cekirdek kartiyla
+            if (solve := actions.steps_kind()) and may_send(c):      # kaliba uymayan is geri cevrilmez, adim adim yurur (137)
+                turn.out.kind, turn.draft, turn.out.reply = solve, None, ""
+            else:
+                await gaps.note(conn, owner_id, intent_id, "refused", str((turn.out.yeni_islem or {}).get("label") or goal),
+                                sensitive=bool(c.get("sensitive_flag")))
+            if got.waiting and turn.out.kind == "unclear":   # oneri kaydedildi, yonetici onayi bekleniyor: yol secimi cekirdek kartiyla
                 turn.draft, turn.out.reply = None, got.reply or NEW_ACTION_WAIT_REPLY
             # Degilse modelin karti (cogu zaman "ne yapmak istiyorsun?") kalir: is netlesince model yeniden onerir
         else:
@@ -712,6 +717,16 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
             (owner_id, intent_id, Jsonb({"text": DOC_FORM_REPLY})))
         return ChatResult(intent_id=intent_id, card=None, reply=DOC_FORM_REPLY)
 
+    if actions.is_steps(kind) and (turn is None or turn.draft is None or turn.out.ready or rounds >= STEP_ROUNDS):
+        from app.agent import steps as stepwise
+
+        if await stepwise.available(conn):
+            if turn is not None and (m := {k: getattr(turn.out, k) for k in ("object", "action", "need") if getattr(turn.out, k)}):
+                c["matrix"] = {**c.get("matrix", {}), **m}
+            await stepwise.begin(conn, intent_id, kind, goal, c)
+            said_ = (turn.out.reply if turn is not None else "") or STEPS_REPLY
+            await _log_reply(conn, owner_id, intent_id, said_)
+            return ChatResult(intent_id=intent_id, card=None, reply=said_)
     if not c.get("type") and not c.get("sensitive_flag") and (
             t := listing_card.item_type(kind, (c.get("matrix") or {}).get("object"), c.get("first_message"), goal)):
         await use_type(conn, t.key)   # model nesneyi adlandirmasa da satilan seyin turu katalogdan
@@ -1428,6 +1443,15 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
     )
     empty, held = False, None
     at, open_talk = await _talk_at(conn, owner_id, intent_id)
+    if at is not None and not (force_new or start or chosen):
+        from app.agent import steps as stepwise
+
+        if await stepwise.is_open(conn, owner_id, at) and (not sensitive or not open_talk):
+            # Adimli isin sohbeti: soz adimlari degistirir (yaptim, olmadi, sunu da ekle). Isle ilgisizse asagida genel sohbet yanitlar
+            if (said_ := await stepwise.say(conn, owner_id, at, text)) is not None:
+                await _log_message(conn, owner_id, at, text)
+                await _log_reply(conn, owner_id, at, said_)
+                return ChatResult(intent_id=at, card=None, reply=said_)
     page_key = None if force_new or start or sensitive else navigate.page_of(text)
     if page_key is not None:
         # Site sayfasinin adini yazdi ("hakkımızda"): sayfa okunur, icerigiyle cevaplanir; dugmesi altinda durur

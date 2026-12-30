@@ -438,6 +438,11 @@ def _summary_row(r: dict) -> dict:
             f" {n} randevu isteği geldi." if n else "")
     elif actions.is_catalog(r["kind"]):
         steps, status = catalog_plan(r["kind"], r["phase"]), status_line(r["phase"], 0, 0, route=r["kind"])
+    elif r["phase"] == "steps":      # adimli is (137): durum isin kendi adimlarindan
+        s = cons.get("steps") or {}
+        from app.agent.steps import plan_of
+
+        steps, status = plan_of(cons), s.get("say") or "Adımları çıkarıyorum."
     elif undecided(route):
         steps, status = [], UNDECIDED_STATUS
     elif r["phase"] == "fulfil" and cons.get("match"):
@@ -464,6 +469,7 @@ def _summary_row(r: dict) -> dict:
             "planning": actions.solo(_route(route)) if r["kind"] != "offer_booking" else False,
             "undecided": r["kind"] != "offer_booking" and undecided(route),
             "catalog": actions.is_catalog(r["kind"]),      # tedarikci katalogu (116): kendi ekrani acilir
+            "your_turn": r["phase"] == "steps" and bool((cons.get("steps") or {}).get("you")),
             "listed": _on_air(r), "page": r["kind"] == "offer_booking",
             "has_card": bool(cons.get("current_card_id")), "archived": bool(r.get("archived")),
             # Eslesme sonrasi adimlar (035): kimle, hangi adimda, kimin onayi bekleniyor
@@ -506,6 +512,8 @@ def job_groups(j: dict) -> set[str]:
         return out | {"answers"}
     if j.get("planning") and phase == "gathering":
         return {"live", "answers"}
+    if phase == "steps":
+        return {"you"} if j.get("your_turn") else {"run"}
     if phase in ("collect", "confirm", "pick_providers", "setup", "doc_draft") or renew.get("ended"):
         return {"you"}
     if phase == "booking_live":
@@ -769,6 +777,10 @@ async def job_detail(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, *, 
         interests=int(r.get("interests") or 0), answered=_answered(cons), linked=bool(cons.get("poll")),
         free=bool(r.get("step_free")),
         closed=limits.no_quotes(r) is not None and not cons.get("listing_id") and not links)
+    if r["phase"] == "steps":
+        from app.agent.steps import plan_of
+
+        steps = plan_of(cons)
     if r["phase"] == "fulfil" and cons.get("match"):
         steps = match_plan(r.get("match_state"), cons["match"].get("quote"))
     if r["kind"] == "offer_booking":

@@ -30,12 +30,13 @@ SEED_PATH = Path(__file__).resolve().parent.parent / "db" / "seed" / "actions.js
 #   quote: kisilerden teklif/yanit toplanir · listing: ilan yayinlanir
 #   plan:  kimlerle / ne zaman / nerede toplanir; onayla is sonucla kapanir (teklif ve ilan yok, 032)
 #   record: islemin sorulariyla bilgi toplanir, ozet belge hazirlanir, is 'Hazirlandi' ile kapanir (061)
-ROUTE_FLOWS = ("quote", "listing", "plan", "record")
+#   steps: is adimlara bolunur, sistem kendi adimini yapar, kalanini takip eder; hicbir kaliba uymayan is de yurur (137)
+ROUTE_FLOWS = ("quote", "listing", "plan", "record", "steps")
 #   catalog: tedarikcinin urun dosyasi baglanir, urunler ilan olur (116, app/supply). Islem listelerinde
 #   ve modelin seceneklerinde yoktur (entry page): satici baglantisini yapistirinca ya da istegini yazinca acilir
 FLOWS = (*ROUTE_FLOWS, "page_setup", "catalog")
 # Yolu metni (catalog journey) olmayan yeni islem, akisinin varsayilan metnini kullanir.
-FLOW_JOURNEY = {"quote": "get_service", "listing": "create_listing", "plan": "plan_event", "record": "record"}
+FLOW_JOURNEY = {"quote": "get_service", "listing": "create_listing", "plan": "plan_event", "record": "record", "steps": "record"}
 DEFAULT_COUNTERPART = "kişilerden"
 
 
@@ -224,9 +225,19 @@ def is_record(kind: str | None) -> bool:
     return flow(kind) == "record"
 
 
+def is_steps(kind: str | None) -> bool:
+    """Adimli is (137): adimlar isin kendisinde durur (app/agent/steps.py)."""
+    return flow(kind) == "steps"
+
+
+def steps_kind() -> str | None:
+    """Adimli akisi kullanan ilk etkin islem; yonetici kapattiysa None."""
+    return next((x.key for x in _current.ordered() if x.flow == "steps"), None)
+
+
 def solo(kind: str | None) -> bool:
-    """Karsi tarafsiz akis (plan, belge): teklif ve ilan adimi, eslesme gorunumu yok."""
-    return flow(kind) in ("plan", "record")
+    """Karsi tarafsiz akis (plan, belge, adimli is): teklif ve ilan adimi, eslesme gorunumu yok."""
+    return flow(kind) in ("plan", "record", "steps")
 
 
 def questions(kind: str | None) -> list[dict]:

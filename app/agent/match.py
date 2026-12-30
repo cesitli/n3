@@ -835,7 +835,7 @@ async def _hello(conn: AsyncConnection, owner_id: UUID, r: dict, ask: dict | Non
     from app.agent.jobs import job_title
 
     kind = c.get("route") or r["kind"]
-    if actions.is_plan(kind) or actions.is_record(kind):
+    if actions.solo(kind):
         lines = [f"Merhaba, {redact(job_title(c, r['goal_summary']))} için yazıyorum."]
     else:
         lines = [f"Merhaba, {'ilanım' if side_of(kind) == 'supply' else 'talebim'}: {_title(r)}."]

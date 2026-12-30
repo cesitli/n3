@@ -270,7 +270,7 @@ async def _open(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict:
     from app.agent import match
 
     r = await match._intent(conn, owner_id, intent_id)
-    if actions.is_setup(r["kind"]) or actions.is_plan(r["kind"]) or actions.is_record(r["kind"]):
+    if actions.is_setup(r["kind"]) or actions.solo(r["kind"]):
         raise FlowError("Bu işte yayınlanan bir ilan ya da talep yok.", 409)
     if why := match._blocked(r):
         raise FlowError(why, 409)
