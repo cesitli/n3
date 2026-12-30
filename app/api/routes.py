@@ -1193,6 +1193,17 @@ async def guide_view(node_id: UUID, request: Request, tur: Annotated[str | None,
         raise _flow_error(e) from e
 
 
+@router.get("/v1/peers/{node_id}")
+async def peers_view(node_id: UUID, request: Request, tur: Annotated[str | None, Query(max_length=60)] = None) -> dict:
+    """Pencerenin sagi (oturum gerekmez): ayni urun ya da hizmeti verenler ve kendi yazdiklari fiyatlar."""
+    from app.agent import peers
+
+    await ratelimit.check("place", ratelimit.client_ip(request), get_settings().rate_place_per_min)
+    me = await _viewer(request)
+    async with (owner_tx(me.owner_id) if me else anon_tx()) as conn:
+        return await peers.of(conn, node_id, tur, me.owner_id if me else None)
+
+
 class GuideClaimIn(_In):
     way: Literal["sms", "code", "review"] | None = None
     tur: Annotated[str | None, Field(max_length=60)] = None     # pencerenin acildigi tur: sayfa onunla kurulur
