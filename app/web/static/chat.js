@@ -6563,6 +6563,7 @@
         }
         if (op === "run" || op === "redo") opened.add(step);
         v = r;
+        side();
       } catch (e) {
         busy = null; err = e.message;
         if (op === "run") failedRun = step;
@@ -6570,6 +6571,11 @@
         if (e.status === 409 && here()) { try { v = await api("GET", url); } catch (_) { /* eldeki görünüm kalır */ } }
       }
       if (here()) { paint(); next(); }
+    }
+    /* Yan panel ve iş listesi de aynı adımı göstersin */
+    function side() {
+      api("GET", "/v1/jobs/" + encodeURIComponent(id)).then((j) => { if (here() && !j.closed) { shownJob = j; paintJobBar(j); paintJobCard(j); } }).catch(() => {});
+      loadRail();
     }
     /* Sistemin sırası gelen adımı beklemeden yapılır; biri olmazsa durur, düğmesi görünür */
     function next() {
@@ -6581,7 +6587,7 @@
       onclick: () => { if (op === "run") failedRun = null; send(op, x && x.id); } });
     function row(x, n) {
       const mine = busy && busy.step === x.id;
-      const facts = [x.by && x.who === "other" ? x.by : STEP_WHO[x.who], x.due && x.state === "todo" ? "son gün " + longDate(x.due) : null,
+      const facts = [x.by && x.who === "other" ? x.by : x.who === "system" && x.state === "done" ? "Ben yaptım" : STEP_WHO[x.who], x.due && x.state === "todo" ? "son gün " + longDate(x.due) : null,
         x.waits.length ? "önce: " + x.waits.join(", ") : null].filter(Boolean);
       const kids = [
         el("div", { class: "st-t" }, [el("b", { text: x.what }), el("span", { class: "muted small", text: facts.join(" · ") })]),
@@ -6704,7 +6710,7 @@
     if (d.parent) out.unshift(el("div", { class: "trace" }, [el("span", { class: "tl", "aria-hidden": "true" }),
       Flow.embed ? el("span", { text: `“${d.parent.title}” sohbetinden başladı; ondan bağımsız ilerler` })
         : el("span", {}, ["Şu işin sohbetinden başladı: ", el("a", { href: "/is/" + d.parent.intent_id, text: d.parent.title })])]));
-    if ((d.plan || []).length) out.push(planCard(d));
+    if ((d.plan || []).length && d.phase !== "steps") out.push(planCard(d));   // adımlı işte adımların kendisi kartta
     out.push(el("section", { id: "kids", class: "kids", "aria-label": "Bu sohbetten başlayan işlemler", hidden: true }));
     $("thread").replaceChildren(...out);
     paintKids(d);

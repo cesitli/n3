@@ -166,17 +166,17 @@ async def note_status(conn: AsyncConnection, intent_id: UUID, rs: list[dict], co
     """Is listesinde gorunen kisa durum: her satir icin adimlar yeniden okunmasin."""
     done = sum(r["state"] == "done" for r in rs)
     mine = any(ready(r, rs) and r["who"] != "system" for r in rs) or bool(rs) and not any(r["state"] == "todo" for r in rs)
-    s = {"n": len(rs), "done": done, "say": _status(rs)[:200], "you": mine, **({"goal": g} if (g := (constraints.get("steps") or {}).get("goal")) else {})}
+    s = {"n": len(rs), "done": done, "say": _status(rs)[:200], "you": mine, "path": [[r["what"][:90], r["state"]] for r in rs][:20], **({"goal": g} if (g := (constraints.get("steps") or {}).get("goal")) else {})}
     if s != constraints.get("steps"):
         constraints["steps"] = s
         await conn.execute("UPDATE core.intents SET constraints = constraints || %s WHERE id = %s", (Jsonb({"steps": s}), intent_id))
 
 
 def plan_of(c: dict) -> list[dict]:
-    """Is kartindaki ilerleme (jobs.plan_steps bicimi): kac adim bitti."""
-    s = c.get("steps") or {}
-    n, d = int(s.get("n") or 0), int(s.get("done") or 0)
-    return [{"label": f"{i + 1}. adım", "status": "done" if i < d else "now" if i == d else "next"} for i in range(n)]
+    """Is kartindaki ilerleme (jobs.plan_steps bicimi): adimlarin adi ve hali; olmayan adim yolda gorunmez."""
+    path = [x for x in (c.get("steps") or {}).get("path") or [] if x[1] != "failed"]
+    now = next((n for n, x in enumerate(path) if x[1] == "todo"), None)
+    return [{"label": what, "status": "done" if state == "done" else "now" if n == now else "next"} for n, (what, state) in enumerate(path)]
 
 
 async def _job(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict:

@@ -203,11 +203,12 @@ Kurallar:
   ("Kanada'ya taşınıyorum", "kafe açacağım", "borçlarımı kapatmak istiyorum", "babamı huzurevine yerleştireceğiz", "tezimi bitirmem lazım")
   ya da yollardan hicbiri istegin TAMAMINI karsilamiyorsa kind = solve. Yalniz bir parcasi usta, ilan, randevu ya da belgeyse o
   yolu secme: o parca, isin adimlarindan biri olur. Tek bir islem yetiyorsa ("evimi boyatmak istiyorum") o islemin yolu; yalniz bilgi,
-  fikir ya da kisa metin istiyorsa answer. reply: ne istedigini anladigini goster ve adim adim birlikte yuruteceginizi soyle (1-2 cumle,
+  fikir ya da kisa metin istiyorsa answer. Kisi bir derdini, hedefini ya da olmasini istedigi seyi anlatiyorsa ("köpeğim kayboldu", "sigarayı
+  bırakmak istiyorum", "paramı geri vermiyorlar", "komşumla anlaşamıyorum") bir ogut ya da tek ilan yetmez: solve. reply: ne istedigini anladigini goster ve adim adim birlikte yuruteceginizi soyle (1-2 cumle,
   adimlari SAYMA). Adimlari degistirecek tek bir bilgi eksikse card'da EN COK 2 soru sor; yoksa card = null, ready = true. Cevap gelince
   yeniden soru sorma, ready = true.
 - kind yukaridaki degerlerden biridir. Islem listesi bir sinir DEGILDIR: kullanici tek seferde bitecek, listede olmayan somut bir islem
-  istiyorsa (or. "fatura kesmek", "aidat toplamak", "kayip ilani vermek") kind = new_action ve "yeni_islem"i doldur. Bilgi, cevap, mesaj
+  istiyorsa (or. "fatura kesmek", "aidat toplamak", "kira sözleşmesi hazırlamak") kind = new_action ve "yeni_islem"i doldur. Bilgi, cevap, mesaj
   taslagi, liste, hesap ya da ceviri islem DEGILDIR: answer. record yalniz saklanacak, numarali bir belge istenince acilir. Var olan bir
   isleme uyuyorsa (usta bulmak = get_service, esya satmak = sell_asset, bulusma = plan_event ...) new_action deme;
   isi zorla listedeki bir isleme de sokma ("fatura kesmek" teklif istemek DEGILDIR).
@@ -831,6 +832,7 @@ Adimlar:
 - Sistem adimi yalniz YAZI uretir: telefon acamaz, gonderemez, odeyemez, hatirlatma yollayamaz, internette gezemez. Bunlar kisinin ya da
   baskasinin adimidir; sistem o adimin metnini, listesini hazirlar. Bugun yapamadigin boyle bir kisim varsa genel adini "eksik"e yaz.
 - kim = kisi: kisinin kendisinin yapacagi is (basvurmak, konusmak, karar vermek, odemek). "ne" tek ve bitince isaretlenebilir bir is olsun.
+  Kisiden yalniz bilgi istemek adim DEGILDIR: sistem adimi eksigi [köşeli parantez] ile birakir, kisi bilgiyi sohbete yazinca adimi yenilersin.
 - kim = baskasi: baska bir kisi, isletme ya da kurum. Usta, satici, kiraci, randevu gibi burada bulunabilecek biriyse "yol" ve "cumle" doldur;
   kurumsa yol = null. "yol" yalniz bu parca icindir, isin tamamini ilana ya da teklife cevirme; gerekmiyorsa hic kullanma.
 - once: yalniz gercekten beklemesi gerekiyorsa. Ayni anda yurueyebilecek adimlar birbirini beklemesin.
