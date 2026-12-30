@@ -2060,6 +2060,21 @@
       own && examples.length ? el("div", { class: "examples" + (own ? "" : " generic"), role: "group", "aria-label": "Örnekler" },
         [el("span", { class: "ex-h", text: own ? "Hızlı işler" : "Örnek" }), ...examples]) : null,
     ].filter(Boolean));
+    paintNeeds();
+  }
+  /* Neler getirilebilir: hayatın her alanından cümleler. Dokununca kutuya yazılır, kişi değiştirip gönderir. */
+  let needAt = 0;
+  function paintNeeds() {
+    const all = (homeStarts || {}).needs || [], n = isPhone() ? 4 : 6;
+    $("needs").hidden = !all.length || !!ownStarters;
+    if (!all.length) return;
+    const some = Array.from({ length: Math.min(n, all.length) }, (_, i) => all[(needAt + i) % all.length]);
+    $("needs").replaceChildren(el("h2", { text: "Neye ihtiyacın var?" }),
+      el("div", { class: "needs-l" }, some.map((t) => el("button", { type: "button", class: "need", text: t, onclick: () => {
+        $("ask-input").value = t; Eq.typed(); $("ask-input").focus();
+        $("ask-form").scrollIntoView({ block: "center" });
+      } }))),
+      el("button", { type: "button", class: "link-btn", text: "Başka örnekler", onclick: () => { needAt = (needAt + n) % all.length; paintNeeds(); } }));
   }
   /* N3 denklemi (equation.py): Kim × Rol × Ne × İşlem = Sonuç. Boş ekranda gizli; kişi yazınca ya da örneğe dokununca
      belirir. Yazarken gelen tür ve işlem modelsiz bir ipucudur (kesikli çizgi): dokununca kişinin seçimi olur. Yalnız

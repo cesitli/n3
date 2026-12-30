@@ -138,8 +138,8 @@ async def test_risky_quote_action_runs_without_asking_the_owner(client):  # noqa
 
 
 @onayli("islem-kendiliginden")
-async def test_closed_area_waits_and_says_why(client):  # noqa: F811
-    """Ise alim ve bagis hukuki gorusu bekler: kaydedilir, yurumez, kullanici nedenini gorur; teklif istegine de dusmez."""
+async def test_closed_area_waits_and_the_need_goes_on(client):  # noqa: F811
+    """Ise alim ve bagis izin ister: site araci olmaz, islem kaydedilip bekler. Kisi geri cevrilmez: is adim adim yurur, izin bir adim olur (137)."""
     from app.llm import client as llm
 
     _forget("personel_bulmak")
@@ -149,8 +149,8 @@ async def test_closed_area_waits_and_says_why(client):  # noqa: F811
         for _ in range(6):      # kac kisi isterse istesin kendiliginden acilmaz
             cl = await _new(client)
             r = (await cl.post("/v1/chat", json={"message": "dükkanıma personel bulmak istiyorum"})).json()
-            assert "hukuki" in r["reply"]
-        assert (await cl.get(f"/v1/jobs/{r['intent_id']}")).json()["route"] == "unknown" and _status("personel_bulmak") == ("proposed",)
+        j = (await cl.get(f"/v1/jobs/{r['intent_id']}")).json()
+        assert j["phase"] == "steps" and not j["listed"] and _status("personel_bulmak") == ("proposed",)
     finally:
         llm.set_provider(None)
         _forget("personel_bulmak")

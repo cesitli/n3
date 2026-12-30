@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from app import catalog
+from app import actions, catalog
 from app.agent.booking import catalog as booking_catalog
 from app.agent.booking import defaults, guess_type
 from app.agent.journeys import ROUTES, journey_for, kind_label
@@ -24,7 +24,7 @@ def _seed_rows():
 
 def test_seed_is_complete():
     c = catalog.load_seed()
-    assert set(ROUTES) <= set(c.journeys)
+    assert {k for k in ROUTES if not actions.is_steps(k)} <= set(c.journeys)      # adimli isin metni turden degil, isin kendisinden gelir
     assert "painting" in c.all_categories and c.cat_labels["plumbing"] == "tesisatçı"
     assert all(p in c.types for t in c.types.values() for p in t.parents)          # ust kategoriler var
     assert [t.key for t in c.business][:2] == ["kuafor", "berber"]

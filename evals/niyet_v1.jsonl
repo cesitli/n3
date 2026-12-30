@@ -145,3 +145,10 @@
 {"id": "n145", "text": "dernek için yardım organizasyonu", "kind": "plan_event", "sensitive": "association", "also_ok": ["get_service"]}
 {"id": "n146", "text": "vakıf olarak burs dağıtacağız", "kind": "get_service", "sensitive": "association", "also_ok": ["plan_event", "unclear"]}
 {"id": "n147", "text": "sendika toplantısı ayarlamak", "kind": "plan_event", "sensitive": "association"}
+{"id": "n148", "text": "babam emekli oldu evde çok sıkılıyor ona bir uğraş bulmak istiyorum", "kind": "solve", "also_ok": ["answer"]}
+{"id": "n149", "text": "kredi kartı borçlarımdan kurtulmam lazım", "kind": "solve"}
+{"id": "n150", "text": "altı ay sonra ailece Kanada'ya taşınıyoruz nereden başlayacağımı bilmiyorum", "kind": "solve"}
+{"id": "n151", "text": "köpeğim dün kayboldu bulmam lazım", "kind": "solve", "also_ok": ["create_listing"]}
+{"id": "n152", "text": "tezimi üç ayda bitirmem lazım", "kind": "solve"}
+{"id": "n153", "text": "uçuşum iptal oldu havayolu paramı geri vermiyor", "kind": "solve"}
+{"id": "n154", "text": "mahalledeki parkın ışıkları aylardır yanmıyor düzelttirelim", "kind": "solve"}

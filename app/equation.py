@@ -15,6 +15,8 @@ import logging
 import random
 import time
 from datetime import datetime
+from functools import lru_cache
+from pathlib import Path
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -24,6 +26,8 @@ from psycopg import AsyncConnection
 from app import actions, catalog
 from app.places import areas as tr_areas
 from app.places.tr import IL, capital
+
+SEED = Path(__file__).resolve().parents[1] / "db/seed"
 
 log = logging.getLogger("n3.equation")
 
@@ -376,6 +380,20 @@ def examples(limit: int = 4, rng: random.Random | None = None) -> list[str]:
     rest = [x for k in keys for x in by[k] if x not in out]
     r.shuffle(rest)
     return (out + rest)[:limit]
+
+
+@lru_cache(maxsize=1)
+def _needs() -> tuple[tuple[str, ...], ...]:
+    raw = json.loads((SEED / "needs.json").read_text(encoding="utf-8"))
+    return tuple(tuple(a["needs"]) for a in raw["areas"])
+
+
+def needs(rng: random.Random | None = None) -> list[str]:
+    """Ana ekrandaki ihtiyac cumleleri (db/seed/needs.json), her acilista karisik; sirayla farkli hayat alanlarindan gelir."""
+    r = rng or random.Random()
+    piles = [r.sample(a, len(a)) for a in _needs()]
+    r.shuffle(piles)
+    return [p[n] for n in range(max(map(len, piles))) for p in piles if n < len(p)]
 
 
 def title() -> str:

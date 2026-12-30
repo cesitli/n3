@@ -660,7 +660,7 @@ async def jobs(me: Me, archived: bool = False) -> dict:
             out["done"] = await list_done(conn, me.owner_id)
     if not archived:
         # Ana ekran: "Ne yapalim?" fiilleri islem sozlugunden; ornekler islemlerin kaydindan ve tur x islemden (equation)
-        out["starts"] = {"actions": actions.starts(), "examples": equation.examples()}   # her acilista karisik
+        out["starts"] = {"actions": actions.starts(), "examples": equation.examples(), "needs": equation.needs()}   # her acilista karisik
     # Misafir mi: arayuz giris / kayit dugmelerini her ekranda gosterir
     out["viewer"] = {"verified": me.verified}
     if me.org:   # kurum adina calisiliyor (039): arayuz ustte kimin adina calisildigini gosterir

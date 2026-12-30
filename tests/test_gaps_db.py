@@ -129,14 +129,17 @@ async def test_model_yanit_vermezse_ayri_sayilir(client, monkeypatch):
     assert ("no_model", gaps.book()["signals"]["no_model"]["name"]) in [(r[0], r[1]) for r in _rows()]
 
 
-async def test_acilamayan_islem_yazilir(client, monkeypatch):
+async def test_acilamayan_islem_adimli_ise_doner(client, monkeypatch):
+    """Eskiden is acilamaz, yalniz kayda yazilirdi. Simdi adim adim yurur; yapilamayan kismi adimlar cikinca yazilir (test_steps_db)."""
     _model(monkeypatch, {"reply": "Bunun için birkaç bilgi gerekiyor.", "kind": "new_action", "goal_summary": "Eleman almak",
                          "yeni_islem": {"label": "Eleman almak", "akis": "yok", "tanim": "İşe eleman almak"},
                          "card": {"title": "Eleman", "components": [{"type": "single_select", "id": "ne", "label": "Hangi iş?", "options": [
                              {"id": "a", "label": "Garson"}, {"id": "b", "label": "Aşçı"}]}],
                              "actions": [{"id": "next", "kind": "submit", "label": "Devam"}]}})
-    await _yaz(await _guest(client), "Lokantama eleman almak istiyorum")
-    assert ("refused", "Eleman almak") in [(r[0], r[1]) for r in _rows()]
+    cl = await _guest(client)
+    r = await _yaz(cl, "Lokantama eleman almak istiyorum")
+    assert (await cl.get(f"/v1/jobs/{r['intent_id']}")).json()["route"] == "solve"
+    assert "refused" not in [r[0] for r in _rows()]
 
 
 async def test_suresi_dolan_is_gece_bir_kez_sayilir(client, monkeypatch):

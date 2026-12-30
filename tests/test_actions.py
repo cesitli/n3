@@ -39,17 +39,17 @@ CILINGIR = {"key": "cilingir", "label": "Çilingir çağırmak", "side": "demand
 def test_seed_keeps_todays_behaviour():
     """Kodda sabit olan listeler artik tohumdan geliyor; davranis ayni kalmali."""
     assert actions.current().source == "seed"
-    assert journeys.routes() == ("get_service", "sell_asset", "create_listing", "buy", "rent", "booking", "plan_event")
+    assert journeys.routes() == ("get_service", "sell_asset", "create_listing", "buy", "rent", "booking", "plan_event", "solve")
     assert journeys.ROUTES == journeys.routes()
     assert {k for k in actions.current().items if actions.is_local(k)} == {"get_service", "booking"}
     assert catalog.SERVICE_ROUTES == {"get_service", "booking"}
     assert {k for k in actions.current().items if actions.is_listing(k)} == {"sell_asset", "create_listing"}
     assert {k: actions.counterpart(k) for k in journeys.routes()} == {
         "get_service": "ustalardan", "sell_asset": "alıcılardan", "create_listing": "alıcılardan",
-        "buy": "satıcılardan", "rent": "kişilerden", "booking": "işletmelerden", "plan_event": "katılanlarla"}
+        "buy": "satıcılardan", "rent": "kişilerden", "booking": "işletmelerden", "plan_event": "katılanlarla", "solve": actions.counterpart("solve")}
     assert journeys.kinds() == set(journeys.routes()) | {"smalltalk", "answer", "unclear", "offer_booking", "manage", "new_action"}
     assert side_of("sell_asset") == "supply" and side_of("buy") == "demand" and side_of("offer_booking") == "demand"
-    assert prompts.converse_version() == "converse/v47"
+    assert prompts.converse_version() == "converse/v48"
 
 
 def test_side_of_the_job_comes_from_the_dictionary():
@@ -89,7 +89,7 @@ def test_new_action_is_data_only():
     assert ModelOut.model_validate({"reply": "Tamam", "kind": "cilingir", "goal_summary": "Kapıda kaldım"}).kind == "cilingir"
     system = prompts.converse_system()
     assert "- cilingir: kapida kaldim, kilit acma, anahtar." in system and "<ISLEMLER>" not in system
-    assert "| cilingir |" in system and prompts.converse_version().startswith("converse/v47+")
+    assert "| cilingir |" in system and prompts.converse_version().startswith("converse/v48+")
     assert journeys.journey_for("cilingir").key == "get_service"          # metni yok: akisinin metni
     assert journeys.kind_label("cilingir") == "Çilingir çağırmak"
     assert journeys.is_local("cilingir") and not actions.is_typed("cilingir")

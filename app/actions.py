@@ -339,11 +339,11 @@ def starts() -> list[dict]:
     return [{"key": x.key, "label": x.label} for x in _current.ordered() if x.route]
 
 
-def choices(first: str | None = None, *, limit: int = 8) -> list[dict]:
+def choices(first: str | None = None, *, limit: int = 10) -> list[dict]:
     """"Ne yapmak istiyorsun?" kartinin secenekleri: sohbetten acilan butun etkin islemler (sayfa kurmak dahil), sozluk
     sirasiyla. first: tahmin edilen islem, liste sinirina takilmasin diye her zaman listede kalir."""
     xs = [x for x in _current.ordered() if "chat" in x.entry and x.flow]
-    keep = {x.key for x in xs if x.key == first or x.flow == "page_setup"}
+    keep = {x.key for x in xs if x.key == first or x.flow in ("page_setup", "steps")}
     room = limit - len(keep)
     out = []
     for x in xs:

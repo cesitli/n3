@@ -652,7 +652,9 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
                    VALUES (%s,%s,'system','app','internal','action_need_refused',%s)""",
                 (owner_id, intent_id, Jsonb({"reason": got.reason, "status": got.status})))
             if (solve := actions.steps_kind()) and may_send(c):      # kaliba uymayan is geri cevrilmez, adim adim yurur (137)
-                turn.out.kind, turn.draft, turn.out.reply = solve, None, ""
+                turn.out.kind = solve
+                if got.waiting:          # sorular bekleyen isleme aitti; eksik oneride modelin sorusu kalir
+                    turn.draft, turn.out.reply = None, ""
             else:
                 await gaps.note(conn, owner_id, intent_id, "refused", str((turn.out.yeni_islem or {}).get("label") or goal),
                                 sensitive=bool(c.get("sensitive_flag")))
