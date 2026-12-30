@@ -6592,7 +6592,7 @@
           if (op === "unmet") type("Eksik kalan ne? Yaz, adımları yenileyeyim…");
           return;
         }
-        if (op === "run" || op === "redo") opened.add(step);
+        if (op === "redo" || (op === "run" && !opened.size)) opened.add(step);   // ilk hazırlanan açık durur, sonrakiler ekranı uzatmaz
         v = r;
         side();
       } catch (e) {

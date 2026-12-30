@@ -194,6 +194,7 @@ async def view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, *, reply:
     rs = await rows(conn, owner_id, intent_id)
     await note_status(conn, intent_id, rs, c)
     names = {r["id"]: r["what"] for r in rs}
+    over = {r["id"] for r in rs if r["state"] == "done"}
     items = []
     for r in rs:
         go = ready(r, rs)
@@ -211,7 +212,7 @@ async def view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, *, reply:
             ops = [{"id": "undo", "label": "Geri al"}]
         items.append({"id": str(r["id"]), "what": r["what"], "how": r["how"], "who": r["who"], "by": r["by_name"], "state": r["state"], "ready": go,
                       "due": r["due"].isoformat() if r["due"] else None, "result": r["result"], "links": r["links"],
-                      "waits": [names[x] for x in r["needs"] if x in names] if r["state"] == "todo" and not go else [],
+                      "waits": [names[x] for x in r["needs"] if x in names and x not in over] if r["state"] == "todo" and not go else [],
                       "done_at": r["done_at"].isoformat() if r["done_at"] else None, "ops": ops,
                       "child": {"intent_id": str(r["child_id"]), "title": r["child_title"] or r["child_goal"]} if r["child_id"] else None})
     left = [x for x in items if x["state"] == "todo"]
