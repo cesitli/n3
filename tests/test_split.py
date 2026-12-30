@@ -22,6 +22,30 @@ def test_single_request_is_not_multi():
     assert not is_multi("Arabamı satmak istiyorum")
 
 
+def test_details_of_one_request_are_not_separate_jobs():
+    """Virgul ve nokta is sayisi degildir: ayrintilar istege eklenir, uzun is listesi bolunmeye devam eder."""
+    from app.agent.split import _grouped, asks, is_list
+
+    assert is_list(SCENARIO) and len(_grouped(SCENARIO)) == len(_parts(SCENARIO))
+    for t in ("Atakum'da ev var, 2 oda boyatacağım. Usta arıyorum, ne kadar tutar?",
+              "Kedim kayboldu, ilan vermek istiyorum. Sarı, erkek, 2 yaşında. Mahalle: 19 Mayıs Mahallesi.",
+              "Lokantamıza bulaşıkçı eleman arıyoruz. Sadece bayan olsun. Maaş sonra konuşulur."):
+        assert asks(t) < 3 and not is_list(t), t
+    assert asks("Evimi boyatacağım. Arabamı satacağım. Kızıma matematik hocası arıyorum.") == 3
+    # hassas tek istek tek onay ister; hassas parca siradan ise karismaz
+    d = _grouped("Dernek genel kurul toplantısı duyurusu yapacağım, 40 üyeye ulaşmam lazım. Toplantı ayın sonuna doğru.")
+    assert [c for _, c in d] == ["association"]
+    d = _grouped("Kızımın dişleri ağrıyor, iyi bir diş kliniği lazım. Arabamı da satacağım, 2015 model, dizel.")
+    assert [c for _, c in d] == ["health", None] and "diş" not in d[1][0] and "dizel" in d[1][0]
+
+
+def test_detail_after_a_sensitive_part_never_reaches_the_model():
+    from app.agent.split import _grouped
+
+    d = _grouped("Arabamı satmak istiyorum bugün, annemin kanser tedavisi var. İkinci evresinde şu an diyorlar.")
+    assert [c for _, c in d] == [None, "health"] and "evresinde" in d[1][0]
+
+
 def test_sensitive_categories_without_false_positives():
     assert sensitive_category("kızımın dişleri ile ilgili bir durum") == "health"
     assert sensitive_category("meclis üyesi olarak belgeleri incelemem") == "council"

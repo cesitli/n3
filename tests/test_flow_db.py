@@ -356,6 +356,38 @@ async def test_multi_intent_message(client):
     assert (await cl.post(f"/v1/jobs/{iid}/next", json={})).status_code == 409
 
 
+async def test_one_request_in_many_sentences_is_one_job(client):
+    """Virgul ve nokta is sayisi degildir: tek istek tek is acar, sorulari o isin kartinda gelir."""
+    cl = await _guest(client)
+    r = (await cl.post("/v1/chat", json={"message": "Atakum'da ev var, 2 oda boyatacağım. Usta arıyorum, cumartesi gelsin."})).json()
+    assert r["intent_id"] and r["multi"] is None and r["reply"]
+    assert len((await cl.get("/v1/jobs")).json()["jobs"]) == 1
+
+
+async def test_three_requests_stay_three_jobs_without_model(client):
+    """Model yanit vermezse de uc ayri istek uc is olur; tek istegin ayrintilari is olmaz."""
+    from app.llm import client as llm
+    from app.llm.base import LLMError, LLMProvider
+
+    class Broken(LLMProvider):
+        name, tier = "broken", 3
+
+        async def complete_json(self, system, user, *, purpose):
+            raise LLMError("broken: HTTP 500")
+
+    llm.set_provider(Broken())
+    try:
+        cl = await _guest(client)
+        r = (await cl.post("/v1/chat", json={"message": "Evimi boyatmak istiyorum, eski arabamı da satacağım. "
+                                             "Kızıma matematik hocası arıyorum."})).json()
+        assert len(r["multi"]["items"]) == 3
+        cl = await _guest(client)
+        r = (await cl.post("/v1/chat", json={"message": "Atakum'da ev var, 2 oda boyatacağım. Usta arıyorum, cumartesi gelsin."})).json()
+        assert r["intent_id"] and r["multi"] is None
+    finally:
+        llm.set_provider(None)
+
+
 async def test_single_sensitive_message_needs_consent(client):
     """8.1/8.2 (v1.2): tek cumlelik hassas mesaj rizasiz kaydedilmez; rizayla is acilir ve ilerler."""
     cl = await _guest(client)

@@ -28,9 +28,12 @@ from app.agent.local_cards import LOCAL_REPLY, local_draft
 from app.agent.memory import place_from, recall
 from app.agent.roles import model_safe_role_labels, resolve_role
 from app.agent.split import (
+    MIN_SEGMENTS,
     about_animal,
+    asks,
     clean_title,
     create_intent,
+    is_list,
     is_multi,
     multi_reply,
     own_practice,
@@ -494,6 +497,16 @@ async def _ensure_type(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, k
         t = await build_type(conn, owner_id, intent_id, text, hint=str(m["object"]), route=kind)
     if t:
         c["type"] = t.key
+
+
+async def _divided(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None, text: str) -> ChatResult | None:
+    """Mesaji islere ayirir (split.py). Hepsi tek is cikarsa None: mesaj bolunmeden surer."""
+    out = await split_message(conn, owner_id, role_edge_id, text)
+    if out is None:
+        return None
+    if not out["items"] and len(out["pending"]) == 1:
+        return ChatResult(intent_id=None, card=None, reply=CONSENT_REPLY, multi=out)    # tek hassas istek: tek cumle gibi
+    return ChatResult(intent_id=None, card=None, reply=multi_reply(out), multi=out)
 
 
 async def _split_off(conn: AsyncConnection, owner_id: UUID, intent: dict, turn: Turn, c: dict) -> str | None:
@@ -1298,12 +1311,11 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
         if hit is not None and (scr := chat_screen([hit])) is not None:
             return await _shown(conn, owner_id, text, find.reply(hit), scr, {"key": "find", "label": "Liste"}, at)
 
-    if is_multi(text):
-        # Cok isli mesaj: once yerelde bolunur, hassas parcalar modele gitmez ve kaydedilmez (split.py).
-        # Tam metin bu yuzden chat_message olarak da kaydedilmez.
-        out = await split_message(conn, owner_id, role_edge_id, text)
-        reply = multi_reply(out)
-        return ChatResult(intent_id=None, card=None, reply=reply, multi=out)
+    if is_multi(text) and not general and (sensitive or is_list(text)):
+        # Hassas ya da uzun is listesi: once yerelde bolunur, hassas parcalar modele gitmez ve kaydedilmez (split.py).
+        # Tam metin bu yuzden chat_message olarak da kaydedilmez. Digerlerinde kac is oldugunu asagida model soyler.
+        if (r := await _divided(conn, owner_id, role_edge_id, text)) is not None:
+            return r
 
     if sensitive and not general:
         # Tek cumlelik hassas mesaj: once acik riza (KVKK md.6); kaydedilmez, modele gitmez.
@@ -1390,6 +1402,12 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
             page or turn.out.kind == NEW_ACTION and booking.asks_page(str((turn.out.yeni_islem or {}).get("label") or ""))):
         # Acik sayfa kurma istegi: model onu yeni bir islem (belge) ya da belirsiz sansa da sayfa kurulumu acilir
         turn.out.kind, turn.out.git, turn.out.reply = OFFER_BOOKING, None, OFFER_BOOKING_REPLY
+
+    if is_multi(text) and not sensitive and (asks(text) >= MIN_SEGMENTS if turn is None else
+                                             len(turn.out.also) >= 2 and not (turn.out.vazgec or turn.out.devam)):
+        # Model mesajda en az uc bagimsiz is gordu (model yoksa en az uc istek sayildi): hepsi rolleriyle ayri acilir
+        if (r := await _divided(conn, owner_id, role_edge_id, text)) is not None:
+            return r
 
     if turn is not None and turn.out.kind == MANAGE and pages and turn.out.steps:
         await _log_message(conn, owner_id, at, text)
