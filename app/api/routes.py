@@ -68,7 +68,7 @@ from app.supply import texts as supply_texts
 from app.supply import worker as supply_worker
 from app import auth, profile
 from app import phone as otp
-from app.agent import booking, control, listing_face, listing_text, navigate, orders, outcomes, photos, plan, reviews, sellers, steps
+from app.agent import bidding, booking, control, listing_face, listing_text, navigate, orders, outcomes, photos, plan, reviews, sellers, steps
 from app.agent.flow import (FlowError, answer_card, document_draft, document_from_draft, outcome_card,
                             pick_providers, quotes_card)
 from app.agent.intents import chat_turn, renew_card
@@ -1502,6 +1502,28 @@ async def job_product(intent_id: UUID, body: ProductIn, me: Me) -> dict:
         raise _flow_error(e) from e
 
 
+@router.post("/v1/jobs/{intent_id}/bidding")
+async def job_bidding_set(intent_id: UUID, body: bidding.SetupIn, me: Me) -> dict:
+    """Sureli teklif toplama (140): baslangic fiyati, en az artis, gun. Ilan yayindaysa hemen baslar."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await bidding.save(conn, me.owner_id, intent_id, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.get("/v1/jobs/{intent_id}/bidding")
+async def job_bidding(intent_id: UUID, me: Me) -> dict:
+    """Ilanin sahibine teklif durumu; kazanan belliyse adi ve numarasi (yalniz sahibine)."""
+    async with owner_tx(me.owner_id) as conn:
+        cur = await conn.execute("SELECT constraints FROM core.intents WHERE id = %s AND owner_id = %s", (intent_id, me.owner_id))
+        r = await cur.fetchone()
+        v = await bidding.for_job(conn, r) if r else None
+    if v is None or not v["own"]:
+        raise HTTPException(404, "Bu işte teklif toplanmıyor.")
+    return v
+
+
 @router.post("/v1/jobs/{intent_id}/order")
 async def job_order_setup(intent_id: UUID, body: sellers.OrderSetupIn, me: Me) -> dict:
     """Urun ilanindan siparis (13.16 d): ac, kapat, adet, teslim sekli ve kosullar. Yayindaki ilan hemen degisir."""
@@ -1556,6 +1578,56 @@ async def interest(listing_id: UUID, body: InterestIn, me: Me) -> dict:
         async with owner_tx(me.owner_id) as conn:
             return await express_interest(conn, me.owner_id, listing_id, phone_e164=phone, note=body.note,
                                           intent_id=body.intent_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+class PlaceBidIn(_In):
+    amount: int = Field(ge=1, le=bidding.MAX_TRY)
+    name: Annotated[str, Field(min_length=2, max_length=60)]
+    phone: Annotated[str, Field(min_length=7, max_length=24)]
+    consent: Literal[True]
+
+
+class BidStepIn(_In):
+    step: Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{1,29}$")]
+    decision: Literal["confirm", "decline"]
+
+
+@router.get("/v1/listings/{listing_id}/bids")
+async def listing_bids(listing_id: UUID, request: Request) -> dict:
+    """Sureli ilanin durumu (oturum gerekmez): en yuksek teklif, kalan sure; bakan teklif verdiyse kendi yeri."""
+    await ratelimit.check("bids_view", ratelimit.client_ip(request), 60)
+    p = await _viewer(request)
+    try:
+        async with owner_tx(p.owner_id) if p else anon_tx() as conn:
+            return await bidding.public(conn, listing_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/listings/{listing_id}/bids")
+async def listing_bid(listing_id: UUID, body: PlaceBidIn, me: Me) -> dict:
+    """Teklif ver: numarasi dogrulanmis kisi, kosullari onaylayarak. Geri cekilmez; adi ve numarasi yalniz kazanirsa saticiya gider."""
+    await ratelimit.check("bid", str(me.owner_id), 12)
+    try:
+        phone = normalize_tr_mobile(body.phone)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await bidding.place(conn, me.owner_id, verified=me.verified, listing_id=listing_id, amount=body.amount,
+                                       name=body.name, phone_e164=phone)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/listings/{listing_id}/bids/step")
+async def listing_bid_step(listing_id: UUID, body: BidStepIn, me: Me) -> dict:
+    """Kazanan: teslim aldigini onaylar ya da (onaylamadan once) vazgecer."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await bidding.confirm(conn, me.owner_id, verified=me.verified, listing_id=listing_id, step=body.step, decision=body.decision)
     except FlowError as e:
         raise _flow_error(e) from e
 
@@ -4591,7 +4663,7 @@ async def _by_short(short: str, item: str) -> UUID | None:
     async with anon_tx() as conn:
         cur = await conn.execute(
             """SELECT id, name FROM core.nodes WHERE id BETWEEN %s AND %s AND kind = 'listing' AND visibility = 'public'
-                  AND status = 'active' ORDER BY id LIMIT 100""", (lo, hi))
+                  AND (status = 'active' OR attributes ? 'bid') ORDER BY id LIMIT 100""", (lo, hi))
         rows = await cur.fetchall()
     said = item.removesuffix(short).rstrip("-")
     return max(rows, key=lambda r: difflib.SequenceMatcher(None, seo.slugify(r["name"]), said).ratio())["id"] if rows else None
@@ -4619,6 +4691,13 @@ async def _ended_target(lid: UUID) -> str | None:
     return directory.path(area["city"], area.get("district"), t)
 
 
+async def _bid_over(lid: UUID, request: Request) -> bool:
+    try:
+        return (p := await _viewer(request)) is not None and ((await _listing(lid, p)) or {}).get("ended") is True
+    except psycopg.Error:
+        return False
+
+
 def _gone_page() -> Response:
     return page("index.html", IN_WINDOW, meta={"title": "Bu sayfa yayında değil"}, status=404)
 
@@ -4644,6 +4723,8 @@ async def item_page(item_id: str, request: Request):
             item = await _listing(lid, None)
     except psycopg.Error:  # veritabani yoksa da sayfa acilir (onizlemesiz)
         item = None
+    if item is None and lid is not None and await _bid_over(lid, request):      # biten sureli ilan (140): sonucu yalniz taraflari gorur
+        return page("index.html", IN_WINDOW, meta={"title": "Teklif sonucu"}, robots="noindex", head=f'<meta name="n3-listing" content="{lid}">')
     if item is None and lid is not None and (to := await _ended_target(lid)):
         return RedirectResponse(to, status_code=301)   # suresi biten ilan/talep: arama trafigi giris sayfasina
     if short and item is None:

@@ -245,6 +245,7 @@ def panel_screen(p: dict) -> dict:
         *([{"type": "my_waits", "id": "my_waits", "title": "Beklediğin günler", "data": p["waits"]}] if p.get("waits") else []),   # bekleme listesi (105)
         *([{"type": "my_orders", "id": "my_orders", "title": "Siparişlerim", "data": p["orders"]}]
           if p.get("orders") else []),
+        *([{"type": "my_bids", "id": "my_bids", "title": "Tekliflerim", "data": p["bids"]}] if p.get("bids") else []),   # sureli ilanlar (140)
         *([{"type": "links", "id": "interests", "title": "Kayıtlarına ilgi", "items": [
             {"href": "/is/" + x["intent_id"] if x.get("intent_id") else "/panelim",
              "label": (x.get("listing_title") or "Görünür kaydın")[:200],
@@ -323,7 +324,7 @@ def _business(x: dict, biz: dict, own: bool) -> Screen:
     head = [
         # Sahibi musterinin gordugunu gorur; yonetime tek dokunusla doner
         *([{"type": "links", "id": "own", "items": [{"href": "/is/" + x["own_intent_id"], "label": "Sayfanı yönet",
-                                                     "sub": "Bu senin sayfan; müşterilerin böyle görüyor."}]}]
+                                                     "sub": "Bu senin sayfan; müşterilerin böyle görüyor.", "button": True}]}]
           if own and x.get("own_intent_id") else []),
         {"type": "header", "id": "head", "text": x["title"],
          "subtitle": " · ".join(v for v in (biz.get("type_label"), f"{br['name']} şubesi" if br else None, where)
@@ -443,15 +444,19 @@ def _own_link(x: dict, own: bool) -> list[dict]:
     mine = [{"type": "details", "id": "suppliers", "title": "Tedarikçileri (yalnız sen görürsün)", "stacked": True, "rows": [{"k": s["host"], "v": _supplier(s)} for s in xs[:20]]}] if xs else []
     return [{"type": "links", "id": "own", "items": [{"href": "/is/" + x["own_intent_id"],
                                                       "label": ("İlanını" if x.get("side") == "supply" else "Talebini") + " yönet",
-                                                      "sub": "Bu senin kaydın; başkaları böyle görüyor."}]}, *mine]
+                                                      "sub": "Bu senin kaydın; başkaları böyle görüyor.", "button": True}]}, *mine]
 
 
 def _single(x: dict, own: bool) -> Screen:
     until = (x.get("until") or "")[:10]
     pics = x.get("photos") or []
     rows = x.get("fields") or []
+    bid = x.get("bidding")
+    if bid:      # baslangic fiyati ve sure teklif bolumunde yazar (140)
+        from app.agent.bidding import tl
+        rows = [f for f in rows if f.get("value") != tl(bid["start"])]
     until_t = ""
-    if until:
+    if until and not bid:
         until_t = f"{int(until[8:])} {MONTHS[int(until[5:7]) - 1]} tarihine kadar yayında"
     who = [x.get("role_label"), f"{x['age_days']} gün önce" if x.get("age_days") else "bugün"]
     if x.get("product"):
@@ -468,7 +473,12 @@ def _single(x: dict, own: bool) -> Screen:
                                                      for f in rows if f.get("label")]}
         if rows else {"type": "notice", "id": "fields", "text": "Ayrıntı paylaşılmamış."},
     ]
-    acts = [] if own else [{"type": "message", "id": "message", "title": "İlgileniyor musun?", "emphasis": "primary",
+    if bid:
+        head.insert(next(i for i, b in enumerate(head) if b["type"] == "header") + 1, {"type": "bidding", "id": "bidding", "data": bid})
+        acts = [] if own or bid["status"] != "open" else [{"type": "message", "id": "message", "title": "Sormak istediğin bir şey mi var?",
+                                                            "help": "Numaranı ve kısa notunu yalnız satıcı görür. İsterse WhatsApp'tan sana döner.", "button": "Satıcıya yaz"}]
+    else:
+        acts = [] if own else [{"type": "message", "id": "message", "title": "İlgileniyor musun?", "emphasis": "primary",
                             "help": "Numaranı ve kısa notunu yalnız kayıt sahibine bırakırsın. Sahibi isterse WhatsApp'tan sana döner.",
                             "button": "İlgileniyorum"}]
     acts.append({"type": "action", "id": "home", "label": "Ben de bir şey halletmek istiyorum", "href": "/"})

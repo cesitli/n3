@@ -152,3 +152,6 @@
 {"id": "n152", "text": "tezimi üç ayda bitirmem lazım", "kind": "solve"}
 {"id": "n153", "text": "uçuşum iptal oldu havayolu paramı geri vermiyor", "kind": "solve"}
 {"id": "n154", "text": "mahalledeki parkın ışıkları aylardır yanmıyor düzelttirelim", "kind": "solve"}
+{"id": "n155", "text": "Açık artırma yapmak istiyorum", "kind": "auction"}
+{"id": "n156", "text": "dedemden kalan tabloyu müzayedeyle satmak istiyorum", "kind": "auction"}
+{"id": "n157", "text": "arabamı açık artırmayla satacağım", "kind": "auction", "type": "otomobil"}

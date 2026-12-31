@@ -469,7 +469,7 @@ def _hinted(hint: wordlearn.Hint | None) -> str | None:
 def _hinted_type(hint: wordlearn.Hint | None, kind: str | None):
     """Ogrenilen ipucunun turu, ayni islem icinse."""
     t = catalog_type(hint.type) if hint and hint.type and hint.action == kind else None
-    return t if t and (not t.routes or kind in t.routes) else None
+    return t if t and (not t.routes or t.allows(kind)) else None
 
 
 def _undecided(kind: str | None) -> bool:

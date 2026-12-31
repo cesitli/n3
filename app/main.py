@@ -59,6 +59,20 @@ async def _catalog_loop() -> None:
         await _load_catalog()
 
 
+async def _bidding_loop() -> None:
+    """Teklif suresi dolan ilanlar (140) en gec bir dakikada sonucla kapanir; birden cok isci ayni isi iki kez yapmaz."""
+    from app.agent import bidding
+    from app.db.pool import anon_tx
+
+    while True:
+        await asyncio.sleep(60)
+        try:
+            async with anon_tx() as conn:
+                await bidding.settle_due(conn)
+        except Exception:  # noqa: BLE001  veritabani yoksa bir sonraki turda
+            _log.exception("suresi dolan teklifler kapatilamadi")
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     get_provider()  # baslangicta hangi saglayicinin calistigini gunluge yazar
@@ -67,9 +81,10 @@ async def lifespan(_: FastAPI):
     _log.info("hiz siniri sayaci: %s%s", get_settings().rate_backend,
               "" if get_settings().rate_backend == "db" else " (yalniz tek isci icin; cok iscide N3_RATE_BACKEND=db)")
     await _load_catalog()
-    task = asyncio.create_task(_catalog_loop())
+    tasks = [asyncio.create_task(_catalog_loop()), asyncio.create_task(_bidding_loop())]
     yield
-    task.cancel()
+    for t in tasks:
+        t.cancel()
     await close_pool()
 
 

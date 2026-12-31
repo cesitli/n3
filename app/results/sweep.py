@@ -19,7 +19,11 @@ log = logging.getLogger("n3.results")
 async def run(limit: int = 2000) -> dict:
     async with anon_tx() as conn:
         cur = await conn.execute("SELECT core.result_sweep(%s) AS x", (limit,))
-        return (await cur.fetchone())["x"]
+        out = (await cur.fetchone())["x"]
+    from app.agent import bidding
+
+    async with anon_tx() as conn:      # suresi dolan teklifli ilanlar (140)
+        return {**out, "teklif_kapanan": await bidding.settle_due(conn)}
 
 
 async def _main() -> int:

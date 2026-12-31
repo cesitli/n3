@@ -13,7 +13,7 @@ db = pytest.mark.skipif(not ADMIN, reason="N3_TEST_ADMIN_URL yok")
 
 
 def test_typed_actions_come_from_dictionary():
-    assert set(actions.typed_routes()) == {"get_service", "booking", "buy", "rent", "sell_asset", "create_listing"}
+    assert set(actions.typed_routes()) == {"get_service", "booking", "buy", "rent", "sell_asset", "auction", "create_listing"}
     assert catalog.SERVICE_ROUTES == {"get_service", "booking"}     # routes alani olmayan eski tur kayitlari
 
 
