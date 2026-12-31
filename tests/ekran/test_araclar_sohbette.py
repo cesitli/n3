@@ -1,7 +1,8 @@
 """Araclar ayri sayfa degildir (docs/Onayli-Ekranlar.md): Kredim, Stok, Defter ... sohbetin icinde vekilin cevabi olarak acilir."""
 import json
 import re
-from datetime import date
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import psycopg
 from playwright.async_api import expect
@@ -125,7 +126,7 @@ async def test_sohbetten_yapilan_her_degisiklik_onayda_calisir(sayfa):
         sayfa.api.cookies.set(k, v)
     for ad, arg in adimlar:
         if ad == "hrm.leave_add":
-            arg["start"] = date.today().isoformat()
+            arg["start"] = datetime.now(ZoneInfo("Europe/Istanbul")).date().isoformat()      # sunucu Turkiye gunune bakar
         async with await psycopg.AsyncConnection.connect(ADMIN, row_factory=psycopg.rows.dict_row) as c:
             await c.execute("SET ROLE n3_app")
             await c.execute("SELECT set_config('app.owner_id', %s, false)", (str(ben),))

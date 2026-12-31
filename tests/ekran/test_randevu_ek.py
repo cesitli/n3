@@ -153,7 +153,9 @@ async def test_musteri_ek_hizmet_ve_duzenli_randevu_alir_kaporayi_gorur(sayfa, s
     await _kare(sayfa, p, dep.first, "kapora")
     # isletme takvimde "geldi" der
     o = await sayfa.open("/takvim")
-    await o.locator(".cal-bar").get_by_role("button", name="Liste", exact=True).click()
+    async with o.expect_response(re.compile("/v1/calendar")):      # liste gelmeden bakilirsa bos sanilir, ay ileri kayar
+        await o.locator(".cal-bar").get_by_role("button", name="Liste", exact=True).click()
+    await expect(o.locator(".cal-list").or_(o.get_by_text("Bu ayda, bu süzgece uyan randevu yok."))).to_be_visible()
     if not await o.locator(".cal-row").count():
         await o.get_by_role("button", name="Sonraki").click()
     await o.locator(".cal-row").first.click()
