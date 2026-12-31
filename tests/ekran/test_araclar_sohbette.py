@@ -90,6 +90,11 @@ async def test_kredi_yazinca_sohbette_acilir_ve_istenen_bolum_gelir(sayfa):
         await _yaz(p, "merhaba")
         await expect(ad).to_have_value("Deneme Kişi")
         await expect(kredi.locator(".pay-step .chip").first).to_be_visible()
+        # Disaridan gelis: fiyatlar sayfasinin paketi secili, odeme donusunun sonucu yazili acilir
+        p = await sayfa.open("/kredim?paket=50000")
+        await expect(p.locator("#panel .pay-step .chip.on").first).to_have_text(re.compile("500"))
+        p = await sayfa.open("/kredim?odeme=dogrulanamadi")
+        await expect(p.locator("#panel").get_by_text("henüz doğrulanamadı")).to_be_visible()
     finally:
         with psycopg.connect(ADMIN, autocommit=True) as c:
             c.execute("SET ROLE n3_admin")

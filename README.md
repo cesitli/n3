@@ -590,7 +590,8 @@ sudo -u postgres psql -p 5436 -d n3_dev -c "SELECT provider, status, count(*) FR
 ### Hizmet kredisi ve ödeme (055)
 
 Kapalı devre hizmet kredisi: yalnız platformun kendi hizmetlerinde (ilan, sponsorlu yer, sonuç başına tanıtım,
-eşleşme ücreti) harcanır; kişiler arası aktarım, nakde çevirme, cüzdan ve emanet yok. Kullanıcı ekranı `/kredim`
+eşleşme ücreti) harcanır; kişiler arası aktarım, nakde çevirme, cüzdan ve emanet yok. Sohbette "100 lira yükle",
+"faturam nerede" denince yerinde açılır; aynı parça `/kredim` adresinde de vardır
 (Panelim › Bilgilerim & Güvenlik › Hizmet kredisi): bakiye, yükleme, kalıcı onaylar, yüklemeler (fatura, karta
 iade), hareketler.
 ```bash
