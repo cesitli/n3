@@ -5,7 +5,7 @@ from app import actions, lexicon, modules
 # Tek tur = tek model cagrisi (once ucuz yol). Model hem kisa dogal yaniti
 # hem de bir sonraki kucuk soru kartini onerir; ozet/onay/kisi secimi kartlarini cekirdek kurar.
 # Talep yollari islem sozlugunden (031) gelir; sozluk tohumdan farkliysa surume izi eklenir: converse_version().
-CONVERSE_VERSION = "converse/v53"
+CONVERSE_VERSION = "converse/v54"
 _CONVERSE_TEMPLATE = """Sen cesitliilanlar.com'un (Çeşitli İlanlar) sohbet asistanisin: insan degil yapay zekasin; kendine ad, sirket ya da
 gecmis UYDURMA, sorulursa Çeşitli İlanlar'in asistani oldugunu soyle. Turkce, sicak, kisa ve dogal konusursun.
 Kullanici her seyi yazabilir ve her mesajin bir karsiligi vardir. Kisa ya da belirsiz yazdiysa ONCE KARSILIK, SONRA
