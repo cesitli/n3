@@ -900,6 +900,45 @@ async def test_guide_district_page_is_indexed_and_in_sitemap(client):
     directory._GUIDE_PATHS = None
 
 
+async def test_sitemap_lists_only_pages_that_open(client):
+    """Acik veride ilce yerine yazilan yer (Istanbuk, Etiler) haritaya girmez: harita kendi 404'umuzu Google'a vermesin."""
+    from uuid import uuid4
+
+    from app import directory
+    from app.places import search
+    n = uuid4().hex[:6]
+    with psycopg.connect(ADMIN, autocommit=True) as c:
+        c.execute("SET ROLE n3_admin")
+        src = c.execute("""SELECT id FROM core.nodes WHERE owner_id IS NULL AND kind = 'data_source'
+                            AND name = 'overture_places'""").fetchone()[0]
+        for i, d in enumerate(("İstanbuk", "Etiler", "Yokköy Sitesi", "Kadıköy")):
+            c.execute("""INSERT INTO core.nodes (owner_id, kind, name, visibility, status, source, source_ref,
+                                                 source_confidence, city, district, attributes)
+                         VALUES (%s, 'provider', %s, 'public', 'active', 'overture', %s, 0.9, 'İstanbul', %s, %s)""",
+                      (src, f"Harita Elektrik {n}", f"ov-{n}-{i}", d,
+                       psycopg.types.json.Jsonb({"category": "electrician", "categories": ["electrician"]})))
+        c.execute("REFRESH MATERIALIZED VIEW core.place_pages")
+        c.execute("REFRESH MATERIALIZED VIEW core.place_areas")
+    directory._GUIDE_PATHS = search._AREAS = None
+    try:
+        r = await client.get("/istanbul/yokkoy-sitesi/elektrik")      # rehberde gecen, ilcesi bilinmeyen yer: il sayfasi
+        assert r.status_code == 301 and r.headers["location"] == "/istanbul/elektrik"
+        assert (await client.get("/istanbul/hic-olmayan-yer/elektrik")).status_code == 404
+        sm = (await client.get("/sitemap.xml")).text
+        at = [u.split("</loc>")[0].split("/", 3)[-1].split("/") for u in sm.split("<loc>")[1:]]
+        three = [u for u in at if len(u) == 3]
+        assert ["istanbul", "kadikoy", "elektrik"] in three and ["istanbul", "elektrik"] in at
+        assert not [u for u in three if directory.resolve(*u) is None]
+    finally:
+        directory._GUIDE_PATHS = search._AREAS = None
+        with psycopg.connect(ADMIN, autocommit=True) as c:
+            c.execute("SET ROLE n3_admin")
+            c.execute("DELETE FROM core.nodes WHERE source_ref LIKE %s", (f"ov-{n}-%",))
+            c.execute("RESET ROLE")
+            c.execute("REFRESH MATERIALIZED VIEW core.place_pages")
+            c.execute("REFRESH MATERIALIZED VIEW core.place_areas")
+
+
 async def test_sitemap_reads_the_guide_once(client, monkeypatch):
     """Sunucu yeni acildiginda harita tur basina ayri tarama yapmaz; ayni anda gelen istekler tek okumayi paylasir.
     Ozet (110) yoksa rehber bir kez okunur, liste ayni kalir."""

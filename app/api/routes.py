@@ -5014,8 +5014,9 @@ async def _landing(il: str, ilce: str | None, tur: str):
     try:
         async with anon_tx() as conn:
             d = await directory.page_data(conn, city, district, t)
-    except psycopg.Error:
-        return page("index.html", meta={"title": "Sayfa bulunamadı"}, status=404)
+    except psycopg.Error:      # gecici: 404 denirse Google var olan sayfayi dizinden siler, 503'te sonra yeniden gelir
+        return page("index.html", {"Retry-After": "120", **NO_STORE}, meta={"title": "Sayfa şu an açılamadı"}, status=503, marks={
+            HOME_SLOT: '<article id="ssr" class="ssr"><h1>Sayfa şu an açılamadı</h1><p>Birkaç dakika sonra yeniden dene.</p></article>'})
     meta = {"title": directory.title(d), "description": directory.description(d), "url": seo.base() + d["path"]}
     head = f'<script type="application/ld+json">{directory.json_ld(d)}</script>'
     return page("index.html", meta=meta, robots="index, follow" if directory.indexable(d) else "noindex, follow",
@@ -5024,7 +5025,17 @@ async def _landing(il: str, ilce: str | None, tur: str):
 
 @router.get("/{il}/{ilce}/{tur}", include_in_schema=False)
 async def directory_page(il: str, ilce: str, tur: str):
-    """Ilce giris sayfasi: /samsun/ilkadim/elektrik."""
+    """Ilce giris sayfasi: /samsun/ilkadim/elektrik. Ilce yerine semt ya da yanlis ad yazan adres dogrusuna gider."""
+    if all(len(x) <= 60 for x in (il, ilce, tur)) and directory.resolve(il, None, tur) and not directory.resolve(il, ilce, tur):
+        to = directory.moved(il, ilce, tur)
+        if to is None:
+            try:
+                async with anon_tx() as conn:
+                    to = await directory.moved_guide(conn, il, ilce, tur)
+            except psycopg.Error:      # rehber okunamadi: adres 404 kalir
+                to = None
+        if to:
+            return RedirectResponse(to, status_code=301)
     return await _landing(il, ilce, tur)
 
 
@@ -5057,6 +5068,8 @@ async def city_page(il: str, tur: str):
 @tail_router.get("/{il}", include_in_schema=False)
 async def city_hub(il: str):
     """Il sayfasi: /samsun. Denklemin konumu hazir hali: turler o ilin giris sayfalarina, ilceler listelenir."""
+    if to := directory.OLD_PATHS.get(il):
+        return RedirectResponse(to, status_code=301)
     city = next((c for c in IL.values() if directory.part(c) == il), None) if len(il) <= 40 else None
     if city is None:
         raise HTTPException(404)

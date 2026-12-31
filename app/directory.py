@@ -17,6 +17,7 @@ Organik siralama ucretli gorunurlukten bagimsizdir (17.4). Model cagrilmaz.
 from __future__ import annotations
 
 import asyncio
+import difflib
 import json
 import re
 from functools import lru_cache
@@ -68,11 +69,83 @@ def resolve(il: str, ilce: str | None, tur: str) -> tuple[str, str | None, catal
         return None
     district = None
     if ilce is not None:
-        district = next((d for d in tr_areas.districts(city) if part(d) == ilce), None)
+        district = _districts(city).get(ilce)
         if district is None:
             return None
     t = next((x for x in page_types() if part(x.key) == tur), None)
     return None if t is None else (city, district, t)
+
+
+@lru_cache(maxsize=100)
+def _districts(city: str) -> dict[str, str]:
+    """Ilin ilceleri, adres parcasiyla: {"ilkadim": "İlkadım"}."""
+    return {part(d): d for d in tr_areas.districts(city)}
+
+
+@lru_cache(maxsize=100)
+def _semtler(city: str) -> dict[str, str | None]:
+    """Ildeki mahalle ve koy adi -> ilcesi; ayni ad birden cok ilcedeyse None."""
+    out: dict[str, str | None] = {}
+    for d in tr_areas.districts(city):
+        for m in tr_areas.neighborhoods(city, d):
+            k = part(m["name"])
+            out[k] = d if out.get(k, d) == d else None
+    return out
+
+
+@lru_cache(maxsize=1)
+def _all_districts() -> frozenset[str]:
+    return frozenset(k for c in IL.values() for k in _districts(c))
+
+
+_NOT_NAME = {"belediyesi", "ilcesi", "merkez", "osb", "organize", "sanayi", "bolgesi"}
+
+
+def moved(il: str, ilce: str, tur: str) -> str | None:
+    """Ilce yerine baska bir ad tasiyan adresin dogrusu (301); karsiligi yoksa None (404). Rehberdeki acik veride ilce
+    alanina semt (Etlik), yazim hatasi (Istanbuk) ya da baska ilin ilcesi yazilmis kayitlar var; site haritasi bir sure
+    bu adresleri de verdi. Semt kendi ilcesine, yazim hatasi dogru ada, ilde olmayan bilinen ilce il sayfasina gider."""
+    r = resolve(il, None, tur)
+    if r is None or resolve(il, ilce, tur) is not None:
+        return None
+    city, _, t = r
+    ds = _districts(city)
+    name = "-".join(w for w in ilce.split("-") if w not in _NOT_NAME)   # "bogazliyan-belediyesi" -> "bogazliyan"
+    if len(name) < 3:
+        return None
+    semt = _semtler(city)
+    near = next(iter(difflib.get_close_matches(name, ds, 1, 0.84)), None)
+    starts_ = [d for d in ds if d.startswith(name)] if len(name) >= 4 else []      # "eyup" -> "eyupsultan"
+    if name in ds:
+        return path(city, ds[name], t.key)
+    if name in _all_districts() or name == COUNTRY or name in semt and semt[name] is None:
+        return path(city, None, t.key)      # baska ilin ilcesi, ulke adi ya da birden cok ilcede gecen mahalle: hangi ilce belli degil
+    if name in semt:
+        return path(city, semt[name], t.key)
+    if near or len(starts_) == 1:
+        return path(city, ds[near or starts_[0]], t.key)
+    return path(city, None, t.key) if difflib.SequenceMatcher(None, name, il).ratio() >= 0.84 else None
+
+
+async def moved_guide(conn: AsyncConnection, il: str, ilce: str, tur: str) -> str | None:
+    """Mahalle listesinde olmayan ama rehberde gecen yer adi (Batıkent, Bahçeşehir): ilcesi bilinmez, il sayfasina gider."""
+    from app.places import search
+
+    if (r := resolve(il, None, tur)) is None:
+        return None
+    known = any(a["city"] == r[0] and a["district"] and part(a["district"]) == ilce for a in await search.areas(conn))
+    return path(r[0], None, r[2].key) if known else None
+
+
+def _listed_path(city: str, district: str, type_key: str) -> str | None:
+    """Site haritasina girecek adres: ilce resmi listede yoksa sayfasi da yoktur, kayit il sayfasinda gorunur."""
+    ds = _districts(city)
+    return path(city, district if part(district) in ds else None, type_key) if ds else None
+
+
+# Eski siteden (WordPress) kalan, yenisinde karsiligi olan adresler. Uye profilleri ve tanitim yazilari gibi karsiligi
+# olmayanlar 404 kalir: hepsini ana sayfaya gondermeyi Google "bulunamadi" sayar.
+OLD_PATHS = {"shop": "/turkiye/urun", "listings": "/turkiye/gayrimenkul", "emlakci-ol": "/turkiye/emlak"}
 
 
 def _lower(text: str) -> str:
@@ -335,7 +408,7 @@ async def guide_paths(conn: AsyncConnection, types: set[str]) -> set[str]:
                 continue
             except Exception:   # noqa: BLE001
                 return set()
-        out = {path(r["city"], r["district"], k) for r in rows or () for k in of[r["key"]]}
+        out = {p for r in rows or () for k in of[r["key"]] if (p := _listed_path(r["city"], r["district"], k))}
         _GUIDE_PATHS = (time.monotonic(), out)
         return out
 
@@ -489,13 +562,13 @@ async def sitemap_paths(conn: AsyncConnection) -> list[str]:
     cur = await conn.execute(
         f"""SELECT DISTINCT city, district, attributes FROM core.nodes
              WHERE {_LIVE} AND city IS NOT NULL AND district IS NOT NULL""", {"kind": seo.BUSINESS})
-    seen: set[str] = set()
+    seen: set[str | None] = set()
     for r in await cur.fetchall():
         a = r["attributes"] or {}
         if not seo.indexable(a):
             continue
         for k in {a.get("type"), *(a.get("type_path") or [])} & types:
-            seen.add(path(r["city"], r["district"], k))
+            seen.add(_listed_path(r["city"], r["district"], k))
     # Ayni yer ve turdeki binlerce katalog urunu tek satir doner
     cur = await conn.execute(f"""SELECT DISTINCT jsonb_strip_nulls(jsonb_build_object('type', attributes -> 'type', 'search', attributes -> 'search',
                                         'search_terms', attributes -> 'search_terms', 'area', jsonb_build_object(
@@ -505,7 +578,8 @@ async def sitemap_paths(conn: AsyncConnection) -> list[str]:
         a = r["attributes"] or {}
         if seo.indexable(a):
             for k in set(catalog.path(a.get("type"))) & types:
-                seen.add(path(a["area"]["city"], a["area"]["district"], k))
+                seen.add(_listed_path(a["area"]["city"], a["area"]["district"], k))
+    seen.discard(None)
     seen |= await guide_paths(conn, types)
     gated = {part(k) for k in types - set(always)}     # bir kez: binlerce adresin her birinde yeniden kurulunca site 20 saniye donuyordu
     for p in list(seen):     # icerikli ilce sayfasi olan sozluk turunun il sayfasi da icerik tasir (ilcelerden)
