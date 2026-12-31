@@ -74,7 +74,7 @@ async def test_group_service_shares_the_same_hour(client):  # noqa: F811
 async def test_extras_gap_hours_and_rates(client):  # noqa: F811
     cl = client
     soon = datetime.now(TZ).date()
-    special = next(d for i in range(3, 12) if (d := soon + timedelta(days=i)).isoweekday() == 7)   # sayfa pazar kapali
+    special = next(d for i in range(5, 12) if (d := soon + timedelta(days=i)).isoweekday() == 7)   # sayfa pazar kapali; asagida denenen ucuncu bos gune denk gelmez
     biz, jid, lid = await _page(
         cl, days=[1, 2, 3, 4, 5, 6], services=_svc("Fön", when={"from": "14:00"}), gap=30, special=[{"date": special.isoformat(), "open": "10:00", "close": "12:00"}],
         extras=[{"name": "Saç bakım maskesi", "price_try": 100, "minutes": 30, "only": ["Saç kesimi"]}, {"name": "Kahve ikramı"}],

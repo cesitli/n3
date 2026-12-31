@@ -157,3 +157,22 @@ def test_turun_icindeki_ad_turun_kendisi_degildir(ogrenildi):
         assert set(_bul("giyim", recs)[0]) == {"ic", "tisort"}
     finally:
         catalog.set_current(eski)
+
+
+@pytest.mark.parametrize("text", ["{} olacağım", "{} yaptırmam lazım", "{} olmak istiyorum", "{} yaptırıcam", "kızım {} olacak", "bu hafta {} yaptırmalıyız"])
+def test_yapilacak_isi_soyleyen_fiil_olcut_degildir(text):
+    """"Tıraş olacağım" (ekran goruntusu, 2026-12-31): fiil bir urunun aciklamasinda gecse de arama olcutu olmaz, cumle istek sayilir."""
+    for ad in ("tıraş", "masaj", "kolye"):
+        recs = find.records({"id": "a", "owner_id": "x", "name": f"{ad} seti", "created_at": None, "attributes": {
+            "side": "supply", "type": "urun", "fields": [], "text": "Mutlu olacağım, sahip olmak, yaptırmam, yaptırıcam, olacak, bu hafta yaptırmalıyız"}})
+        m = find.Matcher(parse(text.format(ad)), recs)
+        assert m.acts and all(w.key not in m.acts for w in m.want.words) and m.subject()
+        assert not find.Matcher(parse(f"{ad} arıyorum"), recs).acts and not find.Matcher(parse(f"{ad} alacağım"), recs).acts
+
+
+def test_fiile_benzeyen_ad_fiil_sayilmaz():
+    from app.agent.wants import acts
+
+    assert not any(acts(w) for w in ("kolye", "yorum", "bacagim", "kirmizi", "bmw", "bicagim"))
+    recs = find.records({"id": "a", "owner_id": "x", "name": "Rüzgara dayanıklı çakmak", "created_at": None, "attributes": {"side": "supply", "type": "urun", "fields": []}})
+    assert not find.Matcher(parse("çakmak istiyorum"), recs).acts and _bul("çakmak istiyorum", recs)[0] == ["a"]

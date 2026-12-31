@@ -30,6 +30,7 @@ from app.agent.wants import (
     Bound,
     Want,
     Word,
+    acts,
     book,
     interval,
     parse,
@@ -217,9 +218,12 @@ class Matcher:
         self.rent = _rents(want.text)
         verbs = {w for a in actions.current().ordered() if actions.hold(a.key) == "day_range" for w in map(fold, a.words)} if self.rent else set()
         want = replace(want, words=tuple(w for w in want.words if not any(x.startswith(v) for x in w.alts for v in verbs)))
-        self.labels = {w.key: self._label_of(w) for w in want.words}
         self.kinds = {w.key for w in want.words if self._is_type(w)}
         self.heads = {w.key for w in want.words if any(_in(r.head, a) for r in self.recs for a in w.alts)}
+        # "tıraş olacağım": fiil aranan seyin olcutu degildir, bir kaydin aciklamasinda gecse de
+        self.acts = {w.key for w in want.words if self._is_act(w)}
+        want = want.without(self.acts)
+        self.labels = {w.key: self._label_of(w) for w in want.words}
         seen = {w.key for w in want.words if w.label or self.labels[w.key] or w.key in self.kinds | self.heads
                 or any(_in(r.body, a) for r in self.recs for a in w.alts)}
         self.unknown = [w for w in want.words if w.key not in seen]
@@ -271,6 +275,10 @@ class Matcher:
     @staticmethod
     def _is_type(w: Word) -> bool:
         return bool(w.types) or any(_in(_type_words(t.key), a) for t in catalog.current().types.values() for a in w.alts if not a.isdigit())
+
+    def _is_act(self, w: Word) -> bool:
+        kind = None if w.types or w.named else acts(w.alts[-1])
+        return kind == "does" or kind == "may_do" and w.key not in self.kinds | self.heads and w.alts[-1] not in self.opts
 
     def _label_of(self, w: Word) -> str | None:
         got: Counter[str] = Counter()
@@ -705,6 +713,8 @@ async def look(conn: AsyncConnection, owner_id: UUID, text: str, drop: set[str] 
     m = await asyncio.to_thread(lambda: Matcher(said, [r for row in rows for r in records(row, owner_id)], drop))      # yuzlerce aday: istekleri bekletmesin
     local = any(actions.is_local(g[0]) for g in [actions.guess(text)] if g)
     empty = bool(listed and want.side == "supply" and (want.cue or want.bounds) and not local)
+    if strict and m.acts:                                         # "tıraş olacağım" tıraş makinesi aratmaz: ne istedigini model okur
+        return Looked(None, empty and not m.recs)
     known = bool(m.recs and m.subject())
     goods = goods and known and not (listed and _clear(m))                  # olcutu olan cumle zaten liste ister
     if not known or strict and not _clear(m, goods):
@@ -814,7 +824,7 @@ async def narrow(conn: AsyncConnection, owner_id: UUID, before: str, text: str, 
         return None
     old = parse(before, _place(before)).without(drop or set())
     m = Matcher(want, [r for row in await _pool(conn, old) for r in records(row, owner_id)])
-    if m.unknown or m.subject():
+    if m.unknown or m.acts or m.subject():
         return None
     return await search(conn, owner_id, f"{before.rstrip('; ')}; {text}", drop, strict=False)
 
