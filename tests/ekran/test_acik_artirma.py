@@ -19,6 +19,24 @@ def _sql(q: str, args: tuple = ()) -> None:
         c.execute(q, args)
 
 
+async def _teklif_ver(a, ctx, teklif, tutar: str, ad: str, no: str) -> None:
+    """Ilk kez gelen kisi teklif verir: pencere, aydinlatma, numara dogrulama; yazdiklari durur."""
+    await teklif.get_by_label("Teklifin (TL)").fill(tutar)
+    await teklif.get_by_role("button", name=re.compile("teklif ver")).click()
+    d = a.get_by_role("dialog").filter(has_text="teklif veriyorsun")
+    await d.get_by_label("Adın soyadın").fill(ad)
+    await d.get_by_label("Telefonun").fill("0" + no)
+    await d.get_by_role("checkbox").check()
+    await _tasmiyor(a)
+    await d.get_by_role("button", name=re.compile("gönder")).click()
+    await a.locator("#notice-go").click()
+    await expect(a.get_by_label("Cep numaran")).to_be_visible()
+    cerez = next(x["value"] for x in await ctx.cookies() if x["name"] == "n3_oturum")
+    await a.get_by_role("dialog").last.get_by_role("button", name="Vazgeç").click()
+    await isler.telefonu_dogrula(SimpleNamespace(api=SimpleNamespace(cookies={"n3_oturum": cerez})), "+90" + no)
+    await d.get_by_role("button", name=re.compile("gönder")).click()
+
+
 async def _acik_artirma(sayfa, kind: str | None = None) -> str:
     """Ozeti onaylanmis is; nesnesi sohbette sorulmus, basligi kisinin cumlesi degil."""
     kind = kind or next(x.key for x in actions.current().ordered() if actions.bid_spec(x.key))
@@ -128,3 +146,53 @@ async def test_yayindaki_eski_ilan_teklif_almaya_baslar(sayfa):
     await expect(basla).to_have_count(0)
     await _tasmiyor(p)
     await sayfa.shot("eski-ilan-basladi")
+
+
+async def test_ters_ihale_bastan_sona(sayfa):
+    """Alan kisi tavan fiyatini yazar; veren dusurerek teklif verir; sure bitince en dusuk teklif isi alir (141)."""
+    kind = next(x.key for x in actions.current().ordered() if (actions.bid_spec(x.key) or {}).get("best") == "low")
+    p, iid = sayfa.page, await _acik_artirma(sayfa, kind)
+    _sql("""UPDATE core.intents SET goal_summary = 'Ofis boyası', constraints = constraints || %s::jsonb WHERE id = %s""", (json.dumps({
+        "first_message": "Ofisimi boyatmak için ters ihale açmak istiyorum", "matrix": {"object": "ofis boyası", "action": "yaptırmak"},
+        "answers": [{"id": actions.money_question(kind)["id"], "label": "Tavan fiyat", "value": "20.000 TL", "raw": 20000, "shared": True, "type": "number"},
+                    {"id": "alan", "label": "Kaç m²?", "value": "120 m²", "shared": True, "type": "text"}]}), iid))
+    await sayfa.open(f"/is/{iid}")
+    kosul = p.locator(".bid-set")
+    await expect(kosul.get_by_label(re.compile("Tavan fiyat"))).to_have_value("20.000")
+    await kosul.get_by_label(re.compile("En az düşüş")).fill("500")
+    await _tasmiyor(p)
+    await sayfa.shot("ihale-yayin")
+    kutu = p.locator(".card.group", has=kosul)
+    await kutu.get_by_role("checkbox").check()
+    await kutu.get_by_role("button", name=re.compile("[Yy]ayınla$")).click()
+    await expect(p.locator(".bid").first).to_contain_text("Tavan fiyat")
+    with psycopg.connect(ADMIN) as c:
+        lid = c.execute("SELECT constraints ->> 'listing_id' FROM core.intents WHERE id = %s", (iid,)).fetchone()[0]
+
+    no = f"532{random.randrange(10**7):07d}"
+    ctx, a = await _ziyaretci(sayfa)
+    try:
+        await a.goto(str(sayfa.api.base_url).rstrip("/") + f"/is/{lid}")
+        teklif = a.locator(".bid")
+        await expect(teklif).to_contain_text("En çok 20.000 TL")
+        await expect(a.locator("#job")).not_to_contain_text("Satılık")
+        await sayfa.shot("ihale-ziyaretci", a)
+        await teklif.get_by_label("Teklifin (TL)").fill("25000")
+        await teklif.get_by_role("button", name=re.compile("teklif ver")).click()
+        await expect(teklif.locator(".say")).to_contain_text("En çok 20.000")
+        await _teklif_ver(a, ctx, teklif, "15000", "Ayşe Yılmaz", no)
+        await expect(teklif.locator(".bid-me")).to_contain_text("En düşük teklif senin")
+        await sayfa.shot("ihale-onde", a)
+        _sql("UPDATE core.biddings SET ends_at = now() - interval '1 second' WHERE listing_id = %s", (lid,))
+        await a.goto(a.url)
+        await expect(a.locator(".bid")).to_contain_text("İşi aldın")
+        await a.get_by_role("button", name=re.compile("^Onayla")).click()
+        await expect(a.locator(".bid")).to_contain_text("onayını verdin")
+        await sayfa.open(f"/is/{iid}")
+        await expect(p.locator("#now")).to_contain_text("Ters ihale bitti: Ayşe Yılmaz")
+        await _tasmiyor(p)
+        await sayfa.shot("ihale-kazanan")
+        await p.get_by_role("button", name=re.compile("^Onayla")).click()
+        await expect(p.get_by_text("İş iki tarafın onayıyla kapandı").filter(visible=True).first).to_be_visible()
+    finally:
+        await ctx.close()

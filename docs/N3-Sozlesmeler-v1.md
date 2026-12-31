@@ -91,7 +91,7 @@ Ortak alanlar: `id` (kartta benzersiz), `type`, `label` (<= 80), `required` (boo
 
 | Tip | Amaç | Özel alanlar | Cevap tipi |
 |---|---|---|---|
-| `single_select` | Tek seçim (çip) | `options[{id,label}]` (<= 8), `allow_other` | option id |
+| `single_select` | Tek seçim (çip) | `options[{id,label}]` (<= 16), `allow_other` | option id |
 | `multi_select` | Çoklu seçim | `options` (<= 10), `max_select` | option id listesi |
 | `range` | Aralık seçimi (kaydırıcı veya basamaklı aralıklar) | `min`, `max`, `step`, `unit`, `buckets` (opsiyonel) | `{from,to}` |
 | `number` | Kesin sayı (yalnızca gerekince; satan tarafta tek tutar) | `min`, `max`, `unit`, `later_label` (opsiyonel tek kaçış, ör. "Fiyatı sonra konuşalım") | sayı |

@@ -454,6 +454,7 @@ def _single(x: dict, own: bool) -> Screen:
     bid = x.get("bidding")
     if bid:      # baslangic fiyati ve sure teklif bolumunde yazar (140)
         from app.agent.bidding import tl
+        from app.agent.bidding import words as bid_words
         rows = [f for f in rows if f.get("value") != tl(bid["start"])]
     until_t = ""
     if until and not bid:
@@ -476,7 +477,8 @@ def _single(x: dict, own: bool) -> Screen:
     if bid:
         head.insert(next(i for i, b in enumerate(head) if b["type"] == "header") + 1, {"type": "bidding", "id": "bidding", "data": bid})
         acts = [] if own or bid["status"] != "open" else [{"type": "message", "id": "message", "title": "Sormak istediğin bir şey mi var?",
-                                                            "help": "Numaranı ve kısa notunu yalnız satıcı görür. İsterse WhatsApp'tan sana döner.", "button": "Satıcıya yaz"}]
+                                                            "help": f"Numaranı ve kısa notunu yalnız {bid_words(bid)['owner']} görür. İsterse WhatsApp'tan sana döner.",
+                                                            "button": f"{bid_words(bid)['Owner']}ya yaz"}]
     else:
         acts = [] if own else [{"type": "message", "id": "message", "title": "İlgileniyor musun?", "emphasis": "primary",
                             "help": "Numaranı ve kısa notunu yalnız kayıt sahibine bırakırsın. Sahibi isterse WhatsApp'tan sana döner.",

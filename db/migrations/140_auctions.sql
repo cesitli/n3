@@ -6,7 +6,8 @@
 --      (kredi, kart ve havale yolları aynı düğümü yazar; başlatan tetikleyicidir).
 --   2. Teklif: core.bid_place. Numarası doğrulanmış, ilan sahibi olmayan kişi; tutar en az sıradaki tutar. Son dakikalarda
 --      gelen teklif süreyi uzatır. Koşullar ilk tekliften sonra değişmez.
---   3. Süre bitince core.bidding_settle: en yüksek teklif kazanır (TBK md. 274-275), iş karşılıklı onaya geçer (035 adımları).
+--      Ters ihalede (141) yön terstir: tavan fiyattan aşağı inilir, en düşük teklif kazanır.
+--   3. Süre bitince core.bidding_settle: en iyi teklif kazanır (TBK md. 274-275), iş karşılıklı onaya geçer (035 adımları).
 --      Teklif yoksa iş "Satılmadı" sonucuyla kapanır. İlanı erken kaldırmak iptaldir. Üçü de kayda geçer.
 --   4. Kazananın adı ve numarası yalnız ilan sahibine görünür. Başkasının kim olduğu hiçbir yerde görünmez.
 --   5. Kazanan vazgeçer ya da ödemezse satıcı işi bırakır (TBK md. 278) ve yeniden yayınlayabilir.
@@ -27,7 +28,7 @@ SET search_path = core, extensions, pg_catalog;
 
 CREATE TABLE IF NOT EXISTS core.biddings (
   listing_id  uuid PRIMARY KEY REFERENCES core.nodes(id) ON DELETE CASCADE,
-  best        text NOT NULL DEFAULT 'high' CHECK (best = 'high'),
+  best        text NOT NULL DEFAULT 'high',      -- high: en yüksek kazanır (açık artırma) · low: en düşük kazanır (ters ihale, 141)
   start_try   bigint NOT NULL CHECK (start_try BETWEEN 1 AND 1000000000),
   step_try    bigint NOT NULL CHECK (step_try BETWEEN 1 AND 1000000000),
   extend_min  integer NOT NULL DEFAULT 0 CHECK (extend_min BETWEEN 0 AND 60),
@@ -40,6 +41,8 @@ CREATE TABLE IF NOT EXISTS core.biddings (
   winner_bid  uuid,
   decided_at  timestamptz
 );
+ALTER TABLE core.biddings DROP CONSTRAINT IF EXISTS biddings_best_check;
+ALTER TABLE core.biddings ADD CONSTRAINT biddings_best_check CHECK (best IN ('high', 'low'));
 CREATE INDEX IF NOT EXISTS biddings_due_idx ON core.biddings (ends_at) WHERE status = 'open';
 
 -- Yalnız eklenir; tutar sonradan değişmez.
@@ -84,7 +87,7 @@ BEGIN
   IF NOT FOUND OR b.status <> 'open' OR b.ends_at > now() THEN
     RETURN NULL;
   END IF;
-  SELECT * INTO v_top FROM core.bids WHERE listing_id = p_listing ORDER BY amount_try DESC LIMIT 1;
+  SELECT * INTO v_top FROM core.bids WHERE listing_id = p_listing ORDER BY CASE b.best WHEN 'low' THEN -amount_try ELSE amount_try END DESC LIMIT 1;
   SELECT count(*) INTO v_n FROM core.bids WHERE listing_id = p_listing;
 
   IF v_int.id IS NULL THEN                       -- işi artık olmayan ilan: kimseye söz verilmez
@@ -101,7 +104,7 @@ BEGIN
            constraints = constraints || jsonb_build_object('match', jsonb_build_object(
              'id', uuidv7(), 'steps', b.steps, 'at', now(),
              'quote', jsonb_build_object('listing_id', p_listing, 'bid_id', v_top.id, 'provider', v_top.contact ->> 'name',
-                                         'price', v_top.amount_try, 'currency', 'TRY', 'price_source', 'bid', 'verified', true,
+                                         'price', v_top.amount_try, 'currency', 'TRY', 'price_source', 'bid', 'best', b.best, 'verified', true,
                                          'received_at', v_top.created_at)))
      WHERE id = v_int.id;
     INSERT INTO core.events (owner_id, intent_id, actor_kind, channel, direction, kind, payload)
@@ -116,9 +119,10 @@ BEGIN
     RETURN 'won';
   END IF;
 
-  SELECT * INTO v_out FROM core.nodes WHERE owner_id IS NULL AND kind = 'outcome' AND name = 'unsold' AND status = 'active';
+  SELECT * INTO v_out FROM core.nodes WHERE owner_id IS NULL AND kind = 'outcome' AND status = 'active'
+     AND name = CASE b.best WHEN 'low' THEN 'no_bids' ELSE 'unsold' END;
   IF NOT FOUND THEN
-    RAISE EXCEPTION 'sonuc turu bilinmiyor: unsold' USING ERRCODE = '22023';
+    RAISE EXCEPTION 'sonuc turu bilinmiyor: teklif gelmedi' USING ERRCODE = '22023';
   END IF;
   UPDATE core.biddings SET status = 'unsold', decided_at = now() WHERE listing_id = p_listing;
   UPDATE core.nodes SET status = 'archived' WHERE id = p_listing AND status = 'active';
@@ -164,6 +168,7 @@ DECLARE
   t       jsonb := NEW.attributes -> 'bid';
   v_end   timestamptz;
   v_after jsonb;
+  v_best  text;
   v_ok    boolean;
 BEGIN
   IF TG_OP = 'UPDATE' THEN
@@ -181,14 +186,14 @@ BEGIN
   END IF;
 
   IF b.listing_id IS NULL THEN
-    SELECT attributes -> 'after' INTO v_after FROM core.nodes
+    SELECT attributes -> 'after', jsonb_path_query_first(attributes, '$.steps[*].bid.best') #>> '{}' INTO v_after, v_best FROM core.nodes
      WHERE owner_id IS NULL AND kind = 'action' AND name = NEW.attributes ->> 'kind' AND jsonb_path_exists(attributes, '$.steps[*].bid');
     IF v_after IS NULL THEN
       RAISE EXCEPTION 'teklif: bu islemde teklif toplanmaz' USING ERRCODE = '22023';
     END IF;
     v_end := now() + make_interval(days => (t ->> 'days')::int);
-    INSERT INTO core.biddings (listing_id, start_try, step_try, extend_min, steps, ends_at)
-    VALUES (NEW.id, (t ->> 'start')::bigint, (t ->> 'step')::bigint, coalesce((t ->> 'extend')::int, 0), v_after, v_end);
+    INSERT INTO core.biddings (listing_id, best, start_try, step_try, extend_min, steps, ends_at)
+    VALUES (NEW.id, coalesce(v_best, 'high'), (t ->> 'start')::bigint, (t ->> 'step')::bigint, coalesce((t ->> 'extend')::int, 0), v_after, v_end);
     UPDATE core.nodes SET attributes = attributes || jsonb_build_object('expires_at', v_end) WHERE id = NEW.id;
     RETURN NEW;
   END IF;
@@ -244,6 +249,13 @@ CREATE TRIGGER intents_bidding AFTER UPDATE OF phase, state ON core.intents
   FOR EACH ROW WHEN ((OLD.phase IS DISTINCT FROM NEW.phase OR OLD.state IS DISTINCT FROM NEW.state) AND NEW.constraints ? 'listing_id')
   EXECUTE FUNCTION core.bidding_intent();
 
+-- Sıradaki sınır: açık artırmada en az, ters ihalede en çok bu kadar yazılır. NULL: ters ihalede daha aşağısı kalmadı.
+CREATE OR REPLACE FUNCTION core.bid_next(b core.biddings, p_top bigint) RETURNS bigint
+LANGUAGE sql IMMUTABLE SET search_path = core, extensions, pg_catalog AS $$
+  SELECT CASE WHEN p_top IS NULL THEN b.start_try WHEN b.best <> 'low' THEN p_top + b.step_try
+              WHEN p_top > b.step_try THEN p_top - b.step_try END
+$$;
+
 -- Teklif ver. p_phone_hash: yazdığı numaranın özeti; doğruladığı numarayla aynı olmalı (kazanana ulaşılabilsin).
 -- Bu arada geçildiyse N3B01 döner; ayrıntısında yeni en az tutar.
 CREATE OR REPLACE FUNCTION core.bid_place(p_listing uuid, p_amount bigint, p_contact jsonb, p_phone_hash bytea, p_terms text) RETURNS uuid
@@ -256,6 +268,7 @@ DECLARE
   v_id   uuid;
   v_int  uuid;
   v_end  timestamptz;
+  v_next bigint;
 BEGIN
   IF v_me IS NULL OR NOT EXISTS (SELECT 1 FROM core.identities WHERE owner_id = v_me AND kind = 'phone' AND verified_at IS NOT NULL) THEN
     RAISE EXCEPTION 'teklif: numarani dogrula' USING ERRCODE = '42501';
@@ -279,15 +292,19 @@ BEGIN
   IF v_node.owner_id = v_me THEN
     RAISE EXCEPTION 'teklif: kendi ilanin' USING ERRCODE = '42501';
   END IF;
-  SELECT * INTO v_top FROM core.bids WHERE listing_id = p_listing ORDER BY amount_try DESC LIMIT 1;
+  SELECT * INTO v_top FROM core.bids WHERE listing_id = p_listing ORDER BY CASE b.best WHEN 'low' THEN -amount_try ELSE amount_try END DESC LIMIT 1;
   IF v_top.bidder_id = v_me THEN
     RAISE EXCEPTION 'teklif: en yuksek senin' USING ERRCODE = '55000';
   END IF;
-  IF p_amount IS NULL OR p_amount > 1000000000 THEN
+  IF p_amount IS NULL OR p_amount NOT BETWEEN 1 AND 1000000000 THEN
     RAISE EXCEPTION 'teklif: tutar gecersiz' USING ERRCODE = '22023';
   END IF;
-  IF p_amount < coalesce(v_top.amount_try + b.step_try, b.start_try) THEN
-    RAISE EXCEPTION 'teklif: dusuk' USING ERRCODE = 'N3B01', DETAIL = coalesce(v_top.amount_try + b.step_try, b.start_try)::text;
+  v_next := core.bid_next(b, v_top.amount_try);
+  IF v_next IS NULL THEN
+    RAISE EXCEPTION 'teklif: daha dusuk olmaz' USING ERRCODE = '55000';
+  END IF;
+  IF b.best = 'low' AND p_amount > v_next OR b.best <> 'low' AND p_amount < v_next THEN
+    RAISE EXCEPTION 'teklif: %', CASE b.best WHEN 'low' THEN 'yuksek' ELSE 'dusuk' END USING ERRCODE = 'N3B01', DETAIL = v_next::text;
   END IF;
   INSERT INTO core.bids (listing_id, bidder_id, amount_try, contact, terms)
   VALUES (p_listing, v_me, p_amount, p_contact, p_terms) RETURNING id INTO v_id;
@@ -342,8 +359,9 @@ BEGIN
   IF NOT FOUND THEN
     RETURN NULL;
   END IF;
-  SELECT * INTO v_top FROM core.bids WHERE listing_id = p_listing ORDER BY amount_try DESC LIMIT 1;
-  SELECT count(*), count(DISTINCT bidder_id), max(amount_try) FILTER (WHERE bidder_id = v_me) INTO v_n, v_who, v_mine
+  SELECT * INTO v_top FROM core.bids WHERE listing_id = p_listing ORDER BY CASE b.best WHEN 'low' THEN -amount_try ELSE amount_try END DESC LIMIT 1;
+  SELECT count(*), count(DISTINCT bidder_id), CASE b.best WHEN 'low' THEN min(amount_try) FILTER (WHERE bidder_id = v_me)
+         ELSE max(amount_try) FILTER (WHERE bidder_id = v_me) END INTO v_n, v_who, v_mine
     FROM core.bids WHERE listing_id = p_listing;
   SELECT * INTO v_win FROM core.bids WHERE id = b.winner_bid;
   v_party := v_me IS NOT NULL AND v_me IN (v_owner, v_win.bidder_id);
@@ -352,9 +370,9 @@ BEGIN
      WHERE i.owner_id = v_owner AND i.phase = 'fulfil' AND i.constraints #>> '{match,quote,bid_id}' = b.winner_bid::text;
   END IF;
   RETURN jsonb_strip_nulls(jsonb_build_object(
-    'listing_id', p_listing, 'title', v_name, 'status', b.status, 'start', b.start_try, 'step', b.step_try, 'extend', b.extend_min,
+    'listing_id', p_listing, 'title', v_name, 'best', b.best, 'status', b.status, 'start', b.start_try, 'step', b.step_try, 'extend', b.extend_min,
     'started_at', b.started_at, 'ends_at', b.ends_at, 'now', now(), 'bids', v_n, 'bidders', v_who, 'top', v_top.amount_try,
-    'next', CASE WHEN b.status = 'open' THEN coalesce(v_top.amount_try + b.step_try, b.start_try) END,
+    'next', CASE WHEN b.status = 'open' THEN core.bid_next(b, v_top.amount_try) END,
     'own', v_me IS NOT NULL AND v_me = v_owner, 'mine', v_mine,
     'leading', CASE WHEN v_mine IS NOT NULL AND b.status = 'open' THEN v_top.bidder_id = v_me END,
     'won', CASE WHEN v_mine IS NOT NULL AND b.winner_bid IS NOT NULL THEN v_win.bidder_id = v_me END,
@@ -429,7 +447,7 @@ END $$;
 
 REVOKE ALL ON FUNCTION core.bidding_settle(uuid), core.biddings_due(integer), core.bidding_node(), core.bidding_intent(), core.bids_forget(),
   core.bid_place(uuid, bigint, jsonb, bytea, text), core.bidding_view(uuid), core.bidding_step(uuid, text, text), core.my_bids(integer),
-  core.bids_follow() FROM PUBLIC;
+  core.bids_follow(), core.bid_next(core.biddings, bigint) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION core.biddings_due(integer), core.bids_forget(), core.bid_place(uuid, bigint, jsonb, bytea, text), core.bidding_view(uuid),
   core.bidding_step(uuid, text, text), core.my_bids(integer) TO n3_app;
 

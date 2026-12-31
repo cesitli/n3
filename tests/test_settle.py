@@ -110,7 +110,7 @@ def test_new_action_appears_without_code_change():
     actions.set_current(actions.ActionSet({**base.items, x.key: x}, "db"))
     try:
         opts = stored.route_draft("Müşterime fatura kesmem lazım").components[0].options
-        assert opts[0].label == "Fatura kesmek" and len(opts) <= 10 and {"offer_booking", "solve"} <= {o.id for o in opts}
+        assert opts[0].label == "Fatura kesmek" and len(opts) <= 16 and {"offer_booking", "solve"} <= {o.id for o in opts}
         assert stored.guess("Müşterime fatura kesmem lazım") == "fatura_kesmek"
     finally:
         actions.set_current(None)

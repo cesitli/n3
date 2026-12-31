@@ -7,7 +7,8 @@ yazmak", "aidat toplamak") model islemi bir JSON kaydi olarak onerir. Cekirdek y
   - sonucun nasil uretilecegi: var olan dort akistan biri (quote: kisilerden teklif toplanir, listing: ilan,
     plan: katilim / oylama, record: ozet belge hazirlanir). Akislar cekirdektedir; islemler veride.
   - sonuc: isin basariyla nasil bittigi ("Aidat toplandı"). Sonuc turu (030) akisindir; bu yalniz adidir (108).
-  - benzer: bir esya ya da hizmet turu uzerinden yuruyorsa hangi islemin turlerini kullandigi (like, 140).
+  - tur: her islem bir urun ya da hizmet turune baglanir (typed). benzer: hangi islemin turlerini kullandigi (like, 140); yoksa
+    butun turlere aciktir. konu: islemin uzerinden yurudugu urun ya da hizmet; isin turu bundan bulunur (141).
   - risk (normal | money | legal | health). Ozel nitelikli alan (health) islem olarak acilmaz (KVKK md.6 ve 9).
   - kapali alan (db/seed/action_areas.json: ise alim, bagis toplama): kaydedilir, yurumez; hukuki gorusu bekler.
 
@@ -62,6 +63,7 @@ class Need:
     status: str | None = None  # active | proposed | archived (veritabaninin cevabi)
     reason: str | None = None  # yurumediyse kisa neden (kayit icin)
     waiting: bool = False      # oneri kaydedildi, yonetici onayi bekleniyor
+    subject: str | None = None  # islemin uzerinden yurudugu urun ya da hizmet (141)
     reply: str | None = None   # kapali alan: kullaniciya soylenecek (action_areas.json)
     doc: dict | None = None    # belge akisi: {"name": belgenin adi, "measures": {soru id: measure}} (062)
 
@@ -211,9 +213,11 @@ def build(proposal: dict | None) -> tuple[str, dict] | str:
             pass
     if base and base.counterpart and "counterpart" not in attrs:
         attrs["counterpart"] = "kişilerden"      # tohumdaki ornegin karsi tarafi ("ustalardan", "alıcılardan") bu isleme uymaz
+    # Her islem bir urun ya da hizmet turune baglanir (141). Benzedigi islem biliniyorsa onun turleri, degilse butun turler.
+    attrs["typed"] = True
     like = str(proposal.get("benzer") or "")
-    if flow in ("quote", "listing") and like in actions.models():      # turleri ve turun sorularini o islemden alir (140)
-        attrs |= {"typed": True, "like": like}
+    if flow in ("quote", "listing") and like in actions.models():
+        attrs["like"] = like
     if base and base.after and flow == "quote":
         attrs["after"] = [dict(a) for a in base.after]
     return key, attrs
@@ -272,6 +276,7 @@ async def need(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, proposal:
     """Isin ihtiyac duydugu islemi kur ya da var olani kullan. Hata akisi bozmaz (Need(key=None))."""
     if sensitive:
         return Need(None, reason="ozel nitelikli is")
+    said = " ".join(str((proposal or {}).get("konu") or "").split())[:60] or None if isinstance(proposal, dict) else None
     b = build(proposal)
     if isinstance(b, str):
         return Need(None, reason=b)
@@ -285,7 +290,7 @@ async def need(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, proposal:
     if key in actions.current().items:   # zaten acik (model listedeki islemi yeniden tanimladi)
         a = actions.get(key)
         known = {"flow": a.flow, "doc": a.doc, "doc_parts": list(a.doc_parts), "steps": list(a.steps)} if a else {}
-        return Need(key, status="active", doc=doc_spec(known, attrs))
+        return Need(key, status="active", doc=doc_spec(known, attrs), subject=said)
     async def ask(a: dict) -> dict | None:
         async with conn.transaction():
             return await (await conn.execute("SELECT * FROM core.action_need(%s, %s)", (key, Jsonb(a)))).fetchone()
@@ -316,4 +321,4 @@ async def need(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, proposal:
                     waiting=status == "proposed", reply=area.reply if area else None)
     if actions.adopt(key, stored) is None:
         return Need(None, status=status, reason="kayit okunamadi")
-    return Need(key, status=status, doc=doc_spec(stored, attrs))
+    return Need(key, status=status, doc=doc_spec(stored, attrs), subject=said)

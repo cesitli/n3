@@ -158,6 +158,7 @@ WITH seed(key, attrs) AS (VALUES
   ('need_met',       '{"label":"İhtiyaç karşılandı","state":"closed","matched":true,"on_platform":true,"order":37}'::jsonb),
   ('not_found',      '{"label":"Uygun kimse çıkmadı","state":"closed","matched":false,"on_platform":false,"order":40}'::jsonb),
   ('unsold',         '{"label":"Satılmadı","state":"closed","matched":false,"on_platform":false,"order":45}'::jsonb),
+  ('no_bids',        '{"label":"Teklif gelmedi","state":"closed","matched":false,"on_platform":false,"order":46}'::jsonb),
   ('gave_up',        '{"label":"Vazgeçtim","state":"cancelled","matched":false,"on_platform":false,"order":90}'::jsonb)
 ), checked AS (
   SELECT key, attrs, core.outcome_check(key, attrs) FROM seed

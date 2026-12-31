@@ -53,11 +53,13 @@ from app.cards.validate import (
     parse_model_draft,
 )
 from app.catalog import get as catalog_type
+from app.catalog import open_action
 from app.config import get_settings
 from app.db.pool import watch
 from app.llm.client import call_json, get_provider
 from app.llm.redact import has_sensitive, redact
 from app.llm.transfer import may_send
+from app.places.tr import fold
 from app.places.trades import trade_for
 from app.tools.registry import ToolContext, run_tool
 
@@ -509,12 +511,30 @@ def needs_place(kind: str, answers: list[dict]) -> bool:
 # ---------------------------------------------------------------------------
 # Ilerletme: modelin onerisine gore sonraki kart (cekirdek karar verir)
 # ---------------------------------------------------------------------------
+def _about(c: dict, kind: str) -> str | None:
+    """Islemin uzerinden yurudugu urun ya da hizmet: modelin soyledigi konu; yoksa isin nesnesi (islemin ya da belgenin adi degilse)."""
+    if c.get("subject"):
+        return str(c["subject"])
+    a, obj = actions.get(kind), " ".join(str((c.get("matrix") or {}).get("object") or "").split())
+    named = f" {fold(' '.join((a.label, a.doc or '', *a.words)))} " if a else " "
+    return obj if obj and f" {fold(obj)}" not in named else None
+
+
 async def _ensure_type(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, kind: str, c: dict,
                        goal: str) -> None:
     """Isin turu (constraints.type). Katalogda uyan tur varsa o (model cagrilmaz); yoksa modelin adlandirdigi
     nesneden tur o anda kurulur ve bu iste hemen kullanilir (yerel isletme, randevu sayfasi eslesmesi)."""
     m = c.get("matrix") or {}
     if not actions.is_typed(kind) or c.get("sensitive_flag") or c.get("type"):
+        return
+    if open_action(kind):
+        # Her ture acik islem (141): tur, islemin adindan ya da cumlenin geri kalanindan degil konusundan bulunur ("kombi
+        # bakımı için fatura kesmek" -> kombi bakimi). Konu henuz bilinmiyorsa cevap gelince yeniden bakilir.
+        what = _about(c, kind)
+        if what and (t := listing_card.item_type(kind, what) or trade_for(what, kind) or await build_type(
+                conn, owner_id, intent_id, what, hint=what, route=kind)):
+            await use_type(conn, t.key)
+            c["type"] = t.key
         return
     text = " ".join(str(x) for x in (c.get("first_message"), goal, m.get("object"), m.get("need")) if x)
     t = listing_card.item_type(kind, m.get("object"), c.get("first_message"), goal) or trade_for(text, kind)
@@ -667,6 +687,8 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
             # Degilse modelin karti (cogu zaman "ne yapmak istiyorsun?") kalir: is netlesince model yeniden onerir
         else:
             c["new_action"] = {"key": got.key, "status": got.status}
+            if got.subject:
+                c["subject"] = got.subject
             from app import limits
 
             if not c.get("type") and (t := limits.counterpart_type(got.key)):
@@ -712,6 +734,10 @@ async def advance(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
             if r["edge_id"] != intent.get("role_edge_id"):
                 await conn.execute("UPDATE core.intents SET role_edge_id = %s WHERE id = %s",
                                    (r["edge_id"], intent_id))
+
+    elif turn is not None and open_action(kind) and not c.get("type") and turn.out.object and may_send(c):
+        c["matrix"] = {**(c.get("matrix") or {}), "object": turn.out.object}      # konu sonraki turda soylendi (141)
+        await _ensure_type(conn, owner_id, intent_id, kind, c, goal)
 
     if await _doc_form(conn, intent_id, kind, c):
         # Belgesi taraflar / kalemler tasiyan islem (065): soru-cevap ve ozet karti yok; ayrintili form ilk ekran.

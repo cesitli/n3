@@ -12,8 +12,8 @@ from uuid import UUID
 from psycopg import AsyncConnection, errors
 from psycopg.types.json import Jsonb
 
-from app import actions
-from app.agent import options, settle, templates
+from app import actions, catalog
+from app.agent import listing_card, options, settle, templates
 from app.agent.intents import next_turn
 from app.agent.journeys import journey_for
 from app.agent.memory import learn
@@ -23,6 +23,7 @@ from app.cards.validate import AnswerInvalid, validate_answers
 from app.catalog import fetch as fetch_type
 from app.config import get_settings
 from app.db.pool import watch
+from app.places.trades import trade_for
 from app.tools.registry import ToolContext, ToolDenied, run_tool
 
 NOT_SHARED = {"text", "photo_upload"}  # serbest metin ve fotograf saglayiciya gitmez (veri minimizasyonu)
@@ -227,6 +228,10 @@ async def issue_record(conn: AsyncConnection, owner_id: UUID, intent: dict, cons
 
     route = constraints.get("route") or intent["kind"]
     title = job_title(constraints, intent["goal_summary"])
+    if not constraints.get("type") and body is not None and catalog.open_action(route):      # belgenin turu kestigi kalemden (141)
+        t = next((t for i in body.items if (t := listing_card.item_type(route, i.name) or trade_for(i.name, route))), None)
+        if t:
+            constraints["type"] = t.key
     doc: dict | None = None
     try:
         async with conn.transaction():

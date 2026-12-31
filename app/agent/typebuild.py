@@ -189,9 +189,14 @@ def routes_for(route: str | None) -> list[str] | None:
     "cep telefonu" alinir da, satilir da. Liste islem sozlugunden gelir (typed=true), kodda sektor yok. Baska bir islemin
     turlerini kullanan islem (like) ayrica yazilmaz: Type.allows onu kendiliginden kabul eder."""
     route = (a.like if (a := actions.get(route)) else None) or route
-    if not route or route in catalog.SERVICE_ROUTES or not actions.is_typed(route):
+    if not route or route in catalog.SERVICE_ROUTES or not actions.is_typed(route) or catalog.open_action(route):
         return None
-    return [r for r in actions.typed_routes() if r not in catalog.SERVICE_ROUTES and not actions.get(r).like][:8]
+    return goods_routes()
+
+
+def goods_routes() -> list[str]:
+    """Alinip satilan bir seyin turu bu islemlerde gecerlidir."""
+    return [r for r in actions.typed_routes() if r not in catalog.SERVICE_ROUTES and not actions.get(r).like and not catalog.open_action(r)][:8]
 
 
 def fields_from(out: TypeOut) -> list[dict]:
@@ -338,7 +343,7 @@ async def build_type(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | No
         await use(conn, t.key)
         return t
     # Urun ağacı adaylari yalniz urun olabilecek islerde (kalem ya da alim/satim/kiralama yolu)
-    classes = await product_classes(conn, text, hint) if item or routes_for(route) else []
+    classes = await product_classes(conn, text, hint) if item or routes_for(route) or catalog.open_action(route) else []
     ctx = _context(text, hint, route, business, item, classes, candidates)
     if await categories(conn):   # isletme kategorisi, ilk gerektiginde rehberin tam listesinden secilir (typeplaces.ensure)
         ctx["overture"] = []
@@ -365,7 +370,8 @@ async def build_type(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | No
     key = catalog.slug(attrs["label"]) if attrs else ""
     if not attrs or not key:
         return None
-    if not business and (rs := routes_for(route)):
+    # Her ture acik islemde (ters ihale) urun mu hizmet mi oldugunu modelin turu soyler (141)
+    if not business and (rs := goods_routes() if out.goods and catalog.open_action(route) else routes_for(route)):
         attrs["routes"] = rs
     if t := await similar(conn, key):   # model bilinen bir turu adlandirdi
         if not fits(t):
