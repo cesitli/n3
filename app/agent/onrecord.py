@@ -11,6 +11,8 @@ from uuid import UUID
 from psycopg import AsyncConnection
 
 from app.agent import navigate
+from app.cards.core_cards import tl
+from app.orgs.agent_page import public_facts
 
 MAX_FACTS, MAX_TEXT, MAX_ITEMS = 16, 700, 20
 
@@ -32,12 +34,31 @@ def _facts(x: dict) -> dict:
     for b in blocks:                     # fiyat ve satici, ekranda yazdigi haliyle
         if b.get("price"):
             rows.setdefault("Fiyat", str(b["price"])[:40])
-    items = [" · ".join(str(v) for v in (o.get("name"), o.get("detail"), f"{o['price_try']} TL" if o.get("price_try") else None) if v)[:120]
-             for o in biz.get("offerings") or [] if o.get("name")]
-    text = str(x.get("text") or biz.get("about") or "")[:MAX_TEXT]
-    hours = " ".join(str(v) for v in (biz.get("days_text"), biz.get("open"), biz.get("close")) if v)
-    return {**({"bilgiler": dict(list(rows.items())[:MAX_FACTS])} if rows else {}), **({"metin": text} if text else {}),
-            **({"sunulanlar": items[:MAX_ITEMS]} if items else {}), **({"calisma": hours} if hours else {})}
+    page = public_facts(x)
+    more = {o.get("name"): " · ".join(str(v) for v in (o.get("detail"), f"{o['minutes']} dk" if o.get("minutes") else None) if v)
+            for o in [*(biz.get("offerings") or []), *((x.get("booking") or {}).get("services") or [])]}
+    items = [" · ".join(str(v) for v in (i["name"], more.get(i["name"]), f"{tl(i['price_try'])}{' / ' + i['unit'] if i.get('unit') else ''}" if i.get("price_try") is not None else None) if v)[:120]
+             for i in [*page["items"], *((x.get("rental") or {}).get("items") or [])]]
+    ways = {"adres": "address", "telefon": "phone"}
+    has = [k for k, v in ways.items() if (biz.get("contact") or {}).get(v)]
+    rv = x.get("reviews") or {}
+    out = {"bilgiler": dict(list(rows.items())[:MAX_FACTS]), "metin": str(x.get("text") or biz.get("intro") or "")[:MAX_TEXT], "sunulanlar": items[:MAX_ITEMS],
+           "calisma": page["hours"], "yer": page["where"] or " / ".join(str(v) for k in ("city", "district") if (v := (x.get("area") or {}).get(k))), "satin_alma": _order(x.get("order") or {}),
+           "secenekler": [f"{o.get('label')}: {', '.join(map(str, o.get('values') or []))}"[:200] for o in (x.get("product") or {}).get("options") or []],
+           "kampanyalar": [" · ".join(str(p[k]) for k in ("title", "text", "until") if p.get(k))[:200] for p in x.get("promos") or []],
+           "yorumlar": {"puan": rv["avg"], "sayi": rv["count"], "son": [str(r["note"])[:160] for r in rv["items"] if r.get("note")][:3]} if rv.get("count") else None,
+           "iletisim": f"{' ve '.join(has)} sayfada yazıyor" if has else None}      # numara ve adres modele gitmez, sayfada durur
+    return {k: v for k, v in out.items() if v}
+
+
+def _order(o: dict) -> dict:
+    """Karttan satilan kaydin kosullari: ne kadar, nasil gelir, ne zaman kargolanir, iadesi nasil."""
+    goods = [i for i in o.get("items") or [] if i.get("name")][:MAX_ITEMS]
+    one = goods[0].get("price_try") if len(goods) == 1 else None      # tek kalem: kargoyla ne tutar, model hesaplamasin
+    out = {"stok": {i["name"][:80]: f"{i['available']} {i.get('unit') or 'adet'}" if i["available"] else "tükendi" for i in goods if i.get("available") is not None},
+           "teslim": [str(d.get("label")) + (f": {tl(d['fee_try'])}" + (f" (1 adet, toplam {tl(one + d['fee_try'])})" if one else "") if d.get("fee_try") else "") for d in o.get("delivery") or []],
+           "kosullar": {t["k"]: t["v"] for t in o.get("terms") or []}, "satici": (o.get("seller") or {}).get("title")}
+    return {k: v for k, v in out.items() if v}
 
 
 async def load(conn: AsyncConnection, owner_id: UUID, listing_id: UUID | None) -> Record | None:

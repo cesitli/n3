@@ -446,3 +446,25 @@ async def test_bakilan_kaydin_sayfasinda_sohbet(client, vekil):
 
     assert (await _yaz(cl, "satın alayım", record=str(uuid4())))["reply"]     # kalkmis kayit: sohbet yine calisir
     assert "bulundugu_ekran" not in v.gelen["satın alayım"]
+
+
+def test_bakilan_kayitta_sayfadaki_her_bilgi_vekile_gider():
+    """Kargo suresi, ucreti, stok, sure, kampanya, yorum: sayfada yazani vekil "yazmıyor" diyemez. Numara ve acik adres gitmez."""
+    from app.agent import onrecord
+
+    r = onrecord._facts({
+        "title": "Kılıf", "fields": [{"label": "Fiyat", "value": "270 TL"}], "screen": {"head": [], "blocks": []},
+        "business": {"offerings": [{"name": "Fön", "price_try": 250, "minutes": 30}], "intro": "Mahallenin salonu", "place": {"city": "Samsun"},
+                     "contact": {"phone": "+905551112233", "address": "Gizli Sokak 5"}},
+        "order": {"items": [{"name": "Kılıf", "unit": "adet", "available": 100}, {"name": "Cam", "available": 0}], "seller": {"title": "Deneme Ltd."},
+                  "delivery": [{"kind": "cargo", "label": "Kargo", "fee_try": 150}, {"kind": "pickup", "label": "Gel al"}],
+                  "terms": [{"k": "Kargo", "v": "Ödemeden sonra en geç 3 günde kargoya verilir."}]},
+        "promos": [{"title": "Yaz", "text": "yüzde 10", "until": "5 Ocak"}], "reviews": {"avg": 4.5, "count": 2, "items": [{"note": "İyi"}, {"note": None}]}})
+    o = r["satin_alma"]
+    assert o["kosullar"]["Kargo"].endswith("3 günde kargoya verilir.") and o["teslim"] == ["Kargo: 150 TL", "Gel al"]
+    assert o["stok"] == {"Kılıf": "100 adet", "Cam": "tükendi"} and o["satici"] == "Deneme Ltd."
+    assert r["sunulanlar"] == ["Fön · 30 dk · 250 TL"] and r["metin"] == "Mahallenin salonu" and r["yer"] == "Samsun"
+    assert r["yorumlar"] == {"puan": 4.5, "sayi": 2, "son": ["İyi"]} and "Yaz" in r["kampanyalar"][0]
+    tek = onrecord._order({"items": [{"name": "Kılıf", "price_try": 270}], "delivery": [{"label": "Kargo", "fee_try": 150}]})
+    assert tek["teslim"] == ["Kargo: 150 TL (1 adet, toplam 420 TL)"]
+    assert "0555" not in str(r) and "+90" not in str(r) and "Gizli" not in str(r) and "telefon" in r["iletisim"]
