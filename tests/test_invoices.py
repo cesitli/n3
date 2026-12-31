@@ -57,6 +57,14 @@ async def test_person_earsiv_request():
     assert line["productCode"] == "N3-KREDI"
 
 
+async def test_customer_record_gets_district_and_phone():
+    """Entegratordeki musteri kaydi: ilce ve telefon gider; yazilmadiysa alan hic gitmez."""
+    from dataclasses import replace
+    inv = bf(lambda r: ok({})).payload(replace(PERSON, district="İlkadım", phone="+905321112233"), None)["invoice"]
+    assert inv["billingTown"] == "İlkadım" and inv["billingMobilePhone"] == "05321112233" and inv["billingCity"] == "Samsun"
+    assert not {"billingTown", "billingMobilePhone"} & set(bf(lambda r: ok({})).payload(PERSON, None)["invoice"])
+
+
 async def test_company_efatura_when_registered():
     seen = []
 

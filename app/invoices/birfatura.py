@@ -1,5 +1,5 @@
 """BirFatura (E-Donustur) OutEBelgeV2 ile e-Arsiv / e-Fatura (059). Kaynak: developers.birfatura.com,
-"OutEBelgeV2 API" (2026-10).
+"OutEBelgeV2 API" (2026-10; alan listesi: developers-api.birfatura.com/api/portal/dokumanlar/outebelgev2-api).
 
 Kimlik: her istekte X-Api-Key, X-Secret-Key, X-Integration-Key basliklari. Taban: https://uygulama.edonustur.com
 Yanit zarfi: {"Success": bool, "Message": str, "Code": str, "Result": ...}.
@@ -141,6 +141,11 @@ class BirFaturaInvoicer:
                 "productUnitPriceTaxIncluding": gross,
             }],
         }
+        # Entegratordeki musteri kaydi: ilce ve cep telefonu (05xx...). Yazilmadiysa alan hic gitmez.
+        if req.district:
+            inv["billingTown"] = req.district[:60]
+        if req.phone:
+            inv["billingMobilePhone"] = "0" + req.phone.removeprefix("+90")
         if company and req.tax_office:
             inv["taxOffice"] = req.tax_office[:80]
         if receiver_tag:

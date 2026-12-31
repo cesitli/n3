@@ -114,6 +114,8 @@ async def test_finans_kesilemeyen_faturayi_duzeltip_yeniden_keser(sayfa):
     await uye_yap(sayfa, is_, "finance")
     p = await sayfa.open("/yonetim/ayarlar")
     await expect(p.get_by_role("heading", name="Faturalar")).to_be_visible()
+    await p.get_by_role("button", name="Adresleri aç").click()
+    await expect(p.locator("section, .card", has=p.get_by_role("heading", name="Hediye gönderebileceğin müşteriler")).first).to_contain_text("henüz yok")
     kart = p.locator(".card", has=p.get_by_text(hatali)).first
     await expect(kart).to_contain_text("Kesilemedi")
     await expect(kart).to_contain_text("vergi dairesi")
@@ -218,9 +220,12 @@ async def test_finans_musteriye_odeme_istegi_gonderir_musteri_kredimden_oder(say
         await adim.get_by_label("Fatura adı").fill("Deneme Kişi")
         await adim.get_by_label("E-posta").fill("deneme@ornek.com")
         await adim.get_by_label("Fatura adresi").fill("Deneme Sk. No 1")
-        await adim.get_by_label("İl").fill("Samsun")
+        await adim.get_by_label("İlçe").fill("İlkadım")
+        await adim.get_by_label("İl", exact=True).fill("Samsun")
         await adim.get_by_label("Cep telefonu").fill(numara)
-        await adim.locator("input[type=checkbox]").check()
+        hediye = adim.get_by_label("bana hediye gönderebilirsiniz")
+        await expect(hediye).not_to_be_checked()                       # istege bagli: bos gelir
+        await adim.get_by_label("okudum, onaylıyorum").check()
         await adim.get_by_role("button", name="Ödeme adımına geç").click()
         odeme = p.locator(".pay-step", has=p.get_by_text("Ne için")).first
         await expect(odeme).to_contain_text("Yıllık sponsorlu yer")
@@ -228,6 +233,20 @@ async def test_finans_musteriye_odeme_istegi_gonderir_musteri_kredimden_oder(say
         await expect(odeme.locator("iframe.pay-frame")).to_be_visible()
         assert await p.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
         await sayfa.shot("odeme-istegi-musteri")
+        # Hediye izni ayrica verilir, Kredim'den geri alinir
+        p = await sayfa.open(f"/kredim?istek={rid}")
+        adim = p.locator(".pay-step").first
+        await expect(adim.get_by_label("İlçe")).to_have_value("İlkadım")
+        await adim.get_by_label("bana hediye gönderebilirsiniz").check()
+        await adim.get_by_label("okudum, onaylıyorum").check()
+        await sayfa.shot("odeme-hediye-izni")
+        await adim.get_by_role("button", name="Ödeme adımına geç").click()
+        await expect(p.locator(".pay-step iframe.pay-frame")).to_be_visible()
+        p = await sayfa.open("/kredim")
+        await expect(p.get_by_role("heading", name="Hediye gönderimi")).to_be_visible()
+        await sayfa.shot("hediye-izni-kayitli")
+        await p.get_by_role("button", name="İznimi geri al").click()
+        await expect(p.get_by_role("heading", name="Hediye gönderimi")).to_have_count(0)
     finally:
         with psycopg.connect(ADMIN, autocommit=True) as c:
             c.execute("SET ROLE n3_admin")

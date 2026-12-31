@@ -46,6 +46,8 @@ class InvoiceRequest:
     city: str
     tax_id: str | None = None  # kurumda 10 haneli VKN
     tax_office: str | None = None
+    district: str = ""
+    phone: str = ""            # +905xxxxxxxxx; entegratordeki musteri kaydi icin
 
 
 @dataclass(frozen=True)

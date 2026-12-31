@@ -3266,6 +3266,20 @@ async def credit_request_pay(request_id: UUID, body: credit.TopupIn, me: Me, req
         raise _flow_error(e) from e
 
 
+@router.get("/v1/credit/gift")
+async def credit_gift(me: Me) -> dict:
+    """Hediye izni sorulabilir mi, verilmis mi (odeme formu sorar). Izin odemeyle birlikte verilir (`gift_ok`)."""
+    async with owner_tx(me.owner_id) as conn:
+        return await credit.gift_consents.mine(conn)
+
+
+@router.delete("/v1/credit/gift")
+async def credit_gift_end(me: Me) -> dict:
+    """Hediye izninden vazgec: kayitli ad, telefon ve adres silinir."""
+    async with owner_tx(me.owner_id) as conn:
+        return await credit.gift_consents.end(conn)
+
+
 @router.get("/v1/credit/payments/{merchant_oid}")
 async def credit_payment(me: Me, merchant_oid: str = Path(pattern=r"^[A-Za-z0-9]{8,64}$")) -> dict:
     try:
@@ -4347,6 +4361,17 @@ async def admin_invoice_pdf(payment_id: UUID, me: Me):
     except FlowError as e:
         raise _flow_error(e) from e
     return RedirectResponse(link, status_code=303)
+
+
+@router.get("/v1/admin/gifts")
+async def admin_gifts(me: Me) -> dict:
+    """Hediye izni veren musterilerin adi, telefonu ve adresi (finance). Her acilis denetim izine yazilir."""
+    await ratelimit.check("admin_gifts", str(me.owner_id), 30)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await credit.gift_consents.admin_list(conn)
+    except FlowError as e:
+        raise _flow_error(e) from e
 
 
 @router.post("/v1/admin/pay-requests")

@@ -8,7 +8,6 @@
 - Kendi odemesinin fatura bilgisini degistiremez (baska bir finans yoneticisi yapar)."""
 from __future__ import annotations
 
-import json
 from datetime import datetime, timezone
 from typing import Annotated
 from uuid import UUID
@@ -21,7 +20,7 @@ from app.admin import _q, _Reason
 from app.agent.flow import FlowError
 from app.cashbook import tl
 from app.config import get_settings
-from app.credit import Billing, _when
+from app.credit import Billing, _when, billing_json
 
 STATUS = {"pending": "Sırada", "failed": "Kesilemedi", "cancelled": "Panelde iptal edildi", "issued": "Kesildi"}
 SYSTEM = {"EARSIV": "e-Arşiv", "EFATURA": "e-Fatura"}
@@ -69,7 +68,7 @@ async def view(conn: AsyncConnection) -> dict | None:
         it = _item(r)
         b = r.get("billing") or {}
         it.update({
-            "billing": {k: b.get(k) for k in ("kind", "name", "email", "tax_id", "tax_office", "address", "city")},
+            "billing": {k: b.get(k) for k in ("kind", "name", "email", "tax_id", "tax_office", "address", "district", "city")},
             "error": (r.get("last_error") or None) if r["invoice_status"] == "failed" or r.get("job_status") in ("failed", "dead") else None,
             "queued": r.get("job_status") in ("pending", "running"),
             "next_try": _when(r.get("run_at")) if r.get("job_status") == "pending" and r.get("attempts") else None,
@@ -88,7 +87,7 @@ class CancelledIn(_Reason):
 
 
 async def requeue(conn: AsyncConnection, payment_id: UUID, body: RequeueIn) -> dict:
-    b = json.dumps(body.billing.model_dump(exclude_none=True), ensure_ascii=False) if body.billing else None
+    b = await billing_json(conn, body.billing) if body.billing else None
     r = await _q(conn, "SELECT core.admin_invoice_requeue(%s, %s::jsonb, %s) AS st", (payment_id, b, body.reason))
     return {"ok": True, "status": r[0]["st"]}
 

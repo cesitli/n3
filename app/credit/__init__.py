@@ -30,6 +30,7 @@ from app.agent.flow import FlowError
 from app.cards.schema import _check_text
 from app.cashbook import tl
 from app.config import get_settings
+from app.credit import gifts as gift_consents
 from app.credit.packages import items, limit_text, rights, rights_note, terms
 from app.db.pool import PaymentsDisabled, owner_tx, payments_tx
 from app.payments import settings as pay_settings
@@ -233,6 +234,7 @@ async def overview(conn: AsyncConnection, want: int | None = None) -> dict:
         "refund_days": b.get("refund_window_days") or 0, "terms_version": b.get("terms_version"),
         "requests": asks,                                  # yoneticinin gonderdigi odeme istekleri (134)
         "billing": last["billing"] if last else None,       # son fatura bilgisi: form dolu acilir
+        "gift": await gift_consents.mine(conn),
         "lots": lots, "holds": holds, "statement": stmt,
         "payments": [{"id": p["id"], "amount": tl(p["amount_kurus"]), "status": p["status"],
                       "status_label": _status_label(p),
@@ -346,17 +348,24 @@ async def mandate_end(conn: AsyncConnection, price_key: str) -> dict:
 # Yukleme (odeme kurulusu sayfasi) ve karta iade
 # ---------------------------------------------------------------------------
 class Billing(_In):
-    """Fatura bilgisi (e-Arsiv faturasi icin): ad, e-posta, adres, il. Bireyde TCKN istenmez; kurumda unvan +
-    10 haneli VKN + vergi dairesi."""
+    """Fatura bilgisi (e-Arsiv faturasi icin): ad, e-posta, adres, ilce, il, cep telefonu. Bireyde TCKN istenmez; kurumda
+    unvan + 10 haneli VKN + vergi dairesi. Telefon fatura kesilince kayittan silinir (139)."""
     kind: Literal["person", "company"] = "person"
     name: str = Field(min_length=2, max_length=200)
     email: str = Field(max_length=100, pattern=r"^[A-Za-z0-9._%+\-]{1,64}@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$")
     tax_id: str | None = Field(default=None, pattern=r"^\d{10}$")
     tax_office: str | None = Field(default=None, min_length=2, max_length=80)
     address: str = Field(min_length=5, max_length=300)
+    district: str | None = Field(default=None, min_length=2, max_length=60)
     city: str = Field(min_length=2, max_length=60)
+    phone: str | None = Field(default=None, max_length=20)
 
-    @field_validator("name", "tax_office", "address", "city")
+    @field_validator("phone")
+    @classmethod
+    def _phone(cls, v: str | None) -> str | None:
+        return normalize_tr_mobile(v) if v and v.strip() else None
+
+    @field_validator("name", "tax_office", "address", "district", "city")
     @classmethod
     def _text(cls, v: str | None) -> str | None:
         if v is None:
@@ -377,13 +386,14 @@ class Billing(_In):
 class TopupIn(_In):
     amount_kurus: int = Field(gt=0, le=100_000_000)
     billing: Billing
-    # Odeme kurulusu cep numarasi ister; yalniz kurulusa iletilir, bizde saklanmaz.
+    # Odeme kurulusuna ve faturayla entegratore gider; bizde yalniz fatura kesilene kadar durur (139).
     phone: str = Field(min_length=10, max_length=20)
     accept_terms: Literal[True]          # on bilgilendirme + mesafeli satis + kredi kosullari okundu
     # Odeme sekli (app/payments/settings.py METHODS). Bos: yalniz ozet ve acik sekiller doner, odeme baslamaz.
     method: str | None = Field(default=None, pattern=r"^[a-z]{2,20}$")
     # Dogrudan havalede gonderen hesabin sahibi (yonetici gelen parayi bununla ve kodla eslestirir). Bos: fatura adi.
     payer: str | None = Field(default=None, min_length=2, max_length=140)
+    gift_ok: bool = False                # istege bagli hediye izni (app/credit/gifts.py)
 
     @field_validator("payer")
     @classmethod
@@ -438,14 +448,31 @@ def withholding_check(body: TopupIn) -> None:
                         "sipariş oluşmadı.", 422)
 
 
+async def gift_note(conn: AsyncConnection, owner_id: UUID, body: TopupIn) -> None:
+    """Hediye kutusu isaretliyse izni siparisle ayni islemde yazar."""
+    if body.gift_ok:
+        await gift_consents.give(conn, owner_id, {**body.billing.model_dump(exclude_none=True), "phone": body.phone})
+
+
 def _methods(ps, request: UUID | None) -> list[dict]:
     """Acik odeme sekilleri. Yoneticinin odeme isteginde (134) dogrudan havale yok: tutar paketten gelmez,
     havale siparisi yalniz paketle acilir (074); kart ve kurulusun EFT'si acik."""
     return [m for m in ps.methods() if not (request and m["direct"])]
 
 
+async def billing_json(conn: AsyncConnection, billing: Billing, phone: str | None = None) -> str:
+    """Kayda yazilan fatura bilgisi. Odemede yazilan cep telefonu da eklenir: entegratordeki musteri kaydina gider.
+    139 kurulmamissa ilce ve telefon yazilmaz, odeme eskisi gibi yurur."""
+    b = billing.model_dump(exclude_none=True)
+    if phone:
+        b["phone"] = phone
+    if not await gift_consents.installed(conn):
+        b = {k: v for k, v in b.items() if k not in ("district", "phone")}
+    return json.dumps(b, ensure_ascii=False)
+
+
 async def _open(conn: AsyncConnection, psp: str, oid: str, body: TopupIn, spend: str | None, request: UUID | None) -> dict:
-    billing = json.dumps(body.billing.model_dump(exclude_none=True), ensure_ascii=False)
+    billing = await billing_json(conn, body.billing, body.phone)
     if request:
         return await _one(conn, "SELECT core.payment_request_start(%s, %s, %s, %s, %s::jsonb) AS id",
                           (request, psp, oid, body.amount_kurus, billing))
@@ -504,6 +531,7 @@ async def topup_start(owner_id: UUID, body: TopupIn, user_ip: str, prepare: Prep
     async with owner_tx(owner_id) as conn:
         spend, label = await _spend(conn, prepare)
         pid = (await _open(conn, ad.name, oid, body, spend, request))["id"]
+        await gift_note(conn, owner_id, body)
     base = get_settings().public_base_url.rstrip("/")
     back = f"{base}/odeme-sonuc/{oid}"
     b = body.billing
