@@ -122,8 +122,11 @@ async def test_giving_up_and_asking_for_something_else(client):
     llm.set_provider(Model())
     try:
         r = await _chat(cl, "İptal ve bisikletimi satacağım", intent_id=a)
+        b = (await _chat(cl, "Arabamı yıkatmak istiyorum"))["intent_id"]
+        net = await _chat(cl, "İptal, bisikletimi satacağım", intent_id=b)
     finally:
         llm.set_provider(None)
+    assert net["spawned"] and not net["ask_close"] and (await _get(cl, b))["closed"]      # birakma sozu acik: sorulmaz
     assert r["ask_close"] and not r["closed"] and [x["title"] for x in r["spawned"]] == ["Bisikletimi satmak"]
     ilk = _q("SELECT constraints ->> 'first_message' FROM core.intents WHERE id = %s", r["spawned"][0]["intent_id"])[0][0]
     assert "ptal" not in ilk and _q("SELECT state FROM core.intents WHERE id = %s", a)[0][0] not in ("closed", "cancelled")
@@ -149,3 +152,73 @@ async def test_giving_up_word_stays_out_of_the_new_title(client):
     finally:
         llm.set_provider(None)
     assert (await _get(cl, iid))["title"] == "Evimi boyatmak"
+
+
+async def _setup(cl, soz="Kuaför salonum için randevu vereceğim") -> str:
+    j = await _chat(cl, soz)
+    assert (await _get(cl, j["intent_id"]))["phase"] == "setup"
+    return j["intent_id"]
+
+
+async def test_iptal_sayfa_kurma_isini_de_kapatir(client):
+    """Is hangi asamada olursa olsun birakma sozu isi kapatir; yaniti cekirdek yazar, yapilmayan yapildi denmez."""
+    for soz in ("İptal", "bu işi kapat", "tamam, vazgeçtim"):
+        cl = await _guest(client)
+        a = await _setup(cl)
+        r = await _chat(cl, soz, intent_id=a)
+        assert r["closed"] and "kapattım" in r["reply"] and (await _get(cl, a))["closed"], soz
+        cl.cookies.clear()
+
+
+async def test_yayindaki_sayfa_once_sorulur_evet_derse_kapanir(client):
+    from tests.test_booking_db import SETUP
+
+    cl = await _guest(client)
+    a = await _setup(cl)
+    r = await cl.post(f"/v1/jobs/{a}/booking", json={"setup": SETUP, "publish": True, "accept_terms": True})
+    assert r.status_code == 200, r.text
+    lid = r.json()["listing_id"]
+    r = await _chat(cl, "iptal", intent_id=a)
+    assert r["ask_close"] and not r["closed"] and "Yayındaki" in r["reply"] and not (await _get(cl, a)).get("closed")
+    assert (await cl.get(f"/v1/listings/{lid}")).status_code == 200
+    r = await _chat(cl, "evet", intent_id=a)
+    assert r["closed"] and (await _get(cl, a))["closed"]
+    assert _q("SELECT status FROM core.nodes WHERE id = %s", lid) == [("archived",)]
+
+
+async def test_iptal_edip_baska_sey_isteyen(client):
+    cl = await _guest(client)
+    a = await _setup(cl)
+    r = await _chat(cl, "iptal, evimi boyatmak istiyorum", intent_id=a)
+    assert (await _get(cl, a))["closed"] and r["intent_id"] not in (None, a) and "kapattım" in r["reply"]
+    ilk = _q("SELECT constraints ->> 'first_message' FROM core.intents WHERE id = %s", r["intent_id"])[0][0]
+    assert ilk == "evimi boyatmak istiyorum"
+
+
+async def test_model_vazgecti_derse_kapatmak_sorulur_soru_isi_kapatmaz(client):
+    import json
+
+    from app.llm import client as llm
+    from app.llm.base import LLMResult
+    from app.llm.fake import FakeProvider
+
+    class Model(FakeProvider):
+        async def complete_json(self, system, user, *, purpose, **kw):
+            soz = str(json.loads(user.split("\n\nOnceki")[0]).get("ilk_cumle")) if purpose == "converse" else ""
+            if not ("caydım" in soz or "nasıl iptal" in soz):
+                return await super().complete_json(system, user, purpose=purpose, **kw)
+            out = {"kind": "smalltalk", "reply": "Tamam, açmıyorum.", "card": None, **({"vazgec": True} if "caydım" in soz else {"yap": "kapat", "devam": 1})}
+            return LLMResult(text=json.dumps(out), provider=self.name, model="d")
+
+    cl = await _guest(client)
+    a = await _setup(cl)
+    llm.set_provider(Model())
+    try:
+        r = await _chat(cl, "nasıl iptal ediliyor bu", intent_id=a)
+        assert not r["closed"] and not (await _get(cl, a)).get("closed")
+        r = await _chat(cl, "sayfa açmaktan caydım", intent_id=a)
+        assert r["ask_close"] and "kapatayım mı" in r["reply"] and not (await _get(cl, a)).get("closed")
+        r = await _chat(cl, "evet", intent_id=a)
+    finally:
+        llm.set_provider(None)
+    assert r["closed"] and "kapattım" in r["reply"] and (await _get(cl, a))["closed"]

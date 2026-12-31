@@ -38,8 +38,6 @@ STEP_TOKENS, STEP_TIMEOUT = 6000, 90.0
 SOURCES = ("kanun", "arama", "platform", "sayfa", "satis", "kayitlarim")
 PAGE_OPEN = "Sayfanı hazırla"
 LICENSE, LICENSE_OPEN = "license", "Belgemi kontrol ettir"      # ayri is acmaz: belge kartini acar, belge onaylaninca adim biter (138)
-CLOSED = "“{}” işini kapattım. Yeniden istersen aynı cümleyi yazman yeter."
-ASK_CLOSE = "“{}” işini kapatayım mı? Şimdiye kadar yapılanlar kaydında durur ama iş yeniden açılmaz."
 NO_MODEL = "Adımları şu an çıkaramadım. Biraz sonra yeniden deneyebilirsin."
 
 
@@ -392,25 +390,6 @@ async def plan(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict:
     return await view(conn, owner_id, intent_id, reply=out.reply or None)
 
 
-async def _asked_close(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> bool:
-    """Bu isin sohbetindeki son yanit "kapatayım mı?" sorusu muydu."""
-    cur = await conn.execute("""SELECT payload ->> 'ask_close' = 'true' AS asked FROM core.events WHERE owner_id = %s AND intent_id = %s AND kind = 'chat_reply'
-                                 ORDER BY created_at DESC, id DESC LIMIT 1""", (owner_id, intent_id))
-    row = await cur.fetchone()
-    return bool(row and row["asked"])
-
-
-async def _give_up(conn: AsyncConnection, owner_id: UUID, j: dict, rs: list[dict]) -> dict:
-    """Kisi isi birakti. Hicbir adimi bitmemis is hemen kapanir; ilerlemesi olan is bir kez sorulur, yine "kapat" derse kapanir."""
-    from app.agent.jobs import close_job, job_title
-
-    title = job_title(j["constraints"] or {}, j["goal_summary"])
-    if any(r["state"] == "done" or r["child_id"] for r in rs) and not await _asked_close(conn, owner_id, j["id"]):
-        return {"reply": ASK_CLOSE.format(title), "ask_close": True}
-    await close_job(conn, owner_id, j["id"])
-    return {"reply": CLOSED.format(title), "closed": True}
-
-
 async def say(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, text: str) -> dict | None:
     """Isin sohbetine yazilan soz: adimlar ona gore degisir. Donus {"reply", "closed"?, "ask_close"?}; None: soz bu isle ilgili
     degil, genel sohbet yanitlar."""
@@ -421,7 +400,9 @@ async def say(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, text: str)
     rs = await rows(conn, owner_id, intent_id)
     out = await _ask_plan(conn, owner_id, j, rs, text)
     if out is not None and out.vazgec:
-        return await _give_up(conn, owner_id, j, rs)
+        from app.agent.jobs import give_up
+
+        return await give_up(conn, owner_id, intent_id)
     if out is None or out.baska or not out.reply:
         return None
     if out.yasak:

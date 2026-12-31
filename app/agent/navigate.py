@@ -47,6 +47,7 @@ def _book() -> dict:
         d["_words"] = sorted({_fold(w) for w in d.get("words") or []}, key=len, reverse=True)
     data["_filler"] = {_fold(w) for w in data.get("filler") or []}
     data["_leave"] = {_fold(w) for w in data["leave"]}
+    data["_quit"] = {k: {_fold(w) for w in v} for k, v in data["quit"].items()}
     f = data["find"]
     f["_verbs"], f["_filler"] = {_fold(w) for w in f["verbs"]}, {_fold(w) for w in f["filler"]} | data["_filler"]
     keys = {d["key"]: d for d in data["destinations"]}
@@ -92,6 +93,25 @@ def leaves(text: str) -> bool:
     b = _book()
     t = " ".join(w for w in _fold(text).split() if w not in b["_filler"])
     return any(t == w or t.startswith(w) and len(t) - len(w) <= _SUFFIX for w in b["_leave"])
+
+
+def quits(text: str) -> bool:
+    """Icinde oldugu isi birakma sozu, baska bir sey soylemeden ("iptal", "bu işi kapat", "tamam vazgeçtim"). Anlami acik
+    oldugu icin model beklenmez; icinde baska bir istek olan cumleyi model okur."""
+    q = _book()["_quit"]
+    words = _fold(text).split()
+    return any(" ".join(w for w in words if w not in q["around"]) == s for s in q["say"])
+
+
+def instead(text: str) -> str:
+    """Isi birakip ayni cumlede baska bir sey istedi ("iptal, tıraş olmak istiyorum"): yeni istek. Yoksa bos."""
+    head, _, rest = text.replace(".", ",", 1).partition(",") if "," not in text else text.partition(",")
+    return rest.strip() if len(rest.split()) > 1 and quits(head) else ""
+
+
+def agrees(text: str) -> bool:
+    """"Kapatayım mı?" sorusuna evet."""
+    return _fold(text) in _book()["_quit"]["yes"]
 
 
 def match(text: str) -> dict | None:
