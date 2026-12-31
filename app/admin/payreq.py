@@ -9,7 +9,6 @@
 Model cagrilmaz; tutar yoneticinin yazdigidir."""
 from __future__ import annotations
 
-import json
 from datetime import date
 from typing import Annotated, Literal
 from urllib.parse import quote
@@ -24,7 +23,7 @@ from app.agent.flow import FlowError
 from app.cards.schema import _check_text
 from app.cashbook import tl
 from app.config import get_settings
-from app.credit import Billing, _when
+from app.credit import Billing, _when, billing_json
 from app.tools.dilim1 import normalize_tr_mobile, phone_hmac
 
 METHODS = {"nakit": "Nakit", "havale": "Banka havalesi / EFT"}
@@ -183,7 +182,7 @@ async def cancel(conn: AsyncConnection, request_id: UUID, body: CancelIn) -> dic
 async def propose(conn: AsyncConnection, body: ManualIn) -> dict:
     if warn := _withholding(body.amount_kurus, body.billing):
         raise FlowError(warn + " Bu kaydı bireysel fatura ile ya da daha küçük tutarlarla yaz.", 422)
-    b = json.dumps(body.billing.model_dump(exclude_none=True), ensure_ascii=False)
+    b = await billing_json(conn, body.billing)
     r = await _q(conn, "SELECT core.admin_manual_propose(%s, %s, %s, %s, %s, %s, %s::jsonb, %s) AS id",
                  (phone_hmac(body.phone), body.amount_kurus, body.method, body.received_on, body.reference,
                   body.payer, b, body.note))

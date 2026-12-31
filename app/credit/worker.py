@@ -77,7 +77,8 @@ async def issue_invoices(limit: int = 20) -> dict[str, int]:
             ettn=j["ettn"], order_no=j["merchant_oid"], paid_at=j["settled_at"], amount_kurus=j["amount_kurus"],
             net_kurus=j["net_kurus"], vat_kurus=j["vat_kurus"], vat_rate=float(j["vat_rate"]),
             kind=b.get("kind") or "person", name=b.get("name") or "", email=b.get("email") or "",
-            address=b.get("address") or "", city=b.get("city") or "", tax_id=b.get("tax_id"),
+            address=b.get("address") or "", city=b.get("city") or "",
+            district=b.get("district") or "", phone=b.get("phone") or "", tax_id=b.get("tax_id"),
             tax_office=b.get("tax_office"))
         try:
             res = await inv.find(req.ettn) if j["attempts"] > 1 else None

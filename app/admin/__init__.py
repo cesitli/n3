@@ -48,6 +48,7 @@ ACTIONS = {"report.remove": "Kaldırıldı", "report.dismiss": "Şikayet yerinde
            "transfer.refund_sent": "Havale iadesi gönderildi", "transfer.refund_failed": "Havale iadesi yapılamadı, kredi geri yazıldı",
            "invoice.requeue": "Fatura yeniden kesime gönderildi", "invoice.cancelled": "Fatura panelde iptal edildi olarak işaretlendi",
            "payrequest.create": "Müşteriye ödeme isteği açıldı", "payrequest.cancel": "Ödeme isteği iptal edildi",
+           "gift.list": "Hediye izni verenlerin adresleri açıldı",
            "manual.propose": "Elle ödeme kaydı önerildi", "manual.approve": "Elle ödeme kaydı onaylandı, kredi yüklendi",
            "manual.reject": "Elle ödeme kaydı reddedildi",
            "feedback.decide": "Geri bildirim sonuçlandı", "gap.decide": "Yapılamayan iş için karar verildi"}

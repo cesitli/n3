@@ -4594,12 +4594,12 @@
       const box = el("div", { class: "card group" }, [el("span", { class: "small", text: "Fatura bu bilgilerle kesilir. Kişisel bilgi denetim izine yazılmaz, yalnız hangi alanın değiştiği." }),
         kind.node, mk("name", "Ad soyad ya da unvan"), mk("email", "E-posta", { inputmode: "email" }),
         mk("tax_id", "Vergi numarası (10 hane)", { inputmode: "numeric", maxlength: 10 }), mk("tax_office", "Vergi dairesi"),
-        mk("address", "Adres"), mk("city", "İl")]);
+        mk("address", "Adres"), mk("district", "İlçe"), mk("city", "İl"), mk("phone", "Cep telefonu", { inputmode: "tel", maxlength: 20, placeholder: "Boş bırakırsan kayıtlı numara değişmez" })]);
       const paint = () => { const co = kind.get() === "company"; w.tax_id.hidden = w.tax_office.hidden = !co; };
       paint();
       const get = () => {
         const o = { kind: kind.get() || "person" };
-        for (const k of ["name", "email", "address", "city", ...(o.kind === "company" ? ["tax_id", "tax_office"] : [])]) {
+        for (const k of ["name", "email", "address", "district", "city", "phone", ...(o.kind === "company" ? ["tax_id", "tax_office"] : [])]) {
           const t = f[k].value.trim();
           if (t) o[k] = t;
         }
@@ -4801,6 +4801,25 @@
         INV.counts.late ? `7 gün süresi dolmak üzere: ${INV.counts.late}` : null].filter(Boolean).join(" · ") }),
       ...(INV.open.length ? INV.open.map(invoiceCard) : [el("p", { class: "muted small", text: "Bekleyen ya da sorunlu fatura yok." })]),
       ...(INV.recent.length ? [el("h3", { class: "small", text: "Son kesilenler" }), ...INV.recent.map(invoiceCard)] : [])].filter(Boolean)));
+    if (INV) {
+      const list = el("div");
+      const open = btn("Adresleri aç", "btn", async () => {
+        if (list.firstChild) { list.replaceChildren(); open.textContent = "Adresleri aç"; return; }
+        open.disabled = true;
+        try {
+          const g = await api("GET", "/v1/admin/gifts");
+          list.replaceChildren(...(g.items.length ? g.items.map((x) => { const lines = [x.address, [x.district, x.city].filter(Boolean).join(" / "), x.phone].filter(Boolean);
+            return el("div", { class: "lv" }, [el("b", { text: x.name }), el("span", { class: "small", text: lines.join(" · ") }), el("span", { class: "muted small", text: "İzin: " + x.given_on }),
+              el("div", { class: "chips" }, [copyBtn([x.name, ...lines].join("\n"), "Adresi kopyala")])]); })
+            : [el("p", { class: "muted small", text: "Hediye izni veren müşteri henüz yok." })]));
+          open.textContent = "Kapat";
+        } catch (e) { list.replaceChildren(say(e.message, "err")); }
+        open.disabled = false;
+      });
+      parts.push(section("Hediye gönderebileceğin müşteriler", [
+        el("p", { class: "muted small", text: "Ödeme yaparken hediye gönderilmesine ayrıca izin veren müşteriler. İznini geri alan listeden düşer. Listeyi her açışın denetim izine yazılır." }),
+        el("div", { class: "actions" }, [open]), list]));
+    }
     if (finance && v.finance_admins < 2) parts.push(el("p", { class: "small", text: "Şu an tek finans yöneticisi var. Önerini onaylayacak ikinci bir finans yöneticisi gerekir." }));
 
     /* Yöneticiler */
@@ -8765,6 +8784,16 @@
       el("p", { class: "muted small", text: "Yayınlarken ya da öne çıkarırken kendiliğinden kullanılır; hakkın varken kredin düşmez." }),
       ...v.rights.map((x) => el("div", { class: "lv" }, [el("b", { text: x.text }),
         el("span", { class: "muted small", text: [x.package, `toplam ${x.total}`, x.until ? "son kullanım " + x.until : "süresiz"].filter(Boolean).join(" · ") })]))]));
+    if (v.gift && v.gift.given) {
+      const out = el("div");
+      const off = el("button", { type: "button", class: "chip", text: "İznimi geri al", onclick: async () => {
+        off.disabled = true;
+        try { await api("DELETE", "/v1/credit/gift"); again(); }
+        catch (e) { off.disabled = false; out.replaceChildren(say(e.message, "err")); }
+      } });
+      top.push(section("Hediye gönderimi", [el("p", { class: "muted small", text: `İznin ${v.gift.given} tarihinde alındı; adın, telefonun ve adresin yalnız hediye göndermek için şifreli saklanıyor. Geri alırsan silinir.` }),
+        el("div", { class: "chips" }, [off]), out]));
+    }
     if ((v.requests || []).length || (o.askId && /^[0-9a-fA-F-]{36}$/.test(o.askId))) top.push(creditRequests(v, o.askId, again));
     const openTransfer = (ref) => {
       const slot = el("div");
@@ -9003,16 +9032,23 @@
     const kind = chips([{ id: "person", label: "Bireysel" }, { id: "company", label: "Kurumsal (vergi numaralı)" }], false, was.kind === "company" ? "company" : "person", null, () => paintKind(), true);
     const name = el("input", { type: "text", maxlength: 200, placeholder: "Ad soyad", "aria-label": "Fatura adı" });
     const email = el("input", { type: "text", inputmode: "email", autocomplete: "email", maxlength: 100, placeholder: "E-posta (fatura buraya gelir)", "aria-label": "E-posta" });
-    const phone = el("input", { type: "text", inputmode: "tel", autocomplete: "tel", maxlength: 20, placeholder: "Cep telefonu (ödeme kuruluşu ister)", "aria-label": "Cep telefonu" });
+    const phone = el("input", { type: "text", inputmode: "tel", autocomplete: "tel", maxlength: 20, placeholder: "Cep telefonu (ödeme ve fatura kaydı için)", "aria-label": "Cep telefonu" });
     const address = el("input", { type: "text", autocomplete: "street-address", maxlength: 300, placeholder: "Fatura adresi", "aria-label": "Fatura adresi" });
+    const district = el("input", { type: "text", autocomplete: "address-level2", maxlength: 60, placeholder: "İlçe", "aria-label": "İlçe" });
     const city = el("input", { type: "text", autocomplete: "address-level1", maxlength: 60, placeholder: "İl", "aria-label": "İl" });
     const taxId = el("input", { type: "text", inputmode: "numeric", maxlength: 10, placeholder: "Vergi numarası (10 hane)", "aria-label": "Vergi numarası" });
     const taxOffice = el("input", { type: "text", maxlength: 80, placeholder: "Vergi dairesi", "aria-label": "Vergi dairesi" });
     const corp = el("div", {}, [taxId, taxOffice]);
-    for (const [i, k] of [[name, "name"], [email, "email"], [address, "address"], [city, "city"], [taxId, "tax_id"], [taxOffice, "tax_office"]]) if (was[k]) i.value = was[k];
+    for (const [i, k] of [[name, "name"], [email, "email"], [address, "address"], [district, "district"], [city, "city"], [phone, "phone"], [taxId, "tax_id"], [taxOffice, "tax_office"]]) if (was[k]) i.value = was[k];
     const paintKind = () => { const c = kind.get() === "company"; corp.hidden = !c; name.placeholder = c ? "Şirket unvanı" : "Ad soyad"; };
     paintKind();
     const terms = el("input", { type: "checkbox" });
+    // Hediye izni (139) isteğe bağlıdır: kutu boş gelir, işaretlenmezse ödeme aynen yürür
+    const gift = el("input", { type: "checkbox" }), giftRow = el("div");
+    api("GET", "/v1/credit/gift", null, true).then((g) => {
+      if (g.given) giftRow.append(el("p", { class: "muted small", text: "Hediye gönderimi için iznin kayıtlı. Vazgeçmek istersen Kredim'de “İznimi geri al”a dokun." }));
+      else if (g.open) giftRow.append(el("label", { class: "check small" }, [gift, document.createTextNode(" İsteğe bağlı: bana hediye gönderebilirsiniz. Bunun için adım, telefonum ve adresim saklansın ve kargo şirketine verilsin. İstediğim an vazgeçerim.")]));
+    }).catch(() => {});
     const msg = el("div");
     const go = el("button", { type: "button", class: "btn primary", text: "Ödeme adımına geç", onclick: async () => {
       msg.replaceChildren();
@@ -9023,12 +9059,12 @@
       if (company && (!/^\d{10}$/.test(taxId.value.trim()) || taxOffice.value.trim().length < 2)) return msg.append(say("Vergi numarasını (10 hane) ve vergi dairesini yaz.", "err"));
       if (!/^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$/.test(email.value.trim())) return msg.append(say("E-posta adresini yaz; fatura buraya gelir.", "err"));
       if (phone.value.replace(/\D/g, "").length < 10) return msg.append(say("Cep telefonunu yaz.", "err"));
-      if (address.value.trim().length < 5 || city.value.trim().length < 2) return msg.append(say("Fatura adresini ve ili yaz.", "err"));
+      if (address.value.trim().length < 5 || district.value.trim().length < 2 || city.value.trim().length < 2) return msg.append(say("Fatura adresini, ilçeyi ve ili yaz.", "err"));
       if (!terms.checked) return msg.append(say("Koşulları onayla.", "err"));
       const billing = { kind: company ? "company" : "person", name: name.value.trim(), email: email.value.trim(),
-        address: address.value.trim(), city: city.value.trim() };
+        address: address.value.trim(), district: district.value.trim(), city: city.value.trim() };
       if (company) { billing.tax_id = taxId.value.trim(); billing.tax_office = taxOffice.value.trim(); }
-      const ask = { ...o.extra, amount_kurus: o.amount(), billing, phone: phone.value.trim(), accept_terms: true };
+      const ask = { ...o.extra, amount_kurus: o.amount(), billing, phone: phone.value.trim(), accept_terms: true, ...(gift.checked ? { gift_ok: true } : {}) };
       const key = JSON.stringify(ask);
       if (last && last.key === key) return swap(box, last.node);   // bilgi değişmediyse açılmış form yeniden kullanılır
       go.disabled = true;
@@ -9039,8 +9075,8 @@
     let last = null;
     const box = el("div", { class: "card pay-step" }, [sec(o.title, o.lead, [
       ...o.head,
-      el("span", { class: "help", text: "Fatura" }), kind.node, name, email, address, city, corp,
-      el("span", { class: "help", text: "Ödeme için" }), phone,
+      el("span", { class: "help", text: "Fatura" }), kind.node, name, email, address, district, city, corp,
+      el("span", { class: "help", text: "Ödeme ve fatura kaydı için" }), phone, giftRow,
       el("label", { class: "small" }, [terms, " ",
         el("a", { href: "/on-bilgilendirme-formu", target: "_blank", rel: "noopener", text: "Ön bilgilendirme formunu" }), " ve ",
         el("a", { href: "/mesafeli-satis-sozlesmesi", target: "_blank", rel: "noopener", text: "mesafeli satış sözleşmesini" }),

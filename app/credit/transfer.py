@@ -8,7 +8,6 @@ kendi bankasindan gonderir, finans yoneticisi parayi hesapta gorunce onaylar ve 
   icin verdigi karekodun goruntusu durur."""
 from __future__ import annotations
 
-import json
 from typing import Annotated
 from uuid import UUID
 
@@ -27,13 +26,14 @@ def iban_text(iban: str) -> str:
 
 async def start(owner_id: UUID, body, prepare=None) -> dict:
     """Siparisi acar (ayni bilgilerle bekleyen varsa onu dondurur) ve odeme bilgisini verir."""
-    from app.credit import _one, _spend
+    from app.credit import _one, _spend, billing_json, gift_note
     async with owner_tx(owner_id) as conn:
         spend, _ = await _spend(conn, prepare)
         r = await _one(conn, "SELECT core.transfer_start(%s, %s, %s::jsonb, %s, %s::jsonb) AS oid",
                        (payments.new_merchant_oid(), body.amount_kurus,
-                        json.dumps(body.billing.model_dump(exclude_none=True), ensure_ascii=False),
+                        await billing_json(conn, body.billing, body.phone),
                         body.payer or body.billing.name[:140], spend))
+        await gift_note(conn, owner_id, body)
         return {"merchant_oid": r["oid"], "checkout": {"kind": "transfer"}, "transfer": await details(conn, r["oid"])}
 
 
