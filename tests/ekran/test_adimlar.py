@@ -127,3 +127,18 @@ async def test_ana_ekranda_ihtiyac_cumleleri(sayfa):
     await kart.first.click()
     await expect(p.locator("#ask-input")).to_have_value(soz)
     await expect(p.locator("#eq")).to_be_visible()                       # denklem yerinde durur
+
+
+@onayli("iptal-kapatir")
+async def test_sayfa_kurarken_iptal_isi_ve_pencereyi_kapatir(sayfa):
+    await sayfa.guest()
+    iid = (await sayfa.api.post("/v1/chat", json={"message": "Kuaför sayfası açmak istiyorum"})).json()["intent_id"]
+    p = await sayfa.open(f"/?islem={iid}")
+    ic = p.frame_locator(".flow-box iframe")
+    await expect(ic.locator("form.card").first).to_be_visible()
+    await ic.locator("#add-input").fill("İptal")
+    await ic.locator("#add-input").press("Enter")
+    await expect(p.locator(".flow-box")).to_have_count(0)
+    await expect(p.locator("#home")).to_contain_text("kapattım")
+    assert (await sayfa.api.get(f"/v1/jobs/{iid}")).json()["closed"]
+    await sayfa.shot("kapandi")

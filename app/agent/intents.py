@@ -1238,6 +1238,21 @@ async def _catalog_says(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, 
     return await talk.hear(conn, owner_id, intent_id, text)
 
 
+async def _dropped(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, text: str, *, sure: bool = False, doubt: bool = False, logged: bool = False,
+                   ask: bool = True) -> ChatResult | None:
+    """Kisi icinde oldugu isi birakti: kapatmak da, ne oldugunu soylemek de cekirdegindir (jobs.give_up). None: is yok, katalog
+    ya da (ask kapaliyken) once sorulmasi gereken bir is."""
+    from app.agent.jobs import give_up
+
+    if (r := await give_up(conn, owner_id, intent_id, sure=sure, doubt=doubt)) is None or r.get("ask_close") and not ask:
+        return None
+    shut = bool(r.get("closed"))
+    if not logged:
+        await _log_message(conn, owner_id, intent_id, text)
+    await _log_reply(conn, owner_id, intent_id, r["reply"], None if shut else {"ask_close": True})
+    return ChatResult(intent_id=None if shut else intent_id, card=None, reply=r["reply"], closed=shut, ask_close=not shut)
+
+
 async def _manage_job(conn: AsyncConnection, owner_id: UUID, turn: Turn | None, jobs: list[dict], text: str, at: UUID | None, here: str | None = None) -> ChatResult | None:
     """Kisi kendi isini sordu ya da yonetiyor (control.py): isin karti ve yapilabilecekler sohbete gelir. Yanit cekirdegindir;
     model yalniz isi ve islemi secer. Baska bir is istendiyse None."""
@@ -1344,6 +1359,18 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
 
     from app.agent import navigate
 
+    if intent_id and not (force_new or start or chosen):
+        from app.agent.jobs import asked_close
+
+        # "İptal", "bu işi kapat" ya da sorulan "kapatayım mı?"ya evet: hangi is olursa olsun ayni yol, model beklenmez
+        if (navigate.quits(text) or navigate.agrees(text) and await asked_close(conn, owner_id, intent_id)) \
+                and (r := await _dropped(conn, owner_id, intent_id, text, sure=True)) is not None:
+            return r
+        if (rest := navigate.instead(text)) and await _open_intent(conn, intent_id) is None and (r := await _dropped(conn, owner_id, intent_id, text, sure=True, ask=False)) is not None:
+            # "iptal, tıraş olmak istiyorum": bu is kapanir, yeni istek kendi basina ele alinir (bilgi toplayan iste asagida)
+            new = await chat_turn(conn, owner_id, role_edge_id, rest, role_fixed=role_fixed, verified=verified, at_page=at_page)
+            new.reply = " ".join(x for x in (r.reply, new.reply) if x)
+            return new
     # Suren bir talebe ek bilgi mi? (kullanici kart yerine yazmayi secti)
     intent = await _open_intent(conn, intent_id) if intent_id else None
     if intent is not None:
@@ -1421,23 +1448,22 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
         kids = await _spawn(conn, owner_id, intent, turn, text) \
             if turn is not None and turn.out.also and not sensitive and not _undecided(intent["kind"]) else []
         if turn is not None and turn.out.vazgec and not kids:
-            # Kullanici bu isi istemiyor: akis birakilir. Bos (cevapsiz) is kapatilir; ilerlemesi olan isi
-            # kapatmak geri alinamaz, kullanici onaylar.
-            if intent["phase"] == "collect" and not c.get("answers"):
-                from app.agent.jobs import close_job
-
-                await close_job(conn, owner_id, intent["id"])
-                return ChatResult(intent_id=None, card=None, reply=turn.out.reply,
-                                  suggestions=turn.out.suggestions, closed=True)
-            return ChatResult(intent_id=intent["id"], card=None, reply=turn.out.reply, ask_close=True)
+            # Kullanici bu isi istemiyor: akis birakilir. Bos (cevapsiz) is kapatilir; ilerlemesi olani kapatmak
+            # geri alinamaz, kullanici onaylar.
+            if (r := await _dropped(conn, owner_id, intent["id"], text, logged=True)) is not None:
+                return r
         if kids:
-            said = (turn.out.reply or "").strip() + (CLOSE_HINT if turn.out.vazgec else "")
+            from app.agent.jobs import give_up
+
+            # "iptal, tıraş olmak istiyorum": birakma sozu acik, kaybedecegi bir sey yoksa eski is de kapanir; yoksa kapatmak sorulur
+            shut = bool(turn.out.vazgec and navigate.instead(text) and ((await give_up(conn, owner_id, intent["id"], sure=True)) or {}).get("closed"))
+            said = (turn.out.reply or "").strip() + (CLOSE_HINT if turn.out.vazgec and not shut else "")
             # Baska bir islem istendi: o ayri is olarak basladi; bu isin yolu, cevaplari ve bekleyen karti degismez
             await conn.execute(
                 """INSERT INTO core.events (owner_id, intent_id, actor_kind, channel, direction, kind, payload)
                    VALUES (%s,%s,'agent','chat','outbound','chat_reply',%s)""",
                 (owner_id, intent["id"], Jsonb({"text": said})))
-            return ChatResult(intent_id=intent["id"], card=None, reply=said, spawned=kids, ask_close=turn.out.vazgec)
+            return ChatResult(intent_id=intent["id"], card=None, reply=said, spawned=kids, ask_close=turn.out.vazgec and not shut)
         return await advance(conn, owner_id, role_edge_id, intent, turn, said=text)
 
     # Cumleyle arama ("sadece mavi renkli bmw 500000 e kadar"): uyan yayindaki kayitlar sohbette siralanir, is acilmaz.
@@ -1574,6 +1600,10 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
         await replylearn.worked(conn, owner_id, text)      # kisi surdurdu: onceki yanit ise yaramis
     if replylearn.objects(text) and (before := [m["metin"] for m in prior if m["kim"] == "kullanici"]):
         await gaps.note(conn, owner_id, at, "wrong", before[-1])      # "yanlış anladın": yanlis giden, bir onceki istektir
+    if at is not None and turn is not None and turn.out.vazgec and not turn.out.also and not turn.out.raflar:
+        # Sayfa kurma, ilan, belge, plan ...: "caydım" kapatmadir, "şimdilik kalsın" degildir; hangisi oldugunu kisi soyler
+        if (r := await _dropped(conn, owner_id, at, text, doubt=True)) is not None:
+            return r
     if not (force_new or start or sensitive) and (r := await _manage_job(conn, owner_id, turn, open_jobs, text, at, here)) is not None:
         return r
     asked = [text] if general else [m["metin"] for m in prior if m["kim"] == "kullanici" and sensitive_category(m["metin"])]

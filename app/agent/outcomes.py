@@ -86,6 +86,8 @@ _MESSAGES = {
 async def close_intent(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, outcome: str, *,
                        quote_event_id: str | None = None, ack_unverified: bool = False) -> dict:
     """Isi sonucla kapatir (geri alinamaz; veri silinmez). Donus: yazilan sonuc."""
+    from app import supply  # dongusel ice aktarmayi onler
+
     detail: dict[str, Any] = {}
     if quote_event_id:
         detail["quote_event_id"] = str(quote_event_id)
@@ -93,6 +95,8 @@ async def close_intent(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, o
         detail["ack_unverified"] = True
     try:
         async with conn.transaction():  # hata olursa yalniz bu adim geri alinir (savepoint)
+            if await supply.installed(conn):      # dosyayi okuyan isci once katalogu, sonra isi kilitler: ayni sira, yoksa ikisi birbirini bekler
+                await conn.execute("SELECT 1 FROM core.supply_feeds WHERE intent_id = %s AND owner_id = %s FOR UPDATE", (intent_id, owner_id))
             cur = await conn.execute("SELECT core.close_intent(%s, %s, %s) AS r",
                                      (intent_id, outcome, Jsonb(detail)))
             row = await cur.fetchone()
