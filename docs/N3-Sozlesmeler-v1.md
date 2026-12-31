@@ -275,7 +275,7 @@ Sipariş ve randevu satırlarındaki `unread` konuşması olan kayıtta sayıdı
 | `POST .../supply/same` | `yes`, `no` (stok kodları): önerilen ürün başka tedarikçidekiyle aynı mı; `no` birleşmiş ürünü ayırır |
 | `POST .../supply/check` | Aynı gövde, kaydetmez: `thin` (zarar eden ürün sayısı), `worst` (en çok zarar eden üç ürün) |
 | `POST .../supply/{prices, drop, loss, pause, resume, read}` | Bekleyen fiyatları, azalan dosyayı ya da zararına satışı onayla, durdur, sürdür, şimdi oku |
-| `GET .../supply/texts?seed=` | Onay bekleyen özgün metinlerden türlere yayılmış 8 örnek: `name`, `type`, `text`, `open` (Google'a açılır mı) |
+| `GET .../supply/texts?seed=` | Onay bekleyen özgün metinlerden türlere yayılmış 8 örnek: `name`, `type`, `text`, `open` (Google'a açılır mı). Bilgisi az ürününki fotoğrafında görünenden yazılmış olabilir |
 | `POST .../supply/texts` | `ok: true` hazır metinlerin hepsini onaylar (`off`: kullanılmayacaklar, `later`: sonradan gelenler de); `ok: false` onayı geri alır |
 | `GET, POST /v1/orders/{sipariş}/supplier` | Satıcı: tedarikçiye girilecek hazır bilgi (adresin açılışı kayda geçer) · "ilettim" |
 | `POST .../supply/send` | Tedarikçi ve kargo hesabını bağlar (121): `service`, `key`, `cargo`, `cargo_key`, `desi`, `sender`. Anahtarlar karşı tarafta denenir, şifrelenir, hiçbir cevapta dönmez; boş gönderilen anahtarın kayıtlısı durur. Hizmetler veridir (`db/seed/supply_services.json`) |

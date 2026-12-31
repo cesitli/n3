@@ -12162,7 +12162,7 @@
       out.push(el("div", { class: "sugg" }, [el("b", { class: "small", text: `${N(ready)} ürünün özgün metni hazır, onayını bekliyor` }),
         fieldList([{ label: "Metni yayınlanır, Google'a açılır", value: N(t.open) }, t.alike ? { label: "Metni yayınlanır, çok benzeri olduğu için Google'a açılmaz", value: N(t.alike) } : null,
           t.none ? { label: "Bilgisi az ya da denetimi geçmedi, tedarikçinin metniyle kalır", value: N(t.none) } : null].filter(Boolean)),
-        el("p", { class: "small", text: "Metinler yalnız tedarikçinin dosyasındaki bilgiden yazıldı ve bir kez daha denetlendi. Farklı türlerden örnekler:" }), list,
+        el("p", { class: "small", text: "Metinler yalnız tedarikçinin dosyasındaki bilgiden, bilgisi az olanlarda ürünün fotoğrafında görünenden yazıldı ve bir kez daha denetlendi. Farklı türlerden örnekler:" }), list,
         el("button", { type: "button", class: "link-btn small", text: "Başka örnekler göster", onclick: () => load(s.seed + 1) }),
         el("label", { class: "check small" }, [later, el("span", { text: "Sonradan gelen ürünlerin metinleri de aynı denetimi geçince bana sormadan yayınlansın." })]),
         el("div", { class: "actions" }, [go])]));

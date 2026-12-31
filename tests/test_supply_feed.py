@@ -232,6 +232,19 @@ def test_text_checks():
     assert raf.near(uzun.replace("500 ml", "750 ml")) and not raf.near(ayni)
 
 
+def test_what_the_photo_shows():
+    """Fotografta gorunen: adla uyusmazsa hic alinmaz, iddia ve iletisim atilir; parcanin urunle geldigi soylenemez."""
+    ok = {"uyuyor": True, "gorunen": ["mavi gövde", "iki düğme", "Antibakteriyel", "www.ornek.com", "0532 111 22 33", 5]}
+    assert texts.seen(ok) == ["mavi gövde", "iki düğme"]
+    for bos in (None, {}, {**ok, "uyuyor": False}, {**ok, "gorunen": ["mavi gövde"]}, {**ok, "gorunen": "mavi"}):
+        assert texts.seen(bos) == [], bos
+    src = {"ad": "Tıraş makinesi", "kategori": "Bakım", "bilgi": "", "gorunen": ["siyah gövde", "4 tarak"]}
+    assert texts.shown("Gövdesi siyahtır, yanında 4 tarak görülür.", src) and not texts.shown("4 tarak ürüne dahildir.", src)
+    assert not texts.shown("Sette 4 tarak vardır.", src) and texts.shown("Sette 4 tarak vardır.", {**src, "bilgi": "Sette 4 tarak"})
+    assert texts.shown("4 tarak ürüne dahildir.", {**src, "gorunen": []})                               # yalniz fotograftan yazilanda
+    assert texts.fair("Üzerinde 22 W yazar.", texts._flat({**src, "gorunen": ["22 W yazısı"]}))
+
+
 def test_other_talk_is_left_alone():
     for x in ("merhaba", "evimi boyatmak istiyorum", "bu nasıl çalışıyor?", "kargo ne zaman gelir"):
         assert talk.local(x, AD) is None, x

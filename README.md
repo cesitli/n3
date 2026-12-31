@@ -483,6 +483,10 @@ sudo -u postgres psql -p 5436 -d n3_dev -f db/migrations/123_listing_speed.sql  
 - Özgün metin: aynı görev yayındaki her ürüne bir kez metin yazdırır (10 ürün iki çağrı, aynı anda dört parti), satıcı kartta
   örnekleri görüp hepsini bir kez onaylar. Satıcı başına günlük sınır `N3_SUPPLY_TEXT_DAILY_LLM_CALLS` (5000; 0 kapatır).
   15 bin ürün yaklaşık 3.000 çağrı ve 2,5-5 dolardır. Yasak sözcükler `db/seed/feed_fields.json` `text_never` içindedir.
+- Bilgisi az ürün: tedarikçi ad dışında bir şey yazmadıysa ya da metin kısa kaldıysa aynı görev ürünün ilk 3 fotoğrafına bakar
+  (ürün başına bir çağrı; fotoğraf, ad ve kategori modele gider). Açıkça görünen renk, parça ve üzerinde okunan ölçü kaynağa eklenir,
+  metin aynı denetimden geçer ve satıcı onaylar. Fotoğraf adla uyuşmuyorsa ürün kapalı kalır. Sınır `N3_SUPPLY_LOOK_DAILY_LLM_CALLS`
+  (8000; 0 kapatır); 5.500 ürün 3-6 dolardır. Fotoğraftan yazılan metin, ancak satıcı onları bir kez onayladıktan sonra kendiliğinden yayına girer.
 - Eksik: siparişin tedarikçiye kendiliğinden iletilmesi, seçenek başına ayrı stok, aynı ürünün satıcılarıyla tek satırda
   görünmesi (13.19 j) ve ürünün ikinci satıcısı ya da yorumuyla Google'a açılması (13.19 f; kendi metniyle açılır). Katalog yayın ücreti (7.20) için fiyat açılmadı, ücretsizdir.
 
