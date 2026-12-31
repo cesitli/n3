@@ -21,8 +21,8 @@ pytestmark = pytest.mark.skipif(not ADMIN, reason="N3_TEST_ADMIN_URL tanimli deg
 NO = {"ayse": "+905320000011", "mehmet": "+905320000012"}
 
 
-def _islem() -> str:
-    return next(x.key for x in actions.current().ordered() if actions.bid_spec(x.key))
+def _islem(best: str = "high") -> str:
+    return next(x.key for x in actions.current().ordered() if (actions.bid_spec(x.key) or {}).get("best") == best)
 
 
 @pytest.fixture
@@ -52,7 +52,7 @@ async def _ol(c, o: UUID | None) -> None:
 
 async def _is(c, o: UUID, kind: str, answers: list[dict], first: str = "Açık artırma yapmak istiyorum", **more) -> UUID:
     await c.execute("RESET ROLE")
-    cons = {"first_message": first, "matrix": {}, "answers": answers, **more}
+    cons = {"first_message": first, "matrix": {}, "answers": answers, "place": {"city": "Samsun", "district": "Atakum"}, **more}
     cur = await c.execute("""INSERT INTO core.intents (owner_id, kind, state, phase, goal_summary, constraints, ttl_expires_at)
                              VALUES (%s, %s, 'awaiting_external', 'pick_providers', 'Açık artırma', %s, now() + interval '30 days') RETURNING id""",
                           (o, kind, json.dumps(cons)))
@@ -63,9 +63,10 @@ def _cevap(i, label, value, raw=None) -> dict:
     return {"id": i, "label": label, "value": value, "raw": raw, "shared": True, "type": "text"}
 
 
-async def _yayinda(c, start=10_000, step=100, days=7):
+async def _yayinda(c, start=10_000, step=100, days=7, best="high"):
     o = await _kisi(c)
-    iid = await _is(c, o, _islem(), [_cevap("esya", "Satışa çıkaracağın şey", "Mobilya")])
+    iid = await _is(c, o, _islem(best), [_cevap("esya", "Satışa çıkaracağın şey", "Mobilya")] if best == "high" else [],
+                    **({"matrix": {"object": "ofis boyası", "action": "yaptırmak"}} if best == "low" else {}))
     await _ol(c, o)
     await bidding.save(c, o, iid, SetupIn(start=start, step=step, days=days))
     r = await match.set_visibility(c, o, iid, on=True, accept_terms=True)
@@ -221,6 +222,7 @@ async def test_eski_ilan_teklif_almaya_baslar_ve_tekrar_yazmaz(c):
 
 async def test_modelin_istemine_ve_ture_girer():
     kind = _islem()
+    assert f"- {kind}:" in actions.prompt_lines() and actions.guess("Ofisimi boyatmak için ters ihale açacağım") == (_islem("low"), True)
     assert f"- {kind}:" in actions.prompt_lines() and actions.guess("Antika saatimi açık artırmayla satmak istiyorum") == (kind, True)
     like = actions.get(kind).like
     assert like and all(t.allows(kind) == (like in t.routes) for t in catalog.current().types.values())
@@ -248,4 +250,55 @@ async def test_teklif_adimi_yalniz_dogru_kurulursa_sozluge_girer(c):
     assert not await olur(steps=[*diger, bid, {**bid, "id": "ikinci"}])
     assert not await olur(steps=[*diger, {**bid, "bid": {**bid["bid"], "days": [90]}}])
     assert not await olur(steps=[*diger, {**bid, "bid": {**bid["bid"], "start": "yok"}}])
-    assert not await olur(flow="quote")
+    assert not await olur(flow="plan")
+    assert await olur(steps=[*diger, {**bid, "bid": {**bid["bid"], "best": "low"}}])
+    assert not await olur(steps=[*diger, {**bid, "bid": {**bid["bid"], "best": "orta"}}])
+
+
+async def test_ters_ihalede_en_dusuk_teklif_kazanir(c):
+    sahip, iid, lid, _ = await _yayinda(c, start=20_000, step=500, best="low")
+    v = await bidding.view(c, lid)
+    assert (v["best"], v["next"], v["bids"]) == ("low", 20_000, 0)
+    x = await match.public_listing(c, lid, None, ended=False)
+    assert x["side"] == "demand" and "ofis boyası" in x["title"].lower() and "Satılık" not in x["title"]
+    ayse, mehmet = await _kisi(c, NO["ayse"]), await _kisi(c, NO["mehmet"])
+    with pytest.raises(FlowError, match="en çok 20.000"):
+        await _ver(c, ayse, lid, 20_001)
+    await _ver(c, ayse, lid, 18_000)
+    with pytest.raises(FlowError, match="en çok 17.500"):
+        await _ver(c, mehmet, lid, 17_600, "mehmet")
+    x = await _ver(c, mehmet, lid, 15_000, "mehmet")
+    assert x["top"] == 15_000 and x["leading"] and "En düşük" in x["line"]
+    await _ol(c, ayse)
+    assert "geçildi" in (await bidding.mine(c))[0]["state"] and (await bidding.view(c, lid))["mine"] == 18_000
+    await _ver(c, ayse, lid, 14_000)
+    await _bitir(c, lid)
+    await _ol(c, sahip)
+    v = await bidding.view(c, lid)
+    assert v["status"] == "won" and v["top"] == 14_000 and v["winner"] == {"name": "Ayse", "phone": NO["ayse"]}
+    step = v["steps"]["current"]
+    await _ol(c, ayse)
+    await bidding.confirm(c, ayse, verified=True, listing_id=lid, step=step, decision="confirm")
+    await _ol(c, sahip)
+    son = await outcomes.step_confirm(c, sahip, iid, step)
+    assert son["closed"] and "Ayse" in outcomes.done_text(son["result"])
+    r = await (await c.execute("SELECT state, result FROM core.intents WHERE id = %s", (iid,))).fetchone()
+    assert r["state"] == "closed" and r["result"]["label"] == actions.get(_islem("low")).result
+
+
+async def test_ters_ihalede_teklif_gelmezse_ve_tavan_bitince(c):
+    sahip, iid, lid, _ = await _yayinda(c, start=1000, step=900, best="low")
+    ayse, mehmet = await _kisi(c, NO["ayse"]), await _kisi(c, NO["mehmet"])
+    await _ver(c, ayse, lid, 900)                                                 # altinda gecerli tutar kalmadi
+    assert "next" not in await bidding.view(c, lid)
+    with pytest.raises(FlowError, match="Daha düşük"):
+        await _ver(c, mehmet, lid, 1, "mehmet")
+    await _ol(c, sahip)
+    with pytest.raises(FlowError, match="küçük"):
+        await bidding.save(c, sahip, iid, SetupIn(start=100, step=100, days=7))
+    sahip, iid, lid, _ = await _yayinda(c, best="low")
+    await _bitir(c, lid)
+    await _ol(c, sahip)
+    await bidding.view(c, lid)
+    r = await (await c.execute("SELECT state, result FROM core.intents WHERE id = %s", (iid,))).fetchone()
+    assert r["state"] == "closed" and r["result"]["label"] == "Teklif gelmedi"

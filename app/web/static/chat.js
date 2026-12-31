@@ -5570,11 +5570,13 @@
     let v = null, skew = 0, timer = 0, tick = 0, form = null;
     const now = () => Date.now() + skew;
     const over = () => !v || v.status !== "open";
+    const low = () => !!v && v.best === "low";      // ters ihale: tavandan aşağı, en düşük kazanır
+    const who = () => (low() ? "Alıcı" : "Satıcı");
     function take(x) {
       const was = v;
       v = x; skew = Date.parse(x.now) - Date.now();
       const open = x.status === "open";
-      label.textContent = open ? (x.bids ? "En yüksek teklif" : "Başlangıç fiyatı") : { sold: "Satıldı", won: "Kazanan teklif", unsold: "Satılmadı", cancelled: "İlan kaldırıldı", dropped: "Satış tamamlanmadı" }[x.status];
+      label.textContent = open ? (x.bids ? (low() ? "En düşük teklif" : "En yüksek teklif") : low() ? "Tavan fiyat" : "Başlangıç fiyatı") : { sold: low() ? "Tamamlandı" : "Satıldı", won: "Kazanan teklif", unsold: low() ? "Teklif gelmedi" : "Satılmadı", cancelled: "İlan kaldırıldı", dropped: low() ? "Tamamlanmadı" : "Satış tamamlanmadı" }[x.status];
       amount.textContent = x.bids || open ? bidTl(x.top || x.start) : "";
       amount.hidden = !amount.textContent;
       count.textContent = x.bids ? `${x.bids} teklif · ${x.bidders} kişi` : open ? "Henüz teklif yok" : "Teklif gelmedi";
@@ -5605,8 +5607,9 @@
       form = null;
       msg.replaceChildren();
       if (v.status === "open") {
-        if (v.own) return act.replaceChildren(el("p", { class: "muted small", text: "Kendi ilanına teklif veremezsin. Süre bitince en yüksek teklifi verenin adı ve numarası sana görünür." }));
+        if (v.own) return act.replaceChildren(el("p", { class: "muted small", text: `Kendi ilanına teklif veremezsin. Süre bitince en ${low() ? "düşük" : "yüksek"} teklifi verenin adı ve numarası sana görünür.` }));
         if (v.leading) return act.replaceChildren(el("p", { class: "muted small", text: "Biri seni geçerse buradan yeniden teklif verebilirsin." }));
+        if (!v.next) return act.replaceChildren(el("p", { class: "muted small", text: "Daha düşük teklif verilemez. Süre bitince en düşük teklif kazanır." }));
         form = bidForm(); return act.replaceChildren(form.node);
       }
       act.replaceChildren(...(v.won && v.steps && v.status === "won" ? [winner()] : []));
@@ -5616,14 +5619,16 @@
       const open = el("button", { type: "button", class: "btn primary" });
       const label2 = () => { open.textContent = inp.num() ? `${bidTl(inp.num())} teklif ver` : "Teklif ver"; };
       inp.addEventListener("input", label2); inp.addEventListener("change", label2);
+      const edge = low() ? "En çok" : "En az", bad = () => !inp.num() || (low() ? inp.num() > v.next : inp.num() < v.next);
       const raise = () => {
-        hint.textContent = `En az ${bidTl(v.next)}`;
-        chips.replaceChildren(...[0, 1, 4].map((n) => el("button", { type: "button", class: "chip", text: bidTl(v.next + n * v.step), onclick: () => inp.put(v.next + n * v.step) })));
-        if (inp.num() < v.next && document.activeElement !== inp) inp.put(v.next);
+        hint.textContent = `${edge} ${bidTl(v.next)}` + (low() ? ". En düşük teklif kazanır." : "");
+        chips.replaceChildren(...[0, 1, 4].map((n) => v.next + (low() ? -n : n) * v.step).filter((n) => n > 0)
+          .map((n) => el("button", { type: "button", class: "chip", text: bidTl(n), onclick: () => inp.put(n) })));
+        if (bad() && document.activeElement !== inp) inp.put(v.next);
         label2();
       };
       open.addEventListener("click", () => {
-        if (inp.num() < v.next) return msg.replaceChildren(say(`En az ${bidTl(v.next)} yazmalısın.`, "err"));
+        if (bad()) return msg.replaceChildren(say(`${edge} ${bidTl(v.next)} yazmalısın.`, "err"));
         msg.replaceChildren();
         send(inp.num());
       });
@@ -5644,13 +5649,13 @@
         catch (e) { go.disabled = false; d.err(e.message); load(); }
       } });
       d.body.append(el("ul", { class: "terms small" }, v.terms.map((t) => el("li", { text: t }))), name, phone,
-        el("label", { class: "check small" }, [ok, document.createTextNode(" Koşulları okudum. Kazanırsam adım ve numaram yalnız satıcıya gösterilsin.")]), go);
+        el("label", { class: "check small" }, [ok, document.createTextNode(" Koşulları okudum. Kazanırsam adım ve numaram yalnız " + (low() ? "alıcıya" : "satıcıya") + " gösterilsin.")]), go);
       name.focus();
     }
     function winner() {
       const cur = v.steps.steps.find((s) => s.id === v.steps.current);
       if (!cur) return el("span");
-      if (cur.provider) return el("p", { class: "small", text: `“${cur.label}” onayını verdin. Satıcı da onaylayınca iş kapanır.` });
+      if (cur.provider) return el("p", { class: "small", text: `“${cur.label}” onayını verdin. ${who()} da onaylayınca iş kapanır.` });
       const answer = (decision) => async (ev) => {
         ev.target.disabled = true;
         try { take(await api("POST", url + "/step", { step: cur.id, decision })); }
@@ -5658,9 +5663,9 @@
       };
       const no = el("button", { type: "button", class: "btn", text: "Vazgeçiyorum", onclick: () => {
         no.replaceWith(el("button", { type: "button", class: "btn", text: "Evet, vazgeç", onclick: answer("decline") }));
-        msg.replaceChildren(say("Satıcı yeniden satışa çıkarmak zorunda kalır. Yine de vazgeçiyor musun?"));
+        msg.replaceChildren(say(`${who()} yeniden ilan vermek zorunda kalır. Yine de vazgeçiyor musun?`));
       } });
-      return el("div", {}, [el("p", { class: "small", text: "Satıcı seni arayacak. Ürünü alıp ödemeyi yapınca buradan onayla." }),
+      return el("div", {}, [el("p", { class: "small", text: low() ? "Alıcı seni arayacak. İşi ya da ürünü teslim edip ödemeni alınca buradan onayla." : "Satıcı seni arayacak. Ürünü alıp ödemeyi yapınca buradan onayla." }),
         el("div", { class: "actions" }, [el("button", { type: "button", class: "btn primary", text: "Onayla: " + cur.label, onclick: answer("confirm") }), no])]);
     }
     box.append(el("div", { class: "bid-top" }, [el("div", {}, [label, amount, count]), el("div", { class: "bid-time" }, [el("span", { class: "bid-k", text: "Kalan süre" }), left, ends])]), mine, act, msg);
@@ -5677,7 +5682,8 @@
   }
   /* Satıcının koşulları: başlangıç, en az artış, süre. Yayınla düğmesi bunları da gönderir. */
   function bidTerms(s) {
-    const start = bidMoney("Başlangıç fiyatı (TL)", s.start), step = bidMoney("En az artış (TL)", s.step);
+    const low = s.best === "low", tStart = low ? "Tavan fiyat (TL)" : "Başlangıç fiyatı (TL)";
+    const start = bidMoney(tStart, s.start), step = bidMoney(low ? "En az düşüş (TL)" : "En az artış (TL)", s.step);
     const days = el("select", { "aria-label": "Süre" }, s.days_options.map((d) => el("option", { value: d, text: `${d} gün`, selected: d === s.days })));
     let own = !!s.saved;      // artışı kendisi yazdıysa başlangıç değişince ezilmez
     step.addEventListener("input", () => { own = true; });
@@ -5685,11 +5691,11 @@
     const live = !!(s.live && s.live.status === "open");
     days.disabled = live;
     const row = (t, x) => el("label", { class: "bid-in" }, [el("span", { class: "small", text: t }), x]);
-    const node = el("div", { class: "bid-terms" }, [row("Başlangıç fiyatı (TL)", start), row("Her teklif en az ne kadar artsın? (TL)", step), row("Kaç gün sürsün?", days),
-      el("p", { class: "muted small", text: "Süre bitince en yüksek teklifi veren alır ve numarası sana gelir. Teklif gelmezse “Satılmadı” diye kapanır." + (s.extend ? ` Son ${s.extend} dakikada teklif gelirse süre ${s.extend} dakikaya uzar.` : "") })]);
+    const node = el("div", { class: "bid-terms" }, [row(low ? "En çok ne kadar ödersin? (TL)" : tStart, start), row(`Her teklif en az ne kadar ${low ? "düşsün" : "artsın"}? (TL)`, step), row("Kaç gün sürsün?", days),
+      el("p", { class: "muted small", text: (low ? "Süre bitince en düşük teklif kazanır ve verenin numarası sana gelir. Teklif gelmezse “Teklif gelmedi” diye kapanır." : "Süre bitince en yüksek teklifi veren alır ve numarası sana gelir. Teklif gelmezse “Satılmadı” diye kapanır.") + (s.extend ? ` Son ${s.extend} dakikada teklif gelirse süre ${s.extend} dakikaya uzar.` : "") })]);
     return { node, get: () => {
-      if (!start.num()) throw new Error("Başlangıç fiyatını yaz.");
-      if (!step.num()) throw new Error("En az artışı yaz.");
+      if (!start.num()) throw new Error(low ? "Tavan fiyatı yaz." : "Başlangıç fiyatını yaz.");
+      if (!step.num()) throw new Error(low ? "En az düşüşü yaz." : "En az artışı yaz.");
       return { start: start.num(), step: step.num(), days: Number(days.value) };
     } };
   }
@@ -6691,7 +6697,7 @@
     ].filter(Boolean));
     // Ücretli adım (işlem sözlüğü): tutar çekirdekten gelir, onayda yalnız "hâlâ aynı mı" denetimi için geri gider
     const fee = v.fee || null, due = !!fee && fee.state === "due";
-    const bid = v.bidding || null, bidForm = bid && !(bid.live && bid.live.bids) ? bidTerms(bid) : null;
+    const bid = v.bidding || null, tender = !!bid && bid.best === "low", bidForm = bid && !(bid.live && bid.live.bids) ? bidTerms(bid) : null;
     const saveBid = () => api("POST", `/v1/jobs/${encodeURIComponent(d.intent_id)}/bidding`, bidForm.get());
     const post = async (body, btn) => {
       btn.disabled = true;
@@ -6710,15 +6716,15 @@
     if (v.on) {
       if (bid && bid.live) {
         box.append(bidBox(v.listing_id, bid.live));
-        if (bidForm) box.append(el("details", { class: "bid-more" }, [el("summary", { text: "Başlangıç fiyatını ya da artışı değiştir" }), bidCard("Koşullar", "İlk teklif gelene kadar değiştirebilirsin.", "Kaydet")]));
-      } else if (bidForm) box.append(bidCard("İlanın şu an teklif almıyor", "Açık artırma için üç bilgiyi onayla; süre hemen başlar.", "Teklif almaya başla"));
+        if (bidForm) box.append(el("details", { class: "bid-more" }, [el("summary", { text: tender ? "Tavan fiyatı ya da düşüşü değiştir" : "Başlangıç fiyatını ya da artışı değiştir" }), bidCard("Koşullar", "İlk teklif gelene kadar değiştirebilirsin.", "Kaydet")]));
+      } else if (bidForm) box.append(bidCard("İlanın şu an teklif almıyor", (tender ? "Ters ihale" : "Açık artırma") + " için üç bilgiyi onayla; süre hemen başlar.", "Teklif almaya başla"));
       const until = v.until ? new Date(v.until).toLocaleDateString("tr-TR", { day: "numeric", month: "long" }) : "";
       box.append(el("p", { class: "small", text: `${until ? until + " tarihine kadar yayında" : "Yayında"}. ` +
         (bid && bid.live ? "Teklifler ve sorular buraya düşer." : supply ? "İlgilenenler buraya düşer." : "İlgilenen ya da teklif veren olunca burada ve İşler listesinde görünür; başka bir şey yapman gerekmiyor.") }), shown);
       const off = el("button", { type: "button", class: "btn", text: "Yayından kaldır", onclick: () => {
         if (bid && bid.live && bid.live.bids && !off.dataset.sure) {
           off.dataset.sure = "1"; off.textContent = "Evet, kaldır";
-          return box.append(say(`${bid.live.bids} teklif geldi. Kaldırırsan hepsi düşer ve satış iptal olur.`));
+          return box.append(say(`${bid.live.bids} teklif geldi. Kaldırırsan hepsi düşer ve ${tender ? "ters ihale" : "satış"} iptal olur.`));
         }
         post({ on: false }, off);
       } });
@@ -6740,9 +6746,9 @@
     }
     box.append(el("p", { class: "small", text: "Aynı konuyla ilgilenen kullanıcılar şunu görür:" }), shown);
     if (d.editable) box.append(el("div", { class: "actions" }, [editButton(d.intent_id)]));
-    if (bidForm && !bid.needed) box.append(bidCard("Açık artırmayla sat", null, "Açık artırma yap"));
-    else if (bidForm && due && !fee.enough) box.append(bidCard("Açık artırma koşulları", bid.saved ? null : "Ödemeden önce kaydet.", "Kaydet"));
-    else if (bidForm) box.append(el("div", { class: "bid-set" }, [el("b", { text: "Açık artırma koşulları" }), bidForm.node]));
+    if (bidForm && !bid.needed) box.append(bidCard(tender ? "Ters ihaleyle al" : "Açık artırmayla sat", null, tender ? "Ters ihale yap" : "Açık artırma yap"));
+    else if (bidForm && due && !fee.enough) box.append(bidCard(tender ? "Ters ihale koşulları" : "Açık artırma koşulları", bid.saved ? null : "Ödemeden önce kaydet.", "Kaydet"));
+    else if (bidForm) box.append(el("div", { class: "bid-set" }, [el("b", { text: tender ? "Ters ihale koşulları" : "Açık artırma koşulları" }), bidForm.node]));
     if (fee) box.append(feeStep(fee, d.intent_id));
     if (due && !fee.enough) return box;                       // kredi yetmiyor: ücret ödeme ekranında, şartlar da orada
     const goText = due ? `${fee.amount} öde ve yayınla` : "Yayınla";
@@ -7180,6 +7186,7 @@
     const id = d.intent_id;
     const cur = (m.steps || []).find((s) => s.id === m.current);
     const mine = cur && (cur.confirm === "self" || cur.confirm === "both") && !cur.requester;
+    const tender = !!m.quote && m.quote.best === "low";
     const bid = !!(m.quote && m.quote.listing_id);      // açık artırmanın kazananı: kendi ekranından onaylar, bağlantı gönderilmez
     const theirs = cur && (cur.confirm === "counterpart" || cur.confirm === "both") && !cur.provider;
     const price = m.quote && m.quote.price != null ? " · " + Number(m.quote.price).toLocaleString("tr-TR") + " TL" : "";
@@ -7209,7 +7216,7 @@
       const w = v.winner;
       if (w && w.phone) who2.replaceChildren(el("span", { class: "small", text: `${w.name} · ${w.phone}` }), el("div", { class: "actions" }, [
         el("a", { class: "btn primary", href: "tel:" + w.phone, text: "Ara" }),
-        el("a", { class: "btn wa", target: "_blank", rel: "noopener noreferrer", href: `https://wa.me/${w.phone.replace(/\D/g, "")}?text=` + encodeURIComponent(`Merhaba ${w.name}, “${v.title}” açık artırmasını ${bidTl(v.top)} ile kazandın. Teslim için yazıyorum.`), text: "WhatsApp'tan yaz" })]));
+        el("a", { class: "btn wa", target: "_blank", rel: "noopener noreferrer", href: `https://wa.me/${w.phone.replace(/\D/g, "")}?text=` + encodeURIComponent(`Merhaba ${w.name}, “${v.title}” ${tender ? "ters ihalesini" : "açık artırmasını"} ${bidTl(v.top)} ile kazandın. ${tender ? "Ne zaman verebilirsin?" : "Teslim için yazıyorum."}`), text: "WhatsApp'tan yaz" })]));
     }).catch(() => {});
     if (bid) { /* bağlantı yok */ }
     else if (fresh && fresh.wa && theirs) acts.append(send(fresh));
@@ -7220,18 +7227,18 @@
         ev.target.replaceWith(send(r));
       } catch (e) { ev.target.disabled = false; fail(e); }
     } }));
-    if (cur && !(m.steps[0] && m.steps[0].provider)) acts.append(el("button", { type: "button", class: "btn", text: bid ? "Alıcı almadı ya da ödemedi" : "Başka teklife geç", onclick: async (ev) => {
+    if (cur && !(m.steps[0] && m.steps[0].provider)) acts.append(el("button", { type: "button", class: "btn", text: bid ? (tender ? "İşi yapmadı ya da teslim etmedi" : "Alıcı almadı ya da ödemedi") : "Başka teklife geç", onclick: async (ev) => {
       if (bid && !ev.target.dataset.sure) {
-        ev.target.dataset.sure = "1"; ev.target.textContent = "Evet, satışı bırak";
-        return fail(new Error("Satış bu alıcıyla tamamlanmamış sayılır. Sonra ilanı yeniden yayınlayabilirsin."));
+        ev.target.dataset.sure = "1"; ev.target.textContent = tender ? "Evet, vazgeç" : "Evet, satışı bırak";
+        return fail(new Error((tender ? "İş bu kişiyle" : "Satış bu alıcıyla") + " tamamlanmamış sayılır. Sonra ilanı yeniden yayınlayabilirsin."));
       }
       ev.target.disabled = true;
       try { await api("POST", `/v1/jobs/${encodeURIComponent(id)}/match/leave`, {}); refresh(); }
       catch (e) { ev.target.disabled = false; fail(e); }
     } }));
     return el("div", { class: "card" }, [
-      el("h3", { text: bid ? "Açık artırma bitti: " + who + " kazandı" + price : who + " ile devam ediyorsun" + price }),
-      el("p", { class: "sub", text: bid ? "Alıcıyı ara, teslimi ve ödemeyi aranızda yapın; biz para almayız. İkiniz de onaylayınca satış tamamlanır." : theirs && !mine
+      el("h3", { text: bid ? (tender ? "Ters ihale bitti: " : "Açık artırma bitti: ") + who + " kazandı" + price : who + " ile devam ediyorsun" + price }),
+      el("p", { class: "sub", text: bid ? (tender ? "Kazananı ara" : "Alıcıyı ara") + ", teslimi ve ödemeyi aranızda yapın; biz para almayız. İkiniz de onaylayınca " + (tender ? "iş" : "satış") + " tamamlanır." : theirs && !mine
         ? "Sıradaki adımı " + who + " kendi bağlantısından onaylayacak. Bağlantıyı sen gönderirsin; onaylayınca burada görünür."
         : "Adımlar iki tarafın onayıyla ilerler; son adım tamamlanınca iş kapanır." }),
       who2, list, err, acts]);

@@ -56,8 +56,9 @@ def _bid(b: dict | None) -> dict | None:
     """Sureli teklif toplayan ilan (140): en yuksek teklif, siradaki en az tutar, bitis."""
     if not b:
         return None
-    return {"durum": "sürüyor" if b["status"] == "open" else "bitti", "teklif_sayisi": b["bids"], "biter": b["ends_at"],
-            **({"en_yuksek": tl(b["top"])} if b.get("top") else {}), **({"en_az_teklif": tl(b["next"])} if b.get("next") else {}), "kosullar": b["terms"]}
+    low = b.get("best") == "low"
+    return {"yontem": "ters ihale, en düşük teklif kazanır" if low else "açık artırma, en yüksek teklif kazanır", "durum": "sürüyor" if b["status"] == "open" else "bitti", "teklif_sayisi": b["bids"], "biter": b["ends_at"],
+            **({"en_dusuk" if low else "en_yuksek": tl(b["top"])} if b.get("top") else {}), **({"en_cok_teklif" if low else "en_az_teklif": tl(b["next"])} if b.get("next") else {}), "kosullar": b["terms"]}
 
 
 def _order(o: dict) -> dict:

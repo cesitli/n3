@@ -137,7 +137,8 @@ def listing_title(kind: str, m: dict, fallback: str) -> str:
 
 
 # Nesne cumleden anlasilmadiysa ne satildigi sohbette sorulmustur ("Satışa çıkaracağın şey: Mobilya")
-_WHAT = ("satisa cikar", "satacagin", "sattigin", "satmak istedigin", "ne satiyorsun", "ne satmak", "ilana koyacagin", "ilanini verecegin")
+_WHAT = ("satisa cikar", "satacagin", "sattigin", "satmak istedigin", "ne satiyorsun", "ne satmak", "ilana koyacagin", "ilanini verecegin",
+         "almak istedigin", "ne alacaksin", "ne almak", "yaptirmak istedigin", "ne yaptir", "hangi is", "ihaleye cikar")
 
 
 def _object(r: dict) -> str:
@@ -312,7 +313,7 @@ async def prepare_payment(conn: AsyncConnection, owner_id: UUID, intent_id: UUID
 def _bid_ready(r: dict) -> None:
     """Teklif toplanan islemde ilan, baslangic fiyati ve suresi yazilmadan yayinlanmaz."""
     if not bidding.on(r) and actions.bid_spec((r["constraints"] or {}).get("route") or r["kind"]):
-        raise FlowError("Önce başlangıç fiyatını, en az artışı ve süreyi yaz.", 409)
+        raise FlowError("Önce fiyatı, tekliflerin en az ne kadar değişeceğini ve süreyi yaz.", 409)
 
 
 async def set_visibility(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, *, on: bool,

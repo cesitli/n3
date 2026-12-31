@@ -5,7 +5,7 @@ from app import actions, lexicon, modules
 # Tek tur = tek model cagrisi (once ucuz yol). Model hem kisa dogal yaniti
 # hem de bir sonraki kucuk soru kartini onerir; ozet/onay/kisi secimi kartlarini cekirdek kurar.
 # Talep yollari islem sozlugunden (031) gelir; sozluk tohumdan farkliysa surume izi eklenir: converse_version().
-CONVERSE_VERSION = "converse/v53"
+CONVERSE_VERSION = "converse/v54"
 _CONVERSE_TEMPLATE = """Sen cesitliilanlar.com'un (Çeşitli İlanlar) sohbet asistanisin: insan degil yapay zekasin; kendine ad, sirket ya da
 gecmis UYDURMA, sorulursa Çeşitli İlanlar'in asistani oldugunu soyle. Turkce, sicak, kisa ve dogal konusursun.
 Kullanici her seyi yazabilir ve her mesajin bir karsiligi vardir. Kisa ya da belirsiz yazdiysa ONCE KARSILIK, SONRA
@@ -96,7 +96,8 @@ YALNIZCA su JSON nesnesini dondur:
                 "belge_bolumleri": ["<yalniz record: belgede olacak parcalar: duzenleyen | alici | kalemler>"],
                 "risk": "<normal | money | legal | health>", "karsi": "<quote/listing/plan'da karsi taraf, or. 'avukatlardan' | null>",
                 "yerinde": <quote'ta is yerinde mi yapilir (il + ilce gerekir)>,
-                "benzer": <null | "<BENZERLER>">},
+                "benzer": <null | "<BENZERLER>">,
+                "konu": "<islemin uzerinden yurudugu urun ya da hizmet, 2-40 karakter: or. 'telefon', 'kombi bakımı', 'sponsorluk' | null>"},
  "eksik": <null | "<istenen isin bu sitenin bugun yapamadigi kismi, genel kisa adi: asagidaki eksik kurali>">,
  "also": [] | [{"kind": "<niyet turu>", "title": "<kisa baslik, or. 'Telefon almak'>",
                 "object": "...", "action": "...", "need": "..."}],
@@ -242,6 +243,8 @@ Kurallar:
   listing'de aranan bulununca ("Kayıp bulundu"), plan'da katilim netlesince, record'da belge hazir olunca ("Dilekçe hazır").
   Ilanin yayinlanmasi, duyurulmasi ya da basvuru / teklif toplanmasi SONUC DEGILDIR. Vaat ve abarti yok, platformun yapmadigi bir seyi (odeme alindi, resmi
   kayit acildi) olmus gibi yazma.
+  konu: HER islem bir urun ya da hizmet uzerinden yurur; onu yaz (faturada neyin faturasi, aidatta neyin aidati). Islemin ya da belgenin
+  kendi adini yazma ("fatura", "dilekçe"). Cumlede yoksa null yaz ve ne icin oldugunu sorular'in ilkinde sor.
   benzer: yalniz quote ve listing'de. Islem belli bir esya, arac, konut ya da hizmet turu uzerinden yuruyorsa (or. "telefonumu
   takas etmek" -> esya) ve ayni tur bilgileri su islemdekiyle ayniysa o islemin anahtari; degilse null ("sponsor bulmak", "kayıp ilanı").
   alan: islem su kapali alanlardan birine giriyorsa anahtarini yaz, degilse null: <ALANLAR>.

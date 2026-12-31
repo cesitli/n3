@@ -147,7 +147,7 @@ class Type:
         """Islem bu turde gecerli mi; `like` tasiyan islem (140) benzedigi islemin gecerli oldugu her turde gecerlidir."""
         from app import actions  # dongusel ice aktarmayi onler
 
-        return kind in self.routes or bool((a := actions.get(kind)) and a.like in self.routes)
+        return kind in self.routes or bool((a := actions.get(kind)) and a.like in self.routes) or open_action(kind)
 
     @property
     def services(self) -> tuple[tuple[str, int], ...]:
@@ -195,6 +195,7 @@ class Catalog:
     trades: tuple[Type, ...] = field(init=False)      # talep metninden secilebilen turler (words var)
     business: tuple[Type, ...] = field(init=False)    # randevu sayfasi listesi
     all_categories: frozenset[str] = field(init=False)
+    named: frozenset[str] = field(init=False)         # turlerin kendi kaydinda adi gecen islemler (open_action)
 
     def __post_init__(self) -> None:
         ts = tuple(self.types.values())
@@ -202,6 +203,7 @@ class Catalog:
         biz = sorted((t for t in ts if "booking" in t.capabilities),
                      key=lambda t: (t.business_order is None, t.business_order or 0))
         object.__setattr__(self, "business", tuple(biz))
+        object.__setattr__(self, "named", SERVICE_ROUTES | frozenset(r for t in self.types.values() for r in t.routes))
         object.__setattr__(self, "all_categories", frozenset(c for t in ts for c in t.cats + t.near))
 
     @property
@@ -485,6 +487,15 @@ def search_policy(key: str | None) -> str:
     if any((t := get(k)) is not None and sensitive_category(t.label) for k in ks):
         return "never"
     return "default"
+
+
+def open_action(kind: str | None) -> bool:
+    """Tur baglanan ama hicbir turun adini yazmadigi islem (141; ters ihale, sohbette yeni kurulan islem): butun urun ve hizmet
+    turlerine aciktir. Turlerin kendi listesi yalniz orada yazan islemleri birbirinden ayirir."""
+    from app import actions
+
+    a = actions.get(kind)
+    return bool(a and a.typed and not a.like and a.key not in _current.named)
 
 
 def closed_in(key: str | None) -> frozenset[str]:

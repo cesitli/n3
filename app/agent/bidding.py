@@ -1,6 +1,7 @@
 """Sureli teklif toplama (140, acik artirma): `bid` adimi olan islemin ilani yayindayken teklif gelir, sure bitince is
 sonucla kapanir (kazanan, "Satılmadı" ya da iptal).
 
+- Yon islem kaydindadir (bid.best): high acik artirma (en yuksek kazanir), low ters ihale (tavandan asagi, en dusuk kazanir; 141).
 - Hangi islemde calistigi, sureler ve uzatma islem sozlugundedir (actions.bid_spec); burada sektor ya da islem adi yok.
 - Kosullar (baslangic, en az artis, gun) isin kendisinde durur (constraints.bid), ilana `bid` olarak yazilir. Baslatan, tutari
   ve sureyi denetleyen, kazanani secen veritabanidir (core.bid_place, core.bidding_settle); model hicbirine karismaz.
@@ -30,6 +31,19 @@ MAX_TRY = 1_000_000_000
 _NICE = (1, 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10_000, 25_000, 50_000, 100_000)
 
 
+# Ekrandaki sozcukler yone gore: ilan sahibi satan (high) ya da alan (low) kisidir
+WORDS = {
+    "high": {"top": "En yüksek teklif", "none": "Satılmadı", "owner": "satıcı", "Owner": "Satıcı",
+             "won": "Kazandın: {}. Satıcı seni arayacak.", "sold": "{} karşılığında aldın. İş iki tarafın onayıyla kapandı."},
+    "low": {"top": "En düşük teklif", "none": "Teklif gelmedi", "owner": "alıcı", "Owner": "Alıcı",
+            "won": "İşi aldın: {}. Alıcı seni arayacak.", "sold": "{} karşılığında verdin. İş iki tarafın onayıyla kapandı."},
+}
+
+
+def words(v: dict) -> dict:
+    return WORDS["low" if v.get("best") == "low" else "high"]
+
+
 def tl(n: int | float) -> str:
     return f"{int(n):,}".replace(",", ".") + " TL"
 
@@ -44,10 +58,10 @@ def kind_of(r: dict) -> str | None:
     own = c.get("route") or r["kind"]
     if actions.bid_spec(own):
         return own
-    if not actions.is_listing(own):
+    if actions.flow(own) not in ("listing", "quote"):
         return None
     g = actions.guess(str(c.get("first_message") or ""))
-    return g[0] if g and g[1] and actions.bid_spec(g[0]) else None
+    return g[0] if g and g[1] and actions.bid_spec(g[0]) and actions.supply(g[0]) == actions.supply(own) else None
 
 
 def _amount(a: dict) -> int | None:
@@ -99,7 +113,7 @@ def setup(r: dict) -> dict | None:
         days = next((int(m.group(1)) for a in answers if _asks(a, spec, "days") and (m := re.search(r"(\d+)\s*gün", str(a.get("value"))))), None)
         got = {"start": start, "step": step or (step_for(start) if start else None),
                "days": days if days in spec["days"] else min(spec["days"], key=lambda d: abs(d - 7))}
-    return {"start": got.get("start"), "step": got.get("step"), "days": got.get("days"), "saved": on(r),
+    return {"start": got.get("start"), "step": got.get("step"), "days": got.get("days"), "saved": on(r), "best": spec["best"],
             "days_options": list(spec["days"]), "extend": int(spec.get("extend") or 0)}
 
 
@@ -140,6 +154,8 @@ async def save(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, body: Set
     kind = kind_of(r)
     if kind is None:
         raise FlowError("Bu işte teklif toplanmıyor.", 409)
+    if (actions.bid_spec(kind) or {}).get("best") == "low" and body.step >= body.start:
+        raise FlowError("En az düşüş, tavan fiyattan küçük olmalı.", 422)
     if not await installed(conn):
         raise FlowError("Teklif toplama henüz kurulmadı.", 503)
     spec = actions.bid_spec(kind)
@@ -213,54 +229,59 @@ async def settle_due(conn: AsyncConnection) -> int:
 
 def bidder_line(v: dict) -> str:
     """Teklif verene durum cumlesi."""
-    st, top, own = v["status"], tl(v.get("top") or 0), tl(v.get("mine") or 0)
+    st, top, own, w = v["status"], tl(v.get("top") or 0), tl(v.get("mine") or 0), words(v)
     if st == "open":
-        return f"En yüksek teklif senin: {own}." if v.get("leading") else f"Teklifin geçildi: şu an {top}, seninki {own}."
+        return f"{w['top']} senin: {own}." if v.get("leading") else f"Teklifin geçildi: şu an {top}, seninki {own}."
     if v.get("won"):
-        return {"won": f"Kazandın: {own}. Satıcı seni arayacak.", "sold": f"{own} karşılığında aldın. İş iki tarafın onayıyla kapandı.",
+        return {"won": w["won"].format(own), "sold": w["sold"].format(own),
                 "dropped": "Kazanmıştın, ama iş tamamlanmadı."}.get(st, "Kapandı.")
-    return {"cancelled": "Satıcı ilanı kaldırdı. Teklifin düştü.", "dropped": "Başkası kazandı, iş tamamlanmadı."}.get(st, f"Başkası kazandı: {top}.")
+    return {"cancelled": f"{w['Owner']} ilanı kaldırdı. Teklifin düştü.", "dropped": "Başkası kazandı, iş tamamlanmadı."}.get(st, f"Başkası kazandı: {top}.")
 
 
 def owner_line(v: dict) -> str | None:
     """Ilan sahibine surerken durum cumlesi."""
     if v["status"] != "open":
         return None
+    low = v.get("best") == "low"
     if not v["bids"]:
-        return f"Teklifler {tl(v['start'])} ile açılacak. İlk teklifi bekliyorum."
-    return f"{v['bids']} teklif geldi. En yüksek: {tl(v['top'])}."
+        return f"Teklifler {tl(v['start'])} {'tavanından aşağı inecek' if low else 'ile açılacak'}. İlk teklifi bekliyorum."
+    return f"{v['bids']} teklif geldi. {'En düşük' if low else 'En yüksek'}: {tl(v['top'])}."
 
 
 def terms(v: dict) -> list[str]:
     """Teklif vermeden once gorulen kosullar."""
-    out = [f"Süre bitince en yüksek teklifi veren alır. Teklifler {tl(v['step'])} ya da daha fazla artar.",
+    low = v.get("best") == "low"
+    out = [f"Süre bitince en düşük teklifi veren işi alır. Teklifler {tl(v['step'])} ya da daha fazla düşer." if low
+           else f"Süre bitince en yüksek teklifi veren alır. Teklifler {tl(v['step'])} ya da daha fazla artar.",
            "Teklifini geri çekemezsin; başkası geçince teklifin düşer."]
     if v.get("extend"):
         out.append(f"Son {v['extend']} dakikada teklif gelirse süre {v['extend']} dakikaya uzar.")
-    return [*out, "Kazanırsan adını ve numaranı yalnız satıcı görür. Ödemeyi ona yaparsın; biz para almayız."]
+    return [*out, "Kazanırsan adını ve numaranı yalnız alıcı görür. Ödemeyi sana o yapar; biz para almayız." if low
+            else "Kazanırsan adını ve numaranı yalnız satıcı görür. Ödemeyi ona yaparsın; biz para almayız."]
 
 
 # ---------------------------------------------------------------------------
 # Teklif ve teslim
 # ---------------------------------------------------------------------------
 _SAID = {
-    "teklif: numara farkli": ("Doğruladığın numarayı yaz: kazanırsan satıcı seni oradan arar.", 422),
+    "teklif: numara farkli": ("Doğruladığın numarayı yaz: kazanırsan karşı taraf seni oradan arar.", 422),
     "teklif: bilgiler gecersiz": ("Adını ve numaranı kontrol et.", 422),
     "teklif: bitti": ("Teklif süresi bitti.", 409),
     "teklif: kendi ilanin": ("Kendi ilanına teklif veremezsin.", 403),
-    "teklif: en yuksek senin": ("En yüksek teklif zaten senin.", 409),
+    "teklif: en yuksek senin": ("Öndeki teklif zaten senin.", 409),
+    "teklif: daha dusuk olmaz": ("Daha düşük teklif verilemez.", 409),
     "teklif: tutar gecersiz": ("Tutar geçerli değil.", 422),
     "adim: is bu asamada degil": ("Bu iş artık bu adımda değil. Sayfayı yenile.", 409),
     "adim: sirasi degil": ("Önce önceki adım tamamlanmalı.", 409),
-    "adim: bu taraf onaylamaz": ("Bu adımı satıcı onaylar.", 403),
-    "adim: onaylanan eslesme reddedilemez": ("Onayladığın alışverişten buradan vazgeçilmez; satıcıyla konuş.", 409),
+    "adim: bu taraf onaylamaz": ("Bu adımı ilan sahibi onaylar.", 403),
+    "adim: onaylanan eslesme reddedilemez": ("Onayladığın alışverişten buradan vazgeçilmez; ilan sahibiyle konuş.", 409),
 }
 
 
 def db_error(e: errors.Error) -> FlowError:
     msg = (e.diag.message_primary or "").strip()
     if e.sqlstate == "N3B01":
-        return FlowError(f"Senden önce teklif geldi. Artık en az {tl(int(e.diag.message_detail or 0))} yazmalısın.", 409)
+        return FlowError(f"Şu an en {'çok' if msg == 'teklif: yuksek' else 'az'} {tl(int(e.diag.message_detail or 0))} yazabilirsin.", 409)
     if msg == "teklif: numarani dogrula":
         err = FlowError("Teklif vermek için numaranı bir kez doğrula.", 403)
         err.__cause__ = PhoneRequired(msg)
@@ -285,7 +306,7 @@ class StepIn(BaseModel):
     decision: str = Field(pattern=r"^(confirm|decline)$")
 
 
-@register("place_bid", Level.L3, BidIn, "sureli ilana teklif: geri cekilmez, sure bitince en yuksek teklif kazanir (acik onay)")
+@register("place_bid", Level.L3, BidIn, "sureli ilana teklif: geri cekilmez, sure bitince en iyi teklif kazanir (acik onay)")
 async def _place(ctx: ToolContext, a: BidIn) -> str:
     try:
         async with ctx.conn.transaction():
@@ -350,5 +371,5 @@ async def public(conn: AsyncConnection, listing_id: UUID) -> dict:
 
 
 def face(v: dict) -> dict:
-    return {**{k: x for k, x in v.items() if k != "winner"}, "terms": terms(v),
+    return {"best": "high", **{k: x for k, x in v.items() if k != "winner"}, "terms": terms(v),
             **({"line": bidder_line(v)} if v.get("mine") else {})}

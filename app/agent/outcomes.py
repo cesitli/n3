@@ -227,6 +227,8 @@ def done_text(result: dict) -> str:
         price = q.get("price")
         amount = f" ({_tl(price)})" if price is not None else ""
         if q.get("price_source") == "bid":
+            if q.get("best") == "low":
+                return f"Tamamlandı: işi {who} aldı{amount}. İş iki tarafın onayıyla kapandı."
             return f"Tamamlandı: {who} aldı{amount}. İş iki tarafın onayıyla kapandı."
         if result.get("declared_by") == "both":
             return (f"Tamamlandı: {who} ile iş iki tarafın onayıyla kapandı{amount}. "

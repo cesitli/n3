@@ -86,7 +86,7 @@ def test_prefill_must_reference_component():
 
 
 def test_too_many_options_rejected():
-    _bad(lambda d: d["components"][1].update(options=[{"id": f"o{i}", "label": str(i)} for i in range(11)]))
+    _bad(lambda d: d["components"][1].update(options=[{"id": f"o{i}", "label": str(i)} for i in range(17)]))
 
 
 def _env():

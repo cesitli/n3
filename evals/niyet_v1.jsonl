@@ -155,3 +155,5 @@
 {"id": "n155", "text": "Açık artırma yapmak istiyorum", "kind": "auction"}
 {"id": "n156", "text": "dedemden kalan tabloyu müzayedeyle satmak istiyorum", "kind": "auction"}
 {"id": "n157", "text": "arabamı açık artırmayla satacağım", "kind": "auction", "type": "otomobil"}
+{"id": "n158", "text": "ters ihale açmak istiyorum", "kind": "reverse_auction"}
+{"id": "n159", "text": "ofisimin boyası için ters ihale yapmak istiyorum, en ucuz veren alsın", "kind": "reverse_auction"}

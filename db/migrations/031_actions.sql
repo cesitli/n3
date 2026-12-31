@@ -100,7 +100,7 @@ LANGUAGE sql IMMUTABLE SET search_path = core, extensions, pg_catalog AS $$
   SELECT CASE WHEN jsonb_typeof(p) IS DISTINCT FROM 'object' OR jsonb_typeof(p -> 'days') IS DISTINCT FROM 'array' THEN false
               WHEN p ? 'asked' AND jsonb_typeof(p -> 'asked') <> 'object' THEN false
               ELSE p - 'best' - 'start' - 'days' - 'extend' - 'asked' = '{}'
-                   AND coalesce(p ->> 'best', '') = 'high'
+                   AND coalesce(p ->> 'best', '') IN ('high', 'low')
                    AND coalesce(p ->> 'start', '') ~ '^[a-z][a-z0-9_]{1,29}$'
                    AND jsonb_array_length(p -> 'days') BETWEEN 1 AND 8
                    AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements_text(p -> 'days') d WHERE d !~ '^([1-9]|1[0-4])$')
@@ -283,7 +283,7 @@ BEGIN
        OR EXISTS (SELECT 1 FROM jsonb_object_keys(v_s) k WHERE k NOT IN ('id', 'primitive', 'dimension', 'confirm', 'label', 'measure',
                                                                               'price', 'short', 'later', 'options', 'opens', 'bid'))
        -- 140: sureli teklif toplama; baslangic fiyati ayni islemin tutar sorusudur
-       OR (v_s ? 'bid' AND (v_flow IS DISTINCT FROM 'listing' OR v_s ->> 'primitive' IS DISTINCT FROM 'advance'
+       OR (v_s ? 'bid' AND (coalesce(v_flow, '') NOT IN ('listing', 'quote') OR v_s ->> 'primitive' IS DISTINCT FROM 'advance'
                             OR v_s ->> 'confirm' IS DISTINCT FROM 'counterpart' OR v_after IS NULL OR NOT core.step_bid_ok(v_s -> 'bid')
                             OR NOT EXISTS (SELECT 1 FROM jsonb_array_elements(v_steps) q
                                             WHERE q ->> 'id' = v_s #>> '{bid,start}' AND q ->> 'measure' = 'money')))

@@ -99,9 +99,10 @@ def test_new_action_uses_the_types_of_the_one_it_resembles():
     finally:
         actions.current().proposed.clear()
         actions.current().proposed.update(eski)
-    # benzer yoksa, taninmiyorsa ya da belge akisindaysa tur baglanmaz; islem yine kurulur
+    # benzer yoksa, taninmiyorsa ya da belge akisindaysa islem butun turlere aciktir (141)
     for x in ({}, {"benzer": "yok_boyle"}, {"benzer": key}, {"benzer": model, "akis": "record"}):
-        assert "like" not in actionbuild.build({**oneri, **x})[1]
+        a = actionbuild.build({**oneri, **x})[1]
+        assert "like" not in a and a["typed"] is True
 
 
 def test_new_service_like_action_builds_service_types():
@@ -115,3 +116,29 @@ def test_new_service_like_action_builds_service_types():
     finally:
         actions.current().proposed.clear()
         actions.current().proposed.update(eski)
+
+
+def test_every_new_action_is_open_to_goods_and_services():
+    """Sohbette kurulan her islem, hangi akista olursa olsun, bir urun ya da hizmet turune baglanabilir (141)."""
+    from app import actions, catalog
+    from app.agent import intents, listing_card, templates, typebuild
+
+    eski = dict(actions.current().proposed)
+    try:
+        for akis in actionbuild.FLOWS:
+            key, attrs = actionbuild.build({"label": f"Deneme {akis} işi", "akis": akis, "sorular": ["Ne için?"]})
+            assert actions.adopt(key, attrs) and actions.is_typed(key) and catalog.open_action(key), akis
+            assert all(t.allows(key) for t in catalog.current().types.values()), akis
+            urun = next(t for t in catalog.current().types.values() if t.item_words and "sell_asset" in t.routes)
+            assert listing_card.item_type(key, urun.item_words[0]) is not None
+            assert intents.trade_for("kombi tamiri", key) is not None
+            assert templates._scope(key, None) == [] and typebuild.routes_for(key) is None
+        # konu islemin ya da belgenin kendi adi degilse nesneden; model soylediyse o
+        assert intents._about({"matrix": {"object": "Deneme"}}, key) is None
+        assert intents._about({"matrix": {"object": "kombi"}}, key) == "kombi"
+        assert intents._about({"subject": "sponsorluk", "matrix": {"object": "kombi"}}, key) == "sponsorluk"
+    finally:
+        actions.current().proposed.clear()
+        actions.current().proposed.update(eski)
+    # turlerin adini yazdigi islemler birbirinden ayri kalir: satilan sey tamirciye baglanmaz
+    assert not catalog.open_action("sell_asset") and not catalog.open_action("get_service")

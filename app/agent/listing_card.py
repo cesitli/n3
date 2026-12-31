@@ -16,7 +16,7 @@ from typing import Any
 
 from app import actions
 from app.cards.schema import MAX_QUESTIONS, ModelCardDraft, MultiSelect, Number, SingleSelect, Text
-from app.catalog import MONEY_UNITS, FieldDef, Type, kind_for, listing_fields
+from app.catalog import MONEY_UNITS, FieldDef, Type, kind_for, listing_fields, open_action
 from app.places.tr import fold
 
 MONEY_MAX = 100_000_000_000
@@ -33,7 +33,7 @@ def applies(kind: str | None) -> bool:
 def item_type(kind: str | None, *texts: str | None) -> Type | None:
     """Satilan / sunulan seyin turu: once modelin adlandirdigi nesne, sonra cumle. Yalniz bu islemde kullanilabilen
     kalem turleri; o isi yapan meslek ("evimi satmak" -> emlakci) degil."""
-    if not applies(kind):
+    if not applies(kind) and not open_action(kind):
         return None
     for t in texts:
         ty = kind_for(t) if t else None

@@ -75,7 +75,7 @@ def is_other_label(label: str) -> bool:
 
 class SingleSelect(_Base):
     type: Literal["single_select"]
-    options: Annotated[list[Option], Field(min_length=1, max_length=10)]
+    options: Annotated[list[Option], Field(min_length=1, max_length=16)]
     allow_other: bool = True
     # Akisi belirleyen niyet ayrimi sorusu (or. "Satmak mi, almak mi, tamir mi?"): zorunludur;
     # "Bilmiyorum" ve "Gec" kacislari yoktur (Sozlesmeler 1.4 istisnasi). Cekirdek isaretler.

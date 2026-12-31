@@ -25,7 +25,7 @@ from pydantic import TypeAdapter, ValidationError
 from app import actions
 from app.agent import listing_card, options, settle
 from app.cards.schema import DISPLAY_ONLY, Component, ModelCardDraft, is_other_label
-from app.catalog import listing_fields, path
+from app.catalog import listing_fields, open_action, path
 from app.lexicon import GUARD, LOCAL
 from app.llm.redact import has_sensitive, redact
 from app.places.tr import fold
@@ -121,7 +121,7 @@ def _scope(kind: str | None, type_key: str | None) -> list[str] | None:
         return None
     if not actions.is_typed(kind):
         return []
-    return list(path(type_key)) or None
+    return list(path(type_key)) or ([] if open_action(kind) else None)      # her ture acik islemde tur gelene kadar islemin kendi sorulari
 
 
 async def load(conn: AsyncConnection, kind: str | None, type_key: str | None) -> list[Item]:

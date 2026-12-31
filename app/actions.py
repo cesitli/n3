@@ -289,7 +289,9 @@ def priced_step(price_key: str | None) -> tuple[str, dict] | None:
 
 def models() -> tuple[str, ...]:
     """Yeni kurulan islemin turlerini kullanabilecegi islemler (like): tur baglanan, kendisi baskasina benzemeyen yollar."""
-    return tuple(x.key for x in _current.ordered() if x.route and x.typed and not x.like)
+    from app import catalog  # dongusel ice aktarmayi onler
+
+    return tuple(x.key for x in _current.ordered() if x.route and x.typed and not x.like and not catalog.open_action(x.key))
 
 
 def typed_routes() -> tuple[str, ...]:
@@ -351,7 +353,7 @@ def starts() -> list[dict]:
     return [{"key": x.key, "label": x.label} for x in _current.ordered() if x.route]
 
 
-def choices(first: str | None = None, *, limit: int = 10) -> list[dict]:
+def choices(first: str | None = None, *, limit: int = 16) -> list[dict]:
     """"Ne yapmak istiyorsun?" kartinin secenekleri: sohbetten acilan butun etkin islemler (sayfa kurmak dahil), sozluk
     sirasiyla. first: tahmin edilen islem, liste sinirina takilmasin diye her zaman listede kalir."""
     xs = [x for x in _current.ordered() if "chat" in x.entry and x.flow]
