@@ -262,6 +262,7 @@ class Turn:
     draft: ModelCardDraft | None
 
 
+KEEP_HINT = " Sana uyan yoksa aşağıdan devam et; isteğini satanlar görsün."      # urunler gorundu, is acik kaliyor
 CLOSE_HINT = " Bu işi kapatmak için aşağıdan seç."      # vazgecti ama baska bir sey de istedi: kapatmayi kendisi onaylar
 
 
@@ -328,6 +329,10 @@ async def _converse(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | Non
                 stale = turn             # model bazen rafi yazmayi unutup soru soruyor: kararini bir kez daha sorulur, yine modelindir
                 raise CardInvalid(f"raflar bos ama satistaki_turler'de {near} var. Istenen buradaysa raflar'i doldur, card = null; "
                                   "degilse raflar = [] kalsin ve karti yine ver")
+            if attempt == 0 and out.kind == "unclear" and ctx.get("niyet") is None and _bare_name(ctx.get("ilk_cumle")):
+                stale = turn             # "Atlet": almak mi satmak mi diye sormadan once olani gorur; karar yine modelindir
+                raise CardInvalid("yalniz bir seyin adi yazildi, unclear degil answer: ne yapacagini sorma. satistaki_turler'de onu karsilayan "
+                                  "varsa raflar'i doldur, yoksa oku = [arama]; almak, satmak gibi yollar suggestions'a, card = null")
             if stale is None and draft is not None and seen is not None \
                     and settle.settle(draft, seen, out.kind, out.facts)[0] is None:
                 stale = turn
@@ -353,6 +358,14 @@ async def _missing(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | None
     if turn.out.eksik:
         await gaps.note(conn, owner_id, intent_id, "cannot", turn.out.eksik)
     return turn
+
+
+def _bare_name(text: str | None) -> bool:
+    """Yalniz bir seyin adi mi yazildi ("Atlet", "Casio saat"): ne bir islem ne de yapilacak bir is soyleniyor."""
+    from app.agent.wants import acts, tokens
+
+    toks = tokens(text)
+    return 0 < len(toks) <= 3 and actions.guess(text or "") is None and not any(acts(t) for t in toks)
 
 
 def _on_shelf(ctx: dict, out: TurnOut) -> list[str]:
@@ -1858,8 +1871,10 @@ async def next_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
     if duzelt:
         c = {**c, "redo": True}   # duzeltilen iste cumleden cevap alinmaz: kullanici her soruyu kendisi yanitlar
         intent = {**intent, "constraints": c}
-    turn = None
+    turn, found = None, None
     setup = not duzelt and _undecided(intent["kind"]) and actions.is_setup(stored.picked(c.get("answers", [])))
+    # Ne yapacagini bu kartta secti ("Atlet" -> Almak): soru sormadan once satistakine bakilir, sohbetin ilk mesajindaki gibi
+    choosing = not duzelt and _undecided(intent["kind"]) and bool(c.get("answers")) and not c.get("sensitive_flag")
     # Tur siniri cevaplanan sorular icindir; hic cevap yoksa (or. yedek kart tekrar tekrar verildiyse)
     # model yine cagrilir, yoksa is sonsuza dek yedek kartta kalir.
     if (int(c.get("round", 0)) < MAX_ROUNDS and not c.get("details_asked")) or duzelt or not c.get("answers"):
@@ -1867,16 +1882,34 @@ async def next_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
             ctx = _model_context(intent, c.get("first_message", ""), None, duzelt=duzelt,
                                  remembered=await recall(conn, owner_id, intent.get("role_edge_id")),
                                  **await _learned(conn, intent["kind"], c))
+            from app.agent import shelf
+
+            if choosing and (goods := await shelf.for_model(conn)):
+                ctx["satistaki_turler"] = goods
             # Henuz cevap yoksa (or. yedek kartin yerine) model mutlaka konuya uygun bir kart kurmali
             turn = await _converse(conn, owner_id, intent["id"], ctx, need_card=duzelt or not c.get("answers"),
                                    bar=_card_bar(intent["kind"]), seen=None if duzelt else c)
             if turn is not None and duzelt:
                 turn.out.ready = False
+            if turn is not None and "satistaki_turler" in ctx and _buys(turn.out.kind) and (turn.out.raflar or turn.out.hizmet):
+                first = redact(c.get("first_message") or intent["goal_summary"] or "")
+                found = await _goods(conn, owner_id, turn, first, None, None)
+                if found is not None:        # urunler gorunur, is acik kalir: uyan yoksa sorularla surer
+                    turn.out.reply, turn.out.ready = found[1] + KEEP_HINT, False
+                elif turn.draft is None:     # model urun gosterilecek sandi, satista yok: isin sorusu istenir
+                    ctx.pop("satistaki_turler")
+                    ctx["satista_yok"] = list(dict.fromkeys(x for p in turn.out.raflar for x in p.ad))[:4] or True
+                    turn = await _converse(conn, owner_id, intent["id"], ctx, need_card=True, bar=_card_bar(intent["kind"]), seen=c) or turn
     if duzelt and turn is None:
         # model yoksa duzeltme: cevaplari sifirla, bastan (yedek kartla) sor
         intent = {**intent, "constraints": {**c, "answers": [], "asked": [], "shown": [], "round": 0,
                                                "details_asked": False}}
-    return await advance(conn, owner_id, role_edge_id, intent, turn, allow_confirm=not duzelt)
+    r = await advance(conn, owner_id, role_edge_id, intent, turn, allow_confirm=not duzelt)
+    if found is not None and r.card is not None:
+        from app.screens.compose import chat_screen
+
+        r.screen = chat_screen([{**found[0], "start": ""}])      # is zaten acik: listeden ikinci bir is baslatilmaz
+    return r
 
 
 async def renew_card(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None, intent: dict) -> ChatResult:

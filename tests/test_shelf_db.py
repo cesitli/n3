@@ -8,7 +8,7 @@ from app import catalog
 from app.agent import peers, shelf
 from app.agent.wants import Pick
 from app.db.pool import anon_tx, owner_tx
-from tests.test_flow_db import ADMIN, client  # noqa: F401
+from tests.test_flow_db import ADMIN, _guest, client  # noqa: F401
 from tests.test_guide_db import _q
 
 pytestmark = pytest.mark.skipif(not ADMIN, reason="N3_TEST_ADMIN_URL tanimli degil")
@@ -77,3 +77,82 @@ async def test_pencerenin_saginda_katalog_urunleri_de_durur(raf):
     async with owner_tx(_kisi()) as conn:
         r = await peers.of(conn, bu)
     assert [(x["listing_id"], x["lines"]) for x in r["items"]] == [(benzer, [{"name": None, "price": "700 TL"}])], r
+
+
+class _Model:
+    """Sirayla verilen yanitlari dondurur; gordugu girdileri saklar."""
+    name, tier = "scripted", 0
+
+    def __init__(self, *outs):
+        from app.llm.fake import FakeProvider
+        self.fake, self.outs, self.seen = FakeProvider(), list(outs), []
+
+    async def complete_json(self, system, user, *, purpose, **kw):
+        from app.llm.base import LLMResult
+        if purpose != "converse":
+            return await self.fake.complete_json(system, user, purpose=purpose)
+        self.seen.append(user)
+        return LLMResult(text=json.dumps(self.outs.pop(0) if len(self.outs) > 1 else self.outs[0], ensure_ascii=False), provider="scripted", model="scripted")
+
+
+def _soru(baslik, *secenek, kimlik="secim"):
+    return {"title": baslik, "actions": [{"id": "next", "kind": "submit", "label": "Devam"}],
+            "components": [{"type": "single_select", "id": kimlik, "label": f"{baslik} hangisi?", "required": True, "allow_other": False,
+                            "options": [{"id": i, "label": ad} for i, ad in secenek]}]}
+
+
+NE = {"reply": "Almak mı, satmak mı?", "kind": "unclear", "object": "üfleç", "card": _soru("Seçim", ("buy", "Almak"), ("sell", "Satmak"))}
+
+
+@pytest.fixture
+def model():
+    from app.llm import client as llm
+
+    def kur(*outs):
+        llm.set_provider(m := _Model(*outs))
+        return m
+    yield kur
+    llm.set_provider(None)
+
+
+def _raf(tur):
+    return [{"tur": catalog.get(tur).label, "ad": ["zurna"]}]
+
+
+def _liste(d):
+    return next((b for b in (d.get("screen") or {}).get("blocks", []) if b["type"] == "results"), None)
+
+
+async def test_yalniz_adini_yazana_ne_yapacagi_sorulmadan_urunler_gelir(client, raf, model):  # noqa: F811
+    """"Atlet" (ekran goruntusu, 2027-01-01): model "almak mı satmak mı" derse karari bir kez geri sorulur."""
+    lid = _urun("Ahşap Zurna", "giyim")
+    await _guest(client)
+    m = model(NE, {"reply": "Bakalım.", "kind": "answer", "raflar": _raf("giyim"), "oku": [{"kaynak": "arama", "ne": "üfleç"}]})
+    d = (await client.post("/v1/chat", json={"message": "Üfleç"})).json()
+    assert len(m.seen) == 2 and d["intent_id"] is None and [x["listing_id"] for x in _liste(d)["items"]] == [lid], d
+    m = model(NE)                                                 # bir is isteyen ama hangisi belli olmayan: soru yerinde
+    d = (await client.post("/v1/chat", json={"message": "Üflecimle bir şey yapmak istiyorum"})).json()
+    assert len(m.seen) == 1 and d["intent_id"] and d["card"], d
+
+
+async def test_kartta_almak_secilince_once_satistaki_urunler_gelir(client, raf, model):  # noqa: F811
+    lid = _urun("Ahşap Zurna", "giyim")
+
+    async def sec(*outs):
+        await _guest(client)
+        model(NE)
+        d = (await client.post("/v1/chat", json={"message": "Üflecimle bir şey yapmak istiyorum"})).json()
+        m = model(*outs)
+        r = await client.post("/v1/cards/answer", json={"card_id": d["card"]["card_id"], "answers": {"secim": {"value": "buy"}}})
+        assert r.status_code == 200, r.text
+        jobs = (await client.get("/v1/jobs")).json()["jobs"]
+        assert [j["intent_id"] for j in jobs] == [d["intent_id"]]      # is acik kalir, ikincisi acilmaz
+        return r.json(), [json.loads(x.split("\n\nOnceki")[0]) for x in m.seen]
+    al = {"reply": "Bakıyorum.", "kind": "buy", "card": None, "raflar": _raf("giyim")}
+    d, girdi = await sec(al)
+    b = _liste(d)
+    assert [x["listing_id"] for x in b["items"]] == [lid] and not b["start"] and d["card"], d
+    assert catalog.get("giyim").label in girdi[0]["satistaki_turler"]
+    # satista yoksa bos soz verilmez: modele bulunamadigi soylenir ve isin sorusu gelir
+    d, girdi = await sec({**al, "raflar": [{"tur": "Olmayan tür", "ad": ["kaval"]}]}, {"reply": "Hangi renk?", "kind": "buy", "card": _soru("Renk", ("ak", "Ak"), ("kara", "Kara"), kimlik="renk")})
+    assert _liste(d) is None and d["card"]["title"] == "Renk" and girdi[-1]["satista_yok"] and "satistaki_turler" not in girdi[-1]

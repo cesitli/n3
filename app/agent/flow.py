@@ -95,6 +95,7 @@ class AnswerResult:
     card: CardEnvelope | None
     reply: str | None = None
     result: dict | None = None   # is sonucla kapandiysa yazilan sonuc (030)
+    screen: dict | None = None   # kartin ustunde gosterilen bloklar: satistaki urunler (intents.next_turn)
 
 
 async def answer_card(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None,
@@ -159,7 +160,7 @@ async def answer_card(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID 
         # Baska islerde de verilmis ayni cevaplar hafiza ONERISI olur; kullanici panelde onaylar (memory.py)
         await learn(conn, owner_id, intent["role_edge_id"], card.intent_id, constraints)
         r = await next_turn(conn, owner_id, role_edge_id, intent)
-        return AnswerResult(card=r.card, reply=r.reply)
+        return AnswerResult(card=r.card, reply=r.reply, screen=r.screen)
 
     if phase == "confirm":
         ok = ans.action == "confirm" and clean.get("ok", {}).get("value") is True
