@@ -1,6 +1,8 @@
 """Arama motorlari: adres, dizine acilma karari, JSON-LD, duz HTML (veritabani gerekmez)."""
+import contextlib
 import json
 import re
+import time
 from uuid import UUID
 
 import httpx
@@ -405,3 +407,48 @@ async def test_versioned_static_is_cached_long(cl):
     assert r.status_code == 200 and "immutable" in r.headers["cache-control"]
     r = await cl.get("/static/chat.js")
     assert "immutable" not in r.headers.get("cache-control", "")
+
+
+@pytest.mark.parametrize("old, new", [
+    ("/yozgat/bogazliyan-belediyesi/oto", "/yozgat/bogazliyan/oto"),     # kurum adi ilce yerine yazilmis
+    ("/istanbul/etiler/kuafor", "/istanbul/besiktas/kuafor"),            # semt kendi ilcesine
+    ("/istanbul/eyup/kuafor", "/istanbul/eyupsultan/kuafor"),            # kisa ve eski yazim
+    ("/hatay/samandagi/kuafor", "/hatay/samandag/kuafor"),
+    ("/istanbul/istanbuk/tirnak", "/istanbul/tirnak"),                   # il adi yanlis yazilmis
+    ("/istanbul/turkiye/tirnak", "/istanbul/tirnak"),
+    ("/bursa/fatih/ozel-ders", "/bursa/ozel-ders"),                      # baska ilin ilcesi
+    ("/kirklareli/ergene/organizasyon", "/kirklareli/organizasyon"),
+    ("/shop", "/turkiye/urun"), ("/listings?limit=5", "/turkiye/gayrimenkul"), ("/emlakci-ol", "/turkiye/emlak"),   # eski site
+])
+async def test_wrong_place_and_old_addresses_go_to_the_right_page(cl, old, new):
+    r = await cl.get(old)
+    assert r.status_code == 301 and r.headers["location"] == new
+
+
+async def test_unknown_addresses_stay_not_found(cl, monkeypatch):
+    monkeypatch.setattr("app.api.routes.anon_tx", _no_db)      # rehberde gecen yer adi test_flow_db.py'de denenir
+    monkeypatch.setattr("app.places.search._AREAS", (time.monotonic(), []))
+    for p in ("/samsun/yokboyleyer/elektrik", "/istanbul/istanbuk/yokboyletur", "/yokil/fatih/elektrik", "/samsun/xy/elektrik",
+              "/uyeler/biri/profile", "/product-category/ilan-kategori", "/aktivite"):
+        assert (await cl.get(p)).status_code == 404, p
+
+
+async def test_landing_says_temporary_when_the_database_is_away(cl, monkeypatch):
+    """Veritabani kisa sure yanit vermezse 503: 404 denirse Google var olan sayfayi dizinden siler."""
+    import psycopg
+
+    from app import directory
+
+    async def away(*_a):
+        raise psycopg.OperationalError("yok")
+    monkeypatch.setattr(directory, "page_data", away)
+    monkeypatch.setattr("app.api.routes.anon_tx", _no_db)
+    for p in ("/samsun/ilkadim/elektrik", "/samsun/elektrik"):
+        r = await cl.get(p)
+        assert r.status_code == 503 and r.headers["retry-after"] and "Sayfa şu an açılamadı" in r.text
+        assert r.headers["cache-control"] == "no-store"
+
+
+@contextlib.asynccontextmanager
+async def _no_db():
+    yield None
