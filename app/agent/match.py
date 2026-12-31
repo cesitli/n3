@@ -129,7 +129,7 @@ def listing_title(kind: str, m: dict, fallback: str) -> str:
     if "kirala" in a:
         return f"Kiralık {obj} aranıyor"
     if side == "supply":
-        sells = "sat" in a or "sell_asset" in (kind, getattr(actions.get(kind), "like", None))
+        sells = "sat" in a or kind == "sell_asset" or bool((x := actions.get(kind)) and x.like and "satmak" in fold(x.label))
         return f"Satılık {obj}" if sells else _cap(obj)
     if any(w in a for w in ("tamir", "yaptır", "yaptir", "onar", "bakım", "bakim", "montaj", "temizl", "boya", "taşı", "tasi")):
         return f"{_cap(obj)} için usta aranıyor"

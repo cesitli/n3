@@ -287,6 +287,11 @@ def priced_step(price_key: str | None) -> tuple[str, dict] | None:
     return next(((x.key, s) for x in _current.ordered() for s in x.steps if price_key and s.get("price") == price_key), None)
 
 
+def models() -> tuple[str, ...]:
+    """Yeni kurulan islemin turlerini kullanabilecegi islemler (like): tur baglanan, kendisi baskasina benzemeyen yollar."""
+    return tuple(x.key for x in _current.ordered() if x.route and x.typed and not x.like)
+
+
 def typed_routes() -> tuple[str, ...]:
     """Tur baglanan etkin islemler (sozluk sirasiyla)."""
     return tuple(x.key for x in _current.ordered() if x.typed)

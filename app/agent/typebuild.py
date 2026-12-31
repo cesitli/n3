@@ -188,6 +188,7 @@ def routes_for(route: str | None) -> list[str] | None:
     hizmet almak + randevu). Alim, satis, kiralama ve ilanda kurulan tur bu islemlerin hepsinde gecerlidir:
     "cep telefonu" alinir da, satilir da. Liste islem sozlugunden gelir (typed=true), kodda sektor yok. Baska bir islemin
     turlerini kullanan islem (like) ayrica yazilmaz: Type.allows onu kendiliginden kabul eder."""
+    route = (a.like if (a := actions.get(route)) else None) or route
     if not route or route in catalog.SERVICE_ROUTES or not actions.is_typed(route):
         return None
     return [r for r in actions.typed_routes() if r not in catalog.SERVICE_ROUTES and not actions.get(r).like][:8]

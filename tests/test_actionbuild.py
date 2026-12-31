@@ -78,3 +78,40 @@ def test_model_made_action_never_charges():
 
 def test_name_with_contact_is_refused():
     assert isinstance(actionbuild.build({"label": "0532 111 22 33 aramak", "akis": "record", "sorular": ["Ne?"]}), str)
+
+
+def test_new_action_uses_the_types_of_the_one_it_resembles():
+    """Tur listesi yeni kurulan islemi disarida birakmaz: benzedigi islemin her turu ona da aciktir (140)."""
+    from app import actions, catalog
+    from app.agent import listing_card, match, typebuild
+
+    oneri = {"label": "Takas etmek", "akis": "listing", "sorular": ["Neyle takas edeceksin?"]}
+    model = next(k for k in actions.models() if actions.is_listing(k))
+    key, attrs = actionbuild.build({**oneri, "benzer": model})
+    assert attrs["typed"] is True and attrs["like"] == model
+    eski = dict(actions.current().proposed)
+    try:
+        assert actions.adopt(key, attrs)
+        tur = next(t for t in catalog.current().types.values() if model in t.routes and t.item_words)
+        assert tur.allows(key) and listing_card.item_type(key, tur.item_words[0]) == listing_card.item_type(model, tur.item_words[0])
+        assert typebuild.routes_for(key) == typebuild.routes_for(model)
+        assert "Satılık" not in match.listing_title(key, {"object": "telefon", "action": "takas"}, "")
+    finally:
+        actions.current().proposed.clear()
+        actions.current().proposed.update(eski)
+    # benzer yoksa, taninmiyorsa ya da belge akisindaysa tur baglanmaz; islem yine kurulur
+    for x in ({}, {"benzer": "yok_boyle"}, {"benzer": key}, {"benzer": model, "akis": "record"}):
+        assert "like" not in actionbuild.build({**oneri, **x})[1]
+
+
+def test_new_service_like_action_builds_service_types():
+    from app import actions
+    from app.agent import typebuild
+
+    key, attrs = actionbuild.build({"label": "Keşif yaptırmak", "akis": "quote", "sorular": ["Nerede?"], "benzer": "get_service"})
+    eski = dict(actions.current().proposed)
+    try:
+        assert actions.adopt(key, attrs) and typebuild.routes_for(key) is None
+    finally:
+        actions.current().proposed.clear()
+        actions.current().proposed.update(eski)
