@@ -51,6 +51,7 @@ INVOICE_LABELS = {"none": "", "pending": "Fatura hazırlanıyor", "issued": "Fat
 
 # Cekirdegin hata kodlari (055 basligi) -> kullaniciya gosterilen cumle ve HTTP durumu.
 _K08 = {"paket su an satista degil": "Bu paket şu an satışta değil.", "paket bu hesap turune kapali": "Bu paketi bu hesap türü alamaz.",
+        "paket belgesi onayli hesaplara acik": "Bu paketi yalnız meslek belgesi onaylı hesaplar alabilir. Belgeni sohbette “belgemi onaylat” yazarak ücretsiz kontrol ettirebilirsin.",
         "paket yalniz ilk yuklemede alinir": "Bu paket yalnız ilk kredi yüklemesinde alınır.", "paket tukendi": "Bu paket tükendi.",
         "paket alim siniri doldu": "Bu paketi alabileceğin sayıya ulaştın.",
         "paket icin bekleyen odeme var": "Bu paket için bekleyen bir ödemen var. Önce onu tamamla ya da süresinin dolmasını bekle.",
@@ -223,7 +224,7 @@ async def overview(conn: AsyncConnection, want: int | None = None) -> dict:
         "packages": [{"amount_kurus": p["amount_kurus"], "bonus_kurus": p["bonus_kurus"], "hidden": bool(p.get("hidden")),
                       "label": (p["name"] + " · " if p.get("name") else "") + tl(p["amount_kurus"])
                                + (f" + {tl(p['bonus_kurus'])} hediye" if p["bonus_kurus"] else ""),
-                      "badge": p.get("badge"), "highlight": bool(p.get("highlight")), "intro": p.get("intro"),
+                      "for": p.get("for"), "badge": p.get("badge"), "highlight": bool(p.get("highlight")), "intro": p.get("intro"),
                       "rights": rights(p, units), "terms": [*terms(p), *([n] if (n := rights_note(p)) else [])],
                       "block": _K08.get(blocks.get(str(p["amount_kurus"])))}
                      for p in items(offer) if not p.get("hidden") or p["amount_kurus"] == want],

@@ -33,6 +33,7 @@ from app import (
     gaps,
     hrm,
     images,
+    licenses,
     orgs,
     ratelimit,
     seo,
@@ -369,6 +370,41 @@ async def me_seller_save(body: sellers.SellerIn, me: Me) -> dict:
         raise _flow_error(e) from e
 
 
+@router.get("/v1/me/licenses")
+async def me_licenses(me: Me) -> dict:
+    """Mesleki belgelerim (138): durumlari, sayfalarimin meslekleri, onayli hesaba ozel paketler. Yalniz hesabin kendisi gorur."""
+    async with owner_tx(me.owner_id) as conn:
+        return await licenses.view(conn, me.owner_id, verified=me.verified)
+
+
+@router.get("/v1/me/licenses/hint")
+async def me_license_hint(me: Me, trade: str = Query(min_length=2, max_length=60)) -> dict:
+    """Yazilan meslekte genelde hangi belge olur: katalogdan, yoksa vekilden (yalniz oneri)."""
+    await ratelimit.check("profile", str(me.owner_id), 20)
+    async with owner_tx(me.owner_id) as conn:
+        return await licenses.hint(conn, me.owner_id, " ".join(trade.split()))
+
+
+@router.post("/v1/me/licenses")
+async def me_license_claim(body: licenses.ClaimIn, me: Me) -> dict:
+    """Belgeyi kontrole gonderir (ucretsiz); guven yoneticisi veren kurumun kaydina bakar."""
+    await ratelimit.check("profile", str(me.owner_id), 20)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await licenses.claim(conn, me.owner_id, body, verified=me.verified)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.delete("/v1/me/licenses/{license_id}")
+async def me_license_withdraw(license_id: UUID, me: Me) -> dict:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await licenses.withdraw(conn, me.owner_id, license_id)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
 @router.post("/v1/me/profile")
 async def me_profile_save(body: dict, me: Me) -> dict:
     """Alanlari kaydeder (yalniz store='profile'). Bos metin alani siler. TC/vergi no, IBAN gibi kasa alanlari
@@ -663,6 +699,8 @@ async def jobs(me: Me, archived: bool = False) -> dict:
         out = {"jobs": await list_jobs(conn, me.owner_id, limit=50 if archived else 30, archived=archived)}
         if not archived:  # sol kenarda "Sonuclandi": son kapanan isler ve sonuclari
             out["done"] = await list_done(conn, me.owner_id)
+            if told := await licenses.news(conn, me.owner_id):      # belge karari (138): ana ekranda bir kez soylenir
+                out["news"] = told
     if not archived:
         # Ana ekran: "Ne yapalim?" fiilleri islem sozlugunden; ornekler islemlerin kaydindan ve tur x islemden (equation)
         out["starts"] = {"actions": actions.starts(), "examples": equation.examples(), "needs": equation.needs()}   # her acilista karisik
@@ -3980,6 +4018,16 @@ async def admin_seller(owner_id: UUID, body: admin.BadgeDecideIn, me: Me) -> dic
     try:
         async with owner_tx(me.owner_id) as conn:
             return await admin.seller_decide(conn, owner_id, body)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/admin/licenses/{license_id}")
+async def admin_license(license_id: UUID, body: admin.LicenseDecideIn, me: Me) -> dict:
+    """Mesleki belge (138): guven yoneticisi veren kurumun kaydina bakip onaylar, reddeder ya da geri alir; gerekce zorunlu."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await admin.license_decide(conn, license_id, body)
     except FlowError as e:
         raise _flow_error(e) from e
 

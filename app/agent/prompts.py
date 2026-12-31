@@ -572,6 +572,17 @@ Kurallar:
 
 # Turun yerel isletme kategorileri (app/agent/typeplaces.py): tur basina bir kez, yalniz rehberdeki kategorilerden.
 PLACES_VERSION = "places/v1"
+LICENSE_VERSION = "license/v1"
+LICENSE_SYSTEM = """Turkiye'de bir meslegi yapan kisinin ya da isletmenin hangi MESLEKI belgeyle calistigini soylersin.
+
+Girdi (JSON): {"meslek": "..."}
+YALNIZCA su JSON nesnesini dondur: {"belge": "<belgenin resmi Turkce adi | null>", "veren": "<belgeyi veren kurum | null>"}
+
+- Belge o meslege ozgu ruhsat, yetki belgesi, oda ya da baro kaydi, sertifika, ustalik ya da mesleki yeterlilik belgesidir. Birden
+  coksa isi yapmak icin kanunun once aradigi tek belgeyi yaz.
+- Vergi levhasi, kimlik, is yeri acma ruhsati, imza sirkuleri, genel sirket evraki yazma: her isletmede olur.
+- Meslek belge istemiyorsa ya da emin degilsen ikisini de null birak. Belge adi, kurum ya da kanun uydurma.
+"""
 PLACES_SYSTEM = """Bir urun ya da hizmet turu icin yerel isletme rehberinde hangi kategorilere bakilacagini secersin.
 
 Girdi (JSON): {"tur": "<turun adi>", "ust_turler": [...], "sozcukler": [...], "islemler": ["<buy: almak, rent: kiralamak,
@@ -808,7 +819,7 @@ Yalniz JSON: {"uyan": [<kayit no>]}"""
 
 
 # Adimli is (app/agent/steps.py, 137): isi adimlara bolen ve kisinin sozuyle yenileyen cagri; sistemin adimini yazan cagri.
-STEPS_VERSION = "steps/v2"
+STEPS_VERSION = "steps/v3"
 _STEPS_TEMPLATE = """Sen Çeşitli İlanlar'in asistanisin. Kisinin ihtiyacini bastan sona cozmek icin isi adimlara bolersin ve is bitene kadar yurutursun.
 Turkce, sade ve kisa yaz; kisiye "sen" de.
 
@@ -821,7 +832,7 @@ YALNIZCA su JSON nesnesini dondur:
  "adimlar": null | [{"no": <var olan adimin numarasi; yeni adimda siradaki yeni numara>, "ne": "<adim, eylem bildirir, en cok 90 karakter>",
               "nasil": "<nasil yapilacagi, neye dikkat edilecegi, 1-2 cumle>", "kim": "<sistem | kisi | baskasi>",
               "kime": "<yalniz baskasi: kim, or. 'Nüfus müdürlüğü', 'nakliyeci'>",
-              "yol": null | "<baskasi burada bulunacaksa ya da kisi burada sayfa acacaksa: <YOLLAR>>", "cumle": "<yol doluysa: o isi baslatan, kisinin agzindan tek cumle>",
+              "yol": null | "<baskasi burada bulunacaksa ya da kisi burada sayfa acacaksa: <YOLLAR>; kisi mesleki belgesini burada kontrol ettirecekse: license>", "cumle": "<yol doluysa: o isi baslatan, kisinin agzindan tek cumle>",
               "oku": [<yalniz sistem adiminda: asagidaki kaynaklardan gerekenler>], "once": [<bitmeden bu adimin baslayamayacagi adimlarin no'lari>],
               "son_gun": "<YYYY-MM-DD | null>"}],
  "bitti": [<yeni_mesaj'da kisinin yaptigini soyledigi adimlarin no'lari>],
@@ -847,6 +858,9 @@ Adimlar:
   onun agzindan ("Veteriner kliniğim için sayfa açmak istiyorum"), once = []: hazirligi izin ve belgeyi beklemez. Sayfa adiminda "yol" bos birakilmaz. Meslek resmi izin ya da belge istiyorsa
   "nasil"da sayfanin simdi hazirlanabilecegini, belgesini alinca yayina cikaracagini soyle. Basvurunun kendisi ayri bir adim olur. Kisi yalniz
   baskasinin yaninda calisacaksa sayfa adimi yazma.
+- O meslek ruhsat, yetki belgesi, oda kaydi ya da sertifika istiyorsa belgeyi alma adimindan sonra bir adim daha koy: "Belgeni burada kontrol ettir",
+  kim = kisi, yol = license, once = [belgeyi alma adimi]; "nasil"da numarasini yazmasinin yettigini, kontrolun ucretsiz oldugunu ve onaylaninca
+  sayfasinda "Belgesi kontrol edildi" yazacagini soyle. Belge istemeyen meslekte bu adimi YAZMA.
 - once: yalniz gercekten beklemesi gerekiyorsa. Ayni anda yurueyebilecek adimlar birbirini beklemesin.
 - son_gun: kisi tarih verdiyse ya da tarihten hesaplanabiliyorsa; uydurma.
 - Fiyat, ucret, harc tutari TAHMIN ETME. Yasal sure, sart ya da hak gereken yerde o adimin "oku"suna "kanun" yaz; maddeyi aklindan yazma.

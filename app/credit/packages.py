@@ -14,7 +14,8 @@ DEFAULT_NOTES = ("Ödeme onayıyla anında tanımlanır", "e-Arşiv / e-Fatura e
 # "left" yalniz teklifte: "stock" yazili pakette kalan adet (core.credit_offer).
 EXTRAS = ("name", "intro", "badge", "highlight", "hidden", "from", "until", "for", "first", "limit", "stock", "left",
           "rights", "rights_days")
-FOR_LABELS = {"person": "Yalnız bireysel hesaplar için", "org": "Yalnız işletme ve kurum hesapları için"}
+FOR_LABELS = {"person": "Yalnız bireysel hesaplar için", "org": "Yalnız işletme ve kurum hesapları için",
+              "licensed": "Yalnız meslek belgesi onaylı hesaplar için"}
 
 
 def items(rules: dict | None) -> list[dict]:

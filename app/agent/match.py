@@ -18,7 +18,7 @@ from uuid import UUID
 from psycopg import AsyncConnection, errors
 from psycopg.types.json import Jsonb
 
-from app import actions, catalog, fees, limits, promos, seo, sponsor
+from app import actions, catalog, fees, licenses, limits, promos, seo, sponsor
 from app.agent import counterparts, photos, sellers, typeplaces
 from app.agent.flow import FlowError
 from app.agent.roles import display
@@ -506,11 +506,12 @@ async def suggestions(conn: AsyncConnection, owner_id: UUID, r: dict, limit: int
             WHERE owner_id = %s AND kind = 'interest_sent'""", (owner_id,))
     sent = {x["lid"] for x in await cur.fetchall()}
     sale = await find.for_sale(conn, [x for x in rows if x["owner_id"] != owner_id])
+    docs = await licenses.marks(conn, rows)
     out = []
     for x in rows:
         a = x["attributes"] or {}
         out.append({
-            "listing_id": str(x["id"]), "title": x["name"], "role_label": a.get("role_label"), **_sale(a, str(x["id"]), sale),
+            "listing_id": str(x["id"]), "title": x["name"], "role_label": a.get("role_label"), **_sale(a, str(x["id"]), sale), **docs.get(str(x["id"]), {}),
             "side": a.get("side"), "match": a.get("side") != mine,
             "fields": (a.get("fields") or [])[:MAX_FIELDS],
             **({"photo": a["photos"][0]} if a.get("photos") else {}),
@@ -594,6 +595,8 @@ async def listing_face(conn: AsyncConnection, n: dict, viewer: UUID | None = Non
 
         if bd := await public_badges(conn, n["owner_id"]):   # sayfanin sahibi dogrulanmis bir kurum (042)
             biz["badges"] = bd
+        if (key := (n["owner_id"], a.get("type"))) in (docs := await licenses.public(conn, [key])):      # kontrol edilmis meslek belgesi (138)
+            biz["documents"] = docs[key]
         from app.orgs import public_branch
 
         if br := await public_branch(conn, n["id"]):   # kurumun subesi ve obur subeleri (043)
@@ -876,7 +879,9 @@ async def express_interest(conn: AsyncConnection, owner_id: UUID, listing_id: UU
         r = await _intent(conn, owner_id, intent_id)
         if not (r["constraints"] or {}).get("sensitive_flag"):
             pv = preview(r)
-            frm = {"title": pv["title"], "role_label": pv["role_label"], "fields": pv["fields"][:4]}
+            key = (owner_id, r["constraints"].get("type") or r["constraints"].get("trade"))
+            docs = (await licenses.public(conn, [key])).get(key) if key[1] else None      # bu isin meslegine ait onayli belgesi (138)
+            frm = {"title": pv["title"], "role_label": pv["role_label"], "fields": pv["fields"][:4], **({"documents": [d["label"] for d in docs]} if docs else {})}
     payload = {"phone": phone_e164, "note": redact(note.strip())[:280], "from": frm}
     try:
         cur = await conn.execute("SELECT core.express_interest(%s, %s) AS id", (listing_id, Jsonb(payload)))

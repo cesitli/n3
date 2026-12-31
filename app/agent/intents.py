@@ -1505,7 +1505,7 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
 
     if (dest := navigate.match(text)) is not None:
         # Kisa ve acik gezinme istegi ("islerim", "hesabimi goster"): model cagrilmaz, bloklar sohbete konur
-        scr = await navigate.screen(conn, owner_id, role_edge_id, verified, dest, text if dest.get("source") == "credit" else "")
+        scr = await navigate.screen(conn, owner_id, role_edge_id, verified, dest, text if dest.get("source") in ("credit", "license") else "")
         if scr is not None:
             return await _shown(conn, owner_id, text, None, scr, dest, at)
 

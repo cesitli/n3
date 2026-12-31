@@ -923,6 +923,14 @@
 
   let archivedCount = 0;
   let railLoaded = false;
+  /* Kişinin beklediği karar (138: belgesi onaylandı ya da onaylanmadı): ana ekranda durur, bakınca kalkar */
+  function paintNews(news) {
+    const box = $("home-news");
+    if (!box) return;
+    box.hidden = !news.length;
+    box.replaceChildren(...news.map((x) => el("div", { class: "card group" + (x.state === "active" ? "" : " hot") }, [el("span", { text: x.say }),
+      el("div", { class: "actions" }, [x.href ? el("a", { class: "btn primary", href: x.href, text: "Kontrol et" }) : el("button", { type: "button", class: "btn primary", text: "Belgeme bak", onclick: () => { box.hidden = true; $("ask-input").value = "belgem"; ask(); } })])])));
+  }
   /* jobs: aynı açılışta zaten istenmiş /v1/jobs (route); verilmezse yeniden istenir. */
   async function loadRail(jobs) {
     // Arşiv yalnız "Taslakta kalan" sayısı içindir: sol taraf onu beklemez, gelince sayı eklenir
@@ -935,6 +943,7 @@
       railJobs = (r && r.jobs) || [];
       railDone = (r && r.done) || [];
       takeStarts(r);
+      paintNews((r && r.news) || []);
       paintViewer(r && r.viewer);
       if (r && r.viewer && r.viewer.verified && !toolsAsked) { toolsAsked = true; api("GET", "/v1/me/tools").then(paintTools, () => paintTools(null)); }
       paintActing(r && r.acting);
@@ -4020,6 +4029,25 @@
         : [el("button", { type: "button", class: "chip esc", text: "Onayı geri al", onclick: run(row, `/v1/admin/sellers/${x.id}`, body("revoke")) })]));
       return row;
     }) : [el("p", { class: "muted small", text: "Bekleyen satıcı yok." })]));
+    if (v.licenses) parts.push(section("Mesleki belgeler", v.licenses.length ? v.licenses.map((x) => {
+      const wait = x.status === "pending";
+      const why = reason(wait ? "Gerekçe (belgenin sahibine gösterilir)" : "Geri alma gerekçesi (belgenin sahibine gösterilir)");
+      const until = el("input", { type: "date", "aria-label": "Belgenin resmî kayıttaki son günü" });
+      until.value = x.until || "";
+      const row = el("div", { class: "card group" + (wait ? " hot" : "") }, [
+        el("span", { class: "rhead" }, [el("b", { text: `${x.trade}: ${x.label}` }), el("span", { class: "tag" + (wait ? "" : " shared"), text: wait ? "onay bekliyor" : "onaylı" })]),
+        BLOCKS.facts({ rows: [{ k: "Belge no", v: x.number }, { k: "Veren", v: x.issuer }, { k: "Hesap", v: (x.name || "Adı yok") + (x.org ? " (kurum)" : "") }, ...(x.until ? [{ k: "Son günü", v: x.until.split("-").reverse().join(".") }] : [])] }),
+        x.same ? el("span", { class: "small", text: `Aynı numara ${x.same} başka hesapta da var.` }) : null,
+        wait ? (x.url ? el("a", { class: "small", href: x.url, target: "_blank", rel: "noopener noreferrer", text: "Resmî kayıtta sorgula" })
+          : el("span", { class: "muted small", text: "Belgeyi veren kurumun kaydından numarayı ve adı kontrol et; kontrol edemiyorsan nedenini yazıp reddet." })) : null,
+        wait ? el("label", { class: "afield" }, [el("span", { class: "small", text: "Belgenin son günü (varsa; o gün geçince onay işareti kalkar)" }), until]) : null, why].filter(Boolean));
+      const body = (action) => () => ({ action, reason: why.value.trim(), ...(action === "accept" && until.value ? { until: until.value } : {}) });
+      row.append(el("div", { class: "actions" }, wait
+        ? [el("button", { type: "button", class: "btn primary", text: "Onayla", onclick: run(row, `/v1/admin/licenses/${x.id}`, body("accept")) }),
+           el("button", { type: "button", class: "btn", text: "Reddet", onclick: run(row, `/v1/admin/licenses/${x.id}`, body("reject")) })]
+        : [el("button", { type: "button", class: "chip esc", text: "Onayı geri al", onclick: run(row, `/v1/admin/licenses/${x.id}`, body("revoke")) })]));
+      return row;
+    }) : [el("p", { class: "muted small", text: "Bekleyen belge yok." })]));
     // İki taraf "Gerçekleşti mi?" sorusuna farklı cevap verdi: karar iki tarafa gerekçesiyle bildirilir, sonuç kapanır
     if ((v.disputes || []).length) parts.push(section("Çelişen sonuçlar", v.disputes.map((d) => {
       const why = reason("Kararın gerekçesi (iki taraf da okur)");
@@ -4951,7 +4979,7 @@
           c.lines = () => c.rights.flatMap((x) => x.lines.map((L) => ({ x, L, k: whole(L.n.value), max: L.max && L.max.value.trim() ? kurusOf(L.max.value) : null })).filter((y) => y.L.n.value.trim() && y.L.n.value.trim() !== "0"));
           c.rdays = count("Hakların geçerlilik günü", p.rights_days, "süresiz");
           c.from = day("Satış başlangıcı", p.from); c.until = day("Satışın son günü", p.until);
-          c.who = chips([{ id: "", label: "Herkes" }, { id: "person", label: "Bireysel hesap" }, { id: "org", label: "İşletme ve kurum" }], false, (p.for || [""])[0]);
+          c.who = chips([{ id: "", label: "Herkes" }, { id: "person", label: "Bireysel hesap" }, { id: "org", label: "İşletme ve kurum" }, { id: "licensed", label: "Meslek belgesi onaylı hesap" }], false, (p.for || [""])[0]);
           c.limit = count("Hesap başına en çok", p.limit, "sınırsız"); c.stock = count("Toplam adet", p.stock, "sınırsız");
           c.first = yes("Yalnız ilk kredi yüklemesinde alınabilsin", p.first);
           c.hidden = yes("Listede gösterme, yalnız bağlantısıyla satılsın", p.hidden);
@@ -4964,7 +4992,7 @@
             c.rights.forEach((x) => x.paint());
             const rights = c.lines().filter((y) => y.k > 0);
             const title = c.title.value.trim(), tr = (iso) => iso.split("-").reverse().join(".");
-            const terms = [{ person: "Yalnız bireysel hesaplar için", org: "Yalnız işletme ve kurum hesapları için" }[c.who.get()], c.first.get() ? "Yalnız ilk kredi yüklemesinde" : null,
+            const terms = [{ person: "Yalnız bireysel hesaplar için", org: "Yalnız işletme ve kurum hesapları için", licensed: "Yalnız meslek belgesi onaylı hesaplar için" }[c.who.get()], c.first.get() ? "Yalnız ilk kredi yüklemesinde" : null,
               whole(c.limit.value) ? `Hesap başına en çok ${whole(c.limit.value)} kez` : null, c.until.value ? "Son gün " + tr(c.until.value) : null, whole(c.stock.value) ? `En çok ${whole(c.stock.value)} adet` : null];
             c.view.replaceChildren(el("div", { class: "pack" + (c.star.get() ? " pack-star" : "") }, [c.badge.value.trim() ? el("span", { class: "tag", text: c.badge.value.trim() }) : null,
               el("h2", { text: title || credit(n + gift) + " kredi" }), title ? el("p", { class: "amount", text: credit(n + gift) + " kredi" }) : null,
@@ -5689,7 +5717,7 @@
         el("span", { class: "fd-top" }, [el("b", { text: x.title }), el("b", { class: x.price ? "fd-price" : "fd-price none", text: x.price || "Fiyat yazmıyor" })]),
         (x.why || []).length ? el("span", { class: "fd-why", text: x.why.join(" · ") }) : null,
         x.facts.length ? el("span", { class: "small", text: x.facts.join(" · ") }) : null,
-        el("span", { class: "muted small", text: [x.own ? "Senin kaydın" : null, x.page || x.sub, x.where].filter(Boolean).join(" · ") })].filter(Boolean))]),
+        el("span", { class: "muted small", text: [x.own ? "Senin kaydın" : null, x.page || x.sub, x.where].filter(Boolean).join(" · ") }), docMark(x)].filter(Boolean))]),
       x.buy ? buyHere(x) : null].filter(Boolean));
     // Satışa açık tek ürün tam uyduysa kart hemen açılır; birden çoksa kişi hangisini istediğini seçer
     const buyHere = (x) => (b.items.length === 1 && b.items[0] === x ? buyCard(x.listing_id, { picks: x.picks, inList: true })
@@ -6008,6 +6036,7 @@
         return el("div", { class: "sugg" }, [
           x.from && x.from.title ? el("b", { text: x.from.title }) : el("b", { text: "Bir kullanıcı" }),
           x.from && x.from.role_label ? el("span", { class: "muted small", text: x.from.role_label }) : null,
+          docMark(x.from),
           fieldList(x.from && x.from.fields),
           x.note ? el("span", { text: "“" + x.note + "”" }) : null,
           wa ? el("a", { class: "btn wa", href: wa, target: "_blank", rel: "noopener noreferrer", text: "WhatsApp'tan dön" }) : null,
@@ -6017,6 +6046,8 @@
     ]);
   }
 
+  // Kontrol edilmiş mesleki belge (138): yalnız ne olduğu yazar, üstünlük ya da sıra bildirmez
+  const docMark = (x) => ((x && x.documents) || []).length ? el("span", { class: "small doc-ok", text: "✓ Belgesi kontrol edildi: " + x.documents.join(", ") }) : null;
   // Kaydın kimden olduğu: satıcısı doğrulanmışsa adı, değilse sahibinin rolü
   const whose = (x) => (x.seller ? "Satıcı: " + x.seller : x.role_label);
   // "Satın al": dokununca yerine sipariş kartı gelir (arama listesi ve işin içindeki öneri aynı düğme)
@@ -6033,6 +6064,7 @@
           el("span", { class: "tag" + (x.match ? " shared" : ""), text: x.side === "supply" ? "Sunuyor" : "Arıyor" })]),
         x.price ? el("b", { class: "fd-price", text: x.price }) : null,
         el("span", { class: "muted small", text: [whose(x), x.age_days ? x.age_days + " gün önce" : "bugün"].filter(Boolean).join(" · ") }),
+        docMark(x),
         fieldList(x.price ? (x.fields || []).filter((f) => f.value !== x.price) : x.fields),
       ].filter(Boolean));
       if (x.booking || x.business) box.append(el("div", { class: "actions" }, [el("a", { class: "btn primary",
@@ -6660,7 +6692,10 @@
       if (v.run && !failedRun) send("run", v.run);
     }
     const act = (label, op, x, primary) => el("button", { type: "button", class: "btn" + (primary ? " primary" : ""), text: label, disabled: !!busy,
-      onclick: () => { if (op === "run") failedRun = null; send(op, x && x.id); } });
+      onclick: () => { if (op === "license") return showLicense(x); if (op === "run") failedRun = null; send(op, x && x.id); } });
+    // Belge adımı: kart adımın içinde açılır; belge onaylanınca adım kendiliğinden biter
+    const papers = {};
+    const showLicense = (x) => { papers[x.id] = papers[x.id] || licenseCard({ trade: x.trade }); paint(); };
     function row(x, n) {
       const mine = busy && busy.step === x.id;
       const facts = [x.by && x.who === "other" ? x.by : x.who === "system" && x.state === "done" ? "Ben yaptım" : STEP_WHO[x.who], x.due && x.state === "todo" ? "son gün " + longDate(x.due) : null,
@@ -6673,6 +6708,7 @@
         x.child ? el("button", { type: "button", class: "btn", text: "İşi aç: " + x.child.title, onclick: () => Flow.open(x.child.intent_id) }) : null,
         x.state === "todo" && x.ops.length && !mine && !(x.who === "system" && !failedRun)
           ? el("div", { class: "actions" }, x.ops.map((o) => act(x.who === "system" ? "Yeniden dene" : o.label, o.id, x, o.primary))) : null,
+        x.state === "todo" && papers[x.id] ? papers[x.id] : null,
         x.state === "done" && x.ops.some((o) => o.id === "undo") ? el("button", { type: "button", class: "link-btn", text: "Geri al", disabled: !!busy, onclick: () => send("undo", x.id) }) : null,
       ];
       const cls = x.state === "done" ? "done" : x.state === "failed" ? "no" : x.ready || x.child ? "now" : "wait";
@@ -8740,6 +8776,75 @@
   }
   BLOCKS_EXTRA.credit = (b) => creditCard(b.data || {});
 
+  /* Mesleki belgem (138): her meslekten kişi belgesini yazar, ekibimiz veren kurumun kaydından ücretsiz kontrol eder. Hangi
+     belgenin istendiği sunucudan gelir (katalog ya da vekilin önerisi); bilinmiyorsa kişi kendisi yazar. d: {trade} */
+  function licenseCard(d) {
+    const box = el("div", { class: "kredi-s belge" }, [working("Belgelerine bakıyorum…")]);
+    let v = null;
+    const load = async () => { try { v = await api("GET", "/v1/me/licenses"); paint(d.trade && !v.items.some((x) => x.state === "pending" || x.state === "active") ? { trade: d.trade } : null); } catch (e) { box.replaceChildren(say(e.message, "err")); } };
+    const drop = async (x, b) => { b.disabled = true; try { v = await api("DELETE", "/v1/me/licenses/" + encodeURIComponent(x.id)); paint(); } catch (e) { b.disabled = false; box.append(say(e.message, "err")); } };
+    const item = (x) => el("div", { class: "card group" }, [
+      el("span", { class: "rhead" }, [el("b", { text: x.label }), el("span", { class: "tag" + (x.state === "active" ? " shared" : ""), text: x.state_label })]),
+      el("span", { class: "muted small", text: [x.trade, x.number, x.issuer, x.until ? "son gün " + x.until : null].filter(Boolean).join(" · ") }),
+      x.reason ? el("span", { class: "small", text: "Neden: " + x.reason }) : null,
+      x.state === "active" ? el("span", { class: "small", text: "Sayfanda, aramada ve tekliflerinde “Belgesi kontrol edildi” yazıyor." }) : null,
+      el("div", { class: "actions" }, [["rejected", "revoked", "over"].includes(x.state) ? el("button", { type: "button", class: "btn primary", text: x.state === "over" ? "Yenisini ekle" : "Düzeltip yeniden gönder", onclick: () => paint(x) }) : null,
+        el("button", { type: "button", class: "chip esc", text: x.state === "pending" ? "Vazgeç" : "Kaldır", onclick: (ev) => drop(x, ev.currentTarget) })].filter(Boolean))].filter(Boolean));
+    // Onaylı hesaba özel ücretli üyelik: tutarı ve hakları yönetici koyar; satışta paket yoksa hiç görünmez
+    const member = (p) => { const slot = el("div");
+      return el("div", { class: "card group" }, [el("b", { text: p.label }), p.intro ? el("span", { class: "muted small", text: p.intro }) : null,
+        el("ul", { class: "rights small" }, [...(p.rights || []), ...(p.terms || [])].map((t) => el("li", { text: t }))),
+        el("div", { class: "actions" }, [el("button", { type: "button", class: "btn", text: "Üyeliği al", onclick: (ev) => { ev.currentTarget.hidden = true; slot.append(creditCard({ open: "topup", amount_kurus: p.amount_kurus })); } })]), slot].filter(Boolean)); };
+    function paint(edit) {
+      if (!v.open) return box.replaceChildren(say(v.say, "sys"));
+      const add = el("button", { type: "button", class: "btn" + (v.items.length ? "" : " primary"), text: v.items.length ? "Başka belge ekle" : "Belge ekle", onclick: () => paint({}) });
+      box.replaceChildren(el("p", { class: "small", text: "Mesleğinin ruhsatını, yetki belgesini, oda kaydını ya da sertifikanı yaz; ekibimiz veren kurumun kaydından ücretsiz kontrol etsin. Onaylanınca müşterin bunu sayfanda görür." }),
+        ...v.items.map(item), edit ? form(edit) : el("div", { class: "actions" }, [add]),
+        ...(v.packages || []).length ? [section("Onaylı hesabına özel üyelik", [el("p", { class: "muted small", text: "Belge onayı ücretsizdir ve üyelik almasan da durur. Üyelik ek hak verir, aramada sıranı değiştirmez." }), ...v.packages.map(member)])] : []);
+    }
+    function form(x) {
+      const inp = (label, value, more) => el("input", { type: "text", "aria-label": label, value: value || "", ...more });
+      const trade = inp("Mesleğin", x.trade, { maxlength: 60, placeholder: "örn: emlakçı, elektrikçi, psikolog" }), label = inp("Belgenin adı", x.label, { maxlength: 80 });
+      const no = inp("Belge ya da sicil numarası", x.number, { maxlength: 60 }), by = inp("Belgeyi veren kurum", x.issuer, { maxlength: 100 }), until = el("input", { type: "date", "aria-label": "Belgenin son günü" });
+      const ok = el("input", { type: "checkbox" }), msg = el("div", { class: "say" }), note = el("span", { class: "muted small", role: "status" });
+      const lab = (t, n) => el("label", { class: "afield" }, [el("span", { class: "small", text: t }), n]);
+      let asked = "", mine = !!x.label;
+      label.addEventListener("input", () => { mine = true; });
+      async function ask() {
+        const t = trade.value.trim().replace(/\s+/g, " ");
+        if (t.length < 2 || t === asked || mine) return;
+        asked = t; note.textContent = "Bu meslekte hangi belge olur, bakıyorum…";
+        let h = {};
+        try { h = await api("GET", "/v1/me/licenses/hint?trade=" + encodeURIComponent(t)); } catch (_) { /* öneri isteğe bağlı */ }
+        if (asked !== t || mine) { if (mine) note.textContent = ""; return; }
+        label.value = h.label || ""; if (h.by) by.value = h.by; if (h.hint) no.placeholder = h.hint;
+        note.textContent = h.label ? "Bu meslekte genelde bu belge olur. Seninki başkaysa değiştir." : "Belgenin adını sen yaz.";
+      }
+      trade.addEventListener("change", ask);
+      const picks = (v.trades || []).filter((t) => t !== x.trade);
+      const chips = picks.length ? el("div", { class: "chips", role: "group", "aria-label": "Sayfalarının mesleği" }, picks.map((t) => el("button", { type: "button", class: "chip", text: t, onclick: () => { trade.value = t; mine = false; ask(); } }))) : null;
+      const send = el("button", { type: "button", class: "btn primary", text: "Kontrole gönder", onclick: async () => {
+        const val = (n) => n.value.trim().replace(/\s+/g, " ");
+        const bad = !val(trade) ? "Mesleğini yaz." : !val(label) ? "Belgenin adını yaz." : !/\d/.test(val(no)) ? "Belgenin üzerindeki numarayı yaz." : !val(by) ? "Belgeyi veren kurumu yaz." : !ok.checked ? "Belgenin adının görünmesini onaylaman gerekiyor." : null;
+        msg.replaceChildren(...(bad ? [say(bad, "err")] : []));
+        if (bad) return;
+        send.disabled = true;
+        try { v = await api("POST", "/v1/me/licenses", { trade: val(trade), label: val(label), number: val(no), issuer: val(by), ...(until.value ? { until: until.value } : {}), consent: true }); paint(); box.scrollIntoView({ block: "center" }); }      // kart kısalınca ekrandan kaçmasın
+        catch (e) { send.disabled = false; msg.replaceChildren(say(e.message, "err")); }
+      } });
+      ok.addEventListener("change", () => msg.replaceChildren());
+      if (x.trade && !x.label) ask();
+      return el("div", { class: "card group" }, [lab("Mesleğin", trade), chips, lab("Belgenin adı", label), note, lab("Belge ya da sicil numarası", no),
+        el("span", { class: "muted small", text: "T.C. kimlik numaranı yazma. Numarayı yalnız sen ve kontrol eden ekibimiz görür; yapay zekâya gitmez." }),
+        lab("Belgeyi veren kurum", by), lab("Son günü (varsa)", until),
+        el("label", { class: "check small" }, [ok, document.createTextNode(" Bilgiler doğru. Onaylanınca belgemin adı ve veren kurum sayfamda ve tekliflerimde görünsün.")]), msg,
+        el("div", { class: "actions" }, [send, el("button", { type: "button", class: "btn", text: "Vazgeç", onclick: () => paint() })])].filter(Boolean));
+    }
+    load();
+    return box;
+  }
+  BLOCKS_EXTRA.license = (b) => licenseCard(b.data || {});
+
   // Ücret ödendi: yayına girdiyse ilana götürür; giremediyse (iş kapandı, fiyat değişti) tutar kredi olarak durur
   function feePaid(s) {
     return [say(s.published ? `Ödeme alındı (${s.amount}). ${s.words.done}`
@@ -9709,13 +9814,15 @@
     const limits = () => (cat[type] || {}).limits || {};
     const shut = (x) => (limits().closed || []).includes(x);
     const licenseIn = el("input", { type: "text", maxlength: 60, value: s.license_no || "" });
-    const licenseName = el("span", { class: "help" });
+    const licenseName = el("span", { class: "help" }), licenseSay = el("div");
     const limitBox = el("div", { class: "bk-limits" });
     function paintLimits() {
       const m = limits(), l = m.license;
       form.classList.toggle("no-price", shut("price"));
+      licenseSay.replaceChildren(...(l && l.check && v.license ? [say(v.license.say, v.license.state === "rejected" || v.license.state === "revoked" ? "err" : "sys")]
+        : l && l.check ? [say("Kanun, bu belge kontrol edilmeden sayfanın yayınlanmasına izin vermiyor. Numaranı yaz, ekibimiz resmî kayıttan ücretsiz kontrol etsin.", "sys")] : []));
       if (l) { licenseName.textContent = `${l.label} (yayınlamak için gerekli, sayfanda görünür)`; licenseIn.placeholder = l.hint || l.label; licenseIn.setAttribute("aria-label", l.label); }
-      limitBox.replaceChildren(...[l ? licenseName : null, l ? licenseIn : null, m.why ? el("p", { class: "muted small", text: m.why }) : null].filter(Boolean));
+      limitBox.replaceChildren(...[l ? licenseName : null, l ? licenseIn : null, l && l.check ? licenseSay : null, m.why ? el("p", { class: "muted small", text: m.why }) : null].filter(Boolean));
       if (SEC.offer) { const h = SEC.offer.querySelector(":scope > .help"); if (h) h.textContent = shut("price") ? "İşaretle ya da kendi konunu ekle. Bu meslekte fiyat yazılmaz." : P.offer_help; }
     }
     let typeMine = !!v.saved && type !== "diger";   // işletmenin kendi seçimi: öneri bunu değiştirmez
@@ -10519,8 +10626,9 @@
       if (publish && v.terms_needed && !ok.checked) return msg.append(say("Yayınlamak için şartları onaylaman gerekiyor.", "err"));
       btn.disabled = true;
       try {
-        await api("POST", `/v1/jobs/${encodeURIComponent(d.intent_id)}/booking`, { setup: x, publish,
+        const r = await api("POST", `/v1/jobs/${encodeURIComponent(d.intent_id)}/booking`, { setup: x, publish,
           accept_terms: publish && ok.checked, ...(asDraft ? { draft: true } : {}), ...(o.fees && Object.keys(o.fees).length ? { fees: o.fees } : {}) });
+        if (publish && !r.published && r.waiting) { btn.disabled = false; if (v.license) v.license = { state: "pending", say: r.waiting }; paintLimits(); return msg.append(say("Sayfanı kaydettim. " + r.waiting, "sys")); }
         if (o.then) return go2(o.then);
         refresh();
       } catch (e) { btn.disabled = false; msg.append(say(e.message, "err")); }

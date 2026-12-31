@@ -30,7 +30,8 @@ Arama motoru tipi (schema_org, 051): isletme sayfasinin yapilandirilmis verisind
 
 Meslek kisitlari (closed, 107; meslek kanunlari): kanunun ucret duyurusunu ya da reklami yasakladigi mesleklerde hangi
 yuzeylerin kapali oldugu turun kaydindadir; ustteki kisit alt turde de gecerlidir, alt tur onu yalniz `open` ile acar (closed_in). `closed_why`: sahibine
-gosterilen neden, `license`: yayindan once istenen sicil numarasi ({label, hint}). Meslek adi kodda gecmez.
+gosterilen neden, `license`: yayindan once istenen belge ya da sicil numarasi ({label, hint, doc, by, url, check}; 138: doc belgenin
+adi, by veren kurum, url resmi sorgu adresi, check kanun belge dogrulanmadan yayini yasakliyor). Meslek adi kodda gecmez.
 
 Okuma: acilista ve her REFRESH_SECONDS saniyede bir seed+shared turler bellege yuklenir; emerging turler
 ihtiyac aninda tek tek okunur (`fetch`) ve sinirli bir onbellekte tutulur. Senkron kod (`trade_for`,
@@ -334,7 +335,10 @@ def _license(v) -> dict:
     """Sicil numarasi alani; etiketi olmayan tanim yok sayilir."""
     if not isinstance(v, dict) or not str(v.get("label") or "").strip():
         return {}
-    return {k: str(v[k]).strip()[:60] for k in ("label", "hint") if v.get(k)}
+    out = {k: str(v[k]).strip()[:80] for k in ("label", "hint", "doc", "by", "url") if v.get(k)}
+    if not out.get("url", "https://").startswith("https://"):
+        out.pop("url")
+    return {**out, **({"check": True} if v.get("check") is True else {})}
 
 
 FACES = ("product",)

@@ -8,7 +8,7 @@ Model yonetici karari veremez; bu modulde model cagrilmaz.
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -319,6 +319,11 @@ async def overview(conn: AsyncConnection) -> dict:
             if e.status != 503:
                 raise
         try:
+            out["licenses"] = [_license_row(x) for x in await _q(conn, "SELECT * FROM core.admin_licenses(50)")]
+        except FlowError as e:   # 138 kurulmamis
+            if e.status != 503:
+                raise
+        try:
             out["claims"] = [{**x, "id": str(x["id"]), "place_id": str(x["place_id"]), "created_at": x["created_at"].isoformat()}
                              for x in await _q(conn, "SELECT * FROM core.admin_claims(50)")]
         except FlowError as e:   # 103 kurulmamis
@@ -463,6 +468,24 @@ def _seller_row(x: dict) -> dict:
 
 async def seller_decide(conn: AsyncConnection, owner_id: UUID, body: BadgeDecideIn) -> dict:
     rows = await _q(conn, "SELECT core.admin_seller_decide(%s, %s, %s) AS st", (owner_id, body.action, body.reason))
+    return {"ok": True, "status": rows[0]["st"]}
+
+
+class LicenseDecideIn(BadgeDecideIn):
+    until: date | None = None      # onayda: belgenin resmi kayittaki son gunu
+
+
+def _license_row(x: dict) -> dict:
+    """Kontrol edilecek belge: numarasi, veren kurum ve (biliniyorsa) resmi sorgu adresi."""
+    from app.licenses import doc_of
+
+    return {"id": str(x["id"]), "name": x["owner_name"], "org": x["owner_kind"] == "org", "trade": x["trade"], "label": x["label"], "number": x["number"], "issuer": x["issuer"],
+            "until": x["valid_until"].isoformat() if x["valid_until"] else None, "status": x["status"], "url": doc_of(x["type_key"]).get("url"),
+            "same": x["same"], "at": x["created_at"].isoformat()}
+
+
+async def license_decide(conn: AsyncConnection, license_id: UUID, body: LicenseDecideIn) -> dict:
+    rows = await _q(conn, "SELECT core.admin_license_decide(%s, %s, %s, %s) AS st", (license_id, body.action, body.reason, body.until))
     return {"ok": True, "status": rows[0]["st"]}
 
 

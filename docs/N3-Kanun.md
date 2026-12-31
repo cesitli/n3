@@ -18,6 +18,8 @@ değildir. Buradaki bir satırı daraltmak ya da genişletmek için kanunun kend
 | İşlem kaydı | Onaylanan siparişin kaydı ve adresi 10 yıl saklanır | 6563 sayılı Kanun md. 11 |
 | Reklam mesajı | Önceden izin, İYS kaydı | 6563 sayılı Kanun |
 | Avukat, hekim gibi meslekler | Ücret duyurusu, reklam ve müşteri yönlendirme kısıtlıdır. Hangi türde neyin kapalı olduğu tür kaydındadır | Meslek kanunları, sağlıkta tanıtım yönetmeliği |
+| Emlak işletmesi | Yetki belgesi resmî kayıttan kontrol edilmeden sayfası yayınlanmaz. Aynı şartı koyan başka meslek çıkarsa tür kaydına `check` yazılır | Taşınmaz Ticareti Hakkında Yönetmelik md. 12 |
+| Kontrol edilmiş mesleki belge | Üstünlük gibi sunulmaz, sıralamayı değiştirmez | Ticari Reklam ve Haksız Ticari Uygulamalar Yönetmeliği md. 7 |
 | İşe alıma aracılık, bağış toplama | İzin gerekir. İzin yolu gösterilir | 4904 ve 2860 sayılı kanunlar |
 | Kullanıcı içeriği | Şikâyet ve kaldırma yolu | 5651 sayılı Kanun |
 
@@ -39,6 +41,7 @@ Avukat:
 - Hizmet kredisinin 6493 kapsamı dışında kaldığı, iade ve süre dolumu, yükleme ve harcama üst sınırları.
 - Kısıtlı mesleklerde sayfa ve randevu için ücret alınıp alınamayacağı, listede göstermenin yönlendirme, kişiye özel teklifin
   tanıtım sayılıp sayılmadığı.
+- Mesleki belge numarasının kontrol için alınması ve gizlilik metnindeki yazılışı. “Belgesi kontrol edildi” ibaresi.
 - İşe alım ve bağış toplama işlerinin hangi izinle açılabileceği.
 - Ücretli görünürlükte reklam kuralları, aracı hizmet sağlayıcı yükümlülükleri, mesafeli satış adımlarının yeterliliği.
 - Siparişin adresinin 10 yıl saklanması, satıcıya ve kargoya geçmesinde aydınlatmanın yetip yetmediği.

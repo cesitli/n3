@@ -32,7 +32,7 @@ from psycopg import AsyncConnection, errors
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app import actions, fees, images, limits, modules, seo
+from app import actions, fees, images, licenses, limits, modules, seo
 from app.agent import pagelearn
 from app.agent.flow import FlowError
 from app.agent.orders import DELIVERY_LABELS, overlay_stock
@@ -1384,6 +1384,8 @@ async def renew(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, expected
         setup = Setup.model_validate(overlay_stock(c["booking"], ended["attributes"]))
         out = await save(conn, owner_id, intent_id, setup, publish=True, accept_terms=accept_terms,
                          expected={(actions.paid_step(KIND) or {}).get("price"): expected_kurus} if expected_kurus else None)
+        if not out["published"]:        # belge kontrolu bekleniyor (138)
+            return out
         if c.get("booking_edit"):       # bekleyen degisiklikleri yenileme yayina almaz, atmaz da
             await conn.execute("UPDATE core.intents SET constraints = constraints || %s WHERE id = %s AND owner_id = %s",
                                (Jsonb({"booking_edit": c["booking_edit"]}), intent_id, owner_id))
@@ -1499,6 +1501,7 @@ async def owner_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> 
         if live else None,
         "listing_id": str(live["id"]) if live else None,
         "until": (live["attributes"] or {}).get("expires_at") if live else None,
+        "license": await licenses.page_state(conn, owner_id, bt),      # yayini belge onayina bagli meslekte belgenin durumu (138)
         "terms_needed": not terms_ok, "terms": page_terms(shows_contact(r), bool(r["role_sensitive"])),
         "contact_open": shows_contact(r),    # isletme sayfasi: telefon zorunlu ve gorunur (13.11)
         "role_label": role_label,
@@ -1611,6 +1614,8 @@ async def _payable(conn: AsyncConnection, owner_id: UUID, r: dict) -> tuple[dict
         return None, {}, live, "Önce sayfanı kur ve kaydet."
     if live is None and (gap := _contact_gap(c["booking"].get("contact"), r)):
         return None, {}, live, gap
+    if live is None and (st := await licenses.page_state(conn, owner_id, c["booking"].get("business_type"))) and st["state"] != "active":
+        return None, {}, live, st["say"]
     if live is None:
         f = await fees.view(conn, KIND, r["id"], c, LIVE_DAYS)
         return f, actions.paid_step(KIND) or {}, live, None
@@ -1758,6 +1763,11 @@ async def save(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, setup: Se
     out = {"saved": True, "published": live is not None}
     if publish and not live:
         await _republish_ok(conn, c)
+    # Belge dogrulanmadan yayinlanamayan meslek (138): numara kontrole gider, sayfa taslakta bekler
+    if setup.license_no and (wait := await licenses.gate(conn, owner_id, setup.business_type, setup.license_no, live=live is not None)):
+        if live:
+            raise FlowError(wait, 422)
+        out["waiting"], publish = wait, False
 
     if publish or live:
         if (lic := catalog_license(setup.business_type)) and not setup.license_no:
