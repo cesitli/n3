@@ -1323,11 +1323,12 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
                     intent_id: UUID | None = None, *, force_new: bool = False,
                     role_fixed: bool = False, talk: int = 0, verified: bool = False,
                     start: bool = False, after: str | None = None, drop: set[str] | None = None,
-                    chosen: tuple[str, str] | None = None) -> ChatResult:
+                    chosen: tuple[str, str] | None = None, at_page: str | None = None) -> ChatResult:
     """role_fixed: kullanici sol seritte rolu acikca secti; yeni is o role acilir (model rol degistirmez) ve
     benzer yarim is yalniz o rolde aranir. talk: ekranda bu mesajdan once gorunen issiz (sohbet) mesaj sayisi.
     start: isi kisi dugmeyle baslatti, cumle arama sayilmaz. after, drop: ekrandaki liste (find.narrow).
-    chosen: (tur, islem) dokunarak secildi; almaksa ve satista urunu varsa is yerine urunler gelir."""
+    chosen: (tur, islem) dokunarak secildi; almaksa ve satista urunu varsa is yerine urunler gelir.
+    at_page: yazarken baktigi ekranin adresi (Kredim, Stok ...); "burada" ve eksik istekler ona gore anlasilir."""
     s = get_settings()
     _role.set(role_edge_id)
     if chitchat.crisis(message):
@@ -1503,7 +1504,7 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
 
     if (dest := navigate.match(text)) is not None:
         # Kisa ve acik gezinme istegi ("islerim", "hesabimi goster"): model cagrilmaz, bloklar sohbete konur
-        scr = await navigate.screen(conn, owner_id, role_edge_id, verified, dest)
+        scr = await navigate.screen(conn, owner_id, role_edge_id, verified, dest, text if dest.get("source") == "credit" else "")
         if scr is not None:
             return await _shown(conn, owner_id, text, None, scr, dest, at)
 
@@ -1543,6 +1544,9 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
     # Selam, "devam edelim" ve ayni isi yeniden isteme dahil her mesaji model yanitlar: suren isleri gorur,
     # anmaya ya da oraya donmeye kendisi karar verir (sabit karsilama ya da yonlendirme yok).
     mctx["gidilecekler"] = navigate.for_model()
+    screen_now = navigate.here(at_page)
+    if screen_now:
+        mctx["bulundugu_ekran"] = screen_now
     here = str(intent_id) if intent_id else None   # onaylanmis bir isin sayfasindan yaziyor
     open_jobs = await control.jobs_for(conn, owner_id, "" if sensitive else text, here)
     mctx.update(control.for_model(model_rows(open_jobs), here))
@@ -1622,7 +1626,7 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
         # Soru: istenen kaynaklar okunur, cevap okunandan yazilir. Is acilmaz; cevap sonuctur (Sozlesmeler 1.11)
         dest = navigate.by_key(turn.out.git)
         scr = await navigate.screen(conn, owner_id, role_edge_id, verified, dest, text) if dest else None
-        a = await answers.respond(conn, owner_id, role_edge_id, text, turn.out.oku, prior=prior, past=past, remembered=remembered,
+        a = await answers.respond(conn, owner_id, role_edge_id, text, turn.out.oku, prior=prior, past=past, remembered=remembered, place=screen_now,
                                   shown=": ".join(filter(None, (dest["label"], dest.get("about")))) if scr else None)
         have = {b["id"] for b in a.blocks}          # okunan kaynak ayni blogu zaten getirmis olabilir
         a.blocks += [b for b in (scr or {}).get("blocks") or [] if b["id"] not in have]

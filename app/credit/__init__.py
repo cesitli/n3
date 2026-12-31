@@ -280,6 +280,18 @@ async def summary(conn: AsyncConnection) -> dict | None:
     return {"available": tl(b["available_kurus"]), "held": tl(b["held_kurus"]) if b["held_kurus"] else None}
 
 
+async def facts(conn: AsyncConnection) -> dict | str:
+    """Vekilin "kredim bitti mi", "neye harcadım", "faturam kesildi mi" sorularina cevabi icin kisinin kendi kaydi."""
+    v = await overview(conn)
+    if not (v["statement"] or v["payments"] or v["held_kurus"]):
+        return "kredi yüklenmemiş, hareket ve fatura yok"
+    return {"kullanilabilir": v["available"], **({"ayrilan": v["held"]} if v["held_kurus"] else {}),
+            "son_hareketler": [{"tarih": s["on"], "tutar": s["amount"], "ne": " · ".join(x for x in (s["kind_label"], s["label"], s["reason"]) if x)}
+                               for s in v["statement"][:10]],
+            "odemeler": [{k: x for k, x in (("tarih", p["on"]), ("tutar", p["amount"]), ("durum", p["status_label"]), ("fatura", p["invoice"]),
+                                            ("iade", p["refunded"])) if x} for p in v["payments"][:5]]}
+
+
 # ---------------------------------------------------------------------------
 # Diger modullerin harcama yardimcilari (kullanici onayindan sonra; genel bir "harca" ucu yoktur)
 # ---------------------------------------------------------------------------

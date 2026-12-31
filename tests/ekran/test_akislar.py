@@ -69,7 +69,7 @@ async def test_ana_ekran_islere_uyani_onerir_ve_sohbetle_gezilir(sayfa):
     await expect(p.locator("#home").get_by_text(re.compile("Kampanya")).first).to_be_visible()
     await p.locator("#home textarea").first.fill("faturalarım")
     await p.keyboard.press("Enter")
-    await expect(p.locator("#home a[href='/kredim'], #home button", has_text=re.compile("Kredim")).first).to_be_visible()
+    await expect(p.locator("#home .kredi").get_by_role("button", name="Faturalarım")).to_have_attribute("aria-pressed", "true")
     assert (await sayfa.api.post(f"/v1/jobs/{iid}/close")).status_code == 200
     p = await sayfa.open(f"/is/{iid}")
     await expect(p.locator("#now").get_by_text("Vazgeçtim").first).to_be_visible()
