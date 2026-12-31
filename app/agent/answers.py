@@ -283,7 +283,7 @@ async def my_records(ctx: ToolContext, a: RecordsIn) -> Read:
             "arsiv": [{"baslik": j["title"], "durum": j["status"]} for _, j in model_rows(parked)], "sonuclananlar": over,
             "randevularim": [{k: str(b[k]) for k in ("business", "services", "starts_at", "status") if b.get(k)} for b in seen],
             "siparislerim": [{k: str(o[k]) for k in ("business", "status", "created_at") if o.get(k)} for o in order],
-            "kredi": await credit.summary(conn) or "kredi yüklenmemiş"}
+            "kredi": await credit.facts(conn)}
     blocks = [{"type": "links", "id": "my_jobs", "title": "İşlerin", "items": [
         {"href": "/is/" + j["intent_id"], "job": j["intent_id"], "label": j["title"][:80], "sub": j["status"][:200]} for j in jobs[:SHOWN]]}] if jobs else []
     blocks += [{"type": "my_bookings", "id": "my_bookings", "title": "Randevularım", "data": book}] if book else []
@@ -427,8 +427,8 @@ def chips(v: object) -> list[str]:
 
 async def respond(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None, text: str, wants: list[dict], *,
                   prior: list[dict] | None = None, past: dict | None = None, remembered: list[str] | None = None, intent_id: UUID | None = None,
-                  about: str | None = None, shown: str | None = None) -> Answer:
-    """Istenen kaynaklari okur, cevabi okunandan yazdirir. shown: cevabin altinda acilan yer (ad ve orada ne yapildigi). Model yanit veremezse kaynagin kendi kisa ozeti soylenir."""
+                  about: str | None = None, shown: str | None = None, place: dict | None = None) -> Answer:
+    """Istenen kaynaklari okur, cevabi okunandan yazdirir. shown: cevabin altinda acilan yer (ad ve orada ne yapildigi). place: baktigi ekran. Model yanit veremezse kaynagin kendi kisa ozeti soylenir."""
     ctx = ToolContext(conn=conn, owner_id=owner_id, role_edge_id=role_edge_id, intent_id=intent_id, actor="agent")
     got: list[tuple[str, Read]] = []
     home = place_from(remembered or []) or {}
@@ -445,7 +445,7 @@ async def respond(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
     blocks = list(seen.values())
     known = json.dumps([{"kaynak": k, **r.data} for k, r in got], ensure_ascii=False, default=str)
     user = json.dumps({"soru": text, "onceki_sohbet": prior or [], **({"gecmis": past} if past else {}), **({"acik_is": about} if about else {}),
-                       **({"altinda_acilan": shown} if shown else {}),
+                       **({"altinda_acilan": shown} if shown else {}), **({"bulundugu_ekran": place} if place else {}),
                        "okunan": json.loads(known)}, ensure_ascii=False)
     err = None
     for attempt in range(2):   # bir kez yeniden dene

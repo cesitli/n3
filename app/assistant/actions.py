@@ -90,6 +90,11 @@ def _match_item(p: Page, name: str) -> str | None:
 # ---------------------------------------------------------------------------
 # Okuma eylemleri
 # ---------------------------------------------------------------------------
+def _again(rows: list[dict], args: dict, key: str) -> dict | None:
+    """Onaydan sonra yeniden denetim: planda kesinlesen kayit kimligiyle bulunur (sozle arama yalniz ilk seferdedir)."""
+    return next((x for x in rows if str(x["id"]) == str(args.get(key))), None) if args.get(key) else None
+
+
 async def _booking_requests(conn, owner_id, pages, args) -> Outcome:
     from app.agent.booking import business_bookings
 
@@ -254,7 +259,8 @@ async def _crm_follow_ups(conn, owner_id, pages, args) -> Outcome:
 async def _check_crm_note(conn, owner_id, pages, args) -> tuple[str, dict]:
     from app import crm
 
-    c = crm.match(await crm.customers(conn, owner_id, limit=500), str(args.get("customer") or ""))
+    rows = await crm.customers(conn, owner_id, limit=500)
+    c = _again(rows, args, "customer_id") or crm.match(rows, str(args.get("customer") or ""))
     if c is None:
         raise FlowError("defterinde bu adla tek bir müşteri bulamadım", 422)
     note = " ".join(str(args.get("note") or "").split())[:500] or None
@@ -452,7 +458,7 @@ async def _check_cashbook_add(conn, owner_id, pages, args) -> tuple[str, dict]:
         cat = "Diğer gelir" if kind == "income" else "Diğer gider"
     when = "" if on == cashbook.today() else f" · {on.strftime('%d.%m.%Y')}"
     label = f"{cashbook.KINDS[kind]}: {cat} · {cashbook.tl(kurus)}{when}" + (f" · “{note}”" if note else "")
-    return (label, {"listing_id": str(p.listing_id), "kind": kind, "amount_kurus": kurus, "category": cat[:40],
+    return (label, {"listing_id": str(p.listing_id), "kind": kind, "amount": f"{kurus // 100},{kurus % 100:02d}", "amount_kurus": kurus, "category": cat[:40],
                     "date": on.isoformat(), "note": note})
 
 
@@ -497,7 +503,7 @@ async def _check_workorder_status(conn, owner_id, pages, args) -> tuple[str, dic
     from app import workorders
 
     _, b = await _wo_board(conn, owner_id, pages)
-    w = workorders.match(b["items"], str(args.get("order") or ""))
+    w = _again(b["items"], args, "order_id") or workorders.match(b["items"], str(args.get("order") or ""))
     if w is None:
         raise FlowError("hangi iş olduğunu bulamadım (numarasını söyle)", 422)
     st = str(args.get("status") or "")
@@ -547,7 +553,7 @@ async def _check_package_use(conn, owner_id, pages, args) -> tuple[str, dict]:
     from app import packages
 
     _, b = await _pkg_board(conn, owner_id, pages)
-    i = packages.match(b["items"], str(args.get("customer") or ""))
+    i = _again(b["items"], args, "package_id") or packages.match(b["items"], str(args.get("customer") or ""))
     if i is None:
         raise FlowError("hangi müşterinin paketi olduğunu bulamadım (adını söyle)", 422)
     note = (str(args.get("note") or "").strip() or None)

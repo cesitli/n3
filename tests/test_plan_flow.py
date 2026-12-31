@@ -372,10 +372,10 @@ async def test_chat_works_as_navigation(client):  # noqa: F811
         r = (await cl.post("/v1/chat", json={"message": "Hesabım", "talk": 2})).json()
         assert r["screen"]["place"] == "chat" and any(b["type"] in ("profile", "account", "guest_save")
                                                       for b in r["screen"]["blocks"])
-        # faturalar: is acilmaz, Kredim'e gidilir (fatura orada)
+        # faturalar: is acilmaz, baska sayfaya da gidilmez; kredi, faturalar bolumu acik olarak sohbete gelir
         r = (await cl.post("/v1/chat", json={"message": "faturalarım", "talk": 3})).json()
         assert r["intent_id"] is None and r["card"] is None
-        assert any(b.get("href") == "/kredim" for b in r["screen"]["blocks"])
+        assert [b["data"] for b in r["screen"]["blocks"] if b["type"] == "credit"] == [{"open": "payments"}]
         assert calls() == before
     # belirsiz istek: model listeden secer
     r = (await cl.post("/v1/chat", json={"message": "Rollerimi görmek istiyorum"})).json()
@@ -652,3 +652,19 @@ async def test_talk_in_a_page_job_stays_in_that_job(client):  # noqa: F811
         conn.execute("UPDATE core.intents SET state = 'closed' WHERE id = %s", (iid,))
         async with owner_tx(owner) as c:
             assert await _talk_at(c, owner, UUID(iid)) == (None, False)
+
+
+def test_credit_part_and_screen_context():
+    """Kredi istegi dogru bolumu acar, tutar yalniz yazilandir; bakilan ekran sozlukten bulunur, adres modele gitmez."""
+    from app.agent import navigate
+
+    d = navigate.by_key("kredi")
+    for text, want in (("100 lira kredi yükle", {"open": "topup", "amount_kurus": 10_000}), ("1.250 TL yükleyeceğim", {"open": "topup", "amount_kurus": 125_000}),
+                       ("faturam nerede", {"open": "payments"}), ("krediyi neye harcadım", {"open": "moves"}),
+                       ("son yüklememi iade et", {"open": "lots"}), ("kredim", {"open": None})):
+        assert navigate.credit_part(d, text) == want, text
+    assert navigate.here("/stok")["ad"] == "Stok ve depolar"
+    assert navigate.here("/belgeler/01a26819-7af8-7f5e-b504-27b11c7ae506")["ad"] == "Belgelerim"
+    assert navigate.here("/") is None and navigate.here(None) is None and navigate.here("/olmayan") is None
+    scr = {"blocks": [{"type": "header", "text": "Stok"}, {"type": "action", "href": "/stok"}]}
+    assert navigate.stay(scr, "/stok") is None and navigate.stay(scr, "/kredim") == scr

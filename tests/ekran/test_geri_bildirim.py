@@ -120,7 +120,7 @@ async def test_her_sayfa_ve_pencereden_bildirilir(sayfa):
     await sayfa.guest()
     bag = 'a[href="/?bildir=1"]'
     p = await sayfa.open("/panelim")
-    await _bildirilir(p, p.locator(f"#panel:not([hidden]) + .fb-l {bag}"))
+    await _bildirilir(p, p.locator(f".fb-p {bag}"))
     p = await sayfa.open("/yonetim")                                         # telefon sorulur: kucuk pencereden bildirilir, pencere kapanmaz
     pencere = p.locator(".pv-box").first
     await _bildirilir(p, pencere.locator(bag))

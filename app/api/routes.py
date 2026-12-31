@@ -461,6 +461,8 @@ class ChatIn(_In):
     # Ekranda duran liste (Results.q ve drop): "dizel olsun" gibi kisa bir ek onu daraltir
     after: str | None = Field(default=None, max_length=600)
     drop: list[Annotated[str, Field(pattern=r"^(w\d{1,3}|b\d{1,3}|place|sort)$")]] = Field(default=[], max_length=20)
+    # Yazarken baktigi ekranin adresi ("/kredim", "/stok"): yalniz sozlukte aranir (navigate.here), modele adres gitmez
+    at: str | None = Field(default=None, pattern=r"^/[a-z0-9/-]{0,80}$")
 
 
 async def _offline(fn):
@@ -514,7 +516,7 @@ async def chat(body: ChatIn, me: Me) -> dict:
             edge = await role_edge(conn, me.owner_id, body.role, me.role_edge_id) if body.role else None
             r = await chat_turn(conn, me.owner_id, edge or me.role_edge_id, body.message, body.intent_id,
                                 force_new=body.new, role_fixed=edge is not None, talk=body.talk,
-                                verified=me.verified, start=body.start, after=body.after, drop=set(body.drop),
+                                verified=me.verified, start=body.start, after=body.after, drop=set(body.drop), at_page=body.at,
                                 chosen=(body.chosen.type, body.chosen.journey) if body.chosen else None)
             # Ozeti onaylanmis isin sohbetine yazilan yeni istek de ayri is olur: ust is o sohbetin isidir
             parent = body.parent or body.intent_id
@@ -535,9 +537,12 @@ async def chat(body: ChatIn, me: Me) -> dict:
             r.notice = " ".join(x for x in (r.notice, str(e)) if x)
     if r.managed:
         await _kick_due(me)
+    scr = navigate.stay(r.screen, body.at)
+    if r.screen and not (scr or r.reply):
+        r.reply = "Bu ekran zaten açık, yukarıda. Burada ne yapmak istediğini yaz."
     return {"intent_id": str(r.intent_id) if r.intent_id else None, "card": _card(r.card),
             "reply": r.reply, "suggestions": r.suggestions, "notice": r.notice, "multi": r.multi,
-            "screen": r.screen, "resume": r.resume, "closed": r.closed, "ask_close": r.ask_close,
+            "screen": scr, "resume": r.resume, "closed": r.closed, "ask_close": r.ask_close,
             "spawned": r.spawned}
 
 

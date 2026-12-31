@@ -10,6 +10,7 @@ Kisi islerini de sohbetten bulur ("yayındaki işlerim", "boya işimi bul"): ayr
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -106,6 +107,37 @@ def match(text: str) -> dict | None:
             if rest == w or (rest.startswith(w) and len(rest) - len(w) <= _SUFFIX and " " not in rest[len(w):]):
                 return d
     return None
+
+
+def here(path: str | None) -> dict | None:
+    """Kisinin baktigi ekran (adresinden): vekil "burada", "bunu ekle" gibi sozu o ekrana gore anlar. Ad ve anlati
+    sozlukten gelir; tarayicidan gelen adres yalniz aranir, modele gitmez."""
+    book = _book()
+    hits = [d for d in (*book["destinations"], *book["screens"]) if path and (h := (d.get("href") or "").partition("?")[0]) != "/"
+            and h and (path == h or path.startswith(h + "/"))]
+    d = max(hits, key=lambda x: len(x["href"]), default=None)
+    return d and {"ad": d["label"], **({"ne": d["about"]} if d.get("about") else {})}
+
+
+def stay(scr: dict | None, path: str | None) -> dict | None:
+    """Kisi zaten o ekrandaysa "oraya git" dugmesi konmaz: istedigi sohbette, ayni yerde acilir."""
+    if not scr or not path:
+        return scr
+    blocks = [b for b in scr.get("blocks") or [] if not (b.get("type") == "action" and b.get("href") == path)]
+    return {**scr, "blocks": blocks} if any(b.get("type") != "header" for b in blocks) else None
+
+
+_SUM = re.compile(r"(?<![\d.,])(\d{1,3}(?:\.\d{3})+|\d{1,6})(?:,\d{1,2})?\s*(?:tl|lira|₺|kredi)", re.I)
+
+
+def credit_part(dest: dict, text: str) -> dict:
+    """Kredi istegi hangi bolumu acar ("faturam nerede", "100 lira yükle") ve kac liralik. Tutar yalniz kisinin yazdigidir;
+    paketi ve fiyati cekirdek denetler."""
+    said = f" {_fold(text)}"
+    part = next((p["open"] for p in dest.get("parts") or [] if any(f" {_fold(w)}" in said for w in p["words"])), None)
+    m = _SUM.search(text) if part in (None, "topup") else None
+    kurus = int(m[1].replace(".", "")) * 100 if m else None
+    return {"open": "topup" if kurus else part, **({"amount_kurus": kurus} if kurus else {})}
 
 
 @dataclass(frozen=True)
@@ -258,6 +290,9 @@ async def screen(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | Non
     if src == "goods":
         said, scr = await shown_goods(conn, owner_id, dest, text)
         return chat_screen([head, {"type": "text", "id": "nav_said", "text": said}, *(scr or {}).get("blocks", [])])
+
+    if src == "credit":      # sayfaya gitmeden: bakiye, yukleme, hareketler ve faturalar sohbetin icinde
+        return chat_screen([head, {"type": "credit", "id": "nav_credit", "data": credit_part(dest, text)}])
 
     from app.agent.panel import panel
 

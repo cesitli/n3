@@ -412,7 +412,7 @@ class Results(_B):
 class Data(_B):
     """Panelin veri bloklari: tarayicidaki hazir ciziciyle gosterilir (tip adi neyi cizecegini soyler)."""
     type: Literal["roles", "guest_save", "account", "profile", "jobs_summary", "my_bookings", "my_orders", "memories", "usage", "privacy", "workspaces", "customers",
-                  "work_week", "leaves", "promos", "stock_levels", "orgs", "acting", "results_pending", "my_waits"]
+                  "work_week", "leaves", "promos", "stock_levels", "orgs", "acting", "results_pending", "my_waits", "credit"]
     data: Any = None
 
 

@@ -9,7 +9,8 @@
   const KEY_NOTICE = "n3_notice";
   const KEY_MEMBER = "n3_uye";     // bu tarayıcıda bir hesap açıktı (yalnız "1"; numara ya da ad tutulmaz)
   const POLL_MS = 45000;
-  const $ = (id) => document.getElementById(id);
+  const PANEL = document.getElementById("panel");      // araç ekranı: sohbetin içine taşınır (seatPanel), o an sayfada olmasa da aynı öğedir
+  const $ = (id) => (id === "panel" ? PANEL : document.getElementById(id));
   const Flow = window.N3Flow;      // işlem penceresi; Flow.embed: bu sayfa bir pencerenin içinde
   const HOME_LABEL = Flow.embed ? "Pencereyi kapat" : "İşlerime dön";
   /* Tam sayfa geçiş ve yenileme: pencerenin içindeysek üstteki sayfa yapar */
@@ -157,23 +158,50 @@
     $("job").hidden = view !== "job";
     document.body.classList.toggle("panel-only", view === "panel");
     $("panel").hidden = view !== "panel";
-    // Panelim'de de aynı sohbet: konuşma panelin sonuna eklenir, yazma kutusu her ekrandaki gibi altta durur
-    const talkHere = view === "panel" && location.pathname === "/panelim";
+    // Kredim, Stok, Takvim ... ayrı sayfa değildir: istenen, sohbette vekilin cevabı olarak açılır, yazma kutusu altta durur.
+    // Yalnız bağlantıyla açılan, oturum istemeyen sayfalarda (iş durumu, paket, oylama, belge) yoktur.
+    const talkHere = view === "panel" && !/^\/(ie|pk|oy|b)\//.test(location.pathname);
     $("panel-ask").hidden = !talkHere;
+    if (!talkHere && PANEL.parentElement === $("home-say")) $("panel-ask").before(PANEL);
     if (talkHere && $("ask-form").parentElement !== $("panel-ask")) {
-      $("home-say").replaceChildren();
-      delete $("home-say").dataset.chat; delete $("home-say").dataset.turns;
+      if (!$("home").classList.contains("talking")) {      // ana ekranda süren konuşma, açılan ekranın altında devam eder
+        $("home-say").replaceChildren();
+        delete $("home-say").dataset.chat; delete $("home-say").dataset.turns;
+      }
       $("panel-ask").append($("home-say"), $("ask-form"));
     } else if (!talkHere && $("ask-form").parentElement !== $("home")) {
       $("jobs-box").before($("home-say"));
       $("jobs-box").after($("ask-form"));
     }
+    const stay = talkHere && seatPanel();
     talkFace();
     $("to-home").hidden = false;
     $("to-panel").hidden = view === "panel";
     if (view !== "job") { stopPoll(); current = null; boardReset(); setAccent(null); }
     railOpen(false);
-    window.scrollTo(0, 0);
+    if (!stay) window.scrollTo(0, 0);
+  }
+
+  /* Açılan araç konuşmanın sonuna gelir: dokunularak açıldıysa adı kişinin sözü gibi üstünde durur. Önceki aracın yerinde
+     onu yeniden açan küçük bir düğme kalır. Aynı ekran yenilenirse yeri değişmez. */
+  let seat = null, toolAsked = false;
+  function seatPanel() {
+    const box = $("home-say"), path = location.pathname, here = PANEL.parentElement === box, asked = toolAsked;
+    toolAsked = false;
+    if (here && seat === path && !asked) return;
+    if (here && seat && seat !== path && PANEL.previousElementSibling && PANEL.previousElementSibling.matches(".bubble.me")) {
+      const old = seat, h = PANEL.querySelector("h1");
+      PANEL.before(el("button", { type: "button", class: "chip eski-arac", text: `${(TOOLS[old] || [])[0] || (h && h.textContent) || "Önceki ekran"} · yeniden aç`, onclick: () => go(old) }));
+    }
+    if (seat !== path) PANEL.replaceChildren();
+    seat = path;
+    answered(box, false);
+    if (asked && TOOLS[path]) box.append(say(TOOLS[path][0], "me"));
+    box.append(PANEL);
+    box.dataset.chat = "1";
+    (asked && TOOLS[path] ? PANEL.previousElementSibling : PANEL).dataset.asked = "1";      // ekran oraya bakar (follow)
+    if (asked) followNow();
+    return asked;      // konuşma varken ekran başa atlamaz, yeni gelene iner
   }
 
   /* Sohbet yüzü: konuşma başlayınca ekranda yalnız konuşma ve altta yazma kutusu kalır. Tür listesi ve alt bilgi silinmez,
@@ -1087,6 +1115,7 @@
     }
     if (Flow.isOpen()) Flow.drop();
     if (location.pathname + location.hash !== path) history.pushState(null, "", path);
+    toolAsked = path in TOOLS;
     route();
   }
 
@@ -1098,6 +1127,18 @@
       el("button", { type: "button", class: "btn", text: "Bildir", onclick: () => feedbackDialog() })])]));
   });
 
+  /* Araç ekranları: sohbetten yapılan değişiklik (stok girişi, gider kaydı ...) ekranda hemen görünsün diye içeriği
+     yeniden çizilir; konuşma ve kaydırma yerinde kalır. Bu adreslere giden bağlantı sayfayı yenilemez, sohbet kesilmez. */
+  const TOOLS = { "/kredim": ["Kredim", () => openCredit()], "/stok": ["Stok ve depolar", () => openStock()], "/musteriler": ["Müşteri defteri", () => openCustomers()],
+    "/izinler": ["İzin ve çalışma planı", () => openLeaves()], "/takvim": ["Takvim", () => window.N3Calendar.open($("panel"), api)],
+    "/kampanyalar": ["Kampanyalar", () => openPromos()], "/one-cikar": ["Öne çıkar", () => openSponsor()], "/gelir-gider": ["Gelir-gider defteri", () => openCashbook()],
+    "/is-emirleri": ["İş emirleri", () => openWorkOrders()], "/paketler": ["Abonelik ve paketler", () => openPackages()], "/belgeler": ["Belgelerim", () => openDocuments()],
+    "/panelim": ["Panelim", () => loadPanel()] };
+  const repaintTool = () => { const t = !$("panel").hidden && TOOLS[location.pathname]; if (t) t[1](); };
+  // Vekile bakılan ekran da söylenir ("burada ne yapabilirim", "bunu ekle"); davet bağlantısındaki anahtar gitmez
+  const lookingAt = () => (!$("panel").hidden && /^\/(?!davet|kurum-davet|bayi-davet|ekip)[a-z0-9/-]{1,80}$/.test(location.pathname) ? { at: location.pathname } : {});
+
+  let stepBack = false;   // geri tuşu
   let opened = false;   // sayfa açıldı mı: ilk iş listesi isteği sayfanın başındaki ön istekle (app/web FIRST_JOBS) aynıdır
   function route() {
     let cu;
@@ -1146,7 +1187,8 @@
     else if ((cu = /^\/belgeler\/([0-9a-fA-F-]{36})$/.exec(location.pathname))) { show("panel"); openDocument(cu[1]); }
     else if ((cu = /^\/musteriler\/([0-9a-fA-F-]{36})$/.exec(location.pathname))) { show("panel"); openCustomer(cu[1]); }
     else if (location.pathname === "/panelim") { show("panel"); loadPanel(); }
-    else openHome(jobs);
+    else openHome(jobs, stepBack && $("ask-form").parentElement === $("panel-ask") && !!$("home-say").querySelector(".bubble"));
+    stepBack = false;
     if (location.pathname === "/") { feedbackResults(); jobs.then((r) => { if (((r && r.jobs) || []).length) homeNews(); }, () => null); }
     if (!Flow.embed && new URLSearchParams(location.search).get("bildir") === "1") {   // başka sayfadan (alt bilgi, sohbet) gelen
       history.replaceState(null, "", location.pathname);
@@ -2665,14 +2707,16 @@
     if (!same) paintStarters();
   }
 
-  async function openHome(jobs) {
+  async function openHome(jobs, keep) {
     current = null;
     show("home");
     roleUrl();
-    $("home").classList.remove("talking");
-    $("home-say").replaceChildren();
-    delete $("home-say").dataset.chat;
-    delete $("home-say").dataset.turns;
+    $("home").classList.toggle("talking", !!keep);      // geri tuşuyla araçtan dönen, konuşmasını yerinde bulur
+    if (!keep) {
+      $("home-say").replaceChildren();
+      delete $("home-say").dataset.chat;
+      delete $("home-say").dataset.turns;
+    }
     paintStarters();
     // Boş ekranda denklemin bütün satırları açık: kim, rol, ne, işlem, sonuç (sözlükten). Sunucunun düz HTML
     // bölümü (.eq-ssr, "Bütün türler, işlemler ve iller") herkese görünür, kapalı durur; gizlenmez.
@@ -2735,7 +2779,7 @@
     // zaten pencerenin içindeysek iş aynı pencerede açılır.
     const talk = box.dataset.chat === "1";
     const turns = talk ? Number(box.dataset.turns || 0) : 0;   // ekranda görünen işsiz sohbet mesajları
-    box.querySelectorAll(".chips").forEach((x) => x.remove());
+    box.querySelectorAll(".chips").forEach((x) => { if (!x.closest(".kredi, #panel")) x.remove(); });   // açık ödeme formu soru sorunca bozulmaz
     answered(box, false);
     const shown = [...box.querySelectorAll(".fd, .kid")].pop();   // ekrandaki liste: "dizel olsun" gibi kısa bir ek onu daraltır
     const wait = working("Anlamaya çalışıyorum…");
@@ -2748,7 +2792,7 @@
       const r = await api("POST", "/v1/chat", { message: text, ...(opts.fresh ? { new: true } : {}), ...(opts.start ? { start: true } : {}), ...(opts.chosen ? { chosen: opts.chosen } : {}),
         ...(shown && shown.found ? { after: shown.found.q, drop: shown.found.drop } : {}),
         ...(roleChosen && roleFilter !== ALL ? { role: roleFilter } : {}), ...(turns ? { talk: turns } : {}),
-        ...(Flow.from ? { parent: Flow.from } : {}) });
+        ...(Flow.from ? { parent: Flow.from } : {}), ...lookingAt() });
       $("ask-input").value = "";
       if (r.leave && Flow.embed) return Flow.tell("close", {});
       Eq.reset();
@@ -2774,7 +2818,7 @@
         box.append(say(r.reply), el("div", { class: "chips" }, [
           el("button", { type: "button", class: "chip", text: r.resume.page ? "Sayfama git" : "Oradan devam edelim", onclick: async () => {
             try { await api("POST", `/v1/jobs/${encodeURIComponent(id)}/restore`, {}); } catch (_) { /* arşivde değilse gerekmez */ }
-            box.querySelectorAll(".chips").forEach((x) => x.remove());
+            box.querySelectorAll(":scope > .chips").forEach((x) => x.remove());
             if (!r.resume.page) await mineFirst(id);
             if (r.resume.page) { box.replaceChildren(); go("/is/" + id); } else startedHere(id);
           } }),
@@ -5398,7 +5442,8 @@
         try {
           const r = await api("POST", `/v1/assistant/plans/${encodeURIComponent(b.plan_id)}`, { accept });
           acts.replaceWith(say(r.reply || "Tamam."));
-        } catch (e) { for (const x of acts.querySelectorAll("button")) x.disabled = false; msg.replaceChildren(say(e.message, "err")); }
+          if (accept) repaintTool();
+        } catch (e) { for (const x of acts.querySelectorAll("button")) x.disabled = false; msg.replaceChildren(say(e.message, "err")); grew(); }
       };
       const acts = el("div", { class: "actions" }, [
         el("button", { type: "button", class: "btn primary", text: "Onayla", onclick: answer(true) }),
@@ -8592,56 +8637,52 @@
     const want = new URLSearchParams(location.search).get("paket");     // yalnız bağlantıyla satılan paket ancak böyle gelir (091)
     try { v = await api("GET", "/v1/credit" + (want && /^\d{1,8}$/.test(want) ? "?paket=" + want : "")); }
     catch (e) { $("panel").replaceChildren(el("div", { class: "card" }, [say(e.message, "err")])); return; }
-    const again = () => openCredit();
-    const parts = [el("div", { class: "phead" }, [el("h1", { text: "Kredim" }), el("span", { class: "tag", text: v.available })])];
-    parts.push(el("p", { class: "muted small", text: "Hizmet kredisi yalnız platformun kendi hizmetlerinde (ilan, sponsorlu yer, sonuç başına tanıtım) kullanılır. 1 kredi = 1 TL, KDV dahil. Başkasına aktarılmaz, nakde çevrilmez. Faturan yüklemede kesilir." }));
-    // Ödeme sayfasından dönüş: durum yalnız bildirimden gelir
-    const oid = new URLSearchParams(location.search).get("odeme");
-    if (oid === "dogrulanamadi") {
-      parts.push(say("Ödeme sonucu henüz doğrulanamadı. Ödeme alındıysa kredin birkaç dakika içinde kendiliğinden yüklenir; alınmadıysa kartından para çekilmez.", "sys"));
-      history.replaceState(null, "", "/kredim");
-    } else if (oid && /^[A-Za-z0-9]{8,64}$/.test(oid)) {
-      const note = el("div");
-      parts.push(note);
-      api("GET", "/v1/credit/payments/" + encodeURIComponent(oid)).then((s) => {
-        if (s.transfer) return note.replaceChildren(transferBox(oid, s.transfer, again, s.words));
-        if (s.intent_id && s.status === "succeeded") return note.replaceChildren(...feePaid(s));
-        const txt = s.status === "succeeded" ? `Ödeme alındı, ${s.amount} kredin yüklendi.`
-          : s.status === "created" ? "Ödeme kuruluşunun onayı bekleniyor. Onay gelince kredin kendiliğinden yüklenir."
-          : s.status === "review" ? "Ödemen inceleniyor. Sonuçlanınca kredin yüklenir ya da ödemen iade edilir."
-          : "Ödeme tamamlanmadı; kartından para çekilmedi.";
-        note.replaceChildren(say(txt, s.status === "failed" || s.status === "expired" ? "err" : "sys"),
-          s.status === "created" ? el("div", { class: "actions" }, [el("button", { type: "button", class: "btn", text: "Durumu yenile", onclick: again })]) : "");
-        if (s.status !== "created") history.replaceState(null, "", "/kredim");
-      }).catch(() => api("GET", "/v1/deals/" + encodeURIComponent(oid), null, true).then((s) => note.replaceChildren(   // kredi değil, satın alma ödemesi
-        say(s.status === "paid" ? "Ödemen alındı, siparişin kesinleşti." : `Ödemenin durumu: ${s.status_label.toLocaleLowerCase("tr")}.`, "sys"),
-        el("div", { class: "actions" }, [el("a", { class: "btn", href: "/panelim", text: "Siparişlerim" })])))).catch(() => {});
-    }
-    parts.push(section("Bakiye", [
+    const oid = new URLSearchParams(location.search).get("odeme"), askId = new URLSearchParams(location.search).get("istek");
+    const note = creditReturn(oid, () => openCredit());      // ödeme sayfasından dönüş
+    if (note && oid === "dogrulanamadi") history.replaceState(null, "", "/kredim");
+    $("panel").replaceChildren(...[el("div", { class: "phead" }, [el("h1", { text: "Kredim" }), el("span", { class: "tag", text: v.available })]), note,
+      creditView(v, { open: want ? "topup" : null, want, askId, jump: true, again: () => openCredit() }),
+      el("p", { class: "muted small" }, [CREDIT_ABOUT, " ", el("a", { href: "/fiyatlar", text: "Paketler ve fiyatlar" }), " · ",
+        el("a", { href: "/teslimat-iade-ve-iptal", text: "Teslimat, iade ve iptal" }), " · ",
+        el("a", { href: "/mesafeli-satis-sozlesmesi", text: "Mesafeli satış sözleşmesi" })])].filter(Boolean));
+  }
+  const CREDIT_ABOUT = "Hizmet kredisi yalnız platformun kendi hizmetlerinde (ilan, sponsorlu yer, sonuç başına tanıtım) kullanılır. 1 kredi = 1 TL, KDV dahil. Başkasına aktarılmaz, nakde çevrilmez. Faturan yüklemede kesilir.";
+
+  // Ödeme kuruluşundan dönüş: durum yalnız bildirimden gelir, burada okunur
+  function creditReturn(oid, again) {
+    if (oid === "dogrulanamadi") return say("Ödeme sonucu henüz doğrulanamadı. Ödeme alındıysa kredin birkaç dakika içinde kendiliğinden yüklenir; alınmadıysa kartından para çekilmez.", "sys");
+    if (!oid || !/^[A-Za-z0-9]{8,64}$/.test(oid)) return null;
+    const note = el("div");
+    api("GET", "/v1/credit/payments/" + encodeURIComponent(oid)).then((s) => {
+      if (s.transfer) return note.replaceChildren(transferBox(oid, s.transfer, again, s.words));
+      if (s.intent_id && s.status === "succeeded") return note.replaceChildren(...feePaid(s));
+      const txt = s.status === "succeeded" ? `Ödeme alındı, ${s.amount} kredin yüklendi.`
+        : s.status === "created" ? "Ödeme kuruluşunun onayı bekleniyor. Onay gelince kredin kendiliğinden yüklenir."
+        : s.status === "review" ? "Ödemen inceleniyor. Sonuçlanınca kredin yüklenir ya da ödemen iade edilir."
+        : "Ödeme tamamlanmadı; kartından para çekilmedi.";
+      note.replaceChildren(say(txt, s.status === "failed" || s.status === "expired" ? "err" : "sys"),
+        s.status === "created" ? el("div", { class: "actions" }, [el("button", { type: "button", class: "btn", text: "Durumu yenile", onclick: again })]) : "");
+      if (s.status !== "created" && location.pathname === "/kredim") history.replaceState(null, "", "/kredim");
+    }).catch(() => api("GET", "/v1/deals/" + encodeURIComponent(oid), null, true).then((s) => note.replaceChildren(   // kredi değil, satın alma ödemesi
+      say(s.status === "paid" ? "Ödemen alındı, siparişin kesinleşti." : `Ödemenin durumu: ${s.status_label.toLocaleLowerCase("tr")}.`, "sys"),
+      el("div", { class: "actions" }, [el("a", { class: "btn", href: "/panelim", text: "Siparişlerim" })])))).catch(() => {});
+    return note;
+  }
+
+  /* Kredinin konuşan hâli: önce bakiye, sonra "ne yapalım?"; dokunulan ya da yazılan bölüm yerinde açılır, gerisi durmaz.
+     Kredim ekranında ve sohbette aynısıdır. o: {open: açık gelecek bölüm, want: istenen paket (kuruş), askId, jump, again} */
+  function creditView(v, o) {
+    const again = o.again;
+    const top = [section("Bakiye", [
       el("div", { class: "lv" }, [el("b", { text: "Kullanılabilir: " + v.available }),
         v.held_kurus ? el("span", { class: "muted small", text: v.held + " sonuca bağlı ayrıldı (sonuç doğrulanmazsa geri döner)" }) : null].filter(Boolean)),
       ...v.holds.map((h) => el("div", { class: "lv" }, [el("b", { text: `${h.label} · ${h.amount}` }),
-        el("span", { class: "muted small", text: "Ayrıldı · en geç " + h.until + " kapanır" })]))]));
-    if (v.rights.length) parts.push(section("Paket haklarım", [
+        el("span", { class: "muted small", text: "Ayrıldı · en geç " + h.until + " kapanır" })]))])];
+    if (v.rights.length) top.push(section("Paket haklarım", [
       el("p", { class: "muted small", text: "Yayınlarken ya da öne çıkarırken kendiliğinden kullanılır; hakkın varken kredin düşmez." }),
       ...v.rights.map((x) => el("div", { class: "lv" }, [el("b", { text: x.text }),
         el("span", { class: "muted small", text: [x.package, `toplam ${x.total}`, x.until ? "son kullanım " + x.until : "süresiz"].filter(Boolean).join(" · ") })]))]));
-    const askId = new URLSearchParams(location.search).get("istek");
-    if ((v.requests || []).length || (askId && /^[0-9a-fA-F-]{36}$/.test(askId))) parts.push(creditRequests(v, askId));
-    if (v.topup_open) parts.push(creditTopup(v));
-    else parts.push(section("Kredi yükle", [el("p", { class: "muted small", text: "Kredi yükleme henüz açık değil." })]));
-    parts.push(el("p", { class: "muted small" }, [el("a", { href: "/fiyatlar", text: "Paketler ve fiyatlar" }), " · ",
-      el("a", { href: "/teslimat-iade-ve-iptal", text: "Teslimat, iade ve iptal" }), " · ",
-      el("a", { href: "/mesafeli-satis-sozlesmesi", text: "Mesafeli satış sözleşmesi" })]));
-    const mp = v.prices.filter((p) => p.mandate);
-    if (mp.length) parts.push(section("Sormadan alınabilecekler", [
-      el("p", { class: "muted small", text: "Bazı ücretler yalnız sonuç doğrulanınca alınır (ör. reklamdan gelen müşteriyle iş gerçekleşince). Her seferinde sormamak için bir kez onay verirsin; aylık üst sınırı sen koyarsın, istediğin an kaldırırsın. Fiyat kuralı değişirse onay geçersiz olur, yeniden sorulur." }),
-      ...mp.map((p) => creditMandate(p, v.mandates.find((m) => m.price_key === p.key), again))]));
-    if (v.lots.length) parts.push(section("Yüklemelerim", v.lots.map((l) => creditLot(l, again))));
-    parts.push(section("Hareketler", v.statement.length ? v.statement.map((s) => el("div", { class: "lv" }, [
-      el("b", { text: `${s.kind_label} · ${s.amount}` }),
-      el("span", { class: "muted small", text: [s.on, s.label, s.reason].filter(Boolean).join(" · ") })]))
-      : [el("p", { class: "muted small", text: "Henüz hareket yok." })]));
+    if ((v.requests || []).length || (o.askId && /^[0-9a-fA-F-]{36}$/.test(o.askId))) top.push(creditRequests(v, o.askId, again));
     const openTransfer = (ref) => {
       const slot = el("div");
       const b = el("button", { type: "button", class: "chip", text: "Havale bilgilerini aç", onclick: async () => {
@@ -8652,15 +8693,51 @@
       } });
       return [el("div", { class: "chips" }, [b]), slot];
     };
-    if (v.payments.length) parts.push(section("Ödemelerim", v.payments.map((p) => el("div", { class: "lv" }, [
-      el("b", { text: `${p.label ? p.label + " · " : ""}${p.amount} · ${p.status_label}` }),
-      el("span", { class: "muted small", text: [p.on, p.invoice, p.invoice_no, p.refunded ? p.refunded + (p.by_transfer ? " hesabına iade edildi" : " karta iade edildi") : null].filter(Boolean).join(" · ") }),
-      ...(p.transfer ? openTransfer(p.transfer) : []),
-      p.invoice_url ? el("a", { class: "small", href: p.invoice_url, target: "_blank", rel: "noopener", text: "Faturayı aç" }) : null].filter(Boolean)))));
-    if (v.prices.length) parts.push(section("Fiyatlar", v.prices.map((p) => el("div", { class: "lv" }, [
-      el("b", { text: `${p.label} · ${p.rule_text}` }), p.description ? el("span", { class: "muted small", text: p.description }) : null].filter(Boolean)))));
-    $("panel").replaceChildren(...parts);
+    const none = (t) => el("p", { class: "muted small", text: t });
+    const mp = v.prices.filter((p) => p.mandate);
+    const kinds = [
+      ["topup", "Kredi yükle", () => (v.topup_open ? creditTopup(v, o) : section("Kredi yükle", [none("Kredi yükleme henüz açık değil.")]))],
+      ["moves", "Neye harcandı?", () => section("Hareketler", v.statement.length ? v.statement.map((s) => el("div", { class: "lv" }, [
+        el("b", { text: `${s.kind_label} · ${s.amount}` }),
+        el("span", { class: "muted small", text: [s.on, s.label, s.reason].filter(Boolean).join(" · ") })])) : [none("Henüz hareket yok.")])],
+      ["payments", "Faturalarım", () => section("Ödemelerim ve faturalarım", v.payments.length ? v.payments.map((p) => el("div", { class: "lv" }, [
+        el("b", { text: `${p.label ? p.label + " · " : ""}${p.amount} · ${p.status_label}` }),
+        el("span", { class: "muted small", text: [p.on, p.invoice, p.invoice_no, p.refunded ? p.refunded + (p.by_transfer ? " hesabına iade edildi" : " karta iade edildi") : null].filter(Boolean).join(" · ") }),
+        ...(p.transfer ? openTransfer(p.transfer) : []),
+        p.invoice_url ? el("a", { class: "small", href: p.invoice_url, target: "_blank", rel: "noopener", text: "Faturayı aç" }) : null].filter(Boolean)))
+        : [none("Henüz ödemen yok. Kredi yükleyince faturan e-postana gelir ve burada durur.")])],
+      ["lots", "Yüklemelerim ve iade", () => section("Yüklemelerim", v.lots.length ? v.lots.map((l) => creditLot(l, again)) : [none("Henüz kredi yüklemedin, iade edilecek bir şey yok.")])],
+      v.prices.length ? ["prices", "Ne kaça?", () => section("Fiyatlar", v.prices.map((p) => el("div", { class: "lv" }, [
+        el("b", { text: `${p.label} · ${p.rule_text}` }), p.description ? el("span", { class: "muted small", text: p.description }) : null].filter(Boolean))))] : null,
+      mp.length ? ["mandates", "Sormadan alınabilecekler", () => section("Sormadan alınabilecekler", [
+        none("Bazı ücretler yalnız sonuç doğrulanınca alınır (ör. reklamdan gelen müşteriyle iş gerçekleşince). Her seferinde sormamak için bir kez onay verirsin; aylık üst sınırı sen koyarsın, istediğin an kaldırırsın. Fiyat kuralı değişirse onay geçersiz olur, yeniden sorulur."),
+        ...mp.map((p) => creditMandate(p, v.mandates.find((m) => m.price_key === p.key), again))])] : null].filter(Boolean);
+    // Açılan bölüm kapatılınca silinmez, gizlenir: yarım kalan ödeme formu geri dönünce yerindedir
+    const slot = el("div", { class: "kredi-yer" }), made = {};
+    const pick = (key) => {
+      for (const b of tabs.children) { b.classList.toggle("on", b.dataset.k === key); b.setAttribute("aria-pressed", String(b.dataset.k === key)); }
+      if (key && !made[key]) slot.append(made[key] = kinds.find((k) => k[0] === key)[2]());
+      for (const [k, n] of Object.entries(made)) n.hidden = k !== key;
+    };
+    const tabs = el("div", { class: "chips", role: "group", "aria-label": "Kredinle ne yapalım?" }, kinds.map(([k, label]) => el("button", {
+      type: "button", class: "chip", "data-k": k, "aria-pressed": "false", text: label, onclick: (e) => pick(e.currentTarget.classList.contains("on") ? null : k) })));
+    const box = el("div", { class: "kredi" }, [...top, el("p", { class: "small", text: "Ne yapalım? Seç ya da yaz." }), tabs, slot]);
+    if (o.open && kinds.some((k) => k[0] === o.open)) pick(o.open);
+    return box;
   }
+  // Sohbetteki kredi: "100 lira yükle", "faturam nerede" denince ilgili bölüm açık gelir. ref: burada ödenen siparişin sonucu
+  function creditCard(d) {
+    const box = el("div", { class: "kredi-s" }, [working("Kredine bakıyorum…")]);
+    const load = async (open, ref) => {
+      try {
+        const v = await api("GET", "/v1/credit");
+        box.replaceChildren(...[creditReturn(ref, () => load(null, ref)), creditView(v, { open, want: d.amount_kurus ? String(d.amount_kurus) : null, again: () => load(open) })].filter(Boolean));
+      } catch (e) { box.replaceChildren(say(e.message, "err")); }
+    };
+    load(d.open || null, d.ref);
+    return box;
+  }
+  BLOCKS_EXTRA.credit = (b) => creditCard(b.data || {});
 
   // Ücret ödendi: yayına girdiyse ilana götürür; giremediyse (iş kapandı, fiyat değişti) tutar kredi olarak durur
   function feePaid(s) {
@@ -8704,7 +8781,7 @@
 
   /* Ödeme istekleri (134): yönetici bu numaraya tutar ve açıklamayla gönderir (/kredim?istek=<id>). Tutar istekten gelir;
      fatura bilgisi, koşullar ve ödeme formu kredi yüklemeyle aynıdır. Kart bilgisi bize de yöneticiye de gelmez. */
-  function creditRequests(v, want) {
+  function creditRequests(v, want, again) {
     const list = v.requests || [];
     const kids = [el("p", { class: "muted small", text: "Bu numaraya gönderilen ödeme istekleri. Ödediğin tutar kredi olarak yüklenir; faturan e-postana gelir." })];
     if (want && !list.some((r) => r.id === want)) {
@@ -8712,7 +8789,7 @@
       kids.push(say(guest ? "Ödeme isteğini görmek için isteğin gönderildiği cep numarasıyla giriş yap."
         : "Bu ödeme isteği bu hesapta açık değil. Ödenmiş, süresi geçmiş ya da başka bir numaraya gönderilmiş olabilir.", "sys"));
       if (guest) kids.push(el("div", { class: "actions" }, [el("button", { type: "button", class: "btn primary", text: "Numaramla giriş yap",
-        onclick: async () => { if (await verifyPhone()) { loadRail(); openCredit(); } } })]));
+        onclick: async () => { if (await verifyPhone()) { loadRail(); again(); } } })]));
     }
     for (const r of list) {
       const slot = el("div");
@@ -8734,11 +8811,14 @@
   }
 
   // Yükleme: paket → fatura bilgisi → koşullar → ödeme adımı
-  function creditTopup(v) {
-    // Fiyatlar sayfasından gelen paket (/kredim?paket=<kuruş>) seçili açılır; tutarı yine çekirdek denetler
-    const want = new URLSearchParams(location.search).get("paket");
+  function creditTopup(v, o) {
+    // Fiyatlar sayfasından (/kredim?paket=<kuruş>) ya da sohbetten ("100 lira yükle") gelen tutar seçili açılır; tutarı yine çekirdek denetler
+    const want = o.want;
     const buyable = v.packages.filter((p) => !p.block);
-    const star = buyable.find((p) => p.highlight) || buyable[1] || buyable[0];
+    // İstenen tutarda paket yoksa onu karşılayan en küçüğü (o da yoksa en büyüğü) seçilir ve söylenir
+    const near = want && buyable.length && !buyable.some((p) => String(p.amount_kurus) === want)
+      ? buyable.slice().sort((a, b) => a.amount_kurus - b.amount_kurus).reduce((r, p) => (r && r.amount_kurus >= Number(want) ? r : p), null) : null;
+    const star = near || buyable.find((p) => p.highlight) || buyable[1] || buyable[0];
     const pre = buyable.some((p) => String(p.amount_kurus) === want) ? want : star ? String(star.amount_kurus) : null;
     const about = el("div", { class: "lv", "aria-live": "polite" });
     const paint = () => {
@@ -8751,16 +8831,17 @@
     const pack = chips(buyable.map((p) => ({ id: String(p.amount_kurus), label: p.label })), false, pre, null, paint);
     paint();
     const shut = v.packages.filter((p) => p.block);
-    const head = [el("span", { class: "help", text: "Paket" }), pack.node, about,
-      ...shut.map((p) => el("span", { class: "muted small", text: `${p.label}: ${p.block}` }))];
+    const head = [near ? el("p", { class: "small", text: `${(Number(want) / 100).toLocaleString("tr-TR")} TL'lik paket yok; en yakını ${(near.amount_kurus / 100).toLocaleString("tr-TR")} TL seçili.` }) : null,
+      el("span", { class: "help", text: "Paket" }), pack.node, about,
+      ...shut.map((p) => el("span", { class: "muted small", text: `${p.label}: ${p.block}` }))].filter(Boolean);
     if (!buyable.length) return section("Kredi yükle", [el("p", { class: "muted small", text: "Şu an alabileceğin bir paket yok." }), ...head.slice(3)]);
     const box = payDetails({ title: "Kredi yükle", lead: "Ödeme şeklini sonraki adımda seçersin. Kart bilgin bize gelmez.",
       path: "/v1/credit/topup", amount: () => Number(pack.get()), head, billing: v.billing, extra: {},
       check: () => (pack.get() ? null : "Bir paket seç."),
       terms: " okudum, onaylıyorum: kredi yalnız platform hizmetlerinde kullanılır; " + (v.refund_days ? `kullanılmayan kısmı ${v.refund_days} gün içinde ödediğin karta ya da hesaba iade edilebilir; ` : "") + (v.packages.some((p) => p.bonus_kurus) ? "hediye kredi iade edilmez, iade alırsan iptal olur; " : "") + (v.packages.some((p) => p.rights.length) ? "paketteki haklar paraya çevrilmez, iade alırsan kullandıklarının bedeli düşülür ve kalanı iptal olur; " : "") + "kullanılan kısım için cayma hakkı yoktur (hizmet onayınla hemen başlar).",
       ctx: { name: null, back: "/fiyatlar", backText: "Paketlere dön" } });
-    if (want) requestAnimationFrame(() => box.scrollIntoView({ block: "start" }));
-    return box;
+    if (want && o.jump) requestAnimationFrame(() => box.scrollIntoView({ block: "start" }));
+    return el("div", { class: "kredi-b" }, [box]);      // form adım değiştirince kendini değiştirir; bölüm bu kapla açılıp kapanır
   }
 
   // Ödeme öncesi bilgiler: fatura (bireyde ad; kurumda unvan, VKN, vergi dairesi), telefon, koşullar → ödeme adımı.
@@ -8924,7 +9005,7 @@
     function form(m, x) {
       const frame = el("iframe", { class: "pay-frame", src: x.checkout.url, title: `${m.label} ile güvenli ödeme formu`, allow: "payment", referrerpolicy: "strict-origin" });
       const node = el("div", {}, [el("span", { class: "muted small", text: m.help }), frame, m.after ? el("p", { class: "small", text: m.after }) : null].filter(Boolean));
-      const finish = (ref) => { stop(); history.replaceState(null, "", "/kredim?odeme=" + encodeURIComponent(ref)); openCredit().then(() => $("panel").scrollIntoView({ block: "start" })); };
+      const finish = (ref) => { stop(); if (!$("panel").contains(step)) return swap(step, creditCard({ ref })); history.replaceState(null, "", "/kredim?odeme=" + encodeURIComponent(ref)); openCredit().then(() => $("panel").scrollIntoView({ block: "start" })); };
       async function check(returned) {
         let st, res;
         try { res = await api("GET", "/v1/credit/payments/" + encodeURIComponent(x.merchant_oid)); st = res.status; } catch (_) { return; }
@@ -8940,7 +9021,7 @@
       };
       let stopped = false, left = 360;      // 30 dakika: formun süresi
       const timer = setInterval(() => {
-        if (left-- <= 0 || !$("panel").contains(step) && !$("panel").contains(back)) return stop();
+        if (left-- <= 0 || !step.isConnected && !back.isConnected) return stop();
         if (step.isConnected && !document.hidden) check(false);
       }, 5000);
       function stop() { stopped = true; clearInterval(timer); window.removeEventListener("message", onMsg); }
@@ -11965,7 +12046,7 @@
   const grew = () => { settling = performance.now() + 4000; follow(); };
   for (const id of ["thread", "now", "home-say"]) new MutationObserver(grew).observe($(id), { childList: true });
   const sizes = new ResizeObserver(() => { if (performance.now() < settling) follow(); });
-  for (const id of ["job", "home"]) sizes.observe($(id));
+  for (const id of ["job", "home", "home-say"]) sizes.observe($(id));
   for (const ev of ["pointerdown", "keydown"]) addEventListener(ev, () => { settling = 0; }, { capture: true, passive: true });
   for (const ev of ["wheel", "touchmove"]) addEventListener(ev, () => { settling = 0; moving = 0; }, { capture: true, passive: true });
   $("ask-input").addEventListener("keydown", (e) => {
@@ -12012,7 +12093,7 @@
   voice($("ask-mic"), $("ask-input"), ask);
   voice($("add-mic"), $("add-input"), addInfo);
   window.addEventListener("hashchange", route); // eski #is-... bağlantıları
-  window.addEventListener("popstate", () => { if (!Flow.popped()) { closeLooks(); route(); } });
+  window.addEventListener("popstate", () => { if (!Flow.popped()) { closeLooks(); stepBack = true; route(); } });
   // Uygulama içi bağlantılar sayfayı yeniden yüklemeden açılır (/is/<id>, /panelim, /)
   document.addEventListener("click", (ev) => {
     const a = ev.target.closest && ev.target.closest("a[href]");
@@ -12020,7 +12101,7 @@
         && !/^(#|\/v1\/)/.test(a.getAttribute("href"))) { ev.preventDefault(); go(a.getAttribute("href")); return; }
     if (!a || ev.defaultPrevented || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || a.target) return;
     const href = a.getAttribute("href");
-    if (href === "/" || href === "/panelim" || /^\/is\/[0-9a-fA-F-]{36}(\?talep=[0-9a-fA-F-]{36})?$/.test(href)) { ev.preventDefault(); go(href); }
+    if (href === "/" || href in TOOLS || /^\/is\/[0-9a-fA-F-]{36}(\?talep=[0-9a-fA-F-]{36})?$/.test(href)) { ev.preventDefault(); go(href); }
   });
 
   /* Kaynak çerezi izni (056, KVKK Çerez Rehberi): reklam ya da kampanya bağlantısıyla gelene bir kez sorulur.

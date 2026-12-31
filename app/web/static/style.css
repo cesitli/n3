@@ -1148,7 +1148,15 @@ a.lv-p:hover { background: var(--soft); }
 .panel-ask { display: contents; }
 .panel-ask .say:empty { display: none; }
 .panel-ask > .say, .panel-ask > .ask { width: calc(100% - 40px); max-width: 720px; margin-left: auto; margin-right: auto; }
-.panel-ask > .say { margin-bottom: 16px; }
+.panel-ask > .say { margin-bottom: 16px; padding-top: 20px; }
+/* Araç, sohbetin içinde vekilin cevabıdır: kendi kenar boşluğu yok, konuşmanın genişliğinde durur; takvim geniş kalır */
+#home-say > #panel { padding: 0; max-width: none; margin: 0; }
+.panel-ask > .say:has(> #panel > .cal-bar) { max-width: 1080px; }
+.eski-arac { align-self: flex-start; }
+/* Kredi: bakiye, "ne yapalım?" ve açılan bölüm. Kredim ekranında ve sohbette aynı parça */
+.kredi, .kredi-yer, .kredi-s { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.kredi > p { margin: 4px 0 -4px; }
+.kredi-yer:not(:has(> :not([hidden]))) { display: none; }
 .feedsum { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--muted); font-size: 14px; }
 
 /* Eşleşme sonrası adımlar (035) */
@@ -2059,7 +2067,7 @@ body.pencere #home:not(.talking) { min-height: calc(100dvh - 40px); }
   .cal-line { grid-template-columns: 1fr; gap: 0; }
 }
 @media print {
-  body.panel-only .rail, body.panel-only .top, body.panel-only .topline, body.panel-only .site-foot, body.panel-only .panel-ask { display: none !important; }
+  body.panel-only .rail, body.panel-only .top, body.panel-only .topline, body.panel-only .site-foot, body.panel-only .fb-p, body.panel-only .panel-ask > .ask, body.panel-only #home-say > :not(#panel) { display: none !important; }
   .view:has(> .cal-print) > :not(.cal-print) { display: none !important; }
   .cal-print, .cal-print * { visibility: visible; }   /* yukarıdaki belge yazdırma kuralı her şeyi gizler */
   .cal-print { display: block; font-size: 11px; }
@@ -2115,7 +2123,7 @@ a.fd-item { text-decoration: none; }
 .rv-wrap ~ .pv-wrap { z-index: 65; }      /* inceleme penceresinin üstünde açılan pencere */
 .fb-l { display: none; margin: 10px 0 0; }
 .fb-l a, .fb-a { color: var(--muted); }
-#home.talking .fb-l, #job .fb-l, #panel:not([hidden]) + .fb-l, .log-foot.fb-l { display: block; }
+#home.talking .fb-l, #job .fb-l, body.panel-only .fb-p, .log-foot.fb-l { display: block; }
 .fb-p, .log-foot.fb-l { width: 100%; max-width: 880px; margin: 10px auto 0; padding: 0 20px 14px; box-sizing: border-box; }
 .actions .fb-a { align-self: center; margin-left: auto; }
 .fb-shot { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-start; }

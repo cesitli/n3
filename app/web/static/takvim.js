@@ -136,7 +136,7 @@
         print.replaceChildren(el("h2", { text: `${V.page.name} · ${title()}` }), table(rows.filter((b) => S.view === "list" || active(b))));
       };
       const add = V.page.slots ? el("button", { type: "button", class: "btn primary", text: "+ Randevu yaz", onclick: () => addForm(S.day, null, null) }) : null;
-      root.replaceChildren(...head, el("div", { class: "cal-bar" }, [nav, views.node, add]), filters(fill), legend(), body, waiting(), sum, link(), print);
+      root.replaceChildren(...[...head, el("div", { class: "cal-bar" }, [nav, views.node, add]), filters(fill), legend(), body, waiting(), sum, link(), print].filter(Boolean));
       fill();
     }
 
