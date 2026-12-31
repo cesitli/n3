@@ -104,11 +104,11 @@ class Ekran:
         await self.page.goto(str(self.api.base_url).rstrip("/") + path, wait_until="networkidle")
         return self.page
 
-    async def shot(self, tag: str = "") -> None:
+    async def shot(self, tag: str = "", page=None) -> None:
         if SHOTS:
             self.n += 1
             Path(SHOTS).mkdir(parents=True, exist_ok=True)
-            await self.page.screenshot(path=str(Path(SHOTS) / f"{self.name}-{self.n}{'-' + tag if tag else ''}.png"))
+            await (page or self.page).screenshot(path=str(Path(SHOTS) / f"{self.name}-{self.n}{'-' + tag if tag else ''}.png"))
 
     async def guest(self) -> None:
         """Aydinlatma metnini okumus misafir: API'nin oturumu tarayiciya gecer."""

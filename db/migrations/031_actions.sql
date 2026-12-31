@@ -25,7 +25,9 @@
 --                  primitive: hold (bir kaynağın kapasitesini tutar; dimension slot | day_range | quantity | usage)
 --                             advance (durum ilerler; confirm self | counterpart | both | none)
 --                             ledger (yalnız eklenen deftere yazar; bu adım varsa risk normal olamaz)
---     after        eşleşmeden sonraki adımlar (yalnız teklif akışında, 035): [{id, label, confirm}]
+--     like         (140) türlerde bu işlem gibi sayılan işlem: o işlemin geçerli olduğu tür bunda da geçerlidir
+--     bid          (140, ilan akışında bir adımda) süreli teklif toplama: {best, start, days, extend, asked}
+--     after        eşleşmeden sonraki adımlar (teklif akışında ve bid adımı olan ilanda, 035): [{id, label, confirm}]
 --                  teklif seçimi işi kapatmaz; bu adımlar sırayla, confirm'in istediği tarafların onayıyla
 --                  ilerler (self: talep eden, counterpart: karşı taraf, both: ikisi; Anayasa 7.10).
 --                  Son adım tamamlanınca iş 'quote_selected' sonucuyla kapanır.
@@ -89,6 +91,22 @@ LANGUAGE sql IMMUTABLE SET search_path = core, extensions, pg_catalog AS $$
                                    OR length(btrim(coalesce(o ->> 'label', ''))) NOT BETWEEN 1 AND 40
                                    OR (o - 'id' - 'label') <> '{}')
                    AND (SELECT count(DISTINCT o ->> 'id') FROM jsonb_array_elements(p) o) = jsonb_array_length(p) END
+$$;
+
+-- 140: süreli teklif toplama (açık artırma gibi): en iyi teklif hangisi, başlangıç sorusu, seçilebilecek süreler (gün),
+-- son dakikada gelen teklifin uzattığı süre (dakika), sohbette aynı bilgiyi soran soruların sözcükleri.
+CREATE OR REPLACE FUNCTION core.step_bid_ok(p jsonb) RETURNS boolean
+LANGUAGE sql IMMUTABLE SET search_path = core, extensions, pg_catalog AS $$
+  SELECT CASE WHEN jsonb_typeof(p) IS DISTINCT FROM 'object' OR jsonb_typeof(p -> 'days') IS DISTINCT FROM 'array' THEN false
+              WHEN p ? 'asked' AND jsonb_typeof(p -> 'asked') <> 'object' THEN false
+              ELSE p - 'best' - 'start' - 'days' - 'extend' - 'asked' = '{}'
+                   AND coalesce(p ->> 'best', '') = 'high'
+                   AND coalesce(p ->> 'start', '') ~ '^[a-z][a-z0-9_]{1,29}$'
+                   AND jsonb_array_length(p -> 'days') BETWEEN 1 AND 8
+                   AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements_text(p -> 'days') d WHERE d !~ '^([1-9]|1[0-4])$')
+                   AND coalesce(p ->> 'extend', '0') ~ '^([0-9]|[1-5][0-9]|60)$'
+                   AND NOT EXISTS (SELECT 1 FROM jsonb_each(coalesce(p -> 'asked', '{}')) a
+                                    WHERE a.key NOT IN ('start', 'step', 'days') OR NOT core.action_words_ok(a.value)) END
 $$;
 
 -- 081: ana ekrandaki örnek cümleler (yoksa geçerli): en çok 6 cümle, her biri 3-80 karakter.
@@ -173,7 +191,7 @@ BEGIN
   SELECT string_agg(k, ', ') INTO v_bad FROM jsonb_object_keys(p_attrs) k
    WHERE k NOT IN ('label', 'side', 'entry', 'flow', 'local', 'typed', 'counterpart', 'hint', 'steps',
                    'outcomes', 'requirements', 'actors', 'risk', 'order', 'after', 'doc', 'doc_parts',
-                   'choice', 'words', 'weak_words', 'side_words', 'examples', 'setup', 'result', 'area');
+                   'choice', 'words', 'weak_words', 'side_words', 'examples', 'setup', 'result', 'area', 'like');
   IF v_bad IS NOT NULL THEN
     RAISE EXCEPTION 'islem: bilinmeyen alan: %', v_bad USING ERRCODE = '22023';
   END IF;
@@ -230,7 +248,11 @@ BEGIN
          OR EXISTS (SELECT 1 FROM jsonb_array_elements(p_attrs -> 'actors') o
                      WHERE o NOT IN ('"person"', '"business"', '"semi_institution"', '"institution"', '"ai"'))) THEN 'actors'
     WHEN jsonb_typeof(v_steps) IS DISTINCT FROM 'array' OR jsonb_array_length(v_steps) NOT BETWEEN 1 AND 12 THEN 'steps'
-    WHEN v_after IS NOT NULL AND coalesce(v_flow, '') <> 'quote' THEN 'after (yalniz teklif akisinda)'
+    -- 140: teklif toplayan ilanda da eslesmeden sonraki adimlar vardir (kazananla teslim)
+    WHEN v_after IS NOT NULL AND coalesce(v_flow, '') <> 'quote'
+         AND NOT (coalesce(v_flow, '') = 'listing' AND jsonb_path_exists(v_steps, '$[*].bid')) THEN 'after (yalniz teklif toplanan akista)'
+    WHEN p_attrs ? 'like' AND coalesce(p_attrs ->> 'like', '') !~ '^[a-z][a-z0-9_]{1,39}$' THEN 'like'
+    WHEN jsonb_array_length(jsonb_path_query_array(v_steps, '$[*] ? (exists(@.bid))')) > 1 THEN 'bid (bir adimda olur)'
     WHEN v_after IS NOT NULL AND (jsonb_typeof(v_after) IS DISTINCT FROM 'array'
          OR jsonb_array_length(v_after) NOT BETWEEN 1 AND 8
          OR EXISTS (SELECT 1 FROM jsonb_array_elements(v_after) a
@@ -259,7 +281,12 @@ BEGIN
                   ELSE NULL END;
     IF v_bad IS NOT NULL
        OR EXISTS (SELECT 1 FROM jsonb_object_keys(v_s) k WHERE k NOT IN ('id', 'primitive', 'dimension', 'confirm', 'label', 'measure',
-                                                                              'price', 'short', 'later', 'options', 'opens'))
+                                                                              'price', 'short', 'later', 'options', 'opens', 'bid'))
+       -- 140: sureli teklif toplama; baslangic fiyati ayni islemin tutar sorusudur
+       OR (v_s ? 'bid' AND (v_flow IS DISTINCT FROM 'listing' OR v_s ->> 'primitive' IS DISTINCT FROM 'advance'
+                            OR v_s ->> 'confirm' IS DISTINCT FROM 'counterpart' OR v_after IS NULL OR NOT core.step_bid_ok(v_s -> 'bid')
+                            OR NOT EXISTS (SELECT 1 FROM jsonb_array_elements(v_steps) q
+                                            WHERE q ->> 'id' = v_s #>> '{bid,start}' AND q ->> 'measure' = 'money')))
        -- 081: karşı tarafa sorulan zamanın seçenekleri, en yakından uzağa
        OR (v_s ? 'options' AND (v_s ->> 'confirm' IS DISTINCT FROM 'counterpart' OR NOT core.step_options_ok(v_s -> 'options')))
        -- 072: adimin ucreti fiyat sozlugundeki kalemdir (or. ilan ucreti); yalniz deftere yazan adimda
@@ -502,7 +529,7 @@ CREATE TRIGGER intents_outcome_guard BEFORE UPDATE OF result ON core.intents
 REVOKE ALL ON FUNCTION core.action_words_ok(jsonb) FROM PUBLIC;
 REVOKE ALL ON FUNCTION core.action_check(text, jsonb) FROM PUBLIC;
 REVOKE ALL ON FUNCTION core.action_examples_ok(jsonb), core.action_setup_ok(jsonb), core.step_options_ok(jsonb), core.step_opens_ok(jsonb),
-  core.unit_ok(text) FROM PUBLIC;
+  core.step_bid_ok(jsonb), core.unit_ok(text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION core.action_refs_check(text, jsonb) FROM PUBLIC;
 REVOKE ALL ON FUNCTION core.action_propose(text, jsonb) FROM PUBLIC;
 REVOKE ALL ON FUNCTION core.action_need(text, jsonb) FROM PUBLIC;

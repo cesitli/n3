@@ -107,7 +107,7 @@ async def for_model(conn: AsyncConnection) -> list[str]:
 
 def sold_by(kind: str | None) -> bool:
     """Bu islem satistaki turlerden birinin yolu mu (stock bir kez okunduktan sonra)."""
-    return any(kind in t.routes for k in (_stock.types if _stock else ()) if (t := catalog.get(k)))
+    return any(t.allows(kind) for k in (_stock.types if _stock else ()) if (t := catalog.get(k)))
 
 
 async def under(conn: AsyncConnection, key: str) -> list[Pick]:

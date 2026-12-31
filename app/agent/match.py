@@ -19,7 +19,7 @@ from psycopg import AsyncConnection, errors
 from psycopg.types.json import Jsonb
 
 from app import actions, catalog, fees, licenses, limits, promos, seo, sponsor
-from app.agent import counterparts, photos, sellers, typeplaces
+from app.agent import bidding, counterparts, photos, sellers, typeplaces
 from app.agent.flow import FlowError
 from app.agent.roles import display
 from app.catalog import fetch as fetch_type
@@ -30,7 +30,7 @@ from app.places import areas as tr_areas
 from app.places import ask as ask_place
 from app.places import guide
 from app.places import search as places
-from app.places.tr import IL, is_mobile, phone_e164
+from app.places.tr import IL, fold, is_mobile, phone_e164
 
 log = logging.getLogger("n3.match")
 
@@ -69,7 +69,7 @@ def topic(text: str) -> str:
 
 def _topic_of(r: dict) -> str:
     m = (r["constraints"] or {}).get("matrix") or {}
-    return topic(m.get("object") or "") or topic(_first(r)) or _first(r)
+    return topic(m.get("object") or "") or topic(_object(r)) or topic(_first(r)) or _first(r)
 
 
 def side_of(kind: str, action: str | None = None) -> str:
@@ -129,10 +129,26 @@ def listing_title(kind: str, m: dict, fallback: str) -> str:
     if "kirala" in a:
         return f"Kiralık {obj} aranıyor"
     if side == "supply":
-        return f"Satılık {obj}" if "sat" in a or kind == "sell_asset" else _cap(obj)
+        sells = "sat" in a or "sell_asset" in (kind, getattr(actions.get(kind), "like", None))
+        return f"Satılık {obj}" if sells else _cap(obj)
     if any(w in a for w in ("tamir", "yaptır", "yaptir", "onar", "bakım", "bakim", "montaj", "temizl", "boya", "taşı", "tasi")):
         return f"{_cap(obj)} için usta aranıyor"
     return f"{_cap(obj)} aranıyor"
+
+
+# Nesne cumleden anlasilmadiysa ne satildigi sohbette sorulmustur ("Satışa çıkaracağın şey: Mobilya")
+_WHAT = ("satisa cikar", "satacagin", "sattigin", "satmak istedigin", "ne satiyorsun", "ne satmak", "ilana koyacagin", "ilanini verecegin")
+
+
+def _object(r: dict) -> str:
+    """Isin nesnesi: modelin adlandirdigi; yoksa (ya da yalniz islemin adiysa: "açık artırma") sorulup cevaplanan sey."""
+    c = r["constraints"] or {}
+    obj = " ".join(str((c.get("matrix") or {}).get("object") or "").split())
+    a = actions.get(bidding.kind_of(r))
+    if obj and not (a and any(fold(obj).startswith(fold(w)) for w in a.words)):
+        return obj
+    return next((str(x["value"])[:60] for x in c.get("answers") or [] if x.get("shared") and x.get("value")
+                 and any(w in fold(str(x.get("label") or "")) for w in _WHAT)), "")
 
 
 def _title(r: dict) -> str:
@@ -141,7 +157,7 @@ def _title(r: dict) -> str:
     c = r["constraints"] or {}
     if p := listing_face.name(r):      # urun ilani: "Kadın tişört" (13.16)
         return redact(p)[:120]
-    return redact(listing_title(r["kind"], c.get("matrix") or {}, _first(r)))[:120]
+    return redact(listing_title(r["kind"], {**(c.get("matrix") or {}), "object": _object(r)}, _first(r)))[:120]
 
 
 def preview(r: dict) -> dict:
@@ -153,7 +169,9 @@ def preview(r: dict) -> dict:
 
     money = (actions.money_question(r["kind"]) or {}).get("id")   # tutar en basta: alan siniri onu kesmesin
     fields = [{"label": a["label"][:80], "value": nice_value(redact(str(a["value"])))[:200]}
-              for a in sorted(c.get("answers", []), key=lambda a: a.get("id") != money) if a.get("shared")][:MAX_FIELDS]
+              for a in sorted(c.get("answers", []), key=lambda a: a.get("id") != money) if a.get("shared") and not bidding.covered(r, a)][:MAX_FIELDS]
+    if bidding.on(r):      # teklif toplayan ilan (140): tutar tek satirda baslangic fiyatidir, gerisi teklif bolumunde
+        fields = [*bidding.fields(r), *fields][:MAX_FIELDS]
     return {
         "title": _title(r),
         "role_label": display(r["role_name"] or "personal", r["role_label"]),
@@ -162,7 +180,7 @@ def preview(r: dict) -> dict:
         "topic": _topic_of(r),
         **{k: str(m[k])[:80] for k in ("object", "action", "need") if m.get(k)},
         "fields": fields,
-        **({"product": p} if (p := listing_face.product(r, fields)) else {}),   # urun ilaninin yuzu (13.16)
+        **({"product": p} if not bidding.kind_of(r) and (p := listing_face.product(r, fields)) else {}),   # urun ilaninin yuzu (13.16)
         **({"text": t} if (t := listing_text.current(r)) else {}),   # yalniz sahibinin onayladigi metin
         **({"photos": r["photos"]} if r.get("photos") else {}),   # ilki kapak (093)
     }
@@ -236,7 +254,8 @@ def _listing_attrs(r: dict, pv: dict, search_terms: str | None = None) -> dict:
     return {**pv, "v": 1, "role_ref": role_ref(r["role_edge_id"]),
             **({"type": c["type"]} if c.get("type") else {}),   # turune gore fiyat (070)
             **({"area": a} if (a := _area(c)) else {}),
-            **({"order": o} if (o := listing_order(r, pv["title"])) else {}),   # ilandan siparis (7.21)
+            **({"order": o} if not bidding.on(r) and (o := listing_order(r, pv["title"])) else {}),   # ilandan siparis (7.21)
+            **bidding.attrs(r),   # sureli teklif toplama (140)
             **({"search_terms": search_terms} if search_terms else {})}
 
 
@@ -279,6 +298,7 @@ async def prepare_payment(conn: AsyncConnection, owner_id: UUID, intent_id: UUID
         raise FlowError("Bu zaten yayında; ücret gerekmez.", 409)
     f = await fees.view(conn, r["kind"], intent_id, r["constraints"], VISIBLE_DAYS)
     fees.check_payable(f, expected_kurus)
+    _bid_ready(r)
     await _accept_terms(conn, owner_id, r, accept_terms)
     pv = preview(r)
     snap = {"price_key": f["price_key"], "name": pv["title"],
@@ -287,6 +307,12 @@ async def prepare_payment(conn: AsyncConnection, owner_id: UUID, intent_id: UUID
     await conn.execute("UPDATE core.intents SET constraints = constraints || %s WHERE id = %s AND owner_id = %s",
                        (Jsonb({"on_payment": snap}), intent_id, owner_id))
     return {**await fees.order(conn, f, intent_id, r["constraints"]), "label": f["short"]}
+
+
+def _bid_ready(r: dict) -> None:
+    """Teklif toplanan islemde ilan, baslangic fiyati ve suresi yazilmadan yayinlanmaz."""
+    if not bidding.on(r) and actions.bid_spec((r["constraints"] or {}).get("route") or r["kind"]):
+        raise FlowError("Önce başlangıç fiyatını, en az artışı ve süreyi yaz.", 409)
 
 
 async def set_visibility(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, *, on: bool,
@@ -309,6 +335,8 @@ async def set_visibility(conn: AsyncConnection, owner_id: UUID, intent_id: UUID,
     why = _blocked(r)
     if why:
         raise FlowError(why, 409)
+    if not cur_listing:
+        _bid_ready(r)
     await _accept_terms(conn, owner_id, r, accept_terms)
     pv = preview(r)
     # Ucretli adim (072) yayindan once, ayni islemde. Yayindaki kaydin guncellenmesi yeni ucret istemez.
@@ -338,6 +366,8 @@ async def set_visibility(conn: AsyncConnection, owner_id: UUID, intent_id: UUID,
         c["listing_id"] = str(lid)
         c.pop("on_payment", None)
         await conn.execute("UPDATE core.intents SET constraints = %s WHERE id = %s", (Jsonb(c), intent_id))
+        if bidding.on(r) and (b := await bidding.view(conn, lid)):      # bitis saatini teklif suresi belirler (140)
+            until = datetime.fromisoformat(b["ends_at"])
     await _event(conn, owner_id, intent_id, "visibility_on", {"listing_id": str(lid), "until": until.isoformat(),
                                                              "fields": [f["label"] for f in pv["fields"]]})
     _ping(lid, pv["title"], attrs)
@@ -359,6 +389,8 @@ async def refresh_listing(conn: AsyncConnection, owner_id: UUID, intent_id: UUID
     cur_listing = await _listing(conn, owner_id, r)
     if not cur_listing:
         return False
+    if bidding.on(r) and await bidding.locked(conn, cur_listing["id"]):
+        raise FlowError("Bu ilana teklif geldi. Teklif verenler bu bilgilere güvendi; süre bitene kadar ilan değişmez.", 409)
     keep = {"search_terms": cur_listing["search_terms"]} if cur_listing["search_terms"] else {}
     await conn.execute("UPDATE core.nodes SET name = %s, attributes = %s WHERE id = %s AND owner_id = %s",
                        (pv["title"], Jsonb({**attrs, **keep, "expires_at": cur_listing["expires_at"]}), cur_listing["id"], owner_id))
@@ -560,10 +592,21 @@ async def public_listing(conn: AsyncConnection, listing_id: UUID, viewer: UUID |
     )
     n = await cur.fetchone()
     if not n:
-        return None
+        return await _bidding_over(conn, listing_id, viewer) if ended and viewer else None
     if not n["ended"]:
         return await listing_face(conn, n, viewer)
     return await listing_face(conn, {**n, "attributes": ended_attrs(n["attributes"])}, viewer, ended=True)
+
+
+async def _bidding_over(conn: AsyncConnection, listing_id: UUID, viewer: UUID) -> dict | None:
+    """Suresi biten ya da kaldirilan teklifli ilan (140): sonucunu yalniz sahibi ve teklif verenler gorur, baskasina kapalidir."""
+    b = await bidding.view(conn, listing_id)
+    if not b or not (b["own"] or b.get("mine")):
+        return None
+    cur = await conn.execute("""SELECT id, owner_id, name, attributes, created_at FROM core.nodes
+                                 WHERE id = %s AND kind = 'listing' AND visibility = 'public'""", (listing_id,))
+    n = await cur.fetchone()
+    return await listing_face(conn, n, viewer, ended=True) if n else None
 
 
 async def listing_face(conn: AsyncConnection, n: dict, viewer: UUID | None = None, *, ended: bool = False) -> dict:
@@ -622,6 +665,9 @@ async def listing_face(conn: AsyncConnection, n: dict, viewer: UUID | None = Non
 
     if (o := await public_order(conn, n["id"], a)) is not None:
         out["order"] = o
+    if isinstance(a.get("bid"), dict) and (bv := await bidding.view(conn, n["id"])):
+        out["bidding"] = bidding.face(bv)
+        out["until"] = bv["ends_at"]
     from app import promos
 
     promos.annotate(out, await promos.live(conn, n["id"]))   # kampanya fiyati (063); liste fiyati yaninda
@@ -670,9 +716,13 @@ async def match_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, *, 
             "role_label": display(r["role_name"] or "personal", r["role_label"]),
             "preview": preview(r),
             "text": None if _blocked(r) else await listing_text.view(conn, r),
-            "product": None if _blocked(r) else listing_face.owner_view(r),
+            "product": None if _blocked(r) or bidding.kind_of(r) else listing_face.owner_view(r),
+            # Sureli teklif toplama (140): kosullar formu ve gelen teklifler; bu iste teklif toplanmiyorsa None
+            "bidding": None if _blocked(r) or not (bs := bidding.setup(r)) else {
+                **bs, "needed": bool(actions.bid_spec((r["constraints"] or {}).get("route") or r["kind"])),
+                "live": bidding.face(bl) if listing and (bl := await bidding.for_job(conn, r)) else None},
             # Ilandan siparis (7.21): ayari, saticinin durumu, gelen siparisler; urun satisi degilse None
-            "order": None if _blocked(r) and not listing else await sellers.setup_view(conn, owner_id, r),
+            "order": None if _blocked(r) and not listing or bidding.on(r) or bidding.kind_of(r) == r["kind"] else await sellers.setup_view(conn, owner_id, r),
             # Yayindan onceki ucret adimi (yoksa None): free | paid | due
             "fee": None if listing else await fees.view(conn, r["kind"], intent_id, r["constraints"], VISIBLE_DAYS),
         },

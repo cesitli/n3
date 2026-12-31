@@ -1,0 +1,354 @@
+"""Sureli teklif toplama (140, acik artirma): `bid` adimi olan islemin ilani yayindayken teklif gelir, sure bitince is
+sonucla kapanir (kazanan, "Satılmadı" ya da iptal).
+
+- Hangi islemde calistigi, sureler ve uzatma islem sozlugundedir (actions.bid_spec); burada sektor ya da islem adi yok.
+- Kosullar (baslangic, en az artis, gun) isin kendisinde durur (constraints.bid), ilana `bid` olarak yazilir. Baslatan, tutari
+  ve sureyi denetleyen, kazanani secen veritabanidir (core.bid_place, core.bidding_settle); model hicbirine karismaz.
+- Kazananin adi ve numarasi yalniz ilan sahibine gider; teklif verenler birbirini gormez.
+- Platform para tutmaz: odeme alici ile satici arasindadir.
+"""
+from __future__ import annotations
+
+import logging
+import re
+from datetime import datetime, timedelta, timezone
+from uuid import UUID
+
+from psycopg import AsyncConnection, errors
+from psycopg.types.json import Jsonb
+from pydantic import BaseModel, ConfigDict, Field
+
+from app import actions
+from app.agent.flow import FlowError
+from app.places.tr import fold
+from app.tools.registry import Level, PhoneRequired, ToolContext, ToolDenied, register, run_tool
+
+log = logging.getLogger("n3.bidding")
+
+TERMS_VERSION = "b1"
+MAX_TRY = 1_000_000_000
+_NICE = (1, 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10_000, 25_000, 50_000, 100_000)
+
+
+def tl(n: int | float) -> str:
+    return f"{int(n):,}".replace(",", ".") + " TL"
+
+
+# ---------------------------------------------------------------------------
+# Isin kosullari
+# ---------------------------------------------------------------------------
+def kind_of(r: dict) -> str | None:
+    """Isin teklif toplanan islemi: kendi islemi; degilse kisinin ilk cumlesinin soyledigi islem (sozlukten). Ikincisi, bu
+    adim yokken acilmis ilanlari da calisir hale getirir."""
+    c = r["constraints"] or {}
+    own = c.get("route") or r["kind"]
+    if actions.bid_spec(own):
+        return own
+    if not actions.is_listing(own):
+        return None
+    g = actions.guess(str(c.get("first_message") or ""))
+    return g[0] if g and g[1] and actions.bid_spec(g[0]) else None
+
+
+def _amount(a: dict) -> int | None:
+    raw = a.get("raw")
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        return int(raw) if 1 <= raw <= MAX_TRY else None
+    m = re.search(r"\d[\d.]*", str(a.get("value") or ""))
+    n = int(m.group().replace(".", "")) if m and m.group().replace(".", "") else 0
+    return n if 1 <= n <= MAX_TRY else None
+
+
+def _asks(a: dict, spec: dict, what: str) -> bool:
+    label = fold(str(a.get("label") or ""))
+    return any(fold(w) in label for w in (spec.get("asked") or {}).get(what) or ())
+
+
+def covered(r: dict, a: dict) -> bool:
+    """Cevap teklif bolumunde zaten yaziyor mu (baslangic, artis, sure): ilanda ikinci kez yazilmaz."""
+    if not on(r):
+        return False
+    spec = actions.bid_spec(kind_of(r)) or {}
+    money = {q["id"] for k in (r["kind"], kind_of(r)) for q in actions.questions(k) if q.get("measure") == "money"}
+    return a.get("id") in money or any(_asks(a, spec, w) for w in ("start", "step", "days"))
+
+
+def on(r: dict) -> bool:
+    """Bu isin ilani teklif topluyor mu (kosullari yazildi)."""
+    return isinstance((r["constraints"] or {}).get("bid"), dict)
+
+
+def step_for(start: int) -> int:
+    """Onerilen artis: baslangicin yaklasik yirmide biri, yuvarlak."""
+    return max((n for n in _NICE if n <= max(1, start / 20)), default=1)
+
+
+def setup(r: dict) -> dict | None:
+    """Yayin adimindaki form: yazilmis kosullar, yoksa kisinin sohbette verdigi cevaplardan. Teklif toplanmayan iste None."""
+    kind = kind_of(r)
+    if kind is None:
+        return None
+    spec, c = actions.bid_spec(kind), r["constraints"] or {}
+    got = c.get("bid") if on(r) else {}
+    if not got:
+        answers = c.get("answers") or []
+        money = {q["id"] for k in (r["kind"], kind) for q in actions.questions(k) if q.get("measure") == "money"}
+        start = next((n for a in answers if _asks(a, spec, "start") and (n := _amount(a))), None) \
+            or next((n for a in answers if a.get("id") in money and not _asks(a, spec, "step") and (n := _amount(a))), None)
+        step = next((n for a in answers if _asks(a, spec, "step") and not _asks(a, spec, "start") and (n := _amount(a))), None)
+        days = next((int(m.group(1)) for a in answers if _asks(a, spec, "days") and (m := re.search(r"(\d+)\s*gün", str(a.get("value"))))), None)
+        got = {"start": start, "step": step or (step_for(start) if start else None),
+               "days": days if days in spec["days"] else min(spec["days"], key=lambda d: abs(d - 7))}
+    return {"start": got.get("start"), "step": got.get("step"), "days": got.get("days"), "saved": on(r),
+            "days_options": list(spec["days"]), "extend": int(spec.get("extend") or 0)}
+
+
+def fields(r: dict) -> list[dict]:
+    """Ilanda ve listelerde gorunen satir; ayrintisi teklif bolumundedir."""
+    q = actions.money_question(kind_of(r)) or {}
+    return [{"label": q.get("short") or "Başlangıç fiyatı", "value": tl(r["constraints"]["bid"]["start"])}] if on(r) else []
+
+
+def attrs(r: dict) -> dict:
+    """Yayindaki kayda yazilan kosullar; veritabanindaki tetikleyici teklif toplamayi bununla baslatir."""
+    if not on(r):
+        return {}
+    spec, b = actions.bid_spec(kind_of(r)) or {}, r["constraints"]["bid"]
+    return {"bid": {"start": b["start"], "step": b["step"], "days": b["days"], "extend": int(spec.get("extend") or 0)}}
+
+
+class SetupIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    start: int = Field(ge=1, le=MAX_TRY)
+    step: int = Field(ge=1, le=MAX_TRY)
+    days: int = Field(ge=1, le=14)
+
+
+async def installed(conn: AsyncConnection) -> bool:
+    cur = await conn.execute("SELECT to_regprocedure('core.bidding_view(uuid)') IS NOT NULL AS ok")
+    return bool((await cur.fetchone())["ok"])
+
+
+async def save(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, body: SetupIn) -> dict:
+    """Kosullari yazar. Ilan yayindaysa teklif toplama hemen baslar; ilk tekliften sonra kosul degismez."""
+    from app import fees
+    from app.agent import match
+
+    r = await match._intent(conn, owner_id, intent_id)
+    if why := match._blocked(r):
+        raise FlowError(why, 409)
+    kind = kind_of(r)
+    if kind is None:
+        raise FlowError("Bu işte teklif toplanmıyor.", 409)
+    if not await installed(conn):
+        raise FlowError("Teklif toplama henüz kurulmadı.", 503)
+    spec = actions.bid_spec(kind)
+    if body.days not in spec["days"]:
+        raise FlowError("Süreyi listeden seç.", 422)
+    live = await match._listing(conn, owner_id, r)
+    now = await view(conn, UUID(str(live["id"]))) if live else None
+    if now:
+        if now["bids"]:
+            raise FlowError("Teklif geldi; koşullar artık değiştirilemez.", 409)
+        if body.days != (r["constraints"].get("bid") or {}).get("days"):
+            raise FlowError("Süre başladı; yalnız başlangıç fiyatı ve artış değişir.", 409)
+    elif live and actions.paid_step(r["kind"]):
+        fee = await fees.view(conn, r["kind"], intent_id, r["constraints"], match.VISIBLE_DAYS)
+        if fee and fee["state"] == "paid" and datetime.now(timezone.utc) + timedelta(days=body.days) > datetime.fromisoformat(fee["paid_until"]):
+            raise FlowError("İlan ücretin bu kadar günü kapsamıyor. Daha kısa bir süre seç.", 409)
+    c = {**r["constraints"], "bid": body.model_dump()}
+    if c.get("route"):
+        c["route"] = kind
+    await conn.execute("UPDATE core.intents SET kind = %s, constraints = %s, ttl_expires_at = greatest(ttl_expires_at, now() + make_interval(days => %s)) WHERE id = %s AND owner_id = %s",
+                       (kind, Jsonb(c), body.days + 1, intent_id, owner_id))
+    await match._event(conn, owner_id, intent_id, "bidding_set", body.model_dump())
+    await match.refresh_listing(conn, owner_id, intent_id)
+    return {"ok": True}
+
+
+async def locked(conn: AsyncConnection, listing_id: UUID | str) -> bool:
+    """Ilana teklif geldi mi: gelen teklif gordugu bilgiye dayanir, ilan artik degismez."""
+    x = await view(conn, UUID(str(listing_id)))
+    return bool(x and x["bids"])
+
+
+# ---------------------------------------------------------------------------
+# Durum
+# ---------------------------------------------------------------------------
+async def view(conn: AsyncConnection, listing_id: UUID) -> dict | None:
+    """Ilanin teklif durumu, bakana gore (core.bidding_view); suresi dolduysa once sonucu yazilir. 140 kurulmamissa None."""
+    try:
+        async with conn.transaction():
+            cur = await conn.execute("SELECT core.bidding_view(%s) AS v", (listing_id,))
+            return (await cur.fetchone())["v"]
+    except (errors.UndefinedFunction, errors.UndefinedTable):
+        return None
+
+
+async def for_job(conn: AsyncConnection, r: dict) -> dict | None:
+    """Isin satirindan (constraints) teklif durumu."""
+    lid = (r["constraints"] or {}).get("listing_id")
+    return await view(conn, UUID(lid)) if lid and on(r) else None
+
+
+async def mine(conn: AsyncConnection, limit: int = 20) -> list[dict]:
+    """Teklif verdigim ilanlar."""
+    try:
+        async with conn.transaction():
+            cur = await conn.execute("SELECT v FROM core.my_bids(%s) AS v", (limit,))
+            return [{**x["v"], "state": bidder_line(x["v"])} for x in await cur.fetchall()]
+    except (errors.UndefinedFunction, errors.UndefinedTable):
+        return []
+
+
+async def settle_due(conn: AsyncConnection) -> int:
+    """Suresi dolanlari kapatir, eski iletisim bilgilerini siler (dongu ve gece gorevi)."""
+    try:
+        async with conn.transaction():
+            cur = await conn.execute("SELECT core.biddings_due() AS n, core.bids_forget() AS f")
+            return int((await cur.fetchone())["n"])
+    except (errors.UndefinedFunction, errors.UndefinedTable):
+        return 0
+
+
+def bidder_line(v: dict) -> str:
+    """Teklif verene durum cumlesi."""
+    st, top, own = v["status"], tl(v.get("top") or 0), tl(v.get("mine") or 0)
+    if st == "open":
+        return f"En yüksek teklif senin: {own}." if v.get("leading") else f"Teklifin geçildi: şu an {top}, seninki {own}."
+    if v.get("won"):
+        return {"won": f"Kazandın: {own}. Satıcı seni arayacak.", "sold": f"{own} karşılığında aldın. İş iki tarafın onayıyla kapandı.",
+                "dropped": "Kazanmıştın, ama iş tamamlanmadı."}.get(st, "Kapandı.")
+    return {"cancelled": "Satıcı ilanı kaldırdı. Teklifin düştü.", "dropped": "Başkası kazandı, iş tamamlanmadı."}.get(st, f"Başkası kazandı: {top}.")
+
+
+def owner_line(v: dict) -> str | None:
+    """Ilan sahibine surerken durum cumlesi."""
+    if v["status"] != "open":
+        return None
+    if not v["bids"]:
+        return f"Teklifler {tl(v['start'])} ile açılacak. İlk teklifi bekliyorum."
+    return f"{v['bids']} teklif geldi. En yüksek: {tl(v['top'])}."
+
+
+def terms(v: dict) -> list[str]:
+    """Teklif vermeden once gorulen kosullar."""
+    out = [f"Süre bitince en yüksek teklifi veren alır. Teklifler {tl(v['step'])} ya da daha fazla artar.",
+           "Teklifini geri çekemezsin; başkası geçince teklifin düşer."]
+    if v.get("extend"):
+        out.append(f"Son {v['extend']} dakikada teklif gelirse süre {v['extend']} dakikaya uzar.")
+    return [*out, "Kazanırsan adını ve numaranı yalnız satıcı görür. Ödemeyi ona yaparsın; biz para almayız."]
+
+
+# ---------------------------------------------------------------------------
+# Teklif ve teslim
+# ---------------------------------------------------------------------------
+_SAID = {
+    "teklif: numara farkli": ("Doğruladığın numarayı yaz: kazanırsan satıcı seni oradan arar.", 422),
+    "teklif: bilgiler gecersiz": ("Adını ve numaranı kontrol et.", 422),
+    "teklif: bitti": ("Teklif süresi bitti.", 409),
+    "teklif: kendi ilanin": ("Kendi ilanına teklif veremezsin.", 403),
+    "teklif: en yuksek senin": ("En yüksek teklif zaten senin.", 409),
+    "teklif: tutar gecersiz": ("Tutar geçerli değil.", 422),
+    "adim: is bu asamada degil": ("Bu iş artık bu adımda değil. Sayfayı yenile.", 409),
+    "adim: sirasi degil": ("Önce önceki adım tamamlanmalı.", 409),
+    "adim: bu taraf onaylamaz": ("Bu adımı satıcı onaylar.", 403),
+    "adim: onaylanan eslesme reddedilemez": ("Onayladığın alışverişten buradan vazgeçilmez; satıcıyla konuş.", 409),
+}
+
+
+def db_error(e: errors.Error) -> FlowError:
+    msg = (e.diag.message_primary or "").strip()
+    if e.sqlstate == "N3B01":
+        return FlowError(f"Senden önce teklif geldi. Artık en az {tl(int(e.diag.message_detail or 0))} yazmalısın.", 409)
+    if msg == "teklif: numarani dogrula":
+        err = FlowError("Teklif vermek için numaranı bir kez doğrula.", 403)
+        err.__cause__ = PhoneRequired(msg)
+        return err
+    if msg in _SAID:
+        return FlowError(*_SAID[msg])
+    raise e
+
+
+class BidIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    listing_id: UUID
+    amount: int = Field(ge=1, le=MAX_TRY)
+    contact: dict
+    phone_hash: str
+
+
+class StepIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    listing_id: UUID
+    step: str = Field(pattern=r"^[a-z][a-z0-9_]{1,29}$")
+    decision: str = Field(pattern=r"^(confirm|decline)$")
+
+
+@register("place_bid", Level.L3, BidIn, "sureli ilana teklif: geri cekilmez, sure bitince en yuksek teklif kazanir (acik onay)")
+async def _place(ctx: ToolContext, a: BidIn) -> str:
+    try:
+        async with ctx.conn.transaction():
+            cur = await ctx.conn.execute("SELECT core.bid_place(%s, %s, %s, %s, %s) AS r",
+                                         (a.listing_id, a.amount, Jsonb(a.contact), bytes.fromhex(a.phone_hash), TERMS_VERSION))
+            return str((await cur.fetchone())["r"])
+    except errors.UndefinedFunction as e:
+        raise FlowError("Teklif toplama henüz kurulmadı.", 503) from e
+    except errors.UniqueViolation as e:
+        raise FlowError("Aynı anda aynı teklif geldi. Yeniden dene.", 409) from e
+    except errors.Error as e:
+        raise db_error(e) from e
+
+
+@register("bid_step", Level.L3, StepIn, "kazananin teslim adimini onaylamasi ya da vazgecmesi (acik onay)")
+async def _step(ctx: ToolContext, a: StepIn) -> None:
+    try:
+        async with ctx.conn.transaction():
+            await ctx.conn.execute("SELECT core.bidding_step(%s, %s, %s)", (a.listing_id, a.step, a.decision))
+    except errors.Error as e:
+        raise db_error(e) from e
+
+
+async def _run(conn: AsyncConnection, owner_id: UUID, verified: bool, tool: str, args: dict) -> None:
+    ctx = ToolContext(conn=conn, owner_id=owner_id, role_edge_id=None, verified=verified, user_confirmed=True, actor="user")
+    try:
+        await run_tool(ctx, tool, args)
+    except PhoneRequired as e:
+        raise FlowError("Teklif vermek için numaranı bir kez doğrula.", 403) from e
+    except ToolDenied as e:
+        raise FlowError(str(e), 403) from e
+
+
+async def place(conn: AsyncConnection, owner_id: UUID, *, verified: bool, listing_id: UUID, amount: int, name: str, phone_e164: str) -> dict:
+    """Teklif ver. Kimlik denetimi ve tutar kurali veritabanindadir; donus guncel durum."""
+    from app.cards.schema import _check_text
+    from app.tools.dilim1 import phone_hmac
+
+    if not verified:      # numara dogrulanmadan karsilastirilmaz: pencere acilir, istek yinelenir
+        raise FlowError("Teklif vermek için numaranı bir kez doğrula.", 403) from PhoneRequired("telefon")
+    who = " ".join(name.split())[:60]
+    try:
+        _check_text(who)
+    except ValueError as e:
+        raise FlowError("Adına bağlantı yazılamaz.", 422) from e
+    await _run(conn, owner_id, verified, "place_bid", {
+        "listing_id": listing_id, "amount": amount, "contact": {"name": who, "phone": phone_e164}, "phone_hash": phone_hmac(phone_e164).hex()})
+    return await public(conn, listing_id)
+
+
+async def confirm(conn: AsyncConnection, owner_id: UUID, *, verified: bool, listing_id: UUID, step: str, decision: str) -> dict:
+    await _run(conn, owner_id, verified, "bid_step", {"listing_id": listing_id, "step": step, "decision": decision})
+    return await public(conn, listing_id)
+
+
+async def public(conn: AsyncConnection, listing_id: UUID) -> dict:
+    """Ilan sayfasindaki teklif bolumu: durum, kosullar, bakanin kendi yeri."""
+    v = await view(conn, listing_id)
+    if v is None:
+        raise FlowError("Bu ilan artık yayında değil.", 404)
+    return face(v)
+
+
+def face(v: dict) -> dict:
+    return {**{k: x for k, x in v.items() if k != "winner"}, "terms": terms(v),
+            **({"line": bidder_line(v)} if v.get("mine") else {})}

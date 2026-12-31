@@ -1,0 +1,251 @@
+"""Sureli teklif toplama (140, acik artirma): kosullar, teklif kurallari, sure bitince sonuc, iki tarafin onayi, gizlilik."""
+import json
+from datetime import timedelta
+from pathlib import Path
+from uuid import UUID, uuid4
+
+import psycopg
+import pytest
+from psycopg.rows import dict_row
+
+from app import actions, catalog
+from app.agent import bidding, match, outcomes
+from app.agent.bidding import SetupIn
+from app.agent.flow import FlowError
+from app.config import get_settings
+from app.tools.dilim1 import phone_hmac
+from app.tools.registry import PhoneRequired
+from tests.test_flow_db import ADMIN
+
+pytestmark = pytest.mark.skipif(not ADMIN, reason="N3_TEST_ADMIN_URL tanimli degil")
+NO = {"ayse": "+905320000011", "mehmet": "+905320000012"}
+
+
+def _islem() -> str:
+    return next(x.key for x in actions.current().ordered() if actions.bid_spec(x.key))
+
+
+@pytest.fixture
+async def c(monkeypatch):
+    """Yonetici baglantisi, uygulamanin roluyle; ne yazilirsa geri alinir."""
+    monkeypatch.setattr(get_settings(), "hmac_key", "t" * 64)
+    async with await psycopg.AsyncConnection.connect(ADMIN, row_factory=dict_row) as conn:
+        yield conn
+        await conn.rollback()
+
+
+async def _kisi(c, no: str | None = None) -> UUID:
+    await c.execute("RESET ROLE")
+    o = uuid4()
+    await c.execute("INSERT INTO core.nodes (id, owner_id, kind, name) VALUES (%s, %s, 'person', 'Deneme')", (o, o))
+    if no:
+        await c.execute("INSERT INTO core.identities (owner_id, kind, value_hmac, verified_at) VALUES (%s, 'phone', %s, now())", (o, phone_hmac(no)))
+    return o
+
+
+async def _ol(c, o: UUID | None) -> None:
+    """Bundan sonraki sorgular bu kisinin."""
+    await c.execute("RESET ROLE")
+    await c.execute("SELECT set_config('app.owner_id', %s, true)", (str(o or ""),))
+    await c.execute("SET LOCAL ROLE n3_app")
+
+
+async def _is(c, o: UUID, kind: str, answers: list[dict], first: str = "Açık artırma yapmak istiyorum", **more) -> UUID:
+    await c.execute("RESET ROLE")
+    cons = {"first_message": first, "matrix": {}, "answers": answers, **more}
+    cur = await c.execute("""INSERT INTO core.intents (owner_id, kind, state, phase, goal_summary, constraints, ttl_expires_at)
+                             VALUES (%s, %s, 'awaiting_external', 'pick_providers', 'Açık artırma', %s, now() + interval '30 days') RETURNING id""",
+                          (o, kind, json.dumps(cons)))
+    return (await cur.fetchone())["id"]
+
+
+def _cevap(i, label, value, raw=None) -> dict:
+    return {"id": i, "label": label, "value": value, "raw": raw, "shared": True, "type": "text"}
+
+
+async def _yayinda(c, start=10_000, step=100, days=7):
+    o = await _kisi(c)
+    iid = await _is(c, o, _islem(), [_cevap("esya", "Satışa çıkaracağın şey", "Mobilya")])
+    await _ol(c, o)
+    await bidding.save(c, o, iid, SetupIn(start=start, step=step, days=days))
+    r = await match.set_visibility(c, o, iid, on=True, accept_terms=True)
+    lid = (await (await c.execute("SELECT constraints ->> 'listing_id' AS l FROM core.intents WHERE id = %s", (iid,))).fetchone())["l"]
+    return o, iid, UUID(lid), r
+
+
+async def _ver(c, o, lid, tutar, kim="ayse"):
+    await _ol(c, o)
+    return await bidding.place(c, o, verified=True, listing_id=lid, amount=tutar, name=kim.title(), phone_e164=NO[kim])
+
+
+async def _bitir(c, lid) -> None:
+    await c.execute("RESET ROLE")
+    await c.execute("UPDATE core.biddings SET ends_at = now() - interval '1 minute' WHERE listing_id = %s", (lid,))
+
+
+async def test_teklif_kurallari_ve_kazananla_kapanis(c):
+    sahip, iid, lid, r = await _yayinda(c)
+    v = await bidding.view(c, lid)
+    assert (v["status"], v["start"], v["next"], v["bids"], v["own"]) == ("open", 10_000, 10_000, 0, True)
+    assert r["until"][:16] == v["ends_at"][:16]                                  # ilanin bitisi teklif suresinin bitisidir
+    ayse, mehmet = await _kisi(c, NO["ayse"]), await _kisi(c, NO["mehmet"])
+    with pytest.raises(FlowError, match="10.000"):
+        await _ver(c, ayse, lid, 9_999)
+    assert (await _ver(c, ayse, lid, 10_000))["leading"] is True
+    with pytest.raises(FlowError, match="zaten senin"):
+        await _ver(c, ayse, lid, 12_000)
+    with pytest.raises(FlowError, match="10.100"):                               # artistan az
+        await _ver(c, mehmet, lid, 10_050, "mehmet")
+    x = await _ver(c, mehmet, lid, 10_500, "mehmet")
+    assert x["top"] == 10_500 and x["bidders"] == 2 and "winner" not in x
+    await _ol(c, ayse)
+    assert "geçildi" in (await bidding.mine(c))[0]["state"]
+    # Kosul ve ilan teklif gelince degismez
+    await _ol(c, sahip)
+    with pytest.raises(FlowError, match="değiştirilemez"):
+        await bidding.save(c, sahip, iid, SetupIn(start=1, step=1, days=7))
+    with pytest.raises(FlowError, match="teklif geldi"):
+        await match.refresh_listing(c, sahip, iid)
+    with pytest.raises(FlowError, match="Kendi ilanına"):
+        await c.execute("RESET ROLE")
+        await c.execute("INSERT INTO core.identities (owner_id, kind, value_hmac, verified_at) VALUES (%s, 'phone', %s, now())", (sahip, phone_hmac("+905320000019")))
+        await _ol(c, sahip)
+        await bidding.place(c, sahip, verified=True, listing_id=lid, amount=20_000, name="Sahip", phone_e164="+905320000019")
+    # Sure bitti: en yuksek teklif kazanir, numarasi yalniz sahibine
+    await _bitir(c, lid)
+    await _ol(c, None)
+    assert await bidding.settle_due(c) >= 1
+    with pytest.raises(FlowError, match="bitti"):
+        await _ver(c, ayse, lid, 30_000)
+    await _ol(c, sahip)
+    v = await bidding.view(c, lid)
+    assert v["status"] == "won" and v["winner"] == {"name": "Mehmet", "phone": NO["mehmet"]}
+    job = await (await c.execute("SELECT phase, constraints -> 'match' -> 'quote' AS q FROM core.intents WHERE id = %s", (iid,))).fetchone()
+    assert job["phase"] == "fulfil" and job["q"]["price"] == 10_500 and NO["mehmet"] not in json.dumps(job["q"])
+    await _ol(c, ayse)
+    v = await bidding.view(c, lid)
+    assert v["won"] is False and "winner" not in v and "steps" not in v
+    with pytest.raises(FlowError):
+        await bidding.confirm(c, ayse, verified=True, listing_id=lid, step="handover", decision="confirm")
+    # Iki tarafin onayi
+    await _ol(c, mehmet)
+    step = (await bidding.view(c, lid))["steps"]["current"]
+    await bidding.confirm(c, mehmet, verified=True, listing_id=lid, step=step, decision="confirm")
+    await _ol(c, sahip)
+    son = await outcomes.step_confirm(c, sahip, iid, step)
+    assert son["closed"] and son["result"]["declared_by"] == "both"
+    kapanan = await (await c.execute("SELECT state, result FROM core.intents WHERE id = %s", (iid,))).fetchone()
+    assert kapanan["state"] == "closed" and kapanan["result"]["label"] == actions.get(_islem()).result
+    assert (await bidding.view(c, lid))["status"] == "sold"
+    # Biten ilani tarafi olmayan goremez
+    await _ol(c, None)
+    assert await match.public_listing(c, lid, None, ended=True) is None
+    yabanci = await _kisi(c)
+    await _ol(c, yabanci)
+    assert await match.public_listing(c, lid, yabanci, ended=True) is None
+    await _ol(c, ayse)
+    assert (await match.public_listing(c, lid, ayse, ended=True))["bidding"]["status"] == "sold"
+
+
+async def test_teklif_gelmezse_satilmadi(c):
+    sahip, iid, lid, _ = await _yayinda(c)
+    await _bitir(c, lid)
+    await _ol(c, sahip)
+    assert (await bidding.view(c, lid))["status"] == "unsold"                    # bakan ilk kisi de kapatir
+    r = await (await c.execute("SELECT state, result FROM core.intents WHERE id = %s", (iid,))).fetchone()
+    assert r["state"] == "closed" and r["result"]["label"] == "Satılmadı" and r["result"]["matched"] is False
+
+
+async def test_son_dakika_uzar_ve_numara_kendisinin_olmali(c):
+    _, _, lid, _ = await _yayinda(c)
+    ayse = await _kisi(c, NO["ayse"])
+    with pytest.raises(FlowError, match="Doğruladığın"):
+        await _ver(c, ayse, lid, 10_000, "mehmet")
+    misafir = await _kisi(c)
+    await _ol(c, misafir)
+    with pytest.raises(FlowError) as e:
+        await bidding.place(c, misafir, verified=False, listing_id=lid, amount=10_000, name="Misafir", phone_e164=NO["ayse"])
+    assert isinstance(e.value.__cause__, PhoneRequired)
+    await c.execute("RESET ROLE")
+    await c.execute("UPDATE core.biddings SET ends_at = now() + interval '1 minute' WHERE listing_id = %s", (lid,))
+    await _ver(c, ayse, lid, 10_000)
+    await c.execute("RESET ROLE")
+    r = await (await c.execute("""SELECT b.ends_at - now() AS kalan, (n.attributes ->> 'expires_at')::timestamptz = b.ends_at AS ayni
+                                    FROM core.biddings b JOIN core.nodes n ON n.id = b.listing_id WHERE listing_id = %s""", (lid,))).fetchone()
+    assert r["kalan"] == timedelta(minutes=actions.bid_spec(_islem())["extend"]) and r["ayni"]
+
+
+async def test_kaldirinca_iptal_kazanan_birakilinca_yeniden_yayin(c):
+    sahip, iid, lid, _ = await _yayinda(c)
+    ayse = await _kisi(c, NO["ayse"])
+    await _ver(c, ayse, lid, 11_000)
+    await _ol(c, sahip)
+    await match.set_visibility(c, sahip, iid, on=False)
+    await _ol(c, ayse)
+    assert (await bidding.mine(c))[0]["status"] == "cancelled"
+    await _ol(c, sahip)
+    await match.set_visibility(c, sahip, iid, on=True, accept_terms=True)                            # yeni ilan, teklifler sifirdan
+    lid2 = UUID((await (await c.execute("SELECT constraints ->> 'listing_id' AS l FROM core.intents WHERE id = %s", (iid,))).fetchone())["l"])
+    assert lid2 != lid and (await bidding.view(c, lid2))["bids"] == 0
+    await _ver(c, ayse, lid2, 11_000)
+    await _bitir(c, lid2)
+    await _ol(c, sahip)
+    assert (await bidding.view(c, lid2))["status"] == "won"
+    await outcomes.match_leave(c, iid)                                            # alici odemedi (TBK 278)
+    assert (await bidding.view(c, lid2))["status"] == "dropped"
+    await match.set_visibility(c, sahip, iid, on=True, accept_terms=True)
+    r = await (await c.execute("SELECT phase, state FROM core.intents WHERE id = %s", (iid,))).fetchone()
+    assert r["phase"] in match.OPEN_PHASES
+
+
+async def test_eski_ilan_teklif_almaya_baslar_ve_tekrar_yazmaz(c):
+    """Ekran goruntusundeki ilan: baska islemle acilmis, tutar iki kez yaziyor, basligi kisinin cumlesi."""
+    sahip = await _kisi(c)
+    eski = next(k for k in actions.routes() if actions.is_listing(k) and not actions.bid_spec(k) and k != _islem())
+    q = actions.money_question(eski)
+    iid = await _is(c, sahip, eski, [
+        _cevap(q["id"], q["short"], "10.000 TL", 10_000), _cevap("a1", "Başlangıç fiyatı", "10.000 TL"),
+        _cevap("a2", "Her artırımda en az ne kadar artsın?", "100 TL"), _cevap("a3", "Satışa çıkaracağın şey", "Mobilya")])
+    await _ol(c, sahip)
+    await match.set_visibility(c, sahip, iid, on=True, accept_terms=True)
+    v = (await match.match_view(c, sahip, iid, ask=False))["visibility"]
+    assert v["preview"]["title"].endswith("mobilya") or v["preview"]["title"].endswith("Mobilya")
+    b = v["bidding"]
+    assert (b["start"], b["step"], b["live"], b["needed"]) == (10_000, 100, None, False)
+    await bidding.save(c, sahip, iid, SetupIn(start=b["start"], step=b["step"], days=b["days"]))
+    x = await match.public_listing(c, UUID(v["listing_id"]), sahip, ended=True)
+    assert x["bidding"]["status"] == "open" and str(x["listing_id"]) == v["listing_id"]
+    yazi = json.dumps([k for k in x["screen"]["head"] if k["type"] == "facts"], ensure_ascii=False)
+    assert "10.000" not in yazi and "artırımda" not in yazi and "Mobilya" in yazi
+
+
+async def test_modelin_istemine_ve_ture_girer():
+    kind = _islem()
+    assert f"- {kind}:" in actions.prompt_lines() and actions.guess("Antika saatimi açık artırmayla satmak istiyorum") == (kind, True)
+    like = actions.get(kind).like
+    assert like and all(t.allows(kind) == (like in t.routes) for t in catalog.current().types.values())
+
+
+
+
+async def test_teklif_adimi_yalniz_dogru_kurulursa_sozluge_girer(c):
+    """Yeni bir islem ayni adimi yalniz sozluk kaydiyla kullanir; yarim tanim reddedilir."""
+    await c.execute("RESET ROLE")
+    rows = json.loads((Path(__file__).resolve().parents[1] / "db/seed/actions.json").read_text(encoding="utf-8"))["actions"]
+    d = {k: v for k, v in next(x for x in rows if x["key"] == _islem()).items() if k != "key"}
+
+    async def olur(**degisen) -> bool:
+        try:
+            async with c.transaction():
+                await c.execute("SELECT core.action_check('deneme_islem', %s)", (json.dumps({**d, **degisen}),))
+            return True
+        except psycopg.errors.InvalidParameterValue:
+            return False
+
+    bid = next(s for s in d["steps"] if s.get("bid"))
+    diger = [s for s in d["steps"] if not s.get("bid")]
+    assert await olur()
+    assert not await olur(steps=[*diger, bid, {**bid, "id": "ikinci"}])
+    assert not await olur(steps=[*diger, {**bid, "bid": {**bid["bid"], "days": [90]}}])
+    assert not await olur(steps=[*diger, {**bid, "bid": {**bid["bid"], "start": "yok"}}])
+    assert not await olur(flow="quote")

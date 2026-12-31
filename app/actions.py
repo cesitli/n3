@@ -87,6 +87,7 @@ class Action:
     choice: str | None = None       # "Ne yapmak istiyorsun?" kartindaki metin (078); yoksa label
     words: tuple[str, ...] = ()     # model yokken cumleden bu islemi bulan kokler (078)
     weak_words: tuple[str, ...] = ()  # yalniz guclu kok yoksa sayilan kokler ("almak")
+    like: str | None = None         # turlerde bu islem gibi sayilir (140): "sell_asset" gecerliyse bu da gecerlidir
     side_words: tuple[str, ...] = ()  # isin eyleminde gecince isi bu islemin tarafina koyan kokler (100; "sat" -> supply)
     examples: tuple[str, ...] = ()  # ana ekranda dokunulan ornek cumleler (081)
     setup: PageSetup | None = None  # sayfa kurulumu (081; yalniz page_setup akisi)
@@ -110,7 +111,7 @@ def make(key: str, a: dict) -> Action | None:
             local=bool(a.get("local")), typed=bool(a.get("typed")),
             counterpart=a.get("counterpart") or None, hint=a.get("hint") or None,
             steps=tuple(dict(s) for s in a.get("steps") or ()),
-            after=tuple(dict(s) for s in a.get("after") or ()) if a.get("flow") == "quote" else (),
+            after=tuple(dict(s) for s in a.get("after") or ()) if a.get("flow") == "quote" or any(s.get("bid") for s in a.get("steps") or ()) else (),
             outcomes=tuple(str(o) for o in outs) if outs else None,
             requirements=tuple(str(r) for r in a.get("requirements") or ()),
             actors=tuple(str(r) for r in a.get("actors") or ()),
@@ -118,7 +119,7 @@ def make(key: str, a: dict) -> Action | None:
             result=str(a["result"]) if a.get("result") else None,
             doc=str(a["doc"]) if flow == "record" and a.get("doc") else None,
             doc_parts=tuple(str(x) for x in a.get("doc_parts") or ()) if flow == "record" else (),
-            choice=a.get("choice") or None,
+            choice=a.get("choice") or None, like=a.get("like") or None,
             words=tuple(str(x) for x in a.get("words") or ()),
             weak_words=tuple(str(x) for x in a.get("weak_words") or ()),
             side_words=tuple(str(x) for x in a.get("side_words") or ()),
@@ -304,6 +305,12 @@ def after_steps(kind: str | None) -> tuple[dict, ...]:
     """Eslesmeden sonraki adimlar (035). Bos ise teklif secimi isi hemen kapatir (030)."""
     x = get(kind)
     return x.after if x else ()
+
+
+def bid_spec(kind: str | None) -> dict | None:
+    """Islemin sureli teklif toplama adimi (140): {best, start, days, extend, asked}; yoksa None."""
+    x = get(kind)
+    return next((s["bid"] for s in (x.steps if x else ()) if isinstance(s.get("bid"), dict)), None)
 
 
 def close_outcome(kind: str | None) -> str | None:

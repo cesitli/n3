@@ -194,6 +194,8 @@ def match_text(state: dict, quote: dict | None) -> str:
         return done_text(state.get("result") or {})
     from app.agent.jobs import match_status  # dongusel ice aktarmayi onler
     cur = next((s for s in state.get("steps", []) if s["id"] == state.get("current")), None)
+    if (quote or {}).get("listing_id"):      # sureli ilanin kazanani (140): kendi ekranindan onaylar, baglanti gonderilmez
+        return match_status(state, quote)
     tail = (" Bağlantıyı WhatsApp'tan sen gönderirsin; onaylayınca burada görünür."
             if cur and cur["confirm"] != "self" and not cur["provider"] else "")
     return match_status(state, quote) + tail
@@ -224,6 +226,8 @@ def done_text(result: dict) -> str:
         who = q.get("provider") or "Esnaf"
         price = q.get("price")
         amount = f" ({_tl(price)})" if price is not None else ""
+        if q.get("price_source") == "bid":
+            return f"Tamamlandı: {who} aldı{amount}. İş iki tarafın onayıyla kapandı."
         if result.get("declared_by") == "both":
             return (f"Tamamlandı: {who} ile iş iki tarafın onayıyla kapandı{amount}. "
                     "Platform ödeme almaz; ödemeyi esnafla kendiniz yaparsınız.")

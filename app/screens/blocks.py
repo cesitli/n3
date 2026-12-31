@@ -177,6 +177,7 @@ class Link(BaseModel):
     photo: ImageId | None = None                             # kisinin urunu: resmi ve fiyati satirda durur
     price: Annotated[str, Field(max_length=60)] | None = None
     job: Annotated[str, Field(pattern=r"^[0-9a-f-]{36}$")] | None = None     # kisinin kendi isi: dokununca karti (Job) yerinde acilir
+    button: bool = False                                     # satirin tamami degil, ustundeki dugme cagirir ("İlanını yönet")
     op: Annotated[str, Field(pattern=r"^[a-z_]{1,40}$")] | None = None       # kartta onayi sorulacak islem ("hangisini kapatayım?")
 
 
@@ -230,6 +231,12 @@ class Message(_B):
     type: Literal["message"]
     help: Short | None = None
     button: Short = "Mesaj bırak"
+
+
+class Bidding(_B):
+    """Sureli teklif toplama (140): en yuksek teklif, kalan sure, teklif formu; bitince sonucu."""
+    type: Literal["bidding"]
+    data: dict[str, Any]
 
 
 class Topic(BaseModel):
@@ -412,15 +419,15 @@ class Results(_B):
 
 class Data(_B):
     """Panelin veri bloklari: tarayicidaki hazir ciziciyle gosterilir (tip adi neyi cizecegini soyler)."""
-    type: Literal["roles", "guest_save", "account", "profile", "jobs_summary", "my_bookings", "my_orders", "memories", "usage", "privacy", "workspaces", "customers",
+    type: Literal["roles", "guest_save", "account", "profile", "jobs_summary", "my_bookings", "my_orders", "my_bids", "memories", "usage", "privacy", "workspaces", "customers",
                   "work_week", "leaves", "promos", "stock_levels", "orgs", "acting", "results_pending", "my_waits", "credit", "license"]
     data: Any = None
 
 
-Block = Annotated[Header | Photos | Product | Rating | Text | Facts | Details | ContactInfo | Calls | Offerings | Notice | Links | Guide | Action | Booking | Rental | Order | Message | Ask | Reviews
+Block = Annotated[Header | Photos | Product | Rating | Text | Facts | Details | ContactInfo | Calls | Offerings | Notice | Links | Guide | Action | Booking | Rental | Order | Bidding | Message | Ask | Reviews
               | BookingRequests | OrderRequests | OwnerReviews | Plan | Job | Goods | Alert | Results | Data, Field(discriminator="type")]
 BLOCK_TYPES = ("header", "photos", "product", "rating", "text", "facts", "details", "contact", "calls", "offerings", "notice", "links", "guide", "action", "booking", "rental",
-               "order", "message", "ask", "reviews", "booking_requests", "order_requests", "owner_reviews", "plan", "job", "alert", "results", "roles", "guest_save", "account", "profile", "jobs_summary", "my_bookings", "my_orders",
+               "order", "bidding", "message", "ask", "reviews", "booking_requests", "order_requests", "owner_reviews", "plan", "job", "alert", "results", "roles", "guest_save", "account", "profile", "jobs_summary", "my_bookings", "my_orders", "my_bids",
                "memories", "usage", "privacy")
 
 

@@ -59,7 +59,7 @@ def trade_for(text: str, route: str | None = None) -> Trade | None:
     toks = _starts(t)
     best, best_score = None, 0
     for tr in current().trades:
-        if route and route not in tr.routes:
+        if route and not tr.allows(route):
             continue
         said = [s for s in tr.words if _hits(s, t, toks)]
         score = sum(map(len, said))

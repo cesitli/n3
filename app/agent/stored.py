@@ -68,7 +68,7 @@ async def question_draft(conn, kind: str, c: dict, items: list[templates.Item] |
     known, skip = await options.known(conn, c), templates.skip(items or [])
     comps = templates.components(items or [], c, kind, known)
     have = {x.id for x in comps} | skip
-    if t and kind in t.routes:
+    if t and t.allows(kind):
         comps += [listing_card.field_component(f) for f in listing_card.open_fields(t.key, answers)
                   if f.type in ("choice", "multi") and f.options and f.id not in have]
         have |= {x.id for x in comps}

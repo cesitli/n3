@@ -27,7 +27,7 @@ from psycopg.types.json import Jsonb
 from pydantic import ValidationError
 
 from app import actions, catalog, seo
-from app.agent import listing_card, listing_face, prompts, templates
+from app.agent import bidding, listing_card, listing_face, prompts, templates
 from app.agent.flow import FlowError, answer_row
 from app.cards.schema import CardAnswer
 from app.cards.validate import AnswerInvalid, validate_answers
@@ -69,7 +69,7 @@ def facts(r: dict) -> list[dict]:
     if a := _area(c):
         out.append({"id": PLACE, "soru": "Yer", "cevap": ", ".join(v for v in (a.get("district"), a["city"]) if v)})
     for a in c.get("answers") or []:
-        if not a.get("shared") or a.get("id") == money or a.get("type") in ("location", "range") or a["id"] in (TITLE, PLACE):
+        if not a.get("shared") or a.get("id") == money or bidding.covered(r, a) or a.get("type") in ("location", "range") or a["id"] in (TITLE, PLACE):
             continue
         out.append({"id": a["id"], "soru": str(a["label"])[:80], "cevap": redact(str(a["value"]))[:200]})
     return out[:MAX_FIELDS + 3]      # ilanda gorunen her bilgi + konu, islem, yer
@@ -185,7 +185,7 @@ async def _candidates(conn: AsyncConnection, r: dict) -> list:
     known = {k["id"]: k["degerler"] for k in await options.known(conn, c)}
     comps = [x.component(known.get(x.id)) for x in items if x.source != "catalog" and x.status != "archived" and not x.rare]
     t = catalog.get(type_key)
-    if t and kind in t.routes:
+    if t and t.allows(kind):
         comps = [*(listing_card.field_component(f) for f in listing_card.open_fields(type_key, answers)), *comps]
     money = (actions.money_question(kind) or {}).get("id")
     out, ids = [], set()

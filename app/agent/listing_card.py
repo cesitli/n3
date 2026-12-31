@@ -37,7 +37,7 @@ def item_type(kind: str | None, *texts: str | None) -> Type | None:
         return None
     for t in texts:
         ty = kind_for(t) if t else None
-        if ty is not None and kind in ty.routes:
+        if ty is not None and ty.allows(kind):
             return ty
     return None
 

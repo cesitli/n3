@@ -246,6 +246,7 @@ async def my_records(ctx: ToolContext, a: RecordsIn) -> Read:
     """Yalniz kisinin kendi kayitlari (RLS). Karsi tarafin adi ve iletisim bilgisi modele gitmez; rizasiz ya da aktarim
     dayanagi olmayan is, rol ve randevu da gitmez, yalniz kac tane oldugu soylenir (KVKK md.6 ve 9)."""
     from app import credit
+    from app.agent import bidding
     from app.agent.booking import my_bookings
     from app.agent.chitchat import waiting
     from app.agent.jobs import job_title, list_jobs, model_rows
@@ -273,6 +274,7 @@ async def my_records(ctx: ToolContext, a: RecordsIn) -> Read:
                                 for o in await job_outputs(conn, me, UUID(j["intent_id"])) if o["kind"] == "quote"][:10]
         open_.append(row)
     book, order = await my_bookings(conn, me, 10), await my_orders(conn, me, 10)
+    bids = await bidding.mine(conn, 10)
     seen = [b for b in book if not sensitive_category(f"{b.get('business') or ''} {b.get('services') or ''}")]
     roles = await model_safe_role_labels(conn, me)
     pages = [{"ad": p.name, "yayinda": p.listing_id is not None, "sunulan_sayisi": len(p.items),
@@ -283,11 +285,13 @@ async def my_records(ctx: ToolContext, a: RecordsIn) -> Read:
             "arsiv": [{"baslik": j["title"], "durum": j["status"]} for _, j in model_rows(parked)], "sonuclananlar": over,
             "randevularim": [{k: str(b[k]) for k in ("business", "services", "starts_at", "status") if b.get(k)} for b in seen],
             "siparislerim": [{k: str(o[k]) for k in ("business", "status", "created_at") if o.get(k)} for o in order],
+            **({"verdigim_teklifler": [{"ilan": b["title"], "durum": b["state"], "bitis": b["ends_at"][:16]} for b in bids]} if bids else {}),
             "kredi": await credit.facts(conn)}
     blocks = [{"type": "links", "id": "my_jobs", "title": "İşlerin", "items": [
         {"href": "/is/" + j["intent_id"], "job": j["intent_id"], "label": j["title"][:80], "sub": j["status"][:200]} for j in jobs[:SHOWN]]}] if jobs else []
     blocks += [{"type": "my_bookings", "id": "my_bookings", "title": "Randevularım", "data": book}] if book else []
     blocks += [{"type": "my_orders", "id": "my_orders", "title": "Siparişlerim", "data": order}] if order else []
+    blocks += [{"type": "my_bids", "id": "my_bids", "title": "Tekliflerim", "data": bids}] if bids else []
     n, mine = sum(j["quotes"] for j in jobs), [j["title"] for j in jobs if waiting(j)]
     return Read(data, blocks=blocks, say=" ".join(filter(None, (
         f"Rollerin: {', '.join(roles)}." if len(roles) > 1 else "",

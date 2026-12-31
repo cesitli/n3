@@ -131,7 +131,7 @@ async def find(conn: AsyncConnection, text: str, route: str | None = None) -> ca
         log.info("tur aranamadi: %s", e)
         return None
     for n in names:
-        if (t := await catalog.fetch(conn, n)) and (not route or route in t.routes) \
+        if (t := await catalog.fetch(conn, n)) and (not route or t.allows(route)) \
                 and (n.replace("_", " ") in grams or any(catalog.names_type(t, w) for w in t.words if w in grams)):
             return t
     return None
@@ -186,10 +186,11 @@ def class_from(out: TypeOut, classes: list[dict]) -> str | None:
 def routes_for(route: str | None) -> list[str] | None:
     """Yeni turun gecerli oldugu islemler (036). Hizmet isinde kurulan tur eski bicimde kalir (routes yok =
     hizmet almak + randevu). Alim, satis, kiralama ve ilanda kurulan tur bu islemlerin hepsinde gecerlidir:
-    "cep telefonu" alinir da, satilir da. Liste islem sozlugunden gelir (typed=true), kodda sektor yok."""
+    "cep telefonu" alinir da, satilir da. Liste islem sozlugunden gelir (typed=true), kodda sektor yok. Baska bir islemin
+    turlerini kullanan islem (like) ayrica yazilmaz: Type.allows onu kendiliginden kabul eder."""
     if not route or route in catalog.SERVICE_ROUTES or not actions.is_typed(route):
         return None
-    return [r for r in actions.typed_routes() if r not in catalog.SERVICE_ROUTES][:8]
+    return [r for r in actions.typed_routes() if r not in catalog.SERVICE_ROUTES and not actions.get(r).like][:8]
 
 
 def fields_from(out: TypeOut) -> list[dict]:
@@ -330,7 +331,7 @@ async def build_type(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | No
         return None
     def fits(t: catalog.Type) -> bool:
         # Var olan tur yalniz bu islemde gecerliyse kullanilir: "kombimi satiyorum" isine kombi tamiri baglanmaz
-        return business or not route or route in t.routes
+        return business or not route or t.allows(route)
 
     if hint and (key := catalog.slug(hint)) and (t := await similar(conn, key)) and fits(t):
         await use(conn, t.key)

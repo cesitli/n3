@@ -143,6 +143,12 @@ class Type:
     # gorunmez (resmi sozlukten gelen turler). Yoksa sayfa her zaman dizindedir.
     pages: str | None = None
 
+    def allows(self, kind: str | None) -> bool:
+        """Islem bu turde gecerli mi; `like` tasiyan islem (140) benzedigi islemin gecerli oldugu her turde gecerlidir."""
+        from app import actions  # dongusel ice aktarmayi onler
+
+        return kind in self.routes or bool((a := actions.get(kind)) and a.like in self.routes)
+
     @property
     def services(self) -> tuple[tuple[str, int], ...]:
         return self.offerings

@@ -14,6 +14,7 @@ from uuid import UUID
 from psycopg import AsyncConnection
 
 from app.agent.flow import FlowError
+from app.agent import bidding
 from app.agent.jobs import LISTING_ID, count_archived, list_jobs
 from app.agent.journeys import kind_label
 from app.agent.match import received
@@ -105,6 +106,7 @@ async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
     used = await part("usage", lambda: user_calls_today(conn, owner_id), 0)
     work = {**await part("bookings", lambda: _bookings(conn, owner_id), {"bookings": [], "booking_requests": 0}),
             **await part("orders", lambda: _orders(conn, owner_id), {"orders": [], "order_requests": 0}),
+            "bids": await part("bids", lambda: bidding.mine(conn), []),       # sureli ilanlara verdigim teklifler (140)
             "talks": await part("talks", lambda: work_talks.inbox(conn), []),       # okunmamis konusmalar (115)
             # "Gerceklesti mi?" (056): sunucuda 056 yoksa bolum bos, panel yine gelir
             **await part("results", lambda: _results(conn), {"results_pending": []})}

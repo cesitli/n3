@@ -44,11 +44,20 @@ def _facts(x: dict) -> dict:
     rv = x.get("reviews") or {}
     out = {"bilgiler": dict(list(rows.items())[:MAX_FACTS]), "metin": str(x.get("text") or biz.get("intro") or "")[:MAX_TEXT], "sunulanlar": items[:MAX_ITEMS],
            "calisma": page["hours"], "yer": page["where"] or " / ".join(str(v) for k in ("city", "district") if (v := (x.get("area") or {}).get(k))), "satin_alma": _order(x.get("order") or {}),
+           "teklif": _bid(x.get("bidding")),
            "secenekler": [f"{o.get('label')}: {', '.join(map(str, o.get('values') or []))}"[:200] for o in (x.get("product") or {}).get("options") or []],
            "kampanyalar": [" · ".join(str(p[k]) for k in ("title", "text", "until") if p.get(k))[:200] for p in x.get("promos") or []],
            "yorumlar": {"puan": rv["avg"], "sayi": rv["count"], "son": [str(r["note"])[:160] for r in rv["items"] if r.get("note")][:3]} if rv.get("count") else None,
            "iletisim": f"{' ve '.join(has)} sayfada yazıyor" if has else None}      # numara ve adres modele gitmez, sayfada durur
     return {k: v for k, v in out.items() if v}
+
+
+def _bid(b: dict | None) -> dict | None:
+    """Sureli teklif toplayan ilan (140): en yuksek teklif, siradaki en az tutar, bitis."""
+    if not b:
+        return None
+    return {"durum": "sürüyor" if b["status"] == "open" else "bitti", "teklif_sayisi": b["bids"], "biter": b["ends_at"],
+            **({"en_yuksek": tl(b["top"])} if b.get("top") else {}), **({"en_az_teklif": tl(b["next"])} if b.get("next") else {}), "kosullar": b["terms"]}
 
 
 def _order(o: dict) -> dict:
