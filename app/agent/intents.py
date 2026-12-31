@@ -1454,9 +1454,10 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
         if await stepwise.is_open(conn, owner_id, at) and (not sensitive or not open_talk):
             # Adimli isin sohbeti: soz adimlari degistirir (yaptim, olmadi, sunu da ekle). Isle ilgisizse asagida genel sohbet yanitlar
             if (said_ := await stepwise.say(conn, owner_id, at, text)) is not None:
+                shut, ask = bool(said_.get("closed")), bool(said_.get("ask_close"))
                 await _log_message(conn, owner_id, at, text)
-                await _log_reply(conn, owner_id, at, said_)
-                return ChatResult(intent_id=at, card=None, reply=said_)
+                await _log_reply(conn, owner_id, at, said_["reply"], {"ask_close": True} if ask else None)
+                return ChatResult(intent_id=None if shut else at, card=None, reply=said_["reply"], closed=shut, ask_close=ask)
     page_key = None if force_new or start or sensitive else navigate.page_of(text)
     if page_key is not None:
         # Site sayfasinin adini yazdi ("hakkımızda"): sayfa okunur, icerigiyle cevaplanir; dugmesi altinda durur

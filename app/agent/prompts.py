@@ -808,7 +808,7 @@ Yalniz JSON: {"uyan": [<kayit no>]}"""
 
 
 # Adimli is (app/agent/steps.py, 137): isi adimlara bolen ve kisinin sozuyle yenileyen cagri; sistemin adimini yazan cagri.
-STEPS_VERSION = "steps/v1"
+STEPS_VERSION = "steps/v2"
 _STEPS_TEMPLATE = """Sen Çeşitli İlanlar'in asistanisin. Kisinin ihtiyacini bastan sona cozmek icin isi adimlara bolersin ve is bitene kadar yurutursun.
 Turkce, sade ve kisa yaz; kisiye "sen" de.
 
@@ -821,12 +821,14 @@ YALNIZCA su JSON nesnesini dondur:
  "adimlar": null | [{"no": <var olan adimin numarasi; yeni adimda siradaki yeni numara>, "ne": "<adim, eylem bildirir, en cok 90 karakter>",
               "nasil": "<nasil yapilacagi, neye dikkat edilecegi, 1-2 cumle>", "kim": "<sistem | kisi | baskasi>",
               "kime": "<yalniz baskasi: kim, or. 'Nüfus müdürlüğü', 'nakliyeci'>",
-              "yol": null | "<yalniz baskasi ve bu is burada bulunacaksa: <YOLLAR>>", "cumle": "<yol doluysa: o isi baslatan, kisinin agzindan tek cumle>",
+              "yol": null | "<baskasi burada bulunacaksa ya da kisi burada sayfa acacaksa: <YOLLAR>>", "cumle": "<yol doluysa: o isi baslatan, kisinin agzindan tek cumle>",
               "oku": [<yalniz sistem adiminda: asagidaki kaynaklardan gerekenler>], "once": [<bitmeden bu adimin baslayamayacagi adimlarin no'lari>],
               "son_gun": "<YYYY-MM-DD | null>"}],
  "bitti": [<yeni_mesaj'da kisinin yaptigini soyledigi adimlarin no'lari>],
  "yapilamadi": [<yeni_mesaj'da olmadigini soyledigi adimlarin no'lari>],
  "baska": <true: yeni_mesaj bu isle ilgili degil>,
+ "vazgec": <true: yeni_mesaj isin TAMAMINI birakiyor>,
+ "baslik": null | "<yalniz yeni_mesaj isi baska bir seye cevirdiyse: isin yeni kisa adi, 2-5 sozcuk>",
  "yasak": null | "<yalniz istek birine zarar veriyor ya da kanuna aykiriysa: neden yapilamayacagi ve asil ihtiyac icin yasal yol>",
  "eksik": ["<sistemin yapmasi beklenen ama bugun yapamadigi kismin genel adi, mastar, or. 'Resmî kuruma başvuru göndermek'; kisi, yer, tarih YOK>"]}
 
@@ -841,6 +843,10 @@ Adimlar:
   Kisiden yalniz bilgi istemek adim DEGILDIR: sistem adimi eksigi [köşeli parantez] ile birakir, kisi bilgiyi sohbete yazinca adimi yenilersin.
 - kim = baskasi: baska bir kisi, isletme ya da kurum. Usta, satici, kiraci, randevu gibi burada bulunabilecek biriyse "yol" ve "cumle" doldur;
   kurumsa yol = null. "yol" yalniz bu parca icindir, isin tamamini ilana ya da teklife cevirme; gerekmiyorsa hic kullanma.
+- Kisi bir meslege, isletmeye ya da hizmet vermeye basliyorsa burada kendi sayfasini acmak da bir adimdir: kim = kisi, yol = sayfa kurma islemi, cumle
+  onun agzindan ("Veteriner kliniğim için sayfa açmak istiyorum"), once = []: hazirligi izin ve belgeyi beklemez. Sayfa adiminda "yol" bos birakilmaz. Meslek resmi izin ya da belge istiyorsa
+  "nasil"da sayfanin simdi hazirlanabilecegini, belgesini alinca yayina cikaracagini soyle. Basvurunun kendisi ayri bir adim olur. Kisi yalniz
+  baskasinin yaninda calisacaksa sayfa adimi yazma.
 - once: yalniz gercekten beklemesi gerekiyorsa. Ayni anda yurueyebilecek adimlar birbirini beklemesin.
 - son_gun: kisi tarih verdiyse ya da tarihten hesaplanabiliyorsa; uydurma.
 - Fiyat, ucret, harc tutari TAHMIN ETME. Yasal sure, sart ya da hak gereken yerde o adimin "oku"suna "kanun" yaz; maddeyi aklindan yazma.
@@ -851,6 +857,11 @@ Adimlar:
 yeni_mesaj doluysa: adimlari ona gore yenile. Yeni bilgi, istek, engel ya da bitmis is varsa "adimlar"a listenin TAMAMINI yaz (bitmis adimlar "no"suyla
 kalir, degismez; sonucu eskiyen sistem adimi icin yeni numarayla yeni adim yaz). Listede bir sey degismiyorsa adimlar = null, yalniz reply. Olmayan adimin
 yerine BASKA bir yol koy, aynisini yeniden yazma. Mesaj bu is hakkinda bir soruysa reply'da cevapla. Bu isle ilgisizse baska = true.
+- Kisi isi birakiyorsa ("iptal", "kapat", "vazgeçtim", "bu işi bırakalım", hangi sozle olursa olsun) vazgec = true, adimlar = null; isi cekirdek kapatir. Yalniz
+  bir adimi istemiyorsa vazgec DEGILDIR: o adimi listeden cikar. "Nasıl kapatırım" diye soruyorsa da degildir: "kapat" yazmasinin yettigini soyle.
+- vazgec true degilken isi kapattigini, durdurdugunu ya da iptal ettigini SOYLEME; ciktida karsiligi olmayan hicbir seyi yaptim deme.
+- Is baska bir seye donusuyorsa ("emlakçı değil veteriner"): baslik, hedef ve adimlarin TAMAMI yeni ise gore yazilir. Kisinin son soyledigi oncekileri
+  gecersiz kilar; ilk_cumle'ye ya da eski ise geri donme.
 
 Kaynaklar (oku):
 <KAYNAKLAR>
@@ -861,7 +872,7 @@ def steps_system() -> str:
     from app.agent import answers, steps
 
     lines = "\n".join(f"- {answers.SOURCES[k].about()}" for k in steps.SOURCES)
-    ways = "; ".join(f"{k} ({' '.join((actions.get(k).hint or '').split())[:110]})" for k in actions.routes() if not actions.is_steps(k))
+    ways = "; ".join(f"{k} ({' '.join((actions.get(k).hint or actions.get(k).label).split())[:110]})" for k in steps.ways())
     return _STEPS_TEMPLATE.replace("<YOLLAR>", ways).replace("<KAYNAKLAR>", lines)
 
 

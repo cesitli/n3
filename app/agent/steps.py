@@ -32,10 +32,21 @@ log = logging.getLogger("n3.steps")
 PHASE = "steps"
 WHO = {"sistem": "system", "kisi": "me", "baskasi": "other"}
 _SAID = {v: k for k, v in WHO.items()}
+_OVER = ("closed", "failed", "expired", "cancelled")
 MAX_OPEN, MAX_ALL, MAX_RESULT = 10, 60, 8000
 STEP_TOKENS, STEP_TIMEOUT = 6000, 90.0
 SOURCES = ("kanun", "arama", "platform", "sayfa", "satis", "kayitlarim")
+PAGE_OPEN = "Sayfanı hazırla"
+CLOSED = "“{}” işini kapattım. Yeniden istersen aynı cümleyi yazman yeter."
+ASK_CLOSE = "“{}” işini kapatayım mı? Şimdiye kadar yapılanlar kaydında durur ama iş yeniden açılmaz."
 NO_MODEL = "Adımları şu an çıkaramadım. Biraz sonra yeniden deneyebilirsin."
+
+
+def ways() -> list[str]:
+    """Bir adimin baslatabilecegi isler: talep yollari ve sayfa kurmak (adimli isin kendisi haric)."""
+    from app.agent.booking import KIND
+
+    return [*dict.fromkeys([*(k for k in actions.routes() if not actions.is_steps(k)), KIND])]
 
 
 def _text(v: object, n: int) -> str | None:
@@ -89,8 +100,15 @@ class PlanOut(BaseModel):
     bitti: list[int] = []
     yapilamadi: list[int] = []
     baska: bool = False
+    vazgec: bool = False      # kisi isin tamamini birakiyor: kapatmak cekirdegin isidir, reply kullanilmaz
+    baslik: Annotated[str, Field(max_length=60)] | None = None      # is baska bir seye donustuyse yeni adi
     yasak: Annotated[str, Field(max_length=900)] | None = None
     eksik: list[str] = []
+
+    @field_validator("baslik", mode="before")
+    @classmethod
+    def _name(cls, v: object) -> str | None:
+        return _text(v, 60)
 
     @field_validator("reply", "hedef", "yasak", mode="before")
     @classmethod
@@ -127,17 +145,20 @@ class PlanOut(BaseModel):
 # Kayit
 # ---------------------------------------------------------------------------
 async def rows(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> list[dict]:
-    """Isin adimlari, baslattigi isin son haliyle. O is iyi bittiyse adim biter, birakildiysa adim yeniden acilir."""
+    """Isin adimlari, baslattigi isin son haliyle. O is iyi bittiyse (sayfaysa yayina ciktiysa) adim biter, birakildiysa adim yeniden acilir."""
+    from app.agent.booking import PHASE_LIVE
+
     cur = await conn.execute(
-        """SELECT s.*, c.state AS child_state, c.result AS child_result, c.constraints ->> 'title' AS child_title, c.goal_summary AS child_goal
+        """SELECT s.*, c.state AS child_state, c.phase AS child_phase, c.result AS child_result, c.constraints ->> 'title' AS child_title, c.goal_summary AS child_goal
              FROM core.job_steps s LEFT JOIN core.intents c ON c.id = s.child_id AND c.owner_id = s.owner_id
             WHERE s.owner_id = %s AND s.intent_id = %s AND s.state <> 'dropped' ORDER BY s.pos, s.id""", (owner_id, intent_id))
     out = list(await cur.fetchall())
     for r in out:
-        if r["state"] != "todo" or r["child_state"] not in ("closed", "failed", "expired", "cancelled"):
+        live = r["child_phase"] == PHASE_LIVE and r["child_state"] not in _OVER      # sayfa kapanmaz, yayina cikinca adimi biter
+        if r["state"] != "todo" or not live and r["child_state"] not in _OVER:
             continue
-        if r["child_state"] == "closed":
-            said = (r["child_result"] or {}).get("label") or "Sonuçlandı"
+        if live or r["child_state"] == "closed":
+            said = "Sayfan yayında" if live else (r["child_result"] or {}).get("label") or "Sonuçlandı"
             r |= {"state": "done", "result": said, "done_by": "other", "done_at": datetime.now().astimezone()}
             await conn.execute("UPDATE core.job_steps SET state = 'done', result = %s, done_by = 'other', done_at = now() WHERE id = %s", (said, r["id"]))
         else:
@@ -202,8 +223,8 @@ async def view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, *, reply:
         ops: list[dict] = []
         if r["state"] == "todo" and r["who"] == "system":
             ops = [{"id": "run", "label": "Hazırla"}] if go else []
-        elif r["state"] == "todo" and r["who"] == "other" and route and not r["child_id"]:
-            ops = [{"id": "start", "label": route.label, "primary": True}, {"id": "done", "label": "Kendim hallettim"}] if go else []
+        elif r["state"] == "todo" and route and not r["child_id"]:
+            ops = [{"id": "start", "label": PAGE_OPEN if actions.is_setup(r["route"]) else route.label, "primary": True}, {"id": "done", "label": "Kendim hallettim"}] if go else []
         elif r["state"] == "todo":
             ops = [{"id": "done", "label": "Oldu" if r["who"] == "other" else "Yaptım", "primary": True}, {"id": "failed", "label": "Olmadı" if r["who"] == "other" else "Yapamadım"}] if go else []
         elif r["state"] == "done" and r["who"] == "system":
@@ -266,9 +287,11 @@ async def _ask_plan(conn: AsyncConnection, owner_id: UUID, j: dict, rs: list[dic
 async def _save(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, rs: list[dict], new: list[StepIn]) -> None:
     """Onerilen liste kayitla birlestirilir: bitmis ve baslatilmis adim degismez, olmayan adim izi kalsin diye durur, listeden cikan
     bekleyen adim duser. "no" var olan adimin numarasidir; yeni adim yeni numarayla gelir, "once" bu numaralara bakar."""
+    from app.agent.booking import KIND, asks_page
+
     old = {n: r for n, r in enumerate(rs, 1)}
     fixed = {n for n, r in old.items() if r["state"] == "done" or r["child_id"]}
-    routes = {k for k in actions.routes() if not actions.is_steps(k)}
+    routes = set(ways())
     listed = {x.no for x in new}
     ids: dict[int, UUID] = {n: r["id"] for n, r in old.items()}
     at: dict[UUID, int] = {}
@@ -285,7 +308,10 @@ async def _save(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, rs: list
         if len(wants) == MAX_OPEN:
             continue
         who = WHO.get(x.kim, "me")
-        route = x.yol if who == "other" and x.yol in routes else None
+        # Kisinin kendi adimi yalniz sayfa kurmayi baslatir; oburleri (usta, ilan, randevu) baskasini bulmaktir
+        route = x.yol if x.yol in routes and (who == "other" or who == "me" and actions.is_setup(x.yol)) else None
+        if route is None and who == "me" and asks_page(x.ne):      # model yolu yazmayi atladi: adimin adi acikca sayfa istiyor
+            route = KIND
         vals = (x.ne, x.nasil, who, x.kime if who == "other" else None, route, x.cumle if route else None, Jsonb(x.oku if who == "system" else []), x.son_gun)
         if x.no in old:
             sid = ids[x.no]
@@ -315,6 +341,9 @@ async def _apply(conn: AsyncConnection, owner_id: UUID, j: dict, rs: list[dict],
     if out.hedef and out.hedef != (c.get("steps") or {}).get("goal"):
         c["steps"] = {**(c.get("steps") or {}), "goal": out.hedef}
         await conn.execute("UPDATE core.intents SET constraints = constraints || %s WHERE id = %s", (Jsonb({"steps": c["steps"]}), j["id"]))
+    if out.baslik:      # is baska bir seye donustu: listede ve ustte eski adiyla kalmaz
+        await conn.execute("UPDATE core.intents SET goal_summary = %s, constraints = constraints || %s WHERE id = %s",
+                           (out.baslik, Jsonb({"title": out.baslik}), j["id"]))
     for x in out.eksik:      # sistemin bugun kendisi yapamadigi kisim: gelistirme listesine
         await gaps.note(conn, owner_id, j["id"], "cannot", x, sensitive=bool(c.get("sensitive_flag")))
 
@@ -354,26 +383,51 @@ async def plan(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict:
     return await view(conn, owner_id, intent_id, reply=out.reply or None)
 
 
-async def say(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, text: str) -> str | None:
-    """Isin sohbetine yazilan soz: adimlar ona gore degisir. None: soz bu isle ilgili degil, genel sohbet yanitlar."""
+async def _asked_close(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> bool:
+    """Bu isin sohbetindeki son yanit "kapatayım mı?" sorusu muydu."""
+    cur = await conn.execute("""SELECT payload ->> 'ask_close' = 'true' AS asked FROM core.events WHERE owner_id = %s AND intent_id = %s AND kind = 'chat_reply'
+                                 ORDER BY created_at DESC, id DESC LIMIT 1""", (owner_id, intent_id))
+    row = await cur.fetchone()
+    return bool(row and row["asked"])
+
+
+async def _give_up(conn: AsyncConnection, owner_id: UUID, j: dict, rs: list[dict]) -> dict:
+    """Kisi isi birakti. Hicbir adimi bitmemis is hemen kapanir; ilerlemesi olan is bir kez sorulur, yine "kapat" derse kapanir."""
+    from app.agent.jobs import close_job, job_title
+
+    title = job_title(j["constraints"] or {}, j["goal_summary"])
+    if any(r["state"] == "done" or r["child_id"] for r in rs) and not await _asked_close(conn, owner_id, j["id"]):
+        return {"reply": ASK_CLOSE.format(title), "ask_close": True}
+    await close_job(conn, owner_id, j["id"])
+    return {"reply": CLOSED.format(title), "closed": True}
+
+
+async def say(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, text: str) -> dict | None:
+    """Isin sohbetine yazilan soz: adimlar ona gore degisir. Donus {"reply", "closed"?, "ask_close"?}; None: soz bu isle ilgili
+    degil, genel sohbet yanitlar."""
     j = await _job(conn, owner_id, intent_id)
     c = dict(j["constraints"] or {})
     if not may_send(c):
         return None
     rs = await rows(conn, owner_id, intent_id)
     out = await _ask_plan(conn, owner_id, j, rs, text)
+    if out is not None and out.vazgec:
+        return await _give_up(conn, owner_id, j, rs)
     if out is None or out.baska or not out.reply:
         return None
     if out.yasak:
-        return out.yasak
+        return {"reply": out.yasak}
     said = [*(c.get("said") or []), text][-20:]
     await conn.execute("UPDATE core.intents SET constraints = constraints || %s WHERE id = %s", (Jsonb({"said": said}), intent_id))
     for n, state in [*((n, "done") for n in out.bitti), *((n, "failed") for n in out.yapilamadi)]:
-        if 1 <= n <= len(rs) and rs[n - 1]["state"] != "done" and rs[n - 1]["who"] != "system":
+        if 1 <= n <= len(rs) and rs[n - 1]["state"] != "done" and (rs[n - 1]["who"] != "system" or state == "done"):
+            if rs[n - 1]["who"] == "system":      # sistemin payini kisi kendisi yapmis: adim onundur, yeniden yazilmaz
+                await conn.execute("UPDATE core.job_steps SET who = 'me' WHERE id = %s", (rs[n - 1]["id"],))
+                rs[n - 1]["who"] = "me"
             await _mark(conn, rs[n - 1], state)
     await _apply(conn, owner_id, {**j, "constraints": {**c, "said": said}}, rs, out)
     await view(conn, owner_id, intent_id)
-    return out.reply
+    return {"reply": out.reply}
 
 
 async def _mark(conn: AsyncConnection, r: dict, state: str, *, note: str | None = None) -> None:
@@ -443,8 +497,13 @@ async def _start(conn: AsyncConnection, owner_id: UUID, j: dict, r: dict) -> dic
     from app.agent.split import create_intent
 
     text = r["say"] or r["what"]
-    iid = await create_intent(conn, owner_id, j.get("role_edge_id"), kind=r["route"], title=text[:200], text=redact(text), when=None,
-                              sensitive=bool((j["constraints"] or {}).get("sensitive_flag")), consent_model=bool((j["constraints"] or {}).get("consent_model")))
+    if actions.is_setup(r["route"]):      # sayfa kurulumu: kartli soru-cevap degil, kurulum formu
+        from app.agent import booking
+
+        iid = (await booking.start(conn, owner_id, j.get("role_edge_id"), redact(text)))["id"]
+    else:
+        iid = await create_intent(conn, owner_id, j.get("role_edge_id"), kind=r["route"], title=text[:200], text=redact(text), when=None,
+                                  sensitive=bool((j["constraints"] or {}).get("sensitive_flag")), consent_model=bool((j["constraints"] or {}).get("consent_model")))
     await attach(conn, owner_id, iid, j["id"])
     await conn.execute("UPDATE core.job_steps SET child_id = %s WHERE id = %s", (iid, r["id"]))
     return {"intent_id": str(iid), "title": text}

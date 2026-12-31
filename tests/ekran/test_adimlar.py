@@ -3,6 +3,8 @@ import re
 
 from playwright.async_api import expect
 
+from tests.onayli import onayli
+
 
 async def _sigar(p):
     assert await p.evaluate("() => document.documentElement.scrollWidth <= innerWidth + 1"), "Sayfa yana tasiyor"
@@ -15,6 +17,7 @@ async def _ac(sayfa):
     return r["intent_id"], p, p.locator(".stepc")
 
 
+@onayli("adimli-is")
 async def test_adimlar_kendiliginden_baslar_ve_ihtiyac_sorulur(sayfa):
     iid, p, kart = await _ac(sayfa)
     adim = kart.locator(".st")
@@ -54,6 +57,59 @@ async def test_usta_yalniz_bir_adimdir(sayfa):
     await expect(p.locator(".flow-box")).to_be_visible()                 # o adimin isi pencerede acilir, bu is durur
     p = await sayfa.open("/is/" + iid)
     await expect(p.locator(".stepc").get_by_role("button", name=re.compile("^İşi aç"))).to_be_visible()
+
+
+async def _yaz(p, soz):
+    await p.fill("#add-input", soz)
+    await p.press("#add-input", "Enter")
+
+
+async def test_iptal_yazinca_is_kapanir(sayfa):
+    iid, p, kart = await _ac(sayfa)
+    await expect(kart.locator(".st").first).to_have_class(re.compile("done"))
+    await _yaz(p, "İptal")                                                 # ilerlemesi var: once sorulur
+    await expect(p.locator("#thread").get_by_role("button", name="İşi kapat")).to_be_in_viewport(ratio=1)
+    await p.wait_for_timeout(600)                                          # yerlesen kart soruyu asagi itmesin
+    await expect(p.locator("#thread").get_by_role("button", name="İşi kapat")).to_be_in_viewport(ratio=1)
+    await _sigar(p)
+    await sayfa.shot("iptal")
+    await _yaz(p, "Kapat")
+    await expect(p.locator("#home-say")).to_contain_text("kapattım")
+    assert (await sayfa.api.get(f"/v1/jobs/{iid}")).json()["closed"]
+
+
+async def test_pencerede_iptal_pencereyi_de_kapatir(sayfa):
+    iid, _, _ = await _ac(sayfa)
+    p = await sayfa.open(f"/?islem={iid}")
+    ic = p.frame_locator(".flow-box iframe")
+    await expect(ic.locator(".stepc .st").first).to_have_class(re.compile("done"))
+    for soz in ("İptal", "Kapat"):
+        await ic.locator("#add-input").fill(soz)
+        await ic.locator("#add-input").press("Enter")
+        if soz == "İptal":
+            await expect(ic.locator("#thread").get_by_role("button", name="İşi kapat")).to_be_in_viewport(ratio=1)
+            await sayfa.shot("pencere-iptal")
+    await expect(p.locator(".flow-box")).to_have_count(0)
+    await expect(p.locator("#home")).to_contain_text("kapattım")
+    await expect(p.locator("#home-sugg")).to_be_hidden()                   # kapanan isin onerisi ana ekranda kalmaz
+    await p.wait_for_timeout(500)
+    await expect(p.locator("#home-sugg")).to_be_hidden()
+    await sayfa.shot("kapandi")
+
+
+@onayli("adimli-sayfa")
+async def test_is_donusunce_adi_degisir_ve_sayfa_adimdan_acilir(sayfa):
+    iid, p, kart = await _ac(sayfa)
+    await expect(kart.locator(".st").first).to_have_class(re.compile("done"))
+    await _yaz(p, "Emekli değil, veteriner kliniği")
+    ac = kart.get_by_role("button", name="Sayfanı hazırla")
+    await expect(ac).to_be_visible()
+    await expect(p.locator("#jobbar")).to_contain_text("Veteriner kliniği")
+    await _sigar(p)
+    await sayfa.shot("donustu")
+    await ac.click()
+    await expect(p.locator(".flow-box")).to_be_visible()                 # kurulum formu ustte acilir, adimlar altta durur
+    await sayfa.shot("sayfa-formu")
 
 
 async def test_ana_ekranda_ihtiyac_cumleleri(sayfa):
