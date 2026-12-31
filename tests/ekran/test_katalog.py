@@ -324,6 +324,7 @@ async def test_zarar_uyarisi_ve_ozgun_metin_onayi(sayfa, site):
            lid, ["ready", "ready", "alike", "short"][n], None if n == 3 else metin.format(ad), iid)
     p = await sayfa.open(f"/is/{iid}")
     await expect(kutu).to_contain_text("3 ürünün özgün metni hazır")
+    await expect(p.locator("#board-info .jc-status")).to_contain_text("özgün metin")
     ornek = kutu.locator(".sup-text")
     await expect(ornek).to_have_count(3)
     await _tasmiyor(p)
@@ -331,6 +332,7 @@ async def test_zarar_uyarisi_ve_ozgun_metin_onayi(sayfa, site):
     await ornek.filter(has_text="Google'a açılmaz").get_by_role("button", name="Bunu kullanma").click()
     await kutu.get_by_role("button", name="2 metni onayla").click()
     await expect(kutu).to_contain_text(re.compile("2 ürün özgün metniyle satışta, 2 tanesi Google"), timeout=15000)
+    await expect(p.locator("#board-info .jc-status")).not_to_contain_text("özgün metin")   # sag bolum de sayfa yenilenmeden degisir
     tedarikci.oku(iid)
     lid = _q("SELECT listing_id FROM core.supply_texts t JOIN core.supply_feeds f ON f.id = t.feed_id WHERE f.intent_id = %s AND t.state = 'ready' LIMIT 1", iid)[0][0]
     p = await sayfa.open(f"/is/{lid}")

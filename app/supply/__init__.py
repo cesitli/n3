@@ -445,7 +445,7 @@ async def wake(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> UUID |
 
 async def view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict:
     from app.agent import match, orders, sellers
-    from app.supply import send, texts
+    from app.supply import send, state, texts
 
     f = await row(conn, owner_id, intent_id)
     cfg, st = f["config"], f["stats"]
@@ -483,6 +483,7 @@ async def view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> dict:
             "seller": {k: v for k, v in seller.items() if k != "values"}, "closed": closed, "approved": bool(cfg.get("approved_at")),
             "texts": await texts.summary(conn, owner_id, f) if f["state"] == "live" else None,
             "send": await send.view(conn, owner_id, f) if live is not None else None,
+            "status": state.say({**f, "stats": {**st, "texts": f["state"] == "live" and bool(await texts.waiting(conn, [f["id"]]))}}, live),      # sag bolumdeki cumle kartla birlikte yenilenir
             "live": live, "held": [{"id": k, "why": rule.WAIT.get(k, k), "count": n} for k, n in (st["held"] if "held" in st else why).items()] if live is not None else [],      # ilk yayin surerken de nedeni yazar
             "jump": st.get("jump") or [], "drop": st.get("drop"), "new_categories": st.get("new_cats") or [],
             "twins": st.get("twins") or [], "joined": await _joined(conn, f["id"]) if live is not None else [],

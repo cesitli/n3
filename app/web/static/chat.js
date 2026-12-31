@@ -11644,6 +11644,8 @@
     let v = opt.v;
     if (!v) try { v = await api("GET", base); } catch (e) { if (d.intent_id === current) now.replaceChildren(say(e.message, "err")); return; }
     if (d.intent_id !== current) return;
+    const info = document.querySelector("#board-info .jc-status");      // onaylayınca ya da ürünler işlenince sağ bölümdeki cümle de yenilenir
+    if (v.status && info) { d.status = v.status; info.textContent = v.status; }
     const again = (r) => supplyOwner(d, { v: r });
     const poll = (ms) => { supplyTimer = setTimeout(() => (document.hidden ? poll(ms) : supplyOwner(d)), ms); };
     // Düğme bir kez çalışır; hata düğmenin kartında yazar
