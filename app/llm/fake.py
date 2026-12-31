@@ -86,6 +86,12 @@ def _steps_plan(ctx: dict) -> dict:
                              "cumle": "Dolap montajı için usta arıyorum", "once": [2]}]}
     if "hava" in msg:
         return {"reply": "", "baska": True}
+    if msg.replace("İ", "i").lower() in ("iptal", "kapat"):
+        return {"reply": "Bu işi kapattım.", "vazgec": True}
+    if "değil" in msg:
+        return {"reply": "Tamam, ona göre yeniledim.", "baslik": "Veteriner kliniği", "hedef": "Klinik açılmış olur",
+                "adimlar": [{"no": len(now) + 1, "ne": "Klinik sayfanı aç", "kim": "kisi", "yol": "offer_booking",
+                             "cumle": "Veteriner kliniğim için sayfa açmak istiyorum", "once": []}]}
     keep = [{"no": s["no"], "ne": s["ne"], "kim": {"sistem": "sistem", "kisi": "kisi"}.get(s["kim"], "baskasi"), "once": s["once"]}
             for s in now if s["durum"] != "yapilamadi" and "olmadı" not in msg]
     return {"reply": "Adımları yeniledim.", "adimlar": [*keep, {"no": len(now) + 1, "ne": "Başka bir yol dene", "nasil": msg[:80], "kim": "kisi", "once": []}]}

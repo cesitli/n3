@@ -133,3 +133,57 @@ async def test_zararli_istek_yurumez(client, monkeypatch):  # noqa: F811
     v = await _op(client, url, "plan")
     assert v["closed"] and "yasal" in v["reply"]
     assert (await client.get(f"/v1/jobs/{iid}")).json()["closed"]
+
+
+async def _yaz(client, iid, text):
+    return (await client.post("/v1/chat", json={"message": text, "intent_id": iid})).json()
+
+
+async def test_iptal_isi_gercekten_kapatir(client):  # noqa: F811
+    iid, url = await _start(client)
+    await _op(client, url, "plan")
+    r = await _yaz(client, iid, "İptal")                                       # hicbir adim bitmedi: sorulmaz
+    assert r["closed"] and "kapattım" in r["reply"]
+    assert (await client.get(f"/v1/jobs/{iid}")).json()["closed"]
+
+
+async def test_ilerleyen_is_once_sorulur_yine_kapat_derse_kapanir(client):  # noqa: F811
+    iid, url = await _start(client)
+    v = await _op(client, url, "plan")
+    await _op(client, url, "run", v["items"][0]["id"])
+    r = await _yaz(client, iid, "İptal")
+    assert r["ask_close"] and not r["closed"] and "kapattım" not in r["reply"]  # yapilmayan yapildi denmez
+    await _yaz(client, iid, "Bir de yürüyüş grubu ekle")                        # devam etti: soru dustu
+    assert (await _yaz(client, iid, "iptal"))["ask_close"]
+    assert (await _yaz(client, iid, "Kapat"))["closed"]
+    assert (await client.get(f"/v1/jobs/{iid}")).json()["closed"]
+
+
+async def test_donusen_isin_adi_degisir_sayfa_adimi_sayfayi_acar(client):  # noqa: F811
+    iid, url = await _start(client)
+    await _op(client, url, "plan")
+    await _yaz(client, iid, "Emekli değil, veteriner kliniği")
+    v = (await client.get(url)).json()
+    assert v["title"] == "Veteriner kliniği" and (await client.get(f"/v1/jobs/{iid}")).json()["title"] == "Veteriner kliniği"
+    adim = v["items"][0]
+    assert adim["who"] == "me" and [o["id"] for o in adim["ops"]] == ["start", "done"]
+    child = (await _op(client, url, "start", adim["id"]))["opened"]["intent_id"]
+    j = (await client.get(f"/v1/jobs/{child}")).json()
+    assert j["route"] == "offer_booking" and j["phase"] == "setup" and j["parent"]["intent_id"] == iid
+    assert (await client.get(url)).json()["items"][0]["state"] == "todo"
+    _q("UPDATE core.intents SET phase = 'booking_live' WHERE id = %s", child)    # sayfa yayina cikti
+    assert (await client.get(url)).json()["items"][0]["state"] == "done"
+
+
+async def test_model_yolu_atlasa_da_sayfa_adimi_sayfayi_acar(client):  # noqa: F811
+    iid, url = await _start(client)
+    await _op(client, url, "plan")
+    owner = _q("SELECT owner_id FROM core.intents WHERE id = %s", iid)[0][0]
+    from app.db.pool import owner_tx
+
+    async with owner_tx(owner) as conn:
+        rs = await steps.rows(conn, owner, iid)
+        yeni = [steps.StepIn(no=7, ne="Muhasebe bürom için işletme sayfası aç"), steps.StepIn(no=8, ne="Büronun kira sözleşmesini imzala")]
+        await steps._save(conn, owner, iid, rs, yeni)
+    v = (await client.get(url)).json()
+    assert [[o["id"] for o in x["ops"]] for x in v["items"]] == [["start", "done"], ["done", "failed"]]

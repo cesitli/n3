@@ -712,7 +712,7 @@
   function paintHomeFeed() {
     const box = $("home-feed");
     if (!box) return;
-    if (!railJobs.length) { box.replaceChildren(); document.body.classList.remove("has-jobs"); return; }
+    if (!railJobs.length) { box.replaceChildren(); document.body.classList.remove("has-jobs"); return void loadSuggestions(); }   // son iş de kapandıysa önerisi kalkar
     document.body.classList.add("has-jobs");
     // Sol şeritte rol seçiliyse şerit yalnız o rolün işleridir
     const mine = railJobs.filter(inRole);
@@ -750,7 +750,7 @@
     const box = $("home-sugg");
     if (!box) return;
     const key = railJobs.map((j) => j.intent_id + j.phase).join(",");
-    if (!railJobs.length) { box.hidden = true; box.replaceChildren(); sugg = null; return; }
+    if (!railJobs.length) { suggRound++; suggKey = ""; box.hidden = true; box.replaceChildren(); sugg = null; return; }   // yoldaki cevap kapanan işi geri getirmesin
     // Öneriler seçili rolün işlerinindir; Tümü'nde bütün rollerinki karışık gelir
     const role = roleFilter, url = "/v1/home/suggestions" + (role === ALL ? "" : "?rol=" + encodeURIComponent(role));
     if (role !== suggRole) {
@@ -7503,8 +7503,9 @@
         // Vazgeçti ama işte ilerleme var
         wait.remove();
         const row = closeRow(current);
+        pinned = false;      // adımların kartı sohbetin altında: soru ekran dışında kalmasın
         $("thread").append(say(r.reply), row);
-        row.scrollIntoView({ block: "nearest" });
+        row.scrollIntoView({ block: "center" });
         return;
       }
       // Başka bir işlem başladı (ya da benzeri zaten açık): bu sohbet yerinde kalır, o işlem pencerede ilerler
