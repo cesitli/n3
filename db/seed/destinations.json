@@ -4,7 +4,22 @@
   "quit": {
     "say": ["iptal", "iptal et", "iptal edelim", "iptal ediyorum", "iptal olsun", "kapat", "kapatalım", "kapatıyorum", "kapat gitsin", "kapansın", "kapatabilirsin", "vazgeç", "vazgeçtim", "vazgeçiyorum", "vazgeçelim", "bırakalım", "bırakıyorum", "sil", "silelim"],
     "around": ["bu", "bunu", "işi", "işimi", "işlemi", "işten", "bundan", "tamam", "evet", "yok", "neyse", "artık", "lütfen", "ya", "ben", "hemen"],
+    "window": ["kapat", "kapatalım", "kapatıyorum", "kapat gitsin", "kapansın", "kapatabilirsin"],
+    "job": ["işi", "işimi", "işlemi", "bunu", "bundan", "işten"],
     "yes": ["evet", "kapatabilirsin", "evet kapatabilirsin", "olur", "tamam", "onaylıyorum", "eminim", "evet eminim"]
+  },
+  "parts": {
+    "order": "satın alma, sipariş verme",
+    "booking": "randevu isteme, boş saatlere bakma",
+    "rental": "kiralama isteği",
+    "message": "sahibine soru, not ya da teklif isteği bırakma",
+    "reviews": "yorumlar ve puanlar"
+  },
+  "reopen": {
+    "what": ["pencere", "pencereyi", "pencereye", "sayfa", "sayfayı", "sayfaya", "ekran", "ekranı", "ekrana", "iş", "işi", "işe", "işlem", "işlemi", "işleme"],
+    "which": ["son", "önceki", "demin", "deminki", "az", "önce", "kapattığım", "kapattığımı", "kapanan", "baktığım", "açtığım", "kapattığın"],
+    "do": ["aç", "açar", "açın", "getir", "getirir", "dön", "dönelim", "göster", "gösterir"],
+    "around": ["en", "bu", "şu", "o", "geri", "tekrar", "yeniden", "bana", "mısın", "misin", "lütfen", "tamam", "bir", "daha", "hemen"]
   },
   "filler": ["benim", "bana", "goster", "göster", "gösterir", "misin", "mısın", "ac", "aç", "bak", "nerede", "nerde", "listele", "git", "hani", "tum", "tüm", "butun", "bütün", "lutfen", "lütfen", "sayfasi", "sayfası", "sayfam", "ekrani", "ekranı", "neler", "ne", "durumu", "var", "mi", "mı"],
   "find": {

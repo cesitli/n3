@@ -1,5 +1,6 @@
 """Meslek kisitlari uctan uca (107): sayfa acilir, randevu alinir, listede cikar; teklif, fiyat, sponsorlu yer, kampanya,
 puan ve ucret kapalidir. Calistirma: test_flow_db.py ile ayni (N3_TEST_ADMIN_URL)."""
+import re
 import psycopg
 import pytest
 
@@ -123,7 +124,7 @@ async def test_dietitian_can_be_asked_for_a_quote(client):  # noqa: F811
     assert r.status_code == 200, r.text
     lid = r.json()["listing_id"]
     pub = (await cl.get(f"/v1/listings/{lid}")).json()["listing"]
-    assert "quote" in pub["business"]["capabilities"] and "900" not in str(pub)
+    assert "quote" in pub["business"]["capabilities"] and "900" not in re.sub(r"[0-9a-f]{8}-[0-9a-f-]{27}|\d{4}-\d\d-\d\d[T ][0-9:.+Z]+", "", str(pub))      # kimlik ve saat fiyat degildir
     await _new_guest(cl)
     iid = await _to_pick(cl, "Usta bir diyetisyen arıyorum")
     m = (await cl.get(f"/v1/jobs/{iid}/match")).json()

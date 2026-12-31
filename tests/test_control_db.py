@@ -370,3 +370,79 @@ def test_book_is_whole():
         assert not c.get("final") or c.get("ask")
         assert {*(c.get("if") or ()), *(c.get("not") or ())} <= known
     assert worker.EVERY.total_seconds() == 3600          # "saatte bir yenilenir" cumlesi
+
+
+async def test_katalogda_kapat_pencereyi_iptal_isi_kapatir(client, ted):  # noqa: F811
+    """Yayindaki katalogda "kapat" urun aramasi degildir: pencere kapanir, satis surer. "iptal" sorar, evet denince kapatir."""
+    cl = client
+    _, iid, _ = await _katalog(cl, ted)
+    satista = lambda: sum(x["status"] == "active" for x in _ilanlar(iid).values())  # noqa: E731
+    n = satista()
+    for soz in ("Kapat", "kapat"):
+        r = await _yaz(cl, soz, intent_id=iid)
+        assert r["leave"] and r["screen"] is None and "yayında kalıyor" in r["reply"] and satista() == n > 0
+    r = await _yaz(cl, "iptal", intent_id=iid)
+    assert r["ask_close"] and "Satıştaki" in r["reply"] and satista() == n
+    r = await _yaz(cl, "evet", intent_id=iid)
+    assert r["closed"] and satista() == 0
+    r = await _yaz(cl, "kapat")                                                # ana ekranda da arama sayilmaz
+    assert r["screen"] is None or all(b["type"] != "results" for b in r["screen"]["blocks"])
+
+
+async def test_son_pencereyi_ac_gercekten_acar(client, vekil):
+    """"Açıyorum" demek yetmez: son bakilan kayit doner, ekran onu acar. Baskasinin isi acilmaz."""
+    from uuid import uuid4
+
+    cl = client
+    v = vekil({"geri getir onu": {"is": "Evimi boyatmak istiyorum"}})
+    await _new_guest(cl)
+    a = (await _yaz(cl, "Evimi boyatmak istiyorum"))["intent_id"]
+    b = _is(_ben(a), "sell", "waiting_match", "Bisiklet satmak", yayinda=True)
+    n = len(v.gelen)
+    r = await _yaz(cl, "Son pencereyi aç", last=a)
+    assert r["resume"] == {"intent_id": a, "title": "Evimi boyatmak istiyorum", "go": True} and "Evimi boyatmak" in r["reply"] and not r["intent_id"]
+    assert (await _yaz(cl, "Son Sayfayı Aç", last=b))["resume"]["intent_id"] == b
+    assert (await _yaz(cl, "az önceki pencereyi geri getir", intent_id=b))["resume"]["intent_id"] == a       # isin icinden: kendisi degil, onceki
+    assert (await _yaz(cl, "son pencereyi aç", last=str(uuid4())))["resume"]["intent_id"] == b               # bilinmeyen kimlik: en son isi
+    assert len(v.gelen) == n                                                                                  # model beklenmedi
+    kayit = str(_q("SELECT constraints ->> 'listing_id' FROM core.intents WHERE id = %s", b)[0][0])
+    assert (await _yaz(cl, "geri getir onu", last=a))["resume"]["intent_id"] == a                             # baska turlu soylerse model gorur
+    assert [j["baslik"] for j in v.gelen["geri getir onu"]["acik_isler"] if j.get("son_bakilan")] == ["Evimi boyatmak istiyorum"]
+    await _new_guest(cl)
+    r = await _yaz(cl, "son pencereyi aç", last=a)                             # baskasinin isi: acilmaz
+    assert not r["resume"] and "başka bir pencere yok" in r["reply"]
+    assert (await _yaz(cl, "son pencereyi aç", last=kayit))["resume"]["record"]                              # yayindaki kayit herkese aciktir
+
+
+async def test_bakilan_kaydin_sayfasinda_sohbet(client, vekil):
+    """Urun, ilan ya da isletme sayfasinda yazan kisiyi vekil o kayda gore anlar; sayfada olmayan bolum acilmaz, sayfada yazan fiyat soylenir."""
+    cl = client
+    v = vekil({"bunun fiyatı ne": {"kind": "answer", "reply": "Fiyatı 4.500 TL. Bence 9.999 TL eder."}, "sahibine sormak istiyorum": {"bolum": "message"},
+               "satın alayım": {"bolum": "order"}, "bunu yayından kaldır": {"yap": "yayindan_kaldir"}})
+    await _new_guest(cl)
+    a = (await _yaz(cl, "Evimi boyatmak istiyorum"))["intent_id"]
+    b = _is(_ben(a), "sell", "waiting_match", "Bisiklet satmak", yayinda=True)
+    kayit = str(_q("SELECT constraints ->> 'listing_id' FROM core.intents WHERE id = %s", b)[0][0])
+    with psycopg.connect(ADMIN, autocommit=True) as d:
+        d.execute("""UPDATE core.nodes SET attributes = attributes || '{"fields": [{"label": "Fiyat", "value": "4.500 TL"}]}' WHERE id = %s""", (kayit,))
+    # sahibi: kendi kaydinin isi "bu sayfa"dir
+    await _yaz(cl, "bunu yayından kaldır", record=kayit)
+    x = v.gelen["bunu yayından kaldır"]
+    assert x["bulundugu_ekran"]["kendi_kaydi"] and "bolumler" not in x["bulundugu_ekran"]
+    assert [j["baslik"] for j in x["acik_isler"] if j.get("bu_sayfa")] == ["Bisiklet satmak"]
+    # baskasi: sayfada yazan fiyat soylenir, modelin tahmini soylenmez; is acilmaz
+    await _new_guest(cl)
+    r = await _yaz(cl, "bunun fiyatı ne", record=kayit)
+    assert "4.500 TL" in r["reply"] and "9.999" not in r["reply"] and not r["intent_id"]
+    e = v.gelen["bunun fiyatı ne"]["bulundugu_ekran"]
+    assert e["kayit"] and e["ad"] == "Bisiklet satmak" and e["bilgiler"]["Fiyat"] == "4.500 TL" and "message" in e["bolumler"] and "kendi_kaydi" not in e
+    assert (await _yaz(cl, "sahibine sormak istiyorum", record=kayit))["to"] == "message"
+    assert (await _yaz(cl, "satın alayım", record=kayit))["to"] is None        # bu kayit karttan satilmiyor: olmayan bolum acilmaz
+    r = await _yaz(cl, "Kapat", record=kayit)
+    assert r["leave"] and not r["intent_id"]
+    n = _q("SELECT count(*) FROM core.intents WHERE owner_id = (SELECT owner_id FROM core.events WHERE payload ->> 'text' = 'sahibine sormak istiyorum' LIMIT 1)")
+    assert n[0][0] == 0
+    from uuid import uuid4
+
+    assert (await _yaz(cl, "satın alayım", record=str(uuid4())))["reply"]     # kalkmis kayit: sohbet yine calisir
+    assert "bulundugu_ekran" not in v.gelen["satın alayım"]

@@ -50,6 +50,9 @@ davranışı onaylayınca aynı PR'da buraya bir satır ve denemesi eklenir.
 - `adimli-is`: Birden çok adımı olan iş sohbetin içinde adım adım ilerler: yasal adımları da yazar, vekil kendi payını kendiliğinden yapar, kişi kendi adımını işaretler; sonunda ihtiyacın karşılanıp karşılanmadığı sorulur. (PR 269, 271)
 - `adimli-sayfa`: Bir mesleğe ya da işletmeye başlayan kişi, izin ve belge adımları sürerken sayfasını aynı işten hazırlamaya başlayabilir. (PR 271)
 - `iptal-kapatir`: İşin içinde "iptal" ya da "kapat" yazınca iş, hangi türden olursa olsun gerçekten kapanır, penceresi de kapanır; yayında ya da tamamlanmış bir şey varsa önce bir kez sorulur. (PR 273)
+- `kapat-pencere`: Yayındaki işin (sayfa, ilan, tedarikçi kataloğu) penceresinde "Kapat" yazınca pencere kapanır, yayın sürer; işin kendisi "iptal" ile kapanır. (PR 274)
+- `son-pencere`: "Son pencereyi aç" yazınca en son kapatılan pencere gerçekten açılır. (PR 274)
+- `kayit-sohbet`: Ürün, ilan ve işletme sayfalarında da vekile yazılır; vekil bakılan kaydı bilir, satın alma ya da soru bölümünü aynı sayfada açar. (PR 274)
 - `is-pencere`: Ana ekrandan başlayan iş açılır pencerede ilerler, sohbet arkada kalır, aşamalar görünür. (PR 150, 154)
 - `is-bastan-yayina`: Bir cümleden yayın adımına kadar bütün kartlar dokunarak ilerler ve ilan yayınlanır. (PR 136)
 

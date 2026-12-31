@@ -48,6 +48,7 @@ def _book() -> dict:
     data["_filler"] = {_fold(w) for w in data.get("filler") or []}
     data["_leave"] = {_fold(w) for w in data["leave"]}
     data["_quit"] = {k: {_fold(w) for w in v} for k, v in data["quit"].items()}
+    data["_reopen"] = {k: {_fold(w) for w in v} for k, v in data["reopen"].items()}
     f = data["find"]
     f["_verbs"], f["_filler"] = {_fold(w) for w in f["verbs"]}, {_fold(w) for w in f["filler"]} | data["_filler"]
     keys = {d["key"]: d for d in data["destinations"]}
@@ -95,12 +96,33 @@ def leaves(text: str) -> bool:
     return any(t == w or t.startswith(w) and len(t) - len(w) <= _SUFFIX for w in b["_leave"])
 
 
+def parts() -> dict[str, str]:
+    """Yayindaki bir kaydin sayfasinda acilabilen bolumler ve ne ise yaradiklari (onrecord.py)."""
+    return _book()["parts"]
+
+
 def quits(text: str) -> bool:
     """Icinde oldugu isi birakma sozu, baska bir sey soylemeden ("iptal", "bu işi kapat", "tamam vazgeçtim"). Anlami acik
     oldugu icin model beklenmez; icinde baska bir istek olan cumleyi model okur."""
     q = _book()["_quit"]
     words = _fold(text).split()
     return any(" ".join(w for w in words if w not in q["around"]) == s for s in q["say"])
+
+
+def reopens(text: str) -> bool:
+    """Kapattigi son pencereyi geri istedi ("son pencereyi aç", "az önceki sayfayı geri getir"). Baska bir sozcuk varsa model okur."""
+    b = _book()["_reopen"]
+    words = _fold(text).split()
+    stem = lambda w: w in b["which"] or w in ("onceki", "oncekini")  # noqa: E731
+    return bool(words) and all(w in b["what"] | b["do"] | b["around"] or stem(w) for w in words) \
+        and any(w in b["what"] for w in words) and any(w in b["do"] for w in words) and any(stem(w) for w in words)
+
+
+def shuts(text: str) -> bool:
+    """Yalniz "kapat": isi mi pencereyi mi dedigi soylenmedi. Yayinda olan iste pencere kapanir, yayin durur (jobs.on_view)."""
+    q = _book()["_quit"]
+    words = _fold(text).split()
+    return not q["job"].intersection(words) and " ".join(w for w in words if w not in q["around"]) in q["window"]
 
 
 def instead(text: str) -> str:
