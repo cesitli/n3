@@ -178,7 +178,9 @@ async def test_yayindaki_sayfa_once_sorulur_evet_derse_kapanir(client):
     r = await cl.post(f"/v1/jobs/{a}/booking", json={"setup": SETUP, "publish": True, "accept_terms": True})
     assert r.status_code == 200, r.text
     lid = r.json()["listing_id"]
-    r = await _chat(cl, "iptal", intent_id=a)
+    r = await _chat(cl, "Kapat", intent_id=a)                                  # yayinda: yalniz pencere kapanir, sayfa durur
+    assert r["leave"] and not r["closed"] and not r["ask_close"] and "yayında kalıyor" in r["reply"] and not (await _get(cl, a)).get("closed")
+    r = await _chat(cl, "bu işi kapat", intent_id=a)                           # isin kendisini soyledi: sorulur
     assert r["ask_close"] and not r["closed"] and "Yayındaki" in r["reply"] and not (await _get(cl, a)).get("closed")
     assert (await cl.get(f"/v1/listings/{lid}")).status_code == 200
     r = await _chat(cl, "evet", intent_id=a)

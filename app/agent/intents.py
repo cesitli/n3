@@ -274,6 +274,7 @@ class ChatResult:
     screen: dict | None = None  # sohbete konan bloklar (ekran zarfi, place="chat")
     resume: dict | None = None  # benzer yarim is var: {"intent_id", "title"}; yeni is acilmadi (kullanici secer)
     closed: bool = False        # kullanici vazgecti, henuz bos olan is kapatildi (sayfa ana ekrana doner)
+    leave: bool = False         # yayindaki iste "kapat": yalniz pencere kapanir, is surer
     ask_close: bool = False     # kullanici vazgecti ama iste ilerleme var: kapatmayi kullanici onaylar
     # Suren isin sohbetinden baslayan baska islemler: [{"intent_id", "title"}]; suren is oldugu gibi kalir
     spawned: list[dict] = field(default_factory=list)
@@ -1240,7 +1241,7 @@ async def _catalog_says(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, 
 
 async def _dropped(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, text: str, *, sure: bool = False, doubt: bool = False, logged: bool = False,
                    ask: bool = True) -> ChatResult | None:
-    """Kisi icinde oldugu isi birakti: kapatmak da, ne oldugunu soylemek de cekirdegindir (jobs.give_up). None: is yok, katalog
+    """Kisi icinde oldugu isi birakti: kapatmak da, ne oldugunu soylemek de cekirdegindir (jobs.give_up). None: is yok
     ya da (ask kapaliyken) once sorulmasi gereken bir is."""
     from app.agent.jobs import give_up
 
@@ -1360,8 +1361,10 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
     from app.agent import navigate
 
     if intent_id and not (force_new or start or chosen):
-        from app.agent.jobs import asked_close
+        from app.agent.jobs import KEPT_SAID, asked_close, on_view
 
+        if navigate.shuts(text) and not await asked_close(conn, owner_id, intent_id) and (name := await on_view(conn, owner_id, intent_id)):
+            return ChatResult(intent_id=intent_id, card=None, reply=KEPT_SAID.format(name), leave=True)
         # "İptal", "bu işi kapat" ya da sorulan "kapatayım mı?"ya evet: hangi is olursa olsun ayni yol, model beklenmez
         if (navigate.quits(text) or navigate.agrees(text) and await asked_close(conn, owner_id, intent_id)) \
                 and (r := await _dropped(conn, owner_id, intent_id, text, sure=True)) is not None:
@@ -1504,7 +1507,7 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
         # Kendi islerini durumuyla ya da adiyla soruyor ("beni bekleyen işler", "boya işimi bul"): ayri arama yok
         dest, said, scr = mine
         return await _shown(conn, owner_id, text, said, scr, dest, at)
-    if not (force_new or start or sensitive or navigate.match(text)):
+    if not (force_new or start or sensitive or navigate.match(text) or navigate.quits(text)):      # "kapat" urun aramasi degildir
         from app.agent import find
         from app.screens.compose import chat_screen
 

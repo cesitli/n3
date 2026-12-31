@@ -7502,7 +7502,11 @@
       if (r.said) wait.previousElementSibling.textContent = r.said;
       if (r.leave) {   // "pencereyi kapat": iş açılmaz, pencere kapanır (tam sayfadaysa ana ekrana dönülür)
         wait.previousElementSibling.remove(); wait.remove();
-        return Flow.embed ? Flow.tell("close", {}) : go("/");
+        const kept = r.intent_id ? r.reply : null;      // yayındaki işte "kapat": iş sürüyor, ne olduğu ana ekranda yazar
+        if (Flow.embed) return Flow.tell("close", kept ? { say: kept } : {});
+        go("/");
+        if (kept) { const box = $("home-say"); box.replaceChildren(say(kept)); box.dataset.chat = "1"; box.dataset.turns = "0"; $("home").classList.add("talking"); }
+        return;
       }
       if (r.pick) {   // katalog: yazdığı kategoriler kartta işaretlenir, onayı yine kendisi verir
         const me = wait.previousElementSibling;

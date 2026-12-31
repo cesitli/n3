@@ -142,3 +142,25 @@ async def test_sayfa_kurarken_iptal_isi_ve_pencereyi_kapatir(sayfa):
     await expect(p.locator("#home")).to_contain_text("kapattım")
     assert (await sayfa.api.get(f"/v1/jobs/{iid}")).json()["closed"]
     await sayfa.shot("kapandi")
+
+
+@onayli("kapat-pencere")
+async def test_yayindaki_iste_kapat_pencereyi_kapatir(sayfa):
+    from tests.test_booking_db import SETUP
+
+    await sayfa.guest()
+    iid = (await sayfa.api.post("/v1/chat", json={"message": "Kuaför salonum için randevu vereceğim"})).json()["intent_id"]
+    r = await sayfa.api.post(f"/v1/jobs/{iid}/booking", json={"setup": SETUP, "publish": True, "accept_terms": True})
+    assert r.status_code == 200, r.text
+    p = await sayfa.open(f"/?islem={iid}")
+    ic = p.frame_locator(".flow-box iframe")
+    await ic.locator("#add-input").fill("Kapat")
+    await ic.locator("#add-input").press("Enter")
+    await expect(p.locator(".flow-box")).to_have_count(0)
+    await expect(p.locator("#home")).to_contain_text("yayında kalıyor")
+    await _sigar(p)
+    await sayfa.shot("pencere")
+    p = await sayfa.open("/is/" + iid)                                     # tam sayfada ana ekrana donulur
+    await _yaz(p, "Kapat")
+    await expect(p.locator("#home-say")).to_contain_text("yayında kalıyor")
+    assert not (await sayfa.api.get(f"/v1/jobs/{iid}")).json().get("closed")

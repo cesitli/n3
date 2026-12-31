@@ -103,6 +103,13 @@ def quits(text: str) -> bool:
     return any(" ".join(w for w in words if w not in q["around"]) == s for s in q["say"])
 
 
+def shuts(text: str) -> bool:
+    """Yalniz "kapat": isi mi pencereyi mi dedigi soylenmedi. Yayinda olan iste pencere kapanir, yayin durur (jobs.on_view)."""
+    q = _book()["_quit"]
+    words = _fold(text).split()
+    return not q["job"].intersection(words) and " ".join(w for w in words if w not in q["around"]) in q["window"]
+
+
 def instead(text: str) -> str:
     """Isi birakip ayni cumlede baska bir sey istedi ("iptal, tıraş olmak istiyorum"): yeni istek. Yoksa bos."""
     head, _, rest = text.replace(".", ",", 1).partition(",") if "," not in text else text.partition(",")

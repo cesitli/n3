@@ -408,6 +408,7 @@ async def close_job(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> N
 
 CLOSED_SAID = "“{}” işini kapattım. Yeniden istersen aynı cümleyi yazman yeter."
 ASK_CLOSE = "“{}” işini kapatayım mı? {}Şimdiye kadar yapılanlar kaydında durur ama iş yeniden açılmaz. Kapatmazsan kaldığın yerde bekler."
+KEPT_SAID = "Pencereyi kapattım. “{}” yayında kalıyor. İşin kendisini kapatmak istersen içine “iptal” yaz."
 _LIGHT = ("collect", "confirm", "setup", "steps", "pick_providers")      # bu asamalarda baskasina giden ya da yazilmis bir sey olmayabilir
 
 
@@ -423,7 +424,8 @@ async def asked_close(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) ->
 async def give_up(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, *, sure: bool = False, doubt: bool = False) -> dict | None:
     """Kisi isi birakti: hangi turden ve asamada olursa olsun ayni kural. Kaybedecegi ya da baskasina giden bir sey yoksa is hemen
     kapanir; varsa (yayin, teklif, biten adim, yazilmis belge) bir kez sorulur, yine soylerse kapanir. sure: sozu acik ("iptal"),
-    verdigi birkac cevap icin sorulmaz. doubt: sozu model yorumladi ("şimdilik kalsın" da olabilir), hep sorulur. Donus {"reply", "closed" | "ask_close"}; None: is yok ya da urun katalogu (kendi onayi var)."""
+    verdigi birkac cevap icin sorulmaz. doubt: sozu model yorumladi ("şimdilik kalsın" da olabilir), hep sorulur.
+    Donus {"reply", "closed" | "ask_close"}; None: is yok."""
     cur = await conn.execute(
         f"""SELECT i.phase, i.constraints AS c, i.goal_summary, {_COUNTS}
               FROM core.intents i WHERE i.id = %(id)s AND i.owner_id = %(me)s AND i.state <> ALL(%(closed)s)""",
@@ -433,18 +435,31 @@ async def give_up(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, *, sur
         return None
     from app.supply import state
 
-    if await state.of(conn, owner_id, [str(intent_id)]):
-        return None
+    goods = await state.of(conn, owner_id, [str(intent_id)])
     c = r["c"] or {}
     title = job_title(c, r["goal_summary"])
-    held = doubt or r["phase"] not in _LIGHT or c.get("listing_id") or r["links"] or r["quotes"] or c.get("answers") and not sure
+    held = doubt or goods or r["phase"] not in _LIGHT or c.get("listing_id") or r["links"] or r["quotes"] or c.get("answers") and not sure
     if not held and r["phase"] == "steps":
         cur = await conn.execute("SELECT 1 FROM core.job_steps WHERE owner_id = %s AND intent_id = %s AND (state = 'done' OR child_id IS NOT NULL) LIMIT 1", (owner_id, intent_id))
         held = await cur.fetchone()
     if held and (doubt or not await asked_close(conn, owner_id, intent_id)):
-        return {"reply": ASK_CLOSE.format(title, "Yayındaki kaydın da kalkar. " if r["on_air"] else ""), "ask_close": True}
+        also = "Satıştaki ürünlerin de kalkar. " if goods else "Yayındaki kaydın da kalkar. " if r["on_air"] else ""
+        return {"reply": ASK_CLOSE.format(title, also), "ask_close": True}
     await close_job(conn, owner_id, intent_id)
     return {"reply": CLOSED_SAID.format(title), "closed": True}
+
+
+async def on_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> str | None:
+    """Yayinda olan (sayfa, ilan, satistaki katalog) isin adi; degilse None. Orada tek basina "kapat" pencereyi kapatir."""
+    from app.supply import state
+
+    cur = await conn.execute(f"SELECT i.phase, i.constraints AS c, i.goal_summary, {_COUNTS} FROM core.intents i WHERE i.id = %s AND i.owner_id = %s AND i.state <> ALL(%s)",
+                             (intent_id, owner_id, list(CLOSED)))
+    r = await cur.fetchone()
+    if r is None:
+        return None
+    f = (await state.of(conn, owner_id, [str(intent_id)])).get(str(intent_id))
+    return job_title(r["c"] or {}, r["goal_summary"]) if r["on_air"] or f and f["state"] == "live" else None
 
 
 def _on_air(r: dict) -> bool:

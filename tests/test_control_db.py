@@ -370,3 +370,20 @@ def test_book_is_whole():
         assert not c.get("final") or c.get("ask")
         assert {*(c.get("if") or ()), *(c.get("not") or ())} <= known
     assert worker.EVERY.total_seconds() == 3600          # "saatte bir yenilenir" cumlesi
+
+
+async def test_katalogda_kapat_pencereyi_iptal_isi_kapatir(client, ted):  # noqa: F811
+    """Yayindaki katalogda "kapat" urun aramasi degildir: pencere kapanir, satis surer. "iptal" sorar, evet denince kapatir."""
+    cl = client
+    _, iid, _ = await _katalog(cl, ted)
+    satista = lambda: sum(x["status"] == "active" for x in _ilanlar(iid).values())  # noqa: E731
+    n = satista()
+    for soz in ("Kapat", "kapat"):
+        r = await _yaz(cl, soz, intent_id=iid)
+        assert r["leave"] and r["screen"] is None and "yayında kalıyor" in r["reply"] and satista() == n > 0
+    r = await _yaz(cl, "iptal", intent_id=iid)
+    assert r["ask_close"] and "Satıştaki" in r["reply"] and satista() == n
+    r = await _yaz(cl, "evet", intent_id=iid)
+    assert r["closed"] and satista() == 0
+    r = await _yaz(cl, "kapat")                                                # ana ekranda da arama sayilmaz
+    assert r["screen"] is None or all(b["type"] != "results" for b in r["screen"]["blocks"])

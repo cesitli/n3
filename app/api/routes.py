@@ -72,7 +72,7 @@ from app.agent import booking, control, listing_face, listing_text, navigate, or
 from app.agent.flow import (FlowError, answer_card, document_draft, document_from_draft, outcome_card,
                             pick_providers, quotes_card)
 from app.agent.intents import chat_turn, renew_card
-from app.agent.jobs import attach, close_job, job_detail, list_done, list_jobs, restore_job
+from app.agent.jobs import asked_close, attach, close_job, job_detail, list_done, list_jobs, restore_job
 from app.agent.match import (
     express_interest,
     match_view,
@@ -540,9 +540,10 @@ async def chat(body: ChatIn, me: Me) -> dict:
     if navigate.leaves(body.message):   # "pencereyi kapat": is acilmaz, ekran kapatir
         return {"intent_id": None, "card": None, "reply": "Açık bir pencere yok.", "suggestions": [], "notice": None, "multi": None, "screen": None,
                 "resume": None, "closed": False, "ask_close": False, "spawned": [], "leave": True}
-    if body.intent_id:                  # katalog isinin sohbeti: "telefon kılıflarını ekle" kartta isaretlenir
+    if body.intent_id and not navigate.quits(body.message):      # katalog isinin sohbeti: "telefon kılıflarını ekle" kartta isaretlenir
         async with owner_tx(me.owner_id) as conn:
-            heard = await supply_talk.hear(conn, me.owner_id, body.intent_id, body.message)
+            closing = navigate.agrees(body.message) and await asked_close(conn, me.owner_id, body.intent_id)      # "kapatayım mı?"ya evet: chat_turn kapatir
+            heard = None if closing else await supply_talk.hear(conn, me.owner_id, body.intent_id, body.message)
         if heard:
             return {"intent_id": str(body.intent_id), "card": None, "notice": None, "multi": None, "screen": None, "resume": None,
                     "closed": False, "ask_close": False, "spawned": [], **heard}
@@ -578,7 +579,7 @@ async def chat(body: ChatIn, me: Me) -> dict:
         r.reply = "Bu ekran zaten açık, yukarıda. Burada ne yapmak istediğini yaz."
     return {"intent_id": str(r.intent_id) if r.intent_id else None, "card": _card(r.card),
             "reply": r.reply, "suggestions": r.suggestions, "notice": r.notice, "multi": r.multi,
-            "screen": scr, "resume": r.resume, "closed": r.closed, "ask_close": r.ask_close,
+            "screen": scr, "resume": r.resume, "closed": r.closed, "ask_close": r.ask_close, "leave": r.leave,
             "spawned": r.spawned}
 
 
