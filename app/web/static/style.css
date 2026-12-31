@@ -1153,6 +1153,16 @@ a.lv-p:hover { background: var(--soft); }
 #home-say > #panel { padding: 0; max-width: none; margin: 0; }
 .panel-ask > .say:has(> #panel > .cal-bar) { max-width: 1080px; }
 .eski-arac { align-self: flex-start; }
+/* Ürün, ilan, işletme sayfası: konuşma sayfanın altında, kutu hep elde; telefonda fiyat ve düğme şeridinin üstünde durur */
+body.on-kayit .panel-ask > .say { min-height: 0; }
+body.on-kayit .view.job { min-height: 0; }
+body.on-kayit .panel-ask > .ask { flex-wrap: nowrap; }
+body.on-kayit .panel-ask > .ask textarea { flex: 1 1 0; }
+body.on-kayit .panel-ask > .ask .ask-row { flex: none; }
+@media (max-width: 640px) {
+  body.on-kayit .view.job[data-listing] { padding-bottom: 12px; }
+  body.on-kayit:has(.pr-bar:not([hidden])) .panel-ask > .ask, body.on-kayit:has(.calls:not([hidden])) .panel-ask > .ask { bottom: calc(78px + env(safe-area-inset-bottom)); }
+}
 /* Kredi: bakiye, "ne yapalım?" ve açılan bölüm. Kredim ekranında ve sohbette aynı parça */
 .kredi, .kredi-yer, .kredi-s { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .kredi > p { margin: 4px 0 -4px; }

@@ -296,7 +296,8 @@ Bir işin sohbetinden başlayan başka işlem, sohbetten çıkmadan açılır pe
 4. Açık pencere adreste durur (`?islem={id}`): yenilemede geri gelir, tarayıcının geri tuşu pencereyi kapatır. İçeride başlayan üçüncü işlem aynı pencerede öne gelir, geri düğmesi öncekine döner. Arka plana dokunmak kapatmaz.
 5. İki sayfa `postMessage` ile konuşur; yalnız aynı kaynaktan ve yalnız açık pencereden gelen ileti işlenir. Ana ekran ve `/is/...` `frame-ancestors 'self'` ile döner, diğer sayfalar `'none'`; ödeme ve panel pencerede açılmaz, tam sayfaya geçilir.
 6. İş sayfasında "Buradan başlayan işlemler" (`children`) kendi durumlarıyla listelenir; kapanan işlemin sonucu orada kalır.
-7. "Pencereyi kapat" gibi bir söz iş açmaz ve kayda yazılmaz: `POST /v1/chat` `leave: true` döner, ekran pencereyi kapatır (tam sayfada ana ekrana döner). Sözler `db/seed/destinations.json` `leave` listesindedir.
+7. "Pencereyi kapat" gibi bir söz iş açmaz ve kayda yazılmaz: `POST /v1/chat` `leave: true` döner, ekran pencereyi kapatır (tam sayfada ana ekrana döner). Sözler `db/seed/destinations.json` `leave` listesindedir. "Son pencereyi aç" (`reopen` sözleri) son bakılan kaydı açar: ekran son kaydın kimliğini `last` ile gönderir (tarayıcıda yalnız son iki kimlik durur), çekirdek kişinin kendi işi ya da yayındaki bir kayıt olduğunu doğrular, yoksa en son ilerleyen işi seçer ve `resume` ile döner. Başka türlü söylenirse model `son_bakilan` işaretini görür.
+8. Yayındaki kaydın sayfasında (ürün, ilan, işletme; tam sayfada ve pencerede) da yazma kutusu vardır. Ekran `record` ile kaydın kimliğini gönderir; model yalnız sayfada herkese görünen bilgileri (`app/agent/onrecord.py`) ve o an açık bölümleri görür. Bölümü model seçer, çekirdek sayfada var mı diye bakar, `to` ile döner, ekran o bölümü açar. Kişi kendi kaydındaysa kaydın işi "bu sayfa"dır; katalog ürününde yalnız o ürün yönetilir.
 
 ## 4. İki yüzlü kart
 

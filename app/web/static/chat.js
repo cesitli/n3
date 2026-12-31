@@ -173,6 +173,7 @@
       $("jobs-box").before($("home-say"));
       $("jobs-box").after($("ask-form"));
     }
+    document.body.classList.remove("on-kayit");
     const stay = talkHere && seatPanel();
     talkFace();
     $("to-home").hidden = false;
@@ -210,7 +211,8 @@
   function talkFace() {
     const panel = !$("panel-ask").hidden, talking = !$("home").hidden && $("home").classList.contains("talking");
     document.body.classList.toggle("talking", talking);
-    const hint = !panel && !talking ? ASK_HINT : isPhone() ? "Vekiline yaz…" : "Vekiline yaz: iş başlat, soru sor, işini takip et…";
+    const hint = onRecord() ? (isPhone() ? "Bunu sor ya da iste…" : "Bu sayfayla ilgili sor ya da ne istediğini yaz…")
+      : !panel && !talking ? ASK_HINT : isPhone() ? "Vekiline yaz…" : "Vekiline yaz: iş başlat, soru sor, işini takip et…";
     if ($("ask-input").placeholder !== hint) $("ask-input").placeholder = hint;
     if (!talking && !panel) return;
     const over = talking ? $("home-say").getBoundingClientRect().top + scrollY : talkTop() + 16;
@@ -2782,6 +2784,7 @@
     const text = (opts.text || $("ask-input").value).trim();
     if (!text) return;
     // Pencereyi kapatıp yazmaya başlayan: metin okunmadan istek gitmez; okununca bu cümleyle iş başlar
+    if (visiting() && onRecord()) { if (!await noticeDialog({ title: "Vekiline yazmadan önce", go: "Devam et", cancel: "Şimdi değil" })) return; }
     if (read(KEY_NOTICE) !== NOTICE_VERSION) { pendingStart = text; pendingTyped = !opts.start; pendingChosen = opts.chosen || null; return showNotice(); }
     const box = $("home-say");
     // Sohbet ekranda birikir. İş doğunca sohbet yerinde kalır, iş açılır pencerede ilerler;
@@ -2795,15 +2798,24 @@
     if (wanted && wanted.text !== null && wanted.text !== text) wanted = null;   // kişi başka bir şey yazdı
     const mineFirst = async (id) => { const n = await sendWanted(id); if (n) box.append(say(`${n} listede ilk sırada ve seçili gelecek.`)); };
     if (talk) box.append(say(text, "me"), wait); else box.replaceChildren(say(text, "me"), wait);
+    if (onRecord()) followNow();      // konuşma sayfanın altında: yazan, sözünü ve cevabı görür
     $("ask-go").disabled = true;
     mood("dusun");
     try {
       const r = await api("POST", "/v1/chat", { message: text, ...(opts.fresh ? { new: true } : {}), ...(opts.start ? { start: true } : {}), ...(opts.chosen ? { chosen: opts.chosen } : {}),
         ...(shown && shown.found ? { after: shown.found.q, drop: shown.found.drop } : {}),
         ...(roleChosen && roleFilter !== ALL ? { role: roleFilter } : {}), ...(turns ? { talk: turns } : {}),
-        ...(Flow.from ? { parent: Flow.from } : {}), ...lookingAt() });
+        ...(Flow.from ? { parent: Flow.from } : {}), ...lookingAt(), ...lastSeen(onRecord() ? current : null), ...(onRecord() ? { record: current } : {}) });
       $("ask-input").value = "";
       if (r.leave && Flow.embed) return Flow.tell("close", {});
+      if (r.leave && onRecord()) return go("/");
+      if (r.to) {      // bu kaydın bir bölümü istendi: burada açılır
+        wait.remove();
+        box.append(say(r.reply));
+        box.dataset.chat = "1"; box.dataset.turns = String(turns + 1);
+        mood();
+        return openPart(r.to);
+      }
       Eq.reset();
       if (r.intent_id || r.multi) mood("mutlu", 1800); else mood();
       if (!r.intent_id && !r.multi && !r.resume) { box.dataset.chat = "1"; box.dataset.turns = String(turns + 1); }
@@ -2811,6 +2823,7 @@
       if (r.resume && r.resume.go) {
         // Kullanıcı sürmekte olan bir işine dönmek istedi (model seçti): doğrudan o işe
         const id = r.resume.intent_id;
+        if (r.resume.record) { wait.remove(); $("home").classList.add("talking"); box.append(say(r.reply)); return Flow.open(id); }      // işi değil, baktığı kayıt
         try { await api("POST", `/v1/jobs/${encodeURIComponent(id)}/restore`, {}); } catch (_) { /* arşivde değilse gerekmez */ }
         wait.remove();
         await mineFirst(id);
@@ -3047,7 +3060,12 @@
     if (out.length) wait.replaceWith(...out); else wait.remove();
   }
 
+  /* "Son pencereyi aç": bu tarayıcıda açılan son iki kaydın kimliği (ad ya da içerik tutulmaz) */
+  const seenJobs = () => { try { return JSON.parse(read("n3_son") || "[]").filter((x) => /^[0-9a-f-]{36}$/i.test(x)); } catch (_) { return []; } };
+  const lastSeen = (here) => { const id = seenJobs().find((x) => x !== here); return id ? { last: id } : {}; };
+
   async function openJob(id) {
+    store("n3_son", JSON.stringify([id, ...seenJobs().filter((x) => x !== id)].slice(0, 2)));
     show("job");
     delete $("job").dataset.listing;
     current = id;
@@ -3196,6 +3214,29 @@
     return t && dd ? `${dd.label} ${t.time}` : null;
   }
 
+  /* Kaydın sayfasında da sohbet: ana ekrandaki kutunun kendisi sayfanın altına gelir, vekil bakılan kaydı bilir. */
+  function seatRecord() {
+    if (!$("home").classList.contains("talking")) {
+      $("home-say").replaceChildren();
+      delete $("home-say").dataset.chat; delete $("home-say").dataset.turns;
+    }
+    $("panel-ask").hidden = false;
+    $("panel-ask").append($("home-say"), $("ask-form"));
+    document.body.classList.add("on-kayit");
+    pinned = false;      // sayfa başından okunur
+    talkFace();
+  }
+  const onRecord = () => document.body.classList.contains("on-kayit") && !$("job").hidden;
+  /* Vekilin açtığı bölüm: gizliyse açılır, sayfa oraya iner */
+  function openPart(to) {
+    const t = $("now").querySelector(`[data-block="${to}"]`);
+    if (!t) return;
+    t.hidden = false;
+    if (to === "message" && !t.querySelector(".iform") && t.querySelector("button")) t.querySelector("button").click();
+    pinned = false;
+    t.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  }
+
   async function openListing(id) {
     let x;
     try { x = (await api("GET", "/v1/listings/" + encodeURIComponent(id))).listing; } catch (_) { return false; }
@@ -3216,6 +3257,7 @@
     const scr = x.screen || { head: [], blocks: [] };
     $("jobcard").replaceChildren(...renderBlocks(scr.head, ctx));
     $("now").replaceChildren(...renderBlocks(scr.blocks, ctx), ...(x.own_intent_id ? [] : [reportBox("listing", x.listing_id || id)]));
+    seatRecord();
     window.scrollTo({ top: 0, behavior: "instant" });   // yüklenirken başlayan kaydırma da durur
     // Bir asistan (A2A) buraya yönlendirdiyse: istek gönderilmedi, kullanıcı kendisi kontrol edip gönderir.
     // Adresten gelen metin gösterilmez (yalnız sabit uyarı), yalnız ilgili bölüme gidilir.
@@ -7498,7 +7540,7 @@
     $("thread").append(el("div", { class: "msg me", text }), wait);
     wait.scrollIntoView({ block: "nearest" });
     try {
-      const r = await api("POST", "/v1/chat", { message: text, intent_id: current });
+      const r = await api("POST", "/v1/chat", { message: text, intent_id: current, ...lastSeen(current) });
       if (r.said) wait.previousElementSibling.textContent = r.said;
       if (r.leave) {   // "pencereyi kapat": iş açılmaz, pencere kapanır (tam sayfadaysa ana ekrana dönülür)
         wait.previousElementSibling.remove(); wait.remove();
@@ -12117,7 +12159,7 @@
   let moving = 0;     // bizim başlattığımız kaydırma şu ana kadar sürebilir (ms)
   let settling = 0;   // yeni blok geldi: içeriği yerleşene kadar (geç gelen ekran, tablo) boy değişimi de izlenir
   const page = document.documentElement;
-  const atBottom = () => innerHeight + scrollY >= ($("job").hidden && chatting() ? talkEnd() : page.scrollHeight) - 160;
+  const atBottom = () => innerHeight + scrollY >= (($("job").hidden || onRecord()) && chatting() ? talkEnd() : page.scrollHeight) - 160;
   const chatting = () => (!$("job").hidden && !$("job").dataset.listing) || ($("home").classList.contains("talking") && !$("home").hidden)
     || (!$("panel-ask").hidden && !!$("home-say").childElementCount);
   /* Bağ yalnız kullanıcı yukarı çıkınca kopar. İçerik uzayınca, kısalınca ya da biz kaydırırken gelen olaylar koparmaz. */
@@ -12132,7 +12174,7 @@
     raf = requestAnimationFrame(() => {
       raf = 0;
       if (!pinned) return;      // beklerken bağ koptu (katalogda yanıtın yanına gidildi): sona geri çekmez
-      const inJob = !$("job").hidden;
+      const inJob = !$("job").hidden && !onRecord();
       let last = (inJob ? ($("now").lastElementChild ? $("now") : $("thread")) : $("home-say")).lastElementChild;
       const extra = !!last && last.classList.contains("finds") && !!last.previousElementSibling;
       if (extra) last = last.previousElementSibling;

@@ -187,6 +187,8 @@ class TurnOut(BaseModel):
     urun: Annotated[str, Field(max_length=120)] | None = None
     # Az once sorulan islem onayina yaziyla "evet" dedi; sorunun gercekten soruldugunu cekirdek kayittan dogrular
     onay: bool = False
+    # Baktigi kaydin sayfasindaki bolum ("satın alayım", "sahibine sorayım"): ekran o bolumu acar (onrecord.py)
+    bolum: Annotated[str, Field(max_length=40)] | None = None
     # devam ile birlikte: kullanici o isin bilgilerini degistirmek istiyor (duzenleme formu acilir)
     duzenle: bool = False
     # Kullanici onerilen ya da suren isi istemiyor ("etmeyelim", "vazgectim"): is acilmaz, akis birakilir
@@ -274,6 +276,7 @@ class ChatResult:
     screen: dict | None = None  # sohbete konan bloklar (ekran zarfi, place="chat")
     resume: dict | None = None  # benzer yarim is var: {"intent_id", "title"}; yeni is acilmadi (kullanici secer)
     closed: bool = False        # kullanici vazgecti, henuz bos olan is kapatildi (sayfa ana ekrana doner)
+    to: str | None = None       # bakilan kaydin sayfasinda acilacak bolum
     leave: bool = False         # yayindaki iste "kapat": yalniz pencere kapanir, is surer
     ask_close: bool = False     # kullanici vazgecti ama iste ilerleme var: kapatmayi kullanici onaylar
     # Suren isin sohbetinden baslayan baska islemler: [{"intent_id", "title"}]; suren is oldugu gibi kalir
@@ -1189,10 +1192,10 @@ def _read_law(turn: Turn) -> None:
         turn.out.oku = [{"kaynak": "kanun", "ara": turn.out.reply[:200], "madde": ", ".join(f"{a} {n}" for a, n in refs)[:200]}]
 
 
-def _own_words(turn: Turn, text: str, prior: list[dict]) -> answers.Answer:
-    """Modelin kaynak istemeden verdigi cevap; kendi fiyat tahmini varsa o cumle duser."""
+def _own_words(turn: Turn, text: str, prior: list[dict], known: str = "") -> answers.Answer:
+    """Modelin kaynak istemeden verdigi cevap; kendi fiyat tahmini varsa o cumle duser. known: baktigi sayfada yazanlar."""
     said = " ".join([text, *(m["metin"] for m in prior if m["kim"] == "kullanici")])
-    return answers.Answer(answers.sourced(turn.out.reply, "", said), turn.out.suggestions)
+    return answers.Answer(answers.sourced(turn.out.reply, known, said), turn.out.suggestions)
 
 
 async def _answered(conn: AsyncConnection, owner_id: UUID, text: str, a: answers.Answer, at: UUID | None = None) -> ChatResult:
@@ -1237,6 +1240,24 @@ async def _catalog_says(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, 
     from app.supply import talk
 
     return await talk.hear(conn, owner_id, intent_id, text)
+
+
+async def _reopen(conn: AsyncConnection, owner_id: UUID, here: UUID | None, last: UUID | None) -> ChatResult:
+    """"Son pencereyi aç": ekranin soyledigi son kayit (kisinin isi ya da yayindaki bir kayit), yoksa en son ilerleyen isi. Model beklenmez."""
+    from app.agent.jobs import CLOSED, job_title
+
+    cur = await conn.execute("""SELECT id, constraints AS c, goal_summary FROM core.intents WHERE owner_id = %(me)s AND id IS DISTINCT FROM %(here)s
+                                   AND (id = %(last)s OR state <> ALL(%(closed)s)) ORDER BY id IS NOT DISTINCT FROM %(last)s DESC, updated_at DESC LIMIT 1""",
+                             {"me": owner_id, "here": here, "last": last, "closed": list(CLOSED)})
+    r = await cur.fetchone()
+    if last and last != here and (r is None or r["id"] != last):
+        cur = await conn.execute("SELECT name FROM core.nodes WHERE id = %s AND kind = 'listing' AND status = 'active' AND visibility = 'public'", (last,))
+        if n := await cur.fetchone():
+            return ChatResult(intent_id=None, card=None, reply=f"“{n['name']}” sayfasını açıyorum.", resume={"intent_id": str(last), "title": n["name"], "go": True, "record": True})
+    if r is None:
+        return ChatResult(intent_id=here, card=None, reply="Açabileceğim başka bir pencere yok. Ne yapmak istediğini yaz, birlikte başlayalım.")
+    title = job_title(r["c"] or {}, r["goal_summary"])
+    return ChatResult(intent_id=None, card=None, reply=f"“{title}” penceresini açıyorum.", resume={"intent_id": str(r["id"]), "title": title, "go": True})
 
 
 async def _dropped(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, text: str, *, sure: bool = False, doubt: bool = False, logged: bool = False,
@@ -1339,12 +1360,13 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
                     intent_id: UUID | None = None, *, force_new: bool = False,
                     role_fixed: bool = False, talk: int = 0, verified: bool = False,
                     start: bool = False, after: str | None = None, drop: set[str] | None = None,
-                    chosen: tuple[str, str] | None = None, at_page: str | None = None) -> ChatResult:
+                    chosen: tuple[str, str] | None = None, at_page: str | None = None, last: UUID | None = None, record: UUID | None = None) -> ChatResult:
     """role_fixed: kullanici sol seritte rolu acikca secti; yeni is o role acilir (model rol degistirmez) ve
     benzer yarim is yalniz o rolde aranir. talk: ekranda bu mesajdan once gorunen issiz (sohbet) mesaj sayisi.
     start: isi kisi dugmeyle baslatti, cumle arama sayilmaz. after, drop: ekrandaki liste (find.narrow).
     chosen: (tur, islem) dokunarak secildi; almaksa ve satista urunu varsa is yerine urunler gelir.
-    at_page: yazarken baktigi ekranin adresi (Kredim, Stok ...); "burada" ve eksik istekler ona gore anlasilir."""
+    record: baktigi yayindaki kayit (urun, ilan, isletme sayfasi); "bunu", "fiyatı ne" ona gore anlasilir (onrecord.py).
+    last: bundan once actigi son pencerenin kaydi ("son pencereyi aç"). at_page: yazarken baktigi ekranin adresi (Kredim, Stok ...); "burada" ve eksik istekler ona gore anlasilir."""
     s = get_settings()
     _role.set(role_edge_id)
     if chitchat.crisis(message):
@@ -1374,6 +1396,13 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
             new = await chat_turn(conn, owner_id, role_edge_id, rest, role_fixed=role_fixed, verified=verified, at_page=at_page)
             new.reply = " ".join(x for x in (r.reply, new.reply) if x)
             return new
+    if not (force_new or start or chosen) and navigate.reopens(text):
+        return await _reopen(conn, owner_id, intent_id or record, last)
+    from app.agent import onrecord
+
+    if record and intent_id is None and navigate.shuts(text):
+        return ChatResult(intent_id=None, card=None, reply="Kapattım.", leave=True)
+    rec = None if intent_id or force_new or start or chosen or sensitive else await onrecord.load(conn, owner_id, record)
     # Suren bir talebe ek bilgi mi? (kullanici kart yerine yazmayi secti)
     intent = await _open_intent(conn, intent_id) if intent_id else None
     if intent is not None:
@@ -1514,7 +1543,7 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
         hit, empty, sure = await find.look(conn, owner_id, text)
         if hit is None and after:
             hit = await find.narrow(conn, owner_id, redact(after), text, drop)
-        if hit is not None and not sure:
+        if hit is not None and (not sure or rec):      # bir kayda bakarken "kırmızısı var mı" o kaydi soruyor olabilir
             held, hit = hit, None      # cumlede anlasilmayan bir sozcuk var: niyeti once model okur (_wants_goods)
         if hit is not None and (scr := chat_screen([hit])) is not None:
             return await _shown(conn, owner_id, text, find.reply(hit), scr, {"key": "find", "label": "Liste"}, at)
@@ -1575,11 +1604,16 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
     # anmaya ya da oraya donmeye kendisi karar verir (sabit karsilama ya da yonlendirme yok).
     mctx["gidilecekler"] = navigate.for_model()
     screen_now = navigate.here(at_page)
+    if rec:
+        screen_now = onrecord.for_model(rec)
     if screen_now:
         mctx["bulundugu_ekran"] = screen_now
     here = str(intent_id) if intent_id else None   # onaylanmis bir isin sayfasindan yaziyor
-    open_jobs = await control.jobs_for(conn, owner_id, "" if sensitive else text, here)
-    mctx.update(control.for_model(model_rows(open_jobs), here))
+    if rec and rec.job and not rec.goods:
+        here = rec.job           # kendi ilani ya da sayfasi: o kaydin isi
+    seen_last = rec.job if rec and rec.job else str(last) if last else None
+    open_jobs = await control.jobs_for(conn, owner_id, "" if sensitive else text, here, seen_last)
+    mctx.update(control.for_model(model_rows(open_jobs), here, seen_last))
     # Katman 0: modelsiz Turkce kelime ipuclari; karar degil, modele ipucu ve olcum kaydi
     found = signals.detect(text)
     if found:
@@ -1601,6 +1635,13 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
                            seen={"first_message": text, "said": spoken})
     if at is None and prior and turn is not None and not turn.out.vazgec:
         await replylearn.worked(conn, owner_id, text)      # kisi surdurdu: onceki yanit ise yaramis
+    if rec and turn is not None and turn.out.bolum in rec.parts:
+        await _log_message(conn, owner_id, None, text)
+        a = _own_words(turn, text, prior, onrecord.known(rec))
+        await _log_reply(conn, owner_id, None, a.reply)
+        return ChatResult(intent_id=None, card=None, reply=a.reply, to=turn.out.bolum)
+    if rec and rec.goods and turn is not None and turn.out.yap and not turn.out.urun:
+        turn.out.urun = rec.title
     if replylearn.objects(text) and (before := [m["metin"] for m in prior if m["kim"] == "kullanici"]):
         await gaps.note(conn, owner_id, at, "wrong", before[-1])      # "yanlış anladın": yanlis giden, bir onceki istektir
     if at is not None and turn is not None and turn.out.vazgec and not turn.out.also and not turn.out.raflar:
@@ -1678,7 +1719,7 @@ async def chat_turn(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | 
         return await _answered(conn, owner_id, text, a, at)
 
     if turn is not None and turn.out.kind == ANSWER and not turn.out.vazgec and not turn.out.devam and not turn.out.duzenle:
-        return await _answered(conn, owner_id, text, _own_words(turn, text, prior), at)
+        return await _answered(conn, owner_id, text, _own_words(turn, text, prior, onrecord.known(rec)), at)
 
     if turn is not None and turn.out.duzenle and not turn.out.devam:
         # Hangi is oldugu soylenmedi: bakilan is

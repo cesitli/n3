@@ -447,6 +447,8 @@ async def respond(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | No
     user = json.dumps({"soru": text, "onceki_sohbet": prior or [], **({"gecmis": past} if past else {}), **({"acik_is": about} if about else {}),
                        **({"altinda_acilan": shown} if shown else {}), **({"bulundugu_ekran": place} if place else {}),
                        "okunan": json.loads(known)}, ensure_ascii=False)
+    if place:
+        known += json.dumps(place, ensure_ascii=False)       # baktigi sayfada yazan fiyat, modelin tahmini degildir
     err = None
     for attempt in range(2):   # bir kez yeniden dene
         data, err = await call_json(conn, owner_id=owner_id, intent_id=intent_id, purpose="answer",

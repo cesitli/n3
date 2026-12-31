@@ -62,7 +62,7 @@ def _fill(text: str, j: dict, facts: dict) -> str:
 # ---------------------------------------------------------------------------
 # Model
 # ---------------------------------------------------------------------------
-def for_model(rows: list[tuple[int, dict]], here: str | None = None) -> dict:
+def for_model(rows: list[tuple[int, dict]], here: str | None = None, last: str | None = None) -> dict:
     """Modele giden isler: ne oldugu, su anki durumu ve o an yapilabilecekler; islemlerin ne yaptigi bir kez yazilir."""
     out, used = [], {}
     for n, j in rows:
@@ -70,11 +70,12 @@ def for_model(rows: list[tuple[int, dict]], here: str | None = None) -> dict:
         used |= {c["key"]: c["does"] for c in can}
         kind = next((k["ne"] for k in _book()["kinds"] if have.issuperset(k["if"])), None)
         out.append({"no": n, "baslik": j["title"], **({"ne": kind} if kind else {}), "durum": j["status"], **({"rol": j["role"]} if j["role"] else {}),
-                    **({"arsivde": True} if j.get("archived") else {}), "yapilabilir": [c["key"] for c in can], **({"bu_sayfa": True} if j["intent_id"] == here else {})})
+                    **({"arsivde": True} if j.get("archived") else {}), "yapilabilir": [c["key"] for c in can], **({"bu_sayfa": True} if j["intent_id"] == here else {}),
+                    **({"son_bakilan": True} if j["intent_id"] == last != here else {})})
     return {"acik_isler": out, "is_eylemleri": used} if out else {}
 
 
-async def jobs_for(conn: AsyncConnection, owner_id: UUID, text: str, here: str | None = None) -> list[dict]:
+async def jobs_for(conn: AsyncConnection, owner_id: UUID, text: str, here: str | None = None, last: str | None = None) -> list[dict]:
     """Modelin gorecegi isler, en cok MODEL_JOBS: baktigi is, cumlede adi gecenler (Arsivdekiler dahil), kataloglar, yayinda olan ya da teklif
     gelenler, sonra en yeniler. Eskiyen bir is bu yuzden sohbetten bulunamaz olmaz."""
     from app.agent.jobs import list_jobs
@@ -85,7 +86,7 @@ async def jobs_for(conn: AsyncConnection, owner_id: UUID, text: str, here: str |
     jobs = await list_jobs(conn, owner_id, limit=100)
     if words:
         jobs += [j for j in await list_jobs(conn, owner_id, limit=50, archived=True) if said(j)]
-    first = sorted(jobs, key=lambda j: (j["intent_id"] != here, not said(j), not j["catalog"], not (j["listed"] or j["quotes"])))[:MODEL_JOBS]
+    first = sorted(jobs, key=lambda j: (j["intent_id"] != here, j["intent_id"] != last, not said(j), not j["catalog"], not (j["listed"] or j["quotes"])))[:MODEL_JOBS]
     keep = {j["intent_id"] for j in first}
     return [j for j in jobs if j["intent_id"] in keep]
 
