@@ -294,6 +294,12 @@ async def screen(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | Non
     if src == "credit":      # sayfaya gitmeden: bakiye, yukleme, hareketler ve faturalar sohbetin icinde
         return chat_screen([head, {"type": "credit", "id": "nav_credit", "data": credit_part(dest, text)}])
 
+    if src == "license":     # meslek belgesi (138): numara forma yazilir, modele gitmez
+        from app import licenses
+
+        t = licenses.named_in(text)
+        return chat_screen([head, {"type": "license", "id": "nav_license", "data": {"trade": t} if t else {}}])
+
     from app.agent.panel import panel
 
     p = await panel(conn, owner_id, role_edge_id, verified)

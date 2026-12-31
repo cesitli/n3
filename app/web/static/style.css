@@ -1563,7 +1563,7 @@ body:not(.on-home):not(.rail-off) .topline:has(> .authbar[hidden]) { display: no
 #home:not(.talking) { justify-content: center; padding-top: 0; min-height: calc(100dvh - 64px); }
 #home:not(.talking) .hero { text-align: center; margin: 0 0 6px; font-size: clamp(28px, 5vw, 40px); }
 #home:not(.talking) .ask { position: relative; margin: 22px 0 0; }
-#home.talking .hero, #home.talking #home-sugg { display: none; }
+#home.talking .hero, #home.talking #home-sugg, #home.talking #home-news { display: none; }
 /* Sohbet her ekranda aynıdır: mesajlar üstten başlar, yazma kutusu ekranın altında durur, tür listesi ve alt bilgi onun
    altında, ekranın dışındadır (kaydırınca görünür). --ust: chat.js talkFace. */
 #home.talking { gap: 16px; min-height: 0; padding-top: 20px; }
@@ -1660,6 +1660,7 @@ body.has-jobs #home .starters .examples.generic { display: none; }
   border: 1px solid var(--line); color: var(--ink); text-decoration: none; min-width: 0; }
 .hs-card:hover, .hs-card:focus-visible { border-color: var(--line2); box-shadow: 0 2px 12px rgba(31, 30, 27, .06); }
 .hs-t { font-size: 14.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.doc-ok { color: var(--ok, #1F7A4D); }
 .hs-promo { font-size: 12.5px; font-weight: 600; color: var(--ok, #1F7A4D); }
 .hs-for { font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hs-card.sponsored { background: var(--bg); border-style: dashed; }
@@ -1831,7 +1832,7 @@ body.flow-on > :is(.rv-wrap, .gw) { visibility: hidden; }   /* kaydın sayfası 
 
 /* Pencerenin içindeki sayfa: gezinme, başlık ve plan üstteki pencerede; burada yalnız işlemin kendisi */
 body.pencere .rail, body.pencere .top, body.pencere .topline, body.pencere .rail-show, body.pencere .jobbar, body.pencere .plancard,
-body.pencere .board-open, body.pencere .site-foot, body.pencere #jobs-box, body.pencere #home-sugg, body.pencere .authbar { display: none !important; }
+body.pencere .board-open, body.pencere .site-foot, body.pencere #jobs-box, body.pencere #home-sugg, body.pencere #home-news, body.pencere .authbar { display: none !important; }
 /* Pano şeridi aşama satırını tekrarlar: pencerede yalnız "Ayrıntılar" ile açılır */
 body.pencere:not(.board-full) .board { display: none; }
 body.pencere.has-board .center { padding-bottom: 0; }

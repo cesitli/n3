@@ -81,8 +81,11 @@ def quoteless(text: str) -> str | None:
 
 
 def find_type(name: str, items: list[str]) -> str | None:
-    """Turu bos birakilmis sayfanin adi ya da sunduklari kisitli bir meslegi soyluyorsa o tur: "Diğer" secmek kisiti kaldirmaz."""
-    return next((t.key for x in (name, *items) for t in catalog.matches(x)[:1] if catalog.closed_in(t.key)), None)
+    """Turu bos birakilmis sayfanin adi ya da sunduklari kisitli (ya da belgesi dogrulanmadan yayinlanamayan) bir meslegi soyluyorsa o tur:
+    "Diğer" secmek kisiti kaldirmaz."""
+    said = f" {catalog.fold(name)}"
+    return next((t.key for x in (name, *items) for t in catalog.matches(x)[:1] if catalog.closed_in(t.key)), None) \
+        or next((t.key for t in catalog.current().types.values() if t.license.get("check") and any(f" {w}" in said for w in t.name_words)), None)
 
 
 def money_text(*texts: str | None) -> str | None:

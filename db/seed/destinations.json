@@ -47,6 +47,7 @@
        {"open": "moves", "words": ["hareket", "harca", "harcı", "nereye gitti", "gitti", "düştü", "kesildi"]},
        {"open": "topup", "words": ["yükle", "yüklüyor", "yüklüyorum", "satın al", "kredi al", "paket", "ekle"]},
        {"open": "prices", "words": ["fiyat", "ücret", "ne kadar", "neye yarar", "ne işe"]}]},
+    {"key": "belge", "label": "Mesleki belgem", "words": ["belgemi onaylat", "belgemi onayla", "belgem", "yetki belgem", "mesleki belgem", "meslek belgem", "ruhsatım", "ruhsatımı onaylat", "yetki belgemi onaylat", "belgemi doğrula", "onaylı üyelik", "onaylı üye"], "source": "license", "about": "mesleki belgesini (ruhsat, yetki belgesi, oda kaydı, sertifika) numarasını yazarak ücretsiz kontrol ettirmek (dosya yüklenmez), onayının durumu, onaylı hesaba özel üyelik; her meslek için, sohbetin içinde açılır"},
     {"key": "geri_bildirim", "label": "Geri bildirim gönder", "words": ["geri bildirim", "geri bildirim gönder", "hata bildir", "hata bildirmek istiyorum", "site hatası", "sorun bildir"],
      "source": "page", "href": "/?bildir=1", "about": "sitenin kendisindeki hata, yanlış sonuç ya da öneriyi ekran görüntüsüyle ekibe bildirmek"},
     {"key": "panel", "label": "Panelim", "words": ["panelim", "panel", "ayarlarım", "ayarlar"], "source": "page", "href": "/panelim"},

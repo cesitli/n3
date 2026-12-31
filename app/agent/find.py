@@ -731,6 +731,7 @@ async def look(conn: AsyncConnection, owner_id: UUID, text: str, drop: set[str] 
     chips = _chips(m)
     found, close = [_item(f) for f in good[:MAX_ITEMS]], [_item(f) for f in near[:MAX_NEAR]]
     await _buyable(conn, m, {str(r["id"]): r for r in rows}, [*found, *close])
+    await _checked(conn, {str(r["id"]): r for r in rows}, [*found, *close])
     whole = not drop and want.parts == 1 and not re.search(r"[,.;:\n]", text)
     return Looked({"type": "results", "id": "find", "q": text[:600], "drop": sorted(drop), "chips": chips,
             "items": found, "near": close, "total": len(good), **({"more": True} if len(rows) >= pool_size(want) else {}), "order": order,
@@ -767,6 +768,15 @@ async def for_sale(conn: AsyncConnection, rows: list[dict]) -> dict[str, str | N
         if who[r["owner_id"]][0]:
             out[str(r["id"])] = who[r["owner_id"]][1]
     return out
+
+
+async def _checked(conn: AsyncConnection, rows: dict[str, dict], items: list[dict]) -> None:
+    """Sahibinin mesleki belgesi onayliysa isareti (138). Sirayi degistirmez."""
+    from app import licenses
+
+    docs = await licenses.marks(conn, [rows[x["listing_id"]] for x in items if x["listing_id"] in rows])
+    for x in items:
+        x.update(docs.get(x["listing_id"], {}))
 
 
 async def _buyable(conn: AsyncConnection, m: Matcher, rows: dict[str, dict], items: list[dict]) -> None:

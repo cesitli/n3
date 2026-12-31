@@ -379,6 +379,7 @@ class Found(BaseModel):
     photo: ImageId | None = None
     own: bool = False
     why: Annotated[list[Annotated[str, Field(max_length=80)]], Field(max_length=4)] = []
+    documents: Annotated[list[Annotated[str, Field(max_length=80)]], Field(max_length=4)] = []      # sahibinin kontrol edilmis mesleki belgesi (138)
     buy: bool = False                                               # sohbetten kartla satin alinabilir (7.21)
     picks: Annotated[dict[Annotated[str, Field(max_length=60)], Annotated[str, Field(max_length=60)]], Field(max_length=6)] = {}   # cumledeki secenekler ("M")
 
@@ -412,7 +413,7 @@ class Results(_B):
 class Data(_B):
     """Panelin veri bloklari: tarayicidaki hazir ciziciyle gosterilir (tip adi neyi cizecegini soyler)."""
     type: Literal["roles", "guest_save", "account", "profile", "jobs_summary", "my_bookings", "my_orders", "memories", "usage", "privacy", "workspaces", "customers",
-                  "work_week", "leaves", "promos", "stock_levels", "orgs", "acting", "results_pending", "my_waits", "credit"]
+                  "work_week", "leaves", "promos", "stock_levels", "orgs", "acting", "results_pending", "my_waits", "credit", "license"]
     data: Any = None
 
 

@@ -20,7 +20,7 @@ from psycopg import AsyncConnection, errors
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-from app import actions, gaps, law
+from app import actions, gaps, law, licenses
 from app.agent import prompts
 from app.agent.flow import FlowError, load_intent
 from app.llm.client import call_json
@@ -37,6 +37,7 @@ MAX_OPEN, MAX_ALL, MAX_RESULT = 10, 60, 8000
 STEP_TOKENS, STEP_TIMEOUT = 6000, 90.0
 SOURCES = ("kanun", "arama", "platform", "sayfa", "satis", "kayitlarim")
 PAGE_OPEN = "Sayfanı hazırla"
+LICENSE, LICENSE_OPEN = "license", "Belgemi kontrol ettir"      # ayri is acmaz: belge kartini acar, belge onaylaninca adim biter (138)
 CLOSED = "“{}” işini kapattım. Yeniden istersen aynı cümleyi yazman yeter."
 ASK_CLOSE = "“{}” işini kapatayım mı? Şimdiye kadar yapılanlar kaydında durur ama iş yeniden açılmaz."
 NO_MODEL = "Adımları şu an çıkaramadım. Biraz sonra yeniden deneyebilirsin."
@@ -153,6 +154,11 @@ async def rows(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) -> list[d
              FROM core.job_steps s LEFT JOIN core.intents c ON c.id = s.child_id AND c.owner_id = s.owner_id
             WHERE s.owner_id = %s AND s.intent_id = %s AND s.state <> 'dropped' ORDER BY s.pos, s.id""", (owner_id, intent_id))
     out = list(await cur.fetchall())
+    if any(r["route"] == LICENSE and r["state"] == "todo" for r in out) and (at := await licenses.checked_at(conn, owner_id)):
+        for r in out:
+            if r["route"] == LICENSE and r["state"] == "todo" and at > r["created_at"]:
+                r |= {"state": "done", "result": "Belgen onaylandı", "done_by": "other", "done_at": datetime.now().astimezone()}
+                await conn.execute("UPDATE core.job_steps SET state = 'done', result = %s, done_by = 'other', done_at = now() WHERE id = %s", (r["result"], r["id"]))
     for r in out:
         live = r["child_phase"] == PHASE_LIVE and r["child_state"] not in _OVER      # sayfa kapanmaz, yayina cikinca adimi biter
         if r["state"] != "todo" or not live and r["child_state"] not in _OVER:
@@ -223,6 +229,8 @@ async def view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, *, reply:
         ops: list[dict] = []
         if r["state"] == "todo" and r["who"] == "system":
             ops = [{"id": "run", "label": "Hazırla"}] if go else []
+        elif r["state"] == "todo" and r["route"] == LICENSE:
+            ops = [{"id": "license", "label": LICENSE_OPEN, "primary": True}, {"id": "done", "label": "Yaptım"}] if go else []
         elif r["state"] == "todo" and route and not r["child_id"]:
             ops = [{"id": "start", "label": PAGE_OPEN if actions.is_setup(r["route"]) else route.label, "primary": True}, {"id": "done", "label": "Kendim hallettim"}] if go else []
         elif r["state"] == "todo":
@@ -235,6 +243,7 @@ async def view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, *, reply:
                       "due": r["due"].isoformat() if r["due"] else None, "result": r["result"], "links": r["links"],
                       "waits": [names[x] for x in r["needs"] if x in names and x not in over] if r["state"] == "todo" and not go else [],
                       "done_at": r["done_at"].isoformat() if r["done_at"] else None, "ops": ops,
+                      **({"trade": licenses.named_in(job_title(c, j["goal_summary"]))} if r["route"] == LICENSE else {}),
                       "child": {"intent_id": str(r["child_id"]), "title": r["child_title"] or r["child_goal"]} if r["child_id"] else None})
     left = [x for x in items if x["state"] == "todo"]
     return {"intent_id": str(intent_id), "title": job_title(c, j["goal_summary"]), "goal": (c.get("steps") or {}).get("goal"), "status": _status(rs), "items": items,
@@ -309,7 +318,7 @@ async def _save(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, rs: list
             continue
         who = WHO.get(x.kim, "me")
         # Kisinin kendi adimi yalniz sayfa kurmayi baslatir; oburleri (usta, ilan, randevu) baskasini bulmaktir
-        route = x.yol if x.yol in routes and (who == "other" or who == "me" and actions.is_setup(x.yol)) else None
+        route = x.yol if x.yol in routes and (who == "other" or who == "me" and actions.is_setup(x.yol)) or x.yol == LICENSE and who == "me" else None
         if route is None and who == "me" and asks_page(x.ne):      # model yolu yazmayi atladi: adimin adi acikca sayfa istiyor
             route = KIND
         vals = (x.ne, x.nasil, who, x.kime if who == "other" else None, route, x.cumle if route else None, Jsonb(x.oku if who == "system" else []), x.son_gun)

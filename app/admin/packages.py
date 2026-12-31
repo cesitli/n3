@@ -49,7 +49,7 @@ class PackageIn(BaseModel):
     hidden: Annotated[bool, Field(strict=True)] = False                           # yalniz baglantiyla
     starts: Annotated[date | None, Field(alias="from")] = None
     until: date | None = None
-    audience: Annotated[list[Literal["person", "org"]] | None, Field(alias="for", min_length=1, max_length=1)] = None
+    audience: Annotated[list[Literal["person", "org", "licensed"]] | None, Field(alias="for", min_length=1, max_length=1)] = None
     first: Annotated[bool, Field(strict=True)] = False                            # yalniz ilk kredi yuklemesinde
     limit: Annotated[int | None, Field(strict=True, ge=1, le=100)] = None         # hesap basina
     stock: Annotated[int | None, Field(strict=True, ge=1, le=100_000)] = None     # toplam adet

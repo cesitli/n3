@@ -296,7 +296,7 @@ def _business(x: dict, biz: dict, own: bool) -> Screen:
     br = biz.get("branch")
     dl = biz.get("dealers") or {}
     seal = ("Doğrulanmış kurum" if any(b["official"] for b in bd)
-            else "Doğrulanmış işletme" if any(b["reviewed"] for b in bd) else None)
+            else "Doğrulanmış işletme" if any(b["reviewed"] for b in bd) else "Belgesi kontrol edildi" if biz.get("documents") else None)
     priced = any(y.get("price_try") is not None for o in biz.get("offerings") or [] for y in (o, *(o.get("variants") or [])))
     note = " ".join(s for s in ("Fiyatları sayfanın sahibi kendisi yazdı." if priced else None,
                                 None if x.get("ended") else "İstekleri o yanıtlar." if priced else "İstekleri sayfanın sahibi yanıtlar.") if s)
@@ -343,6 +343,7 @@ def _business(x: dict, biz: dict, own: bool) -> Screen:
             {"k": "Konum", "v": _place(p)},
             {"k": lic["label"] if lic else "", "v": lic["no"] if lic else None},
             {"k": "Doğrulama", "v": ", ".join(b["label"] + (f" ({b['shown']})" if b.get("shown") else "") for b in bd)},
+            {"k": "Kontrol edilen belge", "v": ", ".join(f"{d['label']} ({d['issuer']}, {d['on']})" for d in biz.get("documents") or [])},
             {"k": "Yetkili bayisi", "v": ", ".join(dl.get("brands") or [])})
             if r["v"]]},
         *([{"type": "notice", "id": "price_note", "emphasis": "quiet", "text": note}] if note else []),
