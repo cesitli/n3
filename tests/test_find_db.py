@@ -88,6 +88,22 @@ async def test_uyan_yoksa_is_acilir_ve_soylenir(client, temiz):  # noqa: F811
     assert d["intent_id"] and _liste(d) is None and "uyan" in (d["notice"] or "")
 
 
+async def test_yapacagini_soyleyene_urun_listesi_cikmaz(client, temiz):  # noqa: F811
+    """"Tıraş olacağım" yazana, aciklamasinda "olacağım" gecen urunler dizilmez; ayni adi arayana dizilir."""
+    x = isler.aranabilir()[0]
+    k = x.kayit(x.secenek[0], 480_000, f" {SOZ}")
+    k["attributes"] |= {"text": "Çok mutlu olacağım", "order": {"items": [{"name": SOZ, "price_try": 480_000, "stock": 3}]}}
+    await _guest(client)
+    lid, = await isler.yayindakiler(client, [k])
+    await _guest(client)
+    b = _liste(await _yaz(client, f"{SOZ} {x.ad} 500 bine kadar"))
+    assert b and [i["listing_id"] for i in b["items"]] == [lid]
+    d = await _yaz(client, "bunu da olacağım", after=b["q"], drop=b["drop"])
+    assert _liste(d) is None
+    d = await _yaz(client, f"{SOZ} olacağım")
+    assert _liste(d) is None, d
+
+
 async def test_yayinda_olmayan_ve_gizli_kayit_gelmez(client, temiz):  # noqa: F811
     x, ids = await _kur(client)
     with psycopg.connect(ADMIN, autocommit=True) as c:

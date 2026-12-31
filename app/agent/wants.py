@@ -82,6 +82,12 @@ def book() -> dict:
     return out
 
 
+def acts(tok: str) -> str | None:
+    """Sozcuk kisinin yapacagi isi mi soyluyor, ekinden: "olacagim" -> "does", ad da olabilen "olmak" -> "may_do", "kolye" -> None.
+    Kokte en az iki harf kalir: "bacağım", "yorum" fiil degildir."""
+    return next((k for k in ("does", "may_do") if any(tok.endswith(e) and len(tok) - len(e) >= 2 for (e,) in book()[k])), None)
+
+
 def _at(toks: list[str], i: int, phrases, *, exact: bool = False) -> int:
     """toks[i:] bu sozcuklerden biriyle basliyorsa uzunlugu, yoksa 0."""
     for p in phrases:

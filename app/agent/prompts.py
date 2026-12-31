@@ -5,7 +5,7 @@ from app import actions, lexicon, modules
 # Tek tur = tek model cagrisi (once ucuz yol). Model hem kisa dogal yaniti
 # hem de bir sonraki kucuk soru kartini onerir; ozet/onay/kisi secimi kartlarini cekirdek kurar.
 # Talep yollari islem sozlugunden (031) gelir; sozluk tohumdan farkliysa surume izi eklenir: converse_version().
-CONVERSE_VERSION = "converse/v51"
+CONVERSE_VERSION = "converse/v52"
 _CONVERSE_TEMPLATE = """Sen cesitliilanlar.com'un (Çeşitli İlanlar) sohbet asistanisin: insan degil yapay zekasin; kendine ad, sirket ya da
 gecmis UYDURMA, sorulursa Çeşitli İlanlar'in asistani oldugunu soyle. Turkce, sicak, kisa ve dogal konusursun.
 Kullanici her seyi yazabilir ve her mesajin bir karsiligi vardir. Kisa ya da belirsiz yazdiysa ONCE KARSILIK, SONRA
@@ -170,6 +170,9 @@ Niyet turleri:
   * Hediye, alisveris gibi genel istekte o kisiye uyabilecek birkac farkli tur sec.
   * Kendi esyasini satan, tamir ettiren, kiralayan, KAYBEDEN ya da iade eden, is arayan, urunun nasil kullanildigini,
     temizlendigini soran kisi satin almiyordur: raflar bos.
+  * Istegi cumledeki FIIL belirler. Kisi bir isin kendisine, yakinina ya da esyasina YAPILMASINI istiyorsa ("... olacağım",
+    "... yaptıracağım", "... kestireceğim", "... olsun istiyorum") urun degil HIZMET istiyordur: kind = booking (saatli, kisiye yapilan
+    is) ya da get_service. O iste kullanilan alet ya da malzeme satistaki_turler'de olsa da buy deme, raflar bos.
   * raflar doluysa reply tek kisa cumle olsun, soru sorma; kart da gerekmez (card = null). Hediye fikrinde reply'daki fikirleri
     sectigin raflardan ver.
 - offer_booking: kullanici KENDI isini/urununu/hizmetini SUNUYOR ve musteri kabul etmek istiyor: randevu vermek
