@@ -63,7 +63,7 @@ async def _answer(cl, card, answers):
 
 async def test_offering_found_mid_job_opens_the_page_setup(client, script):  # noqa: F811
     """Ekran goruntusundeki hata: "Nail art" -> "bu isi yapiyorum" cevabindan sonra kart yine en basa donuyordu."""
-    script(ASK, OFFER)
+    script(ASK, ASK, OFFER)     # yalniz adini yazana sormadan once modele bir kez daha sorulur; model sorusunda israr ediyor
     cl = await _guest(client)
     r = (await cl.post("/v1/chat", json={"message": "Nail art"})).json()
     out = await _answer(cl, r["card"], {"amac": {"value": "o1"}})

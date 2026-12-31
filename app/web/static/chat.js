@@ -3149,8 +3149,14 @@
       } catch (e) { now.replaceChildren(say(e.message, "err")); }
       return;
     }
+    const goods = turn && turn.card && turn.screen ? renderBlocks(turn.screen.blocks, { x: {}, tid: id }) : null;   // satıştaki ürünler (Almak seçildi)
     if (card) {
+      if (goods) now.append(...goods);
       now.append(render(card, { onAction }));
+      if (goods) {      // sona kaymaz: söylediği ve ürünler görünür, soru onların altında durur
+        pinned = false;
+        ([...$("thread").querySelectorAll(".msg.ai, .bubble.sys")].pop() || goods[0]).scrollIntoView({ block: "start" });
+      }
     } else if (d.phase === "fulfil" && d.match) {
       // Eşleşme sonrası adımlar (035): sıradaki adım, kimin onayı bekleniyor, ustaya bağlantı
       now.append(matchPanel(d, turn && turn.link ? turn : null));
@@ -3181,7 +3187,7 @@
       startPoll(d);
     }
     if (d.phase === "pick_providers" || d.phase === "awaiting_quotes") loadMatch(d);
-    else if (card && (d.phase === "collect" || d.phase === "confirm"))
+    else if (card && !goods && (d.phase === "collect" || d.phase === "confirm"))
       now.append(findsSlot(id, (card.components || []).some((c) => c.type === "location")));
     if (wantEdit(id) && d.editable) openEdit(id);
   }
@@ -5976,7 +5982,7 @@
         el("div", { class: "chips fd-svc" }, svc.map((x) => el("button", { type: "button", class: "chip", text: x.label, "aria-label": `${x.label}: ${x.say}`,
           onclick: () => { followNow(); ask({ text: x.say }); } })))] : []),
       msg,
-      b.side === "supply" ? el("div", { class: "fd-go" }, [el("span", { class: "muted small", text: "Aradığın burada yoksa isteğini iş olarak başlat; yayına alırsan satan ya da sunanlar görür." }),
+      b.side === "supply" && b.start ? el("div", { class: "fd-go" }, [el("span", { class: "muted small", text: "Aradığın burada yoksa isteğini iş olarak başlat; yayına alırsan satan ya da sunanlar görür." }),
         el("button", { type: "button", class: "btn", text: "Bu aramayla iş başlat", onclick: () => { followNow(); ask({ text: b.start, start: true }); } })]) : null].filter(Boolean));
     return box;
   }

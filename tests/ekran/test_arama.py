@@ -141,3 +141,34 @@ async def test_aranan_yoksa_muadili_ve_hizmeti_ayri_baslikta(sayfa, temiz):
     await liste.get_by_role("button", name=re.compile("^Halı yıkama")).click()
     await expect(p.locator(".bubble.me").last).to_contain_text("Halı yıkama için teklif")
     assert gelen[-1].startswith("Halı yıkama")
+
+
+async def test_almak_secilince_urunler_sorunun_ustunde_durur(sayfa, temiz):
+    """Adini yazip kartta "Almak" diyen kisi: satistaki urunler gorunur, is ve siradaki sorusu yerinde kalir."""
+    x = await _kur(sayfa)
+    await sayfa.guest()
+    blok = next(b for b in (await sayfa.api.post("/v1/chat", json={"message": x.cumle(500_000, SOZ)})).json()["screen"]["blocks"] if b["type"] == "results")
+    r = (await sayfa.api.post("/v1/chat", json={"message": "Casio saat"})).json()
+    p = await sayfa.open("/is/" + r["intent_id"])
+
+    async def cevap(route):      # deneme modeli raf secmez: sunucunun gercek yanitina urun listesi eklenir (tests/test_shelf_db.py)
+        d = await (g := await route.fetch()).json()
+        d |= {"reply": "Satışta buna uyan 2 ürün var.", "screen": {"schema_version": "1", "screen": "chat.assistant", "place": "chat", "head": [], "blocks": [{**blok, "start": ""}]}}
+        await route.fulfill(response=g, json=d)
+    await p.route("**/v1/cards/answer", cevap)
+    kart = p.locator("form.card").first
+    await kart.get_by_text("Almak", exact=True).click()
+    if await (devam := kart.get_by_role("button", name="Devam")).is_visible():
+        await devam.click()
+    liste = p.locator(".fd")
+    await expect(liste.locator(".fd-list:not(.near) .fd-item")).to_have_count(2)
+    await expect(p.get_by_text("Satışta buna uyan 2 ürün var.").first).to_be_visible()
+    await expect(liste.get_by_role("button", name="Bu aramayla iş başlat")).to_have_count(0)      # is zaten acik
+    await expect(p.locator("form.card")).to_have_count(1)
+    assert (await liste.bounding_box())["y"] < (await p.locator("form.card").bounding_box())["y"]
+    await p.wait_for_timeout(600)                                    # sayfa yerlesti: sona kaymamis olmali
+    await expect(liste.locator(".fd-item").first).to_be_in_viewport()
+    await _sigar(p)
+    await sayfa.shot("almak")
+    await liste.locator(".fd-item").first.click()
+    await expect(p.locator(".rv-wrap")).to_be_visible()

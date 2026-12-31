@@ -634,7 +634,7 @@ async def answer(body: CardAnswer, me: Me) -> dict:
             r.reply = " ".join(x for x in (r.reply, str(e)) if x)
     except FlowError as e:
         raise _flow_error(e) from e
-    return {"card": _card(r.card), "reply": r.reply, "result": r.result}
+    return {"card": _card(r.card), "reply": r.reply, "result": r.result, "screen": r.screen}
 
 
 @router.get("/v1/jobs/{intent_id}/outcome")
@@ -1705,7 +1705,7 @@ async def job_next(intent_id: UUID, me: Me) -> dict:
         raise _flow_error(e) from e
     except BudgetExceeded as e:
         raise HTTPException(429, str(e)) from e
-    return {"card": _card(r.card), "reply": r.reply}
+    return {"card": _card(r.card), "reply": r.reply, "screen": r.screen}
 
 
 class ConsentIn(_In):
