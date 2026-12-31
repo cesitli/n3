@@ -7,6 +7,7 @@ yazmak", "aidat toplamak") model islemi bir JSON kaydi olarak onerir. Cekirdek y
   - sonucun nasil uretilecegi: var olan dort akistan biri (quote: kisilerden teklif toplanir, listing: ilan,
     plan: katilim / oylama, record: ozet belge hazirlanir). Akislar cekirdektedir; islemler veride.
   - sonuc: isin basariyla nasil bittigi ("Aidat toplandı"). Sonuc turu (030) akisindir; bu yalniz adidir (108).
+  - benzer: bir esya ya da hizmet turu uzerinden yuruyorsa hangi islemin turlerini kullandigi (like, 140).
   - risk (normal | money | legal | health). Ozel nitelikli alan (health) islem olarak acilmaz (KVKK md.6 ve 9).
   - kapali alan (db/seed/action_areas.json: ise alim, bagis toplama): kaydedilir, yurumez; hukuki gorusu bekler.
 
@@ -210,6 +211,9 @@ def build(proposal: dict | None) -> tuple[str, dict] | str:
             pass
     if base and base.counterpart and "counterpart" not in attrs:
         attrs["counterpart"] = "kişilerden"      # tohumdaki ornegin karsi tarafi ("ustalardan", "alıcılardan") bu isleme uymaz
+    like = str(proposal.get("benzer") or "")
+    if flow in ("quote", "listing") and like in actions.models():      # turleri ve turun sorularini o islemden alir (140)
+        attrs |= {"typed": True, "like": like}
     if base and base.after and flow == "quote":
         attrs["after"] = [dict(a) for a in base.after]
     return key, attrs
@@ -292,7 +296,7 @@ async def need(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, proposal:
         except errors.InvalidParameterValue as e:
             if "bilinmeyen alan" not in str(e) or "area" in attrs:
                 raise
-            row = await ask({k: v for k, v in attrs.items() if k != "result"})      # 108 kurulu degil
+            row = await ask({k: v for k, v in attrs.items() if k not in ("result", "like", "typed")})      # 108 ya da 140 kurulu degil
     except (errors.UndefinedFunction, errors.InsufficientPrivilege) as e:
         log.warning("islem onerisi kaydedilemedi (061 kurulu degil?): %s", e)
         return Need(None, reason="sozluk kapali")

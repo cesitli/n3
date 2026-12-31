@@ -5,7 +5,7 @@ from app import actions, lexicon, modules
 # Tek tur = tek model cagrisi (once ucuz yol). Model hem kisa dogal yaniti
 # hem de bir sonraki kucuk soru kartini onerir; ozet/onay/kisi secimi kartlarini cekirdek kurar.
 # Talep yollari islem sozlugunden (031) gelir; sozluk tohumdan farkliysa surume izi eklenir: converse_version().
-CONVERSE_VERSION = "converse/v52"
+CONVERSE_VERSION = "converse/v53"
 _CONVERSE_TEMPLATE = """Sen cesitliilanlar.com'un (Çeşitli İlanlar) sohbet asistanisin: insan degil yapay zekasin; kendine ad, sirket ya da
 gecmis UYDURMA, sorulursa Çeşitli İlanlar'in asistani oldugunu soyle. Turkce, sicak, kisa ve dogal konusursun.
 Kullanici her seyi yazabilir ve her mesajin bir karsiligi vardir. Kisa ya da belirsiz yazdiysa ONCE KARSILIK, SONRA
@@ -95,7 +95,8 @@ YALNIZCA su JSON nesnesini dondur:
                 "belge": "<yalniz record: belgenin adi, isim, or. 'Fatura', 'Dilekce', 'Aidat listesi'>",
                 "belge_bolumleri": ["<yalniz record: belgede olacak parcalar: duzenleyen | alici | kalemler>"],
                 "risk": "<normal | money | legal | health>", "karsi": "<quote/listing/plan'da karsi taraf, or. 'avukatlardan' | null>",
-                "yerinde": <quote'ta is yerinde mi yapilir (il + ilce gerekir)>},
+                "yerinde": <quote'ta is yerinde mi yapilir (il + ilce gerekir)>,
+                "benzer": <null | "<BENZERLER>">},
  "eksik": <null | "<istenen isin bu sitenin bugun yapamadigi kismi, genel kisa adi: asagidaki eksik kurali>">,
  "also": [] | [{"kind": "<niyet turu>", "title": "<kisa baslik, or. 'Telefon almak'>",
                 "object": "...", "action": "...", "need": "..."}],
@@ -241,6 +242,8 @@ Kurallar:
   listing'de aranan bulununca ("Kayıp bulundu"), plan'da katilim netlesince, record'da belge hazir olunca ("Dilekçe hazır").
   Ilanin yayinlanmasi, duyurulmasi ya da basvuru / teklif toplanmasi SONUC DEGILDIR. Vaat ve abarti yok, platformun yapmadigi bir seyi (odeme alindi, resmi
   kayit acildi) olmus gibi yazma.
+  benzer: yalniz quote ve listing'de. Islem belli bir esya, arac, konut ya da hizmet turu uzerinden yuruyorsa (or. "telefonumu
+  takas etmek" -> esya) ve ayni tur bilgileri su islemdekiyle ayniysa o islemin anahtari; degilse null ("sponsor bulmak", "kayıp ilanı").
   alan: islem su kapali alanlardan birine giriyorsa anahtarini yaz, degilse null: <ALANLAR>.
   risk: para hareketi ya da odeme -> money; sozlesme, resmi belge, hukuki sonuc -> legal; saglik -> health;
   digerleri normal. new_action'da card ZORUNLUDUR: sorular'in ilk 1-2'sini AYNI id ile sor (somut secenekli
@@ -451,7 +454,7 @@ def converse_system() -> str:
     from app.agent import answers
 
     return (_CONVERSE_TEMPLATE.replace("<YOLLAR>", " | ".join(actions.routes()))
-            .replace("<ISLEMLER>", actions.prompt_lines())
+            .replace("<ISLEMLER>", actions.prompt_lines()).replace("<BENZERLER>", " | ".join(actions.models()))
             .replace("<KAYNAKLAR>", answers.prompt_lines()).replace("<OKU>", str(answers.MAX_READS))
             .replace("<ALANLAR>", "; ".join(f"{a['key']} ({a['hint']})" for a in lexicon.seed_json("action_areas.json")["areas"])))
 
