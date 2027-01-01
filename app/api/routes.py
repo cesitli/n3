@@ -1665,6 +1665,34 @@ async def listing_bid_talked(listing_id: UUID, body: BidTalkedIn, me: Me) -> dic
         raise _flow_error(e) from e
 
 
+class BidNextIn(BaseModel):
+    on: bool = True          # False: sormayi birak
+
+
+class BidOfferIn(BaseModel):
+    yes: bool
+
+
+@router.post("/v1/listings/{listing_id}/bids/next")
+async def listing_bid_next(listing_id: UUID, body: BidNextIn, me: Me) -> dict:
+    """Ilan sahibi: kazananla olmadi, siradaki en iyi teklifin sahibine sor (145)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await bidding.next_ask(conn, me.owner_id, listing_id, body.on, verified=me.verified)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/listings/{listing_id}/bids/offer")
+async def listing_bid_offer(listing_id: UUID, body: BidOfferIn, me: Me) -> dict:
+    """Sirasi gelen teklif sahibi: kabul ya da istemiyorum (145)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await bidding.offer_answer(conn, me.owner_id, listing_id, body.yes, verified=me.verified)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
 @router.post("/v1/listings/{listing_id}/bids/step")
 async def listing_bid_step(listing_id: UUID, body: BidStepIn, me: Me) -> dict:
     """Kazanan: teslim aldigini onaylar ya da (onaylamadan once) vazgecer."""

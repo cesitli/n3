@@ -95,9 +95,9 @@
   "transfer_no": "{amount} havalen bulunamadı, ödeme tamamlanmadı. Gönderdiysen Kredim sayfasından bize yaz.",
   "follow": "Bugün araman gereken {n} müşteri var."
  },
- "elsewhere": ["bid_received", "bid_placed", "bid_won", "bid_lost", "bid_cancelled", "bidding_won", "bidding_unsold", "license_active", "license_rejected", "license_revoked"],
+ "elsewhere": ["bid_offered", "bid_received", "bid_placed", "bid_won", "bid_lost", "bid_cancelled", "bidding_won", "bidding_unsold", "license_active", "license_rejected", "license_revoked"],
  "quiet": [
-  "agent_draft", "agent_draft_used", "agent_mandate_set", "agent_page_answer", "bid_deposit", "bid_talked", "branch_archived", "branch_created",
+  "agent_draft", "agent_draft_used", "agent_mandate_set", "agent_page_answer", "bid_deposit", "bid_offer_answer", "bid_talked", "branch_archived", "branch_created",
   "branch_page_assigned", "branch_updated", "campaign_accepted", "chat_erased", "credit_mandate_end", "credit_mandate_set",
   "dealer_invited", "dealer_share_changed", "guest_merged", "intent_closed", "license_requested", "license_withdrawn",
   "login_failed", "login_password", "login_two_factor", "match_released", "match_selected", "order_address_viewed",

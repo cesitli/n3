@@ -360,6 +360,29 @@ async def test_teklif_ucreti_sart_ve_cevapsiz_kalma(sayfa):
         await expect(gorustuk).to_have_count(0)
         with psycopg.connect(ADMIN) as c:
             assert c.execute("SELECT talked_at IS NOT NULL FROM core.biddings WHERE listing_id = %s", (lid,)).fetchone()[0]
+
+        # Kazananla olmadi: siradakine sorulur, kabul edince is ona gecer (145)
+        birak = p.get_by_role("button", name=re.compile("^Ulaşamadım"))
+        await birak.click()
+        await p.get_by_role("button", name="Evet, vazgeç", exact=True).click()
+        sor = p.get_by_role("button", name=re.compile("^Sıradakine sor: 15.000 TL"))
+        await expect(sor).to_be_visible()
+        await expect(p.get_by_text("Sıradaki en iyi teklif 15.000 TL").first).to_be_attached()      # "teklifleri bekliyorum" yazmaz
+        await expect(p.get_by_text("Teklifleri bekliyorum")).to_have_count(0)
+        await sor.scroll_into_view_if_needed()
+        await _tasmiyor(p)
+        await sayfa.shot("siradaki-sahip")
+        await sor.click()
+        await expect(p.get_by_role("button", name="Sormayı bırak")).to_be_visible()
+        await a.goto(a.url)
+        await expect(teklif.locator(".bid-me")).to_contain_text("sıra sende")
+        await _tasmiyor(a)
+        await sayfa.shot("siradaki-teklif-veren", a)
+        await teklif.get_by_role("button", name=re.compile("ile kabul ediyorum$")).click()
+        await expect(teklif.locator(".bid-me")).to_contain_text("İşi aldın")
+        await sayfa.open(f"/is/{iid}")
+        await expect(p.locator(".bid-win")).to_contain_text("Ayşe Yılmaz")
+        await sayfa.shot("siradaki-kabul")
     finally:
         fiyat("proposed")
         with psycopg.connect(ADMIN, autocommit=True) as c:      # odemesiz yukleme defterde kalmasin: mutabakat denemeleri ayni veritabaninda

@@ -475,6 +475,8 @@ async def _with_bids(conn: AsyncConnection, jobs: list[dict], rows: list[dict]) 
     for r, j in zip(jobs, rows, strict=True):
         if j["listed"] and bidding.on(r) and (v := await bidding.for_job(conn, r)) and (line := bidding.owner_line(v)):
             j |= {"status": line, "bids": v["bids"], **({"best_bid": v["top"]} if v.get("top") else {}), "bidding": v}
+        elif not j["listed"] and r["phase"] == "awaiting_quotes" and bidding.on(r) and (v := await bidding.for_job(conn, r)) and (line := bidding.next_line(v)):
+            j |= {"status": line, "bid_over": True}      # kazananla olmadi (145): "teklifleri bekliyorum" dogru olmaz
     return rows
 
 
