@@ -73,6 +73,13 @@ async def _bidding_loop() -> None:
             _log.exception("suresi dolan teklifler kapatilamadi")
 
 
+async def _push_loop() -> None:
+    """Site kapaliyken bildirim (142): yeni haberi olan cihazlar durtulur."""
+    from app import push
+
+    await push.loop()
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     get_provider()  # baslangicta hangi saglayicinin calistigini gunluge yazar
@@ -81,7 +88,7 @@ async def lifespan(_: FastAPI):
     _log.info("hiz siniri sayaci: %s%s", get_settings().rate_backend,
               "" if get_settings().rate_backend == "db" else " (yalniz tek isci icin; cok iscide N3_RATE_BACKEND=db)")
     await _load_catalog()
-    tasks = [asyncio.create_task(_catalog_loop()), asyncio.create_task(_bidding_loop())]
+    tasks = [asyncio.create_task(_catalog_loop()), asyncio.create_task(_bidding_loop()), asyncio.create_task(_push_loop())]
     yield
     for t in tasks:
         t.cancel()

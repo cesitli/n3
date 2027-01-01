@@ -78,3 +78,50 @@ async def test_cok_haber_ekrani_kaplamaz(sayfa):
     await _tasmiyor(p)
     await p.get_by_role("button", name="2 haber daha").click()
     await expect(p.locator(".card.hn-told")).to_have_count(5)
+
+
+async def test_site_kapaliyken_bildirim_acilir_gosterilir_kapanir(sayfa, site):
+    """Oneri yalniz haberi olana cikar; durtulunce yaziyi cihaz siteden alir ve gosterir; Panelim'den kapanir."""
+    _, lid = await _kur(sayfa, SETUP)
+    _sql("""INSERT INTO core.events (owner_id, actor_kind, channel, direction, kind, payload)
+            SELECT owner_id, 'system', 'app', 'internal', 'seller_rejected', '{"reason": "Vergi numarası okunmuyor"}' FROM core.nodes WHERE id = %s""", (lid,))
+    ctx, p = await _ziyaretci(sayfa)            # deneme sayfalarinda hizmet betigi kapalidir, burada acik
+    await ctx.route(lambda u: not u.startswith((site, "data:", "blob:")), lambda r: r.abort())
+    await ctx.add_cookies([{"name": "n3_oturum", "value": sayfa.api.cookies["n3_oturum"], "url": site}])
+    await ctx.add_init_script(f"try {{ localStorage.setItem('n3_notice', '{NOTICE}') }} catch (_) {{}}")
+    adres = "https://fcm.googleapis.com/fcm/send/deneme-" + lid
+    # Bildirim servisine gercekten gidilmez: aboneligi deneme verir
+    sahte = """(a) => { let on = false; const sub = { endpoint: a, unsubscribe: async () => { on = false; return true; } };
+      Notification.requestPermission = async () => "granted";
+      Object.defineProperty(Notification, "permission", { get: () => (on ? "granted" : "default") });
+      PushManager.prototype.subscribe = async () => { on = true; return sub; }; PushManager.prototype.getSubscription = async () => (on ? sub : null); }"""
+    await p.add_init_script(f"({sahte})({adres!r})")
+    acilan = []
+    await p.route("**/v1/bildirim", lambda r: (acilan.append(r.request.post_data_json), r.fulfill(json={"ok": True}))[1] if r.request.method == "POST" else r.continue_())
+    await p.goto(site + "/", wait_until="networkidle")
+    oneri = p.locator(".hn-push")
+    await expect(oneri).to_contain_text("Site kapalıyken de haber vereyim mi?")
+    await _tasmiyor(p)
+    await sayfa.shot("oneri", p)
+    await oneri.get_by_role("button", name="Haber ver").click()
+    await expect(oneri).to_contain_text("bildirim düşecek")
+    assert acilan == [{"endpoint": adres}]
+
+    # Durtme: sw.js haberi kendi oturumuyla alir
+    _sql("""INSERT INTO core.push_subs (owner_id, endpoint, fresh, checked_at) SELECT owner_id, %s, '{seller:}', now() + interval '1 day' FROM core.nodes WHERE id = %s""", (adres, lid))
+    isci = ctx.service_workers[0]
+    await isci.evaluate("(a) => { PushManager.prototype.getSubscription = async () => ({ endpoint: a }); self.gosterilen = []; self.registration.showNotification = async (t, o) => { self.gosterilen.push([t, o.body, o.data.href]); }; }", adres)
+    await isci.evaluate("() => told()")
+    (x,) = await isci.evaluate("() => self.gosterilen")
+    assert "Gerekçe: Vergi numarası okunmuyor." in x[1] and x[2] == "/panelim"
+    _sql("DELETE FROM core.push_subs WHERE endpoint = %s", (adres,))
+
+    await p.evaluate("history.pushState(null, '', '/panelim?bolum=push'); dispatchEvent(new PopStateEvent('popstate'))")
+    kutu = p.locator("[data-block=push]")
+    await expect(kutu).to_contain_text("Bu cihazda açık")
+    await expect(kutu).to_be_in_viewport()
+    await _tasmiyor(p)
+    await sayfa.shot("panelim", p)
+    await kutu.get_by_role("button", name="Bu cihazda kapat").click()
+    await expect(kutu.get_by_role("button", name="Bildirimi aç")).to_be_visible()
+    await ctx.close()

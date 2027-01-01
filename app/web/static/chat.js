@@ -956,10 +956,87 @@
     document.title = (n ? `(${n}) ` : "") + bare;
     document.querySelectorAll(".hn-told").forEach((x) => x.remove());
     const some = heardAll ? heard : heard.slice(0, NEWS_TOP);
-    $("home-say").before(...some.map((x) => el("div", { class: "card group hn-told" }, [el("b", { text: x.say }), x.title ? el("span", { class: "muted small", text: x.title }) : null,
+    (document.querySelector(".hn-push") || $("home-say")).before(...some.map((x) => el("div", { class: "card group hn-told" }, [el("b", { text: x.say }), x.title ? el("span", { class: "muted small", text: x.title }) : null,
       el("div", { class: "actions" }, [el("button", { type: "button", class: "btn primary", text: "Bak", onclick: async () => { await heardDone(x); openNews(x.href); } }),
         el("button", { type: "button", class: "btn", text: "Tamam", onclick: () => heardDone(x) })])].filter(Boolean))),
       ...(n > some.length ? [el("div", { class: "actions hn-told" }, [el("button", { type: "button", class: "chip", text: `${n - some.length} haber daha`, onclick: () => { heardAll = true; paintHeard(heard); } })])] : []));
+  }
+  /* ---------- Site kapalıyken bildirim (142) ----------
+     Kişi isterse haberler telefonuna ya da bilgisayarına da düşer. İzni tarayıcı sorar; yalnız düğmeye basınca sorulur. */
+  const KEY_PUSH = "n3_bildirim";      // "hayir": bir daha önerilmez (Panelim'den yine açılır)
+  const Push = {
+    can: () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window,
+    /* iPhone ve iPad bildirime yalnız ana ekrana eklenen sitede izin verir */
+    home: () => !Push.can() && /iPhone|iPad|Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1,
+    async sub() {
+      const reg = Push.can() && await navigator.serviceWorker.getRegistration("/");
+      return reg ? reg.pushManager.getSubscription() : null;
+    },
+    on: async () => Push.can() && Notification.permission === "granted" && !!(await Push.sub().catch(() => null)),
+    async open(key) {
+      if (await Notification.requestPermission() !== "granted") throw new Error("Tarayıcın bildirime izin vermedi. Adres çubuğundaki site ayarlarından izin verip yeniden dene.");
+      await navigator.serviceWorker.register("/sw.js");
+      const reg = await Promise.race([navigator.serviceWorker.ready, new Promise((_, no) => setTimeout(() => no(new Error("Bu tarayıcıda bildirim açılamadı. Gizli pencere ya da bir eklenti engelliyor olabilir.")), 10000))]);
+      const raw = atob(key.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - key.length % 4) % 4));
+      const opt = { userVisibleOnly: true, applicationServerKey: Uint8Array.from(raw, (c) => c.charCodeAt(0)) };
+      let sub;
+      try { sub = await reg.pushManager.subscribe(opt); }
+      catch (_) {      // eski anahtarla açılmış kayıt varsa bırakılıp yeniden alınır
+        const old = await reg.pushManager.getSubscription();
+        if (old) await old.unsubscribe();
+        try { sub = await reg.pushManager.subscribe(opt); } catch (_e) { throw new Error("Bu tarayıcıda bildirim şu an açılamadı. Biraz sonra yeniden dene."); }
+      }
+      await api("POST", "/v1/bildirim", { endpoint: sub.endpoint });
+      store(KEY_PUSH, null);
+    },
+    async close() {
+      const sub = await Push.sub().catch(() => null);
+      if (!sub) return;
+      await api("POST", "/v1/bildirim/kapat", { endpoint: sub.endpoint }).catch(() => null);
+      await sub.unsubscribe().catch(() => null);
+    },
+    /* Misafirken açan kişi kayıt olunca cihaz hesabına geçer */
+    async keep(who) {
+      if (sessionStorage.getItem(KEY_PUSH) === who || !(await Push.on())) return;
+      sessionStorage.setItem(KEY_PUSH, who);
+      await api("POST", "/v1/bildirim", { endpoint: (await Push.sub()).endpoint });
+    },
+  };
+  if ("serviceWorker" in navigator) navigator.serviceWorker.addEventListener("message", (e) => { if (e.data && e.data.n3 === "haber") loadHeard(); });
+  const PUSH_NOTE = "Tarayıcının bildirim servisine işinle ilgili hiçbir bilgi gitmez; yazıyı cihazın doğrudan siteden alır.";
+  /* Haberlerin altında tek satırlık öneri: yalnız haberi olana, izin hiç sorulmamışsa */
+  let pushKey;
+  async function offerPush() {
+    if (!heard.length || !Push.can() || Notification.permission !== "default" || read(KEY_PUSH)) return;
+    if (pushKey === undefined) { try { pushKey = (await api("GET", "/v1/bildirim")).key; } catch (_) { return; } }
+    if (!pushKey || !heard.length || document.querySelector(".hn-push")) return;
+    const msg = el("div", { "aria-live": "polite" });
+    const card = el("div", { class: "card group hn-push" }, [el("b", { text: "Site kapalıyken de haber vereyim mi?" }), el("span", { class: "muted small", text: PUSH_NOTE }),
+      el("div", { class: "actions" }, [el("button", { type: "button", class: "btn primary", text: "Haber ver", onclick: async (ev) => {
+        ev.target.disabled = true; msg.replaceChildren();
+        try { await Push.open(pushKey); card.replaceChildren(el("b", { text: "Tamam. Yeni haber olunca bu cihaza bildirim düşecek." })); }
+        catch (e) { ev.target.disabled = false; msg.replaceChildren(say(e.message, "err")); }
+      } }), el("button", { type: "button", class: "btn", text: "İstemem", onclick: () => { store(KEY_PUSH, "hayir"); card.remove(); } })]), msg]);
+    $("home-say").before(card);
+  }
+  /* Panelim: bu cihazda bildirim açık mı, aç ya da kapat */
+  function pushBox(b) {
+    const box = el("div", { class: "push-box" });
+    const paint = async (err) => {
+      const on = await Push.on();
+      const no = !Push.can() || Notification.permission === "denied";
+      box.replaceChildren(...[el("p", { class: "small", text: Push.home() ? "iPhone ve iPad'de önce siteyi ana ekrana ekle: Paylaş düğmesi, sonra “Ana Ekrana Ekle”. Oradan açınca bildirimi burada açabilirsin."
+        : !Push.can() ? "Bu tarayıcı bildirimi desteklemiyor." : on ? "Bu cihazda açık. Site kapalıyken de yeni haberlerin buraya düşer."
+          : no ? "Bu site için bildirim tarayıcında kapalı. Adres çubuğundaki site ayarlarından izin verip sayfayı yenile."
+            : "Randevu, sipariş, teklif ve mesaj haberlerin site kapalıyken de bu cihaza düşsün. Gece yalnız bekletilemeyenler gelir." }),
+      el("p", { class: "muted small", text: PUSH_NOTE }),
+      on || !no ? el("div", { class: "actions" }, [el("button", { type: "button", class: "btn" + (on ? "" : " primary"), text: on ? "Bu cihazda kapat" : "Bildirimi aç", onclick: async (ev) => {
+        ev.target.disabled = true;
+        try { await (on ? Push.close() : Push.open(b.data.key)); paint(); } catch (e) { paint(e.message); }
+      } })]) : null, err ? say(err, "err") : null].filter(Boolean));
+    };
+    paint();
+    return section(b.title, [box]);
   }
   /* Uygulamanın içindeki adres sayfayı yenilemeden, takvim gibi araçların adresi kendi sayfasında açılır */
   const openNews = (href) => (/^\/(is\/|panelim)/.test(href) ? go(href) : location.assign(href));
@@ -970,6 +1047,7 @@
     try {
       const r = await api("GET", "/v1/haberler");
       if (JSON.stringify(r.news) !== JSON.stringify(heard)) paintHeard(r.news);
+      offerPush();
       if (r.open && !heardWatch) heardWatch = setInterval(() => { if (!document.hidden) loadHeard(); }, POLL_MS);
       if (!r.open && heardWatch) { clearInterval(heardWatch); heardWatch = 0; }
     } catch (_) { /* sonraki turda */ }
@@ -989,6 +1067,7 @@
       takeStarts(r);
       paintNews((r && r.news) || []);
       loadHeard();
+      Push.keep(r && r.viewer && r.viewer.verified ? "uye" : "misafir").catch(() => null);
       paintViewer(r && r.viewer);
       if (r && r.viewer && r.viewer.verified && !toolsAsked) { toolsAsked = true; api("GET", "/v1/me/tools").then(paintTools, () => paintTools(null)); }
       paintActing(r && r.acting);
@@ -1545,6 +1624,7 @@
     },
     results_pending: (b) => resultsPending(b.data, b.title),
     my_bookings: (b) => myBookings(b.data),
+    push: (b) => pushBox(b),
     my_waits: (b) => window.N3Calendar.waits(b.data, api, () => loadPanel()),
     my_orders: (b) => myOrders(b.data),
     my_bids: (b) => myBids(b.data),
@@ -1879,6 +1959,7 @@
   }
 
   async function logout() {
+    await Push.close().catch(() => null);      // çıkış yapılan cihaza bu hesabın haberi düşmez
     try { await api("POST", "/v1/session/logout", {}, true); } catch (_) {}
     store(KEY_MEMBER, null);
     leave("/");

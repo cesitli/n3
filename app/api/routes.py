@@ -3879,6 +3879,51 @@ async def notices_seen(body: NewsSeenIn, me: Me) -> dict:
     return {"ok": True}
 
 
+class PushIn(_In):
+    endpoint: str = Field(min_length=20, max_length=1000, pattern=r"^https://")
+
+
+@router.get("/v1/bildirim")
+async def push_state(me: Me) -> dict:
+    """Site kapaliyken bildirim acilabiliyor mu (142): sitenin herkese acik anahtari, kurulmadiysa null."""
+    from app import push
+
+    async with owner_tx(me.person_id) as conn:
+        return await push.state(conn)
+
+
+@router.post("/v1/bildirim")
+async def push_open(body: PushIn, me: Me) -> dict:
+    """Bu cihazda bildirim acildi. Kurum adina calisirken de kisinin kendi hesabina yazilir."""
+    from app import push
+
+    try:
+        async with owner_tx(me.person_id) as conn:
+            await push.open_(conn, me.person_id, body.endpoint)
+    except FlowError as e:
+        raise _flow_error(e) from e
+    return {"ok": True}
+
+
+@router.post("/v1/bildirim/kapat")
+async def push_close(body: PushIn) -> dict:
+    """Cihazin adresini yalniz o cihaz bilir; oturumu kapanmis olsa da kapatabilir."""
+    from app import push
+
+    async with anon_tx() as conn:
+        await push.close(conn, body.endpoint)
+    return {"ok": True}
+
+
+@router.post("/v1/bildirim/yeni")
+async def push_fresh(body: PushIn, me: Me) -> dict:
+    """Durtulen cihazin gosterecegi haberler (sw.js)."""
+    from app import push
+
+    async with owner_tx(me.person_id) as conn:
+        return {"news": await push.fresh(conn, me.person_id, body.endpoint)}
+
+
 @router.get("/v1/news")
 async def news_list(me: Me) -> dict:
     """Ana ekran: islerine uyan yeni kayitlar; guven yoneticisine ayrica karar bekleyen geri bildirim sayisi."""

@@ -374,25 +374,40 @@ async def _seen(conn: AsyncConnection, me: UUID) -> dict[str, str]:
     return {r["k"]: r["s"] for r in await cur.fetchall()}
 
 
-async def news(conn: AsyncConnection, me: UUID) -> dict:
-    """{"news": [{key, stamp, say, title, href}], "open": yeni haber gelebilir mi (sayfa acikken sorulsun mu)}."""
+async def _gather(conn: AsyncConnection, me: UUID) -> tuple[list[dict], bool]:
+    """Gorulmemis haberler ve suren bir seyin olup olmadigi. calm: bekleyebilir, gece cihaza dusmez (app/push.py)."""
     seen = await _seen(conn, me)
     told = await _part(conn, lambda: _told(conn, me), [])
     bookings = await _part(conn, lambda: _bookings(conn, me, _uuids(told, "booking_id")), {})
     orders = await _part(conn, lambda: _orders(conn, me, _uuids(told, "order_id")), {})
     jobs = await _part(conn, lambda: _jobs(conn, me, list({e["intent_id"] for e in told if e["intent_id"]})), {})
     pages = await _pages(conn, me, {o["listing_id"] for o in orders.values() if o["biz"]} | {str(e["payload"]["listing_id"]) for e in told if e["payload"].get("listing_id")})
-    timed = [*_booking_news(bookings), *_order_news(orders, pages)]
+    timed = [{**x, "calm": not x["stamp"].endswith(":2")} for x in (*_booking_news(bookings), *_order_news(orders, pages))]
     later = {x["key"] for x in timed if x["key"].startswith(("booking:", "order:"))}      # ayni kaydin suresi doluyorsa ilk haberin yerine gecer
     found = [x for x in _event_news(told, {"booking": bookings, "order": orders, "job": jobs}, pages, seen) if x["key"] not in later] + timed
-    for fn in (_talks, _results, _waits, _listings, _team, _workorders, _transfers, _follow):
+    for fn in (_talks, _workorders, _transfers):
         found += await _part(conn, lambda fn=fn: fn(conn, me), [])
+    for fn in (_results, _waits, _listings, _team, _follow):
+        found += [{**x, "calm": True} for x in await _part(conn, lambda fn=fn: fn(conn, me), [])]
     bids = await _part(conn, lambda: bidding.news(conn, me), {"news": [], "open": False})
-    out = [x for x in found if seen.get(x["key"]) != x["stamp"]]
-    out.sort(key=lambda x: x["at"], reverse=True)
-    rows = [{"key": f"bid:{b['listing_id']}", "stamp": b["key"], "say": b["say"], "title": b["title"], "href": b["href"]} for b in bids["news"]]
-    rows += [{k: x[k] for k in ("key", "stamp", "say", "title", "href")} for x in out]
-    return {"news": rows[:MAX], "open": bids["open"] or bool(rows or bookings or orders) or await _waiting(conn, me)}
+    now = datetime.now(timezone.utc)
+    out = [{**b, "key": f"bid:{b['listing_id']}", "stamp": b["key"], "at": now} for b in bids["news"]]
+    rest = sorted((x for x in found if seen.get(x["key"]) != x["stamp"]), key=lambda x: x["at"], reverse=True)
+    return [*out, *rest][:MAX], bids["open"] or bool(out or rest or bookings or orders)
+
+
+def face(rows: list[dict]) -> list[dict]:
+    return [{k: x[k] for k in ("key", "stamp", "say", "title", "href")} for x in rows]
+
+
+async def collect(conn: AsyncConnection, me: UUID) -> list[dict]:
+    return (await _gather(conn, me))[0]
+
+
+async def news(conn: AsyncConnection, me: UUID) -> dict:
+    """{"news": [{key, stamp, say, title, href}], "open": yeni haber gelebilir mi (sayfa acikken sorulsun mu)}."""
+    rows, more = await _gather(conn, me)
+    return {"news": face(rows), "open": more or await _waiting(conn, me)}
 
 
 async def _waiting(conn: AsyncConnection, me: UUID) -> bool:
