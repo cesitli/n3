@@ -2,7 +2,7 @@
 name = "n3"
 version = "0.1.0"
 description = "cesitliilanlar.com - sohbet-oncelikli platform (Dilim 1 iskeleti)"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
   "fastapi>=0.115",
   "uvicorn[standard]>=0.30",

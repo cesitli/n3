@@ -61,7 +61,8 @@ async def search(ask: str, client: httpx.AsyncClient | None = None) -> list[dict
     out = []
     for x, f in zip(rows, full, strict=False):
         text = _plain(f.get("kvtcontent", "")) if isinstance(f, dict) else _plain(x.get("snippet", ""))
-        out.append({"karar": f"{re.sub(r'^\(Kapatılan\)\s*', '', x.get('daireAdi') or 'Yargıtay')}, {x.get('dosyaYil')}/{x.get('dosyaSira')} E., "
+        daire = re.sub(r"^\(Kapatılan\)\s*", "", x.get("daireAdi") or "Yargıtay")
+        out.append({"karar": f"{daire}, {x.get('dosyaYil')}/{x.get('dosyaSira')} E., "
                              f"{x.get('kararYil')}/{x.get('kararSira')} K.", "tarih": _date(x.get("kararTarihi")),
                     "konu": x.get("davaTuruTitle"), "sonuc": x.get("ustKararTuruTitle"),
                     "metin": text if len(text) <= CHARS else text[:500] + " ... " + text[-(CHARS - 500):]})

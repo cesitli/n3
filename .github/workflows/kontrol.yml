@@ -22,7 +22,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.13"
+          python-version: "3.11"     # sunucudaki sürümle aynı: yeni sürümde çalışan söz dizimi sunucuyu açılmaz bırakabilir
           cache: pip
           cache-dependency-path: pyproject.toml
       - name: PostgreSQL 18, pgvector, PostGIS
