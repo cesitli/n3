@@ -149,7 +149,7 @@
   /* ---------- Görünümler ---------- */
   // Sekme başlığı: sunucunun yazdığı başlık yalnız ilk açılan adresindir; gezinince ekranınki yazılır
   const SITE = "Çeşitli İlanlar", FIRST = { path: location.pathname, title: document.title };
-  let newsCount = 0;      // görülmemiş teklif haberi: sekme adının başında "(2)"
+  let newsCount = 0;      // görülmemiş haber: sekme adının başında "(2)"
   const setTitle = (t) => { document.title = (newsCount ? `(${newsCount}) ` : "") + (t ? `${t} · ${SITE}` : location.pathname === FIRST.path ? FIRST.title : SITE); };
 
   function show(view) {
@@ -934,39 +934,47 @@
     box.replaceChildren(...news.map((x) => el("div", { class: "card group" + (x.state === "active" ? "" : " hot") }, [el("span", { text: x.say }),
       el("div", { class: "actions" }, [x.href ? el("a", { class: "btn primary", href: x.href, text: "Kontrol et" }) : el("button", { type: "button", class: "btn primary", text: "Belgeme bak", onclick: () => { box.hidden = true; $("ask-input").value = "belgem"; ask(); } })])])));
   }
-  /* Teklif haberleri (140): teklif geldi, teklifin geçildi, kazandın, başkası kazandı, ilan kaldırıldı. Ana ekranın başında durur;
-     bir işin içindeyken sol şeritte ve sekme adında sayısı görünür. "Bak" ya da "Tamam" deyince o durum bir daha çıkmaz. */
-  let bidNews = [];
-  function paintBidNews(list) {
-    bidNews = Flow.embed ? [] : list;
-    const row = $("rail-news"), n = bidNews.length;
+  /* Haberler: karşı tarafın yaptığı (randevu, sipariş, teklif, mesaj, karar) ve yaklaşan ya da dolan süreler. Ana ekranın
+     başında durur; bir işin içindeyken sol şeritte ve sekme adında sayısı görünür. "Bak" ya da "Tamam" deyince o durum bir
+     daha çıkmaz; kaydın kendi sayfası açıksa haberi zaten görülmüştür. */
+  const NEWS_TOP = 3;
+  let heard = [], heardAll = false;
+  const heardDone = (x) => { paintHeard(heard.filter((y) => y !== x)); return api("POST", "/v1/haberler/seen", { key: x.key, stamp: x.stamp }).catch(() => null); };
+  function paintHeard(list) {
+    const here = /^\/is\//.test(location.pathname) && !document.hidden;
+    const open = here ? list.filter((x) => x.href === location.pathname) : [];
+    heard = Flow.embed ? [] : list.filter((x) => !open.includes(x));
+    if (!Flow.embed) for (const x of open) api("POST", "/v1/haberler/seen", { key: x.key, stamp: x.stamp }).catch(() => null);
+    const row = $("rail-news"), n = heard.length;
     row.hidden = !n;
     row.querySelector(".rbadge").textContent = String(n);
     row.setAttribute("aria-label", `Haberler: ${n} yeni`);
+    $("rail-toggle").classList.toggle("news", !!n);      // telefonda sol şerit kapalıyken de belli olur
+    $("rail-toggle").setAttribute("aria-label", "Roller ve işler" + (n ? `, ${n} haber` : ""));
     const bare = newsCount ? document.title.slice(`(${newsCount}) `.length) : document.title;
     newsCount = n;
     document.title = (n ? `(${n}) ` : "") + bare;
-    document.querySelectorAll(".hn-bid").forEach((x) => x.remove());
-    $("home-say").before(...bidNews.map((x) => {
-      const done = () => { paintBidNews(bidNews.filter((y) => y !== x)); return api("POST", `/v1/listings/${encodeURIComponent(x.listing_id)}/bids/seen`, {}).catch(() => null); };
-      return el("div", { class: "card group hn-bid" }, [el("b", { text: x.say }), el("span", { class: "muted small", text: x.title }),
-        el("div", { class: "actions" }, [el("button", { type: "button", class: "btn primary", text: "Bak", onclick: async () => { await done(); go(x.href); } }),
-          el("button", { type: "button", class: "btn", text: "Tamam", onclick: done })])]);
-    }));
+    document.querySelectorAll(".hn-told").forEach((x) => x.remove());
+    const some = heardAll ? heard : heard.slice(0, NEWS_TOP);
+    $("home-say").before(...some.map((x) => el("div", { class: "card group hn-told" }, [el("b", { text: x.say }), x.title ? el("span", { class: "muted small", text: x.title }) : null,
+      el("div", { class: "actions" }, [el("button", { type: "button", class: "btn primary", text: "Bak", onclick: async () => { await heardDone(x); openNews(x.href); } }),
+        el("button", { type: "button", class: "btn", text: "Tamam", onclick: () => heardDone(x) })])].filter(Boolean))),
+      ...(n > some.length ? [el("div", { class: "actions hn-told" }, [el("button", { type: "button", class: "chip", text: `${n - some.length} haber daha`, onclick: () => { heardAll = true; paintHeard(heard); } })])] : []));
   }
-  /* Sayfa açık dururken de haber gelsin: süren bir teklifi olan kişide, sekme görünürken */
-  let bidWatch = 0;
-  function watchBids(on) {
-    if (!on || bidWatch || Flow.embed) return;
-    bidWatch = setInterval(async () => {
-      if (document.hidden) return;
-      try {
-        const r = await api("GET", "/v1/bids/news");
-        if (JSON.stringify(r.news) !== JSON.stringify(bidNews)) paintBidNews(r.news);
-        if (!r.open) { clearInterval(bidWatch); bidWatch = 0; }
-      } catch (_) { /* sonraki turda */ }
-    }, POLL_MS);
+  /* Uygulamanın içindeki adres sayfayı yenilemeden, takvim gibi araçların adresi kendi sayfasında açılır */
+  const openNews = (href) => (/^\/(is\/|panelim)/.test(href) ? go(href) : location.assign(href));
+  /* Sayfa açık dururken de haber gelsin: süren bir işi olan kişide, sekme görünürken ve sekmeye dönünce */
+  let heardWatch = 0;
+  async function loadHeard() {
+    if (Flow.embed) return;
+    try {
+      const r = await api("GET", "/v1/haberler");
+      if (JSON.stringify(r.news) !== JSON.stringify(heard)) paintHeard(r.news);
+      if (r.open && !heardWatch) heardWatch = setInterval(() => { if (!document.hidden) loadHeard(); }, POLL_MS);
+      if (!r.open && heardWatch) { clearInterval(heardWatch); heardWatch = 0; }
+    } catch (_) { /* sonraki turda */ }
   }
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && heardWatch) loadHeard(); });
   /* jobs: aynı açılışta zaten istenmiş /v1/jobs (route); verilmezse yeniden istenir. */
   async function loadRail(jobs) {
     // Arşiv yalnız "Taslakta kalan" sayısı içindir: sol taraf onu beklemez, gelince sayı eklenir
@@ -980,8 +988,7 @@
       railDone = (r && r.done) || [];
       takeStarts(r);
       paintNews((r && r.news) || []);
-      paintBidNews((r && r.bids && r.bids.news) || []);
-      watchBids(!!(r && r.bids && r.bids.open));
+      loadHeard();
       paintViewer(r && r.viewer);
       if (r && r.viewer && r.viewer.verified && !toolsAsked) { toolsAsked = true; api("GET", "/v1/me/tools").then(paintTools, () => paintTools(null)); }
       paintActing(r && r.acting);
@@ -1415,6 +1422,15 @@
     // "Cevapla" uyarısı doğrudan konuşmayı açar (115); kapanınca panel yenilenir
     const talk = /^(order|booking)-([0-9a-f-]{36})$/.exec(new URLSearchParams(location.search).get("konusma") || "");
     if (talk && location.pathname === "/panelim") { history.replaceState(null, "", "/panelim"); openTalk(talk[1], talk[2]).then(() => loadPanel()); }
+    // Haberdeki "Bak": anlattığı bölüm açılır (ör. Randevularım)
+    const part = /^[a-z_]{2,30}$/.exec(new URLSearchParams(location.search).get("bolum") || "");
+    const box = part && $("panel").querySelector(`[data-block="${part[0]}"]`);
+    if (part && location.pathname === "/panelim") history.replaceState(null, "", "/panelim");
+    if (box) {
+      const pane = box.closest(".ptab-pane");
+      if (pane && pane.hidden) document.querySelector(`.ptab[aria-controls="${pane.id}"]`).click();
+      box.scrollIntoView({ block: "start" });
+    }
   }
   let panelTab = "rollerim";
   const roleOpen = {};   // akordeon: kullanıcının açtığı / kapattığı roller (yoksa yalnız etkin rol açık)
@@ -8159,7 +8175,7 @@
     const host = el("div", { class: "room-host" });
     d.body.append(host);
     const room = N3Room.mount(host, { account: true, side: "requester", base: `/v1/talks/${kind}/${encodeURIComponent(id)}` });
-    d.done.then(() => room.stop());
+    d.done.then(() => { room.stop(); loadHeard(); });      // okunan mesajın haberi de düşer
     return d.done;
   }
   function talkButton(kind, x) {

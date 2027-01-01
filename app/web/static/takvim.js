@@ -66,8 +66,8 @@
 
   /* ---------- Takvim ekranı ---------- */
   async function open(root, api) {
-    const wanted = new URLSearchParams(location.search).get("sayfa");
-    const S = { view: window.matchMedia("(max-width: 640px)").matches ? "day" : "week", day: null, page: /^[0-9a-f-]{36}$/i.test(wanted || "") ? wanted : null,
+    const ask = new URLSearchParams(location.search), wanted = ask.get("sayfa"), at = ask.get("gun");      // haberdeki "Bak" o günü açar
+    const S = { view: window.matchMedia("(max-width: 640px)").matches ? "day" : "week", day: /^\d{4}-\d\d-\d\d$/.test(at || "") ? at : null, page: /^[0-9a-f-]{36}$/i.test(wanted || "") ? wanted : null,
       q: "", who: null, svc: null, status: null };
     let V = null, no = 0;
 

@@ -706,8 +706,6 @@ async def jobs(me: Me, archived: bool = False) -> dict:
             out["done"] = await list_done(conn, me.owner_id)
             if told := await licenses.news(conn, me.owner_id):      # belge karari (138): ana ekranda bir kez soylenir
                 out["news"] = told
-            if (heard := await bidding.news(conn, me.owner_id))["news"] or heard["open"]:     # teklif geldi, gecildi, kazandi, kaldirildi (140)
-                out["bids"] = heard
     if not archived:
         # Ana ekran: "Ne yapalim?" fiilleri islem sozlugunden; ornekler islemlerin kaydindan ve tur x islemden (equation)
         out["starts"] = {"actions": actions.starts(), "examples": equation.examples(), "needs": equation.needs()}   # her acilista karisik
@@ -1622,21 +1620,6 @@ async def listing_bid(listing_id: UUID, body: PlaceBidIn, me: Me) -> dict:
                                        name=body.name, phone_e164=phone)
     except FlowError as e:
         raise _flow_error(e) from e
-
-
-@router.get("/v1/bids/news")
-async def bids_news(me: Me) -> dict:
-    """Gorulmemis teklif haberleri; sayfa acik dururken yenilenir. open: suren bir teklif var, sormaya devam edilir."""
-    async with owner_tx(me.owner_id) as conn:
-        return await bidding.news(conn, me.owner_id)
-
-
-@router.post("/v1/listings/{listing_id}/bids/seen")
-async def listing_bids_seen(listing_id: UUID, me: Me) -> dict:
-    """Teklif haberi goruldu: ayni durum ana ekranda bir daha cikmaz."""
-    async with owner_tx(me.owner_id) as conn:
-        await bidding.mark(conn, me.owner_id, listing_id)
-    return {"ok": True}
 
 
 @router.post("/v1/listings/{listing_id}/bids/step")
@@ -3870,6 +3853,32 @@ async def report_content(body: admin.ReportIn, me: Me) -> dict:
 
 
 # --- Suren ise sonradan gelen karsilik (129) --------------------------------
+class NewsSeenIn(_In):
+    key: str = Field(min_length=3, max_length=120, pattern=r"^[a-z_]+(:[A-Za-z0-9_:\-]*)?$")
+    stamp: str = Field(min_length=1, max_length=80)
+
+
+@router.get("/v1/haberler")
+async def notices(me: Me) -> dict:
+    """Gorulmemis haberler: karsi tarafin yaptiklari, yaklasan ve dolan sureler (app/news.py). open: sayfa acikken yine sorulur."""
+    from app import news
+
+    async with owner_tx(me.owner_id) as conn:
+        return await news.news(conn, me.owner_id)
+
+
+@router.post("/v1/haberler/seen")
+async def notices_seen(body: NewsSeenIn, me: Me) -> dict:
+    from app import news
+
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            await news.mark(conn, me.owner_id, body.key, body.stamp)
+    except ValueError as e:
+        raise HTTPException(422, "Haber bulunamadı.") from e
+    return {"ok": True}
+
+
 @router.get("/v1/news")
 async def news_list(me: Me) -> dict:
     """Ana ekran: islerine uyan yeni kayitlar; guven yoneticisine ayrica karar bekleyen geri bildirim sayisi."""
