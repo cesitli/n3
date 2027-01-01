@@ -223,7 +223,7 @@ async def test_kaydin_sayfasinda_da_sohbet_var(sayfa, site):
     await a.route("**/v1/chat", bolum)
     await kutu.fill("Sahibine sorayım")
     await kutu.press("Enter")
-    await expect(a.locator("[data-block=message] input[type=tel]")).to_be_in_viewport(ratio=1)
+    await expect(a.locator("[data-block=message]").get_by_label("Not", exact=True)).to_be_in_viewport(ratio=1)
     await sayfa.shot("bolum")
     await a.unroute("**/v1/chat")
     await kutu.fill("Kapat")

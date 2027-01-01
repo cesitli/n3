@@ -242,7 +242,7 @@ async def test_siparis_kapaliyken_ilan_eskisi_gibi(sayfa, site):
     await expect(p.locator("[data-block=order]")).to_have_count(0)
     await expect(p.locator(".pr-seller")).to_contain_text("burada görünmez")
     await p.locator("#jobcard").get_by_role("button", name="Satıcıya yaz").locator("visible=true").click()
-    await expect(p.locator("[data-block=message] input[type=tel]")).to_be_visible()
+    await expect(p.locator("[data-block=message]").get_by_label("Not", exact=True)).to_be_visible()
 
 
 async def test_dokunarak_alisveris_ve_iste_satin_al(sayfa, site):

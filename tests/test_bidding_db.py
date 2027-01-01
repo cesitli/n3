@@ -112,7 +112,7 @@ async def test_teklif_kurallari_ve_kazananla_kapanis(c):
         await c.execute("INSERT INTO core.identities (owner_id, kind, value_hmac, verified_at) VALUES (%s, 'phone', %s, now())", (sahip, phone_hmac("+905320000019")))
         await _ol(c, sahip)
         await bidding.place(c, sahip, verified=True, listing_id=lid, amount=20_000, name="Sahip", phone_e164="+905320000019")
-    # Sure bitti: en yuksek teklif kazanir, numarasi yalniz sahibine
+    # Sure bitti: en yuksek teklif kazanir, adi yalniz sahibine; numarasi kimseye (147)
     await _bitir(c, lid)
     await _ol(c, None)
     assert await bidding.settle_due(c) >= 1
@@ -120,7 +120,7 @@ async def test_teklif_kurallari_ve_kazananla_kapanis(c):
         await _ver(c, ayse, lid, 30_000)
     await _ol(c, sahip)
     v = await bidding.view(c, lid)
-    assert v["status"] == "won" and v["winner"] == {"name": "Mehmet", "phone": NO["mehmet"]}
+    assert v["status"] == "won" and v["winner"] == {"name": "Mehmet"} and NO["mehmet"][-7:] not in json.dumps(v)
     job = await (await c.execute("SELECT phase, constraints -> 'match' -> 'quote' AS q FROM core.intents WHERE id = %s", (iid,))).fetchone()
     assert job["phase"] == "fulfil" and job["q"]["price"] == 10_500 and NO["mehmet"] not in json.dumps(job["q"])
     await _ol(c, ayse)
@@ -254,9 +254,15 @@ async def test_teklif_adimi_yalniz_dogru_kurulursa_sozluge_girer(c):
     assert await olur(steps=[*diger, {**bid, "bid": {**bid["bid"], "best": "low"}}])
     assert not await olur(steps=[*diger, {**bid, "bid": {**bid["bid"], "best": "orta"}}])
     # Cevap suresi, ucret ve depozito da kayittadir (144); depozito cevap suresi olmadan anlamsiz, hatirlatma sureden once olur
-    sade = {k: v for k, v in bid["bid"].items() if k not in ("answer", "fee", "deposit", "places")}
+    sade = {k: v for k, v in bid["bid"].items() if k not in ("answer", "fee", "deposit", "places", "follow")}
     assert await olur(steps=[*diger, {**bid, "bid": sade}])
     assert not await olur(steps=[*diger, {**bid, "bid": {**sade, "deposit": "bid_deposit"}}])
+    # Susan tarafa hatirlatma ve iki onayli kosullar (147)
+    for kotu in ({"remind": 3, "days": 3, "close": 10}, {"remind": 1, "days": 5, "close": 4}, {"remind": 1}, 3):
+        assert not await olur(steps=[*diger, {**bid, "bid": {**bid["bid"], "follow": kotu}}])
+    assert not await olur(steps=[*diger, {**bid, "bid": {**sade, "follow": {"remind": 1, "days": 3, "close": 10}}}])
+    for kotu in ([], [{"id": "gun", "label": "Gün", "input": "resim"}], [{"id": "1", "label": "Gün", "input": "time"}], "gun"):
+        assert not await olur(steps=[*diger, {**bid, "bid": {**bid["bid"], "agree": kotu}}])
     for kotu in ([], [0], [500], "10", [5, 6, 7, 8, 9, 10]):                      # kac kisilik depozito secenekleri (145)
         assert not await olur(steps=[*diger, {**bid, "bid": {**bid["bid"], "places": kotu}}])
     assert not await olur(steps=[*diger, {**bid, "bid": {**sade, "places": [5]}}])
@@ -283,7 +289,7 @@ async def test_ters_ihalede_en_dusuk_teklif_kazanir(c):
     await _bitir(c, lid)
     await _ol(c, sahip)
     v = await bidding.view(c, lid)
-    assert v["status"] == "won" and v["top"] == 14_000 and v["winner"] == {"name": "Ayse", "phone": NO["ayse"]}
+    assert v["status"] == "won" and v["top"] == 14_000 and v["winner"] == {"name": "Ayse"}
     step = v["steps"]["current"]
     await _ol(c, ayse)
     await bidding.confirm(c, ayse, verified=True, listing_id=lid, step=step, decision="confirm")
@@ -550,7 +556,7 @@ async def test_cevap_vermeyen_ilan_hatirlatilir_kapanir_ve_ucret_doner(c):
     await _bitir(c, lid)
     await c.execute("SELECT core.biddings_due(200)")
     await _sure(c, lid, "47 hours")
-    assert any("aramanı bekliyor" in h for h in await _haber(c, sahip))
+    assert any("yazmanı bekliyor" in h for h in await _haber(c, sahip))
     await c.execute("RESET ROLE")
     assert (await (await c.execute("SELECT status FROM core.biddings WHERE listing_id = %s", (lid,))).fetchone())["status"] == "won"
     await _sure(c, lid, "-1 minute")
@@ -558,9 +564,9 @@ async def test_cevap_vermeyen_ilan_hatirlatilir_kapanir_ve_ucret_doner(c):
                                (iid, lid))).fetchone()
     assert (r["phase"], r["o"], r["status"], r["silent"]) == ("done", "no_answer", "dropped", True)
     assert await _kredi(c, ayse) == 1000 and await _kredi(c, mehmet) == 1000
-    assert any("aramadı" in h and "krediye döndü" in h for h in await _haber(c, mehmet))
+    assert any("yazmadı" in h and "krediye döndü" in h for h in await _haber(c, mehmet))
     await _ol(c, ayse)
-    assert "aramadı" in (await bidding.public(c, lid))["line"]
+    assert "yazmadı" in (await bidding.public(c, lid))["line"]
     # Sicili sonraki ilaninda, teklif vermeden once gorunur
     await c.execute("RESET ROLE")
     iki = await _is(c, sahip, _islem("low"), [], matrix={"object": "ofis boyası", "action": "yaptırmak"})
@@ -776,7 +782,7 @@ async def test_sahibi_gorustuk_kazanan_aramadi_derse(c):
     assert any("görüştüğünü söyledi" in h for h in await _haber(c, ayse))
     v = await bidding.talked(c, ayse, lid, False)
     assert v["denied"] and "can_deny" not in v
-    assert any("aramadığını söyledi" in h for h in await _haber(c, sahip))
+    assert any("ulaşmadığını söyledi" in h for h in await _haber(c, sahip))
     await outcomes.match_leave(c, iid, sahip)                                     # is tamamlanmadi: ucret doner, kayit kalir
     assert await _kredi(c, ayse) == 1000
     await c.execute("RESET ROLE")

@@ -99,7 +99,7 @@ CREATE OR REPLACE FUNCTION core.step_bid_ok(p jsonb) RETURNS boolean
 LANGUAGE sql IMMUTABLE SET search_path = core, extensions, pg_catalog AS $$
   SELECT CASE WHEN jsonb_typeof(p) IS DISTINCT FROM 'object' OR jsonb_typeof(p -> 'days') IS DISTINCT FROM 'array' THEN false
               WHEN p ? 'asked' AND jsonb_typeof(p -> 'asked') <> 'object' THEN false
-              ELSE p - 'best' - 'start' - 'days' - 'extend' - 'asked' - 'answer' - 'fee' - 'deposit' - 'next' - 'places' = '{}'
+              ELSE p - 'best' - 'start' - 'days' - 'extend' - 'asked' - 'answer' - 'fee' - 'deposit' - 'next' - 'places' - 'agree' - 'follow' = '{}'
                    -- 144: kazananla görüşme süresi ve hatırlatma (gün), teklif verenin ücreti ve ilan sahibinin depozitosu (fiyat kalemleri)
                    AND (NOT p ? 'answer' OR jsonb_typeof(p -> 'answer') = 'object' AND (p -> 'answer') - 'days' - 'remind' = '{}'
                         AND coalesce(p #>> '{answer,days}', '') ~ '^([2-9]|1[0-4])$' AND coalesce(p #>> '{answer,remind}', '') ~ '^([1-9]|1[0-3])$'
@@ -109,6 +109,14 @@ LANGUAGE sql IMMUTABLE SET search_path = core, extensions, pg_catalog AS $$
                    AND (NOT p ? 'places' OR p ? 'deposit' AND jsonb_path_exists(p, 'strict $.places ? (@.size() >= 1 && @.size() <= 5)')
                         AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements_text(p -> 'places') x WHERE x !~ '^([1-9][0-9]?|100)$'))
                    AND coalesce(p ->> 'next', '1') ~ '^[1-7]$'      -- 145: sıradaki teklifin cevap süresi (gün)
+                   -- 147: iki onayla değişen koşullar (kimlik, ad, girdi türü) ve susan tarafa hatırlatma ile kapanış (gün)
+                   AND (NOT p ? 'agree' OR jsonb_path_exists(p, 'strict $.agree ? (@.size() >= 1 && @.size() <= 6)')
+                        AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(p -> 'agree') x WHERE jsonb_typeof(x) <> 'object' OR x - 'id' - 'label' - 'input' <> '{}'
+                                           OR coalesce(x ->> 'id', '') !~ '^[a-z][a-z0-9_]{1,29}$' OR length(coalesce(x ->> 'label', '')) NOT BETWEEN 1 AND 40
+                                           OR coalesce(x ->> 'input', '') NOT IN ('time', 'money', 'text')))
+                   AND (NOT p ? 'follow' OR p ? 'answer' AND jsonb_typeof(p -> 'follow') = 'object' AND (p -> 'follow') - 'remind' - 'days' - 'close' = '{}'
+                        AND coalesce(p #>> '{follow,remind}', '') ~ '^[1-9]$' AND coalesce(p #>> '{follow,days}', '') ~ '^([2-9]|1[0-4])$' AND coalesce(p #>> '{follow,close}', '') ~ '^([3-9]|[12][0-9]|30)$'
+                        AND (p #>> '{follow,remind}')::int < (p #>> '{follow,days}')::int AND (p #>> '{follow,days}')::int < (p #>> '{follow,close}')::int)
                    AND coalesce(p ->> 'fee', 'x1') ~ '^[a-z][a-z0-9_]{1,39}$' AND coalesce(p ->> 'deposit', 'x1') ~ '^[a-z][a-z0-9_]{1,39}$'
                    AND coalesce(p ->> 'best', '') IN ('high', 'low')
                    AND coalesce(p ->> 'start', '') ~ '^[a-z][a-z0-9_]{1,29}$'
@@ -510,15 +518,15 @@ BEGIN
                                jsonb_build_object('key', p_key, 'fields', to_jsonb(array(SELECT jsonb_object_keys(p_patch)))));
 END $$;
 
--- Sonuç bekçisi: iş, işleminin izin verdiği bir sonuçla kapanır. İptal türündeki sonuç (Vazgeçtim) her
--- işte geçerlidir. İşlemi sözlükte olmayan (eski) işlerde sınır yoktur.
+-- Sonuç bekçisi: iş, işleminin izin verdiği bir sonuçla kapanır. İptal türündeki sonuç (Vazgeçtim) ve
+-- kişinin seçemediği, yalnız sistemin yazdığı sonuç (by, 147) her işte geçerlidir. İşlemi sözlükte olmayan (eski) işlerde sınır yoktur.
 CREATE OR REPLACE FUNCTION core.intent_outcome_guard() RETURNS trigger
 LANGUAGE plpgsql SET search_path = core, extensions, pg_catalog AS $$
 DECLARE
   v_state   text;
   v_allowed jsonb;
 BEGIN
-  SELECT n.attributes ->> 'state' INTO v_state FROM core.nodes n
+  SELECT CASE WHEN n.attributes ->> 'by' = 'system' THEN 'cancelled' ELSE n.attributes ->> 'state' END INTO v_state FROM core.nodes n
    WHERE n.owner_id IS NULL AND n.kind = 'outcome' AND n.name = NEW.result ->> 'outcome';
   IF v_state = 'cancelled' THEN
     RETURN NEW;

@@ -5,13 +5,14 @@ sonucla kapanir (kazanan, "Satılmadı" ya da iptal).
 - Hangi islemde calistigi, sureler ve uzatma islem sozlugundedir (actions.bid_spec); burada sektor ya da islem adi yok.
 - Kosullar (baslangic, en az artis, gun) isin kendisinde durur (constraints.bid), ilana `bid` olarak yazilir. Baslatan, tutari
   ve sureyi denetleyen, kazanani secen veritabanidir (core.bid_place, core.bidding_settle); model hicbirine karismaz.
-- Kazananin adi ve numarasi yalniz ilan sahibine gider; teklif verenler birbirini gormez.
+- Kazananin adi yalniz ilan sahibine gider, numarasi kimseye gitmez: iki taraf sitede yazisir (147). Teklif verenler birbirini gormez.
+- Is yazismadan izlenir: sira kimde, gun belli mi, oneriye cevap geldi mi (core.deal_turn). Susan tarafa hatirlatilir, is sonucla kapanir.
 - Platform para tutmaz: odeme alici ile satici arasindadir. Teklif verenden ilan basina bir kez, fiyati aciksa, hizmet kredisi
   alinir (144); ilan kaldirilirsa ya da ilan sahibi kazanani aramazsa geri doner.
 - Ilan sahibi isterse depozito ayirir (144): yalniz cevapsiz kapaniste yanar, teklif verenlere site hediye kredi verir.
 - Kazanan birakirsa ya da ulasilamazsa ilan sahibi siradakine sordurur (145): teklif sahibi kendi tutariyla kabul ederse is ona gecer,
   istemezse bir sonrakine sorulur. Kazanip birakmak kisinin kaydina gecer, siradakinin kabul etmemesi gecmez.
-- Kazanan belli olunca kaydindaki surede (bid.answer) iki taraftan biri "gorustuk" demezse is cevapsizliktan kapanir (core.biddings_silence).
+- Kazanan belli olunca kaydindaki surede (bid.answer) ilan sahibi ona yazmazsa is cevapsizliktan kapanir (core.biddings_silence).
 """
 from __future__ import annotations
 
@@ -32,7 +33,7 @@ from app.tools.registry import Level, PhoneRequired, ToolContext, ToolDenied, re
 
 log = logging.getLogger("n3.bidding")
 
-TERMS_VERSION = "b4"      # b4: kazanip birakan kisinin kaydi ve siradaki teklif (145); b2: ilan sahibi tamamlanan is sayisini gorur (143); b3: kazananin kisaltilmis adi ve sarti otekilere gorunur (144)
+TERMS_VERSION = "b5"      # b5: numara kimseye gitmez, yazisma sitededir ve isin kaydidir (147); b4: kazanip birakan kisinin kaydi ve siradaki teklif (145); b2: ilan sahibi tamamlanan is sayisini gorur (143); b3: kazananin kisaltilmis adi ve sarti otekilere gorunur (144)
 MAX_TRY = 1_000_000_000
 NEWS_DAYS, NEWS_MAX = 14, 5      # haber bu kadar gun durur, ana ekranda en cok bu kadari gorunur
 TZ = ZoneInfo("Europe/Istanbul")
@@ -43,9 +44,9 @@ _NICE = (1, 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10_000, 25_000, 50_0
 # Ekrandaki sozcukler yone gore: ilan sahibi satan (high) ya da alan (low) kisidir
 WORDS = {
     "high": {"top": "En yüksek teklif", "none": "Satılmadı", "owner": "satıcı", "Owner": "Satıcı",
-             "won": "Kazandın: {}. Satıcı seni arayacak.", "sold": "{} karşılığında aldın. İş iki tarafın onayıyla kapandı."},
+             "won": "Kazandın: {}.", "sold": "{} karşılığında aldın. İş iki tarafın onayıyla kapandı."},
     "low": {"top": "En düşük teklif", "none": "Teklif gelmedi", "owner": "alıcı", "Owner": "Alıcı",
-            "won": "İşi aldın: {}. Alıcı seni arayacak.", "sold": "{} karşılığında verdin. İş iki tarafın onayıyla kapandı."},
+            "won": "İşi aldın: {}.", "sold": "{} karşılığında verdin. İş iki tarafın onayıyla kapandı."},
 }
 
 
@@ -210,13 +211,15 @@ async def view(conn: AsyncConnection, listing_id: UUID) -> dict | None:
     """Ilanin teklif durumu, bakana gore (core.bidding_view); suresi dolduysa once sonucu yazilir. 140 kurulmamissa None."""
     try:
         async with conn.transaction():
-            cur = await conn.execute("SELECT core.bidding_view(%s) || core.bid_quits(%s) AS v", (listing_id, listing_id))
+            cur = await conn.execute("SELECT core.bidding_view(%s) || core.bid_quits(%s) || core.bid_deal(%s) AS v", (listing_id,) * 3)
             v = (await cur.fetchone())["v"]
     except (errors.UndefinedFunction, errors.UndefinedTable):
         return None
     if v and any(s.get("requester") or s.get("provider") for s in (v.get("steps") or {}).get("steps") or []):
         v.pop("answer_by", None)      # biri adimi onayladiysa gorusmuslerdir (core.biddings_silence de oyle sayar)
         v.pop("nudged", None)
+    if v and turn_of(v).get("why") == "reply":      # ilan sahibinin yazdigi ortada: "beni aramadi" sorulmaz
+        v.pop("can_deny", None)
     return v
 
 
@@ -241,7 +244,8 @@ async def mine(conn: AsyncConnection, limit: int = 20) -> list[dict]:
     """Teklif verdigim ilanlar."""
     try:
         async with conn.transaction():
-            cur = await conn.execute("SELECT v || coalesce(core.bid_quits((v ->> 'listing_id')::uuid), '{}') AS v FROM core.my_bids(%s) AS v", (limit,))
+            cur = await conn.execute("""SELECT v || coalesce(core.bid_quits((v ->> 'listing_id')::uuid), '{}') || core.bid_deal((v ->> 'listing_id')::uuid) AS v
+                                          FROM core.my_bids(%s) AS v""", (limit,))
             return [{**x["v"], "state": bidder_line(x["v"])} for x in await cur.fetchall()]
     except (errors.UndefinedFunction, errors.UndefinedTable):
         return []
@@ -251,7 +255,7 @@ async def settle_due(conn: AsyncConnection) -> int:
     """Suresi dolanlari kapatir, eski iletisim bilgilerini siler (dongu ve gece gorevi)."""
     try:
         async with conn.transaction():
-            cur = await conn.execute("SELECT core.biddings_due() AS n, core.bids_forget() AS f")
+            cur = await conn.execute("SELECT core.biddings_due() + core.deals_follow() AS n, core.bids_forget() AS f")
             return int((await cur.fetchone())["n"])
     except (errors.UndefinedFunction, errors.UndefinedTable):
         return 0
@@ -281,8 +285,8 @@ def deposit(v: dict, have: int | None = None) -> dict | None:
     sizes = [{"places": n, "amount": _kurus(n * unit), "enough": have is not None and have >= n * unit} for n in offer["places"]] if offer else []
     ask = {"unit": _kurus(unit), "unit_kurus": unit, "sizes": sizes, "available": _kurus(have or 0), "terms": [
         "Seçtiğin tutar kredinden ayrılır, harcanmaz. İlanında “Güvenceli ilan” yazar.",
-        "Kazananla görüştüğünüzde, teklif gelmezse, ilanı kaldırırsan ya da kazanan vazgeçerse tamamı sana döner.",
-        f"Kazananı {v.get('answer_days') or 3} gün içinde aramazsan güvenceli her teklif veren için {_kurus(unit)} yanar, kalanı sana döner. "
+        "Kazanana yazdığında, teklif gelmezse, ilanı kaldırırsan ya da kazanan vazgeçerse tamamı sana döner.",
+        f"Kazanana {v.get('answer_days') or 3} gün içinde yazmazsan güvenceli her teklif veren için {_kurus(unit)} yanar, kalanı sana döner. "
         "Site onlara bu tutarda hediye kredi verir. Öncesinde hatırlatırız.",
         "Seçtiğin kişi sayısı dolarsa teklif gelmeye devam eder, sonrakiler güvencesiz olur. Süre bitmeden ekleyebilirsin.",
         "İlk teklif gelene kadar vazgeçebilirsin."]} if offer else {}
@@ -293,18 +297,18 @@ def deposit(v: dict, have: int | None = None) -> dict | None:
             return {"state": d["end"], "amount": amount, "say": f"Ayırdığın {amount} depozito sana geri döndü." if d["end"] == "back" else
                     f"Ayırdığın {amount} depozito yandı." if burned == d["kurus"] else f"Ayırdığın {amount} depozitonun {_kurus(burned)} kadarı yandı, kalanı sana döndü."}
         if v["own"]:
-            say = f"Kazananı aramazsan {f'teklif veren kişi başına {_kurus(unit)}' if n else f'ayırdığın {amount}'} yanar; öteki her durumda sana döner."
+            say = f"Kazanana yazmazsan {f'teklif veren kişi başına {_kurus(unit)}' if n else f'ayırdığın {amount}'} yanar; öteki her durumda sana döner."
             if n:
                 say += f" {n} kişilik ayırdın, {f'{taken} kişi teklif verdi' if taken else 'henüz teklif yok'}." if taken < n else f" {n} kişilik yer doldu; sonraki teklifler güvencesiz gelir."
         elif not n:
-            say = f"{w['Owner']} {amount} depozito ayırdı. Kazananı aramazsa site, teklif verenlere bu tutarı eşit bölüp hediye kredi verir."
+            say = f"{w['Owner']} {amount} depozito ayırdı. Kazanana yazmazsa site, teklif verenlere bu tutarı eşit bölüp hediye kredi verir."
         elif d.get("covered"):
-            say = f"Teklifin güvenceli: {w['owner']} kazananı aramazsa site sana {_kurus(unit)} hediye kredi verir."
+            say = f"Teklifin güvenceli: {w['owner']} kazanana yazmazsa site sana {_kurus(unit)} hediye kredi verir."
         elif v.get("mine") or taken >= n:
             say = f"{w['Owner']} ilk {n} teklif veren için depozito ayırdı ve yerler doldu. " + (
                 "Teklifin geçerli ama güvencesiz." if v.get("mine") else "Yine de teklif verebilirsin, teklifin güvencesiz olur.")
         else:
-            say = f"{w['Owner']} kazananı aramazsa site ilk {n} teklif verenin her birine {_kurus(unit)} hediye kredi verir. {n - taken} kişilik yer var."
+            say = f"{w['Owner']} kazanana yazmazsa site ilk {n} teklif verenin her birine {_kurus(unit)} hediye kredi verir. {n - taken} kişilik yer var."
         return {"state": "on", "amount": amount, "say": say, **({"places": n} if n else {}), **({"ask": ask} if ask else {})}
     return {"state": "offer", "ask": ask} if ask else None
 
@@ -315,18 +319,88 @@ def bidder_line(v: dict) -> str:
     if st == "open":
         return f"{w['top']} senin: {own}." if v.get("leading") else f"Teklifin geçildi: şu an {top}, seninki {own}."
     if v.get("silent"):
-        return (f"Kazanmıştın, ama {w['owner']} seni aramadı. İş kapandı." if v.get("won") else f"{w['Owner']} kazananı aramadı, iş tamamlanmadı.") + back_line(v)
+        return (f"Kazanmıştın, ama {w['owner']} sana yazmadı. İş kapandı." if v.get("won") else f"{w['Owner']} kazanana yazmadı, iş tamamlanmadı.") + back_line(v)
     if o := v.get("offer"):
         if o.get("mine"):
             return f"Kazananla olmadı, sıra sende: {tl(o['amount'])} teklifinle {'işi' if v.get('best') == 'low' else 'ürünü'} almak ister misin? Cevap için son an: {until(o, 'by')}."
     if v.get("quit") and st == "dropped":
         return ("Kazanmıştın, ama " if v.get("won") else "") + f"{w['owner'] if v.get('won') else w['Owner']} vazgeçti, iş kimseyle sürmedi." + back_line(v)
     if v.get("walked") and not (v.get("won") and st in ("won", "sold")):
-        return ("Kazanmıştın, vazgeçtin." if v["walked"] == "bidder" else f"Kazanmıştın; {w['owner']} seninle tamamlanmadığını söyledi.") + back_line(v)
+        return ("Kazanmıştın, yazılana cevap vermedin; iş senden çıktı." if v.get("lapsed") == "reply" else "Kazanmıştın, vazgeçtin." if v["walked"] == "bidder" else f"Kazanmıştın; {w['owner']} seninle tamamlanmadığını söyledi.") + back_line(v)
     if v.get("won"):
-        return {"won": w["won"].format(own), "sold": w["sold"].format(own),
+        own = tl(deal_price(v))
+        if st == "dropped" and v.get("lapsed"):
+            return "Sonucu iki taraf da bildirmedi, iş kapandı."
+        return {"won": w["won"].format(own) + " " + (deal_say(v) or f"{w['Owner']} sana buradan yazacak."), "sold": w["sold"].format(own),
                 "dropped": "Kazanmıştın, ama iş tamamlanmadı."}.get(st, "Kapandı.")
     return {"cancelled": f"{w['Owner']} ilanı kaldırdı. Teklifin düştü." + back_line(v), "dropped": "Başkası kazandı, iş tamamlanmadı."}.get(st, f"Başkası kazandı: {top}." + face_line(v))
+
+
+# ---------------------------------------------------------------------------
+# Anlasma: yazisma, sira, iki onayli kosullar (147)
+# ---------------------------------------------------------------------------
+def turn_of(v: dict) -> dict:
+    return (v.get("talk") or {}).get("turn") or {}
+
+
+def _moment(iso: str) -> str:
+    return until({"t": iso}, "t")
+
+
+def term_lines(agree: list[dict] | None, terms: dict | None) -> list[dict]:
+    """Kosullar ekrandaki gibi; adi ve turu islem kaydindan (bid.agree)."""
+    say = {"time": _moment, "money": tl, "text": str}
+    return [{"label": a["label"], "value": say[a["input"]](terms[a["id"]])} for a in agree or [] if (terms or {}).get(a["id"]) is not None]
+
+
+def _said(lines: list[dict]) -> str:
+    return ", ".join(f"{x['label']}: {x['value']}" for x in lines)
+
+
+def deal_price(v: dict) -> int:
+    """Isin tutari: iki onayla degistiyse yenisi."""
+    agreed = (v.get("talk") or {}).get("agreed") or {}
+    return next((agreed[a["id"]] for a in v.get("agree") or [] if a["input"] == "money" and a["id"] in agreed), v.get("mine") or v.get("top") or 0)
+
+
+def deal_say(v: dict) -> str:
+    """Siradaki adim, onu kimin atacagi: bakan kisiye gore tek cumle."""
+    t, side = turn_of(v), (v.get("talk") or {}).get("side")
+    other = ((v.get("winner") or {}).get("name") or "Kazanan") if v["own"] else words(v)["Owner"]
+    mine = t.get("who") in (side, "both")
+    by = f"{until(v, 'answer_by')} saatine kadar " if v.get("answer_by") else ""
+    return {
+        "write": f"Sıra sende: {by}ona yaz." + (" Yazmazsan iş kapanır." if by else "") if mine else f"{other} {by}sana yazacak. İstersen önce sen yaz.",
+        "reply": f"{other} sana yazdı, cevabını bekliyor." if mine else f"Yazdın, {other} henüz cevap vermedi. Vermezse hatırlatırım.",
+        "offer": f"{other} bir öneri yaptı, cevabın bekleniyor." if mine else f"Önerine {other} cevap verecek.",
+        "day": "Gün henüz belli değil. Konuşmadan gün öner, öteki onaylayınca kesinleşir.",
+        "wait": f"Gün belli: {_moment(t['since'])}. O gün geçince nasıl gittiğini sorarım." if t.get("why") == "wait" else "",
+        "shut": "Konuşma bir şikâyet üzerine kapatıldı. Anlaşma sürüyorsa bitince onayla, sürmüyorsa işi bırak.",
+        "done": "Anlaştığınız gün geçti. Olduysa onayla, olmadıysa konuşmadan yeni gün öner.",
+        "confirm": f"{other} tamamlandığını bildirdi. Senin onayın bekleniyor." if mine else f"Onayını verdin. {other} da onaylayınca iş kapanır.",
+    }.get(t.get("why") or "", "")
+
+
+def with_talk(v: dict) -> dict:
+    """Ekrana giden konusma bilgisi: siradaki adimin cumlesi ve iki onayli kosullar yazili gelir."""
+    t = v.get("talk")
+    return {**v, "talk": {**t, "say": deal_say(v) if v["status"] == "won" else "", "agreed_lines": term_lines(v.get("agree"), t.get("agreed"))}} if t else v
+
+
+def _deal_notice(v: dict) -> tuple[str, str] | None:
+    """Yazismadan dogan haber: gelen oneri, onerine gelen cevap, hatirlatma. Okunmamis mesajin kendi haberi ayridir (news._talks)."""
+    talk, t = v.get("talk") or {}, turn_of(v)
+    side, told, o, a = talk.get("side"), talk.get("told") or 0, talk.get("offer"), talk.get("answer")
+    other = ((v.get("winner") or {}).get("name") or "Kazanan") if v["own"] else words(v)["Owner"]
+    if o and o["side"] != side and t.get("why") != "shut":
+        return f"offer:{o['id']}:{told}", f"{other} önerdi: {_said(term_lines(v.get('agree'), o['terms']))}. " + ("Hâlâ cevabını bekliyor." if told else "Kabul ediyor musun?")
+    if told and (t.get("who") in (side, "both") or told > 1):
+        tail = {"reply": " Yine ses çıkmazsa işi bırakmış sayılır." if v["own"] else " Cevap vermezsen işi bırakmış sayılırsın.",
+                "confirm": " Cevap gelmezse iş onaylayanın sözüyle kapanır."}.get(t["why"], " Ses çıkmazsa iş sonuçsuz kapanır.") if told > 1 else ""
+        return f"turn:{t['why']}:{t['since']}:{told}", deal_say(v) + tail
+    if a and a["side"] != side and not o and t.get("why") in ("day", "wait", "reply", "write"):
+        return f"answer:{a['id']}", f"{other} önerini {'kabul etti' if a['yes'] else 'kabul etmedi'}. {deal_say(v)}"
+    return None
 
 
 def owner_line(v: dict) -> str | None:
@@ -357,7 +431,7 @@ def facts(v: dict) -> dict:
 
 def screen_say(v: dict) -> str:
     """Isin ekraninda vekilin cumlesi: kac teklif, en iyisi, ne zaman biter, sonra ne olur."""
-    return f"{owner_line(v)} Bitiş: {until(v)}. Kazananın adı ve numarası o zaman sana gelir."
+    return f"{owner_line(v)} Bitiş: {until(v)}. O zaman kazananla burada yazışırsınız."
 
 
 # ---------------------------------------------------------------------------
@@ -376,6 +450,8 @@ def _notice(v: dict) -> tuple[str, str] | None:
     top = tl(v.get("top") or 0)
     steps = (v.get("steps") or {}).get("steps") or []
     cur = next((s for s in steps if s["id"] == v["steps"].get("current")), None)
+    if st == "won" and (n := _deal_notice(v)):
+        return n
     if v["own"]:
         if st == "open":
             return (f"bid:{v['bids']}", f"{owner_line(v)} Bitiş: {until(v)}.") if v["bids"] else None
@@ -383,19 +459,22 @@ def _notice(v: dict) -> tuple[str, str] | None:
         if st == "won" and cur and cur["provider"] and not cur["requester"]:
             return f"step:{cur['id']}", f"{who} “{cur['label']}” adımını onayladı. Senin onayın bekleniyor."
         if st == "won" and v.get("nudged"):
-            return "nudge", f"{who} hâlâ aramanı bekliyor. {until(v, 'answer_by')} saatine kadar görüşmezseniz iş kapanır ve bu, sonraki ilanlarında görünür."
+            return "nudge", f"{who} hâlâ yazmanı bekliyor. {until(v, 'answer_by')} saatine kadar yazmazsan iş kapanır ve bu, sonraki ilanlarında görünür."
         if v.get("silent"):
-            return "silent", "Kazananla görüştüğünü bildirmedin; iş kapandı. Teklif verenlerin ücreti geri döndü." + (" " + deposit(v)["say"]
+            return "silent", "Kazanana yazmadın; iş kapandı. Teklif verenlerin ücreti geri döndü." + (" " + deposit(v)["say"]
                               if (v.get("deposit") or {}).get("end") == "shared" else "") + " İstersen yeniden yayınlayabilirsin."
         if st == "won" and v.get("denied"):
-            return "denied", f"{who} onu aramadığını söyledi. Numarası işinde yazıyor; görüşmezseniz bu, sonraki ilanlarında görünür."
+            return "denied", f"{who} ona ulaşmadığını söyledi. İşinden yaz; görüşmezseniz bu, sonraki ilanlarında görünür."
         if st == "dropped" and v.get("offer"):
             return None                           # kendi sordurdu; cevap gelince duyar
         if st == "dropped" and v.get("next_left"):
-            return "dropped", f"{'Bu kişiyle olmadı' if v.get('round', 0) > 1 else 'Kazanan vazgeçti'}. Sıradaki en iyi teklif {tl(v['next_top'])}; istersen ona soralım."
+            return "dropped", f"{'Kazanan cevap vermedi' if v.get('lapsed') == 'reply' else 'Bu kişiyle olmadı' if v.get('round', 0) > 1 else 'Kazanan vazgeçti'}. Sıradaki en iyi teklif {tl(v['next_top'])}; istersen ona soralım."
         if st == "dropped" and v.get("round", 0) > 1:
             return "none_left", "Sıradaki teklif verenlerle de olmadı. İstersen yeniden yayınlayabilirsin."
-        return {"won": ("won", f"{name} bitti: {who} {top} ile kazandı. Numarası işinde yazıyor, " + (f"{until(v, 'answer_by')} saatine kadar ara." if v.get("answer_by") else "arayabilirsin.")),
+        if v.get("lapsed") and st in ("dropped", "sold"):
+            return f"lapsed:{v['lapsed']}", {"reply": "Kazanan yazdığına cevap vermedi, sırada başka teklif yok. İstersen yeniden yayınlayabilirsin.",
+                                             "confirm": "Karşı taraf cevap vermedi; iş, tamamlandığını bildiren tarafın sözüyle kapandı."}.get(v["lapsed"], "Sonucu iki taraf da bildirmedi, iş kapandı.")
+        return {"won": ("won", f"{name} bitti: {who} {top} ile kazandı. " + (f"{until(v, 'answer_by')} saatine kadar işinden ona yaz." if v.get("answer_by") else "İşinden ona yazabilirsin.")),
                 "sold": ("sold", f"{who} son adımı da onayladı. İş tamamlandı."),
                 "unsold": ("unsold", f"{name} bitti, teklif gelmedi."),
                 "dropped": ("dropped", "Kazanan vazgeçti, iş tamamlanmadı. İstersen yeniden yayınlayabilirsin.")}.get(st)
@@ -410,7 +489,7 @@ def _notice(v: dict) -> tuple[str, str] | None:
     if (v.get("offer") or {}).get("mine"):
         return "offer", bidder_line(v)
     if v.get("can_deny"):
-        return "talked", (f"{w['Owner']} seninle görüştüğünü söyledi. Seni aramadıysa bildir." if not v.get("walked") else
+        return "talked", (f"{w['Owner']} seninle görüştüğünü söyledi. Sana ulaşmadıysa bildir." if not v.get("walked") else
                           f"{w['Owner']} işin seninle tamamlanmadığını söyledi. Doğru değilse 3 gün içinde bildir; yoksa sonraki tekliflerinde ilan sahiplerine görünür.")
     if v.get("quit"):
         return "quit", bidder_line(v)
@@ -463,16 +542,18 @@ def terms(v: dict) -> list[str]:
     out.append(f"{'Alıcı' if low else 'Satıcı'} adını görmeden teklifini, saatini ve burada tamamladığın iş sayısını görür.")
     out.append("Kazanırsan kısaltılmış adını (“Mehmet K.”; yayında tek sayfan varsa onun adını), tutarını ve şartını öteki teklif verenler de görür.")
     out.append("Kazanıp vazgeçersen ya da işi tamamlamazsan bunu sonraki tekliflerinde ilan sahipleri görür.")
+    out.append("Numaran kimseye gösterilmez. Kazanırsan karşı tarafla burada yazışırsın; gün, tutar ve şart değişikliği iki tarafın onayıyla olur.")
+    out.append("Yazışma işin kaydıdır: yalnız ikiniz görürsünüz, şikâyet olursa biz de bakarız. Yazılana hiç cevap vermezsen işi bırakmış sayılırsın.")
     out.append("Kazananla olmazsa sırası gelen teklif verene sorulur; kabul edip etmemek sana kalır, yeniden ücret alınmaz.")
-    return [*out, "Kazanırsan tam adını ve numaranı yalnız alıcı görür. Ödemeyi sana o yapar; biz o paradan pay almayız." if low
-            else "Kazanırsan tam adını ve numaranı yalnız satıcı görür. Ödemeyi ona yaparsın; biz o paradan pay almayız."]
+    return [*out, "Kazanırsan tam adını yalnız alıcı görür. Ödemeyi sana o yapar; biz o paradan pay almayız." if low
+            else "Kazanırsan tam adını yalnız satıcı görür. Ödemeyi ona yaparsın; biz o paradan pay almayız."]
 
 
 # ---------------------------------------------------------------------------
 # Teklif ve teslim
 # ---------------------------------------------------------------------------
 _SAID = {
-    "teklif: numara farkli": ("Doğruladığın numarayı yaz: kazanırsan karşı taraf seni oradan arar.", 422),
+    "teklif: numara farkli": ("Doğruladığın numarayı yaz. Numaran kimseye gösterilmez.", 422),
     "teklif: bilgiler gecersiz": ("Adını ve numaranı kontrol et.", 422),
     "teklif: bitti": ("Teklif süresi bitti.", 409),
     "teklif: kendi ilanin": ("Kendi ilanına teklif veremezsin.", 403),
@@ -617,7 +698,7 @@ async def place(conn: AsyncConnection, owner_id: UUID, *, verified: bool, listin
         raise FlowError("Adına bağlantı yazılamaz.", 422) from e
     note = " ".join((note or "").split())[:300] or None
     if note and set(scan(note)) & {"phone", "email", "iban", "link"}:      # kazanmadan iletisim acilmaz
-        raise FlowError("Şartına numara, e-posta, IBAN ya da bağlantı yazılamaz. Kazanırsan numaran zaten iletilir.", 422)
+        raise FlowError("Şartına numara, e-posta, IBAN ya da bağlantı yazılamaz. Kazanırsan burada yazışırsınız.", 422)
     await _run(conn, owner_id, verified, "place_bid", {
         "listing_id": listing_id, "amount": amount, "contact": {"name": who, "phone": phone_e164}, "phone_hash": phone_hmac(phone_e164).hex(),
         "note": note, "fee_kurus": fee_kurus})
@@ -681,7 +762,7 @@ async def fee(conn: AsyncConnection, listing_id: UUID) -> dict | None:
     if f["state"] == "free":
         return {"state": "free", "amount": amount, "say": f"Teklif ücreti {amount}, bu teklifte alınmaz: ilk {f['first']} ilan ücretsiz, {f['left']} hakkın var."}
     return {"state": "due", "amount": amount, "amount_kurus": f["amount_kurus"], "enough": have >= f["amount_kurus"], "available": _kurus(have),
-            "say": f"Teklif ücreti {amount}. Bu ilanda bir kez alınır, yeniden teklif vermek ücretsizdir. İlan kaldırılırsa ya da ilan sahibi kazananı aramazsa krediye döner."}
+            "say": f"Teklif ücreti {amount}. Bu ilanda bir kez alınır, yeniden teklif vermek ücretsizdir. İlan kaldırılırsa ya da ilan sahibi kazanana yazmazsa krediye döner."}
 
 
 async def public(conn: AsyncConnection, listing_id: UUID, viewer: UUID | None = None) -> dict:
@@ -703,6 +784,7 @@ async def shown(conn: AsyncConnection, listing_id: UUID, v: dict) -> dict:
 
 def face(v: dict) -> dict:
     d = deposit(v, v.get("deposit_have"))
+    v = with_talk(v)
     return {"best": "high", **{k: x for k, x in v.items() if k not in ("winner", "deposit", "deposit_offer", "deposit_have")}, "terms": terms(v),
             **({"deposit": d} if d else {}),
             **({"line": bidder_line(v)} if v.get("mine") else {})}

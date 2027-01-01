@@ -577,6 +577,8 @@ async def inbox(conn: AsyncConnection, owner_id: UUID) -> dict:
     if not st["active"] or "gelenler" not in (st["skills"] or []):
         return {"agent": agent, "items": []}
     incoming = await _incoming(conn, owner_id)
+    for it in incoming:
+        it["talk"] = await _talk(conn, it)
     refs = [f"draft:{i['kind']}:{i['id']}" for i in incoming]
     have = {r["ref"]: {"draft_id": r["draft_id"], "payload": r["payload"] or {}, "used": list(r["used"] or [])}
             for r in await _call(conn, "SELECT * FROM core.agent_drafts(%s)", (refs,))}
@@ -599,7 +601,7 @@ async def inbox(conn: AsyncConnection, owner_id: UUID) -> dict:
         out.append({
             "kind": it["kind"], "kind_label": KIND_LABELS[kind], "id": it["id"], "draft_id": str(d["draft_id"]),
             "page": it["title"], "summary": _summary(it), "who": it.get("who"), "note": it["note"],
-            "phone": it.get("phone"), "at": it["at"].isoformat(),
+            **({"talk": True} if it["talk"] else {"phone": it.get("phone")}), "at": it["at"].isoformat(),
             "risk": ({"key": p["risk"], "label": (((st["risks"] or {}) | (st.get("signals") or {})).get(p["risk"]) or {}).get("label")
                       or p["risk"]} if p.get("risk") else None),
             "bargain": p.get("bargain"),
@@ -609,6 +611,13 @@ async def inbox(conn: AsyncConnection, owner_id: UUID) -> dict:
             "decided": next((u for u in d["used"] if u in ("approve", "decline")), None),
         })
     return {"agent": agent, "items": out}
+
+
+async def _talk(conn: AsyncConnection, item: dict) -> bool:
+    """Kaydin sitede konusmasi var mi (115, 147): varsa mesaj oraya yazilir, numara gosterilmez."""
+    from app.rooms import work
+
+    return item.get("kind") in ("interest", "booking", "order") and "unread" in (await work.mark(conn, item["kind"], [{"id": str(item["id"])}]))[0]
 
 
 async def _phone_of(conn: AsyncConnection, owner_id: UUID, item: dict) -> str | None:
@@ -629,8 +638,8 @@ async def _phone_of(conn: AsyncConnection, owner_id: UUID, item: dict) -> str | 
 
 
 async def use(conn: AsyncConnection, owner_id: UUID, draft_id: UUID, body: DraftUseIn, *, verified: bool) -> dict:
-    """Uyenin dokunusu. approve/decline isin kendi araciyla (L3, acik onay) ayni islemde yapilir; send icin
-    platform mesaj gondermez, uyeye kendi WhatsApp'inda acilacak adres doner."""
+    """Uyenin dokunusu. approve/decline isin kendi araciyla (L3, acik onay) ayni islemde yapilir; send mesaji sitedeki konusmaya
+    yazar (147), karsi tarafin hesabi yoksa uyeye kendi WhatsApp'inda acilacak adres doner."""
     text = " ".join((body.text or "").split()) or None
     payload = (await _call(conn, "SELECT core.agent_draft_use(%s, %s, %s) AS p",
                            (draft_id, body.action, text if body.action == "send" else None)))[0]["p"]
@@ -653,6 +662,15 @@ async def use(conn: AsyncConnection, owner_id: UUID, draft_id: UUID, body: Draft
         out["text"] = (payload.get("texts") or {}).get(body.action)
     elif body.action == "send":
         out["text"] = text
-    if out.get("text") and body.action != "dismiss":
+    if out.get("text") and body.action != "dismiss" and await _talk(conn, item):
+        out["talk"] = True
+        if body.action == "send":
+            from app.rooms import MessageIn, RoomError, work
+
+            try:
+                await work.post(conn, item["kind"], UUID(item["id"]), MessageIn(text=out["text"]))
+            except RoomError as e:
+                raise FlowError(str(e), e.status) from e
+    elif out.get("text") and body.action != "dismiss":
         out["wa_url"] = wa_url(await _phone_of(conn, owner_id, item), out["text"])
     return out

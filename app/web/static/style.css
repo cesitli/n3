@@ -2234,3 +2234,9 @@ a.fd-item { text-decoration: none; }
 .bid-more summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; font-size: 14px; color: var(--muted); }
 .bid-win { display: flex; flex-direction: column; gap: 8px; }
 @media (max-width: 480px) { .bid-time { text-align: left; } .bid-terms { grid-template-columns: 1fr; } .ownrow .btn { width: 100%; } }
+.room-term { display: flex; flex-direction: column; gap: 4px; }
+.room-term .room-phone { width: 100%; box-sizing: border-box; }
+.rcard.deal { align-items: flex-start; text-align: left; }
+.rcard.deal .rk, .rcard.deal .flist { align-self: stretch; text-align: left; }
+.room-host .room-foot { background: var(--card); }
+.room-foot[hidden] { display: none; }

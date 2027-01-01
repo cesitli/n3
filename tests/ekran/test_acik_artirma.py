@@ -3,6 +3,7 @@ iki taraf onaylayinca is kapanir."""
 import json
 import random
 import re
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import psycopg
@@ -17,6 +18,16 @@ from tests.ekran.test_ilan_siparis import _tasmiyor, _ziyaretci
 def _sql(q: str, args: tuple = ()) -> None:
     with psycopg.connect(ADMIN, autocommit=True) as c:
         c.execute(q, args)
+
+
+async def _mesaj(oda, metin: str, gecer: bool = True) -> None:
+    await oda.get_by_label("Mesaj", exact=True).fill(metin)
+    await oda.get_by_role("button", name="Gönder").click()
+    if gecer:
+        await expect(oda.locator(".rmsg.mine").last).to_contain_text(metin)
+    else:
+        await expect(oda.locator(".room-foot .err")).to_contain_text("Gönderilmedi")
+        await oda.get_by_label("Mesaj", exact=True).fill("")
 
 
 async def _teklif_ver(a, ctx, teklif, tutar: str, ad: str, no: str) -> None:
@@ -113,17 +124,53 @@ async def test_acik_artirma_bastan_sona(sayfa):
         await a.goto(a.url)
         await expect(a.locator(".bid")).to_contain_text("Kazandın")
         await sayfa.shot("artirma-kazandi", a)
-        await a.get_by_role("button", name="Beni aradı").click()
-        await expect(a.get_by_role("button", name="Beni aradı")).to_have_count(0)
-        await a.get_by_role("button", name=re.compile("^Onayla")).click()
-        await expect(a.locator(".bid")).to_contain_text("onayını verdin")
+        # Iki taraf sitede yazisir: numara hicbir yerde gorunmez, gun iki onayla belli olur, is konusmanin icinden biter (147)
+        oda = a.locator(".room")
+        await a.locator(".bid").get_by_role("button", name=re.compile("Mesaj yaz")).click()
+        await _mesaj(oda, "Merhaba, saati ne zaman alabilirim?")
+        await _mesaj(oda, f"0{no} numaramdan ara", gecer=False)
+        await _tasmiyor(a)
+        await sayfa.shot("konusma-kazanan", a)
 
         await sayfa.open(f"/is/{iid}")
         await expect(p.locator("#now")).to_contain_text("Ayşe Yılmaz")
-        await expect(p.get_by_role("link", name="Ara", exact=True)).to_have_attribute("href", "tel:+90" + no)
+        yaz = p.locator("#now").get_by_role("button", name=re.compile("Mesaj yaz"))
+        await expect(yaz.locator(".room-badge")).to_have_text("1")
+        await expect(p.locator("#now")).not_to_contain_text(no[-7:])
+        await expect(p.locator("#now a[href^='tel:'], #now a[href*='wa.me']")).to_have_count(0)
         await _tasmiyor(p)
         await sayfa.shot("artirma-satici-kazanan")
-        await p.get_by_role("button", name=re.compile("^Onayla")).click()
+        await yaz.click()
+        kendi = p.locator(".room")
+        await expect(kendi).to_contain_text("ne zaman alabilirim")
+        await _mesaj(kendi, "Cumartesi uygun musun?")
+        await kendi.get_by_role("button", name="Gün, yer ya da tutar öner").click()
+        await kendi.get_by_label("Gün ve saat").fill((datetime.now() + timedelta(days=3)).strftime("%Y-%m-%dT10:00"))
+        await kendi.get_by_label("Yer").fill("Atakum sahil, çay bahçesi")
+        await _tasmiyor(p)
+        await sayfa.shot("konusma-oneri-formu")
+        await kendi.get_by_role("button", name="Öner", exact=True).click()
+        await expect(kendi).to_contain_text("cevap bekliyor")
+        await expect(oda.get_by_role("button", name="Kabul ediyorum")).to_be_visible(timeout=15_000)      # acik konusma kendiliginden yenilenir
+        await _tasmiyor(a)
+        await sayfa.shot("konusma-oneri", a)
+        await oda.get_by_role("button", name="Kabul ediyorum").click()
+        await expect(oda).to_contain_text("Gün belli")
+        await expect(oda).to_contain_text("çay bahçesi")
+        await sayfa.shot("konusma-gun-belli", a)
+        # Sikayet: gonderilince alindigi yazar, yazma kutusu geri gelir
+        await oda.get_by_role("button", name="Şikâyet et").first.click()
+        await oda.get_by_role("button", name="Diğer").click()
+        await oda.locator(".rcard.form").get_by_role("button", name="Şikâyet et").click()
+        await expect(oda).to_contain_text("Şikâyetin alındı")
+        await expect(oda.get_by_label("Mesaj", exact=True)).to_be_visible()
+        await oda.get_by_role("button", name=re.compile("^Onayla")).click()
+        await expect(oda).to_contain_text("Onayını verdin")
+        await a.get_by_role("dialog").get_by_role("button", name="Kapat").click()
+        await expect(a.locator(".bid")).to_contain_text("onayını verdin")
+        await p.get_by_role("dialog").get_by_role("button", name="Kapat").click()
+        await expect(p.locator("#now .bid-win")).to_contain_text("çay bahçesi")
+        await p.locator("#now").get_by_role("button", name=re.compile("^Onayla")).click()
         await expect(p.get_by_text("İş iki tarafın onayıyla kapandı").filter(visible=True).first).to_be_visible()
         await sayfa.shot("artirma-satildi")
         await a.goto(f"{a.url.split('/is/')[0]}/panelim")
@@ -303,7 +350,7 @@ async def test_teklif_ucreti_sart_ve_cevapsiz_kalma(sayfa):
         await sayfa.shot("depozito-sahip")
         await a.goto(str(sayfa.api.base_url).rstrip("/") + f"/is/{lid}")
         teklif = a.locator(".bid")
-        await expect(teklif).to_contain_text("1 ilanında kazananı aramadı")
+        await expect(teklif).to_contain_text("1 ilanında kazanana yazmadı")
         await expect(teklif.locator(".bid-guard")).to_contain_text("Güvenceli ilan · 5 kişilik, 50 TL")
         await teklif.get_by_label("Teklifin (TL)").fill("15000")
         await teklif.get_by_role("button", name=re.compile("teklif ver")).click()
@@ -355,13 +402,15 @@ async def test_teklif_ucreti_sart_ve_cevapsiz_kalma(sayfa):
         await sayfa.shot("ucret-kaybeden", a)
 
         await sayfa.open(f"/is/{iid}")
-        gorustuk = p.get_by_role("button", name="Görüştük", exact=True)
-        await expect(gorustuk).to_be_visible()
+        yaz = p.locator("#now").get_by_role("button", name=re.compile("Mesaj yaz"))
+        await expect(p.locator(".bid-win")).to_contain_text("Yazmazsan iş kapanır")
         await expect(p.locator(".bid-win")).to_contain_text("malzeme dahil")
         await _tasmiyor(p)
         await sayfa.shot("ucret-sahip")
-        await gorustuk.click()
-        await expect(gorustuk).to_have_count(0)
+        await yaz.click()                                                            # ilk mesaj "gorustuk" yerine gecer (147)
+        await _mesaj(p.locator(".room"), "Merhaba, ne zaman başlayabilirsiniz?")
+        await p.get_by_role("dialog").get_by_role("button", name="Kapat").click()
+        await expect(p.locator(".bid-win")).not_to_contain_text("Yazmazsan iş kapanır")
         with psycopg.connect(ADMIN) as c:
             assert c.execute("SELECT talked_at IS NOT NULL FROM core.biddings WHERE listing_id = %s", (lid,)).fetchone()[0]
 
@@ -371,7 +420,7 @@ async def test_teklif_ucreti_sart_ve_cevapsiz_kalma(sayfa):
         await expect(p.get_by_role("button", name="Evet, işi kapat", exact=True)).to_be_visible()
         await _tasmiyor(p)
         await sayfa.shot("ben-vazgectim")
-        birak = p.get_by_role("button", name=re.compile("^Ulaşamadım"))
+        birak = p.get_by_role("button", name=re.compile("^Cevap vermiyor"))
         await birak.click()
         await p.get_by_role("button", name="Evet, vazgeç", exact=True).click()
         sor = p.get_by_role("button", name=re.compile("^Sıradakine sor: 15.000 TL"))
@@ -390,7 +439,7 @@ async def test_teklif_ucreti_sart_ve_cevapsiz_kalma(sayfa):
         await teklif.get_by_role("button", name=re.compile("ile kabul ediyorum$")).click()
         await expect(teklif.locator(".bid-me")).to_contain_text("İşi aldın")
         await sayfa.open(f"/is/{iid}")
-        await expect(p.locator(".bid-win")).to_contain_text("Ayşe Yılmaz")
+        await expect(p.locator("#now")).to_contain_text("Ayşe Yılmaz kazandı")
         await sayfa.shot("siradaki-kabul")
     finally:
         fiyat("proposed")

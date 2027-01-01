@@ -1,7 +1,8 @@
 /* İş sohbeti (038): talep eden ile karşı tarafın aynı işteki konuşması. Tek çizici, iki yüz:
  *  - talep eden (oturumlu): /v1/jobs/<iş>/rooms/<oda>
  *  - karşı taraf (hesapsız, bağlantıyla): /q/<token>
- *  - kaydın iki tarafı da hesaplı (account; 115): /v1/talks/<order|booking>/<kayıt>, iki tarafa da aynı çizim
+ *  - kaydın iki tarafı da hesaplı (account; 115): /v1/talks/<order|booking|deal|interest>/<kayıt>, iki tarafa da aynı çizim
+ *    deal (147): iş konuşmanın içinde yürür; koşul önerisi, cevabı ve adım onayı kartta durur
  * Akışı sunucu kurar (mesaj, teklif kartı, adımlar, numara paylaşımı, kapanış); burada yalnız çizilir.
  * Kartlardaki tutar ve adımlar çekirdekten gelir; mesaj metni düz metindir (bağlantı tıklanmaz). */
 (function () {
@@ -61,6 +62,7 @@
     const head = el("div", { class: "room-head" });
     const feed = el("div", { class: "room-feed", role: "log", "aria-live": "polite" });
     const extra = el("div", { class: "room-extra" });
+    const forms = el("div", { class: "room-extra" });      // açık form: akış yenilenince silinmez
     const chipsRow = el("div", { class: "room-chips" });
     const warnBox = el("div", { class: "room-warn", hidden: true });
     const err = el("div", { class: "bubble err", hidden: true });
@@ -69,9 +71,9 @@
     const send = el("button", { type: "button", class: "room-send", "aria-label": "Gönder", text: "→" });
     const composer = el("div", { class: "room-composer" }, [input, send]);
     const foot = el("div", { class: "room-foot" }, [warnBox, err, chipsRow, composer]);
-    host.replaceChildren(el("div", { class: "room" }, [head, feed, extra, foot]));
+    host.replaceChildren(el("div", { class: "room" }, [head, feed, extra, forms, foot]));
 
-    const fail = (e) => { err.textContent = e.message; err.hidden = false; };
+    const fail = (e) => { err.textContent = e.message; err.hidden = false; const f = forms.querySelector(".actions"); if (f && foot.hidden) f.before(err); else warnBox.after(err); };
     const clearErr = () => { err.hidden = true; };
 
     async function load(quiet) {
@@ -164,8 +166,8 @@
         }
       }
       if (!nodes.length) nodes.push(el("div", { class: "rsys", text: side === "requester"
-        ? "Henüz mesaj yok. İlk mesajı sen yazabilirsin; karşı taraf bağlantısından görür."
-        : "Henüz mesaj yok. Müşteriye buradan yazabilirsin." }));
+        ? "Henüz mesaj yok. İlk mesajı sen yazabilirsin" + (opts.account ? "." : "; karşı taraf bağlantısından görür.")
+        : "Henüz mesaj yok. " + (opts.account ? "İlk mesajı sen yazabilirsin." : "Müşteriye buradan yazabilirsin.") }));
       feed.replaceChildren(...nodes);
       if (atBottom || !feed.dataset.drawn) feed.scrollTop = feed.scrollHeight;
       feed.dataset.drawn = "1";
@@ -182,6 +184,7 @@
           el("div", { class: "muted small", text: "Senin numaran: " + c.mine }),
         ]));
       }
+      if (room.deal && room.open) out.push(dealCard(room.deal));
       const m = room.match;
       if (m && room.open) {
         const cur = (m.steps || []).find((s) => s.id === m.current);
@@ -208,6 +211,48 @@
         out.push(window.N3Cards.render(card, { onAction: quote }));
       }
       extra.replaceChildren(...out);
+    }
+
+    /* Anlaşma kartı: sıradaki adım, iki onaylı koşullar, bekleyen öneri. Koşulların adı ve türü sunucudan gelir. */
+    const termList = (lines) => el("ul", { class: "flist" }, lines.map((x) => el("li", {}, [el("span", { class: "k", text: x.label }), el("span", { text: x.value })])));
+    function dealCard(d) {
+      const acts = el("div", { class: "actions" });
+      const go = (text, path, body, cls) => el("button", { type: "button", class: "btn" + (cls ? " " + cls : ""), text, onclick: async (ev) => {
+        ev.currentTarget.disabled = true; clearErr();
+        try { apply(await call(opts, "POST", opts.base + path, body)); closeForm(); } catch (e) { await load(true); fail(e); }
+      } });
+      const ask = d.offer && !d.offer.mine;
+      if (ask) acts.append(go("Kabul ediyorum", "/answer", { offer: d.offer.id, yes: true }, "primary"), go("Olmaz", "/answer", { offer: d.offer.id, yes: false }));
+      if (d.step) acts.append(go("Onayla: " + d.step.label, "/step", { step: d.step.id }, d.step.now && !ask ? "primary" : ""));
+      if ((d.fields || []).length) acts.append(el("button", { type: "button", class: "btn" + (d.offer || d.agreed.length || (d.step && d.step.now) ? "" : " primary"), text: d.offer ? "Başka öneri yap" : "Gün, yer ya da tutar öner", onclick: () => offerForm(d.fields) }));
+      if (!d.say && !d.agreed.length && !acts.childNodes.length) return el("span", { hidden: true });
+      return el("div", { class: "rcard step deal" + (ask ? " now" : "") }, [
+        d.agreed.length ? el("div", { class: "rk", text: "Anlaştığınız" }) : null, d.agreed.length ? termList(d.agreed) : null,
+        d.offer ? el("div", { class: "rk", text: d.offer.mine ? "Önerin, cevap bekliyor" : "Yeni öneri" }) : null, d.offer ? termList(d.offer.lines) : null,
+        d.say ? el("div", { class: "small", text: d.say }) : null, acts]);
+    }
+    function offerForm(fields) {
+      const pad = (n) => String(n).padStart(2, "0");
+      const soon = new Date(Date.now() + 36e5), min = `${soon.getFullYear()}-${pad(soon.getMonth() + 1)}-${pad(soon.getDate())}T${pad(soon.getHours())}:00`;
+      const rows = fields.map((f) => [f, el("input", { class: "room-phone", "aria-label": f.label, ...(f.input === "time" ? { type: "datetime-local", min }
+        : f.input === "money" ? { type: "text", inputmode: "numeric", maxlength: "13", placeholder: "TL" } : { type: "text", maxlength: "300" }) })]);
+      const go = el("button", { type: "button", class: "btn primary", text: "Öner", onclick: async () => {
+        const terms = {}; clearErr();
+        for (const [f, i] of rows) {
+          const v = i.value.trim();
+          if (!v) continue;
+          if (f.input === "time") terms[f.id] = new Date(v).toISOString();
+          else if (f.input === "money") { const n = Number(v.replace(/[^\d]/g, "")); if (!n) return fail(new Error("Tutarı rakamla yaz.")); terms[f.id] = n; }
+          else terms[f.id] = v;
+        }
+        if (!Object.keys(terms).length) return fail(new Error("En az birini yaz."));
+        go.disabled = true;
+        try { apply(await call(opts, "POST", opts.base + "/offer", { terms })); closeForm(); } catch (e) { go.disabled = false; fail(e); }
+      } });
+      inlineForm([el("div", { class: "rk", text: "Önerin" }), el("div", { class: "muted small", text: "Yalnız değişeni yaz. Karşı taraf kabul edince ikinizin anlaşması olur." }),
+        ...rows.map(([f, i]) => el("label", { class: "room-term" }, [el("span", { class: "small", text: f.label }), i])),
+        el("div", { class: "actions" }, [go, el("button", { type: "button", class: "btn", text: "Vazgeç", onclick: closeForm })])]);
+      rows[0][1].focus();
     }
 
     async function postMessage(text, confirm) {
@@ -246,16 +291,18 @@
       if (data.room) apply({ room: data.room, card: null }); else await load();
     }
 
+    function closeForm() { forms.replaceChildren(); foot.hidden = false; }
     function inlineForm(nodes) {
-      extra.prepend(el("div", { class: "rcard form" }, nodes));
+      forms.replaceChildren(el("div", { class: "rcard form" }, nodes));
+      foot.hidden = !!opts.account;      // form açıkken yazma kutusu üstüne binmez
     }
 
     function shareContact() {
       const box = el("input", { type: "tel", class: "room-phone", placeholder: "05xx xxx xx xx", autocomplete: "tel" });
-      const go = el("button", { type: "button", class: "btn primary", text: "Paylaş", onclick: async (ev) => {
-        ev.currentTarget.disabled = true; clearErr();
-        try { apply(await call(opts, "POST", opts.base + "/contact", { phone: box.value })); }
-        catch (e) { ev.currentTarget.disabled = false; fail(e); }
+      const go = el("button", { type: "button", class: "btn primary", text: "Paylaş", onclick: async () => {
+        go.disabled = true; clearErr();
+        try { apply(await call(opts, "POST", opts.base + "/contact", { phone: box.value })); closeForm(); }
+        catch (e) { go.disabled = false; fail(e); }
       } });
       inlineForm([el("div", { class: "rk", text: "Numaramı paylaş" }),
         el("div", { class: "muted small", text: "Numaran karşı tarafa ancak o da kendi numarasını paylaşınca görünür." }),
@@ -270,14 +317,15 @@
         pick = k; for (const b of btns) b.classList.toggle("on", b === ev.currentTarget);
       } }));
       const note = el("input", { type: "text", class: "room-phone", maxlength: "300", placeholder: "Kısa not (isteğe bağlı)" });
-      const go = el("button", { type: "button", class: "btn primary", text: "Şikâyet et", onclick: async (ev) => {
+      const go = el("button", { type: "button", class: "btn primary", text: "Şikâyet et", onclick: async () => {
         if (!pick) return fail(new Error("Bir sebep seç."));
-        ev.currentTarget.disabled = true; clearErr();
+        go.disabled = true; clearErr();
         try {
           await call(opts, "POST", opts.base + "/report", Object.assign({ reason: pick }, note.value.trim() ? { note: note.value.trim() } : {}));
-          ev.currentTarget.closest(".rcard").replaceWith(el("div", { class: "rcard ok", text:
+          foot.hidden = false;
+          go.closest(".rcard").replaceWith(el("div", { class: "rcard ok", text:
             "Şikâyetin alındı. Yalnız karşı tarafın son mesajlarının kopyası incelenir; kimliğin ona gösterilmez." }));
-        } catch (e) { ev.currentTarget.disabled = false; fail(e); }
+        } catch (e) { go.disabled = false; fail(e); }
       } });
       inlineForm([el("div", { class: "rk", text: "Şikâyet et" }), el("div", { class: "room-chips" }, btns), note,
                   el("div", { class: "actions" }, [go])]);
@@ -318,6 +366,7 @@
     }
 
     send.addEventListener("click", () => postMessage(input.value));
+    input.addEventListener("input", clearErr);
     input.addEventListener("keydown", (ev) => {
       if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); postMessage(input.value); }
     });

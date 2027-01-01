@@ -459,7 +459,14 @@ async def test_visibility_suggestions_and_interest(client):
         assert next(x for x in m["suggestions"] if x["listing_id"] == lid)["interested"]
 
         got = (await seller.get(f"/v1/jobs/{sid}/match")).json()["interests"]
-        assert got[0]["phone"] == "+905321112233" and got[0]["note"] == "Nakit alırım"
+        assert "phone" not in got[0] and got[0]["note"] == "Nakit alırım"                  # numara gosterilmez, konusma vardir (147)
+        oda = f"/v1/talks/interest/{r.json()['talk']}"
+        assert got[0]["id"] == r.json()["talk"] and got[0]["unread"] == 0
+        r = await seller.post(oda + "/messages", json={"text": "Hâlâ duruyor, yarın bakabilirsin."})
+        assert r.status_code == 200 and "Nakit alırım" in r.json()["room"]["items"][0]["text"], r.text
+        assert (await seller.post(oda + "/messages", json={"text": "0532 111 22 33'ten ara"})).status_code == 422
+        r = (await buyer.get(oda)).json()["room"]
+        assert r["side"] == "requester" and any("yarın" in i["text"] for i in r["items"]) and "+90" not in str(r)
         assert got[0]["from"]["title"] == "Araba almak istiyorum"
         assert (await seller.get("/v1/me")).json()["interests"][0]["listing_title"] == "Arabamı satmak istiyorum"
         # kendi kaydina ilgi bildirilemez

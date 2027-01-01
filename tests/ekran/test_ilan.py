@@ -181,7 +181,7 @@ async def test_yayindaki_ilan_ilk_kez_gelene_eksiksiz(sayfa, urun, site):
         await secilen.click()
     mesaj = p.locator("[data-block=message]")
     await mesaj.get_by_role("button").first.click()
-    await expect(mesaj.locator("input[type=tel]")).to_be_visible()
+    await expect(mesaj.get_by_label("Not", exact=True)).to_be_visible()
     if urun:
         assert ad in await mesaj.get_by_label("Not", exact=True).input_value()
     await ctx.close()
@@ -205,7 +205,6 @@ async def test_ilana_ilk_kez_gelen_istegini_pencerede_onaylayip_gonderir(sayfa, 
     await p.goto(f"{site}/is/{lid}", wait_until="networkidle")
     mesaj = p.locator("[data-block=message]")
     await mesaj.get_by_role("button").first.click()
-    await mesaj.locator("input[type=tel]").fill("0532 111 22 33")
     for kutu in await mesaj.locator("input[type=text], textarea").all():
         await kutu.fill("Ayşe")
     for onay in await mesaj.locator("input[type=checkbox]").all():
@@ -216,11 +215,12 @@ async def test_ilana_ilk_kez_gelen_istegini_pencerede_onaylayip_gonderir(sayfa, 
     await expect(d.locator("#notice-go")).to_be_in_viewport(ratio=1)
     await p.keyboard.press("Escape")                                 # vazgecince yazdiklari durur
     await expect(d).to_have_count(0)
-    await expect(mesaj.locator("input[type=tel]")).to_have_value("0532 111 22 33")
+    await expect(mesaj.get_by_label("Not", exact=True)).to_have_value("Ayşe")
     await gonder.click()
     async with p.expect_response(lambda r: r.request.method == "POST" and "/v1/session/" not in r.url and r.ok):
         await d.locator("#notice-go").click()
     await expect(d).to_have_count(0)
+    await expect(mesaj.get_by_role("button", name="Telefonla kaydet")).to_be_visible()      # misafir cevabi kacirmasin
     await ctx.close()
 
 
@@ -242,7 +242,7 @@ async def test_urun_ilani_fiyat_ve_dugme_hep_elde(sayfa, site):
         await expect(dugme).to_be_in_viewport(ratio=1)
     await dugme.click()
     mesaj = p.locator("[data-block=message]")
-    await expect(mesaj.locator("input[type=tel]")).to_be_in_viewport(ratio=1)
+    await expect(mesaj.get_by_label("Not", exact=True)).to_be_in_viewport(ratio=1)
     if sayfa.size == "telefon":
         await expect(p.locator(".pr-bar")).to_be_hidden()
     assert await p.evaluate("() => document.documentElement.scrollWidth <= innerWidth + 1"), "Sayfa yana tasiyor"

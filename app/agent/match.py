@@ -5,7 +5,7 @@
   nesne/eylem/ihtiyac, "karsi tarafa gider" isaretli cevaplar ve sahibinin ekledigi resimler (photos.py). Kimlik ve iletisim bilgisi yok.
 - Oneriler: diger kullanicilarin gorunur kayitlari; once karsi taraf (satana alici, arayana sunan).
 - Iletisim karsilikli onayla: ilgilenen kendi numarasini birakir, numara yalniz kayit sahibine gider
-  (core.express_interest). Kayit sahibi isterse WhatsApp'tan doner.
+  (core.express_interest). Kayit sahibi isterse sitedeki konusmadan doner (147).
 - Ozel nitelikli is (sensitive_flag) gorunur yapilamaz (13.7); oneri almak serbesttir (sorgu iceride kalir).
 """
 from __future__ import annotations
@@ -535,9 +535,9 @@ async def suggestions(conn: AsyncConnection, owner_id: UUID, r: dict, limit: int
         rows = sorted(rows, key=order)
     rows = rows[:limit]
     cur = await conn.execute(
-        """SELECT payload ->> 'listing_id' AS lid FROM core.events
+        """SELECT payload ->> 'listing_id' AS lid, payload ->> 'ref' AS ref FROM core.events
             WHERE owner_id = %s AND kind = 'interest_sent'""", (owner_id,))
-    sent = {x["lid"] for x in await cur.fetchall()}
+    sent = {x["lid"]: x["ref"] for x in await cur.fetchall()}
     sale = await find.for_sale(conn, [x for x in rows if x["owner_id"] != owner_id])
     docs = await licenses.marks(conn, rows)
     out = []
@@ -550,7 +550,7 @@ async def suggestions(conn: AsyncConnection, owner_id: UUID, r: dict, limit: int
             **({"photo": a["photos"][0]} if a.get("photos") else {}),
             **{k: a[k] for k in ("object", "action", "need") if a.get(k)},
             "age_days": max(0, (datetime.now(timezone.utc) - x["created_at"]).days),
-            "interested": str(x["id"]) in sent,
+            "interested": str(x["id"]) in sent, **({"talk": sent[str(x["id"])]} if sent.get(str(x["id"])) else {}),
             # Randevu sayfasi: "Ilgileniyorum" yerine dogrudan randevu (hizmet + saat secimi)
             "booking": isinstance(open_attrs(a).get("booking"), dict),
         })
@@ -558,7 +558,7 @@ async def suggestions(conn: AsyncConnection, owner_id: UUID, r: dict, limit: int
 
 
 async def received(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | None = None, limit: int = 20) -> list[dict]:
-    """Kayitlarima gelen 'ilgileniyorum' bildirimleri (numara ilgilenenin kendi verdigi)."""
+    """Kayitlarima gelen 'ilgileniyorum' bildirimleri; cevap konusmadan verilir (unread), numara yalniz konusmasi olmayan eskide durur."""
     cur = await conn.execute(
         """SELECT id, intent_id, payload, created_at FROM core.events
             WHERE owner_id = %s AND kind = 'interest_received' AND (%s::uuid IS NULL OR intent_id = %s)
@@ -570,7 +570,9 @@ async def received(conn: AsyncConnection, owner_id: UUID, intent_id: UUID | None
         out.append({"id": str(e["id"]), "intent_id": str(e["intent_id"]) if e["intent_id"] else None,
                     "listing_title": p.get("listing_title"), "note": p.get("note") or "",
                     "phone": p.get("phone"), "from": p.get("from") or {}, "at": e["created_at"].isoformat()})
-    return out
+    from app.rooms import work
+
+    return [{k: v for k, v in x.items() if k != "phone" or "unread" not in x} for x in await work.mark(conn, "interest", out)]
 
 
 def share_url(listing_id: UUID | str) -> str:
@@ -924,9 +926,9 @@ async def set_place(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, city
     return {"ok": True, "place": c["place"]}
 
 
-async def express_interest(conn: AsyncConnection, owner_id: UUID, listing_id: UUID, *, phone_e164: str,
+async def express_interest(conn: AsyncConnection, owner_id: UUID, listing_id: UUID, *, phone_e164: str | None,
                            note: str, intent_id: UUID | None) -> dict:
-    """Ilgilenen kullanici: kendi numarasini ve kisa notunu kayit sahibine birakir."""
+    """Ilgilenen kullanici: kisa notunu kayit sahibine birakir; cevap sitedeki konusmadan gelir. Donus: konusmanin kimligi (talk)."""
     frm = {}
     if intent_id:
         r = await _intent(conn, owner_id, intent_id)
@@ -935,7 +937,7 @@ async def express_interest(conn: AsyncConnection, owner_id: UUID, listing_id: UU
             key = (owner_id, r["constraints"].get("type") or r["constraints"].get("trade"))
             docs = (await licenses.public(conn, [key])).get(key) if key[1] else None      # bu isin meslegine ait onayli belgesi (138)
             frm = {"title": pv["title"], "role_label": pv["role_label"], "fields": pv["fields"][:4], **({"documents": [d["label"] for d in docs]} if docs else {})}
-    payload = {"phone": phone_e164, "note": redact(note.strip())[:280], "from": frm}
+    payload = {**({"phone": phone_e164} if phone_e164 else {}), "note": redact(note.strip())[:280], "from": frm}
     try:
         cur = await conn.execute("SELECT core.express_interest(%s, %s) AS id", (listing_id, Jsonb(payload)))
     except (errors.NoDataFound, errors.RaiseException) as e:
@@ -944,6 +946,8 @@ async def express_interest(conn: AsyncConnection, owner_id: UUID, listing_id: UU
         raise FlowError("Numara veya not geçersiz.", 422) from e
     eid = (await cur.fetchone())["id"]
     if eid is None:
-        return {"ok": True, "duplicate": True}
-    await _event(conn, owner_id, intent_id, "interest_sent", {"listing_id": str(listing_id)})
-    return {"ok": True, "duplicate": False}
+        old = await (await conn.execute("""SELECT payload ->> 'ref' AS ref FROM core.events WHERE owner_id = %s AND kind = 'interest_sent'
+                                              AND payload ->> 'listing_id' = %s ORDER BY created_at DESC LIMIT 1""", (owner_id, str(listing_id)))).fetchone()
+        return {"ok": True, "duplicate": True, "talk": (old or {}).get("ref")}
+    await _event(conn, owner_id, intent_id, "interest_sent", {"listing_id": str(listing_id), "ref": str(eid)})
+    return {"ok": True, "duplicate": False, "talk": str(eid)}
