@@ -58,7 +58,7 @@ class DeepSeekProvider:
         limit = max_tokens or self._s.deepseek_max_tokens
         pics = [] if image is None else [image] if isinstance(image, bytes) else image
         said: str | list[dict] = user if not pics else [
-            *({"type": "image_url", "image_url": {"url": f"data:image/{'jpeg' if p[:2] == b'\xff\xd8' else 'png'};base64," + base64.b64encode(p).decode()}} for p in pics),
+            *({"type": "image_url", "image_url": {"url": f"data:image/{'jpeg' if p[:2].hex() == 'ffd8' else 'png'};base64," + base64.b64encode(p).decode()}} for p in pics),
             {"type": "text", "text": user}]
         body = {
             "model": self._s.deepseek_model,

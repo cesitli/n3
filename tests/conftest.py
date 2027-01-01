@@ -17,3 +17,14 @@ def _ogrenilen_onbellek():
     sayfalari sonrakinin varsayilanlarini degistirmesin."""
     if m := sys.modules.get("app.agent.pagelearn"):
         m._cache.clear()
+
+
+@pytest.fixture(autouse=True)
+def _sahipsiz_havuz():
+    """Veritabani olmadan sayfa acan deneme (TestClient), dongusu kapanmis bir baglanti havuzu birakir. Kapali dongunun havuzu
+    kapatilamaz (Python 3.11: "Event loop is closed"); sonraki deneme kendi havuzunu acsin diye birakilir."""
+    if p := sys.modules.get("app.db.pool"):
+        for ad in ("_pool", "_pay_pool"):
+            havuz = getattr(p, ad)
+            if havuz is not None and any(t.get_loop().is_closed() for t in havuz._workers):
+                setattr(p, ad, None)
