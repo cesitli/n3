@@ -5704,6 +5704,7 @@
     const url = `/v1/listings/${encodeURIComponent(listingId)}/bids`;
     const box = el("section", { class: "card bid", "aria-label": "Teklifler" });
     const label = el("span", { class: "bid-k" }), amount = el("b", { class: "bid-v", "aria-live": "polite" }), count = el("span", { class: "bid-s" });
+    const more = el("button", { type: "button", class: "link-btn bid-open", "aria-expanded": "false", onclick: () => openList(list.hidden) }), list = el("div", { class: "bid-list", hidden: true });
     const left = el("b", { class: "bid-left" }), ends = el("span", { class: "bid-s" });
     const mine = el("p", { class: "bid-me" }), act = el("div", { class: "bid-act" }), msg = el("div", { class: "say", "aria-live": "polite" });
     let v = null, skew = 0, timer = 0, tick = 0, form = null;
@@ -5718,7 +5719,12 @@
       label.textContent = open ? (x.bids ? (low() ? "En düşük teklif" : "En yüksek teklif") : low() ? "Tavan fiyat" : "Başlangıç fiyatı") : { sold: low() ? "Tamamlandı" : "Satıldı", won: "Kazanan teklif", unsold: low() ? "Teklif gelmedi" : "Satılmadı", cancelled: "İlan kaldırıldı", dropped: low() ? "Tamamlanmadı" : "Satış tamamlanmadı" }[x.status];
       amount.textContent = x.bids || open ? bidTl(x.top || x.start) : "";
       amount.hidden = !amount.textContent;
-      count.textContent = x.bids ? `${x.bids} teklif · ${x.bidders} kişi` : open ? "Henüz teklif yok" : "Teklif gelmedi";
+      count.textContent = x.bids ? "" : open ? "Henüz teklif yok" : "Teklif gelmedi";
+      count.hidden = !!x.bids;
+      more.hidden = !x.bids;
+      moreText();
+      amount.classList.toggle("go", !!x.bids);
+      if (!list.hidden && was && (was.bids !== x.bids || was.status !== x.status)) openList(true);
       ends.textContent = open ? `${bidEnd(x.ends_at)} biter` : `${bidEnd(x.ends_at)} bitti`;
       mine.textContent = x.line || "";
       mine.hidden = !x.line;
@@ -5727,6 +5733,26 @@
       else if (form) form.raise();
       clock();
     }
+    /* Teklifler tek tek: tutar, başlangıçtan farkı, zamanı. İlan sahibine teklif verenin sırası ve tamamladığı iş sayısı da gelir; adı gelmez. */
+    const moreText = () => { more.textContent = `${v.bids} teklif · ${v.bidders} kişi · ${list.hidden ? "Ayrıntıları gör" : "Kapat"}`; };
+    async function openList(on) {
+      list.hidden = !on;
+      more.setAttribute("aria-expanded", String(on));
+      moreText();
+      if (!on) return;
+      let rows;
+      try { rows = (await api("GET", url + "/all")).bids; }
+      catch (e) { return list.replaceChildren(say(e.message, "err")); }
+      list.replaceChildren(...rows.map((b, i) => {
+        const gap = Math.abs(v.start - b.amount), tag = b.won ? "Kazandı" : i === 0 && !over() ? (low() ? "En düşük" : "En yüksek") : "";
+        const who = b.mine ? "Senin teklifin" : b.who ? `${b.who}. teklif veren · numarası doğrulanmış` + (b.done ? ` · burada ${b.done} iş tamamladı` : b.done === 0 ? " · burada henüz iş tamamlamadı" : "") : "";
+        return el("div", { class: "bid-row" }, [
+          el("div", { class: "bid-line" }, [el("span", {}, [el("b", { text: bidTl(b.amount) }), tag ? el("span", { class: "bid-tag", text: tag }) : null].filter(Boolean)), el("span", { class: "bid-s", text: bidEnd(b.at) })]),
+          who ? el("span", { class: "bid-s", text: who }) : null,
+          el("span", { class: "bid-s", text: gap ? `${low() ? "Tavan fiyattan" : "Başlangıçtan"} ${bidTl(gap)} ${low() ? "düşük" : "yüksek"}` : low() ? "Tavan fiyattan" : "Başlangıç fiyatından" })].filter(Boolean));
+      }), ...(v.bids > rows.length ? [el("span", { class: "bid-s", text: `En iyi ${rows.length} teklif görünüyor.` })] : []));
+    }
+    amount.addEventListener("click", () => { if (v && v.bids) openList(list.hidden); });
     function clock() {
       left.textContent = over() ? "Süre bitti" : bidLeft(Date.parse(v.ends_at) - now());
       left.classList.toggle("soon", !over() && Date.parse(v.ends_at) - now() < 3600e3);
@@ -5807,7 +5833,7 @@
       return el("div", {}, [el("p", { class: "small", text: low() ? "Alıcı seni arayacak. İşi ya da ürünü teslim edip ödemeni alınca buradan onayla." : "Satıcı seni arayacak. Ürünü alıp ödemeyi yapınca buradan onayla." }),
         el("div", { class: "actions" }, [el("button", { type: "button", class: "btn primary", text: "Onayla: " + cur.label, onclick: answer("confirm") }), no])]);
     }
-    box.append(el("div", { class: "bid-top" }, [el("div", {}, [label, amount, count]), el("div", { class: "bid-time" }, [el("span", { class: "bid-k", text: "Kalan süre" }), left, ends])]), mine, act, msg);
+    box.append(el("div", { class: "bid-top" }, [el("div", {}, [label, amount, count, more]), el("div", { class: "bid-time" }, [el("span", { class: "bid-k", text: "Kalan süre" }), left, ends])]), list, mine, act, msg);
     take(first);
     plan();
     tick = setInterval(() => { if (box.dataset.seen && !box.isConnected) return clearInterval(tick); if (box.isConnected) box.dataset.seen = "1"; clock(); }, 1000);

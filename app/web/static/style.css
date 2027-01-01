@@ -2207,6 +2207,13 @@ a.fd-item { text-decoration: none; }
 .bid-left { font-size: 20px; line-height: 1.7; font-variant-numeric: tabular-nums; }
 .bid-left.soon { color: var(--err); }
 .bid-s { font-size: 13px; color: var(--muted); }
+.bid-v.go { cursor: pointer; }
+.bid-open { padding: 0; font-size: 14px; text-align: left; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+.bid-list { display: flex; flex-direction: column; border-top: 1px solid var(--line2); }
+.bid-row { display: flex; flex-direction: column; gap: 2px; padding: 12px 0; border-bottom: 1px solid var(--line2); }
+.bid-line { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.bid-line b { font-size: 17px; font-variant-numeric: tabular-nums; }
+.bid-tag { margin-left: 8px; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--ok-bg); color: var(--ok); }
 .bid-me { margin: 0; padding: 10px 12px; border-radius: 10px; font-weight: 600; font-size: 14px; background: var(--warn-bg); color: var(--warn); }
 .bid-me.ok { background: var(--ok-bg); color: var(--ok); }
 .bid-act p, .bid-terms p { margin: 0; }
