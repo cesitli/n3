@@ -9,7 +9,7 @@ import pytest
 from psycopg.rows import dict_row
 
 from app import actions, catalog
-from app.agent import bidding, match, outcomes
+from app.agent import bidding, jobs, match, outcomes
 from app.agent.bidding import SetupIn
 from app.agent.flow import FlowError
 from app.config import get_settings
@@ -957,6 +957,67 @@ async def test_sahibinin_sozu_ancak_itiraz_edilmezse_gorunur(c, itiraz):
     await c.execute("RESET ROLE")
     await c.execute("UPDATE core.bid_walks SET at = now() - interval '4 days' WHERE bidder_id = %s", (mehmet,))
     assert (await _sicil(c, sahip, "mehmet", mehmet)).get("failed") == (None if itiraz else 1)
+
+
+async def _sonraki_ilan(c, sahip) -> UUID:
+    """Ayni kisinin ayni roldeki yeni ilani."""
+    await c.execute("RESET ROLE")
+    iki = await _is(c, sahip, _islem("low"), [], matrix={"object": "ofis boyası", "action": "yaptırmak"})
+    await _ol(c, sahip)
+    await bidding.save(c, sahip, iki, SetupIn(start=5_000, step=100, days=7))
+    await match.set_visibility(c, sahip, iki, on=True, accept_terms=True)
+    return UUID((await (await c.execute("SELECT constraints ->> 'listing_id' AS l FROM core.intents WHERE id = %s", (iki,))).fetchone())["l"])
+
+
+@pytest.mark.parametrize("ne_zaman", ["sure bitmeden", "kazanan belliyken"])
+async def test_teklif_toplayan_vazgecerse_ucretler_doner_ve_sonraki_ilaninda_yazar(c, ne_zaman):
+    await _ucret(c)
+    sahip, iid, lid, _ = await _yayinda(c, best="low")
+    ks = [await _kisi(c, NO[k]) for k in ("zeynep", "ayse", "mehmet")]
+    for o, kim, t in zip(ks, ("zeynep", "ayse", "mehmet"), (9_000, 8_500, 8_000)):
+        await _yukle(c, o, 1000)
+        await _teklif(c, o, lid, t, kim, fee_kurus=200)
+    if ne_zaman == "sure bitmeden":
+        await _ol(c, sahip)
+        await match.set_visibility(c, sahip, iid, on=False)
+    else:
+        await _son(c, lid)
+        await _ol(c, sahip)
+        assert "sonraki ilanlarında görünür" in (await jobs.give_up(c, sahip, iid))["reply"]
+        await jobs.close_job(c, sahip, iid)
+    for o in ks:
+        assert await _kredi(c, o) == 1000
+        await _ol(c, o)
+        v = await bidding.public(c, lid)
+        assert "krediye döndü" in v["line"] and "can_deny" not in v
+        assert any(("kaldırdı" if ne_zaman == "sure bitmeden" else "vazgeçti") in h for h in await _haber(c, o))
+    await c.execute("RESET ROLE")
+    assert (await (await c.execute("SELECT count(*) AS n FROM core.bid_walks WHERE listing_id = %s", (lid,))).fetchone())["n"] == 0
+    l2 = await _sonraki_ilan(c, sahip)
+    await _ol(c, ks[0])
+    assert (await bidding.public(c, l2))["owner_quit"] == 1
+    await _temiz(c)
+
+
+@pytest.mark.parametrize("son", ["teklif yok", "kazanan birakti", "bu kisiyle olmadi", "yonetim gizledi"])
+async def test_vazgecme_sayilmayanlar(c, son):
+    if son == "teklif yok":
+        sahip, iid, lid, _ = await _yayinda(c, best="low")
+        await _ol(c, sahip)
+        await match.set_visibility(c, sahip, iid, on=False)
+    else:
+        sahip, iid, lid, mehmet, _, _ = await _uclu(c)
+        if son == "kazanan birakti":
+            await _vazgec(c, mehmet, lid)
+        elif son == "yonetim gizledi":
+            await c.execute("RESET ROLE")
+            await c.execute("UPDATE core.nodes SET attributes = attributes || '{\"moderation\": {}}' WHERE id = %s", (lid,))
+        await _ol(c, sahip)
+        if son == "bu kisiyle olmadi":
+            await outcomes.match_leave(c, iid, sahip)
+        await jobs.close_job(c, sahip, iid)
+    await c.execute("RESET ROLE")
+    assert (await (await c.execute("SELECT quit_at FROM core.biddings WHERE listing_id = %s", (lid,))).fetchone())["quit_at"] is None
 
 
 async def test_isi_toptan_kapatan_sahibi_kazanana_kayit_dusurmez(c):

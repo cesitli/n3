@@ -210,7 +210,7 @@ async def view(conn: AsyncConnection, listing_id: UUID) -> dict | None:
     """Ilanin teklif durumu, bakana gore (core.bidding_view); suresi dolduysa once sonucu yazilir. 140 kurulmamissa None."""
     try:
         async with conn.transaction():
-            cur = await conn.execute("SELECT core.bidding_view(%s) AS v", (listing_id,))
+            cur = await conn.execute("SELECT core.bidding_view(%s) || core.bid_quits(%s) AS v", (listing_id, listing_id))
             v = (await cur.fetchone())["v"]
     except (errors.UndefinedFunction, errors.UndefinedTable):
         return None
@@ -241,7 +241,7 @@ async def mine(conn: AsyncConnection, limit: int = 20) -> list[dict]:
     """Teklif verdigim ilanlar."""
     try:
         async with conn.transaction():
-            cur = await conn.execute("SELECT v FROM core.my_bids(%s) AS v", (limit,))
+            cur = await conn.execute("SELECT v || coalesce(core.bid_quits((v ->> 'listing_id')::uuid), '{}') AS v FROM core.my_bids(%s) AS v", (limit,))
             return [{**x["v"], "state": bidder_line(x["v"])} for x in await cur.fetchall()]
     except (errors.UndefinedFunction, errors.UndefinedTable):
         return []
@@ -319,6 +319,8 @@ def bidder_line(v: dict) -> str:
     if o := v.get("offer"):
         if o.get("mine"):
             return f"Kazananla olmadı, sıra sende: {tl(o['amount'])} teklifinle {'işi' if v.get('best') == 'low' else 'ürünü'} almak ister misin? Cevap için son an: {until(o, 'by')}."
+    if v.get("quit") and st == "dropped":
+        return ("Kazanmıştın, ama " if v.get("won") else "") + f"{w['owner'] if v.get('won') else w['Owner']} vazgeçti, iş kimseyle sürmedi." + back_line(v)
     if v.get("walked") and not (v.get("won") and st in ("won", "sold")):
         return ("Kazanmıştın, vazgeçtin." if v["walked"] == "bidder" else f"Kazanmıştın; {w['owner']} seninle tamamlanmadığını söyledi.") + back_line(v)
     if v.get("won"):
@@ -410,6 +412,8 @@ def _notice(v: dict) -> tuple[str, str] | None:
     if v.get("can_deny"):
         return "talked", (f"{w['Owner']} seninle görüştüğünü söyledi. Seni aramadıysa bildir." if not v.get("walked") else
                           f"{w['Owner']} işin seninle tamamlanmadığını söyledi. Doğru değilse 3 gün içinde bildir; yoksa sonraki tekliflerinde ilan sahiplerine görünür.")
+    if v.get("quit"):
+        return "quit", bidder_line(v)
     if v.get("walked") == "bidder" and not v.get("won"):
         return None                               # kendisi birakti; sonrasi onu ilgilendirmez
     if not v.get("won"):

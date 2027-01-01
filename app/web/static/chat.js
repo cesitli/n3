@@ -5834,6 +5834,7 @@
         if (bad() && document.activeElement !== inp) inp.put(v.next);
         fee.textContent = v.fee ? v.fee.say : ""; fee.hidden = !v.fee;
         past.textContent = [v.owner_silent ? `Bu ${low() ? "alıcı" : "satıcı"} daha önce ${v.owner_silent} ilanında kazananı aramadı.` : "",
+          v.owner_quit ? `${v.owner_silent ? "" : `Bu ${low() ? "alıcı" : "satıcı"} daha önce `}${v.owner_quit} ilanında teklif aldıktan sonra vazgeçti.` : "",
           v.owner_denied ? `${v.owner_denied} ilanında kazananla sözleri çelişti.` : ""].filter(Boolean).join(" "); past.hidden = !past.textContent;
         label2();
       };
@@ -5929,7 +5930,7 @@
     days.disabled = live;
     const row = (t, x) => el("label", { class: "bid-in" }, [el("span", { class: "small", text: t }), x]);
     const node = el("div", { class: "bid-terms" }, [row(low ? "En çok ne kadar ödersin? (TL)" : tStart, start), row(`Her teklif en az ne kadar ${low ? "düşsün" : "artsın"}? (TL)`, step), row("Kaç gün sürsün?", days),
-      el("p", { class: "muted small", text: (low ? "Süre bitince en düşük teklif kazanır ve verenin numarası sana gelir. Teklif gelmezse “Teklif gelmedi” diye kapanır." : "Süre bitince en yüksek teklifi veren alır ve numarası sana gelir. Teklif gelmezse “Satılmadı” diye kapanır.") + (s.extend ? ` Son ${s.extend} dakikada teklif gelirse süre ${s.extend} dakikaya uzar.` : "") + (s.answer_days ? ` Kazananı ${s.answer_days} gün içinde aramazsan iş kapanır ve bu, sonraki ilanlarında görünür.` : "") })]);
+      el("p", { class: "muted small", text: (low ? "Süre bitince en düşük teklif kazanır ve verenin numarası sana gelir. Teklif gelmezse “Teklif gelmedi” diye kapanır." : "Süre bitince en yüksek teklifi veren alır ve numarası sana gelir. Teklif gelmezse “Satılmadı” diye kapanır.") + (s.extend ? ` Son ${s.extend} dakikada teklif gelirse süre ${s.extend} dakikaya uzar.` : "") + (s.answer_days ? ` Kazananı ${s.answer_days} gün içinde aramazsan ya da teklif aldıktan sonra vazgeçersen bu, sonraki ilanlarında görünür.` : "") })]);
     return { node, get: () => {
       if (!start.num()) throw new Error(low ? "Tavan fiyatı yaz." : "Başlangıç fiyatını yaz.");
       if (!step.num()) throw new Error(low ? "En az düşüşü yaz." : "En az artışı yaz.");
@@ -6961,7 +6962,7 @@
       const off = el("button", { type: "button", class: "btn", text: "Yayından kaldır", onclick: () => {
         if (bid && bid.live && bid.live.bids && !off.dataset.sure) {
           off.dataset.sure = "1"; off.textContent = "Evet, kaldır";
-          return box.append(say(`${bid.live.bids} teklif geldi. Kaldırırsan hepsi düşer ve ${tender ? "ters ihale" : "satış"} iptal olur.`));
+          return box.append(say(`${bid.live.bids} teklif geldi. Kaldırırsan hepsi düşer ve ${tender ? "ters ihale" : "satış"} iptal olur, ücretleri geri döner. Bu, sonraki ilanlarında “teklif aldıktan sonra vazgeçti” diye görünür.`));
         }
         post({ on: false }, off);
       } });
@@ -7478,6 +7479,16 @@
       }
       ev.target.disabled = true;
       try { await api("POST", `/v1/jobs/${encodeURIComponent(id)}/match/leave`, {}); refresh(); }
+      catch (e) { ev.target.disabled = false; fail(e); }
+    } }));
+    // Kendisi vazgeçtiyse kazananı suçlamasın: ayrı düğme, kazananın kaydına bir şey geçmez (146)
+    if (bid && cur) acts.append(el("button", { type: "button", class: "link-btn", text: "Ben vazgeçtim", onclick: async (ev) => {
+      if (!ev.target.dataset.sure) {
+        ev.target.dataset.sure = "1"; ev.target.textContent = "Evet, işi kapat";
+        return fail(new Error("İş kimseyle sürmez, sıradakine de sorulmaz. Teklif verenlere haber gider, ücretleri döner. Bu, sonraki ilanlarında “teklif aldıktan sonra vazgeçti” diye görünür."));
+      }
+      ev.target.disabled = true;
+      try { await api("POST", `/v1/jobs/${encodeURIComponent(id)}/close`, {}); refresh(); }
       catch (e) { ev.target.disabled = false; fail(e); }
     } }));
     return el("div", { class: "card" }, [

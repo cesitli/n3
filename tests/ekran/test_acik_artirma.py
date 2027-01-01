@@ -366,6 +366,11 @@ async def test_teklif_ucreti_sart_ve_cevapsiz_kalma(sayfa):
             assert c.execute("SELECT talked_at IS NOT NULL FROM core.biddings WHERE listing_id = %s", (lid,)).fetchone()[0]
 
         # Kazananla olmadi: siradakine sorulur, kabul edince is ona gecer (145)
+        await p.get_by_role("button", name="Ben vazgeçtim", exact=True).click()      # once ne olacagini soyler (146)
+        await expect(p.get_by_text("teklif aldıktan sonra vazgeçti").first).to_be_visible()
+        await expect(p.get_by_role("button", name="Evet, işi kapat", exact=True)).to_be_visible()
+        await _tasmiyor(p)
+        await sayfa.shot("ben-vazgectim")
         birak = p.get_by_role("button", name=re.compile("^Ulaşamadım"))
         await birak.click()
         await p.get_by_role("button", name="Evet, vazgeç", exact=True).click()
