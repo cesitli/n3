@@ -53,11 +53,12 @@ class DeepSeekProvider:
                 raise LLMError(f"deepseek: {type(e).__name__}") from e
         raise LLMError("deepseek: yeniden deneme basarisiz")  # ulasilmaz
 
-    async def complete_json(self, system: str, user: str, *, purpose: str, image: bytes | None = None,
+    async def complete_json(self, system: str, user: str, *, purpose: str, image: bytes | list[bytes] | None = None,
                             max_tokens: int | None = None, timeout_s: float | None = None, think: bool = True) -> LLMResult:
         limit = max_tokens or self._s.deepseek_max_tokens
-        said: str | list[dict] = user if image is None else [
-            {"type": "image_url", "image_url": {"url": "data:image/png;base64," + base64.b64encode(image).decode()}},
+        pics = [] if image is None else [image] if isinstance(image, bytes) else image
+        said: str | list[dict] = user if not pics else [
+            *({"type": "image_url", "image_url": {"url": f"data:image/{'jpeg' if p[:2] == b'\xff\xd8' else 'png'};base64," + base64.b64encode(p).decode()}} for p in pics),
             {"type": "text", "text": user}]
         body = {
             "model": self._s.deepseek_model,

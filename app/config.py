@@ -88,6 +88,8 @@ class Settings(BaseSettings):
     # Katalog urunlerine ozgun metin (120): satici basina 24 saatte en cok bu kadar cagri; 10 urun iki cagridir. 0: metin yazilmaz.
     # 15 bin urun yaklasik 3.000 cagri, 2-5 dolar (DeepSeek, Aralik 2026; ucuz saat ve pahali saat).
     supply_text_daily_llm_calls: int = 5000
+    # Bilgisi az urunun fotografina bakmak (metni ondan yazilir): urun basina bir cagri, 1.000 urun yaklasik 0,4 dolar. 0: bakilmaz.
+    supply_look_daily_llm_calls: int = 8000
     # Anlamla eslestirme (124; gorev: python -m app.meaning.worker): kisi basina 24 saatte en cok kac kez aday okutulur.
     match_daily_llm_calls: int = 60
     meaning_dir: str = "~/.cache/n3-anlam"   # vektor modelinin dosyalari (550 MB)

@@ -887,6 +887,7 @@ async def test_own_texts_are_approved_once(client, ted, monkeypatch):  # noqa: F
                 Model.asked += len(rows)
                 out = {"metinler": {str(x["no"]): ozel[x["ad"].split()[-1]] + " İçeceği 99 saat korur." for x in rows}}      # 99 bilgide yok: cumle atilir
             return LLMResult(text=json.dumps(out), provider="deneme", model="m", input_tokens=1, output_tokens=1, cost_usd=0.0)
+    monkeypatch.setattr(texts, "looks", lambda: False)                                    # fotografa bakmak ayri denenir (asagida)
     monkeypatch.setattr(texts, "COPIED", 2)                                               # deneme metni kaynagin aynisi; kopya denetimi test_text_checks'te
     fid = lambda: _q("SELECT id, owner_id FROM core.supply_feeds WHERE intent_id = %s", iid)[0]  # noqa: E731
     yaz = lambda: texts.write(fid()[1], fid()[0], float("inf"))  # noqa: E731
@@ -936,6 +937,104 @@ async def test_own_texts_are_approved_once(client, ted, monkeypatch):  # noqa: F
         assert sayfa("K6")["text"] == ozel["K6"] and sayfa("K6")["search_terms"]
         await _new_guest(cl)                                                              # baskasinin metinleri gorunmez
         assert (await cl.get(f"/v1/jobs/{iid}/supply/texts")).status_code in (403, 404)
+    finally:
+        llm.set_provider(None)
+
+
+async def test_poor_goods_get_their_text_from_the_photo(client, ted, monkeypatch):  # noqa: F811
+    """Tedarikci ad disinda bir sey yazmadiysa urunun fotografina bakilir; gorunen bilgiyle yazilan metin de onaysiz yayina girmez."""
+    from app.llm import client as llm
+    from app.llm.base import LLMError, LLMResult
+    from app.supply import texts
+
+    metin = {"K0": "Lacivert gövdeli el feneri, kayışından bileğe takılır ve ucunda yuvarlak cam vardır. Açma düğmesi yan yüzdedir, üzerinde 12 W yazar, arka kapağı çevrilerek açılır.",
+             "K1": "Kırmızı çerçeveli masa saati üç ayak üzerinde durur, kadranında iri rakamlar bulunur. Arka yüzünde iki ayar kolu ve pil kapağı vardır, akrebi beyaz renktedir."}
+    gorunen = {"K0": ["lacivert gövde, kayış", "yan yüzde açma düğmesi", "üzerinde 12 W yazısı", "yuvarlak cam", "2 yıl garanti", "www.ornek.com"], "K1": ["kırmızı çerçeve", "üç ayak", "arkada iki ayar kolu"]}
+    for k, r in ted.rows.items():
+        r["name"], r["desc"] = f"Ürün {k}", f"Ürün {k}"
+    cl = client
+    _, iid, _ = await _katalog(cl, ted)
+
+    class Model:
+        name, tier, bakti, sordu, hata = "deneme", 0, [], [], "HTTP 503"
+
+        async def complete_json(self, system, user, *, purpose, image=None, **_):
+            d = json.loads(user)
+            if purpose == "supply_look":
+                assert image and all(x[:2] == b"\xff\xd8" for x in image) and set(d) == {"ad", "kategori"}
+                if Model.hata:
+                    raise LLMError("deneme: " + Model.hata)
+                k = d["ad"].split()[-1]
+                Model.bakti.append(k)
+                out = {"uyuyor": k in gorunen, "gorunen": gorunen.get(k, ["başka bir ürün", "mavi"])}
+            elif "cumleler" in d["urunler"][0]:
+                out = {"kotu": {}}
+            else:
+                Model.sordu += d["urunler"]
+                out = {"metinler": {str(x["no"]): metin[x["ad"].split()[-1]] + " Pil ürüne dahildir." for x in d["urunler"]}}      # gorunen parcanin geldigi soylenemez
+            return LLMResult(text=json.dumps(out), provider="deneme", model="m", input_tokens=1, output_tokens=1, cost_usd=0.0)
+    fid = _q("SELECT id, owner_id FROM core.supply_feeds WHERE intent_id = %s", iid)[0]
+    yaz = lambda: texts.write(fid[1], fid[0], float("inf"))  # noqa: E731
+    durum = lambda: dict(_q("SELECT s.sku, t.state FROM core.supply_texts t JOIN core.supply_sources s ON s.listing_id = t.listing_id WHERE s.feed_id = %s", fid[0]))  # noqa: E731
+    llm.set_provider(Model())
+    try:
+        with monkeypatch.context() as m:
+            m.setattr(texts, "looks", lambda: False)
+            await yaz()
+        assert set(durum().values()) == {"short"} and not Model.bakti                     # bugunku canli durum
+        await yaz()
+        assert set(durum().values()) == {"short"}                                         # kesinti hak yemez, sonra yeniden bakilir
+        Model.hata = ""
+        assert await yaz() == 6 and sorted(Model.bakti) == sorted(ted.rows)
+        assert durum() == {k: "ready" if k in gorunen else "short" for k in ted.rows}
+        assert await yaz() == 0 and len(Model.bakti) == 6                                 # ayni fotografa ikinci kez bakilmaz
+        assert "garanti" not in str(Model.sordu) and "ornek.com" not in str(Model.sordu)
+        assert "search_terms" not in _ilanlar(iid)["K0"]
+        v = await _bekle(cl, iid)
+        assert v["texts"]["open"] == 2 and v["texts"]["ask"]
+        assert (await cl.post(f"/v1/jobs/{iid}/supply/texts", json={"ok": True, "later": True})).status_code == 200
+        await _bekle(cl, iid)
+        a = _ilanlar(iid)
+        assert a["K0"]["text"] == metin["K0"] and a["K0"]["search_terms"] and "search_terms" not in a["K2"]
+    finally:
+        llm.set_provider(None)
+
+
+async def test_photo_texts_wait_for_a_seller_who_agreed_before_them(client, ted):  # noqa: F811
+    """ "Sonradan gelenler de" onayi fotograftan yazilan metinden once verildiyse onu kapsamaz: satici bir kez gorur."""
+    from app.llm import client as llm
+    from app.llm.base import LLMResult
+    from app.supply import texts
+
+    for k, r in ted.rows.items():
+        r["name"], r["desc"] = f"Ürün {k}", f"Ürün {k}"
+    _, iid, _ = await _katalog(client, ted)
+    renk = dict(zip(ted.rows, ("lacivert kadife", "turuncu çizgili", "gri örgülü", "yeşil benekli", "mor simli", "bej pütürlü"), strict=False))
+
+    class Model:
+        name, tier = "deneme", 0
+
+        async def complete_json(self, system, user, *, purpose, **_):
+            d = json.loads(user)
+            if purpose == "supply_look":
+                out = {"uyuyor": True, "gorunen": [renk[d["ad"].split()[-1]], "iki cep", "yuvarlak yaka"]}
+            elif "cumleler" in d["urunler"][0]:
+                out = {"kotu": {}}
+            else:
+                out = {"metinler": {str(x["no"]): " ".join(f"Bu {renk[x['ad'].split()[-1]]} parçanın {w} {renk[x['ad'].split()[-1]]} görünür." for w in ("yakası", "cebi", "kolu", "eteği", "arkası")) for x in d["urunler"]}}
+            return LLMResult(text=json.dumps(out), provider="deneme", model="m", input_tokens=1, output_tokens=1, cost_usd=0.0)
+    fid = _q("SELECT id, owner_id FROM core.supply_feeds WHERE intent_id = %s", iid)[0]
+    onayli = lambda: _q("SELECT count(*) FILTER (WHERE ok_at IS NOT NULL), count(*) FROM core.supply_texts WHERE feed_id = %s AND state IN ('ready', 'alike')", fid[0])[0]  # noqa: E731
+    kur = lambda x: _q("UPDATE core.supply_feeds SET config = config || %s::jsonb WHERE id = %s RETURNING 1", json.dumps({"texts": x}), fid[0])  # noqa: E731
+    llm.set_provider(Model())
+    try:
+        kur({"later": True})                                                              # eski onay
+        assert await texts.write(fid[1], fid[0], float("inf")) == 6
+        assert onayli()[0] == 0 and onayli()[1] > 0
+        _q("DELETE FROM core.supply_texts WHERE feed_id = %s RETURNING 1", fid[0])
+        kur({"later": True, "look": True})
+        assert await texts.write(fid[1], fid[0], float("inf")) == 6
+        assert onayli()[0] == onayli()[1] > 0
     finally:
         llm.set_provider(None)
 

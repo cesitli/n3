@@ -44,6 +44,15 @@ async def test_sends_wide_token_limit_and_keeps_thinking_default():
     assert "thinking" not in seen[0] and "reasoning_effort" not in seen[0]   # dusunme saglayici varsayilaninda
 
 
+async def test_pictures_are_sent_with_their_own_kind():
+    seen: list = []
+    p = _provider([_ok('{"a": 1}'), _ok('{"a": 1}')], seen)
+    await p.complete_json("sys", "user", purpose="supply_look", image=[b"\xff\xd8\xff1", b"\x89PNG2"])
+    await p.complete_json("sys", "user", purpose="scene", image=b"\x89PNG3")
+    urls = [[x["image_url"]["url"].split(";")[0] for x in s["messages"][1]["content"] if x["type"] == "image_url"] for s in seen]
+    assert urls == [["data:image/jpeg", "data:image/png"], ["data:image/png"]] and seen[0]["messages"][1]["content"][-1] == {"type": "text", "text": "user"}
+
+
 async def test_truncated_answer_is_retried_once_and_tokens_summed():
     seen: list = []
     p = _provider([_ok('{"a": ', finish="length", tout=8000), _ok('{"a": 2}', tout=60)], seen)
