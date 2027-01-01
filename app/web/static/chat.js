@@ -149,7 +149,8 @@
   /* ---------- Görünümler ---------- */
   // Sekme başlığı: sunucunun yazdığı başlık yalnız ilk açılan adresindir; gezinince ekranınki yazılır
   const SITE = "Çeşitli İlanlar", FIRST = { path: location.pathname, title: document.title };
-  const setTitle = (t) => { document.title = t ? `${t} · ${SITE}` : location.pathname === FIRST.path ? FIRST.title : SITE; };
+  let newsCount = 0;      // görülmemiş teklif haberi: sekme adının başında "(2)"
+  const setTitle = (t) => { document.title = (newsCount ? `(${newsCount}) ` : "") + (t ? `${t} · ${SITE}` : location.pathname === FIRST.path ? FIRST.title : SITE); };
 
   function show(view) {
     setTitle(null);
@@ -259,7 +260,7 @@
     if (j.phase === "steps") return j.your_turn ? { cls: "you", label: "Sıra sende" } : { cls: "run", label: "Adım adım ilerliyor" };
     if (j.quotes) return { cls: "ready", label: j.quotes + " teklif geldi" };
     if (j.running && j.phase !== "supply_live") return { cls: "run", label: "Arkada çalışıyor" };      // toplu yükleme sürüyor: beklenen kişi değil, iştir
-    if (j.listed && ["pick_providers", "awaiting_quotes"].includes(j.phase)) return { cls: "live", label: j.supply ? "İlan yayında" : "Talep yayında" };
+    if (j.listed && ["pick_providers", "awaiting_quotes"].includes(j.phase)) return { cls: "live", label: j.bids ? `${j.bids} teklif · ${bidTl(j.best_bid)}` : j.supply ? "İlan yayında" : "Talep yayında" };
     if (j.planning && j.phase === "gathering") return { cls: "live", label: "Yanıt bekleniyor" };
     if (j.undecided && j.phase === "collect") return { cls: "you", label: "Seçimini bekliyor" };
     if (WAITS_YOU.includes(j.phase)) return { cls: "you", label: "Seni bekliyor" };
@@ -933,6 +934,39 @@
     box.replaceChildren(...news.map((x) => el("div", { class: "card group" + (x.state === "active" ? "" : " hot") }, [el("span", { text: x.say }),
       el("div", { class: "actions" }, [x.href ? el("a", { class: "btn primary", href: x.href, text: "Kontrol et" }) : el("button", { type: "button", class: "btn primary", text: "Belgeme bak", onclick: () => { box.hidden = true; $("ask-input").value = "belgem"; ask(); } })])])));
   }
+  /* Teklif haberleri (140): teklif geldi, teklifin geçildi, kazandın, başkası kazandı, ilan kaldırıldı. Ana ekranın başında durur;
+     bir işin içindeyken sol şeritte ve sekme adında sayısı görünür. "Bak" ya da "Tamam" deyince o durum bir daha çıkmaz. */
+  let bidNews = [];
+  function paintBidNews(list) {
+    bidNews = Flow.embed ? [] : list;
+    const row = $("rail-news"), n = bidNews.length;
+    row.hidden = !n;
+    row.querySelector(".rbadge").textContent = String(n);
+    row.setAttribute("aria-label", `Haberler: ${n} yeni`);
+    const bare = newsCount ? document.title.slice(`(${newsCount}) `.length) : document.title;
+    newsCount = n;
+    document.title = (n ? `(${n}) ` : "") + bare;
+    document.querySelectorAll(".hn-bid").forEach((x) => x.remove());
+    $("home-say").before(...bidNews.map((x) => {
+      const done = () => { paintBidNews(bidNews.filter((y) => y !== x)); return api("POST", `/v1/listings/${encodeURIComponent(x.listing_id)}/bids/seen`, {}).catch(() => null); };
+      return el("div", { class: "card group hn-bid" }, [el("b", { text: x.say }), el("span", { class: "muted small", text: x.title }),
+        el("div", { class: "actions" }, [el("button", { type: "button", class: "btn primary", text: "Bak", onclick: async () => { await done(); go(x.href); } }),
+          el("button", { type: "button", class: "btn", text: "Tamam", onclick: done })])]);
+    }));
+  }
+  /* Sayfa açık dururken de haber gelsin: süren bir teklifi olan kişide, sekme görünürken */
+  let bidWatch = 0;
+  function watchBids(on) {
+    if (!on || bidWatch || Flow.embed) return;
+    bidWatch = setInterval(async () => {
+      if (document.hidden) return;
+      try {
+        const r = await api("GET", "/v1/bids/news");
+        if (JSON.stringify(r.news) !== JSON.stringify(bidNews)) paintBidNews(r.news);
+        if (!r.open) { clearInterval(bidWatch); bidWatch = 0; }
+      } catch (_) { /* sonraki turda */ }
+    }, POLL_MS);
+  }
   /* jobs: aynı açılışta zaten istenmiş /v1/jobs (route); verilmezse yeniden istenir. */
   async function loadRail(jobs) {
     // Arşiv yalnız "Taslakta kalan" sayısı içindir: sol taraf onu beklemez, gelince sayı eklenir
@@ -946,6 +980,8 @@
       railDone = (r && r.done) || [];
       takeStarts(r);
       paintNews((r && r.news) || []);
+      paintBidNews((r && r.bids && r.bids.news) || []);
+      watchBids(!!(r && r.bids && r.bids.open));
       paintViewer(r && r.viewer);
       if (r && r.viewer && r.viewer.verified && !toolsAsked) { toolsAsked = true; api("GET", "/v1/me/tools").then(paintTools, () => paintTools(null)); }
       paintActing(r && r.acting);
@@ -7341,13 +7377,13 @@
   function startPoll(d) {
     stopPoll();
     // Teklif sayısı, aşama ya da eşleşme adımları değişince iş yenilenir (usta adımı onayladı/reddetti)
-    const sig = (x) => JSON.stringify([x.quotes, x.phase, x.match && (x.match.steps || []).map((s) => [s.requester, s.provider])]);
+    const sig = (x) => JSON.stringify([x.quotes, x.bids, x.phase, x.match && (x.match.steps || []).map((s) => [s.requester, s.provider])]);
     const seen = sig(d);
     poll = setInterval(async () => {
       if (document.visibilityState !== "visible" || current !== d.intent_id) return;
       try {
         const n = await api("GET", "/v1/jobs/" + encodeURIComponent(d.intent_id));
-        if (sig(n) !== seen) refresh();
+        if (sig(n) !== seen) { refresh(); loadRail(); }
       } catch (e) {
         // Eşleşmede son onayı karşı taraf verince iş kapanır ve listeden düşer
         if (e.status === 404 && d.phase === "fulfil") matchDone("Son adım iki tarafça onaylandı; iş kapandı.");

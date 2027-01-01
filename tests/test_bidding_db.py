@@ -302,3 +302,71 @@ async def test_ters_ihalede_teklif_gelmezse_ve_tavan_bitince(c):
     await bidding.view(c, lid)
     r = await (await c.execute("SELECT state, result FROM core.intents WHERE id = %s", (iid,))).fetchone()
     assert r["state"] == "closed" and r["result"]["label"] == "Teklif gelmedi"
+
+
+async def _haber(c, o) -> list[str]:
+    await _ol(c, o)
+    return [x["say"] for x in (await bidding.news(c, o))["news"]]
+
+
+async def test_haber_iki_tarafa_bir_kez_ve_yalniz_karsi_tarafin_yaptigi(c):
+    """Teklif geldi, gecildi, kazandi, baskasi kazandi, adim sirasi: herkes yalniz kendisinin yapmadigini duyar."""
+    sahip, iid, lid, _ = await _yayinda(c, start=20_000, step=500, best="low")
+    ayse, mehmet = await _kisi(c, NO["ayse"]), await _kisi(c, NO["mehmet"])
+    assert await _haber(c, sahip) == []
+    await _ver(c, ayse, lid, 15_000)
+    assert await _haber(c, ayse) == []                          # kendi teklifi haber degildir
+    (ilk,) = await _haber(c, sahip)
+    assert "1 teklif" in ilk and "15.000 TL" in ilk
+    await bidding.mark(c, sahip, lid)
+    assert await _haber(c, sahip) == []                         # goruldu
+    await _ver(c, mehmet, lid, 14_500, "mehmet")
+    assert "2 teklif" in (await _haber(c, sahip))[0] and "14.500 TL" in (await _haber(c, sahip))[0]
+    assert "geçildi" in (await _haber(c, ayse))[0] and "14.500 TL" in (await _haber(c, ayse))[0]
+    await _ol(c, ayse)
+    await bidding.public(c, lid, ayse)                          # sayfasi acikti, gordu
+    assert await _haber(c, ayse) == [] and await _haber(c, mehmet) == []
+    await _bitir(c, lid)
+    assert "Mehmet" in (await _haber(c, sahip))[0] and "14.500 TL" in (await _haber(c, sahip))[0]
+    assert "Başkası kazandı" in (await _haber(c, ayse))[0] and "Mehmet" not in (await _haber(c, ayse))[0]
+    assert "İşi aldın" in (await _haber(c, mehmet))[0]
+    await _ol(c, mehmet)
+    v = await bidding.view(c, lid)
+    await bidding.confirm(c, mehmet, verified=True, listing_id=lid, step=v["steps"]["current"], decision="confirm")
+    assert await _haber(c, mehmet) == [] and "Senin onayın" in (await _haber(c, sahip))[0]
+    await outcomes.step_confirm(c, sahip, iid, v["steps"]["current"])
+    assert await _haber(c, sahip) == [] and "kapandı" in (await _haber(c, mehmet))[0]
+
+
+async def test_kaldirilan_ve_teklif_gelmeyen_ilan_haber_olur(c):
+    sahip, iid, lid, _ = await _yayinda(c)
+    ayse = await _kisi(c, NO["ayse"])
+    await _ver(c, ayse, lid, 10_000)
+    await _ol(c, sahip)
+    await match.set_visibility(c, sahip, iid, on=False)
+    assert "kaldırdı" in (await _haber(c, ayse))[0] and await _haber(c, sahip) == []
+    bos, _, lid2, _ = await _yayinda(c)
+    await _bitir(c, lid2)
+    assert "teklif gelmedi" in (await _haber(c, bos))[0]
+
+
+async def test_isin_ekrani_tutari_ve_bitisi_soyler(c):
+    """Vekilin cumlesi modelden degil kayittan; kazanani sure belirlerken teklif secmesi onerilmez."""
+    from app.agent.jobs import list_jobs
+    from app.agent.timeline import job_timeline
+    from app.screens import live
+
+    sahip, iid, lid, _ = await _yayinda(c, start=20_000, step=500, best="low")
+    await _ver(c, await _kisi(c, NO["ayse"]), lid, 14_500)
+    await _ol(c, sahip)
+    ctx = await live.job_context(c, sahip, iid)
+    assert ctx["teklif_toplama"]["en_dusuk"] == "14.500 TL" and "winner" not in json.dumps(ctx["teklif_toplama"])
+    s = live.finalize({"layout": "side", "say": "1 teklif geldi, en düşük 9.999 TL.", "next": ["Teklifi kabul etmek istiyorum", "İlanı düzenlemek istiyorum", "Süre ne zaman bitiyor?"],
+                       "inline": [{"type": "note", "text": "En düşük teklif 9.999 TL."}],
+                       "stage": {"title": "Gelen teklifler", "blocks": [{"type": "stats", "items": [{"value": "14.500 TL", "label": "en düşük"}]},
+                                 {"type": "actions", "buttons": [{"label": "Teklifi kabul etmek istiyorum", "say": "Teklifi kabul etmek istiyorum"}]}]}}, ctx, by="model")
+    assert "14.500 TL" in s["say"] and bidding.until(await bidding.view(c, lid)) in s["say"] and s["next"] == ["Süre ne zaman bitiyor?"]
+    assert s["inline"] == [] and [b["type"] for b in s["stage"]["blocks"]] == ["stats"] and s["stage"]["blocks"][0]["items"][0]["value"] == "14.500 TL"
+    (is_,) = await list_jobs(c, sahip)
+    assert (is_["bids"], is_["best_bid"]) == (1, 14_500) and "14.500 TL" in is_["status"]
+    assert any("14.500" in x["text"] for x in await job_timeline(c, sahip, iid) if x["who"] == "trace")

@@ -28,6 +28,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, field_validator
 
 from app import actions
+from app.agent import bidding
 from app.agent.flow import FlowError
 from app.agent.jobs import UNDECIDED_NOTE, job_detail
 from app.agent.match import match_view
@@ -41,7 +42,7 @@ from app.places.tr import fold
 from app.tools.dilim1 import intent_urgent
 
 log = logging.getLogger(__name__)
-PROMPT_VERSION = "live-3"
+PROMPT_VERSION = "live-4"
 MAX_INLINE = 3
 MAX_STAGE = 6
 
@@ -227,6 +228,8 @@ actions {buttons[{label, say? | href? | do?, primary?}]} - say: vekile soylenece
 
 Kurallar:
 - Fiyat, ucret, tutar UYDURMA. Tutar yalniz baglamdaki tekliflerde gecer; yoksa "teklif bekleniyor" yaz.
+- teklif_toplama varsa is sureli teklif topluyor: teklif sayisini, en iyi tutari ve bitisi oradan yaz. Kullanici teklif
+  secmez ve kabul etmez, kazanani sure belirler; "kabul et", "birini sec" deme. Teklif geldiyse ilan da degismez.
 - Kisi, isletme, teklif UYDURMA; yalniz baglamdaki ref'leri kullan. Bos liste icin blok koyma.
 - Dugmenin metni ile yaptigi ayni olsun: kendi_kaydi.url yalniz kaydi GOSTERIR ("Kaydı aç"); duzenleme icin do = "edit".
 - Bir dugme hicbir seyi kendi yapmaz; baglayici adim (teklif kabul, yayinlama, numara paylasma) vekil
@@ -312,6 +315,8 @@ async def job_context(conn: AsyncConnection, owner_id: UUID, intent_id: UUID) ->
         # Vekilin onerisi cekirdegin acik kuralidir (Sozlesmeler compare_quotes); model secmez, yalniz soyleyebilir.
         "onerim": await _recommended(conn, owner_id, intent_id, ranks),
         "kendi_kaydi": listing,
+        **({"teklif_toplama": bidding.facts(d["bidding"])} if d.get("bidding") else {}),
+        "_bidding": d.get("bidding"),
         "_sensitive": sensitive,
         "_undecided": bool(d.get("undecided")),
     }
@@ -329,7 +334,7 @@ def fingerprint(ctx: dict) -> str:
     """Durumun parmak izi: ayni durumda ekran yeniden kurulmaz."""
     keep = {"v": PROMPT_VERSION, "is": ctx["is"], "son": ctx["sohbet"][-4:], "kayitlar": {k: {kk: vv for kk, vv in v.items() if kk != "at"}
                                                                     for k, v in ctx["kayitlar"].items()},
-            "kendi": ctx["kendi_kaydi"], "onerim": ctx.get("onerim")}
+            "kendi": ctx["kendi_kaydi"], "onerim": ctx.get("onerim"), "teklif": ctx.get("teklif_toplama")}
     return hashlib.sha256(json.dumps(keep, ensure_ascii=False, sort_keys=True, default=str).encode()).hexdigest()[:20]
 
 
@@ -344,10 +349,14 @@ def _digits(s: str) -> str:
 
 
 def _money_guard(text: str, allowed: set[str]) -> str:
-    def fix(m: re.Match) -> str:
-        num = m.group(1) or m.group(2) or ""
-        return m.group(0) if _digits(num) in allowed else "teklif bekleniyor"
-    return _MONEY.sub(fix, text)
+    """Kaynagi olmayan tutari tasiyan cumle duser; ortasindan tutar silinip anlamsiz cumle birakilmaz."""
+    def made_up(part: str) -> bool:
+        return any(_digits(m.group(1) or m.group(2) or "") not in allowed for m in _MONEY.finditer(part))
+    if not made_up(text):
+        return text
+    if _MONEY.fullmatch(text.strip()):
+        return "teklif bekleniyor"
+    return " ".join(p for p in re.split(r"(?<=[.;!?])\s+", text) if not made_up(p)) or "Teklif bekleniyor."
 
 
 def _walk(v: Any, allowed: set[str]) -> Any:
@@ -442,7 +451,27 @@ def _allowed_amounts(ctx: dict) -> set[str]:
         out |= {_digits(n) for n in re.findall(r"\d[\d.,]*", str(k.get("v")))}
     for f in (ctx.get("kendi_kaydi") or {}).get("fields") or []:
         out |= {_digits(n) for n in re.findall(r"\d[\d.,]*", str(f.get("value")))}
+    for v in (ctx.get("teklif_toplama") or {}).values():
+        out |= {_digits(m.group(1) or m.group(2)) for m in _MONEY.finditer(str(v))}
     return out - {""}
+
+
+_DECIDE = re.compile(r"\bkabul|\bbirini sec|\bteklif\w* sec")      # kazanani sure belirlerken kisiye secim onerilmez
+
+
+def _bidding_rules(out: dict, ctx: dict) -> dict:
+    """Sureli teklif toplanirken (140) cumle cekirdegindir; yapilamayacak is (teklif secmek, teklif gelmis ilani degistirmek) onerilmez."""
+    v = ctx.get("_bidding")
+    if not v:
+        return out
+    no = lambda t: bool(_DECIDE.search(fold(t)) or v["bids"] and _EDIT.search(fold(t)))      # noqa: E731
+
+    def clean(blocks: list[dict]) -> list[dict]:
+        kept = [{**b, "buttons": [x for x in b["buttons"] if not no(x["label"]) and not no(x.get("say") or "")]} if b["type"] == "actions" else b for b in blocks]
+        return [b for b in kept if b["type"] != "actions" or b["buttons"]]
+    stage = out["stage"] and {**out["stage"], "blocks": clean(out["stage"]["blocks"])}
+    return {**out, "say": bidding.screen_say(v), "next": [x for x in out["next"] if not no(x)], "inline": [b for b in clean(out["inline"]) if b["type"] != "note"],
+            "stage": stage if stage and stage["blocks"] else None}
 
 
 def finalize(data: dict, ctx: dict, *, by: str) -> dict | None:
@@ -458,9 +487,9 @@ def finalize(data: dict, ctx: dict, *, by: str) -> dict | None:
         if sb:
             stage = {"title": out.stage.title, "sub": out.stage.sub, "blocks": sb}
     layout = out.layout if stage else "inline"
-    if not inline and not stage:
+    if not inline and not stage and not ctx.get("_bidding"):
         return None
-    return {"layout": layout, "say": out.say, "inline": inline, "stage": stage, "next": out.next[:3], "by": by}
+    return _bidding_rules({"layout": layout, "say": out.say, "inline": inline, "stage": stage, "next": out.next[:3], "by": by}, ctx)
 
 
 # ---------------------------------------------------------------------------
@@ -542,7 +571,7 @@ async def compose(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, *, fre
         try:
             data, _err = await call_json(conn, owner_id=owner_id, intent_id=intent_id, purpose="screen",
                                          prompt_version=PROMPT_VERSION, system=SYSTEM,
-                                         user=json.dumps(ctx, ensure_ascii=False, default=str))
+                                         user=json.dumps({k: v for k, v in ctx.items() if k != "_bidding"}, ensure_ascii=False, default=str))
         except BudgetExceeded:
             data = None   # ekran istege bagli: tavan dolunca kural tabanli ekran, kullaniciya hata yok
         if data is not None:

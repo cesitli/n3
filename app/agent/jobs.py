@@ -474,7 +474,7 @@ async def _with_bids(conn: AsyncConnection, jobs: list[dict], rows: list[dict]) 
 
     for r, j in zip(jobs, rows, strict=True):
         if j["listed"] and bidding.on(r) and (v := await bidding.for_job(conn, r)) and (line := bidding.owner_line(v)):
-            j |= {"status": line, "bids": v["bids"]}
+            j |= {"status": line, "bids": v["bids"], **({"best_bid": v["top"]} if v.get("top") else {}), "bidding": v}
     return rows
 
 
@@ -600,7 +600,8 @@ async def list_jobs(conn: AsyncConnection, owner_id: UUID, limit: int = 10, *, a
         {"me": owner_id, "closed": list(CLOSED), "archived": archived, "lim": limit, **_draft_params()},
     )
     rows = await _mark_free(conn, await cur.fetchall())
-    return await _with_catalogs(conn, owner_id, await _with_bids(conn, rows, [_summary_row(r) for r in rows]))
+    out = await _with_bids(conn, rows, [_summary_row(r) for r in rows])
+    return await _with_catalogs(conn, owner_id, [{k: v for k, v in j.items() if k != "bidding"} for j in out])
 
 
 async def attach(conn: AsyncConnection, owner_id: UUID, child: UUID, parent: UUID) -> bool:
@@ -878,7 +879,10 @@ async def job_detail(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, *, 
     from app.privacy import has_work  # dongusel ice aktarmayi onler
 
     known = _known(cons) if r["kind"] != "offer_booking" else []
-    return {**(await _with_catalogs(conn, owner_id, await _with_bids(conn, [r], [_summary_row(r)])))[0], "route": route, "known": known, "plan": steps, "progress": _progress(steps),
+    row = (await _with_catalogs(conn, owner_id, await _with_bids(conn, [r], [_summary_row(r)])))[0]
+    if (bid := row.get("bidding")) and steps:      # teklif toplanirken sahibinin yapacagi bir sey yok: kazanani sure belirler (140)
+        steps[-1]["label"] = f"Teklifler geliyor, süre bitince en {'düşük' if bid.get('best') == 'low' else 'yüksek'} teklif kazanır"
+    return {**row, "route": route, "known": known, "plan": steps, "progress": _progress(steps),
             "card": card, "card_stale": stale, "suggest_offer_booking": suggests_offer(r),
             "editable": editable(r["kind"], r["phase"], cons),   # onayli bilgiler degistirilebilir (edit.py)
             **_chat_state(cons, await has_work(conn, intent_id)), **await family(conn, owner_id, intent_id),

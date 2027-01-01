@@ -706,6 +706,8 @@ async def jobs(me: Me, archived: bool = False) -> dict:
             out["done"] = await list_done(conn, me.owner_id)
             if told := await licenses.news(conn, me.owner_id):      # belge karari (138): ana ekranda bir kez soylenir
                 out["news"] = told
+            if (heard := await bidding.news(conn, me.owner_id))["news"] or heard["open"]:     # teklif geldi, gecildi, kazandi, kaldirildi (140)
+                out["bids"] = heard
     if not archived:
         # Ana ekran: "Ne yapalim?" fiilleri islem sozlugunden; ornekler islemlerin kaydindan ve tur x islemden (equation)
         out["starts"] = {"actions": actions.starts(), "examples": equation.examples(), "needs": equation.needs()}   # her acilista karisik
@@ -778,7 +780,7 @@ async def job_match_leave(intent_id: UUID, me: Me) -> dict:
     """Eslesmeyi birak: is teklif asamasina doner, diger teklifler yerinde durur."""
     try:
         async with owner_tx(me.owner_id) as conn:
-            await outcomes.match_leave(conn, intent_id)
+            await outcomes.match_leave(conn, intent_id, me.owner_id)
     except outcomes.OutcomeError as e:
         raise _outcome_error(e) from e
     return {"ok": True}
@@ -1601,7 +1603,7 @@ async def listing_bids(listing_id: UUID, request: Request) -> dict:
     p = await _viewer(request)
     try:
         async with owner_tx(p.owner_id) if p else anon_tx() as conn:
-            return await bidding.public(conn, listing_id)
+            return await bidding.public(conn, listing_id, p.owner_id if p else None)
     except FlowError as e:
         raise _flow_error(e) from e
 
@@ -1620,6 +1622,21 @@ async def listing_bid(listing_id: UUID, body: PlaceBidIn, me: Me) -> dict:
                                        name=body.name, phone_e164=phone)
     except FlowError as e:
         raise _flow_error(e) from e
+
+
+@router.get("/v1/bids/news")
+async def bids_news(me: Me) -> dict:
+    """Gorulmemis teklif haberleri; sayfa acik dururken yenilenir. open: suren bir teklif var, sormaya devam edilir."""
+    async with owner_tx(me.owner_id) as conn:
+        return await bidding.news(conn, me.owner_id)
+
+
+@router.post("/v1/listings/{listing_id}/bids/seen")
+async def listing_bids_seen(listing_id: UUID, me: Me) -> dict:
+    """Teklif haberi goruldu: ayni durum ana ekranda bir daha cikmaz."""
+    async with owner_tx(me.owner_id) as conn:
+        await bidding.mark(conn, me.owner_id, listing_id)
+    return {"ok": True}
 
 
 @router.post("/v1/listings/{listing_id}/bids/step")
