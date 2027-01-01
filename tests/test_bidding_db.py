@@ -254,9 +254,12 @@ async def test_teklif_adimi_yalniz_dogru_kurulursa_sozluge_girer(c):
     assert await olur(steps=[*diger, {**bid, "bid": {**bid["bid"], "best": "low"}}])
     assert not await olur(steps=[*diger, {**bid, "bid": {**bid["bid"], "best": "orta"}}])
     # Cevap suresi, ucret ve depozito da kayittadir (144); depozito cevap suresi olmadan anlamsiz, hatirlatma sureden once olur
-    sade = {k: v for k, v in bid["bid"].items() if k not in ("answer", "fee", "deposit")}
+    sade = {k: v for k, v in bid["bid"].items() if k not in ("answer", "fee", "deposit", "places")}
     assert await olur(steps=[*diger, {**bid, "bid": sade}])
     assert not await olur(steps=[*diger, {**bid, "bid": {**sade, "deposit": "bid_deposit"}}])
+    for kotu in ([], [0], [500], "10", [5, 6, 7, 8, 9, 10]):                      # kac kisilik depozito secenekleri (145)
+        assert not await olur(steps=[*diger, {**bid, "bid": {**bid["bid"], "places": kotu}}])
+    assert not await olur(steps=[*diger, {**bid, "bid": {**sade, "places": [5]}}])
     assert not await olur(steps=[*diger, {**bid, "bid": {**sade, "answer": {"days": 3, "remind": 3}}}])
 
 
@@ -606,20 +609,23 @@ async def test_144ten_once_kazanilan_is_kendiliginden_kapanmaz_ve_adimi_onaylana
 
 
 # --- Secmeli depozito ve celisen sozler
-async def _depozitolu(c, sayi: int = 2):
+async def _depozitolu(c, sayi: int = 2, kisi: int = 5):
     """Depozitolu ters ihale, iki teklif, sure bitmis: (sahip, is, ilan, kazanan, kaybeden)."""
-    await _ucret(c, kurus=5001, kalem="bid_deposit")
+    await _ucret(c, kurus=1001, kalem="bid_deposit")      # kisi basi
     sahip, iid, lid, _ = await _yayinda(c, best="low")
     await c.execute("RESET ROLE")
     await c.execute("INSERT INTO core.identities (owner_id, kind, value_hmac, verified_at) VALUES (%s, 'phone', %s, now())", (sahip, phone_hmac("+905320000013")))
     await _yukle(c, sahip, 10_000)
     await _ol(c, sahip)
     d = (await bidding.public(c, lid))["deposit"]
-    assert d["state"] == "offer" and d["amount_kurus"] == 5001 and d["enough"]
+    assert d["state"] == "offer" and d["ask"]["unit_kurus"] == 1001
+    assert [(s["places"], s["enough"]) for s in d["ask"]["sizes"]] == [(5, True), (10, False), (20, False)]
     with pytest.raises(FlowError):                                                # gordugu tutar eskimis
-        await bidding.deposit_set(c, sahip, lid, True, 4000, verified=True)
-    assert (await bidding.deposit_set(c, sahip, lid, True, 5001, verified=True))["deposit"]["state"] == "on"
-    assert await _kredi(c, sahip) == 4999
+        await bidding.deposit_set(c, sahip, lid, True, 900, kisi, verified=True)
+    with pytest.raises(FlowError):                                                # secenekte olmayan kisi sayisi
+        await bidding.deposit_set(c, sahip, lid, True, 1001, 3, verified=True)
+    assert (await bidding.deposit_set(c, sahip, lid, True, 1001, kisi, verified=True))["deposit"]["state"] == "on"
+    assert await _kredi(c, sahip) == 10_000 - 1001 * kisi
     ayse, mehmet = await _kisi(c, NO["ayse"]), await _kisi(c, NO["mehmet"])
     for o, kim, t in ((ayse, "ayse", 9_000), (mehmet, "mehmet", 8_000))[:sayi]:
         await _teklif(c, o, lid, t, kim)
@@ -640,11 +646,11 @@ async def _temiz(c) -> None:
 
 async def test_depozito_teklif_gelmeden_geri_alinir_sonra_alinmaz(c):
     sahip, _, lid, mehmet, _ = await _depozitolu(c, 0)
-    assert "deposit_offer" not in await bidding.deposit_set(c, sahip, lid, False, None, verified=True) and await _kredi(c, sahip) == 10_000
-    await bidding.deposit_set(c, sahip, lid, True, 5001, verified=True)                           # yeniden ayirabilir
+    assert (await bidding.deposit_set(c, sahip, lid, False, None, verified=True))["deposit"]["state"] == "offer" and await _kredi(c, sahip) == 10_000
+    await bidding.deposit_set(c, sahip, lid, True, 1001, 5, verified=True)                           # yeniden ayirabilir
     await _ol(c, mehmet)
     d = (await bidding.public(c, lid))["deposit"]
-    assert d["state"] == "on" and "50,01 TL" in d["say"]
+    assert d["state"] == "on" and "10,01 TL" in d["say"] and "ask" not in d
     with pytest.raises(FlowError):                                                # baskasi dokunamaz
         await bidding.deposit_set(c, mehmet, lid, False, None, verified=True)
     await _teklif(c, mehmet, lid, 9_000, "mehmet")
@@ -680,14 +686,62 @@ async def test_cevapsiz_kalinca_depozito_teklif_verenlere_hediye_olur(c):
     sahip, _, lid, mehmet, ayse = await _depozitolu(c)
     await _son(c, lid)
     await _sure(c, lid, "-1 minute")
-    assert await _kredi(c, sahip) == 4999                                         # yandi
-    assert await _kredi(c, mehmet) == 2500 and await _kredi(c, ayse) == 2500       # toplami depozitoyu gecmez
+    assert await _kredi(c, sahip) == 10_000 - 2 * 1001                            # yalniz iki kisinin payi yandi, kalani dondu
+    assert await _kredi(c, mehmet) == 1001 and await _kredi(c, ayse) == 1001
     await _ol(c, ayse)
-    assert "25 TL hediye kredi" in (await bidding.public(c, lid))["line"]
-    assert any("depozito yandı" in h for h in await _haber(c, sahip))
+    assert "10,01 TL hediye kredi" in (await bidding.public(c, lid))["line"]
+    assert any("20,02 TL kadarı yandı, kalanı sana döndü" in h for h in await _haber(c, sahip))
     await c.execute("RESET ROLE")
     await c.execute("SELECT core.biddings_due(200)")                               # ikinci kez dagilmaz
-    assert await _kredi(c, ayse) == 2500
+    assert await _kredi(c, ayse) == 1001
+    await _temiz(c)
+
+
+async def test_depozito_yetmeyince_sonrakiler_guvencesiz_teklif_verir(c):
+    await c.execute("RESET ROLE")
+    await c.execute("""UPDATE core.nodes SET attributes = jsonb_set(attributes, '{steps}', (SELECT jsonb_agg(CASE WHEN s ? 'bid' THEN
+                         jsonb_set(s, '{bid,places}', '[1, 5]') ELSE s END ORDER BY i) FROM jsonb_array_elements(attributes -> 'steps') WITH ORDINALITY t(s, i)))
+                        WHERE owner_id IS NULL AND kind = 'action' AND attributes -> 'steps' @> '[{"bid": {}}]'""")
+    await _ucret(c, kurus=1001, kalem="bid_deposit")
+    sahip, _, lid, _ = await _yayinda(c, best="low")
+    await c.execute("RESET ROLE")
+    await c.execute("INSERT INTO core.identities (owner_id, kind, value_hmac, verified_at) VALUES (%s, 'phone', %s, now())", (sahip, phone_hmac("+905320000013")))
+    await _yukle(c, sahip, 10_000)
+    await _ol(c, sahip)
+    await bidding.deposit_set(c, sahip, lid, True, 1001, 1, verified=True)
+    ayse, mehmet = await _kisi(c, NO["ayse"]), await _kisi(c, NO["mehmet"])
+    await _teklif(c, ayse, lid, 9_000, "ayse")
+    await _ol(c, mehmet)
+    assert "güvencesiz olur" in (await bidding.public(c, lid))["deposit"]["say"]                  # teklif vermeden once gorur
+    await _teklif(c, mehmet, lid, 8_000, "mehmet")                                                # yer dolsa da teklif kapanmaz
+    assert "güvencesiz" in (await bidding.public(c, lid))["deposit"]["say"]
+    await _ol(c, ayse)
+    assert "Teklifin güvenceli" in (await bidding.public(c, lid))["deposit"]["say"]               # onun yeri gecilse de durur
+    await _ol(c, sahip)
+    assert "yer doldu" in (await bidding.public(c, lid))["deposit"]["say"]
+    await _ucret(c, kurus=3000, kalem="bid_deposit")                                              # kalemin fiyati degisti: eklenen de ilk pay kadar
+    await _ol(c, sahip)
+    d = (await bidding.deposit_set(c, sahip, lid, True, 1001, 5, verified=True))["deposit"]
+    assert d["places"] == 6 and await _kredi(c, sahip) == 10_000 - 6 * 1001
+    await _ol(c, mehmet)
+    assert "Teklifin güvenceli" in (await bidding.public(c, lid))["deposit"]["say"]
+    await _son(c, lid)
+    await _sure(c, lid, "-1 minute")
+    assert await _kredi(c, sahip) == 10_000 - 2 * 1001
+    assert await _kredi(c, mehmet) == 1001 and await _kredi(c, ayse) == 1001
+    await _temiz(c)
+
+
+async def test_guvencesiz_teklif_verene_hediye_verilmez(c):
+    sahip, _, lid, mehmet, ayse = await _depozitolu(c)
+    await c.execute("RESET ROLE")
+    await c.execute("UPDATE core.biddings SET deposit_places = 1 WHERE listing_id = %s", (lid,))
+    await _son(c, lid)
+    await _sure(c, lid, "-1 minute")
+    assert await _kredi(c, ayse) == 1001 and await _kredi(c, mehmet) == 0                         # once teklif veren
+    assert await _kredi(c, sahip) == 10_000 - 1001
+    await _ol(c, mehmet)
+    assert "hediye" not in (await bidding.public(c, lid))["line"]
     await _temiz(c)
 
 
@@ -754,7 +808,7 @@ async def test_kural_islem_kaydindadir(c):
     await _ucret(c, kurus=5000, kalem="bid_deposit")
     await c.execute("RESET ROLE")
     await c.execute("""UPDATE core.nodes SET attributes = jsonb_set(attributes, '{steps}', (SELECT jsonb_agg(CASE WHEN s ? 'bid' THEN
-                         jsonb_set(s, '{bid}', (s -> 'bid') - 'answer' - 'fee' - 'deposit') ELSE s END ORDER BY i) FROM jsonb_array_elements(attributes -> 'steps') WITH ORDINALITY t(s, i)))
+                         jsonb_set(s, '{bid}', (s -> 'bid') - 'answer' - 'fee' - 'deposit' - 'places') ELSE s END ORDER BY i) FROM jsonb_array_elements(attributes -> 'steps') WITH ORDINALITY t(s, i)))
                         WHERE owner_id IS NULL AND kind = 'action' AND name = %s""", (_islem("low"),))
     sahip, _, lid, _ = await _yayinda(c, best="low")
     await _ol(c, sahip)

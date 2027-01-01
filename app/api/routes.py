@@ -1642,7 +1642,8 @@ class BidTalkedIn(BaseModel):
 
 class BidDepositIn(BaseModel):
     on: bool
-    expected_kurus: int | None = Field(default=None, ge=1)
+    expected_kurus: int | None = Field(default=None, ge=1)      # kisi basi
+    places: int | None = Field(default=None, ge=1, le=100)
 
 
 @router.post("/v1/listings/{listing_id}/bids/deposit")
@@ -1650,7 +1651,7 @@ async def listing_bid_deposit(listing_id: UUID, body: BidDepositIn, me: Me) -> d
     """Ilan sahibi: guvenceli ilan. Kredisinden depozito ayirir ya da ilk teklif gelmeden vazgecer (144)."""
     try:
         async with owner_tx(me.owner_id) as conn:
-            return await bidding.deposit_set(conn, me.owner_id, listing_id, body.on, body.expected_kurus, verified=me.verified)
+            return await bidding.deposit_set(conn, me.owner_id, listing_id, body.on, body.expected_kurus, body.places, verified=me.verified)
     except FlowError as e:
         raise _flow_error(e) from e
 

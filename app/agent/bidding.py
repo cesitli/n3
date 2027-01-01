@@ -275,22 +275,38 @@ def back_line(v: dict) -> str:
 
 
 def deposit(v: dict, have: int | None = None) -> dict | None:
-    """Guvenceli ilan: ayrilmis depozito (herkese), ya da ilan sahibine oneri. have: kredisi, kurus."""
-    w, d = words(v), v.get("deposit")
-    if d:
-        amount = _kurus(d["kurus"])
-        if d.get("end"):
-            return {"state": d["end"], "amount": amount}
-        return {"state": "on", "amount": amount, "say": f"Kazananı aramazsan ayırdığın {amount} yanar; öteki her durumda sana döner." if v["own"] else
-                f"{w['Owner']} {amount} depozito ayırdı. Kazananı aramazsa site, teklif verenlere bu tutarı eşit bölüp hediye kredi verir."}
-    if not (n := v.get("deposit_offer")):
-        return None
-    amount = _kurus(n)
-    return {"state": "offer", "amount": amount, "amount_kurus": n, "enough": have is not None and have >= n, "available": _kurus(have or 0), "terms": [
-        f"Kredinden {amount} ayrılır, harcanmaz. İlanında “Güvenceli ilan” yazar.",
+    """Guvenceli ilan: ayrilmis depozito (herkese), ilan sahibine oneri ya da ekleme. have: kredisi, kurus."""
+    w, d, offer = words(v), v.get("deposit"), v.get("deposit_offer")
+    unit = (offer or d or {}).get("unit")
+    sizes = [{"places": n, "amount": _kurus(n * unit), "enough": have is not None and have >= n * unit} for n in offer["places"]] if offer else []
+    ask = {"unit": _kurus(unit), "unit_kurus": unit, "sizes": sizes, "available": _kurus(have or 0), "terms": [
+        "Seçtiğin tutar kredinden ayrılır, harcanmaz. İlanında “Güvenceli ilan” yazar.",
         "Kazananla görüştüğünüzde, teklif gelmezse, ilanı kaldırırsan ya da kazanan vazgeçerse tamamı sana döner.",
-        f"Kazananı {v.get('answer_days') or 3} gün içinde aramazsan {amount} yanar; site teklif verenlere bu tutar kadar hediye kredi verir. Öncesinde hatırlatırız.",
-        "İlk teklif gelene kadar vazgeçebilirsin."]}
+        f"Kazananı {v.get('answer_days') or 3} gün içinde aramazsan güvenceli her teklif veren için {_kurus(unit)} yanar, kalanı sana döner. "
+        "Site onlara bu tutarda hediye kredi verir. Öncesinde hatırlatırız.",
+        "Seçtiğin kişi sayısı dolarsa teklif gelmeye devam eder, sonrakiler güvencesiz olur. Süre bitmeden ekleyebilirsin.",
+        "İlk teklif gelene kadar vazgeçebilirsin."]} if offer else {}
+    if d:
+        amount, n, taken = _kurus(d["kurus"]), d.get("places"), d.get("taken") or 0
+        if d.get("end"):
+            burned = d.get("burned") or d["kurus"]
+            return {"state": d["end"], "amount": amount, "say": f"Ayırdığın {amount} depozito sana geri döndü." if d["end"] == "back" else
+                    f"Ayırdığın {amount} depozito yandı." if burned == d["kurus"] else f"Ayırdığın {amount} depozitonun {_kurus(burned)} kadarı yandı, kalanı sana döndü."}
+        if v["own"]:
+            say = f"Kazananı aramazsan {f'teklif veren kişi başına {_kurus(unit)}' if n else f'ayırdığın {amount}'} yanar; öteki her durumda sana döner."
+            if n:
+                say += f" {n} kişilik ayırdın, {f'{taken} kişi teklif verdi' if taken else 'henüz teklif yok'}." if taken < n else f" {n} kişilik yer doldu; sonraki teklifler güvencesiz gelir."
+        elif not n:
+            say = f"{w['Owner']} {amount} depozito ayırdı. Kazananı aramazsa site, teklif verenlere bu tutarı eşit bölüp hediye kredi verir."
+        elif d.get("covered"):
+            say = f"Teklifin güvenceli: {w['owner']} kazananı aramazsa site sana {_kurus(unit)} hediye kredi verir."
+        elif v.get("mine") or taken >= n:
+            say = f"{w['Owner']} ilk {n} teklif veren için depozito ayırdı ve yerler doldu. " + (
+                "Teklifin geçerli ama güvencesiz." if v.get("mine") else "Yine de teklif verebilirsin, teklifin güvencesiz olur.")
+        else:
+            say = f"{w['Owner']} kazananı aramazsa site ilk {n} teklif verenin her birine {_kurus(unit)} hediye kredi verir. {n - taken} kişilik yer var."
+        return {"state": "on", "amount": amount, "say": say, **({"places": n} if n else {}), **({"ask": ask} if ask else {})}
+    return {"state": "offer", "ask": ask} if ask else None
 
 
 def bidder_line(v: dict) -> str:
@@ -367,7 +383,7 @@ def _notice(v: dict) -> tuple[str, str] | None:
         if st == "won" and v.get("nudged"):
             return "nudge", f"{who} hâlâ aramanı bekliyor. {until(v, 'answer_by')} saatine kadar görüşmezseniz iş kapanır ve bu, sonraki ilanlarında görünür."
         if v.get("silent"):
-            return "silent", "Kazananla görüştüğünü bildirmedin; iş kapandı. Teklif verenlerin ücreti geri döndü." + (f" Ayırdığın {_kurus(v['deposit']['kurus'])} depozito yandı."
+            return "silent", "Kazananla görüştüğünü bildirmedin; iş kapandı. Teklif verenlerin ücreti geri döndü." + (" " + deposit(v)["say"]
                               if (v.get("deposit") or {}).get("end") == "shared" else "") + " İstersen yeniden yayınlayabilirsin."
         if st == "won" and v.get("denied"):
             return "denied", f"{who} onu aramadığını söyledi. Numarası işinde yazıyor; görüşmezseniz bu, sonraki ilanlarında görünür."
@@ -466,6 +482,7 @@ _SAID = {
     "teklif: tutar gecersiz": ("Tutar geçerli değil.", 422),
     "adim: is bu asamada degil": ("Bu iş artık bu adımda değil. Sayfayı yenile.", 409),
     "adim: sirasi degil": ("Önce önceki adım tamamlanmalı.", 409),
+    "teklif: kisi sayisi": ("Seçenekler değişti. Sayfayı yenileyip kaç kişilik ayıracağını yeniden seç.", 409),
     "adim: bu taraf onaylamaz": ("Bu adımı ilan sahibi onaylar.", 403),
     "adim: onaylanan eslesme reddedilemez": ("Onayladığın alışverişten buradan vazgeçilmez; ilan sahibiyle konuş.", 409),
 }
@@ -562,11 +579,12 @@ class DepositIn(BaseModel):
     listing_id: UUID
     on: bool
     kurus: int | None = Field(default=None, ge=1)
+    places: int | None = Field(default=None, ge=1, le=100)
 
 
 @register("bid_deposit", Level.L3, DepositIn, "ilan sahibinin depozito ayirmasi ya da ilk teklif gelmeden vazgecmesi (acik onay)")
 async def _deposit(ctx: ToolContext, a: DepositIn) -> None:
-    await _call(ctx, "SELECT core.bid_deposit_set(%s, %s, %s)", (a.listing_id, a.on, a.kurus))
+    await _call(ctx, "SELECT core.bid_deposit_set(%s, %s, %s, %s)", (a.listing_id, a.on, a.kurus, a.places))
 
 
 async def _run(conn: AsyncConnection, owner_id: UUID, verified: bool, tool: str, args: dict) -> None:
@@ -608,9 +626,9 @@ async def confirm(conn: AsyncConnection, owner_id: UUID, *, verified: bool, list
     return await public(conn, listing_id)
 
 
-async def deposit_set(conn: AsyncConnection, owner_id: UUID, listing_id: UUID, on: bool, kurus: int | None, *, verified: bool) -> dict:
-    """Ilan sahibi depozito ayirir ya da ilk teklif gelmeden vazgecer. kurus: gorup onayladigi tutar."""
-    await _run(conn, owner_id, verified, "bid_deposit", {"listing_id": listing_id, "on": on, "kurus": kurus})
+async def deposit_set(conn: AsyncConnection, owner_id: UUID, listing_id: UUID, on: bool, kurus: int | None, places: int | None = None, *, verified: bool) -> dict:
+    """Ilan sahibi kac kisilik depozito ayirir ya da ilk teklif gelmeden vazgecer. kurus: gorup onayladigi kisi basi tutar."""
+    await _run(conn, owner_id, verified, "bid_deposit", {"listing_id": listing_id, "on": on, "kurus": kurus, "places": places})
     return await public(conn, listing_id)
 
 

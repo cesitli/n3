@@ -247,7 +247,7 @@ async def test_teklif_ucreti_sart_ve_cevapsiz_kalma(sayfa):
     def fiyat(durum: str) -> None:
         with psycopg.connect(ADMIN, autocommit=True) as c:
             c.execute("SET ROLE n3_admin")
-            for ad, kurus in (("bid_fee", 200), ("bid_deposit", 5000)):
+            for ad, kurus in (("bid_fee", 200), ("bid_deposit", 1000)):
                 c.execute("""UPDATE core.nodes SET status = %s, attributes = attributes || jsonb_build_object('version', 1, 'rule',
                               jsonb_build_object('kind', 'fixed', 'amount_kurus', %s::int)) WHERE owner_id IS NULL AND kind = 'price' AND name = %s""", (durum, kurus, ad))
 
@@ -287,20 +287,24 @@ async def test_teklif_ucreti_sart_ve_cevapsiz_kalma(sayfa):
         await isler.telefonu_dogrula(sayfa, f"+90532{random.randrange(10**7):07d}")
         yukle(6000)
         await sayfa.open(f"/is/{lid}")
-        await expect(p.locator(".bid-guard")).to_contain_text("50 TL")
-        await p.get_by_role("button", name=re.compile("^Depozito ayır")).click()
-        onay = p.get_by_role("dialog").filter(has_text="depozito ayırıyorsun")
+        await expect(p.locator(".bid-guard")).to_contain_text("kişi başı 10 TL")
+        await p.get_by_role("button", name="Depozito ayır").click()
+        onay = p.get_by_role("dialog").filter(has_text="Depozito ayırıyorsun")
         await expect(onay).to_contain_text("yanar")
         await _tasmiyor(p)
         await sayfa.shot("depozito-onay")
+        await onay.get_by_role("button", name=re.compile("^10 kişi")).click()
+        await expect(onay).to_contain_text("Önce kredi yükle")                      # kredisi 10 kisiye yetmez
+        await onay.get_by_role("button", name=re.compile("^5 kişi")).click()
+        await expect(onay).not_to_contain_text("Önce kredi yükle", use_inner_text=True)
         await onay.get_by_role("button", name=re.compile("Kabul ediyorum")).click()
         await expect(onay).to_have_count(0)
-        await expect(p.locator(".bid-guard")).to_contain_text("aramazsan ayırdığın 50 TL yanar")
+        await expect(p.locator(".bid-guard")).to_contain_text("kişi başına 10 TL yanar")
         await sayfa.shot("depozito-sahip")
         await a.goto(str(sayfa.api.base_url).rstrip("/") + f"/is/{lid}")
         teklif = a.locator(".bid")
         await expect(teklif).to_contain_text("1 ilanında kazananı aramadı")
-        await expect(teklif.locator(".bid-guard")).to_contain_text("Güvenceli ilan · 50 TL")
+        await expect(teklif.locator(".bid-guard")).to_contain_text("Güvenceli ilan · 5 kişilik, 50 TL")
         await teklif.get_by_label("Teklifin (TL)").fill("15000")
         await teklif.get_by_role("button", name=re.compile("teklif ver")).click()
         d = a.get_by_role("dialog").filter(has_text="teklif veriyorsun")

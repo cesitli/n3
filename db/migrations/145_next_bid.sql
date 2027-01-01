@@ -1,5 +1,5 @@
 -- =============================================================================
--- 145 — Kazanan vazgeçerse ya da ulaşılamazsa: sıradaki teklif ve vazgeçenin kaydı.
+-- 145 — Kazanan vazgeçerse ya da ulaşılamazsa: sıradaki teklif ve vazgeçenin kaydı. Kişi başı depozito.
 --
 --   1. Sıradaki teklif: kazananla olmayınca ilan sahibi bir kez "sıradakine sor" der. Sıradaki en iyi teklifin sahibine, kendi verdiği
 --      tutarla sorulur; süre işlem kaydındadır (`bid.next`, gün). Kabul ederse iş onunla sürer ve görüşme süresi (144) yeniden başlar.
@@ -7,6 +7,9 @@
 --      geçmez. Yeniden ücret alınmaz. İlan sahibi yeniden yayınlarsa ya da işi kapatırsa soru düşer.
 --   2. Kayıt: kazanıp bırakan (ya da ilan sahibinin "olmadı" dediği ve 3 gün içinde itiraz etmeyen) kişinin sonraki tekliflerinde ilan
 --      sahibi bunu görür. Yalnız koşullarda bunu okumuş olanda (koşul sürümü b4) ve aynı roldeki işlerde.
+--   3. Depozito kişi başınadır: ilan sahibi kaç kişilik ayıracağını seçer (`bid.places`), süre bitmeden ekleyebilir. Önce teklif
+--      verenden başlayarak o kadar kişi güvencelidir; sonrakiler bunu görerek teklif verir. Cevapsız kapanışta yalnız güvenceli teklif
+--      verenlerin payı yanar, kalanı sahibine döner.
 --
 -- 144 yeniden çalıştırılırsa bu da çalıştırılmalı.
 -- Çalıştırma (depo klasöründen, 144'ten sonra; tekrar çalıştırılabilir):
@@ -15,14 +18,21 @@
 -- =============================================================================
 \set ON_ERROR_STOP on
 \ir 031_actions.sql
+\set credit `cat db/seed/credit.json`
 BEGIN;
 SET LOCAL lock_timeout = '10s';
 SET ROLE n3_admin;
 SET search_path = core, extensions, pg_catalog;
 
+SELECT core.credit_seed(:'credit'::jsonb) AS fiyat_kalemi;
+
 ALTER TABLE core.biddings ADD COLUMN IF NOT EXISTS passed uuid[] NOT NULL DEFAULT '{}';      -- sırası geçenler: bırakan, istemeyen, cevap vermeyen
 ALTER TABLE core.biddings ADD COLUMN IF NOT EXISTS offer_bid uuid;                           -- şu an sorulan teklif
 ALTER TABLE core.biddings ADD COLUMN IF NOT EXISTS offer_by timestamptz;
+ALTER TABLE core.biddings ADD COLUMN IF NOT EXISTS deposit_ops uuid[] NOT NULL DEFAULT '{}';  -- ayrılan krediler: ilki ve sonradan eklenenler
+ALTER TABLE core.biddings ADD COLUMN IF NOT EXISTS deposit_unit integer CHECK (deposit_unit > 0);       -- kişi başı pay, kuruş
+ALTER TABLE core.biddings ADD COLUMN IF NOT EXISTS deposit_places integer CHECK (deposit_places > 0);   -- kaç kişilik ayrıldı
+ALTER TABLE core.biddings ADD COLUMN IF NOT EXISTS deposit_burned integer;                              -- cevapsız kapanışta yanan, kuruş
 CREATE INDEX IF NOT EXISTS biddings_offer_idx ON core.biddings (offer_by) WHERE offer_bid IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS core.bid_walks (
@@ -261,6 +271,147 @@ BEGIN
   RETURN true;
 END $$;
 
+-- 3. Depozito kişi başınadır. İlan sahibi kaç kişilik ayıracağını seçer; süre bitmeden ekleyebilir. p_kurus: gördüğü kişi başı tutar.
+DROP FUNCTION IF EXISTS core.bid_deposit_set(uuid, boolean, integer);
+CREATE OR REPLACE FUNCTION core.bid_deposit_set(p_listing uuid, p_on boolean, p_kurus integer, p_places integer) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = core, extensions, pg_catalog AS $$
+DECLARE
+  v_me   uuid := core.current_owner();
+  v_key  text := core.bid_rule(p_listing) ->> 'deposit';
+  v_type text;
+  v_unit integer;
+  v_op   uuid;
+  b      core.biddings%ROWTYPE;
+  p      record;
+BEGIN
+  SELECT attributes ->> 'type' INTO v_type FROM core.nodes
+   WHERE id = p_listing AND owner_id = v_me AND kind = 'listing' AND status = 'active' AND NOT attributes ? 'moderation' FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'teklif: ilan bulunamadi' USING ERRCODE = 'P0002';
+  END IF;
+  SELECT * INTO b FROM core.biddings WHERE listing_id = p_listing FOR UPDATE;
+  IF NOT FOUND OR b.status <> 'open' OR b.ends_at <= now() THEN
+    RAISE EXCEPTION 'teklif: sure bitti' USING ERRCODE = '55000';
+  END IF;
+  IF p_on IS NULL OR NOT p_on AND b.deposit_op IS NULL THEN
+    RETURN;
+  END IF;
+  IF p_on THEN
+    IF p_places IS NULL OR NOT core.bid_places(p_listing) @> to_jsonb(p_places) OR b.deposit_op IS NOT NULL AND b.deposit_unit IS NULL THEN
+      RAISE EXCEPTION 'teklif: kisi sayisi' USING ERRCODE = '22023';
+    END IF;
+    IF core.bid_deposit_price(p_listing) IS NULL THEN
+      RAISE EXCEPTION 'fiyat aktif degil' USING ERRCODE = 'N3K03';
+    END IF;
+    IF NOT core.credit_account_ok(v_me, core.current_actor()) THEN
+      RAISE EXCEPTION 'kredi icin dogrulanmis hesap gerekir' USING ERRCODE = 'N3K05';
+    END IF;
+    PERFORM core.credit_lock(v_me);
+    SELECT * INTO p FROM core.credit_price_calc(v_key, jsonb_build_object('type_key', v_type));
+    v_unit := coalesce(b.deposit_unit, p.amount_kurus);      -- sonradan eklenen de ilk söylenen pay kadardır
+    IF p_kurus IS DISTINCT FROM v_unit THEN
+      RAISE EXCEPTION 'fiyat degisti' USING ERRCODE = 'N3K04';
+    END IF;
+    PERFORM core.credit_release_expired_for(v_me);
+    v_op := core.credit_take(v_me, 'hold', v_unit * p_places, coalesce(core.current_actor(), v_me), v_key, p.version, 'listing', p_listing, NULL,
+                             'deposit:' || uuidv7(), now() + make_interval(hours => p.hold_ttl_hours), NULL);
+    UPDATE core.biddings SET deposit_op = coalesce(deposit_op, v_op), deposit_ops = array_append(deposit_ops, v_op), deposit_unit = v_unit,
+           deposit_places = coalesce(deposit_places, 0) + p_places, deposit_kurus = coalesce(deposit_kurus, 0) + v_unit * p_places
+     WHERE listing_id = p_listing;
+  ELSE
+    IF EXISTS (SELECT 1 FROM core.bids WHERE listing_id = p_listing) THEN
+      RAISE EXCEPTION 'teklif: depozito kalir' USING ERRCODE = '55000';
+    END IF;
+    PERFORM core.credit_settle(o, false, 'depozitodan vazgeçildi') FROM unnest(array_append(array_remove(b.deposit_ops, b.deposit_op), b.deposit_op)) o;
+    UPDATE core.biddings SET deposit_op = NULL, deposit_ops = '{}', deposit_kurus = NULL, deposit_unit = NULL, deposit_places = NULL WHERE listing_id = p_listing;
+  END IF;
+  -- Rıza kanıtı: neyi, ne zaman kabul etti
+  INSERT INTO core.events (owner_id, actor_kind, channel, direction, kind, payload)
+  VALUES (v_me, 'user', 'app', 'internal', 'bid_deposit', jsonb_build_object('listing_id', p_listing, 'on', p_on, 'kurus', coalesce(v_unit, b.deposit_unit),
+          'places', p_places, 'terms', 'd2'));
+END $$;
+
+-- Ayrılabilecek kişi sayıları (işlem kaydından)
+CREATE OR REPLACE FUNCTION core.bid_places(p_listing uuid) RETURNS jsonb
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = core, extensions, pg_catalog AS $$
+  SELECT coalesce(core.bid_rule(p_listing) -> 'places', '[10]')
+$$;
+
+-- Depozitonun karşıladığı kişiler: ilk teklif verme sırasına göre. Kişi sayısı yazılmamış eski depozitoda herkes.
+CREATE OR REPLACE FUNCTION core.bid_covered(b core.biddings) RETURNS SETOF uuid
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = core, extensions, pg_catalog AS $$
+  SELECT x.bidder_id FROM core.bids x WHERE b.deposit_op IS NOT NULL AND x.listing_id = b.listing_id
+   GROUP BY x.bidder_id ORDER BY min(x.created_at), min(x.id::text) LIMIT CASE WHEN b.deposit_unit IS NOT NULL THEN b.deposit_places END
+$$;
+
+-- 144'teki işlev; farkı payın kişi başı olması: yalnız teklif verenlerin payı harcanır, kalanı sahibine döner.
+CREATE OR REPLACE FUNCTION core.bid_deposit_end(p_listing uuid, p_share boolean) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = core, extensions, pg_catalog AS $$
+DECLARE
+  b       core.biddings%ROWTYPE;
+  l       core.credit_ledger%ROWTYPE;
+  v_who   uuid[] := '{}';
+  v_each  integer;
+  v_lot   uuid;
+  v_id    uuid;
+  v_ok    boolean := true;
+BEGIN
+  SELECT * INTO b FROM core.biddings WHERE listing_id = p_listing FOR UPDATE;
+  IF b.deposit_op IS NULL OR b.deposit_end IS NOT NULL THEN
+    RETURN;
+  END IF;
+  SELECT * INTO l FROM core.credit_ledger WHERE op_id = b.deposit_op AND entry_kind = 'hold' LIMIT 1;
+  IF p_share THEN
+    SELECT coalesce(array_agg(o), '{}') INTO v_who FROM core.bid_covered(b) o JOIN core.nodes n ON n.id = o AND n.status = 'active';
+    v_each := coalesce(b.deposit_unit, b.deposit_kurus / nullif(cardinality(v_who), 0));
+  END IF;
+  -- Önce ayrılanın tamamı çözülür, sonra yalnız yanan pay harcanır. Ayrılan kredinin süresi geçmişse harcanamaz: o zaman hediye de verilmez.
+  FOREACH v_id IN ARRAY array_append(array_remove(b.deposit_ops, b.deposit_op), b.deposit_op) LOOP
+    IF core.credit_settle(v_id, false, CASE WHEN p_share THEN 'ilan cevapsız kaldı' ELSE 'depozito geri döndü' END) <> 'released' THEN
+      v_ok := false;
+    END IF;
+  END LOOP;
+  IF v_ok AND coalesce(v_each, 0) > 0 AND cardinality(v_who) > 0 THEN
+    BEGIN
+      PERFORM core.credit_take(l.owner_id, 'spend', v_each * cardinality(v_who), NULL, l.price_key, l.price_version, 'listing', p_listing, NULL,
+                               'bid_burn:' || p_listing, NULL, 'ilan sahibi cevap vermedi');
+    EXCEPTION WHEN SQLSTATE 'N3K01' THEN      -- ayrılan kredinin kullanım süresi bu arada bitmiş
+      v_ok := false;
+    END;
+  ELSE
+    v_ok := false;
+  END IF;
+  IF NOT v_ok THEN
+    UPDATE core.biddings SET deposit_end = 'back' WHERE listing_id = p_listing;
+    RETURN;
+  END IF;
+  FOREACH v_id IN ARRAY v_who LOOP
+    v_lot := uuidv7();
+    PERFORM core.credit_lock(v_id);
+    INSERT INTO core.credit_ledger (id, owner_id, op_id, lot_id, entry_kind, amount_kurus, price_key, ref_kind, ref_id, lot_expires_at, idem_key, reason)
+    VALUES (v_lot, v_id, v_lot, v_lot, 'bonus', v_each, l.price_key, 'listing', p_listing, now() + interval '1 year', 'bid_share:' || p_listing,
+            'cevapsız kalan ilan için hediye');
+  END LOOP;
+  UPDATE core.biddings SET deposit_end = 'shared', deposit_share = v_each, deposit_burned = v_each * cardinality(v_who) WHERE listing_id = p_listing;
+END $$;
+
+-- Depozitonun bakana görünen hali
+CREATE OR REPLACE FUNCTION core.bid_deposit_face(b core.biddings) RETURNS jsonb
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = core, extensions, pg_catalog AS $$
+DECLARE
+  v_me  uuid := core.current_owner();
+  v_who uuid[];
+  v_bid boolean := EXISTS (SELECT 1 FROM core.bids WHERE listing_id = b.listing_id AND bidder_id = v_me);
+BEGIN
+  IF b.deposit_op IS NULL OR NOT (b.status IN ('open', 'won') OR v_bid OR EXISTS (SELECT 1 FROM core.nodes WHERE id = b.listing_id AND owner_id = v_me)) THEN
+    RETURN NULL;
+  END IF;
+  SELECT coalesce(array_agg(o), '{}') INTO v_who FROM core.bid_covered(b) o;
+  RETURN jsonb_strip_nulls(jsonb_build_object('kurus', b.deposit_kurus, 'unit', b.deposit_unit, 'places', b.deposit_places, 'taken', cardinality(v_who),
+    'end', b.deposit_end, 'burned', b.deposit_burned, 'covered', CASE WHEN v_bid THEN v_me = ANY (v_who) END,
+    'share', CASE WHEN v_me = ANY (v_who) THEN b.deposit_share END));
+END $$;
+
 -- 144'teki işlev; farkı sıradaki teklif ve bırakanın kaydı
 CREATE OR REPLACE FUNCTION core.bidding_view(p_listing uuid) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = core, extensions, pg_catalog AS $$
@@ -321,9 +472,9 @@ BEGIN
     'silent', CASE WHEN b.silent AND (v_me = v_owner OR v_mine IS NOT NULL) THEN true END,
     'fee_back', CASE WHEN v_mine IS NOT NULL THEN (SELECT CASE WHEN f.amount_kurus > 0 THEN f.back_at IS NOT NULL END FROM core.bid_fees f
                                                     WHERE f.listing_id = p_listing AND f.bidder_id = v_me AND f.back_at IS NOT NULL) END,
-    'deposit', CASE WHEN b.deposit_op IS NOT NULL AND (b.status IN ('open', 'won') OR v_me = v_owner OR v_mine IS NOT NULL)
-                    THEN jsonb_build_object('kurus', b.deposit_kurus, 'end', b.deposit_end, 'share', CASE WHEN v_mine IS NOT NULL THEN b.deposit_share END) END,
-    'deposit_offer', CASE WHEN v_me = v_owner AND b.status = 'open' AND b.deposit_op IS NULL THEN core.bid_deposit_price(p_listing) END,
+    'deposit', core.bid_deposit_face(b),
+    'deposit_offer', CASE WHEN v_me = v_owner AND b.status = 'open' AND (b.deposit_op IS NULL OR b.deposit_unit IS NOT NULL) AND core.bid_deposit_price(p_listing) IS NOT NULL
+                          THEN jsonb_build_object('unit', coalesce(b.deposit_unit, core.bid_deposit_price(p_listing)), 'places', core.bid_places(p_listing)) END,
     'can_deny', CASE WHEN v_mine IS NOT NULL AND core.bid_deniable(b, v_int) THEN true END,
     -- Sıradaki teklif (145): ilan sahibine kaç kişi kaldığı ya da kimin cevabının beklendiği, sırası gelene teklifi
     'next_left', CASE WHEN v_me = v_owner AND v_free IS NOT NULL AND v_off.id IS NULL THEN nullif((SELECT count(DISTINCT bidder_id) FROM core.bid_rest(p_listing)), 0) END,
@@ -394,8 +545,9 @@ BEGIN
 END $$;
 
 REVOKE ALL ON FUNCTION core.bid_free_intent(uuid), core.bid_rest(uuid), core.bid_offer_next(uuid), core.bid_next_ask(uuid, boolean),
-  core.bid_offer_answer(uuid, boolean), core.bid_offers_due(integer) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION core.bid_next_ask(uuid, boolean), core.bid_offer_answer(uuid, boolean) TO n3_app;
+  core.bid_offer_answer(uuid, boolean), core.bid_offers_due(integer), core.bid_deposit_set(uuid, boolean, integer, integer), core.bid_places(uuid),
+  core.bid_covered(core.biddings), core.bid_deposit_end(uuid, boolean), core.bid_deposit_face(core.biddings) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION core.bid_next_ask(uuid, boolean), core.bid_offer_answer(uuid, boolean), core.bid_deposit_set(uuid, boolean, integer, integer) TO n3_app;
 
 RESET ROLE;
 COMMIT;

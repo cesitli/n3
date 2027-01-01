@@ -70,8 +70,8 @@
       "basis": ["type_key"]
     },
     "bid_deposit": {
-      "label": "Güvenceli ilan depozitosu",
-      "description": "Ters ihale ya da açık artırma açan isterse ayırır. Kazananı aramazsa bu kredi yanar ve site teklif verenlere hediye kredi verir; öteki her durumda geri döner.",
+      "label": "Güvenceli ilan depozitosu (kişi başı)",
+      "description": "Ters ihale ya da açık artırma açan isterse seçtiği kişi sayısı kadar ayırır. Kazananı aramazsa teklif veren kişi başına bu kredi yanar ve site onlara hediye kredi verir; kalanı ve öteki her durumda tamamı geri döner.",
       "hold_ttl_hours": 1440,
       "mandate": false,
       "basis": ["type_key"]

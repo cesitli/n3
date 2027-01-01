@@ -5736,28 +5736,39 @@
       paintGuard();
       clock();
     }
-    async function setGuard(on, kurus) { take(await api("POST", url + "/deposit", { on, expected_kurus: kurus || null })); }
+    async function setGuard(on, kurus, places) { take(await api("POST", url + "/deposit", { on, expected_kurus: kurus || null, places: places || null })); }
     function paintGuard() {
       const g = v.deposit;
       guard.hidden = !g || (!v.own && g.state !== "on");
       if (guard.hidden) return guard.replaceChildren();
       const err = el("span", { class: "small warn" });
-      if (g.state === "on") return guard.replaceChildren(el("b", { text: `Güvenceli ilan · ${g.amount}` }), el("span", { class: "small", text: g.say }),
+      if (g.state === "on") return guard.replaceChildren(el("b", { text: `Güvenceli ilan · ${g.places ? `${g.places} kişilik, ` : ""}${g.amount}` }), el("span", { class: "small", text: g.say }),
+        ...(v.own && g.ask && !over() ? [el("button", { type: "button", class: "btn", text: "Depozito ekle", onclick: () => askGuard(g.ask, "Depozito ekliyorsun") })] : []),
         ...(v.own && !v.bids && !over() ? [el("button", { type: "button", class: "link-btn", text: "Depozitodan vazgeç", onclick: async (ev) => {
           ev.target.disabled = true;
           try { await setGuard(false); } catch (e) { ev.target.disabled = false; err.textContent = e.message; }
         } }), err] : []));
-      if (g.state !== "offer") return guard.replaceChildren(el("span", { class: "small", text: g.state === "shared" ? `Ayırdığın ${g.amount} depozito yandı.` : `Ayırdığın ${g.amount} depozito sana geri döndü.` }));
-      guard.replaceChildren(el("b", { text: "Teklif verenlere güven ver" }), el("span", { class: "small", text: `İstersen ${g.amount} depozito ayır. İlanında “Güvenceli ilan” yazar, kazananı ararsan tamamı sana döner.` }),
-        el("button", { type: "button", class: "btn", text: `Depozito ayır: ${g.amount}`, onclick: () => {
-          const d = dialog(`${g.amount} depozito ayırıyorsun`, v.title);
-          const go = el("button", { type: "button", class: "btn primary", text: `Kabul ediyorum, ${g.amount} ayır`, onclick: async () => {
-            go.disabled = true;
-            try { await setGuard(true, g.amount_kurus); d.close(true); } catch (e) { go.disabled = false; d.err(e.message); }
-          } });
-          d.body.append(el("ul", { class: "terms small" }, g.terms.map((t) => el("li", { text: t }))),
-            ...(g.enough ? [] : [el("p", { class: "small warn", text: `Kredin ${g.available}. Önce kredi yükle, sonra bu sayfaya dön.` }), el("a", { class: "btn", href: "/kredim", target: "_blank", rel: "noopener", text: "Kredi yükle" })]), go);
-        } }));
+      if (g.state !== "offer") return guard.replaceChildren(el("span", { class: "small", text: g.say }));
+      guard.replaceChildren(el("b", { text: "Teklif verenlere güven ver" }), el("span", { class: "small", text: `İstersen kişi başı ${g.ask.unit} depozito ayır. İlanında “Güvenceli ilan” yazar, kazananı ararsan tamamı sana döner.` }),
+        el("button", { type: "button", class: "btn", text: "Depozito ayır", onclick: () => askGuard(g.ask, "Depozito ayırıyorsun") }));
+    }
+    /* Kaç teklif veren için depozito: seçenekler işlem kaydından, tutar kişi başı pay ile çarpılmış gelir. */
+    function askGuard(ask, head) {
+      const d = dialog(head, v.title);
+      let pick = ask.sizes.find((s) => s.enough) || ask.sizes[0];
+      const poor = el("div", { class: "bid-poor" }, [el("p", { class: "small warn", text: `Kredin ${ask.available}. Önce kredi yükle, sonra bu sayfaya dön.` }), el("a", { class: "btn", href: "/kredim", target: "_blank", rel: "noopener", text: "Kredi yükle" })]);
+      const go = el("button", { type: "button", class: "btn primary", onclick: async () => {
+        go.disabled = true;
+        try { await setGuard(true, ask.unit_kurus, pick.places); d.close(true); } catch (e) { go.disabled = false; d.err(e.message); }
+      } });
+      const chips = el("div", { class: "chips", role: "group", "aria-label": "Kaç teklif veren için" }, ask.sizes.map((s) => el("button", { type: "button", class: "chip", text: `${s.places} kişi · ${s.amount}`, onclick: () => { pick = s; paint(); } })));
+      const paint = () => {
+        [...chips.children].forEach((c, i) => { const on = ask.sizes[i] === pick; c.classList.toggle("on", on); c.setAttribute("aria-pressed", String(on)); });
+        poor.hidden = pick.enough;
+        go.textContent = `Kabul ediyorum, ${pick.amount} ayır`;
+      };
+      paint();
+      d.body.append(el("b", { text: "Kaç teklif veren için?" }), chips, el("ul", { class: "terms small" }, ask.terms.map((t) => el("li", { text: t }))), poor, go);
     }
     /* Teklifler tek tek: tutar, başlangıçtan farkı, zamanı. İlan sahibine teklif verenin sırası ve tamamladığı iş sayısı da gelir; adı gelmez. */
     const moreText = () => { more.textContent = `${v.bids} teklif · ${v.bidders} kişi · ${list.hidden ? "Ayrıntıları gör" : "Kapat"}`; };
