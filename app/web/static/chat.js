@@ -5347,7 +5347,7 @@
         };
         for (const [k, a] of Object.entries(r0.amounts || {})) addRow(k, a);
         if (!list.firstChild) addRow();
-        const free1 = `Her hesaba ilk kaç ${p.key === "bid_fee" ? "ilanda teklif" : "yayın"} ücretsiz`;
+        const free1 = `Her hesaba ilk kaç ${p.free_bid ? "ilanda teklif" : "yayın"} ücretsiz`;
         const free = p.free_quota ? input(free1, { inputmode: "numeric", maxlength: 4, placeholder: "boş: ücretsiz hak yok", value: r0.free_first ? String(r0.free_first) : "" }) : null;
         const withFree = (r) => {
           if (!free || !free.value.trim()) return r;
@@ -5390,7 +5390,7 @@
           return { kind: k, field: fld.get(), amounts, default_kurus: dflt.value.trim() ? need(dflt, "Listede olmayanlar") : null };
         };
         const box = el("div", { class: "card group" }, [el("span", { class: "small", text: "Fiyat nasıl hesaplansın?" }), kind.node, slot,
-          free ? field(free1, free, p.key === "bid_fee" ? "Ör. 3 yazarsan her hesabın teklif verdiği ilk 3 ilandan bu ücret alınmaz, sonrakiler yukarıdaki tutarla ücretlenir." : "Ör. 3 yazarsan her hesabın ilk 3 yayınından bu ücret alınmaz, sonrakiler yukarıdaki tutarla ücretlenir. Sayım onaydan sonraki yayınlarla başlar.") : null, why,
+          free ? field(free1, free, p.free_bid ? "Ör. 3 yazarsan her hesabın teklif verdiği ilk 3 ilandan bu ücret alınmaz, sonrakiler yukarıdaki tutarla ücretlenir." : "Ör. 3 yazarsan her hesabın ilk 3 yayınından bu ücret alınmaz, sonrakiler yukarıdaki tutarla ücretlenir. Sayım onaydan sonraki yayınlarla başlar.") : null, why,
           p.pending ? el("p", { class: "small", text: "Bu kalemde bekleyen bir öneri var; yeni öneri onun yerine geçer." }) : null,
           el("div", { class: "actions" }, [btn("Öneriyi gönder", "btn primary", () => {
             let r; try { r = withFree(rule()); } catch (e) { return fail(box, e.message); }
@@ -5905,7 +5905,7 @@
     days.disabled = live;
     const row = (t, x) => el("label", { class: "bid-in" }, [el("span", { class: "small", text: t }), x]);
     const node = el("div", { class: "bid-terms" }, [row(low ? "En çok ne kadar ödersin? (TL)" : tStart, start), row(`Her teklif en az ne kadar ${low ? "düşsün" : "artsın"}? (TL)`, step), row("Kaç gün sürsün?", days),
-      el("p", { class: "muted small", text: (low ? "Süre bitince en düşük teklif kazanır ve verenin numarası sana gelir. Teklif gelmezse “Teklif gelmedi” diye kapanır." : "Süre bitince en yüksek teklifi veren alır ve numarası sana gelir. Teklif gelmezse “Satılmadı” diye kapanır.") + (s.extend ? ` Son ${s.extend} dakikada teklif gelirse süre ${s.extend} dakikaya uzar.` : "") + " Kazananı 3 gün içinde aramazsan iş kapanır ve bu, sonraki ilanlarında görünür." })]);
+      el("p", { class: "muted small", text: (low ? "Süre bitince en düşük teklif kazanır ve verenin numarası sana gelir. Teklif gelmezse “Teklif gelmedi” diye kapanır." : "Süre bitince en yüksek teklifi veren alır ve numarası sana gelir. Teklif gelmezse “Satılmadı” diye kapanır.") + (s.extend ? ` Son ${s.extend} dakikada teklif gelirse süre ${s.extend} dakikaya uzar.` : "") + (s.answer_days ? ` Kazananı ${s.answer_days} gün içinde aramazsan iş kapanır ve bu, sonraki ilanlarında görünür.` : "") })]);
     return { node, get: () => {
       if (!start.num()) throw new Error(low ? "Tavan fiyatı yaz." : "Başlangıç fiyatını yaz.");
       if (!step.num()) throw new Error(low ? "En az düşüşü yaz." : "En az artışı yaz.");

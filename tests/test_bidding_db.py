@@ -253,6 +253,11 @@ async def test_teklif_adimi_yalniz_dogru_kurulursa_sozluge_girer(c):
     assert not await olur(flow="plan")
     assert await olur(steps=[*diger, {**bid, "bid": {**bid["bid"], "best": "low"}}])
     assert not await olur(steps=[*diger, {**bid, "bid": {**bid["bid"], "best": "orta"}}])
+    # Cevap suresi, ucret ve depozito da kayittadir (144); depozito cevap suresi olmadan anlamsiz, hatirlatma sureden once olur
+    sade = {k: v for k, v in bid["bid"].items() if k not in ("answer", "fee", "deposit")}
+    assert await olur(steps=[*diger, {**bid, "bid": sade}])
+    assert not await olur(steps=[*diger, {**bid, "bid": {**sade, "deposit": "bid_deposit"}}])
+    assert not await olur(steps=[*diger, {**bid, "bid": {**sade, "answer": {"days": 3, "remind": 3}}}])
 
 
 async def test_ters_ihalede_en_dusuk_teklif_kazanir(c):
@@ -442,7 +447,7 @@ async def _sure(c, lid, gun: str) -> None:
     """Gorusme suresinin bitmesine bu kadar kalsin; zamanlanmis is bir kez calissin. Kalan sure yoksa hatirlatma da eskimis olsun."""
     await c.execute("RESET ROLE")
     await c.execute("SELECT set_config('app.owner_id', '', true)")
-    await c.execute("""UPDATE core.biddings SET answer_by = now() + %s::interval, nudged_at = CASE WHEN %s THEN now() - interval '25 hours' END
+    await c.execute("""UPDATE core.biddings SET answer_by = now() + %s::interval, remind_at = now(), nudged_at = CASE WHEN %s THEN now() - interval '25 hours' END
                         WHERE listing_id = %s""", (gun, gun.startswith("-"), lid))
     await c.execute("SELECT core.biddings_due(200)")
 
@@ -612,8 +617,8 @@ async def _depozitolu(c, sayi: int = 2):
     d = (await bidding.public(c, lid))["deposit"]
     assert d["state"] == "offer" and d["amount_kurus"] == 5001 and d["enough"]
     with pytest.raises(FlowError):                                                # gordugu tutar eskimis
-        await bidding.deposit_set(c, sahip, lid, True, 4000)
-    assert (await bidding.deposit_set(c, sahip, lid, True, 5001))["deposit"]["state"] == "on"
+        await bidding.deposit_set(c, sahip, lid, True, 4000, verified=True)
+    assert (await bidding.deposit_set(c, sahip, lid, True, 5001, verified=True))["deposit"]["state"] == "on"
     assert await _kredi(c, sahip) == 4999
     ayse, mehmet = await _kisi(c, NO["ayse"]), await _kisi(c, NO["mehmet"])
     for o, kim, t in ((ayse, "ayse", 9_000), (mehmet, "mehmet", 8_000))[:sayi]:
@@ -635,17 +640,17 @@ async def _temiz(c) -> None:
 
 async def test_depozito_teklif_gelmeden_geri_alinir_sonra_alinmaz(c):
     sahip, _, lid, mehmet, _ = await _depozitolu(c, 0)
-    assert "deposit_offer" not in await bidding.deposit_set(c, sahip, lid, False, None) and await _kredi(c, sahip) == 10_000
-    await bidding.deposit_set(c, sahip, lid, True, 5001)                           # yeniden ayirabilir
+    assert "deposit_offer" not in await bidding.deposit_set(c, sahip, lid, False, None, verified=True) and await _kredi(c, sahip) == 10_000
+    await bidding.deposit_set(c, sahip, lid, True, 5001, verified=True)                           # yeniden ayirabilir
     await _ol(c, mehmet)
     d = (await bidding.public(c, lid))["deposit"]
     assert d["state"] == "on" and "50,01 TL" in d["say"]
     with pytest.raises(FlowError):                                                # baskasi dokunamaz
-        await bidding.deposit_set(c, mehmet, lid, False, None)
+        await bidding.deposit_set(c, mehmet, lid, False, None, verified=True)
     await _teklif(c, mehmet, lid, 9_000, "mehmet")
     await _ol(c, sahip)
     with pytest.raises(FlowError, match="Teklif geldi"):
-        await bidding.deposit_set(c, sahip, lid, False, None)
+        await bidding.deposit_set(c, sahip, lid, False, None, verified=True)
 
 
 @pytest.mark.parametrize("son", ["teklif gelmedi", "kaldirildi", "kazanan vazgecti", "sahibi birakti", "tamamlandi"])
@@ -689,7 +694,7 @@ async def test_cevapsiz_kalinca_depozito_teklif_verenlere_hediye_olur(c):
 async def test_hatirlatma_gitmeden_kapanmaz_ve_gizlenen_ilan_cevapsiz_sayilmaz(c):
     sahip, _, lid, _, ayse = await _depozitolu(c)
     await _son(c, lid)
-    await c.execute("UPDATE core.biddings SET answer_by = now() - interval '5 days' WHERE listing_id = %s", (lid,))      # site bu sure kapali kalmis
+    await c.execute("UPDATE core.biddings SET answer_by = now() - interval '5 days', remind_at = now() - interval '7 days' WHERE listing_id = %s", (lid,))      # site bu sure kapali kalmis
     await c.execute("SELECT core.biddings_due(200)")
     r = await (await c.execute("SELECT status, nudged_at, answer_by > now() + interval '23 hours' AS ek FROM core.biddings WHERE listing_id = %s", (lid,))).fetchone()
     assert r["status"] == "won" and r["nudged_at"] and r["ek"]
@@ -741,3 +746,24 @@ async def test_sahibi_aramadan_birakirsa_kazanan_bildirir(c):
     await _ol(c, ayse)
     assert (await bidding.public(c, lid))["can_deny"]
     assert "can_deny" not in await bidding.talked(c, ayse, lid, False)
+
+
+async def test_kural_islem_kaydindadir(c):
+    """Kaydinda cevap suresi, ucret ve depozito olmayan islemde hicbiri calismaz; kod islem adi bilmez (N3)."""
+    await _ucret(c)
+    await _ucret(c, kurus=5000, kalem="bid_deposit")
+    await c.execute("RESET ROLE")
+    await c.execute("""UPDATE core.nodes SET attributes = jsonb_set(attributes, '{steps}', (SELECT jsonb_agg(CASE WHEN s ? 'bid' THEN
+                         jsonb_set(s, '{bid}', (s -> 'bid') - 'answer' - 'fee' - 'deposit') ELSE s END ORDER BY i) FROM jsonb_array_elements(attributes -> 'steps') WITH ORDINALITY t(s, i)))
+                        WHERE owner_id IS NULL AND kind = 'action' AND name = %s""", (_islem("low"),))
+    sahip, _, lid, _ = await _yayinda(c, best="low")
+    await _ol(c, sahip)
+    assert "deposit" not in await bidding.public(c, lid)
+    ayse = await _kisi(c, NO["ayse"])
+    await _ol(c, ayse)
+    assert "fee" not in await bidding.public(c, lid)
+    await _teklif(c, ayse, lid, 9_000)
+    await _son(c, lid)
+    await c.execute("SELECT core.biddings_due(200)")
+    r = await (await c.execute("SELECT status, answer_by, nudged_at FROM core.biddings WHERE listing_id = %s", (lid,))).fetchone()
+    assert (r["status"], r["answer_by"], r["nudged_at"]) == ("won", None, None)

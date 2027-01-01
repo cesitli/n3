@@ -9,7 +9,7 @@ sonucla kapanir (kazanan, "Satılmadı" ya da iptal).
 - Platform para tutmaz: odeme alici ile satici arasindadir. Teklif verenden ilan basina bir kez, fiyati aciksa, hizmet kredisi
   alinir (144); ilan kaldirilirsa ya da ilan sahibi kazanani aramazsa geri doner.
 - Ilan sahibi isterse depozito ayirir (144): yalniz cevapsiz kapaniste yanar, teklif verenlere site hediye kredi verir.
-- Kazanan belli olunca 3 gun icinde iki taraftan biri "gorustuk" demezse is cevapsizliktan kapanir (core.biddings_silence).
+- Kazanan belli olunca kaydindaki surede (bid.answer) iki taraftan biri "gorustuk" demezse is cevapsizliktan kapanir (core.biddings_silence).
 """
 from __future__ import annotations
 
@@ -31,7 +31,6 @@ from app.tools.registry import Level, PhoneRequired, ToolContext, ToolDenied, re
 log = logging.getLogger("n3.bidding")
 
 TERMS_VERSION = "b3"      # b2: ilan sahibi tamamlanan is sayisini gorur (143); b3: kazananin kisaltilmis adi ve sarti otekilere gorunur (144)
-FEE = "bid_fee"           # fiyat sozlugundeki kalem; tutar ve ucretsiz hak yonetimdedir (144)
 MAX_TRY = 1_000_000_000
 NEWS_DAYS, NEWS_MAX = 14, 5      # haber bu kadar gun durur, ana ekranda en cok bu kadari gorunur
 TZ = ZoneInfo("Europe/Istanbul")
@@ -128,7 +127,7 @@ def setup(r: dict) -> dict | None:
         got = {"start": start, "step": step or (step_for(start) if start else None),
                "days": days if days in spec["days"] else min(spec["days"], key=lambda d: abs(d - 7))}
     return {"start": got.get("start"), "step": got.get("step"), "days": got.get("days"), "saved": on(r), "best": spec["best"],
-            "days_options": list(spec["days"]), "extend": int(spec.get("extend") or 0)}
+            "days_options": list(spec["days"]), "extend": int(spec.get("extend") or 0), "answer_days": (spec.get("answer") or {}).get("days")}
 
 
 def fields(r: dict) -> list[dict]:
@@ -288,7 +287,7 @@ def deposit(v: dict, have: int | None = None) -> dict | None:
     return {"state": "offer", "amount": amount, "amount_kurus": n, "enough": have is not None and have >= n, "available": _kurus(have or 0), "terms": [
         f"Kredinden {amount} ayrılır, harcanmaz. İlanında “Güvenceli ilan” yazar.",
         "Kazananla görüştüğünüzde, teklif gelmezse, ilanı kaldırırsan ya da kazanan vazgeçerse tamamı sana döner.",
-        f"Kazananı 3 gün içinde aramazsan {amount} yanar; site teklif verenlere bu tutar kadar hediye kredi verir. Öncesinde hatırlatırız.",
+        f"Kazananı {v.get('answer_days') or 3} gün içinde aramazsan {amount} yanar; site teklif verenlere bu tutar kadar hediye kredi verir. Öncesinde hatırlatırız.",
         "İlk teklif gelene kadar vazgeçebilirsin."]}
 
 
@@ -350,7 +349,7 @@ def notice(v: dict) -> tuple[str, str] | None:
                               if (v.get("deposit") or {}).get("end") == "shared" else "") + " İstersen yeniden yayınlayabilirsin."
         if st == "won" and v.get("denied"):
             return "denied", f"{who} onu aramadığını söyledi. Numarası işinde yazıyor; görüşmezseniz bu, sonraki ilanlarında görünür."
-        return {"won": ("won", f"{name} bitti: {who} {top} ile kazandı. Numarası işinde yazıyor, 3 gün içinde ara."),
+        return {"won": ("won", f"{name} bitti: {who} {top} ile kazandı. Numarası işinde yazıyor, " + (f"{until(v, 'answer_by')} saatine kadar ara." if v.get("answer_by") else "arayabilirsin.")),
                 "sold": ("sold", f"{who} son adımı da onayladı. İş tamamlandı."),
                 "unsold": ("unsold", f"{name} bitti, teklif gelmedi."),
                 "dropped": ("dropped", "Kazanan vazgeçti, iş tamamlanmadı. İstersen yeniden yayınlayabilirsin.")}.get(st)
@@ -492,12 +491,29 @@ async def _step(ctx: ToolContext, a: StepIn) -> None:
         raise db_error(e) from e
 
 
+class DepositIn(BaseModel):
+    listing_id: UUID
+    on: bool
+    kurus: int | None = Field(default=None, ge=1)
+
+
+@register("bid_deposit", Level.L3, DepositIn, "ilan sahibinin depozito ayirmasi ya da ilk teklif gelmeden vazgecmesi (acik onay)")
+async def _deposit(ctx: ToolContext, a: DepositIn) -> None:
+    try:
+        async with ctx.conn.transaction():
+            await ctx.conn.execute("SELECT core.bid_deposit_set(%s, %s, %s)", (a.listing_id, a.on, a.kurus))
+    except errors.UndefinedFunction as e:
+        raise FlowError("Bu adım henüz kurulmadı.", 503) from e
+    except errors.Error as e:
+        raise db_error(e) from e
+
+
 async def _run(conn: AsyncConnection, owner_id: UUID, verified: bool, tool: str, args: dict) -> None:
     ctx = ToolContext(conn=conn, owner_id=owner_id, role_edge_id=None, verified=verified, user_confirmed=True, actor="user")
     try:
         await run_tool(ctx, tool, args)
     except PhoneRequired as e:
-        raise FlowError("Teklif vermek için numaranı bir kez doğrula.", 403) from e
+        raise FlowError("Devam etmek için numaranı bir kez doğrula.", 403) from e
     except ToolDenied as e:
         raise FlowError(str(e), 403) from e
 
@@ -531,15 +547,9 @@ async def confirm(conn: AsyncConnection, owner_id: UUID, *, verified: bool, list
     return await public(conn, listing_id)
 
 
-async def deposit_set(conn: AsyncConnection, owner_id: UUID, listing_id: UUID, on: bool, kurus: int | None) -> dict:
+async def deposit_set(conn: AsyncConnection, owner_id: UUID, listing_id: UUID, on: bool, kurus: int | None, *, verified: bool) -> dict:
     """Ilan sahibi depozito ayirir ya da ilk teklif gelmeden vazgecer. kurus: gorup onayladigi tutar."""
-    try:
-        async with conn.transaction():
-            await conn.execute("SELECT core.bid_deposit_set(%s, %s, %s)", (listing_id, on, kurus))
-    except errors.UndefinedFunction as e:
-        raise FlowError("Bu adım henüz kurulmadı.", 503) from e
-    except errors.Error as e:
-        raise db_error(e) from e
+    await _run(conn, owner_id, verified, "bid_deposit", {"listing_id": listing_id, "on": on, "kurus": kurus})
     return await public(conn, listing_id)
 
 

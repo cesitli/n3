@@ -251,14 +251,16 @@ async def test_teklif_ucreti_sart_ve_cevapsiz_kalma(sayfa):
                 c.execute("""UPDATE core.nodes SET status = %s, attributes = attributes || jsonb_build_object('version', 1, 'rule',
                               jsonb_build_object('kind', 'fixed', 'amount_kurus', %s::int)) WHERE owner_id IS NULL AND kind = 'price' AND name = %s""", (durum, kurus, ad))
 
+    lotlar: list = []
+
     def yukle(kurus: int) -> None:      # numarasini son dogrulayan kisiye kredi; gercek dogrulama misafirligi de bitirir
         with psycopg.connect(ADMIN, autocommit=True) as c:
             son = c.execute("SELECT owner_id FROM core.identities WHERE kind = 'phone' AND verified_at IS NOT NULL ORDER BY verified_at DESC LIMIT 1").fetchone()[0]
             c.execute("UPDATE core.nodes SET attributes = attributes - 'guest' WHERE id = %s", (son,))
             if kurus:
                 c.execute("SET session_replication_role = replica")
-                c.execute("""INSERT INTO core.credit_ledger (id, owner_id, op_id, lot_id, entry_kind, amount_kurus, payment_id, lot_expires_at)
-                             SELECT x, %s, x, x, 'topup', %s, x, now() + interval '1 year' FROM (SELECT uuidv7() AS x) t""", (son, kurus))
+                lotlar.append(c.execute("""INSERT INTO core.credit_ledger (id, owner_id, op_id, lot_id, entry_kind, amount_kurus, payment_id, lot_expires_at)
+                             SELECT x, %s, x, x, 'topup', %s, x, now() + interval '1 year' FROM (SELECT uuidv7() AS x) t RETURNING id""", (son, kurus)).fetchone()[0])
     kind = next(x.key for x in actions.current().ordered() if (actions.bid_spec(x.key) or {}).get("best") == "low")
     p, iid = sayfa.page, await _acik_artirma(sayfa, kind)
     _sql("""UPDATE core.intents SET goal_summary = 'Ofis boyası', constraints = constraints || %s::jsonb WHERE id = %s""", (json.dumps({
@@ -360,4 +362,7 @@ async def test_teklif_ucreti_sart_ve_cevapsiz_kalma(sayfa):
             assert c.execute("SELECT talked_at IS NOT NULL FROM core.biddings WHERE listing_id = %s", (lid,)).fetchone()[0]
     finally:
         fiyat("proposed")
+        with psycopg.connect(ADMIN, autocommit=True) as c:      # odemesiz yukleme defterde kalmasin: mutabakat denemeleri ayni veritabaninda
+            c.execute("SET session_replication_role = replica")
+            c.execute("DELETE FROM core.credit_ledger WHERE lot_id = ANY (%s)", (lotlar,))
         await ctx.close()

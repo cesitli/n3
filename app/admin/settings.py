@@ -19,7 +19,6 @@ from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_valid
 from app import actions, catalog
 from app.admin import invoices as admin_invoices, packages, payreq, psp
 from app.admin import ROLE_HELP, ROLE_LABELS, _q, _Reason, roles as my_roles
-from app.agent.bidding import FEE
 from app.agent.flow import FlowError
 from app.cashbook import tl
 from app.credit import rule_text
@@ -239,7 +238,7 @@ def _amounts(rule: dict) -> list[tuple[str, int | None]]:
 
 def _step(key: str) -> bool:
     """Kalem bir adimin ucreti mi (yayin, teklif): fiyati olmayan turde adim ucretsizdir, ilk X ucretsiz olabilir."""
-    return key == FEE or actions.priced_step(key) is not None
+    return key in actions.bid_fees() or actions.priced_step(key) is not None
 
 
 def rule_view(rule: dict | None, step: bool = False) -> dict | None:
@@ -285,7 +284,7 @@ async def overview(conn: AsyncConnection) -> dict:
         out["finance_admins"] = s["finance_admins"]
         out["prices"] = [{**{k: p[k] for k in ("key", "label", "description", "active", "version", "mandate", "rule")},
                           **dict(zip(("kinds", "rule_fields"), _bases(p.get("basis")))),
-                          "free_quota": _step(p["key"]),      # yalniz islemin ucretli adiminda (090) ve teklif ucretinde (144)
+                          "free_quota": _step(p["key"]), "free_bid": p["key"] in actions.bid_fees(),      # yalniz islemin ucretli adiminda (090) ve teklif ucretinde (144)
                           "now": rule_view(p["rule"], _step(p["key"])) if p["active"] else None,
                           "pending": _pending(p["pending"], "rule", view=rule_view((p["pending"] or {}).get("rule"), _step(p["key"])))}
                          for p in s["prices"]]

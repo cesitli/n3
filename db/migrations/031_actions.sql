@@ -26,7 +26,7 @@
 --                             advance (durum ilerler; confirm self | counterpart | both | none)
 --                             ledger (yalnız eklenen deftere yazar; bu adım varsa risk normal olamaz)
 --     like         (140) türlerde bu işlem gibi sayılan işlem: o işlemin geçerli olduğu tür bunda da geçerlidir
---     bid          (140, ilan akışında bir adımda) süreli teklif toplama: {best, start, days, extend, asked}
+--     bid          (140, ilan akışında bir adımda) süreli teklif toplama: {best, start, days, extend, asked, answer, fee, deposit}
 --     after        eşleşmeden sonraki adımlar (teklif akışında ve bid adımı olan ilanda, 035): [{id, label, confirm}]
 --                  teklif seçimi işi kapatmaz; bu adımlar sırayla, confirm'in istediği tarafların onayıyla
 --                  ilerler (self: talep eden, counterpart: karşı taraf, both: ikisi; Anayasa 7.10).
@@ -99,7 +99,13 @@ CREATE OR REPLACE FUNCTION core.step_bid_ok(p jsonb) RETURNS boolean
 LANGUAGE sql IMMUTABLE SET search_path = core, extensions, pg_catalog AS $$
   SELECT CASE WHEN jsonb_typeof(p) IS DISTINCT FROM 'object' OR jsonb_typeof(p -> 'days') IS DISTINCT FROM 'array' THEN false
               WHEN p ? 'asked' AND jsonb_typeof(p -> 'asked') <> 'object' THEN false
-              ELSE p - 'best' - 'start' - 'days' - 'extend' - 'asked' = '{}'
+              ELSE p - 'best' - 'start' - 'days' - 'extend' - 'asked' - 'answer' - 'fee' - 'deposit' = '{}'
+                   -- 144: kazananla görüşme süresi ve hatırlatma (gün), teklif verenin ücreti ve ilan sahibinin depozitosu (fiyat kalemleri)
+                   AND (NOT p ? 'answer' OR jsonb_typeof(p -> 'answer') = 'object' AND (p -> 'answer') - 'days' - 'remind' = '{}'
+                        AND coalesce(p #>> '{answer,days}', '') ~ '^([2-9]|1[0-4])$' AND coalesce(p #>> '{answer,remind}', '') ~ '^([1-9]|1[0-3])$'
+                        AND (p #>> '{answer,remind}')::int < (p #>> '{answer,days}')::int)
+                   AND (NOT p ? 'deposit' OR p ? 'answer')
+                   AND coalesce(p ->> 'fee', 'x1') ~ '^[a-z][a-z0-9_]{1,39}$' AND coalesce(p ->> 'deposit', 'x1') ~ '^[a-z][a-z0-9_]{1,39}$'
                    AND coalesce(p ->> 'best', '') IN ('high', 'low')
                    AND coalesce(p ->> 'start', '') ~ '^[a-z][a-z0-9_]{1,29}$'
                    AND jsonb_array_length(p -> 'days') BETWEEN 1 AND 8

@@ -18,12 +18,16 @@
 --      site verir, toplamı depozitoyu geçmez, paraya çevrilmez. Öteki her sonuçta (teklif gelmedi, kaldırıldı, tamamlandı, bırakıldı,
 --      söz çelişti) bir kesinti olmadan geri döner. Kalem fiyatsız ve kapalı yüklenir.
 --
+-- Süreler, ücret ve depozito kalemi işlem kaydındadır (db/seed/actions.json, `bid`: answer, fee, deposit); burada işlem, tür ya da
+-- aktör adı yoktur. Kaydında `answer` olmayan işlemde cevapsız kapanış, `fee` olmayanda ücret, `deposit` olmayanda depozito yoktur.
+--
 -- 140 ya da 141 yeniden çalıştırılırsa bu da çalıştırılmalı; 090 yeniden çalıştırılırsa da.
 -- Çalıştırma (depo klasöründen, 143'ten sonra; tekrar çalıştırılabilir):
 --   sudo -u postgres psql -v ON_ERROR_STOP=1 -p 5436 -d n3_dev -f db/migrations/144_bid_fee.sql
 -- Ardından site yeniden başlatılır.
 -- =============================================================================
 \set ON_ERROR_STOP on
+\ir 031_actions.sql
 \set credit `cat db/seed/credit.json`
 BEGIN;
 SET LOCAL lock_timeout = '10s';
@@ -36,6 +40,7 @@ UPDATE core.nodes SET attributes = attributes || '{"basis": ["type_key"]}'
 
 ALTER TABLE core.bids ADD COLUMN IF NOT EXISTS note text CHECK (note IS NULL OR length(note) BETWEEN 1 AND 300);
 ALTER TABLE core.biddings ADD COLUMN IF NOT EXISTS answer_by timestamptz;      -- bu ana kadar görüşülmezse iş kapanır
+ALTER TABLE core.biddings ADD COLUMN IF NOT EXISTS remind_at timestamptz;      -- bu anda hatırlatılır
 ALTER TABLE core.biddings ADD COLUMN IF NOT EXISTS talked_at timestamptz;
 ALTER TABLE core.biddings ADD COLUMN IF NOT EXISTS nudged_at timestamptz;
 ALTER TABLE core.biddings ADD COLUMN IF NOT EXISTS silent boolean NOT NULL DEFAULT false;
@@ -49,7 +54,7 @@ ALTER TABLE core.biddings ADD COLUMN IF NOT EXISTS deposit_share integer;      -
 -- Hediye kredi bugüne kadar yalnız yüklemeyle geliyordu (077); depozitodan gelen de ayrı partidir
 ALTER TABLE core.credit_ledger DROP CONSTRAINT IF EXISTS credit_ledger_bonus_chk;
 ALTER TABLE core.credit_ledger ADD CONSTRAINT credit_ledger_bonus_chk
-  CHECK (entry_kind <> 'bonus' OR amount_kurus > 0 AND lot_id = id AND (payment_id IS NOT NULL OR price_key = 'bid_deposit' AND ref_id IS NOT NULL));
+  CHECK (entry_kind <> 'bonus' OR amount_kurus > 0 AND lot_id = id AND (payment_id IS NOT NULL OR price_key IS NOT NULL AND ref_id IS NOT NULL));
 CREATE INDEX IF NOT EXISTS biddings_answer_idx ON core.biddings (answer_by) WHERE status = 'won' AND talked_at IS NULL;
 CREATE INDEX IF NOT EXISTS biddings_silent_idx ON core.biddings (listing_id) WHERE silent;
 
@@ -57,6 +62,7 @@ CREATE INDEX IF NOT EXISTS biddings_silent_idx ON core.biddings (listing_id) WHE
 CREATE TABLE IF NOT EXISTS core.bid_fees (
   listing_id   uuid NOT NULL,                      -- denetim izi: bilerek FK yok
   bidder_id    uuid NOT NULL REFERENCES core.nodes(id) ON DELETE CASCADE,
+  price_key    text NOT NULL,
   amount_kurus integer NOT NULL CHECK (amount_kurus >= 0),
   op_id        uuid CHECK ((op_id IS NULL) = (amount_kurus = 0)),
   back_at      timestamptz,
@@ -68,18 +74,26 @@ ALTER TABLE core.bid_fees ENABLE ROW LEVEL SECURITY;
 ALTER TABLE core.bid_fees FORCE ROW LEVEL SECURITY;
 REVOKE ALL ON core.bid_fees FROM PUBLIC;           -- okuma ve yazma yalnız fonksiyonla
 
+-- İlanın işleminin teklif kuralı (sözlükteki `bid` adımı)
+CREATE OR REPLACE FUNCTION core.bid_rule(p_listing uuid) RETURNS jsonb
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = core, extensions, pg_catalog AS $$
+  SELECT jsonb_path_query_first(a.attributes, '$.steps[*].bid') FROM core.nodes n
+    JOIN core.nodes a ON a.owner_id IS NULL AND a.kind = 'action' AND a.name = n.attributes ->> 'kind' WHERE n.id = p_listing AND n.kind = 'listing'
+$$;
+
 -- Bakan kişi bu ilana teklif verirse ne öder. state: none (ücret yok) · paid (bu ilanda alındı) · free (ücretsiz hak) · due
 CREATE OR REPLACE FUNCTION core.bid_fee(p_listing uuid) RETURNS jsonb
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = core, extensions, pg_catalog AS $$
 DECLARE
   v_me    uuid := core.current_owner();
   v_type  text;
+  v_key   text := core.bid_rule(p_listing) ->> 'fee';
   v_first integer;
   v_used  integer;
   p       record;
 BEGIN
   SELECT attributes ->> 'type' INTO v_type FROM core.nodes WHERE id = p_listing AND kind = 'listing';
-  IF NOT FOUND OR 'fee' = ANY (coalesce(core.listing_closed(p_listing), '{}')) THEN
+  IF NOT FOUND OR v_key IS NULL OR 'fee' = ANY (coalesce(core.listing_closed(p_listing), '{}')) THEN
     RETURN '{"state": "none"}';
   END IF;
   -- Ücretten önce teklif vermiş olandan sonradan ücret istenmez
@@ -87,17 +101,17 @@ BEGIN
     RETURN '{"state": "paid"}';
   END IF;
   BEGIN
-    SELECT * INTO p FROM core.credit_price_calc('bid_fee', jsonb_build_object('type_key', v_type));
+    SELECT * INTO p FROM core.credit_price_calc(v_key, jsonb_build_object('type_key', v_type));
   EXCEPTION WHEN SQLSTATE 'N3K03' THEN             -- kalem kapalı ya da bu türde fiyatı yok
     RETURN '{"state": "none"}';
   END;
   SELECT coalesce((attributes #>> '{rule,free_first}')::int, 0) INTO v_first
-    FROM core.nodes WHERE owner_id IS NULL AND kind = 'price' AND name = 'bid_fee' AND status = 'active';
-  SELECT count(*) INTO v_used FROM core.bid_fees WHERE bidder_id = v_me AND amount_kurus = 0 AND back_at IS NULL;
+    FROM core.nodes WHERE owner_id IS NULL AND kind = 'price' AND name = v_key AND status = 'active';
+  SELECT count(*) INTO v_used FROM core.bid_fees WHERE bidder_id = v_me AND price_key = v_key AND amount_kurus = 0 AND back_at IS NULL;
   IF v_used < v_first THEN
-    RETURN jsonb_build_object('state', 'free', 'first', v_first, 'left', v_first - v_used, 'amount_kurus', p.amount_kurus);
+    RETURN jsonb_build_object('state', 'free', 'key', v_key, 'first', v_first, 'left', v_first - v_used, 'amount_kurus', p.amount_kurus);
   END IF;
-  RETURN jsonb_build_object('state', 'due', 'amount_kurus', p.amount_kurus);
+  RETURN jsonb_build_object('state', 'due', 'key', v_key, 'amount_kurus', p.amount_kurus);
 END $$;
 
 -- Ücretler geri: ilan kaldırıldı ya da ilan sahibi cevap vermedi. İkinci çağrı bir şey yapmaz.
@@ -195,11 +209,11 @@ BEGIN
     IF p_fee_kurus IS NULL THEN
       RAISE EXCEPTION 'teklif: ucret' USING ERRCODE = 'N3B02', DETAIL = v_fee ->> 'amount_kurus';
     END IF;
-    v_op := core.credit_charge('bid_fee', p_fee_kurus, 'listing', p_listing, 'bid:' || p_listing, 'spend', NULL,
+    v_op := core.credit_charge(v_fee ->> 'key', p_fee_kurus, 'listing', p_listing, 'bid:' || p_listing, 'spend', NULL,
                                jsonb_build_object('type_key', v_node.attributes ->> 'type'));
-    INSERT INTO core.bid_fees (listing_id, bidder_id, amount_kurus, op_id) VALUES (p_listing, v_me, p_fee_kurus, v_op);
+    INSERT INTO core.bid_fees (listing_id, bidder_id, price_key, amount_kurus, op_id) VALUES (p_listing, v_me, v_fee ->> 'key', p_fee_kurus, v_op);
   ELSIF v_fee ->> 'state' = 'free' THEN
-    INSERT INTO core.bid_fees (listing_id, bidder_id, amount_kurus) VALUES (p_listing, v_me, 0);
+    INSERT INTO core.bid_fees (listing_id, bidder_id, price_key, amount_kurus) VALUES (p_listing, v_me, v_fee ->> 'key', 0);
   END IF;
   INSERT INTO core.bids (listing_id, bidder_id, amount_try, contact, terms, note)
   VALUES (p_listing, v_me, p_amount, p_contact, p_terms, btrim(p_note)) RETURNING id INTO v_id;
@@ -230,14 +244,14 @@ LANGUAGE sql SECURITY DEFINER SET search_path = core, extensions, pg_catalog AS 
   SELECT core.bid_place(p_listing, p_amount, p_contact, p_phone_hash, p_terms, NULL::text, NULL::integer)
 $$;
 
--- Kalemin bu ilandaki tutarı; kapalıysa ya da bu türde alınmıyorsa NULL.
-CREATE OR REPLACE FUNCTION core.bid_price(p_key text, p_listing uuid) RETURNS integer
+-- Bu ilanda ayrılabilecek depozito; işlemde yoksa, kalem kapalıysa ya da bu türde alınmıyorsa NULL.
+CREATE OR REPLACE FUNCTION core.bid_deposit_price(p_listing uuid) RETURNS integer
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = core, extensions, pg_catalog AS $$
 BEGIN
   IF 'fee' = ANY (coalesce(core.listing_closed(p_listing), '{}')) THEN
     RETURN NULL;
   END IF;
-  RETURN (SELECT c.amount_kurus FROM core.nodes n, core.credit_price_calc(p_key, jsonb_build_object('type_key', n.attributes ->> 'type')) c
+  RETURN (SELECT c.amount_kurus FROM core.nodes n, core.credit_price_calc(core.bid_rule(p_listing) ->> 'deposit', jsonb_build_object('type_key', n.attributes ->> 'type')) c
            WHERE n.id = p_listing AND n.kind = 'listing');
 EXCEPTION WHEN SQLSTATE 'N3K03' THEN
   RETURN NULL;
@@ -265,10 +279,10 @@ BEGIN
     RETURN;
   END IF;
   IF p_on THEN
-    IF 'fee' = ANY (coalesce(core.listing_closed(p_listing), '{}')) THEN
+    IF core.bid_deposit_price(p_listing) IS NULL THEN
       RAISE EXCEPTION 'fiyat aktif degil' USING ERRCODE = 'N3K03';
     END IF;
-    v_op := core.credit_charge('bid_deposit', p_kurus, 'listing', p_listing, 'deposit:' || uuidv7(), 'hold', NULL,
+    v_op := core.credit_charge(core.bid_rule(p_listing) ->> 'deposit', p_kurus, 'listing', p_listing, 'deposit:' || uuidv7(), 'hold', NULL,
                                jsonb_build_object('type_key', v_type));
     UPDATE core.biddings SET deposit_op = v_op, deposit_kurus = p_kurus WHERE listing_id = p_listing;
   ELSE
@@ -290,6 +304,7 @@ DECLARE
   b       core.biddings%ROWTYPE;
   v_who   uuid[];
   v_each  integer;
+  v_key   text := (SELECT l.price_key FROM core.biddings x JOIN core.credit_ledger l ON l.op_id = x.deposit_op AND l.entry_kind = 'hold' WHERE x.listing_id = p_listing LIMIT 1);
   v_lot   uuid;
   v_id    uuid;
 BEGIN
@@ -312,7 +327,7 @@ BEGIN
     v_lot := uuidv7();
     PERFORM core.credit_lock(v_id);
     INSERT INTO core.credit_ledger (id, owner_id, op_id, lot_id, entry_kind, amount_kurus, price_key, ref_kind, ref_id, lot_expires_at, idem_key, reason)
-    VALUES (v_lot, v_id, v_lot, v_lot, 'bonus', v_each, 'bid_deposit', 'listing', p_listing, now() + interval '1 year', 'bid_share:' || p_listing,
+    VALUES (v_lot, v_id, v_lot, v_lot, 'bonus', v_each, v_key, 'listing', p_listing, now() + interval '1 year', 'bid_share:' || p_listing,
             'cevapsız kalan ilan için hediye');
   END LOOP;
   UPDATE core.biddings SET deposit_end = 'shared', deposit_share = v_each WHERE listing_id = p_listing;
@@ -322,9 +337,13 @@ END $$;
 -- İş tamamlanınca, bırakılınca ya da teklif gelmeyince depozito döner; cevapsız kapanışı core.biddings_silence yürütür.
 CREATE OR REPLACE FUNCTION core.bidding_over() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = core, extensions, pg_catalog AS $$
+DECLARE
+  v_ans jsonb;
 BEGIN
   IF NEW.status = 'won' THEN
-    UPDATE core.biddings SET answer_by = now() + interval '3 days' WHERE listing_id = NEW.listing_id;
+    v_ans := core.bid_rule(NEW.listing_id) -> 'answer';      -- kaydında yoksa süre işlemez
+    UPDATE core.biddings SET answer_by = now() + make_interval(days => (v_ans ->> 'days')::int), remind_at = now() + make_interval(days => (v_ans ->> 'remind')::int)
+     WHERE listing_id = NEW.listing_id;
     INSERT INTO core.jobs (owner_id, job_type, payload)
     SELECT DISTINCT x.bidder_id, 'notify_owner', jsonb_build_object('bidding', 'lost', 'listing_id', NEW.listing_id) FROM core.bids x
      WHERE x.listing_id = NEW.listing_id AND x.bidder_id <> (SELECT bidder_id FROM core.bids WHERE id = NEW.winner_bid);
@@ -391,7 +410,7 @@ BEGIN
   RETURN true;
 END $$;
 
--- Cevapsız kalanlar: bir gün sonra hatırlatma, üç gün sonra sonuç. Dönüş: kapatılan sayısı.
+-- Cevapsız kalanlar: önce hatırlatma, süre dolunca sonuç (süreler işlem kaydında). Hatırlatmadan sonra en az bir gün beklenir. Dönüş: kapatılan sayısı.
 CREATE OR REPLACE FUNCTION core.biddings_silence(p_limit integer DEFAULT 200) RETURNS integer
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = core, extensions, pg_catalog AS $$
 DECLARE
@@ -403,8 +422,8 @@ DECLARE
   v_hid boolean;
 BEGIN
   SELECT * INTO v_out FROM core.nodes WHERE owner_id IS NULL AND kind = 'outcome' AND name = 'no_answer' AND status = 'active';
-  FOR r IN SELECT w.listing_id, n.owner_id, w.winner_bid, w.answer_by <= now() AND w.nudged_at <= now() - interval '1 day' AS over FROM core.biddings w JOIN core.nodes n ON n.id = w.listing_id
-            WHERE w.status = 'won' AND w.talked_at IS NULL AND (w.answer_by <= now() AND w.nudged_at <= now() - interval '1 day' OR w.nudged_at IS NULL AND w.answer_by <= now() + interval '2 days')
+  FOR r IN SELECT w.listing_id, n.owner_id, w.winner_bid, w.nudged_at IS NOT NULL AS over FROM core.biddings w JOIN core.nodes n ON n.id = w.listing_id
+            WHERE w.status = 'won' AND w.talked_at IS NULL AND (w.nudged_at IS NULL AND w.remind_at <= now() OR w.nudged_at IS NOT NULL AND w.answer_by <= now())
             ORDER BY w.answer_by LIMIT least(greatest(p_limit, 1), 2000) LOOP
     BEGIN
       -- Kilit sırası her yerde aynı: iş, ilan, teklif toplama
@@ -419,7 +438,7 @@ BEGIN
         UPDATE core.biddings SET talked_at = now(), talked_by = 'bidder' WHERE listing_id = r.listing_id;
         CONTINUE;
       END IF;
-      IF r.over IS NOT TRUE THEN
+      IF NOT r.over THEN
         UPDATE core.biddings SET nudged_at = now(), answer_by = greatest(answer_by, now() + interval '1 day') WHERE listing_id = r.listing_id;
         INSERT INTO core.jobs (owner_id, intent_id, job_type, payload)
         VALUES (r.owner_id, v_int.id, 'notify_owner', jsonb_build_object('bidding', 'nudge', 'listing_id', r.listing_id));
@@ -516,6 +535,7 @@ BEGIN
     'won', CASE WHEN v_mine IS NOT NULL AND b.winner_bid IS NOT NULL THEN v_win.bidder_id = v_me END,
     'winner', CASE WHEN v_me = v_owner AND b.status IN ('won', 'sold') THEN nullif(v_win.contact, '{}') || jsonb_strip_nulls(jsonb_build_object('note', v_win.note)) END,
     'winner_face', CASE WHEN v_mine IS NOT NULL AND v_win.bidder_id <> v_me AND v_win.terms >= 'b3' THEN core.bid_face(v_win) END,
+    'answer_days', (core.bid_rule(p_listing) #>> '{answer,days}')::int,
     'answer_by', CASE WHEN v_party AND b.status = 'won' AND b.talked_at IS NULL THEN b.answer_by END,
     'nudged', CASE WHEN v_party AND b.status = 'won' AND b.talked_at IS NULL AND b.nudged_at IS NOT NULL THEN true END,
     'silent', CASE WHEN b.silent AND (v_me = v_owner OR v_mine IS NOT NULL) THEN true END,
@@ -523,12 +543,13 @@ BEGIN
                                                     WHERE f.listing_id = p_listing AND f.bidder_id = v_me AND f.back_at IS NOT NULL) END,
     'deposit', CASE WHEN b.deposit_op IS NOT NULL AND (b.status IN ('open', 'won') OR v_me = v_owner OR v_mine IS NOT NULL)
                     THEN jsonb_build_object('kurus', b.deposit_kurus, 'end', b.deposit_end, 'share', CASE WHEN v_mine IS NOT NULL THEN b.deposit_share END) END,
-    'deposit_offer', CASE WHEN v_me = v_owner AND b.status = 'open' AND b.deposit_op IS NULL THEN core.bid_price('bid_deposit', p_listing) END,
+    'deposit_offer', CASE WHEN v_me = v_owner AND b.status = 'open' AND b.deposit_op IS NULL THEN core.bid_deposit_price(p_listing) END,
     'can_deny', CASE WHEN v_win.bidder_id = v_me AND core.bid_deniable(b, v_int) THEN true END,
     'denied', CASE WHEN v_party AND b.denied_at IS NOT NULL THEN true END,
+    -- sicil aynı roldeki işlerden (talep açan ya da satan)
     'owner_denied', nullif((SELECT count(*) FROM core.biddings s JOIN core.nodes o ON o.id = s.listing_id
-                             WHERE s.denied_at IS NOT NULL AND s.status <> 'sold' AND s.listing_id <> p_listing AND o.owner_id = v_owner), 0),
-    'owner_silent', nullif((SELECT count(*) FROM core.biddings s JOIN core.nodes o ON o.id = s.listing_id WHERE s.silent AND o.owner_id = v_owner), 0),
+                             WHERE s.denied_at IS NOT NULL AND s.best = b.best AND s.status <> 'sold' AND s.listing_id <> p_listing AND o.owner_id = v_owner), 0),
+    'owner_silent', nullif((SELECT count(*) FROM core.biddings s JOIN core.nodes o ON o.id = s.listing_id WHERE s.silent AND s.best = b.best AND o.owner_id = v_owner), 0),
     'steps', CASE WHEN v_int IS NOT NULL THEN core.match_state(v_int) END));
 END $$;
 
@@ -586,7 +607,9 @@ BEGIN
        AND jsonb_typeof(attributes -> 'basis') = 'array' AND NOT attributes -> 'basis' ? v_need) THEN
     RAISE EXCEPTION 'kalem bu temele gore fiyatlanamaz: %', v_need USING ERRCODE = '22023';
   END IF;
-  IF p_rule ? 'free_first' AND p_key <> 'bid_fee' AND NOT EXISTS (SELECT 1 FROM core.nodes a WHERE a.owner_id IS NULL AND a.kind = 'action'
+  IF p_rule ? 'free_first' AND NOT EXISTS (SELECT 1 FROM core.nodes a WHERE a.owner_id IS NULL AND a.kind = 'action' AND a.status = 'active'
+                                                     AND jsonb_path_exists(a.attributes, '$.steps[*].bid ? (@.fee == $k)', jsonb_build_object('k', p_key)))
+     AND NOT EXISTS (SELECT 1 FROM core.nodes a WHERE a.owner_id IS NULL AND a.kind = 'action'
        AND a.status = 'active' AND a.attributes -> 'steps' @> jsonb_build_array(jsonb_build_object('price', p_key))) THEN
     RAISE EXCEPTION 'bu kalemde ucretsiz hak yok: %', p_key USING ERRCODE = '22023';
   END IF;
@@ -608,7 +631,7 @@ VALUES (NULL, 'outcome', 'no_answer', 'public', 'active', 'seed',
 ON CONFLICT (kind, name) WHERE owner_id IS NULL DO UPDATE SET attributes = EXCLUDED.attributes WHERE core.nodes.status <> 'archived';
 
 REVOKE ALL ON FUNCTION core.bid_fee(uuid), core.bid_fees_back(uuid, text), core.bid_face(core.bids), core.bidding_over(), core.bidding_talked(uuid, boolean),
-  core.bid_price(text, uuid), core.bid_deposit_set(uuid, boolean, integer), core.bid_deposit_end(uuid, boolean), core.bid_deniable(core.biddings, uuid),
+  core.bid_deposit_price(uuid), core.bid_rule(uuid), core.bid_deposit_set(uuid, boolean, integer), core.bid_deposit_end(uuid, boolean), core.bid_deniable(core.biddings, uuid),
   core.biddings_silence(integer), core.bid_place(uuid, bigint, jsonb, bytea, text, text, integer) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION core.bid_fee(uuid), core.bidding_talked(uuid, boolean), core.bid_deposit_set(uuid, boolean, integer), core.bid_place(uuid, bigint, jsonb, bytea, text, text, integer) TO n3_app;
 

@@ -1650,7 +1650,7 @@ async def listing_bid_deposit(listing_id: UUID, body: BidDepositIn, me: Me) -> d
     """Ilan sahibi: guvenceli ilan. Kredisinden depozito ayirir ya da ilk teklif gelmeden vazgecer (144)."""
     try:
         async with owner_tx(me.owner_id) as conn:
-            return await bidding.deposit_set(conn, me.owner_id, listing_id, body.on, body.expected_kurus)
+            return await bidding.deposit_set(conn, me.owner_id, listing_id, body.on, body.expected_kurus, verified=me.verified)
     except FlowError as e:
         raise _flow_error(e) from e
 
