@@ -2,6 +2,7 @@
 kendiliginden onay, takvim ve .ics baglantisi. Calistirma: test_flow_db.py ile ayni (N3_TEST_ADMIN_URL)."""
 from datetime import date, datetime, timedelta
 
+import re
 import psycopg
 import pytest
 
@@ -221,14 +222,15 @@ async def test_calendar_feed_is_revocable_and_hides_people(client):  # noqa: F81
     cl.cookies.clear()                                                    # takvim uygulamasi oturumsuz okur
     f = await cl.get(path)
     assert f.status_code == 200 and f.headers["content-type"].startswith("text/calendar")
-    assert "SUMMARY:Prova" in f.text and "Fatma" not in f.text and "533" not in f.text
+    numara = lambda x: "2223344" in re.sub(r"[^0-9\n]", "", x)  # noqa: E731  (bosluklu da yazilsa; "533" tek basina saatin icinde de gecer: 02:53:31)
+    assert "SUMMARY:Prova" in f.text and "Fatma" not in f.text and not numara(f.text)
     assert f.text.count("BEGIN:VEVENT") == 1 and f"DTSTART:{day.replace('-', '')}T" in f.text
     await _as(cl, biz)
     r2 = (await cl.post("/v1/calendar/link", json={"listing_id": lid, "names": True})).json()
     assert (await cl.get(path)).status_code == 404                        # yenisi eskisini kapatir
     p2 = r2["url"].split("test", 1)[1]
     f = await cl.get(p2)
-    assert "Fatma" in f.text and "533" not in f.text
+    assert "Fatma" in f.text and not numara(f.text)
     v = await _cal(cl, lid, day)
     assert v["link"]["names"] and "url" not in v["link"]
     await cl.post("/v1/calendar/link", json={"listing_id": lid, "on": False})

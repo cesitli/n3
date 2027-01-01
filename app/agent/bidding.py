@@ -27,7 +27,7 @@ from app.tools.registry import Level, PhoneRequired, ToolContext, ToolDenied, re
 
 log = logging.getLogger("n3.bidding")
 
-TERMS_VERSION = "b1"
+TERMS_VERSION = "b2"      # b2: ilan sahibinin tamamlanan is sayisini gordugu yaziyor (143)
 MAX_TRY = 1_000_000_000
 NEWS_DAYS, NEWS_MAX = 14, 5      # haber bu kadar gun durur, ana ekranda en cok bu kadari gorunur
 TZ = ZoneInfo("Europe/Istanbul")
@@ -211,6 +211,17 @@ async def view(conn: AsyncConnection, listing_id: UUID) -> dict | None:
         return None
 
 
+async def rows(conn: AsyncConnection, listing_id: UUID) -> list[dict]:
+    """Teklifler tek tek, en iyiden (core.bid_list): tutar ve zaman. Ilan sahibine ayrica kacinci teklif veren oldugu ve tamamladigi is
+    sayisi; ad ve numara hicbir zaman buradan gitmez."""
+    try:
+        async with conn.transaction():
+            cur = await conn.execute("SELECT v FROM core.bid_list(%s) AS v", (listing_id,))
+            return [x["v"] for x in await cur.fetchall()]
+    except errors.UndefinedFunction as e:
+        raise FlowError("Tekliflerin ayrıntısı henüz kurulmadı.", 503) from e
+
+
 async def for_job(conn: AsyncConnection, r: dict) -> dict | None:
     """Isin satirindan (constraints) teklif durumu."""
     lid = (r["constraints"] or {}).get("listing_id")
@@ -340,6 +351,7 @@ def terms(v: dict) -> list[str]:
            "Teklifini geri çekemezsin; başkası geçince teklifin düşer."]
     if v.get("extend"):
         out.append(f"Son {v['extend']} dakikada teklif gelirse süre {v['extend']} dakikaya uzar.")
+    out.append(f"{'Alıcı' if low else 'Satıcı'} adını görmeden teklifini, saatini ve burada tamamladığın iş sayısını görür.")
     return [*out, "Kazanırsan adını ve numaranı yalnız alıcı görür. Ödemeyi sana o yapar; biz para almayız." if low
             else "Kazanırsan adını ve numaranı yalnız satıcı görür. Ödemeyi ona yaparsın; biz para almayız."]
 

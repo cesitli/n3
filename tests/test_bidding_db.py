@@ -370,3 +370,41 @@ async def test_isin_ekrani_tutari_ve_bitisi_soyler(c):
     (is_,) = await list_jobs(c, sahip)
     assert (is_["bids"], is_["best_bid"]) == (1, 14_500) and "14.500 TL" in is_["status"]
     assert any("14.500" in x["text"] for x in await job_timeline(c, sahip, iid) if x["who"] == "trace")
+
+
+async def test_teklifler_tek_tek_gorunur_kimin_oldugu_yazmaz(c):
+    """143: herkes tutari ve zamani gorur; sahibi kacinci teklif veren ve tamamladigi isi; ad ve numara kimseye gitmez."""
+    sahip, _, lid, _ = await _yayinda(c, start=20_000, step=500, best="low")
+    ayse, mehmet = await _kisi(c, NO["ayse"]), await _kisi(c, NO["mehmet"])
+    await _ver(c, ayse, lid, 18_000)
+    await _ver(c, mehmet, lid, 17_000, "mehmet")
+    await _ver(c, ayse, lid, 16_000)
+    await _ol(c, sahip)
+    r = await bidding.rows(c, lid)
+    assert [(x["amount"], x["who"], x["done"]) for x in r] == [(16_000, 1, 0), (17_000, 2, 0), (18_000, 1, 0)]
+    assert all(x["at"] and "mine" not in x for x in r) and not any(k in json.dumps(r) for k in ("Ayse", "Mehmet", NO["ayse"], str(ayse)))
+    await _ol(c, mehmet)
+    r = await bidding.rows(c, lid)
+    assert [x.get("mine") for x in r] == [None, True, None] and not any("who" in x or "done" in x for x in r)
+    await _ol(c, None)
+    assert [set(x) for x in await bidding.rows(c, lid)] == [{"amount", "at"}] * 3
+    # Kosullarda okumamis olanin is sayisi donmez
+    await c.execute("RESET ROLE")
+    await c.execute("UPDATE core.bids SET terms = 'b1' WHERE bidder_id = %s", (ayse,))
+    await _ol(c, sahip)
+    assert ["done" in x for x in await bidding.rows(c, lid)] == [False, True, False]
+    assert any("iş sayısını görür" in t for t in bidding.terms(await bidding.view(c, lid)))
+    # Tamamlanan is sayilir, kazanan isaretlenir
+    await _bitir(c, lid)
+    await _ol(c, sahip)
+    assert (await bidding.view(c, lid))["status"] == "won" and [x.get("won") for x in await bidding.rows(c, lid)] == [True, None, None]
+    await c.execute("RESET ROLE")
+    await c.execute("UPDATE core.bids SET terms = 'b2' WHERE bidder_id = %s", (ayse,))
+    await c.execute("UPDATE core.biddings SET status = 'sold' WHERE listing_id = %s", (lid,))
+    await _ol(c, sahip)
+    assert (await bidding.rows(c, lid))[0]["done"] == 1
+    # Kaldirilan (denetlenen) ilanin teklifleri gorunmez
+    await c.execute("RESET ROLE")
+    await c.execute("""UPDATE core.nodes SET attributes = attributes || '{"moderation": {"by": "x"}}' WHERE id = %s""", (lid,))
+    await _ol(c, sahip)
+    assert await bidding.rows(c, lid) == []

@@ -1606,6 +1606,18 @@ async def listing_bids(listing_id: UUID, request: Request) -> dict:
         raise _flow_error(e) from e
 
 
+@router.get("/v1/listings/{listing_id}/bids/all")
+async def listing_bids_all(listing_id: UUID, request: Request) -> dict:
+    """Teklifler tek tek: tutar ve zaman; ilan sahibine ayrica teklif verenin sirasi ve tamamladigi is sayisi. Ad ve numara yoktur."""
+    await ratelimit.check("bids_view", ratelimit.client_ip(request), 60)
+    p = await _viewer(request)
+    try:
+        async with owner_tx(p.owner_id) if p else anon_tx() as conn:
+            return {"bids": await bidding.rows(conn, listing_id)}
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
 @router.post("/v1/listings/{listing_id}/bids")
 async def listing_bid(listing_id: UUID, body: PlaceBidIn, me: Me) -> dict:
     """Teklif ver: numarasi dogrulanmis kisi, kosullari onaylayarak. Geri cekilmez; adi ve numarasi yalniz kazanirsa saticiya gider."""
