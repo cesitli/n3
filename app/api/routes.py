@@ -1586,6 +1586,8 @@ class PlaceBidIn(_In):
     amount: int = Field(ge=1, le=bidding.MAX_TRY)
     name: Annotated[str, Field(min_length=2, max_length=60)]
     phone: Annotated[str, Field(min_length=7, max_length=24)]
+    note: Annotated[str, Field(max_length=300)] | None = None
+    fee_kurus: int | None = Field(default=None, ge=1)      # gorup onayladigi teklif ucreti (144)
     consent: Literal[True]
 
 
@@ -1629,7 +1631,36 @@ async def listing_bid(listing_id: UUID, body: PlaceBidIn, me: Me) -> dict:
     try:
         async with owner_tx(me.owner_id) as conn:
             return await bidding.place(conn, me.owner_id, verified=me.verified, listing_id=listing_id, amount=body.amount,
-                                       name=body.name, phone_e164=phone)
+                                       name=body.name, phone_e164=phone, note=body.note, fee_kurus=body.fee_kurus)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+class BidTalkedIn(BaseModel):
+    called: bool = True      # False: kazanan "beni aramadi" diyor
+
+
+class BidDepositIn(BaseModel):
+    on: bool
+    expected_kurus: int | None = Field(default=None, ge=1)
+
+
+@router.post("/v1/listings/{listing_id}/bids/deposit")
+async def listing_bid_deposit(listing_id: UUID, body: BidDepositIn, me: Me) -> dict:
+    """Ilan sahibi: guvenceli ilan. Kredisinden depozito ayirir ya da ilk teklif gelmeden vazgecer (144)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await bidding.deposit_set(conn, me.owner_id, listing_id, body.on, body.expected_kurus)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/listings/{listing_id}/bids/talked")
+async def listing_bid_talked(listing_id: UUID, body: BidTalkedIn, me: Me) -> dict:
+    """Ilan sahibi ya da kazanan: gorustuk. Sure bitince 3 gun icinde denmezse is cevapsizliktan kapanir (144)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await bidding.talked(conn, me.owner_id, listing_id, body.called)
     except FlowError as e:
         raise _flow_error(e) from e
 

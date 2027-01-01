@@ -113,6 +113,8 @@ async def test_acik_artirma_bastan_sona(sayfa):
         await a.goto(a.url)
         await expect(a.locator(".bid")).to_contain_text("Kazandın")
         await sayfa.shot("artirma-kazandi", a)
+        await a.get_by_role("button", name="Beni aradı").click()
+        await expect(a.get_by_role("button", name="Beni aradı")).to_have_count(0)
         await a.get_by_role("button", name=re.compile("^Onayla")).click()
         await expect(a.locator(".bid")).to_contain_text("onayını verdin")
 
@@ -237,4 +239,125 @@ async def test_ters_ihale_bastan_sona(sayfa):
         await p.get_by_role("button", name=re.compile("^Onayla")).click()
         await expect(p.get_by_text("İş iki tarafın onayıyla kapandı").filter(visible=True).first).to_be_visible()
     finally:
+        await ctx.close()
+
+
+async def test_teklif_ucreti_sart_ve_cevapsiz_kalma(sayfa):
+    """Ucret teklif vermeden once gorunur ve bir kez alinir; kaybeden kazananin kisa adini ve sartini gorur; iki taraf "gorustuk" diyebilir (144)."""
+    def fiyat(durum: str) -> None:
+        with psycopg.connect(ADMIN, autocommit=True) as c:
+            c.execute("SET ROLE n3_admin")
+            for ad, kurus in (("bid_fee", 200), ("bid_deposit", 5000)):
+                c.execute("""UPDATE core.nodes SET status = %s, attributes = attributes || jsonb_build_object('version', 1, 'rule',
+                              jsonb_build_object('kind', 'fixed', 'amount_kurus', %s::int)) WHERE owner_id IS NULL AND kind = 'price' AND name = %s""", (durum, kurus, ad))
+
+    def yukle(kurus: int) -> None:      # numarasini son dogrulayan kisiye kredi; gercek dogrulama misafirligi de bitirir
+        with psycopg.connect(ADMIN, autocommit=True) as c:
+            son = c.execute("SELECT owner_id FROM core.identities WHERE kind = 'phone' AND verified_at IS NOT NULL ORDER BY verified_at DESC LIMIT 1").fetchone()[0]
+            c.execute("UPDATE core.nodes SET attributes = attributes - 'guest' WHERE id = %s", (son,))
+            if kurus:
+                c.execute("SET session_replication_role = replica")
+                c.execute("""INSERT INTO core.credit_ledger (id, owner_id, op_id, lot_id, entry_kind, amount_kurus, payment_id, lot_expires_at)
+                             SELECT x, %s, x, x, 'topup', %s, x, now() + interval '1 year' FROM (SELECT uuidv7() AS x) t""", (son, kurus))
+    kind = next(x.key for x in actions.current().ordered() if (actions.bid_spec(x.key) or {}).get("best") == "low")
+    p, iid = sayfa.page, await _acik_artirma(sayfa, kind)
+    _sql("""UPDATE core.intents SET goal_summary = 'Ofis boyası', constraints = constraints || %s::jsonb WHERE id = %s""", (json.dumps({
+        "first_message": "Ofisimi boyatmak için ters ihale açmak istiyorum", "matrix": {"object": "ofis boyası", "action": "yaptırmak"},
+        "answers": [{"id": actions.money_question(kind)["id"], "label": "Tavan fiyat", "value": "20.000 TL", "raw": 20000, "shared": True, "type": "number"}]}), iid))
+    await sayfa.open(f"/is/{iid}")
+    kutu = p.locator(".card.group", has=p.locator(".bid-set"))
+    await kutu.get_by_role("checkbox").check()
+    await kutu.get_by_role("button", name=re.compile("[Yy]ayınla$")).click()
+    await expect(p.locator(".bid").first).to_contain_text("Tavan fiyat")
+    with psycopg.connect(ADMIN) as c:
+        lid = c.execute("SELECT constraints ->> 'listing_id' FROM core.intents WHERE id = %s", (iid,)).fetchone()[0]
+    # Sahibinin daha once cevap vermedigi bir ilani
+    _sql("""INSERT INTO core.nodes (id, owner_id, kind, name, status) SELECT '00000000-0000-7000-8000-000000000144', owner_id, 'listing', 'Eski ilan', 'archived'
+              FROM core.nodes WHERE id = %s ON CONFLICT (id) DO UPDATE SET owner_id = EXCLUDED.owner_id""", (lid,))
+    _sql("""INSERT INTO core.biddings (listing_id, best, start_try, step_try, extend_min, steps, ends_at, status, silent)
+            SELECT '00000000-0000-7000-8000-000000000144', best, start_try, step_try, extend_min, steps, now(), 'dropped', true FROM core.biddings WHERE listing_id = %s
+            ON CONFLICT DO NOTHING""", (lid,))
+    no = f"532{random.randrange(10**7):07d}"
+    ctx, a = await _ziyaretci(sayfa)
+    fiyat("active")
+    try:
+        # Ilan sahibi isterse depozito ayirir: once neyi kabul ettigi yazar
+        await isler.telefonu_dogrula(sayfa, f"+90532{random.randrange(10**7):07d}")
+        yukle(6000)
+        await sayfa.open(f"/is/{lid}")
+        await expect(p.locator(".bid-guard")).to_contain_text("50 TL")
+        await p.get_by_role("button", name=re.compile("^Depozito ayır")).click()
+        onay = p.get_by_role("dialog").filter(has_text="depozito ayırıyorsun")
+        await expect(onay).to_contain_text("yanar")
+        await _tasmiyor(p)
+        await sayfa.shot("depozito-onay")
+        await onay.get_by_role("button", name=re.compile("Kabul ediyorum")).click()
+        await expect(onay).to_have_count(0)
+        await expect(p.locator(".bid-guard")).to_contain_text("aramazsan ayırdığın 50 TL yanar")
+        await sayfa.shot("depozito-sahip")
+        await a.goto(str(sayfa.api.base_url).rstrip("/") + f"/is/{lid}")
+        teklif = a.locator(".bid")
+        await expect(teklif).to_contain_text("1 ilanında kazananı aramadı")
+        await expect(teklif.locator(".bid-guard")).to_contain_text("Güvenceli ilan · 50 TL")
+        await teklif.get_by_label("Teklifin (TL)").fill("15000")
+        await teklif.get_by_role("button", name=re.compile("teklif ver")).click()
+        d = a.get_by_role("dialog").filter(has_text="teklif veriyorsun")
+        await d.get_by_label("Adın soyadın").fill("Ayşe Yılmaz")
+        await d.get_by_label("Telefonun").fill("0" + no)
+        await d.get_by_label("Şartın").fill("malzeme hariç, 5 günde biter")
+        await d.get_by_role("checkbox").check()
+        await d.get_by_role("button", name=re.compile("gönder")).click()
+        await a.locator("#notice-go").click()
+        await expect(a.get_by_label("Cep numaran")).to_be_visible()
+        cerez = next(x["value"] for x in await ctx.cookies() if x["name"] == "n3_oturum")
+        await a.get_by_role("dialog").last.get_by_role("button", name="Vazgeç").click()
+        await isler.telefonu_dogrula(SimpleNamespace(api=SimpleNamespace(cookies={"n3_oturum": cerez})), "+90" + no)
+        yukle(0)
+        # Ucretli: kredisi yokken nereden yukleyecegi yazar
+        await a.goto(a.url)
+        await expect(teklif.locator(".bid-fee")).to_contain_text("2 TL")
+        await _tasmiyor(a)
+        await sayfa.shot("ucret-ilan", a)
+        await teklif.get_by_label("Teklifin (TL)").fill("15000")
+        await teklif.get_by_role("button", name=re.compile("teklif ver")).click()
+        await d.get_by_label("Adın soyadın").fill("Ayşe Yılmaz")
+        await d.get_by_label("Telefonun").fill("0" + no)
+        await d.get_by_label("Şartın").fill("malzeme hariç, 5 günde biter")
+        await d.get_by_role("checkbox").check()
+        await expect(d.get_by_role("link", name="Kredi yükle")).to_be_visible()
+        await _tasmiyor(a)
+        await sayfa.shot("ucret-pencere", a)
+        await d.get_by_role("button", name=re.compile("gönder")).click()
+        await expect(d).to_contain_text("Kredin yetmiyor")
+        yukle(1000)
+        await d.get_by_role("button", name=re.compile("gönder")).click()
+        await expect(teklif.locator(".bid-me")).to_contain_text("En düşük teklif senin")
+        await teklif.get_by_role("button", name=re.compile("1 teklif")).click()
+        await expect(teklif.locator(".bid-list")).to_contain_text("malzeme hariç")
+
+        # Oteki daha dusuk verir ve kazanir: kaybeden kisa adini ve sartini gorur
+        _sql("""INSERT INTO core.nodes (id, owner_id, kind, name) SELECT x, x, 'person', 'Kazanan144' FROM (SELECT uuidv7() AS x) t""")
+        _sql("""INSERT INTO core.bids (listing_id, bidder_id, amount_try, contact, terms, note)
+                SELECT %s, id, 14500, '{"name": "Mehmet Kaya", "phone": "+905320000098"}', 'b3', 'malzeme dahil, 3 günde biter'
+                  FROM core.nodes WHERE name = 'Kazanan144' ORDER BY id DESC LIMIT 1""", (lid,))
+        _sql("UPDATE core.biddings SET ends_at = now() - interval '1 second' WHERE listing_id = %s", (lid,))
+        await a.goto(a.url)
+        await expect(teklif.locator(".bid-me")).to_contain_text("Kazanan: Mehmet K.")
+        await expect(teklif.locator(".bid-me")).to_contain_text("malzeme dahil, 3 günde biter")
+        await expect(teklif).not_to_contain_text("Kaya")
+        await _tasmiyor(a)
+        await sayfa.shot("ucret-kaybeden", a)
+
+        await sayfa.open(f"/is/{iid}")
+        gorustuk = p.get_by_role("button", name="Görüştük", exact=True)
+        await expect(gorustuk).to_be_visible()
+        await expect(p.locator(".bid-win")).to_contain_text("malzeme dahil")
+        await _tasmiyor(p)
+        await sayfa.shot("ucret-sahip")
+        await gorustuk.click()
+        await expect(gorustuk).to_have_count(0)
+        with psycopg.connect(ADMIN) as c:
+            assert c.execute("SELECT talked_at IS NOT NULL FROM core.biddings WHERE listing_id = %s", (lid,)).fetchone()[0]
+    finally:
+        fiyat("proposed")
         await ctx.close()

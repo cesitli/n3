@@ -5347,7 +5347,8 @@
         };
         for (const [k, a] of Object.entries(r0.amounts || {})) addRow(k, a);
         if (!list.firstChild) addRow();
-        const free = p.free_quota ? input("Her hesaba ilk kaç yayın ücretsiz", { inputmode: "numeric", maxlength: 4, placeholder: "boş: ücretsiz hak yok", value: r0.free_first ? String(r0.free_first) : "" }) : null;
+        const free1 = `Her hesaba ilk kaç ${p.key === "bid_fee" ? "ilanda teklif" : "yayın"} ücretsiz`;
+        const free = p.free_quota ? input(free1, { inputmode: "numeric", maxlength: 4, placeholder: "boş: ücretsiz hak yok", value: r0.free_first ? String(r0.free_first) : "" }) : null;
         const withFree = (r) => {
           if (!free || !free.value.trim()) return r;
           const n = numOf(free.value);
@@ -5389,7 +5390,7 @@
           return { kind: k, field: fld.get(), amounts, default_kurus: dflt.value.trim() ? need(dflt, "Listede olmayanlar") : null };
         };
         const box = el("div", { class: "card group" }, [el("span", { class: "small", text: "Fiyat nasıl hesaplansın?" }), kind.node, slot,
-          free ? field("Her hesaba ilk kaç yayın ücretsiz", free, "Ör. 3 yazarsan her hesabın ilk 3 yayınından bu ücret alınmaz, sonrakiler yukarıdaki tutarla ücretlenir. Sayım onaydan sonraki yayınlarla başlar.") : null, why,
+          free ? field(free1, free, p.key === "bid_fee" ? "Ör. 3 yazarsan her hesabın teklif verdiği ilk 3 ilandan bu ücret alınmaz, sonrakiler yukarıdaki tutarla ücretlenir." : "Ör. 3 yazarsan her hesabın ilk 3 yayınından bu ücret alınmaz, sonrakiler yukarıdaki tutarla ücretlenir. Sayım onaydan sonraki yayınlarla başlar.") : null, why,
           p.pending ? el("p", { class: "small", text: "Bu kalemde bekleyen bir öneri var; yeni öneri onun yerine geçer." }) : null,
           el("div", { class: "actions" }, [btn("Öneriyi gönder", "btn primary", () => {
             let r; try { r = withFree(rule()); } catch (e) { return fail(box, e.message); }
@@ -5706,6 +5707,7 @@
     const label = el("span", { class: "bid-k" }), amount = el("b", { class: "bid-v", "aria-live": "polite" }), count = el("span", { class: "bid-s" });
     const more = el("button", { type: "button", class: "link-btn bid-open", "aria-expanded": "false", onclick: () => openList(list.hidden) }), list = el("div", { class: "bid-list", hidden: true });
     const left = el("b", { class: "bid-left" }), ends = el("span", { class: "bid-s" });
+    const guard = el("div", { class: "bid-guard", hidden: true });      // güvenceli ilan: ayrılan depozito ya da sahibine önerisi
     const mine = el("p", { class: "bid-me" }), act = el("div", { class: "bid-act" }), msg = el("div", { class: "say", "aria-live": "polite" });
     let v = null, skew = 0, timer = 0, tick = 0, form = null;
     const now = () => Date.now() + skew;
@@ -5716,7 +5718,7 @@
       const was = v;
       v = x; skew = Date.parse(x.now) - Date.now();
       const open = x.status === "open";
-      label.textContent = open ? (x.bids ? (low() ? "En düşük teklif" : "En yüksek teklif") : low() ? "Tavan fiyat" : "Başlangıç fiyatı") : { sold: low() ? "Tamamlandı" : "Satıldı", won: "Kazanan teklif", unsold: low() ? "Teklif gelmedi" : "Satılmadı", cancelled: "İlan kaldırıldı", dropped: low() ? "Tamamlanmadı" : "Satış tamamlanmadı" }[x.status];
+      label.textContent = open ? (x.bids ? (low() ? "En düşük teklif" : "En yüksek teklif") : low() ? "Tavan fiyat" : "Başlangıç fiyatı") : { sold: low() ? "Tamamlandı" : "Satıldı", won: "Kazanan teklif", unsold: low() ? "Teklif gelmedi" : "Satılmadı", cancelled: "İlan kaldırıldı", dropped: x.silent ? (low() ? "Alıcı cevap vermedi" : "Satıcı cevap vermedi") : low() ? "Tamamlanmadı" : "Satış tamamlanmadı" }[x.status];
       amount.textContent = x.bids || open ? bidTl(x.top || x.start) : "";
       amount.hidden = !amount.textContent;
       count.textContent = x.bids ? "" : open ? "Henüz teklif yok" : "Teklif gelmedi";
@@ -5729,9 +5731,33 @@
       mine.textContent = x.line || "";
       mine.hidden = !x.line;
       mine.className = "bid-me" + (x.leading || x.won ? " ok" : " warn");
-      if (!was || was.status !== x.status || was.leading !== x.leading || JSON.stringify(was.steps) !== JSON.stringify(x.steps)) paintAct();
+      if (!was || was.status !== x.status || was.leading !== x.leading || was.answer_by !== x.answer_by || was.can_deny !== x.can_deny || JSON.stringify(was.steps) !== JSON.stringify(x.steps)) paintAct();
       else if (form) form.raise();
+      paintGuard();
       clock();
+    }
+    async function setGuard(on, kurus) { take(await api("POST", url + "/deposit", { on, expected_kurus: kurus || null })); }
+    function paintGuard() {
+      const g = v.deposit;
+      guard.hidden = !g || (!v.own && g.state !== "on");
+      if (guard.hidden) return guard.replaceChildren();
+      const err = el("span", { class: "small warn" });
+      if (g.state === "on") return guard.replaceChildren(el("b", { text: `Güvenceli ilan · ${g.amount}` }), el("span", { class: "small", text: g.say }),
+        ...(v.own && !v.bids && !over() ? [el("button", { type: "button", class: "link-btn", text: "Depozitodan vazgeç", onclick: async (ev) => {
+          ev.target.disabled = true;
+          try { await setGuard(false); } catch (e) { ev.target.disabled = false; err.textContent = e.message; }
+        } }), err] : []));
+      if (g.state !== "offer") return guard.replaceChildren(el("span", { class: "small", text: g.state === "shared" ? `Ayırdığın ${g.amount} depozito yandı.` : `Ayırdığın ${g.amount} depozito sana geri döndü.` }));
+      guard.replaceChildren(el("b", { text: "Teklif verenlere güven ver" }), el("span", { class: "small", text: `İstersen ${g.amount} depozito ayır. İlanında “Güvenceli ilan” yazar, kazananı ararsan tamamı sana döner.` }),
+        el("button", { type: "button", class: "btn", text: `Depozito ayır: ${g.amount}`, onclick: () => {
+          const d = dialog(`${g.amount} depozito ayırıyorsun`, v.title);
+          const go = el("button", { type: "button", class: "btn primary", text: `Kabul ediyorum, ${g.amount} ayır`, onclick: async () => {
+            go.disabled = true;
+            try { await setGuard(true, g.amount_kurus); d.close(true); } catch (e) { go.disabled = false; d.err(e.message); }
+          } });
+          d.body.append(el("ul", { class: "terms small" }, g.terms.map((t) => el("li", { text: t }))),
+            ...(g.enough ? [] : [el("p", { class: "small warn", text: `Kredin ${g.available}. Önce kredi yükle, sonra bu sayfaya dön.` }), el("a", { class: "btn", href: "/kredim", target: "_blank", rel: "noopener", text: "Kredi yükle" })]), go);
+        } }));
     }
     /* Teklifler tek tek: tutar, başlangıçtan farkı, zamanı. İlan sahibine teklif verenin sırası ve tamamladığı iş sayısı da gelir; adı gelmez. */
     const moreText = () => { more.textContent = `${v.bids} teklif · ${v.bidders} kişi · ${list.hidden ? "Ayrıntıları gör" : "Kapat"}`; };
@@ -5749,6 +5775,7 @@
         return el("div", { class: "bid-row" }, [
           el("div", { class: "bid-line" }, [el("span", {}, [el("b", { text: bidTl(b.amount) }), tag ? el("span", { class: "bid-tag", text: tag }) : null].filter(Boolean)), el("span", { class: "bid-s", text: bidEnd(b.at) })]),
           who ? el("span", { class: "bid-s", text: who }) : null,
+          b.note ? el("span", { class: "bid-note", text: `Şartı: ${b.note}` }) : null,
           el("span", { class: "bid-s", text: gap ? `${low() ? "Tavan fiyattan" : "Başlangıçtan"} ${bidTl(gap)} ${low() ? "düşük" : "yüksek"}` : low() ? "Tavan fiyattan" : "Başlangıç fiyatından" })].filter(Boolean));
       }), ...(v.bids > rows.length ? [el("span", { class: "bid-s", text: `En iyi ${rows.length} teklif görünüyor.` })] : []));
     }
@@ -5777,10 +5804,11 @@
         if (!v.next) return act.replaceChildren(el("p", { class: "muted small", text: "Daha düşük teklif verilemez. Süre bitince en düşük teklif kazanır." }));
         form = bidForm(); return act.replaceChildren(form.node);
       }
-      act.replaceChildren(...(v.won && v.steps && v.status === "won" ? [winner()] : []));
+      act.replaceChildren(...(v.won && v.steps && v.status === "won" ? [winner()] : v.can_deny ? [called("İlan sahibi işi bıraktı. Seni hiç aramadıysa bildir; kaydına geçer.")] : []));
     }
     function bidForm() {
       const inp = bidMoney("Teklifin (TL)", v.next), chips = el("div", { class: "rbtns-row" }), hint = el("p", { class: "muted small" });
+      const fee = el("p", { class: "muted small bid-fee" }), past = el("p", { class: "bid-past" });
       const open = el("button", { type: "button", class: "btn primary" });
       const label2 = () => { open.textContent = inp.num() ? `${bidTl(inp.num())} teklif ver` : "Teklif ver"; };
       inp.addEventListener("input", label2); inp.addEventListener("change", label2);
@@ -5790,6 +5818,9 @@
         chips.replaceChildren(...[0, 1, 4].map((n) => v.next + (low() ? -n : n) * v.step).filter((n) => n > 0)
           .map((n) => el("button", { type: "button", class: "chip", text: bidTl(n), onclick: () => inp.put(n) })));
         if (bad() && document.activeElement !== inp) inp.put(v.next);
+        fee.textContent = v.fee ? v.fee.say : ""; fee.hidden = !v.fee;
+        past.textContent = [v.owner_silent ? `Bu ${low() ? "alıcı" : "satıcı"} daha önce ${v.owner_silent} ilanında kazananı aramadı.` : "",
+          v.owner_denied ? `${v.owner_denied} ilanında kazanan, aranmadığını söyledi.` : ""].filter(Boolean).join(" "); past.hidden = !past.textContent;
         label2();
       };
       open.addEventListener("click", () => {
@@ -5798,24 +5829,38 @@
         send(inp.num());
       });
       raise();
-      return { raise, node: el("div", { class: "iform" }, [el("label", { class: "bid-in" }, [el("span", { class: "small", text: "Teklifin" }), el("span", { class: "bid-tl" }, [inp, el("span", { text: "TL" })])]), hint, chips, open]) };
+      return { raise, node: el("div", { class: "iform" }, [el("label", { class: "bid-in" }, [el("span", { class: "small", text: "Teklifin" }), el("span", { class: "bid-tl" }, [inp, el("span", { text: "TL" })])]), hint, past, chips, fee, open]) };
     }
     // Son adım ayrı pencerede: tutar bir kez daha görünür, koşullar okunur. Teklif geri alınmaz.
     function send(n) {
+      const fee = v.fee || null, due = !!fee && fee.state === "due";      // kişinin gördüğü ücret: sunucu başka bir tutar almaz
       const d = dialog(`${bidTl(n)} teklif veriyorsun`, v.title);
       const name = el("input", { type: "text", maxlength: 60, placeholder: "Adın soyadın", "aria-label": "Adın soyadın", autocomplete: "name" });
       const phone = el("input", { type: "tel", maxlength: 24, placeholder: "05xx xxx xx xx", "aria-label": "Telefonun", autocomplete: "tel" });
+      const note = el("textarea", { maxlength: 300, rows: 2, placeholder: low() ? "Şartın (isteğe bağlı): malzeme dahil, 3 günde biter" : "Şartın (isteğe bağlı): cumartesi gelip alırım", "aria-label": "Şartın" });
       const ok = el("input", { type: "checkbox" });
-      const go = el("button", { type: "button", class: "btn primary", text: `${bidTl(n)} teklifi gönder`, onclick: async () => {
+      const go = el("button", { type: "button", class: "btn primary", text: `${bidTl(n)} teklifi gönder` + (due ? ` · ücret ${fee.amount}` : ""), onclick: async () => {
         if (name.value.trim().length < 2 || !phone.value.trim()) return d.err("Adını ve telefonunu yaz.");
         if (!ok.checked) return d.err("Önce koşulları onayla.");
         go.disabled = true;
-        try { const x = await api("POST", url, { amount: n, name: name.value.trim(), phone: phone.value.trim(), consent: true }); d.close(true); take(x); plan(); }
+        try { const x = await api("POST", url, { amount: n, name: name.value.trim(), phone: phone.value.trim(), note: note.value.trim() || null, fee_kurus: due ? fee.amount_kurus : null, consent: true }); d.close(true); take(x); plan(); }
         catch (e) { go.disabled = false; d.err(e.message); load(); }
       } });
-      d.body.append(el("ul", { class: "terms small" }, v.terms.map((t) => el("li", { text: t }))), name, phone,
-        el("label", { class: "check small" }, [ok, document.createTextNode(" Koşulları okudum. Kazanırsam adım ve numaram yalnız " + (low() ? "alıcıya" : "satıcıya") + " gösterilsin.")]), go);
+      d.body.append(el("ul", { class: "terms small" }, v.terms.map((t) => el("li", { text: t }))), name, phone, note,
+        ...(fee ? [el("p", { class: "small bid-fee", text: fee.say })] : []),
+        ...(due && !fee.enough ? [el("p", { class: "small warn", text: `Kredin ${fee.available}. Önce kredi yükle, sonra bu sayfaya dön.` }), el("a", { class: "btn", href: "/kredim", target: "_blank", rel: "noopener", text: "Kredi yükle" })] : []),
+        el("label", { class: "check small" }, [ok, document.createTextNode(" Koşulları okudum. Kazanırsam tam adım ve numaram yalnız " + (low() ? "alıcıya" : "satıcıya") + " gösterilsin; kısaltılmış adımı, tutarımı ve şartımı öteki teklif verenler de görsün.")]), go);
       name.focus();
+    }
+    // Kazananın sözü: aradı ya da aramadı. "Görüştük" diyen ilan sahibiyle çelişirse ikisi de kayda geçer.
+    function called(text) {
+      const tell = (on) => async (ev) => {
+        ev.target.disabled = true;
+        try { take(await api("POST", url + "/talked", { called: on })); } catch (e) { ev.target.disabled = false; msg.replaceChildren(say(e.message, "err")); }
+      };
+      return el("div", {}, [el("p", { class: "small", text }), el("div", { class: "actions" }, [
+        v.status === "won" ? el("button", { type: "button", class: "btn", text: "Beni aradı", onclick: tell(true) }) : null,
+        v.can_deny ? el("button", { type: "button", class: "btn", text: "Beni aramadı", onclick: tell(false) }) : null].filter(Boolean))]);
     }
     function winner() {
       const cur = v.steps.steps.find((s) => s.id === v.steps.current);
@@ -5830,10 +5875,13 @@
         no.replaceWith(el("button", { type: "button", class: "btn", text: "Evet, vazgeç", onclick: answer("decline") }));
         msg.replaceChildren(say(`${who()} yeniden ilan vermek zorunda kalır. Yine de vazgeçiyor musun?`));
       } });
-      return el("div", {}, [el("p", { class: "small", text: low() ? "Alıcı seni arayacak. İşi ya da ürünü teslim edip ödemeni alınca buradan onayla." : "Satıcı seni arayacak. Ürünü alıp ödemeyi yapınca buradan onayla." }),
+      const talked = v.answer_by ? [called(`${who()} seni ${bidEnd(v.answer_by)} saatine kadar aramazsa iş kapanır. Görüştüyseniz bildir, iş açık kalsın.`)]
+        : v.can_deny ? [called(`${who()} seninle görüştüğünü söyledi. Doğru mu?`)]
+        : v.denied ? [called(`Aramadığını ${low() ? "alıcıya" : "satıcıya"} ilettik. Sonradan ararsa bildir.`)] : [];
+      return el("div", {}, [...talked, el("p", { class: "small", text: low() ? "Alıcı seni arayacak. İşi ya da ürünü teslim edip ödemeni alınca buradan onayla." : "Satıcı seni arayacak. Ürünü alıp ödemeyi yapınca buradan onayla." }),
         el("div", { class: "actions" }, [el("button", { type: "button", class: "btn primary", text: "Onayla: " + cur.label, onclick: answer("confirm") }), no])]);
     }
-    box.append(el("div", { class: "bid-top" }, [el("div", {}, [label, amount, count, more]), el("div", { class: "bid-time" }, [el("span", { class: "bid-k", text: "Kalan süre" }), left, ends])]), list, mine, act, msg);
+    box.append(el("div", { class: "bid-top" }, [el("div", {}, [label, amount, count, more]), el("div", { class: "bid-time" }, [el("span", { class: "bid-k", text: "Kalan süre" }), left, ends])]), list, mine, guard, act, msg);
     take(first);
     plan();
     tick = setInterval(() => { if (box.dataset.seen && !box.isConnected) return clearInterval(tick); if (box.isConnected) box.dataset.seen = "1"; clock(); }, 1000);
@@ -5857,7 +5905,7 @@
     days.disabled = live;
     const row = (t, x) => el("label", { class: "bid-in" }, [el("span", { class: "small", text: t }), x]);
     const node = el("div", { class: "bid-terms" }, [row(low ? "En çok ne kadar ödersin? (TL)" : tStart, start), row(`Her teklif en az ne kadar ${low ? "düşsün" : "artsın"}? (TL)`, step), row("Kaç gün sürsün?", days),
-      el("p", { class: "muted small", text: (low ? "Süre bitince en düşük teklif kazanır ve verenin numarası sana gelir. Teklif gelmezse “Teklif gelmedi” diye kapanır." : "Süre bitince en yüksek teklifi veren alır ve numarası sana gelir. Teklif gelmezse “Satılmadı” diye kapanır.") + (s.extend ? ` Son ${s.extend} dakikada teklif gelirse süre ${s.extend} dakikaya uzar.` : "") })]);
+      el("p", { class: "muted small", text: (low ? "Süre bitince en düşük teklif kazanır ve verenin numarası sana gelir. Teklif gelmezse “Teklif gelmedi” diye kapanır." : "Süre bitince en yüksek teklifi veren alır ve numarası sana gelir. Teklif gelmezse “Satılmadı” diye kapanır.") + (s.extend ? ` Son ${s.extend} dakikada teklif gelirse süre ${s.extend} dakikaya uzar.` : "") + " Kazananı 3 gün içinde aramazsan iş kapanır ve bu, sonraki ilanlarında görünür." })]);
     return { node, get: () => {
       if (!start.num()) throw new Error(low ? "Tavan fiyatı yaz." : "Başlangıç fiyatını yaz.");
       if (!step.num()) throw new Error(low ? "En az düşüşü yaz." : "En az artışı yaz.");
@@ -7379,9 +7427,15 @@
     const who2 = el("div", { class: "bid-win" });
     if (bid) api("GET", `/v1/jobs/${encodeURIComponent(id)}/bidding`).then((v) => {
       const w = v.winner;
-      if (w && w.phone) who2.replaceChildren(el("span", { class: "small", text: `${w.name} · ${w.phone}` }), el("div", { class: "actions" }, [
+      if (w && w.phone) who2.replaceChildren(el("span", { class: "small", text: `${w.name} · ${w.phone}` }), ...(w.note ? [el("span", { class: "small", text: `Şartı: ${w.note}` })] : []), el("div", { class: "actions" }, [
         el("a", { class: "btn primary", href: "tel:" + w.phone, text: "Ara" }),
         el("a", { class: "btn wa", target: "_blank", rel: "noopener noreferrer", href: `https://wa.me/${w.phone.replace(/\D/g, "")}?text=` + encodeURIComponent(`Merhaba ${w.name}, “${v.title}” ${tender ? "ters ihalesini" : "açık artırmasını"} ${bidTl(v.top)} ile kazandın. ${tender ? "Ne zaman verebilirsin?" : "Teslim için yazıyorum."}`), text: "WhatsApp'tan yaz" })]));
+      if (v.denied) who2.append(el("p", { class: "small warn", text: `${w && w.name ? w.name : "Kazanan"} onu aramadığını söyledi. Ararsan kendi ekranından düzeltebilir.` }));
+      if (v.answer_by) who2.append(el("p", { class: "small", text: `${bidEnd(v.answer_by)} saatine kadar görüştüğünüzü bildirmezsen iş kapanır ve bu, sonraki ilanlarında teklif verenlere görünür.` }),
+        el("div", { class: "actions" }, [el("button", { type: "button", class: "btn", text: "Görüştük", onclick: async (ev) => {
+          ev.target.disabled = true;
+          try { await api("POST", `/v1/listings/${encodeURIComponent(m.quote.listing_id)}/bids/talked`, { called: true }); refresh(); } catch (e) { ev.target.disabled = false; fail(e); }
+        } })]));
     }).catch(() => {});
     if (bid) { /* bağlantı yok */ }
     else if (fresh && fresh.wa && theirs) acts.append(send(fresh));

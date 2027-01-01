@@ -328,7 +328,7 @@ async def test_haber_iki_tarafa_bir_kez_ve_yalniz_karsi_tarafin_yaptigi(c):
     assert await _haber(c, ayse) == [] and await _haber(c, mehmet) == []
     await _bitir(c, lid)
     assert "Mehmet" in (await _haber(c, sahip))[0] and "14.500 TL" in (await _haber(c, sahip))[0]
-    assert "Başkası kazandı" in (await _haber(c, ayse))[0] and "Mehmet" not in (await _haber(c, ayse))[0]
+    assert "Kazanan: Mehmet" in (await _haber(c, ayse))[0] and NO["mehmet"][-7:] not in (await _haber(c, ayse))[0]   # adi gorunur (144), numarasi degil
     assert "İşi aldın" in (await _haber(c, mehmet))[0]
     await _ol(c, mehmet)
     v = await bidding.view(c, lid)
@@ -408,3 +408,336 @@ async def test_teklifler_tek_tek_gorunur_kimin_oldugu_yazmaz(c):
     await c.execute("""UPDATE core.nodes SET attributes = attributes || '{"moderation": {"by": "x"}}' WHERE id = %s""", (lid,))
     await _ol(c, sahip)
     assert await bidding.rows(c, lid) == []
+
+
+# ---------------------------------------------------------------------------
+# 144: teklif ucreti, sart, kazananin yuzu, cevapsiz kalan ilan
+# ---------------------------------------------------------------------------
+async def _ucret(c, ucretsiz: int = 0, kurus: int = 200, kalem: str = "bid_fee") -> None:
+    await c.execute("SET LOCAL ROLE n3_admin")
+    rule = {"kind": "fixed", "amount_kurus": kurus, **({"free_first": ucretsiz} if ucretsiz else {})}
+    await c.execute("""UPDATE core.nodes SET status = 'active', attributes = attributes || jsonb_build_object('version', 1, 'rule', %s::jsonb)
+                        WHERE owner_id IS NULL AND kind = 'price' AND name = %s""", (json.dumps(rule), kalem))
+
+
+async def _yukle(c, o, kurus: int) -> None:
+    await c.execute("RESET ROLE")
+    await c.execute("SET LOCAL session_replication_role = replica")                # odeme saglayicisi yok: yukleme satiri dogrudan
+    await c.execute("""INSERT INTO core.credit_ledger (id, owner_id, op_id, lot_id, entry_kind, amount_kurus, payment_id, lot_expires_at)
+                       SELECT x, %s, x, x, 'topup', %s, x, now() + interval '1 year' FROM (SELECT uuidv7() AS x) t""", (o, kurus))
+    await c.execute("SET LOCAL session_replication_role = origin")
+
+
+async def _kredi(c, o) -> int:
+    await _ol(c, o)
+    return (await (await c.execute("SELECT (core.credit_balance() ->> 'available_kurus')::int AS n")).fetchone())["n"]
+
+
+async def _teklif(c, o, lid, tutar, kim="ayse", **more):
+    await _ol(c, o)
+    return await bidding.place(c, o, verified=True, listing_id=lid, amount=tutar, name=f"{kim.title()} Kaya", phone_e164=NO[kim], **more)
+
+
+async def _sure(c, lid, gun: str) -> None:
+    """Gorusme suresinin bitmesine bu kadar kalsin; zamanlanmis is bir kez calissin. Kalan sure yoksa hatirlatma da eskimis olsun."""
+    await c.execute("RESET ROLE")
+    await c.execute("SELECT set_config('app.owner_id', '', true)")
+    await c.execute("""UPDATE core.biddings SET answer_by = now() + %s::interval, nudged_at = CASE WHEN %s THEN now() - interval '25 hours' END
+                        WHERE listing_id = %s""", (gun, gun.startswith("-"), lid))
+    await c.execute("SELECT core.biddings_due(200)")
+
+
+@pytest.mark.parametrize("best", ["high", "low"])
+async def test_teklif_ucreti_ilan_basina_bir_kez_ve_kaldirilinca_doner(c, best):
+    await _ucret(c)
+    sahip, iid, lid, _ = await _yayinda(c, best=best)
+    ayse, mehmet = await _kisi(c, NO["ayse"]), await _kisi(c, NO["mehmet"])
+    yon = 1 if best == "high" else -1
+    await _ol(c, ayse)
+    f = (await bidding.public(c, lid))["fee"]
+    assert f["state"] == "due" and f["amount_kurus"] == 200 and f["enough"] is False
+    with pytest.raises(FlowError) as e:                                           # ucreti gormeden teklif verilmez
+        await _teklif(c, ayse, lid, 10_000)
+    assert e.value.status == 402
+    with pytest.raises(FlowError):                                                # kredi yetmez: teklif de yazilmaz
+        await _teklif(c, ayse, lid, 10_000, fee_kurus=200)
+    assert (await bidding.view(c, lid))["bids"] == 0
+    for o in (ayse, mehmet):
+        await _yukle(c, o, 1000)
+    with pytest.raises(FlowError):                                                # gordugu tutar eskimis
+        await _teklif(c, ayse, lid, 10_000, fee_kurus=100)
+    await _teklif(c, ayse, lid, 10_000, fee_kurus=200)
+    assert await _kredi(c, ayse) == 800
+    await _teklif(c, mehmet, lid, 10_000 + yon * 500, "mehmet", fee_kurus=200)
+    x = await _teklif(c, ayse, lid, 10_000 + yon * 1000)                          # ayni ilanda ikinci teklif ucretsiz
+    assert x["leading"] and "fee" not in x and await _kredi(c, ayse) == 800
+    await _ol(c, sahip)
+    await match.set_visibility(c, sahip, iid, on=False)
+    assert await _kredi(c, ayse) == 1000 and await _kredi(c, mehmet) == 1000
+    await _ol(c, ayse)
+    assert "krediye döndü" in (await bidding.public(c, lid))["line"]
+
+
+async def test_ilk_ilanlar_ucretsiz_ve_kaldirilan_ilan_hakki_geri_verir(c):
+    await _ucret(c, ucretsiz=1)
+    s1, i1, l1, _ = await _yayinda(c)
+    _, _, l2, _ = await _yayinda(c)
+    ayse = await _kisi(c, NO["ayse"])
+    await _ol(c, ayse)
+    assert (await bidding.public(c, l1))["fee"]["state"] == "free"
+    await _teklif(c, ayse, l1, 10_000)
+    assert (await bidding.public(c, l2))["fee"]["state"] == "due"
+    await _ol(c, s1)
+    await match.set_visibility(c, s1, i1, on=False)
+    await _ol(c, ayse)
+    assert (await bidding.public(c, l2))["fee"]["state"] == "free"
+
+
+async def test_fiyat_kapaliyken_teklif_ucretsiz_ve_iletisim_sarta_yazilmaz(c):
+    _, _, lid, _ = await _yayinda(c)
+    ayse = await _kisi(c, NO["ayse"])
+    await _ol(c, ayse)
+    assert "fee" not in await bidding.public(c, lid)
+    for kotu in ("beni ara 0532 000 00 11", "a@b.com yaz"):
+        with pytest.raises(FlowError, match="Şartına"):
+            await _teklif(c, ayse, lid, 10_000, note=kotu)
+    assert (await _teklif(c, ayse, lid, 10_000, note="  cumartesi   alırım "))["leading"]
+    assert (await bidding.rows(c, lid))[0]["note"] == "cumartesi alırım"
+
+
+async def test_kaybeden_kazananin_kisa_adini_ve_sartini_gorur(c):
+    sahip, _, lid, _ = await _yayinda(c, best="low")
+    ayse, mehmet, disari = await _kisi(c, NO["ayse"]), await _kisi(c, NO["mehmet"]), await _kisi(c)
+    await _teklif(c, ayse, lid, 9_000, note="malzeme hariç")
+    await _teklif(c, mehmet, lid, 8_000, "mehmet", note="malzeme dahil, 3 günde biter")
+    await _ol(c, ayse)
+    v = await bidding.public(c, lid)                                              # sure bitmeden kimin ne sart yazdigi gizli
+    assert "winner_face" not in v and [b.get("note") for b in await bidding.rows(c, lid)] == [None, "malzeme hariç"]
+    await _bitir(c, lid)
+    await c.execute("SELECT core.biddings_due(200)")
+    await _ol(c, ayse)
+    v = await bidding.public(c, lid)
+    assert v["winner_face"]["name"] == "Mehmet K." and "Mehmet K." in v["line"] and "3 günde biter" in v["line"]
+    assert "Kaya" not in json.dumps(v, ensure_ascii=False) and NO["mehmet"] not in json.dumps(v)
+    await _ol(c, disari)                                                          # teklif vermeyen gormez
+    v = await bidding.public(c, lid)
+    assert "winner_face" not in v and not any(b.get("note") for b in await bidding.rows(c, lid))
+    await _ol(c, sahip)
+    v = await bidding.view(c, lid)
+    assert v["winner"]["name"] == "Mehmet Kaya" and v["answer_by"]
+    # Eski kosulla teklif vermis kazananin adi kimseye gitmez
+    await c.execute("RESET ROLE")
+    await c.execute("UPDATE core.bids SET terms = 'b2' WHERE listing_id = %s", (lid,))
+    await _ol(c, ayse)
+    assert "winner_face" not in await bidding.public(c, lid)
+
+
+async def test_cevap_vermeyen_ilan_hatirlatilir_kapanir_ve_ucret_doner(c):
+    await _ucret(c)
+    sahip, iid, lid, _ = await _yayinda(c, best="low")
+    ayse, mehmet = await _kisi(c, NO["ayse"]), await _kisi(c, NO["mehmet"])
+    for o, kim, t in ((ayse, "ayse", 9_000), (mehmet, "mehmet", 8_000)):
+        await _yukle(c, o, 1000)
+        await _teklif(c, o, lid, t, kim, fee_kurus=200)
+    await _bitir(c, lid)
+    await c.execute("SELECT core.biddings_due(200)")
+    await _sure(c, lid, "47 hours")
+    assert any("aramanı bekliyor" in h for h in await _haber(c, sahip))
+    await c.execute("RESET ROLE")
+    assert (await (await c.execute("SELECT status FROM core.biddings WHERE listing_id = %s", (lid,))).fetchone())["status"] == "won"
+    await _sure(c, lid, "-1 minute")
+    r = await (await c.execute("SELECT i.phase, i.result ->> 'outcome' AS o, b.status, b.silent FROM core.intents i, core.biddings b WHERE i.id = %s AND b.listing_id = %s",
+                               (iid, lid))).fetchone()
+    assert (r["phase"], r["o"], r["status"], r["silent"]) == ("done", "no_answer", "dropped", True)
+    assert await _kredi(c, ayse) == 1000 and await _kredi(c, mehmet) == 1000
+    assert any("aramadı" in h and "krediye döndü" in h for h in await _haber(c, mehmet))
+    await _ol(c, ayse)
+    assert "aramadı" in (await bidding.public(c, lid))["line"]
+    # Sicili sonraki ilaninda, teklif vermeden once gorunur
+    await c.execute("RESET ROLE")
+    iki = await _is(c, sahip, _islem("low"), [], matrix={"object": "ofis boyası", "action": "yaptırmak"})
+    await _ol(c, sahip)
+    await bidding.save(c, sahip, iki, SetupIn(start=5_000, step=100, days=7))
+    await match.set_visibility(c, sahip, iki, on=True, accept_terms=True)
+    l2 = UUID((await (await c.execute("SELECT constraints ->> 'listing_id' AS l FROM core.intents WHERE id = %s", (iki,))).fetchone())["l"])
+    await _ol(c, ayse)
+    assert (await bidding.public(c, l2))["owner_silent"] == 1
+
+
+@pytest.mark.parametrize("taraf", ["sahip", "kazanan"])
+async def test_gorustuk_denince_is_cevapsizliktan_kapanmaz(c, taraf):
+    sahip, _, lid, _ = await _yayinda(c)
+    ayse, mehmet = await _kisi(c, NO["ayse"]), await _kisi(c, NO["mehmet"])
+    await _teklif(c, mehmet, lid, 10_000, "mehmet")
+    await _teklif(c, ayse, lid, 11_000)
+    await _bitir(c, lid)
+    await c.execute("SELECT core.biddings_due(200)")
+    await _ol(c, mehmet)
+    with pytest.raises(FlowError):                                                # kaybeden diyemez
+        await bidding.talked(c, mehmet, lid)
+    o = sahip if taraf == "sahip" else ayse
+    await _ol(c, o)
+    assert "answer_by" not in await bidding.talked(c, o, lid)
+    await _sure(c, lid, "-1 minute")
+    assert (await (await c.execute("SELECT status FROM core.biddings WHERE listing_id = %s", (lid,))).fetchone())["status"] == "won"
+
+
+async def test_144ten_once_kazanilan_is_kendiliginden_kapanmaz_ve_adimi_onaylanan_gorusmustur(c):
+    _, _, l1, _ = await _yayinda(c)
+    _, _, l2, _ = await _yayinda(c)
+    ayse = await _kisi(c, NO["ayse"])
+    for lid in (l1, l2):
+        await _teklif(c, ayse, lid, 10_000)
+        await _bitir(c, lid)
+    await c.execute("SELECT core.biddings_due(200)")
+    await c.execute("UPDATE core.biddings SET answer_by = NULL WHERE listing_id = %s", (l1,))
+    await c.execute("SELECT core.biddings_due(200)")
+    await _ol(c, ayse)
+    v = await bidding.view(c, l2)
+    await bidding.confirm(c, ayse, verified=True, listing_id=l2, step=v["steps"]["current"], decision="confirm")
+    await _sure(c, l2, "-1 minute")
+    cur = await c.execute("SELECT status FROM core.biddings WHERE listing_id = ANY (%s)", ([l1, l2],))
+    assert [r["status"] for r in await cur.fetchall()] == ["won", "won"]
+
+
+# --- Secmeli depozito ve celisen sozler
+async def _depozitolu(c, sayi: int = 2):
+    """Depozitolu ters ihale, iki teklif, sure bitmis: (sahip, is, ilan, kazanan, kaybeden)."""
+    await _ucret(c, kurus=5001, kalem="bid_deposit")
+    sahip, iid, lid, _ = await _yayinda(c, best="low")
+    await c.execute("RESET ROLE")
+    await c.execute("INSERT INTO core.identities (owner_id, kind, value_hmac, verified_at) VALUES (%s, 'phone', %s, now())", (sahip, phone_hmac("+905320000013")))
+    await _yukle(c, sahip, 10_000)
+    await _ol(c, sahip)
+    d = (await bidding.public(c, lid))["deposit"]
+    assert d["state"] == "offer" and d["amount_kurus"] == 5001 and d["enough"]
+    with pytest.raises(FlowError):                                                # gordugu tutar eskimis
+        await bidding.deposit_set(c, sahip, lid, True, 4000)
+    assert (await bidding.deposit_set(c, sahip, lid, True, 5001))["deposit"]["state"] == "on"
+    assert await _kredi(c, sahip) == 4999
+    ayse, mehmet = await _kisi(c, NO["ayse"]), await _kisi(c, NO["mehmet"])
+    for o, kim, t in ((ayse, "ayse", 9_000), (mehmet, "mehmet", 8_000))[:sayi]:
+        await _teklif(c, o, lid, t, kim)
+    return sahip, iid, lid, mehmet, ayse
+
+
+async def _son(c, lid) -> None:
+    await _bitir(c, lid)
+    await c.execute("SELECT set_config('app.owner_id', '', true)")
+    await c.execute("SELECT core.biddings_due(200)")
+
+
+async def _temiz(c) -> None:
+    await c.execute("RESET ROLE")
+    kotu = await (await c.execute("SELECT * FROM core.credit_audit() WHERE check_name IN ('lot_negative', 'hold_closed_twice', 'spend_without_release')")).fetchall()
+    assert kotu == []
+
+
+async def test_depozito_teklif_gelmeden_geri_alinir_sonra_alinmaz(c):
+    sahip, _, lid, mehmet, _ = await _depozitolu(c, 0)
+    assert "deposit_offer" not in await bidding.deposit_set(c, sahip, lid, False, None) and await _kredi(c, sahip) == 10_000
+    await bidding.deposit_set(c, sahip, lid, True, 5001)                           # yeniden ayirabilir
+    await _ol(c, mehmet)
+    d = (await bidding.public(c, lid))["deposit"]
+    assert d["state"] == "on" and "50,01 TL" in d["say"]
+    with pytest.raises(FlowError):                                                # baskasi dokunamaz
+        await bidding.deposit_set(c, mehmet, lid, False, None)
+    await _teklif(c, mehmet, lid, 9_000, "mehmet")
+    await _ol(c, sahip)
+    with pytest.raises(FlowError, match="Teklif geldi"):
+        await bidding.deposit_set(c, sahip, lid, False, None)
+
+
+@pytest.mark.parametrize("son", ["teklif gelmedi", "kaldirildi", "kazanan vazgecti", "sahibi birakti", "tamamlandi"])
+async def test_depozito_cevapsizlik_disinda_hep_geri_doner(c, son):
+    sahip, iid, lid, mehmet, _ = await _depozitolu(c, 0 if son == "teklif gelmedi" else 2)
+    if son == "kaldirildi":
+        await _ol(c, sahip)
+        await match.set_visibility(c, sahip, iid, on=False)
+    else:
+        await _son(c, lid)
+    if son in ("kazanan vazgecti", "tamamlandi"):
+        await _ol(c, mehmet)
+        adim = (await bidding.view(c, lid))["steps"]["current"]
+        await bidding.confirm(c, mehmet, verified=True, listing_id=lid, step=adim, decision="confirm" if son == "tamamlandi" else "decline")
+    if son == "tamamlandi":
+        await _ol(c, sahip)
+        await outcomes.step_confirm(c, sahip, iid, adim)
+    if son == "sahibi birakti":
+        await _ol(c, sahip)
+        await outcomes.match_leave(c, iid, sahip)
+    assert await _kredi(c, sahip) == 10_000 and await _kredi(c, mehmet) == 0
+    assert (await bidding.public(c, lid, mehmet))["status"] != "open"
+    await _temiz(c)
+
+
+async def test_cevapsiz_kalinca_depozito_teklif_verenlere_hediye_olur(c):
+    sahip, _, lid, mehmet, ayse = await _depozitolu(c)
+    await _son(c, lid)
+    await _sure(c, lid, "-1 minute")
+    assert await _kredi(c, sahip) == 4999                                         # yandi
+    assert await _kredi(c, mehmet) == 2500 and await _kredi(c, ayse) == 2500       # toplami depozitoyu gecmez
+    await _ol(c, ayse)
+    assert "25 TL hediye kredi" in (await bidding.public(c, lid))["line"]
+    assert any("depozito yandı" in h for h in await _haber(c, sahip))
+    await c.execute("RESET ROLE")
+    await c.execute("SELECT core.biddings_due(200)")                               # ikinci kez dagilmaz
+    assert await _kredi(c, ayse) == 2500
+    await _temiz(c)
+
+
+async def test_hatirlatma_gitmeden_kapanmaz_ve_gizlenen_ilan_cevapsiz_sayilmaz(c):
+    sahip, _, lid, _, ayse = await _depozitolu(c)
+    await _son(c, lid)
+    await c.execute("UPDATE core.biddings SET answer_by = now() - interval '5 days' WHERE listing_id = %s", (lid,))      # site bu sure kapali kalmis
+    await c.execute("SELECT core.biddings_due(200)")
+    r = await (await c.execute("SELECT status, nudged_at, answer_by > now() + interval '23 hours' AS ek FROM core.biddings WHERE listing_id = %s", (lid,))).fetchone()
+    assert r["status"] == "won" and r["nudged_at"] and r["ek"]
+    await c.execute("UPDATE core.nodes SET attributes = attributes || '{\"moderation\": {}}' WHERE id = %s", (lid,))
+    await _sure(c, lid, "-1 minute")
+    r = await (await c.execute("SELECT status, silent FROM core.biddings WHERE listing_id = %s", (lid,))).fetchone()
+    assert (r["status"], r["silent"]) == ("dropped", False)
+    assert await _kredi(c, sahip) == 10_000 and await _kredi(c, ayse) == 0
+
+
+async def test_sahibi_gorustuk_kazanan_aramadi_derse(c):
+    await _ucret(c)
+    sahip, iid, lid, _ = await _yayinda(c, best="low")
+    ayse = await _kisi(c, NO["ayse"])
+    await _yukle(c, ayse, 1000)
+    await _teklif(c, ayse, lid, 9_000, fee_kurus=200)
+    await _son(c, lid)
+    await _ol(c, ayse)
+    with pytest.raises(FlowError):                                                # sahibi bir sey demeden: sure zaten isliyor
+        await bidding.talked(c, ayse, lid, False)
+    await _ol(c, sahip)
+    await bidding.talked(c, sahip, lid)
+    with pytest.raises(FlowError):
+        await bidding.talked(c, sahip, lid, False)
+    assert any("görüştüğünü söyledi" in h for h in await _haber(c, ayse))
+    v = await bidding.talked(c, ayse, lid, False)
+    assert v["denied"] and "can_deny" not in v
+    assert any("aramadığını söyledi" in h for h in await _haber(c, sahip))
+    await outcomes.match_leave(c, iid, sahip)                                     # is tamamlanmadi: ucret doner, kayit kalir
+    assert await _kredi(c, ayse) == 1000
+    await c.execute("RESET ROLE")
+    iki = await _is(c, sahip, _islem("low"), [], matrix={"object": "ofis boyası", "action": "yaptırmak"})
+    await _ol(c, sahip)
+    await bidding.save(c, sahip, iki, SetupIn(start=5_000, step=100, days=7))
+    await match.set_visibility(c, sahip, iki, on=True, accept_terms=True)
+    l2 = UUID((await (await c.execute("SELECT constraints ->> 'listing_id' AS l FROM core.intents WHERE id = %s", (iki,))).fetchone())["l"])
+    await _ol(c, ayse)
+    v = await bidding.public(c, l2)
+    assert v["owner_denied"] == 1 and "owner_silent" not in v
+
+
+async def test_sahibi_aramadan_birakirsa_kazanan_bildirir(c):
+    sahip, iid, lid, _ = await _yayinda(c, best="low")
+    ayse = await _kisi(c, NO["ayse"])
+    await _teklif(c, ayse, lid, 9_000)
+    await _son(c, lid)
+    await _ol(c, sahip)
+    await outcomes.match_leave(c, iid, sahip)
+    await _ol(c, ayse)
+    assert (await bidding.public(c, lid))["can_deny"]
+    assert "can_deny" not in await bidding.talked(c, ayse, lid, False)

@@ -55,7 +55,7 @@ async def outcome_types(conn: AsyncConnection, kind: str | None = None) -> list[
                   coalesce((attributes ->> 'matched')::boolean, false) AS matched,
                   coalesce((attributes ->> 'on_platform')::boolean, false) AS on_platform
              FROM core.nodes
-            WHERE owner_id IS NULL AND kind = 'outcome' AND status = 'active'
+            WHERE owner_id IS NULL AND kind = 'outcome' AND status = 'active' AND attributes ->> 'by' IS DISTINCT FROM 'system'
             ORDER BY (attributes ->> 'order')::numeric NULLS LAST, name""")
     rows = list(await cur.fetchall())
     allowed = actions.outcomes_for(kind) if kind else None

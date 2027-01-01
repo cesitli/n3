@@ -667,7 +667,7 @@ async def listing_face(conn: AsyncConnection, n: dict, viewer: UUID | None = Non
     if (o := await public_order(conn, n["id"], a)) is not None:
         out["order"] = o
     if isinstance(a.get("bid"), dict) and (bv := await bidding.view(conn, n["id"])):
-        out["bidding"] = bidding.face(bv)
+        out["bidding"] = await bidding.shown(conn, n["id"], bv)
         out["until"] = bv["ends_at"]
     from app import promos
 
@@ -721,7 +721,7 @@ async def match_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, *, 
             # Sureli teklif toplama (140): kosullar formu ve gelen teklifler; bu iste teklif toplanmiyorsa None
             "bidding": None if _blocked(r) or not (bs := bidding.setup(r)) else {
                 **bs, "needed": bool(actions.bid_spec((r["constraints"] or {}).get("route") or r["kind"])),
-                "live": bidding.face(bl) if listing and (bl := await bidding.for_job(conn, r)) else None},
+                "live": await bidding.shown(conn, listing["id"], bl) if listing and (bl := await bidding.for_job(conn, r)) else None},
             # Ilandan siparis (7.21): ayari, saticinin durumu, gelen siparisler; urun satisi degilse None
             "order": None if _blocked(r) and not listing or bidding.on(r) or bidding.kind_of(r) == r["kind"] else await sellers.setup_view(conn, owner_id, r),
             # Yayindan onceki ucret adimi (yoksa None): free | paid | due

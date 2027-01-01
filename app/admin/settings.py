@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_valid
 from app import actions, catalog
 from app.admin import invoices as admin_invoices, packages, payreq, psp
 from app.admin import ROLE_HELP, ROLE_LABELS, _q, _Reason, roles as my_roles
+from app.agent.bidding import FEE
 from app.agent.flow import FlowError
 from app.cashbook import tl
 from app.credit import rule_text
@@ -236,6 +237,11 @@ def _amounts(rule: dict) -> list[tuple[str, int | None]]:
     return [(o["label"], int(rule["amounts"][o["key"]])) for o in opts] + [("Listede olmayanlar", int(d) if d is not None else None)]
 
 
+def _step(key: str) -> bool:
+    """Kalem bir adimin ucreti mi (yayin, teklif): fiyati olmayan turde adim ucretsizdir, ilk X ucretsiz olabilir."""
+    return key == FEE or actions.priced_step(key) is not None
+
+
 def rule_view(rule: dict | None, step: bool = False) -> dict | None:
     """Kuralin okunur hali. step: kalem bir islemin ucretli adiminda; fiyati olmayan turde adim ucretsizdir (app/fees.py),
     oteki kalemler o ture satilmaz. Anahtara gore fiyatta onaylayan her tutari gorsun diye satirlar tek tek gelir."""
@@ -279,9 +285,9 @@ async def overview(conn: AsyncConnection) -> dict:
         out["finance_admins"] = s["finance_admins"]
         out["prices"] = [{**{k: p[k] for k in ("key", "label", "description", "active", "version", "mandate", "rule")},
                           **dict(zip(("kinds", "rule_fields"), _bases(p.get("basis")))),
-                          "free_quota": actions.priced_step(p["key"]) is not None,      # yalniz islemin ucretli adiminda (090)
-                          "now": rule_view(p["rule"], actions.priced_step(p["key"]) is not None) if p["active"] else None,
-                          "pending": _pending(p["pending"], "rule", view=rule_view((p["pending"] or {}).get("rule"), actions.priced_step(p["key"]) is not None))}
+                          "free_quota": _step(p["key"]),      # yalniz islemin ucretli adiminda (090) ve teklif ucretinde (144)
+                          "now": rule_view(p["rule"], _step(p["key"])) if p["active"] else None,
+                          "pending": _pending(p["pending"], "rule", view=rule_view((p["pending"] or {}).get("rule"), _step(p["key"])))}
                          for p in s["prices"]]
         out["rule_fields"] = [{"id": "type_key", "label": "Türe göre", "options": _key_options("type_key")},
                               {"id": "source", "label": "İşleme göre", "options": _key_options("source")},
@@ -329,8 +335,8 @@ async def set_roles(conn: AsyncConnection, node_id: UUID, body: RolesIn) -> dict
 
 async def price_propose(conn: AsyncConnection, key: str, body: PriceProposeIn) -> dict:
     rule = body.rule.model_dump()
-    if "free_first" in rule and actions.priced_step(key) is None:
-        raise FlowError("Bu kalemde ücretsiz hak verilemez; yalnız yayın adımında alınan ücretlerde olur.", 422)
+    if "free_first" in rule and not _step(key):
+        raise FlowError("Bu kalemde ücretsiz hak verilemez; yalnız yayın ve teklif ücretinde olur.", 422)
     await _q(conn, "SELECT core.admin_price_propose(%s, %s::jsonb, %s)", (key, json.dumps(rule), body.reason))
     return {"ok": True}
 
