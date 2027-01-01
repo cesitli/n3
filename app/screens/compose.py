@@ -266,6 +266,7 @@ def panel_screen(p: dict) -> dict:
         *([{"type": "account", "id": "account", "title": "Giriş ve güvenlik",
             "emphasis": "primary" if not p["account"].get("has_password") else "normal", "data": p["account"]}]
           if p.get("account") else []),
+        *([{"type": "push", "id": "push", "title": "Bildirimler", "data": p["push"]}] if p.get("push") else []),      # site kapaliyken (142)
     ]
     remember = [{"type": "memories", "id": "memories", "title": "Hatırladıklarım", "data": p.get("memories") or []}]
     if p.get("privacy"):   # sohbet silme ve veri seti tercihi (034)

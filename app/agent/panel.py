@@ -142,6 +142,10 @@ async def panel(conn: AsyncConnection, owner_id: UUID, role_edge_id: UUID | None
                                                      {"available": False})
     if pv["available"]:
         out["privacy"] = pv
+    from app import push
+
+    if (ps := {} if org else await part("push", lambda: push.state(conn), {})).get("key"):      # site kapaliyken bildirim (142)
+        out["push"] = ps
     out.update(await _tool_parts(part, conn, owner_id))
     if verified and not org:
         # Giris ve guvenlik (028): sifre, iki asamali giris, cikis. 028 kurulmamissa bolum gorunmez.

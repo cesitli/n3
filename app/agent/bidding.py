@@ -14,6 +14,7 @@ import logging
 import re
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from psycopg import AsyncConnection, errors
 from psycopg.types.json import Jsonb
@@ -28,6 +29,9 @@ log = logging.getLogger("n3.bidding")
 
 TERMS_VERSION = "b1"
 MAX_TRY = 1_000_000_000
+NEWS_DAYS, NEWS_MAX = 14, 5      # haber bu kadar gun durur, ana ekranda en cok bu kadari gorunur
+TZ = ZoneInfo("Europe/Istanbul")
+_MONTHS = ("Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık")
 _NICE = (1, 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10_000, 25_000, 50_000, 100_000)
 
 
@@ -46,6 +50,12 @@ def words(v: dict) -> dict:
 
 def tl(n: int | float) -> str:
     return f"{int(n):,}".replace(",", ".") + " TL"
+
+
+def until(v: dict) -> str:
+    """Bitis ani, ekrandaki gibi: "8 Ocak 04:19"."""
+    t = datetime.fromisoformat(v["ends_at"]).astimezone(TZ)
+    return f"{t.day} {_MONTHS[t.month - 1]} {t:%H:%M}"
 
 
 # ---------------------------------------------------------------------------
@@ -248,6 +258,80 @@ def owner_line(v: dict) -> str | None:
     return f"{v['bids']} teklif geldi. {'En düşük' if low else 'En yüksek'}: {tl(v['top'])}."
 
 
+def facts(v: dict) -> dict:
+    """Isin ekranini kuran modele giden durum (live.py): tutar ve bitis buradan gelir, model tahmin etmez."""
+    low = v.get("best") == "low"
+    return {"yontem": "en düşük teklif kazanır" if low else "en yüksek teklif kazanır", "teklif_sayisi": v["bids"],
+            "tavan" if low else "baslangic": tl(v["start"]), **({"en_dusuk" if low else "en_yuksek": tl(v["top"])} if v.get("top") else {}), "biter": until(v)}
+
+
+def screen_say(v: dict) -> str:
+    """Isin ekraninda vekilin cumlesi: kac teklif, en iyisi, ne zaman biter, sonra ne olur."""
+    return f"{owner_line(v)} Bitiş: {until(v)}. Kazananın adı ve numarası o zaman sana gelir."
+
+
+# ---------------------------------------------------------------------------
+# Haber: karsi tarafin yaptigi ya da surenin bitmesiyle degisen durum, iki tarafa da bir kez soylenir
+# ---------------------------------------------------------------------------
+def notice(v: dict) -> tuple[str, str] | None:
+    """(durumun anahtari, cumle). Her zaman su anki durumdan kurulur: eski haber gorunmez. Kisinin kendi yaptigi haber degildir."""
+    st, w, low = v["status"], words(v), v.get("best") == "low"
+    name = "Ters ihalen" if low else "Açık artırman"
+    top = tl(v.get("top") or 0)
+    steps = (v.get("steps") or {}).get("steps") or []
+    cur = next((s for s in steps if s["id"] == v["steps"].get("current")), None)
+    if v["own"]:
+        if st == "open":
+            return (f"bid:{v['bids']}", f"{owner_line(v)} Bitiş: {until(v)}.") if v["bids"] else None
+        who = (v.get("winner") or {}).get("name") or "Kazanan"
+        if st == "won" and cur and cur["provider"] and not cur["requester"]:
+            return f"step:{cur['id']}", f"{who} “{cur['label']}” adımını onayladı. Senin onayın bekleniyor."
+        return {"won": ("won", f"{name} bitti: {who} {top} ile kazandı. Numarası işinde yazıyor, arayabilirsin."),
+                "sold": ("sold", f"{who} son adımı da onayladı. İş tamamlandı."),
+                "unsold": ("unsold", f"{name} bitti, teklif gelmedi."),
+                "dropped": ("dropped", "Kazanan vazgeçti, iş tamamlanmadı. İstersen yeniden yayınlayabilirsin.")}.get(st)
+    if not v.get("mine"):
+        return None
+    if st == "open":
+        return None if v.get("leading") else (f"outbid:{v['top']}", f"{bidder_line(v)} Yeniden teklif verebilirsin. Bitiş: {until(v)}.")
+    if st == "cancelled":
+        return "cancelled", bidder_line(v)
+    if not v.get("won"):
+        return "lost", f"{'Ters ihale' if low else 'Açık artırma'} bitti. Başkası kazandı: {top}."
+    if st == "won" and cur and cur["requester"] and not cur["provider"]:
+        return f"step:{cur['id']}", f"{w['Owner']} “{cur['label']}” adımını onayladı. Senin onayın bekleniyor."
+    return st, bidder_line(v)
+
+
+async def _seen(conn: AsyncConnection, owner_id: UUID) -> dict[str, str]:
+    cur = await conn.execute("""SELECT DISTINCT ON (payload ->> 'listing_id') payload ->> 'listing_id' AS l, payload ->> 'key' AS k FROM core.events
+                                 WHERE owner_id = %s AND kind = 'bid_news_seen' ORDER BY payload ->> 'listing_id', created_at DESC, id DESC""", (owner_id,))
+    return {r["l"]: r["k"] for r in await cur.fetchall()}
+
+
+async def news(conn: AsyncConnection, owner_id: UUID) -> dict:
+    """Teklif topladigim ve teklif verdigim ilanlarda henuz gormedigim degisiklikler. open: suren bir teklif var mi."""
+    cur = await conn.execute("""SELECT id, constraints FROM core.intents WHERE owner_id = %s AND constraints ? 'bid' AND constraints ? 'listing_id'
+                                   AND updated_at > now() - make_interval(days => %s) ORDER BY updated_at DESC LIMIT 20""", (owner_id, NEWS_DAYS + 14))
+    found = [(f"/is/{r['id']}", v) for r in await cur.fetchall() if (v := await for_job(conn, r)) and v["own"]]
+    found += [(f"/is/{v['listing_id']}", v) for v in await mine(conn)]
+    if not found:
+        return {"news": [], "open": False}
+    old, seen = datetime.now(timezone.utc) - timedelta(days=NEWS_DAYS), await _seen(conn, owner_id)
+    return {"open": any(v["status"] in ("open", "won") for _, v in found),
+            "news": [{"listing_id": v["listing_id"], "title": v["title"], "say": n[1], "key": n[0], "href": href} for href, v in found
+                     if datetime.fromisoformat(v["ends_at"]) > old and (n := notice(v)) and seen.get(v["listing_id"]) != n[0]][:NEWS_MAX]}
+
+
+async def mark(conn: AsyncConnection, owner_id: UUID, listing_id: UUID, v: dict | None = None) -> None:
+    """Kisi su anki durumu gordu (sayfasini acti, "Tamam" dedi ya da degisikligi kendisi yapti): ayni durum bir daha haber olmaz."""
+    v = v or await view(conn, listing_id)
+    n = notice(v) if v else None
+    if n and (await _seen(conn, owner_id)).get(str(listing_id)) != n[0]:
+        await conn.execute("""INSERT INTO core.events (owner_id, actor_kind, channel, direction, kind, payload)
+                              VALUES (%s, 'user', 'app', 'internal', 'bid_news_seen', %s)""", (owner_id, Jsonb({"listing_id": str(listing_id), "key": n[0]})))
+
+
 def terms(v: dict) -> list[str]:
     """Teklif vermeden once gorulen kosullar."""
     low = v.get("best") == "low"
@@ -359,14 +443,17 @@ async def place(conn: AsyncConnection, owner_id: UUID, *, verified: bool, listin
 
 async def confirm(conn: AsyncConnection, owner_id: UUID, *, verified: bool, listing_id: UUID, step: str, decision: str) -> dict:
     await _run(conn, owner_id, verified, "bid_step", {"listing_id": listing_id, "step": step, "decision": decision})
+    await mark(conn, owner_id, listing_id)
     return await public(conn, listing_id)
 
 
-async def public(conn: AsyncConnection, listing_id: UUID) -> dict:
-    """Ilan sayfasindaki teklif bolumu: durum, kosullar, bakanin kendi yeri."""
+async def public(conn: AsyncConnection, listing_id: UUID, viewer: UUID | None = None) -> dict:
+    """Ilan sayfasindaki teklif bolumu: durum, kosullar, bakanin kendi yeri. viewer: sayfasi acik olan taraf, durumu gordu."""
     v = await view(conn, listing_id)
     if v is None:
         raise FlowError("Bu ilan artık yayında değil.", 404)
+    if viewer and (v["own"] or v.get("mine")):
+        await mark(conn, viewer, listing_id, v)
     return face(v)
 
 

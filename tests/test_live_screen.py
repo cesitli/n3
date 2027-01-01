@@ -7,7 +7,7 @@ import psycopg
 import pytest
 
 from app.llm.base import LLMResult
-from app.screens.live import finalize, rules_screen
+from app.screens.live import _money_guard, finalize, rules_screen
 from tests.test_flow_db import _guest, client  # noqa: F401  (ortak fikstur)
 
 CTX = {
@@ -34,6 +34,9 @@ def test_model_cannot_invent_prices():
                       {"type": "stats", "items": [{"value": "3.000 TL", "label": "piyasa"}]}]}}, CTX, by="model")
     assert "1.750" not in s["say"] and "1.500 ₺" in s["say"]   # yalniz esnafin teklifindeki tutar kalir
     assert s["stage"]["blocks"][1]["items"][0]["value"] == "teklif bekleniyor"
+    # tutari uydurulan cumle butunuyle duser, ortasi bos cumle kalmaz
+    f = lambda t: _money_guard(t, {"1500"})      # noqa: E731
+    assert f("1 teklif geldi. En düşük teklif 900 TL.") == "1 teklif geldi." and f("En düşük teklif 900 TL.") == "Teklif bekleniyor."
 
 
 def test_recommendation_is_core_not_model():

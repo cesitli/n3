@@ -14,7 +14,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
 from fastapi import Path as PathParam
-from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
+from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from app import images, legal, scenes, seo
@@ -241,6 +241,21 @@ def not_found() -> HTMLResponse:
 @router.get("/favicon.ico", include_in_schema=False)
 async def favicon() -> FileResponse:
     return FileResponse(STATIC_DIR / "favicon.ico", headers={"Cache-Control": "public, max-age=86400"})
+
+
+@router.get("/sw.js", include_in_schema=False)
+async def service_worker() -> FileResponse:
+    """Site kapaliyken bildirimi gosteren betik (142). Kokten sunulur: butun siteye o bakar."""
+    return FileResponse(STATIC_DIR / "sw.js", media_type="text/javascript", headers={"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"})
+
+
+@router.get("/manifest.webmanifest", include_in_schema=False)
+async def manifest() -> Response:
+    """Telefonun ana ekranina eklenince uygulama gibi acilir; iPhone bildirime yalniz boyle izin verir."""
+    d = {"name": "çeşitli ilanlar", "short_name": "çeşitli", "lang": "tr", "start_url": "/", "scope": "/", "display": "standalone",
+         "background_color": "#FAF9F6", "theme_color": "#FAF9F6", "icons": [{"src": "/static/simge-180.png", "sizes": "180x180", "type": "image/png"},
+                                                                           {"src": "/static/simge.svg", "sizes": "any", "type": "image/svg+xml"}]}
+    return Response(json.dumps(d, ensure_ascii=False), media_type="application/manifest+json", headers={"Cache-Control": "public, max-age=3600"})
 
 
 def wants_html(accept: str | None) -> bool:

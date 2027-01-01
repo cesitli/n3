@@ -263,7 +263,8 @@ async def test_ayni_urun_iki_tedarikcide_tek_ilan(sayfa):
     await _tasmiyor(p)
     await sayfa.shot("ayni-mi")
     await kutu.get_by_role("checkbox").nth(1).uncheck()
-    await kutu.get_by_role("button", name="Onayla").click()
+    async with p.expect_response(lambda r: r.url.endswith("/supply/same")):      # onay yazilmadan okunursa eski kararla okunur
+        await kutu.get_by_role("button", name="Onayla").click()
     tedarikci.oku(iki)
     p = await sayfa.open(f"/is/{iki}")
     await expect(kutu).to_contain_text("tek ilan")

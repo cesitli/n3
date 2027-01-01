@@ -168,17 +168,31 @@ async def match_view(conn: AsyncConnection, intent_id: UUID) -> dict | None:
     return (row or {}).get("r")
 
 
+async def _bid_listing(conn: AsyncConnection, intent_id: UUID) -> UUID | None:
+    """Kazanani teklifle belli olan is (140) ise ilani: kisinin kendi adimi kendisine haber olmasin."""
+    r = await _sql(conn, "SELECT constraints #>> '{match,quote,listing_id}' AS l FROM core.intents WHERE id = %s AND constraints #> '{match,quote}' ? 'bid_id'", (intent_id,))
+    return UUID(r["l"]) if r and r["l"] else None
+
+
 async def step_confirm(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, step: str) -> dict:
+    lid = await _bid_listing(conn, intent_id)
     row = await _sql(conn, "SELECT core.step_confirm(%s, %s) AS r", (intent_id, step))
     state = row["r"]
     if state.get("closed"):
         from app.agent.match import archive_for_intent
         await archive_for_intent(conn, owner_id, intent_id)
+    if lid:
+        from app.agent import bidding
+        await bidding.mark(conn, owner_id, lid)
     return state
 
 
-async def match_leave(conn: AsyncConnection, intent_id: UUID) -> None:
+async def match_leave(conn: AsyncConnection, intent_id: UUID, owner_id: UUID | None = None) -> None:
+    lid = await _bid_listing(conn, intent_id)
     await _sql(conn, "SELECT core.match_leave(%s)", (intent_id,))
+    if lid and owner_id:
+        from app.agent import bidding
+        await bidding.mark(conn, owner_id, lid)
 
 
 async def match_relink(conn: AsyncConnection, intent_id: UUID) -> dict:

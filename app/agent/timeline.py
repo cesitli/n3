@@ -33,9 +33,11 @@ EVENT_TRACE = {
     "consent_given": "Şartları onayladın",
     "booking_requested": "Randevu isteği geldi",
 }
+# Teklif toplayan is (140): tutar olayin kendisinde yazar
+BID_TRACE = {"bid_received": "Yeni teklif geldi: {}", "bidding_won": "Süre bitti, kazanan teklif: {}"}
 SAVE_EDIT = "save_edit"   # edit.SAVE
 _STATE = {"skipped": "Geçtim", "unknown": "Bilmiyorum"}
-KINDS = ("chat_message", "chat_reply", "card_rendered", "card_answered", "tool_called", *EVENT_TRACE)
+KINDS = ("chat_message", "chat_reply", "card_rendered", "card_answered", "tool_called", *EVENT_TRACE, *BID_TRACE)
 
 
 def _labels(card: dict) -> dict:
@@ -141,4 +143,6 @@ async def job_timeline(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, l
                 out.append({"who": "trace", "text": text, "at": at})
         elif k in EVENT_TRACE:
             out.append({"who": "trace", "text": EVENT_TRACE[k], "at": at, "hot": k == "quote_submitted"})
+        elif k in BID_TRACE and p.get("amount_try"):
+            out.append({"who": "trace", "text": BID_TRACE[k].format(tl(p["amount_try"])), "at": at, "hot": True})
     return out

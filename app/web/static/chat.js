@@ -149,7 +149,8 @@
   /* ---------- Görünümler ---------- */
   // Sekme başlığı: sunucunun yazdığı başlık yalnız ilk açılan adresindir; gezinince ekranınki yazılır
   const SITE = "Çeşitli İlanlar", FIRST = { path: location.pathname, title: document.title };
-  const setTitle = (t) => { document.title = t ? `${t} · ${SITE}` : location.pathname === FIRST.path ? FIRST.title : SITE; };
+  let newsCount = 0;      // görülmemiş haber: sekme adının başında "(2)"
+  const setTitle = (t) => { document.title = (newsCount ? `(${newsCount}) ` : "") + (t ? `${t} · ${SITE}` : location.pathname === FIRST.path ? FIRST.title : SITE); };
 
   function show(view) {
     setTitle(null);
@@ -259,7 +260,7 @@
     if (j.phase === "steps") return j.your_turn ? { cls: "you", label: "Sıra sende" } : { cls: "run", label: "Adım adım ilerliyor" };
     if (j.quotes) return { cls: "ready", label: j.quotes + " teklif geldi" };
     if (j.running && j.phase !== "supply_live") return { cls: "run", label: "Arkada çalışıyor" };      // toplu yükleme sürüyor: beklenen kişi değil, iştir
-    if (j.listed && ["pick_providers", "awaiting_quotes"].includes(j.phase)) return { cls: "live", label: j.supply ? "İlan yayında" : "Talep yayında" };
+    if (j.listed && ["pick_providers", "awaiting_quotes"].includes(j.phase)) return { cls: "live", label: j.bids ? `${j.bids} teklif · ${bidTl(j.best_bid)}` : j.supply ? "İlan yayında" : "Talep yayında" };
     if (j.planning && j.phase === "gathering") return { cls: "live", label: "Yanıt bekleniyor" };
     if (j.undecided && j.phase === "collect") return { cls: "you", label: "Seçimini bekliyor" };
     if (WAITS_YOU.includes(j.phase)) return { cls: "you", label: "Seni bekliyor" };
@@ -933,6 +934,125 @@
     box.replaceChildren(...news.map((x) => el("div", { class: "card group" + (x.state === "active" ? "" : " hot") }, [el("span", { text: x.say }),
       el("div", { class: "actions" }, [x.href ? el("a", { class: "btn primary", href: x.href, text: "Kontrol et" }) : el("button", { type: "button", class: "btn primary", text: "Belgeme bak", onclick: () => { box.hidden = true; $("ask-input").value = "belgem"; ask(); } })])])));
   }
+  /* Haberler: karşı tarafın yaptığı (randevu, sipariş, teklif, mesaj, karar) ve yaklaşan ya da dolan süreler. Ana ekranın
+     başında durur; bir işin içindeyken sol şeritte ve sekme adında sayısı görünür. "Bak" ya da "Tamam" deyince o durum bir
+     daha çıkmaz; kaydın kendi sayfası açıksa haberi zaten görülmüştür. */
+  const NEWS_TOP = 3;
+  let heard = [], heardAll = false;
+  const heardDone = (x) => { paintHeard(heard.filter((y) => y !== x)); return api("POST", "/v1/haberler/seen", { key: x.key, stamp: x.stamp }).catch(() => null); };
+  function paintHeard(list) {
+    const here = /^\/is\//.test(location.pathname) && !document.hidden;
+    const open = here ? list.filter((x) => x.href === location.pathname) : [];
+    heard = Flow.embed ? [] : list.filter((x) => !open.includes(x));
+    if (!Flow.embed) for (const x of open) api("POST", "/v1/haberler/seen", { key: x.key, stamp: x.stamp }).catch(() => null);
+    const row = $("rail-news"), n = heard.length;
+    row.hidden = !n;
+    row.querySelector(".rbadge").textContent = String(n);
+    row.setAttribute("aria-label", `Haberler: ${n} yeni`);
+    $("rail-toggle").classList.toggle("news", !!n);      // telefonda sol şerit kapalıyken de belli olur
+    $("rail-toggle").setAttribute("aria-label", "Roller ve işler" + (n ? `, ${n} haber` : ""));
+    const bare = newsCount ? document.title.slice(`(${newsCount}) `.length) : document.title;
+    newsCount = n;
+    document.title = (n ? `(${n}) ` : "") + bare;
+    document.querySelectorAll(".hn-told").forEach((x) => x.remove());
+    const some = heardAll ? heard : heard.slice(0, NEWS_TOP);
+    (document.querySelector(".hn-push") || $("home-say")).before(...some.map((x) => el("div", { class: "card group hn-told" }, [el("b", { text: x.say }), x.title ? el("span", { class: "muted small", text: x.title }) : null,
+      el("div", { class: "actions" }, [el("button", { type: "button", class: "btn primary", text: "Bak", onclick: async () => { await heardDone(x); openNews(x.href); } }),
+        el("button", { type: "button", class: "btn", text: "Tamam", onclick: () => heardDone(x) })])].filter(Boolean))),
+      ...(n > some.length ? [el("div", { class: "actions hn-told" }, [el("button", { type: "button", class: "chip", text: `${n - some.length} haber daha`, onclick: () => { heardAll = true; paintHeard(heard); } })])] : []));
+  }
+  /* ---------- Site kapalıyken bildirim (142) ----------
+     Kişi isterse haberler telefonuna ya da bilgisayarına da düşer. İzni tarayıcı sorar; yalnız düğmeye basınca sorulur. */
+  const KEY_PUSH = "n3_bildirim";      // "hayir": bir daha önerilmez (Panelim'den yine açılır)
+  const Push = {
+    can: () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window,
+    /* iPhone ve iPad bildirime yalnız ana ekrana eklenen sitede izin verir */
+    home: () => !Push.can() && /iPhone|iPad|Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1,
+    async sub() {
+      const reg = Push.can() && await navigator.serviceWorker.getRegistration("/");
+      return reg ? reg.pushManager.getSubscription() : null;
+    },
+    on: async () => Push.can() && Notification.permission === "granted" && !!(await Push.sub().catch(() => null)),
+    async open(key) {
+      if (await Notification.requestPermission() !== "granted") throw new Error("Tarayıcın bildirime izin vermedi. Adres çubuğundaki site ayarlarından izin verip yeniden dene.");
+      await navigator.serviceWorker.register("/sw.js");
+      const reg = await Promise.race([navigator.serviceWorker.ready, new Promise((_, no) => setTimeout(() => no(new Error("Bu tarayıcıda bildirim açılamadı. Gizli pencere ya da bir eklenti engelliyor olabilir.")), 10000))]);
+      const raw = atob(key.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - key.length % 4) % 4));
+      const opt = { userVisibleOnly: true, applicationServerKey: Uint8Array.from(raw, (c) => c.charCodeAt(0)) };
+      let sub;
+      try { sub = await reg.pushManager.subscribe(opt); }
+      catch (_) {      // eski anahtarla açılmış kayıt varsa bırakılıp yeniden alınır
+        const old = await reg.pushManager.getSubscription();
+        if (old) await old.unsubscribe();
+        try { sub = await reg.pushManager.subscribe(opt); } catch (_e) { throw new Error("Bu tarayıcıda bildirim şu an açılamadı. Biraz sonra yeniden dene."); }
+      }
+      await api("POST", "/v1/bildirim", { endpoint: sub.endpoint });
+      store(KEY_PUSH, null);
+    },
+    async close() {
+      const sub = await Push.sub().catch(() => null);
+      if (!sub) return;
+      await api("POST", "/v1/bildirim/kapat", { endpoint: sub.endpoint }).catch(() => null);
+      await sub.unsubscribe().catch(() => null);
+    },
+    /* Misafirken açan kişi kayıt olunca cihaz hesabına geçer */
+    async keep(who) {
+      if (sessionStorage.getItem(KEY_PUSH) === who || !(await Push.on())) return;
+      sessionStorage.setItem(KEY_PUSH, who);
+      await api("POST", "/v1/bildirim", { endpoint: (await Push.sub()).endpoint });
+    },
+  };
+  if ("serviceWorker" in navigator) navigator.serviceWorker.addEventListener("message", (e) => { if (e.data && e.data.n3 === "haber") loadHeard(); });
+  const PUSH_NOTE = "Tarayıcının bildirim servisine işinle ilgili hiçbir bilgi gitmez; yazıyı cihazın doğrudan siteden alır.";
+  /* Haberlerin altında tek satırlık öneri: yalnız haberi olana, izin hiç sorulmamışsa */
+  let pushKey;
+  async function offerPush() {
+    if (!heard.length || !Push.can() || Notification.permission !== "default" || read(KEY_PUSH)) return;
+    if (pushKey === undefined) { try { pushKey = (await api("GET", "/v1/bildirim")).key; } catch (_) { return; } }
+    if (!pushKey || !heard.length || document.querySelector(".hn-push")) return;
+    const msg = el("div", { "aria-live": "polite" });
+    const card = el("div", { class: "card group hn-push" }, [el("b", { text: "Site kapalıyken de haber vereyim mi?" }), el("span", { class: "muted small", text: PUSH_NOTE }),
+      el("div", { class: "actions" }, [el("button", { type: "button", class: "btn primary", text: "Haber ver", onclick: async (ev) => {
+        ev.target.disabled = true; msg.replaceChildren();
+        try { await Push.open(pushKey); card.replaceChildren(el("b", { text: "Tamam. Yeni haber olunca bu cihaza bildirim düşecek." })); }
+        catch (e) { ev.target.disabled = false; msg.replaceChildren(say(e.message, "err")); }
+      } }), el("button", { type: "button", class: "btn", text: "İstemem", onclick: () => { store(KEY_PUSH, "hayir"); card.remove(); } })]), msg]);
+    $("home-say").before(card);
+  }
+  /* Panelim: bu cihazda bildirim açık mı, aç ya da kapat */
+  function pushBox(b) {
+    const box = el("div", { class: "push-box" });
+    const paint = async (err) => {
+      const on = await Push.on();
+      const no = !Push.can() || Notification.permission === "denied";
+      box.replaceChildren(...[el("p", { class: "small", text: Push.home() ? "iPhone ve iPad'de önce siteyi ana ekrana ekle: Paylaş düğmesi, sonra “Ana Ekrana Ekle”. Oradan açınca bildirimi burada açabilirsin."
+        : !Push.can() ? "Bu tarayıcı bildirimi desteklemiyor." : on ? "Bu cihazda açık. Site kapalıyken de yeni haberlerin buraya düşer."
+          : no ? "Bu site için bildirim tarayıcında kapalı. Adres çubuğundaki site ayarlarından izin verip sayfayı yenile."
+            : "Randevu, sipariş, teklif ve mesaj haberlerin site kapalıyken de bu cihaza düşsün. Gece yalnız bekletilemeyenler gelir." }),
+      el("p", { class: "muted small", text: PUSH_NOTE }),
+      on || !no ? el("div", { class: "actions" }, [el("button", { type: "button", class: "btn" + (on ? "" : " primary"), text: on ? "Bu cihazda kapat" : "Bildirimi aç", onclick: async (ev) => {
+        ev.target.disabled = true;
+        try { await (on ? Push.close() : Push.open(b.data.key)); paint(); } catch (e) { paint(e.message); }
+      } })]) : null, err ? say(err, "err") : null].filter(Boolean));
+    };
+    paint();
+    return section(b.title, [box]);
+  }
+  /* Uygulamanın içindeki adres sayfayı yenilemeden, takvim gibi araçların adresi kendi sayfasında açılır */
+  const openNews = (href) => (/^\/(is\/|panelim)/.test(href) ? go(href) : location.assign(href));
+  /* Sayfa açık dururken de haber gelsin: süren bir işi olan kişide, sekme görünürken ve sekmeye dönünce */
+  let heardWatch = 0;
+  async function loadHeard() {
+    if (Flow.embed) return;
+    try {
+      const r = await api("GET", "/v1/haberler");
+      if (JSON.stringify(r.news) !== JSON.stringify(heard)) paintHeard(r.news);
+      offerPush();
+      if (r.open && !heardWatch) heardWatch = setInterval(() => { if (!document.hidden) loadHeard(); }, POLL_MS);
+      if (!r.open && heardWatch) { clearInterval(heardWatch); heardWatch = 0; }
+    } catch (_) { /* sonraki turda */ }
+  }
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && heardWatch) loadHeard(); });
   /* jobs: aynı açılışta zaten istenmiş /v1/jobs (route); verilmezse yeniden istenir. */
   async function loadRail(jobs) {
     // Arşiv yalnız "Taslakta kalan" sayısı içindir: sol taraf onu beklemez, gelince sayı eklenir
@@ -946,6 +1066,8 @@
       railDone = (r && r.done) || [];
       takeStarts(r);
       paintNews((r && r.news) || []);
+      loadHeard();
+      Push.keep(r && r.viewer && r.viewer.verified ? "uye" : "misafir").catch(() => null);
       paintViewer(r && r.viewer);
       if (r && r.viewer && r.viewer.verified && !toolsAsked) { toolsAsked = true; api("GET", "/v1/me/tools").then(paintTools, () => paintTools(null)); }
       paintActing(r && r.acting);
@@ -1379,6 +1501,15 @@
     // "Cevapla" uyarısı doğrudan konuşmayı açar (115); kapanınca panel yenilenir
     const talk = /^(order|booking)-([0-9a-f-]{36})$/.exec(new URLSearchParams(location.search).get("konusma") || "");
     if (talk && location.pathname === "/panelim") { history.replaceState(null, "", "/panelim"); openTalk(talk[1], talk[2]).then(() => loadPanel()); }
+    // Haberdeki "Bak": anlattığı bölüm açılır (ör. Randevularım)
+    const part = /^[a-z_]{2,30}$/.exec(new URLSearchParams(location.search).get("bolum") || "");
+    const box = part && $("panel").querySelector(`[data-block="${part[0]}"]`);
+    if (part && location.pathname === "/panelim") history.replaceState(null, "", "/panelim");
+    if (box) {
+      const pane = box.closest(".ptab-pane");
+      if (pane && pane.hidden) document.querySelector(`.ptab[aria-controls="${pane.id}"]`).click();
+      box.scrollIntoView({ block: "start" });
+    }
   }
   let panelTab = "rollerim";
   const roleOpen = {};   // akordeon: kullanıcının açtığı / kapattığı roller (yoksa yalnız etkin rol açık)
@@ -1493,6 +1624,7 @@
     },
     results_pending: (b) => resultsPending(b.data, b.title),
     my_bookings: (b) => myBookings(b.data),
+    push: (b) => pushBox(b),
     my_waits: (b) => window.N3Calendar.waits(b.data, api, () => loadPanel()),
     my_orders: (b) => myOrders(b.data),
     my_bids: (b) => myBids(b.data),
@@ -1827,6 +1959,7 @@
   }
 
   async function logout() {
+    await Push.close().catch(() => null);      // çıkış yapılan cihaza bu hesabın haberi düşmez
     try { await api("POST", "/v1/session/logout", {}, true); } catch (_) {}
     store(KEY_MEMBER, null);
     leave("/");
@@ -7341,13 +7474,13 @@
   function startPoll(d) {
     stopPoll();
     // Teklif sayısı, aşama ya da eşleşme adımları değişince iş yenilenir (usta adımı onayladı/reddetti)
-    const sig = (x) => JSON.stringify([x.quotes, x.phase, x.match && (x.match.steps || []).map((s) => [s.requester, s.provider])]);
+    const sig = (x) => JSON.stringify([x.quotes, x.bids, x.phase, x.match && (x.match.steps || []).map((s) => [s.requester, s.provider])]);
     const seen = sig(d);
     poll = setInterval(async () => {
       if (document.visibilityState !== "visible" || current !== d.intent_id) return;
       try {
         const n = await api("GET", "/v1/jobs/" + encodeURIComponent(d.intent_id));
-        if (sig(n) !== seen) refresh();
+        if (sig(n) !== seen) { refresh(); loadRail(); }
       } catch (e) {
         // Eşleşmede son onayı karşı taraf verince iş kapanır ve listeden düşer
         if (e.status === 404 && d.phase === "fulfil") matchDone("Son adım iki tarafça onaylandı; iş kapandı.");
@@ -8123,7 +8256,7 @@
     const host = el("div", { class: "room-host" });
     d.body.append(host);
     const room = N3Room.mount(host, { account: true, side: "requester", base: `/v1/talks/${kind}/${encodeURIComponent(id)}` });
-    d.done.then(() => room.stop());
+    d.done.then(() => { room.stop(); loadHeard(); });      // okunan mesajın haberi de düşer
     return d.done;
   }
   function talkButton(kind, x) {

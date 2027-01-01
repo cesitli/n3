@@ -778,7 +778,7 @@ async def job_match_leave(intent_id: UUID, me: Me) -> dict:
     """Eslesmeyi birak: is teklif asamasina doner, diger teklifler yerinde durur."""
     try:
         async with owner_tx(me.owner_id) as conn:
-            await outcomes.match_leave(conn, intent_id)
+            await outcomes.match_leave(conn, intent_id, me.owner_id)
     except outcomes.OutcomeError as e:
         raise _outcome_error(e) from e
     return {"ok": True}
@@ -1601,7 +1601,7 @@ async def listing_bids(listing_id: UUID, request: Request) -> dict:
     p = await _viewer(request)
     try:
         async with owner_tx(p.owner_id) if p else anon_tx() as conn:
-            return await bidding.public(conn, listing_id)
+            return await bidding.public(conn, listing_id, p.owner_id if p else None)
     except FlowError as e:
         raise _flow_error(e) from e
 
@@ -3853,6 +3853,77 @@ async def report_content(body: admin.ReportIn, me: Me) -> dict:
 
 
 # --- Suren ise sonradan gelen karsilik (129) --------------------------------
+class NewsSeenIn(_In):
+    key: str = Field(min_length=3, max_length=120, pattern=r"^[a-z_]+(:[A-Za-z0-9_:\-]*)?$")
+    stamp: str = Field(min_length=1, max_length=80)
+
+
+@router.get("/v1/haberler")
+async def notices(me: Me) -> dict:
+    """Gorulmemis haberler: karsi tarafin yaptiklari, yaklasan ve dolan sureler (app/news.py). open: sayfa acikken yine sorulur."""
+    from app import news
+
+    async with owner_tx(me.owner_id) as conn:
+        return await news.news(conn, me.owner_id)
+
+
+@router.post("/v1/haberler/seen")
+async def notices_seen(body: NewsSeenIn, me: Me) -> dict:
+    from app import news
+
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            await news.mark(conn, me.owner_id, body.key, body.stamp)
+    except ValueError as e:
+        raise HTTPException(422, "Haber bulunamadı.") from e
+    return {"ok": True}
+
+
+class PushIn(_In):
+    endpoint: str = Field(min_length=20, max_length=1000, pattern=r"^https://")
+
+
+@router.get("/v1/bildirim")
+async def push_state(me: Me) -> dict:
+    """Site kapaliyken bildirim acilabiliyor mu (142): sitenin herkese acik anahtari, kurulmadiysa null."""
+    from app import push
+
+    async with owner_tx(me.person_id) as conn:
+        return await push.state(conn)
+
+
+@router.post("/v1/bildirim")
+async def push_open(body: PushIn, me: Me) -> dict:
+    """Bu cihazda bildirim acildi. Kurum adina calisirken de kisinin kendi hesabina yazilir."""
+    from app import push
+
+    try:
+        async with owner_tx(me.person_id) as conn:
+            await push.open_(conn, me.person_id, body.endpoint)
+    except FlowError as e:
+        raise _flow_error(e) from e
+    return {"ok": True}
+
+
+@router.post("/v1/bildirim/kapat")
+async def push_close(body: PushIn) -> dict:
+    """Cihazin adresini yalniz o cihaz bilir; oturumu kapanmis olsa da kapatabilir."""
+    from app import push
+
+    async with anon_tx() as conn:
+        await push.close(conn, body.endpoint)
+    return {"ok": True}
+
+
+@router.post("/v1/bildirim/yeni")
+async def push_fresh(body: PushIn, me: Me) -> dict:
+    """Durtulen cihazin gosterecegi haberler (sw.js)."""
+    from app import push
+
+    async with owner_tx(me.person_id) as conn:
+        return {"news": await push.fresh(conn, me.person_id, body.endpoint)}
+
+
 @router.get("/v1/news")
 async def news_list(me: Me) -> dict:
     """Ana ekran: islerine uyan yeni kayitlar; guven yoneticisine ayrica karar bekleyen geri bildirim sayisi."""
