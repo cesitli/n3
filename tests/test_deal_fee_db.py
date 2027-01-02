@@ -4,7 +4,7 @@ from uuid import UUID
 
 import pytest
 
-from app import shares
+from app import news, shares
 from app.agent import bidding, jobs
 from app.tools.dilim1 import phone_hmac
 from app.rooms import MessageIn, RoomError, work
@@ -103,6 +103,8 @@ async def test_sonuca_gore_kimden_kesilir(c, son, kesilen):  # noqa: F811
         await _ol(c, kim)
         v = await bidding.view(c, lid)
         assert v["share"]["state"] == ("taken" if kesilen in (ad, "ikisi") else "back"), ad
+        haber = [x["say"] for x in await news.collect(c, kim) if "şlem ücret" in x["say"]]      # parasina ne oldugu kisiye soylenir
+        assert len(haber) == 1 and "90" in haber[0] and ("kesildi" if kesilen in (ad, "ikisi") else "geri döndü") in haber[0], haber
 
 
 async def test_itiraz_eden_kazananin_payi_geri_doner(c):  # noqa: F811

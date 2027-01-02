@@ -95,6 +95,7 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path = core, extensions, pg_catalog
 DECLARE
   t     core.share_terms%ROWTYPE;
   v_me  uuid := core.current_owner();
+  v_who uuid := coalesce(core.current_actor(), core.current_owner());
   v_due integer;
   v_op  uuid;
 BEGIN
@@ -114,13 +115,13 @@ BEGIN
   END IF;
   SELECT * INTO t FROM core.share_terms WHERE subject_id = p_subject;
   PERFORM core.credit_release_expired_for(v_me);
-  v_op := core.credit_take(v_me, 'hold', v_due, coalesce(core.current_actor(), v_me), t.price_key, t.version,
+  v_op := core.credit_take(v_me, 'hold', v_due, v_who, t.price_key, t.version,
                            'share', p_ref, NULL, 'charge:share:' || p_ref || ':' || p_role, now() + interval '90 days', NULL);
   INSERT INTO core.shares (ref_id, role, owner_id, subject_id, amount_kurus, op_id) VALUES (p_ref, p_role, v_me, p_subject, v_due, v_op);
   -- Kanıt: kim, hangi rolde, hangi koşulu, ne zaman kabul etti
   INSERT INTO core.events (owner_id, actor_kind, channel, direction, kind, payload)
-  VALUES (v_me, 'user', 'app', 'internal', 'share_held', jsonb_build_object('subject_id', p_subject, 'ref_id', p_ref, 'role', p_role, 'kurus', v_due,
-          'rule', t.rule, 'pays', t.pays, 'actor_id', coalesce(core.current_actor(), v_me)));
+  VALUES (v_me, 'user', 'app', 'internal', 'share_held', jsonb_build_object('subject_id', p_subject, 'ref_id', p_ref, 'role', p_role, 'amount_kurus', v_due,
+          'rule', t.rule, 'pays', t.pays, 'actor_id', v_who));
 END $$;
 
 -- İç: iş bu sonuçla bitti. p_result: done (tamamlandı) · left (biri yarıda bıraktı, p_fault rolü) · clear (kusursuz bitti) · split (sözler çelişti).
@@ -141,7 +142,7 @@ BEGIN
     UPDATE core.shares SET state = v, ended_at = now() WHERE ref_id = s.ref_id AND role = s.role AND owner_id = s.owner_id;
     INSERT INTO core.events (owner_id, actor_kind, channel, direction, kind, payload)
     VALUES (s.owner_id, 'system', 'app', 'internal', 'share_settled', jsonb_strip_nulls(jsonb_build_object('subject_id', s.subject_id, 'ref_id', p_ref, 'role', s.role,
-            'result', p_result, 'fault', p_fault, 'kurus', s.amount_kurus, 'state', v, 'why', p_why)));
+            'result', p_result, 'fault', p_fault, 'amount_kurus', s.amount_kurus, 'state', v, 'reason', p_why)));
   END LOOP;
 END $$;
 
@@ -154,7 +155,7 @@ BEGIN
     PERFORM core.credit_refund(s.op_id, p_why);
     UPDATE core.shares SET state = 'back', ended_at = now() WHERE ref_id = s.ref_id AND role = s.role AND owner_id = s.owner_id;
     INSERT INTO core.events (owner_id, actor_kind, channel, direction, kind, payload)
-    VALUES (s.owner_id, 'system', 'app', 'internal', 'share_settled', jsonb_build_object('subject_id', s.subject_id, 'ref_id', p_ref, 'role', s.role, 'kurus', s.amount_kurus, 'state', 'back', 'why', p_why));
+    VALUES (s.owner_id, 'system', 'app', 'internal', 'share_settled', jsonb_build_object('subject_id', s.subject_id, 'ref_id', p_ref, 'role', s.role, 'amount_kurus', s.amount_kurus, 'state', 'back', 'reason', p_why));
   END LOOP;
 END $$;
 
