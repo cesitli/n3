@@ -69,10 +69,10 @@
   let sending = 0;   // giriş penceresini bekleyen gönderim: girince sayfa yenilenmez, gönderim hesapla sürer
 
   /* Oturum yoksa (401) ve aydınlatma metni okunduysa yeni misafir oturumu açıp bir kez tekrar dener. */
-  async function api(method, path, body, retried) {
+  async function api(method, path, body, retried, share) {
     const no = sessionNo;
     const r = await fetch(path, {
-      method, credentials: "same-origin", headers: body ? { "Content-Type": "application/json" } : {},
+      method, credentials: "same-origin", headers: { ...(body ? { "Content-Type": "application/json" } : {}), ...(share ? { "X-N3-Share": String(share) } : {}) },
       body: body ? JSON.stringify(body) : undefined,
     });
     if (r.status === 401 && !retried && read(KEY_NOTICE) === NOTICE_VERSION) {
@@ -101,6 +101,10 @@
         loadRail();   // sol şerit ve üst çubuk artık misafir göstermez
         return out;
       }
+    }
+    // İşlem ücreti olan adım (150): tutar gösterilir, kişi onaylarsa aynı istek onayıyla yinelenir. Hangi işlem olduğu önemli değildir.
+    if (r.status === 402 && r.headers.get("X-N3-Need") === "share" && data && data.share && data.share.kurus !== share) {
+      if (await askShare(data.share)) return api(method, path, body, retried, data.share.kurus);
     }
     if (!r.ok) {
       if (r.status === 401) showNotice();
@@ -1658,6 +1662,15 @@
     const wrap = el("div", { class: "pv-wrap", onclick: (e) => { if (e.target === wrap) close(false); } }, [box]);
     document.body.append(wrap);
     return { body, msg, close, done, err: (t) => msg.replaceChildren(say(t, "err")), clear: () => msg.replaceChildren() };
+  }
+
+  function askShare(s) {
+    const d = dialog("İşlem ücreti " + s.amount, "Şimdi kredinden ayrılır. İş gerçekleşince kesilir; iptal olursa, müşteri gelmezse ya da ürün iade edilirse geri döner. Müşteri ödemez.");
+    d.body.append(el("p", { class: "small", text: s.enough ? `Kredin: ${s.have}` : `Kredin yetmiyor: ${s.have}. Önce kredi yükle, sonra yeniden onayla.` }),
+      s.enough ? el("button", { type: "button", class: "btn primary", text: `${s.amount} ayır ve onayla`, onclick: () => d.close(true) })
+        : el("a", { class: "btn primary", href: "/kredim", text: "Kredi yükle" }),
+      el("a", { class: "small", href: "/kredim", text: "Her seferinde sorulmasın: Kredim › Sormadan alınabilecekler" }));
+    return d.done;
   }
 
   /* Geri bildirim (128): düğmeye basıldığı an ekranın resmi alınır (bildir.js); kişi bir ya da birkaç neden seçip gönderir.
@@ -8401,6 +8414,7 @@
         el("span", { text: b.services.join(" + ") + (b.resource ? ` · ${b.resource}` : "") + (b.kind === "rental" ? " · kiralama" : ` · ${b.minutes} dk`) + (b.party > 1 ? ` · ${b.party} kişi` : "") + (b.price_try != null ? ` · ${TL.format(b.price_try)} TL` : "") }),
         b.contact ? el("span", { class: "muted small", text: [b.contact.name, b.contact.note ? "“" + b.contact.note + "”" : ""].filter(Boolean).join(" · ") }) : null,
         ...window.N3Calendar.extras(b),
+        b.auto_waits ? el("span", { class: "muted small" }, [document.createTextNode("Kendiliğinden onaylanmadı, çünkü işlem ücreti için iznin yok ya da kredin yetmedi. "), el("a", { href: "/kredim", text: "Kredim › Sormadan alınabilecekler" })]) : null,
       ]);
       const acts = el("div", { class: "actions" });
       const act = (label, path, body, cls) => el("button", { type: "button", class: "btn" + (cls ? " " + cls : ""), text: label, onclick: async (ev) => {

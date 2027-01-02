@@ -68,10 +68,11 @@
   "campaign_offered": {"about": "none", "ref": "campaign_id", "href": "/panelim", "say": [{"say": "Sana bir kampanya önerildi. Koşulları okuyup onaylarsan başlar."}]},
   "card_refund_done": {"about": "none", "ref": "op_id", "href": "/kredim", "say": [{"say": "{amount} iaden kartına gönderildi."}]},
   "card_refund_failed": {"about": "none", "ref": "op_id", "href": "/kredim", "say": [{"say": "{amount} iaden kartına gönderilemedi. Ekibimiz yeniden deneyecek."}]},
-  "share_settled": {"about": "none", "ref": "ref_id", "href": "/kredim", "say": [
+  "share_settled": {"about": "none", "group": "share", "href": "/kredim", "say": [
     {"if": {"state": "taken", "result": "left"}, "say": "İş yarıda kaldı ({reason}). {amount} işlem ücretin kesildi."},
     {"if": {"state": "taken"}, "say": "İş tamamlandı. {amount} işlem ücretin kesildi."},
-    {"if": {"state": "back"}, "say": "İşlem ücreti olarak ayırdığın {amount} krediye geri döndü."}]},
+    {"if": {"state": "back"}, "say": "İşlem ücreti olarak ayırdığın {amount} krediye geri döndü."}],
+    "many": "{n} işin işlem ücreti belli oldu. Kesilen ve geri dönen tutarlar Kredim sayfasında."},
   "visibility_on": {"about": "job", "group": "paid", "say": [{"if": {"by": "payment"}, "say": "Ödemen alındı. İlanın yayında."}]},
   "booking_page_published": {"about": "job", "group": "paid", "say": [{"if": {"by": "payment"}, "say": "Ödemen alındı. Sayfan yayında."}]},
   "page_form_opened": {"about": "job", "group": "paid", "say": [{"if": {"by": "payment"}, "say": "Ödemen alındı. Sayfanın iletişim bilgileri ve formları açıldı."}]},

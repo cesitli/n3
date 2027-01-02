@@ -94,7 +94,7 @@ from app.agent.timeline import job_timeline
 from app.cards.schema import CardAnswer, CardEnvelope
 from app.cards.validate import AnswerInvalid, validate_answers
 from app.config import get_settings
-from app.db.pool import anon_tx, owner_tx, set_actor, set_touch
+from app.db.pool import anon_tx, owner_tx, set_actor, set_share, set_touch
 from app.identity import Principal, act_as, note_notice, resolve, start_guest
 from app.llm.client import BudgetExceeded
 from app.llm.client import offline as llm_offline
@@ -125,6 +125,8 @@ PERSON_ONLY = ("/v1/session/", "/v1/phone/", "/v1/me/devices", "/v1/me/profile",
 
 async def principal(request: Request) -> Principal:
     set_actor(None)
+    paid = request.headers.get("X-N3-Share", "")      # kisinin gorup onayladigi islem ucreti, kurus (150)
+    set_share(int(paid) if paid.isdecimal() and len(paid) < 10 and request.method != "GET" else 0)
     set_touch(attribution.read(request))   # kaynak (056): yalniz izin verildiyse; cekirdek kampanyayi yeniden denetler
     p = await resolve(request.cookies.get(get_settings().session_cookie))
     if p is None:
