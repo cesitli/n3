@@ -45,6 +45,10 @@ class FailIn(_In):
     why: str = Field(pattern=r"^[a-z][a-z0-9_]{1,29}$")
 
 
+class ShareIn(_In):
+    kurus: int = Field(ge=1)
+
+
 class StepIn(_In):
     step: str = Field(pattern=r"^[a-z][a-z0-9_]{1,29}$")
 
@@ -178,10 +182,12 @@ async def _deal(conn: AsyncConnection, rec: dict, side: str) -> dict:
     cur = next((s for s in steps.get("steps") or [] if s["id"] == steps.get("current")), None)
     live = rec["status"] == "won" and bool(talk.get("turn"))
     o = talk.get("offer") if live else None
-    return {"say": bidding.deal_say(v) if live else "", "agreed": bidding.term_lines(v.get("agree"), talk.get("agreed")),
+    due = await bidding.share_ask(conn, v) if live else None
+    return {**({"share": due} if due else {"paid": p} if (p := bidding.share_said(v)) else {}),
+            "say": bidding.deal_say(v) if live else "", "agreed": bidding.term_lines(v.get("agree"), talk.get("agreed")),
             **({"fields": v.get("agree") or [], "fails": talk.get("fails") or [], "split": bool(talk.get("split"))} if live else {}),
             **({"offer": {"id": o["id"], "mine": o["side"] == side, **({"claim": o["claim"]} if o.get("claim") else {}), "lines": bidding.term_lines(v.get("agree"), o["terms"])}} if o else {}),
-            **({"step": {"id": cur["id"], "label": cur["label"], "now": talk["turn"]["why"] in ("done", "confirm")}} if live and cur and not cur[side] and cur["confirm"] in ("both", "self" if side == "requester" else "counterpart") else {})}
+            **({"step": {"id": cur["id"], "label": cur["label"], "now": talk["turn"]["why"] in ("done", "confirm")}} if live and not due and cur and not cur[side] and cur["confirm"] in ("both", "self" if side == "requester" else "counterpart") else {})}
 
 
 async def _seen(conn: AsyncConnection, me: UUID, ref: UUID) -> None:
@@ -218,6 +224,12 @@ async def fail(conn: AsyncConnection, me: UUID, ref: UUID, body: FailIn) -> dict
     """"Olmadi" sozu (148): sebep islem kaydindaki listeden; oteki dogru, oyle degil ya da yeni gun der (`answer`, `offer`)."""
     await _one(conn, "SELECT core.deal_claim(%s, %s) AS r", (ref, body.why))
     await _seen(conn, me, ref)
+    return await view(conn, "deal", ref)
+
+
+async def share(conn: AsyncConnection, me: UUID, ref: UUID, body: ShareIn) -> dict:
+    """Islem ucretindeki payini ayirir (149); ilk sozden once gerekir. kurus: ekranda gordugu tutar."""
+    await _one(conn, "SELECT core.deal_share(%s, %s) AS r", (ref, body.kurus))
     return await view(conn, "deal", ref)
 
 

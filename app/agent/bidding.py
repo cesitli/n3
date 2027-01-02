@@ -26,14 +26,14 @@ from psycopg import AsyncConnection, errors
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
-from app import actions
+from app import actions, shares
 from app.agent.flow import FlowError
 from app.places.tr import fold
 from app.tools.registry import Level, PhoneRequired, ToolContext, ToolDenied, register, run_tool
 
 log = logging.getLogger("n3.bidding")
 
-TERMS_VERSION = "b5"      # b5: numara kimseye gitmez, yazisma sitededir ve isin kaydidir (147); b4: kazanip birakan kisinin kaydi ve siradaki teklif (145); b2: ilan sahibi tamamlanan is sayisini gorur (143); b3: kazananin kisaltilmis adi ve sarti otekilere gorunur (144)
+TERMS_VERSION = "b6"      # b6: kazanirsa ayrilan islem ucreti ve sirasi gelene sorulan tutar (149); b5: numara kimseye gitmez, yazisma sitededir ve isin kaydidir (147); b4: kazanip birakan kisinin kaydi ve siradaki teklif (145); b2: ilan sahibi tamamlanan is sayisini gorur (143); b3: kazananin kisaltilmis adi ve sarti otekilere gorunur (144)
 MAX_TRY = 1_000_000_000
 NEWS_DAYS, NEWS_MAX = 14, 5      # haber bu kadar gun durur, ana ekranda en cok bu kadari gorunur
 TZ = ZoneInfo("Europe/Istanbul")
@@ -211,7 +211,7 @@ async def view(conn: AsyncConnection, listing_id: UUID) -> dict | None:
     """Ilanin teklif durumu, bakana gore (core.bidding_view); suresi dolduysa once sonucu yazilir. 140 kurulmamissa None."""
     try:
         async with conn.transaction():
-            cur = await conn.execute("SELECT core.bidding_view(%s) || core.bid_quits(%s) || core.bid_deal(%s) AS v", (listing_id,) * 3)
+            cur = await conn.execute("SELECT core.bidding_view(%s) || core.bid_quits(%s) || core.bid_deal(%s) || core.bid_share(%s) AS v", (listing_id,) * 4)
             v = (await cur.fetchone())["v"]
     except (errors.UndefinedFunction, errors.UndefinedTable):
         return None
@@ -244,7 +244,8 @@ async def mine(conn: AsyncConnection, limit: int = 20) -> list[dict]:
     """Teklif verdigim ilanlar."""
     try:
         async with conn.transaction():
-            cur = await conn.execute("""SELECT v || coalesce(core.bid_quits((v ->> 'listing_id')::uuid), '{}') || core.bid_deal((v ->> 'listing_id')::uuid) AS v
+            cur = await conn.execute("""SELECT v || coalesce(core.bid_quits((v ->> 'listing_id')::uuid), '{}') || core.bid_deal((v ->> 'listing_id')::uuid)
+                                               || core.bid_share((v ->> 'listing_id')::uuid) AS v
                                           FROM core.my_bids(%s) AS v""", (limit,))
             return [{**x["v"], "state": bidder_line(x["v"])} for x in await cur.fetchall()]
     except (errors.UndefinedFunction, errors.UndefinedTable):
@@ -322,7 +323,8 @@ def bidder_line(v: dict) -> str:
         return (f"Kazanmıştın, ama {w['owner']} sana yazmadı. İş kapandı." if v.get("won") else f"{w['Owner']} kazanana yazmadı, iş tamamlanmadı.") + back_line(v)
     if o := v.get("offer"):
         if o.get("mine"):
-            return f"Kazananla olmadı, sıra sende: {tl(o['amount'])} teklifinle {'işi' if v.get('best') == 'low' else 'ürünü'} almak ister misin? Cevap için son an: {until(o, 'by')}."
+            less = f" Son teklifin {tl(v['mine'])} idi; kazanıp bırakanın tekliflerini saymadım, o olmasaydı bu tutar yetecekti." if v.get("mine") not in (None, o["amount"]) else ""
+            return f"Kazananla olmadı, sıra sende: {tl(o['amount'])} teklifinle {'işi' if v.get('best') == 'low' else 'ürünü'} almak ister misin?{less} Cevap için son an: {until(o, 'by')}."
     if v.get("quit") and st == "dropped":
         return ("Kazanmıştın, ama " if v.get("won") else "") + f"{w['owner'] if v.get('won') else w['Owner']} vazgeçti, iş kimseyle sürmedi." + back_line(v)
     if v.get("fail") and not (v.get("won") and st in ("won", "sold")):
@@ -365,6 +367,34 @@ def deal_price(v: dict) -> int:
     return next((agreed[a["id"]] for a in v.get("agree") or [] if a["input"] == "money" and a["id"] in agreed), v.get("mine") or v.get("top") or 0)
 
 
+# ---------------------------------------------------------------------------
+# Islem ucreti: iki taraftan esit, is tamamlaninca (149)
+# ---------------------------------------------------------------------------
+async def share_now(conn: AsyncConnection, r: dict) -> str | None:
+    """Yayinlamadan once: bugunku fiyata gore kosul; ilan yayinlaninca donar."""
+    a = actions.get(kind_of(r))
+    return shares.line(await shares.today(conn, a.share), "requester") if a and a.share else None
+
+
+def share_said(v: dict) -> str:
+    """Bakanin payinin son durumu."""
+    s = v.get("share") or {}
+    return {"held": "İşlem ücreti olarak ayırdığın {} iş bitene kadar bekliyor.", "taken": "İşlem ücretin {} kesildi.",
+            "back": "İşlem ücreti olarak ayırdığın {} sana geri döndü."}.get(s.get("state") or "", "").format(_kurus(s["kurus"]) if s.get("kurus") else "")
+
+
+async def share_ask(conn: AsyncConnection, v: dict) -> dict | None:
+    """Yazmadan once ayrilacak pay: tutar, kredisi yetiyor mu, neyi kabul ettigi."""
+    s = v.get("share") or {}
+    if not (due := s.get("due")):
+        return None
+    have = await _credit(conn)
+    return {"amount": _kurus(due), "amount_kurus": due, "enough": have >= due, "available": _kurus(have),
+            "say": f"Yazışmaya başlamak için {_kurus(due)} işlem ücretini ayır. Karşı taraf da aynı tutarı ayırır." if len(s["who"]) > 1 else f"Yazışmaya başlamak için {_kurus(due)} işlem ücretini ayır.",
+            "terms": [*shares.rules(s, (v.get("talk") or {}).get("side") or ("requester" if v["own"] else "provider")),
+                      "“Olmadı” sorusuna hiç cevap vermeyen, söyleneni kabul etmiş sayılır."]}
+
+
 def fail_line(v: dict) -> str:
     """Isin hangi sozle kapandigi ve kimin kaydina gectigi, bakana gore (148)."""
     f = v["fail"]
@@ -385,7 +415,7 @@ def deal_say(v: dict) -> str:
         return "Sözleriniz çelişti. Konuşup yeni gün önerebilirsiniz. Olmuyorsa işi anlaşmazlıkla kapat; kimsenin kaydına geçmez."
     claim = ((v.get("talk") or {}).get("offer") or {}).get("claim")
     return {
-        "claim": f"{other} “{claim}” dedi. Doğru mu? Cevap vermezsen söz kabul edilmiş sayılır." if mine else f"“{claim}” dedin. {other} cevap verecek, vermezse iş bu sözle kapanır.",
+        "claim": f"{other} “{claim}” dedi. Doğru mu? Cevap vermezsen söz kabul edilmiş sayılır" + ("; ayırdığın işlem ücreti kesilebilir." if (v.get("share") or {}).get("state") == "held" else ".") if mine else f"“{claim}” dedin. {other} cevap verecek, vermezse iş bu sözle kapanır.",
         "write": f"Sıra sende: {by}ona yaz." + (" Yazmazsan iş kapanır." if by else "") if mine else f"{other} {by}sana yazacak. İstersen önce sen yaz.",
         "reply": f"{other} sana yazdı, cevabını bekliyor." if mine else f"Yazdın, {other} henüz cevap vermedi. Vermezse hatırlatırım.",
         "offer": f"{other} bir öneri yaptı, cevabın bekleniyor." if mine else f"Önerine {other} cevap verecek.",
@@ -571,8 +601,12 @@ def terms(v: dict) -> list[str]:
     out.append("Numaran kimseye gösterilmez. Kazanırsan karşı tarafla burada yazışırsın; gün, tutar ve şart değişikliği iki tarafın onayıyla olur.")
     out.append("Yazışma işin kaydıdır: yalnız ikiniz görürsünüz, şikâyet olursa biz de bakarız. Yazılana hiç cevap vermezsen işi bırakmış sayılırsın.")
     out.append("Kazananla olmazsa sırası gelen teklif verene sorulur; kabul edip etmemek sana kalır, yeniden ücret alınmaz.")
-    return [*out, "Kazanırsan tam adını yalnız alıcı görür. Ödemeyi sana o yapar; biz o paradan pay almayız." if low
-            else "Kazanırsan tam adını yalnız satıcı görür. Ödemeyi ona yaparsın; biz o paradan pay almayız."]
+    if fee_line := shares.line(v.get("share"), "provider"):
+        out.append(fee_line)
+    out.append("Kazanırsan tutar sonradan sıradaki teklifin gerisine düşürülemez." if not low else "Kazanırsan tutar sonradan sıradaki teklifin üstüne çıkarılamaz.")
+    keep = "o para bizden geçmez" if fee_line else "biz o paradan pay almayız"
+    return [*out, f"Kazanırsan tam adını yalnız alıcı görür. Ödemeyi sana o yapar; {keep}." if low
+            else f"Kazanırsan tam adını yalnız satıcı görür. Ödemeyi ona yaparsın; {keep}."]
 
 
 # ---------------------------------------------------------------------------
@@ -588,6 +622,7 @@ _SAID = {
     "teklif: ucret": ("Bu ilanda teklif ücreti var. Sayfayı yenile, tutarı görüp onayla.", 402),
     "teklif: ilan bulunamadi": ("Bu ilan artık yayında değil.", 404),
     "teklif: sira gecti": ("Bu teklif artık geçerli değil: süresi doldu ya da ilan sahibi beklemeyi bıraktı.", 409),
+    "ucret: once ayrilir": ("Önce konuşmadan işlem ücretini ayır, sonra onayla.", 402),
     "teklif: siradaki yok": ("Sırada başka teklif kalmadı. İstersen yeniden yayınlayabilirsin.", 409),
     "teklif: depozito kalir": ("Teklif geldi; depozito artık iş bitene kadar ayrılı kalır.", 409),
     "teklif: tutar gecersiz": ("Tutar geçerli değil.", 422),

@@ -196,6 +196,19 @@ ALTER TABLE core.action_edits FORCE ROW LEVEL SECURITY;
 REVOKE ALL ON core.action_edits FROM PUBLIC;
 
 -- İşlem kaydının biçimi (tohum, öneri ve yönetici kararı aynı kurala bakar).
+-- 149: işlem ücreti, işlemin koşuludur. price: fiyat kalemi; who: payı olan roller (sayısı ve adı işleme göre); pays: hangi sonuçta
+-- kimden kesilir (all: hepsi, fault: kusurlu olan, none: kimse, ya da rol listesi). Her sonucun karşılığı yazılır.
+CREATE OR REPLACE FUNCTION core.action_share_ok(p jsonb) RETURNS boolean
+LANGUAGE sql IMMUTABLE SET search_path = core, extensions, pg_catalog AS $$
+  SELECT CASE WHEN jsonb_typeof(p) IS DISTINCT FROM 'object' OR jsonb_typeof(p -> 'who') IS DISTINCT FROM 'array' OR jsonb_typeof(p -> 'pays') IS DISTINCT FROM 'object' THEN false
+    ELSE p - 'price' - 'who' - 'pays' = '{}' AND coalesce(p ->> 'price', '') ~ '^[a-z][a-z0-9_]{1,39}$' AND jsonb_array_length(p -> 'who') BETWEEN 1 AND 8
+         AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(p -> 'who') w WHERE jsonb_typeof(w) <> 'string' OR w #>> '{}' !~ '^[a-z][a-z0-9_]{1,29}$')
+         AND p -> 'pays' ?& ARRAY['done', 'left', 'clear', 'split'] AND (p -> 'pays') - 'done' - 'left' - 'clear' - 'split' = '{}'
+         AND NOT EXISTS (SELECT 1 FROM jsonb_each(p -> 'pays') x WHERE NOT CASE jsonb_typeof(x.value)
+               WHEN 'string' THEN x.value IN ('"all"', '"none"') OR x.value = '"fault"' AND x.key = 'left'
+               WHEN 'array' THEN jsonb_array_length(x.value) > 0 AND p -> 'who' @> x.value ELSE false END) END
+$$;
+
 CREATE OR REPLACE FUNCTION core.action_check(p_key text, p_attrs jsonb) RETURNS void
 LANGUAGE plpgsql IMMUTABLE SET search_path = core, extensions, pg_catalog AS $$
 DECLARE
@@ -218,7 +231,7 @@ BEGIN
   SELECT string_agg(k, ', ') INTO v_bad FROM jsonb_object_keys(p_attrs) k
    WHERE k NOT IN ('label', 'side', 'entry', 'flow', 'local', 'typed', 'counterpart', 'hint', 'steps',
                    'outcomes', 'requirements', 'actors', 'risk', 'order', 'after', 'doc', 'doc_parts',
-                   'choice', 'words', 'weak_words', 'side_words', 'examples', 'setup', 'result', 'area', 'like');
+                   'choice', 'words', 'weak_words', 'side_words', 'examples', 'setup', 'result', 'area', 'like', 'share');
   IF v_bad IS NOT NULL THEN
     RAISE EXCEPTION 'islem: bilinmeyen alan: %', v_bad USING ERRCODE = '22023';
   END IF;
@@ -244,6 +257,7 @@ BEGIN
          OR jsonb_array_length(p_attrs -> 'doc_parts') > 3
          OR EXISTS (SELECT 1 FROM jsonb_array_elements(p_attrs -> 'doc_parts') o
                      WHERE o NOT IN ('"issuer"', '"recipient"', '"items"'))) THEN 'doc_parts'
+    WHEN p_attrs ? 'share' AND core.action_share_ok(p_attrs -> 'share') IS NOT TRUE THEN 'share'
     -- 078: yol kartindaki metin ve modelsiz tahminin kokleri
     WHEN p_attrs ? 'choice' AND (jsonb_typeof(p_attrs -> 'choice') IS DISTINCT FROM 'string'
                                 OR length(btrim(p_attrs ->> 'choice')) NOT BETWEEN 1 AND 60) THEN 'choice'
@@ -556,7 +570,7 @@ CREATE TRIGGER intents_outcome_guard BEFORE UPDATE OF result ON core.intents
 REVOKE ALL ON FUNCTION core.action_words_ok(jsonb) FROM PUBLIC;
 REVOKE ALL ON FUNCTION core.action_check(text, jsonb) FROM PUBLIC;
 REVOKE ALL ON FUNCTION core.action_examples_ok(jsonb), core.action_setup_ok(jsonb), core.step_options_ok(jsonb), core.step_opens_ok(jsonb),
-  core.step_bid_ok(jsonb), core.unit_ok(text) FROM PUBLIC;
+  core.step_bid_ok(jsonb), core.action_share_ok(jsonb), core.unit_ok(text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION core.action_refs_check(text, jsonb) FROM PUBLIC;
 REVOKE ALL ON FUNCTION core.action_propose(text, jsonb) FROM PUBLIC;
 REVOKE ALL ON FUNCTION core.action_need(text, jsonb) FROM PUBLIC;

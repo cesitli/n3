@@ -928,6 +928,16 @@ async def talk_fail(ref: UUID, body: work.FailIn, me: Me) -> dict:
         raise _room_error(e) from e
 
 
+@router.post("/v1/talks/deal/{ref}/share")
+async def talk_share(ref: UUID, body: work.ShareIn, me: Me) -> dict:
+    """Islem ucretindeki payini ayirir; is tamamlaninca kesilir (149)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await work.share(conn, me.owner_id, ref, body)
+    except rooms.RoomError as e:
+        raise _room_error(e) from e
+
+
 @router.post("/v1/talks/deal/{ref}/part")
 async def talk_part(ref: UUID, me: Me) -> dict:
     """Sozleri celisenler isi anlasmazlikla kapatir (148)."""

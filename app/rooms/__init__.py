@@ -144,6 +144,7 @@ _MESSAGES = {
     "oda: sikayet edilecek mesaj yok": ("Şikâyet edilecek bir mesaj yok.", 422),
     "oda: cok sik": ("Bu kişiye son bir saatte yeterince haber verdin; biraz bekle.", 429),
     "gunluk sikayet siniri": ("Bugün için şikâyet sınırına ulaştın.", 429),
+    "ucret: once ayrilir": ("Önce işlem ücretini ayır; konuşma ondan sonra açılır.", 402),
     "oneri: gecersiz": ("Öneri geçerli değil. En az bir koşul yaz.", 422),
     "oneri: gun gecersiz": ("Gün ve saat ileride olmalı, en çok bir yıl sonrası.", 422),
     "oneri: gecti": ("Bu öneri artık geçerli değil: cevaplandı ya da yerine yenisi geldi.", 409),
@@ -167,6 +168,13 @@ async def _one(conn: AsyncConnection, q: str, args: tuple) -> Any:
         if msg in _MESSAGES:
             text, status = _MESSAGES[msg]
             raise RoomError(text, status) from e
+        if msg == "oneri: siradakinin gerisi":      # oteki teklif verenlerin hakki (149)
+            raise RoomError(f"Bu tutar sıradaki teklifin ({tl(int(e.diag.message_detail or 0))}) gerisinde kalıyor; öteki teklif verenlere haksızlık olur. "
+                            "İş büyüdüyse fazlası için ayrı iş aç. Anlaşamıyorsanız “Olmadı” de, sıradakine sorulsun.", 409) from e
+        if str(e.sqlstate or "").startswith("N3K"):      # kredi defterinin kendi cumleleri
+            from app.credit import _err
+            x = _err(e)
+            raise RoomError(str(x), x.status) from e
         raise
     return row["r"] if row else None
 

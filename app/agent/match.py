@@ -723,6 +723,7 @@ async def match_view(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, *, 
             # Sureli teklif toplama (140): kosullar formu ve gelen teklifler; bu iste teklif toplanmiyorsa None
             "bidding": None if _blocked(r) or not (bs := bidding.setup(r)) else {
                 **bs, "needed": bool(actions.bid_spec((r["constraints"] or {}).get("route") or r["kind"])),
+                "share": None if listing else await bidding.share_now(conn, r),      # islem ucreti (149)
                 "live": await bidding.shown(conn, listing["id"], bl) if listing and (bl := await bidding.for_job(conn, r)) else None,
                 # Kazananla olmadi: siradaki teklife gecilebilir ya da onun cevabi bekleniyor (145)
                 "last": bidding.face(bo) if not listing and (bo := await bidding.for_job(conn, r)) and (bo.get("next_left") or bo.get("offer")) else None},

@@ -100,8 +100,9 @@
         title: c.by === "vekil" ? "Vekilinin önerisi" : null,
         onclick: () => { input.value = c.text; input.focus(); },
       })));
-      composer.hidden = !room.open;
-      chipsRow.hidden = !room.open || !chips.length;
+      const unpaid = !!(room.deal && room.deal.share);      // payını ayırmadan yazılmaz
+      composer.hidden = !room.open || unpaid;
+      chipsRow.hidden = !room.open || unpaid || !chips.length;
       if (opts.onChange) opts.onChange(room);
     }
 
@@ -184,7 +185,7 @@
           el("div", { class: "muted small", text: "Senin numaran: " + c.mine }),
         ]));
       }
-      if (room.deal && room.open) out.push(dealCard(room.deal));
+      if (room.deal && (room.open || room.deal.paid)) out.push(dealCard(room.deal));
       const m = room.match;
       if (m && room.open) {
         const cur = (m.steps || []).find((s) => s.id === m.current);
@@ -227,11 +228,23 @@
       if ((d.fields || []).length) acts.append(el("button", { type: "button", class: "btn" + (d.offer || d.agreed.length || (d.step && d.step.now) ? "" : " primary"), text: d.offer && !d.offer.claim ? "Başka öneri yap" : "Gün, yer ya da tutar öner", onclick: () => offerForm(d.fields) }));
       if (d.split) acts.append(go("Anlaşmazlıkla kapat", "/part", {}));
       else if ((d.fails || []).length) acts.append(el("button", { type: "button", class: "btn", text: "Olmadı", onclick: () => failForm(d.fails) }));
-      if (!d.say && !d.agreed.length && !acts.childNodes.length) return el("span", { hidden: true });
+      if (d.share) return shareCard(d, go);
+      if (!d.say && !d.paid && !d.agreed.length && !acts.childNodes.length) return el("span", { hidden: true });
       return el("div", { class: "rcard step deal" + (ask ? " now" : "") }, [
         d.agreed.length ? el("div", { class: "rk", text: "Anlaştığınız" }) : null, d.agreed.length ? termList(d.agreed) : null,
         d.offer ? el("div", { class: "rk", text: (d.offer.claim ? `“${d.offer.claim}”` : d.offer.mine ? "Önerin, cevap bekliyor" : "Yeni öneri") }) : null, d.offer && d.offer.lines.length ? termList(d.offer.lines) : null,
-        d.say ? el("div", { class: "small", text: d.say }) : null, acts]);
+        d.say ? el("div", { class: "small", text: d.say }) : null, d.paid ? el("div", { class: "muted small", text: d.paid }) : null, acts]);
+    }
+    /* İşlem ücreti: iki taraf da ilk sözünden önce eşit payını ayırır. Tutarı ve koşulları sunucu söyler. */
+    function shareCard(d, go) {
+      const s = d.share, ask = d.offer && !d.offer.mine && d.offer.claim;
+      return el("div", { class: "rcard step deal now" }, [el("div", { class: "rk", text: `İşlem ücreti ${s.amount}` }),
+        d.say ? el("div", { class: "small", text: d.say }) : null, el("div", { class: "small", text: s.say }),
+        el("ul", { class: "muted small" }, s.terms.map((t) => el("li", { class: "small", text: t }))),
+        s.enough ? null : el("div", { class: "small warn", text: `Kredin ${s.available}. Önce kredi yükle, sonra buraya dön.` }),
+        el("div", { class: "actions" }, [s.enough ? go(`${s.amount} ayır ve yaz`, "/share", { kurus: s.amount_kurus }, "primary")
+          : el("a", { class: "btn primary", href: "/kredim", target: "_blank", rel: "noopener", text: "Kredi yükle" }),
+          ...(ask ? [go("Doğru", "/answer", { offer: d.offer.id, yes: true }), go("Öyle değil", "/answer", { offer: d.offer.id, yes: false })] : [])])]);
     }
     /* "Olmadı": neden olmadığı seçilir, ötekine sorulur. Sebepler işlem kaydından gelir. */
     function failForm(fails) {

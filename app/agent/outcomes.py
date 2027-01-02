@@ -75,6 +75,7 @@ _MESSAGES = {
     "sonuc: dogrulanmamis teklif icin uyari onayi gerekli":
         ("Teklif doğrulanmamış: seçmeden önce uyarıyı onayla.", 422),
     "eslesme: zaten var": ("Bu iş için zaten bir teklifle devam ediyorsun.", 409),
+    "ucret: once ayrilir": ("Önce konuşmadan işlem ücretini ayır, sonra onayla.", 402),
     "eslesme: bu islemde adim yok": ("Bu iş için eşleşme adımı tanımlı değil.", 409),
     "adim: is bu asamada degil": ("Bu iş şu an bu adımda değil.", 409),
     "adim: sirasi degil": ("Önce önceki adım tamamlanmalı.", 409),

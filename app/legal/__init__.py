@@ -288,7 +288,7 @@ def services_html(o: dict) -> str:
             for p in o["prices"])
         return f'<ul class="svc">{items}</ul>'
     return ('<ul class="svc"><li>İlan kayıt ücreti</li><li>Sponsorlu görünürlük (arama ve listelerde “Sponsorlu” '
-            'etiketli yer)</li><li>Sonuç başına tanıtım ücreti</li><li>Başarılı eşleşme ücreti</li></ul>'
+            'etiketli yer)</li><li>Sonuç başına tanıtım ücreti</li><li>İşlem ücreti (anlaşan iki taraftan eşit)</li></ul>'
             '<p class="muted">Her hizmetin tutarı, kullanmadan önce onay ekranında gösterilir; onayınız olmadan '
             'krediniz düşülmez.</p>')
 
