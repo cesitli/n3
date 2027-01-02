@@ -62,6 +62,20 @@
       "mandate": false,
       "basis": ["type_key"]
     },
+    "bid_fee": {
+      "label": "Teklif ücreti",
+      "description": "Ters ihaleye ya da açık artırmaya teklif verirken ilan başına bir kez alınır. İlan kaldırılırsa ya da ilan sahibi kazananı aramazsa krediye geri döner.",
+      "hold_ttl_hours": 72,
+      "mandate": false,
+      "basis": ["type_key"]
+    },
+    "bid_deposit": {
+      "label": "Güvenceli ilan depozitosu (kişi başı)",
+      "description": "Ters ihale ya da açık artırma açan isterse seçtiği kişi sayısı kadar ayırır. Kazananı aramazsa teklif veren kişi başına bu kredi yanar ve site onlara hediye kredi verir; kalanı ve öteki her durumda tamamı geri döner.",
+      "hold_ttl_hours": 1440,
+      "mandate": false,
+      "basis": ["type_key"]
+    },
     "match_fee": {
       "label": "Başarılı eşleşme ücreti",
       "description": "Eşleşme iki taraflı doğrulanınca alınır; doğrulanmazsa ayrılan kredi geri döner.",

@@ -444,6 +444,10 @@ async def give_up(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, *, sur
         held = await cur.fetchone()
     if held and (doubt or not await asked_close(conn, owner_id, intent_id)):
         also = "Satıştaki ürünlerin de kalkar. " if goods else "Yayındaki kaydın da kalkar. " if r["on_air"] else ""
+        from app.agent import bidding
+        v = await bidding.view(conn, UUID(c["listing_id"])) if c.get("bid") and c.get("listing_id") else None
+        if v and v.get("bids") and v["status"] in ("open", "won"):      # teklif toplayan vazgecerse ne olacagini once duyar (146)
+            also += "Teklif verenlerin ücreti döner; teklif aldıktan sonra vazgeçtiğin sonraki ilanlarında görünür. "
         return {"reply": ASK_CLOSE.format(title, also), "ask_close": True}
     await close_job(conn, owner_id, intent_id)
     return {"reply": CLOSED_SAID.format(title), "closed": True}
@@ -475,6 +479,8 @@ async def _with_bids(conn: AsyncConnection, jobs: list[dict], rows: list[dict]) 
     for r, j in zip(jobs, rows, strict=True):
         if j["listed"] and bidding.on(r) and (v := await bidding.for_job(conn, r)) and (line := bidding.owner_line(v)):
             j |= {"status": line, "bids": v["bids"], **({"best_bid": v["top"]} if v.get("top") else {}), "bidding": v}
+        elif not j["listed"] and r["phase"] == "awaiting_quotes" and bidding.on(r) and (v := await bidding.for_job(conn, r)) and (line := bidding.next_line(v)):
+            j |= {"status": line, "bid_over": True}      # kazananla olmadi (145): "teklifleri bekliyorum" dogru olmaz
     return rows
 
 

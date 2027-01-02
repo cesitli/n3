@@ -73,6 +73,16 @@ def scan(text: str) -> list[str]:
     return out
 
 
+def leaks(text: str) -> list[str]:
+    """Iletisimi site disina tasiyacak kalip: numara (arasi acilmis da olsa), e-posta, baglanti. IBAN degildir: odeme taraflar arasindadir."""
+    own = re.escape(re.sub(r"^https?://", "", get_settings().public_base_url).rstrip("/"))
+    t = re.sub(rf"(?:https?://)?(?:www\.)?{own}(?:/\S*)?", " ", _IBAN.sub(" ", text or ""))      # sitenin kendi sayfasi gecer
+    out = [f for f in scan(t) if f in ("phone", "email", "link")]
+    if "phone" not in out and re.search(r"(?<!\d)(?:90|0)?5\d{9}(?!\d)", re.sub(r"(?<=\d)[\s.\-/()_*]+(?=\d)", "", t)):
+        out.insert(0, "phone")
+    return out
+
+
 def sender_warning(flags: list[str]) -> dict | None:
     """Gonderene bir kez sorulan uyari (iletisim bilgisi). Yoksa None."""
     if "iban" in flags:
@@ -134,6 +144,9 @@ _MESSAGES = {
     "oda: sikayet edilecek mesaj yok": ("Şikâyet edilecek bir mesaj yok.", 422),
     "oda: cok sik": ("Bu kişiye son bir saatte yeterince haber verdin; biraz bekle.", 429),
     "gunluk sikayet siniri": ("Bugün için şikâyet sınırına ulaştın.", 429),
+    "oneri: gecersiz": ("Öneri geçerli değil. En az bir koşul yaz.", 422),
+    "oneri: gun gecersiz": ("Gün ve saat ileride olmalı, en çok bir yıl sonrası.", 422),
+    "oneri: gecti": ("Bu öneri artık geçerli değil: cevaplandı ya da yerine yenisi geldi.", 409),
     "gecersiz baglanti": ("Bağlantı geçersiz veya süresi dolmuş.", 404),
     "adim: sirasi degil": ("Önce önceki adım tamamlanmalı.", 409),
     "adim: bu taraf onaylamaz": ("Bu adımı karşı taraf onaylar.", 403),

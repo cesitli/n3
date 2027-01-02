@@ -320,6 +320,11 @@ def bid_spec(kind: str | None) -> dict | None:
     return next((s["bid"] for s in (x.steps if x else ()) if isinstance(s.get("bid"), dict)), None)
 
 
+def bid_fees() -> set[str]:
+    """Teklif verenden alinan ucretlerin fiyat kalemleri (`bid.fee`, 144)."""
+    return {s["bid"]["fee"] for x in current().ordered() for s in x.steps if isinstance(s.get("bid"), dict) and s["bid"].get("fee")}
+
+
 def close_outcome(kind: str | None) -> str | None:
     """Onayla kapanan akista (plan) yazilacak sonuc: islemin ilk sonucu (veride, kodda degil)."""
     x = get(kind)

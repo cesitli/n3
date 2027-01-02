@@ -2,7 +2,7 @@
 
 Vekil kurumun kendi aktorudur (agent dugumu, tur 'ai'); yetkisini yonetme yetkili uye verir (yetki belgesi,
 surumlu). Gelenlere (mesaj birakma, bekleyen randevu ve siparis) oneri ve taslak yazar; onaylayan, reddeden ve
-WhatsApp'tan gonderen uyedir. Para/hukuk/saglik gecen kayitta icerik yazmaz. Her is kimin yaptigiyla kayda gecer.
+gonderen uyedir (hesabi olana sitede, olmayana WhatsApp'tan). Para/hukuk/saglik gecen kayitta icerik yazmaz. Her is kimin yaptigiyla kayda gecer.
 """
 import psycopg
 
@@ -116,17 +116,18 @@ async def test_org_agent(client):
     box2 = (await cl.get("/v1/org/agent/inbox")).json()
     assert sorted(i["draft_id"] for i in box2["items"]) == sorted(i["draft_id"] for i in box["items"])
 
-    # Uye: randevuyu onaylar (L3), sonra WhatsApp'tan haber verir (metni degistirerek)
+    # Uye: randevuyu onaylar (L3), sonra sitedeki konusmadan haber verir (147; metni degistirerek)
     r = await cl.post(f"/v1/org/agent/drafts/{bk['draft_id']}", json={"action": "approve"})
     assert r.status_code == 200, r.text
-    assert r.json()["status"] == "confirmed" and r.json()["wa_url"].startswith("https://wa.me/905321112233?text=")
+    assert r.json()["status"] == "confirmed" and r.json()["talk"] and "wa_url" not in r.json()
     r = await cl.post(f"/v1/org/agent/drafts/{bk['draft_id']}", json={"action": "decline"})
     assert r.status_code == 409, r.text
     r = await cl.post(f"/v1/org/agent/drafts/{bk['draft_id']}", json={"action": "send", "text": "Ayşe Hanım, randevunuz tamam."})
-    assert r.status_code == 200 and "wa.me/905321112233" in r.json()["wa_url"]
+    assert r.status_code == 200 and r.json()["talk"], r.text
+    assert "Ayşe Hanım, randevunuz tamam." in (await cl.get(f"/v1/talks/booking/{bid}")).text
     # Mesaj birakana cevap: gonder; kapora soran: kapat. Ikisi de listeden duser.
     r = await cl.post(f"/v1/org/agent/drafts/{price_q['draft_id']}", json={"action": "send", "text": reply})
-    assert r.status_code == 200 and "wa.me/905322223344" in r.json()["wa_url"]
+    assert r.status_code == 200 and "Saç kesimi için liste" in (await cl.get(f"/v1/talks/interest/{price_q['id']}")).text, r.text
     assert (await cl.post(f"/v1/org/agent/drafts/{price_q['draft_id']}", json={"action": "send", "text": "x"})).status_code == 409
     r = await cl.post(f"/v1/org/agent/drafts/{money['draft_id']}", json={"action": "approve"})
     assert r.status_code == 422, r.text

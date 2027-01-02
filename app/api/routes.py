@@ -897,6 +897,36 @@ async def talk_post(kind: work.Kind, ref: UUID, body: rooms.MessageIn, me: Me) -
         raise _room_error(e) from e
 
 
+@router.post("/v1/talks/deal/{ref}/offer")
+async def talk_offer(ref: UUID, body: work.OfferIn, me: Me) -> dict:
+    """Kosul onerisi (gun, yer, tutar, sart); oteki taraf kabul ederse gecerli olur (147)."""
+    await ratelimit.check("room", str(me.owner_id), get_settings().rate_chat_per_min)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await work.offer(conn, me.owner_id, ref, body)
+    except rooms.RoomError as e:
+        raise _room_error(e) from e
+
+
+@router.post("/v1/talks/deal/{ref}/answer")
+async def talk_answer(ref: UUID, body: work.AnswerIn, me: Me) -> dict:
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await work.answer(conn, me.owner_id, ref, body)
+    except rooms.RoomError as e:
+        raise _room_error(e) from e
+
+
+@router.post("/v1/talks/deal/{ref}/step")
+async def talk_step(ref: UUID, body: work.StepIn, me: Me) -> dict:
+    """Siradaki adimi konusmanin icinden onaylar."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await work.step(conn, me.owner_id, ref, body, verified=me.verified)
+    except rooms.RoomError as e:
+        raise _room_error(e) from e
+
+
 @router.post("/v1/talks/{kind}/{ref}/report")
 async def talk_report(kind: work.Kind, ref: UUID, body: rooms.ReportIn, me: Me) -> dict:
     """Sikayet: karsi tarafin son mesajlarinin kopyasi yonetici kuyruguna; kayit ve adimlari surer."""
@@ -1514,14 +1544,14 @@ async def job_bidding_set(intent_id: UUID, body: bidding.SetupIn, me: Me) -> dic
 
 @router.get("/v1/jobs/{intent_id}/bidding")
 async def job_bidding(intent_id: UUID, me: Me) -> dict:
-    """Ilanin sahibine teklif durumu; kazanan belliyse adi ve numarasi (yalniz sahibine)."""
+    """Ilanin sahibine teklif durumu; kazanan belliyse adi ve konusmasi (yalniz sahibine)."""
     async with owner_tx(me.owner_id) as conn:
         cur = await conn.execute("SELECT constraints FROM core.intents WHERE id = %s AND owner_id = %s", (intent_id, me.owner_id))
         r = await cur.fetchone()
         v = await bidding.for_job(conn, r) if r else None
     if v is None or not v["own"]:
         raise HTTPException(404, "Bu işte teklif toplanmıyor.")
-    return v
+    return bidding.with_talk(v)
 
 
 @router.post("/v1/jobs/{intent_id}/order")
@@ -1560,7 +1590,7 @@ async def job_pay(intent_id: UUID, body: credit.PayIn, me: Me, request: Request)
 
 
 class InterestIn(_In):
-    phone: Annotated[str, Field(min_length=7, max_length=24)]
+    phone: Annotated[str, Field(min_length=7, max_length=24)] | None = None      # 147: gerekmez, cevap sitedeki konusmadan gelir
     note: Annotated[str, Field(max_length=280)] = ""
     intent_id: UUID | None = None
     consent: Literal[True]
@@ -1568,10 +1598,10 @@ class InterestIn(_In):
 
 @router.post("/v1/listings/{listing_id}/interest")
 async def interest(listing_id: UUID, body: InterestIn, me: Me) -> dict:
-    """Ilgileniyorum: kullanici kendi numarasini yalniz kayit sahibine birakir (karsilikli iletisim)."""
+    """Ilgileniyorum: kayit sahibine haber gider, iki taraf sitede yazisir; numara istenmez, yazilsa da gosterilmez (147)."""
     await ratelimit.check("link", str(me.owner_id), get_settings().rate_link_per_min)
     try:
-        phone = normalize_tr_mobile(body.phone)
+        phone = normalize_tr_mobile(body.phone) if body.phone else None
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
     try:
@@ -1586,6 +1616,8 @@ class PlaceBidIn(_In):
     amount: int = Field(ge=1, le=bidding.MAX_TRY)
     name: Annotated[str, Field(min_length=2, max_length=60)]
     phone: Annotated[str, Field(min_length=7, max_length=24)]
+    note: Annotated[str, Field(max_length=300)] | None = None
+    fee_kurus: int | None = Field(default=None, ge=1)      # gorup onayladigi teklif ucreti (144)
     consent: Literal[True]
 
 
@@ -1629,7 +1661,65 @@ async def listing_bid(listing_id: UUID, body: PlaceBidIn, me: Me) -> dict:
     try:
         async with owner_tx(me.owner_id) as conn:
             return await bidding.place(conn, me.owner_id, verified=me.verified, listing_id=listing_id, amount=body.amount,
-                                       name=body.name, phone_e164=phone)
+                                       name=body.name, phone_e164=phone, note=body.note, fee_kurus=body.fee_kurus)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+class BidTalkedIn(BaseModel):
+    called: bool = True      # False: kazanan "beni aramadi" diyor
+
+
+class BidDepositIn(BaseModel):
+    on: bool
+    expected_kurus: int | None = Field(default=None, ge=1)      # kisi basi
+    places: int | None = Field(default=None, ge=1, le=100)
+
+
+@router.post("/v1/listings/{listing_id}/bids/deposit")
+async def listing_bid_deposit(listing_id: UUID, body: BidDepositIn, me: Me) -> dict:
+    """Ilan sahibi: guvenceli ilan. Kredisinden depozito ayirir ya da ilk teklif gelmeden vazgecer (144)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await bidding.deposit_set(conn, me.owner_id, listing_id, body.on, body.expected_kurus, body.places, verified=me.verified)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/listings/{listing_id}/bids/talked")
+async def listing_bid_talked(listing_id: UUID, body: BidTalkedIn, me: Me) -> dict:
+    """Ilan sahibi ya da kazanan: gorustuk. Sure bitince 3 gun icinde denmezse is cevapsizliktan kapanir (144)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await bidding.talked(conn, me.owner_id, listing_id, body.called)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+class BidNextIn(BaseModel):
+    on: bool = True          # False: sormayi birak
+
+
+class BidOfferIn(BaseModel):
+    yes: bool
+
+
+@router.post("/v1/listings/{listing_id}/bids/next")
+async def listing_bid_next(listing_id: UUID, body: BidNextIn, me: Me) -> dict:
+    """Ilan sahibi: kazananla olmadi, siradaki en iyi teklifin sahibine sor (145)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await bidding.next_ask(conn, me.owner_id, listing_id, body.on, verified=me.verified)
+    except FlowError as e:
+        raise _flow_error(e) from e
+
+
+@router.post("/v1/listings/{listing_id}/bids/offer")
+async def listing_bid_offer(listing_id: UUID, body: BidOfferIn, me: Me) -> dict:
+    """Sirasi gelen teklif sahibi: kabul ya da istemiyorum (145)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await bidding.offer_answer(conn, me.owner_id, listing_id, body.yes, verified=me.verified)
     except FlowError as e:
         raise _flow_error(e) from e
 

@@ -27,9 +27,9 @@ def _names(key: str, part: str):
 def _quote(x: dict) -> list[dict]:
     if "quote" in ((x.get("business") or {}).get("closed") or []):      # teklif toplanmayan meslek (107): yalniz mesaj
         return [{"type": "message", "id": "message", "title": "Mesaj bırak",
-                 "help": "Ne istediğini kısaca yaz, numaranı yalnız bu sayfanın sahibine bırak. Sahibi sana döner."}]
+                 "help": "Ne istediğini kısaca yaz. Notunu yalnız bu sayfanın sahibi görür, cevabı sitede gelir."}]
     return [{"type": "message", "id": "message", "title": "Mesaj bırak ya da teklif iste",
-             "help": "Ne istediğini kısaca yaz, numaranı yalnız bu sayfanın sahibine bırak. Sahibi sana döner."}]
+             "help": "Ne istediğini kısaca yaz. Notunu yalnız bu sayfanın sahibi görür, cevabı sitede gelir."}]
 
 
 MODULES = (

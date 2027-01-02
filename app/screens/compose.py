@@ -413,7 +413,7 @@ def _product(x: dict, own: bool, until_t: str, who: list) -> Screen:
                     "note": "Satıcı bilgisi doğrulandı. Adresini, telefonunu ve iade koşulunu sipariş adımında görürsün."
                             + (" Şu an tükendi." if sold_out else "")}
          if shop else {"title": "Satıcı", "sub": " · ".join(v for v in (x.get("role_label"), where) if v) or None,
-                    "note": "Adı ve numarası burada görünmez. Yazarsan numaranı yalnız o görür, isterse sana döner."},
+                    "note": "Adı ve numarası burada görünmez. Yazarsan sitede konuşursunuz, senin numaran da görünmez."},
          "meta": " · ".join(v for v in (*who[1:], until_t) if v)},
     ]
     blocks = [
@@ -423,7 +423,7 @@ def _product(x: dict, own: bool, until_t: str, who: list) -> Screen:
         *([] if own else [{
             "type": "message", "id": "message", "title": "Sormak istediğin bir şey mi var?",
             "help": ("Seçimin nota yazılı gelir. " if pr.get("options") else "")
-            + "Numaranı ve notunu yalnız satıcı görür. İsterse WhatsApp'tan sana döner.", "button": ask}]),
+            + "Notunu yalnız satıcı görür, cevabı sitede gelir. Numaran görünmez.", "button": ask}]),
         {"type": "action", "id": "home", "label": "Ben de bir şey halletmek istiyorum", "href": "/"},
     ]
     return Screen(screen="listing.single", head=_valid([*_own_link(x, own), *head]), blocks=_valid(blocks))
@@ -478,11 +478,11 @@ def _single(x: dict, own: bool) -> Screen:
     if bid:
         head.insert(next(i for i, b in enumerate(head) if b["type"] == "header") + 1, {"type": "bidding", "id": "bidding", "data": bid})
         acts = [] if own or bid["status"] != "open" else [{"type": "message", "id": "message", "title": "Sormak istediğin bir şey mi var?",
-                                                            "help": f"Numaranı ve kısa notunu yalnız {bid_words(bid)['owner']} görür. İsterse WhatsApp'tan sana döner.",
+                                                            "help": f"Notunu yalnız {bid_words(bid)['owner']} görür, cevabı sitede gelir. Numaran görünmez.",
                                                             "button": f"{bid_words(bid)['Owner']}ya yaz"}]
     else:
         acts = [] if own else [{"type": "message", "id": "message", "title": "İlgileniyor musun?", "emphasis": "primary",
-                            "help": "Numaranı ve kısa notunu yalnız kayıt sahibine bırakırsın. Sahibi isterse WhatsApp'tan sana döner.",
+                            "help": "Notunu yalnız kayıt sahibi görür, cevabı sitede gelir. Numaran görünmez.",
                             "button": "İlgileniyorum"}]
     acts.append({"type": "action", "id": "home", "label": "Ben de bir şey halletmek istiyorum", "href": "/"})
     return Screen(screen="listing.single", head=_valid(head), blocks=_valid(acts))
