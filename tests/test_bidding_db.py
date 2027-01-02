@@ -254,7 +254,7 @@ async def test_teklif_adimi_yalniz_dogru_kurulursa_sozluge_girer(c):
     assert await olur(steps=[*diger, {**bid, "bid": {**bid["bid"], "best": "low"}}])
     assert not await olur(steps=[*diger, {**bid, "bid": {**bid["bid"], "best": "orta"}}])
     # Cevap suresi, ucret ve depozito da kayittadir (144); depozito cevap suresi olmadan anlamsiz, hatirlatma sureden once olur
-    sade = {k: v for k, v in bid["bid"].items() if k not in ("answer", "fee", "deposit", "places", "follow")}
+    sade = {k: v for k, v in bid["bid"].items() if k not in ("answer", "fee", "deposit", "places", "follow", "fail")}
     assert await olur(steps=[*diger, {**bid, "bid": sade}])
     assert not await olur(steps=[*diger, {**bid, "bid": {**sade, "deposit": "bid_deposit"}}])
     # Susan tarafa hatirlatma ve iki onayli kosullar (147)
@@ -263,6 +263,12 @@ async def test_teklif_adimi_yalniz_dogru_kurulursa_sozluge_girer(c):
     assert not await olur(steps=[*diger, {**bid, "bid": {**sade, "follow": {"remind": 1, "days": 3, "close": 10}}}])
     for kotu in ([], [{"id": "gun", "label": "Gün", "input": "resim"}], [{"id": "1", "label": "Gün", "input": "time"}], "gun"):
         assert not await olur(steps=[*diger, {**bid, "bid": {**bid["bid"], "agree": kotu}}])
+    # "Olmadi" sebepleri (148): kusur ve soyleyen taraf bellidir
+    iyi = {"id": "gelmedi", "label": "Gelmedi", "fault": "other"}
+    assert await olur(steps=[*diger, {**bid, "bid": {**bid["bid"], "fail": {"remind": 1, "close": 3, "why": [iyi]}}}])
+    for kotu in ([], [{**iyi, "fault": "ceza"}], [{**iyi, "side": "herkes"}], [{**iyi, "late": "evet"}], [{**iyi, "x": 1}]):
+        assert not await olur(steps=[*diger, {**bid, "bid": {**bid["bid"], "fail": {"remind": 1, "close": 3, "why": kotu}}}])
+    assert not await olur(steps=[*diger, {**bid, "bid": {**bid["bid"], "fail": {"remind": 3, "close": 3, "why": [iyi]}}}])
     for kotu in ([], [0], [500], "10", [5, 6, 7, 8, 9, 10]):                      # kac kisilik depozito secenekleri (145)
         assert not await olur(steps=[*diger, {**bid, "bid": {**bid["bid"], "places": kotu}}])
     assert not await olur(steps=[*diger, {**bid, "bid": {**sade, "places": [5]}}])

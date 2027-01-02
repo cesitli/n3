@@ -222,14 +222,31 @@
         try { apply(await call(opts, "POST", opts.base + path, body)); closeForm(); } catch (e) { await load(true); fail(e); }
       } });
       const ask = d.offer && !d.offer.mine;
-      if (ask) acts.append(go("Kabul ediyorum", "/answer", { offer: d.offer.id, yes: true }, "primary"), go("Olmaz", "/answer", { offer: d.offer.id, yes: false }));
-      if (d.step) acts.append(go("Onayla: " + d.step.label, "/step", { step: d.step.id }, d.step.now && !ask ? "primary" : ""));
-      if ((d.fields || []).length) acts.append(el("button", { type: "button", class: "btn" + (d.offer || d.agreed.length || (d.step && d.step.now) ? "" : " primary"), text: d.offer ? "Başka öneri yap" : "Gün, yer ya da tutar öner", onclick: () => offerForm(d.fields) }));
+      if (ask) acts.append(go(d.offer.claim ? "Doğru" : "Kabul ediyorum", "/answer", { offer: d.offer.id, yes: true }, "primary"), go(d.offer.claim ? "Öyle değil" : "Olmaz", "/answer", { offer: d.offer.id, yes: false }));
+      if (d.step && !(d.offer && d.offer.claim)) acts.append(go("Onayla: " + d.step.label, "/step", { step: d.step.id }, d.step.now && !ask ? "primary" : ""));
+      if ((d.fields || []).length) acts.append(el("button", { type: "button", class: "btn" + (d.offer || d.agreed.length || (d.step && d.step.now) ? "" : " primary"), text: d.offer && !d.offer.claim ? "Başka öneri yap" : "Gün, yer ya da tutar öner", onclick: () => offerForm(d.fields) }));
+      if (d.split) acts.append(go("Anlaşmazlıkla kapat", "/part", {}));
+      else if ((d.fails || []).length) acts.append(el("button", { type: "button", class: "btn", text: "Olmadı", onclick: () => failForm(d.fails) }));
       if (!d.say && !d.agreed.length && !acts.childNodes.length) return el("span", { hidden: true });
       return el("div", { class: "rcard step deal" + (ask ? " now" : "") }, [
         d.agreed.length ? el("div", { class: "rk", text: "Anlaştığınız" }) : null, d.agreed.length ? termList(d.agreed) : null,
-        d.offer ? el("div", { class: "rk", text: d.offer.mine ? "Önerin, cevap bekliyor" : "Yeni öneri" }) : null, d.offer ? termList(d.offer.lines) : null,
+        d.offer ? el("div", { class: "rk", text: (d.offer.claim ? `“${d.offer.claim}”` : d.offer.mine ? "Önerin, cevap bekliyor" : "Yeni öneri") }) : null, d.offer && d.offer.lines.length ? termList(d.offer.lines) : null,
         d.say ? el("div", { class: "small", text: d.say }) : null, acts]);
+    }
+    /* "Olmadı": neden olmadığı seçilir, ötekine sorulur. Sebepler işlem kaydından gelir. */
+    function failForm(fails) {
+      let pick = null;
+      const btns = fails.map((f) => el("button", { type: "button", class: "room-chip", text: f.label, onclick: (ev) => {
+        pick = f.id; for (const b of btns) b.classList.toggle("on", b === ev.currentTarget);
+      } }));
+      const send2 = el("button", { type: "button", class: "btn primary", text: "Karşı tarafa sor", onclick: async () => {
+        if (!pick) return fail(new Error("Bir sebep seç."));
+        send2.disabled = true; clearErr();
+        try { apply(await call(opts, "POST", opts.base + "/fail", { why: pick })); closeForm(); } catch (e) { send2.disabled = false; fail(e); }
+      } });
+      inlineForm([el("div", { class: "rk", text: "Ne oldu?" }), el("div", { class: "muted small", text: "Karşı tarafa sorulur: doğrularsa iş bu sebeple kapanır. Gün değişecekse onun yerine yeni gün öner." }),
+        el("div", { class: "room-chips" }, btns),
+        el("div", { class: "actions" }, [send2, el("button", { type: "button", class: "btn", text: "Vazgeç", onclick: closeForm })])]);
     }
     function offerForm(fields) {
       const pad = (n) => String(n).padStart(2, "0");
