@@ -77,8 +77,8 @@
       "basis": ["type_key"]
     },
     "match_fee": {
-      "label": "Başarılı eşleşme ücreti",
-      "description": "Eşleşme iki taraflı doğrulanınca alınır; doğrulanmazsa ayrılan kredi geri döner.",
+      "label": "İşlem ücreti (iki taraftan eşit)",
+      "description": "Anlaşan iki taraf ilk mesajında kendi payını ayırır; iş tamamlanınca ikisinden de alınır. İşi yarıda bırakan varsa yalnız ondan; kimsenin kusuru yoksa ikisine de geri döner. Yeni açılan ilanlara uygulanır.",
       "hold_ttl_hours": 720,
       "mandate": true,
       "basis": ["value", "type_key", "source", "resource"]

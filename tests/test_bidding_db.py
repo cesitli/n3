@@ -269,6 +269,12 @@ async def test_teklif_adimi_yalniz_dogru_kurulursa_sozluge_girer(c):
     for kotu in ([], [{**iyi, "fault": "ceza"}], [{**iyi, "side": "herkes"}], [{**iyi, "late": "evet"}], [{**iyi, "x": 1}]):
         assert not await olur(steps=[*diger, {**bid, "bid": {**bid["bid"], "fail": {"remind": 1, "close": 3, "why": kotu}}}])
     assert not await olur(steps=[*diger, {**bid, "bid": {**bid["bid"], "fail": {"remind": 3, "close": 3, "why": [iyi]}}}])
+    # Islem ucreti (149): roller serbesttir, her sonucta kimden kesilecegi yazilir
+    pay = {"price": "match_fee", "who": ["requester", "provider", "araci"], "pays": {"done": "all", "left": "fault", "clear": ["araci"], "split": "none"}}
+    assert await olur(share=pay)
+    for kotu in ({**pay, "price": "%5"}, {**pay, "who": []}, {**pay, "pays": {"done": "all"}}, {**pay, "pays": {**pay["pays"], "done": "fault"}},
+                 {**pay, "pays": {**pay["pays"], "split": ["yok"]}}, {**pay, "x": 1}, "match_fee"):
+        assert not await olur(share=kotu), kotu
     for kotu in ([], [0], [500], "10", [5, 6, 7, 8, 9, 10]):                      # kac kisilik depozito secenekleri (145)
         assert not await olur(steps=[*diger, {**bid, "bid": {**bid["bid"], "places": kotu}}])
     assert not await olur(steps=[*diger, {**bid, "bid": {**sade, "places": [5]}}])

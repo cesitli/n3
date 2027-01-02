@@ -68,6 +68,10 @@
   "campaign_offered": {"about": "none", "ref": "campaign_id", "href": "/panelim", "say": [{"say": "Sana bir kampanya önerildi. Koşulları okuyup onaylarsan başlar."}]},
   "card_refund_done": {"about": "none", "ref": "op_id", "href": "/kredim", "say": [{"say": "{amount} iaden kartına gönderildi."}]},
   "card_refund_failed": {"about": "none", "ref": "op_id", "href": "/kredim", "say": [{"say": "{amount} iaden kartına gönderilemedi. Ekibimiz yeniden deneyecek."}]},
+  "share_settled": {"about": "none", "ref": "ref_id", "href": "/kredim", "say": [
+    {"if": {"state": "taken", "result": "left"}, "say": "İş yarıda kaldı ({reason}). {amount} işlem ücretin kesildi."},
+    {"if": {"state": "taken"}, "say": "İş tamamlandı. {amount} işlem ücretin kesildi."},
+    {"if": {"state": "back"}, "say": "İşlem ücreti olarak ayırdığın {amount} krediye geri döndü."}]},
   "visibility_on": {"about": "job", "group": "paid", "say": [{"if": {"by": "payment"}, "say": "Ödemen alındı. İlanın yayında."}]},
   "booking_page_published": {"about": "job", "group": "paid", "say": [{"if": {"by": "payment"}, "say": "Ödemen alındı. Sayfan yayında."}]},
   "page_form_opened": {"about": "job", "group": "paid", "say": [{"if": {"by": "payment"}, "say": "Ödemen alındı. Sayfanın iletişim bilgileri ve formları açıldı."}]},
@@ -97,7 +101,7 @@
  },
  "elsewhere": ["bid_offered", "bid_received", "bid_placed", "bid_won", "bid_lost", "bid_cancelled", "bidding_won", "bidding_unsold", "deal_answer", "deal_offer", "license_active", "license_rejected", "license_revoked"],
  "quiet": [
-  "agent_draft", "agent_draft_used", "agent_mandate_set", "agent_page_answer", "bid_deposit", "bid_offer_answer", "bid_talked", "branch_archived", "branch_created",
+  "agent_draft", "agent_draft_used", "agent_mandate_set", "agent_page_answer", "bid_deposit", "bid_offer_answer", "bid_talked", "share_held", "branch_archived", "branch_created",
   "branch_page_assigned", "branch_updated", "campaign_accepted", "chat_erased", "credit_mandate_end", "credit_mandate_set",
   "dealer_invited", "dealer_share_changed", "guest_merged", "intent_closed", "license_requested", "license_withdrawn",
   "login_failed", "login_password", "login_two_factor", "match_released", "match_selected", "order_address_viewed",

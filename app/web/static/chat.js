@@ -5930,7 +5930,8 @@
     days.disabled = live;
     const row = (t, x) => el("label", { class: "bid-in" }, [el("span", { class: "small", text: t }), x]);
     const node = el("div", { class: "bid-terms" }, [row(low ? "En çok ne kadar ödersin? (TL)" : tStart, start), row(`Her teklif en az ne kadar ${low ? "düşsün" : "artsın"}? (TL)`, step), row("Kaç gün sürsün?", days),
-      el("p", { class: "muted small", text: (low ? "Süre bitince en düşük teklif kazanır; verenle buradan yazışırsın. Teklif gelmezse “Teklif gelmedi” diye kapanır." : "Süre bitince en yüksek teklifi veren alır; onunla buradan yazışırsın. Teklif gelmezse “Satılmadı” diye kapanır.") + (s.extend ? ` Son ${s.extend} dakikada teklif gelirse süre ${s.extend} dakikaya uzar.` : "") + (s.answer_days ? ` Kazanana ${s.answer_days} gün içinde yazmazsan ya da teklif aldıktan sonra vazgeçersen bu, sonraki ilanlarında görünür.` : "") })]);
+      el("p", { class: "muted small", text: (low ? "Süre bitince en düşük teklif kazanır; verenle buradan yazışırsın. Teklif gelmezse “Teklif gelmedi” diye kapanır." : "Süre bitince en yüksek teklifi veren alır; onunla buradan yazışırsın. Teklif gelmezse “Satılmadı” diye kapanır.") + (s.extend ? ` Son ${s.extend} dakikada teklif gelirse süre ${s.extend} dakikaya uzar.` : "") + (s.answer_days ? ` Kazanana ${s.answer_days} gün içinde yazmazsan ya da teklif aldıktan sonra vazgeçersen bu, sonraki ilanlarında görünür.` : "") }),
+      s.share ? el("p", { class: "muted small", text: s.share }) : null].filter(Boolean));
     return { node, get: () => {
       if (!start.num()) throw new Error(low ? "Tavan fiyatı yaz." : "Başlangıç fiyatını yaz.");
       if (!step.num()) throw new Error(low ? "En az düşüşü yaz." : "En az artışı yaz.");

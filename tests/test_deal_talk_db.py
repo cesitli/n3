@@ -104,22 +104,23 @@ async def test_iki_taraf_sitede_yazisir_numara_gecmez(c):  # noqa: F811
 async def test_kosul_iki_onayla_degisir_ve_is_yeni_tutarla_biter(c, best):  # noqa: F811
     sahip, iid, lid, ayse, _, oda = await _kazandi(c, best)
     gun = datetime.now(timezone.utc) + timedelta(days=2)
+    yeni = 9_200 if best == "low" else 10_200                                       # siradaki teklifin gerisine dusmez (149)
     d = await _oner(c, sahip, oda, day=gun.isoformat(), place="Atakum, sahil yolu 5")
     assert d["offer"]["mine"] and "answer_by" not in await bidding.view(c, lid)       # oneri de sozdur
     with pytest.raises(RoomError):                                                  # kendi onerisini kendi kabul edemez
         await _cevap(c, sahip, oda)
     assert any("önerdi: Gün ve saat:" in h for h in await _haber(c, ayse))
-    d = await _oner(c, ayse, oda, amount=9_200, term="Malzeme benden")              # karsi oneri, bekleyenin yerine gecer
+    d = await _oner(c, ayse, oda, amount=yeni, term="Malzeme benden")              # karsi oneri, bekleyenin yerine gecer
     assert d["offer"]["mine"]
     d = await _cevap(c, sahip, oda)
-    assert [x["value"] for x in d["agreed"]] == ["9.200 TL", "Malzeme benden"] and "Gün henüz belli değil" in d["say"]
+    assert [x["value"] for x in d["agreed"]] == [bidding.tl(yeni), "Malzeme benden"] and "Gün henüz belli değil" in d["say"]
     assert any("kabul etti" in h for h in await _haber(c, ayse))
     await _oner(c, sahip, oda, day=gun.isoformat())
     d = await _cevap(c, ayse, oda)
     assert "Gün belli" in d["say"] and len(d["agreed"]) == 3
     await c.execute("RESET ROLE")
     q = (await (await c.execute("SELECT constraints -> 'match' -> 'quote' AS q FROM core.intents WHERE id = %s", (iid,))).fetchone())["q"]
-    assert (q["price"], q["price_won"]) == (9_200, 9_000 if best == "low" else 12_000)
+    assert (q["price"], q["price_won"]) == (yeni, 9_000 if best == "low" else 12_000)
     for kotu in ({"day": (gun - timedelta(days=9)).isoformat()}, {"day": "yarın"}, {"amount": 0}, {"baska": "x"}, {"term": "0532 111 22 33"}):
         with pytest.raises(RoomError):
             await _oner(c, sahip, oda, **kotu)
@@ -137,7 +138,7 @@ async def test_kosul_iki_onayla_degisir_ve_is_yeni_tutarla_biter(c, best):  # no
     r = (await work.step(c, sahip, oda, work.StepIn(step=step["id"]), verified=True))["room"]
     assert any(i["text"].startswith("İş tamamlandı") for i in r["items"]) and (await _durum(c, lid, iid))[0] == "sold"
     await _ol(c, ayse)
-    assert "9.200 TL" in (await bidding.public(c, lid))["line"]
+    assert bidding.tl(yeni) in (await bidding.public(c, lid))["line"]
 
 
 async def test_hic_cevap_vermeyen_kazanan_duser_siradakine_sorulur(c):  # noqa: F811
