@@ -1,10 +1,12 @@
 """Anlasan iki taraftan biri "olmadi" der, otekine sorulur (148): dogruysa is o sebeple kapanir, degilse surer; kusuru olmayanin
 kaydina bir sey gecmez, cevap vermeyenin sozu kabul edilmis sayilir."""
+from uuid import UUID
+
 import pytest
 
-from app.agent import bidding
+from app.agent import bidding, jobs
 from app.rooms import RoomError, work
-from tests.test_bidding_db import _ol, _yayinda, _ver, c  # noqa: F401
+from tests.test_bidding_db import _bitir, _kisi, _kredi, _ol, _teklif, _ucret, _ver, _yayinda, _yukle, NO, c  # noqa: F401
 from tests.test_deal_talk_db import _cevap, _gec, _haber, _kazandi, _oner, _yaz
 from tests.test_flow_db import ADMIN
 
@@ -123,3 +125,33 @@ async def test_sebepler_taraflara_gore_ve_listede_olmayan_gecmez(c):  # noqa: F8
         assert var in ids and yok not in ids
         with pytest.raises(RoomError):
             await _olmadi(c, kim, oda, yok)
+
+
+@pytest.mark.parametrize("son,doner", [("no_deal", "hic"), ("sahip_kusurlu", "kazanan"), ("celisti", "kazanan"), ("vazgecti", "kazanan"), ("yazmadan_vazgecti", "hepsi")])
+async def test_hizmeti_alan_kaybedenin_ucreti_sistemde_kalir(c, son, doner):  # noqa: F811
+    """Ilan sahibi yazdiysa teklif iletilmis, sonuc gorulmustur: yalniz kazananin ucreti doner. Kusursuz kapanista hicbiri donmez."""
+    sahip, iid, lid, _ = await _yayinda(c, best="low")
+    ayse, mehmet = await _kisi(c, NO["ayse"]), await _kisi(c, NO["mehmet"])
+    await _ucret(c)
+    for o, kim, tutar in ((mehmet, "mehmet", 9_500), (ayse, "ayse", 9_000)):
+        await _yukle(c, o, 1000)
+        await _teklif(c, o, lid, tutar, kim, fee_kurus=200)
+    await _bitir(c, lid)
+    await _ol(c, sahip)
+    oda = UUID((await bidding.view(c, lid))["talk"]["ref"])
+    if son != "yazmadan_vazgecti":
+        await _yaz(c, sahip, oda, "Merhaba")
+        await _yaz(c, ayse, oda, "Merhaba")
+    if son.endswith("vazgecti"):
+        await _ol(c, sahip)
+        await jobs.close_job(c, sahip, iid)
+    else:
+        await _olmadi(c, ayse, oda, "no_deal" if son == "no_deal" else "no_show")
+        await _cevap(c, sahip, oda, son != "celisti")
+        if son == "celisti":
+            await _ol(c, ayse)
+            await work.part(c, ayse, oda)
+    assert (await _kredi(c, ayse), await _kredi(c, mehmet)) == {"hic": (800, 800), "kazanan": (1000, 800), "hepsi": (1000, 1000)}[doner]
+    for o, geri in ((ayse, doner != "hic"), (mehmet, doner == "hepsi")):                          # soylenen, olanla ayni
+        await _ol(c, o)
+        assert ("krediye döndü" in (await bidding.public(c, lid))["line"]) is geri

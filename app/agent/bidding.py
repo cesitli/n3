@@ -788,7 +788,7 @@ async def fee(conn: AsyncConnection, listing_id: UUID) -> dict | None:
     if f["state"] == "free":
         return {"state": "free", "amount": amount, "say": f"Teklif ücreti {amount}, bu teklifte alınmaz: ilk {f['first']} ilan ücretsiz, {f['left']} hakkın var."}
     return {"state": "due", "amount": amount, "amount_kurus": f["amount_kurus"], "enough": have >= f["amount_kurus"], "available": _kurus(have),
-            "say": f"Teklif ücreti {amount}. Bu ilanda bir kez alınır, yeniden teklif vermek ücretsizdir. İlan kaldırılırsa ya da ilan sahibi kazanana yazmazsa krediye döner."}
+            "say": f"Teklif ücreti {amount}. Bu ilanda bir kez alınır, yeniden teklif vermek ücretsizdir. İlan kaldırılırsa ya da ilan sahibi kazanana yazmazsa krediye döner. Kazanırsan ve ilan sahibi işi yarıda bırakırsa da döner."}
 
 
 async def public(conn: AsyncConnection, listing_id: UUID, viewer: UUID | None = None) -> dict:
