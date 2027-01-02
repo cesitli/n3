@@ -127,9 +127,9 @@ async def test_sebepler_taraflara_gore_ve_listede_olmayan_gecmez(c):  # noqa: F8
             await _olmadi(c, kim, oda, yok)
 
 
-@pytest.mark.parametrize("son,doner", [("no_deal", "hic"), ("sahip_kusurlu", "kazanan"), ("celisti", "kazanan"), ("vazgecti", "kazanan"), ("yazmadan_vazgecti", "hepsi")])
-async def test_hizmeti_alan_kaybedenin_ucreti_sistemde_kalir(c, son, doner):  # noqa: F811
-    """Ilan sahibi yazdiysa teklif iletilmis, sonuc gorulmustur: yalniz kazananin ucreti doner. Kusursuz kapanista hicbiri donmez."""
+@pytest.mark.parametrize("son,doner", [("no_deal", "hic"), ("sahip_kusurlu", "hepsi"), ("celisti", "kazanan"), ("vazgecti", "hepsi")])
+async def test_teklif_ucreti_ilan_sahibi_yuzunden_biterse_herkese_doner(c, son, doner):  # noqa: F811
+    """Kaybeden magdur olmaz: ilan sahibi yuzunden biten iste herkesin ucreti doner. Celisen sozde yalniz kazananin, kusursuz kapanista hicbiri."""
     sahip, iid, lid, _ = await _yayinda(c, best="low")
     ayse, mehmet = await _kisi(c, NO["ayse"]), await _kisi(c, NO["mehmet"])
     await _ucret(c)
@@ -139,10 +139,9 @@ async def test_hizmeti_alan_kaybedenin_ucreti_sistemde_kalir(c, son, doner):  # 
     await _bitir(c, lid)
     await _ol(c, sahip)
     oda = UUID((await bidding.view(c, lid))["talk"]["ref"])
-    if son != "yazmadan_vazgecti":
-        await _yaz(c, sahip, oda, "Merhaba")
-        await _yaz(c, ayse, oda, "Merhaba")
-    if son.endswith("vazgecti"):
+    await _yaz(c, sahip, oda, "Merhaba")
+    await _yaz(c, ayse, oda, "Merhaba")
+    if son == "vazgecti":
         await _ol(c, sahip)
         await jobs.close_job(c, sahip, iid)
     else:

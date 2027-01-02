@@ -8,8 +8,8 @@
 --   3. Kayıt: kusur yalnız karşı taraf kabul ettiyse ya da hiç ses vermediyse yazılır. Koşulda anlaşamamak, elde olmayan engel,
 --      sözlerin çelişmesi kimsenin kaydına geçmez. Kapanınca sıradaki teklife sorulabilir (145).
 --
---   4. Teklif ücreti: teklifin iletilmesi, sonucun ve şartların gösterilmesi içindir. İlan sahibi kazanana yazdıktan sonra iş
---      onun yüzünden ya da sözler çeliştiği için biterse yalnız kazananın ücreti döner; hiç yazmadıysa hepsininki (144).
+--   4. Teklif ücreti: ilan sahibi yüzünden biten işte hepsi geri döner (144). Sözler çeliştiyse kimin haklı olduğu bilinmez ama yarış
+--      gerçektir: yalnız kazananın ücreti döner. Öteki bitişlerde ücretler sistemde kalır.
 --
 -- Çalıştırma (depo klasöründen, 147'den sonra; tekrar çalıştırılabilir). Site yeniden başlatılmadan önce çalıştırılır:
 --   sudo -u postgres psql -v ON_ERROR_STOP=1 -p 5436 -d n3_dev -f db/migrations/148_deal_fails.sql
@@ -47,31 +47,16 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = core, extensions, pg_cata
                     ORDER BY x.created_at DESC, x.kind = 'deal_answer' DESC, x.id DESC LIMIT 1), false)
 $$;
 
--- 144'teki işlev; farkı kimin ücretinin döndüğü. İlan sahibi yazdıysa kaybedenler hizmeti almıştır, yalnız kazanan
--- (itiraz ediyorsa itiraz eden) ücretini geri alır. Hiç yazılmadıysa ya da kazanan yoksa hepsi döner.
-CREATE OR REPLACE FUNCTION core.bid_fees_back(p_listing uuid, p_reason text) RETURNS integer
+-- Yalnız bu kişinin teklif ücretini geri verir (144'teki bid_fees_back hepsininkini verir). İkinci çağrı bir şey yapmaz.
+CREATE OR REPLACE FUNCTION core.bid_fee_back(p_listing uuid, p_who uuid, p_reason text) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = core, extensions, pg_catalog AS $$
 DECLARE
-  f     core.bid_fees%ROWTYPE;
-  v_who uuid;
-  v_n   integer := 0;
+  v_op uuid;
 BEGIN
-  SELECT b.bidder_id INTO v_who FROM core.bids b JOIN core.biddings g ON g.listing_id = b.listing_id AND g.status IN ('won', 'dropped')
-   WHERE b.listing_id = p_listing AND (b.bidder_id = core.current_owner() OR b.id = g.winner_bid)
-   ORDER BY b.bidder_id = core.current_owner() DESC NULLS LAST LIMIT 1;
-  IF NOT EXISTS (SELECT 1 FROM core.events x JOIN core.bids b ON x.payload ->> 'room' = b.id::text
-                  WHERE b.listing_id = p_listing AND b.bidder_id = v_who AND x.intent_id IS NULL AND x.kind IN ('room_msg', 'deal_offer', 'deal_answer')
-                    AND x.payload ->> 'ref_kind' = 'deal' AND x.payload ->> 'side' = 'requester') THEN
-    v_who := NULL;
+  UPDATE core.bid_fees SET back_at = now() WHERE listing_id = p_listing AND bidder_id = p_who AND back_at IS NULL RETURNING op_id INTO v_op;
+  IF v_op IS NOT NULL THEN
+    PERFORM core.credit_refund(v_op, p_reason);
   END IF;
-  FOR f IN SELECT * FROM core.bid_fees WHERE listing_id = p_listing AND back_at IS NULL AND (v_who IS NULL OR bidder_id = v_who) ORDER BY bidder_id FOR UPDATE LOOP
-    IF f.op_id IS NOT NULL THEN
-      PERFORM core.credit_refund(f.op_id, p_reason);
-      v_n := v_n + 1;
-    END IF;
-    UPDATE core.bid_fees SET back_at = now() WHERE listing_id = f.listing_id AND bidder_id = f.bidder_id;
-  END LOOP;
-  RETURN v_n;
 END $$;
 
 -- İç: işi bu sözle kapatır, ilan sahibinin işi sıradaki teklife açılır. Kapatan kişi kimse sayılmaz: 145 ve 146'nın
@@ -99,8 +84,10 @@ BEGIN
   VALUES (p_listing, w.bidder_id, b.best, CASE WHEN v_fault IS DISTINCT FROM 'provider' THEN 'none' WHEN p_how = 'yes' THEN 'bidder' ELSE 'owner' END, w.terms,
           c #>> '{claim,id}', c #>> '{claim,label}', p_how, v_fault)
   ON CONFLICT (listing_id, bidder_id) DO NOTHING;
-  IF v_fault = 'requester' OR p_how = 'split' THEN
-    PERFORM core.bid_fees_back(p_listing, CASE p_how WHEN 'split' THEN 'kazanan ile ilan sahibinin sözü çelişti' ELSE 'ilan sahibi işi tamamlamadı' END);
+  IF p_how = 'split' THEN
+    PERFORM core.bid_fee_back(p_listing, w.bidder_id, 'kazanan ile ilan sahibinin sözü çelişti');
+  ELSIF v_fault = 'requester' THEN
+    PERFORM core.bid_fees_back(p_listing, 'ilan sahibi işi tamamlamadı');
   END IF;
   PERFORM set_config('app.owner_id', v_me, true);
 END $$;
@@ -443,7 +430,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = core, extensions, pg_cata
    WHERE b.listing_id = p_listing AND n.kind = 'listing' AND n.visibility = 'public' AND NOT n.attributes ? 'moderation'
 $$;
 
-REVOKE ALL ON FUNCTION core.deal_fails(core.biddings, text), core.deal_split(uuid), core.deal_fail(uuid, jsonb, text), core.deal_claim(uuid, text), core.deal_part(uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION core.bid_fee_back(uuid, uuid, text), core.deal_fails(core.biddings, text), core.deal_split(uuid), core.deal_fail(uuid, jsonb, text), core.deal_claim(uuid, text), core.deal_part(uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION core.deal_claim(uuid, text), core.deal_part(uuid) TO n3_app;
 
 RESET ROLE;

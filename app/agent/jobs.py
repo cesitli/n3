@@ -447,8 +447,7 @@ async def give_up(conn: AsyncConnection, owner_id: UUID, intent_id: UUID, *, sur
         from app.agent import bidding
         v = await bidding.view(conn, UUID(c["listing_id"])) if c.get("bid") and c.get("listing_id") else None
         if v and v.get("bids") and v["status"] in ("open", "won"):      # teklif toplayan vazgecerse ne olacagini once duyar (146)
-            also += ("Kazanana yazdıysan yalnız onun, yazmadıysan hepsinin teklif ücreti döner; " if v["status"] == "won" else "Teklif verenlerin ücreti döner; ") + \
-                "teklif aldıktan sonra vazgeçtiğin sonraki ilanlarında görünür. "
+            also += "Teklif verenlerin ücreti döner; teklif aldıktan sonra vazgeçtiğin sonraki ilanlarında görünür. "
         return {"reply": ASK_CLOSE.format(title, also), "ask_close": True}
     await close_job(conn, owner_id, intent_id)
     return {"reply": CLOSED_SAID.format(title), "closed": True}

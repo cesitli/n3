@@ -7490,7 +7490,7 @@
     if (bid && cur) acts.append(el("button", { type: "button", class: "link-btn", text: "Ben vazgeçtim", onclick: async (ev) => {
       if (!ev.target.dataset.sure) {
         ev.target.dataset.sure = "1"; ev.target.textContent = "Evet, işi kapat";
-        return fail(new Error("İş kimseyle sürmez, sıradakine de sorulmaz. Teklif verenlere haber gider. Kazanana yazdıysan yalnız onun, yazmadıysan hepsinin teklif ücreti döner. Bu, sonraki ilanlarında “teklif aldıktan sonra vazgeçti” diye görünür."));
+        return fail(new Error("İş kimseyle sürmez, sıradakine de sorulmaz. Teklif verenlere haber gider, ücretleri döner. Bu, sonraki ilanlarında “teklif aldıktan sonra vazgeçti” diye görünür."));
       }
       ev.target.disabled = true;
       try { await api("POST", `/v1/jobs/${encodeURIComponent(id)}/close`, {}); refresh(); }
