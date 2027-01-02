@@ -12,6 +12,7 @@ satirlar (`watch`) cagridan sonra yeniden kilitlenir; arada baska bir istek degi
 """
 from __future__ import annotations
 
+import json
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from typing import Any, AsyncIterator, Awaitable, Callable, TypeVar
@@ -44,6 +45,31 @@ _TOUCH: ContextVar[str | None] = ContextVar("n3_touch", default=None)
 
 def set_touch(touch_json: str | None) -> None:
     _TOUCH.set(touch_json)
+
+
+# Islem ucreti onayi (150): kisi tutari gorup kabul ettiyse bu istekte ayrilabilecek en cok kurus. Cekirdek her pay icin dusurur.
+_SHARE: ContextVar[int] = ContextVar("n3_share", default=0)
+
+
+def set_share(kurus: int) -> None:
+    _SHARE.set(kurus)
+
+
+class ShareNeeded(Exception):
+    """Bu adimdan once isletmenin islem ucreti ayrilmali (150, N3S01). mine: karari hesabin sahibi mi veriyor; have: kredisi."""
+
+    def __init__(self, kurus: int, mine: bool, have: int | None):
+        super().__init__("islem ucreti onayi gerekiyor")
+        self.kurus, self.mine, self.have = kurus, mine, have
+
+    @classmethod
+    def of(cls, e: BaseException) -> "ShareNeeded | None":
+        if isinstance(e, cls):
+            return e
+        if getattr(e, "sqlstate", None) != "N3S01":
+            return None
+        d = json.loads(e.diag.message_detail)      # type: ignore[attr-defined]
+        return cls(d["kurus"], d["mine"], d.get("have"))
 
 
 class ConcurrentChange(Exception):
@@ -123,6 +149,8 @@ class ScopedConn:
             # kaynak dokunusu (056): baglanti model cagrisindan sonra yeniden alininca da kurulur
             if touch := _TOUCH.get():
                 await self._conn.execute("SELECT set_config('app.touch', %s, true)", (touch,))
+            if share := _SHARE.get():
+                await self._conn.execute("SELECT set_config('app.share_ok', %s, true)", (str(share),))
         except BaseException:
             await self._release(commit=False)
             raise
@@ -211,8 +239,10 @@ async def _scoped(owner: str, actor: str | None) -> AsyncIterator[ScopedConn]:
     await sc._acquire(owner, actor)
     try:
         yield sc
-    except BaseException:
+    except BaseException as e:
         await sc._release(commit=False)
+        if need := ShareNeeded.of(e):
+            raise need from e
         raise
     await sc._release(commit=True)
 

@@ -82,6 +82,13 @@
       "hold_ttl_hours": 720,
       "mandate": true,
       "basis": ["value", "type_key", "source", "resource"]
+    },
+    "job_fee": {
+      "label": "İşlem ücreti (işletmeden)",
+      "description": "Randevuyu, kiralamayı ya da siparişi onaylarken işletmenin kredisinden ayrılır, iş gerçekleşince alınır. İptal olursa, müşteri gelmezse ya da ürün iade edilirse geri döner. Müşteri ödemez. Yeni gelen isteklere uygulanır.",
+      "hold_ttl_hours": 720,
+      "mandate": true,
+      "basis": ["value", "type_key", "source", "resource"]
     }
   }
 }

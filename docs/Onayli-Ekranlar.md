@@ -97,6 +97,7 @@ davranışı onaylayınca aynı PR'da buraya bir satır ve denemesi eklenir.
 - `siparis-adres`: Adrese teslim ve kargoda alıcıdan adres sorulur, gelip almada sorulmaz. İşletme onaydan önce yalnız il ve ilçeyi görür, onaylayınca adresin tamamını açar. (PR 220)
 - `randevu-kendiliginden`: İşletme isterse randevu ayarından açar, boş saate gelen randevu hemen onaylanır. Kapalı gelir; açılmadıkça her isteği işletme onaylar. (PR 197)
 - `randevu-kapora`: İşletme isterse kapora ister. Müşteri işletmenin hesabını yalnız randevusu onaylanınca görür ve parayı doğrudan oraya gönderir; işletme gelince işaretler. (PR 199)
+- `isletme-ucreti`: Randevu, kiralama ve siparişte işlem ücretini yalnız işletme öder. Onaylarken tutarı görüp kabul eder; iş gerçekleşince kesilir, gerçekleşmezse geri döner. Müşteriden istenmez. (PR 291)
 - `meslek-sayfasi`: Avukat ve sağlık meslekleri sayfa açar ve randevu verir; formda ve sayfada fiyat, indirim ve kapora olmaz. Avukattan baro sicil numarası istenir ve sayfasında görünür. (PR 207)
 - `meslek-musteri`: Bu mesleklerden birini arayan teklif toplamaz; işine uyan sayfaları görür, birinden randevu ister. Bu mesleklerde sponsorlu yer ve puan yoktur. Diyetisyen, psikolog, fizyoterapist gibi genel sağlık alanlarında teklif de istenir. (PR 207, 255)
 - `saglik-genel`: Diyetisyen, psikolog, fizyoterapist, konuşma terapisti, evde hemşirelik gibi alanlardan teklif istenebilir; hekim, diş hekimi ve klinikte istenmez. (PR 255)

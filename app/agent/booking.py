@@ -47,7 +47,7 @@ from app.catalog import get as get_type
 from app.catalog import license_for as catalog_license
 from app.catalog import path as type_path
 from app.config import get_settings
-from app.db.pool import rows_by
+from app.db.pool import ShareNeeded, rows_by
 from app.llm.redact import redact
 from app.places import areas as tr_areas
 from app.places.tr import IL, fold
@@ -2881,7 +2881,7 @@ async def _series(conn: AsyncConnection, owner_id: UUID, booking_id: UUID, side:
 
 async def each(conn: AsyncConnection, ids: list[UUID], act) -> dict:
     """Duzenli randevunun her biri icin ayni karar; olmayan (saati dolmus) atlanir ve sayilir."""
-    done, first = 0, None
+    done, first, fee = 0, None, None
     for i in ids:
         try:
             async with conn.transaction():
@@ -2889,6 +2889,12 @@ async def each(conn: AsyncConnection, ids: list[UUID], act) -> dict:
             done += 1
         except FlowError as e:
             first = first or e
+        except errors.DatabaseError as e:
+            if not (n := ShareNeeded.of(e)):
+                raise
+            fee = ShareNeeded(n.kurus + (fee.kurus if fee else 0), n.mine, n.have)      # hepsinin ucreti bir kez sorulur
+    if fee:
+        raise fee
     if not done:
         raise first or FlowError("Randevu bulunamadı.", 404)
     return {"ok": True, "count": done, "failed": len(ids) - done}
@@ -2996,6 +3002,7 @@ def _row(b: dict, me: UUID) -> dict:
         **({"moves_at": b["moves_at"].astimezone(TZ).isoformat()} if b.get("moves_at") else {}),
         **({"moved_from": b["moved_from"].astimezone(TZ).isoformat()} if b.get("moved_from") else {}),
         **({"auto": True} if b.get("auto") and st == "confirmed" else {}),
+        **({"auto_waits": True} if b.get("auto") and st == "pending" and mine_business else {}),      # islem ucreti izinle ayrilamadi (150)
         **({"meet_url": b["meet_url"]} if b.get("meet_url") and st == "confirmed" else {}),
     }
     if (d := b.get("deposit")) and st == "confirmed":

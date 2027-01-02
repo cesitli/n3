@@ -2,7 +2,10 @@
 alanindadir; burada yalniz okunur cumleye cevrilir. Islem, tur ya da aktor adi yoktur."""
 from __future__ import annotations
 
-from psycopg import AsyncConnection
+from psycopg import AsyncConnection, errors
+
+from app.cards.core_cards import tl
+from app.db.pool import ShareNeeded
 
 RESULTS = {"done": "İş tamamlanınca", "left": "Biri işi yarıda bırakırsa", "clear": "Kimsenin kusuru olmadan biterse", "split": "Sözler çelişirse"}
 
@@ -13,6 +16,14 @@ async def today(conn: AsyncConnection, share: dict) -> dict | None:
 
     rule = next((p["rule"] for p in await prices(conn) if p["key"] == share["price"]), None)
     return {**share, "rule": rule} if rule else None
+
+
+def need(e: ShareNeeded) -> dict:
+    """Ucreti onaylanmamis adimin cevabi: tutar, yetip yetmedigi ve kurali."""
+    if not e.mine:
+        return {"detail": "Bu işin işlem ücreti var. İşletme sahibi kendisi onaylamalı ya da Kredim sayfasındaki “Sormadan alınabilecekler” bölümünden izin vermeli."}
+    return {"detail": f"Devam etmek için {tl(e.kurus / 100)} işlem ücretini onaylaman gerekiyor.",
+            "share": {"kurus": e.kurus, "amount": tl(e.kurus / 100), "enough": (e.have or 0) >= e.kurus, "have": tl((e.have or 0) / 100)}}
 
 
 def _who(pays, who: list[str], role: str) -> str:
@@ -43,3 +54,12 @@ def line(s: dict | None, role: str) -> str | None:
         return None
     text = "i" + text[1:] if text.startswith("İ") else text
     return " ".join([f"İşlem ücreti: {text}. Anlaşınca, ilk mesajını yazarken kredinden ayrılır.", *rules(s, role)])
+
+
+async def ready(conn: AsyncConnection, listing_id, action: str) -> bool:
+    """Bu sayfada is, sahibine sorulmadan onaylanabilir mi (150); goc yuklenmediyse ucret de yoktur."""
+    try:
+        async with conn.transaction():
+            return bool((await (await conn.execute("SELECT core.listing_share_ready(%s, %s) AS ok", (listing_id, action))).fetchone())["ok"])
+    except (errors.UndefinedFunction, errors.InsufficientPrivilege):
+        return True

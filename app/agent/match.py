@@ -18,7 +18,7 @@ from uuid import UUID
 from psycopg import AsyncConnection, errors
 from psycopg.types.json import Jsonb
 
-from app import actions, catalog, fees, licenses, limits, promos, seo, sponsor
+from app import actions, catalog, fees, licenses, limits, promos, seo, shares, sponsor
 from app.agent import bidding, counterparts, photos, sellers, typeplaces
 from app.agent.flow import FlowError
 from app.agent.roles import display
@@ -661,6 +661,8 @@ async def listing_face(conn: AsyncConnection, n: dict, viewer: UUID | None = Non
         out["scene"] = await scenes.find(conn, a)   # tur x islem cizimi (088); hazir degilse None
     b = public_booking(a)
     if b is not None:
+        if b.get("auto") and not await shares.ready(conn, n["id"], "booking"):      # ucret izinle ayrilamiyor: istek isletmeyi bekler (150)
+            b.pop("auto")
         out["booking"] = b
     if (rt := public_rental(a)) is not None:
         out["rental"] = rt
