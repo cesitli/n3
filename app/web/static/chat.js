@@ -5783,7 +5783,7 @@
       list.replaceChildren(...rows.map((b, i) => {
         const gap = Math.abs(v.start - b.amount), tag = b.won ? "Kazandı" : i === 0 && !over() ? (low() ? "En düşük" : "En yüksek") : "";
         const who = b.mine ? "Senin teklifin" : b.who ? `${b.who}. teklif veren · numarası doğrulanmış` + (b.done ? ` · burada ${b.done} iş tamamladı` : b.done === 0 ? " · burada henüz iş tamamlamadı" : "")
-          + (b.left ? ` · ${b.left} kez kazanıp vazgeçti` : "") + (b.failed ? ` · ${b.failed} ilan sahibi işin tamamlanmadığını söyledi` : "") : "";
+          + (b.left ? ` · ${b.left} kez kazanıp tamamlamadı` : "") + (b.failed ? ` · ${b.failed} ilan sahibi işin tamamlanmadığını söyledi` : "") : "";
         return el("div", { class: "bid-row" }, [
           el("div", { class: "bid-line" }, [el("span", {}, [el("b", { text: bidTl(b.amount) }), tag ? el("span", { class: "bid-tag", text: tag }) : null].filter(Boolean)), el("span", { class: "bid-s", text: bidEnd(b.at) })]),
           who ? el("span", { class: "bid-s", text: who }) : null,
@@ -5836,6 +5836,7 @@
         fee.textContent = v.fee ? v.fee.say : ""; fee.hidden = !v.fee;
         past.textContent = [v.owner_silent ? `Bu ${low() ? "alıcı" : "satıcı"} daha önce ${v.owner_silent} ilanında kazanana yazmadı.` : "",
           v.owner_quit ? `${v.owner_silent ? "" : `Bu ${low() ? "alıcı" : "satıcı"} daha önce `}${v.owner_quit} ilanında teklif aldıktan sonra vazgeçti.` : "",
+          v.owner_failed ? `${v.owner_silent || v.owner_quit ? "" : `Bu ${low() ? "alıcı" : "satıcı"} daha önce `}${v.owner_failed} ilanında anlaştığı işi tamamlamadı.` : "",
           v.owner_denied ? `${v.owner_denied} ilanında kazananla sözleri çelişti.` : ""].filter(Boolean).join(" "); past.hidden = !past.textContent;
         label2();
       };

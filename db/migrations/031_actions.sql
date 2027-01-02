@@ -99,7 +99,7 @@ CREATE OR REPLACE FUNCTION core.step_bid_ok(p jsonb) RETURNS boolean
 LANGUAGE sql IMMUTABLE SET search_path = core, extensions, pg_catalog AS $$
   SELECT CASE WHEN jsonb_typeof(p) IS DISTINCT FROM 'object' OR jsonb_typeof(p -> 'days') IS DISTINCT FROM 'array' THEN false
               WHEN p ? 'asked' AND jsonb_typeof(p -> 'asked') <> 'object' THEN false
-              ELSE p - 'best' - 'start' - 'days' - 'extend' - 'asked' - 'answer' - 'fee' - 'deposit' - 'next' - 'places' - 'agree' - 'follow' = '{}'
+              ELSE p - 'best' - 'start' - 'days' - 'extend' - 'asked' - 'answer' - 'fee' - 'deposit' - 'next' - 'places' - 'agree' - 'follow' - 'fail' = '{}'
                    -- 144: kazananla görüşme süresi ve hatırlatma (gün), teklif verenin ücreti ve ilan sahibinin depozitosu (fiyat kalemleri)
                    AND (NOT p ? 'answer' OR jsonb_typeof(p -> 'answer') = 'object' AND (p -> 'answer') - 'days' - 'remind' = '{}'
                         AND coalesce(p #>> '{answer,days}', '') ~ '^([2-9]|1[0-4])$' AND coalesce(p #>> '{answer,remind}', '') ~ '^([1-9]|1[0-3])$'
@@ -117,6 +117,15 @@ LANGUAGE sql IMMUTABLE SET search_path = core, extensions, pg_catalog AS $$
                    AND (NOT p ? 'follow' OR p ? 'answer' AND jsonb_typeof(p -> 'follow') = 'object' AND (p -> 'follow') - 'remind' - 'days' - 'close' = '{}'
                         AND coalesce(p #>> '{follow,remind}', '') ~ '^[1-9]$' AND coalesce(p #>> '{follow,days}', '') ~ '^([2-9]|1[0-4])$' AND coalesce(p #>> '{follow,close}', '') ~ '^([3-9]|[12][0-9]|30)$'
                         AND (p #>> '{follow,remind}')::int < (p #>> '{follow,days}')::int AND (p #>> '{follow,days}')::int < (p #>> '{follow,close}')::int)
+                   -- 148: "olmadı" sebepleri (kimlik, ad, kusur, kim söyler, gün geçince mi) ve cevap süresi (gün)
+                   AND (NOT p ? 'fail' OR p ? 'follow' AND jsonb_typeof(p -> 'fail') = 'object' AND (p -> 'fail') - 'remind' - 'close' - 'why' = '{}'
+                        AND coalesce(p #>> '{fail,remind}', '') ~ '^[1-9]$' AND coalesce(p #>> '{fail,close}', '') ~ '^([2-9]|1[0-4])$'
+                        AND (p #>> '{fail,remind}')::int < (p #>> '{fail,close}')::int
+                        AND jsonb_path_exists(p, 'strict $.fail.why ? (@.size() >= 1 && @.size() <= 10)')
+                        AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(p #> '{fail,why}') x WHERE jsonb_typeof(x) <> 'object' OR x - 'id' - 'label' - 'fault' - 'side' - 'late' <> '{}'
+                                           OR coalesce(x ->> 'id', '') !~ '^[a-z][a-z0-9_]{1,29}$' OR length(coalesce(x ->> 'label', '')) NOT BETWEEN 1 AND 60
+                                           OR coalesce(x ->> 'fault', '') NOT IN ('other', 'none') OR coalesce(x ->> 'side', 'provider') NOT IN ('requester', 'provider')
+                                           OR coalesce(x -> 'late', 'true') NOT IN ('true', 'false')))
                    AND coalesce(p ->> 'fee', 'x1') ~ '^[a-z][a-z0-9_]{1,39}$' AND coalesce(p ->> 'deposit', 'x1') ~ '^[a-z][a-z0-9_]{1,39}$'
                    AND coalesce(p ->> 'best', '') IN ('high', 'low')
                    AND coalesce(p ->> 'start', '') ~ '^[a-z][a-z0-9_]{1,29}$'

@@ -41,6 +41,10 @@ class AnswerIn(_In):
     yes: bool
 
 
+class FailIn(_In):
+    why: str = Field(pattern=r"^[a-z][a-z0-9_]{1,29}$")
+
+
 class StepIn(_In):
     step: str = Field(pattern=r"^[a-z][a-z0-9_]{1,29}$")
 
@@ -90,10 +94,16 @@ def _deal_lines(r: dict) -> list[tuple[str | None, str]]:
     label = {s["id"]: s["label"] for s in (r.get("steps") or {}).get("steps") or []}
     out = [(r.get("won_at"), f"{bidding.tl(r['amount'])} ile kazanan belli oldu.")]
     for x in r.get("log") or []:
+        if x.get("claim"):
+            out.append((x["at"], f"{who[x['side']]}: “{x['claim']}”." if x["kind"] == "deal_offer" else f"{who[x['side']]} {'bunu doğruladı' if x['yes'] else 'buna katılmadı'}."))
+            continue
         out.append((x["at"], f"{who[x['side']]} önerdi: {bidding._said(bidding.term_lines(r.get('agree'), x['terms']))}." if x["kind"] == "deal_offer"
                     else f"{who[x['side']]} öneriyi {'kabul etti' if x['yes'] else 'kabul etmedi'}."))
     out += [(x["at"], f"{who[x['side']]} onayladı: {label.get(x['step'], x['step'])}.") for x in r.get("done") or []]
     end = {"sold": "İş tamamlandı.", "dropped": "Bu anlaşma tamamlanmadı."}.get(r["status"], "")
+    if f := r.get("fail"):
+        end = f"İş kapandı: “{f['label']}”." + {"split": " Tarafların sözleri çelişti.", "silent": " Karşı taraf cevap vermedi.", "open": " Söze cevap verilmedi."}.get(f["how"], "")
+        return [*out, (f["at"], end)]
     if r.get("lapsed"):
         end = {"confirm": "Öteki taraf cevap vermedi; iş, onaylayan tarafın sözüyle kapandı.", "reply": "Kazanan hiç cevap vermediği için anlaşma düştü."}.get(
             r["lapsed"], "Sonucu iki taraf da bildirmedi; iş kapandı.")
@@ -169,8 +179,8 @@ async def _deal(conn: AsyncConnection, rec: dict, side: str) -> dict:
     live = rec["status"] == "won" and bool(talk.get("turn"))
     o = talk.get("offer") if live else None
     return {"say": bidding.deal_say(v) if live else "", "agreed": bidding.term_lines(v.get("agree"), talk.get("agreed")),
-            **({"fields": v.get("agree") or []} if live else {}),
-            **({"offer": {"id": o["id"], "mine": o["side"] == side, "lines": bidding.term_lines(v.get("agree"), o["terms"])}} if o else {}),
+            **({"fields": v.get("agree") or [], "fails": talk.get("fails") or [], "split": bool(talk.get("split"))} if live else {}),
+            **({"offer": {"id": o["id"], "mine": o["side"] == side, **({"claim": o["claim"]} if o.get("claim") else {}), "lines": bidding.term_lines(v.get("agree"), o["terms"])}} if o else {}),
             **({"step": {"id": cur["id"], "label": cur["label"], "now": talk["turn"]["why"] in ("done", "confirm")}} if live and cur and not cur[side] and cur["confirm"] in ("both", "self" if side == "requester" else "counterpart") else {})}
 
 
@@ -200,6 +210,20 @@ def _is_time(v: str) -> bool:
 
 async def answer(conn: AsyncConnection, me: UUID, ref: UUID, body: AnswerIn) -> dict:
     await _one(conn, "SELECT core.deal_answer(%s, %s, %s) AS r", (ref, body.offer, body.yes))
+    await _seen(conn, me, ref)
+    return await view(conn, "deal", ref)
+
+
+async def fail(conn: AsyncConnection, me: UUID, ref: UUID, body: FailIn) -> dict:
+    """"Olmadi" sozu (148): sebep islem kaydindaki listeden; oteki dogru, oyle degil ya da yeni gun der (`answer`, `offer`)."""
+    await _one(conn, "SELECT core.deal_claim(%s, %s) AS r", (ref, body.why))
+    await _seen(conn, me, ref)
+    return await view(conn, "deal", ref)
+
+
+async def part(conn: AsyncConnection, me: UUID, ref: UUID) -> dict:
+    """Sozleri celisenler isi anlasmazlikla kapatir: kimsenin kaydina gecmez."""
+    await _one(conn, "SELECT core.deal_part(%s) AS r", (ref,))
     await _seen(conn, me, ref)
     return await view(conn, "deal", ref)
 

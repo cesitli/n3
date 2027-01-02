@@ -917,6 +917,27 @@ async def talk_answer(ref: UUID, body: work.AnswerIn, me: Me) -> dict:
         raise _room_error(e) from e
 
 
+@router.post("/v1/talks/deal/{ref}/fail")
+async def talk_fail(ref: UUID, body: work.FailIn, me: Me) -> dict:
+    """"Olmadi": isin neden olmadigi, oteki tarafa sorulur (148)."""
+    await ratelimit.check("room", str(me.owner_id), get_settings().rate_chat_per_min)
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await work.fail(conn, me.owner_id, ref, body)
+    except rooms.RoomError as e:
+        raise _room_error(e) from e
+
+
+@router.post("/v1/talks/deal/{ref}/part")
+async def talk_part(ref: UUID, me: Me) -> dict:
+    """Sozleri celisenler isi anlasmazlikla kapatir (148)."""
+    try:
+        async with owner_tx(me.owner_id) as conn:
+            return await work.part(conn, me.owner_id, ref)
+    except rooms.RoomError as e:
+        raise _room_error(e) from e
+
+
 @router.post("/v1/talks/deal/{ref}/step")
 async def talk_step(ref: UUID, body: work.StepIn, me: Me) -> dict:
     """Siradaki adimi konusmanin icinden onaylar."""
